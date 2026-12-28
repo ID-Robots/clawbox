@@ -461,7 +461,7 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
   };
 }
 
-const START_CODES: readonly CallErrorCode[] = ["limit", "limit_reached", "call_active", "clawai_sign_in", "email_unconfirmed", "try_later"];
+const START_CODES: readonly CallErrorCode[] = ["limit", "limit_reached", "chat_limit", "call_active", "clawai_sign_in", "email_unconfirmed", "try_later"];
 
 /** The box's own words for a refused start; its other codes are the page's own doing, or the owner's other choice. */
 function startErrorCode(code: unknown): CallErrorCode {

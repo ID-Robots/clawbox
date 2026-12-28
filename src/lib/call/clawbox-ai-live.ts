@@ -35,6 +35,8 @@ const END_GIVE_UP_MS = 2 * 60 * 60_000;
 const LOST_START_CHECKS_MS = [0, 4_000, 15_000, 60_000];
 /** Past those, a service that cannot be reached is asked on for as long as a call can last. */
 const LOST_START_GIVE_UP_MS = 30 * 60_000;
+/** An account has one call at a time: past this many being cleared up, an id only a page named gets no clean-up of its own. */
+const MAX_CLEARING = 8;
 /** How long a new start waits for that to be cleared up. */
 const LOST_START_WAIT_MS = 5_000;
 
@@ -99,6 +101,9 @@ async function boxToken(): Promise<string | null> {
   // The slot can hold a DeepSeek key of the owner's own, which is not ours to send.
   return token && isClawboxAiToken(token) ? token : null;
 }
+
+/** The service in trouble, or too busy to say: asked again later. */
+const isNoAnswer = (status: number) => status >= 500 || status === 408 || status === 429;
 
 async function ask(token: string, path: string, timeoutMs: number, init: RequestInit = {}): Promise<{ status: number; body: Record<string, unknown> }> {
   const res = await fetch(`${clawboxAiProxyUrl()}/${path}`, {
@@ -264,7 +269,7 @@ export async function claimClawboxAiCall(id: string, user: string): Promise<void
     return;
   }
   const token = await boxToken();
-  if (token) adopt(id, token, user);
+  if (token && mine.held.size + mine.ending.size < MAX_CLEARING) adopt(id, token, user);
 }
 
 export type StartResult =
@@ -329,7 +334,7 @@ async function endLostStart(token: string): Promise<void> {
     const pause = LOST_START_CHECKS_MS[n] ?? LOST_START_CHECKS_MS.at(-1);
     if (pause) await sleep(pause);
     const said = await ask(token, "live/sessions", STATE_TIMEOUT_MS).catch(() => null);
-    reached = said !== null && said.status < 500;
+    reached = said !== null && !isNoAnswer(said.status);
     if (said?.status !== 200) continue;
     const { call, reason } = readState(said.body);
     // A call can be open there before the service can name it.
@@ -352,6 +357,8 @@ export function endClawboxAiCall(id: string): Promise<EndResult> {
   const running = mine.ending.get(id);
   if (running) return running;
   const owned = mine.held.get(id)?.token;
+  // Any id can be named by a page: past the bound such a one is asked for once and not again.
+  if (!owned && mine.ending.size >= MAX_CLEARING) return boxToken().then((token) => (token ? askEnd(token, id) : "ended"));
   mine.held.delete(id);
   const first = new Promise<EndResult>((resolve) => {
     void (async () => {
@@ -378,7 +385,7 @@ async function askEnd(token: string, id: string): Promise<EndResult> {
     const { status } = await ask(token, `live/sessions/${id}/end`, END_TIMEOUT_MS, { method: "POST" });
     if (status === 200) return "ended";
     // A refusal stays one: no such call, no such address, or a token that is no longer good.
-    if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
+    if (status >= 400 && !isNoAnswer(status)) {
       console.warn(`[call] ClawBox AI has no live call of this box to end: ${status}`);
       return "ended";
     }

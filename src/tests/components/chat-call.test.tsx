@@ -824,11 +824,11 @@ it.each([["is reset by another window", "r2", 0], ["is still the same", "r1", 1]
   const chat = mountChat({ adapter: { sendTurn } as unknown as HarnessAdapter, request });
   await chat.call();
   expect(request).toHaveBeenCalledWith("chat.history", { sessionKey: KEY, limit: 1 });
-  lifecycleRevision = revision;
   act(() => {
     peers[0].event({ type: "session.input_transcript.delta", delta: "How much space is left on the disk of this computer?", start_ms: 0, end_ms: 900 });
     peers[0].event({ type: "session.delegation.created", delegation: { id: "d1", target: "client" } });
   });
+  lifecycleRevision = revision;
   fireEvent.click(screen.getByTestId("call-end"));
   await waitFor(() => expect(request.mock.calls.filter(([method]) => method === "chat.history").length).toBeGreaterThan(1), { timeout: 4_000 });
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });

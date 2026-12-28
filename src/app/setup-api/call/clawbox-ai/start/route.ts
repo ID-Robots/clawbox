@@ -6,6 +6,8 @@ import type { CallErrorCode } from "@/lib/call/engine";
 import { readCallSettings } from "@/lib/call/settings";
 import { callPrincipalOf } from "@/lib/chat-scope-server";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { admitChatRequest, chatLimitSentence } from "@/lib/user-limits";
+import { readUserLimits } from "@/lib/user-limits-server";
 
 export const dynamic = "force-dynamic";
 
@@ -59,6 +61,10 @@ export async function POST(request: NextRequest) {
 
   const principal = await callPrincipalOf(request);
   if (!principal) return refuse("Calls are not available to you on this ClawBox.", "not_allowed", 403);
+
+  // The page asked for this at the press, but may have had no answer. Asked here without counting, as there.
+  const verdict = principal.isOwner ? null : admitChatRequest(principal.username, await readUserLimits(), Date.now(), true);
+  if (verdict && !verdict.ok) return refuse("The chat limit is reached.", "chat_limit", 429, chatLimitSentence(verdict));
 
   const started = await startClawboxAiCall(offer, request.signal, principal.username);
   if (!started.ok) return refuse("ClawBox AI did not start the call.", started.code, STATUS[started.code] ?? 503, started.detail);

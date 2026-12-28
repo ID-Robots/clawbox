@@ -31,6 +31,7 @@ import { POST as startRoute } from "@/app/setup-api/call/clawbox-ai/start/route"
 import { GET as stateRoute } from "@/app/setup-api/call/clawbox-ai/state/route";
 import { readClawboxAiLive, resetClawboxAiLive } from "@/lib/call/clawbox-ai-live";
 import { CLAWBOX_AI_CALL_GONE_MS } from "@/lib/call/engine";
+import { admitChatRequest, forgetChatRequests } from "@/lib/user-limits";
 
 let service: FakeClawboxAiLive;
 const said: string[] = [];
@@ -148,6 +149,22 @@ describe("a call of a user of the box (TASK-4077)", () => {
     expect((await start()).status).toBe(403);
     expect(service.starts).toEqual([]);
   });
+
+  it("does not go out for a user at the owner's chat limit, whatever their page asked before; the owner has none", async () => {
+    forgetChatRequests();
+    store.set("user_limits", { chatPerMinute: 1, chatPerHour: 0 });
+    for (const username of ["alice", "clawbox"]) admitChatRequest(username, { chatPerMinute: 1, chatPerHour: 0 });
+    person.mockReturnValue(ALICE);
+    const res = await start();
+    expect([res.status, await res.json()]).toEqual([429, { error: "The chat limit is reached.", code: "chat_limit", detail: expect.stringMatching(/^You have reached your chat limit on this ClawBox: 1 message a minute\./) }]);
+    expect(service.starts).toEqual([]);
+    // Starting one counts as nothing: only what is asked in it does.
+    person.mockReturnValue(BOB);
+    for (let i = 0; i < 2; i++) await end((await (await start()).json()).id);
+    person.mockReturnValue(OWNER);
+    expect((await start()).status).toBe(201);
+    forgetChatRequests();
+  });
 });
 
 describe("a start", () => {
@@ -227,6 +244,20 @@ describe("a start", () => {
     await pass(5 * 60_000);
     expect(service.call).not.toBeNull();
     back();
+    await pass(60_000);
+    expect(service.call).toBeNull();
+    expect(service.starts).toHaveLength(1);
+  });
+
+  it.each([408, 429])("is still looked for while the service answers %i for minutes", async (status) => {
+    const back = loseAnswers();
+    expect((await start()).status).toBe(503);
+    back();
+    const real = globalThis.fetch;
+    let busy = true;
+    vi.stubGlobal("fetch", vi.fn(async (...args: Parameters<typeof real>) => (busy ? new Response("{}", { status }) : real(...args))));
+    await pass(5 * 60_000);
+    busy = false;
     await pass(60_000);
     expect(service.call).toBeNull();
     expect(service.starts).toHaveLength(1);
@@ -394,6 +425,28 @@ describe("an end", () => {
     await pass(CLAWBOX_AI_CALL_GONE_MS - 10_000);
     expect(service.ends).toEqual([]);
     await pass(20_000);
+    expect(service.call).toBeNull();
+  });
+
+  it("is asked on for a few made-up ids only while the service does not answer, and always for the call that is open", async () => {
+    const id = await open();
+    resetClawboxAiLive();
+    let tries: string[] = [];
+    const real = service.fetch;
+    let down = true;
+    vi.stubGlobal("fetch", vi.fn(async (...args: Parameters<typeof real>) => { tries.push(String(args[0])); if (down) throw new TypeError("fetch failed"); return real(...args); }));
+    for (let i = 0; i < 30; i++) {
+      expect((await end(`made_up_${i}`)).status).toBe(202);
+      await state(`asked_${i}`);
+    }
+    tries = [];
+    await pass(31_000);
+    expect(new Set(tries.filter((path) => path.endsWith("/end"))).size).toBe(8);
+    down = false;
+    await pass(3 * 60_000); // the service names the open call again, and nobody's page asks for it
+    await state();
+    await pass(CLAWBOX_AI_CALL_GONE_MS + 10_000);
+    expect(service.ends.some((request) => request.path.includes(id))).toBe(true);
     expect(service.call).toBeNull();
   });
 

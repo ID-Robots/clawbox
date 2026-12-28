@@ -89,6 +89,7 @@ describe("the line", () => {
   it.each([
     ["limit", "2026-12-31T00:00:00.000Z", "limit"],
     ["limit_reached", undefined, "limit_reached"],
+    ["chat_limit", "You have reached your chat limit on this ClawBox: 1 message a minute. Try again in 9 seconds.", "chat_limit"],
     ["call_active", undefined, "call_active"],
     ["clawai_sign_in", undefined, "clawai_sign_in"],
     ["email_unconfirmed", undefined, "email_unconfirmed"],
