@@ -758,10 +758,15 @@ describe("gateway memory recycle — when the box is idle and the gateway holds 
   it.each([
     ["no agent database", () => fs.rmSync(path.join(state, "agents"), { recursive: true }), /no OpenClaw agent database to read/],
     ["an agent database that is not one", () => fs.writeFileSync(path.join(state, "agents", "main", "agent", "openclaw-agent.sqlite"), "garbage"), /an OpenClaw agent database could not be read/],
-    ["an agent database whose turns table is damaged", () => sqlite(
-      path.join(state, "agents", "main", "agent", "openclaw-agent.sqlite"),
-      "PRAGMA writable_schema = ON; UPDATE sqlite_master SET sql = 'CREATE TABLE session_windows (' WHERE name = 'session_windows';",
-    ), /an OpenClaw agent database could not be read/],
+    ["an agent database whose turns table is damaged", () => {
+      // In place, the other table kept; Python, because Node's SQLite refuses to edit the schema.
+      const r = spawnSync("python3", [
+        "-c",
+        "import sqlite3, sys\nc = sqlite3.connect(sys.argv[1])\nc.execute('PRAGMA writable_schema = ON')\nprint(c.execute(\"UPDATE sqlite_master SET sql = 'CREATE TABLE session_windows (' WHERE name = 'session_windows'\").rowcount)\nc.commit()",
+        path.join(state, "agents", "main", "agent", "openclaw-agent.sqlite"),
+      ], { encoding: "utf-8" });
+      expect(r.stdout.trim(), r.stderr).toBe("1");
+    }, /an OpenClaw agent database could not be read/],
     ["no cron store", () => fs.rmSync(path.join(state, "state"), { recursive: true }), /the OpenClaw cron store could not be read/],
     ["a cron store of another shape", () => sqlite(path.join(state, "state", "openclaw.sqlite"), "CREATE TABLE jobs (x TEXT);"), /the OpenClaw cron store could not be read/],
     ["a Coding Agent run list that is not JSON", () => setRuns("{not json"), /the Coding Agent run list could not be read/],

@@ -23,7 +23,7 @@ import { followsNewestModel, newestModelId, rankNewestFirst } from "@/lib/provid
 import { readUnavailableModelIds } from "@/lib/provider-model-availability";
 import { isOpenclawMaintenanceRefusal, withOpenclawMaintenanceRetry } from "@/lib/openclaw-maintenance";
 import { GatewayRpcError, GatewayWsCallTimeoutError, gatewayWsCall } from "@/lib/openclaw-gateway-ws";
-import { cliDiagnosticFromModelsList, cliJsonFromModelsList, modelsListRequest } from "@/lib/openclaw-models-list";
+import { cliDiagnosticFromModelsList, cliJsonFromModelsList, modelsListRequest, pendingProvidersOf } from "@/lib/openclaw-models-list";
 import { TEGRA_RELEASE } from "@/lib/ollama-size-cap";
 import { gatewayRestartInFlight } from "@/lib/gateway-restart-tracker";
 
@@ -1198,6 +1198,8 @@ interface CatalogFetchResult {
   emptyIsAnswer: boolean;
   /** The running gateway answered over the socket (no CLI ran). Names the source in the log. */
   fromGateway?: true;
+  /** The gateway answered before this provider's discovery was done: the list may lack models. */
+  incomplete?: true;
 }
 
 function toFetchResult(
@@ -1352,9 +1354,12 @@ async function fetchOpenclawCatalogViaGateway(provider: string, timeoutMs: numbe
     );
     return fetchOpenclawCatalogOnce(provider, timeoutMs);
   }
+  const refresh = request.params.refresh === true;
   return {
-    ...toFetchResult(provider, cliJsonFromModelsList(payload) as OpenclawListResponse, cliDiagnosticFromModelsList(payload, request.params.refresh === true)),
+    ...toFetchResult(provider, cliJsonFromModelsList(payload) as OpenclawListResponse, cliDiagnosticFromModelsList(payload, refresh)),
     fromGateway: true,
+    // An unfinished discovery is no answer about what the box can run, so no zero is recorded from it.
+    ...(refresh && pendingProvidersOf(payload).length ? { emptyIsAnswer: false, incomplete: true as const } : {}),
   };
 }
 
@@ -1772,7 +1777,7 @@ export function refreshInBackground(
   };
 
   fetcher
-    .then(async ({ models, diagnostic, emptyIsAnswer, fromGateway }) => {
+    .then(async ({ models, diagnostic, emptyIsAnswer, fromGateway, incomplete }) => {
       if (models.length === 0) {
         // NOT a success, and every line of beta's handling stands: nothing is
         // published, the previous catalogue is kept, and `markStale` records
@@ -1805,6 +1810,8 @@ export function refreshInBackground(
       await publish(models, null);
       const surfaceIds = await surface;
       if (surfaceIds) await publish(models, surfaceIds);
+      // Served, but asked again after the backoff instead of standing as fresh for hours.
+      if (incomplete) markStale();
     })
     .catch((err: unknown) => {
       console.error(`[catalog] refresh failed for ${provider}:`, err instanceof Error ? err.message : err);

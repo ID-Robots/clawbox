@@ -356,6 +356,17 @@ describe("catalog — an enumeration with no change pending asks the running gat
     );
     expect(cachedIds("xai")).toEqual(["grok-4.6", "grok-4.7"]);
   });
+
+  // From 2026.12.22 a gateway may answer a refresh with its discovery still running.
+  it("records no zero from an empty answer whose discovery is still running", async () => {
+    gatewayCall.mockResolvedValue({ models: [], pendingProviders: ["xai"] });
+
+    route.refreshInBackground("xai");
+    await settle();
+
+    expect(gatewayCall).toHaveBeenCalledTimes(1);
+    expect(recordedCount("xai")).toBeUndefined();
+  });
 });
 
 describe("catalog — a counted provider change is answered by the CLI, never by the socket", () => {

@@ -86,7 +86,7 @@ describe("approveTelegramPairing", () => {
     ["2026.12.6", []],
     ["2026.12.11", ["--owner"]],
     ["2026.12.22", ["--owner"]],
-    [null, []],
+    [null, ["--owner"]],
   ])("asks for the first command owner in the installed core's own way (%s)", async (version, owner) => {
     vi.resetModules();
     const argsSeen: string[][] = [];
@@ -107,8 +107,7 @@ describe("approveTelegramPairing", () => {
       const real = await importOriginal<typeof import("@/lib/openclaw-core-generation")>();
       return {
         ...real,
-        installedOpenclawCoreAtLeast: async (year: number, month: number, patch?: number) =>
-          real.coreVersionAtLeast(version, year, month, patch) === true,
+        installedOpenclawCoreVersion: async () => version,
       };
     });
     try {

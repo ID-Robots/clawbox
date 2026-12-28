@@ -158,6 +158,11 @@ function terminalSafe(value: unknown): string {
   return String(value).replace(/\p{Cc}/gu, (control) => (control === "\n" ? "\\n" : control === "\r" ? "\\r" : control === "\t" ? "\\t" : ""));
 }
 
+/** The providers whose discovery was still running when the gateway answered a `--refresh` (2026.12.22). */
+export function pendingProvidersOf(payload: Record<string, unknown>): unknown[] {
+  return Array.isArray(payload.pendingProviders) ? payload.pendingProviders : [];
+}
+
 /**
  * What the CLI writes to stderr for the same answer: per provider outcome, in
  * the answer's order, one advisory per configured model a ready provider did
@@ -183,7 +188,7 @@ export function cliDiagnosticFromModelsList(payload: Record<string, unknown>, re
       ? `Model discovery authentication was rejected for ${label}. Open Models in the Control UI to check sign-in and catalog access, then run openclaw models list --refresh.`
       : `Model discovery is unavailable for ${label}. Check provider credentials and models.providers.${terminalSafe(outcome.provider)}.baseUrl on the selected Gateway, then run openclaw models list --refresh.`);
   }
-  const pending = Array.isArray(payload.pendingProviders) ? payload.pendingProviders : [];
+  const pending = pendingProvidersOf(payload);
   if (refresh && pending.length) {
     lines.push(`Model discovery did not finish for ${terminalSafe(pending.join(", "))}. This list may be incomplete. Run openclaw models list again in a moment.`);
   }

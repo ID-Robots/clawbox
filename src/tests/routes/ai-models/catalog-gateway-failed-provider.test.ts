@@ -226,6 +226,21 @@ describe("catalog — a failed provider's next attempt is spaced as the CLI spac
     expect(enumerations("google")).toBe(POLLED_ATTEMPTS);
     expect(asked("google")).toBe(1);
   }, 30_000);
+
+  // From 2026.12.22 a gateway may answer a refresh with its discovery still running.
+  it("a list whose discovery is still running is served as stale, a finished one as fresh", async () => {
+    const models = [{ provider: "xai", id: "grok-4.7", name: "Grok 4.7", input: ["text"], contextWindow: 500_000, available: true, tags: [] }];
+    for (const [pendingProviders, stale] of [[["xai"], true], [[], undefined]]) {
+      gatewayCall.mockResolvedValue({ models, pendingProviders });
+      route.refreshInBackground("xai", { clientHasNoCurrentAnswer: true });
+      await settle(300);
+      forksHold({});
+      expect(await get("xai")).toMatchObject({ models: [{ id: "grok-4.7" }], ...(stale ? { stale } : {}) });
+      expect((await get("xai") as { stale?: boolean }).stale).toBe(stale);
+      vi.resetModules();
+      route = await import("@/app/setup-api/ai-models/catalog/route");
+    }
+  });
 });
 
 /** Attempts beta's route starts for that poll (first GET, client retry, backoff expiry, client retry). */
