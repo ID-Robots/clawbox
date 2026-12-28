@@ -137,6 +137,9 @@ describe("what a message is", () => {
     expect(isQuestion("Build it")).toBe(false);
     expect(["How many tokens did it use?", "What waits on me?", "What is working?", "What is ready?", "Why is it blue?"].map(askedAbout)).toEqual(["tokens", "waits", "works", "ready", null]);
     expect(["Колко токена похарчи?", "Какво чака от мен?", "Какво работи сега?", "Кое е готово?"].map(askedAbout)).toEqual(["tokens", "waits", "works", "ready"]);
+    expect(["Какво правиш?", "Кои работят?", "Аз ли решавам?"].map(askedAbout)).toEqual(["works", "works", "waits"]);
+    // The same letters inside another word are another word.
+    expect(["Можеш ли да направиш бутона по-голям?", "Може ли да махнеш бутона от менюто?", "Какви са правилата?", "Можеш ли да изработиш лого?", "Ще разрешиш ли бисквитките?", "Има ли подготовка?"].map(askedAbout)).toEqual([null, null, null, null, null, null]);
     // A long sentence is not a question to the records, whatever words are in it.
     expect(askedAbout("Can you make the page that is ready for the shop look a little warmer?")).toBeNull();
   });
@@ -153,6 +156,18 @@ describe("what a message is", () => {
     expect(aboutJob("Make the map larger", jobs)).toBeNull();
     // Every sentence in "Harbour guide" may say harbour: that alone names no job.
     expect(aboutJob("Make the harbour larger", jobs, "Harbour guide")).toBeNull();
-    expect(aboutJob("Translate the harbour page", jobs, "Harbour guide")?.id).toBe("run-b");
+    expect(aboutJob("Shorten the harbour menu entries", [run("run-c", { task: "Translate the menu entries" })], "Harbour guide")?.id).toBe("run-c");
+  });
+
+  it("does not send a new job to an agent at work for a word any job may have: what is to be done, or one between the others", () => {
+    const at = (task: string) => [run("run-a", { task })];
+    expect(aboutJob("Create a pricing page", at("Create a contact form"))).toBeNull();
+    expect(aboutJob("Translate the pricing page", at("Translate the menu"))).toBeNull();
+    expect(aboutJob("Please create a page where people should pay", at("Please create a form where visitors should write"))).toBeNull();
+    expect(aboutJob("Създай страница с цени", at("Създай форма за контакт"))).toBeNull();
+    expect(aboutJob("Моля те, направи страница, която трябва да е синя", at("Искам форма, която трябва да праща поща, направи я"))).toBeNull();
+    // The thing itself still finds its job, also after such a word.
+    expect(aboutJob("Create a larger contact form", at("Create a contact form"))?.id).toBe("run-a");
+    expect(aboutJob("Направи формата за контакт по-голяма", at("Създай форма за контакт"))?.id).toBe("run-a");
   });
 });

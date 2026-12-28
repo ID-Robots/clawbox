@@ -89,21 +89,24 @@ export function isBig(text: string): boolean {
   const parts = text.split(/[,;\n]|\s(?:and|then|и|после)\s/i).filter((part) => part.trim().split(/\s+/).length > 1);
   return lines.length > 1 || parts.length > 2;
 }
-/** The job at work a sentence is about: one of its longer words is in the name. A word of the project's own name says nothing. */
+/** Words any job may have, in English and Bulgarian: they name none. */
+const ANY_JOB = new Set(("about after again before being below above build change could create different every first follow instead other please rather remove right should their there these thing think those under until update using where which while would write "
+  + "искам искаме моля трябва направи направиш създай създадеш добави добавиш промени промениш оправи поправи махни който която което които когато където вместо между отново също така всички всеки всяка преди после повече малко нещо").split(" "));
+/** The job at work a sentence is about: one of its longer words is in the name, past the first, which says what to do. A word of the project's own name says nothing. */
 export function aboutJob(text: string, runs: readonly Run[], project = ""): Run | null {
   const longer = (of: string) => new Set(of.toLocaleLowerCase().match(/\p{L}{5,}/gu) ?? []);
   const words = longer(text);
-  for (const word of longer(project)) words.delete(word);
-  return runs.find((run) => [...longer(taskTitle(run.task, 120))].some((word) => words.has(word))) ?? null;
+  for (const word of [...longer(project), ...ANY_JOB]) words.delete(word);
+  return runs.find((run) => [...longer(taskTitle(run.task, 120).replace(/^\P{L}*\p{L}+/u, ""))].some((word) => words.has(word))) ?? null;
 }
 
 export type Asked = "tokens" | "waits" | "works" | "ready";
 /** What a short question asks of the records, in English or Bulgarian; null when they hold no answer to it. */
 export function askedAbout(text: string): Asked | null {
   if (text.trim().split(/\s+/).length > 9) return null;
-  if (/\b(tokens?|spen[dt]|costs?)\b|токен|похарч|струва/i.test(text)) return "tokens";
-  if (/\bwait(s|ing)?\b|\bneeds?\b.*\bme\b|\bdecide\b|чака|от мен|реш[аи]/i.test(text)) return "waits";
-  if (/\b(working|running|doing|progress|status|going)\b|работи|върви|прави|докъде|напредва/i.test(text)) return "works";
-  if (/\b(ready|review|finished|done)\b|готов|завърш|свърш|преглед/i.test(text)) return "ready";
+  if (/\b(tokens?|spen[dt]|costs?)\b|(?:^|\P{L})(?:токен|похарч|струва)/iu.test(text)) return "tokens";
+  if (/\bwait(s|ing)?\b|\bneeds?\b.*\bme\b|\bdecide\b|(?:^|\P{L})(?:чака|от мен(?!\p{L})|реш[аи])/iu.test(text)) return "waits";
+  if (/\b(working|running|doing|progress|status|going)\b|(?:^|\P{L})(?:(?:работ|прав)(?:и|иш|ите|ят)(?!\p{L})|върви|докъде|напредва)/iu.test(text)) return "works";
+  if (/\b(ready|review|finished|done)\b|(?:^|\P{L})(?:готов|завърш|свърш|преглед)/iu.test(text)) return "ready";
   return null;
 }
