@@ -189,6 +189,21 @@ describe("what closing this Terminal would end", () => {
     await expect(held()).resolves.toBeNull();
   });
 
+  it.each([["Ctrl+A", "\x01"], ["an arrow", "\x1b[D"]])("holds what Ctrl+U leaves behind the cursor after %s", async (_what, key) => {
+    const session = "11111111-2222-4333-8444-666666666666";
+    const first = await shell({ persist: true, session });
+    for (const typed of ["rm -r old", key, "\x15"]) first.term.type(typed);
+    await expect(first.held()).resolves.toBe("prompt");
+    // Known still after the window was minimized and brought back.
+    first.view.unmount();
+    terms.length = sockets.length = 0;
+    const back = await shell({ persist: true, session });
+    back.term.type("\x15");
+    await expect(back.held()).resolves.toBe("prompt");
+    back.term.type("\x03");
+    await expect(back.held()).resolves.toBeNull();
+  });
+
   it("lets go of words the window's own first command took along", async () => {
     const { term, held } = await shell({ initialCommand: "uptime" });
     term.type("ls; ");

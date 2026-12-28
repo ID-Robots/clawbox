@@ -421,8 +421,11 @@ const FOREGROUND_REUSE_MS = 500;
  */
 const TERMINAL_REPLY_RE = /^(?:\x1b\[[?>=]?[\d;]*(?:c|R|n|\$y)|\x1b\[[IO]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)$/;
 
+/** Words at a prompt: `moved` once a key may have taken the cursor away from their end. */
+type Unsent = "typed" | "moved";
+
 /** The device sessions with words at their prompt. Kept past the component: a minimized window's Terminal leaves the page, its shell and the words do not. */
-const unsentSessions = new Set<string>();
+const unsentSessions = new Map<string, Unsent>();
 
 /** How long a multi-line `pasteCommand` waits, from the shell's first output, for it to turn bracketed paste on. */
 export const PASTE_MODE_WAIT_MS = 10_000;
@@ -584,18 +587,26 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
   // Words typed or pasted and not sent with Enter, nor cleared with Ctrl+C or
   // Ctrl+U: closing the window would lose them (TASK-4062). What else empties a
   // line is not known here, so it may say yes too often.
-  const unsentRef = useRef(false);
-  const setUnsent = useCallback((unsent: boolean) => {
+  const unsentRef = useRef<Unsent | null>(null);
+  const setUnsent = useCallback((unsent: Unsent | null) => {
     unsentRef.current = unsent;
     if (!sessionRef.current) return;
-    if (unsent) unsentSessions.add(sessionRef.current);
+    if (unsent) unsentSessions.set(sessionRef.current, unsent);
     else unsentSessions.delete(sessionRef.current);
   }, []);
   const noteInput = useCallback((data: string) => {
     inputGenerationRef.current += 1;
+    let unsent = unsentRef.current ?? unsentSessions.get(sessionRef.current ?? "") ?? null;
     // The line ends inside a bracketed paste send nothing.
-    const line = data.includes("\x1b[200~") ? data : data.slice(Math.max(...["\r", "\x03", "\x15"].map((key) => data.lastIndexOf(key))) + 1);
-    setUnsent(line !== "");
+    if (data.includes("\x1b[200~")) unsent ??= "typed";
+    else for (const key of data) {
+      if (key === "\r" || key === "\x03") unsent = null;
+      // Ctrl+U takes only what stands before the cursor.
+      else if (key === "\x15") unsent = unsent === "moved" ? unsent : null;
+      else if (key < " " && key !== "\t") unsent = "moved";
+      else unsent ??= "typed";
+    }
+    setUnsent(unsent);
   }, [setUnsent]);
   /** Bytes for the shell, as a key press would send them. A closed socket drops them. */
   const sendToShell = useCallback((data: string) => {
@@ -1263,7 +1274,7 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
           // refresh says the same again rather than opening one silently.
           pendingCommandRef.current = null;
           pendingPasteRef.current = null;
-          setUnsent(false);
+          setUnsent(null);
           sessionRef.current = null;
           term.writeln(`\r\n\x1b[33m${trRef.current("terminal.sessionGone", "This terminal's session no longer exists on the box — it ended when the box restarted or after it was left unattended. Press Enter or Reconnect to start a new shell")}\x1b[0m`);
           updateStatus("gone");
@@ -1283,7 +1294,7 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
         } else if (msg.type === "exit") {
           // The next Enter starts a new session; the tab keeps naming this one
           // until then, so a refresh still shows how it ended.
-          setUnsent(false);
+          setUnsent(null);
           sessionRef.current = null;
           term.writeln(`\r\n\x1b[33m[Process exited with code ${msg.code}]\x1b[0m`);
           term.writeln(`\x1b[2m${trRef.current("terminal.shellEnded", "The shell ended — press Enter or Reconnect to start a new one")}\x1b[0m`);
