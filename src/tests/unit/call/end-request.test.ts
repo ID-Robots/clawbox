@@ -69,6 +69,11 @@ describe("speaksOfEndingCall", () => {
     for (const line of ["I need nothing else. Don't end the call.", "Close the window, not the call."]) expect(speaksOfEndingCall(line), line).toBe(false);
   });
 
+  it("keeps a \"not\" with what follows words put in between, in one sentence", () => {
+    for (const line of ["Do not, please, end the call.", "Don't, under any circumstances, hang up.", "Недей, моля те, да затваряш телефона.", "Bitte nicht, wirklich, auflegen."]) expect(speaksOfEndingCall(line), line).toBe(false);
+    for (const line of ["I'd rather not. End the call.", "No, please, end the call.", "Не, моля, затвори разговора.", "Hang up, why not."]) expect(speaksOfEndingCall(line), line).toBe(true);
+  });
+
   it("does not take a no for it, in any language", () => {
     for (const line of ["No, don't end the call.", "Do not hang up.", "Не затваряй разговора.", "Leg nicht auf.", "No cuelgue.", "Ne raccroche pas.", "Non riattaccare.", "Hang niet op.", "Lägg inte på.", "電話を切らないで。", "不要挂断电话。"]) {
       expect(speaksOfEndingCall(line), line).toBe(false);

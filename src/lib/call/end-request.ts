@@ -114,11 +114,18 @@ const CALL_RE = new RegExp(
 
 const NOT_RE = /(?<!\p{L})(?:don't|do not|not|never|не|недей|недейте|nicht|kein|keine|no|nunca|ne|pas|non|niet|geen|inte)(?!\p{L})|不|別|别|ない/u;
 
+/** A "not" its clause breaks off after: it is about what the rest of the sentence says ("do not, please, end the call"). A bare "no" is an answer. */
+const OPEN_NOT_RE = /(?<!\p{L})(?:don't|not|never|недей|недейте|nicht|nunca|ne|pas|niet|inte)$/u;
+
 /** Words that ask, however they are put, for the end of this call: not "close the window", and not "don't end the call". */
 export function speaksOfEndingCall(words: string): boolean {
   // One clause has to say it all: the "don't" of "I don't need anything else, you can disconnect us" belongs to another.
-  return words.normalize("NFC").toLowerCase().replace(/[’‘ʼ]/g, "'").split(/[.!?…,;:。！？、，；：\n]+/u).map(bare)
-    .some((clause) => ENDING_RE.test(clause) && CALL_RE.test(clause) && !NOT_RE.test(clause));
+  return words.normalize("NFC").toLowerCase().replace(/[’‘ʼ]/g, "'").split(/[.!?…。！？\n]+/u).some((sentence) => {
+    const clauses = sentence.split(/[,;:、，；：]+/u).map(bare);
+    const open = clauses.findIndex((clause) => OPEN_NOT_RE.test(clause));
+    return clauses.slice(0, open < 0 ? undefined : open)
+      .some((clause) => ENDING_RE.test(clause) && CALL_RE.test(clause) && !NOT_RE.test(clause));
+  });
 }
 
 /**
