@@ -110,9 +110,11 @@ describe.each([["phone", true], ["desktop", false]])("an incoming call on a %s",
     expect(started?.opening).toBe(RING.about);
     expect(screen.getByTestId("call-about").textContent).toBe(RING.about);
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    // The conversation it was answered in learns what it is about, once.
+    // The conversation it was answered in learns what it is about, once, and with the next turn when the first did not get through.
+    chat.sendTurn.mockRejectedValueOnce(new Error("offline"));
+    await expect(say({ text: "Hello?", idempotencyKey: "k0", sessionKey: "main" })).rejects.toThrow("offline");
     for (const [text, id] of [["What happened?", "k1"], ["Thanks", "k2"]]) await say({ text, idempotencyKey: id, sessionKey: "main" });
-    expect(chat.sendTurn.mock.calls.map(([turn]) => turn.rangAbout)).toEqual([RING.about, undefined]);
+    expect(chat.sendTurn.mock.calls.map(([turn]) => turn.rangAbout)).toEqual([RING.about, RING.about, undefined]);
   });
 
   it.each([["ring-later", "later"], ["ring-decline", "decline"]])("%s opens no microphone, and the chat is read again for the text", async (button, said) => {

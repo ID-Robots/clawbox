@@ -405,6 +405,8 @@ export function useCall(options: UseCallOptions): CallControls {
               const first = untold ? { rangAbout: untold } : {};
               untold = undefined;
               return host.sendTurn({ ...turn, clears: now?.clears, ...first }).catch((err: unknown) => {
+                // Not told after all: the next turn says it.
+                untold ??= first.rangAbout;
                 // Another window or device cleared the conversation: THIS call is over, not one placed since.
                 if (err instanceof HarnessError && err.code === "cleared") stopIf({ reason: "hangup" });
                 throw err;
