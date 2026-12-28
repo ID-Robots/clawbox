@@ -358,14 +358,34 @@ describe("catalog — an enumeration with no change pending asks the running gat
   });
 
   // From 2026.12.22 a gateway may answer a refresh with its discovery still running.
-  it("records no zero from an empty answer whose discovery is still running", async () => {
-    gatewayCall.mockResolvedValue({ models: [], pendingProviders: ["xai"] });
+  // It says so for any ask, google's without a refresh as well as xai's with one.
+  it.each(["xai", "google"])("records no zero from an empty answer whose discovery is still running: %s", async (provider) => {
+    gatewayCall.mockResolvedValue({ models: [], pendingProviders: [provider] });
 
-    route.refreshInBackground("xai");
+    route.refreshInBackground(provider);
     await settle();
 
     expect(gatewayCall).toHaveBeenCalledTimes(1);
-    expect(recordedCount("xai")).toBeUndefined();
+    expect(recordedCount(provider)).toBeUndefined();
+  });
+
+  it("keeps a longer catalogue over a list whose discovery is still running, and takes a finished shorter one", async () => {
+    gatewayCall.mockResolvedValue({ models: gatewayRows(GOOGLE) });
+    route.refreshInBackground("google");
+    await published("google");
+
+    const shorter = gatewayRows(GOOGLE).slice(0, 1);
+    gatewayCall.mockResolvedValue({ models: shorter, pendingProviders: ["google"] });
+    route.refreshInBackground("google");
+    await settle();
+    expect(gatewayCall).toHaveBeenCalledTimes(2);
+    expect(cachedIds("google")).toHaveLength(2);
+
+    // The next attempt after that is the CLI's.
+    cliAnswers({ count: 1, models: GOOGLE.models.slice(0, 1) });
+    route.refreshInBackground("google", { clientHasNoCurrentAnswer: true });
+    await settle();
+    expect(cachedIds("google")).toHaveLength(1);
   });
 
   it.each([
