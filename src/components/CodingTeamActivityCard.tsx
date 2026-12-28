@@ -5,6 +5,7 @@ import type { TeamActivity } from "@/lib/use-coding-agent-activity";
 import type { TeamStatus } from "@/lib/coding-team-status";
 import type { TeamStartStep } from "@/lib/coding-start-phase";
 import { isSettledTeamStatus } from "@/lib/coding-team-status";
+import { useT } from "@/lib/i18n";
 import { workTitle } from "@/lib/task-title";
 import { teamModelsLabel } from "@/lib/coding-model-names";
 import { useCardClock } from "@/lib/use-card-clock";
@@ -139,6 +140,7 @@ function CodingTeamActivityCard(
     autoHiding?: boolean;
   },
 ) {
+  const { t } = useT();
   const settled = isSettledTeamStatus(team.status);
   const live = !settled && team.status !== "queued";
   // A queued team's clock runs too: it is time the owner is waiting. It is the
@@ -153,7 +155,7 @@ function CodingTeamActivityCard(
   const startStep = live ? (team.startStep ?? null) : null;
   const startLine = startStep ? (labels.startSteps?.[startStep] ?? START_STEP_FALLBACK[startStep]) : null;
   const statusColor = STATUS_TONE[team.status];
-  const title = workTitle(team, TITLE_CHARS) || team.projectId || statusWord;
+  const title = workTitle(team, TITLE_CHARS) || (team.goal.trim() ? t("codingAgent.untitled") : team.projectId || statusWord);
   const took = <TeamClock from={team.startedAt} to={team.finishedAt} settled={settled} />;
   const total = team.tasksTotal;
   const done = team.tasksDone;

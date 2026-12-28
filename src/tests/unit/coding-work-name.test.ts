@@ -112,6 +112,23 @@ describe("a title and a subtitle that were given", () => {
     expect(run.subtitle).toBeUndefined();
     await ended(run.id);
   });
+
+  it("hold no quoted password, whoever wrote them", async () => {
+    const { givenWorkName, ownWorkName } = await import("@/lib/coding-work-name");
+    const line = 'Update {"password": "correct horse battery staple"}', ticks = 'Set `password`: "correct horse battery staple" on the page';
+    for (const title of [line, ticks]) {
+      expect(givenWorkName({ title, subtitle: `Then ${title}` })).toEqual({ title: expect.stringContaining("[redacted]"), subtitle: expect.stringContaining("[redacted]") });
+      expect(JSON.stringify([givenWorkName({ title, subtitle: `Then ${title}` }), ownWorkName("run-x", `Title: ${title}\nSubtitle: Then ${title}`)])).not.toMatch(/correct|horse|staple/);
+    }
+  });
+
+  it("leave a report that opens with the same title whole: it was never asked for one", async () => {
+    const report = `Title: ${NAMED.title}\nSubtitle: The report\n\nIt works.`;
+    script(report);
+    const done = await ended((await start(NAMED)).run.id);
+    expect(done).toMatchObject({ ...NAMED, summary: report });
+    expect(done.progress.join("\n")).toContain(`Title: ${NAMED.title}`);
+  });
 });
 
 describe("a run nobody named", () => {
@@ -132,6 +149,15 @@ describe("a run nobody named", () => {
     script("Title: Login remembers you\nSubtitle: So nobody types a password\n\nIt already did; nothing to change.");
     const done = await ended((await start()).run.id);
     expect(done).toMatchObject({ title: "Login remembers you", summary: "It already did; nothing to change." });
+  });
+
+  it("is still asked after a restart of the server before its first word", async () => {
+    fs.rmSync(flag);
+    const { run } = await start();
+    await vi.waitFor(() => expect(lib.getRun(run.id)?.nameAsked).toBe(true));
+    await vi.waitFor(() => expect(fs.readFileSync(path.join(root, "data", "coding-agent-runs.json"), "utf-8")).toContain('"nameAsked"'), { timeout: 10_000 });
+    fs.writeFileSync(flag, "go");
+    expect((await ended(run.id)).nameAsked).toBeUndefined();
   });
 
   it("keeps a subtitle it was given when it says its own", async () => {

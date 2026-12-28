@@ -65,7 +65,8 @@ import "./coding/coding.css";
 import { dispatchOpenChat } from "@/lib/ui-events";
 import { boxNowMs } from "@/lib/box-clock";
 import { saidBy } from "@/lib/failure-words";
-import { workTitle, type WorkName } from "@/lib/task-title";
+import type { WorkName } from "@/lib/task-title";
+import { workName } from "./coding/parts";
 
 /** What the chart and its panel read of a run — the app's own `Run` has all of it. */
 export interface DiagramRun extends GraphRun, WorkName {
@@ -230,11 +231,11 @@ export function fullName(t: Translate, n: AgentNode, run?: Pick<DiagramRun, "tas
     case "planner": return t("codingAgent.team.rolePlanner");
     case "lead": return t("codingAgent.team.roleLead", { task });
     case "reviewer":
-      if (n.taskId === null) return n.lane >= 0 ? t("codingAgent.team.finalReview") : t("codingAgent.diagram.name.review", { task: run?.task ? workTitle(run, 80) : "" });
+      if (n.taskId === null) return n.lane >= 0 ? t("codingAgent.team.finalReview") : t("codingAgent.diagram.name.review", { task: run?.task ? workName(t, run, 80) : "" });
       return n.attempt > 1
         ? t("codingAgent.diagram.name.attempt", { name: t("codingAgent.team.roleReviewer", { task }), n: n.attempt })
         : t("codingAgent.team.roleReviewer", { task });
-    case "run": return t("codingAgent.diagram.name.run", { task: run?.task ? workTitle(run, 80) : "" });
+    case "run": return t("codingAgent.diagram.name.run", { task: run?.task ? workName(t, run, 80) : "" });
     case "helper": return t("codingAgent.diagram.name.helper", { type: n.helper?.type ?? "" });
     default:
       if (n.placeholder) return t("codingAgent.diagram.name.next", { task });
@@ -412,7 +413,7 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
   const node = open ? graph.nodes.find((n) => n.key === open) ?? null : null;
   const team = source.kind === "team" ? source.team : null;
   const counts = AGENT_STATES.map((s) => ({ s, n: graph.nodes.filter((x) => x.state === s).length })).filter((x) => x.n > 0);
-  const name = team ? workTitle(team, 60) : source.kind === "run" ? workTitle(source.run, 60) : "";
+  const name = team ? workName(t, team, 60) : source.kind === "run" ? workName(t, source.run, 60) : "";
 
   return (
     <div ref={wrap} className={`co-diagram ${className}`} data-testid={testId} data-shape={graph.shape} data-layout={sheet ? "sheet" : "beside"} data-compact={compact || undefined}>

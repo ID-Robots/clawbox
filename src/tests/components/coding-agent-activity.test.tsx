@@ -491,6 +491,10 @@ describe("the badge", () => {
     return screen.getByTestId("coding-agent-activity");
   };
 
+  it("is a coding task, not its status, where the brief holds only ids (TASK-4089)", () => {
+    expect(pill({ task: "TASK-12, repo acme/shop, base origin/beta", projectId: null }).textContent).toContain("codingAgent.untitled");
+  });
+
   it("is called by the run's own title, and its subtitle is there once the card is open (TASK-4089)", () => {
     const el = pill({ task: "TASK-12, repo acme/shop\nlogin", title: "Login remembers you", subtitle: "So nobody types a password" });
     expect(el.textContent).toContain("Login remembers you");

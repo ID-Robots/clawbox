@@ -52,7 +52,8 @@ const REFS = [
   "\\b(?:in|on|of|for|from)?\\s*\\b(?:the\\s+)?repo(?:sitory)?\\s*[:=]?\\s*[\\w.-]+/[\\w.-]+",
   "\\b(?:(?:base|target)\\s+branch|base|branch)\\s*[:=]?\\s*(?:[\\w.-]+/[\\w./-]+|(?:main|master|beta|develop)(?=\\s*(?:[,;.()]|$)))",
   "\\borigin/[\\w./-]+",
-  "\\b(?:feat|feature|fix|bugfix|hotfix|chore)/[\\w./-]+",
+  // Only with a tail a branch has and a word does not: "Fix/improve the page" is a sentence.
+  "\\b(?:feat|feature|fix|bugfix|hotfix|chore)/(?=[\\w./-]*[\\d_/-])[\\w./-]+",
   "\\b(?:tip|commit|sha)\\s+[0-9a-f]{7,40}\\b(?:\\s+or\\s+newer)?",
   "(?<![\\w#-])(?=[0-9]*[a-f])(?=[a-f]*[0-9])[0-9a-f]{7,40}(?![\\w-])",
 ].join("|");
@@ -115,8 +116,8 @@ export function workTitle(work: { title?: string | null; task?: string | null; g
 /** One line of model text as a title: no control or direction marks, no markup, no refs; "" for none. */
 function nameLine(raw: unknown, max: number, redact: (text: string) => string): string {
   if (typeof raw !== "string") return "";
-  // Before the redaction: a mark inside a key would hide it.
-  return cut(withoutRefs(unquoted(plainLine(redact(noMarks(raw))))), max);
+  // The marks go before the redaction: one inside a key would hide it. And once more at the end: taking the markup off can uncover one.
+  return redact(cut(withoutRefs(unquoted(plainLine(redact(noMarks(raw))))), max));
 }
 
 /**
@@ -131,7 +132,7 @@ export function readWorkName(raw: { title?: unknown; subtitle?: unknown } | null
 
 /** The two lines a run names itself with (coding-work-name.ts asks for them), at the start of what it says, and the rest of it; null when it does not. */
 export function readOwnName(text: string, redact?: (text: string) => string): { name: WorkName; rest: string } | null {
-  const said = /^\s*(?:\*\*|#+ )?Title:(?:\*\*)?[ \t]*(\S[^\n]*)(?:\n\s*(?:\*\*|#+ )?Subtitle:(?:\*\*)?[ \t]*([^\n]*))?/i.exec(text);
+  const said = /^\s*(?:\*\*|#+ )?Title(?:\*\*)?:(?:\*\*)?[ \t]*(\S[^\n]*)(?:\n\s*(?:\*\*|#+ )?Subtitle(?:\*\*)?:(?:\*\*)?[ \t]*([^\n]*))?/i.exec(text);
   const name = said ? readWorkName({ title: said[1], subtitle: said[2] }, redact) : {};
   return said && name.title ? { name, rest: text.slice(said[0].length).trim() } : null;
 }

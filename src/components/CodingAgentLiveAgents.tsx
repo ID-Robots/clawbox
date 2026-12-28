@@ -30,7 +30,6 @@ import { describeStep } from "./CodingRunTimeline";
 import { isTeamActive, type TeamView } from "./CodingTeamPage";
 import { Button, Fold, Section, State, Status } from "./kit";
 import { isBoxOwn, Job, ModelName, RunStatus, statusKey, TeamStatus, teamModelIds, workName } from "./coding/parts";
-import { workTitle } from "@/lib/task-title";
 import { aboutLeft, spell } from "./coding/model";
 
 /** A run as home reads it: the diagram's run, the team it belongs to, its place in the queue. */
@@ -192,7 +191,7 @@ export default function CodingAgentLiveAgents({ runs, teams, starts = [], now, o
     const failed = start.failedAt !== null;
     return (
       <Job
-        key={`start-${start.id}`} icon={start.kind === "team" ? "groups" : "smart_toy"} title={workTitle(start, 120) || start.projectId || start.id} sub={start.subtitle} testId={`coding-agent-live-start-${start.id}`}
+        key={`start-${start.id}`} icon={start.kind === "team" ? "groups" : "smart_toy"} title={workName(t, start)} sub={start.subtitle} testId={`coding-agent-live-start-${start.id}`}
         data={{ "data-kind": start.kind, "data-step": failed ? "failed" : start.step }}
         status={<Status tone={failed ? "bad" : "busy"}>{t(failed ? "codingAgent.start.failed" : "codingAgent.start.starting")}</Status>}
         says={failed ? <span className="co-bad" data-testid={`coding-agent-live-start-error-${start.id}`}>{start.error}</span> : stepLine(`coding-agent-live-start-step-${start.id}`, runStepWord[start.step], start.id, start.requestedAt)}

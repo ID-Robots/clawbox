@@ -12,7 +12,7 @@
  * run that never does it is named from its brief (`readableTitle`).
  */
 import { getKnownSync } from "@/lib/config-store";
-import { redactCredentialShapes } from "@/lib/incident-sanitize";
+import { redactCredentialShapes, redactQuotedCredentialValues } from "@/lib/incident-sanitize";
 import { redactForRun } from "@/lib/secret-redact";
 import { readOwnName, readWorkName, type WorkName } from "@/lib/task-title";
 
@@ -40,9 +40,12 @@ export function askPlanName(): string {
   return ` Put two more fields in the JSON object, before "tasks": "title" (up to 60 characters: what this goal changes for a person) and "subtitle" (up to 120: why, or what it is about), ${inTheirLanguage()}, in ${HOW}.`;
 }
 
+/** A name reaches notices outside the box: no key in it, nor a quoted value under a password's name. */
+const redactName = (line: string): string => redactQuotedCredentialValues(redactCredentialShapes(line));
+
 /** A name a caller or a plan sent, as it is kept. */
 export function givenWorkName(raw: { title?: unknown; subtitle?: unknown } | null | undefined): WorkName {
-  return readWorkName(raw, redactCredentialShapes);
+  return readWorkName(raw, redactName);
 }
 
 /** A continuation keeps the name of the run it continues, unless it was given one of its own. */
@@ -53,5 +56,5 @@ export function continuedWorkName(given: { title?: unknown; subtitle?: unknown }
 
 /** What a run said, read for the name it gives itself; null when there is none in it. */
 export function ownWorkName(runId: string, text: string): { name: WorkName; rest: string } | null {
-  return readOwnName(text, (line) => redactCredentialShapes(redactForRun(runId, line)));
+  return readOwnName(text, (line) => redactName(redactForRun(runId, line)));
 }

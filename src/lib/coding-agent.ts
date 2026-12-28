@@ -1920,6 +1920,8 @@ export interface CodingRun {
   /** What the run is called where a person reads it, and one line about it (coding-work-name.ts). Model text. Absent: the title is read out of `task`. */
   title?: string;
   subtitle?: string;
+  /** Asked to name itself (`askOwnName`), and has said nothing yet. On the record, so a restart of the server in between does not lose the name. */
+  nameAsked?: true;
   /** Absolute working folder. */
   directory: string;
   projectId: string | null;
@@ -5808,6 +5810,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
     id: raw.id,
     task: raw.task,
     ...readWorkName(raw),
+    ...(raw.nameAsked === true ? { nameAsked: true } : {}),
     directory: raw.directory,
     projectId: typeof raw.projectId === "string" ? raw.projectId : null,
     source: raw.source === "owner" ? "owner" : "agent",
@@ -6497,8 +6500,8 @@ interface LiveRun {
    * only the second is recorded as a harness fault (TASK-1320).
    */
   sawModelAnswer: boolean;
-  /** It was not asked for a name at this start, or has spoken since: what it says now is not one (`takeOwnName`). */
-  spoke?: boolean;
+  /** The message it named itself in, as its result may repeat it (`takeOwnName`). */
+  namedIn?: string;
   /**
    * `run.tokensUsed` when this spawn began, so the verdict above counts what
    * THIS spawn was billed. The record's bill alone would not do: a resume, an
@@ -7165,7 +7168,6 @@ function detachedState(run: CodingRun, tools: SpawnTools, lostToRestart: boolean
     // `tokensUsed` still speaks for any answer it got, so all of it counts —
     // the process being reattached is the spawn that billed it.
     sawModelAnswer: false,
-    spoke: run.progress.length > 0,
     tokensAtSpawn: 0,
     breakdownAtSpawn: { ...run.tokenBreakdown },
     sawThinking: false,
@@ -10347,13 +10349,19 @@ function pushProgress(run: CodingRun, line: string): void {
   trimProgress(run);
 }
 
-/** What a run said, less the two lines it named itself with (`askOwnName`): kept as its name where it had none. Only its first words can be that — a "Title: …" it writes later is its work — and a subtitle it was given stays. */
+/** What a run said, less the two lines it was asked to name itself with (`askOwnName`), which are kept as its name. Only its first words can be that, and its result where it repeats them: any other "Title: …" is its work. A subtitle it was given stays. */
 function takeOwnName(run: CodingRun, state: LiveRun, text: string): string {
-  const first = !state.spoke;
-  if (text.trim()) state.spoke = true;
-  const own = isBoxWrittenTask(run) ? null : ownWorkName(run.id, text);
-  if (!own || (run.title ? run.title !== own.name.title : !first)) return text;
-  Object.assign(run, own.name, run.subtitle && { subtitle: run.subtitle });
+  const said = redactForRun(run.id, text).trim();
+  if (!said) return text;
+  const asked = run.nameAsked === true;
+  delete run.nameAsked;
+  if (!asked && !(state.namedIn && said.startsWith(state.namedIn))) return text;
+  const own = ownWorkName(run.id, text);
+  if (!own) return text;
+  if (asked) {
+    state.namedIn = said;
+    Object.assign(run, own.name, run.subtitle && { subtitle: run.subtitle });
+  }
   return own.rest;
 }
 
@@ -17980,6 +17988,10 @@ function spawnRun(
   // restarts the server at it. finishRun puts the box's own window back.
   if (runsOnLocalEngine(run.provider)) raiseLlamaCppWindow(run.id, MIN_LOCAL_CODING_CONTEXT_TOKENS);
   live.set(run.id, state);
+  // Said with the first turn, not in the brief: the cached prompt every run shares stays as it is.
+  const nameNote = run.title || isBoxWrittenTask(run) ? "" : ` ${askOwnName()}`;
+  if (nameNote && stdinText == null) run.nameAsked = true;
+  else delete run.nameAsked;
   // Recorded now rather than derived at settle: by then the child object is the
   // only thing that still knows the group, and a leftover server has to be
   // reachable after `live` has forgotten the run. The UNIT is recorded for the
@@ -18038,9 +18050,6 @@ function spawnRun(
   // run hunting for a picture the assistant only meant to generate.
   // A run on a machine has neither folder (REMOTE_RUN_BRIEF): neither is named to it.
   const inputsNote = remote ? "" : runInputsNote(run);
-  // Said here, not in the brief above: the cached prompt every run shares stays as it is.
-  const nameNote = run.title || isBoxWrittenTask(run) ? "" : ` ${askOwnName()}`;
-  state.spoke = stdinText != null;
   const firstTurn = onMachine(stdinText ?? (resumeSessionId
     ? `${run.task}\n\n[ClawBox harness: this continuation is a NEW run.${remote ? "" : ` Its evidence folder is ${artifactsDir(run.id)} — save screenshots and report.md there, not in any previous run's folder. ${inputsNote}`}${nameNote}]`
     : `${run.task}\n\n[ClawBox harness: ${`${folderListing(run.directory)} ${multiFolderNote(run)}${inputsNote}`.trimEnd()}${nameNote}]`));

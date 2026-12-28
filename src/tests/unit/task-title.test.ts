@@ -51,12 +51,13 @@ describe("readableTitle, for a brief nobody named", () => {
     ["ABC-123: fix the header", "fix the header"],
     ["Merge commit a03209764 into the release", "Merge into the release"],
     ["# Paginate the inventory API\n\nDetails", "Paginate the inventory API"],
+    ["Merge fix/login-page and feat/task-12 first", "Merge and first"],
     ["TASK-9: ログイン画面を直す", "ログイン画面を直す"],
   ])("takes the numbers off and the first line that says something: %j", (brief, title) => {
     expect(readableTitle(brief, 120)).toBe(title);
   });
 
-  it.each(["Switch every file to UTF-8", "Update docs/agents/coding-agent.md and/or src/lib", "Use base colors and the main menu", "Color #a03209ff on the button", "Fix the target src/app/page.tsx"])("leaves a brief that only looks like one alone: %j", (brief) => {
+  it.each(["Switch every file to UTF-8", "Update docs/agents/coding-agent.md and/or src/lib", "Use base colors and the main menu", "Color #a03209ff on the button", "Fix the target src/app/page.tsx", "Fix/improve the login page", "Feature/bug triage board"])("leaves a brief that only looks like one alone: %j", (brief) => {
     expect(readableTitle(brief, 120)).toBe(brief);
   });
 
@@ -90,6 +91,7 @@ describe("a name that was written", () => {
   it("is read off the two lines a run opens with, and only there", () => {
     expect(readOwnName("Title: Calls ring once\nSubtitle: Never twice\n\nLooking.")).toEqual({ name: { title: "Calls ring once", subtitle: "Never twice" }, rest: "Looking." });
     expect(readOwnName("**Title:** Calls ring once\nLooking.")).toEqual({ name: { title: "Calls ring once" }, rest: "Looking." });
+    expect(readOwnName("**Title**: Calls ring once\n**Subtitle**: Never twice\n\nLooking.")).toEqual({ name: { title: "Calls ring once", subtitle: "Never twice" }, rest: "Looking." });
     expect(readOwnName("I set the page's\nTitle: Shop")).toBeNull();
   });
 
