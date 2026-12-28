@@ -10,7 +10,7 @@ import {
   type CallEvent,
   type CallStartOptions,
 } from "./engine";
-import { asksToEndCall } from "./end-request";
+import { asksToEndCall, speaksOfEndingCall } from "./end-request";
 import { LIVE_LEVEL_POLL_MS, LIVE_SPEAKING_HOLD_MS, LIVE_SPEAKING_LEVEL, voiceFinished } from "./engine-openclaw-live";
 import { askAssistant, withDeadline, type SimpleCallOptions } from "./engine-simple";
 import type { ClawboxAiLive } from "./pick";
@@ -36,6 +36,8 @@ const WORDS_MAX_MS = 3_000;
 const WORDS_RECENT_MS = 3_000;
 /** Silence this long, by the provider's own clock, ends a stretch of speech, unless it falls inside a sentence nobody else spoke into. */
 const NEW_STRETCH_MS = 1_000;
+/** After a finished stretch, how long the voice has to hand over a wish to end the call. */
+const WISH_WAIT_MS = 1_500;
 const SENTENCE_END = /[.!?…。！？]\s*$/;
 /** A short answer ("yes", "the second one") means nothing without what it answers. */
 const NEEDS_CONTEXT_CHARS = 40;
@@ -111,6 +113,8 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
 
   const runs: Run[] = [];
   let ownerHeardAt = 0;
+  /** The last words went to the assistant without a delegation; one that comes for them after all finds none. */
+  let wishTaken = false;
   /** Runs out when the owner has said nothing more: the provider sends pieces and never says which one is the last. */
   let finishedTimer: ReturnType<typeof setTimeout> | null = null;
   /** One turn per delegation, however often it is announced, and one at a time. */
@@ -162,8 +166,12 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     } else runs.push({ role, text, at: Date.now(), endMs, sent: 0 });
     emit({ t: "transcript", role, text, final: false });
     if (role !== "user") return;
+    wishTaken = false;
     if (finishedTimer) clearTimeout(finishedTimer);
-    finishedTimer = setTimeout(() => ownerFinished(runs.findLast((run) => run.role === "user")?.text ?? ""), NEW_STRETCH_MS);
+    finishedTimer = setTimeout(() => {
+      ownerFinished(runs.findLast((run) => run.role === "user")?.text ?? "");
+      if (!stopped) finishedTimer = setTimeout(takeWish, WISH_WAIT_MS);
+    }, NEW_STRETCH_MS);
   };
 
   /** The shell listens for the request to end the call in what is finished. */
@@ -200,18 +208,18 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     return takeRequest();
   };
 
-  const say = (delegationId: string, content: string) => {
-    if (stopped) return;
+  const say = (delegationId: string | null, content: string) => {
+    if (stopped || !delegationId) return;
     try {
       channel?.send(JSON.stringify({ type: "session.commentary.append", event_id: options.newId(), delegation_id: delegationId, content }));
     } catch { /* the line has just gone: its own event says so, and the answer is in the chat */ }
   };
 
-  const answer = async (delegationId: string, asked: string | null) => {
+  const answer = async (delegationId: string | null, asked: string | null) => {
     if (!call || cleared || asked === null) return;
     // Also for an owner who has hung up since: the voice has already said that it
     // is being done. Nobody waits then, and the answer is in the chat.
-    if (!asked) { say(delegationId, NOT_HEARD); return; }
+    if (!asked) { say(delegationId, wishTaken ? NO_ANSWER : NOT_HEARD); return; }
     try {
       const reply = await askAssistant(options, call.sessionKey, asked, call.signal, DELEGATION_ANSWER_MAX_MS);
       const spoken = isSentinel(reply) ? "" : speechTextFor(reply, Infinity);
@@ -225,11 +233,26 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     const { id, target } = delegation;
     if (target !== "client" || typeof id !== "string" || !id || taken.has(id)) return;
     taken.add(id);
+    const announcedAt = Date.now();
+    queue(id, () => request(announcedAt));
+  };
+
+  const queue = (id: string | null, take: () => string | null | Promise<string | null>) => {
     waiting++;
     show();
-    const announcedAt = Date.now();
-    const asked = (words = words.then(() => request(announcedAt)));
+    const asked = (words = words.then(take));
     turns = turns.then(async () => answer(id, await asked)).finally(() => { waiting--; show(); });
+  };
+
+  /**
+   * The voice can say "ending the call now" by itself and hand nothing over, and
+   * the microphone would stay on. The assistant is asked then all the same.
+   */
+  const takeWish = () => {
+    const last = runs.findLast((run) => run.role === "user");
+    if (!last || !speaksOfEndingCall(last.text.slice(last.sent))) return;
+    wishTaken = true;
+    queue(null, takeRequest);
   };
 
   const onChannelMessage = (raw: unknown) => {

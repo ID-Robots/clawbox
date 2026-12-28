@@ -400,7 +400,7 @@ it("the desktop card stays in the window when the line with the minutes makes it
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(300);
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) { return this.querySelector('[data-testid="call-time-left"]') ? 220 : 200; });
   const call: CallControls = {
-    state: { ...IDLE_CALL, phase: "listening" }, engine: "clawbox-ai-live", fullDuplex: true, sayHello: false, secondsLeft: null, failure: null,
+    state: { ...IDLE_CALL, phase: "listening" }, engine: "clawbox-ai-live", fullDuplex: true, sayHello: false, about: null, secondsLeft: null, failure: null,
     dismissFailure() {}, start() {}, hangUp() {}, hangUpIn() {}, toggleMute() {}, setMinimised() {}, interrupt() {}, outputLevel: () => 0, output: () => null,
   };
   const { rerender } = render(<CallCard call={call} name="Nova" />);

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  CallAbout,
   CallCrab,
   CallCrabButton,
   CallLastMinute,
@@ -176,6 +177,7 @@ function Card({ call, name }: CallViewProps) {
       {errorText && !live && (
         <p role="alert" data-testid="call-error" style={{ margin: "12px 0 0", fontSize: 13.5, lineHeight: 1.5 }}>{errorText}</p>
       )}
+      {live && <CallAbout call={call} style={{ marginTop: 12, fontSize: 13.5 }} />}
       {live && !call.fullDuplex && state.phase !== "connecting" && (
         <p data-testid="call-slow-mode" style={{ margin: "12px 0 0", fontSize: 12.5, lineHeight: 1.45, color: "rgba(255,255,255,0.75)" }}>
           {tr("call.slowMode", "Simple call: a little slower. Tap the crab to interrupt.")}

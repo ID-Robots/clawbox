@@ -42,7 +42,7 @@ function setup(overrides: Partial<UseCallOptions> = {}) {
   return {
     ...hook, socket, gateway, ended, options, host,
     openTab: (key: string) => { sessionKey = key; },
-    press: async () => { act(() => hook.result.current.start()); await settle(); },
+    press: async (about?: string) => { act(() => hook.result.current.start(about)); await settle(); },
   };
 }
 
@@ -648,13 +648,13 @@ describe("asked to end the call", () => {
   describe("through ClawBox AI, which sends what is said in pieces", () => {
     const piece = (role: "input" | "output", delta: string, start_ms: number) =>
       act(() => peers[0].event({ type: `session.${role}_transcript.delta`, delta, start_ms, end_ms: start_ms + 200 }));
-    async function called() {
+    async function called(about?: string) {
       vi.stubGlobal("fetch", vi.fn(async (path: string) => path.endsWith("/start")
         ? Response.json({ id: "lc_1", sdp: "v=0 answer" }, { status: 201 })
         : Response.json({ live: null })));
       const rig = lined();
       rig.rerender({ ...rig.options, engine: "clawbox-ai-live" });
-      await rig.press();
+      await rig.press(about);
       expect(rig.result.current.state.phase).toBe("listening");
       return { ...rig, asked: () => { let ends: boolean | undefined; act(() => { ends = rig.box.end(); }); return ends; } };
     }
@@ -685,6 +685,22 @@ describe("asked to end the call", () => {
       expect(rig.asked()).toBe(true);
       await pass(CALL_GOODBYE_MS + 100);
       expect(rig.result.current.state.phase).toBe("ended");
+    });
+
+    it("answered on the assistant's ring: its first turn says what the ring was about, the next one does not", async () => {
+      const rig = await called("The backup has failed twice.");
+      expect(rig.result.current.about).toBe("The backup has failed twice.");
+      const ask = async (id: string, words: string, at: number) => {
+        piece("input", words, at);
+        act(() => peers[0].event({ type: "session.delegation.created", delegation: { id, target: "client" } }));
+        await pass(1_000);
+      };
+      await ask("d1", "What did you just call me about?", 1000);
+      await ask("d2", "And how much space is left on the disk?", 9000);
+      expect(vi.mocked(rig.host.sendTurn).mock.calls.map(([turn]) => [turn.text, turn.rangAbout])).toEqual([
+        ["What did you just call me about?", "The backup has failed twice."],
+        ["And how much space is left on the disk?", undefined],
+      ]);
     });
   });
 });

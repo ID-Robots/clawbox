@@ -42,6 +42,8 @@ export const CLAWBOX_READ_ONLY_TOOLS = [
   "app_search",
   "backup_list",
   "backup_status",
+  // The owner's calls (TASK-4064): the box answers its assistant and refuses a run.
+  "call_state",
   "clawbox_ai_usage",
   "clawbox_context",
   "clawbox_health",

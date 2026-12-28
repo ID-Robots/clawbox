@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  CallAbout,
   CallCrab,
   CallCrabButton,
   CallLastMinute,
@@ -178,6 +179,7 @@ export default function CallScreen({ call, name }: CallViewProps) {
           <CallTimer state={state} style={{ fontSize: 40, fontWeight: 500, marginTop: 22, lineHeight: 1.1 }} />
           <p role="status" data-testid="call-status" style={{ margin: 0, minHeight: 24, fontSize: 17, color: "rgba(255,255,255,0.86)" }}>{status}</p>
           {timeLeft && <p data-testid="call-time-left" style={{ margin: "-6px 0 0", fontSize: 15, color: "rgba(255,255,255,0.7)" }}>{timeLeft}</p>}
+          {live && <CallAbout call={call} style={{ marginTop: 10, fontSize: 17, textAlign: "center" }} />}
           {state.phase === "error" && errorText && (
             <p role="alert" data-testid="call-error" style={{ margin: 0, fontSize: 16, lineHeight: 1.5, textAlign: "center", background: "rgba(17,24,39,0.72)", borderRadius: 14, padding: "14px 18px" }}>{errorText}</p>
           )}

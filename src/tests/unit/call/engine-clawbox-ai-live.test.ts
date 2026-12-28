@@ -449,4 +449,34 @@ describe("the wish to end the call", () => {
     await pass(1_500);
     expect(turns.map((turn) => turn.text)).toEqual(["I think you may disconnect us now."]);
   });
+
+  it("goes to the assistant also when the voice only says that it is ending the call, and once", async () => {
+    const { connect } = setup();
+    await connect();
+    heard("I think we are finished here, so you may go ahead and disconnect us.", 1000);
+    spoken("All right, ending the call now.", 2000);
+    await pass(2_400);
+    expect(turns).toEqual([]);
+    await pass(200);
+    expect(turns.map((turn) => turn.text)).toEqual(["I think we are finished here, so you may go ahead and disconnect us."]);
+    // A delegation that comes for the same words after all is no second turn, and nobody asks the owner to repeat them.
+    delegation("d1");
+    await pass(5_000);
+    expect(turns).toHaveLength(1);
+    expect(sentOnLine).toEqual([expect.objectContaining({ delegation_id: "d1", content: expect.stringContaining("in the chat") })]);
+  });
+
+  it("is not read into a goodbye, a request not to end it, or words already handed over", async () => {
+    const { connect } = setup();
+    await connect();
+    heard("Okay Mum, bye bye, see you tomorrow.", 1000);
+    await pass(4_000);
+    heard("Please don't end the call.", 9000);
+    await pass(4_000);
+    expect(turns).toEqual([]);
+    heard("You may disconnect us now.", 20_000);
+    delegation("d1");
+    await pass(10_000);
+    expect(turns).toHaveLength(1);
+  });
 });
