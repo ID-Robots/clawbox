@@ -64,14 +64,25 @@ describe("speaksOfEndingCall", () => {
     }
   });
 
+  it("does not take a no for it, in any language", () => {
+    for (const line of ["No, don't end the call.", "Do not hang up.", "Не затваряй разговора.", "Leg nicht auf.", "No cuelgue.", "Ne raccroche pas.", "Non riattaccare.", "Hang niet op.", "Lägg inte på.", "電話を切らないで。", "不要挂断电话。"]) {
+      expect(speaksOfEndingCall(line), line).toBe(false);
+    }
+  });
+
   it("does not take the end of something else for it", () => {
-    for (const line of ["", "Close the window, please.", "Stop the music.", "Finish the report.", "Затвори прозореца.", "Schließ das Fenster.", "Leg das Buch auf den Tisch.", "Close the window for us.", "Stäng dörren på vinden.", "Cierra la ventana.", "Ferme la fenêtre.", "Chiudi la finestra.", "Sluit het raam.", "Stäng fönstret.", "关闭窗户。", "Thanks.", "Bye, mum!"]) {
+    for (const line of ["", "Close the window, please.", "Stop the music.", "Finish the report.", "Затвори прозореца.", "Schließ das Fenster.", "Leg das Buch auf den Tisch.", "Close the window for us.", "Stäng dörren på vinden.", "Cierra la ventana.", "Ferme la fenêtre.", "Chiudi la finestra.", "Sluit het raam.", "Stäng fönstret.", "关闭窗户。", "Thanks.", "Bye, mum!", "Hang on a second."]) {
       expect(speaksOfEndingCall(line), line).toBe(false);
     }
   });
 });
 
 describe("saysOnlyGoodbye", () => {
+  it("is not moved by a \"hang on\" beside the goodbye", () => {
+    for (const line of ["Hang on. Bye, Mum!", "Hang on a second, bye bye!"]) expect(saysOnlyGoodbye(line), line).toBe(true);
+    expect(saysOnlyGoodbye("Hang up, bye!")).toBe(false);
+  });
+
   it("hears a goodbye without a word about ending anything, in every language", () => {
     for (const line of [
       "OK, Mum, bye-bye, see you tomorrow.", "Чао, мамо, до утре!", "Tschüss Mama, bis morgen.", "Adiós, mamá.", "Au revoir maman, à demain.",

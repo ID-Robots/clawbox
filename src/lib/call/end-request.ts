@@ -97,7 +97,7 @@ const FAREWELL_RE = new RegExp(
 );
 /** The beginnings of the words for ending a call, in any of the languages: with one of them it is the assistant's to judge. */
 const ENDING_RE = new RegExp(
-  "(?<!\\p{L})(?:end|clos|hang|disconnect|stop|finish|cut|drop|terminat|leave|затв|приключ|прек|спр|свърш|край|beend|leg|aufleg|trenn|schlie|schluss"
+  "(?<!\\p{L})(?:end|clos|hang(?! on)|disconnect|stop|finish|cut|drop|terminat|leave|затв|приключ|прек|спр|свърш|край|beend|leg|aufleg|trenn|schlie|schluss"
   + "|cuelg|colg|cort|cierr|cerr|termin|finaliz|acab|desconect|raccroch|coup|fini|fin à|ferm|arrêt|déconnect|chiud|finisc|interromp|riagg|riatt|stacc|ophang|opgehang|beëind|sluit|verbreek|afsluit"
   + "|lägg|avslut|avbryt|stäng|koppl|slut)|切|終|挂|掛|结束|結束|关|關|断|斷",
   "u",
@@ -105,17 +105,19 @@ const ENDING_RE = new RegExp(
 
 /** What such a word has to be about to mean this call, or the words that mean it by themselves. */
 const CALL_RE = new RegExp(
-  "(?<!\\p{L})(?:calls?|conversation|phone|line|hang|disconnect|разговор|обаждане|повикване|телефон|слушалка|връзка|линия"
+  "(?<!\\p{L})(?:calls?|conversation|phone|line|hang(?! on)|disconnect|разговор|обаждане|повикване|телефон|слушалка|връзка|линия"
   + "|anruf|gespräch|telefon|unterhaltung|verbindung|leitung|auf(?:legen|gelegt)|leg(?:e|en)?(?: \\p{L}+){0,3} auf$|trenn|llamada|conversaci|teléfono|comunicaci|cuelg|colg|desconect"
   + "|l'appel|cet appel|téléphon|communication|raccroch|déconnect|chiamata|conversazione|comunicazione|riagg|riatt"
   + "|gesprek|oproep|verbinding|ophang|opgehang|samtal|koppl|lägga? på(?!\\p{L})|luren)|電話|通話|会話|切|电话|通话|对话|對話|挂|掛",
   "u",
 );
 
-/** Words that ask, however they are put, for the end of this call: not "close the window". */
+const NOT_RE = /(?<!\p{L})(?:don't|do not|not|never|не|недей|недейте|nicht|kein|keine|no|nunca|ne|pas|non|niet|geen|inte)(?!\p{L})|不|別|别|ない/u;
+
+/** Words that ask, however they are put, for the end of this call: not "close the window", and not "don't end the call". */
 export function speaksOfEndingCall(words: string): boolean {
-  const said = bare(words.normalize("NFC").toLowerCase().replace(/[’‘ʼ]/g, "'"));
-  return ENDING_RE.test(said) && CALL_RE.test(said);
+  const said = bare(words.normalize("NFC").toLowerCase().replace(LEADING_NO_RE, "").replace(/[’‘ʼ]/g, "'"));
+  return ENDING_RE.test(said) && CALL_RE.test(said) && !NOT_RE.test(said);
 }
 
 /**

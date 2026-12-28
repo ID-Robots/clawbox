@@ -547,6 +547,13 @@ describe("asked to end the call", () => {
     said("assistant", "Done.");
     said("user", "Bye, mum!");
     expect(asked()).toBe(false);
+    for (const order of ["Hang on a second.", "No, don't end the call."]) {
+      said("assistant", "Shall I end the call?");
+      said("user", order);
+      said("assistant", "Sure.");
+      said("user", "Bye, mum!");
+      expect(asked(), order).toBe(false);
+    }
     said("assistant", "Shall I end the call?");
     said("user", "Not yet. How do I end a call on my phone?");
     said("assistant", "With the red button.");
