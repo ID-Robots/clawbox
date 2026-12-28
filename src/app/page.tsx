@@ -18,7 +18,8 @@ import { CodingDecisionNotice, DECISIONS_ROUTE, readDecisionNotice, type Decisio
 // same module, which draws with the decision inbox the desktop already loads.
 import ApprovalsApp, { ApprovalsBadge, useApprovalsCount } from "@/components/ApprovalsApp";
 import { OPEN_SYSTEM_SETTINGS, toastDetailForNotice } from "@/lib/notify-action";
-import { noteBoxClock } from "@/lib/box-clock";
+import { boxNowMs, noteBoxClock } from "@/lib/box-clock";
+import { MASCOT_ANSWER, MASCOT_MOVE_EVENT, MASCOT_MOVE_FRESH_MS, type MascotMove, type MascotMoveDetail } from "@/lib/mascot-move";
 import { useAutoHide } from "@/lib/use-auto-hide";
 import { useDesktopFileDrag } from "@/lib/use-desktop-file-drag";
 import { useWhatsNew } from "@/lib/use-whats-new";
@@ -39,7 +40,7 @@ import TimezoneAdopter from "@/components/TimezoneAdopter";
 import type { StoreApp } from "@/components/AppStore";
 import WebappFrame from "@/components/WebappFrame";
 import ChatPopup, { type RoleTabInstall } from "@/components/ChatPopup";
-import { onPopoutPress } from "@/components/PopoutWindow";
+import { DockedChatInsets, onPopoutPress } from "@/components/PopoutWindow";
 import { noticeLayerZIndex, PHONE_WINDOW_LAYER } from "@/lib/notice-layer";
 
 /** How long a coding run's finish card stays on the desktop before it hides itself. */
@@ -2013,6 +2014,8 @@ function ChromeDesktopInner() {
   // Reserved on the side the chat is docked to (TASK-3648).
   const chatRightInset = chatDockSide === "left" ? 0 : chatPanelInset;
   const chatLeftInset = chatDockSide === "left" ? chatPanelInset : 0;
+  // The pop-out windows' share of the same: they are opened by the chat and the apps, not from here.
+  const popoutInsets = useMemo(() => ({ left: chatLeftInset, right: chatRightInset }), [chatLeftInset, chatRightInset]);
   // The new look (TASK-3907) leaves the desktop to a docked chat: the mascot is away while the chat stands in
   // its strip, and until the saved layout says whether it does. A docked chat that is closed holds no strip.
   const mascotAway = newLook && (!prefsRead || (chatOpen && chatPanelInset > 0));
@@ -3678,6 +3681,24 @@ function ChromeDesktopInner() {
         // the prompt asks the owner-only approval route itself — so it is only
         // the word to ask NOW rather than at its slow safety poll.
         window.dispatchEvent(new Event(POWER_APPROVAL_EVENT));
+      } else if (action.type === "mascot_move" && typeof action.cmd === "string") {
+        // `ui_mascot_move`: this desktop's own mascot does it and answers at
+        // once; the tool is waiting for the word. Too old, and the tool has
+        // already said that nobody answered.
+        if (boxNowMs() - Number(action.ts) > MASCOT_MOVE_FRESH_MS) return;
+        const detail: MascotMoveDetail = { to: action.to as MascotMove };
+        window.dispatchEvent(new CustomEvent(MASCOT_MOVE_EVENT, { detail }));
+        // Nobody answered: the owner switched it off, or it is not on the page
+        // (a page narrower than 768 px, a docked chat in the new look, the egg).
+        const answer = detail.answer ?? (kv.get("clawbox-mascot-hidden") === "1" ? "hidden" : "absent");
+        void fetch("/setup-api/kv", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            key: "ui:pending-action",
+            value: JSON.stringify({ type: MASCOT_ANSWER, cmd: action.cmd, why: answer }),
+          }),
+        }).catch(() => { /* the tool then says no desktop answered */ });
       }
     };
     const poll = async () => {
@@ -4522,6 +4543,7 @@ function ChromeDesktopInner() {
   }
 
   return (
+    <DockedChatInsets value={popoutInsets}>
     <div
       ref={desktopRootRef}
       data-testid="desktop-root"
@@ -5700,6 +5722,7 @@ function ChromeDesktopInner() {
       })()}
 
     </div>
+    </DockedChatInsets>
   );
 }
 

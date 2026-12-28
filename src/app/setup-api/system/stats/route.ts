@@ -95,11 +95,23 @@ interface ProcessEntry {
 }
 
 async function readDiskUsage(): Promise<DiskMount[]> {
-  const { stdout: output } = await execFileAsync(
-    "df",
-    ["-h", "-x", "tmpfs", "-x", "devtmpfs", "-x", "squashfs"],
-    { encoding: "utf-8", timeout: 5000 },
-  );
+  let output: string;
+  let failure: unknown = null;
+  try {
+    ({ stdout: output } = await execFileAsync(
+      "df",
+      ["-h", "-x", "tmpfs", "-x", "devtmpfs", "-x", "squashfs"],
+      { encoding: "utf-8", timeout: 5000 },
+    ));
+  } catch (err) {
+    // One dead mount (a FUSE mount whose process is gone) makes df exit 1 after
+    // it printed every disk it could read, and those rows are good. A numeric
+    // code is df's own exit; a timeout (`killed`) or a missing df is a failure.
+    const { code, killed, stdout } = err as { code?: unknown; killed?: boolean; stdout?: string };
+    if (typeof code !== "number" || killed || !stdout) throw err;
+    output = stdout;
+    failure = err;
+  }
   const lines = output.trim().split("\n").slice(1); // skip header
   const result: DiskMount[] = [];
   for (const line of lines) {
@@ -111,6 +123,7 @@ async function readDiskUsage(): Promise<DiskMount[]> {
     if (mountpoint.startsWith("/sys") || mountpoint.startsWith("/proc") || mountpoint.startsWith("/dev/")) continue;
     result.push({ filesystem, size, used, avail, usePercent, mountpoint });
   }
+  if (failure && result.length === 0) throw failure;
   return result.slice(0, 8); // max 8 mounts
 }
 

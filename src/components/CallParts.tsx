@@ -5,6 +5,7 @@ import CrabWaitMark from "@/components/CrabWaitMark";
 import type { CallControls } from "@/hooks/useCall";
 import { callDurationMs, formatCallTimer, isCallLive, type CallState } from "@/lib/call/call-state";
 import type { CallErrorCode } from "@/lib/call/engine";
+import { userChatLimitSentence } from "@/lib/chat-error-text";
 import { CLAWBOX_CRAB_DATA_URI } from "@/lib/clawbox-crab-inline";
 import { useTr } from "@/lib/i18n-floor";
 
@@ -19,7 +20,7 @@ export interface CallViewProps {
 export const END_RED = "#dc2626";
 
 /** The codes the engines speak, as the catalogue's camelCase keys, with the English beside them. */
-export const CALL_ERROR_TEXTS: Record<CallErrorCode, readonly [key: string, english: string]> = {
+export const CALL_ERROR_TEXTS: Record<Exclude<CallErrorCode, "chat_limit">, readonly [key: string, english: string]> = {
   insecure: ["call.error.insecure", "Calls need a secure page. Open ClawBox through Remote Access (https) to call."],
   mic_denied: ["call.error.micDenied", "ClawBox can't use your microphone. Allow it in the browser and try again."],
   mic_lost: ["call.error.micLost", "The microphone was disconnected, so the call ended."],
@@ -35,6 +36,8 @@ export const CALL_ERROR_TEXTS: Record<CallErrorCode, readonly [key: string, engl
 export function useCallFailureText({ failure }: Pick<CallControls, "failure">): string | null {
   const tr = useTr();
   if (!failure) return null;
+  // The very sentence a typed message past the limit is refused with.
+  if (failure.code === "chat_limit") return userChatLimitSentence(failure.detail);
   const [key, english] = CALL_ERROR_TEXTS[failure.code];
   // Only `limit` names a date, and the engine that knows one hands it over as the detail.
   return tr(key, english, failure.code === "limit" ? { date: failure.detail ?? "" } : undefined);
@@ -229,12 +232,24 @@ export const CloseIcon = ({ size }: IconProps) => (
   </svg>
 );
 
+export const LaterIcon = ({ size }: IconProps) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 7v5l3.5 2" />
+  </svg>
+);
+
+/** What the assistant rang about, for as long as that call is up. */
+export function CallAbout({ call, style }: { call: Pick<CallControls, "about">; style?: React.CSSProperties }) {
+  return call.about ? <p data-testid="call-about" style={{ margin: 0, lineHeight: 1.45, overflowWrap: "anywhere", ...style }}>{call.about}</p> : null;
+}
+
 /** One round button of a call: the red End, Mute, Speaker. */
 export function CallRoundButton({ label, size, tone, pressed, showLabel, onClick, testId, children }: {
   label: string;
   size: number;
-  /** `end` red, `glass` quiet, `on` lit white, `off` white with a red sign: a microphone that is shut. */
-  tone: "end" | "glass" | "on" | "off";
+  /** `end` red, `answer` green, `glass` quiet, `on` lit white, `off` white with a red sign: a microphone that is shut. */
+  tone: "end" | "answer" | "glass" | "on" | "off";
   pressed?: boolean;
   /** The word under it, as on a phone. */
   showLabel?: boolean;
@@ -244,6 +259,8 @@ export function CallRoundButton({ label, size, tone, pressed, showLabel, onClick
 }) {
   const look = tone === "end"
     ? { background: END_RED, color: "#fff" }
+    : tone === "answer"
+      ? { background: "#15803d", color: "#fff" }
     : tone === "on"
       ? { background: "#fff", color: "#111827" }
       : tone === "off"

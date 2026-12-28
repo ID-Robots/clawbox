@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import { useT } from '@/lib/i18n'
 import { announcePetChanged } from '@/lib/pet-client'
 import { CURATED_PETS } from '@/lib/pet-curated'
-import { MASCOT_SHELF_Z_INDEX } from '@/lib/pet-layout'
+import { BLINK_EVERY_MS, MASCOT_SHELF_Z_INDEX } from '@/lib/pet-layout'
 
 // ── The fresh-box egg ──
 //
@@ -41,16 +41,17 @@ const DESKTOP_FLOOR_PX = 8
 
 
 /**
- * One long rest, then a fast six-frame bounce, forever (~4.2 s round trip).
+ * One long rest, as long as the mascot's between two blinks (TASK-4068), then a
+ * fast six-frame bounce, forever.
  *
  * Upstream's egg rests on frame 0 for a long randomised gap so it reads as
  * "occasionally stirs" rather than "constantly animating". A lone placeholder
  * has no neighbours to desynchronise from, so the same feel comes from a fixed
  * cycle — stepped by a timer, not a CSS animation: a running CSS animation has
  * the browser recalculate style 60 times a second for as long as it runs, and
- * this one runs all day for a picture that changes six times in 4.2 s.
+ * this one runs all day for a picture that changes six times in ten seconds.
  */
-const IDLE_CYCLE_MS = 4200
+const BOUNCE_FRAME_MS = 84
 
 /**
  * The sheet's shell is mid-gray, and mid-gray on the dark wallpaper reads as a
@@ -80,15 +81,15 @@ const CREME_FILTER = 'brightness(1.14) sepia(0.38) saturate(1.25) contrast(1.05)
  * while the desktop is hidden.
  */
 export const EGG_IDLE_STEPS: ReadonlyArray<readonly [frame: number, ms: number]> = [
-  [1, IDLE_CYCLE_MS * 0.02],
-  [2, IDLE_CYCLE_MS * 0.02],
-  [3, IDLE_CYCLE_MS * 0.02],
-  [4, IDLE_CYCLE_MS * 0.02],
-  [5, IDLE_CYCLE_MS * 0.02],
-  [0, IDLE_CYCLE_MS * 0.9],
+  [1, BOUNCE_FRAME_MS],
+  [2, BOUNCE_FRAME_MS],
+  [3, BOUNCE_FRAME_MS],
+  [4, BOUNCE_FRAME_MS],
+  [5, BOUNCE_FRAME_MS],
+  [0, BLINK_EVERY_MS],
 ]
 /** The first rest, before the first bounce. */
-const IDLE_FIRST_REST_MS = IDLE_CYCLE_MS * 0.85
+const IDLE_FIRST_REST_MS = 3_570
 /** The hatch: crack, crack wider, burst — the back half of the sheet the idle
  *  loop must never reach on its own. Stepped by JS state; the idle loop's own
  *  frames are EGG_IDLE_STEPS, so the "no cracked shell at rest" invariant is

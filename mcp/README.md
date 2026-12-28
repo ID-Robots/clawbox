@@ -439,7 +439,8 @@ the same way the shelf shield publishes no verdict for one.
 with no `DISPLAY`, and the desktop is the VNC Xvfb, not `:0`.
 
 ### Desktop, apps and building
-`ui_open_app` · `ui_list_apps` · `ui_notify` · `app_search`* · `app_install`* ·
+`ui_open_app` · `ui_list_apps` · `ui_notify` · `call_end` · `call_ring` ·
+`call_state` · `ui_mascot_move` · `app_search`* · `app_install`* ·
 `app_uninstall` · `webapp_create` · `webapp_update` · `code_project_init` ·
 `code_project_list` · `code_project_build` · `code_project_delete` (needs
 `confirm: true`)  &nbsp;&nbsp;*(\* OpenClaw only)*
@@ -454,6 +455,33 @@ opens the chat's "A new app for your desktop" card for the user to fill in —
 to a coding team — and the request arrives as their next message; use it when
 the user wants a new app or a change and has not said the details, instead of
 asking several questions.
+
+`call_end` ends the open voice call of the person who asks for it, never another's (TASK-4049, TASK-4077). It posts to
+`/setup-api/call/end`, which asks the one page holding the call and waits up to
+8 s for that page's word that its microphone is off: only then does the tool say
+the call has ended. No call, calls on two screens, nobody certain to have asked, or no word from the page is an
+error that names the call's End button. After nothing but a goodbye the page
+keeps its call, and the error has the assistant ask the user.
+
+`call_ring({ about, kind, topic })` rings the owner (TASK-4064): their open
+ClawBox pages show an incoming call with that one line, and Answer, Later and
+Decline. The box decides whether it rings: off by default, the kinds the owner
+allows, a daily limit, quiet hours, one ring at a time and one per matter. It
+answers at once that it is ringing, never that somebody answered; a refusal is
+an error with its reason. The line reaches the chat without the assistant,
+whatever the owner pressed. `call_state` says how things stand: `running`,
+`ringing`, `missed` or `none`, with what came of the last ring. Another user's
+chat rings nobody and hears of that user's own call only, and `call_state` is an
+error where it is not certain who asks, as in a scheduled run (TASK-4077).
+
+`ui_mascot_move({ to: "left" | "right" | "middle" | "stop" })` sends the desktop
+mascot for a walk of its own. It is a ring action (`mascot_move`) every open
+desktop hands to its mascot, and the desktop answers on the same ring
+(`mascot_moved`, `src/lib/mascot-move.ts`), so the tool says it moved only once a
+desktop did. A hidden mascot and no mascot on the page (docked chat, a page narrower
+than 768 px such as an upright phone, egg) are plain failures; no open desktop answering
+within a few seconds is one that says the move could not be confirmed. Hiding and showing stays
+`preferences_set` with `ui_mascot_hidden`.
 
 An app `webapp_create` or `code_project_build` puts on the desktop without an
 icon gets one drawn by ClawBox AI's image model when the box is linked — after

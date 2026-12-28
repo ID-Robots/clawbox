@@ -295,6 +295,17 @@ describe("a Hermes reply in a voice call", () => {
     expect(assistant.text).toBe("The lantern is green.");
     expect(assistant.audio).toBeUndefined();
   });
+
+  it("knows it was said in an open call and what closes one; the chat keeps only the words said", async () => {
+    const prompt = () => spawned.at(-1)!.args[spawned.at(-1)!.args.indexOf("-q") + 1];
+    await post({ message: "you may disconnect us", callerSpeaks: true });
+    expect(prompt()).toMatch(/^\[Said aloud .*call_end.*\]\n\nyou may disconnect us$/);
+    expect(transcript().filter((m) => m.role === "user").pop().text).toBe("you may disconnect us");
+    await post({ message: "and now?", callerSpeaks: true, rangAbout: "The backup has failed." });
+    expect(prompt()).toMatch(/^\[Said aloud .*\]\n\n\[You rang the owner.*"The backup has failed\."\. Asked what the call is about, answer from that line at once.*\]\n\nand now\?$/);
+    await post({ message: "you may disconnect us" });
+    expect(prompt()).toBe("you may disconnect us");
+  });
 });
 
 describe("a Hermes reply on a trial ClawBox (TASK-3380)", () => {
