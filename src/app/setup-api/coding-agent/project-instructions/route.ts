@@ -35,7 +35,7 @@ function answer(project: string, instructions: string): NextResponse {
 }
 
 function refusal(err: unknown): NextResponse {
-  if (err instanceof ProjectInstructionsError) return refuse(err.code === "store_unreadable" ? 500 : 400, err.code, err.message);
+  if (err instanceof ProjectInstructionsError) return refuse(err.code === "store_unreadable" ? 500 : err.code === "being_removed" ? 409 : 400, err.code, err.message);
   console.error("[coding-agent/project-instructions] the settings file could not be written:", err instanceof Error ? err.message : err);
   return refuse(500, "write_failed", "The instructions could not be saved: the ClawBox settings file could not be written. Nothing was changed.");
 }

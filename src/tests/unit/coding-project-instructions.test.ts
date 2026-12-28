@@ -440,6 +440,22 @@ describe("the store", () => {
     expect(await store.readProjectInstructions(folder("shop"))).toBe("Of the new one.");
   });
 
+  it("does not save under a name whose removal is still moving the folder: that text would go with the old one's", async () => {
+    const shop = makeProject("shop"), { beginProjectRemoval } = await import("@/lib/coding-project-removal-lock"), release = beginProjectRemoval(shop);
+    await store.setProjectInstructions(folder("shop"), "Of the old one.");
+    await store.setProjectInstructions(folder("other"), "Of another one.");
+    await store.markProjectInstructionsRemoved(folder("shop"), shop);
+    await expect(store.setProjectInstructions(folder("shop"), "Of the new one.")).rejects.toMatchObject({ code: "being_removed" });
+    // Nobody else waits for it, not even a code project of the same name.
+    await store.setProjectInstructions(code("shop"), "Of the code project.");
+    await store.setProjectInstructions(folder("other"), "Changed.");
+    fs.renameSync(shop, path.join(base, "trashed"));
+    await store.setProjectInstructions(folder("shop"), "Of the new one.");
+    await store.deleteProjectInstructions(folder("shop"));
+    release();
+    expect(await Promise.all([folder("shop"), code("shop"), folder("other")].map((one) => store.readProjectInstructions(one)))).toEqual(["Of the new one.", "Of the code project.", "Changed."]);
+  });
+
   it("forgets a removal that did not come about: the project keeps its text, also when its folder is another one later", async () => {
     const shop = makeProject("shop"), of = () => store.instructionsForRun({ directory: shop });
     const again = (n: number) => { fs.renameSync(shop, path.join(base, `replaced-${n}`)); makeProject("shop"); };

@@ -98,6 +98,18 @@ describe("a project's instructions over HTTP", () => {
     expect((await get("project=shop")).status).toBe(400);
   });
 
+  it("says that a project of that name is being removed, and saves nothing meanwhile", async () => {
+    const shop = path.join(root, "shop");
+    fs.mkdirSync(shop);
+    const { beginProjectRemoval } = await import("@/lib/coding-project-removal-lock"), release = beginProjectRemoval(shop);
+    await (await import("@/lib/project-instructions")).markProjectInstructionsRemoved({ kind: "folder", name: "shop" }, shop);
+    const res = await put({ kind: "folder", project: "shop", instructions: "x" });
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("being_removed");
+    release();
+    expect((await put({ kind: "folder", project: "shop", instructions: "x" })).status).toBe(200);
+  });
+
   it("says so when the settings file cannot be read, rather than show an empty page", async () => {
     fs.writeFileSync(configFile(), "{ not json");
     const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);

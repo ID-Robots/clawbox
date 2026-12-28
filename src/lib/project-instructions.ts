@@ -34,7 +34,7 @@ export const MAX_PROJECT_INSTRUCTIONS_CHARS = 8_000;
 const CODE_PROJECTS_DIR = path.join(DATA_DIR, "code-projects");
 
 export class ProjectInstructionsError extends Error {
-  constructor(readonly code: "invalid_project" | "too_long" | "secret" | "store_unreadable", message: string) {
+  constructor(readonly code: "invalid_project" | "too_long" | "secret" | "store_unreadable" | "being_removed", message: string) {
     super(message);
     this.name = "ProjectInstructionsError";
   }
@@ -139,7 +139,11 @@ export async function setProjectInstructions(project: { kind: unknown; name: unk
   if (redactCredentialShapes(text) !== text) {
     throw new ProjectInstructionsError("secret", "These instructions look like they hold a password or a token. Every run reads them; keep secrets in the project's secret store.");
   }
-  await change((map) => { if (text) map[keyOf(project)] = text; else delete map[keyOf(project)]; });
+  await change((map) => {
+    // Still owed after the look at what is: that removal is moving the folder, and what is kept under this name goes with it.
+    if (owed().has(keyOf(project))) throw new ProjectInstructionsError("being_removed", "A project of this name is being removed right now, so nothing was saved. Try again in a moment.");
+    if (text) map[keyOf(project)] = text; else delete map[keyOf(project)];
+  });
   return text;
 }
 
