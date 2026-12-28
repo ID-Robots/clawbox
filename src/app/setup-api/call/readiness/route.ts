@@ -38,7 +38,7 @@ export async function GET(request: Request) {
 }
 
 /** How a live call failed to connect, in words of our own making and never the provider's or the gateway's. */
-const CONNECTION_DETAIL = /^(?:timeout|peer|gateway|session\.closed|offer \d{3}(?: \(\d{3}\))?)$/;
+const CONNECTION_DETAIL = /^(?:timeout|peer|(?:no )?gateway|session\.closed|offer \d{3}(?: \(\d{3}\))?)$/;
 
 /**
  * POST /setup-api/call/readiness {why, detail?} → one line in the log: Automatic

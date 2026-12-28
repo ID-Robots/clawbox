@@ -62,9 +62,11 @@ export function liveErrorCode(message: string, status?: number): CallErrorCode {
   return "network";
 }
 
-/** A failure that may be over in a moment. Never what the provider refused (4xx, also behind the gateway's 502) or a limit. */
+/** A line that was lost or not there yet, a 5xx, a gateway that is starting. A 4xx behind the gateway's 502 is a refusal. */
+const PASSING = /^(?:|timeout|peer|(?:no )?gateway|session\.closed|offer 5\d\d(?: \(5\d\d\))?)$|not connected|disconnect|connection (?:lost|closed)|request timeout|during gateway startup|warming|initializing|transport failed/i;
+/** A failure that may be over in a moment. Whatever else the gateway or the provider said no to (a sign-in, a limit) is final. */
 export function liveMayRecover({ code, detail = "" }: { code: CallErrorCode; detail?: string }): boolean {
-  return code === "network" && !/[ (]4\d\d(?:\)|$)|limit|quota|exceeded/i.test(detail);
+  return code === "network" && PASSING.test(detail);
 }
 
 export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngine {

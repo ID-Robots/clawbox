@@ -443,6 +443,20 @@ describe("on Automatic, a live call that does not connect", () => {
     expect(call.opened()).toBe(1);
   });
 
+  it.each<[string, string, string]>([
+    ["a sign-in the gateway cannot use", "The selected ChatGPT OAuth profile is missing its account id", "error"],
+    ["a gateway that is still starting", "talk.client.create unavailable during gateway startup", "connecting"],
+    ["a line that is not back yet", "Not connected", "connecting"],
+  ])("goes by what the gateway says to the call itself: %s", async (_why, said, phase) => {
+    const call = rig();
+    call.gateway.request.mockRejectedValueOnce(new Error(said));
+    await call.press();
+    expect(call.result.current.state.phase).toBe(phase);
+    expect(liveTracks()).toHaveLength(phase === "error" ? 0 : 1);
+    await pass(1_000);
+    expect(call.opened()).toBe(phase === "error" ? 0 : 1);
+  });
+
   it("hung up between two tries: no call, microphone or session comes after it", async () => {
     answerOffer = refused(502);
     const call = rig();
