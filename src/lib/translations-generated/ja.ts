@@ -5009,6 +5009,7 @@ const table: Record<string, string> = {
   "set.health.memory": "メモリがほぼいっぱいです",
   "set.health.memoryAbout": "ボックスが遅いときの一番多い原因です。使っていないものを閉じるか、再起動してください。",
   "set.health.memoryName": "メモリ",
+  "set.health.noDisk": "ディスクを読み取れませんでした",
   "set.health.processor": "プロセッサー",
   "set.health.running": "稼働時間",
   "set.health.swap": "ディスク上の予備メモリ",

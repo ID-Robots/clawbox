@@ -57,6 +57,7 @@ The Chromium window is visible on the ClawBox desktop (accessible via the VNC vi
 | `ui_desktop_state` / `ui_desktop_arrange` | See the user's desktop, and arrange it when they ask: pin the chat left or right, float, open or close it; place, snap, minimize or close windows, two side by side; move icons, pin to the bar. Say what the tool answered |
 | `ui_list_apps` | What is on THIS desktop: the built-in apps for this harness, the apps the user installed or you built (`installed-<id>`), and on Hermes the agent skills too |
 | `ui_notify` | Show a toast notification on the ClawBox desktop |
+| `ui_mascot_move` | Walk the desktop mascot (the crab or pet) left, right or to the middle, or stop it |
 | `app_search` | Search the ClawBox App Store |
 | `app_install` | Install a skill or webapp from the Store (see Skills section above) |
 | `app_uninstall` | Uninstall a skill or webapp |

@@ -201,6 +201,7 @@ export const de: Record<string, string> = {
   "set.health.memoryAbout": "Das ist der übliche Grund für eine langsame Box. Schließen Sie, was Sie nicht brauchen, oder starten Sie sie neu.",
   "set.health.disk": "Der Speicherplatz ist fast voll",
   "set.health.diskAbout": "Löschen Sie in Dateien große Dateien, die Sie nicht mehr brauchen.",
+  "set.health.noDisk": "Die Festplatte konnte nicht gelesen werden",
   "set.health.heat": "Die Box ist heiß",
   "set.health.heatAbout": "Sie wird langsamer, um abzukühlen. Geben Sie ihr Luft: nichts darauf und Platz ringsum.",
   "set.health.processor": "Prozessor",

@@ -5009,6 +5009,7 @@ const table: Record<string, string> = {
   "set.health.memory": "Het geheugen is bijna vol",
   "set.health.memoryAbout": "Dit is de gebruikelijke reden van een trage box. Sluit wat je niet gebruikt of start hem opnieuw.",
   "set.health.memoryName": "Geheugen",
+  "set.health.noDisk": "De schijf kon niet worden gelezen",
   "set.health.processor": "Processor",
   "set.health.running": "Staat aan sinds",
   "set.health.swap": "Reservegeheugen op de schijf",

@@ -12,6 +12,12 @@ import { _resetSessionUserForTest } from "@/lib/use-session-user";
 
 const PANEL = 420;
 let mounts = 0;
+/** What the assistant had the mascot do, and the ring and the answers in between. */
+const moves: string[] = [];
+let ring: Array<Record<string, unknown>> = [];
+const answers: Array<{ key: string; value: string }> = [];
+/** The box's own KV route, where a test keeps what is written. */
+let device: ((body: { key: string; value: string }) => void) | null = null;
 let kvStore: Record<string, string> = {};
 
 let newLook = true;
@@ -28,6 +34,16 @@ vi.mock("@/components/Mascot", async () => {
   return {
     default: function MascotStub({ onTap }: { onTap?: () => void }) {
       useEffect(() => { mounts += 1; }, []);
+      useEffect(() => {
+        const onMove = (e: Event) => {
+          if (kv.get("clawbox-mascot-hidden") === "1") return;
+          const detail = (e as CustomEvent<{ to: string; answer?: string }>).detail;
+          moves.push(detail.to);
+          detail.answer = "done";
+        };
+        window.addEventListener("clawbox-mascot-move", onMove);
+        return () => window.removeEventListener("clawbox-mascot-move", onMove);
+      }, []);
       return kv.get("clawbox-mascot-hidden") === "1" ? null : <button data-mascot="crab" data-testid="mascot-stub" onClick={onTap}>crab</button>;
     },
   };
@@ -76,6 +92,10 @@ beforeEach(() => {
   prefs = { desktop_apps: ["settings", "files"] };
   prefWrites.length = 0;
   mounts = 0;
+  moves.length = 0;
+  ring = [];
+  answers.length = 0;
+  device = null;
   kvStore = {};
   letPrefsThrough = Promise.resolve();
   resetHarnessCache();
@@ -85,6 +105,13 @@ beforeEach(() => {
   Object.defineProperty(window, "innerHeight", { value: 1000, configurable: true });
   vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
     const url = String(input);
+    if (url.includes("/setup-api/kv")) {
+      if ((init?.method ?? "GET").toUpperCase() === "GET") return answer({ value: JSON.stringify(ring) });
+      const body = JSON.parse(String(init?.body)) as { key: string; value: string };
+      answers.push(body);
+      device?.(body);
+      return answer({ ok: true });
+    }
     if (url.includes("/setup-api/desktop/state")) return answer({ user: "clawbox", state: null });
     if (url.includes("/setup-api/preferences")) {
       if ((init?.method ?? "GET").toUpperCase() === "GET") { await letPrefsThrough; return answer(prefs); }
@@ -204,5 +231,65 @@ describe("the mascot and a docked chat, in the new look", () => {
     await act(async () => { await new Promise((go) => setTimeout(go, 300)); });
     expect(crab()).toBeInTheDocument();
     expect(mounts).toBe(1);
+  });
+});
+
+describe("the assistant's ui_mascot_move, on an open desktop (TASK-4068)", () => {
+  const send = (to: string, ts = Date.now()) => { ring = [{ id: `id-${to}`, ts, type: "mascot_move", to, cmd: "c1" }]; };
+  const answered = () => answers.filter((a) => a.key === "ui:pending-action").map((a) => JSON.parse(a.value));
+
+  it("hands it to the mascot and answers once it was taken", async () => {
+    send("left");
+    render(<ChromeDesktop />);
+    await screen.findByTestId("mascot-stub");
+    await waitFor(() => expect(answered()).toHaveLength(1));
+    // The ring may be read before the mascot is on the page: then it says so.
+    if (moves.length === 0) { answers.length = 0; ring = [{ ...ring[0], id: "again" }]; await waitFor(() => expect(answered()).toHaveLength(1), { timeout: 5000 }); }
+    expect(moves).toEqual(["left"]);
+    expect(answered()).toEqual([{ type: "mascot_moved", cmd: "c1", why: "done" }]);
+  });
+
+  it("keeps the answer to each of two moves it took in one poll", async () => {
+    // As /setup-api/kv does: the pending action goes on the ring, any other key holds its last value.
+    const kept: Record<string, string> = {};
+    device = ({ key, value }) => {
+      if (key === "ui:pending-action") ring = [...ring, { ...JSON.parse(value), id: `r${ring.length}`, ts: Date.now() }];
+      else kept[key] = value;
+    };
+    render(<ChromeDesktop />);
+    await screen.findByTestId("mascot-stub");
+    const ts = Date.now();
+    ring = [{ id: "a", ts, type: "mascot_move", to: "left", cmd: "first" }, { id: "b", ts, type: "mascot_move", to: "stop", cmd: "second" }];
+    await waitFor(() => expect(moves).toEqual(["left", "stop"]), { timeout: 5000 });
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    const readable = JSON.stringify([ring.filter((a) => a.type !== "mascot_move"), kept]);
+    expect(readable).toContain("first");
+    expect(readable).toContain("second");
+  });
+
+  it("answers hidden when the owner switched it off", async () => {
+    kvStore["clawbox-mascot-hidden"] = "1";
+    send("right");
+    render(<ChromeDesktop />);
+    await waitFor(() => expect(answered()).toEqual([{ type: "mascot_moved", cmd: "c1", why: "hidden" }]), { timeout: 5000 });
+    expect(moves).toEqual([]);
+  });
+
+  it("answers absent while a docked chat stands in its place", async () => {
+    await chatting();
+    fireEvent.click(screen.getByText("dock right"));
+    await waitFor(() => expect(crab()).toBeNull());
+    send("middle");
+    await waitFor(() => expect(answered()).toEqual([{ type: "mascot_moved", cmd: "c1", why: "absent" }]), { timeout: 5000 });
+    expect(moves).toEqual([]);
+  });
+
+  it("leaves one the tool has given up on", async () => {
+    send("left", Date.now() - 6_000);
+    render(<ChromeDesktop />);
+    await screen.findByTestId("mascot-stub");
+    await act(async () => { await new Promise((r) => setTimeout(r, 2500)); });
+    expect(moves).toEqual([]);
+    expect(answered()).toEqual([]);
   });
 });
