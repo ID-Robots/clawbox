@@ -19,6 +19,8 @@ import { promisify } from "util";
 const h = vi.hoisted(() => {
   const calls: string[] = [];
   const failing = new Set<string>();
+  /** What execFile rejects with, where it matters: its exit code, stdout, `killed`. */
+  const rejections: Record<string, object> = {};
   const outputs: Record<string, string> = {
     df: [
       "Filesystem      Size  Used Avail Use% Mounted on",
@@ -31,10 +33,10 @@ const h = vi.hoisted(() => {
   };
   const run = vi.fn(async (file: string) => {
     calls.push(file);
-    if (failing.has(file)) throw new Error(`${file}: boom`);
+    if (failing.has(file)) throw Object.assign(new Error(`${file}: boom`), rejections[file]);
     return { stdout: outputs[file] ?? "", stderr: "" };
   });
-  return { calls, failing, outputs, run };
+  return { calls, failing, rejections, outputs, run };
 });
 
 vi.mock("child_process", () => {
@@ -69,6 +71,7 @@ describe("GET /setup-api/system/stats spawn budget", () => {
     vi.setSystemTime(startedAt);
     h.calls.length = 0;
     h.failing.clear();
+    delete h.rejections.df;
     h.run.mockClear();
     GET = (await import("@/app/setup-api/system/stats/route")).GET;
   });
@@ -143,6 +146,34 @@ describe("GET /setup-api/system/stats spawn budget", () => {
     const body = await (await GET()).json();
     expect(countOf("df"), "past it").toBe(2);
     expect(body.storage).toHaveLength(1);
+  });
+
+  // TASK-4072: two dead AppImage mounts under /tmp ("Transport endpoint is not
+  // connected") made df exit 1 after it had printed every real disk.
+  it("keeps the disks df printed before it exited 1, for the full window", async () => {
+    h.failing.add("df");
+    h.rejections.df = { code: 1, killed: false, signal: null, stdout: h.outputs.df };
+    const disk = { filesystem: "/dev/sda1", size: "128G", used: "64G", avail: "64G", usePercent: 50, mountpoint: "/" };
+    expect((await (await GET()).json()).storage).toEqual([disk]);
+    at(4_000);
+    expect((await (await GET()).json()).storage).toEqual([disk]);
+    expect(countOf("df"), "remembered like any answer").toBe(1);
+  });
+
+  it.each([
+    ["df exits 1 with nothing printed", { code: 1, killed: false, signal: null, stdout: "" }],
+    ["df exits 1 with only its header", { code: 1, killed: false, signal: null, stdout: h.outputs.df.split("\n")[0] }],
+    ["df times out, rows printed or not", { code: null, killed: true, signal: "SIGTERM", stdout: h.outputs.df }],
+  ])("is a failure, remembered for less, when %s", async (_what, rejection) => {
+    h.failing.add("df");
+    h.rejections.df = rejection;
+    expect((await (await GET()).json()).storage).toEqual([]);
+    at(2_500);
+    expect((await (await GET()).json()).storage).toEqual([]);
+    expect(countOf("df"), "inside the failure window").toBe(1);
+    at(3_500);
+    await GET();
+    expect(countOf("df"), "past it").toBe(2);
   });
 
   it("still answers with real values, not an empty shell", async () => {

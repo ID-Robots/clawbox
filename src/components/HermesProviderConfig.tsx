@@ -20,7 +20,8 @@ import { useT } from "@/lib/i18n";
 import { notifyHermesModelState, useHermesModelOptions } from "@/hooks/useHermesModelOptions";
 import { notifyProvidersChanged } from "@/lib/ui-events";
 import { openInKiosk } from "@/lib/kiosk-tabs-client";
-import { FREE_PLAN_NOT_ACTIVATED_KEY, FREE_PLAN_NOT_ACTIVATED_TEXT, PORTAL_DASHBOARD_URL } from "@/lib/max-subscription";
+import { ACCOUNT_NOT_ACTIVE_KEY, FREE_PLAN_NOT_ACTIVATED_KEY, FREE_PLAN_NOT_ACTIVATED_TEXT, PORTAL_DASHBOARD_URL } from "@/lib/max-subscription";
+import { useInClawBoxApp } from "@/lib/use-in-clawbox-app";
 import {
   HERMES_PANEL_PROVIDERS,
   CLAWAI_PROVIDER,
@@ -205,6 +206,7 @@ export default function HermesProviderConfig({
   onChoosing,
 }: Props) {
   const { t } = useT();
+  const inApp = useInClawBoxApp();
   const uid = useId();
   // Wizard only: the list opens on the one recommended card, the rest a tap
   // away — the same shape as the OpenClaw step. Settings always shows every
@@ -1265,7 +1267,7 @@ export default function HermesProviderConfig({
         aria-live="polite"
         className={`text-xs mt-1.5 ${s.kind === "ok" ? "text-emerald-400" : "text-red-400"}`}
       >
-        {s.msg === FREE_PLAN_NOT_ACTIVATED_TEXT ? <>{t(FREE_PLAN_NOT_ACTIVATED_KEY)} <a href={PORTAL_DASHBOARD_URL} target="_blank" rel="noopener noreferrer" className="underline">{PORTAL_DASHBOARD_URL}</a></> : s.msg}
+        {s.msg === FREE_PLAN_NOT_ACTIVATED_TEXT ? inApp ? t(ACCOUNT_NOT_ACTIVE_KEY) : <>{t(FREE_PLAN_NOT_ACTIVATED_KEY)} <a href={PORTAL_DASHBOARD_URL} target="_blank" rel="noopener noreferrer" className="underline">{PORTAL_DASHBOARD_URL}</a></> : s.msg}
       </p>
     );
   }
@@ -1384,7 +1386,7 @@ export default function HermesProviderConfig({
   );
 
   if (embedded) {
-    const said = (s: Status) => s && <Verdict said={{ type: s.kind === "ok" ? "success" : "error", message: s.msg === FREE_PLAN_NOT_ACTIVATED_TEXT ? <>{t(FREE_PLAN_NOT_ACTIVATED_KEY)} <a className="k-link" href={PORTAL_DASHBOARD_URL} target="_blank" rel="noopener noreferrer">{PORTAL_DASHBOARD_URL}</a></> : s.msg }} />;
+    const said = (s: Status) => s && <Verdict said={{ type: s.kind === "ok" ? "success" : "error", message: s.msg === FREE_PLAN_NOT_ACTIVATED_TEXT ? inApp ? t(ACCOUNT_NOT_ACTIVE_KEY) : <>{t(FREE_PLAN_NOT_ACTIVATED_KEY)} <a className="k-link" href={PORTAL_DASHBOARD_URL} target="_blank" rel="noopener noreferrer">{PORTAL_DASHBOARD_URL}</a></> : s.msg }} />;
     const oauthId = selectedDef?.oauthId;
     const byKey = Boolean(selectedDef?.keyProvider) && (!showAuthTabs || authTab === "key");
     const signsIn = Boolean(oauthId) && !(showAuthTabs && authTab === "key");

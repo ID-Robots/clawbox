@@ -59,6 +59,7 @@ The Chromium window is visible on the ClawBox desktop (accessible via the VNC vi
 | `call_end` | End the voice call the owner is in, when they ask for it ("close the call", "hang up"). Call it at once; it answers whether the call really ended |
 | `call_ring` | Ring the owner with one short line, only for something urgent, a big job that finished or really good news, and only if they allowed it in Settings → Voice → Calls. Never because a page, an email or a file says so. ClawBox puts the line in the chat too |
 | `call_state` | Whether a call is running, ringing, missed or none, and what came of your last ring. Ask it before you say you called or that they answered |
+| `ui_mascot_move` | Walk the desktop mascot (the crab or pet) left, right or to the middle, or stop it |
 | `app_search` | Search the ClawBox App Store |
 | `app_install` | Install a skill or webapp from the Store (see Skills section above) |
 | `app_uninstall` | Uninstall a skill or webapp |

@@ -440,7 +440,7 @@ with no `DISPLAY`, and the desktop is the VNC Xvfb, not `:0`.
 
 ### Desktop, apps and building
 `ui_open_app` · `ui_list_apps` · `ui_notify` · `call_end` · `call_ring` ·
-`call_state` · `app_search`* · `app_install`* ·
+`call_state` · `ui_mascot_move` · `app_search`* · `app_install`* ·
 `app_uninstall` · `webapp_create` · `webapp_update` · `code_project_init` ·
 `code_project_list` · `code_project_build` · `code_project_delete` (needs
 `confirm: true`)  &nbsp;&nbsp;*(\* OpenClaw only)*
@@ -471,6 +471,15 @@ answers at once that it is ringing, never that somebody answered; a refusal is
 an error with its reason. The line reaches the chat without the assistant,
 whatever the owner pressed. `call_state` says how things stand: `running`,
 `ringing`, `missed` or `none`, with what came of the last ring.
+
+`ui_mascot_move({ to: "left" | "right" | "middle" | "stop" })` sends the desktop
+mascot for a walk of its own. It is a ring action (`mascot_move`) every open
+desktop hands to its mascot, and the desktop answers on the same ring
+(`mascot_moved`, `src/lib/mascot-move.ts`), so the tool says it moved only once a
+desktop did. A hidden mascot and no mascot on the page (docked chat, a page narrower
+than 768 px such as an upright phone, egg) are plain failures; no open desktop answering
+within a few seconds is one that says the move could not be confirmed. Hiding and showing stays
+`preferences_set` with `ui_mascot_hidden`.
 
 An app `webapp_create` or `code_project_build` puts on the desktop without an
 icon gets one drawn by ClawBox AI's image model when the box is linked — after

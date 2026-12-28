@@ -153,6 +153,8 @@ export interface RunAcceptance {
   outside: AcceptanceOutside[];
   /** The latest checker's run id. */
   checkerRunId: string | null;
+  /** That checker's answer was passed over unread after a restart: nothing is merged on it. Here, not only on the checker's record, which the owner's Clear removes. */
+  checkerUnread?: boolean;
   checkedAt: number | null;
   /** Why it was not checked, what the round hook said, why a draft was not taken. */
   note: string | null;
@@ -372,7 +374,7 @@ export function parseRunAcceptance(raw: unknown): RunAcceptance | null {
   const checkout = parseCheckout(value.checkout);
   if (chain === undefined || checkout === undefined) return null;
   const draftTurn = value.draftTurn === "pending" || value.draftTurn === "running" ? value.draftTurn : null;
-  return { minFiles, given: value.given, checks, state, results, rounds, fixRounds, drafts, outside, checkerRunId, checkedAt, note, chain, checkout, ...(draftTurn ? { draftTurn } : {}) };
+  return { minFiles, given: value.given, checks, state, results, rounds, fixRounds, drafts, outside, checkerRunId, checkedAt, note, chain, checkout, ...(value.checkerUnread === true ? { checkerUnread: true } : {}), ...(draftTurn ? { draftTurn } : {}) };
 }
 
 /** One change outside the list, as the record keeps it: one line each, bounded. */

@@ -201,6 +201,7 @@ export const fr: Record<string, string> = {
   "set.health.memoryAbout": "C'est la cause habituelle d'une box lente. Fermez ce que vous n'utilisez pas ou redémarrez-la.",
   "set.health.disk": "Le disque est presque plein",
   "set.health.diskAbout": "Supprimez dans Fichiers les gros fichiers dont vous n'avez plus besoin.",
+  "set.health.noDisk": "Le disque n'a pas pu être lu",
   "set.health.heat": "La box est chaude",
   "set.health.heatAbout": "Elle ralentit pour refroidir. Donnez-lui de l'air : rien dessus et de la place autour.",
   "set.health.processor": "Processeur",
@@ -923,4 +924,9 @@ export const fr: Record<string, string> = {
   "codingAgent.stepEndedLeftovers": "A terminé ce qu'elle avait laissé tourner",
   "codingAgent.stepOwnerEndedLeftovers": "Vous avez terminé ce qu'elle avait laissé tourner",
   "codingAgent.stepDropped": "{count} étapes précédentes ne sont pas gardées",
+  "inApp.accountNotActive": "Ce compte ClawBox AI n'est pas encore actif et ne peut pas être utilisé sur cette box.",
+  "inApp.planEnded": "Les sauvegardes ClawKeep et Remote Desktop sont verrouillées, mais votre ClawBox continue de fonctionner avec le modèle local.",
+  "inApp.backupNoSpace": "Votre espace ClawKeep est plein. Supprimez quelques copies pour faire de la place.",
+  "inApp.backupNoRoomFor": "Cette sauvegarde nécessite {needed}, mais seuls {free} sont libres sur vos {quota} : rien n'a été envoyé. Des copies au-delà du nombre que vous conservez ont peut-être été supprimées ; les plus récentes et les copies protégées restent. Supprimez les copies dont vous n'avez plus besoin, puis réessayez.",
+  "inApp.backupTooLarge": "Cette sauvegarde fait {needed}, plus que ce que contient tout votre forfait ({quota}). Rien n'a été envoyé et vos copies précédentes sont intactes. Supprimer des copies n'aide pas dans ce cas.",
 };
