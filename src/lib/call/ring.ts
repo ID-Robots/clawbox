@@ -134,6 +134,11 @@ async function settledLog(): Promise<Ring[]> {
   return log;
 }
 
+/** At the start of the server: a ring of the run before has no timer any more, and its text may still be due. By then any such ring is over. */
+export function armRingsLeftBehind(): void {
+  setTimeout(() => void settledLog().catch(() => { /* the next reader does it */ }), RING_MS + 250).unref?.();
+}
+
 const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
 
 interface Asked { about: string; topic: string; kind: RingKind }
@@ -187,8 +192,8 @@ const OUTCOME: Record<RingReply, RingOutcome> = { answer: "answered", later: "la
 export async function settleRing(id: string, reply: RingReply, by: string): Promise<{ about: string } | null> {
   const ring = await update(id, (held) => {
     const its = held.outcome === "answered" && held.by === by;
-    // The same page's Answer again: it did not hear the box's yes to the first.
-    if (its && reply === "answer") return held;
+    // The same page's Answer again: it did not hear the box's yes to the first. Not into a call started since.
+    if (its && reply === "answer") return callIsUp() ? null : held;
     const allowed = reply === "failed" ? its : !isOver(held) && !(reply === "answer" && callIsUp());
     return allowed ? { ...held, outcome: OUTCOME[reply], overAt: Date.now(), by } : null;
   });

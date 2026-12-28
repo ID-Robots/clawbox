@@ -23,7 +23,7 @@ import { GET as SETTINGS, POST as SAVE } from "@/app/setup-api/call/ring/setting
 import { GET as STATE } from "@/app/setup-api/call/state/route";
 import { callOver, holdCall, resetOpenCalls } from "@/lib/call/open-calls";
 import { spokenTurnFacts } from "@/lib/call/engine";
-import { RING_MS } from "@/lib/call/ring";
+import { armRingsLeftBehind, RING_MS } from "@/lib/call/ring";
 import { DEFAULT_RING_SETTINGS, inQuietHours, type RingSettings } from "@/lib/call/ring-rules";
 
 const SITE = { host: "box.example", origin: "https://box.example" };
@@ -151,6 +151,16 @@ describe("whether the assistant may ring", () => {
     expect(await state()).toMatchObject({ last: { outcome: "missed", inChat: true } });
   });
 
+  it("stops on every screen when the owner switches calls off while it rings, and the text still reaches the chat", async () => {
+    allow();
+    await ring();
+    expect(await ringing()).not.toBeNull();
+    allow({ enabled: false });
+    expect(await ringing()).toBeNull();
+    await pass(RING_MS + 1_000);
+    expect(inject).toHaveBeenCalledTimes(1);
+  });
+
   it("two asked for at once ring once", async () => {
     allow();
     const both = await Promise.all([ring(), ring({ topic: "disk", about: "The disk is full." })]);
@@ -180,6 +190,9 @@ describe("what comes of it", () => {
     expect(await reply(id, "answer")).toEqual({ status: 200, about: BACKUP.about });
     await pass();
     expect(await state()).toMatchObject({ last: { outcome: "answered" } });
+    // Not into a call that was started since.
+    void holdCall("call-laptop-1", "main", new AbortController().signal);
+    expect(await reply(id, "answer")).toMatchObject({ status: 409 });
     expect(inject).toHaveBeenCalledTimes(1);
   });
 
@@ -224,6 +237,16 @@ describe("what comes of it", () => {
     await pass(130_000);
     expect(inject).toHaveBeenCalledTimes(3);
     expect(await state()).toMatchObject({ last: { inChat: true } });
+  });
+
+  it("after a restart of the box the text still reaches the chat, with nobody asking", async () => {
+    await ringId();
+    // The timers of the run before are gone.
+    vi.clearAllTimers();
+    armRingsLeftBehind();
+    await pass(RING_MS + 1_000);
+    expect(inject.mock.calls).toEqual([["chat.inject", null, { message: BACKUP.about }]]);
+    expect(await state()).toMatchObject({ state: "missed", last: { inChat: true } });
   });
 
   it("tries again when nothing was sent, because the box did not know where to", async () => {
