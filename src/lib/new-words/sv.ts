@@ -201,6 +201,7 @@ export const sv: Record<string, string> = {
   "set.health.memoryAbout": "Det är den vanligaste orsaken till en långsam box. Stäng det du inte använder eller starta om den.",
   "set.health.disk": "Disken är nästan full",
   "set.health.diskAbout": "Ta bort stora filer som du inte behöver längre, i Filer.",
+  "set.health.noDisk": "Disken kunde inte läsas",
   "set.health.heat": "Boxen är varm",
   "set.health.heatAbout": "Den saktar ner för att svalna. Ge den luft: inget ovanpå och utrymme runt om.",
   "set.health.processor": "Processor",

@@ -5009,6 +5009,7 @@ const table: Record<string, string> = {
   "set.health.memory": "Der Arbeitsspeicher ist fast voll",
   "set.health.memoryAbout": "Das ist der übliche Grund für eine langsame Box. Schließen Sie, was Sie nicht brauchen, oder starten Sie sie neu.",
   "set.health.memoryName": "Arbeitsspeicher",
+  "set.health.noDisk": "Die Festplatte konnte nicht gelesen werden",
   "set.health.processor": "Prozessor",
   "set.health.running": "Läuft seit",
   "set.health.swap": "Reservespeicher auf der Festplatte",

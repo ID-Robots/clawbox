@@ -5009,6 +5009,7 @@ const table: Record<string, string> = {
   "set.health.memory": "La memoria está casi llena",
   "set.health.memoryAbout": "Es el motivo habitual de una caja lenta. Cierra lo que no uses o reiníciala.",
   "set.health.memoryName": "Memoria",
+  "set.health.noDisk": "No se pudo leer el disco",
   "set.health.processor": "Procesador",
   "set.health.running": "Encendida desde hace",
   "set.health.swap": "Memoria de reserva en el disco",

@@ -5009,6 +5009,7 @@ const table: Record<string, string> = {
   "set.health.memory": "Memory is nearly full",
   "set.health.memoryAbout": "This is the usual reason for a slow box. Close what you do not use, or restart it.",
   "set.health.memoryName": "Memory",
+  "set.health.noDisk": "The disk could not be read",
   "set.health.processor": "Processor",
   "set.health.running": "Running for",
   "set.health.swap": "Spare memory on disk",

@@ -5009,6 +5009,7 @@ const table: Record<string, string> = {
   "set.health.memory": "Minnet är nästan fullt",
   "set.health.memoryAbout": "Det är den vanligaste orsaken till en långsam box. Stäng det du inte använder eller starta om den.",
   "set.health.memoryName": "Minne",
+  "set.health.noDisk": "Disken kunde inte läsas",
   "set.health.processor": "Processor",
   "set.health.running": "Har varit på i",
   "set.health.swap": "Reservminne på disken",
