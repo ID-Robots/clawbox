@@ -4384,7 +4384,9 @@ function ChromeDesktopInner() {
         // A drop lands in FRONT of the icon it is let go over: going forward,
         // that is one cell short of the cell that was named.
         if (slotIndex(to, iconGeometry) > slotIndex(iconLayout[id], iconGeometry)) to[iconGeometry.flow === "column" ? "row" : "col"] += 1;
-        setIconPositions((prev) => moveIcon(id, to, allIconIds, prev, iconGeometry, iconCanonicalOrder));
+        const moved = (positions: IconLayout) => moveIcon(id, to, allIconIds, positions, iconGeometry, iconCanonicalOrder);
+        setIconPositions(moved);
+        return !layoutsEqual(iconLayout, layoutIcons(allIconIds, moved(iconPositions), iconGeometry, iconCanonicalOrder));
       },
       addIcon: handleAddToDesktop,
       removeIcon: handleRemoveFromDesktop,

@@ -23,7 +23,7 @@ export const LINE_HOLD_MS = 20_000;
 export const LINE_GRACE_MS = 5_000;
 /** A page in a background tab only says so, on timers a browser slows down to one a minute. */
 export const HIDDEN_GRACE_MS = 75_000;
-/** The page's own waits (an app that is still arriving, a window that settles) end before this. */
+/** A page that has not said by then what became of a command is not known to have done it (SETTLE_MS in desktop-hands.ts). */
 export const ANSWER_WAIT_MS = 9_000;
 /** A few people with a few screens each; more is a page gone wrong. */
 const MAX_DESKS = 24;

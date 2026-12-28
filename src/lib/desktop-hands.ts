@@ -57,7 +57,8 @@ export interface DeskControls {
   showChatWindow: (session: string) => void;
   closeChatWindow: (session: string) => void;
   icons: { id: string; appId: string; name: string; row: number; col: number }[];
-  moveIcon: (id: string, slot: { row: number; col: number }) => void;
+  /** False when that leaves it where it stands: icons keep no gaps. */
+  moveIcon: (id: string, slot: { row: number; col: number }) => boolean;
   addIcon: (appId: string) => void;
   /** By the icon's id. */
   removeIcon: (id: string) => void;
@@ -75,8 +76,12 @@ export interface DeskControls {
   backSettled: () => boolean;
 }
 
-/** How long the page may take to draw what was asked. */
-const SETTLE_MS = 1_500;
+/**
+ * How long the page may take to draw what was asked: longer than the box waits
+ * for the answer (ANSWER_WAIT_MS). A page slower than that is "not known" to
+ * the assistant, never "did not move" about a window that then moves.
+ */
+const SETTLE_MS = 10_000;
 /** An app the box has only just been given reaches the page with the notice ring's next read. */
 const NEW_APP_MS = 3_500;
 /** A chat that has just been opened, or is reconnecting, has no tab to give yet. */
@@ -747,11 +752,11 @@ async function moveIcon(command: DesktopCommand, read: () => DeskControls): Prom
   if (!place) throw new Refusal("bad_request", "Say where the icon should go: a word such as \"top left\", or column,row.");
   const slot = slotFor(place, icon, read().icons);
   if (slot.col === icon.col && slot.row === icon.row) return `${icon.name} was already there, in ${iconNow(icon)}.`;
-  read().moveIcon(icon.id, slot);
-  const now = () => read().icons.find((one) => one.id === icon.id);
-  if (!await until(() => { const at = now(); return !!at && (at.row !== icon.row || at.col !== icon.col); })) {
+  if (!read().moveIcon(icon.id, slot)) {
     return `${icon.name} stays in ${iconNow(icon)}: icons stand one after another without gaps, and that is the nearest place to the one asked for.`;
   }
+  const now = () => read().icons.find((one) => one.id === icon.id);
+  if (!await until(() => { const at = now(); return !!at && (at.row !== icon.row || at.col !== icon.col); })) throw new Refusal("not_possible", `${icon.name} did not move.`);
   return `${icon.name} is now in ${iconNow(now() ?? icon)}. The other icons closed up around it: they leave no gaps.`;
 }
 

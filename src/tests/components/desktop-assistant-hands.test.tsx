@@ -3,7 +3,8 @@ import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-ut
 import ChromeDesktop from "@/app/page";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { ARRANGE_ACTIONS, type DesktopAction, type DesktopCommand, type DesktopLook } from "@/lib/desktop-command";
-import { askDesktop, holdLine, resetDesktopLines, type LineHello } from "@/lib/desktop-line";
+import { runDesktopCommand, type DeskControls } from "@/lib/desktop-hands";
+import { ANSWER_WAIT_MS, askDesktop, holdLine, resetDesktopLines, type LineHello } from "@/lib/desktop-line";
 import { setDeskScreens } from "@/lib/desktop-screens";
 import { snapshotDesktop, type DesktopState } from "@/lib/desktop-state";
 import { resetMobileBackForTests } from "@/lib/mobile-back";
@@ -423,6 +424,34 @@ describe("a web app's window, from the assistant", () => {
   });
 });
 
+describe("a slow page", () => {
+  it("is never said not to have done what it then does", async () => {
+    vi.useFakeTimers();
+    try {
+      /** A desktop that draws a maximized window only after `ms`. */
+      const maximize = (ms: number) => {
+        const files = { id: "files-1", appId: "files", title: "Files", zIndex: 1, minimized: false };
+        const desk = {
+          layout: "desktop", insets: { left: 0, right: 0 }, apps: [], windows: [files], chatWindows: [], backSettled: () => true, showWindow: () => {},
+          askWindow: () => { setTimeout(() => { desk.windows = [{ ...files, maximized: true, askDone: 1 }]; }, ms); return 1; },
+        } as unknown as DeskControls;
+        let said: string | undefined;
+        void runDesktopCommand({ action: "window_maximize", target: "files" }, () => desk).then((result) => { said = result.ok ? result.did : result.message; });
+        return () => said;
+      };
+      const slow = maximize(4_000);
+      await vi.advanceTimersByTimeAsync(4_100);
+      expect(slow()).toContain("Files is maximized");
+      // Slower than the box waits, it has told the assistant "not known" by itself: no other word may come first.
+      const stuck = maximize(ANSWER_WAIT_MS + 500);
+      await vi.advanceTimersByTimeAsync(ANSWER_WAIT_MS);
+      expect(stuck()).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("a refusal", () => {
   // Every action, each with a place, a size and a monitor no desktop has.
   it("leaves the desktop as it was: every argument is read before anything moves", async () => {
@@ -480,6 +509,7 @@ describe("icons, the bar and the menu, from the assistant", () => {
     // A cell past the last icon is the end: there are no gaps to stand in.
     await did({ action: "icon_move", target: last, place: "9,9" });
     expect((await order()).indexOf(last)).toBe(before.length - 1);
+    expect(await did({ action: "icon_move", target: last, place: "9,9" })).toContain("stays in");
 
     expect(await did({ action: "icon_remove", target: last })).toContain("off the desktop");
     expect(await order()).not.toContain(last);
