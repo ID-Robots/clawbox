@@ -456,6 +456,73 @@ describe("a call engine chosen on a page this one has not heard from", () => {
   });
 });
 
+// TASK-4079.
+describe("on Automatic, a live check that said no at the press", () => {
+  const SIMPLE = { engine: "simple" as const, available: { "openclaw-live": false, simple: true } };
+  const reads = () => doFetch.mock.calls.filter(([url, init]) => String(url).includes("/call/readiness?") && !init?.method).length;
+  const told = () => doFetch.mock.calls.filter(([url, init]) => String(url).endsWith("/call/readiness") && init?.method === "POST").map(([, init]) => JSON.parse(String(init.body)));
+  const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const status = () => screen.getByTestId("call-status").textContent;
+  /** The box's answer at the press, on a page whose button says Simple. */
+  async function press(answer: Partial<CallReadiness>) {
+    vi.useFakeTimers();
+    readiness = SIMPLE;
+    const chat = mountChat();
+    await pass(0);
+    readiness = answer;
+    doFetch.mockClear();
+    fireEvent.click(screen.getByTestId("chat-call"));
+    await pass(0);
+    return chat;
+  }
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each(["gateway_unreachable", "gateway_refused", "sign_in_loading", "gateway_pending"] as const)("(%s) is asked again, and the live call is used when it recovers", async (liveMissing) => {
+    const chat = await press({ ...SIMPLE, liveMissing, ...(liveMissing === "gateway_pending" ? { engine: null, pending: true } : {}) });
+    expect(screen.getByTestId("call-card").dataset.phase).toBe("connecting");
+    readiness = {};
+    await pass(1_000);
+    expect(status()).toBe("Say hello");
+    expect(chat.gateway.of("talk.client.create")).toHaveLength(1);
+    expect(told()).toEqual([]);
+  });
+
+  it("that never recovers is a simple call within ten seconds, with one line for the log", async () => {
+    const chat = await press({ ...SIMPLE, liveMissing: "gateway_unreachable" });
+    await pass(8_000);
+    expect(screen.getByTestId("call-card").dataset.phase).toBe("connecting");
+    await pass(2_000);
+    expect(status()).toBe("Listening");
+    expect(chat.gateway.of("talk.client.create")).toHaveLength(0);
+    expect(told()).toEqual([{ why: "gateway_unreachable" }]);
+  });
+
+  it.each<[string, Partial<CallReadiness>, unknown[]]>([
+    ["no ChatGPT sign-in", { liveMissing: "no_chatgpt" }, [{ why: "no_chatgpt" }]],
+    ["the local-only lock", { liveMissing: "cloud_ai_locked" }, [{ why: "cloud_ai_locked" }]],
+    ["Hermes", { liveSupported: false }, []],
+    ["Simple chosen by name", { preference: "simple" }, []],
+  ])("for good (%s) is asked once and the simple call starts at once", async (_why, answer, lines) => {
+    await press({ ...SIMPLE, ...answer });
+    expect(status()).toBe("Listening");
+    expect(reads()).toBe(1);
+    expect(told()).toEqual(lines);
+  });
+
+  it("hung up while it is asked again: nothing more is asked, and no call comes after", async () => {
+    const chat = await press({ ...SIMPLE, liveMissing: "gateway_unreachable" });
+    fireEvent.click(screen.getByTestId("call-end"));
+    expect(mics.flatMap((mic) => mic.tracks).every((track) => track.readyState === "ended")).toBe(true);
+    readiness = {};
+    await pass(15_000);
+    expect(reads()).toBe(1);
+    expect(mics).toHaveLength(1);
+    expect(chat.gateway.of("talk.client.create")).toHaveLength(0);
+    expect(screen.queryByTestId("call-card")).toBeNull();
+    expect(told()).toEqual([]);
+  });
+});
+
 describe("the conversation during a call", () => {
   it("cleared by another window: what is said late is refused, and the call ends", async () => {
     readiness = { engine: "simple", clears: 3 };

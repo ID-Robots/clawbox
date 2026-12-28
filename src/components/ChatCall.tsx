@@ -7,9 +7,11 @@ import { PhoneIcon } from "@/components/CallParts";
 import CallScreen from "@/components/CallScreen";
 import { useCall, type CallHost } from "@/hooks/useCall";
 import { askCallReadiness, useCallReadiness } from "@/hooks/useCallReadiness";
+import { CALL_LIVE_AGAIN_EVERY_MS, CALL_LIVE_AGAIN_MS } from "@/lib/call/call-state";
 import { callLinesFromHistory, type CallLine, type EndedCall } from "@/lib/call/ended-call";
 import { DEFAULT_CALL_VOICE } from "@/lib/call/engine";
 import { holdCallLine } from "@/lib/call/hold-line";
+import { liveMayReturn, type CallReadiness } from "@/lib/call/pick";
 import { readCaptureAvailability } from "@/lib/chat-voice-input";
 import type { ChatMessage } from "@/lib/chat-history-cache";
 import type { HarnessAdapter, TurnRequest } from "@/lib/harness/transport";
@@ -100,6 +102,8 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
   const canCall = useSyncExternalStore(noSubscription, readCanCall, () => false);
   const phone = useSyncExternalStore(subscribePhone, readPhone, () => false);
   const readiness = useCallReadiness({ enabled: isOwner && ready && canCall, sessionKey: activeKey });
+  const readinessRef = useRef(readiness);
+  useLayoutEffect(() => { readinessRef.current = readiness; });
   /** With the name the call was placed to: another tab may belong to another assistant. */
   const [ended, setEnded] = useState<(EndedCall & { name: string })[]>([]);
   const [called, setCalled] = useState("ClawBox");
@@ -119,17 +123,38 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
       const result = await optionsRef.current.adapter.sendTurn({ text, attachments: [], idempotencyKey, sessionKey, ownRun: true, callerSpeaks: true, clears, ...picks });
       return result.acknowledgedOnly ? { acknowledged: true } : { acknowledged: false, text: result.text };
     },
-    engineNow: async (sessionKey) => {
-      const stop = new AbortController();
-      const timer = setTimeout(() => stop.abort(), ENGINE_NOW_MS);
-      try {
-        const now = await askCallReadiness(sessionKey, { signal: stop.signal });
+    engineNow: async (sessionKey, { engine: onButton, signal }) => {
+      const until = Date.now() + CALL_LIVE_AGAIN_MS;
+      let now: CallReadiness | null = null;
+      for (;;) {
+        const stop = new AbortController();
+        const timer = setTimeout(() => stop.abort(), now ? Math.min(ENGINE_NOW_MS, until - Date.now()) : ENGINE_NOW_MS);
+        const hungUp = () => stop.abort();
+        signal.addEventListener("abort", hungUp, { once: true });
+        now = (await askCallReadiness(sessionKey, { signal: stop.signal })) ?? now;
+        clearTimeout(timer);
+        signal.removeEventListener("abort", hungUp);
         if (!now) return null;
-        if (!now.engine && now.reason) return { refused: now.reason };
-        // Still asking its gateway: an engine chosen by name is the one to try.
-        const engine = now.engine ?? (now.preference === "auto" ? undefined : now.preference);
-        return { engine, voice: now.voice, clears: now.clears };
-      } finally { clearTimeout(timer); }
+        // Automatic, about to place a simple call for a reason that may pass: the box is asked again first.
+        const again = liveMayReturn(now.liveMissing) && (now.engine ?? onButton) !== "openclaw-live";
+        if (!again || Date.now() + CALL_LIVE_AGAIN_EVERY_MS >= until) break;
+        await new Promise((resolve) => { setTimeout(resolve, CALL_LIVE_AGAIN_EVERY_MS); });
+        if (signal.aborted) return null;
+      }
+      if (!now.engine && now.reason) return { refused: now.reason };
+      // Still asking its gateway: an engine chosen by name is the one to try.
+      const engine = now.engine ?? (now.preference === "auto" ? undefined : now.preference);
+      return {
+        engine, voice: now.voice, clears: now.clears, missing: now.liveMissing,
+        ...(now.preference === "auto" ? { automatic: { simple: now.available.simple } } : {}),
+      };
+    },
+    simpleInstead: (why, detail) => {
+      // The box did not say: worth a line only where the button's own answer was Automatic without its live call.
+      if (why === "no_answer" && !readinessRef.current?.liveMissing) return;
+      void fetch("/setup-api/call/readiness", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ why, detail }),
+      }).catch(() => { /* only a line in the log */ });
     },
     holdLine: holdCallLine,
     // Only the conversation on screen is read again; another one is read when it is opened.

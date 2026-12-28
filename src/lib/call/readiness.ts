@@ -1,16 +1,17 @@
 import { isCloudAiLocked } from "@/lib/ai-cloud-lock";
 import { getActiveHarness } from "@/lib/harness";
+import { hasChatgptOauthProfile } from "@/lib/chatgpt-subscription";
 import { hasClawaiToken } from "@/lib/harness/credentials";
 import { transcriptClears } from "@/lib/harness/transcript-store";
 import { hermesSpeaksReplies } from "@/lib/hermes-tts";
-import { openclawIsAbsent } from "@/lib/openclaw-config";
+import { openclawIsAbsent, readConfig } from "@/lib/openclaw-config";
 import { GatewayRpcError, gatewayWsCall } from "@/lib/openclaw-gateway-ws";
 import { readSttEndpoint } from "@/lib/stt-endpoint";
 import { localSttInstalled } from "@/lib/stt-local";
 import { probeBox } from "@/lib/voice-box";
 import { buildVoiceOutputStatus, DEFAULT_VOICE_STATE } from "@/lib/voice-output";
 import { CALL_LIVE_MODEL, CALL_LIVE_PROVIDER } from "./engine";
-import { liveStateFromCatalog, pickCallEngine, type CallLiveState, type CallReadiness } from "./pick";
+import { liveStateFromCatalog, pickCallEngine, type CallLiveMissing, type CallLiveState, type CallReadiness } from "./pick";
 import { readCallSettings } from "./settings";
 
 /**
@@ -24,18 +25,19 @@ import { readCallSettings } from "./settings";
  */
 
 export const CALL_READINESS_TTL_MS = 60_000;
-/** A gateway that failed to answer is asked again sooner. */
-const FAILURE_TTL_MS = 10_000;
+/** A failure is no answer to keep: a call being placed asks again a second later. */
+const FAILURE_TTL_MS = 1_000;
 /** An answer this old is still better than no button while the new one loads. */
 const STALE_MS = 10 * 60_000;
 const CATALOG_TIMEOUT_MS = 120_000;
 /** How long one request waits for the gateway before it answers `pending`. */
 export const CALL_READINESS_WAIT_MS = 4_000;
-const WARMING_RETRY_MS = 5_000;
+const WARMING_RETRY_MS = 1_000;
 const MAX_KEPT = 50;
 
 interface LiveFacts {
   live: Exclude<CallLiveState, "pending">;
+  missing?: CallLiveMissing;
   assistantName: string | null;
 }
 
@@ -73,12 +75,49 @@ async function readCatalog(sessionKey: string): Promise<unknown> {
         continue;
       }
       // Just started: it says so and asks to be asked again.
-      if (/warming/i.test(err.message) && Date.now() + WARMING_RETRY_MS < deadline) {
+      if (/warming|initializing/i.test(err.message) && Date.now() + WARMING_RETRY_MS < deadline) {
         await sleep(WARMING_RETRY_MS);
         continue;
       }
       throw err;
     }
+  }
+}
+
+/**
+ * "Not ready" is also what a gateway says that has just started or is renewing
+ * the sign-in, and it repeats that answer at the next question, however late.
+ * So where the box holds a ChatGPT sign-in, the gateway's list of sign-ins is
+ * asked: one that stands there makes the "no" a passing one. A sign-in it calls
+ * expired or refused is a real no.
+ */
+async function signInStands(): Promise<boolean> {
+  try {
+    if (!hasChatgptOauthProfile((await readConfig()).auth?.profiles)) return false;
+  } catch {
+    return false;
+  }
+  try {
+    const status = await gatewayWsCall("models.authStatus", {}, { timeoutMs: 2_000 });
+    const providers = Array.isArray(status.providers) ? (status.providers as { provider?: string; profiles?: { type?: string; status?: string }[] }[]) : [];
+    return providers.some((one) => one.provider === CALL_LIVE_PROVIDER
+      && one.profiles?.some((profile) => profile.type === "oauth" && (profile.status === "ok" || profile.status === "expiring")));
+  } catch {
+    // Not up far enough to say: neither was the catalog.
+    return true;
+  }
+}
+
+async function readLive(sessionKey: string): Promise<Pick<LiveFacts, "live" | "missing">> {
+  try {
+    const catalog = await readCatalog(sessionKey);
+    const live = liveStateFromCatalog(catalog);
+    if (live === "ready") return { live };
+    // Ready, but not for GPT-Live on the ChatGPT sign-in: nothing a moment changes.
+    const ready = (catalog as { realtime?: { ready?: unknown } } | null)?.realtime?.ready === true;
+    return !ready && (await signInStands()) ? { live: "unavailable", missing: "sign_in_loading" } : { live, missing: "no_chatgpt" };
+  } catch (err) {
+    return { live: "unavailable", missing: err instanceof GatewayRpcError ? "gateway_refused" : "gateway_unreachable" };
   }
 }
 
@@ -94,11 +133,8 @@ async function readAssistantName(sessionKey: string): Promise<string | null> {
 }
 
 async function loadLiveFacts(sessionKey: string): Promise<LiveFacts> {
-  const [live, assistantName] = await Promise.all([
-    readCatalog(sessionKey).then(liveStateFromCatalog, () => "unavailable" as const),
-    readAssistantName(sessionKey),
-  ]);
-  return { live, assistantName };
+  const [live, assistantName] = await Promise.all([readLive(sessionKey), readAssistantName(sessionKey)]);
+  return { ...live, assistantName };
 }
 
 /** Several chats hear of one change at once: a question about it waits this long for the others, and goes out for all of them. */
@@ -173,6 +209,8 @@ export async function readCallReadiness(
       : Promise.resolve<LiveFacts>({ live: "unavailable", assistantName: null }),
   ]);
   const live: CallLiveState = facts?.live ?? "pending";
+  const liveMissing = !liveSupported || settings.preference !== "auto" ? undefined
+    : locked ? "cloud_ai_locked" : facts ? facts.missing : "gateway_pending";
   const pick = pickCallEngine({ preference: locked ? "simple" : settings.preference, live, canTranscribe, canSpeak: speaks });
   return {
     ...pick,
@@ -181,6 +219,7 @@ export async function readCallReadiness(
     voice: settings.voice,
     available: { "openclaw-live": live === "ready", simple: canTranscribe && speaks },
     liveSupported,
+    ...(liveMissing ? { liveMissing } : {}),
     assistantName: facts?.assistantName ?? null,
     ...(harness === "hermes" ? { clears: transcriptClears(sessionKey) } : {}),
   };

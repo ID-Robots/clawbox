@@ -1,9 +1,9 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useCall, type CallHost, type UseCallOptions } from "@/hooks/useCall";
+import { useCall, type CallHost, type EngineNow, type UseCallOptions } from "@/hooks/useCall";
 import { HarnessError } from "@/lib/harness/transport";
-import { LIVE_GOODBYE_LEAD_MS } from "@/lib/call/engine-openclaw-live";
-import { CALL_CONNECT_TIMEOUT_MS, CALL_GOODBYE_MS, CALL_MAX_MS, CALL_SETTLE_MS } from "@/lib/call/call-state";
+import { createOpenclawLiveEngine, LIVE_GOODBYE_LEAD_MS } from "@/lib/call/engine-openclaw-live";
+import { CALL_CONNECT_TIMEOUT_MS, CALL_GOODBYE_MS, CALL_LIVE_AGAIN_MS, CALL_LIVE_GIVE_UP_MS, CALL_MAX_MS, CALL_SETTLE_MS } from "@/lib/call/call-state";
 import { CALL_TONES } from "@/lib/call/tones";
 import type { EndedCall } from "@/lib/call/ended-call";
 import { FakeGatewaySocket, FakeMic, FakePeer, fakeTalkGateway } from "@/tests/helpers/fake-call";
@@ -330,6 +330,149 @@ describe("a call that is up", () => {
     expect(rig.result.current.failure?.code).toBe("network");
     act(() => rig.result.current.dismissFailure());
     expect(rig.result.current.failure).toBeNull();
+  });
+});
+
+// TASK-4079.
+describe("on Automatic, a live call that does not connect", () => {
+  /** The real live engine, and a simple one that listens at once. */
+  function rig(now: Partial<EngineNow> = {}) {
+    const simpleInstead = vi.fn();
+    const createEngine: UseCallOptions["createEngine"] = (id, { gateway, voice }) => (id === "openclaw-live"
+      ? createOpenclawLiveEngine({ gateway: gateway!, voice })
+      : { id: "simple", fullDuplex: false, start: async () => {}, setMuted() {}, interrupt() {}, outputLevel: () => 0, stop: async () => {} });
+    const base = setup({ createEngine });
+    const answer: EngineNow = { engine: "openclaw-live", voice: "cove", automatic: { simple: true }, ...now };
+    base.rerender({ ...base.options, host: { ...base.host, engineNow: async () => answer, simpleInstead } });
+    const opened = () => base.gateway.of("talk.client.create").length;
+    const leftOpen = () => opened() - base.gateway.of("talk.client.close").length;
+    return { ...base, simpleInstead, opened, leftOpen };
+  }
+  const refused = (status: number, said = "") => () => new Response(said, { status });
+
+  it("is tried again every second, and used once it connects: one microphone, one session left open", async () => {
+    answerOffer = refused(502);
+    const call = rig();
+    await call.press();
+    expect(call.result.current.state.phase).toBe("connecting");
+    await pass(1_000);
+    expect([call.opened(), call.leftOpen()]).toEqual([2, 0]);
+    answerOffer = () => new Response("v=0 answer", { status: 201 });
+    await pass(1_000);
+    expect(call.result.current.state.phase).toBe("listening");
+    expect(call.result.current.engine).toBe("openclaw-live");
+    expect([call.opened(), call.leftOpen()]).toEqual([3, 1]);
+    expect(peers.map((peer) => peer.closed)).toEqual([true, true, false]);
+    expect(mics).toHaveLength(1);
+    expect(liveTracks()).toHaveLength(1);
+    // Up, it is a call like any other: nothing of the tries before may end it or outlive it.
+    await pass(CALL_CONNECT_TIMEOUT_MS);
+    expect(call.result.current.state.phase).toBe("listening");
+    expect(call.simpleInstead).not.toHaveBeenCalled();
+    act(() => call.result.current.hangUp());
+    await settle();
+    expect(liveTracks()).toHaveLength(0);
+    expect(call.leftOpen()).toBe(0);
+  });
+
+  it("becomes a simple call ten seconds after the press, with the reason told and no live session left", async () => {
+    answerOffer = refused(502);
+    const call = rig();
+    await call.press();
+    await pass(CALL_LIVE_AGAIN_MS - 1);
+    expect(call.result.current.state.phase).toBe("connecting");
+    await pass(1);
+    expect(call.result.current.state.phase).toBe("listening");
+    expect(call.result.current.engine).toBe("simple");
+    expect(call.leftOpen()).toBe(0);
+    expect(liveTracks()).toHaveLength(1);
+    expect(call.simpleInstead.mock.calls).toEqual([["connection", "offer 502"]]);
+  });
+
+  it("is given up at fifteen seconds when nothing answers, in time for the simple call", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const call = rig();
+    await call.press();
+    await pass(CALL_LIVE_GIVE_UP_MS - 1);
+    expect(call.result.current.state.phase).toBe("connecting");
+    await pass(1);
+    expect(call.result.current.state.phase).toBe("listening");
+    expect(call.result.current.engine).toBe("simple");
+    expect(call.leftOpen()).toBe(0);
+  });
+
+  it("fails as before where there is no simple call to fall back to", async () => {
+    answerOffer = refused(502);
+    const call = rig({ automatic: { simple: false } });
+    await call.press();
+    await pass(CALL_LIVE_AGAIN_MS);
+    expect(call.result.current.failure).toMatchObject({ code: "network", detail: "offer 502" });
+    expect(liveTracks()).toHaveLength(0);
+  });
+
+  it("goes on when the gateway's line drops while it connects, on the chat's new one", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const call = rig();
+    await call.press();
+    act(() => call.socket.lose());
+    expect(call.result.current.state.phase).toBe("connecting");
+    await settle();
+    call.socket.readyState = 1; // the chat has connected again
+    vi.stubGlobal("fetch", vi.fn(async () => answerOffer()));
+    await pass(1_000);
+    expect(call.result.current.state.phase).toBe("listening");
+    expect(call.result.current.engine).toBe("openclaw-live");
+    act(() => call.socket.lose());
+    expect(call.result.current.failure?.code).toBe("network");
+    expect(liveTracks()).toHaveLength(0);
+  });
+
+  it.each<[string, () => Response, Partial<EngineNow>, string]>([
+    ["an engine chosen by name", refused(502), { automatic: undefined }, "network"],
+    ["a refused sign-in", refused(403, "ChatGPT authentication failed"), {}, "auth_failed"],
+    ["a used-up limit", refused(429), {}, "busy"],
+    ["a used-up limit behind the gateway's 502", refused(502, "GPT-Live call creation failed (429)"), {}, "network"],
+    ["live calls switched off on another page", refused(409, '{"code":"engine_off"}'), {}, "no_engine"],
+  ])("ends at once for %s", async (_why, answer, now, code) => {
+    answerOffer = answer;
+    const call = rig(now);
+    await call.press();
+    expect(call.result.current.failure?.code).toBe(code);
+    expect(liveTracks()).toHaveLength(0);
+    await pass(CALL_CONNECT_TIMEOUT_MS);
+    expect(call.opened()).toBe(1);
+  });
+
+  it("hung up between two tries: no call, microphone or session comes after it", async () => {
+    answerOffer = refused(502);
+    const call = rig();
+    await call.press();
+    await pass(1_500);
+    act(() => call.result.current.hangUp());
+    expect(liveTracks()).toHaveLength(0);
+    answerOffer = () => new Response("v=0 answer", { status: 201 });
+    await pass(CALL_CONNECT_TIMEOUT_MS);
+    expect([call.opened(), call.leftOpen()]).toEqual([2, 0]);
+    expect(peers.every((peer) => peer.closed)).toBe(true);
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(call.ended).toHaveLength(0);
+    expect(call.result.current.state.phase).toBe("idle");
+  });
+
+  it("hung up while a second try waits for the gateway: the session it then gets is given back", async () => {
+    answerOffer = refused(502);
+    const call = rig();
+    await call.press();
+    let answer!: (value: unknown) => void;
+    call.gateway.request.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    await pass(1_000);
+    act(() => call.result.current.hangUp());
+    expect(liveTracks()).toHaveLength(0);
+    answer({ voiceSessionId: "vs-late", clientSecret: "ek_late" });
+    await pass(CALL_CONNECT_TIMEOUT_MS);
+    expect(call.gateway.of("talk.client.close").at(-1)).toMatchObject({ voiceSessionId: "vs-late" });
+    expect(peers).toHaveLength(1);
+    expect(call.result.current.state.phase).toBe("idle");
   });
 });
 

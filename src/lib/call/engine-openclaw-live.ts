@@ -62,6 +62,11 @@ export function liveErrorCode(message: string, status?: number): CallErrorCode {
   return "network";
 }
 
+/** A failure that may be over in a moment. Never what the provider refused (4xx, also behind the gateway's 502) or a limit. */
+export function liveMayRecover({ code, detail = "" }: { code: CallErrorCode; detail?: string }): boolean {
+  return code === "network" && !/[ (]4\d\d(?:\)|$)|limit|quota|exceeded/i.test(detail);
+}
+
 export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngine {
   const doFetch = options.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
   const createPeer = options.createPeer ?? (() => new RTCPeerConnection());
@@ -323,7 +328,8 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     });
     if (!answer.ok) {
       const said = (await answer.text().catch(() => "")).slice(0, 2_000);
-      throw new CallError(liveErrorCode(said, answer.status), `offer ${answer.status}`);
+      // The gateway answers 502 for whatever the provider said; the provider's own status is in the words.
+      throw new CallError(liveErrorCode(said, answer.status), [`offer ${answer.status}`, ...(/\(\d{3}\)/.exec(said) ?? [])].join(" "));
     }
     await pc.setRemoteDescription({ type: "answer", sdp: await answer.text() });
     await opened;
