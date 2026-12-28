@@ -897,6 +897,7 @@ export function registerClawdleTools(reg: Registrar): void {
         view = await readCanvas(args.canvas);
       }
       let said = "";
+      let asked = false;
       try {
         // `ask: false`: recorded there, and opened below on the asker's desktop alone.
         await api(`${canvasPath(view.doc.id)}/present`, {
@@ -906,16 +907,19 @@ export function registerClawdleTools(reg: Registrar): void {
           rules: RULES,
         });
         if (args.mode !== "chat") {
+          asked = true;
           ({ said } = await askDesktop({ action: "open", target: "clawdle", inside: { canvasId: view.doc.id, mode: args.mode }, ...where }));
         }
       } catch (err) {
         if (!args.new) throw err;
         // The canvas is made: a retry with new: true would make a second one.
         const e = classifyError(err, "clawdle_open");
+        // No word from a desktop that was asked is not a refusal: the window may be open.
+        const unsure = asked && (e.code === "TIMEOUT" || e.code === "ENDPOINT_DOWN");
         throw new ToolError(
           e.code,
-          `Made the new canvas ${named(view)}, but showing it failed — ${e.message}`,
-          `Do not make another. ${e.next} To show it later, call clawdle_open with canvas: "${view.doc.id}", mode: "${args.mode}" and without new.`,
+          `Made the new canvas ${named(view)}, but ${unsure ? "whether it is on screen is not known" : "showing it failed"} — ${e.message}`,
+          `Do not make another. ${e.next} ${unsure ? "If it is not open" : "To show it later"}, call clawdle_open with canvas: "${view.doc.id}", mode: "${args.mode}" and without new.`,
         );
       }
       const made = args.new
@@ -924,7 +928,7 @@ export function registerClawdleTools(reg: Registrar): void {
       if (args.mode === "chat") {
         return text(`${made}Canvas ${named(view)} is set to show as a live card in the chat; what you draw appears on it as you draw. It opens no window.`);
       }
-      return text(`${made}${said} It shows canvas ${named(view)}${args.mode === "mini" ? " in the small mini window" : ""}. What you draw appears there live.`);
+      return text(`${made}${said} It was asked for canvas ${named(view)}${args.mode === "mini" ? " in the small mini window" : ""}; what is inside the window was not checked. What you draw on that canvas goes to it live.`);
     },
   );
 

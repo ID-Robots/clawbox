@@ -259,9 +259,9 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
       if (app_id === "browser") {
         return text(`${said} That is the settings panel — to actually browse the web, use browser_open.`);
       }
-      if (target.runId) return text(`${said} It is on run ${target.runId}. Tell the user it is on their desktop and stop.`);
-      if (target.teamId) return text(`${said} It is on team ${target.teamId}. Tell the user it is on their desktop and stop.`);
-      if (target.projectId) return text(`${said} It is on project "${target.projectId}". Tell the user it is on their desktop and stop.`);
+      // The desktop saw the window, not what the app shows in it.
+      const inside = target.runId ? `run ${target.runId}` : target.teamId ? `team ${target.teamId}` : target.projectId ? `project "${target.projectId}"` : "";
+      if (inside) return text(`${said} It was asked for ${inside}; what is inside the window was not checked. Tell the user the window is open and stop.`);
       // An `external` app opens a browser tab nobody here can see: the sentence
       // `clawbox app open` prints about it, from one place.
       const app = apps.find((a) => a.id === app_id);
@@ -278,7 +278,23 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
     async () => {
       const { look, desktop, others } = await askDesktop({ action: "look" });
       // Compact: the whole desktop in one answer, not a third of it in indents.
-      return text(JSON.stringify({ desktop, ...(others.length ? { also_open: others } : {}), ...look }));
+      const render = (seen: typeof look, not_listed?: Record<string, number>) => JSON.stringify({ desktop, ...(others.length ? { also_open: others } : {}), ...seen, ...(not_listed ? { not_listed } : {}) });
+      const all = render(look);
+      if (!look || all.length <= LIST_MAX_CHARS) return text(all);
+      // More than one answer holds: whole entries, the windows first, and how many are missing.
+      const lists = { windows: look.windows, chat_tabs: look.chat.tabs, icons: look.icons, bar: look.bar };
+      const counts = Object.fromEntries(Object.entries(lists).map(([name, rows]) => [name, rows.length]));
+      let room = LIST_MAX_CHARS - render({ ...look, chat: { ...look.chat, tabs: [] }, windows: [], icons: [], bar: [] }, counts).length;
+      const fit = <T,>(name: keyof typeof lists, rows: T[]): T[] => {
+        const { kept, keptIndexes, omitted } = fitRows(rows.map((row) => JSON.stringify(row)), room);
+        room -= kept.reduce((sum, row) => sum + row.length + 1, 0);
+        if (omitted) counts[name] = omitted;
+        else delete counts[name];
+        return keptIndexes.map((i) => rows[i]);
+      };
+      const windows = fit("windows", look.windows);
+      const chat = { ...look.chat, tabs: fit("chat_tabs", look.chat.tabs) };
+      return text(render({ ...look, chat, windows, icons: fit("icons", look.icons), bar: fit("bar", look.bar) }, counts));
     },
   );
 

@@ -52,6 +52,28 @@ describe.each(["openclaw", "hermes"] as const)("ui_desktop_arrange and ui_deskto
   });
 });
 
+describe("a desktop too full for one answer", () => {
+  it("is given in whole entries, with a count of what is left out", async () => {
+    const look = {
+      layout: "desktop", monitors: [{ monitor: 1, main: true, x: 0, y: 0, width: 1600, height: 1000 }],
+      chat: { open: true, tabs: Array.from({ length: 40 }, (_, i) => ({ tab: i + 1, title: `Conversation number ${i + 1}` })) },
+      windows: Array.from({ length: 12 }, (_, i) => ({ id: `files-${i}`, app: "files", title: "Files", state: "normal", monitor: 1, x: 0, y: 0, width: 700, height: 500 })),
+      icons: Array.from({ length: 120 }, (_, i) => ({ app: `installed-app-${i}`, name: `App "${i}"`, column: 1, row: i + 1 })),
+      bar: ["files", "settings"], menu_open: false,
+    };
+    answers(did("Read.", { look }));
+    const seen = await tools().call("ui_desktop_state");
+    if (seen.isError) throw new Error("refused");
+    expect(seen.text.length).toBeLessThanOrEqual(8_000);
+    const view = JSON.parse(seen.text) as typeof look & { not_listed: Record<string, number> };
+    expect(view.windows).toEqual(look.windows);
+    expect(view.chat.tabs).toEqual(look.chat.tabs);
+    expect(view.icons.length).toBeGreaterThan(40);
+    expect(view.not_listed.icons).toBe(120 - view.icons.length);
+    expect(view).toMatchObject({ menu_open: false, layout: "desktop" });
+  });
+});
+
 describe("what the tools say", () => {
   it("names the desktop that moved when several are open", async () => {
     answers(did("Files is closed.", { others: ["Safari on iPhone", "Firefox on Windows"] }));

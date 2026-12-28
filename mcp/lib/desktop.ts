@@ -13,11 +13,15 @@ import { OPEN_STATES, parsePlace, type ActAnswer, type DesktopCommand, type Desk
 /** Above the route's own patience with the page, so its answer is the one that counts. */
 const ACT_TIMEOUT_MS = 15_000;
 
+const LOOK_FIRST = "Call ui_desktop_state to see how the desktop stands before you try again.";
+/** What is known of a command nobody heard back about: nothing. A retry could do it twice. */
+const NOT_KNOWN = { message: "The desktop's answer did not arrive, so whether it changed is not known.", next: LOOK_FIRST };
+
 const REFUSED: Record<Extract<ActAnswer, { ok: false }>["code"], [ToolErrorCode, string]> = {
   no_desktop: ["NOT_FOUND", "Tell the user to open ClawBox on a screen and ask again. Do not retry before that."],
   in_background: ["CONFLICT", "Ask the user to bring the ClawBox tab to the front, then do it again."],
   whose_desktop: ["CONFLICT", "Wait until the other answer is finished, then try once more."],
-  no_answer: ["TIMEOUT", "Call ui_desktop_state to see how the desktop stands before you try again."],
+  no_answer: ["TIMEOUT", LOOK_FIRST],
   not_found: ["NOT_FOUND", "Call ui_desktop_state for what is on the desktop, or ui_list_apps for the apps, and use an id from there."],
   phone: ["NOT_SUPPORTED_HERE", "Tell the user what this screen cannot do. Do not retry."],
   unsaved: ["CONFLICT", "Tell the user. Do not try to put the window away another way."],
@@ -35,7 +39,7 @@ export interface DesktopDid {
 
 /** The desktop's answer, or a ToolError with why nothing (or nothing known) happened. */
 export async function askDesktop(command: DesktopCommand): Promise<DesktopDid> {
-  const answer = await apiPost<ActAnswer>("/setup-api/desktop/act", { ...command }, { timeoutMs: ACT_TIMEOUT_MS });
+  const answer = await apiPost<ActAnswer>("/setup-api/desktop/act", { ...command }, { timeoutMs: ACT_TIMEOUT_MS, onTimeout: NOT_KNOWN, onUnreadable: NOT_KNOWN });
   if (!answer.ok) {
     const [code, next] = REFUSED[answer.code] ?? REFUSED.not_possible;
     const others = "others" in answer && answer.others.length > 0 ? ` That was on ${answer.desktop}, the desktop used last; also open: ${answer.others.join(", ")}.` : "";

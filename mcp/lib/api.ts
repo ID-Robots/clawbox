@@ -107,6 +107,8 @@ export interface ApiOptions {
    * so the next route does not have to wrap its own call to say it.
    */
   onTimeout?: { message: string; next: string };
+  /** The same for an answer that came and could not be read: the call may have done its work. */
+  onUnreadable?: { message: string; next: string };
 }
 
 function buildUrl(path: string, query?: ApiOptions["query"]): string {
@@ -131,8 +133,8 @@ export async function api<T = unknown>(path: string, options: ApiOptions = {}): 
   } catch {
     throw new ToolError(
       "ENDPOINT_DOWN",
-      "The ClawBox service returned a response this tool could not read.",
-      "Call clawbox_health, then retry once.",
+      options.onUnreadable?.message ?? "The ClawBox service returned a response this tool could not read.",
+      options.onUnreadable?.next ?? "Call clawbox_health, then retry once.",
     );
   }
 }

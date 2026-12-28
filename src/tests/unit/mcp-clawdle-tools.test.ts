@@ -157,7 +157,8 @@ describe("clawdle_open", () => {
     expect(posted("/setup-api/desktop/act")).toEqual([
       { action: "open", target: "clawdle", inside: { canvasId: "c1", mode: "window" }, state: "normal", place: "right", monitor: 2 },
     ]);
-    expect(text).toContain('Clawdle is open and in front. It shows canvas "Sketch" (c1)');
+    // The desktop saw a window; which canvas it shows, or whether it has loaded, nobody looked at.
+    expect(text).toContain('Clawdle is open and in front. It was asked for canvas "Sketch" (c1); what is inside the window was not checked.');
   });
 
   it("makes and shows nothing when the side is not one", async () => {
@@ -202,6 +203,18 @@ describe("clawdle_open", () => {
     const error = failed(await run("clawdle_open", { new: true, mode: "chat" }));
     expect(error.message).toContain('Made the new canvas "Login flow" (c9), but showing it failed');
     expect(error.next).toMatch(/^Do not make another\. .*To show it later, call clawdle_open with canvas: "c9", mode: "chat" and without new\.$/);
+  });
+
+  it("says whether the new canvas is on screen is not known, when no desktop answered", async () => {
+    const made = { ...VIEW, doc: { ...DOC, id: "c9", title: "Login flow", objects: [], rev: 0 } };
+    routes({
+      "POST /setup-api/clawdle": made, "POST /setup-api/clawdle/c9/present": { ok: true },
+      "POST /setup-api/desktop/act": { ok: false, code: "no_answer", message: "The desktop did not answer in time, so whether it changed is not known." },
+    });
+    const error = failed(await run("clawdle_open", { new: true, mode: "window" }));
+    expect(error.message).toContain('Made the new canvas "Login flow" (c9), but whether it is on screen is not known');
+    expect(error.message).not.toContain("failed");
+    expect(error.next).toMatch(/^Do not make another\. Call ui_desktop_state .*If it is not open, call clawdle_open with canvas: "c9", mode: "window" and without new\.$/);
   });
 
   it("refuses a canvas the box does not have with the list to pick from", async () => {

@@ -97,7 +97,7 @@ describe("ui_open_app with a coding target", () => {
 
     const run = await h.call("ui_open_app", { app_id: "coding", run_id: "run-k3x9q2ab" });
     expect(run.isError).toBe(false);
-    if (!run.isError) expect(run.text).toMatch(/^Coding Agent is open and in front\. It is on run run-k3x9q2ab\./);
+    if (!run.isError) expect(run.text).toBe("Coding Agent is open and in front. It was asked for run run-k3x9q2ab; what is inside the window was not checked. Tell the user the window is open and stop.");
     expect(opened()).toEqual([{ action: "open", target: "coding", inside: { runId: "run-k3x9q2ab" } }]);
 
     apiPost.mockClear();
@@ -105,7 +105,9 @@ describe("ui_open_app with a coding target", () => {
     expect(opened()).toEqual([{ action: "open", target: "coding", inside: { teamId: "team-k3x9q2ab" } }]);
 
     apiPost.mockClear();
-    await h.call("ui_open_app", { app_id: "coding", project_id: "invoice" });
+    const project = await h.call("ui_open_app", { app_id: "coding", project_id: "invoice" });
+    // An open window is not proof of the project in it.
+    if (!project.isError) expect(project.text).toContain('It was asked for project "invoice"; what is inside the window was not checked.');
     expect(opened()).toEqual([{ action: "open", target: "coding", inside: { projectId: "invoice" } }]);
 
     apiPost.mockClear();
