@@ -156,6 +156,21 @@ describe("parseRunAcceptance — strict, like a stored deliverable", () => {
     expect(parseRunAcceptance(make())).toBeNull();
   });
 
+  it("keeps who accepted a run as it is, why and when — and takes no accepted state without them (TASK-4087)", () => {
+    const mark = { by: "assistant" as const, reason: "I called /health: 200", at: 7 };
+    const a = stored({ state: "accepted", results: [{ id: "c1", result: "fail", evidence: "404", checkedAt: 5 }], accepted: mark });
+    expect(parseRunAcceptance(JSON.parse(JSON.stringify(a)))).toEqual(a);
+    expect(parseRunAcceptance({ ...a, accepted: { ...mark, by: "owner", reason: null } })).toMatchObject({ accepted: { by: "owner", reason: null, at: 7 } });
+    for (const bad of [undefined, null, { ...mark, by: "run" }, { ...mark, at: "7" }, { ...mark, reason: "a\nb" }, { ...mark, reason: "x".repeat(MAX_EVIDENCE_CHARS + 1) }]) {
+      expect(parseRunAcceptance({ ...a, accepted: bad })).toBeNull();
+    }
+    // A mark on any other state is none of the box's.
+    expect(parseRunAcceptance({ ...a, state: "failed" })).not.toHaveProperty("accepted");
+    const copy = cloneRunAcceptance(a);
+    copy.accepted!.reason = "other";
+    expect(a.accepted!.reason).toBe("I called /health: 200");
+  });
+
   it("clones deeply, so a reader cannot write the record", () => {
     const a = stored({ results: [{ id: "c1", result: "pass", evidence: "ok", checkedAt: 1 }] });
     const b = cloneRunAcceptance(a);
@@ -400,7 +415,7 @@ describe("what the builder and the checker are told", () => {
     expect(nudge).toContain("fix round 1 of 1");
     expect(acceptanceOpenPoint(failed)).toBe("c2: GET /health answers 200");
     expect(acceptanceGaveUpReason(failed, 1, "Round cap reached.")).toBe(
-      "Acceptance checks still failing after a fix round: c2 (GET /health answers 200). Round cap reached. This is not finished. Resume it to carry on in the same session.",
+      "Acceptance checks still failing after a fix round: c2 (GET /health answers 200). Round cap reached. This is not finished. Resume it to carry on in the same session, or accept it as it is; both are on its page.",
     );
   });
 

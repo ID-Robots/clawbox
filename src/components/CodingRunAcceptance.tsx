@@ -29,6 +29,7 @@ import {
 } from "@/lib/coding-acceptance";
 import type { CodingRunStatus } from "@/lib/coding-agent-status";
 import { artifactUrl } from "@/lib/use-coding-agent-activity";
+import { timeAgo } from "./clawkeep-ui";
 import { Button, Buttons, Field, Icon, Note, Section, Select, Status, type Tone } from "./kit";
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
@@ -82,8 +83,10 @@ const STATE_KEY: Record<RunAcceptance["state"], string> = {
   passed: "codingAgent.acceptanceStatePassed",
   failed: "codingAgent.acceptanceStateFailed",
   unchecked: "codingAgent.acceptanceStateUnchecked",
+  // They still failed; who took the run so is its own line.
+  accepted: "codingAgent.acceptanceStateFailed",
 };
-const STATE_TONE: Partial<Record<RunAcceptance["state"], Tone>> = { drafting: "busy", checking: "busy", fixing: "busy", passed: "good", failed: "bad", unchecked: "warn" };
+const STATE_TONE: Partial<Record<RunAcceptance["state"], Tone>> = { drafting: "busy", checking: "busy", fixing: "busy", passed: "good", failed: "bad", unchecked: "warn", accepted: "warn" };
 
 /** The route's refusal codes the card words itself; any other is the route's own sentence. */
 const REFUSAL_KEY: Record<string, string> = {
@@ -250,6 +253,11 @@ export default function CodingRunAcceptance({ run, checker, runChip, onSaved }: 
     <div data-testid="coding-agent-acceptance" data-state={a.state}>
       <Section title={t("codingAgent.acceptanceTitle")} action={<Status tone={settledUnlooked ? "warn" : STATE_TONE[a.state]} testId="coding-agent-acceptance-state">{t(stateKey)}</Status>}>
         {why && <p className={`co-in${a.state === "unchecked" || belowSize ? " co-warn" : ""}`} data-testid="coding-agent-acceptance-why">{why}</p>}
+        {a.accepted && (
+          <p className="co-in" data-testid="coding-agent-acceptance-accepted">
+            {t(a.accepted.by === "owner" ? "codingAgent.stepAcceptedByOwner" : "codingAgent.stepAcceptedByAssistant")} · {timeAgo(a.accepted.at, t)}{a.accepted.reason && <> — {a.accepted.reason}</>}
+          </p>
+        )}
 
         {!editing && a.checks.length > 0 && (
           <ul className="co-results" data-testid="coding-agent-acceptance-checks">

@@ -337,6 +337,31 @@ describe("runs that gave up (TASK-4084)", () => {
     expect(fs.existsSync(path.join(evidenceOf(ids[34]), "shot.png"))).toBe(true);
   });
 
+  it("accepting a moved one as it is ends it completed, back on the live list; one that cannot be accepted stays where it was (TASK-4087)", async () => {
+    writeConfig(everything);
+    const acceptance = {
+      minFiles: 3, given: true, checks: [{ id: "c1", text: "npm test passes", evidence: "test", origin: "owner" }], state: "failed",
+      results: [{ id: "c1", result: "fail", evidence: "1 failing", checkedAt: 5 }], rounds: 2, fixRounds: 1, drafts: 0, outside: [], checkerRunId: null, checkedAt: 5, note: null, chain: null, checkout: null,
+    };
+    const ids = seedGaveUp(0, 34, (n) => (n === 33 ? {} : { acceptance }));
+    await draft();
+    const [none, id] = [ids[33], ids[34]];
+    expect(fs.existsSync(olderFile(id))).toBe(true);
+    // It gave up on something else than its checks: nothing to accept.
+    expect(() => lib.acceptRun(none, "owner", null)).toThrow(expect.objectContaining({ code: "not_acceptable" }));
+    expect(fs.existsSync(olderFile(none))).toBe(true);
+    expect(listed()).not.toContain(none);
+
+    expect(lib.acceptRun(id, "owner", null)).toMatchObject({ id, status: "completed", acceptance: { state: "accepted", accepted: { by: "owner", reason: null } } });
+    expect(onDisk().find((r) => r.id === id)).toMatchObject({ status: "completed", acceptance: { state: "accepted", results: acceptance.results } });
+    expect(fs.existsSync(olderFile(id))).toBe(false);
+    expect(fs.readFileSync(path.join(copyOf(34), "work.txt"), "utf-8")).toBe("work 34");
+    expect(announce).not.toHaveBeenCalled();
+    // History like any finished run from here: moved again at the next run, as accepted.
+    await draft();
+    expect(lib.getRun(id)).toMatchObject({ status: "completed", acceptance: { state: "accepted", accepted: { by: "owner" } } });
+  });
+
   it("a new run can still continue a moved one (resumeRunId), started or queued", async () => {
     readyDevice();
     // The harness holds its turn until the test lets it end.

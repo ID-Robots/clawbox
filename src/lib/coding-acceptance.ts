@@ -49,8 +49,12 @@ export type AcceptanceResultValue = (typeof ACCEPTANCE_RESULTS)[number];
  * - `failed`    — the checker answered and something failed.
  * - `unchecked` — the checker could not start, ended without an answer, or the
  *                 run ended before it could be checked: neither pass nor fail.
+ * - `accepted`  — it failed, the run gave up, and the owner or the assistant
+ *                 took it as it is (`accepted`): completed, the results kept.
+ *                 A state of its own, so a restart never replays the failed
+ *                 verdict of a run that reads completed (TASK-4087).
  */
-export const ACCEPTANCE_STATES = ["drafting", "ready", "checking", "fixing", "passed", "failed", "unchecked"] as const;
+export const ACCEPTANCE_STATES = ["drafting", "ready", "checking", "fixing", "passed", "failed", "unchecked", "accepted"] as const;
 export type AcceptanceState = (typeof ACCEPTANCE_STATES)[number];
 
 /** How many checks the builder is asked to draft. */
@@ -173,6 +177,15 @@ export interface RunAcceptance {
    * builder's turn is that round's, until a resume of another kind. Absent: null.
    */
   draftTurn?: "pending" | "running" | null;
+  /** Who took the run as it is, why and when: on an `accepted` one, and on no other. */
+  accepted?: AcceptedAsIs;
+}
+
+/** A failed run taken as it is (TASK-4087). `reason` is required of the assistant, the owner may leave it out. */
+export interface AcceptedAsIs {
+  by: "owner" | "assistant";
+  reason: string | null;
+  at: number;
 }
 
 /** What the round hook is told when checks failed, and what it may answer. */
@@ -374,7 +387,17 @@ export function parseRunAcceptance(raw: unknown): RunAcceptance | null {
   const checkout = parseCheckout(value.checkout);
   if (chain === undefined || checkout === undefined) return null;
   const draftTurn = value.draftTurn === "pending" || value.draftTurn === "running" ? value.draftTurn : null;
-  return { minFiles, given: value.given, checks, state, results, rounds, fixRounds, drafts, outside, checkerRunId, checkedAt, note, chain, checkout, ...(value.checkerUnread === true ? { checkerUnread: true } : {}), ...(draftTurn ? { draftTurn } : {}) };
+  const accepted = state === "accepted" ? parseAccepted(value.accepted) : null;
+  if (state === "accepted" && !accepted) return null;
+  return { minFiles, given: value.given, checks, state, results, rounds, fixRounds, drafts, outside, checkerRunId, checkedAt, note, chain, checkout, ...(value.checkerUnread === true ? { checkerUnread: true } : {}), ...(draftTurn ? { draftTurn } : {}), ...(accepted ? { accepted } : {}) };
+}
+
+function parseAccepted(raw: unknown): AcceptedAsIs | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const { by, reason, at } = raw as Record<string, unknown>;
+  if ((by !== "owner" && by !== "assistant") || typeof at !== "number" || !Number.isFinite(at)) return null;
+  if (reason !== null && (typeof reason !== "string" || !reason || reason.length > MAX_EVIDENCE_CHARS || CONTROL_RE.test(reason))) return null;
+  return { by, reason, at };
 }
 
 /** One change outside the list, as the record keeps it: one line each, bounded. */
@@ -444,6 +467,7 @@ export function cloneRunAcceptance(a: RunAcceptance): RunAcceptance {
     outside: (a.outside ?? []).map((o) => ({ ...o })),
     chain: a.chain ? { ...a.chain } : null,
     checkout: a.checkout ? { ...a.checkout } : null,
+    ...(a.accepted ? { accepted: { ...a.accepted } } : {}),
   };
 }
 
@@ -818,7 +842,7 @@ export function acceptanceNudge(failed: readonly FailedCheck[], round?: { round:
 export function acceptanceGaveUpReason(failed: readonly FailedCheck[], fixRounds: number, detail: string | null): string {
   const named = failed.map((f) => `${f.id} (${f.text})`).join(", ");
   const after = fixRounds === 0 ? "" : fixRounds === 1 ? " after a fix round" : ` after ${fixRounds} fix rounds`;
-  return `Acceptance checks still failing${after}: ${named}.${detail ? ` ${detail}` : ""} This is not finished. Resume it to carry on in the same session.`;
+  return `Acceptance checks still failing${after}: ${named}.${detail ? ` ${detail}` : ""} This is not finished. Resume it to carry on in the same session, or accept it as it is; both are on its page.`;
 }
 
 /**

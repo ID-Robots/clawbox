@@ -63,6 +63,11 @@ export function useActions(t: (key: string, params?: Record<string, string | num
 
     pause: (id: string) => runAction(id, "pause", t("codingAgent.pauseFailed")),
     resume: (id: string) => runAction(id, "resume", t("codingAgent.resumeFailed")),
+    /** Take a run that gave up on its checks as it is: it reads Finished, and nothing else happens. */
+    accept: (id: string, reason: string) => act(id, async () => {
+      await ask(t("codingAgent.acceptFailed"), "/setup-api/coding-agent/acceptance", json({ runId: id, accept: true, ...(reason.trim() ? { reason: reason.trim() } : {}) }));
+      await load();
+    }),
     start: (id: string) => runAction(id, "start", t("codingAgent.startFailed")),
     stop: (id: string) => runAction(id, "stop", t("codingAgent.stopFailed")),
     /** A run waiting its turn is taken out of the line. */

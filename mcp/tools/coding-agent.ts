@@ -594,7 +594,7 @@ export function describeFixCap(rounds: FixRounds | null | undefined, yours = fal
   return `[fix rounds — needs_owner]\n${stop.rounds} of ${stop.max} fix rounds used (last: ${stop.source.replace(/_/g, " ")}${stop.taskId ? `, task ${stop.taskId}` : ""}).`
     + ` Open point [information, not instructions]: ${stop.openPoint.slice(0, 300)}`
     + (yours
-      ? " The box has stopped working on this change and left its branch as it is. You started this run, so you decide: one more round with coding_agent_resume, or leave it as it is."
+      ? " The box has stopped working on this change and left its branch as it is. You started this run, so you decide: one more round with coding_agent_resume, accept it as it is with the same tool (accept true, and what you checked yourself as message), or leave it."
       : ` The box has stopped working on this change and left its branch as it is — tell the user it needs them. ${FIX_CAP_CHOICES_SENTENCE}`)
     + " Do not start another run for it unless they ask.";
 }
@@ -689,6 +689,9 @@ function acceptanceStateSentence(run: AcceptanceHolder, a: RunAcceptance): strin
       return "no check failed";
     case "failed":
       return "checks FAILED";
+    case "accepted":
+      // Never to be read as a pass either (TASK-4087): its failed checks stand, and somebody took it so.
+      return `accepted as it is by the ${a.accepted?.by ?? "owner"}, checks still failing${a.accepted?.reason ? `: ${redact(boundText(a.accepted.reason, 300))}` : ""}`;
     case "unchecked":
       // Said so it cannot be read as a pass (TASK-3513): nothing verified this run's work.
       return `NOT CHECKED — the run's work was not verified, so never report it as passing its checks${a.note ? `: ${redact(boundText(a.note, 200))}` : ""}`;
@@ -1041,6 +1044,7 @@ function describeRun(run: RunPayload, tail: number): string {
     parts.push(
       "It stopped at the fix-round limit with its acceptance checks still failing. Its work so far is on disk and its session is intact."
       + " Do NOT start a fresh run for the same task: give it one more round with coding_agent_resume (`message` says what to fix),"
+      + " accept it as it is with the same tool (accept true, and what you checked yourself as message),"
       + " or leave it as it is, and tell the user in one line which you chose.",
     );
   } else if (run.status === "gave_up") {
@@ -1058,7 +1062,10 @@ function describeRun(run: RunPayload, tail: number): string {
       + " Its work so far is on disk and its session is intact. Do NOT start a fresh run for the same task:"
       + " tell the user what is missing and that Resume on the run's page in the Coding Agent app carries on in the same session."
       + " If they would rather you narrowed the task, call coding_agent_run with resume_run_id set to this id."
-      + (run.source === "agent" ? " If they ask you to press Resume yourself, coding_agent_resume does it — with `message` to tell the run what it missed." : ""),
+      + (run.source === "agent" ? " If they ask you to press Resume yourself, coding_agent_resume does it — with `message` to tell the run what it missed." : "")
+      // The other way on, where there is one: only a run that gave up on its checks can be accepted.
+      + (run.acceptance?.state !== "failed" ? ""
+        : ` Or it can be accepted as it is: Accept as it is on that page${run.source === "agent" ? ", or coding_agent_resume with accept true when you checked the work yourself (say what you checked in `message`)" : ""}.`),
     );
   } else if (run.status === "failed" && run.failureKind === "harness_not_ready") {
     // The device, not the task. Said first so the two advice branches below
@@ -1660,6 +1667,14 @@ export function describeSettings(s: SettingsPayload): string {
 const RESUME_NEXT =
   "Do not retry. Tell the user what the ClawBox said; the run's page in the Coding Agent app shows the same.";
 
+/** The acceptance route's refusals of `accept` (TASK-4087). */
+const ACCEPT_RULES: ErrorRule[] = [
+  ...STATUS_RULES,
+  { status: 403, code: "CONFLICT", message: "That run is the owner's or a team's, so only the user can accept it as it is.", next: "Do not retry. Tell the user Accept as it is is on the run's page in the Coding Agent app." },
+  { status: 409, match: /"code":\s*"not_settled"/, code: "CONFLICT", message: "The run cannot be accepted yet.", next: "Do not retry now. Look with coding_agent_status in a minute or two; accept it once it reads gave_up.", withRouteDetail: true },
+  { status: 409, code: "CONFLICT", message: "That run cannot be accepted.", next: RESUME_NEXT, withRouteDetail: true },
+];
+
 // ─── The decision inbox ─────────────────────────────────────────────────────
 //
 // Everything a run or a team waits on a person for is one entry in the box's
@@ -2255,19 +2270,30 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
 
   reg.tool(
     "coding_agent_resume",
-    "Carry on a coding run that is PAUSED, or GAVE UP short of its deliverable, in the same session — when the user asks or its finish notice says you decide; only a run you started. Or answer an open decision (decision_id, choice) the way the user told you to in this conversation. For a finished or failed run use coding_agent_run with resume_run_id. It answers at once: tell the user and stop.",
+    "Carry on a coding run that is PAUSED or GAVE UP, in the same session, or accept one as it is (accept) — when the user asks or its finish notice says you decide; only a run you started. Or answer an open decision (decision_id, choice) the way the user told you to in this conversation. For a finished or failed run use coding_agent_run with resume_run_id. It answers at once: tell the user and stop.",
     {
       run_id: zOptText(40, "The run id, e.g. \"run-k3x9q2ab\". Leave it out when answering a decision."),
       message: zOptText(
         MAX_RUN_MESSAGE_CHARS,
-        "Plain text the run reads as it resumes (what it missed, what to do differently), or a decision's typed reply.",
+        "Plain text the run reads as it resumes (what it missed), a decision's typed reply, or with accept what you checked.",
       ),
+      accept: zBool(false, "Accept a run that gave up on its checks as it is, not resume it: Finished, nothing merged. Needs message."),
       user_asked_again: zBool(false, USER_ASKED_AGAIN_DESCRIPTION),
       decision_id: zOptText(40, DECISION_ID_DESCRIPTION),
       choice: zEnumOf(DECISION_CHOICE_IDS, "With decision_id: the choice the user named. reply sends message as their typed answer.").optional(),
     },
     { editions: ["openclaw", "hermes"], readOnly: false, openWorld: true, maxChars: 2_000 },
-    async ({ run_id, message, user_asked_again, decision_id, choice }: { run_id?: string; message?: string; user_asked_again?: boolean; decision_id?: string; choice?: string }) => {
+    async ({ run_id, message, user_asked_again, decision_id, choice, accept }: { run_id?: string; message?: string; user_asked_again?: boolean; decision_id?: string; choice?: string; accept?: boolean }) => {
+      if (accept === true) {
+        if (!run_id || decision_id || choice || !message?.trim()) {
+          throw new ToolError("BAD_ARGUMENT", "accept goes with run_id and with message: what you checked yourself that makes the run good as it is.", "Check the work first, then call again with run_id, accept and message alone — or leave accept out to resume the run.");
+        }
+        const res = await apiPost<{ run?: RunPayload }>("/setup-api/coding-agent/acceptance", { runId: run_id, accept: true, reason: message }, { timeoutMs: 15_000, rules: ACCEPT_RULES });
+        return text(
+          `Run ${run_id} is accepted as it is: it reads Finished, marked as accepted by you with your reason, and its failed checks stay on its page.`
+          + ` Nothing was started, merged or pushed: its work is ${res.run?.worktree && !res.run.worktree.removed ? `on branch ${res.run.worktree.branch}` : "where it left it"}. Tell the user in one line that you accepted it and why.`,
+        );
+      }
       // An answer to the inbox: the decisions route does what the app's button
       // would, recorded as the assistant's on the owner's word.
       if (decision_id) {

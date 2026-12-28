@@ -260,6 +260,47 @@ describe("coding_agent_resume", () => {
     expect(out.text).toMatch(/stop/);
   });
 
+  describe("accept: the run as it is, instead of another round (TASK-4087)", () => {
+    const CHECKED = { minFiles: 3, given: true, checks: [{ id: "c1", text: "GET /health answers 200", evidence: "command", origin: "assistant" }], results: [{ id: "c1", result: "fail", evidence: "404", checkedAt: 5 }], rounds: 2, fixRounds: 1, drafts: 0, outside: [], checkerRunId: "run-checker1", checkedAt: 5, note: null, chain: null, checkout: null };
+
+    it("posts the reason to the acceptance route and nothing to the run; the answer says nothing was merged", async () => {
+      apiPost.mockResolvedValue({ ok: true, run: { ...RUN, acceptance: { ...CHECKED, state: "accepted", accepted: { by: "assistant", reason: "I called it: 200", at: 6 } } } });
+      const out = await harness().call("coding_agent_resume", { run_id: RUN.id, accept: true, message: "I called it: 200" });
+      if (out.isError) throw new Error(out.error.message);
+      expect(apiPost.mock.calls.map((c) => [c[0], c[1]])).toEqual([["/setup-api/coding-agent/acceptance", { runId: RUN.id, accept: true, reason: "I called it: 200" }]]);
+      expect(out.text).toContain(`Run ${RUN.id} is accepted as it is`);
+      expect(out.text).toContain("Nothing was started, merged or pushed: its work is on branch clawbox/run-k3x9q2ab");
+    });
+
+    it("needs what the assistant checked, and goes with run_id alone", async () => {
+      for (const args of [{ run_id: RUN.id, accept: true }, { decision_id: "dec-merge001", choice: "leave", accept: true, message: "ok" }]) {
+        const out = await harness().call("coding_agent_resume", args);
+        if (!out.isError) throw new Error("expected a refusal");
+        expect(out.error.code).toBe("BAD_ARGUMENT");
+      }
+      expect(apiPost).not.toHaveBeenCalled();
+    });
+
+    it("carries the route's refusals: someone else's run, and one that cannot be accepted now", async () => {
+      apiPost.mockRejectedValueOnce(new ApiError(403, JSON.stringify({ error: "x", kind: "owner_only" })));
+      const theirs = await harness().call("coding_agent_resume", { run_id: RUN.id, accept: true, message: "I ran it" });
+      if (!theirs.isError) throw new Error("expected a refusal");
+      expect(theirs.error.message).toContain("only the user can accept it");
+      apiPost.mockRejectedValueOnce(new ApiError(409, JSON.stringify({ error: "This run is still at work.", kind: "busy", code: "not_settled" })));
+      const early = await harness().call("coding_agent_resume", { run_id: RUN.id, accept: true, message: "I ran it" });
+      if (!early.isError) throw new Error("expected a refusal");
+      expect(early.error).toMatchObject({ code: "CONFLICT", message: expect.stringContaining("This run is still at work.") });
+    });
+
+    it("an accepted run's status says by whom, why, and which check failed", async () => {
+      apiGet.mockResolvedValue({ run: { ...RUN, acceptance: { ...CHECKED, state: "accepted", accepted: { by: "assistant", reason: "I called it: 200", at: 6 } } } });
+      const out = await harness().call("coding_agent_status", { run_id: RUN.id });
+      if (out.isError) throw new Error(out.error.message);
+      expect(out.text).toContain("accepted as it is by the assistant, checks still failing: I called it: 200");
+      expect(out.text).toContain("- c1 (command) FAIL: GET /health answers 200 — checker: 404");
+    });
+  });
+
   it("queues the message before the resume, so the run reads it going back in", async () => {
     apiGet.mockResolvedValue({ run: { ...RUN, status: "gave_up" } });
     apiPost.mockResolvedValueOnce({ queued: true, delivered: false }).mockResolvedValueOnce({ run: { ...RUN, status: "running" } });

@@ -21,7 +21,8 @@
  * the project page's Proof pack fold AFTER the owner taps Change
  * (`CodingProjectProofPackCard`: what is published and the screenshots are
  * buttons; the custom proof command and its time limit are the owner's to
- * type, as a finish step's command is). The Settings case below is the positive control: the
+ * type, as a finish step's command is), and the reason asked for AFTER the owner
+ * taps Accept as it is on a run that gave up on its checks. The Settings case below is the positive control: the
  * same query finds fields THERE, so a green run on the other faces means
  * "none drawn", not "nothing looked".
  *

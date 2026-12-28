@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState, type ReactNode } from "react";
+import { MAX_EVIDENCE_CHARS } from "@/lib/coding-acceptance";
 import { FIX_CAP_REASON_KEYS } from "@/lib/coding-fix-rounds";
 import { pauseReasonText } from "@/lib/coding-pause-reason-copy";
 import { CODING_PROVIDER_NAME_KEY } from "@/lib/coding-provider";
@@ -25,7 +26,7 @@ import CodingRunSummary from "../CodingRunSummary";
 import CodingRunTimeline, { describeStep } from "../CodingRunTimeline";
 import CodingRunWorktreeCard, { worktreeCardApplies } from "../CodingRunWorktreeCard";
 import CodingTaskDialog, { hasRunInputs } from "../CodingTaskDialog";
-import { Button, ButtonLink, Buttons, CopyButton, Fold, Icon, Note, Section, Status, tabPanel, Tabs, Tag, type Tone } from "../kit";
+import { Button, ButtonLink, Buttons, CopyButton, Dialog, Field, Fold, Icon, Note, Section, Status, tabPanel, Tabs, Tag, type Tone } from "../kit";
 import { Facts, Working } from "../kit/app";
 import TerminalApp from "../TerminalApp";
 import VNCApp from "../VNCApp";
@@ -223,6 +224,9 @@ export default function RunPage({ app, run }: { app: App; run: Run }) {
   const { t, locale } = useT();
   const { c, a, p, older, ask, standalone } = app;
   const [task, setTask] = useState(false);
+  /** The reason typed so far while the page asks whether to take the run as it is; null while it does not. */
+  const [accept, setAccept] = useState<string | null>(null);
+  const acceptSays = useId();
   const all = [...c.runs, ...older.older];
   const project = c.projects.find((x) => runBelongsTo(run, x)) ?? null;
   // Its project folder has been removed. The record is kept, so the page has to say so rather than draw a run that belongs nowhere.
@@ -311,6 +315,7 @@ export default function RunPage({ app, run }: { app: App; run: Run }) {
     <div data-testid="coding-agent-run-actions">
       <Buttons>
         {on && <Button kind="main" icon="play_arrow" busy={busy} onClick={() => void on.go()} testId={`coding-agent-${on.id}-${run.id}`}>{on.says}</Button>}
+        {run.status === "gave_up" && run.acceptance?.state === "failed" && <Button icon="task_alt" busy={busy} onClick={() => setAccept("")} testId={`coding-agent-accept-${run.id}`}>{t("codingAgent.accept")}</Button>}
         {!working && ask && project && <Button kind={on ? "key" : "main"} icon="chat" onClick={() => ask({ project: project.directory })} testId="coding-agent-run-continue-chat">{t("codingAgent.continueInChat")}</Button>}
         {run.status === "running" && <Button icon="pause" busy={busy} onClick={() => void a.pause(run.id)} testId={`coding-agent-pause-${run.id}`}>{t("codingAgent.pause")}</Button>}
         {run.status === "queued" && <Button icon="close" busy={busy} onClick={() => void a.cancel(run.id)} testId={`coding-agent-cancel-queued-${run.id}`} aria-label={t("codingAgent.app.cancelNamed", { task: title })}>{t("codingAgent.cancelQueued")}</Button>}
@@ -325,6 +330,13 @@ export default function RunPage({ app, run }: { app: App; run: Run }) {
         {command && <Button kind="quiet" icon="terminal" onClick={() => a.openInTerminal(run)} testId="coding-agent-run-terminal-open">{t("codingAgent.livePreviewOpenApp")}</Button>}
         {!command && Boolean(run.sessionId) && run.status !== "running" && <Button kind="quiet" icon="terminal" onClick={() => a.openInTerminal(run)} testId={`coding-agent-terminal-${run.id}`}>{t("codingAgent.openResume")}</Button>}
       </Buttons>
+      <Dialog
+        open={accept !== null} title={t("codingAgent.accept")} describedBy={acceptSays} onClose={() => setAccept(null)} testId="coding-agent-accept-dialog"
+        actions={<><Button onClick={() => setAccept(null)}>{t("cancel")}</Button><Button kind="main" onClick={() => { setAccept(null); void a.accept(run.id, accept ?? ""); }} testId="coding-agent-accept-confirm">{t("codingAgent.accept")}</Button></>}
+      >
+        <p id={acceptSays}>{t("codingAgent.acceptAbout")}</p>
+        <Field label={t("codingAgent.acceptReason")} value={accept ?? ""} maxLength={MAX_EVIDENCE_CHARS} onChange={(e) => setAccept(e.target.value)} testId="coding-agent-accept-reason" />
+      </Dialog>
     </div>
   );
   const relations = [

@@ -1470,7 +1470,7 @@ describe("a change the fix-round cap stopped (TASK-3448)", () => {
     apiGet.mockResolvedValue({ run: { ...capped, capWake: { at: 1, told: true } } });
     const yours = await harness().call("coding_agent_status", { run_id: RUN.id });
     if (yours.isError) throw new Error("status failed");
-    expect(yours.text).toContain("you decide: one more round with coding_agent_resume, or leave it as it is");
+    expect(yours.text).toContain("you decide: one more round with coding_agent_resume, accept it as it is with the same tool (accept true, and what you checked yourself as message), or leave it");
     expect(yours.text).not.toMatch(/tell the user it needs them|If they ask you to press Resume/);
     // No mark: the owner was asked, and it reads as before.
     apiGet.mockResolvedValue({ run: capped });

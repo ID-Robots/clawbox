@@ -581,7 +581,7 @@ export function buildChatNotice(run: CodingRun, harness: Harness): { message: st
     case "gave_up":
       if (capStopIsAssistants(run)) {
         display = `${tag} stopped at the fix-round limit${where} (${counts}).`;
-        ask = `No one else was asked, so you decide: read coding_agent_status for ${run.id}, then give it one more round with coding_agent_resume (run_id "${run.id}", and what to fix as message), or leave it as it is, and tell the user in one line which you chose.`;
+        ask = `No one else was asked, so you decide: read coding_agent_status for ${run.id}, then give it one more round with coding_agent_resume (run_id "${run.id}", and what to fix as message), accept it as it is with the same tool (accept true, and what you checked yourself as message), or leave it as it is, and tell the user in one line which you chose.`;
         break;
       }
       display = `${tag} gave up before finishing${where} (${counts}).`;

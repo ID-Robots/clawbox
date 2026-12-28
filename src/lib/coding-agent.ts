@@ -467,6 +467,7 @@ import {
   readAcceptanceInput,
   type AcceptanceRefusalCode,
   type AcceptanceResult,
+  type AcceptedAsIs,
   type CheckerDiff,
   type RunAcceptance,
 } from "@/lib/coding-acceptance";
@@ -4351,11 +4352,12 @@ export class ExperienceChoiceError extends CodingAgentError {
  * An acceptance list refused, with its stable code: the list's own refusals
  * (`invalid`, 400) and the run's — the switch was off when it was made (`off`)
  * or the checker has already looked at the list (`not_editable`), both `busy`,
- * 409: nothing is wrong with the list, the run cannot take one now.
+ * 409: nothing is wrong with the list, the run cannot take one now. And
+ * `acceptRun`'s: `not_settled` and `not_acceptable` (409), `reason_required` (400).
  */
 export class AcceptanceChoiceError extends CodingAgentError {
-  constructor(readonly code: AcceptanceRefusalCode | "off" | "not_editable" | "owner_list", message: string) {
-    super(code === "off" || code === "not_editable" ? "busy" : "invalid", message);
+  constructor(readonly code: AcceptanceRefusalCode | "off" | "not_editable" | "owner_list" | "not_settled" | "not_acceptable" | "reason_required", message: string) {
+    super(code === "off" || code === "not_editable" || code === "not_settled" || code === "not_acceptable" ? "busy" : "invalid", message);
     this.name = "AcceptanceChoiceError";
   }
 }
@@ -15692,6 +15694,41 @@ export function setRunAcceptance(id: string, raw: unknown, source: CodingRunSour
   a.note = null;
   pushProgress(run, RUNNER_STEP.acceptanceSet(a.checks.length, by));
   persist(true);
+  return cloneRun(run);
+}
+
+/**
+ * Take a run that GAVE UP on its acceptance checks as it is (TASK-4087): the
+ * owner's word, or the assistant's with what it checked itself — who may say
+ * it for which run is the route's. It ends `completed` with the mark, and its
+ * failed checks and their evidence stay. Only the record changes: nothing is
+ * started, merged, pushed or announced, and the branch and the copy stay as
+ * the give-up left them. Final: a completed run is not resumed in place. One
+ * in the older history is taken back to the live list first, as for a Resume.
+ */
+export function acceptRun(id: string, by: AcceptedAsIs["by"], rawReason: unknown): CodingRun {
+  const seen = getRun(id);
+  if (!seen) throw new CodingAgentError("not_found", "There is no coding run with that id.");
+  if (!isSettled(seen.status) || runChainOpen(id) || transitions.has(id) || capAnswerLaunching.has(id)) {
+    throw new AcceptanceChoiceError("not_settled", "This run is still at work, waiting its turn or being checked, so there is nothing to accept yet. Look again once it has ended.");
+  }
+  if (seen.status !== "gave_up" || seen.acceptance?.state !== "failed") {
+    throw new AcceptanceChoiceError("not_acceptable", "Only a run that gave up because its acceptance checks failed can be accepted as it is.");
+  }
+  const reason = typeof rawReason === "string" ? boundEvidence(redactForRun(id, rawReason)) || null : null;
+  if (by === "assistant" && !reason) throw new AcceptanceChoiceError("reason_required", "Say what you checked yourself: the assistant accepts a run only with a reason.");
+  recallOlderRun(id);
+  const run = loadRuns().find((r) => r.id === id)!;
+  run.acceptance = { ...run.acceptance!, state: "accepted", accepted: { by, reason, at: Date.now() } };
+  run.status = "completed";
+  run.error = null;
+  run.resumable = false;
+  // Answered: the stop at the cap, and whoever was still to be asked about it (settleCapWake).
+  if (run.fixRounds?.stop) run.fixRounds = { ...run.fixRounds, stop: null };
+  run.capWake = null;
+  pushProgress(run, RUNNER_STEP.acceptedAsIs(by));
+  persist(true);
+  console.error(`[coding-agent] ${run.id} accepted as it is by the ${by}, its acceptance checks still failing`);
   return cloneRun(run);
 }
 

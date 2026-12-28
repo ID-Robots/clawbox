@@ -1767,6 +1767,109 @@ describe("after the run gave up on its checks", () => {
   });
 });
 
+describe("accepting a run that gave up on its checks, as it is (TASK-4087)", () => {
+  /** A run whose two looks both failed c2: `gave_up`, its settle over. */
+  async function gaveUp(source: "agent" | "owner" = "owner"): Promise<Run> {
+    checkerAnswers(1, { c1: "pass", c2: "fail" });
+    checkerAnswers(2, { c1: "pass", c2: "fail" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source, acceptance: GIVEN });
+    const run = await settledForGood(started.id);
+    expect(run).toMatchObject({ status: "gave_up", acceptance: { state: "failed" } });
+    announceCodingAgent.mockClear();
+    return run;
+  }
+  const refusal = (id: string, by: "owner" | "assistant" = "owner", reason?: unknown) => {
+    try { lib.acceptRun(id, by, reason); } catch (err) { return err as { code?: string; kind?: string; message: string }; }
+    throw new Error("it was accepted");
+  };
+
+  it("ends it completed, with who, why and when, and its failed checks kept — and does nothing else, over a restart too", async () => {
+    initGitRepo(projectDir);
+    writeConfig({ coding_agent_auto_pr: true, coding_agent_review_rounds: 1 });
+    newestCommitSince.mockResolvedValue("abc1234");
+    builderDoes(1, "echo work > work.txt && git add -A && git -c user.email=t@example.com -c user.name=T commit -qm work\n");
+    const run = await gaveUp();
+    expect(run.fixRounds?.stop).toBeTruthy();
+    const before = { results: run.acceptance!.results, worktree: run.worktree, pr: run.pr, completedAt: run.completedAt, turns: turns().length };
+    const at = Date.now();
+
+    const accepted = lib.acceptRun(run.id, "owner", "  The 404 is\nthe proxy's.  ");
+    expect(accepted).toMatchObject({ status: "completed", error: null, resumable: false, completedAt: before.completedAt, worktree: before.worktree, pr: before.pr });
+    expect(accepted.acceptance).toMatchObject({ state: "accepted", results: before.results, accepted: { by: "owner", reason: "The 404 is the proxy's." } });
+    expect(accepted.acceptance!.accepted!.at).toBeGreaterThanOrEqual(at);
+    expect(accepted.progress.at(-1)).toBe("Accepted as it is by the owner");
+    // Answered: the stop at the cap has nothing left to ask.
+    expect(accepted.fixRounds).toMatchObject({ used: 1, max: 1, stop: null });
+
+    // The same after a restart, whose sweep replays a failed verdict and nothing of this.
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    await lib.reconcileAfterRestart();
+    await new Promise((r) => setTimeout(r, 200));
+    const after = lib.getRun(run.id)!;
+    expect(after).toMatchObject({ status: "completed", acceptance: { state: "accepted", results: before.results, accepted: accepted.acceptance!.accepted } });
+    // Nothing started, merged, pushed or announced; the branch and the copy as the give-up left them.
+    expect(turns()).toHaveLength(before.turns);
+    expect(openPullRequest).not.toHaveBeenCalled();
+    expect(noticesOf(run.id)).toEqual([]);
+    expect(after.worktree?.removed).toBe(false);
+    expect(fs.existsSync(path.join(after.worktree!.path, "work.txt"))).toBe(true);
+    expect(fs.existsSync(path.join(projectDir, "work.txt"))).toBe(false);
+    // Final: over like any finished run, for a Resume and for a second accept.
+    await expect(lib.resumeRun(run.id)).rejects.toThrow(/Only a paused run, or one that gave up/);
+    expect(refusal(run.id)).toMatchObject({ code: "not_acceptable", kind: "busy" });
+  });
+
+  it("the assistant's word needs a reason, kept without a secret in it; the owner is not asked after it", async () => {
+    writeConfig({ coding_agent_review_rounds: 1 });
+    // Its wake never comes to an end: still on its way when the assistant acts on it.
+    let end: (told: boolean) => void = () => {};
+    announceCodingAgent.mockImplementationOnce(() => new Promise<boolean>((r) => { end = r; }));
+    const { id } = await gaveUp("agent");
+    expect(lib.getRun(id)?.capWake).toMatchObject({ told: false });
+    for (const none of [undefined, null, "", "  \n ", 7]) expect(refusal(id, "assistant", none)).toMatchObject({ code: "reason_required", kind: "invalid" });
+    expect(lib.getRun(id)?.status).toBe("gave_up");
+    const accepted = lib.acceptRun(id, "assistant", `I called /health: 200. ${"x".repeat(2_000)}`);
+    expect(accepted.acceptance?.accepted?.reason).toMatch(/^I called \/health: 200\. x+…$/);
+    expect(accepted.acceptance?.accepted?.reason?.length).toBeLessThanOrEqual(600);
+    expect(accepted.acceptance?.accepted?.by).toBe("assistant");
+    expect(accepted.progress.at(-1)).toBe("Accepted as it is by the assistant");
+    end(false);
+    await new Promise((r) => setTimeout(r, 50));
+    expect((await import("@/lib/coding-decisions")).listDecisions({ status: "all" })).toEqual([]);
+  });
+
+  it("is refused while the run is live, being checked or in its fix round, and for a run with nothing failed", async () => {
+    expect(refusal("run-zzzzzzzz")).toMatchObject({ kind: "not_found" });
+    const gate = path.join(base, "release-1");
+    const hold = `for i in $(seq 1 600); do [ -f ${JSON.stringify(gate)}-$N ] && break; sleep 0.05; done\n`;
+    for (const n of [1, 2]) builderDoes(n, hold);
+    holdChecker(2);
+    holdChecker(1);
+    checkerAnswers(1, { c1: "pass", c2: "fail" });
+    checkerAnswers(2, { c1: "pass", c2: "pass" });
+    const { id } = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const busy = () => expect(refusal(id)).toMatchObject({ code: "not_settled", kind: "busy" });
+    const reads = (state: string) => vi.waitFor(() => expect(lib.getRun(id)?.acceptance?.state).toBe(state), { timeout: 20_000, interval: 10 });
+    expect(lib.getRun(id)?.status).toBe("running");
+    busy();
+    fs.writeFileSync(`${gate}-1`, "");
+    await reads("checking");
+    busy();
+    releaseChecker(1);
+    await reads("fixing");
+    busy();
+    fs.writeFileSync(`${gate}-2`, "");
+    await reads("checking");
+    busy();
+    releaseChecker(2);
+    expect(await settledForGood(id)).toMatchObject({ status: "completed", acceptance: { state: "passed" } });
+    expect(refusal(id)).toMatchObject({ code: "not_acceptable" });
+    expect(lib.getRun(id)?.acceptance?.accepted ?? null).toBeNull();
+  });
+});
+
 describe("with the project's finish steps (coding-finish-steps.ts)", () => {
   // Passes once the run has written fixed.txt in its folder.
   const FIXED = { id: "custom-fixed", name: "Fixed file", command: "test -f fixed.txt || { echo 'fixed.txt is missing' >&2; exit 1; }", phase: "build" as const, source: "custom" as const, tool: null, enabled: true, detectedCommand: null };
@@ -2040,6 +2143,17 @@ describe("a round no slot is free for (TASK-4084)", () => {
     expect(noticesOf(done.id)).toHaveLength(1);
   });
 
+  it("cannot be accepted while it waits: its round is still to come (TASK-4087)", async () => {
+    const { run } = await waitingRound();
+    expect(run.status).toBe("queued");
+    expect(() => lib.acceptRun(run.id, "owner", null)).toThrow(expect.objectContaining({ code: "not_settled" }));
+    expect(lib.getRun(run.id)).toMatchObject({ status: "queued", acceptance: { state: "failed" } });
+    // Nor a run that has not had its turn at all.
+    const later = (await lib.startOrQueueRun(other("later"))).run;
+    expect(later.status).toBe("queued");
+    expect(() => lib.acceptRun(later.id, "owner", null)).toThrow(expect.objectContaining({ code: "not_settled" }));
+  });
+
   it("the owner's Stop ends the wait: stopped, and no round starts when the slot frees", async () => {
     const { run, holder } = await waitingRound();
     const stopped = await lib.cancelQueuedRun(run.id);
@@ -2184,6 +2298,8 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
     expect(message).toContain("stopped at the fix-round limit");
     expect(message).toContain("No one else was asked, so you decide");
     expect(message).toContain(`one more round with coding_agent_resume (run_id "${id}"`);
+    // …and the way to take it as it is (TASK-4087).
+    expect(message).toContain("accept it as it is with the same tool (accept true, and what you checked yourself as message)");
     expect(message).toContain("or leave it as it is");
   });
 
