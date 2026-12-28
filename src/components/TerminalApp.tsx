@@ -649,13 +649,13 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
     state.waiting.delete(id);
     resolve({ taker: asPictureTaker(taker), unsent: unsent !== false });
   }, []);
-  const askForeground = useCallback((): Promise<Foreground> => {
+  const askForeground = useCallback((anew = false): Promise<Foreground> => {
     const state = foregroundRef.current;
     const generation = inputGenerationRef.current;
-    if (state.last && state.last.generation === generation && performance.now() - state.last.at < FOREGROUND_REUSE_MS) {
+    if (!anew && state.last && state.last.generation === generation && performance.now() - state.last.at < FOREGROUND_REUSE_MS) {
       return Promise.resolve(state.last.front);
     }
-    if (state.inFlight?.generation === generation) return state.inFlight.asked;
+    if (!anew && state.inFlight?.generation === generation) return state.inFlight.asked;
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.resolve(NOT_ANSWERED);
     const id = state.nextId++;
@@ -677,11 +677,13 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
   }, []);
   // The same answer says whether closing this window would end something: a
   // shell at an empty prompt has nothing in it, a shell that has ended neither.
+  // Asked anew each time: another device may have typed into the same shell, and
+  // nothing here has counted that.
   useUnsavedGuard(containerRef, async () => {
     if (statusRef.current === "exited" || statusRef.current === "gone") return null;
     const generation = inputGenerationRef.current;
     // Anything sent while the question was out may have started something since.
-    const { taker, unsent } = await askForeground();
+    const { taker, unsent } = await askForeground(true);
     if (taker !== "shell" || inputGenerationRef.current !== generation) return "program";
     return unsent ? "prompt" : null;
   });

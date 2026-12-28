@@ -262,14 +262,28 @@ describe("what closing this Terminal would end", () => {
     foreground = null;
     const after = held();
     expect(foregroundAsked).toBe(2);
-    // The old answer leaves the new question out: the next one shares it.
     act(() => heldAnswers.shift()!());
     await expect(before).resolves.toBe("program");
-    const third = held();
-    expect(foregroundAsked).toBe(2);
     releaseForeground();
     await expect(after).resolves.toBe("program");
-    await expect(third).resolves.toBe("program");
+  });
+
+  it("sees at once what another device typed into the same shell", async () => {
+    const session = "11111111-2222-4333-8444-888888888888";
+    const { held } = await shell({ persist: true, session });
+    await expect(held()).resolves.toBeNull();
+    // Not this page's input, so nothing here has counted it.
+    prompts.set(session, unsentAfter(null, "half a comm"));
+    await expect(held()).resolves.toBe("prompt");
+    // Nor a program it started, while an earlier question is still out.
+    prompts.clear();
+    holdForeground = true;
+    const before = held();
+    foreground = null;
+    const after = held();
+    releaseForeground();
+    await expect(before).resolves.toBeNull();
+    await expect(after).resolves.toBe("program");
   });
 });
 
