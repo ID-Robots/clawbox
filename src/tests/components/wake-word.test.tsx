@@ -165,7 +165,7 @@ beforeEach(() => {
   vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 /** The desktop, reduced to the listener and the chat that answers it. */
 function Desktop({ ready = true, open = true }: { ready?: boolean; open?: boolean }) {
@@ -670,6 +670,37 @@ describe("Settings → Voice → Calls → the wake phrase", () => {
     fireEvent.click(screen.getByTestId("wake-word-delete"));
     await waitFor(() => expect(screen.queryByTestId("wake-word-samples")).toBeNull());
     expect(status).toMatchObject({ samples: [], check: null });
+  });
+
+  it("deletes them on a page that is not secure too", async () => {
+    Object.defineProperty(window, "isSecureContext", { value: false, configurable: true });
+    Object.defineProperty(navigator, "mediaDevices", { value: undefined, configurable: true });
+    Object.defineProperty(navigator, "locks", { value: undefined, configurable: true });
+    status = { ...status, samples: [{ id: "phrase-1", kind: "phrase" }] };
+    render(<CallSettings />);
+    expect((await screen.findByTestId<HTMLButtonElement>("wake-word-record")).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("wake-word-delete"));
+    fireEvent.click(screen.getByTestId("wake-word-delete"));
+    await waitFor(() => expect(screen.queryByTestId("wake-word-samples")).toBeNull());
+    expect(status.samples).toEqual([]);
+  });
+
+  it("gives up on a training that never ends, and lets go of the line", async () => {
+    const late = new AbortController();
+    const real = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => (ms === 300_000 ? late.signal : real(ms)));
+    const { postMessage } = FakeWorker.prototype;
+    vi.spyOn(FakeWorker.prototype, "postMessage").mockImplementation(function (this: FakeWorker, request) { if (request.t !== "train") postMessage.call(this, request); });
+    status = { ...status, samples: [{ id: "phrase-1", kind: "phrase" }] };
+    setWakePage({ heard: { pcm: new ArrayBuffer(8), voice: "v0" } });
+    render(<CallSettings />);
+    fireEvent.click(await screen.findByTestId("wake-word-mistake"));
+    await waitFor(() => expect(workers).toHaveLength(1));
+    expect(isCallLineTaken()).toBe(true);
+    late.abort(new DOMException("late", "TimeoutError"));
+    expect((await screen.findByTestId("wake-word-said")).textContent).toContain("could not be saved");
+    expect(isCallLineTaken()).toBe(false);
+    expect(workers[0].gone).toBe(true);
   });
 
   it("says so when the recordings do not hold the phrase", async () => {

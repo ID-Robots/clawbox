@@ -22,6 +22,8 @@ const TALKS = 4;
 
 const ROUTE = "/setup-api/call/wake-word";
 const SAVE_MS = 30_000;
+/** All recordings back from the box and learned from, on a slow device too. */
+const TRAIN_MS = 5 * 60_000;
 
 /** `voice`: which recordings the box held when this one began. Deleted since, it is not taken. */
 const addSample = (kind: WakeSampleKind, pcm: ArrayBuffer, voice: string) => send(`?kind=${kind}&voice=${encodeURIComponent(voice)}`, "POST", pcm);
@@ -73,9 +75,10 @@ async function record(count: number, chunks: number, signal: AbortSignal, onPiec
 
 /** The recordings, back from the box, through the worker, and the result back to it. False when too few of them hold the phrase. */
 async function train(status: WakeStatus): Promise<boolean> {
+  const late = AbortSignal.timeout(TRAIN_MS);
   const load = async (kind: WakeSampleKind) =>
     Promise.all(status.samples.filter((one) => one.kind === kind).map(async ({ id }) => {
-      const res = await fetch(`${ROUTE}?sample=${id}`, { cache: "no-store" });
+      const res = await fetch(`${ROUTE}?sample=${id}`, { cache: "no-store", signal: late });
       if (!res.ok) throw new Error(String(res.status));
       return res.arrayBuffer();
     }));
@@ -85,6 +88,7 @@ async function train(status: WakeStatus): Promise<boolean> {
     const check = await new Promise<WakeCheck | null>((resolve, reject) => {
       const tell = (request: WakeWorkerRequest) => worker.postMessage(request);
       worker.onerror = () => reject(new Error("worker"));
+      late.addEventListener("abort", () => reject(late.reason), { once: true });
       worker.onmessage = ({ data }: MessageEvent<WakeWorkerAnswer>) => {
         if (data.t === "loaded") tell({ t: "train", phrase, other });
         if (data.t === "trained") resolve(data.check);
@@ -145,7 +149,7 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
       if (!changed.samples.some((one) => one.kind === "phrase") || !changed.samples.some((one) => one.kind === "other")) return;
       setDoing({ t: "training" });
       if (!(await train(changed))) setSaid(["call.wake.tooFew", "Too few recordings had the phrase in them. Record it again, close to the microphone."]);
-      setStatus(await readWakeWord());
+      setStatus(await readWakeWord(AbortSignal.timeout(SAVE_MS)));
     } catch (err) {
       const mic = micTrouble(err);
       setSaid(mic === "denied" ? CALL_ERROR_TEXTS.mic_denied : mic === "no_mic" ? ["call.wake.noMic", "No microphone was found. A ClawBox has none of its own: connect a USB microphone."] : ["call.settings.saveFailed", "That could not be saved. Try again."]);
@@ -169,7 +173,9 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
     return latest;
   });
 
-  const busy = insecure || doing !== null || taken;
+  // Deleting needs no microphone.
+  const held = doing !== null || taken;
+  const busy = insecure || held;
   const doingText = doing && (
     doing.t === "ready" ? tr("call.wake.ready", "Get ready…")
       : doing.t === "phrase" ? tr("call.wake.say", "Say “{phrase}” now ({at} of {of})", { phrase, at: doing.at, of: doing.of })
@@ -215,7 +221,7 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
               })}>{tr("call.wake.mistake", "The last start was a mistake")}</Button>
             )}
             {samples.length > 0 && (
-              <Button small tone="bad" icon="delete" disabled={busy} testId="wake-word-delete" onClick={() => {
+              <Button small tone="bad" icon="delete" disabled={held} testId="wake-word-delete" onClick={() => {
                 if (!sure) { setSure(true); return; }
                 void change(async () => { setStatus(await send("", "DELETE")); return null; });
               }}>{sure ? tr("call.wake.deleteSure", "Delete all of them?") : tr("call.wake.delete", "Delete my recordings")}</Button>
