@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { askerOf } from "@/lib/call/asker";
+import { askedByUser } from "@/lib/call/asker";
 import { currentRing, readRingSettings, ringOwner } from "@/lib/call/ring";
 import { isRingKind, RING_REASON_MAX, type RingAnswer } from "@/lib/call/ring-rules";
 import { verifyAssistantMcpBearer } from "@/lib/mcp-token";
@@ -37,6 +37,6 @@ export async function POST(request: Request) {
   const about = line(body?.about).replace(/"/g, "'").replace(/\\/g, "/");
   const topic = line(body?.topic);
   if (!about || about.length > RING_REASON_MAX || !topic || topic.length > RING_REASON_MAX || !isRingKind(body?.kind)) return refuse("Invalid ring.", "bad_request", 400);
-  if (await askerOf(body?.conversation, authorization)) return NextResponse.json({ ringing: false, reason: "not_owner" } satisfies RingAnswer, { headers: NO_STORE });
+  if (await askedByUser(body?.conversation, authorization)) return NextResponse.json({ ringing: false, reason: "not_owner" } satisfies RingAnswer, { headers: NO_STORE });
   return NextResponse.json(await ringOwner({ about, topic, kind: body.kind }), { headers: NO_STORE });
 }

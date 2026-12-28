@@ -363,6 +363,8 @@ describe("whose it is", () => {
     harness.mockResolvedValue("hermes");
     hermesTurns.mockReturnValue(["desktop-user-alice"]);
     expect(await ring({}, undefined, "")).toMatchObject({ ringing: false, reason: "not_owner" });
+    hermesTurns.mockReturnValue(["desktop-user-alice", "desktop-user-bob"]);
+    expect(await ring({}, undefined, ""), "one user or the other").toMatchObject({ ringing: false, reason: "not_owner" });
     hermesTurns.mockReturnValue(["desktop"]);
     expect(await ring({}, undefined, "")).toMatchObject({ ringing: true });
     expect(await state("")).toMatchObject({ state: "ringing" });

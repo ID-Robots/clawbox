@@ -42,14 +42,31 @@ export async function askerOf(named: unknown, authorization: string): Promise<st
   const conversation = provenConversation(named, authorization.replace(/^Bearer\s+/i, "").trim());
   if (conversation) return personOf(conversation);
   try {
-    const hermes = (await getActiveHarness()) === "hermes";
-    const keys = hermes
-      ? liveTurnKeys().map((turn) => turn.sessionKey)
-      : (await gatewayWsActiveSessions({ timeoutMs: ACTIVE_SESSIONS_MS })).sessionKeys;
-    const people = [...new Set(keys.map(personOf))];
+    const { hermes, people } = await talking();
     if (people.length === 1) return hermes && people[0] !== null && hasOpenCall(null) ? undefined : people[0];
     return people.length === 0 && hermes ? null : undefined;
   } catch {
     return undefined;
+  }
+}
+
+/** Everybody who has a turn running, once each. */
+async function talking(): Promise<{ hermes: boolean; people: (string | null | undefined)[] }> {
+  const hermes = (await getActiveHarness()) === "hermes";
+  const keys = hermes
+    ? liveTurnKeys().map((turn) => turn.sessionKey)
+    : (await gatewayWsActiveSessions({ timeoutMs: ACTIVE_SESSIONS_MS })).sessionKeys;
+  return { hermes, people: [...new Set(keys.map(personOf))] };
+}
+
+/** Whether a ClawBox user's assistant asks, though it may not be certain which user's: only users have a turn running. */
+export async function askedByUser(named: unknown, authorization: string): Promise<boolean> {
+  const conversation = provenConversation(named, authorization.replace(/^Bearer\s+/i, "").trim());
+  if (conversation) return typeof personOf(conversation) === "string";
+  try {
+    const { people } = await talking();
+    return people.length > 0 && people.every((person) => typeof person === "string");
+  } catch {
+    return false;
   }
 }
