@@ -73,13 +73,13 @@ function instanceAt(directory: string): string {
   } catch { return ""; }
 }
 const isGone = (key: string): boolean => { const was = owed().get(key); return was !== undefined && instanceAt(was.directory) !== was.instance; };
-function keepOwed(): void {
-  try {
-    if (owed().size > 0) fs.writeFileSync(OWED_FILE, JSON.stringify(Object.fromEntries(owed())));
-    else fs.rmSync(OWED_FILE, { force: true });
-  } catch (err) {
-    console.error("[project-instructions] what a deleted project left could not be written down:", err instanceof Error ? err.message : err);
-  }
+/** The record as it is to be from now on: on disk first, whole or not at all, and in memory only once it is there. */
+function writeOwed(next: Map<string, Owed>): void {
+  if (next.size > 0) {
+    fs.writeFileSync(`${OWED_FILE}.tmp`, JSON.stringify(Object.fromEntries(next)));
+    fs.renameSync(`${OWED_FILE}.tmp`, OWED_FILE);
+  } else fs.rmSync(OWED_FILE, { force: true });
+  for (const key of owed().keys()) if (!next.has(key)) owed().delete(key);
 }
 
 /** The stored map, as far as it is one. */
@@ -110,11 +110,16 @@ function change(edit: (map: Record<string, string>) => void): Promise<void> {
   const next = chain.then(async () => {
     const { value, known } = await getKnown(PROJECT_INSTRUCTIONS_KEY);
     if (!known) throw new ProjectInstructionsError("store_unreadable", "This ClawBox could not read its settings file, so nothing was changed.");
-    const map = storedMap(value), before = JSON.stringify(map), late = [...owed().keys()].filter(isGone);
+    const map = storedMap(value), late = [...owed().keys()].filter(isGone);
+    const save = () => set(PROJECT_INSTRUCTIONS_KEY, Object.keys(map).length > 0 ? map : undefined);
+    if (late.length > 0) {
+      // What is owed first, the entry and then its record: a record left behind would take what is saved under that name now.
+      if (late.some((key) => key in Object(value))) await save();
+      writeOwed(new Map([...owed()].filter(([key]) => !late.includes(key))));
+    }
+    const before = JSON.stringify(map);
     edit(map);
-    if (JSON.stringify(map) !== before || late.some((key) => key in Object(value))) await set(PROJECT_INSTRUCTIONS_KEY, Object.keys(map).length > 0 ? map : undefined);
-    for (const key of late) owed().delete(key);
-    if (late.length > 0) keepOwed();
+    if (JSON.stringify(map) !== before) await save();
   });
   chain = next.catch(() => undefined);
   return next;
@@ -138,7 +143,9 @@ export async function setProjectInstructions(project: { kind: unknown; name: unk
 export function markProjectInstructionsRemoved(project: NamedProject, directory: string): void {
   if (!isProject(project)) return;
   owed().set(keyOf(project), { directory, instance: instanceAt(directory) });
-  keepOwed();
+  try { writeOwed(new Map(owed())); } catch (err) {
+    console.error("[project-instructions] a project's removal could not be written down:", err instanceof Error ? err.message : err);
+  }
 }
 
 /** A deleted project's instructions go with it, the way its secrets do. Never throws: `markProjectInstructionsRemoved` holds where the store does not take it. */

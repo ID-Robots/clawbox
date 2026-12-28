@@ -354,6 +354,37 @@ describe("the store", () => {
     expect(await store.readProjectInstructions(folder("shop"))).toBe("");
   });
 
+  it("never loses a new project's instructions to the record of the old one: while that cannot be put away they are not saved, and it says so", async () => {
+    const shop = makeProject("shop"), of = () => store.instructionsForRun({ directory: shop });
+    await store.setProjectInstructions(folder("shop"), "Of the old one.");
+    store.markProjectInstructionsRemoved(folder("shop"), shop);
+    fs.renameSync(shop, path.join(base, "trashed"));
+    makeProject("shop");
+    const stuck = vi.spyOn(fs, "rmSync").mockImplementation(() => { throw new Error("read-only file system"); });
+    await expect(store.setProjectInstructions(folder("shop"), "Of the new one.")).rejects.toThrow("read-only");
+    stuck.mockRestore();
+    await restart();
+    expect(of()).toBe("");
+    await store.setProjectInstructions(folder("shop"), "Of the new one.");
+    await restart();
+    expect(await store.readProjectInstructions(folder("shop"))).toBe("Of the new one.");
+    expect(of()).toBe("Of the new one.");
+  });
+
+  it("keeps what is written down of one removal when the next cannot be", async () => {
+    const [shop, other] = [makeProject("shop"), makeProject("other")];
+    await store.setProjectInstructions(folder("shop"), "Of the old one.");
+    store.markProjectInstructionsRemoved(folder("shop"), shop);
+    fs.renameSync(shop, path.join(base, "trashed"));
+    const cut = vi.spyOn(fs, "writeFileSync").mockImplementation(((file: string) => { fs.closeSync(fs.openSync(file, "w")); throw new Error("no space left on device"); }) as never), quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    store.markProjectInstructionsRemoved(folder("other"), other);
+    cut.mockRestore();
+    quiet.mockRestore();
+    await restart();
+    makeProject("shop");
+    expect(store.instructionsForRun({ directory: shop })).toBe("");
+  });
+
   it("keeps both of two changes made at the same moment", async () => {
     await Promise.all([store.setProjectInstructions(folder("one"), "1"), store.setProjectInstructions(folder("two"), "2")]);
     expect(config().coding_agent_project_instructions).toEqual({ "folder:one": "1", "folder:two": "2" });
