@@ -1315,8 +1315,8 @@ function fetchOpenclawCatalog(provider: string, opts: { viaGateway?: boolean } =
  * (OpenClaw 2026.10.9, docs/cli/models.md; docs/gateway/protocol/
  * operator-methods.md, "models.list views"). Asking directly costs no CLI
  * start-up; the answer is projected to the CLI's own `--json` output and read
- * by `toFetchResult` like the CLI's stdout. The connection's `caps: []` (the
- * CLI sends `["ultrafast"]`) changes only `effectiveFastMode` and
+ * by `toFetchResult` like the CLI's stdout. The connection leaves out
+ * the CLI's `"ultrafast"` capability, which changes only `effectiveFastMode` and
  * `runtimeChoices` on a row, which that projection drops.
  *
  * Only the outcomes the CLI could not change skip it:
@@ -1338,6 +1338,7 @@ async function fetchOpenclawCatalogViaGateway(provider: string, timeoutMs: numbe
     payload = await gatewayWsCall("models.list", request.params, {
       timeoutMs: Math.min(timeoutMs, request.timeoutMs),
       requiredCapabilities: request.requiredCapabilities,
+      ...(request.caps ? { caps: request.caps } : {}),
     });
   } catch (err) {
     if (err instanceof GatewayRpcError) {
@@ -1352,7 +1353,7 @@ async function fetchOpenclawCatalogViaGateway(provider: string, timeoutMs: numbe
     return fetchOpenclawCatalogOnce(provider, timeoutMs);
   }
   return {
-    ...toFetchResult(provider, cliJsonFromModelsList(payload) as OpenclawListResponse, cliDiagnosticFromModelsList(payload)),
+    ...toFetchResult(provider, cliJsonFromModelsList(payload) as OpenclawListResponse, cliDiagnosticFromModelsList(payload, request.params.refresh === true)),
     fromGateway: true,
   };
 }

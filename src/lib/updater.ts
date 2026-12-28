@@ -249,7 +249,7 @@ const OPENCLAW_TARGET_FILE = path.join(PROJECT_DIR, "config", "openclaw-target.t
 // `{target: null, updateAvailable: false}` — "no OpenClaw update available" over a
 // box that has one, the false-success shape — and `reinstallManagedPluginPayload`
 // pinned the channel plugins to `@2026.8.1` on a 2026.9.3 core.
-const OPENCLAW_VERSION_FALLBACK = "2026.12.6";
+const OPENCLAW_VERSION_FALLBACK = "2026.12.22";
 
 /**
  * The state-DB schema each pinned core supports, read from the published
@@ -286,6 +286,7 @@ const OPENCLAW_STATE_SCHEMA_BY_VERSION: Readonly<Record<string, number>> = {
   "2026.11.12": 40,
   "2026.12.2": 41,
   "2026.12.6": 42,
+  "2026.12.22": 42,
 };
 
 /**
@@ -313,6 +314,7 @@ const OPENCLAW_AGENT_SCHEMA_BY_VERSION: Readonly<Record<string, number>> = {
   "2026.11.12": 42,
   "2026.12.2": 43,
   "2026.12.6": 45,
+  "2026.12.22": 48,
 };
 
 /** The state schema `version` supports, or null when this pin is not in the table. */

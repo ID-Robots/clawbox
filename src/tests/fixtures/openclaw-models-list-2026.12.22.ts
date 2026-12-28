@@ -1,6 +1,14 @@
 /**
  * ONE `models.list` answer from the pinned gateway, and what the pinned CLI prints for it.
  *
+ * OpenClaw 2026.12.22. RE-CHECKED against the published package by evaluating its own row
+ * mapping, `--json` printer and stderr loop over `GATEWAY_ANSWER` (both orders of the
+ * outcomes): the stdout is the 2026.12.6 one, and of the stderr only the sentence for an
+ * unavailable provider changed. Three things are new outside this answer: the key is
+ * `buildModelCatalogRef` (always the provider in front of the id), `--refresh` connects with
+ * `model-catalog-refresh-wait`, and a refresh that did not finish says so
+ * (src/lib/openclaw-models-list.ts carries all three).
+ *
  * OpenClaw 2026.12.6, unchanged from the 2026.12.2 one. RE-CHECKED for 2026.12.6 against the
  * published package: `list.list-command` and `catalog-warnings` differ from 2026.12.2's only in
  * the names of the chunks they import, the `modelKey` and `sanitizeTerminalText` modules are
@@ -211,7 +219,7 @@ export const CLI_STDOUT = {
 };
 
 export const CLI_STDERR = [
-  "Model discovery is unavailable for litellm. Run openclaw models list --refresh; if it still fails, check the provider in Models in the Control UI.",
+  "Model discovery is unavailable for litellm. Check provider credentials and models.providers.litellm.baseUrl on the selected Gateway, then run openclaw models list --refresh.",
   "Model discovery authentication was rejected for openai (profile openai:default). Open Models in the Control UI to check sign-in and catalog access, then run openclaw models list --refresh.",
   "Configured model \"anthropic/claude-opus-4-7\" is not present in the provider's last successful server catalog (profile anthropic:default). Pull or download it on that server, or fix the configured model name; then run openclaw models list --refresh. The model remains selectable.",
   "Model discovery could not refresh all providers. Showing the available published model list."
@@ -220,6 +228,6 @@ export const CLI_STDERR = [
 export const CLI_STDERR_OUTCOMES_REVERSED = [
   "Configured model \"anthropic/claude-opus-4-7\" is not present in the provider's last successful server catalog (profile anthropic:default). Pull or download it on that server, or fix the configured model name; then run openclaw models list --refresh. The model remains selectable.",
   "Model discovery authentication was rejected for openai (profile openai:default). Open Models in the Control UI to check sign-in and catalog access, then run openclaw models list --refresh.",
-  "Model discovery is unavailable for litellm. Run openclaw models list --refresh; if it still fails, check the provider in Models in the Control UI.",
+  "Model discovery is unavailable for litellm. Check provider credentials and models.providers.litellm.baseUrl on the selected Gateway, then run openclaw models list --refresh.",
   "Model discovery could not refresh all providers. Showing the available published model list."
 ];

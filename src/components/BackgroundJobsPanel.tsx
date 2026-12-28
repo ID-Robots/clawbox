@@ -165,7 +165,7 @@ export default function BackgroundJobsPanel() {
                   ? <Switch on={job.enabled} label={t(row.labelKey)} busy={busy === row.id} disabled={busy !== null} testId={`bg-job-switch-${row.id}`} onChange={() => void toggle(row.id, !job.enabled)} />
                   : <span className="k-small" data-testid={`bg-job-unsupported-${row.id}`}>{t("settings.bgUnsupported")}</span>}
               </Row>
-              {status.singleEngine === true && SINGLE_ENGINE_ROWS.has(row.id) && <Pad><p className="k-small" data-testid={`bg-job-single-engine-${row.id}`}>{t("settings.bgSingleEngine")}</p></Pad>}
+              {job.supported && status.singleEngine === true && SINGLE_ENGINE_ROWS.has(row.id) && <Pad><p className="k-small" data-testid={`bg-job-single-engine-${row.id}`}>{t("settings.bgSingleEngine")}</p></Pad>}
               {pending === row.id && <Pad><Note tone="warn" testId={`bg-job-pending-${row.id}`}>{t("settings.bgPending")}</Note></Pad>}
               {failed === row.id && <Pad><Note tone="bad" testId={`bg-job-failed-${row.id}`}>{t("settings.bgFailed")}</Note></Pad>}
             </div>

@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 // Starts real processes (python3, bash, sqlite through python): vitest's 5 s
 // test and 10 s hook defaults are not enough on a loaded CI runner. See
@@ -161,7 +162,7 @@ const CHECKS_PY = [
   "time.monotonic = lambda: mono() + 3600 * len(spent)",
   "wait = subprocess.Popen.communicate",
   "def communicate(self, input=None, timeout=None):",
-  "    if self.args[2:3] == ['-c'] and 'quick_check' in self.args[3] and not hasattr(self, 'seen'):",
+  "    if self.args[2:3] == ['-e'] and 'quick_check' in self.args[3] and not hasattr(self, 'seen'):",
   "        self.seen = True",
   "        with open(os.environ['OC_CHECKS'], 'a') as fh:",
   "            fh.write(self.args[4] + '\\n')",
@@ -221,6 +222,8 @@ beforeEach(() => {
   writeFileSync(configPath, "{}");
   writeFileSync(corePkg, JSON.stringify({ name: "openclaw", version: "2026.10.3", openclaw: { schemaVersions: { state: STATE_SCHEMA, agent: AGENT_SCHEMA } } }));
   writeStub();
+  // The integrity check runs in the box's node.
+  symlinkSync(process.execPath, path.join(binDir, "node"));
   makeDb(stateDb(), { userVersion: STATE_SCHEMA, rows: 20 });
 });
 
@@ -768,6 +771,33 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py prestart — rollback c
     expect(logged).toContain(`removed the pre-migration copy of agent main (50 KB): the migrated database passed its integrity check — ${bak}, 50000 bytes`);
     expect(logged).toContain(`removed the pre-migration copy of the shared state database (50 KB): the migrated database passed its integrity check — ${stateBak}, 50000 bytes`);
     expect(logged).toContain(`removed the update capture run-1 (5 KB): every database passed its integrity check — ${run}, 5000 bytes`);
+  });
+
+  // Agent schema 48 has an index on `->>`, which the box's Python (SQLite 3.37)
+  // cannot parse, so it read nothing of the database and no copy ever went. The
+  // digit separator (SQLite 3.46) stands in for it, so a newer Python than the
+  // box's fails the same way; one with 3.46 or later parses it.
+  it("reads and checks a database whose schema only the core's SQLite can parse", () => {
+    makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 100, deleted: 1 });
+    const db = new DatabaseSync(agentDb("main"));
+    db.exec(`CREATE TABLE memory_index_meta (key TEXT, value TEXT);
+      INSERT INTO memory_index_meta VALUES ('memory_index_meta_v1', '{"provider":"none","model":"fts-only"}');
+      CREATE INDEX newer ON t(id) WHERE id > 1_000;`);
+    db.close();
+    const bak = backup(agentDb("main"));
+    gatewayStartedSince();
+
+    const r = prestart();
+
+    expect(r.out).not.toMatch(/malformed/);
+    expect(r.out).toMatch(/removed the pre-migration copy of agent main/);
+    expect(existsSync(bak)).toBe(false);
+    const facts = spawnSync("python3", ["-c", [
+      "import json, runpy, sys",
+      "m = runpy.run_path(sys.argv[1], run_name='helper')",
+      "print(json.dumps([m['sqlite_facts'](sys.argv[2])['source'], m['memory_index_built'](sys.argv[2])]))",
+    ].join("\n"), HELPER, agentDb("main")], { encoding: "utf-8" });
+    expect(JSON.parse(facts.stdout)).toEqual(["sqlite", { provider: "none", model: "fts-only" }]);
   });
 
   it("skips the core's own cleanup when the integrity check used up the start's time", () => {

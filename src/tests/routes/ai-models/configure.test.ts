@@ -1524,6 +1524,9 @@ describe("POST /setup-api/ai-models/configure", () => {
     const COMPACTION = "agents.defaults.compaction.model";
 
     it("names the cloud primary being left in the batch that makes the on-device model the primary", async () => {
+      const { installedOpenclawCoreAtLeast } = await import("@/lib/openclaw-core-generation");
+      // A core before 2026.12.9, which retired the key.
+      vi.mocked(installedOpenclawCoreAtLeast).mockImplementation(async (_year, month, patch = 0) => !(month === 12 && patch >= 9));
       mockReadOpenClawConfig.mockResolvedValue({ agents: { defaults: { model: { primary: "deepseek/deepseek-v4-flash" } } } });
 
       const res = await configurePost(jsonRequest({ provider: "llamacpp" }));
@@ -1534,6 +1537,7 @@ describe("POST /setup-api/ai-models/configure", () => {
         .find((ops) => ops.some((op) => op[0] === "agents.defaults.model.primary"));
       expect(batch).toContainEqual(["agents.defaults.model.primary", "llamacpp/gemma4-e2b-it-q4_0"]);
       expect(batch).toContainEqual([COMPACTION, "deepseek/deepseek-v4-flash"]);
+      vi.mocked(installedOpenclawCoreAtLeast).mockResolvedValue(true);
     });
 
     it("writes nothing for a local save that leaves the cloud primary in place", async () => {
