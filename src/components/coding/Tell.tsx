@@ -51,7 +51,8 @@ export default function Tell({ app, run, team }: { app: App; run?: Run; /** A te
   if (!to) return null;
   const older = !c.runs.some((r) => r.id === to.id), tells = !older && holdsResumableSession(to.status);
   // What the box began itself, or a team, is that run's or that team's business: nothing is asked for on top of it once it is over.
-  if (!tells && (isBoxOwn(to) || to.team || !to.sessionId)) return null;
+  // An older one begins anew in the project, and needs no session to go on from.
+  if (!tells && (isBoxOwn(to) || to.team || (!older && !to.sessionId))) return null;
   const project = c.projects.find((x) => runBelongsTo(to, x));
   if (older && !project) return null;
   const words = text.trim(), over = words.length - (tells ? MAX_RUN_MESSAGE_CHARS : c.status?.maxTaskChars ?? Infinity);

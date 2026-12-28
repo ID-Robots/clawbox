@@ -65,7 +65,8 @@ export default function ProjectPage({ app, project, work, opened, back, narrow }
     was.current = { id, from: left.id ? left.from : now?.closest(".co-talk") ? "talk" : "pane" };
     if (elsewhere || typing) return;
     if (id) { pane.current?.focus({ preventScroll: true }); return; }
-    const row = `[data-item="${CSS.escape(left.id!)}"] button`;
+    // A question names its team and its run: either leads back to it.
+    const row = `[data-item~="${CSS.escape(left.id!)}"] button`;
     const to = root.current?.querySelector<HTMLElement>(`${left.from === "talk" ? ".co-talk" : ".co-beside"} ${row}`) ?? root.current?.querySelector<HTMLElement>('.co-beside [role="tab"][aria-selected="true"]');
     to?.focus();
   }, [id]);

@@ -4655,6 +4655,21 @@ interface ProjectCandidate {
 }
 
 /**
+ * Originals the box knows: a project it made a run worktree or a team
+ * worker's tree in. A run that only worked IN a folder proves nothing —
+ * runs are pointed at copies too.
+ */
+function originalProjects(): Set<string> {
+  const known = new Set<string>();
+  for (const run of loadRuns()) {
+    if (typeof run.directory !== "string") continue;
+    const original = run.worktree?.project ?? worktreeProject(projectDirectoryOf(run));
+    if (original) known.add(path.resolve(original));
+  }
+  return known;
+}
+
+/**
  * Every project the owner has, from both places one can be:
  *
  * - a folder directly inside their project folder with a `.git` DIRECTORY of
@@ -4697,16 +4712,7 @@ export async function listProjects(): Promise<{ directory: string | null; projec
   // a worktree is not listed at all, and a copy is grouped under its parent
   // when the parent is listed. Classified BEFORE the hundred are kept, so a
   // folder full of worktrees cannot push the owner's projects off the list.
-  // Originals the box knows: a project it made a run worktree or a team
-  // worker's tree in. A run that only worked IN a folder proves nothing —
-  // runs are pointed at copies too.
-  const knownProjects = new Set<string>();
-  for (const run of loadRuns()) {
-    if (typeof run.directory !== "string") continue;
-    const original = run.worktree?.project ?? worktreeProject(projectDirectoryOf(run));
-    if (original) knownProjects.add(path.resolve(original));
-  }
-  const kinds = classifiedFolders(ownerFolder, allNames, knownProjects);
+  const kinds = classifiedFolders(ownerFolder, allNames, originalProjects());
   // A folder's runs go to its parent only when the folder is not a row of its
   // own: every worktree, and a copy once it is grouped under a listed parent
   // (below). An ungrouped copy is listed, and its runs are its own row's.
@@ -7581,7 +7587,7 @@ export interface TokenUse {
  * cannot be read: whose a run is is not known then, and no project's total is.
  */
 export function runTokenUse(): TokenUse {
-  const namer = projectNamer();
+  const namer = projectNamer(originalProjects());
   const nameOf = (run: Parameters<typeof namer>[0]): Pick<TokenUse["runs"][number], "kind" | "project"> => {
     const named = namer(run);
     if (named === undefined) throw new Error("This ClawBox could not read its settings file.");
@@ -17736,7 +17742,7 @@ function spawnRun(
   // The project's instructions and its run notes, read at EVERY spawn
   // (src/lib/project-instructions.ts, src/lib/coding-run-notes.ts): a resume,
   // and a team's next worker, see what the owner changed meanwhile.
-  const projectInstructions = projectInstructionsBlock(instructionsForRun(run));
+  const projectInstructions = projectInstructionsBlock(instructionsForRun(run, originalProjects()));
   const projectNotes = readRunNotes(run.directory);
   const runNotes = runNotesBlock(projectNotes);
   // The visual decision, made ONCE — at this record's first spawn — and kept

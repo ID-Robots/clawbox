@@ -182,13 +182,18 @@ export function noteBlocks(notes: string): NoteBlock[] {
   });
   return out;
 }
-/** The same note in a newer reading of the file: of several with the same words, the one that was pressed, counted from the top. */
+/** The same note in a newer reading of the file: of several with the same words, the one that was pressed, counted from the top. None when one of them was taken away meanwhile: the rest are to stay. */
 function again(block: NoteBlock, shown: NoteBlock[], now: NoteBlock[]): NoteBlock | undefined {
-  const same = now.filter((b) => b.text === block.text);
-  return same[shown.filter((b) => b.text === block.text && b.from < block.from).length] ?? same.at(-1);
+  const alike = (blocks: NoteBlock[]) => blocks.filter((b) => b.text === block.text);
+  const same = alike(now), were = alike(shown);
+  return same.length < were.length ? undefined : same[were.filter((b) => b.from < block.from).length];
 }
-/** The words of a note without its bullet. */
-const wordsOf = (block: NoteBlock) => block.text.replace(/^[-*+]\s+/, "").replace(/\n\s+/g, "\n");
+/** The words of a note without its bullet, and without the indent all that is under it shares: what is deeper, in code, stays deeper. */
+export function wordsOf({ text }: Pick<NoteBlock, "text">): string {
+  const [first, ...rest] = text.split("\n");
+  const under = Math.min(...rest.filter((line) => line.trim()).map((line) => line.search(/\S/)));
+  return [first.replace(/^[-*+]\s+/, ""), ...rest.map((line) => line.slice(under))].join("\n");
+}
 
 /** What earlier tasks wrote down, a line each; the owner adds one, or takes one away. Runs add theirs through a door of their own. */
 function Remembered({ project, onAsk }: { project: Project; onAsk?: () => void }) {

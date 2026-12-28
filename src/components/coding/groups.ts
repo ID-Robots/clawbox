@@ -95,7 +95,8 @@ export function groupWork(here: Work, all: Work, now: number): Groups {
   const out: Groups = { waiting, answered: here.decisions.filter((d) => d.status === "closed"), ready: [], working: { runs: [], teams: [], starts: here.starts.filter((start) => !all.runs.some((run) => run.id === start.id)) }, done: { runs: [], teams: [] } };
   for (const run of here.runs) {
     if (asks.has(run.id)) continue;
-    if (!isSettled(run.status)) { if (!member(run)) out.working.runs.push(run); } else if (!member(run) && runReady(run, now)) out.ready.push({ kind: "run", id: run.id, run });
+    // At work for a team that is off the list by now: nothing else here stands for it.
+    if (!isSettled(run.status)) { if (!teamOfRun(run, all.teams)) out.working.runs.push(run); } else if (!member(run) && runReady(run, now)) out.ready.push({ kind: "run", id: run.id, run });
     else out.done.runs.push(run);
   }
   for (const team of here.teams) {

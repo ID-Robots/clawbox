@@ -19,7 +19,7 @@ import { useT } from "@/lib/i18n";
 import { isFinishing, isLive, type CodingRunStatus } from "@/lib/coding-agent-status";
 import { runModelId } from "@/lib/coding-model-names";
 import { runRecordStartStep, teamStartStep, type CodingStartView, type RunCardStartStep, type TeamStartStep } from "@/lib/coding-start-phase";
-import { taskProgress } from "@/lib/coding-agent-graph";
+import { runBefore, taskProgress } from "@/lib/coding-agent-graph";
 import { taskTitle } from "@/lib/task-title";
 import { estimateRunProgress } from "@/lib/coding-agent-progress";
 import CodingAgentDiagram, { AgentsMark, type DiagramRun } from "./CodingAgentDiagram";
@@ -61,9 +61,9 @@ export function RunAgentsDiagram({ run, runs = [], listed, onOpenRun, onChanged,
   refreshKey?: unknown;
 }) {
   const { t } = useT();
-  const alone = !runHasHelpers(run), of = run.reviewOf ?? run.acceptanceOf ?? run.reviewLoopOf;
+  const alone = !runHasHelpers(run);
   if (run.team && alone) return null;
-  const about = (alone && of && runs.find((r) => r.id === of)) || run;
+  const about = alone ? runBefore(run, runs) : run;
   // No figures over the chart: the page's own figures hold those numbers.
   return (
     <div data-testid="coding-agent-run-helpers" data-kind="run">
@@ -104,7 +104,7 @@ export default function CodingAgentLiveAgents({ runs, all = runs, teams, starts 
   // A run a team spawned is drawn in its team's chart, never twice.
   const inTeam = new Set<string>();
   for (const team of teams) for (const r of team.runs ?? []) inTeam.add(r.id);
-  const solo = (r: LiveRun) => !r.team && !inTeam.has(r.id);
+  const solo = (r: LiveRun) => !inTeam.has(r.id) && !teams.some((team) => team.id === r.team?.id);
   const liveTeams = teams.filter((x) => isTeamActive(x.status));
   const liveRuns = runs.filter((r) => (isLive(r.status) || isFinishing(r.status)) && solo(r));
   const heldRuns = runs.filter((r) => (r.status === "paused" || r.status === "draft") && solo(r));

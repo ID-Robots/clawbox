@@ -532,6 +532,17 @@ export function runsAfter<T extends GraphRun>(run: Pick<GraphRun, "id">, runs: r
   return { looks: later.filter((r) => r.reviewOf === run.id), checks: later.filter((r) => r.acceptanceOf === run.id), rounds };
 }
 
+/** The run whose work this one is about, in whose chart `runsAfter` puts it; itself when it came after none on record. */
+export function runBefore<T extends GraphRun>(run: T, runs: readonly T[]): T {
+  const byId = (id: string | null | undefined) => runs.find((r) => r.id === id);
+  const looked = byId(run.reviewOf ?? run.acceptanceOf);
+  if (looked) return looked;
+  let at = run;
+  // A fix of failed checks can be of the fix before it.
+  for (const seen = new Set<string>(); at.ciFixOf && !seen.has(at.id);) { seen.add(at.id); at = byId(at.ciFixOf.runId) ?? at; }
+  return byId(at.reviewLoopOf) ?? at;
+}
+
 /**
  * Is a checker still to come? One is, while a list is open and the run can still
  * reach it. Once the run is over that is only while it is asked for its list or a
@@ -569,7 +580,8 @@ function rowsAfter(run: GraphRun, runs: readonly GraphRun[]): { part: RunPart; r
     const verdict: AgentState | undefined = a?.state === "passed" ? "accepted" : a?.state === "failed" || a?.state === "fixing" ? "rejected" : a?.state === "checking" && !r.status ? "reviewing" : undefined;
     return real(r, before + i + 1, verdict ?? own ?? "done");
   });
-  const looking = checked[checked.length - 1]?.state === "reviewing";
+  // Waiting its turn or paused, it is still the one that comes.
+  const looking = ["reviewing", "queued"].includes(checked[checked.length - 1]?.state ?? "");
   return [
     { part: "look", row: [...looks.map((r, i) => real(r, i + 1, reads(r.status))), ...(looks.length === 0 && lookComes(run) ? [next("look", 1)] : [])] },
     { part: "check", row: [...checked, ...(checkComes(run, looks) && !looking ? [next("check", before + checked.length + 1)] : [])] },

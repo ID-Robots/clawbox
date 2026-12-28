@@ -942,7 +942,7 @@ export const es: Record<string, string> = {
   "codingAgent.app.tokensAbout": "De todas las tareas que esta caja aún guarda, también las de los equipos.",
   "codingAgent.app.tokensByTask": "Tarea por tarea",
   "codingAgent.app.tokensByTaskAbout": "Las tareas que esta caja aún muestra",
-  "codingAgent.app.tokensNone": "Ninguna tarea ha usado todavía.",
+  "codingAgent.app.tokensNone": "Ninguna tarea ha usado tokens todavía.",
   "codingAgent.app.tokensUnread": "No se pudieron leer las cifras.",
   "codingAgent.app.advanced": "Avanzado",
   "codingAgent.app.advancedAbout": "Cuentas, carpetas, equipos, secretos, limpieza, empezar de nuevo",

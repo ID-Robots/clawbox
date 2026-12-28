@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import { translations } from "@/lib/translations";
-import ProjectContext, { noteBlocks } from "@/components/coding/ProjectContext";
+import ProjectContext, { noteBlocks, wordsOf } from "@/components/coding/ProjectContext";
 import TokenUse from "@/components/coding/settings/TokenUse";
 import type { Project, Run } from "@/components/coding/model";
 
@@ -243,6 +243,25 @@ describe("what it remembers", () => {
     fireEvent.click(screen.getAllByTestId("coding-run-note-remove")[2]);
     fireEvent.click(screen.getByTestId("coding-run-note-remove-yes"));
     await waitFor(() => expect(writes().map((one) => one.body?.notes)).toEqual(["- Same\n- Other"]));
+  });
+
+  it("leaves the other of two that say the same when the pressed one is gone already", async () => {
+    box.notes = "- Keep\n- Keep";
+    draw();
+    await screen.findByTestId("coding-run-notes-body");
+    fireEvent.click(screen.getAllByTestId("coding-run-note-remove")[1]);
+    // Another tab took it away meanwhile.
+    box.notes = "- Keep";
+    fireEvent.click(screen.getByTestId("coding-run-note-remove-yes"));
+    await waitFor(() => expect(screen.getAllByTestId("coding-run-note")).toHaveLength(1));
+    expect(writes()).toEqual([]);
+    expect(box.notes).toBe("- Keep");
+  });
+
+  it("shows code under a bullet with its own indents, without the bullet's", () => {
+    expect(wordsOf({ text: "- Run:\n  ```py\n  if ready:\n      run()\n\n  done()\n  ```" })).toBe("Run:\n```py\nif ready:\n    run()\n\ndone()\n```");
+    expect(wordsOf({ text: "- One\n  two" })).toBe("One\ntwo");
+    expect(wordsOf({ text: "- One" })).toBe("One");
   });
 
   it("says when there is nothing, when there is no room and when it cannot be read", async () => {

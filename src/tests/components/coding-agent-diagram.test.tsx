@@ -506,6 +506,12 @@ describe("the chart of one run", () => {
     expect(screen.getAllByTestId("coding-agent-node").map((n) => [n.getAttribute("data-key"), n.getAttribute("data-current")])).toEqual([["run-main0001", null], ["run-chck0001", "true"]]);
   });
 
+  it("draws a fix of failed checks, and the fix after it, on the chart of the run they are about", () => {
+    const main = run("run-main0001", { task: "Fix the login form" }), one = run("run-fixa0001", { ciFixOf: { runId: main.id }, startedAt: NOW - 50 }), two = run("run-fixb0001", { ciFixOf: { runId: one.id }, startedAt: NOW - 40 });
+    render(<RunAgentsDiagram run={two} runs={[two, one, main]} onOpenRun={vi.fn()} />);
+    expect(screen.getAllByTestId("coding-agent-node").map((n) => [n.getAttribute("data-key"), n.getAttribute("data-current")])).toEqual([[main.id, null], [one.id, null], [two.id, "true"]]);
+  });
+
   it("draws a solo run that sent helpers out — no figure chips, no legend — and says nothing of a model the board never kept", () => {
     const withHelpers = { ...RUNS["run-work0001"], subagents: [{ type: "Explore", description: "Map the folder", startedAt: NOW - 90_000, endedAt: NOW - 60_000, refused: false }] };
     render(<RunAgentsDiagram run={withHelpers} onOpenRun={vi.fn()} />);
@@ -648,11 +654,16 @@ describe("the shape: its name, why, and who is still to come", () => {
   });
 
   it("tells every kind of line from every other by its dashes or its end, not by colour alone", () => {
-    const { container } = renderTeam({ source: { kind: "team", team: { ...TEAM, runs: [...TEAM.runs!.slice(0, 3), { id: "run-lead0001", role: "lead", taskId: "t1" }, { id: "run-work0009", role: "worker", taskId: "t1" }, TEAM.runs![3]] } } });
+    const { container } = renderTeam({ source: { kind: "team", team: { ...TEAM, runs: [...TEAM.runs!.slice(0, 3), { id: "run-lead0001", role: "lead", taskId: "t1" }, { id: "run-work0009", role: "worker", taskId: "t1" }, TEAM.runs![3]] } }, runOf: (id) => (id === "run-lead0001" || id === "run-work0009" ? run(id, { status: "running", completedAt: null }) : RUNS[id]) });
     const lines = [...container.querySelectorAll('[data-testid="coding-agent-diagram-lines"] li')];
-    expect(lines.map((li) => li.getAttribute("data-line"))).toEqual(["work", "check", "wait", "again", "lead"]);
+    expect(lines.map((li) => li.getAttribute("data-line"))).toEqual(["work", "check", "wait", "again", "lead", "message"]);
     const looks = lines.map((li) => { const path = li.querySelector("path")!; return `${path.getAttribute("stroke-dasharray")} ${path.getAttribute("marker-end")}`; });
     expect(new Set(looks).size).toBe(looks.length);
+    // At work a line keeps the dashes of its kind, and they fit the 22 the flow moves them by.
+    const dashes = (kind: string) => [...new Set([...container.querySelectorAll(`path[data-kind="${kind}"]`)].map((path) => path.getAttribute("stroke-dasharray")))];
+    expect(container.querySelector('path[data-active="true"][data-kind="retry"], path[data-active="true"][data-kind="lead"]')).not.toBeNull();
+    for (const [kind, line] of [["lead", "lead"], ["retry", "again"]]) expect(dashes(kind)).toEqual([lines.find((li) => li.getAttribute("data-line") === line)!.querySelector("path")!.getAttribute("stroke-dasharray")]);
+    for (const path of container.querySelectorAll('path[data-active="true"]')) expect(22 % path.getAttribute("stroke-dasharray")!.split(" ").reduce((sum, n) => sum + Number(n), 0)).toBe(0);
   });
 
   it("opens the planner of a board that has no list of tasks", () => {

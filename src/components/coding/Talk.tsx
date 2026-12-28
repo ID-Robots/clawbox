@@ -301,8 +301,8 @@ function Write({ app, project, here, groups, desk }: { app: App; project: Projec
         const now = Date.now(), key = newKey("said");
         // The record of whoever was told shows it, a team's member's too (`ref`); until the list has that member, this does.
         changeDesk(id, (was) => ({ said: [...was.said, ...(told.run.team ? [{ key, at: now, who: "you" as const, text: words, ref: messageId }] : []), { key: `${key}-box`, at: now + 1, who: "box", text: `${t("codingAgent.app.gaveTo", { task: told.name })} ${deliveryOf(t, delivery)}` }] }));
-        // Typed on while it was on its way: that stays.
-        if (deskOf(id).text.trim() === words) clear();
+        // Typed on, or a picture added, while it was on its way: that stays.
+        changeDesk(id, (was) => (was.text.trim() !== words ? {} : { text: "", at: null, ...(was.way === desk.way && was.pictures.length === 0 ? { way: null } : {}) }));
       } catch (err) { setTrouble(refusalOf(t, err as Trouble)); }
     }
     setBusy(false);

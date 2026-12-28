@@ -67,7 +67,7 @@ export function usePlaces(meta: Record<string, string> | undefined, { loading, r
     };
     const onTeam = (e: Event) => {
       const id = (e as CustomEvent<{ teamId?: unknown }>).detail?.teamId;
-      if (typeof id === "string" && id) { takePendingCodingTeam(); setPendingTeamId(id); }
+      if (typeof id === "string" && id) { takePendingCodingTeam(); settle(); setPendingTeamId(id); }
     };
     window.addEventListener(OPEN_CODING_RUN_EVENT, onRun);
     window.addEventListener(OPEN_CODING_TEAM_EVENT, onTeam);

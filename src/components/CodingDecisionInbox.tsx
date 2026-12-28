@@ -427,7 +427,7 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", canAn
   const card = (entry: DecisionEntry, inside: ReactNode) => (
     <li
       key={entry.id} ref={entry.id === focusId ? focusRef : undefined} className="co-ask" data-testid="coding-decision-entry"
-      data-decision-id={entry.id} data-item={entry.teamId ?? entry.runId ?? undefined} data-status={entry.status} data-focused={entry.id === focusId ? "true" : undefined}
+      data-decision-id={entry.id} data-item={[entry.teamId, entry.runId].filter(Boolean).join(" ") || undefined} data-status={entry.status} data-focused={entry.id === focusId ? "true" : undefined}
     >
       <Icon name={KIND_GLYPH[entry.kind]} />
       <div>{inside}</div>

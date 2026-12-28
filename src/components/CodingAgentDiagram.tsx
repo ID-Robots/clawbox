@@ -309,7 +309,7 @@ const LINES = ["work", "check", "wait", "again", "lead", "message"] as const;
 type LineKind = (typeof LINES)[number];
 const LINE_OF: Record<EdgeKind, LineKind> = { plan: "work", assign: "work", helper: "work", review: "check", depends: "wait", retry: "again", lead: "lead", message: "message" };
 
-/** How a line is drawn, on the chart and in its key: each kind by its dashes or its end, never by its colour alone. */
+/** How a line is drawn, on the chart and in its key: each kind by its dashes or its end, never by its colour alone, at work too. Dashes that move (`ct-art-flow`) go into its 22 a whole number of times, or they jump. */
 function lineLook(line: LineKind, marker: string, { active = false, extra = false } = {}) {
   const muted = line === "lead" || line === "again";
   return {
@@ -318,7 +318,7 @@ function lineLook(line: LineKind, marker: string, { active = false, extra = fals
     stroke: line === "message" ? "var(--k-blue)" : active ? STATE_COLOR.working : line === "wait" ? WAITS : line === "again" ? STATE_COLOR.rejected : "var(--k-ink-3)",
     strokeOpacity: active || line === "message" ? 0.9 : line === "wait" ? 0.8 : muted ? 0.7 : 0.6,
     strokeWidth: line === "message" ? 2.2 : active ? 1.6 : 1.4,
-    strokeDasharray: line === "message" ? "0.1 5" : active ? "5 6" : line === "wait" && extra ? "4 4" : line === "lead" ? "9 4" : muted ? "3 5" : undefined,
+    strokeDasharray: line === "message" ? "0.1 5" : line === "lead" ? "7 4" : line === "again" ? "2 3.5" : active ? "5 6" : line === "wait" && extra ? "4 4" : undefined,
     markerEnd: line === "wait" ? `url(#${marker})` : line === "check" ? `url(#${marker}-dot)` : undefined,
   };
 }

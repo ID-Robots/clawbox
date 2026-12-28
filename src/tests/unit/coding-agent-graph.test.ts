@@ -455,6 +455,8 @@ describe("planned: who is still to come, beside who is there", () => {
     // A team's worker: its task is reviewed, it has no checker of its own.
     for (const status of ["running", "completed"] as const) expect(parts(runGraph({ ...main, status, team: { id: "team-x" }, acceptance: { state: "ready", given: true } }, { planned: true }))).toEqual([]);
     expect(plus("completed", { state: "checking", rounds: 1, checkerRunId: "run-c1" }, [next("run-c1", 2, { acceptanceOf: "run-m", status: "running" })])).toEqual([["run-c1", "check", 1, "reviewing", false]]);
+    // Waiting its turn or paused it is still that one: no second is to come.
+    for (const status of ["queued", "paused"] as const) expect(plus("completed", { state: "checking", rounds: 1, checkerRunId: "run-c1" }, [next("run-c1", 2, { acceptanceOf: "run-m", status })])).toEqual([["run-c1", "check", 1, "queued", false]]);
     expect(plus("completed", { state: "failed", rounds: 3, checkerRunId: "run-c3" })).toEqual([["run-c3", "check", 3, "rejected", false]]);
   });
 
@@ -479,6 +481,7 @@ describe("planned: who is still to come, beside who is there", () => {
       expect(new Set(Object.values(layout.nodes).map((p) => `${p.row}:${p.x}`)).size).toBe(graph.nodes.length);
       let at: string | null = neighbourOf(layout, graph.nodes[0].key, "last");
       for (let i = 0; at && at !== graph.nodes[0].key && i < 60; i++) at = neighbourOf(layout, at, "up");
+      expect(at).toBe(graph.nodes[0].key);
       expect(layout.nodes[graph.nodes[0].key].row).toBe(0);
     }
   });

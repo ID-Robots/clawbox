@@ -280,6 +280,23 @@ describe("the message box: what is said there starts over the route that was alw
     expect(posted("run")).toEqual([]);
   });
 
+  it("keeps a picture that is added while a word is on its way", async () => {
+    stubBox({ runs: [LIVE] });
+    let arrive = () => {};
+    const answer = globalThis.fetch, held = new Promise<void>((resolve) => { arrive = resolve; });
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => { if (input.toString().endsWith("/message")) await held; return answer(input, init); }));
+    render(<CodingAgentApp />);
+    await open();
+    write("Use the house orange");
+    way(`tell:${LIVE.id}`);
+    send();
+    fireEvent.change(screen.getByTestId("coding-write-file"), { target: { files: [new File(["x"], "map.png", { type: "image/png" })] } });
+    await screen.findByTestId("coding-write-pictures");
+    arrive();
+    await waitFor(() => expect(box$()).toHaveValue(""));
+    expect(within(screen.getByTestId("coding-write-pictures")).getByRole("button", { name: t("codingAgent.planner.imageRemove", { name: "map.png" }) })).toBeInTheDocument();
+  });
+
   it("answers a question from the project's own records, in place, and starts nothing", async () => {
     stubBox({ runs: [LIVE] });
     render(<CodingAgentApp />);
@@ -693,6 +710,19 @@ describe("an opened row: everything about it, in the same pane", () => {
     await waitFor(() => expect(screen.getByTestId("coding-agent-run-page")).toHaveAttribute("data-run-id", "run-new00001"));
   });
 
+  it("offers a new task over an older one that kept no session", async () => {
+    const OLD = { ...RUN, id: "run-nose0001", task: "Paint the first gate", sessionId: null, startedAt: NOW - 90 * HOUR, completedAt: NOW - 89 * HOUR };
+    stubBox({ runs: [RUN], older: [OLD] });
+    render(<CodingAgentApp />);
+    await open();
+    await openDone();
+    fireEvent.click(await screen.findByTestId("coding-agent-show-older"));
+    fireEvent.click(await screen.findByTestId(`coding-agent-details-${OLD.id}`));
+    fireEvent.change(await screen.findByTestId("coding-tell-text"), { target: { value: "A gate for the garden" } });
+    fireEvent.click(screen.getByTestId("coding-tell-send"));
+    await waitFor(() => expect(posted("run")).toEqual([{ task: "A gate for the garden", projectId: "site" }]));
+  });
+
   it.each(["paused", "gave_up", "draft"])("offers no way on that always fails for an older run whose folder is gone: %s", async (status) => {
     const OLD = { ...RUN, id: "run-gone0001", task: "Paint the lost gate", sessionId: "sess-gone", status, completedAt: status === "gave_up" ? NOW - 89 * HOUR : null, startedAt: NOW - 90 * HOUR };
     stubBox({ runs: [RUN], older: [OLD] });
@@ -849,6 +879,21 @@ describe("an opened row: everything about it, in the same pane", () => {
     fireEvent.change(tell, { target: { value: "Use" } });
     fireEvent.keyDown(tell, { key: "Escape" });
     expect(screen.getByTestId("coding-pane-item")).toBeInTheDocument();
+  });
+});
+
+describe("a team member's question", () => {
+  it("has the focus again after Back from the member it asks for", async () => {
+    const member = { ...LIVE, id: "run-memb0001", team: { id: TEAM.id, role: "worker", taskId: "t1" } };
+    stubBox({ runs: [member], teams: [{ ...TEAM, runs: [{ id: member.id, role: "worker", taskId: "t1" }] }], decisions: [{ ...ASKED, runId: member.id, teamId: TEAM.id }] });
+    render(<CodingAgentApp />);
+    await open();
+    const go = await screen.findByTestId("coding-decision-open-run");
+    go.focus();
+    fireEvent.click(go);
+    fireEvent.keyDown(await screen.findByTestId("coding-pane-item"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("coding-pane-item")).toBeNull());
+    expect(screen.getByTestId("coding-decision-entry")).toContainElement(document.activeElement as HTMLElement);
   });
 });
 

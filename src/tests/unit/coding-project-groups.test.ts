@@ -62,6 +62,12 @@ describe("groupWork: one place for each", () => {
     expect(countOf(g).working).toBe(7);
   });
 
+  it("keeps a run at work in sight when its team is off the list by now", () => {
+    const g = groups({ runs: [run("run-late", { status: "running", team: { id: "team-gone", role: "worker", taskId: "t1" } as never }), run("run-old", { team: { id: "team-gone", role: "worker", taskId: "t1" } as never })], teams: [] });
+    expect(ids(g.working.runs)).toEqual(["run-late"]);
+    expect(ids(g.done.runs)).toEqual(["run-old"]);
+  });
+
   it("counts under Done what was asked for, not the box's own looks and the members", () => {
     const g = groups({ runs: [run("run-a"), run("run-look", { reviewOf: "run-a" } as never), run("run-m", { team: { id: "team-a", role: "worker", taskId: "t1" } as never })], teams: [team("team-a", { status: "failed" as never })] });
     expect(ids(g.done.runs)).toEqual(["run-a", "run-look", "run-m"]);

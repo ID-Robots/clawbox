@@ -239,6 +239,27 @@ describe("whose instructions a run gets", () => {
     expect(of(path.join(projects, "shop"))).toBe(RULE);
   });
 
+  it("names the project a worktree or a run's copy beside it is of, for the text and for the tokens, and leaves the owner's own second checkout alone", async () => {
+    const shop = makeProject("shop"), beside = (name: string) => path.join(projects, name);
+    git(shop, "remote", "add", "origin", "https://github.com/owner/shop.git");
+    git(shop, "worktree", "add", "--quiet", beside("harbour"), "-b", "harbour");
+    for (const name of ["shop-copy", "shop-mine", "lone-copy"]) execFileSync("cp", ["-r", shop, beside(name)]);
+    git(beside("shop-copy"), "checkout", "--quiet", "-b", "clawbox/run-x");
+    git(beside("lone-copy"), "checkout", "--quiet", "-b", "clawbox/run-y");
+    await store.setProjectInstructions(folder("shop"), RULE);
+    const of = (name: string, originals?: Set<string>) => store.instructionsForRun({ directory: beside(name) }, originals);
+    expect([of("harbour"), of("harbour/api"), of("shop-copy"), of("shop-copy/.clawbox/worktrees/t1")]).toEqual([RULE, RULE, RULE, RULE]);
+    expect([of("shop-mine"), of("lone-copy")]).toEqual(["", ""]);
+    // One the box made a run's worktree in is somebody's original.
+    expect(of("shop-copy", new Set([beside("shop-copy")]))).toBe("");
+    expect(await solo(beside("harbour"))).toContain(RULE);
+    const used = agent.runTokenUse().runs;
+    for (const run of used) expect([run.kind, run.project]).toEqual(["folder", "shop"]);
+    // As the projects listing files it.
+    const row = (await agent.listProjects()).projects.find((x) => x.folder === "shop")!;
+    expect([row.worktrees, row.copies?.map((x) => x.folder), row.latestRun?.task]).toEqual([[beside("harbour")], ["shop-copy"], "Add a page"]);
+  });
+
   it("takes a code project's folder for the code project it is, wherever the owner's project folder is", async () => {
     const { set } = await import("@/lib/config-store");
     const codeProjects = path.join(root, "data", "code-projects"), checkout = path.join(codeProjects, "calc", ".clawbox", "worktrees", "x");
@@ -288,6 +309,24 @@ describe("the store", () => {
     await make();
     await deleteProject({ folder: "shop", kind: "folder", confirm: "shop", force: true });
     expect(await kept()).toEqual(["", "For the app."]);
+  });
+
+  it("gives a new project none of a deleted one's when the store did not take the removal, and takes it away with the next look", async () => {
+    await store.setProjectInstructions(folder("shop"), "Of the old one.");
+    const configStore = await import("@/lib/config-store");
+    const file = path.join(root, "data", "config.json"), text = fs.readFileSync(file, "utf8");
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    fs.writeFileSync(file, "{ not json");
+    await store.deleteProjectInstructions(folder("shop"));
+    expect(quiet).toHaveBeenCalled();
+    quiet.mockRestore();
+    fs.writeFileSync(file, text);
+    expect(config().coding_agent_project_instructions).toEqual({ "folder:shop": "Of the old one." });
+    expect(store.instructionsForRun({ directory: path.join(projects, "shop") })).toBe("");
+    expect(await store.readProjectInstructions(folder("shop"))).toBe("");
+    expect((await configStore.getKnown("coding_agent_project_instructions")).value).toBeUndefined();
+    await store.setProjectInstructions(folder("shop"), "Of the new one.");
+    expect(store.instructionsForRun({ directory: path.join(projects, "shop") })).toBe("Of the new one.");
   });
 
   it("keeps both of two changes made at the same moment", async () => {

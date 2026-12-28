@@ -4370,6 +4370,26 @@ describe("the Team page in the app (redesign step 5)", () => {
     expect(await screen.findByTestId("coding-team-gone")).toBeInTheDocument();
   });
 
+  it("a team handed off over a question the list does not have yet stays open once it has it: the team is the latest ask", async () => {
+    const asked = { id: "dec-late0001", key: "review:run-k3x9q2ab", kind: "merge", reason: "reviewClean", params: { prNumber: 12, round: 1, maxRounds: 3 }, runId: RUN.id, teamId: null, taskId: null, projectId: "site", ask: "Merge it now?", unblocks: "", askedBy: "box", choices: [{ id: "mergeNow", label: "Merge now", recommended: true }], freeText: false, status: "open", createdAt: 1, closedAt: null, closedReason: null, answer: null, outcome: null, effect: "reviewLoop" };
+    const answer: { decisions: unknown[] } = { decisions: [] };
+    stubFetch({ enabled: true, readiness: READY }, [RUN], { projects: [SITE_PROJECT], get decisions() { return answer.decisions; } });
+    stubTeams([TEAM]);
+    render(<CodingAgentApp />);
+    await screen.findByText(SITE_PROJECT.name);
+    act(() => { window.dispatchEvent(new CustomEvent(OPEN_CODING_DECISION_EVENT, { detail: { decisionId: asked.id } })); });
+    act(() => { window.dispatchEvent(new CustomEvent(OPEN_CODING_TEAM_EVENT, { detail: { teamId: TEAM.id } })); });
+    await screen.findByTestId("coding-agent-team-page");
+    answer.decisions = [asked];
+    act(() => { window.dispatchEvent(new CustomEvent(CODING_DECISION_CHANGED_EVENT)); });
+    // The question is on the list by now, and its project is known.
+    const reads = () => vi.mocked(fetch).mock.calls.filter(([u]) => String(u).startsWith("/setup-api/coding-agent/decisions")).length, before = reads();
+    act(() => { window.dispatchEvent(new CustomEvent(CODING_DECISION_CHANGED_EVENT)); });
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    await act(async () => { await new Promise((r) => setTimeout(r, 100)); });
+    expect(screen.getByTestId("coding-agent-team-page")).toHaveAttribute("data-team-id", TEAM.id);
+  });
+
   it("a run handed off over a team still waiting for the lists stays open once they are in: the run is the latest ask", async () => {
     stubFetch({ enabled: true, readiness: READY }, [RUN], { projects: [SITE_PROJECT] });
     stubTeams([TEAM]);
