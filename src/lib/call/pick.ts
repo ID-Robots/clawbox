@@ -68,14 +68,14 @@ export function liveStateFromCatalog(catalog: unknown): Extract<CallLiveState, "
 
 /** Why Automatic cannot place a live call although this box supports them. The words go into the server's log as they are. */
 export const CALL_LIVE_MISSING = [
-  "no_chatgpt", "cloud_ai_locked", // for good, until the owner changes something
-  "gateway_pending", "gateway_unreachable", "gateway_refused", "sign_in_loading", // may be over in a moment
+  "no_chatgpt", "cloud_ai_locked", "gateway_refused", // for good, until something here changes
+  "gateway_pending", "gateway_unreachable", "gateway_unavailable", "sign_in_loading", // may be over in a moment
   "no_answer", "connection", // seen by the page alone: the box did not say, or the live call did not connect
 ] as const;
 export type CallLiveMissing = (typeof CALL_LIVE_MISSING)[number];
 /** Worth asking the box again in a moment. */
 export const liveMayReturn = (missing: CallLiveMissing | undefined): boolean =>
-  missing !== undefined && missing !== "no_chatgpt" && missing !== "cloud_ai_locked";
+  missing !== undefined && missing !== "no_chatgpt" && missing !== "cloud_ai_locked" && missing !== "gateway_refused";
 
 /** The answer of `GET /setup-api/call/readiness`. */
 export interface CallReadiness {

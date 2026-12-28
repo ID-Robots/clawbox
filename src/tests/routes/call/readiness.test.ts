@@ -266,6 +266,9 @@ describe("readiness", () => {
     expect(await (await ask()).json()).toMatchObject({ engine: "simple", liveMissing: "gateway_unreachable" });
     catalog = () => { throw new GatewayRpcError("not now", "UNAVAILABLE"); };
     vi.setSystemTime(Date.now() + 1_000);
+    expect(await (await ask()).json()).toMatchObject({ engine: "simple", liveMissing: "gateway_unavailable" });
+    catalog = () => { throw new GatewayRpcError("unknown method: talk.catalog", "INVALID_REQUEST"); };
+    vi.setSystemTime(Date.now() + 1_000);
     expect(await (await ask()).json()).toMatchObject({ engine: "simple", liveMissing: "gateway_refused" });
     catalog = () => READY;
     vi.setSystemTime(Date.now() + 1_000);

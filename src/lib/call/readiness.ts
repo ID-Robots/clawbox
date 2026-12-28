@@ -117,7 +117,9 @@ async function readLive(sessionKey: string): Promise<Pick<LiveFacts, "live" | "m
     const ready = (catalog as { realtime?: { ready?: unknown } } | null)?.realtime?.ready === true;
     return !ready && (await signInStands()) ? { live: "unavailable", missing: "sign_in_loading" } : { live, missing: "no_chatgpt" };
   } catch (err) {
-    return { live: "unavailable", missing: err instanceof GatewayRpcError ? "gateway_refused" : "gateway_unreachable" };
+    if (!(err instanceof GatewayRpcError)) return { live: "unavailable", missing: "gateway_unreachable" };
+    // UNAVAILABLE is what it says while it starts or stops. Any other refusal is there to stay.
+    return { live: "unavailable", missing: err.code === "UNAVAILABLE" ? "gateway_unavailable" : "gateway_refused" };
   }
 }
 

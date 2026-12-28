@@ -477,7 +477,7 @@ describe("on Automatic, a live check that said no at the press", () => {
   }
   afterEach(() => { vi.useRealTimers(); });
 
-  it.each(["gateway_unreachable", "gateway_refused", "sign_in_loading", "gateway_pending"] as const)("(%s) is asked again, and the live call is used when it recovers", async (liveMissing) => {
+  it.each(["gateway_unreachable", "gateway_unavailable", "sign_in_loading", "gateway_pending"] as const)("(%s) is asked again, and the live call is used when it recovers", async (liveMissing) => {
     const chat = await press({ ...SIMPLE, liveMissing, ...(liveMissing === "gateway_pending" ? { engine: null, pending: true } : {}) });
     expect(screen.getByTestId("call-card").dataset.phase).toBe("connecting");
     readiness = {};
@@ -499,6 +499,7 @@ describe("on Automatic, a live check that said no at the press", () => {
 
   it.each<[string, Partial<CallReadiness>, unknown[]]>([
     ["no ChatGPT sign-in", { liveMissing: "no_chatgpt" }, [{ why: "no_chatgpt" }]],
+    ["a check the gateway refuses", { liveMissing: "gateway_refused" }, [{ why: "gateway_refused" }]],
     ["the local-only lock", { liveMissing: "cloud_ai_locked" }, [{ why: "cloud_ai_locked" }]],
     ["Hermes", { liveSupported: false }, []],
     ["Simple chosen by name", { preference: "simple" }, []],
