@@ -384,6 +384,26 @@ describe("each person's own call (TASK-4077)", () => {
     expect([owners.answer, alices.answer]).toEqual([undefined, undefined]);
   });
 
+  it("is not ended by a run nobody talks in, whose name does not say who started it", async () => {
+    const { owners, alices } = await both();
+    for (const key of ["agent:main:subagent:1f2e", "agent:main:cron:job:run:1", "agent:main:dashboard:1f2e", "agent:main:main:heartbeat"]) {
+      for (const conversation of [named(key), ""]) {
+        gatewayTurns.mockResolvedValue([key]);
+        const asked = end(undefined, conversation);
+        await pass();
+        expect(asked.answer, key).toEqual({ ended: false, reason: "asker_unknown" });
+      }
+    }
+    expect([owners.answer, alices.answer]).toEqual([undefined, undefined]);
+  });
+
+  it.each(["agent:main:main", "agent:main:clawbox-00112233aabb", "agent:main:telegram:direct:1", "agent:main:telegram:default:direct:1", "agent:main:main:thread:7"])("is ended for the owner from %s", async (key) => {
+    const { owners, alices } = await both();
+    end(undefined, named(key));
+    await pass();
+    expect([owners.answer, alices.answer]).toEqual([{ end: true }, undefined]);
+  });
+
   it("is not ended when the gateway cannot say who has a turn running, or names nobody", async () => {
     const { owners, alices } = await both();
     gatewayTurns.mockRejectedValueOnce(new Error("down")).mockResolvedValueOnce([]);

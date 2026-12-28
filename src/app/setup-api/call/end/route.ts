@@ -26,6 +26,14 @@ function provenConversation(named: unknown, bearer: string): string | null {
   return crypto.timingSafeEqual(Buffer.from(mark, "hex"), due) ? key : null;
 }
 
+/** A conversation of the owner's on OpenClaw: the main one, a tab, or a channel's. */
+const OWNER_CONVERSATION = /^agent:[^:]+:(?:[^:]+|[^:]+:(?:[^:]+:)?(?:direct|group|channel):.+)(?::thread:.+)?$/i;
+
+/** Whose conversation it is; undefined for a run nobody talks in (a sub-agent, a schedule), whose name does not say who started it. */
+function personOf(key: string): string | null | undefined {
+  return chatKeyUser(key) ?? (/^agent:/i.test(key) && !OWNER_CONVERSATION.test(key) ? undefined : null);
+}
+
 /**
  * Whose assistant asks: a ClawBox user's name, null for the owner, undefined
  * when that is not certain. On OpenClaw the box's plugin names the conversation
@@ -36,13 +44,13 @@ function provenConversation(named: unknown, bearer: string): string | null {
  */
 async function askerOf(named: unknown, bearer: string): Promise<string | null | undefined> {
   const conversation = provenConversation(named, bearer);
-  if (conversation) return chatKeyUser(conversation);
+  if (conversation) return personOf(conversation);
   try {
     const hermes = (await getActiveHarness()) === "hermes";
     const keys = hermes
       ? liveTurnKeys().map((turn) => turn.sessionKey)
       : (await gatewayWsActiveSessions({ timeoutMs: ACTIVE_SESSIONS_MS })).sessionKeys;
-    const people = [...new Set(keys.map(chatKeyUser))];
+    const people = [...new Set(keys.map(personOf))];
     if (people.length === 1) return hermes && people[0] !== null && hasOpenCall(null) ? undefined : people[0];
     return people.length === 0 && hermes ? null : undefined;
   } catch {
