@@ -170,7 +170,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.resto
 /** The desktop, reduced to the listener and the chat that answers it. */
 function Desktop({ ready = true, open = true }: { ready?: boolean; open?: boolean }) {
   const call = useChatCall({
-    isOwner: true, ready, activeKey: "main", messages: [], adapter: {} as HarnessAdapter, answersRequests: true, open,
+    mayCall: true, isOwner: true, ready, activeKey: "main", messages: [], adapter: {} as HarnessAdapter, answersRequests: true, open,
     sessionKey: () => "main", socket: () => null, request: async () => ({}), reload: () => {}, scrollToBottom: () => {},
   });
   useEffect(() => { chatCall = call; });

@@ -19,7 +19,7 @@ const readInsecure = () => readCaptureAvailability() === "insecure";
 /**
  * Settings → Voice → Calls: which engine a call uses and which voice a live
  * one has, with what would happen right now underneath — or why there is no
- * Call button in the chat. The owner's alone, like the button.
+ * Call button in the chat. The owner's alone; every user's calls follow it.
  */
 export default function CallSettings() {
   const tr = useTr();

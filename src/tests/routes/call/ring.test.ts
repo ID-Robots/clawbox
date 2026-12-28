@@ -1,12 +1,14 @@
+import crypto from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** The assistant rings the owner (TASK-4064): /setup-api/call/ring, its reply and settings, and /setup-api/call/state. */
 
-const { store, owner, harness, inject, append, readiness, Unavailable } = vi.hoisted(() => ({
-  store: new Map<string, unknown>(), owner: vi.fn(), harness: vi.fn(), inject: vi.fn(), append: vi.fn(), readiness: vi.fn(),
+const { store, owner, harness, hermesTurns, inject, append, readiness, Unavailable } = vi.hoisted(() => ({
+  store: new Map<string, unknown>(), owner: vi.fn(), harness: vi.fn(), hermesTurns: vi.fn(), inject: vi.fn(), append: vi.fn(), readiness: vi.fn(),
   Unavailable: class extends Error { constructor(message: string, readonly requestSent = false) { super(message); } },
 }));
 vi.mock("@/lib/config-store", () => ({
+  DATA_DIR: "/tmp/clawbox-ring-test",
   get: async (key: string) => structuredClone(store.get(key)),
   set: async (key: string, value: unknown) => { store.set(key, structuredClone(value)); },
 }));
@@ -14,13 +16,15 @@ vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: owner }));
 vi.mock("@/lib/mcp-token", () => ({ verifyAssistantMcpBearer: (header: string | null) => header === "Bearer assistant" }));
 vi.mock("@/lib/harness", () => ({ getActiveHarness: harness }));
 vi.mock("@/lib/harness/transcript-store", () => ({ appendTranscript: append }));
-vi.mock("@/lib/openclaw-gateway-ws", () => ({ gatewayWsSessionCall: inject, GatewayWsUnavailableError: Unavailable }));
+vi.mock("@/lib/harness/hermes-live-turn", () => ({ liveTurnKeys: () => hermesTurns().map((sessionKey: string) => ({ sessionKey, startedAt: 1, turnId: "t" })) }));
+vi.mock("@/lib/openclaw-gateway-ws", () => ({ gatewayWsActiveSessions: async () => ({ mainSessionKey: "agent:main:main", sessionKeys: [] }), gatewayWsSessionCall: inject, GatewayWsUnavailableError: Unavailable }));
 vi.mock("@/lib/call/readiness", () => ({ readCallReadiness: readiness }));
 
 import { POST as REPLY } from "@/app/setup-api/call/ring/reply/route";
 import { GET as RINGING, POST as RING } from "@/app/setup-api/call/ring/route";
 import { GET as SETTINGS, POST as SAVE } from "@/app/setup-api/call/ring/settings/route";
 import { GET as STATE } from "@/app/setup-api/call/state/route";
+import { createSessionCookie } from "@/lib/auth";
 import { callOver, holdCall, resetOpenCalls } from "@/lib/call/open-calls";
 import { spokenTurnFacts } from "@/lib/call/engine";
 import { armRingsLeftBehind, RING_MS } from "@/lib/call/ring";
@@ -30,8 +34,11 @@ const SITE = { host: "box.example", origin: "https://box.example" };
 const url = (path: string) => `https://box.example/setup-api/call/${path}`;
 const page = (path: string, body?: unknown, headers: Record<string, string> = SITE) => new Request(url(path), body === undefined ? { headers } : { method: "POST", headers, body: JSON.stringify(body) });
 const BACKUP = { about: "The backup has failed twice.", topic: "nightly backup", kind: "urgent" };
-const ring = async (over: Partial<typeof BACKUP> = {}, authorization = "Bearer assistant") => {
-  const res = await RING(page("ring", { ...BACKUP, ...over }, { host: "box.example", authorization }));
+/** A conversation as OpenClaw's plugin names it. */
+const named = (key: string) => `${crypto.createHmac("sha256", "assistant").update(`call_end ${key}`).digest("hex")} ${key}`;
+const MAIN = named("agent:main:main");
+const ring = async (over: Partial<typeof BACKUP> = {}, authorization = "Bearer assistant", conversation = MAIN) => {
+  const res = await RING(page("ring", { ...BACKUP, ...over, conversation }, { host: "box.example", authorization }));
   return { status: res.status, ...(await res.json()) };
 };
 const ringing = async () => (await (await RINGING(page("ring"))).json()).ring as { id: string; about: string; name: string } | null;
@@ -39,7 +46,7 @@ const reply = async (id: string, said: string, by = "page-1") => {
   const res = await REPLY(page("ring/reply", { id, reply: said, by }));
   return { status: res.status, ...(await res.json()) };
 };
-const state = async () => (await STATE(new Request(url("state"), { headers: { authorization: "Bearer assistant" } }))).json();
+const state = async (conversation = MAIN) => (await STATE(new Request(url(`state?conversation=${encodeURIComponent(conversation)}`), { headers: { authorization: "Bearer assistant" } }))).json();
 const allow = (over: Partial<RingSettings> = {}) => store.set("call_ring", { ...DEFAULT_RING_SETTINGS, enabled: true, ...over });
 const pass = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 
@@ -49,6 +56,7 @@ beforeEach(() => {
   resetOpenCalls();
   owner.mockReset().mockResolvedValue(true);
   harness.mockReset().mockResolvedValue("openclaw");
+  hermesTurns.mockReset().mockReturnValue([]);
   inject.mockReset().mockResolvedValue({ ok: true });
   append.mockReset().mockResolvedValue(true);
   readiness.mockReset().mockResolvedValue({ engine: "simple", reason: null, assistantName: "Crabby" });
@@ -114,7 +122,7 @@ describe("whether the assistant may ring", () => {
     expect(await ring()).toMatchObject({ reason: "no_engine" });
     readiness.mockResolvedValue({ engine: null, reason: null, pending: true, assistantName: null });
     expect(await ring()).toMatchObject({ reason: "no_engine" });
-    void holdCall("call-laptop-1", "main", new AbortController().signal);
+    void holdCall("call-laptop-1", "main", null, new AbortController().signal);
     expect(await ring()).toMatchObject({ reason: "in_call" });
     expect(await state()).toEqual({ state: "running" });
   });
@@ -133,8 +141,8 @@ describe("whether the assistant may ring", () => {
     await reply(next.id, "answer");
     // That one came up, and was over soon.
     await pass(1_000);
-    void holdCall("call-laptop-1", "main", new AbortController().signal);
-    callOver("call-laptop-1");
+    void holdCall("call-laptop-1", "main", null, new AbortController().signal);
+    callOver("call-laptop-1", null);
     expect(await ring({ topic: "shop", about: "The shop has its first order." })).toMatchObject({ ringing: true });
   });
 
@@ -142,12 +150,12 @@ describe("whether the assistant may ring", () => {
     allow();
     await ring();
     const { id } = (await ringing())!;
-    void holdCall("call-laptop-1", "main", new AbortController().signal);
+    void holdCall("call-laptop-1", "main", null, new AbortController().signal);
     expect(await reply(id, "answer")).toMatchObject({ status: 409 });
     expect(await ringing()).toBeNull();
     await pass();
     expect(inject).toHaveBeenCalledTimes(1);
-    callOver("call-laptop-1");
+    callOver("call-laptop-1", null);
     expect(await state()).toMatchObject({ last: { outcome: "missed", inChat: true } });
   });
 
@@ -205,7 +213,7 @@ describe("what comes of it", () => {
     await pass();
     expect(await state()).toMatchObject({ last: { outcome: "answered" } });
     // Not into a call that was started since.
-    void holdCall("call-laptop-1", "main", new AbortController().signal);
+    void holdCall("call-laptop-1", "main", null, new AbortController().signal);
     expect(await reply(id, "answer")).toMatchObject({ status: 409 });
     expect(inject).toHaveBeenCalledTimes(1);
   });
@@ -229,8 +237,8 @@ describe("what comes of it", () => {
     expect(await reply(id, "answer")).toMatchObject({ status: 409 });
     expect(await state()).toMatchObject({ state: "missed", last: { outcome: "missed", inChat: true } });
     // They have talked since: it is no news any more.
-    void holdCall("call-laptop-1", "main", new AbortController().signal);
-    callOver("call-laptop-1");
+    void holdCall("call-laptop-1", "main", null, new AbortController().signal);
+    callOver("call-laptop-1", null);
     expect(await state()).toMatchObject({ state: "none", last: { outcome: "missed" } });
   });
 
@@ -298,6 +306,70 @@ describe("whose it is", () => {
     const elsewhere = { host: "box.example", origin: "https://evil.example" };
     expect((await REPLY(page("ring/reply", { id: "x", reply: "answer" }, elsewhere))).status).toBe(403);
     expect((await SAVE(page("ring/settings", { ...DEFAULT_RING_SETTINGS, enabled: true }, elsewhere))).status).toBe(403);
+  });
+
+  it("a signed-in user neither sees nor answers nor allows it, with the cookies people really have; the owner does (TASK-4077)", async () => {
+    const SV = "a1b2c3d4e5f60718";
+    vi.stubEnv("SESSION_SECRET", "a".repeat(64));
+    const real = await vi.importActual<typeof import("@/lib/owner-session")>("@/lib/owner-session");
+    owner.mockImplementation(real.hasOwnerSession);
+    store.set("clawbox_users", [{ username: "alice", sv: SV, createdAt: "2026-12-01T10:00:00.000Z" }]);
+    const as = (identity?: { u: string; sv: string }) => ({ ...SITE, cookie: `clawbox_session=${createSessionCookie(3600, "a".repeat(64), 0, identity)}` });
+    const [alice, theOwner] = [as({ u: "alice", sv: SV }), as()];
+    allow();
+    await ring();
+    expect(await real.personSession(page("ring", undefined, alice)), "signed in, as the other half of this test needs").toEqual({ username: "alice", isOwner: false });
+    const shown = await (await RINGING(page("ring", undefined, theOwner))).json();
+    expect(shown.ring).toMatchObject({ about: BACKUP.about });
+    const seen = await RINGING(page("ring", undefined, alice));
+    expect([seen.status, await seen.json()]).toEqual([403, { error: expect.any(String), code: "owner_only" }]);
+    for (const said of ["answer", "later", "decline", "failed"]) {
+      expect((await REPLY(page("ring/reply", { id: shown.ring.id, reply: said, by: "page-1" }, alice))).status).toBe(403);
+    }
+    expect((await SETTINGS(page("ring/settings", undefined, alice))).status).toBe(403);
+    expect((await SAVE(page("ring/settings", DEFAULT_RING_SETTINGS, alice))).status).toBe(403);
+    expect(await state(), "it still rings").toEqual({ state: "ringing", about: BACKUP.about });
+    expect((await REPLY(page("ring/reply", { id: shown.ring.id, reply: "answer", by: "page-1" }, theOwner))).status).toBe(200);
+    vi.unstubAllEnvs();
+  });
+
+  it("a user's own call neither stops the owner's ring nor counts as the owner's (TASK-4077)", async () => {
+    allow({ perDay: 5 });
+    void holdCall("call-alice-1", "agent:main:clawbox-user-alice", "alice", new AbortController().signal);
+    expect(await ring()).toMatchObject({ ringing: true });
+    const { id } = (await ringing())!;
+    expect(await reply(id, "answer")).toMatchObject({ status: 200 });
+    callOver("call-alice-1", "alice");
+    expect(await ring({ topic: "disk", about: "The disk is full." }), "the owner's is still opening").toMatchObject({ reason: "in_call" });
+  });
+
+  it("asked for by a user it does not ring, and they hear of no call but their own; a schedule rings and hears of nobody's (TASK-4077)", async () => {
+    allow({ perDay: 5 });
+    const alice = named("agent:main:clawbox-user-alice");
+    expect(await ring({}, undefined, alice)).toEqual({ status: 200, ringing: false, reason: "not_owner" });
+    expect(await ringing()).toBeNull();
+    const nightly = named("agent:main:cron:nightly");
+    expect(await ring({}, undefined, nightly)).toMatchObject({ ringing: true });
+    expect(await state(alice)).toEqual({ state: "none" });
+    expect(await state(nightly)).toEqual({ state: "asker_unknown" });
+    expect(await state(`${"0".repeat(64)} agent:main:main`), "a name without the box's mark").toEqual({ state: "asker_unknown" });
+    void holdCall("call-alice-1", "agent:main:clawbox-user-alice", "alice", new AbortController().signal);
+    expect(await state(alice)).toEqual({ state: "running" });
+    expect(await state()).toEqual({ state: "ringing", about: BACKUP.about });
+  });
+
+  it("on Hermes, which names no conversation, goes by whose turn is running (TASK-4077)", async () => {
+    allow();
+    harness.mockResolvedValue("hermes");
+    hermesTurns.mockReturnValue(["desktop-user-alice"]);
+    expect(await ring({}, undefined, "")).toMatchObject({ ringing: false, reason: "not_owner" });
+    hermesTurns.mockReturnValue(["desktop-user-alice", "desktop-user-bob"]);
+    expect(await ring({}, undefined, ""), "one user or the other").toMatchObject({ ringing: false, reason: "not_owner" });
+    hermesTurns.mockReturnValue(["desktop"]);
+    expect(await ring({}, undefined, "")).toMatchObject({ ringing: true });
+    expect(await state("")).toMatchObject({ state: "ringing" });
+    hermesTurns.mockReturnValue(["desktop-user-alice"]);
+    expect(await state("")).toEqual({ state: "none" });
   });
 
   it("takes one short line, a kind and a topic, and no address", async () => {

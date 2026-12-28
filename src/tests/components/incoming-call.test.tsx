@@ -66,7 +66,7 @@ async function mountChat(overrides: Partial<ChatCallOptions> = {}) {
   let ready = false;
   function Chat() {
     const call = useChatCall({
-      isOwner: true, ready, activeKey: "main", messages: [], adapter: { sendTurn: spies.sendTurn } as unknown as HarnessAdapter,
+      mayCall: true, isOwner: true, ready, activeKey: "main", messages: [], adapter: { sendTurn: spies.sendTurn } as unknown as HarnessAdapter,
       sessionKey: () => "main", isMain: (key) => key === "main", socket: () => null, request: async () => ({}), reload: spies.reload, scrollToBottom() {}, openToAnswer: spies.opened, ...overrides,
     });
     return <>{call.view}</>;
@@ -371,7 +371,7 @@ describe("when it is not to be answered any more", () => {
 });
 
 describe("where it rings", () => {
-  it.each([["for anyone but the owner", { isOwner: false }], ["in the window of a single conversation", { openToAnswer: undefined }]])("not %s: the box is not even asked", async (_who, options) => {
+  it.each([["for anyone but the owner, who may call all the same (TASK-4077)", { isOwner: false }], ["in the window of a single conversation", { openToAnswer: undefined }]])("not %s: the box is not even asked", async (_who, options) => {
     await mountChat(options);
     expect(asked()).toBe(0);
     expect(screen.queryByRole("alertdialog")).toBeNull();

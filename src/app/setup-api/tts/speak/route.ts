@@ -3,7 +3,7 @@ export const dynamic = "force-dynamic";
 import { readJsonObject } from "@/lib/bounded-json";
 import { speechTextFor, SPEECH_MAX_CHARS } from "@/lib/speech-text";
 import { getVoiceAutoReply } from "@/lib/voice-reply";
-import { hasOwnerSession } from "@/lib/owner-session";
+import { callPrincipalOf } from "@/lib/chat-scope-server";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import { refuse, speakReply, withSpeechQueue } from "@/lib/voice-speak";
 import { pickReplyFormat } from "@/lib/voice-reply-format";
@@ -29,11 +29,12 @@ import { pickReplyFormat } from "@/lib/voice-reply-format";
  * reply out of a box whose owner turned them off.
  *
  * `purpose: "call"` is the one exception to that switch, and to nothing else:
- * in a voice call the owner started by hand the voice IS the answer
- * (src/lib/call/engine-simple.ts). Only the owner's own browser may say it.
- * Decided, not overlooked: it is not tied to a call that is up. The owner's
- * session may already speak any text with the switch off (`tts/sample`) and
- * may turn the switch on, so the switch is a preference and not a limit on it.
+ * in a voice call a person started by hand the voice IS the answer
+ * (src/lib/call/engine-simple.ts). Only the browser of somebody who may call
+ * may say it (`callPrincipalOf`).
+ * Decided, not overlooked: it is not tied to a call that is up. Every
+ * signed-in person may already speak any text with the switch off
+ * (`tts/sample`), so the switch is a preference and not a limit on them.
  *
  * COMPRESSED, never WAV unless nothing else can be made: `formats` is what the
  * page's browser said it can play (`playableReplyFormats`), and the answer is
@@ -56,7 +57,7 @@ export async function POST(req: Request) {
   // is a call; an unreadable one is refused after it, as it always was.
   const read = await readJsonObject(req, MAX_BODY_BYTES);
   const { text: raw, formats, purpose }: { text?: unknown; formats?: unknown; purpose?: unknown } = read.ok ? read.body : {};
-  const inCall = purpose === "call" && (await hasOwnerSession(req));
+  const inCall = purpose === "call" && (await callPrincipalOf(req)) !== null;
   if (!inCall && !(await getVoiceAutoReply())) return refuse("Spoken replies are switched off in Settings → Voice.", "switched_off", 409);
   if (!read.ok) {
     return read.reason === "too_long"

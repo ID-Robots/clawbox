@@ -16,7 +16,7 @@ function refuse(error: string, code: string, status: number) {
   return NextResponse.json({ error, code }, { status, headers: NO_STORE });
 }
 
-/** The same two doors as every call route: the owner, from this ClawBox's own page. */
+/** The owner's alone, though every user may call: from this ClawBox's own page. */
 async function closedTo(request: Request) {
   if (!(await hasOwnerSession(request))) return refuse("Only the owner can use the wake phrase.", "owner_only", 403);
   if (!isSameOriginRequest(request)) return refuse("Calls only work from this ClawBox's own pages.", "cross_origin", 403);
