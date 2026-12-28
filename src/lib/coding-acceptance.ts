@@ -593,6 +593,8 @@ export function checkerTask(input: {
   askOutside?: boolean;
   /** The files the run was given (TASK-4087), by the names they have in the checker's own inputs folder, and those the run itself was refused. */
   given?: { files: readonly string[]; refused: readonly string[] };
+  /** What the look before failed (TASK-4087): judged first, so the target does not move between looks. Never the box's own deliverable check. */
+  earlier?: readonly FailedCheck[];
 }): string {
   const task = input.task.trim();
   const quoted = task.length > MAX_CHECKER_TASK_QUOTE_CHARS ? `${task.slice(0, MAX_CHECKER_TASK_QUOTE_CHARS - 1)}…` : task;
@@ -614,6 +616,7 @@ export function checkerTask(input: {
     "a package the run's change did not bring in is missing from the linked node_modules, or a tool refuses it because it is a link out of your folder",
   ].join("; or ");
   const given = input.given ?? { files: [], refused: [] };
+  const earlier = input.earlier ?? [];
   return [
     `Acceptance check of ${input.runId}. Check each of these against the finished work and answer with the JSON object your brief describes:`,
     listLines(input.checks),
@@ -622,12 +625,23 @@ export function checkerTask(input: {
     ...(input.checks.some((c) => c.evidence === "screenshot") ? ["For a screenshot check, open the page in the browser and capture it with your browser tools."] : []),
     where,
     ...(checkout || copyOf ? [`One exception to your brief: a failed check is "unverified", not "fail", only when you have SHOWN that the run's change is not the cause: ${notTheRuns}. Put that proof in the evidence: ${input.base ? "the command, the commit and the errors on both sides, or " : ""}the package and what shows it. A failure the run's change causes or adds to, or whose cause you did not establish, is "fail": an error in a file the run did not touch is no proof by itself. So is anything the run was asked to add, change or fix that is still missing or broken, whatever the code before it shows.`] : []),
+    // Beside the brief, not in it, for the same reason (TASK-4087).
+    [
+      `What fails a check: its own words, read with the run's task${given.files.length ? " and the files it was given" : ""}, SHOWN not to hold. Probe as hard as you like: a case the check plainly covers that breaks through the run's change is a "fail" however rare it is, a race, lost or wrong data, a security hole, a money error or a crash included.`,
+      `A case that no check names and the task does not ask for (a more exotic form, a stricter reading, a wish of yours) is no "fail": ${input.askOutside ? 'name it under "outside", its "change" starting "possible gap:"' : "name it as a possible gap in the evidence of the check it is nearest to"}.`,
+      'Two checks that cannot both hold in the same case: judge each by what the task says of that case; when it does not settle it, both are "unverified" with the contradiction named in the evidence, never "fail".',
+    ].join(" "),
+    ...(earlier.length ? [[
+      "This is not the first look. The look before failed these, and the run has worked on them since:",
+      ...earlier.map((f) => `- ${f.id}: ${f.text} — it said: ${f.evidence}`),
+      'In the evidence of each of these, say first whether THAT failure is cleared; then judge whether the fix broke something that passed. Another miss of the same kind that the look before could have named is no "fail" now: it is a possible gap, as above — unless it is a serious fault: lost or wrong data, money, security, a crash.',
+    ].join("\n")] : []),
     named.length
       ? `Files the run changed:\n${named.map((f) => `- ${f}${reviewFiles.includes(f) ? " (changed by its review pass)" : ""}`).join("\n")}${more > 0 ? `\n- … and ${more} more` : ""}`
       : "The run reported no changed files.",
     ...(diffText ? [`The run's final diff, its review pass's changes included (git diff ${diff!.base}):\n${diffText}`] : []),
     // Asked here, not in CHECKER_BRIEF: a team's checker is known by that brief's exact words.
-    ...(input.askOutside ? [`In the same JSON object, add "outside": [{"file": "path", "change": "what it changes"}] naming the changes in these files that none of the checks covers, a review pass's change included — at most ${MAX_OUTSIDE} entries, the most important first, and [] when every change is covered. The project's favicon.png and favicon.ico are drawn by this device, not by the run: leave them out.`] : []),
+    ...(input.askOutside ? [`In the same JSON object, add "outside": [{"file": "path", "change": "what it changes"}] naming the changes in these files that none of the checks covers, a review pass's change included, and every possible gap — at most ${MAX_OUTSIDE} entries, the most important first, and [] when there is nothing to name. The project's favicon.png and favicon.ico are drawn by this device, not by the run: leave them out.`] : []),
     ...(given.files.length ? [`The run was given these files: ${given.files.join(", ")}. They are in your $CLAWBOX_RUN_INPUTS_DIR: read them before you judge — with the task below they are the statement of the work. One that is not there is no fault of the run: say so in the evidence.`] : []),
     ...(given.refused.length ? [`The device could not hand the run ${given.refused.join(", ")}: what only that file says is no fault of the run either.`] : []),
     `The run's task${quoted === task ? "" : `, its first ${MAX_CHECKER_TASK_QUOTE_CHARS} characters`}:\n${quoted}`,

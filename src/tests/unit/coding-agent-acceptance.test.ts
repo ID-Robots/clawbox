@@ -1480,6 +1480,30 @@ describe("the files the run was given (TASK-4087)", () => {
   });
 });
 
+describe("a later look at the same work (TASK-4087)", () => {
+  it("is given the failures of the look before, never an older one's or the box's own deliverable check, over a Resume too", async () => {
+    checkerAnswers(1, { c1: "pass", c2: "fail" });
+    checkerAnswers(2, { c1: "fail", c2: "pass" });
+    checkerAnswers(3, { c1: "pass", c2: "pass" });
+    // The deliverable is there from the third turn on: failed in the two looks before.
+    builderDoes(3, "echo done > app.js\n");
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN, deliverable: { kind: "paths", paths: ["app.js"] } });
+    expect(await settledForGood(started.id)).toMatchObject({ status: "gave_up", acceptance: { state: "failed" } });
+    announceCodingAgent.mockClear();
+    await lib.resumeRun(started.id);
+    expect(await settledForGood(started.id)).toMatchObject({ status: "completed", acceptance: { state: "passed", rounds: 3 } });
+
+    const [first, second, third] = checkerTurns().map((t) => t.stdin);
+    expect(first).not.toContain("This is not the first look.");
+    expect(second).toContain("- c2: GET /health answers 200 — it said: c2: expected 200, got 404");
+    expect(second).not.toContain("- c1: npm test passes — it said:");
+    expect(third).toContain("- c1: npm test passes — it said: c1: expected 200, got 404");
+    expect(third).not.toContain("- c2: GET /health answers 200 — it said:");
+    // Judged by the box, not by the checker: an answer that named it would be no answer.
+    for (const task of [second, third]) expect(task).not.toContain("deliverable");
+  });
+});
+
 describe("a failure the run did not cause (TASK-4084)", () => {
   it("the checker is told the commit the run started from, to show it on, though the run left no diff", async () => {
     initGitRepo(projectDir);

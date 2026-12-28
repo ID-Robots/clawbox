@@ -15163,6 +15163,9 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
   const found = await checkerDiff(origin, checkout);
   // Redacted like the checker's answer will be: the diff is quoted in a task the record keeps.
   const diff = found ? { ...found, text: redactSecrets(redactForRun(origin.id, found.text), acceptanceScrub.get(origin.id) ?? []) } : null;
+  // What the look before failed, for this one to judge first (TASK-4087): the
+  // box judges the deliverable itself.
+  const earlier = failedChecks(a, null).filter((f) => f.id !== DELIVERABLE_CHECK_ID);
   a.rounds = round;
   a.state = "checking";
   a.checkerRunId = null;
@@ -15189,6 +15192,7 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
         base: origin.headAtStart,
         askOutside: true,
         given: { files: given, refused: (origin.inputs?.refused ?? []).map((r) => r.name) },
+        earlier,
         place: checkout
           ? { folder: checkout.path, checkout: { branch: checkout.branch, project: checkout.project } }
           : copy ? { folder: copy, checkout: null, copyOf: origin.directory } : { folder: origin.directory, checkout: null },
