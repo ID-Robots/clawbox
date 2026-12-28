@@ -236,6 +236,19 @@ describe("a delegation", () => {
     expect(turns.map((turn) => turn.text).at(-1)).toBe("And tell my sister.");
   });
 
+  it("quotes the question also when its answer comes so soon that it counts to the words before it", async () => {
+    const { connect } = setup();
+    await connect();
+    heard("Book the dentist.", 0);
+    delegation("item_1");
+    await pass(1_000);
+    spoken("Friday?", 400);
+    heard(" Yes.", 900);
+    delegation("item_2");
+    await pass(3_000);
+    expect(turns.map((turn) => turn.text)).toEqual(["Book the dentist.", "> Friday?\n\nYes."]);
+  });
+
   it("on OpenClaw takes the answer of its own run and of no other", async () => {
     assistant = async () => ({ acknowledged: true });
     const { connect } = setup({ gateway: true });
@@ -464,6 +477,22 @@ describe("the wish to end the call", () => {
     await pass(5_000);
     expect(turns).toHaveLength(1);
     expect(sentOnLine).toEqual([expect.objectContaining({ delegation_id: "d1", content: expect.stringContaining("in the chat") })]);
+  });
+
+  it("that waited behind another turn is dropped with its call: the owner may be in the next one", async () => {
+    const { connect, engine } = setup();
+    await connect();
+    let answered!: () => void;
+    assistant = () => new Promise((resolve) => { answered = () => resolve({ acknowledged: false, text: "Done." }); });
+    heard("Put the dentist into my calendar.", 1000);
+    delegation("d1");
+    await pass(3_000);
+    heard("You may disconnect us now.", 9000);
+    await pass(3_000);
+    void engine.stop("hangup");
+    answered();
+    await pass(3_000);
+    expect(turns.map((turn) => turn.text)).toEqual(["Put the dentist into my calendar."]);
   });
 
   it("is not read into a goodbye, a request not to end it, or words already handed over", async () => {

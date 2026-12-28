@@ -110,6 +110,8 @@ export interface CallTurn {
   sessionKey: string;
   /** `CallReadiness.clears` when this call was placed. The shell adds it. */
   clears?: number;
+  /** `TurnRequest.onlySession`, for a turn that goes out after the hang-up. The shell adds it. */
+  onlySession?: string;
   /** The first turn after the assistant rang: what it rang about (`CallStartOptions.opening`). The shell adds it. */
   rangAbout?: string;
 }

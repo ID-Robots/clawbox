@@ -71,8 +71,12 @@ interface Run {
   endMs: number;
   /** How much of `text` has already gone out with a request. */
   sent: number;
+  /** What the voice had said, and no request had carried yet, when the words after `sent` began. */
+  answers: string;
 }
 
+/** What of a stretch has not gone out yet. */
+const tidy = (run?: Run): string => run?.text.slice(run.sent).replace(/\s+/g, " ").trim() ?? "";
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
@@ -160,10 +164,12 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     const endMs = typeof event.end_ms === "number" ? event.end_ms : startMs;
     if (role === "user") ownerHeardAt = Date.now();
     const last = runs.findLast((run) => run.role === role);
+    const answers = tidy(runs.findLast((run) => run.role !== role && run.sent < run.text.length));
     if (last && (startMs - last.endMs < NEW_STRETCH_MS || (last === runs.at(-1) && !SENTENCE_END.test(last.text)))) {
+      if (last.sent === last.text.length) last.answers = answers;
       last.text += text;
       last.endMs = endMs;
-    } else runs.push({ role, text, at: Date.now(), endMs, sent: 0 });
+    } else runs.push({ role, text, at: Date.now(), endMs, sent: 0, answers });
     emit({ t: "transcript", role, text, final: false });
     if (role !== "user") return;
     wishTaken = false;
@@ -183,15 +189,12 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
    * the call: that is the shell's, and no turn for the assistant.
    */
   const takeRequest = (): string | null => {
-    const parts = runs.map((run) => {
-      const text = run.text.slice(run.sent).replace(/\s+/g, " ").trim();
-      run.sent = run.text.length;
-      return { role: run.role, text };
-    }).filter((part) => part.text);
-    const owner = parts.filter((part) => part.role === "user").map((part) => part.text).join(" ");
+    const said = runs.filter((run) => run.role === "user" && tidy(run));
+    const owner = said.map(tidy).join(" ");
+    for (const run of runs) run.sent = run.text.length;
     if (asksToEndCall(owner)) { ownerFinished(owner); return null; }
     if (owner.length > NEEDS_CONTEXT_CHARS || !owner) return owner;
-    const before = parts.slice(0, parts.findLastIndex((part) => part.role === "user")).filter((part) => part.role === "assistant").at(-1)?.text;
+    const before = said.at(-1)?.answers;
     if (!before) return owner;
     return `> ${before.length > CONTEXT_CHARS ? `…${before.slice(-CONTEXT_CHARS).trimStart()}` : before}\n\n${owner}`;
   };
@@ -216,7 +219,8 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
   };
 
   const answer = async (delegationId: string | null, asked: string | null) => {
-    if (!call || cleared || asked === null) return;
+    // A wish nobody handed over is about this call alone: over, there is nothing left to end, and the owner may be in the next one.
+    if (!call || cleared || asked === null || (stopped && !delegationId)) return;
     // Also for an owner who has hung up since: the voice has already said that it
     // is being done. Nobody waits then, and the answer is in the chat.
     if (!asked) { say(delegationId, wishTaken ? NO_ANSWER : NOT_HEARD); return; }

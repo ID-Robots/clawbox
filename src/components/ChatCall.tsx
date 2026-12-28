@@ -131,26 +131,30 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     isMain: (sessionKey) => optionsRef.current.isMain?.(sessionKey) ?? false,
     socket: () => optionsRef.current.socket(),
     request: (method, params) => optionsRef.current.request(method, params),
-    sendTurn: async ({ text, idempotencyKey, sessionKey, clears, rangAbout }) => {
+    sendTurn: async ({ text, idempotencyKey, sessionKey, clears, onlySession, rangAbout }) => {
       // The header's picks are the conversation's on screen: once the owner has
       // moved on, the call's own goes by what its session already holds.
       const onScreen = optionsRef.current.sessionKey() === sessionKey;
       const picks = onScreen ? optionsRef.current.turnOptions?.() : undefined;
       if (onScreen) optionsRef.current.scrollToBottom();
-      const result = await optionsRef.current.adapter.sendTurn({ text, attachments: [], idempotencyKey, sessionKey, ownRun: true, callerSpeaks: true, rangAbout, clears, ...picks });
+      const result = await optionsRef.current.adapter.sendTurn({ text, attachments: [], idempotencyKey, sessionKey, ownRun: true, callerSpeaks: true, rangAbout, clears, onlySession, ...picks });
       return result.acknowledgedOnly ? { acknowledged: true } : { acknowledged: false, text: result.text };
     },
     engineNow: async (sessionKey) => {
       const stop = new AbortController();
       const timer = setTimeout(() => stop.abort(), ENGINE_NOW_MS);
       try {
+        const { socket, request } = optionsRef.current;
+        const describing = socket() ? request("sessions.describe", { key: sessionKey }).catch(() => null) : null;
         const now = await askCallReadiness(sessionKey, { signal: stop.signal });
         if (!now) return null;
         const { clawboxAi } = now;
         if (!now.engine && now.reason) return { refused: now.reason, detail: clawboxAi?.resetsAt ?? undefined };
         // Still asking its gateway: an engine chosen by name is the one to try.
         const engine = now.engine ?? (now.preference === "auto" ? undefined : now.preference);
-        return { engine, voice: now.voice, clears: now.clears, ...(engine === "clawbox-ai-live" && clawboxAi ? { left: clawboxAi.nextCallSeconds } : {}) };
+        const described = await Promise.race([describing, new Promise<null>((resolve) => { stop.signal.addEventListener("abort", () => resolve(null), { once: true }); })]);
+        const session = (described as { session?: { sessionId?: string } | null } | null)?.session?.sessionId;
+        return { engine, voice: now.voice, clears: now.clears, session, ...(engine === "clawbox-ai-live" && clawboxAi ? { left: clawboxAi.nextCallSeconds } : {}) };
       } finally { clearTimeout(timer); }
     },
     holdLine: holdCallLine,

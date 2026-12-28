@@ -44,6 +44,16 @@ describe("OpenClawGatewayAdapter.sendTurn session", () => {
     expect(said).toMatchObject({ queueMode: "followup" });
   });
 
+  it("names the session a turn is only for, so that the gateway refuses it once that one was reset", async () => {
+    const l = link("agent:main:main");
+    const adapter = new OpenClawGatewayAdapter({} as HarnessCapabilities, l);
+    await adapter.sendTurn({ text: "typed", attachments: [], idempotencyKey: "k7" });
+    await adapter.sendTurn({ text: "said before the hang-up", attachments: [], idempotencyKey: "k8", onlySession: "s-1" });
+    const [typed, said] = l.request.mock.calls.map(([, params]) => params);
+    expect(typed).not.toHaveProperty("expectedSessionId");
+    expect(said).toMatchObject({ expectedSessionId: "s-1" });
+  });
+
   it("says beside the message, never in it, that a turn was spoken in an open call, within the gateway's limits", async () => {
     const l = link("agent:main:main");
     const adapter = new OpenClawGatewayAdapter({} as HarnessCapabilities, l);

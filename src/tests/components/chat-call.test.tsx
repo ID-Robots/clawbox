@@ -796,3 +796,23 @@ describe("Settings → Voice → Calls", () => {
     expect([...screen.getByTestId("call-engine").querySelectorAll("option")].map((option) => option.value)).toEqual(["auto", "simple"]);
   });
 });
+
+it("a request still on its way when the owner hangs up goes only to the conversation as it was at the press", async () => {
+  readiness = { engine: "clawbox-ai-live" };
+  const usual = doFetch.getMockImplementation()!;
+  doFetch.mockImplementation(async (url: URL | string, init?: RequestInit) => {
+    const path = String(url);
+    if (path.endsWith("/clawbox-ai/start")) return Response.json({ id: "lc_1", sdp: "v=0 answer" }, { status: 201 });
+    return path.includes("/clawbox-ai/") ? Response.json({}) : usual(url, init);
+  });
+  const sendTurn = vi.fn(async () => ({ text: "", acknowledgedOnly: true }));
+  const request = async (method: string, params: unknown) => (method === "sessions.describe" ? { session: { key: (params as { key: string }).key, sessionId: "s-1" } } : {});
+  const chat = mountChat({ adapter: { sendTurn } as unknown as HarnessAdapter, request });
+  await chat.call();
+  act(() => {
+    peers[0].event({ type: "session.input_transcript.delta", delta: "How much space is left on the disk of this computer?", start_ms: 0, end_ms: 900 });
+    peers[0].event({ type: "session.delegation.created", delegation: { id: "d1", target: "client" } });
+  });
+  fireEvent.click(screen.getByTestId("call-end"));
+  await waitFor(() => expect(sendTurn).toHaveBeenCalledWith(expect.objectContaining({ sessionKey: KEY, onlySession: "s-1" })), { timeout: 4_000 });
+});

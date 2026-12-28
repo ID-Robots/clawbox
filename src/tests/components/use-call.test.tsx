@@ -345,7 +345,7 @@ describe("two calls in one conversation, one after the other", () => {
   /** Calls whose engine is only the way to say something, and a box that answers when told to. */
   function rig() {
     const say: CallHost["sendTurn"][] = [];
-    const box: ((answer: { voice: "cove"; clears: number } | null) => void)[] = [];
+    const box: ((answer: { voice: "cove"; clears?: number; session?: string } | null) => void)[] = [];
     const sendTurn = vi.fn<CallHost["sendTurn"]>();
     const createEngine: UseCallOptions["createEngine"] = (_id, parts) => {
       say.push(parts.host.sendTurn);
@@ -407,6 +407,18 @@ describe("two calls in one conversation, one after the other", () => {
     act(() => result.current.hangUpIn("agent:main:main"));
     await expect(say[0](turn)).rejects.toMatchObject({ code: "cleared" });
     expect(sendTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it("on OpenClaw what goes out after hanging up is only for the conversation as it was at the press", async () => {
+    const { result, press, say, box, sendTurn } = rig();
+    sendTurn.mockResolvedValue({ acknowledged: true });
+    await press();
+    box[0]({ voice: "cove", session: "s-1" });
+    await settle();
+    await say[0](turn);
+    act(() => result.current.hangUp());
+    await say[0](turn);
+    expect(sendTurn.mock.calls.map(([sent]) => sent.onlySession)).toEqual([undefined, "s-1"]);
   });
 
   it("nothing goes out after hanging up when the box had not said which conversation it was", async () => {
