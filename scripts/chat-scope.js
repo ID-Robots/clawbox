@@ -1,4 +1,5 @@
 "use strict";
+/* eslint-disable @typescript-eslint/no-require-imports */
 
 // The OpenClaw half of src/lib/chat-scope.ts, for production-server.js's
 // gateway relay (scripts/gateway-user-relay.js), which runs as plain CommonJS
@@ -8,6 +9,8 @@
 //
 //   main  agent:<agentId>:clawbox-user-<name>
 //   tab   agent:<agentId>:clawbox-utab-<12 hex>-<name>
+
+const crypto = require("crypto");
 
 const NAME = "[a-z_][a-z0-9_-]{0,31}";
 const TAB_ID = "[0-9a-f]{12}";
@@ -45,4 +48,47 @@ function userMayUseKey(username, key) {
   return chatKeyUser(key) === username;
 }
 
-module.exports = { agentIdOfKey, openclawUserMainKey, chatKeyUser, userMayUseKey };
+// ── Whose conversation a live call's secret was made for ────────────────────
+//
+// A call's SDP offer names no conversation, only the one-use secret the
+// gateway made for it. The relay notes here which of a user's keys each secret
+// belongs to, and the offer route asks (callSecretKey). Hashed, never the
+// secret itself; on `globalThis` because the relay and the Next routes are one
+// process with a copy of this module each, as in scripts/user-limits.js.
+
+const CALL_SECRETS_KEY = Symbol.for("clawbox.callSecrets");
+/** Longer than the minute the gateway takes one for: it is the gateway that calls a secret expired. */
+const CALL_SECRET_MS = 2 * 60_000;
+
+/** @returns {Map<string, { sessionKey: string, at: number }>} */
+function callSecrets() {
+  const g = /** @type {Record<symbol, any>} */ (/** @type {unknown} */ (globalThis));
+  return (g[CALL_SECRETS_KEY] ??= new Map());
+}
+
+/** @param {string} secret */
+const hashOf = (secret) => crypto.createHash("sha256").update(secret).digest("hex");
+
+/**
+ * @param {string} secret
+ * @param {string} sessionKey
+ */
+function noteCallSecret(secret, sessionKey) {
+  const secrets = callSecrets();
+  const now = Date.now();
+  for (const [hash, made] of secrets) if (now - made.at > CALL_SECRET_MS) secrets.delete(hash);
+  secrets.set(hashOf(secret), { sessionKey, at: now });
+}
+
+/**
+ * The user's conversation `secret` was made for, or null for one the relay
+ * never handed out: the owner's, whose chat is not relayed.
+ * @param {string} secret
+ * @returns {string | null}
+ */
+function callSecretKey(secret) {
+  const made = callSecrets().get(hashOf(secret));
+  return made && Date.now() - made.at <= CALL_SECRET_MS ? made.sessionKey : null;
+}
+
+module.exports = { agentIdOfKey, openclawUserMainKey, chatKeyUser, userMayUseKey, noteCallSecret, callSecretKey };

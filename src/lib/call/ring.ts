@@ -4,7 +4,7 @@ import { getActiveHarness } from "@/lib/harness";
 import { appendTranscript } from "@/lib/harness/transcript-store";
 import { GatewayWsUnavailableError, gatewayWsSessionCall } from "@/lib/openclaw-gateway-ws";
 import { createSerialLock, type SerialLock } from "@/lib/serial-lock";
-import { callIsUp, lastCallOverAt } from "./open-calls";
+import { hasOpenCall, lastCallOverAt } from "./open-calls";
 import { readCallReadiness } from "./readiness";
 import {
   inQuietHours,
@@ -30,6 +30,9 @@ import {
  * of it, the text ends up in the owner's chat, put there by the box, so that
  * nothing depends on the assistant remembering to.
  */
+
+/** The owner's own: a ClawBox user's call neither stops a ring nor answers one. */
+const callIsUp = () => hasOpenCall(null);
 
 export const CALL_RING_KEY = "call_ring";
 export const CALL_RING_LOG_KEY = "call_ring_log";
@@ -165,7 +168,7 @@ async function check({ about, topic, kind }: Asked): Promise<{ log: Ring[]; reas
   if (log.some((ring) => sameThing(ring.topic, topic) || sameThing(ring.about, about))) return no("repeat");
   if (log.filter((ring) => sameDay(ring.at, now)).length >= settings.perDay) return no("limit");
   const answered = log.findLast((ring) => ring.outcome === "answered")?.overAt ?? 0;
-  if (callIsUp() || (now - answered < OPENING_MS && (lastCallOverAt() ?? 0) < answered)) return no("in_call");
+  if (callIsUp() || (now - answered < OPENING_MS && (lastCallOverAt(null) ?? 0) < answered)) return no("in_call");
   return { log, reason: null };
 }
 
@@ -211,13 +214,15 @@ export async function settleRing(id: string, reply: RingReply, by: string): Prom
   return { about: ring.about };
 }
 
-export async function callState(): Promise<CallState> {
+/** For the person who asks (`askerOf`): the ring is the owner's, so a user hears of their own call and nothing else. */
+export async function callState(user: string | null): Promise<CallState> {
+  if (user !== null) return { state: hasOpenCall(user) ? "running" : "none" };
   if (callIsUp()) return { state: "running" };
   const ring = (await settledLog()).at(-1);
   if (!ring) return { state: "none" };
   if (ring.outcome === null) return { state: "ringing", about: ring.about };
   const last = { about: ring.about, outcome: ring.outcome, at: new Date(ring.at).toISOString(), inChat: ring.inChat === true };
   // Missed until they have talked: an old ring is no news after a call.
-  const missed = ring.outcome === "missed" && (lastCallOverAt() ?? 0) < ring.at;
+  const missed = ring.outcome === "missed" && (lastCallOverAt(null) ?? 0) < ring.at;
   return { state: missed ? "missed" : "none", last };
 }

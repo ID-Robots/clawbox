@@ -305,6 +305,88 @@ describe("what the gateway sends to a user's chat", () => {
   });
 });
 
+describe("a user's live voice call (TASK-4077)", () => {
+  const BOB_MAIN = "agent:main:clawbox-user-bob";
+  const ask = (method: string, params: Record<string, unknown>, id = "t1") => ({ type: "req", id, method, params });
+  const said = { entryId: "e1", role: "user", text: "hello", timestamp: 1 };
+  const FOREIGN = { ok: false, error: { code: "FORBIDDEN" } };
+
+  /** `state` places a call in `sessionKey`, which the gateway answers with `voiceSessionId`. */
+  function place(state: ReturnType<typeof connected>, voiceSessionId: string, { sessionKey = ALICE_MAIN, ok = true } = {}) {
+    const id = `create-${voiceSessionId}`;
+    expect(relay.filterClientFrame(state, ask("talk.client.create", { sessionKey }, id)).toGateway).toBeTruthy();
+    const answer = { type: "res", id, ok, payload: { voiceSessionId, clientSecret: `ek-${voiceSessionId}` } };
+    expect(relay.filterGatewayFrame(state, answer)).toEqual({ toClient: answer });
+  }
+
+  it("is set up in the user's own session, with what the call page sends and nothing else", () => {
+    const wanted = {
+      sessionKey: ALICE_TAB, provider: "openai", model: "gpt-live-1.1-codex", voice: "maple", mode: "realtime",
+      transport: "webrtc", brain: "agent-consult", capabilities: ["voice-transcript"],
+    };
+    const more = { voiceSessionId: "vs-owner", voiceChangeId: "vc", model: "another", capabilities: ["gateway-control-v1"], reasoningEffort: "high" };
+    expect(relay.filterClientFrame(connected(), ask("talk.client.create", wanted)).toGateway).toEqual(ask("talk.client.create", wanted));
+    expect(relay.filterClientFrame(connected(), ask("talk.client.create", { ...wanted, ...more })).toGateway).toEqual(ask("talk.client.create", wanted));
+    const unvoiced = Object.fromEntries(Object.entries(wanted).filter(([field]) => field !== "voice"));
+    for (const voice of [undefined, 3, "../maple"]) {
+      expect(relay.filterClientFrame(connected(), ask("talk.client.create", { ...wanted, voice })).toGateway).toEqual(ask("talk.client.create", unvoiced));
+    }
+  });
+
+  it.each(["talk.client.create", "talk.client.transcript", "talk.client.close"])("%s is refused on any session but the user's own", (method) => {
+    const state = connected();
+    place(state, "vs-1");
+    for (const sessionKey of ["agent:main:main", BOB_MAIN, `agent:${ROLE_AGENT}:clawbox-user-alice`, "", undefined]) {
+      const out = relay.filterClientFrame(state, ask(method, { sessionKey, voiceSessionId: "vs-1", ...said }));
+      expect(out.toGateway, String(sessionKey)).toBeUndefined();
+      expect(out.toClient, String(sessionKey)).toMatchObject(FOREIGN);
+    }
+  });
+
+  it("writes to and closes only a call this socket set up, in the session it was set up in", () => {
+    const state = connected();
+    place(state, "vs-1");
+    place(state, "vs-failed", { ok: false });
+    const line = { sessionKey: ALICE_MAIN, voiceSessionId: "vs-1", ...said };
+    const close = { sessionKey: ALICE_MAIN, voiceSessionId: "vs-1" };
+    expect(relay.filterClientFrame(state, ask("talk.client.transcript", { ...line, origin: "relay" })).toGateway).toEqual(ask("talk.client.transcript", line));
+    expect(relay.filterClientFrame(state, ask("talk.client.close", close)).toGateway).toEqual(ask("talk.client.close", close));
+
+    const bobs = connected();
+    for (const [who, params] of [
+      [state, { ...line, voiceSessionId: "vs-of-bob" }],
+      [state, { ...line, voiceSessionId: "vs-failed" }],
+      [state, { ...line, voiceSessionId: undefined }],
+      [state, { ...line, sessionKey: ALICE_TAB }],
+      // The same person's other window did not make this call.
+      [bobs, line],
+    ] as const) {
+      for (const method of ["talk.client.transcript", "talk.client.close"]) {
+        const out = relay.filterClientFrame(who, ask(method, params));
+        expect(out.toGateway).toBeUndefined();
+        expect(out.toClient).toMatchObject(FOREIGN);
+      }
+    }
+  });
+
+  it("hears the talk.event of its own call and of no other", () => {
+    const state = connected();
+    const event = (payload: Record<string, unknown>) => ({ type: "event", event: "talk.event", payload: { talkEvent: { type: "session.closed" }, ...payload } });
+    expect(relay.filterGatewayFrame(state, event({ voiceSessionId: "vs-1" }))).toEqual({});
+    place(state, "vs-1");
+    expect(relay.filterGatewayFrame(state, event({ voiceSessionId: "vs-1" }))).toEqual({ toClient: event({ voiceSessionId: "vs-1" }) });
+    for (const payload of [{ voiceSessionId: "vs-of-bob" }, {}, { sessionKey: ALICE_MAIN }, { transcriptionSessionId: "vs-1" }]) {
+      expect(relay.filterGatewayFrame(state, event(payload))).toEqual({});
+    }
+  });
+
+  it("has no way to the rest of Talk", () => {
+    for (const method of ["talk.client.toolCall", "talk.client.steer", "talk.client.say", "talk.session.create", "talk.config", "talk.speak"]) {
+      expect(relay.filterClientFrame(connected(), ask(method, { sessionKey: ALICE_MAIN })).toClient).toMatchObject(FOREIGN);
+    }
+  });
+});
+
 describe("the relay's own handshake", () => {
   let dir: string;
   beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-relay-")); });
@@ -421,6 +503,18 @@ describe("a user's chat end to end through the relay", () => {
           else ws.send(answer);
           return;
         }
+        if (frame.method === "talk.client.create") {
+          // Two calls are up, and the gateway tells every socket about both.
+          ws.send(JSON.stringify({ type: "res", id: frame.id, ok: true, payload: { voiceSessionId: "vs-alice", clientSecret: "ek-alice" } }));
+          for (const voiceSessionId of ["vs-owner", "vs-alice"]) {
+            ws.send(JSON.stringify({ type: "event", event: "talk.event", payload: { voiceSessionId, talkEvent: { type: "session.ready" } } }));
+          }
+          return;
+        }
+        if (frame.method === "talk.client.close") {
+          ws.send(JSON.stringify({ type: "res", id: frame.id, ok: true, payload: { ok: true } }));
+          return;
+        }
         if (frame.method === "chat.history") {
           ws.send(JSON.stringify({ type: "res", id: frame.id, ok: true, payload: { sessionKey: frame.params.sessionKey, messages: [] } }));
           return;
@@ -529,6 +623,8 @@ describe("a user's chat end to end through the relay", () => {
         ["sessions.patch", { key: "agent:main:clawbox-user-bob" }],
         ["sessions.delete", { key: "agent:main:main" }],
         ["sessions.reset", { key: "agent:main:main" }],
+        ["talk.client.create", { sessionKey: "agent:main:main" }],
+        ["talk.client.close", { sessionKey: ALICE_MAIN, voiceSessionId: "vs-owner" }],
         ...["config.get", "config.patch", "device.pair.approve", "device.pair.list", "sessions.list", "cron.add"].map((m): [string, Record<string, unknown>] => [m, {}]),
       ];
       const received = await browse(adminPort, (send, main) => {
@@ -538,6 +634,15 @@ describe("a user's chat end to end through the relay", () => {
       asked.forEach(([method], i) => expect(received.find((f) => f.id === `x${i}`)?.error?.code, method).toBe("FORBIDDEN"));
       expect(seenByGateway.map((f) => f.method)).toEqual(["connect", "chat.history"]);
       expect(JSON.stringify(received)).not.toMatch(/OWNER-SECRET-TURN|gw-token|"dt"/);
+    });
+
+    it("calls in their own conversation, on the socket their typed messages use (TASK-4077)", async () => {
+      const received = await browse(adminPort, (send, main) => {
+        send({ type: "req", id: "call", method: "talk.client.create", params: { sessionKey: main } });
+      }, (frame, _send, done) => { if (frame.event === "talk.event") done(); });
+      expect(received.find((f) => f.id === "call")).toMatchObject({ ok: true, payload: { voiceSessionId: "vs-alice" } });
+      expect(received.filter((f) => f.event === "talk.event").map((f) => f.payload?.voiceSessionId)).toEqual(["vs-alice"]);
+      expect(seenByGateway.map((f) => [f.method, f.admin])).toEqual([["connect", true], ["talk.client.create", true]]);
     });
 
     it("a message waiting behind its /new is not sent once the mark is gone", async () => {
@@ -613,6 +718,27 @@ describe("a user's chat end to end through the relay", () => {
     expect(JSON.stringify(received)).not.toContain("OWNER-SECRET-TURN");
     expect(JSON.stringify(received)).not.toContain("\"dt\"");
     expect(received.find((f) => f.event === "chat")).toMatchObject({ payload: { sessionKey: ALICE_MAIN, message: "hello alice" } });
+  });
+
+  it("carries a user's live call under the scopes of their typed messages, and nothing of the owner's (TASK-4077)", async () => {
+    const received = await browse(port, (send, main) => {
+      send({ type: "req", id: "peek", method: "talk.client.create", params: { sessionKey: "agent:main:main" } });
+      send({ type: "req", id: "call", method: "talk.client.create", params: { sessionKey: main, voice: "cove" } });
+    }, (frame, send, done) => {
+      if (frame.event === "talk.event") {
+        send({ type: "req", id: "end-owners", method: "talk.client.close", params: { sessionKey: ALICE_MAIN, voiceSessionId: "vs-owner" } });
+        send({ type: "req", id: "end", method: "talk.client.close", params: { sessionKey: ALICE_MAIN, voiceSessionId: "vs-alice" } });
+      }
+      if (frame.id === "end") done();
+    });
+    for (const id of ["peek", "end-owners"]) expect(received.find((f) => f.id === id)).toMatchObject({ ok: false, error: { code: "FORBIDDEN" } });
+    expect(received.find((f) => f.id === "end")).toMatchObject({ ok: true });
+    expect(received.filter((f) => f.event === "talk.event").map((f) => f.payload?.voiceSessionId)).toEqual(["vs-alice"]);
+    const talk = seenByGateway.filter((f) => f.method?.startsWith("talk."));
+    expect(talk.map((f) => [f.method, f.params?.sessionKey, f.admin])).toEqual([
+      ["talk.client.create", ALICE_MAIN, false], ["talk.client.close", ALICE_MAIN, false],
+    ]);
+    expect(seenByGateway.find((f) => f.method === "connect")?.params?.scopes).toEqual(["operator.read", "operator.write", "operator.approvals", "operator.questions"]);
   });
 
   it("never passes a user's turn to an agent role, and still sends their own (TASK-3711)", async () => {
