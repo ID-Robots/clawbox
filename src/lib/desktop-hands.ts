@@ -90,6 +90,8 @@ const NEW_APP_MS = 3_500;
 /** A chat that has just been opened, or is reconnecting, has no tab to give yet. */
 const CHAT_READY_MS = 4_000;
 const POLL_MS = 15;
+/** The gutter a floating chat keeps from the page's edges (ChatPopup's VIEWPORT_MARGIN). */
+const CHAT_GUTTER = 8;
 /** How long a command waits for `backSettled`. */
 const BACK_MS = 500;
 
@@ -722,8 +724,16 @@ async function arrange(command: DesktopCommand, read: () => DeskControls): Promi
   };
   // The room there will be: the chat takes its strip only once nothing can be refused any more.
   if (withChat) await until(() => read().chat.control !== null);
-  const { width, height } = cell(0, withChat && screen.main ? workArea(screen, control(read()).dockWidth() + edgeGap()) : undefined);
-  if (!zones[count] && (width < MIN_WINDOW_WIDTH || height < MIN_WINDOW_HEIGHT)) {
+  const chatWidth = withChat ? Math.ceil(control(read()).dockWidth()) : 0;
+  const chatSide = CHAT_WORDS.test(names[0] ?? "") ? "left" : "right";
+  // On another monitor the chat floats and takes no strip off a snapped window's
+  // room, so what it leaves there is reckoned here and handed out as rects.
+  const all = workArea(screen);
+  const strip = chatWidth + CHAT_GUTTER;
+  const rest = withChat && !screen.main ? { ...all, x: all.x + (chatSide === "left" ? strip : 0), width: all.width - strip } : undefined;
+  const snaps = rest ? undefined : zones[count];
+  const { width, height } = cell(0, rest ?? (withChat ? workArea(screen, chatWidth + edgeGap()) : undefined));
+  if (!snaps && (width < MIN_WINDOW_WIDTH || height < MIN_WINDOW_HEIGHT)) {
     throw new Refusal("not_possible", `${count} windows do not fit ${withChat ? "beside the chat" : "on this monitor"}, so nothing was arranged.`);
   }
   let chatSaid = "";
@@ -733,8 +743,7 @@ async function arrange(command: DesktopCommand, read: () => DeskControls): Promi
       chatSaid = "The chat stands beside them.";
     } else {
       // Beside them: from another monitor it comes to theirs, where its room was kept.
-      const beside = screen.main ? { monitor: monitorOf(screen) } : {};
-      chatSaid = await placeChat({ action: "chat_place", place: CHAT_WORDS.test(names[0]) ? "left" : "right", ...beside }, read);
+      chatSaid = await placeChat({ action: "chat_place", place: chatSide, monitor: monitorOf(screen), ...(rest ? { size: `${chatWidth}x100%` } : {}) }, read);
     }
   }
   const wins: DeskWindow[] = [];
@@ -744,7 +753,7 @@ async function arrange(command: DesktopCommand, read: () => DeskControls): Promi
   }
   const said: string[] = [];
   // From the last to the first, so the first named ends in front.
-  for (const [i, win] of [...wins.entries()].reverse()) said.unshift(await ask(win, zones[count]?.[i] ?? cell(i), at, read));
+  for (const [i, win] of [...wins.entries()].reverse()) said.unshift(await ask(win, snaps?.[i] ?? cell(i, rest), at, read));
   return [...said, chatSaid].filter(Boolean).join(" ");
 }
 

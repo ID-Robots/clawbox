@@ -260,6 +260,53 @@ describe("the chat, from the assistant", () => {
     expect(box(win("files")).x).toBeGreaterThanOrEqual(box(chat()).width);
   });
 
+  it("puts a chat that was named on the second monitor, beside the windows and under none", async () => {
+    await desktop();
+    screenSize(3200, H);
+    act(() => setDeskScreens([
+      { id: "a", label: "Left", main: true, x: 0, y: 0, width: 1600, height: H },
+      { id: "b", label: "Right", main: false, x: 1600, y: 0, width: 1600, height: 900 },
+    ]));
+    for (const [action, target, side] of [
+      ["side_by_side", "chat, files", "left"], ["side_by_side", "files, chat", "right"],
+      ["side_by_side", "files, settings, chat", "right"], ["grid", "chat, files, settings, terminal", "left"],
+    ] as const) {
+      // From the main monitor, pinned there.
+      await did({ action: "chat_place", place: "left", monitor: 1 });
+      expect(await did({ action, target, monitor: 2 })).toContain("on monitor 2");
+      const now = await look();
+      expect(now.chat).toMatchObject({ place: "floating", monitor: 2 });
+      const its = box(chat());
+      expect(its.x).toBeGreaterThanOrEqual(1600);
+      expect(its.x + its.width).toBeLessThanOrEqual(3200);
+      expect(its.x + its.width / 2 < 2400 ? "left" : "right").toBe(side);
+      for (const app of target.split(", ").filter((one) => one !== "chat")) {
+        const at = box(win(app));
+        expect(at.x).toBeGreaterThanOrEqual(1600);
+        expect(at.x + at.width).toBeLessThanOrEqual(3200);
+        expect(at.y + at.height).toBeLessThanOrEqual(900);
+        if (side === "left") expect(at.x).toBeGreaterThanOrEqual(its.x + its.width);
+        else expect(at.x + at.width).toBeLessThanOrEqual(its.x);
+      }
+    }
+  });
+
+  it("moves nothing when the second monitor has no room for the chat and the windows", async () => {
+    await desktop();
+    screenSize(2300, H);
+    act(() => setDeskScreens([
+      { id: "a", label: "Left", main: true, x: 0, y: 0, width: 1600, height: H },
+      { id: "b", label: "Right", main: false, x: 1600, y: 0, width: 700, height: H },
+    ]));
+    await did({ action: "chat_place", place: "left", monitor: 1 });
+    await did({ action: "open", target: "files" });
+    const was = await look();
+    for (const target of ["chat, files", "files, settings, chat"]) {
+      expect(await refused({ action: "side_by_side", target, monitor: 2 })).toMatchObject({ code: "not_possible", message: expect.stringContaining("beside the chat, so nothing was arranged") });
+      expect(await look()).toEqual(was);
+    }
+  });
+
   it("names a chat window the same whichever others close, and not by its session", async () => {
     await desktop();
     for (let i = 0; i < 2; i++) {
