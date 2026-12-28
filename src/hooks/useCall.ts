@@ -160,6 +160,8 @@ export function useCall(options: UseCallOptions): CallControls {
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   const [failure, setFailure] = useState<CallControls["failure"]>(null);
   const callRef = useRef<LiveCall | null>(null);
+  /** How often each conversation was cleared or closed on this page: a call that is over can still have something to send. */
+  const clearedRef = useRef(new Map<string, number>());
   const phaseRef = useRef(state.phase);
   const optionsRef = useRef(options);
   useLayoutEffect(() => {
@@ -323,16 +325,22 @@ export function useCall(options: UseCallOptions): CallControls {
           call.cleanups.push(() => socket.removeEventListener("close", onLost));
         }
         const gateway = socket ? gatewayFromSocket(socket, (method, params) => host.request(method, params)) : null;
+        const cleared = clearedRef.current.get(call.sessionKey);
         const built = (createEngine ?? defaultEngine)(call.engineId, {
           gateway,
           voice: now?.voice ?? voice,
           host: {
             ...host,
-            sendTurn: (turn) => host.sendTurn({ ...turn, clears: now?.clears }).catch((err: unknown) => {
-              // Another window or device cleared the conversation: THIS call is over, not one placed since.
-              if (err instanceof HarnessError && err.code === "cleared") stopIf({ reason: "hangup", cleared: true });
-              throw err;
-            }),
+            sendTurn: async (turn) => {
+              // Hung up, and only now sent: not into the conversation that came after this one,
+              // nor when the box never said which one this is.
+              if (!mine() && (!now || clearedRef.current.get(call.sessionKey) !== cleared)) throw new HarnessError("cleared", "The call's conversation is gone.");
+              return host.sendTurn({ ...turn, clears: now?.clears }).catch((err: unknown) => {
+                // Another window or device cleared the conversation: THIS call is over, not one placed since.
+                if (err instanceof HarnessError && err.code === "cleared") stopIf({ reason: "hangup", cleared: true });
+                throw err;
+              });
+            },
           },
         });
         call.engine = built;
@@ -370,7 +378,10 @@ export function useCall(options: UseCallOptions): CallControls {
   }, [finish, refuse]);
 
   const hangUp = useCallback(() => finish({ reason: "hangup" }), [finish]);
-  const hangUpIn = useCallback((sessionKey: string) => { if (callRef.current?.sessionKey === sessionKey) finish({ reason: "hangup", cleared: true }); }, [finish]);
+  const hangUpIn = useCallback((sessionKey: string) => {
+    clearedRef.current.set(sessionKey, (clearedRef.current.get(sessionKey) ?? 0) + 1);
+    if (callRef.current?.sessionKey === sessionKey) finish({ reason: "hangup", cleared: true });
+  }, [finish]);
 
   const toggleMute = useCallback(() => {
     const call = callRef.current;

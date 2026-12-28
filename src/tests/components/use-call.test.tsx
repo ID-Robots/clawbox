@@ -344,7 +344,7 @@ describe("two calls in one conversation, one after the other", () => {
   /** Calls whose engine is only the way to say something, and a box that answers when told to. */
   function rig() {
     const say: CallHost["sendTurn"][] = [];
-    const box: ((answer: { voice: "cove"; clears: number }) => void)[] = [];
+    const box: ((answer: { voice: "cove"; clears: number } | null) => void)[] = [];
     const sendTurn = vi.fn<CallHost["sendTurn"]>();
     const createEngine: UseCallOptions["createEngine"] = (_id, parts) => {
       say.push(parts.host.sendTurn);
@@ -391,6 +391,34 @@ describe("two calls in one conversation, one after the other", () => {
     sendTurn.mockResolvedValue({ acknowledged: false, text: "" });
     await say[0](turn);
     expect(sendTurn).toHaveBeenCalledWith(expect.objectContaining({ clears: 1 }));
+  });
+
+  it("what the first still had to send goes out after hanging up, but never once its conversation was cleared", async () => {
+    const { result, press, say, box, sendTurn } = rig();
+    sendTurn.mockResolvedValue({ acknowledged: false, text: "" });
+    await press();
+    box[0]({ voice: "cove", clears: 0 });
+    await settle();
+    act(() => result.current.hangUp());
+    act(() => result.current.hangUpIn("agent:main:other"));
+    await say[0](turn);
+    expect(sendTurn).toHaveBeenCalledTimes(1);
+    act(() => result.current.hangUpIn("agent:main:main"));
+    await expect(say[0](turn)).rejects.toMatchObject({ code: "cleared" });
+    expect(sendTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it("nothing goes out after hanging up when the box had not said which conversation it was", async () => {
+    const { result, press, say, box, sendTurn } = rig();
+    sendTurn.mockResolvedValue({ acknowledged: false, text: "" });
+    await press();
+    box[0](null);
+    await settle();
+    await say[0](turn);
+    expect(sendTurn).toHaveBeenCalledTimes(1);
+    act(() => result.current.hangUp());
+    await expect(say[0](turn)).rejects.toMatchObject({ code: "cleared" });
+    expect(sendTurn).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -287,6 +287,11 @@ export async function startClawboxAiCall(offer: string, gone: AbortSignal): Prom
   if (answer?.status === 201 && isClawboxAiCallId(answer.body.id)) {
     const { id, sdp } = answer.body;
     hold(id, token, false);
+    // The lock can have been turned on while the service answered: then no page gets a line to it.
+    if (await isCloudAiLocked()) {
+      void endClawboxAiCall(id);
+      return { ok: false, code: "no_engine" };
+    }
     if (typeof sdp === "string" && sdp && !gone.aborted) return { ok: true, id, sdp };
     void endClawboxAiCall(id);
     return { ok: false, code: "try_later" };

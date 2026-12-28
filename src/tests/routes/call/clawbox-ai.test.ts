@@ -222,6 +222,16 @@ describe("a start", () => {
     expect(service.starts).toHaveLength(1);
   });
 
+  it("is ended, and its answer kept from the page, when the lock is turned on while the service answers", async () => {
+    service.before = (method, path) => { if (method === "POST" && !path.endsWith("/end")) store.set("ai_cloud_lock", true); };
+    const res = await start();
+    const body = await res.json();
+    expect([res.status, body.code, body.sdp]).toEqual([409, "no_engine", undefined]);
+    await pass(0);
+    expect(service.starts).toHaveLength(1);
+    expect(service.ends).toHaveLength(1);
+  });
+
   it("does not go out on top of one that was lost while the lock was being read", async () => {
     let read = () => {};
     lockRead.mockImplementationOnce(async () => {}).mockImplementationOnce(() => new Promise<void>((resolve) => { read = resolve; }));
