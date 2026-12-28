@@ -38,16 +38,16 @@ const mockLoadCatalog = vi.mocked(loadCatalog);
 const mockCliBrowse = vi.mocked(cliBrowse);
 const mockCliSearch = vi.mocked(cliSearch);
 
-/** A catalogue shaped like the box's: mostly clawhub, mostly uncategorised. */
+/** A catalogue shaped like the box's: mostly lobehub, mostly uncategorised. */
 const CATALOGUE = buildCatalogState({
   version: 1,
   generated_at: "2026-08-01T00:00:00Z",
   skills: [
     { name: "one", identifier: "official/one", source: "official", trust_level: "builtin", tags: [], extra: { category: "Developer Tools" } },
     { name: "two", identifier: "NVIDIA/two", source: "github", trust_level: "trusted", tags: [], extra: { provider: "NVIDIA", category: "developer-tools" } },
-    { name: "three", identifier: "clawhub/three", source: "clawhub", trust_level: "community", tags: [], extra: {} },
-    { name: "four", identifier: "clawhub/four", source: "clawhub", trust_level: "community", tags: [], extra: { category: "finance" } },
-    { name: "five", identifier: "skills-sh/five", source: "skills.sh", trust_level: "community", tags: [], extra: {} },
+    { name: "three", identifier: "lobehub/three", source: "lobehub", trust_level: "community", tags: [], extra: {} },
+    { name: "four", identifier: "lobehub/four", source: "lobehub", trust_level: "community", tags: [], extra: { category: "finance" } },
+    { name: "five", identifier: "browse-sh/five", source: "browse-sh", trust_level: "community", tags: [], extra: {} },
   ],
 });
 
@@ -76,7 +76,7 @@ describe("browse facets over the offline index", () => {
     const { body } = await browse("page=1&size=24");
     expect(countOf(body.facets.trust, "official")).toBe(1);
     expect(countOf(body.facets.trust, "community")).toBe(3);
-    expect(countOf(body.facets.sources, "clawhub")).toBe(2);
+    expect(countOf(body.facets.sources, "lobehub")).toBe(2);
     expect(countOf(body.facets.categories, "developer-tools")).toBe(2);
     expect(body.facetScope).toBe("catalog");
   });
@@ -88,19 +88,19 @@ describe("browse facets over the offline index", () => {
   });
 
   it("takes a repeated parameter per ticked value", async () => {
-    const { body } = await browse("source=official&source=clawhub");
+    const { body } = await browse("source=official&source=lobehub");
     expect(body.total).toBe(3);
   });
 
   it("takes a comma list, so a pasted URL still works", async () => {
-    const { body } = await browse("source=official,clawhub");
+    const { body } = await browse("source=official,lobehub");
     expect(body.total).toBe(3);
   });
 
   it("ANDs across groups", async () => {
-    const { body } = await browse("source=clawhub&category=finance");
+    const { body } = await browse("source=lobehub&category=finance");
     expect(body.total).toBe(1);
-    expect(body.skills[0].id).toBe("clawhub/four");
+    expect(body.skills[0].id).toBe("lobehub/four");
   });
 
   it("keeps the single-source form the MCP tool sends", async () => {
@@ -114,7 +114,7 @@ describe("browse facets over the offline index", () => {
     expect(countOf((await browse("page=1")).body.facets.providers, "NVIDIA")).toBe(1);
     expect(countOf((await browse("source=github")).body.facets.providers, "NVIDIA")).toBe(1);
     // A source filter that excludes GitHub takes the group away with it.
-    expect((await browse("source=clawhub")).body.facets.providers).toEqual([]);
+    expect((await browse("source=lobehub")).body.facets.providers).toEqual([]);
   });
 
   it("filters on trust, which is the one facet every row has", async () => {
@@ -135,7 +135,7 @@ describe("browse facets over the offline index", () => {
   });
 
   it("de-duplicates a repeated value", async () => {
-    const { body } = await browse("source=clawhub&source=clawhub&source=clawhub");
+    const { body } = await browse("source=lobehub&source=lobehub&source=lobehub");
     expect(body.total).toBe(2);
   });
 });
@@ -145,7 +145,7 @@ describe("browse facets with no index (the CLI fallback)", () => {
     mockLoadCatalog.mockResolvedValue(null);
     mockCliBrowse.mockResolvedValue({
       skills: [
-        { id: "clawhub/a", name: "a", source: "clawhub", trust: "community" },
+        { id: "lobehub/a", name: "a", source: "lobehub", trust: "community" },
         { id: "official/b", name: "b", source: "official", trust: "builtin" },
         { id: "NVIDIA/c", name: "c", source: "github", trust: "trusted", provider: "NVIDIA" },
         // A registry this build has never heard of, and a publisher string the
@@ -155,7 +155,7 @@ describe("browse facets with no index (the CLI fallback)", () => {
       ],
     } as unknown as Awaited<ReturnType<typeof cliBrowse>>);
     mockCliSearch.mockResolvedValue([
-      { id: "clawhub/a", name: "a", source: "clawhub", trust: "community" },
+      { id: "lobehub/a", name: "a", source: "lobehub", trust: "community" },
     ]);
   });
 
@@ -178,7 +178,7 @@ describe("browse facets with no index (the CLI fallback)", () => {
     await browse("source=github");
     expect(mockCliBrowse.mock.calls[0][2]).toBe("github");
     mockCliBrowse.mockClear();
-    await browse("source=github&source=clawhub");
+    await browse("source=github&source=lobehub");
     expect(mockCliBrowse.mock.calls[0][2]).toBeUndefined();
   });
 
@@ -191,7 +191,7 @@ describe("browse facets with no index (the CLI fallback)", () => {
     expect(countOf(body.facets.trust, "community")).toBe(3);
     expect(countOf(body.facets.trust, "trusted")).toBe(1);
     // …while the other groups do narrow to what Official can reach.
-    expect(countOf(body.facets.sources, "clawhub")).toBeUndefined();
+    expect(countOf(body.facets.sources, "lobehub")).toBeUndefined();
   });
 
   it("applies a publisher selection too, and drops the rows that cannot answer", async () => {
@@ -200,7 +200,7 @@ describe("browse facets with no index (the CLI fallback)", () => {
     const { body } = await browse("source=github&provider=nvidia");
     expect(body.skills.map((s) => s.id)).toEqual(["NVIDIA/c"]);
     expect(body.total).toBe(1);
-    expect((await browse("source=clawhub&provider=nvidia")).body.total).toBe(0);
+    expect((await browse("source=lobehub&provider=nvidia")).body.total).toBe(0);
   });
 
   it("never offers a facet value it would then reject, but still lists the row", async () => {
