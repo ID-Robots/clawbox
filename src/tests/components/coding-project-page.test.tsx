@@ -189,6 +189,20 @@ describe("the message box: what is said there starts over the route that was alw
     expect(posted("run")).toEqual([]);
   });
 
+  it("says what Send will do again once somebody else is picked after a refusal, and says it of the box by a name with a space too", async () => {
+    stubBox({ projects: [{ ...SITE, folder: "my site" }], runs: [{ ...LIVE, projectId: "my site" }], refuse: { url: "/setup-api/coding-agent/message", body: { error: "The run is over.", kind: "invalid" }, status: 409 } });
+    render(<CodingAgentApp />);
+    await open("my site");
+    write("Use the house orange");
+    way(`tell:${LIVE.id}`);
+    expect(box$()).toHaveAccessibleDescription(t("codingAgent.app.sayTell", { task: LIVE.task }));
+    send();
+    await waitFor(() => expect(says()).toHaveTextContent("The run is over."));
+    way("team");
+    expect(says()).toHaveTextContent(t("codingAgent.app.sayTeam"));
+    expect(says()).not.toHaveTextContent("The run is over.");
+  });
+
   it("loses no word of a plan that waits: another plan, a question passed on and Not now put what it held back in the box", async () => {
     stubBox();
     render(<CodingAgentApp />);

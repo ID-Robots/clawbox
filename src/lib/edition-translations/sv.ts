@@ -1359,7 +1359,7 @@ export const sv: Record<string, string> = {
   "codingAgent.projectFinishStepsLoadFailed": "Det gick inte att läsa projektets slutsteg.",
   "codingAgent.projectFinishStepsSaveFailed": "Ändringen kunde inte sparas.",
   "codingAgent.finishStepsLabel": "Slutsteg",
-  "codingAgent.finishStepsHint": "När en enskild körning säger att den är klar kör boxen själv projektets lint och tester på filerna som körningen ändrade. De är vägledande: ett misslyckat steg visas på körningen och håller aldrig tillbaka den. Varje projekts steg finns på dess sida.",
+  "codingAgent.finishStepsHint": "När en enskild körning säger att den är klar kör boxen själv projektets lint och tester på filerna som körningen ändrade. De är vägledande: ett misslyckat steg visas på körningen och håller aldrig tillbaka den. Vilka det är ställer du in under ”För ett projekt”.",
   "codingAgent.finishStepsFailed": "Det gick inte att ändra slutstegen.",
   "codingAgent.proof.title": "Bevispaket",
   "codingAgent.proof.pending": "Inte komplett än",

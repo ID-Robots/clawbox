@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { TokenUse } from "@/lib/coding-agent";
 import { isLive } from "@/lib/coding-agent-status";
 import { shapeNameKey, shapeOf, type ShapeSource } from "@/lib/coding-agent-shape";
@@ -235,7 +235,7 @@ async function answerFrom(t: ReturnType<typeof useT>["t"], locale: string, quest
 function Write({ app, project, here, groups, desk }: { app: App; project: Project; here: Work; groups: Groups; desk: Desk }) {
   const { t, locale } = useT();
   const { c, a } = app;
-  const id = project.directory;
+  const id = project.directory, hint = useId();
   const file = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const [busy, setBusy] = useState(false);
@@ -336,7 +336,7 @@ function Write({ app, project, here, groups, desk }: { app: App; project: Projec
         <Button kind="quiet" only icon="add_photo_alternate" aria-label={t("codingAgent.app.addPicture")} title={t("codingAgent.app.addPicture")} onClick={() => file.current?.click()} testId="coding-write-picture" />
         <input ref={file} type="file" accept="image/*" multiple hidden tabIndex={-1} aria-label={t("codingAgent.app.addPicture")} data-testid="coding-write-file" onChange={(e) => { const files = [...(e.target.files ?? [])]; e.target.value = ""; void add(files); }} />
         <textarea
-          ref={box} rows={1} value={text} aria-label={t("codingAgent.app.message")} aria-describedby={`coding-write-says-${project.folder}`} placeholder={t("codingAgent.app.messageExample")} data-testid="coding-write-text"
+          ref={box} rows={1} value={text} aria-label={t("codingAgent.app.message")} aria-describedby={hint} placeholder={t("codingAgent.app.messageExample")} data-testid="coding-write-text"
           onChange={(e) => { setTrouble(null); changeDesk(id, { text: e.target.value }); }}
           onPaste={(e) => { const files = [...e.clipboardData.files]; if (files.length) { e.preventDefault(); void add(files); } }}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}
@@ -345,13 +345,13 @@ function Write({ app, project, here, groups, desk }: { app: App; project: Projec
         <Button type="submit" kind={desk.plan ? "key" : "main"} only icon="arrow_upward" aria-label={t("codingAgent.app.send")} busy={busy} disabled={!words || stuck !== null} testId="coding-write-send" />
       </div>
       <div className="co-say-under">
-        <Select aria-label={t("codingAgent.app.wayLabel")} value={way} onChange={(e) => changeDesk(id, { way: e.target.value as Way })} testId="coding-write-way">
+        <Select aria-label={t("codingAgent.app.wayLabel")} value={way} onChange={(e) => { setTrouble(null); changeDesk(id, { way: e.target.value as Way }); }} testId="coding-write-way">
           <option value="run">{t("codingAgent.shape.one")}</option>
           <option value="team">{t("codingAgent.app.team")}</option>
           {jobs.map((job) => <option key={job.run.id} value={`tell:${job.run.id}`}>{t("codingAgent.app.wayTell", { task: job.name })}</option>)}
           <option value="ask">{t("codingAgent.app.wayAsk")}</option>
         </Select>
-        <p id={`coding-write-says-${project.folder}`} className="k-help" role="status" data-bad={stuck || trouble ? "" : undefined} data-testid="coding-write-says">{trouble ?? says}</p>
+        <p id={hint} className="k-help" role="status" data-bad={stuck || trouble ? "" : undefined} data-testid="coding-write-says">{trouble ?? says}</p>
         {more.length > 0 && <Menu label={t("codingAgent.app.moreWays")} items={more} testId="coding-write-more" />}
       </div>
     </form>

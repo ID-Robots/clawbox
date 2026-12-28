@@ -1363,7 +1363,7 @@ export const nl: Record<string, string> = {
   "codingAgent.projectFinishStepsLoadFailed": "De afrondingsstappen van dit project konden niet worden gelezen.",
   "codingAgent.projectFinishStepsSaveFailed": "De wijziging kon niet worden opgeslagen.",
   "codingAgent.finishStepsLabel": "Afrondingsstappen",
-  "codingAgent.finishStepsHint": "Nadat een losse run zegt dat hij klaar is, voert de box zelf de lint en tests van het project uit op de bestanden die de run veranderde. Ze zijn ter info: een mislukte stap staat bij de run en houdt hem nooit tegen. De stappen van elk project staan op de pagina van dat project.",
+  "codingAgent.finishStepsHint": "Nadat een losse run zegt dat hij klaar is, voert de box zelf de lint en tests van het project uit op de bestanden die de run veranderde. Ze zijn ter info: een mislukte stap staat bij de run en houdt hem nooit tegen. Welke dat zijn, stelt u in onder ‘Voor één project’.",
   "codingAgent.finishStepsFailed": "De afrondingsstappen konden niet worden gewijzigd.",
   "codingAgent.proof.title": "Bewijspakket",
   "codingAgent.proof.pending": "Nog niet compleet",

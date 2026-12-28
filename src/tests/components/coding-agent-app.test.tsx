@@ -4320,7 +4320,7 @@ describe("the Team page in the app (redesign step 5)", () => {
     expect(screen.queryByTestId("coding-agent-team-page")).toBeNull();
   });
 
-  it("a decision's project chip, reached after an open team, opens the project — not the team again", async () => {
+  it("a decision about an open team waits in the project's overview one step back, with no chip to the project it is in", async () => {
     const entry = {
       id: "dec-team0001", key: "team:team-live000001:pr", kind: "merge", reason: "teamPrLeftOpen", params: { prNumber: 41 },
       runId: null, teamId: TEAM.id, taskId: null, projectId: "site", ask: "Pull request #41 of the team is left open.", unblocks: "", askedBy: "box",
@@ -4336,12 +4336,12 @@ describe("the Team page in the app (redesign step 5)", () => {
     expect(asked).toHaveLength(1);
     expect(page.closest("[data-testid=coding-pane-item]")).toContainElement(asked[0]);
     expect(within(asked[0]).queryByTestId("coding-decision-open-project")).toBeNull();
-    // One step back it waits in the overview, where its chip leads to the project and not to the team again.
+    // One step back it waits in the overview, which is the project's own: nothing there leads to it.
     fireEvent.click(screen.getByTestId("coding-pane-back"));
     const inbox = within(await screen.findByTestId("coding-overview")).getByTestId("coding-decision-inbox");
     expect(screen.getAllByTestId("coding-decision-entry")).toHaveLength(1);
-    const chip = within(inbox).queryByTestId("coding-decision-open-project");
-    if (chip) fireEvent.click(chip);
+    expect(within(inbox).getByTestId("coding-decision-entry")).toHaveTextContent(/Pull request #41 of team/);
+    expect(within(inbox).queryByTestId("coding-decision-open-project")).toBeNull();
     expect(await screen.findByTestId("coding-agent-project-page")).toBeInTheDocument();
     expect(screen.queryByTestId("coding-agent-team-page")).toBeNull();
   });

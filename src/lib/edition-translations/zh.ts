@@ -1373,7 +1373,7 @@ export const zh: Record<string, string> = {
   "codingAgent.projectFinishStepsLoadFailed": "无法读取此项目的收尾步骤。",
   "codingAgent.projectFinishStepsSaveFailed": "无法保存更改。",
   "codingAgent.finishStepsLabel": "收尾步骤",
-  "codingAgent.finishStepsHint": "单个运行表示完成后，设备会针对运行改动的文件自己运行项目的 lint 和测试。结果仅供参考：失败的步骤会显示在运行上，但从不拦下运行。每个项目的步骤在其页面上。",
+  "codingAgent.finishStepsHint": "单个运行表示完成后，设备会针对运行改动的文件自己运行项目的 lint 和测试。结果仅供参考：失败的步骤会显示在运行上，但从不拦下运行。运行哪些步骤，在“针对单个项目”中设置。",
   "codingAgent.finishStepsFailed": "无法更改收尾步骤。",
   "codingAgent.proof.title": "证明包",
   "codingAgent.proof.pending": "尚未完成",
