@@ -26,6 +26,17 @@ describe("words typed into a window", () => {
     await expect(unsavedIn(container)).resolves.toBe("text");
   });
 
+  it("count in a box that takes plain text only", async () => {
+    const { container } = render(<div><div data-testid="note" ref={(el) => el?.setAttribute("contenteditable", "plaintext-only")} /></div>);
+    const note = screen.getByTestId("note");
+    note.textContent = "half a letter";
+    fireEvent.input(note);
+    await expect(unsavedIn(container)).resolves.toBe("text");
+    note.textContent = "";
+    fireEvent.input(note);
+    await expect(unsavedIn(container)).resolves.toBeNull();
+  });
+
   it("do not count in a search, a password or a number, or in another window", async () => {
     render(<div><div data-testid="one"><input type="search" data-testid="search" /><input type="password" data-testid="secret" /><input type="number" data-testid="number" /></div><div data-testid="other"><textarea data-testid="letter" /></div></div>);
     type("search", "invoice"); type("secret", "test-placeholder"); type("number", "5"); type("letter", "Dear Maria");
@@ -49,6 +60,23 @@ describe("a frame that says nothing", () => {
     await expect(unsavedIn(screen.getByTestId("one"))).resolves.toBe("unseen");
     await expect(unsavedIn(screen.getByTestId("two"))).resolves.toBe("unseen");
     await expect(unsavedIn(screen.getByTestId("three"))).resolves.toBeNull();
+  });
+});
+
+describe("a PDF open in Files", () => {
+  it("counts once the person was in it, and not before: its own form cannot be looked into", async () => {
+    window.localStorage.setItem("clawbox.files.viewMode", "grid");
+    const files = [{ name: "form.pdf", type: "file", size: 10, modified: "2026-09-01T10:00:00.000Z" }];
+    vi.stubGlobal("fetch", vi.fn(async (input: unknown) => ({ ok: true, status: 200, headers: new Headers(), json: async () => (String(input).includes("?dir=") ? { files } : {}), text: async () => "{}" })));
+    const { container } = render(<FilesApp />);
+    fireEvent.doubleClick(await screen.findByTitle("form.pdf"));
+    const frame = await waitFor(() => { const found = container.querySelector("iframe"); expect(found).not.toBeNull(); return found!; });
+    await expect(unsavedIn(container)).resolves.toBeNull();
+    frame.focus();
+    fireEvent.blur(window);
+    frame.blur();
+    fireEvent.focus(window);
+    await expect(unsavedIn(container)).resolves.toBe("unseen");
   });
 });
 

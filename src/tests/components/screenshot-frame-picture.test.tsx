@@ -327,7 +327,7 @@ describe("the guest — whom it answers", () => {
       return heard;
     };
     const page = document.getElementById("g")!;
-    page.insertAdjacentHTML("beforeend", '<textarea id="letter"></textarea><input type="search" id="search"><div id="note" contenteditable="true"></div>');
+    page.insertAdjacentHTML("beforeend", '<textarea id="letter"></textarea><input type="search" id="search"><div id="note" contenteditable="true"></div><div id="plain" contenteditable="plaintext-only"></div>');
     const type = (id: string, value: string) => {
       const box = document.getElementById(id)!;
       if ("value" in box) (box as HTMLInputElement).value = value; else box.textContent = value;
@@ -346,6 +346,10 @@ describe("the guest — whom it answers", () => {
     type("note", "half a letter");
     expect(await words()).toEqual(yes);
     document.getElementById("note")!.remove();
+    expect(await words()).toEqual(no);
+    type("plain", "half a letter");
+    expect(await words()).toEqual(yes);
+    type("plain", "");
     expect(await words()).toEqual(no);
     expect(await words({ clawboxHoldsWords: { id: "short" } })).toEqual([]);
   });

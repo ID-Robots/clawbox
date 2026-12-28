@@ -467,7 +467,7 @@ const GUEST_JS = String.raw`
     });
   }
 
-  var WORDS = "textarea,input:not([type]),input[type=text],input[type=url],input[type=email],[contenteditable=''],[contenteditable=true]", typed = [];
+  var WORDS = "textarea,input:not([type]),input[type=text],input[type=url],input[type=email],[contenteditable=''],[contenteditable=true],[contenteditable=plaintext-only]", typed = [];
   window.addEventListener("input", function (event) {
     var at = event.composedPath()[0], box = at && at.closest && at.closest(WORDS);
     if (box && typed.indexOf(box) < 0) typed.push(box);

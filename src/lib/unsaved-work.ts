@@ -7,7 +7,7 @@
  *
  * Two sources. An app that KNOWS registers a guard on its own element (the
  * Files editor, the Screenshot editor, a Terminal), and its word is the word on
- * everything inside that element. Everywhere else, words the person typed into
+ * everything inside that element but a frame, such as a PDF. Everywhere else, words the person typed into
  * a box that still holds them count: whether they were also kept somewhere
  * cannot be told from outside, and an answer that errs costs one click.
  *
@@ -22,9 +22,10 @@ import { FRAME_WORDS_REQUEST, FRAME_WORDS_RESULT } from "@/lib/screenshot/frame-
 
 /**
  * `program`: something still runs in a Terminal, which ends with its window.
+ * `prompt`: words stand at its prompt that were not sent, and end with it too.
  * `unseen`: the person was in a frame that does not say what it holds.
  */
-export type UnsavedKind = "text" | "unseen" | "program";
+export type UnsavedKind = "text" | "unseen" | "program" | "prompt";
 
 type Check = () => UnsavedKind | null | Promise<UnsavedKind | null>;
 
@@ -48,7 +49,7 @@ export function useUnsavedGuard(ref: RefObject<Element | null>, check: Check): v
 }
 
 /** Boxes whose words are a question, not work: a search, a secret, a number. */
-const WORDS = "textarea, input:not([type]), input[type=text], input[type=url], input[type=email], [contenteditable=''], [contenteditable=true]";
+const WORDS = "textarea, input:not([type]), input[type=text], input[type=url], input[type=email], [contenteditable=''], [contenteditable=true], [contenteditable=plaintext-only]";
 
 function wordsIn(box: Element): string {
   return box instanceof HTMLTextAreaElement || box instanceof HTMLInputElement ? box.value : box.textContent ?? "";
@@ -113,7 +114,7 @@ export async function unsavedIn(root: Element | null): Promise<UnsavedKind | nul
     return at && root.contains(at) ? [{ at, check }] : [];
   });
   noteFrame();
-  const frames = [...root.querySelectorAll("iframe")].filter((frame) => !inside.some(({ at }) => at.contains(frame)));
+  const frames = [...root.querySelectorAll("iframe")];
   const said = await Promise.all([
     ...inside.map(({ check }) => check()),
     ...frames.map(async (frame) => {
@@ -123,5 +124,5 @@ export async function unsavedIn(root: Element | null): Promise<UnsavedKind | nul
   ]);
   if (said.includes("text")) return "text";
   const left = [...root.querySelectorAll(WORDS)].some((box) => typed.has(box) && wordsIn(box).trim() !== "" && !inside.some(({ at }) => at.contains(box)));
-  return left ? "text" : said.includes("unseen") ? "unseen" : said.includes("program") ? "program" : null;
+  return left ? "text" : (["unseen", "program", "prompt"] as const).find((kind) => said.includes(kind)) ?? null;
 }
