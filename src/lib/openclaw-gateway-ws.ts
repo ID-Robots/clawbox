@@ -232,6 +232,17 @@ export async function gatewayWsActiveSessions(
   return { mainSessionKey, sessionKeys: active.map((row) => row.key) };
 }
 
+/**
+ * The sessions whose run was STOPPED within the last minute. The gateway calls
+ * such a run over at once (`hasActiveRun`), while a tool call of it can still
+ * be on its way here (src/lib/desktop-asker.ts). Rejects as {@link gatewayWsCall} does.
+ */
+export async function gatewayWsStoppedSessions(options: GatewayWsCallOptions = {}): Promise<string[]> {
+  const payload = await callAfterHello("sessions.list", () => ({ activeMinutes: 1, rowMode: "compact", limit: 50 }), options);
+  const rows = Array.isArray(payload.sessions) ? payload.sessions as Array<Record<string, unknown> | null> : [];
+  return rows.flatMap((row) => (row?.abortedLastRun === true && row.hasActiveRun !== true && typeof row.key === "string" ? [row.key] : []));
+}
+
 /** The first required capability the hello does not advertise, trimmed as the
  *  pinned CLI compares them; null when there is none (or none was asked for). */
 function missingCapability(hello: Record<string, unknown>, required: string[] | undefined): string | null {

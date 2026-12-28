@@ -36,7 +36,7 @@ export async function POST(request: Request) {
 
   const asker = await whoAsks();
   if (!asker) {
-    return answer({ ok: false, code: "whose_desktop", message: "Several people are talking to this ClawBox right now and it cannot tell whose desktop this is about, so nothing was moved." });
+    return answer({ ok: false, code: "whose_desktop", message: "Several people are talking to this ClawBox, or were a moment ago, and it cannot tell whose desktop this is about, so nothing was moved." });
   }
   const asked = await askDesktop(asker.user, command);
   if (!asked.heard) return answer({ ok: false, code: asked.reason, message: UNHEARD[asked.reason] });

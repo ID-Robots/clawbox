@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   org: null as unknown,
   harness: "openclaw",
   turns: [] as string[],
+  stopped: [] as string[],
   turnsFail: false,
 }));
 
@@ -21,12 +22,13 @@ vi.mock("@/lib/config-store", async (original) => ({ ...(await original<typeof i
 vi.mock("@/lib/owner-username", () => ({ ownerUsername: () => "clawbox" }));
 vi.mock("@/lib/org-mode-server", () => ({ readOrgMode: async () => h.org }));
 vi.mock("@/lib/harness", () => ({ getActiveHarness: async () => h.harness }));
-vi.mock("@/lib/harness/hermes-live-turn", () => ({ liveTurnKeys: () => h.turns.map((sessionKey) => ({ sessionKey })) }));
+vi.mock("@/lib/harness/hermes-live-turn", () => ({ liveTurnKeys: () => h.turns.map((sessionKey) => ({ sessionKey })), stoppedTurnKeys: () => h.stopped }));
 vi.mock("@/lib/openclaw-gateway-ws", () => ({
   gatewayWsActiveSessions: async () => {
     if (h.turnsFail) throw new Error("gateway not reachable");
     return { sessionKeys: h.turns };
   },
+  gatewayWsStoppedSessions: async () => h.stopped,
 }));
 
 const { POST: line } = await import("@/app/setup-api/desktop/line/route");
@@ -65,7 +67,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 let open: { leave: () => void }[] = [];
 beforeEach(() => {
   resetDesktopLines();
-  Object.assign(h, { person: null, users: { value: undefined, known: true }, org: null, harness: "openclaw", turns: [], turnsFail: false });
+  Object.assign(h, { person: null, users: { value: undefined, known: true }, org: null, harness: "openclaw", turns: [], stopped: [], turnsFail: false });
   open = [];
 });
 afterEach(() => { for (const one of open) one.leave(); resetDesktopLines(); });
@@ -131,6 +133,27 @@ describe("whose desktop moves", () => {
     h.turnsFail = true;
     expect(await (await asks({ action: "chat_close" })).json()).toMatchObject({ ok: false, code: "whose_desktop" });
     expect([ivan.moved, maria.moved]).toEqual([0, 0]);
+  });
+
+  it.each([
+    ["openclaw", (name: string) => openclawUserMainKey("agent:main:main", name)],
+    ["hermes", hermesUserMainKey],
+  ])("on %s, moves nobody's desktop for a call that may be a stopped turn's, and does when nobody else was stopped", async (harness, keyOf) => {
+    h.harness = harness;
+    h.users = { value: [user("ivan"), user("maria")], known: true };
+    const [owner, ivan, maria] = [desktop(OWNER, "desk-owner"), desktop(IVAN, "desk-ivan"), desktop(MARIA, "desk-maria")];
+    open.push(owner, ivan, maria);
+    await settle();
+    // Ivan pressed Stop: his last call is taken neither for Maria's, who is talking, nor for the owner's.
+    h.stopped = [keyOf("ivan")];
+    for (const turns of [[keyOf("maria")], []]) {
+      h.turns = turns;
+      expect(await (await asks({ action: "minimize_all" })).json()).toMatchObject({ ok: false, code: "whose_desktop" });
+    }
+    expect([owner.moved, ivan.moved, maria.moved]).toEqual([0, 0, 0]);
+    // His own next turn is his.
+    h.turns = [keyOf("ivan")];
+    expect(await (await asks({ action: "minimize_all" })).json()).toMatchObject({ did: "ivan: minimize_all" });
   });
 
   it("takes a turn of a channel or a job as the owner's, and an organisation's box as the owner's", async () => {
