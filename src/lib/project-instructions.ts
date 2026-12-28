@@ -140,8 +140,11 @@ export async function setProjectInstructions(project: { kind: unknown; name: unk
 }
 
 /** Before a project's folder goes: whatever becomes of the rest, a new project of that name has none of its instructions. Never throws: a removal is not held back by it. */
-export function markProjectInstructionsRemoved(project: NamedProject, directory: string): void {
+export async function markProjectInstructionsRemoved(project: NamedProject, directory: string): Promise<void> {
   if (!isProject(project)) return;
+  // First what an older removal under this name still owes. Where that cannot be put away, its record stays: it is what hides that text.
+  await change(() => {}).catch(() => undefined);
+  if (isGone(keyOf(project))) return;
   owed().set(keyOf(project), { directory, instance: instanceAt(directory) });
   try { writeOwed(new Map(owed())); } catch (err) {
     console.error("[project-instructions] a project's removal could not be written down:", err instanceof Error ? err.message : err);
@@ -149,9 +152,10 @@ export function markProjectInstructionsRemoved(project: NamedProject, directory:
 }
 
 /** A deleted project's instructions go with it, the way its secrets do. Never throws: `markProjectInstructionsRemoved` holds where the store does not take it. */
-export async function deleteProjectInstructions(project: NamedProject): Promise<void> {
+export async function deleteProjectInstructions(project: NamedProject, directory: string): Promise<void> {
   if (!isProject(project)) return;
-  await change((map) => { delete map[keyOf(project)]; }).catch((err) => {
+  // A folder there by now is a new project's: the old text went as owed, what is kept is its own.
+  await change((map) => { if (!instanceAt(directory)) delete map[keyOf(project)]; }).catch((err) => {
     console.error("[project-instructions] a deleted project's instructions could not be removed:", err instanceof Error ? err.message : err);
   });
 }

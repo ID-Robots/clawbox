@@ -152,6 +152,18 @@ describe("the message box: what is said there starts over the route that was alw
     await waitFor(() => expect(screen.queryByTestId("coding-write-pictures")).toBeNull());
   });
 
+  it("pastes the text where a picture of it comes along, and a picture alone as a picture", async () => {
+    stubBox();
+    render(<CodingAgentApp />);
+    await open();
+    const files = [new File(["x"], "cells.png", { type: "image/png" })];
+    // Not held back: the browser puts the text in the box.
+    expect(fireEvent.paste(box$(), { clipboardData: { files, getData: () => "Name\tPrice" } })).toBe(true);
+    expect(screen.queryByTestId("coding-write-pictures")).toBeNull();
+    expect(fireEvent.paste(box$(), { clipboardData: { files, getData: () => "" } })).toBe(false);
+    expect(await screen.findByTestId("coding-write-pictures")).toBeInTheDocument();
+  });
+
   it("starts a team where a team is chosen", async () => {
     stubBox();
     render(<CodingAgentApp />);

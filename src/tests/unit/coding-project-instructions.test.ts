@@ -287,7 +287,7 @@ describe("the store", () => {
     expect(config().coding_agent_project_instructions).toEqual({ "folder:shop": "One\nTwo", "folder:other": "Three" });
     expect(await store.setProjectInstructions(folder("shop"), "  ")).toBe("");
     expect(await store.readProjectInstructions(folder("shop"))).toBe("");
-    await store.deleteProjectInstructions(folder("other"));
+    await store.deleteProjectInstructions(folder("other"), path.join(projects, "other"));
     expect("coding_agent_project_instructions" in config()).toBe(false);
   });
 
@@ -343,7 +343,7 @@ describe("the store", () => {
   it("knows a removal that a restart cut off after the move, and leaves a project that was not moved its own", async () => {
     const shop = makeProject("shop"), of = () => store.instructionsForRun({ directory: shop });
     await store.setProjectInstructions(folder("shop"), "Of the old one.");
-    store.markProjectInstructionsRemoved(folder("shop"), shop);
+    await store.markProjectInstructionsRemoved(folder("shop"), shop);
     await restart();
     // The restart came before the move, or the move failed: the same folder is there.
     expect(of()).toBe("Of the old one.");
@@ -357,7 +357,7 @@ describe("the store", () => {
   it("never loses a new project's instructions to the record of the old one: while that cannot be put away they are not saved, and it says so", async () => {
     const shop = makeProject("shop"), of = () => store.instructionsForRun({ directory: shop });
     await store.setProjectInstructions(folder("shop"), "Of the old one.");
-    store.markProjectInstructionsRemoved(folder("shop"), shop);
+    await store.markProjectInstructionsRemoved(folder("shop"), shop);
     fs.renameSync(shop, path.join(base, "trashed"));
     makeProject("shop");
     const stuck = vi.spyOn(fs, "rmSync").mockImplementation(() => { throw new Error("read-only file system"); });
@@ -374,15 +374,46 @@ describe("the store", () => {
   it("keeps what is written down of one removal when the next cannot be", async () => {
     const [shop, other] = [makeProject("shop"), makeProject("other")];
     await store.setProjectInstructions(folder("shop"), "Of the old one.");
-    store.markProjectInstructionsRemoved(folder("shop"), shop);
+    await store.markProjectInstructionsRemoved(folder("shop"), shop);
     fs.renameSync(shop, path.join(base, "trashed"));
     const cut = vi.spyOn(fs, "writeFileSync").mockImplementation(((file: string) => { fs.closeSync(fs.openSync(file, "w")); throw new Error("no space left on device"); }) as never), quiet = vi.spyOn(console, "error").mockImplementation(() => {});
-    store.markProjectInstructionsRemoved(folder("other"), other);
+    await store.markProjectInstructionsRemoved(folder("other"), other);
     cut.mockRestore();
     quiet.mockRestore();
     await restart();
     makeProject("shop");
     expect(store.instructionsForRun({ directory: shop })).toBe("");
+  });
+
+  it("shows a new project none of the old one's when its own removal does not come about", async () => {
+    const shop = makeProject("shop"), of = () => store.instructionsForRun({ directory: shop });
+    await store.setProjectInstructions(folder("shop"), "Of the old one.");
+    await store.markProjectInstructionsRemoved(folder("shop"), shop);
+    fs.renameSync(shop, path.join(base, "trashed"));
+    makeProject("shop");
+    const configStore = await import("@/lib/config-store");
+    const full = vi.spyOn(configStore, "set").mockRejectedValue(new Error("no space left on device"));
+    // The new one is to go too, and its folder cannot be moved.
+    await store.markProjectInstructionsRemoved(folder("shop"), shop);
+    expect(of()).toBe("");
+    full.mockRestore();
+    await restart();
+    expect(of()).toBe("");
+    // With a store that takes it, the old text is gone before the new one's removal is written down.
+    await store.markProjectInstructionsRemoved(folder("shop"), shop);
+    expect(of()).toBe("");
+    expect("coding_agent_project_instructions" in config()).toBe(false);
+  });
+
+  it("leaves a new project what was saved for it while the old one's removal was still clearing up", async () => {
+    const shop = makeProject("shop");
+    await store.setProjectInstructions(folder("shop"), "Of the old one.");
+    await store.markProjectInstructionsRemoved(folder("shop"), shop);
+    fs.renameSync(shop, path.join(base, "trashed"));
+    makeProject("shop");
+    await store.setProjectInstructions(folder("shop"), "Of the new one.");
+    await store.deleteProjectInstructions(folder("shop"), shop);
+    expect(await store.readProjectInstructions(folder("shop"))).toBe("Of the new one.");
   });
 
   it("keeps both of two changes made at the same moment", async () => {

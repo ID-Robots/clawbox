@@ -335,7 +335,7 @@ function Write({ app, project, here, groups, desk }: { app: App; project: Projec
         <textarea
           ref={box} rows={1} value={text} aria-label={t("codingAgent.app.message")} aria-describedby={hint} placeholder={t("codingAgent.app.messageExample")} data-testid="coding-write-text"
           onChange={(e) => { setTrouble(null); changeDesk(id, { text: e.target.value }); }}
-          onPaste={(e) => { const files = [...e.clipboardData.files]; if (files.length) { e.preventDefault(); void add(files); } }}
+          onPaste={(e) => { const files = [...e.clipboardData.files]; if (files.length && !e.clipboardData.getData("text/plain")) { e.preventDefault(); void add(files); } }}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}
         />
         <Button kind="quiet" disabled={!words || !starts || stuck !== null} onClick={plan} testId="coding-write-plan">{t("codingAgent.app.planIt")}</Button>

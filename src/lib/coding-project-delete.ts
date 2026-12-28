@@ -1141,6 +1141,8 @@ export async function deleteProject(input: {
     const proofProject: ProofProject = { kind: target.kind, name: target.folder, shared: sharedWith !== null, instance: await folderInstance(target.real) };
     const proofKept = (err: unknown) => console.error("[coding-project-delete] a deleted project's proof pack settings could not be removed:", err instanceof Error ? err.message : err);
     await markProjectProofPackRemoved(proofProject).catch(proofKept);
+    // Its instructions are kept by name too: written down the same way.
+    await markProjectInstructionsRemoved({ kind: target.kind, name: target.folder }, target.real);
 
     // THE LAST LOOK, immediately before the move and after every await above.
     // A run whose record landed while the git checks were running would not
@@ -1148,8 +1150,6 @@ export async function deleteProject(input: {
     assertNobodyWorkingIn(target);
 
     const runsKept = listRuns().filter((run) => belongsToProject(run, target)).length;
-    // Its instructions are kept by name too: written down the same way, before the move.
-    markProjectInstructionsRemoved({ kind: target.kind, name: target.folder }, target.real);
     const { trashPath, trashName } = await moveProjectToTrash(target.real, target.root, deletedAt);
 
     // ONLY AFTER THE MOVE LANDED. The link and the secrets are the folder's
@@ -1175,7 +1175,7 @@ export async function deleteProject(input: {
     // kind: each kind has a row of its own.
     await deleteProjectProofPack(proofProject).catch(proofKept);
     // …and its instructions, which are kept by kind too.
-    await deleteProjectInstructions({ kind: target.kind, name: target.folder });
+    await deleteProjectInstructions({ kind: target.kind, name: target.folder }, target.real);
     // …and its folder list, when it was a multi-folder project (TASK-2757).
     // Not held back by a code project of the same name: only a folder project has a list.
     if (target.kind === "folder") await deleteProjectFolders(target.folder);
