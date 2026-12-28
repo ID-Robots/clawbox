@@ -439,10 +439,12 @@ export function handleConnection(registry, ws, { owner, params, spawn, log = () 
   if (endIdle !== null) {
     const asked = endIdle.split(",").map((one) => {
       const [id, inputs] = one.split(":");
-      return { session: SESSION_ID_RE.test(id) ? registry.get(id, owner) : null, inputs };
+      const named = SESSION_ID_RE.test(id);
+      return { named, session: named ? registry.get(id, owner) : null, inputs };
     });
     // Nothing is awaited from here to the last kill: no input can come between.
-    const idle = asked.every(({ session, inputs }) => {
+    const idle = asked.every(({ named, session, inputs }) => {
+      if (!named) return false;
       // The page has no count for one it saw ended or gone: nothing to lose. One
       // it saw idle, and that ended since, is held to its count like the rest:
       // `exit` from another device is input too.

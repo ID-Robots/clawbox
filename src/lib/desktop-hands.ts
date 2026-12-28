@@ -245,7 +245,7 @@ async function look(desk: DeskControls): Promise<DesktopLook> {
     windows: [
       ...await Promise.all(desk.windows.map(async (win) => {
         const rect = win.minimized ? null : rectOf(win);
-        const holds = win.minimized ? null : await unsavedIn(windowElement(win.id));
+        const holds = await unsavedIn(windowElement(win.id));
         return {
           id: win.id, app: win.appId, title: title(win.title), state: stateOf(win),
           ...(win.snapped && !win.minimized ? { side: win.snapped === "top" ? "whole monitor" : win.snapped.replace("-", " ") } : {}),
@@ -283,7 +283,8 @@ function matchWindow(desk: DeskControls, target: string, exact = false): DeskWin
 function findWindow(desk: DeskControls, target: string | undefined): DeskWindow {
   if (target === undefined) {
     const [first] = front(desk);
-    if (!first) throw new Refusal("not_found", "No window is open on the desktop.");
+    // The chat somebody asks from is always the one in front: it is named, never guessed.
+    if (!first) throw new Refusal("not_found", desk.chatWindows.length ? "No app window is open on the desktop, only a chat window. Name it by its id to mean that one." : "No window is open on the desktop.");
     return first;
   }
   const entry = desk.chatWindows.find((one) => chatWindowId(one.session) === target);
@@ -498,7 +499,8 @@ async function mayPutAway(win: DeskWindow, closing: boolean): Promise<void> {
   if (win.minimized && closing && win.terminal?.tabs.length) {
     throw new Refusal("not_possible", `${win.title} is minimized, and what runs in it cannot be seen until it is back on the desktop, so it was not closed. Bring it back first with window_restore, then ask again.`);
   }
-  const holds = win.minimized ? null : await unsavedIn(windowElement(win.id));
+  // A phone keeps a Files window on the page, minimized too. One that is not there holds nothing.
+  const holds = await unsavedIn(windowElement(win.id));
   if (holds === "text") {
     throw new Refusal("unsaved", `${win.title} holds text that may not be saved, so it was not ${closing ? "closed" : "minimized"}. The user saves it, or puts the window away themselves.`);
   }
@@ -511,6 +513,16 @@ async function mayPutAway(win: DeskWindow, closing: boolean): Promise<void> {
   }
 }
 
+/** A phone draws one app, and another in its place takes it off the page with its words. Files stays there, hidden. */
+async function mayLeaveScreen(read: () => DeskControls, comes: (shown: DeskWindow) => boolean): Promise<void> {
+  const [shown] = read().layout === "phone" ? front(read()) : [];
+  if (!shown || shown.appId === "files" || comes(shown)) return;
+  const holds = await unsavedIn(windowElement(shown.id));
+  if (holds === "text" || holds === "unseen") {
+    throw new Refusal("unsaved", `A phone shows one app at a time, and ${shown.title} may hold text that is not saved, so it stays on the screen and nothing else was brought up. The user saves it, or changes apps themselves.`);
+  }
+}
+
 async function frontWindow(win: DeskWindow, read: () => DeskControls): Promise<string> {
   const chat = chatWindowOf(read(), win);
   if (chat) {
@@ -520,6 +532,7 @@ async function frontWindow(win: DeskWindow, read: () => DeskControls): Promise<s
     }
     return "That chat window is in front.";
   }
+  await mayLeaveScreen(read, (shown) => shown.id === win.id);
   read().showWindow(win.id);
   if (!await until(() => { const now = again(read, win.id); return !!now && !now.minimized && now.zIndex === Math.max(...read().windows.map((one) => one.zIndex)); })) {
     throw new Refusal("not_possible", `${win.title} did not come to the front.`);
@@ -644,6 +657,7 @@ async function close(win: DeskWindow, read: () => DeskControls): Promise<string>
 
 /** Opens an app and answers with its window, or null for one that opens outside the desktop. */
 async function launch(app: DeskControls["apps"][number], read: () => DeskControls, inside?: Record<string, string>, isAnother = false): Promise<DeskWindow | null> {
+  if (app.kind !== "outside") await mayLeaveScreen(read, (shown) => shown.appId === app.id);
   const before = Math.max(0, ...read().windows.map((win) => win.zIndex));
   read().openApp(app.id, inside, isAnother);
   if (app.kind === "outside") return null;
@@ -665,15 +679,19 @@ async function open(command: DesktopCommand, read: () => DeskControls): Promise<
     return openChat({ ...command, action: "chat_open" }, read);
   }
   const monitor = monitorNamed(command.monitor);
-  const win = await launch(app, read, command.inside);
+  let win = await launch(app, read, command.inside);
   if (!win) return `${app.name} was asked to open outside the desktop, in a browser tab or window of its own. Whether it did cannot be seen from here.`;
   if (read().layout === "phone") {
     return `${win.title} is open and fills the phone's screen.${command.place || command.state || command.monitor ? " A phone shows one app at a time, so it was given no place." : ""}`;
   }
   if (command.state === "minimized") return minimize(win, read);
   if (command.state === "maximized") return `${win.title} is open. ${await ask(win, "maximized", monitor ? centre(monitor) : undefined, read)}`;
+  if (command.state === "normal" && (win.maximized || win.snapped)) {
+    const said = await ask(win, "restored", undefined, read);
+    if (!command.place && !monitor) return `${win.title} is open. ${said}`;
+    win = again(read, win.id) ?? win;
+  }
   if (command.place || monitor) return `${win.title} is open. ${await placeWindow(win, command, read)}`;
-  if (command.state === "normal" && (win.maximized || win.snapped)) return `${win.title} is open. ${await ask(win, "restored", undefined, read)}`;
   return `${win.title} is open and in front.`;
 }
 
@@ -695,6 +713,9 @@ async function arrange(command: DesktopCommand, read: () => DeskControls): Promi
   // the first of them opens.
   const planned = new Map<string, DeskWindow | DeskControls["apps"][number]>();
   for (const name of names.filter((one) => !CHAT_WORDS.test(one))) {
+    if (read().chatWindows.some((one) => chatWindowId(one.session) === name)) {
+      throw new Refusal("not_possible", `"${name}" is a chat tab's own window, and those are not arranged with others, so nothing was arranged. Give each window its place with window_place.`);
+    }
     // "files" is the Files app, also when only a window called My Files is open.
     const exact = matchWindow(read(), name, true);
     const app = exact ? null : matchApp(read(), name);

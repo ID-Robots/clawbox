@@ -85,7 +85,8 @@ export function endIdleTerminalSessions(ids: (string | undefined)[]): Promise<bo
     };
     const timer = setTimeout(() => done(null), END_TIMEOUT_MS);
     try {
-      ws = new WebSocket(`${terminalWsUrl()}?end-idle=${encodeURIComponent(ids.map((id) => `${id}:${idleAt.get(id) ?? ""}`).join(","))}`);
+      const asked = ids.map((id) => `${id}:${idleAt.get(id) ?? ""}`).join(",");
+      ws = new WebSocket(`${terminalWsUrl()}?end-idle=${encodeURIComponent(asked)}`);
     } catch {
       done(null);
       return;

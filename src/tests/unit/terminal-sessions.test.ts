@@ -453,6 +453,12 @@ describe("ending a window's sessions only while they are idle (end-idle=)", () =
     expect(next.registry.list()).toEqual([]);
   });
 
+  it("ends nothing for a request that names no session, or something else beside one", () => {
+    const { ptys, ask, told } = twoTabs();
+    for (const asked of ["", "garbage", `${told()},garbage`, `${told()},`]) expect(ask(`end-idle=${asked}`).types()).toEqual(["busy"]);
+    expect(ptys.map((pty) => pty.killed)).toEqual([false, false]);
+  });
+
   it.each([
     ["a line was sent in one of them since", (box) => box.type(0, "vim notes\r")],
     ["a key was pressed in one of them since", (box) => box.type(1, "\x03")],

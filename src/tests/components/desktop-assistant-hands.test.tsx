@@ -323,6 +323,10 @@ describe("the chat, from the assistant", () => {
     expect(await ids()).toEqual([second]);
     expect(await refused({ action: "window_close", target: first })).toMatchObject({ code: "not_found" });
     expect(await did({ action: "window_place", target: second, place: "middle" })).toMatch(/^That chat window stands/);
+    // The one asked from is always in front, so no name never means it.
+    expect(await refused({ action: "window_close" })).toMatchObject({ code: "not_found", message: expect.stringMatching(/only a chat window\. Name it by its id/) });
+    expect(await refused({ action: "side_by_side", target: `files,${second}` })).toMatchObject({ code: "not_possible", message: expect.stringContaining("with window_place") });
+    expect(win("files")).toBeNull();
   });
 
   it("comes back pinned when it was pinned, and says so", async () => {
@@ -559,6 +563,11 @@ describe("windows, from the assistant", () => {
     const seen = await look();
     expect(seen.monitors).toHaveLength(2);
     expect(seen.windows[0]).toMatchObject({ app: "files", monitor: 1, state: "maximized" });
+    // Maximized it goes over maximized, unless its own size was asked for.
+    await did({ action: "open", target: "files", monitor: 2 });
+    expect((await look()).windows[0]).toMatchObject({ monitor: 2, state: "maximized" });
+    await did({ action: "open", target: "files", monitor: 1, state: "normal" });
+    expect((await look()).windows[0]).toMatchObject({ monitor: 1, state: "normal" });
   });
 
   it("leaves a window alone while it holds words that may not be saved", async () => {
@@ -955,5 +964,37 @@ describe("a phone, asked by the assistant", () => {
     expect(await did({ action: "window_close", target: "settings" })).toMatch(/ is closed\.$/);
     expect(await did({ action: "chat_open" })).toBe("The chat is open and fills the phone's screen.");
     expect(await did({ action: "chat_close" })).toMatch(/^The chat is closed/);
+  });
+
+  it("closes no Files window it keeps behind the home screen with words in it", async () => {
+    screenSize(360, 800);
+    await desktop();
+    await did({ action: "open", target: "files" });
+    fireEvent.input(screen.getByTestId("files-text"), { target: { value: "half a letter" } });
+    // Files stays on the page behind another app, so that one may come up.
+    await did({ action: "open", target: "settings" });
+    fireEvent.click(screen.getByTestId("shelf-home-handle"));
+    await waitFor(() => expect(screen.queryByTestId("mobile-app-window")).toBeNull());
+    expect((await look()).windows.find((one) => one.app === "files")).toMatchObject({ state: "minimized", holds: "unsaved text" });
+    expect(await refused({ action: "window_close", target: "files" })).toMatchObject({ code: "unsaved", message: expect.stringContaining("not closed") });
+    expect(screen.getByTestId("files-text")).toHaveValue("half a letter");
+  });
+
+  it("brings up no other app over one with words in it", async () => {
+    saved = snapshotDesktop([{ id: "files-1", appId: "files", zIndex: 100, minimized: true }], { savedAt: 1 });
+    screenSize(360, 800);
+    await desktop();
+    await did({ action: "open", target: "settings" });
+    fireEvent.input(screen.getByTestId("settings-name"), { target: { value: "half a name" } });
+    for (const command of [{ action: "open", target: "files" }, { action: "window_front", target: "files" }] as DesktopCommand[]) {
+      expect(await refused(command)).toMatchObject({ code: "unsaved", message: expect.stringMatching(/stays on the screen/) });
+    }
+    expect((await look()).windows.map((one) => one.app)).toEqual(["files", "settings"]);
+    // The same app again takes nothing away.
+    await did({ action: "open", target: "settings" });
+    expect(screen.getByTestId("settings-name")).toHaveValue("half a name");
+    fireEvent.input(screen.getByTestId("settings-name"), { target: { value: "" } });
+    await did({ action: "window_front", target: "files" });
+    expect(screen.getByTestId("mobile-app-window")).toHaveAttribute("data-phone-window", "files-1");
   });
 });
