@@ -105,10 +105,10 @@ export async function readProjectInstructions(project: { kind: unknown; name: un
 }
 
 /** Every change after the previous one: a read-modify-write of one key, from two tabs or two people. */
-let chain: Promise<unknown> = Promise.resolve();
+const queue = processStore(`project-instructions:changes:${DATA_DIR}`, () => ({ last: Promise.resolve() as Promise<unknown> }));
 
 function change(edit: (map: Record<string, string>) => void): Promise<void> {
-  const next = chain.then(async () => {
+  const next = queue.last.then(async () => {
     const { value, known } = await getKnown(PROJECT_INSTRUCTIONS_KEY);
     if (!known) throw new ProjectInstructionsError("store_unreadable", "This ClawBox could not read its settings file, so nothing was changed.");
     // Looked at once: a folder that goes meanwhile stays owed, with its text, for the next change.
@@ -125,7 +125,7 @@ function change(edit: (map: Record<string, string>) => void): Promise<void> {
     edit(map);
     if (JSON.stringify(map) !== before) await save();
   });
-  chain = next.catch(() => undefined);
+  queue.last = next.catch(() => undefined);
   return next;
 }
 
@@ -248,7 +248,10 @@ export function instructionsForRun(run: RunPlace, originals?: ReadonlySet<string
 export function projectInstructionsBlock(instructions: string | null): string | null {
   // Not silence: whoever reads the result must not take it for work that followed them.
   if (instructions === null) return "Project instructions — this device could not read them for this run, so any the owner of this project wrote are missing here. Say so at the start of your final message.";
-  const text = instructions.replace(/<\/?project-instructions>/gi, "").trim();
+  let text = instructions;
+  // Until none is left: one taken out may make another of what stood around it.
+  for (let was = ""; was !== text;) { was = text; text = text.replace(/<[\s/]*project-instructions\s*>/gi, ""); }
+  text = text.trim();
   if (!text) return null;
   return [
     "Project instructions — what the owner of this project wants from every run in it, a team's planner, workers and reviewers included. Follow them. Where they disagree with your brief above or with your task, the brief and the task come first.",
