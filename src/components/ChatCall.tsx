@@ -125,33 +125,35 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     },
     engineNow: async (sessionKey, { engine: onButton, signal }) => {
       const until = Date.now() + CALL_LIVE_AGAIN_MS;
+      // While the box does not say, what the button was told on Automatic stands.
+      const held = readinessRef.current?.preference === "auto" ? readinessRef.current : null;
       let now: CallReadiness | null = null;
+      let known: CallReadiness | null;
       for (;;) {
         const stop = new AbortController();
-        const timer = setTimeout(() => stop.abort(), now ? Math.min(ENGINE_NOW_MS, until - Date.now()) : ENGINE_NOW_MS);
+        const timer = setTimeout(() => stop.abort(), Math.min(ENGINE_NOW_MS, until - Date.now()));
         const hungUp = () => stop.abort();
         signal.addEventListener("abort", hungUp, { once: true });
         now = (await askCallReadiness(sessionKey, { signal: stop.signal })) ?? now;
         clearTimeout(timer);
         signal.removeEventListener("abort", hungUp);
-        if (!now) return null;
+        known = now ?? held;
+        if (!known) return null;
         // Automatic, about to place a simple call for a reason that may pass: the box is asked again first.
-        const again = liveMayReturn(now.liveMissing) && (now.engine ?? onButton) !== "openclaw-live";
+        const again = liveMayReturn(known.liveMissing) && (known.engine ?? onButton) !== "openclaw-live";
         if (!again || Date.now() + CALL_LIVE_AGAIN_EVERY_MS >= until) break;
         await new Promise((resolve) => { setTimeout(resolve, CALL_LIVE_AGAIN_EVERY_MS); });
         if (signal.aborted) return null;
       }
-      if (!now.engine && now.reason) return { refused: now.reason };
+      if (now && !now.engine && now.reason) return { refused: now.reason };
       // Still asking its gateway: an engine chosen by name is the one to try.
-      const engine = now.engine ?? (now.preference === "auto" ? undefined : now.preference);
+      const engine = now?.engine ?? (known.preference === "auto" ? undefined : known.preference);
       return {
-        engine, voice: now.voice, clears: now.clears, missing: now.liveMissing,
-        ...(now.preference === "auto" ? { automatic: { simple: now.available.simple } } : {}),
+        engine, voice: known.voice, clears: now?.clears, missing: now ? now.liveMissing : known.liveMissing && "no_answer",
+        ...(known.preference === "auto" ? { automatic: { simple: known.available.simple } } : {}),
       };
     },
     simpleInstead: (why, detail) => {
-      // The box did not say: worth a line only where the button's own answer was Automatic without its live call.
-      if (why === "no_answer" && !readinessRef.current?.liveMissing) return;
       void fetch("/setup-api/call/readiness", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ why, detail }),
       }).catch(() => { /* only a line in the log */ });

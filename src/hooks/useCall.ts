@@ -400,7 +400,7 @@ export function useCall(options: UseCallOptions): CallControls {
         call.engineId = now.engine;
         setEngine(now.engine);
       }
-      if (call.engineId === "simple" && (!now || now.missing)) host.simpleInstead?.(now?.missing ?? "no_answer");
+      if (call.engineId === "simple" && now?.missing) host.simpleInstead?.(now.missing);
 
       /**
        * One try at the engine. Null once it listens, or once the call is over;

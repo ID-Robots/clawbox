@@ -464,9 +464,9 @@ describe("on Automatic, a live check that said no at the press", () => {
   const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
   const status = () => screen.getByTestId("call-status").textContent;
   /** The box's answer at the press, on a page whose button says Simple. */
-  async function press(answer: Partial<CallReadiness>) {
+  async function press(answer: Partial<CallReadiness> | null, button: Partial<CallReadiness> = SIMPLE) {
     vi.useFakeTimers();
-    readiness = SIMPLE;
+    readiness = button;
     const chat = mountChat();
     await pass(0);
     readiness = answer;
@@ -507,6 +507,28 @@ describe("on Automatic, a live check that said no at the press", () => {
     expect(status()).toBe("Listening");
     expect(reads()).toBe(1);
     expect(told()).toEqual(lines);
+  });
+
+  it("that the box did not answer at all goes by what the button knew: asked again, then live", async () => {
+    await press(null, { ...SIMPLE, liveMissing: "no_chatgpt" });
+    expect(status()).toBe("Listening");
+    expect(told()).toEqual([{ why: "no_answer" }]);
+    cleanup();
+    const chat = await press(null, { ...SIMPLE, liveMissing: "gateway_unreachable" });
+    expect(screen.getByTestId("call-card").dataset.phase).toBe("connecting");
+    readiness = {};
+    await pass(1_000);
+    expect(status()).toBe("Say hello");
+    expect(chat.gateway.of("talk.client.create")).toHaveLength(1);
+  });
+
+  it("without an answer, a live call that does not connect still becomes a simple one", async () => {
+    const base = doFetch.getMockImplementation()!;
+    doFetch.mockImplementation(async (url: URL | string, init?: RequestInit) => (String(url).includes("/realtime/calls") ? new Response("", { status: 502 }) : base(url, init)));
+    await press(null, {});
+    await pass(10_000);
+    expect(status()).toBe("Listening");
+    expect(told()).toEqual([{ why: "connection", detail: "offer 502" }]);
   });
 
   it("hung up while it is asked again: nothing more is asked, and no call comes after", async () => {
