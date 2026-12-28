@@ -185,6 +185,13 @@ describe("the message box: what is said there starts over the route that was alw
     expect(await talk().findByText(t("codingAgent.app.answerReady", { tasks: "" }).replace(/\.$/, "") + names)).toBeInTheDocument();
   });
 
+  it.each([["queued", "codingAgent.app.queuedRun"], ["working", "codingAgent.app.startedTeam"]])("says of a team on record whether it waits its turn or works: %s", async (status, says) => {
+    stubBox({ teams: [{ ...TEAM, status }] });
+    render(<CodingAgentApp />);
+    await open();
+    expect(await talk().findByText(t(says))).toBeInTheDocument();
+  });
+
   it("starts a team where a team is chosen", async () => {
     stubBox();
     render(<CodingAgentApp />);

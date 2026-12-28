@@ -105,7 +105,7 @@ function Said({ app, project, turn, waits, onOpen }: { app: App; project: Projec
     );
   }
   const { item } = turn;
-  const says = turn.text ?? (item?.kind === "team" ? t(item.team.source === "owner" ? "codingAgent.app.startedTeam" : "codingAgent.app.askedTeam") : item ? t(item.run.source === "owner" ? item.run.status === "queued" ? "codingAgent.app.queuedRun" : "codingAgent.app.startedRun" : "codingAgent.app.askedRun") : "");
+  const says = turn.text ?? (item?.kind === "team" ? t(item.team.source === "owner" ? item.team.status === "queued" ? "codingAgent.app.queuedRun" : "codingAgent.app.startedTeam" : "codingAgent.app.askedTeam") : item ? t(item.run.source === "owner" ? item.run.status === "queued" ? "codingAgent.app.queuedRun" : "codingAgent.app.startedRun" : "codingAgent.app.askedRun") : "");
   return (
     <div className="co-boxsaid" data-testid={item ? `coding-talk-item-${item.id}` : "coding-talk-box"} data-bad={turn.bad ? "" : undefined}>
       <p>{turn.bad && <Icon name="error" />}{says}</p>
