@@ -2628,6 +2628,21 @@ describe("the closing sweep at boot (closeOrphanedTeams)", () => {
     expect(done.error).toBe(`The web server restarted while the team was working. Unmerged work is on clawbox/${board.id}-t1-1. Left in place: ${path.join(root, "site/.clawbox/worktrees/t1-1")} (run-00000002, not committed: fatal: Unable to create index.lock), clawbox/${board.id}-t2-1 (run-00000003, still running).`);
   });
 
+  it.each(["completed", "failed"])("keeps the worktree of a %s worker whose output was read too, and names it, when what it left cannot be committed (TASK-3912)", async (status) => {
+    const board = await interrupted();
+    team._setSweepWaitForTests(50);
+    waitsBeforeSettle = Number.POSITIVE_INFINITY;
+    Object.assign(runs.get("run-00000002")!, { status });
+    plumbing.harvestWorktree.mockResolvedValueOnce({ ok: false, detail: "fatal: Unable to create index.lock" });
+    expect(await team.closeOrphanedTeams()).toBe(1);
+    const done = team.getTeam(board.id)!;
+    const t1 = path.join(root, "site/.clawbox/worktrees/t1-1");
+    expect(plumbing.removeWorktree).not.toHaveBeenCalled();
+    expect(plumbing.mergeWorkerBranch).not.toHaveBeenCalled();
+    expect(done.error).toBe(`The web server restarted while the team was working. Unmerged work is on clawbox/${board.id}-t1-1. Left in place: ${t1} (run-00000002, not committed: fatal: Unable to create index.lock), clawbox/${board.id}-t2-1 (run-00000003, still running).`);
+    expect(done.log.filter((e) => e.type === "note").map((e) => e.message).join("\n")).toContain(`Left in place: ${t1} (run-00000002, not committed`);
+  });
+
   it("brings what a worker whose output was passed over unread committed on a detached HEAD onto its branch before its worktree goes, and never merges it", async () => {
     const board = await interrupted();
     team._setSweepWaitForTests(50);

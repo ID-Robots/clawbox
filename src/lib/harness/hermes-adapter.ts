@@ -4,6 +4,7 @@ import { uuid, type ChatToolSummary } from "@/lib/chat-history-cache";
 import { isSlashCommand, typedResetCommand, type SlashCommand } from "@/lib/chat-slash-commands";
 import { planLimitSentence, type ChatRunFailureContext } from "@/lib/chat-error-text";
 import type { ConversationSize } from "@/lib/chat-local-fit";
+import { TRIAL_AI_CAP_TEXT, trialAiCapText } from "@/lib/clawai-allowance";
 import { HERMES_AUTO_PROVIDER, hermesProviderLabel } from "@/lib/hermes-providers";
 import { confirmSessionStillValid, SESSION_PROBE_TIMEOUT_MS, SESSION_PROBE_URL } from "@/lib/session-expiry";
 import { CUT_OFF_REPLY, reconnectDelayMs, watchForReturn } from "@/lib/chat-reconnect";
@@ -1142,6 +1143,8 @@ export class HermesAdapter implements HarnessAdapter {
       return {
         // A spent plan limit in the live line's own words (TASK-2523): the box stores the provider's.
         messages: rows.filter(isHistoryMessage).map((row: HistoryMessage) => {
+          // Stored for every reader, so the Android app takes the shop out of it here.
+          if (row.text === TRIAL_AI_CAP_TEXT) return { ...row, text: trialAiCapText() };
           const text = row.variant === "error" && options?.failureWords
             ? planLimitSentence(row.text, undefined, { ...options.failureWords, failedOn: row, failedAt: row.timestamp })
             : null;

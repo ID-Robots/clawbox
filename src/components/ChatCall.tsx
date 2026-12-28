@@ -9,6 +9,7 @@ import { useCall, type CallHost } from "@/hooks/useCall";
 import { askCallReadiness, useCallReadiness } from "@/hooks/useCallReadiness";
 import { callLinesFromHistory, type CallLine, type EndedCall } from "@/lib/call/ended-call";
 import { DEFAULT_CALL_VOICE } from "@/lib/call/engine";
+import { holdCallLine } from "@/lib/call/hold-line";
 import { readCaptureAvailability } from "@/lib/chat-voice-input";
 import type { ChatMessage } from "@/lib/chat-history-cache";
 import type { HarnessAdapter, TurnRequest } from "@/lib/harness/transport";
@@ -135,6 +136,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
         return { engine, voice: now.voice, clears: now.clears };
       } finally { clearTimeout(timer); }
     },
+    holdLine: holdCallLine,
     // Only the conversation on screen is read again; another one is read when it is opened.
     onTurnSettled: (key) => { if (optionsRef.current.sessionKey() === key) optionsRef.current.reload(); },
     onEnded: (call) => {
@@ -150,6 +152,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     // No answer yet: the box or its gateway cannot be reached.
     reason: ready && readiness ? readiness.reason : "network",
     voice: readiness?.voice ?? DEFAULT_CALL_VOICE,
+    goodbye: tr("call.goodbye", "Goodbye!"),
     host,
   });
 

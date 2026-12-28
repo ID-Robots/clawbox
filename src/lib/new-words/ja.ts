@@ -201,6 +201,7 @@ export const ja: Record<string, string> = {
   "set.health.memoryAbout": "ボックスが遅いときの一番多い原因です。使っていないものを閉じるか、再起動してください。",
   "set.health.disk": "ディスクがほぼいっぱいです",
   "set.health.diskAbout": "「ファイル」で、不要になった大きなファイルを削除してください。",
+  "set.health.noDisk": "ディスクを読み取れませんでした",
   "set.health.heat": "ボックスが熱くなっています",
   "set.health.heatAbout": "冷ますために速度を落としています。風通しをよくしてください。上に物を置かず、周りを空けてください。",
   "set.health.processor": "プロセッサー",
@@ -923,4 +924,9 @@ export const ja: Record<string, string> = {
   "codingAgent.stepEndedLeftovers": "動いたままだったものを終了しました",
   "codingAgent.stepOwnerEndedLeftovers": "動いたままだったものをあなたが終了しました",
   "codingAgent.stepDropped": "前の{count}ステップは保存されていません",
+  "inApp.accountNotActive": "この ClawBox AI アカウントはまだ有効になっていないため、この box では使えません。",
+  "inApp.planEnded": "ClawKeep クラウドバックアップと Remote Desktop はロックされていますが、ClawBox はローカルモデルで引き続き動作します。",
+  "inApp.backupNoSpace": "ClawKeep の空き容量がありません。コピーをいくつか削除して空きを作ってください。",
+  "inApp.backupNoRoomFor": "このバックアップには {needed} 必要ですが、{quota} のうち空きは {free} しかないため、何も送信されていません。保持する数を超えるコピーは、空きを作るために削除された可能性があります。最新のコピーと保護されたコピーは残ります。不要なコピーを削除してから、もう一度お試しください。",
+  "inApp.backupTooLarge": "このバックアップは {needed} あり、プラン全体の容量（{quota}）を超えています。何も送信されておらず、これまでのコピーはそのままです。コピーを削除しても解決しません。",
 };

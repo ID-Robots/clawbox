@@ -9342,7 +9342,8 @@ function auditUnstartedSpawn(runId: string): void {
  * memory (acceptanceScrub), and a resume armed from nothing prints them in
  * plain text. Put back here, from the store (readSecretsBackOf), when this
  * server holds none of them:
- *  - an acceptance checker: every name its builder's record holds;
+ *  - an acceptance checker: every name its builder's record holds, and its own
+ *    as the builder's below;
  *  - a builder held to acceptance checks (its draft round too): the names of
  *    its earlier turns this resume does not hand it again (`handed`). A name
  *    handed again is in its table with the value it is handed NOW, so it is
@@ -9360,17 +9361,23 @@ async function keepSecretsAfterRestart(run: CodingRun, handed: Pick<ResolvedRunS
   if (run.status !== "paused") return [];
   const of = typeof run.acceptanceOf === "string" ? run.acceptanceOf : null;
   const builder = of ? loadRuns().find((r) => r.id === of) : run.acceptance && run.acceptanceOf === null ? run : undefined;
-  if (!builder) return of && !acceptanceScrub.has(of) ? [`(its builder ${of})`] : [];
-  const held = acceptanceScrub.get(builder.id) ?? [];
-  const lacking = heldNamesOf(builder).filter((n) => !held.some((s) => s.name === n));
-  if (lacking.length === 0) return [];
-  const back = await readSecretsBackOf(builder);
-  const again = (n: string) => of === null && n in handed.env;
-  const same = (n: string) => back.env[n] === handed.env[n] || (back.unchanged?.includes(n) === true && builder.secretScopes?.[n] === handed.scopes[n]);
-  const missing = lacking.filter((n) => (again(n) ? !same(n) : back.missing.includes(n)));
-  if (missing.length > 0) return missing;
-  const kept = lacking.filter((n) => !again(n) && n in back.env);
-  if (kept.length > 0) acceptanceScrub.set(builder.id, [...held, ...kept.map((name) => ({ name, value: back.env[name] }))]);
+  if (!builder && of && !acceptanceScrub.has(of)) return [`(its builder ${of})`];
+  const missing: string[] = [];
+  const putBack = new Map<string, RunSecret[]>();
+  for (const holder of [builder, of ? run : undefined]) {
+    if (!holder) continue;
+    const held = acceptanceScrub.get(holder.id) ?? [];
+    const lacking = heldNamesOf(holder).filter((n) => !held.some((s) => s.name === n));
+    if (lacking.length === 0) continue;
+    const back = await readSecretsBackOf(holder);
+    const again = (n: string) => holder === run && n in handed.env;
+    const same = (n: string) => back.env[n] === handed.env[n] || (back.unchanged?.includes(n) === true && holder.secretScopes?.[n] === handed.scopes[n]);
+    missing.push(...lacking.filter((n) => (again(n) ? !same(n) : back.missing.includes(n))));
+    const kept = lacking.filter((n) => !again(n) && n in back.env);
+    if (kept.length > 0) putBack.set(holder.id, [...held, ...kept.map((name) => ({ name, value: back.env[name] }))]);
+  }
+  if (missing.length > 0) return [...new Set(missing)];
+  for (const [id, values] of putBack) acceptanceScrub.set(id, values);
   return [];
 }
 
@@ -12487,8 +12494,9 @@ async function maybeOpenPullRequest(finished: CodingRun, ended: "stop" | "pause"
     // different questions, and a green suite over a review that failed is not
     // consent to merge. A review that was due and could not start is no
     // verdict either, nor one whose output was passed over unread after a
-    // restart (CodingRun.outputUnread). Written on the record — see PrState.reviewOk.
-    const reviewOk = finished.reviewOf !== null ? finished.status === "completed" && finished.outputUnread !== true : review !== "refused";
+    // restart (CodingRun.outputUnread), nor an acceptance checker's that was
+    // (checkerOutputUnread). Written on the record — see PrState.reviewOk.
+    const reviewOk = !checkerOutputUnread(origin) && (finished.reviewOf !== null ? finished.status === "completed" && finished.outputUnread !== true : review !== "refused");
     await beginPullRequestWatch(origin, { number, url, branch: prBranch, base, foundBy, reviewOk });
   } catch (err) {
     console.error(`[coding-agent] pull request for ${finished.id} not opened:`, err instanceof Error ? err.message : err);
@@ -12744,7 +12752,7 @@ async function adoptRunPullRequest(
     foundBy: "adopted",
     // The same verdict the opening path records, from the same two facts: the
     // review pass either ran over this chain and completed, or was never due.
-    reviewOk: finished.reviewOf !== null ? finished.status === "completed" && finished.outputUnread !== true : review !== "refused",
+    reviewOk: !checkerOutputUnread(origin) && (finished.reviewOf !== null ? finished.status === "completed" && finished.outputUnread !== true : review !== "refused"),
   });
 }
 
@@ -12960,6 +12968,9 @@ const AUTO_MERGE_LOOK_MS = 60_000;
 /** Said after a watcher's last word when GitHub's auto-merge is still on. */
 const AUTO_MERGE_ON_NOTE = "GitHub's auto-merge is on for it, so it merges by itself the moment its required checks pass.";
 
+/** Said when a watcher gives up on a pull request it never read: whether auto-merge is on is not known then. */
+const AUTO_MERGE_UNKNOWN_NOTE = "If GitHub's auto-merge is on for it, it may still merge by itself: check it on GitHub.";
+
 /** Where reconcileAutoMerge left GitHub's auto-merge. */
 interface AutoMergeReconciled {
   /** On once it was done, or null when that is not known. */
@@ -13129,10 +13140,10 @@ function watchPullRequest(runId: string): void {
       // the evening) left the pull request "waiting" for good: pending in the
       // history, and polled again after every restart by the boot sweep.
       if (Date.now() - run.pr.startedAt >= PR_MAX_WAIT_MS) {
-        // No snapshot, so no reconciling either: over unread output the owner is
-        // told to look at GitHub's auto-merge, which may have been left on.
-        const unreadNote = reviewOutputUnread(run) ? ` ${REVIEW_OUTPUT_UNREAD} If GitHub's auto-merge is on for it, it may still merge by itself: check it on GitHub.` : "";
-        settlePr(run, "blocked", `Gave up waiting: the pull request could not be read from GitHub. It may still be open.${unreadNote} ${snapshot.error}`);
+        // No snapshot, so no reconciling either: the owner is told to look at
+        // GitHub's auto-merge, which may have been left on.
+        const unreadNote = reviewOutputUnread(run) ? ` ${REVIEW_OUTPUT_UNREAD}` : "";
+        settlePr(run, "blocked", `Gave up waiting: the pull request could not be read from GitHub. It may still be open.${unreadNote} ${AUTO_MERGE_UNKNOWN_NOTE} ${snapshot.error}`);
         prWatchers.delete(runId);
         return;
       }
@@ -13240,16 +13251,41 @@ function liveFixTurnFor(originId: string): boolean {
   return false;
 }
 
-/** A Stop that ends a loop over unread output (`reviewOutputUnread`) turns off
- *  nothing on GitHub: said, as the loop's own unread settle says it. */
-function unreadAutoMergeNote(origin: CodingRun): string {
-  return reviewOutputUnread(origin) ? ` ${REVIEW_OUTPUT_UNREAD} If GitHub's auto-merge is on for it, it may still merge by itself: check it on GitHub.` : "";
+/**
+ * End a `working` loop over unread output (`reviewOutputUnread`): GitHub's
+ * auto-merge goes off first, as the loop's own unread merge verdict turns it
+ * off, and what could not be turned off or read is said, after `detail`. The
+ * loop stays `working` until GitHub answered, so a restart before that finds it
+ * and does this again (resumePullRequestWatches).
+ */
+async function settleUnreadReview(originId: string, detail: string | null = null): Promise<void> {
+  const ending = loadRuns().find((r) => r.id === originId);
+  if (ending?.review?.state === "working") {
+    ending.review = { ...ending.review, outputUnread: true };
+    persist(true);
+  }
+  const autoMerge = await reconcileAutoMerge(originId, { refusal: "the rest of a run's output was not read after a restart", outstanding: null, early: false });
+  const current = loadRuns().find((r) => r.id === originId);
+  if (!current?.review || current.review.state !== "working") return;
+  delete current.review.outputUnread;
+  const said = autoMerge.on === null
+    ? `${REVIEW_OUTPUT_UNREAD} GitHub's auto-merge could not be read: an auto-merge left on would merge it by itself. Check it on GitHub.`
+    : withAutoMergeNote(REVIEW_OUTPUT_UNREAD, autoMerge);
+  settleReview(current, "needs_owner", detail ? `${detail} ${said}` : said);
 }
 
-/** Output passed over unread after a restart (passOverStream), the run's own or
- *  its latest review round's: the loop neither polls on from it nor merges. */
+/** Is the run's acceptance checker one whose answer was passed over unread after
+ *  a restart (settleAcceptanceChecker)? Nothing is merged on such a check. */
+function checkerOutputUnread(origin: CodingRun): boolean {
+  const a = origin.acceptance;
+  return a?.state === "unchecked" && a.checkerUnread === true;
+}
+
+/** Output passed over unread after a restart (passOverStream), the run's own, its
+ *  acceptance checker's or its latest review round's: the loop neither polls on
+ *  from it nor merges. */
 function reviewOutputUnread(origin: CodingRun): boolean {
-  if (origin.outputUnread === true) return true;
+  if (origin.outputUnread === true || origin.review?.outputUnread === true || checkerOutputUnread(origin)) return true;
   const fixRunId = origin.review?.fixRunId;
   return !!fixRunId && loadRuns().find((r) => r.id === fixRunId)?.outputUnread === true;
 }
@@ -13272,11 +13308,8 @@ export function resumePullRequestWatches(): void {
         if (liveFixTurnFor(run.id)) continue;
         // Nor over a round lost with its output unread: its settle, still
         // pending, would find the loop polling and never reach that guard.
-        // GitHub's auto-merge goes off with it, as the loop's own unread merge
-        // verdict turns it off; the owner's word does not wait for GitHub's answer.
         if (reviewOutputUnread(run)) {
-          trackSettleWork(reconcileAutoMerge(run.id, { refusal: "the rest of a run's output was not read after a restart", outstanding: null, early: false }));
-          settleReview(run, "needs_owner", `${REVIEW_OUTPUT_UNREAD} If GitHub's auto-merge is on for it, it may still merge by itself: check it on GitHub.`);
+          trackSettleWork(settleUnreadReview(run.id));
           continue;
         }
         run.review = { ...run.review, state: "polling", roundStartedAt: Date.now() };
@@ -13527,10 +13560,10 @@ function watchReviewLoop(runId: string): void {
       // failing (a sign-in that expired, a box offline for the evening) would
       // leave the loop polling for good, and the run pending in the history.
       if (waitedMs >= REVIEW_MAX_WAIT_MS) {
-        // No snapshot, so no reconciling: over unread output the owner is told
-        // to look at GitHub's auto-merge, as the checks-only watcher says it.
-        const unreadNote = reviewOutputUnread(run) ? ` ${REVIEW_OUTPUT_UNREAD} If GitHub's auto-merge is on for it, it may still merge by itself: check it on GitHub.` : "";
-        settleReview(run, "needs_owner", `Gave up waiting: the pull request could not be read from GitHub. It may still be open.${unreadNote} ${snapshot.error}`);
+        // No snapshot, so no reconciling: the owner is told to look at GitHub's
+        // auto-merge, as the checks-only watcher says it.
+        const unreadNote = reviewOutputUnread(run) ? ` ${REVIEW_OUTPUT_UNREAD}` : "";
+        settleReview(run, "needs_owner", `Gave up waiting: the pull request could not be read from GitHub. It may still be open.${unreadNote} ${AUTO_MERGE_UNKNOWN_NOTE} ${snapshot.error}`);
         stop();
         return;
       }
@@ -13766,9 +13799,9 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot, autoMergeRea
   const previousRound = live.review.fixRunId
     ? loadRuns().find((r) => r.id === live.review?.fixRunId) ?? null
     : null;
-  // Output passed over unread after a restart (passOverStream), the run's own
-  // or its last round's: no round carries it on.
-  if (live.outputUnread === true || previousRound?.outputUnread === true) {
+  // Output passed over unread after a restart (reviewOutputUnread): no round
+  // carries it on.
+  if (reviewOutputUnread(live)) {
     // The tick's own reading of GitHub's auto-merge, or one taken now when the
     // output was passed over after that tick read it: said as the loop's other
     // unread settlements say it, with what could not be turned off or read.
@@ -13872,7 +13905,8 @@ function endReviewLoopFor(finished: CodingRun, detail: string): void {
   if (!finished.reviewLoopOf) return;
   const origin = loadRuns().find((r) => r.id === finished.reviewLoopOf);
   if (!origin?.review || origin.review.state !== "working") return;
-  settleReview(origin, "needs_owner", `${detail}${unreadAutoMergeNote(origin)}`);
+  if (reviewOutputUnread(origin)) trackSettleWork(settleUnreadReview(origin.id, detail));
+  else settleReview(origin, "needs_owner", detail);
 }
 
 /**
@@ -14300,23 +14334,15 @@ async function resumeReviewAfterFix(finished: CodingRun, ended: "stop" | "pause"
   // "opening" through it.
   if (finished.status === "paused") return;
   if (ended !== null) {
-    settleReview(origin, "needs_owner", `The review round was ${ended === "pause" ? "paused" : "stopped"}, so the pull request is still open.${unreadAutoMergeNote(origin)}`);
+    const detail = `The review round was ${ended === "pause" ? "paused" : "stopped"}, so the pull request is still open.`;
+    if (reviewOutputUnread(origin)) await settleUnreadReview(origin.id, detail);
+    else settleReview(origin, "needs_owner", detail);
     return;
   }
   // Output passed over unread after a restart (passOverStream), this round's
   // or the run's it fixes, a round that failed for it too: nothing of it is
-  // pushed, no round follows, and GitHub's auto-merge goes off first, as the
-  // loop's own unread merge verdict turns it off — said when it would not go
-  // off or could not be read.
-  if (finished.outputUnread === true || origin.outputUnread === true) {
-    const autoMerge = await reconcileAutoMerge(origin.id, { refusal: "the rest of a run's output was not read after a restart", outstanding: null, early: false });
-    const current = loadRuns().find((r) => r.id === origin.id);
-    if (!current?.review || current.review.state !== "working") return;
-    settleReview(current, "needs_owner", autoMerge.on === null
-      ? `${REVIEW_OUTPUT_UNREAD} GitHub's auto-merge could not be read: an auto-merge left on would merge it by itself. Check it on GitHub.`
-      : withAutoMergeNote(REVIEW_OUTPUT_UNREAD, autoMerge));
-    return;
-  }
+  // pushed, no round follows, and GitHub's auto-merge goes off first.
+  if (finished.outputUnread === true || origin.outputUnread === true) return settleUnreadReview(origin.id);
   if (finished.status !== "completed") {
     settleReview(origin, "needs_owner", `A review round did not finish (${finished.status}), so the pull request is still open.`);
     return;
@@ -15099,6 +15125,7 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
   a.rounds = round;
   a.state = "checking";
   a.checkerRunId = null;
+  delete a.checkerUnread;
   a.results = [];
   a.outside = [];
   a.note = null;
@@ -15260,6 +15287,8 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
   // A paused checker's chain waits for its Resume, or for its Stop (stopRun).
   // A Pause that landed after its answer left it `completed`: that answer stands.
   if (checker.status === "paused") return;
+  // What it held before a pause: its record is written, masked with it.
+  acceptanceScrub.delete(checker.id);
   const origin = loadRuns().find((r) => r.id === checker.acceptanceOf);
   const a = origin?.acceptance;
   // Not the checker the record waits for — an older one the owner resumed: history.
@@ -15278,6 +15307,12 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
   // onto it — the pull request, the deliverable gate, the notice, a fix round.
   acceptanceDeciding.add(origin.id);
   try {
+    // On the run's own record before the first wait: the owner's Clear may take
+    // the checker's meanwhile, and a restart would then find neither.
+    if (checker.outputUnread) {
+      a.checkerUnread = true;
+      persist(true);
+    }
     // Not while anything the checker started may still stand in it: its group
     // and its scope confirmed gone first, or the folder stays, said on the
     // checker's record (whose folder it is).
@@ -17233,8 +17268,9 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
       // anyone is told the run finished, the deliverable is judged or a pull
       // request is opened — the project's own checks, run by the box.
       // A builder held to acceptance checks: its values outlive its redaction
-      // table, until its checker's answer is scrubbed (acceptanceScrub).
-      if (run.acceptance && run.acceptanceOf === null && carriedSecrets) {
+      // table, until its checker's answer is scrubbed (acceptanceScrub). A
+      // paused checker's own too: its Resume may be handed others.
+      if ((run.acceptanceOf === null ? run.acceptance : settled === "paused") && carriedSecrets) {
         acceptanceScrub.set(run.id, [...(acceptanceScrub.get(run.id) ?? []), ...Object.entries(carriedSecrets).map(([name, value]) => ({ name, value }))]);
       }
       if (finishStepsApply(run, state.endRequested)) {
@@ -18616,9 +18652,9 @@ async function settleRunWorktree(run: CodingRun, wt: RunWorktree | null = run.wo
       persist(true);
     };
     // Nor is work whose output was passed over unread after a restart
-    // (passOverStream), the run's own or the run its review pass reviewed:
-    // the owner looks at it before it goes home.
-    const unread = run.outputUnread === true || owner?.outputUnread === true ? UNREAD_UNMERGED : null;
+    // (passOverStream), the run's own, the run's its review pass reviewed or
+    // their acceptance checker's: the owner looks at it before it goes home.
+    const unread = run.outputUnread === true || owner?.outputUnread === true || (owner && checkerOutputUnread(owner)) ? UNREAD_UNMERGED : null;
     if (run.status === "stopped" || unmerged || unread) {
       const why = unmerged ?? unread ?? STOPPED_UNMERGED;
       wt.result = { kind: "unmerged", reason: "stopped", detail: why, base: null, commit: null };

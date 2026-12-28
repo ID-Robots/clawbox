@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { PORTAL_LOGIN_URL } from "@/lib/max-subscription";
 import { useTr } from "@/lib/i18n-floor";
+import { useInClawBoxApp } from "@/lib/use-in-clawbox-app";
 import { Button, ButtonLink, Row, Tag, useInKit } from "./kit";
 import {
   CLAWAI_TIER_INFO,
@@ -63,6 +64,11 @@ export default function ClawboxAiPlanPicker({
     info.priceEuro === 0 ? pricePeriod : `€${info.priceEuro}${pricePeriod}`;
 
   const inKit = useInKit();
+  // Inside the Android app: the plan the account is on, with no price and nothing to change it with.
+  const inApp = useInClawBoxApp();
+  if (inApp) {
+    return <Row label={tr("ai.plan", "Plan")} help={<span data-testid="clawai-plan-summary">{planKnown ? planName : tr("ai.planFromAccount", "Plan is taken from your account")}</span>} />;
+  }
   if (inKit) {
     const now = planKnown ? `${planName} · ${priceLabel}` : tr("ai.planFromAccount", "Plan is taken from your account");
     const row = (

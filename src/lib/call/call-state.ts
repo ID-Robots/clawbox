@@ -43,6 +43,8 @@ export const IDLE_CALL: CallState = Object.freeze({
 export const CALL_CONNECT_TIMEOUT_MS = 20_000;
 /** The gateway ends a realtime voice session after 30 minutes; the page stops at the same mark. */
 export const CALL_MAX_MS = 30 * 60_000;
+/** The longest a goodbye may hold up the end the owner asked for. The box waits for the page's word a little longer (`CALL_END_WAIT_MS`). */
+export const CALL_GOODBYE_MS = 4_000;
 /** How long an ended or failed call stays before a new one may start. */
 export const CALL_SETTLE_MS = 1_500;
 

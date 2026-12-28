@@ -175,6 +175,8 @@ export interface ReviewLoop {
   rearmedByAnswer?: boolean;
   /** The picked user whose One more round (TASK-3892) the next fix round is; gone once that round is out. */
   anotherRoundBy?: string | null;
+  /** Set while a `working` loop ends over unread output (settleUnreadReview): a restart finds it even after the owner's Clear removed the round's record. */
+  outputUnread?: boolean;
 }
 
 /** True while the box is still watching this pull request. */
@@ -1292,6 +1294,7 @@ export function parseReviewLoop(raw: unknown): ReviewLoop | null {
     readyAt: typeof value.readyAt === "number" && Number.isFinite(value.readyAt) ? value.readyAt : null,
     codeRabbitAskedFor: str(value.codeRabbitAskedFor).slice(0, 64) || null,
     ...(value.rearmedByAnswer === true ? { rearmedByAnswer: true } : {}),
+    ...(value.outputUnread === true ? { outputUnread: true } : {}),
     ...(str(value.anotherRoundBy) ? { anotherRoundBy: str(value.anotherRoundBy).slice(0, 64) } : {}),
   };
 }
