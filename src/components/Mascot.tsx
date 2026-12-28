@@ -708,6 +708,8 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
   const walkAnimRef = useRef<{ anim: Animation; plan: WalkPlan } | null>(null)
   /** Hand an animated stroll to the frame loop. Set where it is defined. */
   const handOffWalkRef = useRef<(() => void) | null>(null)
+  /** The frame loop, for itself to start over from. Set where it is defined. */
+  const walkOnFramesRef = useRef<((plan: WalkPlan, startTime: number) => void) | null>(null)
   const frenzyTimeout = useRef<ReturnType<typeof setTimeout>>(null)
   const frenzyIntervalsRef = useRef<ReturnType<typeof setInterval>[]>([])
   const doActionRef = useRef<() => void>(() => {})
@@ -974,9 +976,17 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
       const cx = walkXAt(walkRangeRef.current, plan, now - startTime)
       xRef.current = cx
 
+      const onPath = walkXAt(ANYWHERE, plan, now - startTime) === cx
+      // The lane shrank past the body, and the way still leads into it: walk on
+      // from the new edge, rather than on the spot until the old path is back.
+      if (t < 1 && !onPath && Math.abs(clampTo(walkRangeRef.current, plan.target) - cx) >= 0.2) {
+        setX(cx)
+        walkOnFramesRef.current?.({ startX: cx, target: plan.target, ms: plan.ms - (now - startTime) }, now)
+        return
+      }
       // An edge of the lane that cut the way short is the end of it: the body
       // cannot go on, so its legs must not either.
-      if (t < 1 && walkXAt(ANYWHERE, plan, now - startTime) === cx) {
+      if (t < 1 && onPath) {
         if (Math.abs(cx - drawnX) >= minStep) {
           drawnX = cx
           setX(cx)
@@ -990,6 +1000,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     }
     walkInterval.current = requestAnimationFrame(animate) as unknown as ReturnType<typeof setInterval>
   }, [setX, standStill])
+  walkOnFramesRef.current = walkOnFrames
 
   /** A window resize moves the stage under an animated stroll's fixed path. */
   const onWalkResize = useCallback(() => { handOffWalkRef.current?.() }, [])
@@ -1180,6 +1191,8 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     if (!p.active || draggingRef.current) return
 
     const rest = () => {
+      // Put to sleep on the way down: `stateTimeout` is the end of its nap.
+      if (isSleepingRef.current) return
       if (stateTimeout.current) clearTimeout(stateTimeout.current)
       stateTimeout.current = setTimeout(() => doActionRef.current(), p.settle ? randRange(...MASCOT_ACTIONS[1].dur) : 2000)
     }

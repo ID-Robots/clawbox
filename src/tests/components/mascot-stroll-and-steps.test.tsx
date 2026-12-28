@@ -611,6 +611,31 @@ describe("the walking picture ends with the walk", () => {
         expectStanding(container);
       });
 
+      it("the lane shrunk past the body on its way in: it walks on from the edge, never on the spot", async () => {
+        kvState.store.set(POS_KEY, JSON.stringify({ x: 85 }));
+        vi.spyOn(Math, "random").mockReturnValue(ACTION_SHARE.waddle);
+        const { container, shelf } = await mountPet();
+        advance(3000);
+        order("left");
+        framesFor(500);
+        shelf.width = 560;
+        act(() => { window.dispatchEvent(new Event("resize")); });
+        framesFor(32);
+        const edge = ((560 - 52) / window.innerWidth) * 100;
+        let at = drawnX(container);
+        expect(at).toBeCloseTo(edge, 0);
+        // A walk eases in: half a second moves it, and every one after it does.
+        for (let i = 0; i < 4; i++) {
+          expect(walkingPicture(container)).toBe(true);
+          framesFor(500);
+          expect(drawnX(container)).toBeLessThan(at);
+          at = drawnX(container);
+        }
+        framesFor(13_000);
+        expect(drawnX(container)).toBeLessThan(10);
+        expectStanding(container);
+      });
+
       it("grabbed, dragged and dropped", async () => {
         const { container } = await mountPet();
         advance(2000);
@@ -806,6 +831,24 @@ describe("sent by the assistant", () => {
     expect(frames.size).toBe(0);
     expect(height(container)).toBeCloseTo(0, 6);
     expectLongRest(container);
+  });
+
+  it("put to sleep in the air: it lands, sleeps on, and wakes when its nap ends", async () => {
+    const { container } = await mount();
+    advance(3000);
+    throwIt(root(container)!, 300);
+    fireEvent.contextMenu(root(container)!);
+    const menu = document.querySelector('[data-testid="mascot-context-menu"]')!;
+    const sleep = [...menu.querySelectorAll("button")].find((b) => /sleep/i.test(b.textContent ?? ""))!;
+    vi.spyOn(Math, "random").mockReturnValue(0); // the shortest nap: ten minutes
+    fireEvent.click(sleep);
+    vi.spyOn(Math, "random").mockReturnValue(ACTION_SHARE.idle);
+    for (let i = 0; i < 1000 && frames.size > 0; i++) { clock += 16; runFrame(clock); }
+    expect(height(container)).toBeCloseTo(0, 6);
+    advance(9 * 60_000);
+    expect(root(container)!.outerHTML).toMatch(/>Z</);
+    advance(70_000);
+    expect(root(container)!.outerHTML).not.toMatch(/>Z</);
   });
 
   it("goes where it is sent next after a stop in the air", async () => {

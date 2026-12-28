@@ -29,7 +29,7 @@ const MASCOT_DONE: Record<MascotMove, string> = {
 };
 const MASCOT_REFUSED: Record<MascotRefusal, [message: string, next: string]> = {
   hidden: ["The mascot is hidden on this desktop, so it did not move.", "Tell the user. It is shown again in Settings, Appearance (the setting ui_mascot_hidden)."],
-  absent: ["There is no mascot on the open desktop right now, so nothing moved: a docked chat takes its place, a phone does not show one, and an egg has not hatched yet.", "Tell the user; do not retry."],
+  absent: ["There is no mascot on the open desktop right now, so nothing moved: a docked chat takes its place, a page narrower than 768 px (an upright phone) does not show one, and an egg has not hatched yet.", "Tell the user; do not retry."],
   held: ["The user is holding the mascot right now, so it did not move.", "Tell the user; try again when they ask."],
 };
 
@@ -451,8 +451,8 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
       if (refused) throw new ToolError("CONFLICT", ...MASCOT_REFUSED[refused]);
       throw new ToolError(
         "NOT_FOUND",
-        "The mascot did not move: no open desktop answered. The ClawBox desktop is not open anywhere, or only in a background tab.",
-        "Tell the user to open the ClawBox desktop, then try again if they ask.",
+        "No open desktop answered, so it is not known whether the mascot moved. The ClawBox desktop is probably not open anywhere, or only in a background tab.",
+        "Tell the user it could not be confirmed. If the desktop is not open, they can open it; try again when they ask.",
       );
     },
   );

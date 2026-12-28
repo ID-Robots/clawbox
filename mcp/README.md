@@ -459,8 +459,9 @@ asking several questions.
 mascot for a walk of its own. It is a ring action (`mascot_move`) every open
 desktop hands to its mascot, and the desktop answers on the same ring
 (`mascot_moved`, `src/lib/mascot-move.ts`), so the tool says it moved only once a
-desktop did. A hidden mascot, no mascot on the page (docked chat, phone, egg) and
-no open desktop answering within a few seconds are plain failures. Hiding and showing stays
+desktop did. A hidden mascot and no mascot on the page (docked chat, a page narrower
+than 768 px such as an upright phone, egg) are plain failures; no open desktop answering
+within a few seconds is one that says the move could not be confirmed. Hiding and showing stays
 `preferences_set` with `ui_mascot_hidden`.
 
 An app `webapp_create` or `code_project_build` puts on the desktop without an

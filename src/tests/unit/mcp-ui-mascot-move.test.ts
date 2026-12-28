@@ -108,7 +108,9 @@ describe("ui_mascot_move", () => {
   it("says plainly when no desktop is open, and is not fooled by the last move's answer", async () => {
     ring.push({ type: "mascot_moved", cmd: "an older move", why: "done" });
     const { out, ms } = await move("stop");
-    expect(out.isError && out.error.message).toMatch(/no open desktop answered/);
+    expect(out.isError && out.error.message).toMatch(/^No open desktop answered, so it is not known whether/);
+    // Its answer may be what got lost, so it does not claim that nothing moved.
+    expect(out.isError && out.error.message).not.toMatch(/did not move|nothing moved/);
     expect(ms).toBeGreaterThanOrEqual(MASCOT_MOVE_FRESH_MS + 1000);
     expect(ms).toBeLessThan(7500);
   });

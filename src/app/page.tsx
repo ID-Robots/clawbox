@@ -3687,7 +3687,7 @@ function ChromeDesktopInner() {
         const detail: MascotMoveDetail = { to: action.to as MascotMove };
         window.dispatchEvent(new CustomEvent(MASCOT_MOVE_EVENT, { detail }));
         // Nobody answered: the owner switched it off, or it is not on the page
-        // (a phone, a docked chat in the new look, the egg).
+        // (a page narrower than 768 px, a docked chat in the new look, the egg).
         const answer = detail.answer ?? (kv.get("clawbox-mascot-hidden") === "1" ? "hidden" : "absent");
         void fetch("/setup-api/kv", {
           method: "POST",
