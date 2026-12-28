@@ -185,6 +185,21 @@ describe("the message box: what is said there starts over the route that was alw
     expect(await talk().findByText(t("codingAgent.app.answerReady", { tasks: "" }).replace(/\.$/, "") + names)).toBeInTheDocument();
   });
 
+  it("does not offer to start a question passed on that is too long for a task, and says by how much", async () => {
+    stubBox();
+    render(<CodingAgentApp />);
+    await open();
+    write(`${"a".repeat(406)}?`);
+    send();
+    fireEvent.click(await talk().findByTestId("coding-talk-ask-agent"));
+    const plan = within(await screen.findByTestId("coding-plan"));
+    expect(plan.getByTestId("coding-plan-start")).toBeDisabled();
+    expect(plan.getByText(t("codingAgent.app.instructionsOver", { n: 7 }))).toBeInTheDocument();
+    // Given back, it can be made shorter.
+    fireEvent.click(plan.getByTestId("coding-plan-drop"));
+    expect(box$().value).toHaveLength(407);
+  });
+
   it.each([["queued", "codingAgent.app.queuedRun"], ["working", "codingAgent.app.startedTeam"]])("says of a team on record whether it waits its turn or works: %s", async (status, says) => {
     stubBox({ teams: [{ ...TEAM, status }] });
     render(<CodingAgentApp />);

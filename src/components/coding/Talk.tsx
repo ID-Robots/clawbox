@@ -181,7 +181,7 @@ function PlanCard({ app, project, plan }: { app: App; project: Project; plan: Pl
   const run = { id: "plan", task: plan.text, status: "draft" as const, startedAt: 0, completedAt: null, reviewPass: status?.reviewPass, acceptance: status?.acceptanceChecks === false ? null : { state: "drafting" } };
   const board = { id: "plan", goal: plan.text, projectId: null, directory: project.directory, status: "queued", plannerRunId: null, tasks: [], log: [], alerts: 0, error: null, createdAt: 0, updatedAt: 0 } satisfies TeamView;
   const source: DiagramSource = team ? { kind: "team", team: board } : { kind: "run", run };
-  const shape = shapeOf(source), before = ahead(app, project, plan.as);
+  const shape = shapeOf(source), before = ahead(app, project, plan.as), over = plan.text.length - (status?.maxTaskChars ?? Infinity);
   const drop = () => changeDesk(project.directory, (desk) => ({ ...planBack(desk), plan: null }));
   const start = async () => { setBusy(true); changeDesk(project.directory, { plan: null }); await begin(app, t, project, plan); };
   return (
@@ -190,9 +190,10 @@ function PlanCard({ app, project, plan }: { app: App; project: Project; plan: Pl
         <p className="co-plan-says">{plan.text.length > 300 ? `${plan.text.slice(0, 290).trimEnd()}…` : plan.text}</p>
         <div className="co-plan-chart" inert><CodingAgentDiagram source={source} onOpenRun={() => {}} compact figures={false} legend={false} testId="coding-plan-chart" /></div>
         <p><strong>{team ? t("codingAgent.app.team") : shape.id && t(shapeNameKey(shape.id))}</strong><span className="k-help">{team ? t("codingAgent.app.planTeam") : t(shape.why)}</span></p>
+        {over > 0 && <p className="k-help" data-bad="">{t("codingAgent.app.instructionsOver", { n: over })}</p>}
         {before > 0 && <p className="k-help" data-testid="coding-plan-waits">{t("codingAgent.app.sayWaits", { n: before })}</p>}
         <Buttons>
-          <Button kind="main" icon="play_arrow" busy={busy} disabled={!canStart(app)} onClick={() => void start()} testId="coding-plan-start">{t("codingAgent.startDraft")}</Button>
+          <Button kind="main" icon="play_arrow" busy={busy} disabled={!canStart(app) || over > 0} onClick={() => void start()} testId="coding-plan-start">{t("codingAgent.startDraft")}</Button>
           <Button onClick={() => changeDesk(project.directory, { plan: { ...plan, as: team ? "run" : "team" } })} testId="coding-plan-swap">{t(team ? "codingAgent.app.makeOne" : "codingAgent.app.makeTeam")}</Button>
           <Button kind="quiet" onClick={drop} testId="coding-plan-drop">{t("codingAgent.app.planDrop")}</Button>
         </Buttons>
