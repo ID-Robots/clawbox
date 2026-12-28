@@ -91,6 +91,33 @@ describe("the desktops of this box", () => {
     await expect(next).resolves.toMatchObject({ heard: true });
   });
 
+  // A browser runs six requests at a time: on a box that answers slowly the
+  // page's next one stands behind the others for longer than the usual moment.
+  it("does not call a desktop closed whose next request is only late", async () => {
+    const page = open(null, "desk-one");
+    await vi.advanceTimersByTimeAsync(LINE_HOLD_MS);
+    await expect(page).resolves.toBeNull();
+    await vi.advanceTimersByTimeAsync(6_000);
+    const asked = askDesktop(null, { action: "look" });
+    await vi.advanceTimersByTimeAsync(3_000);
+    const late = await Promise.race([open(null, "desk-one"), asked]);
+    expect(late).toMatchObject({ command: { action: "look" } });
+    void open(null, "desk-one", { done: { id: (late as { id: string }).id, result: did("") } });
+    await expect(asked).resolves.toMatchObject({ heard: true });
+  });
+
+  it("forgets at once, for all that, a page that goes away with its request open", async () => {
+    const page = open(null, "desk-one");
+    await vi.advanceTimersByTimeAsync(LINE_HOLD_MS);
+    await expect(page).resolves.toBeNull();
+    const gone = new AbortController();
+    const next = holdLine(null, hello("desk-one"), gone.signal);
+    gone.abort();
+    await expect(next).resolves.toBeNull();
+    vi.advanceTimersByTime(LINE_GRACE_MS + 1);
+    await expect(askDesktop(null, { action: "look" })).resolves.toEqual({ heard: false, reason: "no_desktop" });
+  });
+
   it("hands a command again to a page that dropped the request it went out on", async () => {
     const page = open(null, "desk-one");
     const asked = askDesktop(null, { action: "chat_open" });
