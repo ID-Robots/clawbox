@@ -84,6 +84,8 @@ export interface Claim {
   as_of?: string | null;
   /** A past state of things ("the launch price was €399"): never paired with a current claim. */
   historical?: boolean;
+  /** The night's own mark on a claim it settled (auto-settle.ts): read it through {@link systemCheck}. Never a verification. */
+  checked?: unknown;
   [key: string]: unknown;
 }
 
@@ -343,6 +345,23 @@ export const ASSISTANT_VERIFIER = "assistant";
 export const OWNER_VERIFIER = "owner";
 /** The `via` of an owner's verification the assistant carried out: `{ by: owner, via: assistant }`. */
 export const VIA_ASSISTANT = "assistant";
+
+/** Who the night's own marks name. A mark is no stamp: nothing reads it as a verification. */
+export const SYSTEM_CHECKER = "system";
+
+export interface SystemCheck {
+  at: string;
+  by: typeof SYSTEM_CHECKER;
+  /** A reason of auto-settle.ts. */
+  why: string;
+}
+
+/** The night's mark on a claim (`checked: { at, by: system, why }`), or null: none, not the system's, or the claim changed after it. */
+export function systemCheck(claim: Pick<Claim, "updatedAt" | "checked">): SystemCheck | null {
+  const c = claim.checked;
+  if (!isPlainObject(c) || c.by !== SYSTEM_CHECKER || !isIsoDate(c.at) || typeof c.why !== "string") return null;
+  return Date.parse(claim.updatedAt) <= Date.parse(c.at) ? { at: c.at, by: SYSTEM_CHECKER, why: c.why } : null;
+}
 
 /** Whether a stamp is a person's: every verifier but the assistant. */
 function personsStamp(stamp: Stamp | null | undefined): boolean {

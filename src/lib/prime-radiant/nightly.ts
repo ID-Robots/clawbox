@@ -44,6 +44,11 @@
  *                the night is held, `main` as it was, if it fails them), the
  *                branch is deleted and the changed pages are handed to Memory
  *                Shard's reindex hook;
+ *   7b. settle   after a merge, or a night with nothing to merge: the clear
+ *                contradictions among the open ones, old ones too, settled on
+ *                `main` with a proof from the sources' own words, within the
+ *                settings' count and cost limits (auto-settle.ts); a claim or
+ *                page a person verified is never touched, its item stays open;
  *   8. golden    every night that did not fail, merged or not: the golden
  *                questions answered from `main` and judged by Flash, capped
  *                (golden-score.ts) — the score history and its % correct; a
@@ -94,6 +99,7 @@ import { readRetiredLedger, stateDbExists, takeBackRetired } from "./state-db";
 import { rejudgeOpenContradictions } from "./rejudge";
 import { runStructure, type StructureNowResult } from "./structure-run";
 import { runSummaries, type SummariesRunResult } from "./node-summary-run";
+import { settleContext, settleContradictions, settleProof, type SettleResult } from "./auto-settle";
 import { generatedSummary } from "./summary-meta";
 import { INDEX_FILE, readVaultSnapshot, vaultInitialised, vaultOperation, type VaultPage } from "./vault";
 import { removeFromIndex } from "./writer";
@@ -134,6 +140,12 @@ export interface NightlySummary {
    * page that broke `rule` (the first, when it broke several). One entry a page.
    */
   putBack: Array<{ path: string; reason: "lint" | "verified"; rule?: LintRule }>;
+  /**
+   * The contradictions the night settled by itself (auto-settle.ts), after the
+   * merge: `open` is what is left of `checked`, `commits` the commits whose
+   * undo opens them again. `skipped` says why it did not run.
+   */
+  settled: Pick<SettleResult, "checked" | "settled" | "byReason" | "open" | "costUsd" | "commits"> & { skipped?: string };
   golden: Pick<GoldenScoreResult, "scoreId" | "tally" | "capped" | "calls" | "usdEstimate" | "regressions" | "allowance"> | { skipped: string };
   /**
    * The model steps a spent ClawBox AI allowance stopped tonight — each one
@@ -660,6 +672,7 @@ function emptySummary(): NightlySummary {
     summaries: { skipped: "not_run" },
     gate: { touched: [] },
     putBack: [],
+    settled: { checked: 0, settled: 0, byReason: {}, open: 0, costUsd: 0, commits: [], skipped: "not_run" },
     golden: { skipped: "not_run" },
     allowance: null,
     reviewItems: { raised: 0 },
@@ -690,6 +703,7 @@ async function runSteps(run: RunRecord, summary: NightlySummary, deps: NightlyDe
   const settings = deps.settings ?? readSettings();
   const rates = deps.rates ?? effectiveCostRates();
   const notes = summary.notes;
+  const { settle } = settings;
   const online = await (deps.online ?? flashAvailable)().catch(() => false);
   if (!online) {
     notes.push(
@@ -816,9 +830,14 @@ async function runSteps(run: RunRecord, summary: NightlySummary, deps: NightlyDe
     }
 
     // 3b. open contradiction items today's rules would not raise (different subjects, superseded, one document's
-    // versions, an owner-verified side) are closed, each with a reason
+    // versions) are closed, each with a reason. One with an owner-verified side stays a person's question, and one the
+    // settle step can prove by itself is left to it: it marks the claims too.
     try {
-      const re = rejudgeOpenContradictions(vault, snapshot, { now });
+      const ctx = settle.enabled && settle.maxItems > 0 ? settleContext(snapshot, now()) : null;
+      const re = rejudgeOpenContradictions(vault, snapshot, {
+        now,
+        leave: (item, code) => code === "verified-wins" || (ctx !== null && settleProof(item, ctx)?.ask === false),
+      });
       if (re.closed > 0) {
         const why = Object.entries(re.byFamily)
           .map(([family, n]) => `${family} ${n}`)
@@ -951,6 +970,31 @@ async function runSteps(run: RunRecord, summary: NightlySummary, deps: NightlyDe
   }
 }
 
+/**
+ * The clear contradictions, settled on `main` as the night left it
+ * (auto-settle.ts). Only after a night that merged or had nothing to merge.
+ * Never throws.
+ */
+async function settleStep(run: RunRecord, summary: NightlySummary, deps: NightlyDeps, vault: string): Promise<void> {
+  const settings = (deps.settings ?? readSettings()).settle;
+  if (!settings.enabled) {
+    summary.settled.skipped = "disabled";
+    return;
+  }
+  const now = deps.now ?? (() => new Date());
+  try {
+    const online = await (deps.online ?? flashAvailable)().catch(() => false);
+    const s = await settleContradictions(vault, await readVaultSnapshot(vault), { settings, rates: deps.rates ?? effectiveCostRates(), client: deps.client, online, runId: run.id, now });
+    summary.settled = { checked: s.checked, settled: s.settled, byReason: s.byReason, open: s.open, costUsd: s.costUsd, commits: s.commits };
+    summary.notes.push(...s.notes);
+    if (s.allowance) allowanceSpent(summary, "settle", s.allowance, now(), `${s.waiting} contradiction(s) wait for the next night.`);
+    run.usdEstimate += s.costUsd;
+  } catch (err) {
+    summary.settled.skipped = "failed";
+    summary.notes.push(`The contradictions could not be settled: ${err instanceof Error ? err.message.slice(0, 160) : "error"}.`);
+  }
+}
+
 /** The longest the golden step may take; past it the questions not judged yet wait for the next night. */
 const GOLDEN_STEP_MS = 20 * 60_000;
 
@@ -1010,6 +1054,7 @@ async function execute(run: RunRecord, deps: NightlyDeps, vault: string): Promis
     summary.notes.push(`The pass stopped: ${err instanceof Error ? err.message.slice(0, 200) : "error"}.`);
     console.warn("[prime-radiant] nightly pass failed:", err instanceof Error ? err.message : err);
   }
+  if (run.status === "merged" || run.status === "nothing") await settleStep(run, summary, deps, vault);
   if (run.status !== "failed") await goldenStep(run, summary, deps, vault);
   run.finishedAt = now().toISOString();
   run.usdEstimate = Math.round(run.usdEstimate * 1e6) / 1e6;

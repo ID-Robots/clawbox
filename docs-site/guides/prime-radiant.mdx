@@ -116,13 +116,19 @@ verified it. A page shows:
 
 - its **facts**, each with a confidence bar, its status and — when you have checked it —
   who verified it and when;
+- **how well each fact is backed** — well, partly or weakly — with the reasons: whether its
+  document is quoted, how recent it is, and whether a second, independent document says
+  the same. A copy or another version of the same document does not count as a second one;
+- **Checked by the system** on a fact the nightly pass settled by itself, with the reason.
+  That is not a confirmation: only a person confirms a fact;
 - **where it came from**: the documents behind the page, and the evidence behind each fact;
 - **pages that link here** and the pages it links to;
 - anything the wiki's checks found on it.
 
 The search field on **Pages** narrows the list by title as you type. Press Enter, or
 **Search inside pages**, to find pages and facts through
-[Memory Shard](/guides/memory-shard), with verified answers first. Memory Shard has to
+[Memory Shard](/guides/memory-shard), with verified answers first and better backed
+facts ahead of weaker ones. Memory Shard has to
 be switched on for this; with it off, the results say so.
 
 ## Settling disagreements
@@ -149,6 +155,9 @@ other pages of the night go into the wiki, and one **Review** item lists what th
 would have added and dropped. To take it, edit the page, or add the new facts to it and
 verify them. Dismiss the item to leave the page as it is; you are asked again only when
 a document brings something new.
+
+The clear ones do not wait for you: the nightly pass settles them by itself (see
+[The nightly pass](#the-nightly-pass)).
 
 Below the questions, **Review** lists the wiki's failed checks (see [Checks](#checks)).
 
@@ -195,6 +204,22 @@ Only when the wiki as a whole would break — the merged pages would clash with 
 that changed during the night — is the night **held**: the wiki stays as it was and the
 night's changes wait aside. Settle its questions in Review, then **Merge** in the nightly
 card tries again.
+
+Once the night is in the wiki, the pass goes through the open disagreements, old ones too,
+and settles the clear ones by itself:
+
+- both pages say the same fact in other words;
+- one of them is an older value of the same fact, and the documents give the dates;
+- both come from the same document, or from two versions of it;
+- a fact says something else than its own document does.
+
+It does so only when the answer stands in the documents' own words. When it is not sure,
+the question stays in **Review** for you. No fact is deleted: an older one is marked as
+no longer current, a wrong one as disputed, and each is marked **Checked by the system**.
+Facts and pages you have confirmed are never touched, and a question about one of them
+stays yours. A night settles at most 200 questions; the rest wait for the next one. **Undo** in
+**History** takes such a change back and opens its questions again, and the system then
+leaves them to you.
 
 Without an internet connection the pass still runs its checks and skips the steps that
 need ClawBox AI.

@@ -29,7 +29,7 @@ import crypto from "crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { claimTextKey, isClaimId } from "./claims";
 import { safePagePath } from "./paths";
-import { stateDbExists, withStateDb } from "./state-db";
+import { runInTransaction, stateDbExists, withStateDb } from "./state-db";
 
 /**
  * Every kind an item may have. `opus` is only ever READ: the nightly Opus
@@ -85,7 +85,12 @@ export interface ReviewResolution {
   note?: string;
   /** Claims removed from their page (deleted, or folded into a same-worded claim): the item asks about nothing now. */
   removed?: string[];
+  /** Why the night settled it by itself, with the proof in the sources (auto-settle.ts); `commit` is the one that undoes it. */
+  settled?: string;
 }
+
+/** The evidence line of an item whose settling a person undid: the night never settles it by itself again. */
+export const SETTLE_UNDONE = "settle-undone";
 
 export interface ReviewItem {
   id: string;
@@ -281,11 +286,14 @@ function personDismissed({ resolution: r }: ReviewItem): boolean {
   return !!r && r.action === "dismiss" && r.by !== "auto" && !r.retired?.length && !r.removed?.length;
 }
 
-/** A person's dismissal of the same question (`same`; by default one with the same candidate texts). */
+/** Settled by the night with proof (auto-settle.ts): while its two texts read the same it is no new question either. */
+const systemSettled = ({ resolution: r }: ReviewItem): boolean => r?.by === "auto" && !!r.settled;
+
+/** A person's dismissal of the same question (`same`; by default one with the same candidate texts), or the night's own settling of it. */
 function findDismissed(db: DatabaseSync, keys: readonly string[], same: (dismissed: ReviewItem) => boolean): ReviewItem | null {
   const stmt = db.prepare(`SELECT ${COLUMNS} FROM review_items WHERE dedupe_key = ? AND status = 'resolved' ORDER BY resolved_at DESC`);
   for (const key of keys) {
-    const found = (stmt.all(key) as unknown as Row[]).map(fromRow).find((item) => personDismissed(item) && same(item));
+    const found = (stmt.all(key) as unknown as Row[]).map(fromRow).find((item) => (personDismissed(item) || systemSettled(item)) && same(item));
     if (found) return found;
   }
   return null;
@@ -442,6 +450,32 @@ export function settleReviewItem(
       .prepare("UPDATE review_items SET status = ?, resolved_at = ?, resolution = ? WHERE id = ? AND status != 'resolved'")
       .run(status, status === "resolved" ? at : null, JSON.stringify(resolution), id);
     return Number(r.changes) > 0;
+  });
+}
+
+/**
+ * Open again the items the night settled in `commit`, which a person undid
+ * (with `page`: only those with a side on it). Each keeps a
+ * {@link SETTLE_UNDONE} line and carries the person's answer, so no pass
+ * closes it by itself again. Answers how many opened.
+ */
+export function reopenSettled(vault: string, commit: string, page: string | null, by: string, at: string = new Date().toISOString()): number {
+  if (!stateDbExists(vault)) return 0;
+  return withStateDb(vault, (db) => {
+    const rows = db.prepare(`SELECT ${COLUMNS} FROM review_items WHERE kind = 'contradiction' AND status = 'resolved' AND resolution LIKE '%"settled"%'`).all() as unknown as Row[];
+    const update = db.prepare("UPDATE review_items SET status = 'open', resolved_at = NULL, resolution = ?, evidence = ? WHERE id = ?");
+    return runInTransaction(db, () => {
+      let opened = 0;
+      for (const item of rows.map(fromRow)) {
+        if (!item.resolution?.commit || !commit.startsWith(item.resolution.commit) || !systemSettled(item)) continue;
+        if (page && !item.candidates.some((c) => c.page === page)) continue;
+        const line: ReviewEvidence = { kind: SETTLE_UNDONE, note: item.resolution.settled, source: commit.slice(0, 12) };
+        const resolution: ReviewResolution = { action: "later", by, note: `undone ${at.slice(0, 10)}: the system's own answer was taken back` };
+        update.run(JSON.stringify(resolution), JSON.stringify([line, ...item.evidence].slice(0, MAX_EVIDENCE_ITEMS)), item.id);
+        opened += 1;
+      }
+      return opened;
+    });
   });
 }
 

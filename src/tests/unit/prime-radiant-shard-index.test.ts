@@ -59,7 +59,9 @@ vi.mock("@/lib/memory-shard", () => ({ getMemoryShardEnabled: async () => shardS
 
 import { vaultOperation, ensureVault } from "@/lib/prime-radiant/vault";
 import {
+  HUB_BOOST,
   MAX_SCORE,
+  RATING_BOOST,
   VAULT_INDEX_BUDGET_BYTES,
   VERIFIED_BOOST,
   _resetVaultIndexCacheForTests,
@@ -90,6 +92,7 @@ import { vaultDir } from "@/lib/prime-radiant/paths";
 import { writeSettings } from "@/lib/prime-radiant/settings";
 import { encodeQ8Blob, q8BlobBytes } from "@/lib/prime-radiant/vector-q8";
 import { openSqlite } from "@/lib/openclaw-session-store";
+import type { RatingFacts } from "@/lib/prime-radiant/rating";
 import { claim, pageText } from "../helpers/prime-radiant-fixtures";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
@@ -235,6 +238,68 @@ describe("ranking", () => {
     ], 5);
     expect(hits).toHaveLength(2);
     expect(hits[0]).toMatchObject({ id: "concepts/a", kind: "page", snippet: "better" });
+  });
+});
+
+describe("the rating's lift", () => {
+  const NOW = new Date("2026-05-20T00:00:00.000Z");
+  const best: RatingFacts = { source: "quoted", at: "2026-05-01", until: null, state: "current", second: true };
+  const weak: RatingFacts = { ...best, source: "none", second: false, at: "2020-01-01" };
+  const row = (refId: string, extra: Partial<RankCandidate> = {}): RankCandidate => ({ path: `concepts/${refId}.md`, refId, kind: "claim", type: "concept", title: "T", text: refId, verified: false, similarity: 0.6, ...extra });
+
+  it("puts a person-verified claim above the best rated one at an equal match, and a better rated one above a worse", () => {
+    expect(RATING_BOOST).toBeLessThan(VERIFIED_BOOST);
+    expect(RATING_BOOST).toBeLessThan(HUB_BOOST);
+    const order = rankVaultHits([row("weak", { rating: weak }), row("best", { rating: best }), row("person", { verified: true, rating: weak }), row("unrated")], 10, NOW).map((h) => h.id);
+    expect(order).toEqual(["person", "best", "unrated", "weak"]);
+  });
+
+  it("never lifts a verified claim or a page, and never past a clearly closer match", () => {
+    const [only] = rankVaultHits([row("v", { verified: true, rating: best })], 1, NOW);
+    expect(only.score).toBeCloseTo(0.6 + VERIFIED_BOOST, 6);
+    expect(rankVaultHits([row("p", { kind: "page", rating: best })], 1, NOW)[0].score).toBeCloseTo(0.6, 6);
+    expect(rankVaultHits([row("best", { rating: best }), row("closer", { similarity: 0.65 })], 2, NOW)[0].id).toBe("closer");
+  });
+
+  const backed = (path: string) => ({ evidence: [{ kind: "source", path, note: "widget warranty is two years" }, { kind: "source", path: "mail/order.txt", note: "warranty two years" }], updatedAt: new Date().toISOString() });
+  const three = {
+    "concepts/a.md": pageText({ title: "Note a", claims: [claim("acme-sales/a/f", "The widget warranty is two years.", { evidence: [], updatedAt: "2019-01-01T00:00:00.000Z" })] }, "Nothing else.\n"),
+    "concepts/b.md": pageText({ title: "Note b", claims: [claim("acme-sales/b/f", "The widget warranty is two years.", backed("docs/warranty.pdf"))] }, "Nothing else.\n"),
+    "concepts/c.md": pageText({ title: "Note c", claims: [claim("acme-sales/c/f", "The widget warranty is two years.", { evidence: [], updatedAt: "2019-01-01T00:00:00.000Z", verified: VERIFIED, status: "verified" })] }, "Nothing else.\n"),
+  };
+  const found = async () => (await searchPrimeRadiant("widget warranty", 10)).filter((h) => h.kind === "claim").map((h) => h.id);
+
+  it("orders a real index the same way: verified, then well backed, then the rest", async () => {
+    await commit(three);
+    await reindexPrimeRadiantVault();
+    expect(await found()).toEqual(["acme-sales/c/f", "acme-sales/b/f", "acme-sales/a/f"]);
+  });
+
+  it("follows a claim's evidence without embedding it again", async () => {
+    await commit(three);
+    await reindexPrimeRadiantVault();
+    embed.texts = [];
+    await commit({
+      "concepts/a.md": pageText({ title: "Note a", claims: [claim("acme-sales/a/f", "The widget warranty is two years.", backed("docs/terms.pdf"))] }, "Nothing else.\n"),
+      "concepts/b.md": pageText({ title: "Note b", claims: [claim("acme-sales/b/f", "The widget warranty is two years.", { ...backed("docs/warranty.pdf"), status: "contested" })] }, "Nothing else.\n"),
+    });
+    await reindexPrimeRadiantPaths(["concepts/a.md", "concepts/b.md"]);
+    expect(embed.texts).toEqual([]);
+    expect(await found()).toEqual(["acme-sales/c/f", "acme-sales/a/f", "acme-sales/b/f"]);
+  });
+
+  it("an index from before ratings answers as it is, and gets them at the next run without a new vector", async () => {
+    await commit(three);
+    await reindexPrimeRadiantVault();
+    const db = openSqlite(vaultIndexPathFor(vaultDir()), false);
+    db.exec("ALTER TABLE chunks DROP COLUMN rating; DELETE FROM meta WHERE key = 'ratings'");
+    db.close();
+    _resetVaultIndexCacheForTests();
+    expect((await found())[0]).toBe("acme-sales/c/f");
+    embed.texts = [];
+    await reindexPrimeRadiantVault();
+    expect(embed.texts).toEqual([]);
+    expect(await found()).toEqual(["acme-sales/c/f", "acme-sales/b/f", "acme-sales/a/f"]);
   });
 });
 
