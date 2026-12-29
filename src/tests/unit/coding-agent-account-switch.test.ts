@@ -67,6 +67,8 @@ const INIT = JSON.stringify({ type: "system", subtype: "init", session_id: SESSI
 const SYNTHETIC_LIMIT = JSON.stringify({ type: "assistant", error: "rate_limit", message: { model: "<synthetic>", content: [{ type: "text", text: LIMIT_LINE }] } });
 const LIMIT_RESULT = JSON.stringify({ type: "result", subtype: "success", is_error: true, result: LIMIT_LINE, num_turns: 4 });
 const OK_RESULT = JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "Done.", num_turns: 2 });
+/** The first words of a run that was asked to name itself (TASK-4089). */
+const NAMED = JSON.stringify({ type: "assistant", message: { model: "claude-opus-5", content: [{ type: "text", text: "Title: The shop opens\nSubtitle: People can buy\n\nI start with the basket." }] } });
 /** What the CLI writes when Anthropic refuses the credential (TASK-1260). */
 const AUTH_LINE = "Invalid API key · Please run /login";
 const SYNTHETIC_AUTH = JSON.stringify({ type: "assistant", error: "authentication_failed", message: { model: "<synthetic>", content: [{ type: "text", text: AUTH_LINE }] } });
@@ -96,7 +98,7 @@ function calls(): { n: number; cred: string; args: string }[] {
  * (works until something ends it). It reads — and deletes — the credential
  * handoff exactly as the real wrapper does, and logs what it was handed.
  */
-function installWrapper(plan: readonly ("limit" | "limitlock" | "ok" | "hang" | "auth" | "disabled" | "unpaid" | "lostlimit")[]): void {
+function installWrapper(plan: readonly ("limit" | "limitlock" | "ok" | "hang" | "auth" | "disabled" | "unpaid" | "lostlimit" | "named")[]): void {
   fs.writeFileSync(path.join(base, "plan"), `${plan.join("\n")}\n`);
   fs.writeFileSync(path.join(binDir, "claude"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
   fs.writeFileSync(
@@ -117,6 +119,7 @@ function installWrapper(plan: readonly ("limit" | "limitlock" | "ok" | "hang" | 
       `  auth) printf '%s\\n' ${sq(INIT)} ${sq(SYNTHETIC_AUTH)} ${sq(AUTH_RESULT)}; exit 1 ;;`,
       `  disabled) printf '%s\\n' ${sq(INIT)} ${sq(DISABLED_RESULT)}; exit 1 ;;`,
       `  unpaid) printf '%s\\n' ${sq(INIT)} ${sq(UNPAID_RESULT)}; exit 1 ;;`,
+      `  named) printf '%s\\n' ${sq(INIT)} ${sq(NAMED)} ${sq(OK_RESULT)}; exit 0 ;;`,
       `  hang) printf '%s\\n' ${sq(INIT)}; sleep 30; exit 0 ;;`,
       `  *) printf '%s\\n' ${sq(INIT)} ${sq(OK_RESULT)}; exit 0 ;;`,
       "esac",
@@ -252,6 +255,18 @@ describe("an account at its limit mid-run", () => {
     const record = JSON.stringify(run);
     expect(record).not.toContain(KEY_A);
     expect(record).not.toContain(KEY_B);
+  });
+
+  it("still takes the name it was asked for, when the limit came before its first word (TASK-4089)", async () => {
+    installWrapper(["limit", "named"]);
+    makeProject("site");
+    await twoAccounts();
+    const run = await settled((await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "anthropic" })).id);
+    expect(run).toMatchObject({ status: "completed", title: "The shop opens", subtitle: "People can buy", summary: "Done." });
+    expect(run.accountSwitches).toHaveLength(1);
+    expect(run.progress).toContain("I start with the basket.");
+    expect(run.progress.join("\n")).toContain(LIMIT_LINE);
+    expect(run.progress.join("\n")).not.toContain("Title:");
   });
 
   it("waits, paused, when no account can answer — and the box resumes it itself after the reset", async () => {

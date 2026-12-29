@@ -10403,10 +10403,10 @@ function pushProgress(run: CodingRun, line: string): void {
   trimProgress(run);
 }
 
-/** What a run said, less the two lines it was asked to name itself with (`askOwnName`), which are kept as its name. Only its first words can be that, and its result where it repeats them: any other "Title: …" is its work. A subtitle it was given stays. */
-function takeOwnName(run: CodingRun, text: string): string {
+/** What a run said, less the two lines it was asked to name itself with (`askOwnName`), which are kept as its name. Only its first words can be that, and its result where it repeats them: any other "Title: …" is its work. A subtitle it was given stays. `failed`: the CLI's words about an error, not the run's first. */
+function takeOwnName(run: CodingRun, text: string, failed = false): string {
   const asked = run.nameAsked, said = asked ? redactForRun(run.id, text).trim() : "";
-  if (!asked || !said) return text;
+  if (!asked || !said || (failed && asked === true)) return text;
   // The whole message, not its start: a later report may open with the same two lines.
   const message = createHash("sha256").update(said).digest("hex").slice(0, 16);
   if (asked !== true && message !== asked) return text;
@@ -11232,7 +11232,7 @@ function handleEvent(run: CodingRun, state: LiveRun, event: StreamEvent): void {
     const content = Array.isArray(raw) ? (raw as Record<string, unknown>[]) : [];
     for (const block of content) {
       if (block.type === "text" && typeof block.text === "string") {
-        pushProgress(run, takeOwnName(run, block.text));
+        pushProgress(run, takeOwnName(run, block.text, event.message?.model === "<synthetic>" || Boolean(event.error)));
       } else if (block.type === "tool_use" && typeof block.name === "string") {
         const input = (block.input && typeof block.input === "object" ? block.input : {}) as Record<string, unknown>;
         // A run in a worktree pointing a file tool at the project's own path:
@@ -11433,7 +11433,7 @@ function handleEvent(run: CodingRun, state: LiveRun, event: StreamEvent): void {
     // persisted, rendered, filed as report.md and read back by the agent's own
     // status tool, and a run's closing words are where it explains what it did
     // with the token it was given.
-    const text = typeof event.result === "string" ? takeOwnName(run, redactForRun(run.id, event.result).trim()) : "";
+    const text = typeof event.result === "string" ? takeOwnName(run, redactForRun(run.id, event.result).trim(), event.is_error === true) : "";
     // Not a draft round's (startDraftRound): its reply is about its list, and
     // the summary stays the account of the work — the pull request's body and
     // the assistant's status read it.
