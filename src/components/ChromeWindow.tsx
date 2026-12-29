@@ -757,16 +757,17 @@ function ChromeWindow({
     if (!ask || ask.n === lastAsk.current) return;
     lastAsk.current = ask.n;
     const here = { ...currentPosRef.current, ...currentSizeRef.current };
-    const free = maximized || snapped ? prevSizeRef.current : here;
+    let free = maximized || snapped ? prevSizeRef.current : here;
+    const onAsked = (r: WindowRect) => !ask.at || screenAt(ask.at.x, ask.at.y).id === screenAt(anchorOf(r).x, anchorOf(r).y).id;
+    // Filling a part of another monitor, it goes back to its own size there.
+    if (ask.at && !onAsked(free)) free = { ...free, ...clampWindowPosition({ ...free, x: ask.at.x - free.width / 2, y: ask.at.y - free.height / 2 }) };
     let next: WindowRect = here;
     let zone: SnapZone = null;
     if (ask.to === "restored") {
       next = free;
     } else if (ask.to === "maximized") {
       // A maximized window fills the monitor its own rect is on.
-      if (ask.at && screenAt(ask.at.x, ask.at.y).id !== screenAt(anchorOf(here).x, anchorOf(here).y).id) {
-        next = { ...free, ...clampWindowPosition({ ...free, x: ask.at.x - free.width / 2, y: ask.at.y - free.height / 2 }) };
-      }
+      if (!onAsked(here)) next = free;
     } else if (typeof ask.to === "string") {
       const rect = getSnapRect(ask.to, rightInset, ask.at ?? anchorOf(here), leftInset);
       if (!rect) return;

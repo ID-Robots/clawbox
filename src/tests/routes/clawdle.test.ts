@@ -495,6 +495,18 @@ describe("POST present", () => {
     expect((await getDoc(current)).presented).toMatchObject({ surface: "chat" });
   });
 
+  it("rings no desktop when the assistant has opened the window itself (ask: false), and records it all the same", async () => {
+    const { current } = await list();
+    for (const surface of ["window", "mini"]) {
+      const res = await present(current, { surface, ask: false }, AGENT);
+      expect(await res.json()).toMatchObject({ ok: true, id: current, presented: { surface } });
+      expect((await list()).canvases[0].presented).toMatchObject({ surface });
+    }
+    expect(ring.pushPendingAction).not.toHaveBeenCalled();
+    await present(current, { surface: "window" }, AGENT);
+    expect(ring.pushPendingAction).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses a surface it does not know", async () => {
     const { current } = await list();
     const res = await present(current, { surface: "fullscreen" });

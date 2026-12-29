@@ -580,6 +580,15 @@ describe("windows, from the assistant", () => {
     expect((await look()).windows[0]).toMatchObject({ monitor: 2, state: "maximized" });
     await did({ action: "open", target: "files", monitor: 1, state: "normal" });
     expect((await look()).windows[0]).toMatchObject({ monitor: 1, state: "normal" });
+    // Sent over there maximized or snapped, it gets its own size back there, not where it came from.
+    for (const there of [{ action: "window_maximize", target: "files", monitor: 2 }, { action: "window_place", target: "files", place: "left", monitor: 2 }] as DesktopCommand[]) {
+      const own = (await look()).windows[0];
+      await did(there);
+      await did({ action: "window_restore", target: "files" });
+      expect((await look()).windows[0]).toMatchObject({ monitor: 2, state: "normal", width: own.width, height: own.height });
+      await did({ action: "window_place", target: "files", monitor: 1 });
+      expect((await look()).windows[0]).toMatchObject({ monitor: 1, state: "normal" });
+    }
   });
 
   it("leaves a window alone while it holds words that may not be saved", async () => {
