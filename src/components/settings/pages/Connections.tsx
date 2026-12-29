@@ -13,6 +13,7 @@ export default function Connections({ titleId, state }: PageProps) {
       <PageHeader id={titleId} title={t("set.connections")} about={t("set.connections.about")} />
       <div id="set-google" className="k-host"><GoogleConnectPanel /></div>
       <ServiceConnectPanel service="microsoft" />
+      <ServiceConnectPanel service="slack" />
     </>
   );
 }

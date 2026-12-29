@@ -6,9 +6,11 @@ import { SIGN_IN_PROBLEMS, type ConnectionState, type ConnectionStatus } from "@
 import { useT } from "@/lib/i18n";
 import { Button, ButtonLink, Buttons, CopyButton, Dialog, Note, Pad, Row, Section, Status } from "./kit";
 
-type Service = "microsoft";
-const ICON: Record<Service, string> = { microsoft: "mail" };
+type Service = "microsoft" | "slack";
+const ICON: Record<Service, string> = { microsoft: "mail", slack: "tag" };
 const STATES: readonly ConnectionState[] = ["none", "waiting", "connected", "expired"];
+/** How often the card looks whether a sign-in in another tab came back. */
+const LOOK_MS = 3_000;
 /** Where the owner takes ClawBox's permission back at Microsoft, which gives an app no way to do it. */
 const MICROSOFT_APPS = ["https://myapplications.microsoft.com", "https://account.microsoft.com"];
 
@@ -38,9 +40,11 @@ export default function ServiceConnectPanel({ service }: { service: Service }) {
   /** The key of the sentence that says what went wrong. */
   const [problem, setProblem] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
+  /** Slack's sign-in page, kept only when the browser did not let this page open it. */
+  const [signInUrl, setSignInUrl] = useState<string | null>(null);
 
   /** Ask the box, and draw what it says. `what`: a button's route; none is a plain look. */
-  const ask = useCallback(async (what?: "start" | "poll" | "disconnect"): Promise<void> => {
+  const ask = useCallback(async (what?: "start" | "poll" | "disconnect"): Promise<Record<string, unknown> | null> => {
     const answer = await fetch(`/setup-api/${service}/connect${what ? `/${what}` : ""}`, what
       ? { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }
       : { cache: "no-store" }).then((r) => r.json(), () => null).catch(() => null) as Record<string, unknown> | null;
@@ -49,25 +53,34 @@ export default function ServiceConnectPanel({ service }: { service: Service }) {
     const said = SIGN_IN_PROBLEMS.find((one) => one === (answer?.problem ?? answer?.code));
     if (said) setProblem(`set.connections.problem.${said}`);
     // Connected from another window meanwhile.
-    else if (answer?.code === "already_connected") await ask();
+    else if (answer?.code === "already_connected") return ask();
+    else if (answer?.revoked === false) setProblem("set.connections.slackNotRevoked");
     // A look that failed says nothing about the sign-in; a button that did nothing has to.
     else if (!next && (what === "start" || what === "disconnect")) setProblem("set.connections.problem.failed");
+    return answer;
   }, [service]);
 
   useEffect(() => { void ask().finally(() => setAsked(true)); }, [ask]);
 
   const waiting = status?.state === "waiting";
-  const everyMs = status?.code?.everyMs ?? 3_000;
+  const everyMs = status?.code?.everyMs ?? LOOK_MS;
   useEffect(() => {
     if (!waiting) return;
-    const timer = setInterval(() => { void ask("poll"); }, everyMs);
+    const timer = setInterval(() => { void ask(service === "microsoft" ? "poll" : undefined); }, everyMs);
     return () => clearInterval(timer);
-  }, [waiting, everyMs, ask]);
+  }, [waiting, everyMs, ask, service]);
 
   async function press(what: "start" | "disconnect") {
     setBusy(true);
     setProblem(null);
-    await ask(what);
+    setSignInUrl(null);
+    // Slack's page opens in a tab of its own, which a browser allows only inside the click.
+    const tab = what === "start" && service === "slack" ? window.open("", "_blank") : null;
+    if (tab) tab.opener = null;
+    const url = (await ask(what))?.url;
+    if (typeof url !== "string") tab?.close();
+    else if (tab) tab.location.href = url;
+    else setSignInUrl(url);
     setBusy(false);
   }
 
@@ -96,6 +109,12 @@ export default function ServiceConnectPanel({ service }: { service: Service }) {
             <CopyButton text={code.userCode} label={t("copy")} done={t("copied")} />
             <ButtonLink small icon="open_in_new" href={code.url} testId={`${service}-connect-open`}>{t("set.connections.microsoftOpen")}</ButtonLink>
           </Buttons>
+        </Pad>
+      )}
+      {waiting && !code && (
+        <Pad>
+          <p>{t("set.connections.slackStep")}</p>
+          {signInUrl && <Buttons><ButtonLink small icon="open_in_new" href={signInUrl} testId={`${service}-connect-open`}>{t("set.connections.slackOpen")}</ButtonLink></Buttons>}
         </Pad>
       )}
       {problem && <Pad><Note tone="bad" testId={`${service}-connect-problem`}>{t(problem)}</Note></Pad>}

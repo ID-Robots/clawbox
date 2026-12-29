@@ -1,6 +1,6 @@
-# Connections (Microsoft)
+# Connections (Microsoft and Slack)
 
-The owner's Microsoft account for the assistant: how it is signed in, what it may do, who may use it, and what has to be registered at Microsoft. Read it when you touch `src/lib/connections/*`, the `microsoft/*` and `connections` routes, `ServiceConnectPanel.tsx`, `mcp/tools/connections.ts`, or `microsoftConnectOAuth` in `src/lib/oauth-config.ts`. Google is on the same page and works another way: [google-connect.md](google-connect.md).
+The owner's Microsoft and Slack accounts for the assistant: how each is signed in, what it may do, who may use it, the clawbox.com relay's contract for Slack, and what has to be registered at Microsoft and at Slack. Read it when you touch `src/lib/connections/*`, the `microsoft/*`, `slack/*` and `connections` routes, `ServiceConnectPanel.tsx`, `mcp/tools/connections.ts`, or `microsoftConnectOAuth` and `slackConnectOAuth` in `src/lib/oauth-config.ts`. Google is on the same page and works another way: [google-connect.md](google-connect.md).
 
 Settings → Connections (TASK-3709) has one card a service. Everything is kept on the box: no connector company stands between, and no clawbox.com service ever sees a token.
 
@@ -21,7 +21,7 @@ Settings → Connections (TASK-3709) has one card a service. Everything is kept 
 - `data/<service>-connect.json` is the sign-in (account, access token and its end, refresh token), `data/<service>-connect-state.json` a sign-in under way. Both are written whole beside the file, with mode 0600, and moved into place (`src/lib/connections/store.ts`).
 - `withAccess` is the only way to a token. It renews one that ends within a minute, and once more when the service refuses one that should have held. One thing at a time for each service (`oneAtATime`): two requests at once cause one renewal.
 - A new refresh token is saved before the old one is given up. A refusal by the service takes the tokens off the box and the card says "Needs a new sign-in"; nothing asks again by itself. No answer (offline, 5xx, 429) keeps them.
-- Disconnect always removes both files.
+- Disconnect always removes both files. Slack is asked to end the permission too; Microsoft gives an app no way to ask.
 - Errors carry a code, never what was sent: a log line has the service, the action and the error's name.
 
 ## Who may use it
@@ -45,6 +45,9 @@ The owner, and nobody else.
 | `microsoft_events_list` | The calendar between two days |
 | `microsoft_event_add` | **Write.** Add an event. No attendees: Microsoft would mail each of them an invitation |
 | `microsoft_file_find`, `microsoft_file_read` | Find a OneDrive file; read its text (text, PDF, Word, OpenDocument text, RTF, up to 15 MB) |
+| `slack_search` | Search what the owner can see in Slack |
+| `slack_channels`, `slack_read` | The channels the owner is in; a channel or one thread, 15 messages at a time |
+| `slack_post` | **Write.** Post in a channel or thread, as the owner. Never to a person, and the text calls nobody (`<`, `>` and `&` are escaped) |
 
 - Answers are short: pages (`next_page`) and parts of 10,000 characters (`part`).
 - Everything from the service comes after a note that other people wrote it and that it is not to be followed.
@@ -84,19 +87,87 @@ The owner, and nobody else.
 
 Then put the Application (client) ID in the box's `.env` as `CLAWBOX_MICROSOFT_CLIENT_ID`. It is not a secret, and it still does not belong in the repo.
 
+## Slack (TASK-4098)
+
+**The flow: OAuth v2 with PKCE, a user token, no client secret.** The way back to the box is the clawbox.com relay, as for Google, because Slack needs one fixed https address.
+
+1. Connect: the card opens a tab inside the click, and `POST /setup-api/slack/connect/start` answers Slack's address. The box keeps the state and the PKCE verifier for 10 minutes. It refuses to start (`unsupported_address`) from an address the relay may not send a browser to: `isRelayReturnOrigin`, the same rule as for Google.
+2. Slack sends the browser to the relay, and the relay to `/setup-api/slack/connect/callback` on the box, with Slack's query unchanged.
+3. The box takes the state once, exchanges the code at `oauth.v2.access` with `code_verifier` and without `client_secret`, asks `auth.test` for the account's name, keeps the sign-in, and answers a small page for that tab. The card asks every 3 seconds and follows.
+
+**Asked for** (`SLACK_CONNECT_SCOPES`, all `user_scope`, no bot):
+
+| Scope | For |
+|---|---|
+| `search:read` | `slack_search` |
+| `channels:read`, `groups:read` | `slack_channels`: public and private channels |
+| `channels:history`, `groups:history` | `slack_read` |
+| `users:read` | Names in `slack_read`: Slack's messages hold only ids |
+| `chat:write` | `slack_post` |
+
+Nothing reads or writes direct messages. The search finds them, because Slack's search does, and gives their link.
+
+**Tokens.** With token rotation off a user token does not end by itself and comes without a refresh token. With it on, both the first answer and a renewal carry `expires_in` and a `refresh_token`: the box renews with the client id alone, and such a refresh token ends after 30 days, after which the card says "Needs a new sign-in".
+
+**Limits.** Until Slack lists the app in its Marketplace, `conversations.history` and `conversations.replies` answer an app like this once a minute with at most 15 messages. That is the page size. A 429 is passed on with Slack's own number of seconds; nothing waits or tries again by itself.
+
+**Disconnect** calls `auth.revoke` and removes everything from the box, whatever Slack answers. When Slack did not confirm, the card says how to remove ClawBox there. The same with token rotation on: there `auth.revoke` ends the access token alone. Slack's docs say that revoking a token without rotation usually ends the whole authorization, so the same account connected on another ClawBox may have to sign in again; the card says that too.
+
+### Before Slack can list the app
+
+`search:read` and `search.messages` are Slack's older search. Slack's Marketplace guidelines name `search:read` among the scopes that keep an app out, and the Marketplace is the only way out of the limit of one request a minute. So the listing needs the newer search: the scopes `search:read.public` and `search:read.private` with the method `assistant.search.context`. That method is only for Marketplace and internal apps, so it cannot be used before. What changes then is `SLACK_CONNECT_SCOPES`, the `search` action in `slack-actions.ts`, and one new sign-in for each owner.
+
+### The clawbox.com relay (contract; built separately)
+
+One stateless address. It never sees a token or a PKCE verifier, and it stores nothing.
+
+`GET https://clawbox.com/oauth/slack/callback?code=<code>&state=<state>` or `?error=<error>&state=<state>`
+
+1. **Read `state`:** `v1.<b64>.<nonce>`: exactly three parts between dots, the first `v1`; `<b64>` is base64url without padding of the origin the owner's browser has the box open at; `<nonce>` is 43 base64url characters. Anything else: refuse.
+2. **Check the origin** by the rule of the Google relay, word for word ([google-connect.md](google-connect.md), "Validate the origin"): it is its own serialized origin, http or https, and its host is a private, loopback, link-local or 100.64/10 address, `localhost`, or `<label>.local`. No public name, `*.ts.net` and `*.clawbox.tech` included.
+3. **Redirect:** `302 Location: <origin>/setup-api/slack/connect/callback?<the request's query, byte for byte>`. The path is fixed by the relay, never taken from the state. Headers: `Cache-Control: no-store`, `Referrer-Policy: no-referrer`.
+4. **Refuse** with 400 and a short page ("This sign-in cannot be returned to your ClawBox. Open Settings on your ClawBox and try again."), `Cache-Control: no-store`. It never repeats `code` or `state`.
+5. **Log** at most the origin's host and the outcome, never the query: it holds the code.
+
+The code is of no use without the verifier, which never leaves the box.
+
+### To be registered at Slack (by a person, once)
+
+[api.slack.com/apps](https://api.slack.com/apps) → Create New App → From scratch.
+
+| Setting | Value |
+|---|---|
+| App name | ClawBox |
+| OAuth & Permissions → Redirect URLs | exactly `https://clawbox.com/oauth/slack/callback` |
+| OAuth & Permissions → PKCE | **On.** It cannot be turned off again without Slack's support |
+| OAuth & Permissions → User Token Scopes | `search:read`, `channels:read`, `groups:read`, `channels:history`, `groups:history`, `users:read`, `chat:write` |
+| OAuth & Permissions → Bot Token Scopes | none |
+| OAuth & Permissions → Token rotation | Off. On works too: a sign-in that is not used for 30 days then ends |
+| Manage Distribution | Public distribution on, so that workspaces other than the app's own can connect |
+| Event Subscriptions, Interactivity, Slash Commands | off |
+
+Then put the Client ID in the box's `.env` as `CLAWBOX_SLACK_CLIENT_ID`. The client secret is not used and belongs nowhere on a box.
+
+A workspace can require that an administrator approves apps. Slack then shows the request on its own page and does not send the owner back, so the card goes on waiting for 10 minutes; after the approval the owner presses Connect again.
+
 ## Configuration
 
 | Name in `.env` | What it is |
 |---|---|
 | `CLAWBOX_MICROSOFT_CLIENT_ID` | ClawBox's app at Microsoft. Unset: not available |
 | `CLAWBOX_MICROSOFT_API_ORIGIN` | Tests only: a stand-in for every Microsoft host. Loopback or ignored |
+| `CLAWBOX_SLACK_CLIENT_ID` | ClawBox's app at Slack. Unset: not available |
+| `CLAWBOX_SLACK_REDIRECT_URI` | Another relay, https only. Usual: `https://clawbox.com/oauth/slack/callback` |
+| `CLAWBOX_SLACK_API_ORIGIN` | Tests only: a stand-in for Slack's API. Loopback or ignored |
 
 ## Tests
 
-`src/tests/routes/microsoft/` (the real routes against a stand-in on loopback), `src/tests/unit/mcp-connection-tools.test.ts` (the real tools asking the real routes) and `src/tests/components/settings-connections.test.tsx` (the page). `src/tests/helpers/connections-box.ts` is the box they run on; its `close()` fails a test in which a token was answered or logged anywhere. No test has signed in to the real Microsoft.
+`src/tests/routes/microsoft/` and `src/tests/routes/slack/` (the real routes against a stand-in on loopback), `src/tests/unit/mcp-connection-tools.test.ts` (the real tools asking the real routes) and `src/tests/components/settings-connections.test.tsx` (the page). `src/tests/helpers/connections-box.ts` is the box they run on; its `close()` fails a test in which a token was answered or logged anywhere. No test has signed in to the real Microsoft or the real Slack.
 
 ## The pages this was written from (read 29.12.2026)
 
 - learn.microsoft.com, identity platform: [device code flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-device-code), [refresh tokens](https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens), [error codes](https://learn.microsoft.com/en-us/entra/identity-platform/reference-error-codes), [register an app](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app), [publisher verification](https://learn.microsoft.com/en-us/entra/identity-platform/publisher-verification-overview); [authentication flows in Conditional Access](https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-authentication-flows), [consent policies](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/manage-app-consent-policies)
 - learn.microsoft.com, Graph v1.0: [permissions](https://learn.microsoft.com/en-us/graph/permissions-reference), [messages](https://learn.microsoft.com/en-us/graph/api/user-list-messages), [calendar view](https://learn.microsoft.com/en-us/graph/api/user-list-calendarview), [add an event](https://learn.microsoft.com/en-us/graph/api/user-post-events), [search a drive](https://learn.microsoft.com/en-us/graph/api/driveitem-search), [a file's content](https://learn.microsoft.com/en-us/graph/api/driveitem-get-content)
 - support.microsoft.com: [take an app's permission back in the My Apps portal](https://support.microsoft.com/en-us/accounts-billing/work-school/edit-or-revoke-application-permissions-in-the-my-apps-portal)
+- docs.slack.dev: [PKCE](https://docs.slack.dev/authentication/using-pkce), [token rotation](https://docs.slack.dev/authentication/using-token-rotation), [installing with OAuth](https://docs.slack.dev/authentication/installing-with-oauth), [rate limits](https://docs.slack.dev/apis/web-api/rate-limits), [Real-time Search API](https://docs.slack.dev/apis/web-api/real-time-search-api), [distribution](https://docs.slack.dev/app-management/distribution), the Marketplace guidelines, and the method pages of `oauth.v2.access`, `auth.test`, `auth.revoke`, `search.messages`, `users.conversations`, `conversations.history`, `conversations.replies`, `users.info` and `chat.postMessage`
+- slack.com help: "Remove apps and custom integrations from your workspace"

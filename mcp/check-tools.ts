@@ -183,7 +183,7 @@ const ALL_CAPABILITIES: Posture = {
   // its own engine does not register (mcp/tools/coding-agent.ts).
   codingProviders: null,
   canGenerateImages: true,
-  connections: { microsoft: true },
+  connections: { microsoft: true, slack: true },
   providers: ["anthropic", "openai"],
 };
 
@@ -212,7 +212,7 @@ const NO_CAPABILITIES: Posture = {
   codingAgent: false,
   codingProviders: null,
   canGenerateImages: false,
-  connections: { microsoft: false },
+  connections: { microsoft: false, slack: false },
   providers: [],
 };
 
@@ -263,8 +263,9 @@ const PROBE_GATED_COMMON = [
   "app_publish",
   "disk_cleanup", "disk_usage", "email_list", "email_read",
   "logs_tail", "screen_capture",
-  // A connected account's tools (TASK-4097): the owner's sign-in is the gate.
+  // A connected account's tools (TASK-4097, TASK-4098): the owner's sign-in is the gate.
   "microsoft_event_add", "microsoft_events_list", "microsoft_file_find", "microsoft_file_read", "microsoft_mail_read", "microsoft_mail_search",
+  "slack_channels", "slack_post", "slack_read", "slack_search",
 ];
 
 /**
@@ -432,7 +433,7 @@ async function check(): Promise<void> {
       email: ctx.emailCanRead,
       codingAgent: ctx.codingAgent,
       images: ctx.canGenerateImages,
-      connections: ctx.connections?.microsoft === true,
+      connections: Object.values(ctx.connections ?? {}).includes(true),
       // Asked on Hermes only, so it is recorded on Hermes only — an entry that
       // is always false on OpenClaw would report a probe that never ran.
       ...(edition === "hermes" ? { providers: ctx.providers.length > 0 } : {}),

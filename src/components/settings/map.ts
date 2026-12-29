@@ -72,6 +72,7 @@ export const FINDINGS: readonly Finding[] = [
   { id: "connections", page: "connections", label: "set.connections", find: "set.find.connections" },
   { id: "google", page: "connections", label: "settings.googleConnect.title", find: "set.find.google", at: "set-google" },
   { id: "microsoft", page: "connections", label: "set.connections.microsoft", find: "set.find.microsoft", at: "set-microsoft" },
+  { id: "slack", page: "connections", label: "set.connections.slack", find: "set.find.slack", at: "set-slack" },
   { id: "voice", page: "voice", label: "set.voice", find: "set.find.voice" },
   { id: "calls", page: "voice", label: "call.settings.title", find: "set.find.calls", at: "set-calls" },
   { id: "theme", page: "appearance", label: "settings.theme.label", find: "set.find.theme", at: "set-theme" },

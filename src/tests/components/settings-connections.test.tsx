@@ -43,6 +43,7 @@ beforeEach(() => {
     "/setup-api/users/me": { username: "clawbox", isOwner: true, multiUser: false, openclawShared: false, orgMode: false },
     "/setup-api/google/connect": GOOGLE_OFF,
     "/setup-api/microsoft/connect": NOTHING,
+    "/setup-api/slack/connect": NOTHING,
   };
   vi.stubGlobal("fetch", vi.fn((input: string | URL | undefined) => {
     const body = answers[String(input ?? "")] ?? {};
@@ -51,6 +52,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   delete (window as PendingWindow).__clawboxPendingSettingsSection;
   delete (window as PendingWindow).__clawboxPendingSettingsFocus;
 });
@@ -99,17 +101,19 @@ describe("Settings → Connections", () => {
     expect(document.getElementById("set-google")).toContainElement(screen.getByTestId("google-connect-panel"));
   });
 
-  it.each([
-    ["not connected", NOTHING, "Not connected", ["Connect"]],
-    ["without its client id", { ...NOTHING, configured: false }, "Not available on this ClawBox yet", []],
-    ["connected", { ...NOTHING, state: "connected", account: "owner@example.com" }, "Connected as owner@example.com", ["Disconnect"]],
-    ["with a sign-in Microsoft ended", { ...NOTHING, state: "expired", account: "owner@example.com" }, "Needs a new sign-in", ["Connect", "Disconnect"]],
-    ["connected, its client id gone since", { configured: false, state: "connected", account: "owner@example.com" }, "Connected as owner@example.com", ["Disconnect"]],
-  ])("shows Microsoft %s", async (_what, status, text, offers) => {
-    answers["/setup-api/microsoft/connect"] = status;
-    await openPage();
-    await says("microsoft", text);
-    expect(buttons("microsoft")).toEqual(offers);
+  describe.each(["microsoft", "slack"])("the card of %s", (service) => {
+    it.each([
+      ["not connected", NOTHING, "Not connected", ["Connect"]],
+      ["without its client id", { ...NOTHING, configured: false }, "Not available on this ClawBox yet", []],
+      ["connected", { ...NOTHING, state: "connected", account: "owner@example.com" }, "Connected as owner@example.com", ["Disconnect"]],
+      ["with a sign-in the service ended", { ...NOTHING, state: "expired", account: "owner@example.com" }, "Needs a new sign-in", ["Connect", "Disconnect"]],
+      ["connected, its client id gone since", { configured: false, state: "connected", account: "owner@example.com" }, "Connected as owner@example.com", ["Disconnect"]],
+    ])("shows it %s", async (_what, status, text, offers) => {
+      answers[`/setup-api/${service}/connect`] = status;
+      await openPage();
+      await says(service, text);
+      expect(buttons(service)).toEqual(offers);
+    });
   });
 
   it("signs in to Microsoft with a code: shown to copy, Microsoft's page beside it, and connected without a reload", async () => {
@@ -147,5 +151,47 @@ describe("Settings → Connections", () => {
     expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).not.toContain("/setup-api/microsoft/connect/disconnect");
     fireEvent.click(dialog.getByRole("button", { name: "Disconnect" }));
     await says("microsoft", "Not connected");
+  });
+
+  it("opens Slack's page in a tab from the click, and is connected once that came back", async () => {
+    const url = "https://slack.com/oauth/v2/authorize?state=v1";
+    const tab = { location: { href: "" }, opener: window, close: vi.fn() };
+    const opened = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    answers["/setup-api/slack/connect/start"] = { ...NOTHING, state: "waiting", url };
+    await openPage();
+    fireEvent.click(await screen.findByTestId("slack-connect-connect"));
+    expect(opened).toHaveBeenCalledTimes(1);
+    await says("slack", "Waiting for your sign-in");
+    await waitFor(() => expect(tab.location.href).toBe(url));
+    expect(tab.opener).toBeNull();
+    expect(card("slack").getByText(/Finish the sign-in in the Slack tab/)).toBeInTheDocument();
+    expect(card("slack").queryByRole("link")).toBeNull();
+    answers["/setup-api/slack/connect"] = { ...NOTHING, state: "connected", account: "owner (Acme)" };
+    await waitFor(() => expect(card("slack").getByTestId("slack-connect-state")).toHaveTextContent("Connected as owner (Acme)"), { timeout: 6_000 });
+
+    // A disconnect that Slack did not confirm says what is left to do there.
+    answers["/setup-api/slack/connect/disconnect"] = { ...NOTHING, revoked: false };
+    fireEvent.click(card("slack").getByTestId("slack-connect-disconnect"));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Disconnect" }));
+    expect(await screen.findByTestId("slack-connect-problem")).toHaveTextContent("Slack did not confirm");
+    await says("slack", "Not connected");
+  });
+
+  it("gives a link when the browser does not let it open Slack's page, and closes the tab when there is none", async () => {
+    const opened = vi.spyOn(window, "open").mockReturnValue(null);
+    answers["/setup-api/slack/connect/start"] = { ...NOTHING, state: "waiting", url: "https://slack.com/oauth/v2/authorize" };
+    await openPage();
+    fireEvent.click(await screen.findByTestId("slack-connect-connect"));
+    expect(await screen.findByTestId("slack-connect-open")).toHaveAttribute("href", "https://slack.com/oauth/v2/authorize");
+    answers["/setup-api/slack/connect/disconnect"] = NOTHING;
+    fireEvent.click(screen.getByTestId("slack-connect-cancel"));
+    await says("slack", "Not connected");
+
+    const tab = { location: { href: "" }, opener: null, close: vi.fn() };
+    opened.mockReturnValue(tab as unknown as Window);
+    answers["/setup-api/slack/connect/start"] = { ...NOTHING, problem: "unsupported_address" };
+    fireEvent.click(screen.getByTestId("slack-connect-connect"));
+    expect(await screen.findByTestId("slack-connect-problem")).toHaveTextContent("only be connected at the box's own address");
+    expect(tab.close).toHaveBeenCalled();
   });
 });

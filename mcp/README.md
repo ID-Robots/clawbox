@@ -154,7 +154,7 @@ chronically-failing tool takes *every* ClawBox tool offline for the agent.
 | The coding team's settings (`coding_settings_get`, `coding_settings_set`) | when the owner switched the coding agent on | same |
 | Device state reads (`memory_shard_status`, `local_ai_status`, `clawbox_ai_usage`, `anthropic_accounts`) | yes | yes |
 | ClawBox Vault (`vault_list`, `vault_match`, `vault_fill`, `vault_save`, `vault_generate`, `vault_delete`, `vault_audit`) | yes, full profile | yes, full profile |
-| Connected accounts (`microsoft_mail_search`, `microsoft_mail_read`, `microsoft_events_list`, `microsoft_event_add`, `microsoft_file_find`, `microsoft_file_read`) | while Microsoft is connected, full profile | same |
+| Connected accounts (`microsoft_mail_search`, `microsoft_mail_read`, `microsoft_events_list`, `microsoft_event_add`, `microsoft_file_find`, `microsoft_file_read`; `slack_search`, `slack_channels`, `slack_read`, `slack_post`) | while that service is connected, full profile | same |
 | Prime Radiant (`prime_radiant_*`, 37 tools) | yes | yes |
 | Clawdle, the shared canvas (`clawdle_list`, `clawdle_open`, `clawdle_view`, `clawdle_draw`, `clawdle_update`, `clawdle_erase`, `clawdle_undo`, `clawdle_page`, `clawdle_image`, `clawdle_export`) | yes | yes |
 | Memory Shard management (`memory_shard_reindex`, `_reindex_stop`, `_sources_*`, `_schedule_*`, `_provider_*`, `_enable`, `_reset`) | yes | yes |
@@ -752,13 +752,14 @@ nothing has been sent when it refuses, and a folded retry still spends a slot.
 
 ### Connected accounts (both editions, full profile)
 `microsoft_mail_search` · `microsoft_mail_read` · `microsoft_events_list` ·
-`microsoft_event_add` · `microsoft_file_find` · `microsoft_file_read`
+`microsoft_event_add` · `microsoft_file_find` · `microsoft_file_read` ·
+`slack_search` · `slack_channels` · `slack_read` · `slack_post`
 
 The accounts the owner connected in Settings → Connections. A service's tools are
 registered only while it is connected, and a running server follows Connect and
 Disconnect (`watchConnections`, every 30 s). They are the owner's alone: each
 takes a `conversation` the box fills in, and the route refuses another person's
-conversation. The one that writes needs `confirm: true`. Tokens never reach this
+conversation. The two that write need `confirm: true`. Tokens never reach this
 process. See `docs/agents/connections.md`.
 
 ### Browser

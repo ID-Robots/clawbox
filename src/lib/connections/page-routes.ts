@@ -5,7 +5,7 @@ import { isSameOriginRequest } from "@/lib/same-origin";
 import type { ConnectionStatus, SignInProblem } from "./status";
 
 /** The answer to a button of Settings → Connections: how it is now, and what went wrong with this press. */
-export const pageAnswer = (status: ConnectionStatus, extra: { problem?: SignInProblem; revoked?: boolean } = {}, http = 200) =>
+export const pageAnswer = (status: ConnectionStatus, extra: { problem?: SignInProblem; revoked?: boolean; url?: string } = {}, http = 200) =>
   NextResponse.json({ ...status, ...extra }, { status: http, headers: { "Cache-Control": "no-store" } });
 
 export const refusal = (code: string, error: string, status: number) =>

@@ -1,0 +1,14 @@
+import { pageAnswer, refuseUnlessOwnerPage } from "@/lib/connections/page-routes";
+import { disconnectSlack, slackStatus } from "@/lib/connections/slack";
+import { slackConnectOAuth } from "@/lib/oauth-config";
+
+export const dynamic = "force-dynamic";
+
+/** Forget the Slack account, or the sign-in under way, and end it at Slack. `revoked: false`: Slack did not confirm that. */
+export async function POST(req: Request) {
+  const denied = await refuseUnlessOwnerPage(req);
+  if (denied) return denied;
+  const config = slackConnectOAuth();
+  const revoked = await disconnectSlack(config);
+  return pageAnswer(await slackStatus(config), revoked === null ? {} : { revoked });
+}

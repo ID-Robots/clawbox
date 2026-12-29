@@ -80,7 +80,7 @@ describe("signing in with a code", () => {
     expect(box.files("microsoft")).toEqual(["microsoft-connect.json"]);
     expect(box.mode("microsoft-connect.json")).toBe(0o600);
     expect(box.kept("microsoft-connect.json")).toMatchObject({ accessToken: `${SECRET}access-1`, refreshToken: `${SECRET}refresh-1` });
-    expect((await box.ask(connections, "assistant")).body).toEqual({ microsoft: true });
+    expect((await box.ask(connections, "assistant")).body).toEqual({ microsoft: true, slack: false });
     expect((await box.ask(start, "owner", {})).body).toMatchObject({ code: "already_connected" });
   });
 
@@ -149,7 +149,7 @@ describe("keeping the sign-in", () => {
     expect(await use("mail_search")).toMatchObject({ status: 409, body: { code: "sign_in_needed" } });
     expect(box.asksFor(`${LOGIN}/token`)).toHaveLength(2);
     expect((await box.ask(status, "owner")).body).toEqual({ configured: true, state: "expired", account: "owner@example.com" });
-    expect((await box.ask(connections, "assistant")).body).toEqual({ microsoft: false });
+    expect((await box.ask(connections, "assistant")).body).toEqual({ microsoft: false, slack: false });
     expect(fs.readFileSync(box.file("microsoft-connect.json"), "utf-8")).not.toContain(SECRET);
     // A new sign-in puts it right.
     await pause();
@@ -179,7 +179,7 @@ describe("keeping the sign-in", () => {
     const [, gone] = await Promise.all([use("mail_search"), box.ask(disconnect, "owner", {})]);
     expect(gone.body).toEqual({ configured: true, state: "none", account: null });
     expect(box.files("microsoft")).toEqual([]);
-    expect((await box.ask(connections, "assistant")).body).toEqual({ microsoft: false });
+    expect((await box.ask(connections, "assistant")).body).toEqual({ microsoft: false, slack: false });
   });
 
   it("forgets a sign-in under way when the owner cancels it", async () => {
@@ -234,7 +234,7 @@ describe("only the owner", () => {
 
 describe("the assistant's tools, asking the box", () => {
   const event = { title: "Call", start: "2027-01-05T10:00", end: "2027-01-05T10:30", confirm: true };
-  const tool = (name: string, args: Record<string, unknown> = {}, conversation = box.named(OWNER)) => box.tool("openclaw", { microsoft: true }, name, { ...args, conversation });
+  const tool = (name: string, args: Record<string, unknown> = {}, conversation = box.named(OWNER)) => box.tool("openclaw", { microsoft: true, slack: false }, name, { ...args, conversation });
 
   it("answer the owner, with other people's words marked as such and after everything of ours", async () => {
     await connect();

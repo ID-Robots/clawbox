@@ -367,7 +367,7 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
       .toEqual({ params: { id: "clawbox__call_end", conversation, args: { conversation } } });
     expect(await handlers.before_tool_call({ toolName: "clawbox__call_end", params: { conversation: "agent:main:main" } }, {})).toEqual({ params: { conversation: "" } });
     // The ring and a connected account (TASK-4097) are the owner's alone: their tools are told who asks as well.
-    for (const toolName of ["clawbox__call_ring", "clawbox__call_state", "clawbox__microsoft_mail_search", "clawbox__microsoft_event_add"]) {
+    for (const toolName of ["clawbox__call_ring", "clawbox__call_state", "clawbox__microsoft_mail_search", "clawbox__microsoft_event_add", "clawbox__slack_search", "clawbox__slack_post"]) {
       expect(await handlers.before_tool_call({ toolName, params: { topic: "backup", conversation: "agent:main:main" } }, asker)).toEqual({ params: { topic: "backup", conversation } });
     }
     vi.unstubAllEnvs();

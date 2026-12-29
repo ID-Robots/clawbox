@@ -253,12 +253,13 @@ export interface McpContext {
 
 export interface Connected {
   microsoft: boolean;
+  slack: boolean;
 }
 
 /** Which services are connected now; null when the box could not be asked. */
 export async function probeConnections(): Promise<Connected | null> {
   const answer = await apiTry<Partial<Connected>>("/setup-api/connections", { timeoutMs: 3_000 });
-  return answer ? { microsoft: answer.microsoft === true } : null;
+  return answer ? { microsoft: answer.microsoft === true, slack: answer.slack === true } : null;
 }
 
 const SCREEN_GRABBERS = ["scrot", "gnome-screenshot", "spectacle", "import"];
