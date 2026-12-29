@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { mayUseChatKey } from "@/lib/chat-scope";
 import { callPrincipalOf } from "@/lib/chat-scope-server";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { CALL_LIVE_MISSING } from "@/lib/call/pick";
 import { readCallReadiness } from "@/lib/call/readiness";
 import { admitChatRequest, chatLimitSentence } from "@/lib/user-limits";
 import { readUserLimits } from "@/lib/user-limits-server";
@@ -44,4 +45,25 @@ export async function GET(request: Request) {
     console.warn("[setup-api/call] could not read the call readiness:", err instanceof Error ? err.name : "unknown");
     return NextResponse.json({ error: "Could not check whether calls work here.", code: "failed" }, { status: 500, headers: NO_STORE });
   }
+}
+
+/** How a live call failed to connect, in words of our own making and never the provider's or the gateway's. */
+const CONNECTION_DETAIL = /^(?:timeout|peer|(?:no )?gateway|session\.closed|offer \d{3})$/;
+
+/**
+ * POST /setup-api/call/readiness {why, detail?} → one line in the log: Automatic
+ * placed a simple call on a box that supports live ones. Only the page knows
+ * which engine a call went out on in the end. Known words only: nothing else
+ * of the request is written down.
+ */
+export async function POST(request: Request) {
+  if (!(await callPrincipalOf(request)) || !isSameOriginRequest(request)) {
+    return NextResponse.json({ error: "Calls are not available to you on this ClawBox.", code: "not_allowed" }, { status: 403, headers: NO_STORE });
+  }
+  const body = (await request.json().catch(() => null)) as { why?: unknown; detail?: unknown } | null;
+  const why = CALL_LIVE_MISSING.find((one) => one === body?.why);
+  if (!why) return NextResponse.json({ error: "Invalid request body", code: "bad_request" }, { status: 400, headers: NO_STORE });
+  const detail = typeof body?.detail === "string" && CONNECTION_DETAIL.test(body.detail) ? ` (${body.detail})` : "";
+  console.warn(`[setup-api/call] Automatic placed a simple call, live is supported here: ${why}${detail}`);
+  return NextResponse.json({ ok: true }, { headers: NO_STORE });
 }
