@@ -199,6 +199,16 @@ describe("the end", () => {
   });
 });
 
+it("is over once the service names another call of the same person", async () => {
+  const { connect } = setup();
+  await connect();
+  await pass(0);
+  expect(last("closed")).toBeUndefined();
+  stateAnswer = () => Response.json({ live: { available: false, reason: "call_active", resetsAt: null, planSeconds: 0, creditSeconds: 0, call: { id: "lc_2", secondsLeft: 300, capped: false } } });
+  await pass(16_000);
+  expect(last("closed")).toEqual({ t: "closed" });
+});
+
 it("hangs up by itself once the box is local-only", async () => {
   const { connect } = setup();
   stateAnswer = () => left(5); // near its end: not what is said then
@@ -255,6 +265,19 @@ describe("a delegation", () => {
     delegation("item_2");
     await pass(3_000);
     expect(turns.map((turn) => turn.text)).toEqual(["Book the dentist.", "> Friday?\n\nYes."]);
+  });
+
+  it("keeps the question for the short answer when a long request went out without it", async () => {
+    const { connect } = setup();
+    await connect();
+    heard("Please book a dentist appointment for next week, preferably in the morning.");
+    spoken("Thursday or Friday?", 1_000);
+    delegation("dg_1");
+    await pass(4_000);
+    heard("Friday.", 9_000);
+    delegation("dg_2");
+    await pass(4_000);
+    expect(turns.map((turn) => turn.text)).toEqual(["Please book a dentist appointment for next week, preferably in the morning.", "> Thursday or Friday?\n\nFriday."]);
   });
 
   it("on OpenClaw takes the answer of its own run and of no other", async () => {

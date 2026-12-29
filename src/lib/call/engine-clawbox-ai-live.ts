@@ -193,10 +193,10 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
   const takeRequest = (): string | null => {
     const said = runs.filter((run) => run.role === "user" && tidy(run));
     const owner = said.map(tidy).join(" ");
-    for (const run of runs) run.sent = run.text.length;
+    const before = owner.length > NEEDS_CONTEXT_CHARS ? "" : said.at(-1)?.answers;
+    // What the voice said stays for the next short answer when this request does not carry it.
+    for (const run of runs) if (run.role === "user" || before) run.sent = run.text.length;
     if (asksToEndCall(owner)) { ownerFinished(owner); return null; }
-    if (owner.length > NEEDS_CONTEXT_CHARS || !owner) return owner;
-    const before = said.at(-1)?.answers;
     if (!before) return owner;
     return `> ${before.length > CONTEXT_CHARS ? `…${before.slice(-CONTEXT_CHARS).trimStart()}` : before}\n\n${owner}`;
   };
@@ -323,7 +323,7 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
           running = true;
           left = state.call.capped ? null : { seconds: state.call.secondsLeft, at: reachedAt };
           emit({ t: "left", seconds: state.call.secondsLeft });
-        } else if (state && !state.call && running) closedByProvider(); // over at the service, and its goodbye was lost
+        } else if (state && running) closedByProvider(); // over at the service, which may name the next one already, and its goodbye was lost
       } catch {
         // Neither work nor the end of the call gets through without the box, and it ends the call by now.
         if (Date.now() - reachedAt >= CLAWBOX_AI_CALL_GONE_MS) fail("network", "box");
@@ -445,7 +445,7 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
       call = startOptions;
       await open();
       live = true;
-      // Quiet context: it is not spoken, the owner still has the first word.
+      // Context, not given words: the voice mostly opens with it, in words of its own.
       if (call.opening) append("thinking", null, fitAppend(rangNote(call.opening)));
       show();
       emit({ t: "greeting", spoken: false });
