@@ -6,7 +6,7 @@ import { ConnectionError, isRecord, nonEmpty } from "./store";
 
 type Item = Record<string, unknown>;
 const items = (value: unknown): Item[] => (Array.isArray(value) ? value.filter(isRecord) : []);
-const call = (method: string, values: Record<string, string>) => slackCall(slackConnectOAuth(), method, values);
+const ask = (method: string, values: Record<string, string>) => slackCall(slackConnectOAuth(), method, values);
 
 /** All that Slack gives an app outside its Marketplace in one answer of conversations.history and conversations.replies, once a minute. */
 const MESSAGES = 15;
@@ -44,7 +44,7 @@ async function namesIn(messages: Item[]): Promise<Map<string, string>> {
   const ids = new Set(messages.flatMap((m) => [nonEmpty(m.user), ...[...String(m.text ?? "").matchAll(MENTION)].map((one) => one[1])]).filter((id) => id !== null));
   const names = new Map<string, string>();
   await Promise.all([...ids].slice(0, 30).map(async (id) => {
-    const { user } = await call("users.info", { user: id }).catch(() => ({ user: null }));
+    const { user } = await ask("users.info", { user: id }).catch(() => ({ user: null }));
     const profile = isRecord(user) && isRecord(user.profile) ? user.profile : {};
     const name = nonEmpty(profile.display_name) ?? nonEmpty(profile.real_name) ?? (isRecord(user) ? nonEmpty(user.name) : null);
     if (name) names.set(id, name);
@@ -58,7 +58,7 @@ export const SLACK_ACTIONS: Record<string, Action> = {
       const page = optionalTextOf(input.page, 5) ?? "1";
       if (!/^\d+$/.test(page)) throw new ConnectionError("bad_request", "page");
       // Slack's older search: the one `search:read` opens. docs/agents/connections.md says what replaces both once Slack lists the app.
-      const body = await call("search.messages", { query: textOf(input.query, 300), count: String(countOf(input.limit, 20, 10)), page, sort: "timestamp" });
+      const body = await ask("search.messages", { query: textOf(input.query, 300), count: String(countOf(input.limit, 20, 10)), page, sort: "timestamp" });
       const found = isRecord(body.messages) ? body.messages : {};
       const { page: at, page_count: of } = isRecord(found.pagination) ? found.pagination : {};
       const matches = items(found.matches);
@@ -75,7 +75,7 @@ export const SLACK_ACTIONS: Record<string, Action> = {
   channels: {
     async run(input) {
       const page = optionalTextOf(input.page, 500);
-      const body = await call("users.conversations", {
+      const body = await ask("users.conversations", {
         types: "public_channel,private_channel", exclude_archived: "true", limit: String(countOf(input.limit, 200, 100)), ...(page ? { cursor: page } : {}),
       });
       return {
@@ -89,7 +89,7 @@ export const SLACK_ACTIONS: Record<string, Action> = {
       const { thread_ts: thread } = threadOf(input.thread);
       const page = optionalTextOf(input.page, 500);
       const values = { channel: channelOf(input.channel), limit: String(MESSAGES), ...(page ? { cursor: page } : {}) };
-      const body = await (thread ? call("conversations.replies", { ...values, ts: thread }) : call("conversations.history", values));
+      const body = await (thread ? ask("conversations.replies", { ...values, ts: thread }) : ask("conversations.history", values));
       const messages = items(body.messages);
       const names = await namesIn(messages);
       return {
@@ -107,7 +107,7 @@ export const SLACK_ACTIONS: Record<string, Action> = {
     async run(input) {
       // Escaped as Slack asks: what the assistant writes is text, and calls nobody (`<!channel>`, `<@U…>`).
       const text = textOf(input.text, 4_000).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-      const body = await call("chat.postMessage", { channel: channelOf(input.channel), text, ...threadOf(input.thread) });
+      const body = await ask("chat.postMessage", { channel: channelOf(input.channel), text, ...threadOf(input.thread) });
       return { posted: true, channel: body.channel, thread: threadOf(input.thread).thread_ts ?? body.ts };
     },
   },
