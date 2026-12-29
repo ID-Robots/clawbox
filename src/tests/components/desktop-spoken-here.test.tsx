@@ -17,7 +17,7 @@ beforeEach(() => {
     const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
     sent.push({ to: String(input), body });
     // The desktop's own line stays open.
-    return body?.spoke || body?.message !== undefined ? Promise.resolve(Response.json({ reply: "Done." })) : new Promise(() => {});
+    return body?.spoke || body?.message !== undefined ? Promise.resolve(Response.json({ reply: "Done." })) : new Promise((_, reject) => { init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))); });
   }));
 });
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -43,5 +43,19 @@ describe("where a chat goes on", () => {
     sent = [];
     await adapter().sendTurn(turn);
     expect(spoke()).toEqual([{ to: "/setup-api/desktop/line", desk: null, spoke: conversation }]);
+  });
+
+  it("a page that is closed says so as its last word, and is there again when the browser brings it back", async () => {
+    const page = renderHook(() => useDesktopLine({ on: true, describe: () => ({ name: "a laptop", phone: false }), run: vi.fn() }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    const { desk } = sent[0].body as { desk: string };
+    window.dispatchEvent(new Event("pagehide"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sent.slice(1).map((one) => one.body)).toEqual([{ desk, gone: true }]);
+    window.dispatchEvent(new Event("pageshow"));
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[2].body).toMatchObject({ desk, hidden: false });
+    page.unmount();
   });
 });

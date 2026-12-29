@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { readJsonObject } from "@/lib/bounded-json";
 import type { DesktopResult } from "@/lib/desktop-command";
-import { holdLine, spokenOn } from "@/lib/desktop-line";
+import { holdLine, leaveLine, spokenOn } from "@/lib/desktop-line";
 import { personSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
@@ -32,7 +32,8 @@ function readDone(raw: unknown): { id: string; result: DesktopResult } | undefin
  *
  * POST /setup-api/desktop/line {desk, spoke} → a page's word that it is about
  * to send a turn in the conversation `spoke`, or that a call in it is on, or
- * spoken in; `desk` null when the page is no desktop.
+ * spoken in; `desk` null when the page is no desktop. {desk, gone: true} → its
+ * word that it is being closed.
  *
  * A person's page alone: the user is the session's, never the request's, and
  * the assistant's bearer is no desktop.
@@ -50,6 +51,10 @@ export async function POST(request: Request) {
   }
   if (!body || typeof body.desk !== "string" || !DESK_ID_RE.test(body.desk)) {
     return NextResponse.json({ error: "Invalid desktop.", code: "bad_request" }, { status: 400, headers: NO_STORE });
+  }
+  if (body.gone === true) {
+    leaveLine(user, body.desk);
+    return NextResponse.json({}, { headers: NO_STORE });
   }
   const handed = await holdLine(user, {
     desk: body.desk,

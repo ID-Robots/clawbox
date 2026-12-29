@@ -235,11 +235,12 @@ describe("whose desktop moves", () => {
     });
 
     it("moves nothing when that one was closed or went to the background, and says so", async () => {
+      const third = async (body: object) => { h.person = OWNER; await line(post("line", { desk: "desk-away-now", ...body })); };
       await says(OWNER, key, "desk-away-now");
-      expect(await command("open_tab")).toEqual({ ok: false, code: "no_desktop", message: "The ClawBox desktop this chat or call was on has been closed, so nothing was moved." });
-      h.person = OWNER;
-      await line(post("line", { desk: "desk-away-now", hidden: true }));
+      await third({ hidden: true });
       expect(await command("open_tab")).toMatchObject({ ok: false, code: "in_background", message: expect.stringContaining("nothing was moved") });
+      await third({ gone: true });
+      expect(await command("open_tab")).toEqual({ ok: false, code: "no_desktop", message: "The ClawBox desktop this chat or call was on has been closed, so nothing was moved." });
       expect(await moved()).toEqual([0, 0]);
     });
 
@@ -278,11 +279,14 @@ describe("whose desktop moves", () => {
     await says(OWNER, "agent:main:main", "desk-laptop");
     await says(IVAN, "agent:main:main", "desk-monitor");
     expect(await (await asks({ action: "menu_open", conversation: marked("agent:main:main") })).json()).toMatchObject({ did: "clawbox: menu_open" });
-    // Nor is another person's desktop his to be moved by a claim to it.
+    // Nor is another person's desktop his to be closed, or to be moved by a claim to it.
+    h.person = IVAN;
+    await line(post("line", { desk: "desk-laptop", gone: true }));
+    expect(await (await asks({ action: "menu_open", conversation: marked("agent:main:main") })).json()).toMatchObject({ did: "clawbox: menu_open" });
     await says(OWNER, "agent:main:main", "desk-ivan");
     expect(await (await asks({ action: "menu_open", conversation: marked("agent:main:main") })).json()).toMatchObject({ ok: false, code: "no_desktop" });
     await settle();
-    expect([laptop.moved, monitor.moved, ivan.moved]).toEqual([1, 0, 0]);
+    expect([laptop.moved, monitor.moved, ivan.moved]).toEqual([2, 0, 0]);
   });
 
   it("believes no name without the box's mark, and none that does not say who asks", async () => {

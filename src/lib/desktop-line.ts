@@ -144,6 +144,14 @@ export function holdLine(user: string | null, hello: LineHello, signal: AbortSig
   });
 }
 
+/** A page's word that it goes away: from now on it is closed, not in the background. */
+export function leaveLine(user: string | null, id: string): void {
+  const desk = book.desks.get(id);
+  if (desk?.user !== user) return;
+  book.desks.delete(id);
+  desk.hand?.(null);
+}
+
 export type AskAnswer =
   | { heard: true; result: DesktopResult; desktop: DesktopSeen; others: DesktopSeen[] }
   | { heard: false; reason: "no_desktop" | "closed" | "which_desktop" | "in_background" | "no_answer" };

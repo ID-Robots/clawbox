@@ -6,7 +6,7 @@
  *
  * A page in a background tab holds nothing: a browser gives a host six
  * connections, and a few forgotten tabs would leave none for the one in front.
- * It says now and then that it is there. The box's own screen is never "in the
+ * It says now and then that it is there, and when it goes for good. The box's own screen is never "in the
  * background": another window over the desktop there is the owner's to see past.
  */
 
@@ -42,6 +42,8 @@ export function useDesktopLine({ on, describe, run }: {
     const desk = `desk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     setThisDesktop(desk);
     let live = true;
+    /** Closed, or loaded anew. One the browser keeps for "back" comes up again. */
+    let left = false;
     let request: AbortController | null = null;
     let wake: (() => void) | null = null;
     // Opening the desktop is using it.
@@ -100,11 +102,23 @@ export function useDesktopLine({ on, describe, run }: {
 
     void (async () => {
       while (live) {
-        const wait = await ask();
+        const wait = left ? HIDDEN_WORD_MS : await ask();
         if (live && wait > 0) await rest(wait);
       }
     })();
 
+    const onLeave = () => {
+      left = true;
+      again();
+      void Promise.resolve(fetch(DESKTOP_LINE_URL, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ desk, gone: true }), keepalive: true,
+      })).catch(() => { /* the box notices by itself, later */ });
+    };
+    const onBack = () => {
+      if (!left) return;
+      left = false;
+      again();
+    };
     const onUse = () => {
       usedAt = Date.now();
       if (request && usedAt - saidAt > USED_AGAIN_MS) again();
@@ -112,6 +126,8 @@ export function useDesktopLine({ on, describe, run }: {
     const uses = ["pointerdown", "keydown", "wheel"] as const;
     for (const use of uses) window.addEventListener(use, onUse, { capture: true, passive: true });
     document.addEventListener("visibilitychange", again);
+    window.addEventListener("pagehide", onLeave);
+    window.addEventListener("pageshow", onBack);
     const stopWatching = watchTyping();
     return () => {
       live = false;
@@ -119,6 +135,8 @@ export function useDesktopLine({ on, describe, run }: {
       again();
       for (const use of uses) window.removeEventListener(use, onUse, { capture: true });
       document.removeEventListener("visibilitychange", again);
+      window.removeEventListener("pagehide", onLeave);
+      window.removeEventListener("pageshow", onBack);
       stopWatching();
     };
   }, [on]);
