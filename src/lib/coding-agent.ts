@@ -14384,6 +14384,11 @@ function askStands(run: CodingRun): boolean {
   return run.pr?.phase !== "merged" && (run.team ? !isSettled(run.status) : runCanBeTold(run));
 }
 
+/** Whether a question the assistant left unanswered goes to the owner: not one of a run that passed its checks since, as its card would be closed by them (SETTLED_BY_GOOD_WORK, TASK-4087). */
+function ownerIsAskedInstead(run: CodingRun): boolean {
+  return askStands(run) && run.acceptance?.state !== "passed";
+}
+
 /**
  * The assistant's answer to a run that asked it something and ENDED its turn
  * before the answer came: a follow-up turn in its session, as the owner's
@@ -14459,7 +14464,7 @@ export function askOwner(runId: string, question = "", due: (a: AssistantAsk) =>
 export function askOwnerUndelivered(runId: string, text: string): void {
   const run = loadRuns().find((r) => r.id === runId);
   const due = (a: AssistantAsk) => a.text === text;
-  if (!run?.asks?.some(due) || !askStands(run)) return;
+  if (!run?.asks?.some(due) || !ownerIsAskedInstead(run)) return;
   try {
     askOwner(runId, "", due);
   } catch (err) {
@@ -14479,8 +14484,8 @@ export const ASSISTANT_ANSWER_MS = 60 * 60_000;
 /**
  * What waits on the assistant never waits silently: a stop or a question it
  * did not act on in ASSISTANT_ANSWER_MS goes to the owner too, and at boot one
- * whose turn the restart cut off. A run nobody could tell any more, or whose
- * change is merged, is let go.
+ * whose turn the restart cut off. A run nobody could tell any more, whose
+ * change is merged, or that passed its checks since, is let go.
  */
 function askOwnerWhereUnanswered(boot = false): void {
   void import("@/lib/coding-team")
@@ -14499,7 +14504,7 @@ function askOwnerWhereUnanswered(boot = false): void {
       }
       const due = (a: AssistantAsk) => late(a.at) || (boot && !a.told);
       if (run.asks?.some(due)) {
-        if (askStands(run)) askOwner(run.id, "", due);
+        if (ownerIsAskedInstead(run)) askOwner(run.id, "", due);
         else {
           run.asks = [];
           persist(true);

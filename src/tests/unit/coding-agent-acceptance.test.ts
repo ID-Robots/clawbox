@@ -2982,6 +2982,29 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
     expect(lib.getRun(id)?.asks?.map((a) => a.text)).toEqual(["Which colour?"]);
   });
 
+  it("a question left to the assistant by a run that then passed its checks stays its to answer, and never becomes the owner's (TASK-4087, TASK-4088)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    holdChecker(1);
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    const { id } = await lib.startRun({ task: "build", projectId: "site", source: "agent", acceptance: GIVEN });
+    await vi.waitFor(() => expect(lib.getRun(id)?.acceptance?.checkerRunId).toBeTruthy(), { timeout: 20_000, interval: 10 });
+    lib.noteAssistantAsked(id, "Which colour?", false);
+    releaseChecker(1);
+    expect(await settledForGood(id)).toMatchObject({ status: "completed", acceptance: { state: "passed" } });
+    // Its turn did not arrive at first, then it did.
+    lib.askOwnerUndelivered(id, "Which colour?");
+    lib.noteAssistantTold(id, "Which colour?");
+    expect(lib.getRun(id)?.asks).toMatchObject([{ text: "Which colour?" }]);
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61 * 60_000);
+    try {
+      lib.watchStaleDecisions();
+    } finally {
+      now.mockRestore();
+    }
+    expect(await entries()).toEqual([]);
+    expect(lib.getRun(id)?.asks ?? []).toEqual([]);
+  });
+
   it("an ask not acted on within the hour goes to the owner too, once (TASK-4088)", async () => {
     announceCodingAgent.mockResolvedValue(true);
     const { id } = await capped("agent");
