@@ -21,7 +21,7 @@ export function Questions({ app, decisions, inItem, children }: { app: App; deci
   const { t } = useT();
   const { c, p } = app;
   const all = [...c.runs, ...app.older.older];
-  // An open question may be about one older than the lists reach: the inbox says its name.
+  // An open question may be about one older than the lists reach, or of a look at such a one: the inbox says its name.
   const told = (id: string) => c.decisionNames[id] ? c.decisionNames[id].title ?? t("codingAgent.untitled") : null;
   const open = decisions.filter((d) => d.status === "open").length;
   return (
@@ -29,7 +29,7 @@ export function Questions({ app, decisions, inItem, children }: { app: App; deci
       quiet title={<Counted name={t("codingAgent.app.waiting")} n={inItem ? 0 : open} />} decisions={decisions} readState={inItem ? "ok" : c.decisionsRead} canAnswer={c.canAnswer} onRefused={c.answerRefused} onRetry={() => { void c.readDecisions(); }} focusId={p.focusDecisionId}
       onAnswered={(entry) => c.setDecisions((prev) => prev.map((d) => (d.id === entry.id ? entry : d)))}
       onOpenRun={inItem ? undefined : p.showRun} onOpenTeam={inItem ? undefined : p.showTeam}
-      names={{ run: (id) => { const run = all.find((r) => r.id === id); return run ? runTitle(t, run, all, 80) : told(id); }, team: (id) => { const team = c.teams.find((x) => x.id === id); return team ? workName(t, team, 80) : told(id); }, about: (id) => (all.find((r) => r.id === id) ?? c.teams.find((x) => x.id === id) ?? c.decisionNames[id])?.subtitle, project: (id) => c.projects.find((x) => x.folder === id)?.name }}
+      names={{ run: (id) => { const run = all.find((r) => r.id === id); const of = run && (run.reviewOf ?? run.acceptanceOf ?? run.reviewLoopOf); return run && (!of || !told(id) || all.some((r) => r.id === of)) ? runTitle(t, run, all, 80) : told(id); }, team: (id) => { const team = c.teams.find((x) => x.id === id); return team ? workName(t, team, 80) : told(id); }, about: (id) => (all.find((r) => r.id === id) ?? c.teams.find((x) => x.id === id) ?? c.decisionNames[id])?.subtitle, project: (id) => c.projects.find((x) => x.folder === id)?.name }}
     >{children}</CodingDecisionInbox>
   );
 }

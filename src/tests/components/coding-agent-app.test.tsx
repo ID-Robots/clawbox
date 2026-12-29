@@ -4793,6 +4793,19 @@ describe("what a task is called (TASK-4089)", () => {
     expect(inbox).not.toHaveTextContent(/run-older/);
   });
 
+  it("is what a question of a listed checker says about a run the lists no longer reach", async () => {
+    const entry = {
+      id: "dec-open0001", key: "question:x", kind: "question", reason: "runQuestion", params: {}, runId: RUN.id, teamId: null, taskId: null, projectId: null,
+      ask: "Which colour?", unblocks: "", askedBy: "agent", choices: [{ id: "reply", label: "Reply", recommended: true }], freeText: true,
+      status: "open", createdAt: Date.now() - 60_000, closedAt: null, closedReason: null, answer: null, outcome: null, effect: "tellRun",
+    };
+    stubFetch({ enabled: true, readiness: READY }, [{ ...RUN, acceptanceOf: "run-older0001" }], { projects: [SITE_PROJECT], decisions: [entry], decisionNames: { [RUN.id]: { title: "The shop opens" } } });
+    render(<CodingAgentApp />);
+    await openProject("site");
+    await waitFor(() => expect(screen.getByTestId("coding-decision-inbox")).toHaveTextContent("“The shop opens” asks:"));
+    expect(screen.getByTestId("coding-decision-inbox")).not.toHaveTextContent(/run-older/);
+  });
+
   it("is a team's too, on its line and on its page", async () => {
     const team = {
       id: "team-live000001", goal: `${BRIEF}\n\nBuild the shop`, title: "People can order online", subtitle: "Until now they had to call", projectId: "site", directory: SITE_PROJECT.directory, source: "agent", status: "done",
