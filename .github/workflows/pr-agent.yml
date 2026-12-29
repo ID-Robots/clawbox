@@ -99,9 +99,9 @@ jobs:
             changed=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${COMMENT_PR_NUMBER}" --jq '.additions + .deletions' || echo 0)
           fi
           if [ "$changed" -gt 500 ]; then
-            model="anthropic/claude-opus-5-5"
+            model="anthropic/claude-opus-5-6"
           else
-            model="anthropic/claude-sonnet-5-5"
+            model="anthropic/claude-sonnet-5-6"
           fi
           echo "model=$model" >> "$GITHUB_OUTPUT"
           echo "Changed lines: $changed -> $model"
@@ -120,6 +120,10 @@ jobs:
           # Sonnet again first: a response it formats wrongly (e.g. tool-call XML instead of YAML) is
           # retried once on the same model before Haiku; PR-Agent does not retry a parse failure itself.
           config.fallback_models: '["anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5"]'
+          # PR-Agent 0.50.0's bundled tables do not list the 5.6 models: without these two values it assumes
+          # a 200k context for them and caps every reply at 4096 tokens.
+          config.custom_model_max_tokens: '1000000'
+          config.max_output_tokens: '64000'
 
       # A review that left changed files out (token budget) fails the job instead of passing green.
       # GitHub API only, no checkout: the hidden pr-agent-review-state block of the "PR Reviewer Guide"
