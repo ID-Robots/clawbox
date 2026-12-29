@@ -5,7 +5,7 @@ import { isLive, isSettled } from "@/lib/coding-agent-status";
 import { useT } from "@/lib/i18n";
 import { timeAgo } from "../clawkeep-ui";
 import { isTeamActive } from "../CodingTeamPage";
-import { Button, Buttons, Fold, Note, PageHeader, Section, State, Status, Tag } from "../kit";
+import { Button, Buttons, Fold, Note, PageHeader, Row, Section, State, Status, Tag } from "../kit";
 import { SearchBox } from "../kit/app";
 import { countOf, groupWork, workOf, type Work } from "./groups";
 import History from "./History";
@@ -18,14 +18,14 @@ const FIRST = 6;
 
 const Create = ({ app }: { app: App }) => { const { t } = useT(); return app.ask ? <Button kind="main" icon="add" onClick={() => app.ask?.()} testId="coding-agent-new">{t("codingAgent.createNewProject")}</Button> : null; };
 
-/** The first page's name and its gear. Also over a page that is not read yet, or cannot be: the settings are always in reach. */
+/** The first page's name, the way to what the assistant solved, and its gear. Also over a page that is not read yet, or cannot be: the settings are always in reach. */
 export function Head({ app }: { app: App }) {
   const { t } = useT();
-  const gear = t("codingAgent.openSettings");
+  const gear = t("codingAgent.openSettings"), solved = t("codingAgent.app.solved");
   return (
     <PageHeader
       title={t("codingAgent.app.projects")} about={app.c.status && t("codingAgent.app.projectsAbout")}
-      action={<Buttons>{app.c.projects.length > 0 && <Create app={app} />}<Button only kind="quiet" icon="settings" onClick={() => app.p.showSettings(null)} aria-label={gear} title={gear} testId="coding-agent-settings-open" /></Buttons>}
+      action={<Buttons>{app.c.projects.length > 0 && <Create app={app} />}<Button only kind="quiet" icon="fact_check" onClick={() => app.p.go("solved")} aria-label={solved} title={solved} testId="coding-agent-solved-open" /><Button only kind="quiet" icon="settings" onClick={() => app.p.showSettings(null)} aria-label={gear} title={gear} testId="coding-agent-settings-open" /></Buttons>}
     />
   );
 }
@@ -44,7 +44,9 @@ export default function Projects({ app, work, removed, onSeen, finished, onFinis
   }).sort((a, b) => Number(b.n.waiting > 0) - Number(a.n.waiting > 0) || Number(b.live) - Number(a.live));
   const word = find.trim().toLocaleLowerCase();
   const found = word ? rows.filter(({ project: x }) => `${x.name} ${x.folder}`.toLocaleLowerCase().includes(word)) : rows;
-  const loose = groupWork(workOf(work, null), work, c.now), k = countOf(loose, work.teams), any = work.runs.length + work.teams.length > 0;
+  // No question is drawn here, so what one is about keeps its line.
+  const loose = groupWork({ ...workOf(work, null), decisions: [] }, work, c.now), k = countOf(loose, work.teams), any = work.runs.length + work.teams.length > 0;
+  const waits = c.decisions.filter((d) => d.status === "open").length;
   return (
     <>
       <Standing app={app} />
@@ -54,6 +56,8 @@ export default function Projects({ app, work, removed, onSeen, finished, onFinis
           <span className="k-mono">{removed.trashPath}</span>
         </Note>
       )}
+      {c.decisionsRead === "failed" && <Note tone="bad" title={t("codingAgent.decisions.readFailed")} testId="coding-decision-read-failed" action={<Button small onClick={() => { void c.readDecisions(); }} testId="coding-decision-retry">{t("codingAgent.decisions.retry")}</Button>} />}
+      {waits > 0 && <Section><Row icon="inbox" label={t("codingAgent.app.waits", { n: waits })} onPress={() => p.go("solved")} testId="coding-waits" /></Section>}
       {c.projects.length === 0 ? (
         <State icon="folder_open" title={t(c.projectsDir ? "codingAgent.app.noProjects" : "codingAgent.app.noFolder")} testId="coding-agent-projects-empty-panel" action={c.projectsDir ? <Create app={app} /> : <Button kind="main" onClick={() => p.showSettings(null, "folder")}>{t("codingAgent.app.chooseFolder")}</Button>}>
           <span data-testid="coding-agent-projects-empty">{c.projectsDir ? t("codingAgent.noProjects", { folder: c.projectsDir }) : t("codingAgent.projectFolderUnset")}</span>
@@ -78,10 +82,10 @@ export default function Projects({ app, work, removed, onSeen, finished, onFinis
           {!word && c.projects.length > FIRST && <div className="co-after"><Button onClick={() => setAll((v) => !v)} aria-expanded={all} testId="coding-agent-projects-more">{all ? t("codingAgent.showFewerProjects") : t("codingAgent.showAllProjects", { count: c.projects.length })}</Button></div>}
         </>
       )}
-      {/* Work in a folder that is on the list no more, or never was: a question of it still waits for its answer. */}
-      {(k.waiting + k.ready + k.working > 0 || loose.answered.length > 0 || c.decisionsRead === "failed") && (
+      {/* Work in a folder that is on the list no more, or never was. */}
+      {k.ready + k.working > 0 && (
         <section className="co-page co-loose" aria-label={t("codingAgent.app.noProject")} data-testid="coding-loose">
-          {k.waiting + k.ready + k.working > 0 && <h3 className="co-sub">{t("codingAgent.app.noProject")}</h3>}
+          <h3 className="co-sub">{t("codingAgent.app.noProject")}</h3>
           <Overview app={app} project={null} groups={loose} />
         </section>
       )}

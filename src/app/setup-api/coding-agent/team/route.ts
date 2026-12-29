@@ -35,6 +35,7 @@ export const dynamic = "force-dynamic";
  *                                 owner (and, on OpenClaw, the assistant's chat)
  *                                 when a team settles, so nothing need poll this
  * GET                           → { teams } — the recent boards, newest first
+ * GET ?helped=1                 → every board the assistant helped, however old
  * GET ?slim=1                   → the same with every SETTLED board's log
  *                                 emptied and its tasks' briefs cut short,
  *                                 results and review notes dropped, `slim:
@@ -110,7 +111,7 @@ export async function GET(request: Request) {
     }
     return NextResponse.json({ team: view(team) });
   }
-  const teams = listTeams().filter((t) => owner || t.source === "agent");
+  const teams = (url.searchParams.get("helped") === "1" ? listTeams(undefined, true) : listTeams()).filter((t) => owner || t.source === "agent");
   // `card` rides on every slim board — a team at work included — so the
   // chat's team card and the app's Now section read the counts, the task
   // titles, the pull request number and the result's first sentence without

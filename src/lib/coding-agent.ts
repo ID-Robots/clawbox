@@ -7614,16 +7614,20 @@ function recallOlderRun(id: string): void {
  * and how many there are. `project` narrows it to one project folder (the
  * folder the owner knows — see projectDirectoryOf). Read from the older runs'
  * own files, so the runs file this whole module rewrites every second never
- * holds them.
+ * holds them. `helped`: every run the assistant helped instead, the live list's
+ * first: one that waits on somebody stays there past the thirty `listRuns`
+ * is asked for (retainRuns), and would be on neither list.
  */
-export function listOlderRuns(options: { offset?: number; limit?: number; project?: string | null } = {}): { runs: CodingRun[]; total: number } {
-  if (!hasOlderRuns()) return { runs: [], total: 0 };
+export function listOlderRuns(options: { offset?: number; limit?: number; project?: string | null; helped?: boolean } = {}): { runs: CodingRun[]; total: number } {
+  const live = options.helped ? loadRuns().filter((r) => r.helpRounds?.length) : [];
+  const older = hasOlderRuns() ? olderRunIndex().filter((e) => !options.helped || (e.helped && !live.some((r) => r.id === e.id))) : [];
   const project = options.project ? path.resolve(options.project) : null;
-  const index = olderRunIndex().filter((e) => !project || path.resolve(e.project || e.directory) === project || path.resolve(e.directory) === project);
+  const index = [...live.map((r) => ({ id: r.id, directory: r.directory, project: projectDirectoryOf(r) })), ...older]
+    .filter((e) => !project || path.resolve(e.project || e.directory) === project || path.resolve(e.directory) === project);
   const offset = Math.max(0, Math.floor(options.offset ?? 0));
   const limit = Math.max(0, Math.floor(options.limit ?? MAX_RUNS_KEPT));
   const runs = index.slice(offset, offset + limit).flatMap((e) => {
-    const run = readOlderRun(e.id);
+    const run = live.find((r) => r.id === e.id) ?? readOlderRun(e.id);
     return run ? [cloneRun(run)] : [];
   });
   return { runs, total: index.length };
