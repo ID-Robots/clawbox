@@ -27,7 +27,11 @@ export interface WakePage {
   heard: WakeHeard | null;
   /** The box takes in recordings, or this page learns from them: it goes on when Settings is closed. */
   training: boolean;
+  /** Why the last recording or training came to nothing, for whichever Settings panel is open then. */
+  said: WakeSaid | null;
 }
+
+export type WakeSaid = readonly [key: string, english: string];
 
 /** With the `voice` of the box when the listening began: recordings deleted since take it with them. */
 export interface WakeHeard { pcm: ArrayBuffer; voice: string }
@@ -38,7 +42,7 @@ export const WAKE_COOLDOWN_MS = CALL_REQUEST_MS + 1_000;
 const ON_KEY = "clawbox-wake-word";
 const readOn = () => { try { return window.localStorage.getItem(ON_KEY) === "on"; } catch { return false; } };
 
-const OFF: WakePage = Object.freeze({ on: false, listening: "off", phrase: "", heard: null, training: false });
+const OFF: WakePage = Object.freeze({ on: false, listening: "off", phrase: "", heard: null, training: false, said: null });
 let page: WakePage | null = null;
 const watchers = new Set<() => void>();
 

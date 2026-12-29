@@ -141,7 +141,7 @@ beforeEach(() => {
   statusRead = null;
   asked.length = 0;
   window.localStorage.clear();
-  setWakePage({ on: false, listening: "off", heard: null, training: false });
+  setWakePage({ on: false, listening: "off", heard: null, training: false, said: null });
   Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
   Object.defineProperty(navigator, "mediaDevices", {
     value: Object.assign(new EventTarget(), { getUserMedia: async () => { const mic = new FakeMic(); callMics.push(mic); return mic; } }), configurable: true,
@@ -735,6 +735,29 @@ describe("Settings → Voice → Calls → the wake phrase", () => {
     act(() => learn[0]());
     await waitFor(() => expect(screen.getByTestId("wake-word-samples").textContent).toContain("Trained: 1 recordings"));
     expect(isCallLineTaken()).toBe(false);
+  });
+
+  it("closed in the middle of a training that comes to nothing: the panel opened again says so, the one after it does not", async () => {
+    trained = null;
+    const learn: (() => void)[] = [];
+    const { postMessage } = FakeWorker.prototype;
+    vi.spyOn(FakeWorker.prototype, "postMessage").mockImplementation(function (this: FakeWorker, request) {
+      if (request.t === "train") learn.push(() => postMessage.call(this, request)); else postMessage.call(this, request);
+    });
+    status = { ...status, samples: [{ id: "phrase-1", kind: "phrase" }] };
+    setWakePage({ heard: { pcm: new ArrayBuffer(8), voice: "v0" } });
+    const first = render(<CallSettings />);
+    fireEvent.click(await screen.findByTestId("wake-word-mistake"));
+    await waitFor(() => expect(learn).toHaveLength(1));
+    first.unmount();
+    act(() => learn[0]());
+    await waitFor(() => expect(isCallLineTaken()).toBe(false));
+    const second = render(<CallSettings />);
+    expect((await screen.findByTestId("wake-word-said")).textContent).toContain("Too few recordings");
+    second.unmount();
+    render(<CallSettings />);
+    await screen.findByTestId("wake-word-record");
+    expect(screen.queryByTestId("wake-word-said")).toBeNull();
   });
 
   it("Stop does not wait for the browser's question about the microphone", async () => {

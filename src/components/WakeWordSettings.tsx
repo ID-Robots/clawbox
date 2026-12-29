@@ -6,7 +6,7 @@ import { CALL_ERROR_TEXTS } from "@/components/CallParts";
 import { useWakeTrouble } from "@/components/WakeWord";
 import { claimCallLine, isCallLineTaken, watchCallLine } from "@/lib/call/call-state";
 import { toPcm, WAKE_CHUNK, WAKE_RATE } from "@/lib/call/wake-detector";
-import { micTrouble, readWakeWord, setWakePage, startWakeWorker, switchWakeWord, useWakePage, WAKE_ANSWER_MS } from "@/lib/call/wake-listen";
+import { micTrouble, readWakeWord, setWakePage, startWakeWorker, switchWakeWord, useWakePage, WAKE_ANSWER_MS, type WakeSaid } from "@/lib/call/wake-listen";
 import { openWakeMic } from "@/lib/call/wake-mic";
 import type { WakeCheck } from "@/lib/call/wake-check";
 import type { WakeSampleKind, WakeStatus } from "@/lib/call/wake-store";
@@ -23,6 +23,8 @@ const TALKS = 4;
 const ROUTE = "/setup-api/call/wake-word";
 /** All recordings back from the box and learned from, on a slow device too. */
 const TRAIN_MS = 5 * 60_000;
+
+const setSaid = (said: WakeSaid | null) => setWakePage({ said });
 
 /** `voice`: which recordings the box held when this one began. Deleted since, it is not taken. */
 const addSample = (kind: WakeSampleKind, pcm: ArrayBuffer, voice: string) => send(`?kind=${kind}&voice=${encodeURIComponent(voice)}`, "POST", pcm);
@@ -110,12 +112,11 @@ type Doing = { t: "ready" } | { t: "phrase"; at: number; of: number } | { t: "ta
  */
 export default function WakeWordSettings({ insecure }: { /** No microphone on this page: the section says why. */ insecure: boolean }) {
   const tr = useTr();
-  const { on, heard, training } = useWakePage();
+  const { on, heard, training, said } = useWakePage();
   const trouble = useWakeTrouble();
   const taken = useSyncExternalStore(watchCallLine, isCallLineTaken, () => false);
   const [status, setStatus] = useState<WakeStatus | null>(null);
   const [doing, setDoing] = useState<Doing>(null);
-  const [said, setSaid] = useState<readonly [key: string, english: string] | null>(null);
   const [sure, setSure] = useState(false);
   const abort = useRef<AbortController | null>(null);
 
@@ -126,7 +127,8 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
     return () => { gone = true; };
   }, [training]);
   // Closed, a recording stops as with Stop. What is whole is still saved and learned from.
-  useEffect(() => () => abort.current?.abort(), []);
+  // A message that was on screen has been read; one that comes later waits for the next panel.
+  useEffect(() => () => { abort.current?.abort(); setSaid(null); }, []);
 
   if (!status?.phrase) return null;
   const { phrase, samples } = status;
