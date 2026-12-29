@@ -403,7 +403,9 @@ export function listRunInputs(runId: string): RunInputFile[] {
   }
   const out: { file: RunInputFile; at: number }[] = [];
   for (const name of names) {
-    if (name.startsWith(".")) continue;
+    // A run can write here, and these names go into its checker's first turn: one
+    // with a line break in it could pass for the box's own words.
+    if (name.startsWith(".") || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(name)) continue;
     let stat: fs.Stats;
     try {
       stat = fs.statSync(path.join(dir, name));

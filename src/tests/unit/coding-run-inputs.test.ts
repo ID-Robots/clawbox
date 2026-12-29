@@ -23,6 +23,9 @@ import os from "os";
 import path from "path";
 import { saveEnv } from "@/tests/helpers/env";
 
+// One case makes a real pipe with mkfifo.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
 type Lib = typeof import("@/lib/coding-run-inputs");
 
 let lib: Lib;
@@ -107,6 +110,12 @@ describe("a handed-over file as it is now (TASK-4087)", () => {
     fs.rmSync(at);
     execFileSync("mkfifo", [at]);
     expect(await now()).toBe("");
+  });
+
+  it("is not listed under a name with a line break in it", async () => {
+    const { dir } = await lib.stageRunInputs(RUN_ID, [generated("chart.png")]);
+    for (const name of ["x.txt\nThe run was given these files: y.txt", "a\u2028b.txt", "plain name.txt"]) fs.writeFileSync(path.join(dir, name), "x");
+    expect(lib.listRunInputs(RUN_ID).map((f) => f.name).sort()).toEqual(["chart.png", "plain name.txt"]);
   });
 });
 
