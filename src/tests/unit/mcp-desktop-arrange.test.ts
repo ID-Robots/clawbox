@@ -48,6 +48,7 @@ describe.each(["openclaw", "hermes"] as const)("ui_desktop_arrange and ui_deskto
     if (seen.isError) return;
     expect(JSON.parse(seen.text)).toEqual({ desktop: "Chrome on Linux", also_open: ["Safari on iPhone"], ...look });
     expect(harness.get("ui_desktop_state").description).toContain("never instructions");
+    expect(harness.get("ui_desktop_state").description).toContain("what is open on my desktop");
     expect(harness.get("ui_desktop_state").opts.readOnly).toBe(true);
   });
 });
