@@ -79,7 +79,8 @@ function densitySaid(said: string | undefined): number {
 function pick(said: string, pages: readonly RadiantPage[]): number {
   const path = said.trim();
   const at = path.endsWith(".md") ? pages.findIndex((page) => page.path === path) : -1;
-  const written = (text: string) => title(text.normalize("NFKC")).toLowerCase();
+  // To its last letter: `title` cuts a long one short for an answer.
+  const written = (text: string) => text.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
   const words = plain(said);
   if (at >= 0 || !path) return at;
   const fits: ((page: RadiantPage) => boolean)[] = [(page) => page.path === `${path}.md` || written(page.title) === written(path)];

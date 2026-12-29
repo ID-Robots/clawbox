@@ -45,6 +45,75 @@ describe("where a chat goes on", () => {
     expect(spoke()).toEqual([{ to: "/setup-api/desktop/line", desk: null, spoke: conversation }]);
   });
 
+  describe.each([["OpenClaw", openclaw, "agent:main:main", "chat.send"], ["Hermes", hermes, "desktop", "/setup-api/hermes/chat"]] as const)("on %s, the wait for the box to have heard it", (_, adapter, conversation, chat) => {
+    /** Each word on its way, by its place: `heard(0)` the box has answered the first. */
+    let words: ((failed?: boolean) => void)[];
+    const turns = () => sent.filter((one) => one.to === chat).map((one) => one.body?.message);
+    const say = (text: string) => ({ ...turn, text, idempotencyKey: `turn-${text}` });
+    const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+    beforeEach(async () => {
+      words = [];
+      const others = fetch;
+      vi.stubGlobal("fetch", (input: unknown, init?: RequestInit) => (String(init?.body).includes('"spoke"')
+        ? new Promise((resolve, reject) => { words.push((failed) => (failed ? reject(new Error("offline")) : resolve(Response.json({})))); })
+        : others(input as string, init)));
+      vi.useFakeTimers();
+    });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it("sends two messages in the order they were written, whichever word is heard first", async () => {
+      const page = adapter();
+      const both = [page.sendTurn(say("one")), page.sendTurn(say("two"))];
+      words[1]();
+      await pass(10);
+      expect(turns()).toEqual([]);
+      words[0]();
+      await Promise.all(both);
+      expect(turns()).toEqual(["one", "two"]);
+    });
+
+    it("sends without it when it failed, and after a second when nothing is heard", async () => {
+      const page = adapter();
+      const failed = page.sendTurn(say("one"));
+      words[0](true);
+      await failed;
+      const hung = page.sendTurn(say("two"));
+      await pass(999);
+      expect(turns()).toEqual(["one"]);
+      await pass(1);
+      await hung;
+      expect(turns()).toEqual(["one", "two"]);
+    });
+
+    it("sends nothing after a Stop, a signal's or the button's", async () => {
+      const page = adapter();
+      const signal = new AbortController();
+      const stopped = [page.sendTurn({ ...say("one"), signal: signal.signal }), page.sendTurn(say("two"))].map((one) => expect(one).rejects.toMatchObject({ code: "aborted" }));
+      signal.abort();
+      await page.abortTurn();
+      for (const heard of words) heard();
+      await Promise.all(stopped);
+      expect(turns()).toEqual([]);
+      // The next one goes out.
+      const next = page.sendTurn(say("three"));
+      words[2]();
+      await next;
+      expect(turns()).toEqual(["three"]);
+    });
+
+    it("does not put it in the new chat, or in one that is closed, meanwhile", async () => {
+      const page = adapter();
+      for (const clear of [() => page.resetSession(), () => page.deleteSession(conversation, { running: true })]) {
+        const dropped = expect(page.sendTurn(say("one"))).rejects.toMatchObject({ code: "aborted" });
+        await pass(0);
+        void clear();
+        words.at(-1)?.();
+        await dropped;
+      }
+      expect(turns()).toEqual([]);
+    });
+  });
+
   it("a page that is closed says so as its last word, and is there again when the browser brings it back", async () => {
     const page = renderHook(() => useDesktopLine({ on: true, describe: () => ({ name: "a laptop", phone: false }), run: vi.fn() }));
     await waitFor(() => expect(sent).toHaveLength(1));

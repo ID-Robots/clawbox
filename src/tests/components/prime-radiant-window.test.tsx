@@ -304,6 +304,31 @@ describe("the map, from the assistant", () => {
     expect(await refused("map_select", "F#")).toMatchObject({ code: "not_found" });
   });
 
+  it("reads a long title to its end: the one said, never another that begins the same", async () => {
+    // 94 letters alike, and the month after them: more than an answer shows of a title.
+    const month = (name: string) => `Invoice for the yearly care of the Acme Widgets warehouse and of all its machines, in the month of ${name}`;
+    const page = (name: string) => ({ path: `reports/${name.toLowerCase()}.md`, title: month(name), domain: "acme" });
+    wiki = [page("April"), page("June")];
+    desktop();
+    await did("open_tab", "map");
+    for (const action of ["map_select", "open_page"]) {
+      expect(await did(action, month("June")), action).toContain("(reports/june.md)");
+      expect(await did(action, ` ${month("April").toLowerCase()}`), action).toContain("(reports/april.md)");
+      // The name as an answer shows it, cut short, fits both.
+      expect(await refused(action, month("June").slice(0, 80)), action).toMatchObject({ code: "which_one", message: expect.stringMatching(/april\.md.*june\.md/) });
+      expect(await refused(action, month("March")), action).toMatchObject({ code: "not_found" });
+    }
+  });
+
+  it("does not take the only page with a long title for another month's", async () => {
+    const month = (name: string) => `Invoice for the yearly care of the Acme Widgets warehouse and of all its machines, in the month of ${name}`;
+    wiki = [{ path: "reports/february.md", title: month("February"), domain: "acme" }];
+    desktop();
+    await did("open_tab", "map");
+    for (const action of ["map_select", "open_page"]) expect(await refused(action, month("March")), action).toMatchObject({ code: "not_found" });
+    expect((await look()).map!.selected).toBeNull();
+  });
+
   it("stops and starts the slow turn, and the look says which", async () => {
     const turn = vi.spyOn(MapView.prototype, "setSpin");
     desktop();

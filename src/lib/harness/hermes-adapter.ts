@@ -565,7 +565,6 @@ export class HermesAdapter implements HarnessAdapter {
     // opens another tab): the role is then read for the conversation it names.
     const { devicePairing, modelsReady, ...shown } = this.context(req.sessionKey);
     const ctx = { devicePairing, modelsReady, ...(req.sessionKey === undefined || !req.role ? shown : { sessionKey: req.sessionKey, ...req.role }) };
-    saySpokenHere(ctx.sessionKey);
     const typed = req.attachments.length === 0 && !req.callerSpeaks ? typedResetCommand(req.text) : null;
     if (!typed?.tail) return (await this.postTurn(ctx, req, onEvent)).result;
     const started = await this.postTurn(ctx, req);
@@ -652,6 +651,8 @@ export class HermesAdapter implements HarnessAdapter {
       const install = ctx.agent && ctx.install === undefined && typedResetCommand(outbound)
         ? await ctx.readInstall?.().catch(() => undefined)
         : ctx.install;
+      await saySpokenHere(key);
+      if (controller.signal.aborted) throw new HarnessError("aborted", "Stopped.");
       const res = await this.fetchImpl(CHAT_ROUTE, {
         method: "POST",
         headers: {

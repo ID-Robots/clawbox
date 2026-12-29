@@ -2,6 +2,10 @@ import crypto from "crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hermesUserMainKey, openclawUserMainKey } from "@/lib/chat-scope";
 import { resetDesktopLines } from "@/lib/desktop-line";
+import { HermesAdapter } from "@/lib/harness/hermes-adapter";
+import { OpenClawGatewayAdapter } from "@/lib/harness/openclaw-gateway-adapter";
+import type { HarnessCapabilities } from "@/lib/harness/transport";
+import { setThisDesktop } from "@/lib/this-desktop";
 
 // TASK-4062: the two ends of the line to an open desktop. The page's end is a
 // signed-in person's, the assistant's end is its bearer's, and a command only
@@ -81,7 +85,7 @@ beforeEach(() => {
   Object.assign(h, { person: null, users: { value: undefined, known: true }, org: null, harness: "openclaw", turns: [], stopped: [], calling: [[]], turnsFail: false });
   open = [];
 });
-afterEach(() => { for (const one of open) one.leave(); resetDesktopLines(); });
+afterEach(() => { for (const one of open) one.leave(); resetDesktopLines(); setThisDesktop(null); vi.unstubAllGlobals(); });
 
 describe("who may use the line", () => {
   it("takes a desktop from a signed-in person's own page only", async () => {
@@ -232,6 +236,28 @@ describe("whose desktop moves", () => {
       await says(OWNER, key, "desk-laptop");
       expect(await command("open_tab")).toMatchObject({ ok: true });
       expect(await moved()).toEqual([2, 1]);
+    });
+
+    it("moves the one a turn is sent from, however slow that page's word is on its way", async () => {
+      await says(OWNER, key, "desk-monitor");
+      // The laptop's page: its word is held on the way, and the turn's command comes the moment the turn is out.
+      let arrive = () => {};
+      const way = new Promise<void>((resolve) => { arrive = resolve; });
+      vi.stubGlobal("window", {});
+      vi.stubGlobal("fetch", async (_: string, init: RequestInit) => { await way; h.person = OWNER; return line(post("line", JSON.parse(String(init.body)))); });
+      setThisDesktop("desk-laptop");
+      let answer: unknown;
+      const goesOut = async () => { answer = await command("open_tab"); return Response.json({ text: "Done." }); };
+      const adapter = harness === "openclaw"
+        ? new OpenClawGatewayAdapter({} as HarnessCapabilities, { request: goesOut, sessionKey: () => key } as unknown as ConstructorParameters<typeof OpenClawGatewayAdapter>[1])
+        : new HermesAdapter({} as HarnessCapabilities, () => ({ sessionKey: key, devicePairing: {}, modelsReady: true }) as unknown as ReturnType<ConstructorParameters<typeof HermesAdapter>[1]>, goesOut as unknown as typeof fetch);
+      const turn = adapter.sendTurn({ text: "Open the Map", attachments: [], idempotencyKey: "turn-0001" });
+      await settle();
+      expect(answer).toBeUndefined();
+      arrive();
+      await turn;
+      expect(answer).toMatchObject({ ok: true, did: "clawbox: open_tab" });
+      expect(await moved()).toEqual([1, 0]);
     });
 
     it("moves nothing when that one was closed or went to the background, and says so", async () => {
