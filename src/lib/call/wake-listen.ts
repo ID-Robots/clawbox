@@ -79,6 +79,9 @@ export function micTrouble(err: unknown): Extract<WakeListening, "denied" | "no_
   return name === "NotAllowedError" || name === "NotReadableError" || name === "SecurityError" ? "denied" : "failed";
 }
 
+/** The models and what runs them, some 15 MB the first time, over a slow connection too. */
+const LOAD_MS = 3 * 60_000;
+
 /** What lets sound through: with a finger it is the lifting that counts. */
 const PRESSES = ["pointerdown", "pointerup", "keydown"] as const;
 
@@ -98,6 +101,7 @@ async function listenOnce(signal: AbortSignal, heard: (sound: WakeHeard) => void
     const end = (listening: WakeListening) => {
       if (over) return;
       over = true;
+      clearTimeout(late);
       mic?.stop();
       worker.terminate();
       for (const press of PRESSES) window.removeEventListener(press, onPress);
@@ -105,6 +109,8 @@ async function listenOnce(signal: AbortSignal, heard: (sound: WakeHeard) => void
       done();
     };
     const onPress = () => { void mic?.resume().then(() => { if (!over) setWakePage({ listening: "listening" }); }, () => {}); };
+    // Files that never arrive must not keep the lock: it is tried again like any other failure.
+    const late = setTimeout(() => end("failed"), LOAD_MS);
     signal.addEventListener("abort", () => end("off"), { once: true });
     worker.onerror = () => end("failed");
     worker.onmessage = async ({ data }: MessageEvent<WakeWorkerAnswer>) => {
@@ -112,6 +118,7 @@ async function listenOnce(signal: AbortSignal, heard: (sound: WakeHeard) => void
       if (data.t === "failed") end("failed");
       if (data.t === "heard") { end("off"); heard({ pcm: data.pcm, voice: status.voice }); }
       if (data.t !== "loaded") return;
+      clearTimeout(late);
       try {
         const opened = await openWakeMic(() => end("no_mic"));
         if (over) { opened.stop(); return; }

@@ -4,6 +4,8 @@ import { WAKE_RATE } from "./wake-detector";
 
 /** Sound that has not started by then is waiting for a press. */
 const START_MS = 1_000;
+/** The microphone is on while its small script is fetched: not for longer than this. */
+const SCRIPT_MS = 30_000;
 
 export interface WakeMic {
   /** Where the chunks come out. Hand it to a worker, or listen here. */
@@ -30,7 +32,11 @@ export async function openWakeMic(lost: () => void = () => {}): Promise<WakeMic>
     // Without a sink nothing is played, so no sound device is kept awake for it.
     const context = opened = new AudioContext({ sampleRate: WAKE_RATE, sinkId: { type: "none" } } as AudioContextOptions);
     for (const track of stream.getAudioTracks()) track.addEventListener("ended", lost);
-    await context.audioWorklet.addModule(new URL("./wake-mic.worklet.js", import.meta.url));
+    let late: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      context.audioWorklet.addModule(new URL("./wake-mic.worklet.js", import.meta.url)),
+      new Promise((_, refuse) => { late = setTimeout(() => refuse(new Error("worklet")), SCRIPT_MS); }),
+    ]).finally(() => clearTimeout(late));
     const { port1, port2 } = new MessageChannel();
     const node = new AudioWorkletNode(context, "clawbox-wake-mic", { numberOfOutputs: 0 });
     node.port.postMessage(port2, [port2]);

@@ -356,6 +356,25 @@ describe("the wake phrase", () => {
     await listening();
   });
 
+  it("models that never arrive: it says so, lets the next tab listen, and tries again", async () => {
+    const { postMessage } = FakeWorker.prototype;
+    const silent = vi.spyOn(FakeWorker.prototype, "postMessage").mockImplementation(() => {});
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<Desktop />);
+    act(() => switchWakeWord(true));
+    await waitFor(() => expect(workers).toHaveLength(1));
+    await act(() => vi.advanceTimersByTimeAsync(180_000));
+    expect(screen.getByTestId("wake-word-sign").textContent).toContain("could not start");
+    expect(workers[0].gone).toBe(true);
+    expect((navigator.locks as unknown as FakeLocks).held).toEqual([]);
+    silent.mockImplementation(function (this: FakeWorker, request) { postMessage.call(this, request); });
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    await listening();
+    // Loaded in time, it is not cut off later.
+    await act(() => vi.advanceTimersByTimeAsync(200_000));
+    expect(wakeMics[0].live).toBe(true);
+  });
+
   it("closing the chat takes back a call that was still waiting for it", async () => {
     const view = render(<Desktop />);
     await waitFor(() => expect(asked.some((one) => one.path.includes("readiness"))).toBe(true));
