@@ -1493,6 +1493,22 @@ describe("a change the fix-round cap stopped (TASK-3448)", () => {
     expect(owners.text).toContain("tell the user it needs them");
   });
 
+  it("a finished run whose review loop waits on the assistant reads as its to help throughout, not as done or the user's (TASK-4088)", async () => {
+    const stop = { source: "review_loop", rounds: 2, max: 2, openPoint: "the build is red", taskId: null, at: 1 };
+    const review = { prNumber: 7, url: null, round: 2, maxRounds: 2, state: "needs_owner", checks: [], unresolvedThreads: 0, reviewDecision: null, detail: null };
+    const capped = { ...RUN, status: "completed", review, fixRounds: { used: 2, max: 2, bySource: { review_loop: 2 }, stop } };
+    apiGet.mockResolvedValue({ run: { ...capped, capWake: { at: 1, told: true } } });
+    const yours = await harness().call("coding_agent_status", { run_id: RUN.id });
+    if (yours.isError) throw new Error("status failed");
+    expect(yours.text).toContain("Not finished yet: it waits for your help");
+    expect(yours.text).not.toMatch(/tell the user it needs them|Relay the summary to the user/);
+    apiGet.mockResolvedValue({ run: capped });
+    const owners = await harness().call("coding_agent_status", { run_id: RUN.id });
+    if (owners.isError) throw new Error("status failed");
+    expect(owners.text).toContain("The box has stopped working on it — tell the user it needs them");
+    expect(owners.text).toContain("Relay the summary to the user");
+  });
+
   it("brings a capped run or team back with the assistant's guidance, or puts it before the owner (TASK-4088)", async () => {
     const asked = { ...RUN, status: "gave_up", source: "owner", fixRounds: { used: 2, max: 2, bySource: {}, stop: { source: "checker", rounds: 2, max: 2, openPoint: "x", taskId: null, at: 1 } }, capWake: { at: 1, told: true } };
     apiGet.mockResolvedValue({ run: asked });

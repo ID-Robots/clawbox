@@ -558,9 +558,9 @@ async function listFolders(): Promise<string[]> {
  *
  * `needs_owner` says what to DO, because that ending is the whole point of the
  * cap: the box has stopped working on the pull request and somebody has to
- * look at it.
+ * look at it. `yours`: the assistant was asked to help first (`capWake`).
  */
-function describeReview(review: ReviewLoop | null | undefined): string | null {
+function describeReview(review: ReviewLoop | null | undefined, yours = false): string | null {
   if (!review) return null;
   const checks = foldReviewChecks(review.checks);
   const counts = checks.total
@@ -578,7 +578,7 @@ function describeReview(review: ReviewLoop | null | undefined): string | null {
     : review.state === "clean"
       ? "It is green and waiting for the user to merge it."
       : review.state === "needs_owner"
-        ? "The box has stopped working on it — tell the user it needs them, and why. Do not start another run for it."
+        ? yours ? "The box has stopped working on it and waits for your help, as said under fix rounds." : "The box has stopped working on it — tell the user it needs them, and why. Do not start another run for it."
         : review.state === "failed"
           ? "The review loop could not run."
           : review.state === "working"
@@ -970,9 +970,10 @@ function describeRun(run: RunPayload, tail: number): string {
   if (acceptance) parts.push(acceptance);
   const proof = describeProofPack(run.proofPack);
   if (proof) parts.push(proof);
-  const review = describeReview(run.review);
+  const yours = !!run.capWake && !!run.fixRounds?.stop;
+  const review = describeReview(run.review, yours);
   if (review) parts.push(review);
-  const fixCap = describeFixCap(run.fixRounds, !!run.capWake);
+  const fixCap = describeFixCap(run.fixRounds, yours);
   if (fixCap) parts.push(redact(fixCap));
   const help = describeHelp(run.helpRounds);
   if (help) parts.push(help);
@@ -1022,7 +1023,7 @@ function describeRun(run: RunPayload, tail: number): string {
       + " Stop it only when the user asks: no further step starts, nothing is reviewed or pushed, and its work stays on its branch, unmerged.",
     );
   } else if (run.status === "completed") {
-    parts.push("Finished. Relay the summary to the user; if it was a code project, call code_project_build to install the result on the desktop.");
+    parts.push(yours ? "Not finished yet: it waits for your help, as said under fix rounds. Do not report it as done or install it." : "Finished. Relay the summary to the user; if it was a code project, call code_project_build to install the result on the desktop.");
   } else if (run.status === "paused") {
     // A pause is not a failure and not a finish, and until the record said
     // WHY, this branch did not exist at all: a run blocked because the box's

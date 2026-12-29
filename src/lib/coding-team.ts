@@ -1109,8 +1109,8 @@ function tellOwnerTeamEnded(board: TeamBoard): void {
 
 // ─── The assistant's help at a team's cap (TASK-4088) ────────────────────────
 
-/** The asks this process sent: their own answer settles them, not the boot's look at what a restart cut off. True once one ended untold with no card written: the sweep tries again. */
-const teamAsksHere = processStore("coding-team:cap-asks", () => new Map<string, boolean>());
+/** The asks this process sent, null until one has ended: their own answer settles them, not the boot's look at what a restart cut off. Ended but not settled — the card or the board could not be written — it is whether the assistant was told, and the sweep settles it again. */
+const teamAsksHere = processStore("coding-team:cap-asks", () => new Map<string, boolean | null>());
 
 /** What a settled team waits for because its rounds ran out — a task at the fix-round cap, tasks rejected after their tries, a pull request still red — or null. */
 function cappedWait(board: TeamBoard): OpenDecisionInput | null {
@@ -1132,7 +1132,7 @@ function cappedTeamDecision(board: TeamBoard, wait: OpenDecisionInput): OpenDeci
   const handedOver = last?.outcome === "owner" && last.at >= (board.finishedAt ?? 0);
   const asked = board.fixCap?.taskId ? [fixCapTask(board)] : board.tasks.filter((t) => t.status === "rejected");
   return withHelp(wait, {
-    rounds: handedOver ? [last] : openHelpRounds(board.helpRounds),
+    rounds: handedOver ? [...openHelpRounds(board.helpRounds!.slice(0, -1)), last] : openHelpRounds(board.helpRounds),
     stillOpen: teamOpenPoints(board).join("; "),
     handedOver,
     nothingToFix: asked.some((t) => saysNothingToFix(t?.result)),
@@ -1150,7 +1150,7 @@ function askAssistantAboutTeam(board: TeamBoard): void {
     supersedeDecisions({ teamId: board.id, reasons: ["teamQuestion"] });
     board.helpRounds = endHelpRound(board.helpRounds, "open");
     board.capWake = { at, told: false };
-    teamAsksHere.set(`${board.id}@${at}`, false);
+    teamAsksHere.set(`${board.id}@${at}`, null);
     saveBoard(board);
   } catch (err) {
     console.error(`[coding-team] could not keep who ${board.id} asks:`, err instanceof Error ? err.message : err);
@@ -1188,13 +1188,14 @@ function settleTeamAsk(id: string, at: number, told: boolean): void {
     if (!board || !wait || board.capWake?.at !== at || board.capWake.told) return;
     const noted = !!board.capWake.owner || ((!told || openHelpRounds(board.helpRounds).length >= HELP_ROUNDS_BEFORE_OWNER) && tellOwnerOfTeamCap(board, wait));
     if (!told && !noted) {
-      teamAsksHere.set(`${id}@${at}`, true);
+      teamAsksHere.set(`${id}@${at}`, false);
       return;
     }
     board.capWake = told ? { at, told, ...(noted ? { owner: true } : {}) } : null;
     saveBoard(board);
     if (!told) tellOwnerTeamEnded(board);
   } catch (err) {
+    teamAsksHere.set(`${id}@${at}`, told);
     console.error(`[coding-team] could not settle who ${id} asks:`, err instanceof Error ? err.message : err);
   }
 }
@@ -1211,8 +1212,8 @@ export function askOwnerAboutTeams(boot = false): void {
     const wake = board.capWake;
     if (!wake || live.has(board.id)) continue;
     if (!wake.told) {
-      const unwritten = teamAsksHere.get(`${board.id}@${wake.at}`);
-      if (boot ? unwritten === undefined : unwritten) settleTeamAsk(board.id, wake.at, false);
+      const ended = teamAsksHere.get(`${board.id}@${wake.at}`);
+      if (boot ? ended === undefined : typeof ended === "boolean") settleTeamAsk(board.id, wake.at, ended ?? false);
       continue;
     }
     const wait = cappedWait(board);
@@ -1250,8 +1251,7 @@ export async function helpTeam(id: string, message: string, ask: boolean): Promi
   const open = teamOpenPoints(board).join("; ");
   if (ask) {
     board.helpRounds = addHelpRound(board.helpRounds, { at: Date.now(), open, guidance: message, outcome: "owner" });
-    supersedeDecisions({ key: wait.key });
-    if (!openDecision(cappedTeamDecision(board, wait))) throw new CodingAgentError("not_ready", "The owner's decision inbox could not be written just now. Try once more in a minute.");
+    if (!openDecision(cappedTeamDecision(board, wait), true)) throw new CodingAgentError("not_ready", "The owner's decision inbox could not be written just now. Try once more in a minute.");
     board.capWake = { ...board.capWake, owner: true };
     saveBoard(board);
     return snapshot(board);

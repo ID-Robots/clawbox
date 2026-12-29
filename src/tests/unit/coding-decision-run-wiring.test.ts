@@ -430,6 +430,17 @@ describe("a review loop that ends waiting on the owner", () => {
     expect(lib.getRun(RUN_ID)?.helpRounds).toMatchObject([{ guidance: "The build needs the lock file.", outcome: "owner" }]);
   });
 
+  it("a help whose fix run did not finish left the change open, not cleared (TASK-4088)", async () => {
+    review.readReviewSnapshot.mockResolvedValue(snap({ checks: [{ name: "build", state: "fail", url: null }] }));
+    await boot({ coding_agent_review_rounds: 3 });
+    installRoundHarness();
+    fs.writeFileSync(path.join(binDir, "claude-ds"), "#!/usr/bin/env bash\nexit 1\n", { mode: 0o755 });
+    askedAtLoopCap("needs_owner");
+    await lib.helpCappedRun(RUN_ID, "The build needs the lock file.");
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review).toMatchObject({ state: "needs_owner", detail: expect.stringContaining("did not finish") }); }, { timeout: 25_000, interval: 50 });
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)).toMatchObject({ status: "completed", fixRounds: { stop: null }, helpRounds: [{ outcome: "open" }] }); });
+  });
+
   it("a help the loop refuses leaves its stop, its count and its record as they were (TASK-4088)", async () => {
     await boot({ coding_agent_review_rounds: 3 });
     askedAtLoopCap("merged");

@@ -2303,6 +2303,36 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
     expect((await entries()).map((e) => e.status)).toEqual(["closed"]);
   });
 
+  it("a hand-over after help that did not clear it says what was tried too, and one that cannot be written leaves the card before it open (TASK-4088)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped("agent");
+    checkerAnswers(3, { c1: "pass", c2: "fail" });
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    expect((await help(id, { message: "Mount /health." })).status).toBe(202);
+    await reaches(id, { status: "gave_up", fixRounds: { stop: { source: "checker" } } });
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    expect((await help(id, { askOwner: true, message: "Is /health still wanted?" })).status).toBe(200);
+    const [card] = await entries();
+    expect(card).toMatchObject({ status: "open", params: { handed: 1 }, tried: ["Mount /health.", "Is /health still wanted?"] });
+
+    // Only the write of a new card fails; closing the old one alone would have gone through.
+    const rename = fs.renameSync;
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (String(to).endsWith("coding-decisions.json") && (JSON.parse(fs.readFileSync(from, "utf-8")) as { status: string }[]).some((e) => e.status === "open")) throw new Error("ENOSPC: no space left on device");
+      rename(from, to);
+    });
+    try {
+      expect((await help(id, { askOwner: true, message: "Or shall it answer 204?" })).ok).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await entries()).map((e) => [e.id, e.status])).toEqual([[card.id, "open"]]);
+    expect(lib.getRun(id)?.helpRounds?.at(-1)?.guidance).toBe("Is /health still wanted?");
+    // Written, it takes that card's place: still one open.
+    expect((await help(id, { askOwner: true, message: "Or shall it answer 204?" })).status).toBe(200);
+    expect((await entries()).filter((e) => e.status === "open")).toEqual([expect.objectContaining({ tried: ["Or shall it answer 204?"] })]);
+  });
+
   it("at the cap the assistant's own question goes to the owner, not one the run asked before, which stays its to answer (TASK-4088)", async () => {
     announceCodingAgent.mockResolvedValue(true);
     const { id } = await capped("agent");

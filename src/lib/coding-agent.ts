@@ -13494,7 +13494,7 @@ function settleReview(
  * chat notice, never instead of them; never throws, and is false only when
  * the entry could not be written.
  */
-function noteReviewDecision(run: CodingRun, state: "clean" | "merged" | "needs_owner" | "failed", reason: ReviewDecisionReason | undefined): boolean {
+function noteReviewDecision(run: CodingRun, state: "clean" | "merged" | "needs_owner" | "failed", reason: ReviewDecisionReason | undefined, replace = false): boolean {
   const review = run.review;
   if (!review || run.team || run.reviewLoopOf) return true;
   if (state === "merged" || state === "failed") {
@@ -13528,7 +13528,7 @@ function noteReviewDecision(run: CodingRun, state: "clean" | "merged" | "needs_o
     reason: asked,
     protectedBase,
   });
-  return openDecision(stop ? withHelp(entry, helpFacts(run, stop)) : entry) !== null;
+  return openDecision(stop ? withHelp(entry, helpFacts(run, stop)) : entry, replace) !== null;
 }
 
 /** What stops `answerReviewDecision` from acting on a run, or null — also what closes an entry nobody can answer (`decisionIsGone`). */
@@ -14088,19 +14088,19 @@ export async function recordFixRound(runId: string, input: { source: FixRoundSou
  * The decision inbox's side of a cap stop no review loop was watching (TASK-3449):
  * a run whose pull request loop already ended asks on its review entry, any
  * other run on a `fixRoundsOut` entry under the same key — one entry per
- * change. A team's run is its team's to ask about (W5). Never throws; false
- * only when the entry could not be written.
+ * change, `replace`d where this one says more. A team's run is its team's to ask
+ * about (W5). Never throws; false only when the entry could not be written.
  */
-function noteFixCapDecision(origin: CodingRun): boolean {
+function noteFixCapDecision(origin: CodingRun, replace = false): boolean {
   const stop = origin.fixRounds?.stop;
   if (!stop || origin.team || origin.reviewLoopOf) return true;
   // By what stopped it: only the loop's own round asks on the loop's entry,
   // whose One more round re-arms the loop. A finish step's or a checker's stop
   // is answered by resuming the run (`fixRoundsOut`), whatever loop it had.
   if (stop.source === "review_loop" && origin.review && origin.review.state !== "merged") {
-    return noteReviewDecision(origin, "needs_owner", "reviewRoundsOut");
+    return noteReviewDecision(origin, "needs_owner", "reviewRoundsOut", replace);
   }
-  return openDecision(withHelp(fixRoundsOutDecision({ runId: origin.id, projectId: origin.projectId, rounds: stop.rounds, max: stop.max }), helpFacts(origin, stop))) !== null;
+  return openDecision(withHelp(fixRoundsOutDecision({ runId: origin.id, projectId: origin.projectId, rounds: stop.rounds, max: stop.max }), helpFacts(origin, stop)), replace) !== null;
 }
 
 /** What the owner's card says of a cap stop beside its counts: the assistant's help, the open point, and whether the run said another round cannot help. */
@@ -14111,7 +14111,7 @@ function helpFacts(run: CodingRun, stop: FixCapStop): Parameters<typeof withHelp
   const lastFix = stop.source === "review_loop" ? loadRuns().find((r) => r.id === run.review?.fixRunId) : undefined;
   return {
     // At a stop, the round at work until then left it open.
-    rounds: handedOver ? [last] : openHelpRounds(endHelpRound(run.helpRounds, "open")),
+    rounds: handedOver ? [...openHelpRounds(run.helpRounds!.slice(0, -1)), last] : openHelpRounds(endHelpRound(run.helpRounds, "open")),
     stillOpen: stop.openPoint,
     handedOver,
     nothingToFix: saysNothingToFix((lastFix ?? run).summary),
@@ -14187,7 +14187,9 @@ const ASSISTANT = "the assistant";
 function helpOutcome(run: CodingRun): HelpRoundOutcome {
   if (run.fixRounds?.stop) return "open";
   if (!isSettled(run.status) || isReviewPending(run.review) || runChainOpen(run.id)) return "working";
-  return run.status === "completed" ? "cleared" : "open";
+  // Its review loop ended waiting on somebody after this help began: a fix run that could not start, or did not finish.
+  const loopStuck = (run.review?.state === "needs_owner" || run.review?.state === "failed") && (run.review.lastPolledAt ?? 0) >= (run.helpRounds?.at(-1)?.at ?? 0);
+  return run.status === "completed" && !loopStuck ? "cleared" : "open";
 }
 
 /**
@@ -14407,8 +14409,7 @@ export function askOwner(runId: string, question = "", due: (a: AssistantAsk) =>
   const before = run.helpRounds;
   run.helpRounds = addHelpRound(before, { at: Date.now(), open: stop.openPoint, guidance: redactForRun(runId, question), outcome: "owner" });
   // One card per change: this one says more than an alert that is already open.
-  supersedeDecisions({ key: reviewDecisionKey(runId), reasons: ["fixRoundsOut", "reviewRoundsOut"] });
-  if (!noteFixCapDecision(run)) {
+  if (!noteFixCapDecision(run, true)) {
     run.helpRounds = before;
     throw unwritten();
   }

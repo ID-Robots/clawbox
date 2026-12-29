@@ -964,6 +964,32 @@ describe("the assistant helps a team its cap stopped (TASK-4088)", () => {
     expect(openEntries()).toEqual([]);
   });
 
+  it("a hand-over after a help that did not clear it says what was tried too, and one that cannot be written leaves the card before it open", async () => {
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = Array.from({ length: 5 }, () => REJECT);
+    const id = await start("Build the site");
+    await askedAgain(id, 1);
+    await team.helpTeam(id, "Put a <title> in the head.", false);
+    await askedAgain(id, 2);
+    await team.helpTeam(id, "Do you want a <title> at all?", true);
+    const [card] = openEntries();
+    expect(card).toMatchObject({ params: { handed: 1 }, tried: ["Put a <title> in the head.", "Do you want a <title> at all?"] });
+    const rename = fs.renameSync;
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (String(to).endsWith("coding-decisions.json") && (JSON.parse(fs.readFileSync(from, "utf8")) as { status: string }[]).some((e) => e.status === "open")) throw new Error("ENOSPC: no space left on device");
+      rename(from, to);
+    });
+    try {
+      await expect(team.helpTeam(id, "Or an <h1>?", true)).rejects.toMatchObject({ kind: "not_ready" });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(openEntries().map((e) => e.id)).toEqual([card.id]);
+    await team.helpTeam(id, "Or an <h1>?", true);
+    expect(openEntries()).toEqual([expect.objectContaining({ tried: ["Or an <h1>?"] })]);
+  });
+
   it("the card recommends the assistant, not another round, when the task said there is nothing to fix", async () => {
     notify.askAssistantInMainChat.mockResolvedValue(false);
     runner.getFixRoundsFor.mockResolvedValue(1);
@@ -1055,6 +1081,36 @@ describe("the assistant helps a team its cap stopped (TASK-4088)", () => {
     team.askOwnerAboutTeams(true);
     expect(openEntries()).toHaveLength(1);
     expect(loadBoard(id)!.capWake ?? null).toBeNull();
+  });
+
+  it("the assistant was told, but the board could not keep it: the next sweep does, and the owner's hour still runs", async () => {
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = [REJECT, REJECT];
+    const rename = fs.renameSync;
+    let refused = 0;
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (/coding-team\/team-\w+\.json$/.test(String(to)) && JSON.parse(fs.readFileSync(from, "utf8")).capWake?.told) {
+        refused++;
+        throw new Error("ENOSPC: no space left on device");
+      }
+      rename(from, to);
+    });
+    const id = await start("Build the site");
+    try {
+      await until(() => refused > 0, "the refused write");
+    } finally {
+      spy.mockRestore();
+    }
+    const { loadBoard } = await import("@/lib/coding-team-board");
+    expect(loadBoard(id)!.capWake).toMatchObject({ told: false });
+    // Told, so no card yet: only the board is put right.
+    team.askOwnerAboutTeams();
+    expect(loadBoard(id)!.capWake).toMatchObject({ told: true });
+    expect(openEntries()).toEqual([]);
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61 * 60_000);
+    try { team.askOwnerAboutTeams(); } finally { now.mockRestore(); }
+    expect(openEntries()).toEqual([expect.objectContaining({ reason: "teamFixRoundsOut", teamId: id })]);
   });
 
   it("a card that could not be written is asked again by the next sweep, not only by a restart", async () => {
