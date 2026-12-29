@@ -373,10 +373,11 @@ describe("a web server restart under a live builder", () => {
     if (!fs.existsSync(secretsFile())) fs.writeFileSync(secretsFile(), "{}");
     const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
     const left = await leftOnDisk(started.id, (r) => r.status === "running" && r.nameAsked === true && turns("builder") === 1);
-    // As an earlier server left it, which had read the first message.
-    const runs = left.runs.map((r) => (r.id === started.id ? { ...r, title: "The shop opens", subtitle: "People can buy", nameAsked: "taken" } : r));
+    // As an earlier server left it, which had read the first message; that message is also the result.
+    const OPENING = "Title: The shop opens\nSubtitle: People can buy\n\nThe basket works.";
+    const runs = left.runs.map((r) => (r.id === started.id ? { ...r, title: "The shop opens", subtitle: "People can buy", nameAsked: OPENING } : r));
     await restart({ ...left, runs }, started.id);
-    await printsThenEnds(started.id, [init("sess-builder"), result("Title: The shop opens\nSubtitle: People can buy\n\nThe basket works.")]);
+    await printsThenEnds(started.id, [init("sess-builder"), result(OPENING)]);
     const done = await settled(started.id);
     expect(done).toMatchObject({ title: "The shop opens", summary: "The basket works." });
     expect(await kept(started.id)).not.toContain("Title:");

@@ -1932,8 +1932,8 @@ export interface CodingRun {
   /** What the run is called where a person reads it, and one line about it (coding-work-name.ts). Model text. Absent: the title is read out of `task`. */
   title?: string;
   subtitle?: string;
-  /** Asked to name itself (`askOwnName`): `true` while it has said nothing yet, "taken" once it did, as its result may repeat the lines (`takeOwnName`). On the record, so a restart of the server in between loses neither. */
-  nameAsked?: true | "taken";
+  /** Asked to name itself (`askOwnName`): `true` while it has said nothing yet, then the start of the message it did it in, as its result may repeat that message (`takeOwnName`). On the record, so a restart of the server in between loses neither. */
+  nameAsked?: true | string;
   /** Absolute working folder. */
   directory: string;
   projectId: string | null;
@@ -5830,7 +5830,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
     id: raw.id,
     task: raw.task,
     ...readWorkName(raw),
-    ...(raw.nameAsked === true || raw.nameAsked === "taken" ? { nameAsked: raw.nameAsked } : {}),
+    ...(raw.nameAsked === true || (typeof raw.nameAsked === "string" && raw.nameAsked) ? { nameAsked: raw.nameAsked } : {}),
     directory: raw.directory,
     projectId: typeof raw.projectId === "string" ? raw.projectId : null,
     source: raw.source === "owner" ? "owner" : "agent",
@@ -10405,12 +10405,14 @@ function pushProgress(run: CodingRun, line: string): void {
 
 /** What a run said, less the two lines it was asked to name itself with (`askOwnName`), which are kept as its name. Only its first words can be that, and its result where it repeats them: any other "Title: …" is its work. A subtitle it was given stays. */
 function takeOwnName(run: CodingRun, text: string): string {
-  if (!run.nameAsked || !text.trim()) return text;
+  const asked = run.nameAsked, said = asked ? redactForRun(run.id, text).trim() : "";
+  if (!asked || !said || (asked !== true && !said.startsWith(asked))) return text;
   const own = ownWorkName(run.id, text);
-  if (run.nameAsked === "taken") return own && own.name.title === run.title ? own.rest : text;
-  delete run.nameAsked;
+  if (asked === true) {
+    delete run.nameAsked;
+    if (own) Object.assign(run, own.name, run.subtitle && { subtitle: run.subtitle }, { nameAsked: said.slice(0, 500) });
+  }
   if (!own) return text;
-  Object.assign(run, own.name, run.subtitle && { subtitle: run.subtitle }, { nameAsked: "taken" });
   return own.rest;
 }
 

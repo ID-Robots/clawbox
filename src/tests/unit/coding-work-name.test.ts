@@ -170,6 +170,14 @@ describe("a run nobody named", () => {
     expect(done).toMatchObject({ title: "Login remembers you", summary: "Title: Ten ways to tie a knot\n\nTake a rope." });
   });
 
+  it("keeps the lines of a later report that has the same title: only its first message is the name", async () => {
+    const report = "Title: Login remembers you\nSubtitle: The report\n\nIt works.";
+    script("Title: Login remembers you\nSubtitle: Nobody types a password\n\nOn it.", report);
+    const done = await ended((await start()).run.id);
+    expect(done).toMatchObject({ title: "Login remembers you", subtitle: "Nobody types a password", summary: report });
+    expect(done.progress.join("\n")).toContain("Subtitle: The report");
+  });
+
   it("is not named by a title it writes later: that one is its work, and stays in its result", async () => {
     script("I will write the post now.", "Title: Ten ways to tie a knot\n\nTake a rope.");
     const done = await ended((await start()).run.id);
