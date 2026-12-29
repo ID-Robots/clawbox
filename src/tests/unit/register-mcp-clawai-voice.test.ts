@@ -26,7 +26,7 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
  * gates on `_clawai_speech_entitled` and has the `elif` that takes its own entry
  * back). `register-mcp.sh` is this repo's Hermes counterpart of that pre-start —
  * `production-server.js` fire-and-forgets it on every web-server boot on
- * hermes|dual — and it already holds `${HERMES_CONFIG}.lock` while it
+ * hermes|dual — and it already holds `${HERMES_CONFIG}.clawbox.lock` while it
  * read-modify-writes the same file, which is why the pair belongs here rather
  * than in a second, unlocked writer.
  *

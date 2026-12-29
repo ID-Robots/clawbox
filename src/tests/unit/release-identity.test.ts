@@ -208,8 +208,8 @@ describe("the release-facing documents follow the release", () => {
     // config/openclaw-target.txt is what install.sh installs; the notes and the
     // docs page must not announce a NEWER core than the pin (a box would be
     // promised a version it never gets). The pin may run ahead of the newest
-    // TAGGED notes on beta. 4.5.0 announces the pin, 2026.12.6, and 4.5.1
-    // keeps it without moving OpenClaw; 4.4.2's notes and What's New section
+    // TAGGED notes on beta. 4.5.0 moved to 2026.12.6 and 4.5.1
+    // kept it; 4.4.2's notes and What's New section
     // stay as they shipped (2026.12.2), as 4.4.1's stay on 2026.11.12.
     const pin = read("config/openclaw-target.txt").trim();
     const asNumbers = (v: string) => v.split(".").map(Number);
@@ -219,11 +219,11 @@ describe("the release-facing documents follow the release", () => {
       return true;
     };
     const notes451 = read(`RELEASE-NOTES-${PACKAGE_VERSION}.md`);
-    expect(notes451).toContain(`OpenClaw stays on ${pin}`);
+    expect(notes451).toContain("OpenClaw stays on 2026.12.6");
     expect(notes451).not.toMatch(/OpenClaw is updated to/);
     const notes450 = read("RELEASE-NOTES-4.5.0.md");
-    expect(notes450).toContain(`OpenClaw is updated to ${pin}`);
-    expect(read("docs-site/whats-new.mdx")).toContain(`OpenClaw is updated to ${pin}`);
+    expect(notes450).toContain("OpenClaw is updated to 2026.12.6");
+    expect(read("docs-site/whats-new.mdx")).toContain("OpenClaw is updated to 2026.12.6");
     const notes442 = read("RELEASE-NOTES-4.4.2.md");
     expect(notes442.split("\n")[0]).toBe("# ClawBox 4.4.2");
     expect(notes442).toContain("OpenClaw is updated to 2026.12.2");

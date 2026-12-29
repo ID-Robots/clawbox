@@ -489,7 +489,7 @@ describe("the wipe on the machine", () => {
     const bgPid = path.join(home, "bg.pid");
     fs.writeFileSync(path.join(home, ".local", "bin", "claude"), `#!/bin/sh\ncd /\nsleep 60 </dev/null >/dev/null 2>&1 &\necho $! > '${bgPid}'\n`, { mode: 0o755 });
     const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home } as unknown as NodeJS.ProcessEnv;
-    const block = remote.envBlock(remote.remoteRunEnv({ credential: { kind: "api_key", secret: "sk-ant-api03-EXAMPLE-ONLY-0123456789" }, model: "claude-sonnet-5-5", effort: "high" }));
+    const block = remote.envBlock(remote.remoteRunEnv({ credential: { kind: "api_key", secret: "sk-ant-api03-EXAMPLE-ONLY-0123456789" }, model: "claude-sonnet-5-5" }));
     // Not the run's: a process working in the checkout without its marker, and another workspace's run.
     const inCheckout = real.spawn("sleep", ["60"], { cwd: path.join(ws, "repo"), detached: true, stdio: "ignore", env });
     const otherRun = real.spawn("sleep", ["60"], { cwd: home, detached: true, stdio: "ignore", env: { ...env, CBM_RUN: "team-abcdefgh-t2-1" } });
@@ -648,7 +648,7 @@ describe("the run's argv on the machine", () => {
   it("keeps every flag of a resumed run — --resume, --max-turns, --effort — and one that comes after the box's tool lists", async () => {
     const { buildRunArgs } = await import("@/lib/coding-agent");
     const { remoteClaudeArgs } = await import("@/lib/coding-machines-remote");
-    const local = buildRunArgs({ resumeSessionId: "0123abcd-sess", maxTurns: 40, effort: "ultracode" });
+    const local = buildRunArgs({ resumeSessionId: "0123abcd-sess", maxTurns: 40, effort: "high" });
     const tail = { allowed: ["Bash(*)"], disallowed: ["Bash(rm -rf /*)"] };
     const flagsOf = (argv: readonly string[]) => argv.filter((a) => a.startsWith("--"));
     // Today's order: the box's lists last. Everything before them goes, the brief with the note, then the machine's lists.
@@ -656,7 +656,7 @@ describe("the run's argv on the machine", () => {
     const cut = local.indexOf("--allowedTools");
     expect(remote.slice(0, cut)).toEqual(local.slice(0, cut).map((a, i) => (local[i - 1] === "--append-system-prompt" ? `${a}\n\nTHE NOTE` : a)));
     expect(remote.slice(cut)).toEqual(["--allowedTools", "Bash(*)", "--disallowedTools", "Bash(rm -rf /*)"]);
-    for (const [flag, value] of [["--resume", "0123abcd-sess"], ["--max-turns", "40"], ["--effort", "ultracode"]]) expect(remote[remote.indexOf(flag) + 1]).toBe(value);
+    for (const [flag, value] of [["--resume", "0123abcd-sess"], ["--max-turns", "40"], ["--effort", "high"]]) expect(remote[remote.indexOf(flag) + 1]).toBe(value);
     // A flag a later order puts after the lists is never dropped with them.
     const later = remoteClaudeArgs([...local, "--fallback-model", "claude-sonnet-5-6"], tail, "THE NOTE");
     expect(flagsOf(later)).toEqual([...flagsOf(remote).filter((f) => f !== "--allowedTools" && f !== "--disallowedTools"), "--fallback-model", "--allowedTools", "--disallowedTools"]);
@@ -676,7 +676,7 @@ describe("the env block on the machine", () => {
     // argument in <>, read from "$@" itself (no /proc needed to see its argv).
     fs.writeFileSync(path.join(home, ".local", "bin", "claude"), "#!/bin/sh\nprintf 'key=%s args=' \"$ANTHROPIC_API_KEY\"\nfor a in \"$@\"; do printf '<%s>' \"$a\"; done\nprintf ' task='\ncat\n", { mode: 0o755 });
     const secret = "sk-ant-api03-EXAMPLE-ONLY-0123456789";
-    const block = remote.envBlock(remote.remoteRunEnv({ credential: { kind: "api_key", secret }, model: "claude-sonnet-5-5", effort: "high" }));
+    const block = remote.envBlock(remote.remoteRunEnv({ credential: { kind: "api_key", secret }, model: "claude-sonnet-5-5" }));
     const out = real.spawnSync("sh", ["-c", remote.RUN_SCRIPT, "clawbox-run", "team-abcdefgh-t1-1", "claude", "-p"], { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home } as unknown as NodeJS.ProcessEnv, input: `${block}the task\n`, encoding: "utf8" });
     expect(out.status).toBe(0);
     // Its argv is exactly the run's arguments — the key is not among them…
@@ -698,7 +698,7 @@ describe("the env block on the machine", () => {
     fs.mkdirSync(path.join(home, ".local", "bin"), { recursive: true });
     fs.writeFileSync(path.join(home, ".local", "bin", "claude"), "#!/bin/sh\nprintf '[%s][%s]' \"$DEPLOY_KEY\" \"$PLAIN\"\n", { mode: 0o755 });
     const pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\\nEXAMPLE\r\nONLY-not-a-key\n-----END OPENSSH PRIVATE KEY-----\n"; // public-hygiene: allow a made-up PEM shape with line ends, not a key
-    const block = remote.envBlock(remote.remoteRunEnv({ credential: { kind: "api_key", secret: "sk-ant-api03-EXAMPLE-ONLY-0123456789" }, model: "claude-sonnet-5-5", effort: "high", pass: { DEPLOY_KEY: pem, PLAIN: "a\\nb c" } }));
+    const block = remote.envBlock(remote.remoteRunEnv({ credential: { kind: "api_key", secret: "sk-ant-api03-EXAMPLE-ONLY-0123456789" }, model: "claude-sonnet-5-5", pass: { DEPLOY_KEY: pem, PLAIN: "a\\nb c" } }));
     // A single-line value goes as it always did.
     expect(block).toContain("PLAIN=a\\nb c\n");
     const out = real.spawnSync("sh", ["-c", remote.RUN_SCRIPT, "clawbox-run", "team-abcdefgh-t1-1", "claude", "-p"], { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home } as unknown as NodeJS.ProcessEnv, input: block, encoding: "utf8" });
@@ -726,7 +726,7 @@ describe("the env block on the machine", () => {
     const exited = (child: typeof earlier) => new Promise<void>((resolve) => child.once("exit", () => resolve()));
     try {
       fs.writeFileSync(path.join(ws, "pid"), `${earlier.pid}\n`);
-      const block = remote.envBlock(remote.remoteRunEnv({ credential: { kind: "api_key", secret: "sk-ant-api03-EXAMPLE-ONLY-0123456789" }, model: "claude-sonnet-5-5", effort: "high" }));
+      const block = remote.envBlock(remote.remoteRunEnv({ credential: { kind: "api_key", secret: "sk-ant-api03-EXAMPLE-ONLY-0123456789" }, model: "claude-sonnet-5-5" }));
       const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home, OLD: String(earlier.pid) } as unknown as NodeJS.ProcessEnv;
       const out = real.spawnSync("sh", ["-c", remote.RUN_SCRIPT, "clawbox-run", "team-abcdefgh-t1-1", "claude", "-p"], { env, input: block, encoding: "utf8" });
       expect(out.status).toBe(0);
@@ -793,6 +793,9 @@ describe("the spawn of a team's run placed on a machine", () => {
     expect(word).toContain("THIS RUN IS ON A CODING MACHINE");
     for (const boxOnly of ["--mcp-config", "--add-dir", "--settings ", process.env.CLAWBOX_ROOT!]) expect(word).not.toContain(boxOnly);
     expect(word).toContain("--allowedTools 'Bash(*)'");
+    // The effort is the flag, never the pin, which would beat the reviewer's own.
+    expect(word).toContain("--effort xhigh");
+    expect(s.stdin[0]).not.toContain("CLAUDE_CODE_EFFORT_LEVEL");
     // The credential: on stdin only.
     expect(s.argv.join(" ")).not.toContain(TOKEN);
     expect(JSON.stringify(s.env)).not.toContain(TOKEN);

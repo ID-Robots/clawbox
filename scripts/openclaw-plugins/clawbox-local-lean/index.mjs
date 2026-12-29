@@ -27,11 +27,11 @@
 // writes it when it installs this plugin. The handler reads the current message
 // only to tell which language it is in.
 
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { codingOffered, codingRunTask, isLeanTurn, promptBuild, turnNote, turnProvider, withTurnNote } from "./local-lean.mjs";
+import { codingOffered, codingRunTask, isLeanTurn, promptBuild, turnNote, turnProvider, withConversation, withTurnNote } from "./local-lean.mjs";
 
 /** The plugin id, which must match `openclaw.plugin.json` and the config key. */
 const PLUGIN_ID = "clawbox-local-lean";
@@ -42,6 +42,21 @@ function currentConfig(api) {
     return api?.runtime?.config?.current?.() ?? api?.config ?? null;
   } catch {
     return api?.config ?? null;
+  }
+}
+
+/** The assistant's MCP bearer, as the MCP server reads it. */
+function mcpToken() {
+  const root = process.env.CLAWBOX_ROOT || "/home/clawbox/clawbox";
+  return (process.env.CLAWBOX_MCP_TOKEN || readFileSync(join(root, "data", ".mcp-token"), "utf8")).trim();
+}
+
+/** A conversation's name with the box's own mark on it, as `call/end` checks it; empty, and so unnamed, without the bearer. */
+function signedConversation(sessionKey) {
+  try {
+    return `${createHmac("sha256", mcpToken()).update(`call_end ${sessionKey}`).digest("hex")} ${sessionKey}`;
+  } catch {
+    return "";
   }
 }
 
@@ -59,8 +74,7 @@ async function codingToolsOffered() {
   if (Date.now() - codingReading.at < CODING_STATUS_TTL_MS) return codingReading.offered;
   let offered = false;
   try {
-    const root = process.env.CLAWBOX_ROOT || "/home/clawbox/clawbox";
-    const token = (process.env.CLAWBOX_MCP_TOKEN || readFileSync(join(root, "data", ".mcp-token"), "utf8")).trim();
+    const token = mcpToken();
     const res = await fetch(`${process.env.CLAWBOX_API_BASE || "http://127.0.0.1:80"}/setup-api/coding-agent/status`, {
       headers: { Authorization: `Bearer ${token}` },
       redirect: "manual",
@@ -134,6 +148,8 @@ const clawboxLocalLeanPlugin = {
     // the lean prompt registered above.
     try {
       api.on("before_tool_call", async (event, ctx) => {
+        const ending = withConversation(event?.toolName, event?.params, ctx?.sessionKey, signedConversation);
+        if (ending) return { params: ending };
         let params = null;
         const call = randomBytes(8).toString("hex");
         try {

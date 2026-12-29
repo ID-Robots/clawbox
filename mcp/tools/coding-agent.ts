@@ -420,7 +420,7 @@ interface RunPayload {
   source: string;
   status: CodingRunStatus;
   /** A QUEUED run's place: since when, and its 1-based position in line. Absent from an older server. */
-  queued?: { at: number; position?: number } | null;
+  queued?: { at: number; position?: number; round?: boolean } | null;
   /** Its pull request's FAILED CI, read (src/lib/coding-ci.ts); absent from an older server and on every other run. */
   ci?: { prNumber: number; checks: string[]; tests: string[]; files: string[]; unread: string[]; attempt: number; fixRunId: string | null } | null;
   /** This run is a Fix CI continuation of `runId`. */
@@ -890,7 +890,7 @@ function describeRun(run: RunPayload, tail: number): string {
     run.status === "draft"
       ? `Run ${run.id}: draft (not started)`
       : run.status === "queued"
-        ? `Run ${run.id}: queued (not started)${run.queued?.position ? ` — number ${run.queued.position} in line for a slot` : ""}. The ClawBox starts it by itself when a running run ends; only the owner can cancel it.`
+        ? `Run ${run.id}: queued (${run.queued?.round ? "its work so far is kept; its next round waits for a free slot" : "not started"})${run.queued?.position ? ` — number ${run.queued.position} in line for a slot` : ""}. The ClawBox starts it by itself when a running run ends; only the owner can cancel it.`
         : `Run ${run.id}: ${run.status} after ${elapsed(run)}`,
   );
   // Said outright: the task text of a review pass is the harness's fixed
@@ -1257,7 +1257,7 @@ function runRow(run: RunPayload): Record<string, unknown> {
     // box runs on more than one ("which of these went to OpenAI?").
     ...(run.provider ? { provider: run.provider } : {}),
     ...(run.model || run.requestedModel ? { model: run.model || run.requestedModel } : {}),
-    elapsed: run.status === "draft" || run.status === "queued" ? "not started" : elapsed(run),
+    elapsed: run.status === "draft" || (run.status === "queued" && !run.queued?.round) ? "not started" : elapsed(run),
     ...(run.status === "queued" && run.queued?.position ? { queue_position: run.queued.position } : {}),
     ...(run.ci ? { ci_failed: `PR #${run.ci.prNumber}: ${run.ci.checks.length || "some"} check(s)${run.ci.tests.length ? `, ${run.ci.tests.length} failing test(s)` : ""}` } : {}),
     ...(run.ci && !run.ci.fixRunId && run.ci.attempt + 1 <= MAX_CI_FIX_ATTEMPTS ? { can_fix_ci: true } : {}),
@@ -2105,7 +2105,7 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
         return text(`Run ${run_id} is a draft that never started, so there is nothing to stop. The owner starts or discards drafts in the Coding Agent app.`);
       }
       if (was && was.status === "queued") {
-        return text(`Run ${run_id} is queued and has not started, so there is nothing to stop. Only the owner can take it out of the queue, in the Coding Agent app; otherwise it starts by itself when a slot frees. Tell the user that.`);
+        return text(`Run ${run_id} is queued ${was.queued?.round ? "for its next round" : "and has not started"}, so there is nothing to stop. Only the owner can take it out of the queue, in the Coding Agent app; otherwise it starts by itself when a slot frees. Tell the user that.`);
       }
       // A run in its finish steps takes the Stop too: no further step starts, and its branch stays unmerged.
       if (was && was.status !== "running" && was.status !== "finishing") {

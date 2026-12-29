@@ -36,6 +36,15 @@
    "expires": "2027-01-15"
   },
   {
+   "harness": "openclaw",
+   "kind": "config",
+   "name": "agents.defaults.compaction.model",
+   "category": "version-guarded",
+   "reason": "OpenClaw before 2026.12.9 only: 2026.12.9 retired the key, its doctor takes it out of an updated box's config, and compaction uses the chat's own model. localCompactionModelArmOps returns nothing on a core it reads as 2026.12.9 or later, and the unset named here runs only while the config still holds the value ClawBox wrote.",
+   "sites": ["src/lib/local-compaction-model.ts:158"],
+   "expires": "2027-01-15"
+  },
+  {
    "harness": "hermes",
    "kind": "event",
    "name": "approval.request",

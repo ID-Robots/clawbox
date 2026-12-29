@@ -144,6 +144,7 @@ describe("the schema each pinned core supports", () => {
     expect(updater.openclawStateSchemaFor("2026.10.9")).toBe(20);
     expect(updater.openclawStateSchemaFor("2026.12.2")).toBe(41);
     expect(updater.openclawStateSchemaFor("2026.12.6")).toBe(42);
+    expect(updater.openclawStateSchemaFor("2026.12.22")).toBe(42);
   });
 
   it("records the agent databases' schema beside it, which moves on its own", () => {
@@ -156,6 +157,7 @@ describe("the schema each pinned core supports", () => {
     expect(updater.openclawAgentSchemaFor("2026.10.9")).toBe(25);
     expect(updater.openclawAgentSchemaFor("2026.12.2")).toBe(43);
     expect(updater.openclawAgentSchemaFor("2026.12.6")).toBe(45);
+    expect(updater.openclawAgentSchemaFor("2026.12.22")).toBe(48);
   });
 
   it("answers null rather than guessing for a version it has not been told about", () => {

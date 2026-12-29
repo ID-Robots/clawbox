@@ -10,6 +10,7 @@ import {
   type CallStartOptions,
   type CallVoice,
 } from "./engine";
+import { userChatLimitSentence } from "@/lib/chat-error-text";
 
 /**
  * GPT-Live through OpenClaw Talk: the gateway opens the session on the owner's
@@ -54,6 +55,7 @@ const words = (value: unknown): string => (typeof value === "string" ? value.tri
 
 /** What a refusal of the gateway, or of the provider behind it, means to the owner. */
 export function liveErrorCode(message: string, status?: number): CallErrorCode {
+  if (userChatLimitSentence(message)) return "chat_limit";
   if (/requires? chatgpt sign-in|chatgpt sign-in (?:is )?required/i.test(message)) return "chatgpt_required";
   // This box's own offer route: the owner has chosen against live calls.
   if (/"(engine_off|cloud_ai_locked)"/.test(message)) return "no_engine";
@@ -134,8 +136,10 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     writes = writes.then(async () => {
       try {
         await gateway.request("talk.client.transcript", params);
-      } catch {
-        onFail();
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "";
+        if (liveErrorCode(message) === "chat_limit") fail("chat_limit", message);
+        else onFail();
       }
     });
   };

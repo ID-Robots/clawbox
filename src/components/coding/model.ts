@@ -9,6 +9,7 @@ import type { ReviewLoop } from "@/lib/coding-review-state";
 import type { FixRounds } from "@/lib/coding-fix-rounds";
 import type { RunMessage } from "@/lib/coding-run-messages";
 import type { ModelRole } from "@/lib/coding-role-models";
+import { runModelId } from "@/lib/coding-model-names";
 import { HARNESS_TEST_PROJECT } from "@/lib/coding-agent-harness-test";
 import { boxNowMs } from "@/lib/box-clock";
 import type { AgentStatus, CodingProviderId, Effort } from "./settings-types";
@@ -31,7 +32,7 @@ export interface Run {
   source: "agent" | "owner";
   status: CodingRunStatus;
   /** A QUEUED run's place: since when, and its 1-based position in line. Absent from an older server. */
-  queued?: { at: number; position?: number } | null;
+  queued?: { at: number; position?: number; round?: boolean } | null;
   /** Its pull request's FAILED CI, read — what the Fix CI card offers from. Absent from an older server. */
   ci?: RunCiView | null;
   startedAt: number;
@@ -307,12 +308,14 @@ export interface GitInfo {
 
 /**
  * Which model or models did the work — what actually ANSWERED, falling back to
- * what the run was started with when the record predates `modelsUsed`. Null
+ * what the run was started with when the record predates `modelsUsed`. The
+ * run's own model apart from the rest: `modelsUsed` is sorted by id, so joined
+ * as it stands a helper's Haiku reads as the model of an Opus run. Null
  * rather than a dash: a caller that has nothing to say says nothing.
  */
-export function runModels(run: Run): string | null {
-  if (run.modelsUsed?.length) return run.modelsUsed.join(" + ");
-  return run.model ?? run.requestedModel ?? null;
+export function runModels(run: Run): { main: string; others: string[] } | null {
+  const main = runModelId(run);
+  return main ? { main, others: (run.modelsUsed ?? []).filter((m) => m !== main) } : null;
 }
 
 /** Compact token counts: 1.3M reads better than 1,317,787 in a list row. */

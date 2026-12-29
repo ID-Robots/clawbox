@@ -86,15 +86,18 @@ describe("effort", () => {
     expect(configSet).not.toHaveBeenCalled();
   });
 
-  it("asks for ultracode with the flag, never through the env pin", () => {
-    // A pinned CLAUDE_CODE_EFFORT_LEVEL blocks the mode ("clear it and
-    // ultracode takes over"), so the wrapper leaves the pin unset for it and
-    // the run passes the flag itself — a resume must keep the effort the run
-    // started with even after the owner changed the setting.
-    const args = buildRunArgs({ effort: "ultracode" });
-    expect(args.slice(args.indexOf("--effort"), args.indexOf("--effort") + 2)).toEqual(["--effort", "ultracode"]);
-    expect(buildRunArgs({ effort: "max" })).not.toContain("--effort");
-    expect(buildRunEnv({ effort: "ultracode" }).CLAUDE_DS_EFFORT).toBe("ultracode");
+  it("asks for every level with the flag, never through the env pin", () => {
+    // A pinned CLAUDE_CODE_EFFORT_LEVEL blocks ultracode ("clear it and
+    // ultracode takes over") and beats a helper's own effort (TASK-3937), so
+    // the run passes the flag itself and the wrapper leaves the pin unset — a
+    // resume must keep the effort the run started with even after the owner
+    // changed the setting.
+    for (const effort of EFFORT_LEVELS) {
+      const args = buildRunArgs({ effort });
+      expect(args.filter((a) => a === "--effort")).toHaveLength(1);
+      expect(args[args.indexOf("--effort") + 1]).toBe(effort);
+      expect(buildRunEnv({ effort }).CLAUDE_DS_EFFORT).toBe(effort);
+    }
   });
 
   it("reaches the wrapper, and the owner's choice outranks an inherited one", () => {
@@ -480,6 +483,25 @@ describe("sub-agent definitions", () => {
     // ...and the reviewer no longer sells itself as the step before "done":
     // whether a run sends it is the brief's call (see headlessBrief).
     expect(lib.SUBAGENT_DEFINITIONS.reviewer.description).not.toMatch(/before reporting a task complete/);
+  });
+
+  it("gives the reviewer the measured prompt at medium effort, and every other helper the run's own level", async () => {
+    // TASK-3937: measured as a set with the short request of leanHelpersBrief.
+    const lib = await import("@/lib/coding-agent");
+    expect(lib.SUBAGENT_DEFINITIONS.reviewer.prompt).toBe(
+      "You give one last, quick review of changes already made. Read only — never edit. Read the named files once, check the named risks, then answer: do not trace every path or prove that correct code is correct. Report at most five defects, the most serious first, each with a file, a line and what goes wrong in one or two sentences. If nothing is wrong, say so in one line and stop.",
+    );
+    // The others are told the level: on another model than the run's, a helper
+    // does not inherit --effort. Ultracode was never pinned, so nothing is said.
+    for (const provider of ["anthropic", "clawbox-ai"] as const) {
+      for (const effort of lib.EFFORT_LEVELS) {
+        const args = lib.buildRunArgs({ provider, effort, run: { id: "run-k3x9q2ab", directory: "/tmp/x" } });
+        const agents = JSON.parse(args[args.indexOf("--agents") + 1]) as Record<string, { effort?: string }>;
+        for (const [name, def] of Object.entries(agents)) {
+          expect(def.effort, `${name} of a run at ${effort}`).toBe(name === "reviewer" ? "medium" : effort === "ultracode" ? undefined : effort);
+        }
+      }
+    }
   });
 
   it("shadows the workflow's default agent with a flash reader", async () => {

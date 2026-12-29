@@ -37,8 +37,8 @@ function catalogue(n: number) {
     skills: Array.from({ length: n }, (_, i) => ({
       name: `skill-${String(i).padStart(6, "0")}`,
       description: `skill ${i}`,
-      source: "clawhub",
-      identifier: `clawhub/skill-${String(i).padStart(6, "0")}`,
+      source: "lobehub",
+      identifier: `lobehub/skill-${String(i).padStart(6, "0")}`,
       trust_level: "community",
       tags: [],
       extra: {},
@@ -61,7 +61,7 @@ describe("browse paging (TASK-452)", () => {
     expect(body.page).toBe(1001);
     expect(body.skills).toHaveLength(24);
     // And it is genuinely deep in the list, not page 1 under another number.
-    expect((body.skills as unknown as { id: string }[])[0].id).toBe("clawhub/skill-024000");
+    expect((body.skills as unknown as { id: string }[])[0].id).toBe("lobehub/skill-024000");
   });
 
   it("never advertises a page it would then reject", async () => {
