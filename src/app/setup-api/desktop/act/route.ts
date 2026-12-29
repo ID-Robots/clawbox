@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { readJsonObject } from "@/lib/bounded-json";
 import { readCommand, type ActAnswer } from "@/lib/desktop-command";
-import { DESKTOP_TOOL, whoAsks } from "@/lib/desktop-asker";
+import { askedIn, DESKTOP_TOOL, whoAsks } from "@/lib/desktop-asker";
 import { askDesktop } from "@/lib/desktop-line";
 import { verifyAssistantMcpBearer } from "@/lib/mcp-token";
 
@@ -11,15 +11,18 @@ const NO_STORE = { "Cache-Control": "no-store" };
 const MAX_BODY_BYTES = 8 * 1024;
 
 const UNHEARD = {
-  no_desktop: "No ClawBox desktop of this user is open right now, so nothing was moved.",
-  in_background: "The ClawBox desktop is open only in a browser tab in the background, so nothing was moved.",
-  no_answer: "The desktop did not answer in time, so whether it changed is not known.",
+  no_desktop: ["no_desktop", "No ClawBox desktop of this user is open right now, so nothing was moved."],
+  closed: ["no_desktop", "The ClawBox desktop this chat or call was on has been closed, so nothing was moved."],
+  which_desktop: ["whose_desktop", "Chats on several desktops of this user are asking at once, and it cannot be told which of them this is about, so nothing was moved."],
+  in_background: ["in_background", "The ClawBox desktop this is about is in a browser tab in the background, so nothing was moved."],
+  no_answer: ["no_answer", "The desktop did not answer in time, so whether it changed is not known."],
 } as const;
 
 /**
  * POST /setup-api/desktop/act {action, target?, place?, size?, monitor?, state?, inside?, conversation?}
- * → what the desktop its user touched last did about it, in that page's own
- * words (src/lib/desktop-hands.ts), or why no desktop did. Always 200 for an
+ * → what the desktop the chat or call is on did about it, or the one its user
+ * touched last when that is not known (a channel, a schedule), in that page's
+ * own words (src/lib/desktop-hands.ts), or why no desktop did. Always 200 for an
  * answer: a refusal is one. `conversation` is the box's own mark of who asks
  * (`whoAsks`), never the model's word.
  *
@@ -40,7 +43,10 @@ export async function POST(request: Request) {
   if (!asker) {
     return answer({ ok: false, code: "whose_desktop", message: "Several people are talking to this ClawBox, or were a moment ago, and it cannot tell whose desktop this is about, so nothing was moved." });
   }
-  const asked = await askDesktop(asker.user, command);
-  if (!asked.heard) return answer({ ok: false, code: asked.reason, message: UNHEARD[asked.reason] });
+  const asked = await askDesktop(asker.user, command, await askedIn(read.body.conversation, authorization ?? "", DESKTOP_TOOL));
+  if (!asked.heard) {
+    const [code, message] = UNHEARD[asked.reason];
+    return answer({ ok: false, code, message });
+  }
   return answer({ ...asked.result, desktop: asked.desktop.name, others: asked.others.map((other) => other.name) });
 }

@@ -332,11 +332,15 @@ export function withTurnNote(toolName, params, call) {
   return { ...params, [TURN_NOTE_PARAM]: call, ...(nested ? { args: { ...params.args, [TURN_NOTE_PARAM]: call } } : {}) };
 }
 
-/** The tools about voice calls, those that reach the asker's own desktop (TASK-4107) and those of a connected account (TASK-4097, TASK-4098), as the ClawBox MCP server names them. The last with its prefix: an MCP server the owner added may name its own tools `slack_…` too, and gets no conversation of ours. */
-const PERSON_TOOL = /(?:^|__)(?:call_(?:end|ring|state)|ui_open_app|ui_desktop_(?:state|arrange)|clawdle_open|prime_radiant_window(?:_look)?|clawbox__(?:microsoft|slack)_[a-z_]+)$/;
+/** The tools about voice calls, those that reach the asker's own desktop (TASK-4107) and those of a connected account (TASK-4097, TASK-4098), as the ClawBox MCP server names them. The last two with its prefix: an MCP server the owner added may name its own tools `slack_…` or `ui_open_app` too, and gets no conversation of ours. */
+const PERSON_TOOL = /(?:^|__)(?:call_(?:end|ring|state)|clawbox__(?:ui_open_app|ui_desktop_(?:state|arrange)|clawdle_open|prime_radiant_window(?:_look)?|(?:microsoft|slack)_[a-z_]+))$/;
+const DESKTOP_TOOL = /(?:^|__)clawbox__(?:ui_|clawdle_|prime_radiant_)[a-z_]+$/;
 const ACCOUNT_TOOL = /(?:^|__)clawbox__(?:microsoft|slack)_[a-z_]+$/;
 
 const CHANNEL_CONVERSATION = /^agent:[^:]+:[^:]+:(?:[^:]+:)?(?:direct|group|channel):/i;
+
+/** The channel a message came in by (`telegram:1002`), empty when not known; on the desktop it is `webchat`, or the conversation's own name. */
+const channelOf = (requester, channelId) => requester?.channel ?? String(channelId ?? "").replace(/^agent:.*/i, "").split(":")[0];
 
 /**
  * Somebody in a channel (Telegram, Discord, …) whom OpenClaw does not know as
@@ -346,8 +350,7 @@ const CHANNEL_CONVERSATION = /^agent:[^:]+:[^:]+:(?:[^:]+:)?(?:direct|group|chan
  * desktop is `webchat`; a schedule or a sub-agent is no conversation.
  */
 export function isGuest(requester, sessionKey, channelId) {
-  // `telegram:1002` in a channel; on the desktop it is the conversation's own name.
-  const channel = requester?.channel ?? String(channelId ?? "").replace(/^agent:.*/i, "").split(":")[0];
+  const channel = channelOf(requester, channelId);
   if (channel === "webchat" || requester?.senderIsOwner === true) return false;
   return Boolean(requester?.senderId) || CHANNEL_CONVERSATION.test(String(sessionKey)) || (channel !== "" && /^agent:[^:]+:[^:]+$/.test(String(sessionKey)));
 }
@@ -363,7 +366,10 @@ export function withConversation(toolName, params, sessionKey, sign, requester, 
   if (!PERSON_TOOL.test(String(toolName)) && !PERSON_TOOL.test(String(call.id))) return null;
   // The conversation does not tell a guest from the owner (a group, or all direct messages in one), so a connected account is told "guest" instead (`ownerAsks`).
   const guest = isGuest(requester, sessionKey, channelId) && (ACCOUNT_TOOL.test(String(toolName)) || ACCOUNT_TOOL.test(String(call.id)));
-  const conversation = guest ? sign("guest") : typeof sessionKey === "string" && sessionKey ? sign(sessionKey) : "";
+  // A channel's message can be in the main conversation, which a desktop's chat shows as well: named with its channel, it is not taken for one from that desktop (`askedIn`).
+  const channel = DESKTOP_TOOL.test(String(toolName)) || DESKTOP_TOOL.test(String(call.id)) ? channelOf(requester, channelId) : "";
+  const from = channel && channel !== "webchat" ? ` ${channel}` : "";
+  const conversation = guest ? sign("guest") : typeof sessionKey === "string" && sessionKey ? sign(sessionKey + from) : "";
   const nested = call.args && typeof call.args === "object" && !Array.isArray(call.args);
   return { ...call, conversation, ...(nested ? { args: { ...call.args, conversation } } : {}) };
 }

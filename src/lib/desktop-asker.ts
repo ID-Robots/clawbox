@@ -15,7 +15,7 @@
  * call it over at once, while a tool call it had made can still arrive.
  */
 
-import { hermesCaller, personOf, provenConversation } from "@/lib/call/asker";
+import { hermesCaller, hermesCalling, personOf, provenConversation } from "@/lib/call/asker";
 import { chatKeyUser } from "@/lib/chat-scope";
 import { getKnown } from "@/lib/config-store";
 import { getActiveHarness } from "@/lib/harness";
@@ -66,5 +66,27 @@ export async function whoAsks(named?: unknown, authorization = "", tool?: RegExp
   } catch (err) {
     console.warn("[desktop] cannot tell whose turn is running:", err instanceof Error ? err.message : err);
     return null;
+  }
+}
+
+/**
+ * The conversation a tool call comes from, for the desktop that one is on: on
+ * OpenClaw the one the plugin named, on Hermes each whose turn has such a tool
+ * out, or the only one that has a turn when Hermes does not say. None: a
+ * channel or a job asks, or it cannot be told.
+ */
+export async function askedIn(named: unknown, authorization: string, tool: RegExp): Promise<string[]> {
+  try {
+    const conversation = provenConversation(named, authorization);
+    if (conversation) return [conversation];
+    if ((await getActiveHarness()) !== "hermes") return [];
+    const calling = await hermesCalling(tool);
+    if (calling.length > 0) return calling;
+    const { liveTurnKeys } = await import("@/lib/harness/hermes-live-turn");
+    const running = [...new Set(liveTurnKeys().map((turn) => turn.sessionKey))];
+    return running.length === 1 ? running : [];
+  } catch (err) {
+    console.warn("[desktop] cannot tell which chat asks:", err instanceof Error ? err.message : err);
+    return [];
   }
 }

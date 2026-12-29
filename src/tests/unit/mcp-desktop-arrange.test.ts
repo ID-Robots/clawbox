@@ -126,7 +126,7 @@ describe("what the tools say", () => {
   it("names the desktop that moved when several are open", async () => {
     answers(did("Files is closed.", { others: ["Safari on iPhone", "Firefox on Windows"] }));
     await expect(tools().call("ui_desktop_arrange", { action: "window_close", target: "files" })).resolves.toMatchObject({
-      text: "Files is closed. This was on Chrome on Linux, the desktop used last. Also open: Safari on iPhone, Firefox on Windows.",
+      text: "Files is closed. This was on Chrome on Linux. Also open: Safari on iPhone, Firefox on Windows.",
     });
   });
 

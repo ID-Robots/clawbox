@@ -2,7 +2,7 @@
 //
 // `pushUiAction` (mcp/tools/desktop.ts) drops an action where every open
 // desktop picks it up, and nobody hears what became of it. This asks the one
-// desktop its user touched last, through POST /setup-api/desktop/act, and the
+// desktop the chat or call is on (the one touched last when that is not known), through POST /setup-api/desktop/act, and the
 // answer is that page's own word (src/lib/desktop-line.ts, desktop-hands.ts).
 
 import { apiPost } from "./api";
@@ -57,10 +57,10 @@ export async function askDesktop(command: DesktopCommand, conversation?: string)
   if (!answer.ok) {
     const [code, said] = REFUSED[answer.code] ?? REFUSED.not_possible;
     const next = answer.code === "not_found" && isRadiantAction(command.action) ? NO_SUCH_PAGE : said;
-    const others = "others" in answer && answer.others.length > 0 ? ` That was on ${answer.desktop}, the desktop used last; also open: ${answer.others.join(", ")}.` : "";
+    const others = "others" in answer && answer.others.length > 0 ? ` That was on ${answer.desktop}; also open: ${answer.others.join(", ")}.` : "";
     throw new ToolError(code, answer.message + others, next);
   }
-  const which = answer.others.length > 0 ? ` This was on ${answer.desktop}, the desktop used last. Also open: ${answer.others.join(", ")}.` : "";
+  const which = answer.others.length > 0 ? ` This was on ${answer.desktop}. Also open: ${answer.others.join(", ")}.` : "";
   return { said: answer.did + which, look: answer.look, radiant: answer.radiant, desktop: answer.desktop, others: answer.others };
 }
 

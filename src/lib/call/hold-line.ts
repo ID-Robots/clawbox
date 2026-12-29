@@ -1,8 +1,11 @@
 /**
  * The page's half of `open-calls.ts`: while its call is up it keeps one request
  * open at the box, which answers it at once when the assistant was asked to end
- * the call. A request that fails is asked again and never ends a call.
+ * the call. A request that fails is asked again and never ends a call. It says
+ * which desktop the call is on, so that what is asked for in it moves that one.
  */
+
+import { thisDesktop } from "../this-desktop";
 
 const LIVE_PATH = "/setup-api/call/live";
 /** After a failure, and never sooner than this after an answer that came back at once. */
@@ -24,8 +27,9 @@ export function holdCallLine(call: { callId: string; sessionKey: string }, onEnd
   void (async () => {
     while (!over.signal.aborted) {
       const askedAt = Date.now();
+      const desk = thisDesktop();
       try {
-        const res = await fetch(`${LIVE_PATH}?${new URLSearchParams(call)}`, { cache: "no-store", signal: over.signal });
+        const res = await fetch(`${LIVE_PATH}?${new URLSearchParams({ ...call, ...(desk ? { desk } : {}) })}`, { cache: "no-store", signal: over.signal });
         const said = res.ok ? ((await res.json()) as { end?: unknown }) : null;
         if (over.signal.aborted) return;
         if (said?.end === true) {

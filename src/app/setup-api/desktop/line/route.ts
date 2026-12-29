@@ -1,14 +1,15 @@
 import { NextResponse } from "next/server";
 import { readJsonObject } from "@/lib/bounded-json";
-import type { DesktopResult } from "@/lib/desktop-command";
-import { holdLine } from "@/lib/desktop-line";
+import { DESK_ID_RE, type DesktopResult } from "@/lib/desktop-command";
+import { holdLine, spokenOn } from "@/lib/desktop-line";
 import { personSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 export const dynamic = "force-dynamic";
 
 const NO_STORE = { "Cache-Control": "no-store" };
-const DESK_ID_RE = /^[\w-]{8,64}$/;
+/** The gateway's own bound. */
+const SESSION_KEY_MAX = 512;
 /** A desktop's own description of itself is a few KiB. */
 const MAX_BODY_BYTES = 128 * 1024;
 
@@ -28,6 +29,9 @@ function readDone(raw: unknown): { id: string; result: DesktopResult } | undefin
  * for something (`{id, command}`) or for 20 seconds (`{}`: ask again). `done` is
  * what became of the command before. See src/lib/desktop-line.ts.
  *
+ * POST /setup-api/desktop/line {desk, spoke} → a page's word that it is about
+ * to send a turn in the conversation `spoke`; `desk` null when it is no desktop.
+ *
  * A person's page alone: the user is the session's, never the request's, and
  * the assistant's bearer is no desktop.
  */
@@ -37,10 +41,15 @@ export async function POST(request: Request) {
   if (!isSameOriginRequest(request)) return NextResponse.json({ error: "Cross-origin request refused.", code: "cross_origin" }, { status: 403, headers: NO_STORE });
   const read = await readJsonObject(request, MAX_BODY_BYTES);
   const body = read.ok ? read.body : null;
+  const user = who.isOwner ? null : who.username;
+  if (typeof body?.spoke === "string" && body.spoke.length <= SESSION_KEY_MAX) {
+    spokenOn(user, body.spoke, typeof body.desk === "string" && DESK_ID_RE.test(body.desk) ? body.desk : null);
+    return NextResponse.json({}, { headers: NO_STORE });
+  }
   if (!body || typeof body.desk !== "string" || !DESK_ID_RE.test(body.desk)) {
     return NextResponse.json({ error: "Invalid desktop.", code: "bad_request" }, { status: 400, headers: NO_STORE });
   }
-  const handed = await holdLine(who.isOwner ? null : who.username, {
+  const handed = await holdLine(user, {
     desk: body.desk,
     name: typeof body.name === "string" ? body.name.slice(0, 80) : "",
     phone: body.phone === true,

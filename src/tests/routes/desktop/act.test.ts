@@ -23,7 +23,7 @@ vi.mock("@/lib/owner-session", () => ({ personSession: async () => h.person }));
 vi.mock("@/lib/mcp-token", () => ({ verifyAssistantMcpBearer: (header: string | null) => header === "Bearer test-assistant" }));
 vi.mock("@/lib/config-store", async (original) => ({ ...(await original<typeof import("@/lib/config-store")>()), getKnown: async () => h.users }));
 vi.mock("@/lib/owner-username", () => ({ ownerUsername: () => "clawbox" }));
-vi.mock("@/lib/org-mode-server", () => ({ readOrgMode: async () => h.org }));
+vi.mock("@/lib/org-mode-server", () => ({ readOrgMode: async () => h.org, readOrgModeStrict: async () => false }));
 vi.mock("@/lib/harness", () => ({ getActiveHarness: async () => h.harness }));
 vi.mock("@/lib/harness/hermes-live-turn", () => ({ liveTurnKeys: () => h.turns.map((sessionKey) => ({ sessionKey })), stoppedTurnKeys: () => h.stopped, turnsCalling: () => (h.calling.length > 1 ? h.calling.shift() : h.calling[0]) }));
 vi.mock("@/lib/openclaw-gateway-ws", () => ({
@@ -36,6 +36,7 @@ vi.mock("@/lib/openclaw-gateway-ws", () => ({
 
 const { POST: line } = await import("@/app/setup-api/desktop/line/route");
 const { POST: act } = await import("@/app/setup-api/desktop/act/route");
+const { GET: live } = await import("@/app/setup-api/call/live/route");
 
 const post = (path: string, body: unknown, headers: Record<string, string> = {}, signal?: AbortSignal) =>
   new Request(`http://clawbox.local/setup-api/desktop/${path}`, {
@@ -68,6 +69,18 @@ function desktop(who: typeof OWNER, desk: string, idleMs = 0) {
   })();
   return state;
 }
+/** A page's word that `who` sends a turn in `key` from that desktop; null: from a page that is none. */
+const says = async (who: typeof OWNER, key: string, desk: string | null) => {
+  h.person = who;
+  expect((await line(post("line", { desk, spoke: key }))).status).toBe(200);
+};
+/** A page of `who` that has a call up in `key`, on that desktop. */
+const calls = (who: typeof OWNER, key: string, desk: string) => {
+  const gone = new AbortController();
+  h.person = who;
+  void live(new Request(`http://clawbox.local/setup-api/call/live?${new URLSearchParams({ callId: `call-${desk}`, sessionKey: key, desk })}`, { headers: { host: "clawbox.local" }, signal: gone.signal }));
+  return { leave: () => gone.abort() };
+};
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 let open: { leave: () => void }[] = [];
@@ -178,6 +191,99 @@ describe("whose desktop moves", () => {
     expect(await (await asks({ action: "chat_open", conversation: marked(conversation) })).json()).toMatchObject({ ok: true, did: `${asker.username}: chat_open` });
     await settle();
     expect([kiosk.moved, own.moved, ivan.moved]).toEqual(asker === OWNER ? [1, 0, 0] : [0, 0, 1]);
+  });
+
+  // The owner's rule: "several desktops open = only that one", the one he talks from.
+  describe.each([
+    ["openclaw", "agent:main:main"],
+    ["hermes", "desktop"],
+  ])("on %s, one person with two desktops open", (harness, key) => {
+    let laptop: ReturnType<typeof desktop>, monitor: ReturnType<typeof desktop>;
+    /** A command from the turn that runs in `from`. */
+    const command = async (action: string, from = key) => {
+      h.turns = harness === "hermes" ? [from] : [];
+      h.calling = [harness === "hermes" ? [from] : []];
+      return (await asks({ action, target: action === "open_tab" ? "map" : undefined, ...(harness === "openclaw" ? { conversation: marked(from) } : {}) })).json();
+    };
+    const moved = async () => { await settle(); return [laptop.moved, monitor.moved]; };
+    beforeEach(async () => {
+      h.harness = harness;
+      // The monitor was touched a second ago, the laptop ten minutes ago.
+      open.push(laptop = desktop(OWNER, "desk-laptop", 600_000), monitor = desktop(OWNER, "desk-monitor", 1_000));
+      await settle();
+    });
+
+    it("moves the one the chat is on, though the other was touched later", async () => {
+      await says(OWNER, key, "desk-laptop");
+      expect(await command("open_tab")).toMatchObject({ ok: true, did: "clawbox: open_tab" });
+      expect(await moved()).toEqual([1, 0]);
+      // Another chat of the same person, on the other desktop, moves that one.
+      await says(OWNER, `${key}-two`, "desk-monitor");
+      expect(await command("open_tab", `${key}-two`)).toMatchObject({ ok: true });
+      expect(await command("open_tab")).toMatchObject({ ok: true });
+      expect(await moved()).toEqual([2, 1]);
+      // The same chat, now written in on the other desktop.
+      await says(OWNER, key, "desk-monitor");
+      expect(await command("open_tab")).toMatchObject({ ok: true });
+      expect(await moved()).toEqual([2, 2]);
+    });
+
+    it("moves the one the live call is on, though the other was touched later", async () => {
+      open.push(calls(OWNER, key, "desk-laptop"));
+      await settle();
+      expect(await command("open_tab")).toMatchObject({ ok: true, did: "clawbox: open_tab" });
+      expect(await moved()).toEqual([1, 0]);
+    });
+
+    it("moves nothing when that one was closed or went to the background, and says so", async () => {
+      await says(OWNER, key, "desk-away-now");
+      expect(await command("open_tab")).toEqual({ ok: false, code: "no_desktop", message: "The ClawBox desktop this chat or call was on has been closed, so nothing was moved." });
+      h.person = OWNER;
+      await line(post("line", { desk: "desk-away-now", hidden: true }));
+      expect(await command("open_tab")).toMatchObject({ ok: false, code: "in_background", message: expect.stringContaining("nothing was moved") });
+      expect(await moved()).toEqual([0, 0]);
+    });
+
+    it("moves the one used last when it is not known where it was said: a channel, or a chat on a page that is no desktop", async () => {
+      await says(OWNER, key, "desk-laptop");
+      const channel = harness === "openclaw" ? `${key} telegram` : "";
+      expect(await (channel ? command("open_tab", channel) : (async () => { h.turns = []; h.calling = [[]]; return (await asks({ action: "open_tab", target: "map" })).json(); })())).toMatchObject({ ok: true });
+      expect(await moved()).toEqual([0, 1]);
+      await says(OWNER, key, null);
+      expect(await command("open_tab")).toMatchObject({ ok: true });
+      expect(await moved()).toEqual([0, 2]);
+    });
+  });
+
+  it("on hermes, takes the one turn that runs for the asking one when Hermes does not say, and moves nothing when chats on two desktops ask", async () => {
+    h.harness = "hermes";
+    const [laptop, monitor] = [desktop(OWNER, "desk-laptop", 600_000), desktop(OWNER, "desk-monitor", 1_000)];
+    open.push(laptop, monitor);
+    await settle();
+    await says(OWNER, "desktop", "desk-laptop");
+    await says(OWNER, "desktop-two", "desk-monitor");
+    h.turns = ["desktop"];
+    expect(await (await asks({ action: "menu_open" })).json()).toMatchObject({ ok: true });
+    h.turns = ["desktop", "desktop-two"];
+    h.calling = [["desktop", "desktop-two"]];
+    expect(await (await asks({ action: "menu_open" })).json()).toMatchObject({ ok: false, code: "whose_desktop", message: expect.stringContaining("nothing was moved") });
+    await settle();
+    expect([laptop.moved, monitor.moved]).toEqual([1, 0]);
+  });
+
+  it("takes nobody's word on another person's conversation", async () => {
+    h.users = { value: [user("ivan")], known: true };
+    const [laptop, monitor, ivan] = [desktop(OWNER, "desk-laptop", 600_000), desktop(OWNER, "desk-monitor", 1_000), desktop(IVAN, "desk-ivan")];
+    open.push(laptop, monitor, ivan);
+    await settle();
+    await says(OWNER, "agent:main:main", "desk-laptop");
+    await says(IVAN, "agent:main:main", "desk-monitor");
+    expect(await (await asks({ action: "menu_open", conversation: marked("agent:main:main") })).json()).toMatchObject({ did: "clawbox: menu_open" });
+    // Nor is another person's desktop his to be moved by a claim to it.
+    await says(OWNER, "agent:main:main", "desk-ivan");
+    expect(await (await asks({ action: "menu_open", conversation: marked("agent:main:main") })).json()).toMatchObject({ ok: false, code: "no_desktop" });
+    await settle();
+    expect([laptop.moved, monitor.moved, ivan.moved]).toEqual([1, 0, 0]);
   });
 
   it("believes no name without the box's mark, and none that does not say who asks", async () => {

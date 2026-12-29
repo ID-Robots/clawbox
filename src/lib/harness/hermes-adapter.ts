@@ -8,6 +8,7 @@ import { TRIAL_AI_CAP_TEXT, trialAiCapText } from "@/lib/clawai-allowance";
 import { HERMES_AUTO_PROVIDER, hermesProviderLabel } from "@/lib/hermes-providers";
 import { confirmSessionStillValid, SESSION_PROBE_TIMEOUT_MS, SESSION_PROBE_URL } from "@/lib/session-expiry";
 import { CUT_OFF_REPLY, reconnectDelayMs, watchForReturn } from "@/lib/chat-reconnect";
+import { saySpokenHere } from "@/lib/this-desktop";
 import { transcriptKeyIsSafe } from "./transcript-key";
 import {
   asHarnessError,
@@ -564,6 +565,7 @@ export class HermesAdapter implements HarnessAdapter {
     // opens another tab): the role is then read for the conversation it names.
     const { devicePairing, modelsReady, ...shown } = this.context(req.sessionKey);
     const ctx = { devicePairing, modelsReady, ...(req.sessionKey === undefined || !req.role ? shown : { sessionKey: req.sessionKey, ...req.role }) };
+    saySpokenHere(ctx.sessionKey);
     const typed = req.attachments.length === 0 && !req.callerSpeaks ? typedResetCommand(req.text) : null;
     if (!typed?.tail) return (await this.postTurn(ctx, req, onEvent)).result;
     const started = await this.postTurn(ctx, req);

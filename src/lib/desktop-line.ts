@@ -9,7 +9,8 @@
  * seconds later, and nobody hears what became of it.
  *
  * Every desktop is held under the person signed in to it (`null`: the owner),
- * and `askDesktop` looks among one person's only.
+ * and `askDesktop` looks among one person's only: the one their chat or call is
+ * on (`spokenOn`), or the one used last when that is not known.
  *
  * In memory only: a restarted web server has no open request either.
  */
@@ -27,6 +28,8 @@ export const HIDDEN_GRACE_MS = 75_000;
 export const ANSWER_WAIT_MS = 9_000;
 /** Of one person: a few screens; more is a page gone wrong. */
 const MAX_DESKS = 24;
+/** Conversations whose desktop is remembered; the one spoken in longest ago goes first. */
+const MAX_SPOKEN = 500;
 
 export interface LineHello extends DesktopSeen {
   desk: string;
@@ -61,14 +64,26 @@ interface Desk extends DesktopSeen {
 }
 
 const key: unique symbol = Symbol.for("clawbox.desktop-line");
-const runtime = globalThis as typeof globalThis & { [key]?: { desks: Map<string, Desk> } };
-// One book for every route's bundle of this module.
-const book = runtime[key] ??= { desks: new Map() };
+const runtime = globalThis as typeof globalThis & { [key]?: { desks: Map<string, Desk>; spoken: Map<string, string> } };
+// One book for every route's bundle of this module. `spoken`: the desktop each conversation was last spoken in on.
+const book = runtime[key] ??= { desks: new Map(), spoken: new Map() };
 
 /** Test seam. */
 export function resetDesktopLines(): void {
   for (const desk of book.desks.values()) desk.hand?.(null);
   book.desks.clear();
+  book.spoken.clear();
+}
+
+/** Under the person who says it: nobody's word is one on another's conversation. */
+const spokenKey = (user: string | null, conversation: string) => JSON.stringify([user, conversation.trim().toLowerCase()]);
+
+/** A page's word that a turn, or a call, in this conversation comes from it. `desk` null: a page that is no desktop, so which one is meant is not known. */
+export function spokenOn(user: string | null, conversation: string, desk: string | null): void {
+  const at = spokenKey(user, conversation);
+  book.spoken.delete(at);
+  if (desk) book.spoken.set(at, desk);
+  if (book.spoken.size > MAX_SPOKEN) book.spoken.delete(book.spoken.keys().next().value!);
 }
 
 function isOpen(desk: Desk): boolean {
@@ -131,15 +146,26 @@ export function holdLine(user: string | null, hello: LineHello, signal: AbortSig
 
 export type AskAnswer =
   | { heard: true; result: DesktopResult; desktop: DesktopSeen; others: DesktopSeen[] }
-  | { heard: false; reason: "no_desktop" | "in_background" | "no_answer" };
+  | { heard: false; reason: "no_desktop" | "closed" | "which_desktop" | "in_background" | "no_answer" };
 
 const seen = (desk: Desk): DesktopSeen => ({ name: desk.name, phone: desk.phone });
 
-/** Ask the desktop this person used last, and wait for its word. */
-export async function askDesktop(user: string | null, command: DesktopCommand, waitMs = ANSWER_WAIT_MS): Promise<AskAnswer> {
+/**
+ * Ask the desktop that `asking`, the conversation this comes from, is on, and
+ * wait for its word: that one or none. Of a conversation no desktop is known
+ * for (a channel's, a schedule's) the one this person used last is asked. More
+ * than one in `asking`: it is one of them, and which is not known.
+ */
+export async function askDesktop(user: string | null, command: DesktopCommand, asking: readonly string[] = [], waitMs = ANSWER_WAIT_MS): Promise<AskAnswer> {
   const theirs = openDesks().filter((desk) => desk.user === user);
-  const [desk, ...others] = theirs.filter((one) => !one.hidden).sort((a, b) => b.usedAt - a.usedAt);
-  if (!desk) return { heard: false, reason: theirs.length > 0 ? "in_background" : "no_desktop" };
+  const on = new Set(asking.map((conversation) => book.spoken.get(spokenKey(user, conversation))));
+  if (on.size > 1) return { heard: false, reason: "which_desktop" };
+  const [spoken] = on;
+  const shown = theirs.filter((one) => !one.hidden).sort((a, b) => b.usedAt - a.usedAt);
+  const desk = spoken ? theirs.find((one) => one === book.desks.get(spoken)) : shown[0];
+  if (!desk) return { heard: false, reason: spoken ? "closed" : theirs.length > 0 ? "in_background" : "no_desktop" };
+  if (desk.hidden) return { heard: false, reason: "in_background" };
+  const others = shown.filter((one) => one !== desk);
   // Never one a page has seen, not even from the server before a restart: it
   // would answer with what became of that one.
   const id = randomUUID();

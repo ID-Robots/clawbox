@@ -43,8 +43,8 @@ const NOTICES: Readonly<Record<string, string>> = {
 };
 
 const TABS = Object.keys(RADIANT_TABS) as RadiantTab[];
-/** For comparing names: small letters and digits, one space between words. */
-const plain = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+/** For comparing names: small letters and digits, one space between words. The signs a word ends in stay, "C++" is not "C#". */
+const plain = (text: string) => (text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+(?:[+#]+(?![\p{L}\p{N}+#]))?/gu) ?? []).join(" ");
 const named = (page: RadiantPage) => `"${title(page.title)}" (${page.path})`;
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 /** The first few by name, and how many more. */
@@ -70,22 +70,31 @@ function densitySaid(said: string | undefined): number {
   return Number(value);
 }
 
-/** The place in `pages` of the one meant: by path, by its whole title, or as the only one with all the words. -1 when there is none. */
+/**
+ * The place in `pages` of the one meant, -1 when there is none: the page of
+ * that path, else what fits best, and of that there must be one only. Best is
+ * the title or the file's name as it was said, then the title without its
+ * punctuation, then a page with all the words.
+ */
 function pick(said: string, pages: readonly RadiantPage[]): number {
   const path = said.trim();
-  const at = pages.findIndex((page) => page.path === path || page.path === `${path}.md`);
+  const at = path.endsWith(".md") ? pages.findIndex((page) => page.path === path) : -1;
+  const written = (text: string) => title(text.normalize("NFKC")).toLowerCase();
   const words = plain(said);
-  if (at >= 0 || !words) return at;
-  const those = (test: (page: RadiantPage) => boolean) => pages.flatMap((page, i) => (test(page) ? [i] : []));
-  let found = those((page) => plain(page.title) === words);
-  if (found.length === 0) {
-    const each = words.split(" ");
-    found = those((page) => { const text = plain(`${page.title} ${page.path}`); return each.every((word) => text.includes(word)); });
+  if (at >= 0 || !path) return at;
+  const fits: ((page: RadiantPage) => boolean)[] = [(page) => page.path === `${path}.md` || written(page.title) === written(path)];
+  if (words) {
+    fits.push((page) => plain(page.title) === words);
+    fits.push((page) => { const text = plain(`${page.title} ${page.path}`); return words.split(" ").every((word) => text.includes(word)); });
   }
-  if (found.length > 1) throw new Refusal("which_one", `${found.length} pages fit "${title(said)}", so nothing was changed: ${some(found.map((i) => named(pages[i])), CHOICES)}.`);
+  for (const fit of fits) {
+    const found = pages.flatMap((page, i) => (fit(page) ? [i] : []));
+    if (found.length > 1) throw new Refusal("which_one", `${found.length} pages fit "${title(said)}", so nothing was changed: ${some(found.map((i) => named(pages[i])), CHOICES)}.`);
+    if (found.length === 1) return found[0];
+  }
   // "The pricing page", as it is said.
   const bare = words.replace(/^the /, "").replace(/ page$/, "");
-  return found[0] ?? (bare === words ? -1 : pick(bare, pages));
+  return bare === words ? -1 : pick(bare, pages);
 }
 
 /** The window's own functions, one command long. */
@@ -180,16 +189,15 @@ class Radiant {
 
   /** The path of the page meant, whichever tab is on screen. */
   async pathOf(said: string): Promise<string> {
-    const find = async (words: string) => {
-      const signal = AbortSignal.timeout(this.left);
-      const pages = await this.view.find(words, signal).catch((err: unknown) => {
-        throw signal.aborted ? new Refusal("not_possible", "The wiki did not say in time which pages it has, so nothing was opened. Ask again in a moment.") : err;
-      });
-      return pages[pick(said, pages)]?.path;
-    };
-    // The box looks for the words as they are written; a comma or a dash more, and one long word of them finds more.
+    const signal = AbortSignal.timeout(this.left);
+    // The box looks for the words as they are written; one long word of them finds the pages written otherwise.
     const longest = plain(said).split(" ").sort((a, b) => b.length - a.length)[0];
-    const path = await find(said) ?? (longest ? await find(longest) : undefined);
+    const asks = [...new Set([said.trim(), longest].filter(Boolean))];
+    const lists = await Promise.all(asks.map((words) => this.view.find(words, signal))).catch((err: unknown) => {
+      throw signal.aborted ? new Refusal("not_possible", "The wiki did not say in time which pages it has, so nothing was opened. Ask again in a moment.") : err;
+    });
+    const pages = [...new Map(lists.flat().map((page) => [page.path, page])).values()];
+    const path = pages[pick(said, pages)]?.path;
     if (!path) throw new Refusal("not_found", `No page of the wiki is called "${title(said)}".`);
     return path;
   }

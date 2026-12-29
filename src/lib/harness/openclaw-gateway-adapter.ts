@@ -31,6 +31,7 @@ import {
   type TurnResult,
 } from "./transport";
 import { spokenTurnFacts } from "@/lib/call/engine";
+import { saySpokenHere } from "@/lib/this-desktop";
 import { isOfficeDocumentName, isSpreadsheetName, officeTextPath } from "@/lib/office-documents";
 
 /**
@@ -563,10 +564,12 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     // which is exactly how it would have stayed until the first caller that
     // does, and then a Stop would have looked like a hung send.
     if (req.signal?.aborted) throw new HarnessError("aborted", "Stopped.");
+    const sessionKey = req.sessionKey ?? this.link.sessionKey();
+    saySpokenHere(sessionKey);
     let ack: unknown;
     try {
       ack = await this.link.request("chat.send", {
-        sessionKey: req.sessionKey ?? this.link.sessionKey(),
+        sessionKey,
         message: messageText || "(file attached)",
         deliver: false,
         idempotencyKey: req.idempotencyKey,

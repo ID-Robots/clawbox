@@ -35,6 +35,14 @@ export function personOf(key: string): string | null | undefined {
   return chatKeyUser(key) ?? (/^agent:/i.test(key) && !OWNER_CONVERSATION.test(key) ? undefined : null);
 }
 
+/** The conversations on Hermes whose turn has a tool named like `tool` out right now (`turnsCalling`), with its word a moment late waited for. */
+export async function hermesCalling(tool: RegExp): Promise<string[]> {
+  const now = turnsCalling(tool);
+  if (now.length > 0) return now;
+  await new Promise((resolve) => setTimeout(resolve, SAID_LATE_MS));
+  return turnsCalling(tool);
+}
+
 /**
  * With several people's turns running on Hermes, whose has a tool named like
  * `tool` out right now, by Hermes' own word (`turnsCalling`); undefined for
@@ -42,12 +50,7 @@ export function personOf(key: string): string | null | undefined {
  * tool: of any other it says nothing.
  */
 export async function hermesCaller(tool: RegExp): Promise<string | null | undefined> {
-  const callers = () => [...new Set(turnsCalling(tool).map(chatKeyUser))];
-  let people = callers();
-  if (people.length === 0) {
-    await new Promise((resolve) => setTimeout(resolve, SAID_LATE_MS));
-    people = callers();
-  }
+  const people = [...new Set((await hermesCalling(tool)).map(chatKeyUser))];
   // A stopped turn's late call does nothing.
   return people.length === 1 && liveTurnKeys().some((turn) => chatKeyUser(turn.sessionKey) === people[0]) ? people[0] : undefined;
 }

@@ -28,11 +28,12 @@ const PAGES = [
   { path: "archive/holidays.md", title: "Office holidays", domain: "acme-support" },
 ];
 const DEGREES = [3, 2, 1, 2, 0, 0];
-const GRAPH = {
+const EDGES = [[0, 1, 1], [0, 2, 1], [0, 3, 1], [1, 3, 0.5]];
+const graph = () => ({
   revision: "a".repeat(40), truncated: false,
-  nodes: PAGES.map(({ path, title, domain }, i) => ({ id: path, title, domain, degree: DEGREES[i], sources: 1 })),
-  edges: [[0, 1, 1], [0, 2, 1], [0, 3, 1], [1, 3, 0.5]],
-};
+  nodes: wiki.map(({ path, title, domain }, i) => ({ id: path, title, domain, degree: wiki === PAGES ? DEGREES[i] : 0, sources: 1 })),
+  edges: wiki === PAGES ? EDGES : [],
+});
 const STATUS = {
   initialised: true, starterPagesDone: true,
   vault: { path: "/tmp/vault", pages: PAGES.length, invalidPages: 0, verifiedPages: 1, claims: 3, domains: ["acme-sales", "acme-support"], truncated: false },
@@ -47,6 +48,8 @@ const detail = (page: (typeof PAGES)[number]) => ({
   lint: { scope: [], checked: 1, findings: [], errors: 0, warnings: 0, ok: true },
 });
 
+/** The pages the box has. */
+let wiki: typeof PAGES;
 let webgl: boolean;
 let shardEnabled: boolean;
 /** What the box takes its time for: awaited before it answers that address. */
@@ -59,6 +62,7 @@ const anything = (canvas: HTMLCanvasElement) => new Proxy({}, {
 });
 
 beforeEach(() => {
+  wiki = PAGES;
   webgl = true;
   shardEnabled = true;
   slow = () => undefined;
@@ -81,18 +85,18 @@ beforeEach(() => {
     const p = "/setup-api/prime-radiant";
     if (url.startsWith("/setup-api/preferences")) return ok({ ui_language: "en" });
     if (url === `${p}/status`) return ok(STATUS);
-    if (url === `${p}/graph`) return ok(GRAPH);
+    if (url === `${p}/graph`) return ok(graph());
     if (url.startsWith(`${p}/pages?`)) {
       const ask = new URL(url, "http://box.test").searchParams;
       const q = ask.get("q")?.toLowerCase() ?? "";
-      const pages = PAGES.filter((page) => !(ask.get("domain") && page.domain !== ask.get("domain")) && (page.path.includes(q) || page.title.toLowerCase().includes(q))).map(entry);
+      const pages = wiki.filter((page) => !(ask.get("domain") && page.domain !== ask.get("domain")) && (page.path.includes(q) || page.title.toLowerCase().includes(q))).map(entry);
       return ok(ask.get("verified") ? { total: 0, pages: [] } : { total: pages.length, pages });
     }
     if (url.startsWith(`${p}/history/`)) return ok({ path: "", commits: [] });
     if (url.startsWith(`${p}/search?`)) return ok({ initialised: true, shardEnabled, results: shardEnabled ? [{ path: PAGES[1].path, id: PAGES[1].path, kind: "page", type: "concept", title: PAGES[1].title, snippet: "Prices.", score: 0.9, verified: false }] : [] });
     if (url.startsWith(`${p}/review?`)) return ok({ total: 0, counts: { open: 0, later: 0, resolved: 0 }, items: [] });
     if (url === `${p}/nightly`) return ok({ running: null, nextRunAt: null, runs: [] });
-    const page = PAGES.find((one) => url.startsWith(`${p}/pages/${one.path}`));
+    const page = wiki.find((one) => url.startsWith(`${p}/pages/${one.path}`));
     if (page) return ok(url.endsWith("?view=summary") ? { path: page.path, summary: `About ${page.title}.` } : detail(page));
     return ok({}, 404);
   }));
@@ -262,6 +266,42 @@ describe("the map, from the assistant", () => {
     expect(await did("map_select", "archive/holidays.md")).toContain("with no neighbours");
     // As it is said, and by the one part of a name that fits one page only.
     expect(await did("map_select", "the pricing page")).toContain('Selected: "Widget pricing"');
+  });
+
+  it("asks which one when a name is one page's title and another's file name as well", async () => {
+    wiki = [{ path: "holidays.md", title: "holidays", domain: "acme" }, { path: "archive/holidays.md", title: "Holidays", domain: "acme" }, { path: "hours.md", title: "Support", domain: "acme" }, { path: "support.md", title: "Hours", domain: "acme" }];
+    desktop();
+    await did("open_tab", "map");
+    for (const [name, one, other] of [["holidays", "(holidays.md)", "(archive/holidays.md)"], ["support", '"Support" (hours.md)', '"Hours" (support.md)']]) {
+      for (const action of ["map_select", "open_page"]) {
+        const no = await refused(action, name);
+        expect(no.code, `${action} ${name}`).toBe("which_one");
+        expect(no.message).toContain(one);
+        expect(no.message).toContain(other);
+      }
+    }
+    expect(card()).toBeNull();
+    expect((await look()).map!.selected).toBeNull();
+    // The whole path is one page's alone.
+    expect(await did("map_select", "holidays.md")).toContain("(holidays.md)");
+    expect(await did("map_select", "archive/holidays")).toContain("(archive/holidays.md)");
+  });
+
+  it("tells titles apart by their signs, and lets a name go without them", async () => {
+    wiki = [["cpp", "C++"], ["csharp", "C#"], ["q3-a", "Q3 plan"], ["q3-b", "Q3: plan"], ["sales", "Sales, 2026"]].map(([file, title]) => ({ path: `concepts/${file}.md`, title, domain: "acme" }));
+    desktop();
+    await did("open_tab", "map");
+    for (const [name, path] of [["C++", "cpp"], ["C#", "csharp"], ["c#", "csharp"], ["Q3 plan", "q3-a"], ["Q3: plan", "q3-b"], ["sales 2026", "sales"], ["the C++ page", "cpp"]]) {
+      expect(await did("map_select", name), name).toContain(`(concepts/${path}.md)`);
+      expect((await look()).map!.selected!.path).toBe(`concepts/${path}.md`);
+    }
+    for (const name of ["C", "Q3 - plan"]) expect(await refused("map_select", name), name).toMatchObject({ code: "which_one" });
+    for (const [name, path] of [["C++", "cpp"], ["C#", "csharp"], ["Q3 plan", "q3-a"], ["Q3: plan", "q3-b"]]) {
+      expect(await did("open_page", name), name).toContain(`(concepts/${path}.md)`);
+    }
+    expect(await refused("open_page", "Q3 - plan")).toMatchObject({ code: "which_one" });
+    // Another language's page is not the one meant.
+    expect(await refused("map_select", "F#")).toMatchObject({ code: "not_found" });
   });
 
   it("stops and starts the slow turn, and the look says which", async () => {

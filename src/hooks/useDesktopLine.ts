@@ -12,17 +12,17 @@
 
 import { useEffect, useRef } from "react";
 import type { DesktopCommand, DesktopResult, DesktopSeen } from "@/lib/desktop-command";
+import { DESKTOP_LINE_URL, setThisDesktop, thisDesktop } from "@/lib/this-desktop";
 import { watchTyping } from "@/lib/unsaved-work";
 import { isBoxOwnScreen } from "@/lib/visible-interval";
 
-export const DESKTOP_LINE_URL = "/setup-api/desktop/line";
 /** Inside the box's patience with a hidden page (HIDDEN_GRACE_MS). */
 const HIDDEN_WORD_MS = 30_000;
 /** After an answer that was no answer, or one that came back at once with nothing. */
 const RETRY_MS = 3_000;
 /** A session that is over is the page's other polls' to act on; this one only stops hammering. */
 const REFUSED_MS = 30_000;
-/** Of several desktops the one used last is asked, so a page says so again when the last word is older than this. */
+/** Of several desktops the one used last is asked when it is not known which one the chat is on, so a page says so again when the last word is older than this. */
 const USED_AGAIN_MS = 5_000;
 
 const IN_BACKGROUND: DesktopResult = { ok: false, code: "in_background", message: "The ClawBox desktop went to a browser tab in the background, so nothing was moved." };
@@ -40,6 +40,7 @@ export function useDesktopLine({ on, describe, run }: {
     if (!on) return;
     // `randomUUID` needs a secure context, which a box on the LAN is not.
     const desk = `desk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    setThisDesktop(desk);
     let live = true;
     let request: AbortController | null = null;
     let wake: (() => void) | null = null;
@@ -114,6 +115,7 @@ export function useDesktopLine({ on, describe, run }: {
     const stopWatching = watchTyping();
     return () => {
       live = false;
+      if (thisDesktop() === desk) setThisDesktop(null);
       again();
       for (const use of uses) window.removeEventListener(use, onUse, { capture: true });
       document.removeEventListener("visibilitychange", again);
