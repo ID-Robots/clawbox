@@ -71,7 +71,7 @@ import fs from "fs";
 import os from "os";
 import path, { untraced } from "@/lib/runtime-path";
 import { CAPABILITY_DROP_ARGS, CAPABILITY_DROP_COMMAND, SETPRIV_PATH } from "@/lib/capability-drop";
-import { randomBytes } from "crypto";
+import { createHash, randomBytes } from "crypto";
 import { CONFIG_ROOT, DATA_DIR, get as configGet, getAll as configGetAll, getKnownSync as configGetKnownSync, set as configSet, setMany as configSetMany } from "@/lib/config-store";
 import { ensureMcpRunTokenFile } from "@/lib/mcp-token";
 import { APP_STYLES, DEFAULT_APP_STYLE_ID } from "@/lib/app-styles";
@@ -226,7 +226,8 @@ import { isSettledTeamStatus } from "@/lib/coding-team-status";
 import { registerServerApp } from "@/lib/app-proxy";
 import { registerOrStartServerApp } from "@/lib/app-server-start";
 import { APP_ID_RE } from "@/lib/code-projects";
-import { taskTitle } from "@/lib/task-title";
+import { askOwnName, continuedWorkName, ownWorkName } from "@/lib/coding-work-name";
+import { readWorkName, taskTitle, workTitle } from "@/lib/task-title";
 import { planGateFor, type PlanGate } from "@/lib/paid-plan-gate";
 import { isTrialBox } from "@/lib/trial";
 import { planEntitlementFromStore } from "@/lib/plan-entitlement";
@@ -1950,6 +1951,11 @@ export interface CodingRun {
    *  every 32+ hex run, and a uuid would come out as [REDACTED]. */
   id: string;
   task: string;
+  /** What the run is called where a person reads it, and one line about it (coding-work-name.ts). Model text. Absent: the title is read out of `task`. */
+  title?: string;
+  subtitle?: string;
+  /** Asked to name itself (`askOwnName`): `true` while it has said nothing yet, then a digest of the message it did it in, as its result may repeat that message (`takeOwnName`). On the record, so a restart of the server in between loses neither. */
+  nameAsked?: true | string;
   /** Absolute working folder. */
   directory: string;
   projectId: string | null;
@@ -3101,6 +3107,9 @@ export interface CodingAgentStatus {
 
 export interface StartRunInput {
   task: string;
+  /** The run's name, checked by `continuedWorkName`; none given, it keeps that of the run it continues or names itself. */
+  title?: unknown;
+  subtitle?: unknown;
   projectId?: string | null;
   directory?: string | null;
   resumeRunId?: string | null;
@@ -4638,7 +4647,7 @@ export interface CodingProject {
    * the run page and the breadcrumb all say "Automatic review pass of
    * run-xyz". A caller cannot tell the two apart from `task` alone.
    */
-  latestRun: Pick<CodingRun, "id" | "status" | "task" | "reviewOf" | "startedAt" | "completedAt"> | null;
+  latestRun: Pick<CodingRun, "id" | "status" | "task" | "title" | "reviewOf" | "startedAt" | "completedAt"> | null;
   /**
    * The project's clawbox.json, when it carries one: what makes it a ClawBox
    * APP rather than a folder with history (src/lib/clawbox-manifest.ts). A
@@ -4898,7 +4907,7 @@ async function describeProject({ base, folder, kind, fromRun }: ProjectCandidate
       onDesktop,
       iconUrl: hasIcon ? `/setup-api/apps/icon/${folder}` : null,
       latestRun: run
-        ? { id: run.id, status: run.status, task: run.task, reviewOf: run.reviewOf, startedAt: run.startedAt, completedAt: run.completedAt }
+        ? { id: run.id, status: run.status, task: run.task, title: run.title, reviewOf: run.reviewOf, startedAt: run.startedAt, completedAt: run.completedAt }
         : null,
       app: manifest ? { name: manifest.name, description: manifest.description, kind: manifest.kind, port: manifest.port } : null,
     },
@@ -5856,6 +5865,8 @@ function normalizeRun(raw: CodingRun): CodingRun {
   return {
     id: raw.id,
     task: raw.task,
+    ...readWorkName(raw),
+    ...(raw.nameAsked === true || (typeof raw.nameAsked === "string" && raw.nameAsked) ? { nameAsked: raw.nameAsked } : {}),
     directory: raw.directory,
     projectId: typeof raw.projectId === "string" ? raw.projectId : null,
     source: raw.source === "owner" ? "owner" : "agent",
@@ -7660,7 +7671,7 @@ export async function runHistorySummary(): Promise<RunHistorySummary> {
 export interface TokenUse {
   /** The most used first. `kind` and `project` are the listing's own for it (two kinds may share a name), null for a folder that is none of the owner's projects. */
   projects: { kind: CodingProjectKind | null; project: string | null; directory: string; tokens: number; runs: number }[];
-  /** The live list, newest first. */
+  /** The live list, newest first. `task`: what the run is called, "" where its brief holds only ids. */
   runs: { id: string; task: string; kind: CodingProjectKind | null; project: string | null; directory: string; startedAt: number; tokens: number }[];
 }
 
@@ -7692,7 +7703,7 @@ export function runTokenUse(): TokenUse {
   return {
     projects: [...projects.values()].filter((row) => row.tokens > 0).sort((a, b) => b.tokens - a.tokens),
     runs: live.filter((run) => run.tokensUsed > 0).sort((a, b) => b.startedAt - a.startedAt)
-      .map((run) => ({ id: run.id, task: firstLineOf(run.task), ...nameOf(run), directory: projectDirectoryOf(run), startedAt: run.startedAt, tokens: run.tokensUsed })),
+      .map((run) => ({ id: run.id, task: workTitle(run, 120), ...nameOf(run), directory: projectDirectoryOf(run), startedAt: run.startedAt, tokens: run.tokensUsed })),
   };
 }
 
@@ -10473,6 +10484,22 @@ function pushProgress(run: CodingRun, line: string): void {
   trimProgress(run);
 }
 
+/** What a run said, less the two lines it was asked to name itself with (`askOwnName`), which are kept as its name. Only its first words can be that, and its result where it repeats them: any other "Title: …" is its work. A subtitle it was given stays. `failed`: the CLI's words about an error, not the run's first. */
+function takeOwnName(run: CodingRun, text: string, failed = false): string {
+  const asked = run.nameAsked, said = asked ? redactForRun(run.id, text).trim() : "";
+  if (!asked || !said || (failed && asked === true)) return text;
+  // The whole message, not its start: a later report may open with the same two lines.
+  const message = createHash("sha256").update(said).digest("hex").slice(0, 16);
+  if (asked !== true && message !== asked) return text;
+  const own = ownWorkName(run.id, text);
+  if (asked === true) {
+    delete run.nameAsked;
+    if (own) Object.assign(run, own.name, run.subtitle && { subtitle: run.subtitle }, { nameAsked: message });
+  }
+  if (!own) return text;
+  return own.rest;
+}
+
 /** The marker's own shape, read back so a second trim adds to its count rather than stacking markers. */
 const DROPPED_RE = /^… (\d+) earlier steps are not kept$/;
 
@@ -11286,7 +11313,7 @@ function handleEvent(run: CodingRun, state: LiveRun, event: StreamEvent): void {
     const content = Array.isArray(raw) ? (raw as Record<string, unknown>[]) : [];
     for (const block of content) {
       if (block.type === "text" && typeof block.text === "string") {
-        pushProgress(run, block.text);
+        pushProgress(run, takeOwnName(run, block.text, event.message?.model === "<synthetic>" || Boolean(event.error)));
       } else if (block.type === "tool_use" && typeof block.name === "string") {
         const input = (block.input && typeof block.input === "object" ? block.input : {}) as Record<string, unknown>;
         // A run in a worktree pointing a file tool at the project's own path:
@@ -11487,7 +11514,7 @@ function handleEvent(run: CodingRun, state: LiveRun, event: StreamEvent): void {
     // persisted, rendered, filed as report.md and read back by the agent's own
     // status tool, and a run's closing words are where it explains what it did
     // with the token it was given.
-    const text = typeof event.result === "string" ? redactForRun(run.id, event.result).trim() : "";
+    const text = typeof event.result === "string" ? takeOwnName(run, redactForRun(run.id, event.result).trim(), event.is_error === true) : "";
     // Not a draft round's (startDraftRound): its reply is about its list, and
     // the summary stays the account of the work — the pull request's body and
     // the assistant's status read it.
@@ -11625,7 +11652,7 @@ function handleCodexEvent(run: CodingRun, state: LiveRun, event: unknown): void 
       case "message":
         state.sawModelAnswer = true;
         state.codexLastMessage = action.text;
-        pushProgress(run, action.text);
+        pushProgress(run, takeOwnName(run, action.text));
         break;
       case "command":
         state.sawModelAnswer = true;
@@ -11662,7 +11689,7 @@ function handleCodexEvent(run: CodingRun, state: LiveRun, event: unknown): void 
       case "completed": {
         state.sawResult = true;
         run.numTurns += 1;
-        const text = state.codexLastMessage ? redactForRun(run.id, state.codexLastMessage).trim() : "";
+        const text = state.codexLastMessage ? takeOwnName(run, redactForRun(run.id, state.codexLastMessage).trim()) : "";
         // Not a draft round's: the summary stays the work's (the result event above).
         if (text && !draftRoundSettle(run)) {
           run.summary = text.slice(0, MAX_SUMMARY_CHARS);
@@ -17784,6 +17811,8 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // the retry decision above, so a restarted run never files its first
   // attempt's words; never throwing, so the record settles regardless.
   if (run.resultText || run.summary) writeRunReport(run.id, run.resultText || run.summary!);
+  // Paused before its first words, it may still answer when it goes on.
+  if (run.status !== "paused") delete run.nameAsked;
 
   // The COMMIT before anyone is told. Waiters — the team orchestrator above
   // all — act on "finished" at once: a worker's worktree was merged and
@@ -18535,6 +18564,13 @@ function spawnRun(
   // restarts the server at it. finishRun puts the box's own window back.
   if (runsOnLocalEngine(run.provider)) raiseLlamaCppWindow(run.id, MIN_LOCAL_CODING_CONTEXT_TOKENS);
   live.set(run.id, state);
+  // Said with the first turn, not in the brief: the cached prompt every run shares stays as it is.
+  const nameNote = run.title || isBoxWrittenTask(run) ? "" : ` ${askOwnName()}`;
+  // A continuation was asked in its first turn, and answers now if it had not yet.
+  if (stdinText == null) {
+    if (nameNote) run.nameAsked = true;
+    else delete run.nameAsked;
+  }
   // Recorded now rather than derived at settle: by then the child object is the
   // only thing that still knows the group, and a leftover server has to be
   // reachable after `live` has forgotten the run. The UNIT is recorded for the
@@ -18594,8 +18630,8 @@ function spawnRun(
   // A run on a machine has neither folder (REMOTE_RUN_BRIEF): neither is named to it.
   const inputsNote = remote ? "" : runInputsNote(run);
   const firstTurn = onMachine(stdinText ?? (resumeSessionId
-    ? `${run.task}\n\n[ClawBox harness: this continuation is a NEW run.${remote ? "" : ` Its evidence folder is ${artifactsDir(run.id)} — save screenshots and report.md there, not in any previous run's folder. ${inputsNote}`}]`
-    : `${run.task}\n\n[ClawBox harness: ${`${folderListing(run.directory)} ${multiFolderNote(run)}${inputsNote}`.trimEnd()}]`));
+    ? `${run.task}\n\n[ClawBox harness: this continuation is a NEW run.${remote ? "" : ` Its evidence folder is ${artifactsDir(run.id)} — save screenshots and report.md there, not in any previous run's folder. ${inputsNote}`}${nameNote}]`
+    : `${run.task}\n\n[ClawBox harness: ${`${folderListing(run.directory)} ${multiFolderNote(run)}${inputsNote}`.trimEnd()}${nameNote}]`));
   try {
     child.stdin?.on("error", () => {
       // EPIPE when the wrapper dies before reading the task; `exit` reports it.
@@ -19628,6 +19664,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     const origin = startOrigin(input, previous);
     if (origin) run.originSessionKey = origin;
     if (previous) run.resumedFrom = previous.id;
+    Object.assign(run, continuedWorkName(input, previous));
     const keptPrBase = givenPrBase ?? previous?.prBase;
     if (keptPrBase) run.prBase = keptPrBase;
     await stageInputs(run, input.inputs);
@@ -21285,6 +21322,7 @@ export async function startOrQueueRun(input: StartRunInput): Promise<{ run: Codi
     beginCodingStart({
       id: announced,
       task: typeof input.task === "string" ? input.task : "",
+      ...continuedWorkName(input, input.resumeRunId ? loadRuns().find((r) => r.id === input.resumeRunId) : null),
       projectId: input.projectId ?? null,
       directory: input.directory ?? null,
       source: input.source === "owner" ? "owner" : "agent",
@@ -21390,6 +21428,7 @@ async function queueRun(input: StartRunInput): Promise<CodingRun> {
   const run = newRunRecord({ ...(announcedId ? { id: announcedId } : {}), task, directory, projectId, folderProject: await folderProjectFor({ projectId, directory }, seed), source: input.source, status: "queued", settings, deliverable: requireDeliverable(input), acceptance: runAcceptanceFor(settings, input) });
   if (origin) run.originSessionKey = origin;
   if (resumeRunId) run.resumedFrom = resumeRunId;
+  Object.assign(run, continuedWorkName(input, seed));
   // Claimed now, so the failure is not offered a second Fix CI while this one waits.
   if (fixing?.ci) fixing.ci = { ...fixing.ci, fixRunId: run.id };
   run.queued = {
@@ -21458,6 +21497,8 @@ function startQueuedRun(id: string): Promise<CodingRun> {
     if (start.kind === "round") return startWaitingRound(run, start);
     return startRun({
       task: start.task ?? run.task,
+      title: run.title,
+      subtitle: run.subtitle,
       projectId: start.projectId ?? null,
       directory: start.directory ?? null,
       resumeRunId: start.resumeRunId ?? null,

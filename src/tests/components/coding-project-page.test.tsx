@@ -569,6 +569,34 @@ describe("the message box: what is said there starts over the route that was alw
   });
 });
 
+describe("a job by its title and subtitle (TASK-4089)", () => {
+  const BRIEF = "TASK-4078, repo acme/webshop, base origin/beta (tip a03209764 or newer)";
+  const run = { ...LIVE, task: `${BRIEF}\nDraw it.`, source: "agent", title: "Visitors see the harbour map", subtitle: "Until now it was a list" };
+  const team = { ...TEAM, goal: `${BRIEF}\nPlan it.`, source: "agent", title: "The week is on one page", subtitle: "Nobody has to scroll" };
+
+  it("stands under both in the conversation and the overview, and a word finds it by its title", async () => {
+    stubBox({ runs: [run], teams: [team] });
+    render(<CodingAgentApp />);
+    await open();
+    for (const [place, id] of [[talk(), `coding-talk-item-${run.id}`], [overview(), `coding-agent-live-run-${run.id}`]] as const) {
+      const line = await place.findByTestId(id);
+      expect(line).toHaveTextContent("Visitors see the harbour map");
+      expect(line).toHaveTextContent("Until now it was a list");
+    }
+    for (const [place, id] of [[talk(), `coding-talk-item-${team.id}`], [overview(), `coding-agent-live-team-${team.id}`]] as const) {
+      const line = await place.findByTestId(id);
+      expect(line).toHaveTextContent("The week is on one page");
+      expect(line).toHaveTextContent("Nobody has to scroll");
+    }
+    expect(screen.getByTestId("coding-agent-project-page")).not.toHaveTextContent(/TASK-4078|a03209764/);
+    write("Make the harbour larger");
+    expect(says()).toHaveTextContent("Visitors see the harbour map");
+    write("What are you working on?");
+    send();
+    await waitFor(() => expect(talk().getByTestId("coding-talk-box")).toHaveTextContent("“The week is on one page” and “Visitors see the harbour map”"));
+  });
+});
+
 describe("the overview: each thing in one group", () => {
   const READY_PR = { ...RUN, id: "run-ready001", task: "Show the cooking time", pr: PR };
   const READY_CHECKED = { ...RUN, id: "run-ready002", task: "Print a recipe", finishSteps: { verdict: "passed", checkedAt: NOW - HOUR, steps: [] } };

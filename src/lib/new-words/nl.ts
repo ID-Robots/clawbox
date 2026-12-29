@@ -762,6 +762,7 @@ export const nl: Record<string, string> = {
   "codingAgent.app.goneAbout": "Het is uit de geschiedenis gewist of was te oud om te bewaren.",
   "codingAgent.app.left": "nog ongeveer {time}",
   "codingAgent.app.team": "Team",
+  "codingAgent.untitled": "Een codeertaak",
   "codingAgent.app.parts": "{done} van {total} delen klaar",
   "codingAgent.app.files": "bestanden gewijzigd: {n}",
   "codingAgent.app.denied": "geweigerd: {n}",

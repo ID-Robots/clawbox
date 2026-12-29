@@ -762,6 +762,7 @@ export const de: Record<string, string> = {
   "codingAgent.app.goneAbout": "Es wurde aus dem Verlauf gelöscht oder war zu alt, um aufbewahrt zu werden.",
   "codingAgent.app.left": "noch etwa {time}",
   "codingAgent.app.team": "Team",
+  "codingAgent.untitled": "Eine Programmieraufgabe",
   "codingAgent.app.parts": "{done} von {total} Teilen fertig",
   "codingAgent.app.files": "geänderte Dateien: {n}",
   "codingAgent.app.denied": "abgelehnt: {n}",

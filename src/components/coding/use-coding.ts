@@ -10,7 +10,7 @@ import type { DecisionEntry } from "@/lib/coding-decision-state";
 import { mergeSlimRuns, mergeSlimTeams, runsSettledSinceHeld, teamsSettledSinceHeld } from "@/lib/coding-agent-slim";
 import { onCodingAgentChanged, onCodingDecisionChanged, onCodingRunStarted, onCodingTeamChanged } from "@/lib/ui-events";
 import { monotonicNow } from "@/lib/visible-interval";
-import { DECISIONS_ROUTE, readDecisionList } from "../CodingDecisionInbox";
+import { DECISIONS_ROUTE, readDecisionList, readDecisionNames } from "../CodingDecisionInbox";
 import { isTeamActive, type TeamView } from "../CodingTeamPage";
 import type { GitHubState } from "./settings-types";
 import { GITHUB_LIVE_POLL_MS, NOW_IDLE_TICK_MS, NOW_LIVE_TICK_MS, POLL_MS, TIMED_READ_DEADLINE_MS, type AppStatus, type Project, type Run } from "./model";
@@ -34,6 +34,8 @@ export function useCoding() {
   const [projectsDir, setProjectsDir] = useState<string | null>(null);
   /** The decision inbox (src/lib/coding-decisions.ts): open entries first, as the route lists them. */
   const [decisions, setDecisions] = useState<DecisionEntry[]>([]);
+  /** What the open ones' runs and teams are called: `runs` and `teams` hold only the newest. */
+  const [decisionNames, setDecisionNames] = useState<ReturnType<typeof readDecisionNames>>({});
   /** How the last read of the inbox went: "none waiting" is said only after one that worked. */
   const [decisionsRead, setDecisionsRead] = useState<"pending" | "ok" | "failed">("pending");
   // Whether the signed-in user may answer, as the decisions route says (see readDecisions).
@@ -78,13 +80,15 @@ export function useCoding() {
     const stale = () => seq < decisionReads.current.applied;
     return fetch(`${DECISIONS_ROUTE}?status=all`, { cache: "no-store" }).then(async (r) => {
       if (!r.ok) { if (!stale()) setDecisionsRead("failed"); return; }
-      const data = await r.json().catch(() => null) as { decisions?: unknown; canAnswer?: unknown } | null;
+      const data = await r.json().catch(() => null) as { decisions?: unknown; names?: unknown; canAnswer?: unknown } | null;
       if (!Array.isArray(data?.decisions)) { if (!stale()) setDecisionsRead("failed"); return; }
       if (stale()) return;
       decisionReads.current.applied = seq;
       if (refusals === answerRefusals.current) setCanAnswer(data.canAnswer !== false);
       const next = readDecisionList(data.decisions);
       setDecisions((prev) => (samePlainData(prev, next) ? prev : next));
+      const names = readDecisionNames(data.names);
+      setDecisionNames((prev) => (samePlainData(prev, names) ? prev : names));
       setDecisionsRead("ok");
     }, () => { if (!stale()) setDecisionsRead("failed"); });
   }, []);
@@ -369,7 +373,7 @@ export function useCoding() {
 
   return {
     status, runs, starts, teams, loading, busy, setBusy, unread, github, projects, setProjects, projectsDir,
-    decisions, setDecisions, decisionsRead, canAnswer, answerRefused, readDecisions, load, loadGithub, now, claudeInstalling,
+    decisions, setDecisions, decisionNames, decisionsRead, canAnswer, answerRefused, readDecisions, load, loadGithub, now, claudeInstalling,
   };
 }
 export type Coding = ReturnType<typeof useCoding>;

@@ -3223,6 +3223,7 @@ const table: Record<string, string> = {
   "codingAgent.toggleFailed": "Настройката на кодиращия агент не можа да бъде променена.",
   "codingAgent.tokensWord": "токена",
   "codingAgent.uncommitted": "Незаписани промени",
+  "codingAgent.untitled": "Задача за кодиране",
   "codingAgent.viewPr": "Заявка #{n}",
   "codingAgent.whatChanged": "Какво се промени",
   "codingAgent.wizardBack": "Назад",

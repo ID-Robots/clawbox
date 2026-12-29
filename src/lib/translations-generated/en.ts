@@ -3223,6 +3223,7 @@ const table: Record<string, string> = {
   "codingAgent.toggleFailed": "Could not change the coding agent setting.",
   "codingAgent.tokensWord": "tokens",
   "codingAgent.uncommitted": "Uncommitted changes",
+  "codingAgent.untitled": "A coding task",
   "codingAgent.viewPr": "Pull request #{n}",
   "codingAgent.whatChanged": "What changed",
   "codingAgent.wizardBack": "Back",

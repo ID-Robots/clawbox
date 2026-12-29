@@ -269,6 +269,44 @@ describe("the desktop's decision card", () => {
     expect(within(card).getByTestId("coding-decision-notice-choice-leave")).not.toBeDisabled();
   });
 
+  it("calls the run by its own title, in quotes, over its id (TASK-4089)", async () => {
+    render(<ChromeDesktop />);
+    await desktopDrawn();
+    ring = [notice("opened", { title: "Login remembers you" })];
+    const card = await screen.findByTestId("coding-decision-notice", {}, { timeout: 6_000 });
+    expect(within(card).getByTestId("coding-decision-notice-line")).toHaveTextContent("Pull request #12 of task “Login remembers you” passed every check");
+    expect(card).toHaveTextContent("run-k3x9q2ab");
+  });
+
+  it("calls the team by its title where the box asks about a team and names a run of it too (TASK-4089)", async () => {
+    render(<ChromeDesktop />);
+    await desktopDrawn();
+    ring = [notice("opened", { kind: "merge", reason: "teamUnlanded", params: {}, teamId: "team-k3x9q2ab", title: "The shop opens", choices: [{ id: "leave", label: "I will look at it myself", recommended: true }] })];
+    const card = await screen.findByTestId("coding-decision-notice", {}, { timeout: 6_000 });
+    expect(within(card).getByTestId("coding-decision-notice-line")).toHaveTextContent("Team “The shop opens” is done, but its work was not added to the project.");
+    expect(card).toHaveTextContent("team-k3x9q2ab");
+    expect(card).not.toHaveTextContent("run-k3x9q2ab");
+  });
+
+  it("calls it by its title too where the card says the assistant helped with it (TASK-4089)", async () => {
+    render(<ChromeDesktop />);
+    await desktopDrawn();
+    ring = [notice("opened", { kind: "capped", reason: "teamFixRoundsOut", params: { round: 3, maxRounds: 3, help: 3 }, runId: null, teamId: "team-k3x9q2ab", title: "The shop opens" })];
+    const card = await screen.findByTestId("coding-decision-notice", {}, { timeout: 6_000 });
+    const line = within(card).getByTestId("coding-decision-notice-line");
+    expect(line).toHaveTextContent("“The shop opens”");
+    expect(line).toHaveTextContent("assistant");
+    expect(line).not.toHaveTextContent("team-k3x9q2ab");
+  });
+
+  it.each([["run", { id: "coding:run-k3x9q2ab", type: "coding_agent", runId: "run-k3x9q2ab" }], ["team", { id: "coding-team:team-k3x9q2ab", type: "coding_team", phase: "settled", teamId: "team-k3x9q2ab" }]])("a finished %s's card says what it is called (TASK-4089)", async (_kind, entry) => {
+    render(<ChromeDesktop />);
+    await desktopDrawn();
+    ring = [{ ...entry, ts: ts + 1_000, status: "completed", projectId: null, message: "", title: "Login remembers you" }];
+    const card = await screen.findByTestId("coding-agent-notice", {}, { timeout: 6_000 });
+    expect(within(card).getByTestId("coding-agent-notice-name")).toHaveTextContent("Login remembers you");
+  });
+
   it("for a question the run asked: the fixed line and Open only, never the run's words; Open hands off to the inbox", async () => {
     render(<ChromeDesktop />);
     await desktopDrawn();

@@ -762,6 +762,7 @@ export const zh: Record<string, string> = {
   "codingAgent.app.goneAbout": "它已从历史记录中清除，或因时间太久而没有保留。",
   "codingAgent.app.left": "还剩大约 {time}",
   "codingAgent.app.team": "团队",
+  "codingAgent.untitled": "编码任务",
   "codingAgent.app.parts": "已完成 {done}/{total} 个部分",
   "codingAgent.app.files": "更改的文件：{n}",
   "codingAgent.app.denied": "被拒绝：{n}",

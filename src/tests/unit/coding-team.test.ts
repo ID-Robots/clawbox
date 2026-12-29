@@ -4065,7 +4065,7 @@ describe("files the team was given (TASK-3483)", () => {
       { summary: "input missing: logo.png", filesTouched: ["index.html"] },
       { summary: "app done", filesTouched: ["app.js"] },
     ];
-    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const board = await team.startTeam({ goal: "Build it", title: "Named", directory: "site", source: "owner" });
     const done = await finished(board.id);
     expect(done.status).toBe("done");
     expect(done).not.toHaveProperty("inputs");
@@ -6180,7 +6180,7 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
     runner.getAcceptanceChecks.mockResolvedValue(false);
     outcomes = [{ summary: JSON.stringify([{ task_description: "Scaffold index.html", files_hint: ["index.html"], checks: CHECKS.slice(0, 1) }, { task_description: "Wire app.js", depends_on: ["t1"], files_hint: ["app.js"], checks: CHECKS }]) }, { summary: "a", filesTouched: ["index.html"] }, { summary: "b", filesTouched: ["app.js"] }];
     reviews = [answer({ verdict: "accepted", notes: "" }, [["fail", "2 failed"], ["pass", "ok"], ["pass", "ok"]]), answer({ verdict: "accepted", notes: "" }, [["fail", "2 failed"], ["pass", "ok"], ["pass", "ok"]])];
-    const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+    const board = await team.startTeam({ goal: "g", title: "Named", directory: "site", source: "owner" });
     const done = await finished(board.id);
     expect(done.status).toBe("done");
     const { PLANNER_BRIEF, withBoxWidth } = await import("@/lib/coding-team-planner");
@@ -6204,7 +6204,7 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
   it("asks the planner for checks, hands a task's list to its worker and its reviewer, and stores the reviewer's result per check", async () => {
     outcomes = [{ summary: CHECKED_PLAN() }, { summary: "index", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
     reviews = [answer({ verdict: "accepted", notes: "fine" }, [["pass", "npm test: 12 passed"], ["pass", "<title>Site</title> on line 4"], ["unverified", "node is not installed here"]])];
-    const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+    const board = await team.startTeam({ goal: "g", title: "Named", directory: "site", source: "owner" });
     const done = await finished(board.id);
     expect(done.status).toBe("done");
     const { PLANNER_BRIEF, withBoxWidth, withPlannedChecks } = await import("@/lib/coding-team-planner");
@@ -6735,5 +6735,50 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
       expect(done.tasks[0].review).toBeFalsy();
       expect(runner.waitForRunHome).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+describe("what a team is called (TASK-4089)", () => {
+  const GOAL = "TASK-77, repo acme/shop, base origin/beta\nBuild the shop";
+  const named = (over: Record<string, unknown>) => JSON.stringify({ ...over, tasks: JSON.parse(PLAN) });
+  const planners = () => starts.filter((s) => (s.team as { role?: string } | null)?.role === "planner");
+
+  it("keeps the title and subtitle it was given, over a reload of the store, and asks the planner for none", async () => {
+    outcomes = [{ summary: named({ title: "Not this one" }) }];
+    const NAMED = { title: "People can order online", subtitle: "Until now they had to call" };
+    const board = await team.startTeam({ goal: GOAL, directory: "site", source: "agent", ...NAMED });
+    expect(board).toMatchObject(NAMED);
+    await finished(board.id);
+    expect(String(planners()[0].extraBrief)).not.toContain('"title"');
+    vi.resetModules();
+    expect((await import("@/lib/coding-team-board")).loadBoard(board.id)).toMatchObject(NAMED);
+  });
+
+  it("is named by its planner, in the plan it answers anyway", async () => {
+    outcomes = [{ summary: named({ title: "People can order online", subtitle: "Until now they had to call" }) }];
+    const board = await team.startTeam({ goal: GOAL, directory: "site", source: "agent" });
+    const done = await finished(board.id);
+    expect(String(planners()[0].extraBrief)).toContain('"title"');
+    expect(done).toMatchObject({ status: "done", title: "People can order online", subtitle: "Until now they had to call" });
+  });
+
+  it("keeps a subtitle it was given when its planner names it", async () => {
+    outcomes = [{ summary: named({ title: "People can order online", subtitle: "Something else" }) }];
+    const board = await team.startTeam({ goal: GOAL, directory: "site", source: "agent", subtitle: "Until now they had to call" });
+    expect(await finished(board.id)).toMatchObject({ title: "People can order online", subtitle: "Until now they had to call" });
+  });
+
+  it.each([["no title", {}], ["a title that is no text", { title: { a: 1 }, subtitle: 4 }]])("goes on without one when the plan has %s", async (_what, over) => {
+    outcomes = [{ summary: named(over) }];
+    const done = await finished((await team.startTeam({ goal: GOAL, directory: "site", source: "agent" })).id);
+    expect(done.status).toBe("done");
+    expect(done.title).toBeUndefined();
+  });
+
+  it("gives its name to the one run a one-task plan becomes", async () => {
+    inSite();
+    outcomes = [{ summary: JSON.stringify([{ task_description: "Scaffold index.html", files_hint: ["index.html"] }]) }, { summary: "Built it.", filesTouched: [`${site}/index.html`], writes: { "index.html": "<title>Shop</title>" } }];
+    await finished((await team.startTeam({ goal: GOAL, directory: "site", source: "agent", title: "People can order online" })).id);
+    expect(starts[1]).toMatchObject({ title: "People can order online" });
   });
 });
