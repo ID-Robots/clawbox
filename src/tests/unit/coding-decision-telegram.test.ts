@@ -41,7 +41,7 @@ vi.mock("@/lib/telegram-bot-identity", () => ({ readActiveTelegramBot }));
 const notifyOwnerPhones = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/web-push", () => ({ notifyOwnerPhones }));
 
-const getRun = vi.hoisted(() => vi.fn<(id: string) => { title?: string; task?: string } | null>(() => null));
+const getRun = vi.hoisted(() => vi.fn<(id: string) => { title?: string; task?: string; reviewOf?: string } | null>(() => null));
 vi.mock("@/lib/coding-agent", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-agent")>()), getRun }));
 
 const loadBoard = vi.hoisted(() => vi.fn<(id: string) => { title?: string } | null>(() => null));
@@ -233,6 +233,14 @@ describe("the owner's switch for the Coding Agent's Telegram notices", () => {
 
 describe("an entry about a run that has a title (TASK-4089)", () => {
   afterEach(() => { getRun.mockReset().mockReturnValue(null); });
+
+  it("names a look at another run by that run's title, as the inbox does", async () => {
+    getRun.mockImplementation((id) => (id === "run-a1b2c3d4" ? { title: "Login remembers you", task: "Do it." } : { reviewOf: "run-a1b2c3d4", task: "DO-NOT-LEAK" }));
+    const sent = stubTelegram();
+    await announceDecision(entry(runQuestionDecision({ runId: "run-k3x9q2ab", projectId: "site", text: SECRET_QUESTION })));
+    expect((pushPendingAction.mock.calls as unknown as Array<[{ title?: string }]>)[0][0].title).toBe("Login remembers you");
+    expect(sent[0].body.text).toContain('run "Login remembers you" (run-k3x9q2ab)');
+  });
 
   it("names it by that title, in quotes beside its id, on the desktop and in Telegram, whoever asks", async () => {
     getRun.mockReturnValue({ title: "Login remembers you", task: "TASK-12: DO-NOT-LEAK" });

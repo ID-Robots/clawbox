@@ -25,7 +25,7 @@ import crypto from "crypto";
 import { decisionAbout, type DecisionEntry } from "@/lib/coding-decision-state";
 import { pushPendingAction } from "@/lib/pending-actions";
 import { logSafe } from "@/lib/log-safe";
-import { namedId } from "@/lib/task-title";
+import { namedId, namedRun } from "@/lib/task-title";
 import type { TelegramCallbackButton } from "@/lib/telegram-owner-send";
 
 export const DECISION_NOTICE_TYPE = "coding_decision";
@@ -57,7 +57,9 @@ async function titleOf(entry: Pick<DecisionEntry, "runId" | "teamId">): Promise<
   try {
     // Lazy: the run engine imports the store, which imports this module.
     if (entry.teamId) return (await import("@/lib/coding-team-board")).loadBoard(entry.teamId)?.title;
-    if (entry.runId) return (await import("@/lib/coding-agent")).getRun(entry.runId)?.title;
+    if (!entry.runId) return undefined;
+    const { getRun } = await import("@/lib/coding-agent"), run = getRun(entry.runId);
+    return run ? namedRun(run, getRun).title ?? undefined : undefined;
   } catch {
     // The id alone names it.
   }
