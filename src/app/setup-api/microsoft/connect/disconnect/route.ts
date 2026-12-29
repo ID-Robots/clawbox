@@ -1,5 +1,5 @@
 import { disconnectMicrosoft, microsoftStatus } from "@/lib/connections/microsoft";
-import { pageAnswer, refuseUnlessOwnerPage } from "@/lib/connections/page-routes";
+import { accountShown, pageAnswer, refuseUnlessOwnerPage } from "@/lib/connections/page-routes";
 import { microsoftConnectOAuth } from "@/lib/oauth-config";
 
 export const dynamic = "force-dynamic";
@@ -8,6 +8,7 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request) {
   const denied = await refuseUnlessOwnerPage(req);
   if (denied) return denied;
-  await disconnectMicrosoft();
-  return pageAnswer(await microsoftStatus(microsoftConnectOAuth()));
+  const done = await disconnectMicrosoft(await accountShown(req));
+  const status = await microsoftStatus(microsoftConnectOAuth());
+  return done ? pageAnswer(status) : pageAnswer(status, { problem: "failed" }, 409);
 }

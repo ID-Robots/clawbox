@@ -21,7 +21,7 @@ Settings → Connections (TASK-3709) has one card a service. Everything is kept 
 - `data/<service>-connect.json` is the sign-in (account, access token and its end, refresh token), `data/<service>-connect-state.json` a sign-in under way. Both are written whole beside the file, with mode 0600, and moved into place (`src/lib/connections/store.ts`).
 - `withAccess` is the only way to a token. It renews one that ends within a minute, and once more when the service refuses one that should have held. One thing at a time for each service (`oneAtATime`): two requests at once cause one renewal.
 - A new refresh token is saved before the old one is given up. A refusal by the service takes the tokens off the box and the card says "Needs a new sign-in"; nothing asks again by itself. No answer (offline, 5xx, 429) keeps them.
-- Disconnect always removes both files. Slack is asked to end the permission too; Microsoft gives an app no way to ask.
+- Disconnect always removes both files. The card sends the account it showed: when another one is connected by then, nothing is removed (409) and the card shows that one. Cancel sends none. Slack is asked to end the permission too; Microsoft gives an app no way to ask.
 - Errors carry a code, never what was sent: a log line has the service, the action and the error's name. A service writes its own error names and could put anything there, so a name is passed on only when it is one of the documented ones (`details.ts`).
 - No answer to the assistant holds a token that was used for it, in the data either: `answerAssistant` takes them out of the whole answer (`withoutTokens`), also when a service repeats one in a link or a text. The account's name is cleaned the same way before it is kept.
 
@@ -33,7 +33,7 @@ The owner, and nobody else.
 - **The assistant's routes** (`POST /setup-api/<service>/assistant`, `{action, …}`): the assistant's bearer AND the owner asking (`ownerAsks`, `src/lib/connections/owner.ts`). Every person of a home box talks to the same assistant, so:
   - a box with one person is the owner's;
   - OpenClaw: the `clawbox-local-lean` plugin puts the conversation the tool was called in, signed, in the tool's `conversation` parameter (`PERSON_TOOL`). A conversation of another person is refused, and so is a run that names nobody (a schedule, a sub-agent) on a box with more than one person;
-  - Hermes gives a tool no conversation, so it is whoever has a turn running (`whoAsks`); two people at once are refused. **What stays open:** a schedule made in another person's chat runs without a name, and passes as the owner's when nobody else is talking;
+  - Hermes gives a tool no conversation, so it is whoever has a turn running (`whoAsks`); two people at once are refused, and so is nobody: that may be a schedule another person made. The owner's own schedules and Telegram on Hermes are refused with it on a box with more than one person. **What stays open:** such a schedule passes when it runs while the owner is talking and nobody else is;
   - an organisation box: a member of staff's assistant has no ClawBox tools at all.
 
 ## The tools

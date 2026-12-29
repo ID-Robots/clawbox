@@ -8,7 +8,7 @@
 import type { MicrosoftConnectConfig } from "@/lib/oauth-config";
 import type { ConnectionStatus, SignInProblem } from "./status";
 import {
-  askJson, endsAt, forgetSignIn, form, isRecord, lookUp, nonEmpty, oneAtATime, pendingPath, readPrivate, readSignIn, saveSignIn, statusOf, tokensIn, tokensOf, withAccess, withoutTokens, writePrivate,
+  askJson, endsAt, forgetSignIn, form, isAnother, isRecord, lookUp, nonEmpty, oneAtATime, pendingPath, readPrivate, readSignIn, saveSignIn, statusOf, tokensIn, tokensOf, withAccess, withoutTokens, writePrivate,
   ConnectionError, NOT_ACCEPTED, type Renewed,
 } from "./store";
 import fs from "fs/promises";
@@ -129,8 +129,12 @@ async function renew(config: MicrosoftConnectConfig, refreshToken: string): Prom
   throw new ConnectionError("no_answer");
 }
 
-/** Everything kept here goes. Microsoft has no way for an app to take its own permission back, so the page says where the owner does that. */
-export const disconnectMicrosoft = () => oneAtATime("microsoft", () => forgetSignIn("microsoft"));
+/** Everything kept here goes. Microsoft has no way for an app to take its own permission back, so the page says where the owner does that. False, and nothing goes, when another account than `shown` is connected. */
+export const disconnectMicrosoft = (shown: string | null) => oneAtATime("microsoft", async () => {
+  if (await isAnother("microsoft", shown)) return false;
+  await forgetSignIn("microsoft");
+  return true;
+});
 
 /** A request to Microsoft Graph as the owner. The answer is OK, or a redirect: nothing here follows one. */
 export async function graph(config: MicrosoftConnectConfig | null, address: string, init: { headers?: Record<string, string>; body?: unknown } = {}): Promise<Response> {

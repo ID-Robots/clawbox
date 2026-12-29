@@ -104,6 +104,12 @@ export async function statusOf(service: Service, configured: boolean, waiting: (
   return out ? { ...base, state: "waiting", ...out } : { ...base, state: signIn ? "expired" : "none" };
 }
 
+/** Whether another account is connected than `shown`, the one a page named when it asked to disconnect it. */
+export async function isAnother(service: Service, shown: string | null): Promise<boolean> {
+  const signIn = await readSignIn(service);
+  return shown !== null && signIn !== null && signIn.account !== shown;
+}
+
 /** Everything kept of a service is gone after this, a sign-in under way included, and what a write left that the power went out on. */
 export async function forgetSignIn(service: Service): Promise<void> {
   await fs.rm(pendingPath(service), { force: true });
@@ -149,14 +155,17 @@ export function withoutTokens(text: string, tokens: Iterable<string> = inUse.get
 /** Renewed this long before its end, so that it still holds when it arrives. */
 const EARLY_MS = 60_000;
 
-/** The access token to use now, renewed when it is ending or when the service has just refused `refused`. */
-function accessToken(service: Service, renew: Renew, refused?: string): Promise<string> {
+interface Access { token: string; account: string }
+/** The access token to use now, renewed when it is ending or when the service has just refused `refused`: then only that account's, never one connected since. */
+function accessNow(service: Service, renew: Renew, refused?: Access): Promise<Access> {
   return oneAtATime(service, async () => {
     const signIn = await readSignIn(service);
     if (!signIn) throw new ConnectionError("not_connected");
     for (const token of tokensIn(signIn)) inUse.getStore()?.add(token);
+    const { account } = signIn;
+    if (refused && refused.account !== account) throw new ConnectionError("refused", "account_changed");
     if (!signIn.accessToken) throw new ConnectionError("sign_in_needed");
-    if (signIn.accessToken !== refused && (signIn.accessExpiresAt === null || signIn.accessExpiresAt - Date.now() > EARLY_MS)) return signIn.accessToken;
+    if (signIn.accessToken !== refused?.token && (signIn.accessExpiresAt === null || signIn.accessExpiresAt - Date.now() > EARLY_MS)) return { token: signIn.accessToken, account };
     const renewed = signIn.refreshToken ? await renew(signIn.refreshToken) : "refused";
     if (renewed === "refused" || !renewed.accessToken) {
       await dropTokens(service, signIn);
@@ -164,7 +173,7 @@ function accessToken(service: Service, renew: Renew, refused?: string): Promise<
     }
     for (const token of tokensIn(renewed)) inUse.getStore()?.add(token);
     await saveSignIn(service, { ...signIn, ...renewed });
-    return renewed.accessToken;
+    return { token: renewed.accessToken, account };
   });
 }
 
@@ -177,15 +186,15 @@ export const NOT_ACCEPTED = Symbol("not accepted");
 
 /** Use the service: with a token that holds, once more with a new one if it did not, and then never again without the owner. */
 export async function withAccess<T>(service: Service, renew: Renew, use: (token: string) => Promise<T | typeof NOT_ACCEPTED>): Promise<T> {
-  let token: string | undefined;
+  let access: Access | undefined;
   for (let turn = 0; turn < 2; turn++) {
-    token = await accessToken(service, renew, token);
-    const answer = await use(token);
+    access = await accessNow(service, renew, access);
+    const answer = await use(access.token);
     if (answer !== NOT_ACCEPTED) return answer;
   }
   await oneAtATime(service, async () => {
     const signIn = await readSignIn(service);
-    if (signIn && signIn.accessToken === token) await dropTokens(service, signIn);
+    if (signIn && signIn.accessToken === access?.token) await dropTokens(service, signIn);
   });
   throw new ConnectionError("sign_in_needed");
 }

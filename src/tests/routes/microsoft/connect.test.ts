@@ -215,6 +215,45 @@ describe("keeping the sign-in", () => {
     expect(box.files("microsoft")).toEqual([]);
   });
 
+  it("disconnects the account the card showed, and not another one connected since", async () => {
+    await connect();
+    expect(await box.ask(disconnect, "owner", { account: "before@example.com" })).toMatchObject({ status: 409, body: { state: "connected", account: "owner@example.com", problem: "failed" } });
+    expect(box.files("microsoft")).toEqual(["microsoft-connect.json"]);
+    expect((await box.ask(disconnect, "owner", { account: "owner@example.com" })).body.state).toBe("none");
+    expect(box.files("microsoft")).toEqual([]);
+  });
+
+  it("does not do in another account what was asked of the one before", async () => {
+    await connect();
+    const events: string[] = [];
+    let meanwhile = async () => {
+      await box.ask(disconnect, "owner", {});
+      box.answers.set("/v1.0/me", () => ({ mail: "second@example.com" }));
+      box.answers.set(`${LOGIN}/token`, () => tokens(2));
+      await pause();
+      await box.ask(start, "owner", {});
+      expect((await box.ask(poll, "owner", {})).body.account).toBe("second@example.com");
+    };
+    const real = globalThis.fetch;
+    // Microsoft refuses the first account's token only after the second one is connected.
+    vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
+      const res = await real(...args);
+      if (String(args[0]).endsWith("/v1.0/me/events")) {
+        events.push(new Headers(args[1]?.headers).get("authorization") ?? "");
+        const now = meanwhile;
+        meanwhile = async () => {};
+        await now();
+      }
+      return res;
+    });
+    box.answers.set("/v1.0/me/events", (request) => (allowed(request, 2) ? { webLink: "https://outlook.example/e1" } : { status: 401, json: {} }));
+    const said = await use("event_add", { title: "x", start: "2027-01-05T10:00", end: "2027-01-05T11:00", confirm: true });
+    vi.unstubAllGlobals();
+    expect(said).toMatchObject({ status: 422, body: { code: "refused", detail: "account_changed" } });
+    expect(events).toEqual([`Bearer ${SECRET}access-1`]);
+    expect((await box.ask(status, "owner")).body).toMatchObject({ state: "connected", account: "second@example.com" });
+  });
+
   it("takes away what a write left that the power went out on, and nothing of the other service", async () => {
     await connect();
     for (const name of ["microsoft-connect.json", "microsoft-connect-state.json", "slack-connect.json"]) fs.writeFileSync(box.file(`${name}.0123456789ab.tmp`), `${SECRET}refresh-0`);
@@ -242,10 +281,14 @@ describe("only the owner", () => {
     const before = box.asked.length;
     h.talking = ["agent:main:clawbox-user-alice"];
     const alice = box.named("agent:main:clawbox-user-alice");
-    for (const conversation of [alice, OWNER, "", box.named("agent:main:cron:nightly")]) {
+    const nightly = "agent:main:cron:nightly";
+    for (const conversation of [alice, OWNER, "", box.named(nightly)]) {
       expect(await use("mail_search", {}, conversation), conversation).toMatchObject({ status: 403, body: { code: "owner_only" } });
       expect(await use("event_add", { title: "x", start: "2027-01-05", end: "2027-01-06", confirm: true }, conversation)).toMatchObject({ status: 403 });
     }
+    // A schedule names nobody, also while it is the only one that runs.
+    h.talking = [nightly];
+    for (const conversation of [box.named(nightly), ""]) expect((await use("mail_search", {}, conversation)).status).toBe(403);
     for (const by of ["owner", "alice", "nobody"] as const) expect(await box.ask(assistant, by, { action: "mail_search" })).toMatchObject({ status: 403, body: { code: "assistant_only" } });
     expect(box.asked).toHaveLength(before);
   });
@@ -271,6 +314,11 @@ describe("only the owner", () => {
     h.talking = [alice, "desktop"];
     expect((await use("mail_search", {}, "")).status).toBe(403);
     h.talking = ["desktop"];
+    expect((await use("mail_search", {}, "")).status).toBe(200);
+    // Nobody talks: a schedule runs, and another person may have made it. Not on an organisation box.
+    h.talking = [];
+    expect(await use("mail_search", {}, "")).toMatchObject({ status: 403, body: { code: "owner_only" } });
+    box.people([ALICE], { org_mode: true });
     expect((await use("mail_search", {}, "")).status).toBe(200);
     h.harness = "openclaw";
     box.people([]);
@@ -320,13 +368,23 @@ describe("the assistant's tools, asking the box", () => {
     const time = { dateTime: "2027-01-05T08:00:00.0000000" };
     const pages: [string, string, string, number, Record<string, unknown>][] = [
       ["microsoft_mail_search", "/v1.0/me/messages", "messages", 25, { id: "i".repeat(152), subject: long, from: who, receivedDateTime: "2027-01-05T08:00:00Z", bodyPreview: long }],
-      ["microsoft_events_list", "/v1.0/me/calendarView", "events", 40, { subject: long, start: time, end: time, location: { displayName: "Meeting room 1" }, organizer: who, bodyPreview: long }],
+      ["microsoft_events_list", "/v1.0/me/calendarView", "events", 40, { subject: long, start: time, end: time, location: { displayName: long }, organizer: { emailAddress: { ...who.emailAddress, name: long } }, bodyPreview: long }],
       ["microsoft_file_find", "/v1.0/me/drive/root/search(q='x')", "files", 25, { id: "i".repeat(40), name: "f".repeat(120), size: 9, webUrl: `https://onedrive.example/${"l".repeat(300)}`, lastModifiedDateTime: "2027-01-05T08:00:00Z" }],
     ];
     for (const [name, path, list, count, item] of pages) {
       box.answers.set(path, () => ({ value: Array.from({ length: count }, () => item) }));
       const said = await tool(name, { query: "x", limit: count });
       expect((JSON.parse(said.isError ? "{}" : said.text) as Record<string, unknown[]>)[list], name).toHaveLength(count);
+    }
+    // Links are of no use shortened: a page too long for them says so, and none is cut.
+    box.answers.set("/v1.0/me/drive/root/search(q='x')", () => ({ value: Array.from({ length: 25 }, () => ({ ...pages[2][4], webUrl: `https://onedrive.example/${"%D0%B0".repeat(250)}` })) }));
+    expect(await tool("microsoft_file_find", { query: "x", limit: 25 })).toMatchObject({ isError: true, error: { code: "TOO_LARGE", next: expect.stringContaining("smaller limit") } });
+  });
+
+  it("refuse an action that is no word, without falling over", async () => {
+    await connect();
+    for (const action of [{ toString: null }, 7, null, ["mail_search"], "constructor"]) {
+      expect(await box.ask(assistant, "assistant", { action, conversation: box.named(OWNER) }, {}), JSON.stringify(action)).toMatchObject({ status: 400, body: { code: "bad_request" } });
     }
   });
 

@@ -2,6 +2,7 @@ import { askerOf } from "@/lib/call/asker";
 import { getKnown } from "@/lib/config-store";
 import { whoAsks } from "@/lib/desktop-asker";
 import { getActiveHarness } from "@/lib/harness";
+import { liveTurnKeys } from "@/lib/harness/hermes-live-turn";
 import { readOrgMode } from "@/lib/org-mode-server";
 import { ownerUsername } from "@/lib/owner-username";
 import { parseUserRegistry, USERS_CONFIG_KEY } from "@/lib/session-identity";
@@ -13,14 +14,15 @@ import { parseUserRegistry, USERS_CONFIG_KEY } from "@/lib/session-identity";
  * the owner's. With more, OpenClaw's plugin names the conversation the tool was
  * called in (`askerOf`), and a run that names nobody (a schedule, a sub-agent)
  * is refused: it may be another person's. Hermes gives a tool no conversation,
- * so there it is whoever has a turn running, and two people at once are a no.
+ * so there it is whoever has a turn running: two people at once are a no, and so
+ * is nobody, which may be a schedule another person made.
  */
 export async function ownerAsks(conversation: unknown, authorization: string): Promise<boolean> {
   // A list that could not be read is not a box with one person.
   const { value, known } = await getKnown(USERS_CONFIG_KEY);
   if (known && parseUserRegistry(value, ownerUsername()).length === 0) return true;
-  if ((await getActiveHarness()) === "hermes") return (await whoAsks())?.user === null;
-  const asker = await askerOf(conversation, authorization);
   // On an organisation box a member of staff's assistant has no ClawBox tools (config/org-staff-policy.json).
+  if ((await getActiveHarness()) === "hermes") return (await whoAsks())?.user === null && (liveTurnKeys().length > 0 || (await readOrgMode()));
+  const asker = await askerOf(conversation, authorization);
   return asker === null || (asker === undefined && (await readOrgMode()));
 }

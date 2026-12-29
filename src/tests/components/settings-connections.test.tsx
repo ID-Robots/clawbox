@@ -166,6 +166,25 @@ describe("Settings → Connections", () => {
     expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).not.toContain("/setup-api/microsoft/connect/disconnect");
     fireEvent.click(dialog.getByRole("button", { name: "Disconnect" }));
     await says("microsoft", "Not connected");
+    const sent = vi.mocked(fetch).mock.calls.find(([url]) => url === "/setup-api/microsoft/connect/disconnect")?.[1];
+    expect(sent?.body).toBe(JSON.stringify({ account: "owner@example.com" }));
+  });
+
+  it("does not draw what it saw before Cancel once Cancel is done", async () => {
+    answers["/setup-api/microsoft/connect"] = { ...NOTHING, state: "waiting", code: CODE };
+    answers["/setup-api/microsoft/connect/disconnect"] = NOTHING;
+    const usual = vi.mocked(fetch).getMockImplementation()!;
+    const looks: (() => void)[] = [];
+    vi.mocked(fetch).mockImplementation((input, init) => (String(input) === "/setup-api/microsoft/connect/poll"
+      ? new Promise((resolve) => { looks.push(() => resolve({ ok: true, status: 200, json: () => Promise.resolve({ ...NOTHING, state: "connected", account: "owner@example.com" }) } as Response)); })
+      : usual(input, init)));
+    await openPage();
+    await waitFor(() => expect(looks).toHaveLength(1));
+    fireEvent.click(screen.getByTestId("microsoft-connect-cancel"));
+    await says("microsoft", "Not connected");
+    looks[0]();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    await says("microsoft", "Not connected");
   });
 
   it("opens Slack's page in a tab from the click, and is connected once that came back", async () => {

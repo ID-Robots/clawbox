@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { problemText, SIGN_IN_PROBLEMS, type ConnectionState, type ConnectionStatus } from "@/lib/connections/status";
 import { useT } from "@/lib/i18n";
@@ -43,11 +43,19 @@ export default function ServiceConnectPanel({ service }: { service: Service }) {
   /** Slack's sign-in page, kept only when the browser did not let this page open it. */
   const [signInUrl, setSignInUrl] = useState<string | null>(null);
 
-  /** Ask the box, and draw what it says. `what`: a button's route; none is a plain look. */
-  const ask = useCallback(async (what?: "start" | "poll" | "disconnect"): Promise<Record<string, unknown> | null> => {
+  /** Goes up when a button's request goes out and when it is answered: a look from before that says how it was. */
+  const presses = useRef(0);
+
+  /** Ask the box, and draw what it says. `what`: a button's route; none is a plain look. `shown`: the account to disconnect, and no other. */
+  const ask = useCallback(async (what?: "start" | "poll" | "disconnect", shown?: string | null): Promise<Record<string, unknown> | null> => {
+    const button = what === "start" || what === "disconnect";
+    if (button) presses.current++;
+    const since = presses.current;
     const answer = await fetch(`/setup-api/${service}/connect${what ? `/${what}` : ""}`, what
-      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }
+      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(shown ? { account: shown } : {}) }
       : { cache: "no-store" }).then((r) => r.json(), () => null).catch(() => null) as Record<string, unknown> | null;
+    if (button) presses.current++;
+    else if (since !== presses.current) return null;
     const next = asStatus(answer);
     if (next) setStatus(next);
     const said = SIGN_IN_PROBLEMS.find((one) => one === (answer?.problem ?? answer?.code));
@@ -56,7 +64,7 @@ export default function ServiceConnectPanel({ service }: { service: Service }) {
     else if (answer?.code === "already_connected") return ask();
     else if (answer?.revoked === false) setProblem("set.connections.slackNotRevoked");
     // A look that failed says nothing about the sign-in; a button that did nothing has to.
-    else if (!next && (what === "start" || what === "disconnect")) setProblem("set.connections.problem.failed");
+    else if (!next && button) setProblem("set.connections.problem.failed");
     return answer;
   }, [service]);
 
@@ -74,14 +82,14 @@ export default function ServiceConnectPanel({ service }: { service: Service }) {
     return () => { over = true; clearTimeout(timer); };
   }, [waiting, everyMs, ask, service]);
 
-  async function press(what: "start" | "disconnect") {
+  async function press(what: "start" | "disconnect", shown?: string | null) {
     setBusy(true);
     setProblem(null);
     setSignInUrl(null);
     // Slack's page opens in a tab of its own, which a browser allows only inside the click.
     const tab = what === "start" && service === "slack" ? window.open("", "_blank") : null;
     if (tab) tab.opener = null;
-    const url = (await ask(what))?.url;
+    const url = (await ask(what, shown))?.url;
     if (typeof url !== "string") tab?.close();
     else if (tab) tab.location.href = url;
     else setSignInUrl(url);
@@ -123,7 +131,7 @@ export default function ServiceConnectPanel({ service }: { service: Service }) {
       )}
       {problem && <Pad><Note tone="bad" testId={`${service}-connect-problem`}>{t(problem)}</Note></Pad>}
       <Dialog open={leaving} onClose={() => setLeaving(false)} describedBy={`${id}-leave`} title={t("settings.googleConnect.disconnect")}
-        actions={<><Button onClick={() => setLeaving(false)}>{t("cancel")}</Button><Button kind="danger" onClick={() => { setLeaving(false); void press("disconnect"); }}>{t("settings.googleConnect.disconnect")}</Button></>}>
+        actions={<><Button onClick={() => setLeaving(false)}>{t("cancel")}</Button><Button kind="danger" onClick={() => { setLeaving(false); void press("disconnect", account); }}>{t("settings.googleConnect.disconnect")}</Button></>}>
         <p><strong>{account}</strong></p>
         <p id={`${id}-leave`}><Linked text={t(`set.connections.${service}Leave`)} links={{ work: MICROSOFT_APPS[0], personal: MICROSOFT_APPS[1] }} /></p>
       </Dialog>

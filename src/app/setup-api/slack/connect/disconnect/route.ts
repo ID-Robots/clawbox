@@ -1,4 +1,4 @@
-import { pageAnswer, refuseUnlessOwnerPage } from "@/lib/connections/page-routes";
+import { accountShown, pageAnswer, refuseUnlessOwnerPage } from "@/lib/connections/page-routes";
 import { disconnectSlack, slackStatus } from "@/lib/connections/slack";
 import { slackConnectOAuth } from "@/lib/oauth-config";
 
@@ -9,6 +9,7 @@ export async function POST(req: Request) {
   const denied = await refuseUnlessOwnerPage(req);
   if (denied) return denied;
   const config = slackConnectOAuth();
-  const revoked = await disconnectSlack(config);
-  return pageAnswer(await slackStatus(config), revoked === null ? {} : { revoked });
+  const revoked = await disconnectSlack(config, await accountShown(req));
+  const status = await slackStatus(config);
+  return revoked === "another" ? pageAnswer(status, { problem: "failed" }, 409) : pageAnswer(status, revoked === null ? {} : { revoked });
 }

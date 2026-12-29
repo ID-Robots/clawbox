@@ -13,7 +13,7 @@ import { encodeState, isRelayReturnOrigin } from "@/lib/google-connect";
 import type { SlackConnectConfig } from "@/lib/oauth-config";
 import type { ConnectionStatus, SignInProblem } from "./status";
 import {
-  askJson, forgetSignIn, form, isRecord, lookUp, nonEmpty, oneAtATime, pendingPath, readPrivate, readSignIn, saveSignIn, statusOf, tokensIn, tokensOf, withAccess, withoutTokens, writePrivate,
+  askJson, forgetSignIn, form, isAnother, isRecord, lookUp, nonEmpty, oneAtATime, pendingPath, readPrivate, readSignIn, saveSignIn, statusOf, tokensIn, tokensOf, withAccess, withoutTokens, writePrivate,
   ConnectionError, NOT_ACCEPTED, type ConnectionErrorCode, type Renewed,
 } from "./store";
 
@@ -121,13 +121,15 @@ export async function slackCall(config: SlackConnectConfig | null, method: strin
   });
 }
 
-/** Everything kept here goes, whatever Slack says. Whether Slack ended its side too, which it says of an access token alone: a refresh token may outlive it there. null when there was nothing to end. */
-export async function disconnectSlack(config: SlackConnectConfig | null): Promise<boolean | null> {
+/** Everything kept here goes, whatever Slack says. Whether Slack ended its side too, which it says of an access token alone: a refresh token may outlive it there. null when there was nothing to end. "another", and nothing goes, when another account than `shown` is connected. */
+export async function disconnectSlack(config: SlackConnectConfig | null, shown: string | null): Promise<boolean | null | "another"> {
   // In turn, so a sign-in that is being finished is ended too, and one that comes back from Slack after this finds nothing to finish.
   const signIn = await oneAtATime("slack", async () => {
+    if (await isAnother("slack", shown)) return "another";
     await fs.rm(pendingPath("slack"), { force: true });
     return readSignIn("slack");
   });
+  if (signIn === "another") return signIn;
   const revoked = signIn?.accessToken
     // A token Slack takes no more is one that has ended.
     ? await slackCall(config, "auth.revoke", {}).then((answer) => answer.revoked === true && !signIn.refreshToken, (err: unknown) => err instanceof ConnectionError && err.code === "sign_in_needed")

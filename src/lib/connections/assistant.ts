@@ -37,7 +37,7 @@ export async function answerAssistant(request: Request, service: Service, action
   const read = await readJsonObject(request, BODY_LIMIT);
   if (!read.ok) return refuse("bad_request", read.reason === "too_long" ? 413 : 400);
   if (!(await ownerAsks(read.body.conversation, authorization))) return refuse("owner_only", 403);
-  const name = String(read.body.action);
+  const name = nonEmpty(read.body.action) ?? "";
   const action = Object.hasOwn(actions, name) ? actions[name] : null;
   if (!action) return refuse("bad_request", 400);
   if (action.write && read.body.confirm !== true) return refuse("confirm_required", 400);

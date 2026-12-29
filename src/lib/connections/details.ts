@@ -3,7 +3,7 @@
  * what it was sent, a token included: a name that is not one of these is left
  * out. From the pages docs/agents/connections.md lists.
  */
-const OURS = "channel page thread";
+const OURS = "account_changed channel page thread";
 const SLACK = `access_denied accesslimited account_inactive app_access_restricted cannot_reply_to_message channel_is_limited_access channel_not_found
   deprecated_endpoint ekm_access_denied enterprise_is_restricted fatal_error internal_error invalid_arguments invalid_cursor invalid_limit invalid_types
   is_archived message_limit_exceeded messages_tab_disabled method_deprecated method_not_supported_for_channel_type missing_argument missing_scope
