@@ -157,7 +157,7 @@ describe("the labelled set", () => {
     expect(wrong.map((r) => `${r.pair.name}: ${r.settled}, changed "${r.changed}"`)).toEqual([]);
     expect(open.map((r) => r.pair.name)).toEqual([...NOT_AGREED, ...UNCLEAR].map((p) => p.name));
     expect(right).toHaveLength(CLEAR.length);
-    expect(summary.settled).toMatchObject({ checked: set.length, settled: CLEAR.length, open: NOT_AGREED.length + UNCLEAR.length, byReason: { "same-fact": 6, "older-value": 6, "same-document": 4, "own-source": 5 } });
+    expect(summary.settled).toMatchObject({ checked: set.length, settled: CLEAR.length, open: NOT_AGREED.length + UNCLEAR.length, byReason: { "same-fact": 6, "older-value": 6, "same-document": 6, "own-source": 5 } });
     expect(summary.settled.skipped).toBeUndefined();
     // The model was only asked about pairs the code had proof for.
     expect(asked).toHaveLength(6 + 5 + NOT_AGREED.length);
