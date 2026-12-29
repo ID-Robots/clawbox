@@ -55,6 +55,8 @@ const RAN_OUT_SECONDS = 20;
 const NOT_HEARD = "The request was not understood. Ask the user to say it again.";
 const NO_ANSWER = "The assistant has not answered yet. Tell the user that its answer will be in the chat.";
 const FAILED = "The assistant could not take this request. Tell the user that it did not work and that they can try again.";
+/** The owner answered a ring: asked what it was about, the voice otherwise says at times that it never called. */
+const rangNote = (about: string) => `You rang the user a moment ago and they have just answered. You rang to tell them: ${JSON.stringify(about)}. Asked why you called, say that.`;
 const REST_IN_CHAT = " (The rest of the answer is in the chat.)";
 
 export interface ClawboxAiLiveOptions extends Pick<SimpleCallOptions, "sendTurn" | "gateway" | "onTurnSettled" | "newId"> {
@@ -211,12 +213,13 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     return takeRequest();
   };
 
-  const say = (delegationId: string | null, content: string) => {
-    if (stopped || !delegationId) return;
+  const append = (type: "commentary" | "thinking", delegationId: string | null, content: string) => {
+    if (stopped) return;
     try {
-      channel?.send(JSON.stringify({ type: "session.commentary.append", event_id: options.newId(), delegation_id: delegationId, content }));
-    } catch { /* the line has just gone: its own event says so, and the answer is in the chat */ }
+      channel?.send(JSON.stringify({ type: `session.${type}.append`, event_id: options.newId(), delegation_id: delegationId, content }));
+    } catch { /* the line has just gone: its own event says so, and an answer is in the chat */ }
   };
+  const say = (delegationId: string | null, content: string) => { if (delegationId) append("commentary", delegationId, content); };
 
   const answer = async (delegationId: string | null, asked: string | null) => {
     // A wish nobody handed over is about this call alone: over, there is nothing left to end, and the owner may be in the next one.
@@ -442,6 +445,8 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
       call = startOptions;
       await open();
       live = true;
+      // Quiet context: it is not spoken, the owner still has the first word.
+      if (call.opening) append("thinking", null, fitAppend(rangNote(call.opening)));
       show();
       emit({ t: "greeting", spoken: false });
     },

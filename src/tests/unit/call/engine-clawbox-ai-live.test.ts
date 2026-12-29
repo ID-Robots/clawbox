@@ -25,7 +25,7 @@ const heard = (delta: string, start_ms = 0) => peer.event({ type: "session.input
 const spoken = (delta: string, start_ms = 0) => peer.event({ type: "session.output_transcript.delta", delta, start_ms, end_ms: start_ms + 200 });
 const delegation = (id: string, target = "client") => peer.event({ type: "session.delegation.created", event_id: `ev-${id}`, offset_ms: 0, delegation: { id, type: "delegation", target } });
 
-function setup({ gateway = false } = {}) {
+function setup({ gateway = false, opening }: { gateway?: boolean; opening?: string } = {}) {
   let ids = 0;
   const controller = new AbortController();
   const settled = vi.fn();
@@ -41,7 +41,7 @@ function setup({ gateway = false } = {}) {
     newId: () => `id-${++ids}`,
   });
   const start = () => engine.start({
-    sessionKey: KEY, mic: new FakeMic() as unknown as MediaStream, output: document.createElement("audio"), signal: controller.signal, on: (event) => events.push(event),
+    sessionKey: KEY, mic: new FakeMic() as unknown as MediaStream, output: document.createElement("audio"), signal: controller.signal, opening, on: (event) => events.push(event),
   });
   return { engine, start, controller, settled, connect: async () => { const starting = start(); await pass(0); await starting; } };
 }
@@ -84,6 +84,13 @@ describe("the line", () => {
     expect(last("greeting")).toEqual({ t: "greeting", spoken: false });
     // Nothing is said on the line that the service does not allow, and nothing before it is needed.
     expect(sentOnLine).toEqual([]);
+  });
+
+  it("tells the voice quietly, once, why the assistant rang", async () => {
+    const { connect } = setup({ opening: 'The "nightly" backup has failed twice.' });
+    await connect();
+    await pass(10_000);
+    expect(sentOnLine).toEqual([{ type: "session.thinking.append", event_id: "id-1", delegation_id: null, content: expect.stringContaining(String.raw`You rang to tell them: "The \"nightly\" backup has failed twice.".`) }]);
   });
 
   it.each([

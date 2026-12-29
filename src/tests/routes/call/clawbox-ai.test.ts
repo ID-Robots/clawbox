@@ -160,7 +160,11 @@ describe("a call of a user of the box (TASK-4077)", () => {
     expect(service.starts).toEqual([]);
     // Starting one counts as nothing: only what is asked in it does.
     person.mockReturnValue(BOB);
-    for (let i = 0; i < 2; i++) await end((await (await start()).json()).id);
+    for (let i = 0; i < 2; i++) {
+      const started = await start();
+      expect(started.status).toBe(201);
+      expect((await end((await started.json()).id)).status).toBe(200);
+    }
     person.mockReturnValue(OWNER);
     expect((await start()).status).toBe(201);
     forgetChatRequests();
