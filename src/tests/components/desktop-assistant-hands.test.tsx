@@ -1009,4 +1009,22 @@ describe("a phone, asked by the assistant", () => {
     await did({ action: "window_front", target: "files" });
     expect(screen.getByTestId("mobile-app-window")).toHaveAttribute("data-phone-window", "files-1");
   });
+
+  it("opens no app's first window over its second one with words in it", async () => {
+    saved = snapshotDesktop([
+      { id: "settings-1", appId: "settings", zIndex: 100, minimized: false },
+      { id: "settings-2", appId: "settings", zIndex: 101, minimized: false },
+    ], { savedAt: 1 });
+    screenSize(360, 800);
+    await desktop();
+    const shown = () => screen.getByTestId("mobile-app-window").getAttribute("data-phone-window");
+    await waitFor(() => expect(shown()).toBe("settings-2"));
+    fireEvent.input(screen.getByTestId("settings-name"), { target: { value: "half a name" } });
+    expect(await refused({ action: "open", target: "settings" })).toMatchObject({ code: "unsaved", message: expect.stringMatching(/stays on the screen/) });
+    expect(shown()).toBe("settings-2");
+    expect(screen.getByTestId("settings-name")).toHaveValue("half a name");
+    fireEvent.input(screen.getByTestId("settings-name"), { target: { value: "" } });
+    await did({ action: "open", target: "settings" });
+    expect(shown()).toBe("settings-1");
+  });
 });

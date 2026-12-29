@@ -657,7 +657,8 @@ async function close(win: DeskWindow, read: () => DeskControls): Promise<string>
 
 /** Opens an app and answers with its window, or null for one that opens outside the desktop. */
 async function launch(app: DeskControls["apps"][number], read: () => DeskControls, inside?: Record<string, string>, isAnother = false): Promise<DeskWindow | null> {
-  if (app.kind !== "outside") await mayLeaveScreen(read, (shown) => shown.appId === app.id);
+  // An app that is open comes up in the first of its windows, which may not be the one on screen.
+  if (app.kind !== "outside") await mayLeaveScreen(read, (shown) => !inside && read().windows.find((win) => win.appId === app.id)?.id === shown.id);
   const before = Math.max(0, ...read().windows.map((win) => win.zIndex));
   read().openApp(app.id, inside, isAnother);
   if (app.kind === "outside") return null;
