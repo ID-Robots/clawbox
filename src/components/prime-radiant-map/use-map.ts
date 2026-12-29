@@ -404,14 +404,30 @@ export function useMap({ revision, onOpenPage, canvasRef, tipRef, labelEls }: { 
     setSpin(!spin);
     remember(SPIN_KEY, spin ? "0" : "1");
   };
+  const showDomain = (name: string, on: boolean) => setHiddenNames((h) => {
+    const next = new Set(h);
+    if (on) next.delete(name);
+    else next.add(name);
+    return next;
+  });
 
   return {
     model, analysis, error, reload: () => { setError(null); setReload((r) => r + 1); }, mode, settled,
-    colourMode, setColourMode, hidden, setHiddenNames,
-    query, setQuery, resultsOpen, setResultsOpen, matches, focusNode, onSearchKey,
+    colourMode, setColourMode, hidden, showDomain,
+    needle, query, setQuery, resultsOpen, setResultsOpen, matches, focusNode, onSearchKey,
     selected, clear: () => setSelectedId(null), hovered, summaryFailed,
     legendOpen, setLegendOpen, insightsOpen, setInsightsOpen,
     density, changeDensity, spin, toggleSpin, edges, labels, listed,
     onCanvasKey, fit: () => viewRef.current?.resetView(),
+    // The drags and the wheel, for the assistant: a share of the picture each way, and how near it is by now.
+    zoomBy: (factor: number) => viewRef.current?.zoomBy(factor),
+    turn: (dx: number, dy: number) => viewRef.current?.orbit(dx, dy),
+    move: (dx: number, dy: number) => viewRef.current?.pan(dx * (canvasRef.current?.clientWidth ?? 0), dy * (canvasRef.current?.clientHeight ?? 0)),
+    nearness: () => viewRef.current?.nearness ?? null,
+    placed: () => viewRef.current?.hasPositions ?? false,
+    flying: () => viewRef.current?.flying ?? false,
+    /** The titles drawn beside their pages now: a name another one covers, or off the picture, is not. */
+    named: () => labels.filter((i) => Number(labelEls.current.get(i)?.style.opacity || 0) > 0),
   };
 }
+export type MapHands = ReturnType<typeof useMap>;

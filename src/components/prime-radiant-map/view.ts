@@ -421,6 +421,18 @@ export class MapView {
     this.changed();
   }
 
+  /** The camera is on its way: a flight, or the whole graph coming into view. */
+  get flying(): boolean {
+    if (this.flight || !this.fitting) return this.flight !== null;
+    return this.kind === "2d" ? this.zoom !== this.fitZoom(this.fit.r) : Math.abs(this.fitDistance(this.fit.r) - this.distance) > 0.5;
+  }
+
+  /** How near the picture is, or will be when its flight lands: 1 has the whole graph in view, 2 is twice as near. */
+  get nearness(): number {
+    if (this.fitting) return 1;
+    return this.kind === "2d" ? this.zoom / this.fitZoom(this.fit.r) : this.fitDistance(this.fit.r) / (this.flight?.to[3] ?? this.distance);
+  }
+
   private fitDistance(r: number): number {
     const aspect = this.cssH > 0 ? this.cssW / this.cssH : 1;
     const tan = Math.min(TAN, TAN * aspect);

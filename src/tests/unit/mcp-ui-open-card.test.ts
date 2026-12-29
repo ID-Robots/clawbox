@@ -93,7 +93,7 @@ describe("ui_open_app with a coding target", () => {
 
   it("carries the run, the team or the project into the app it opens", async () => {
     const h = harness();
-    expect(Object.keys(h.get("ui_open_app").shape).sort()).toEqual(["app_id", "monitor", "project_id", "run_id", "side", "state", "team_id"]);
+    expect(Object.keys(h.get("ui_open_app").shape).sort()).toEqual(["app_id", "conversation", "monitor", "project_id", "run_id", "side", "state", "tab", "team_id"]);
 
     const run = await h.call("ui_open_app", { app_id: "coding", run_id: "run-k3x9q2ab" });
     expect(run.isError).toBe(false);

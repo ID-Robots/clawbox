@@ -332,8 +332,8 @@ export function withTurnNote(toolName, params, call) {
   return { ...params, [TURN_NOTE_PARAM]: call, ...(nested ? { args: { ...params.args, [TURN_NOTE_PARAM]: call } } : {}) };
 }
 
-/** The tools about voice calls and those of a connected account (TASK-4097, TASK-4098), as the ClawBox MCP server names them. The latter with its prefix: an MCP server the owner added may name its own tools `slack_…` too, and gets no conversation of ours. */
-const PERSON_TOOL = /(?:^|__)(?:call_(?:end|ring|state)|clawbox__(?:microsoft|slack)_[a-z_]+)$/;
+/** The tools about voice calls, those that reach the asker's own desktop (TASK-4107) and those of a connected account (TASK-4097, TASK-4098), as the ClawBox MCP server names them. The last with its prefix: an MCP server the owner added may name its own tools `slack_…` too, and gets no conversation of ours. */
+const PERSON_TOOL = /(?:^|__)(?:call_(?:end|ring|state)|ui_open_app|ui_desktop_(?:state|arrange)|clawdle_open|prime_radiant_window(?:_look)?|clawbox__(?:microsoft|slack)_[a-z_]+)$/;
 const ACCOUNT_TOOL = /(?:^|__)clawbox__(?:microsoft|slack)_[a-z_]+$/;
 
 const CHANNEL_CONVERSATION = /^agent:[^:]+:[^:]+:(?:[^:]+:)?(?:direct|group|channel):/i;
@@ -355,7 +355,7 @@ export function isGuest(requester, sessionKey, channelId) {
 /**
  * A call to one of them with the conversation it is made in, set like the run
  * tool's note over whatever the model wrote there; null for any other call.
- * The box ends only that person's own voice call, and rings, tells of rings and
+ * The box ends only that person's own voice call, moves only their desktop, and rings, tells of rings and
  * uses a connected account for the owner alone (TASK-4077, TASK-4097); it believes the name only with what `sign` puts before it: a model can write any name.
  */
 export function withConversation(toolName, params, sessionKey, sign, requester, channelId) {

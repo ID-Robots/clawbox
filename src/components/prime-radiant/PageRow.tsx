@@ -10,7 +10,7 @@ export default function PageRow({ path, title, verified, broken, about, value, o
   const { t } = useT();
   return (
     <Row
-      icon="description" onPress={() => onOpen(path)} testId={testId} value={value && <span className="pr-when">{value}</span>} data={{ "data-path": path }}
+      icon="description" onPress={() => onOpen(path)} testId={testId} value={value && <span className="pr-when">{value}</span>} data={{ "data-path": path, "data-title": title || pageLabel(path) }}
       label={<>{title || pageLabel(path)}{verified && <span className="pr-sure" title={t("primeRadiant.verified")}> <Icon name="verified" /><span className="k-sr">{t("primeRadiant.verified")}</span></span>}{broken && <> <Tag tone="bad">{t("primeRadiant.browse.invalid")}</Tag></>}</>}
       help={about}
     />

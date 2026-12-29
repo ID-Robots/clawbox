@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parsePlace, parseSize, readCommand } from "@/lib/desktop-command";
+import { ARRANGE_ACTIONS, parsePlace, parseSize, RADIANT_ACTIONS, readCommand } from "@/lib/desktop-command";
 
 // TASK-4062: the words the assistant may say to a desktop, as they arrive.
 describe("a place, in words or numbers", () => {
@@ -48,6 +48,12 @@ describe("a command off the wire", () => {
   it("keeps the fields it knows and drops the rest", () => {
     expect(readCommand({ action: "window_place", target: " files ", place: "left", monitor: 2, user: "maria", desk: "x" }))
       .toEqual({ action: "window_place", target: "files", place: "left", monitor: 2 });
+  });
+
+  it("takes the Prime Radiant window's actions, whose names are nobody else's", () => {
+    for (const action of RADIANT_ACTIONS) expect(readCommand({ action, target: "map" })).toEqual({ action, target: "map" });
+    expect(readCommand({ action: "radiant_look" })).toEqual({ action: "radiant_look" });
+    expect(RADIANT_ACTIONS.filter((action) => (ARRANGE_ACTIONS as readonly string[]).includes(action))).toEqual([]);
   });
 
   it.each([

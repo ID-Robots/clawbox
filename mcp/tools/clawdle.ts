@@ -45,7 +45,7 @@ import {
   type Rect,
 } from "../../src/lib/clawdle/model";
 import { api, apiBytes, apiUpload } from "../lib/api";
-import { askDesktop, openPlace, zOpenPlace, type OpenPlace } from "../lib/desktop";
+import { askDesktop, openPlace, zConversation, zOpenPlace, type OpenPlace } from "../lib/desktop";
 import { ApiError, classifyError, ToolError, type ErrorRule } from "../lib/errors";
 import { LIST_MAX_CHARS, MAX_IMAGE_BASE64, text, type Registrar, type ToolResult } from "../lib/register";
 import { zBool, zEnumOf, zInt, zOptText } from "../lib/schema";
@@ -879,9 +879,10 @@ export function registerClawdleTools(reg: Registrar): void {
       width: zInt(1, MAX_CANVAS_SIDE, 1600, "Page width in pixels of the new canvas (new: true only)."),
       height: zInt(1, MAX_CANVAS_SIDE, 1000, "Page height in pixels of the new canvas (new: true only)."),
       ...zOpenPlace,
+      conversation: zConversation,
     },
     {},
-    async (args: { canvas?: string; mode: "window" | "mini" | "chat"; new: boolean; title?: string; width: number; height: number } & OpenPlace) => {
+    async (args: { canvas?: string; mode: "window" | "mini" | "chat"; new: boolean; title?: string; width: number; height: number; conversation?: string } & OpenPlace) => {
       const where = openPlace(args);
       let view: CanvasView;
       if (args.new) {
@@ -904,7 +905,7 @@ export function registerClawdleTools(reg: Registrar): void {
       try {
         if (args.mode !== "chat") {
           asked = true;
-          ({ said } = await askDesktop({ action: "open", target: "clawdle", inside: { canvasId: view.doc.id, mode: args.mode }, ...where }));
+          ({ said } = await askDesktop({ action: "open", target: "clawdle", inside: { canvasId: view.doc.id, mode: args.mode }, ...where }, args.conversation));
         }
         // Recorded only once it is there: a refused window leaves the chat card where it was.
         // `ask: false`: opened above, on the asker's desktop alone.

@@ -17,24 +17,26 @@ const UNHEARD = {
 } as const;
 
 /**
- * POST /setup-api/desktop/act {action, target?, place?, size?, monitor?, state?, inside?}
+ * POST /setup-api/desktop/act {action, target?, place?, size?, monitor?, state?, inside?, conversation?}
  * → what the desktop its user touched last did about it, in that page's own
  * words (src/lib/desktop-hands.ts), or why no desktop did. Always 200 for an
- * answer: a refusal is one.
+ * answer: a refusal is one. `conversation` is the box's own mark of who asks
+ * (`whoAsks`), never the model's word.
  *
  * The assistant's alone: a coding run's token is refused, and a person has the
  * mouse.
  */
 export async function POST(request: Request) {
-  if (!verifyAssistantMcpBearer(request.headers.get("authorization"))) {
+  const authorization = request.headers.get("authorization");
+  if (!verifyAssistantMcpBearer(authorization)) {
     return NextResponse.json({ error: "Only the assistant arranges a desktop this way.", code: "assistant_only" }, { status: 403, headers: NO_STORE });
   }
   const read = await readJsonObject(request, MAX_BODY_BYTES);
   const command = read.ok ? readCommand(read.body) : null;
-  if (!command) return NextResponse.json({ error: "Invalid desktop action.", code: "bad_request" }, { status: 400, headers: NO_STORE });
+  if (!read.ok || !command) return NextResponse.json({ error: "Invalid desktop action.", code: "bad_request" }, { status: 400, headers: NO_STORE });
   const answer = (body: ActAnswer) => NextResponse.json(body, { headers: NO_STORE });
 
-  const asker = await whoAsks();
+  const asker = await whoAsks(read.body.conversation, authorization ?? "");
   if (!asker) {
     return answer({ ok: false, code: "whose_desktop", message: "Several people are talking to this ClawBox, or were a moment ago, and it cannot tell whose desktop this is about, so nothing was moved." });
   }

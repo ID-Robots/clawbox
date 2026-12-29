@@ -1,10 +1,10 @@
 "use client";
 
-import { useId, useRef, type KeyboardEvent } from "react";
+import { useId, useImperativeHandle, useRef, type KeyboardEvent, type Ref } from "react";
 import { useT } from "@/lib/i18n";
 import { Button, Icon, Loading, SearchBox, Segments, Slider, State } from "./kit";
 import { CHIPS, GREY, LIST_LIMIT, css, rgb, summaries, summaryKey } from "./prime-radiant-map/model";
-import { useMap } from "./prime-radiant-map/use-map";
+import { useMap, type MapHands } from "./prime-radiant-map/use-map";
 
 export { toModel } from "./prime-radiant-map/model";
 
@@ -35,9 +35,11 @@ interface Props {
   /** Focus mode: the app hides its own list, the Map its row and chips. */
   focusMode?: boolean;
   onFocusModeChange?: (on: boolean) => void;
+  /** Everything the Map knows and does, for the assistant (radiant-window.ts). */
+  hands?: Ref<MapHands>;
 }
 
-export default function PrimeRadiantMap({ revision, onOpenPage, onIngest, focusMode = false, onFocusModeChange }: Props) {
+export default function PrimeRadiantMap({ revision, onOpenPage, onIngest, focusMode = false, onFocusModeChange, hands }: Props) {
   const { t } = useT();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
@@ -45,6 +47,8 @@ export default function PrimeRadiantMap({ revision, onOpenPage, onIngest, focusM
   const legendToggle = useRef<HTMLButtonElement>(null);
   const insightsToggle = useRef<HTMLButtonElement>(null);
   const map = useMap({ revision, onOpenPage, canvasRef, tipRef, labelEls });
+  // As last drawn: handed out again after every drawing.
+  useImperativeHandle(hands, () => map);
   const { model, mode, edges, matches, selected: card, hovered, hidden, colourMode, analysis } = map;
   const legendId = useId();
   const insightsId = useId();
@@ -230,14 +234,7 @@ export default function PrimeRadiantMap({ revision, onOpenPage, onIngest, focusM
                     <button
                       key={d || "-"} type="button" className="pr-chip" aria-pressed={!off} data-faint={colourMode !== "domain" ? "" : undefined}
                       title={t("primeRadiant.map.toggleDomain", { domain: domainLabel(d) })}
-                      onClick={() =>
-                        map.setHiddenNames((h) => {
-                          const next = new Set(h);
-                          if (off) next.delete(d);
-                          else next.add(d);
-                          return next;
-                        })
-                      }
+                      onClick={() => map.showDomain(d, off)}
                       data-testid="prime-radiant-map-domain"
                     >
                       {dot(k)}{domainLabel(d)} <span className="k-small">{model.domainSize[k]}</span>

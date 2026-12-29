@@ -26,8 +26,8 @@ export function provenConversation(named: unknown, authorization: string): strin
 /** A conversation of the owner's on OpenClaw: the main one, a tab, or a channel's. */
 const OWNER_CONVERSATION = /^agent:[^:]+:(?:[^:]+|[^:]+:(?:[^:]+:)?(?:direct|group|channel):.+)(?::thread:.+)?$/i;
 
-/** Whose conversation it is; undefined for a run nobody talks in (a sub-agent, a schedule), whose name does not say who started it. */
-function personOf(key: string): string | null | undefined {
+/** Whose conversation it is, null for the owner's; undefined for a run nobody talks in (a sub-agent, a schedule), whose name does not say who started it. */
+export function personOf(key: string): string | null | undefined {
   return chatKeyUser(key) ?? (/^agent:/i.test(key) && !OWNER_CONVERSATION.test(key) ? undefined : null);
 }
 
