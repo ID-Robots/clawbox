@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { HelpRound } from "@/lib/coding-help-rounds";
 import { useT } from "@/lib/i18n";
 import { taskTitle } from "@/lib/task-title";
@@ -77,7 +77,8 @@ const OLDER_PAGE = 50;
 /**
  * What was helped and is not in the runs and teams the app holds: all of it, page
  * by page, as this page opens, and again when a helped one comes to the app's lists
- * or leaves them (`held`), or its copy here would stay as it was. Null: not read yet.
+ * or leaves them, or a question about one is answered (`held`), or its copy here would
+ * stay as it was. Null: not read yet.
  */
 function useOlderHelped(held: string) {
   const [runs, setRuns] = useState<Run[] | null>(null);
@@ -112,7 +113,15 @@ function useOlderHelped(held: string) {
  */
 export default function Solved({ app, work }: { app: App; work: Work }) {
   const { t } = useT();
-  const { c } = app, older = useOlderHelped([...work.runs, ...work.teams].filter((x) => x.helpRounds?.length).map((x) => x.id).join());
+  const { c } = app, { load } = c;
+  // An answer changes its task, and with nothing at work the app reads no task again by itself.
+  const answers = c.decisionsRead === "ok" ? c.decisions.map((d) => `${d.id}:${d.status}:${d.outcome?.at ?? ""}`).join() : null, seen = useRef(answers);
+  useEffect(() => {
+    if (answers === null || answers === seen.current) return;
+    if (seen.current !== null) void load();
+    seen.current = answers;
+  }, [answers, load]);
+  const older = useOlderHelped([...[...work.runs, ...work.teams].filter((x) => x.helpRounds?.length).map((x) => x.id), answers].join());
   // What the app holds is read again and again: it is the newer word on a run or a team.
   const all: Work = {
     ...work,

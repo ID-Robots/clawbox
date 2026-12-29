@@ -1145,6 +1145,19 @@ describe("what the assistant solved: a page over all projects", () => {
     await waitFor(() => expect(on.queryByTestId("coding-decision-open")).toBeNull());
   });
 
+  it.each([["on the app's list", "runs"], ["past the app's list", "older"]] as const)("a hard task the owner keeps leaves the hard ones at once, with nothing at work: %s", async (_where, list) => {
+    const KEPT = { ...ASKED, id: "dec-hard0001", key: `review:${HARD.id}`, kind: "capped", reason: "fixRoundsOut", params: { round: 2, maxRounds: 2 }, runId: HARD.id, choices: [{ id: "anotherRound", label: "One more round", recommended: true }, { id: "leave", label: "Leave it to me" }] };
+    stubBox({ [list]: [HARD], decisions: [KEPT] });
+    render(<CodingAgentApp />);
+    const on = await page();
+    await waitFor(() => expect(entries(screen.getByTestId("coding-solved-hard"))).toEqual([HARD.id]));
+    box[list] = [{ ...HARD, fixRounds: { ...HARD.fixRounds, stop: { ...STOP, ownerLeft: true } } }];
+    fireEvent.click(on.getByTestId("coding-decision-choice-leave"));
+    await waitFor(() => expect(entries(screen.getByTestId("coding-solved-log"))).toEqual([HARD.id]));
+    expect(screen.queryByTestId("coding-solved-hard")).toBeNull();
+    expect(screen.getByTestId("coding-solved-log")).toHaveTextContent(t("codingAgent.app.endOwner"));
+  });
+
   it("shows a user who may not answer the question without its answers, as every page of the app does", async () => {
     stubBox({ runs: [MERGE], decisions: [ASKED] });
     const real = globalThis.fetch;
