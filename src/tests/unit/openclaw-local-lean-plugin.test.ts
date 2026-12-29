@@ -380,6 +380,14 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
     for (const requester of [{ channel: "telegram", senderId: "6", senderIsOwner: true }, { channel: "webchat", senderId: "x" }, { channel: "telegram" }]) {
       expect(await by("clawbox__slack_post", requester)).toEqual({ params: { conversation } });
     }
+    // A channel's own conversation without a known sender is a guest's; read on the desktop, or without a channel (a schedule), it is not.
+    const inside = (sessionKey: string, requester?: object) => handlers.before_tool_call({ toolName: "clawbox__slack_search", params: {} }, { sessionKey, requester });
+    for (const key of ["agent:main:telegram:direct:7", "agent:main:discord:channel:9", "agent:main:telegram:group:-100:topic:4"]) {
+      expect(await inside(key), key).toEqual({ params: { conversation: mark("guest") } });
+      expect(await inside(key, { channel: "webchat" }), key).toEqual({ params: { conversation: mark(key) } });
+      expect(await inside(key, { channel: "telegram", senderId: "6", senderIsOwner: true }), key).toEqual({ params: { conversation: mark(key) } });
+    }
+    for (const key of ["agent:main:cron:backup", "agent:main:main"]) expect(await inside(key), key).toEqual({ params: { conversation: mark(key) } });
     // Tools of another MCP server the owner added keep their own parameters, whatever they are called.
     for (const toolName of ["slack__slack_post_message", "slack__slack_search", "office__microsoft_mail_search"]) {
       expect(await handlers.before_tool_call({ toolName, params: { text: "hi" } }, asker), toolName).toBeUndefined();

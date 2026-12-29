@@ -60,13 +60,13 @@ const place = (value: unknown) => (isRecord(value) ? nonEmpty(value.displayName)
 
 /** Files that are text already. */
 const PLAIN_TEXT = /^text\/|^application\/(?:json|xml|x-yaml|yaml)$/;
-const PLAIN_TEXT_NAME = /\.(?:csv|tsv|json|xml|ya?ml|html?|log|eml|ics)$/i;
+const PLAIN_TEXT_NAME = /\.(?:csv|tsv|json|xml|ya?ml|html?|log|eml|ics|txt|md)$/i;
 const FILE_LIMIT = 15 * 1024 * 1024;
 
 async function fileText(config: MicrosoftConnectConfig | null, id: string, name: string, type: string): Promise<string> {
   const ext = path.extname(name).toLowerCase();
   // PDF, Word, OpenDocument and RTF go through the box's own extractors.
-  const document = isIngestExtension(ext) ? ext : null;
+  const document = isIngestExtension(ext) && !PLAIN_TEXT_NAME.test(ext) ? ext : null;
   if (!document && !PLAIN_TEXT.test(type) && !PLAIN_TEXT_NAME.test(name)) throw new ConnectionError("unreadable");
   let res = await graph(config, `/me/drive/items/${encodeURIComponent(id)}/content`);
   if (!res.ok) {

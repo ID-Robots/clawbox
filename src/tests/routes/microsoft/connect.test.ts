@@ -484,13 +484,14 @@ describe("what the assistant can do", () => {
   });
 
   it("reads a text file in UTF-16, and refuses one that is no text", async () => {
-    box.answers.set("/v1.0/me/drive/items/f1", () => ({ name: "цени.csv", size: 40, file: { mimeType: "text/csv" } }));
-    const read = (bytes: Buffer) => {
+    const read = (bytes: Buffer, name = "цени.csv") => {
+      box.answers.set("/v1.0/me/drive/items/f1", () => ({ name, size: 40, file: { mimeType: "application/octet-stream" } }));
       box.answers.set("/v1.0/me/drive/items/f1/content", () => ({ status: 200, text: bytes }));
       return use("file_read", { id: "f1" });
     };
     const marked = Buffer.from("\uFEFFцена,b\n1,2\n", "utf16le");
     expect((await read(marked)).body.text).toBe("цена,b\n1,2\n");
+    for (const name of ["notes.txt", "README.md"]) expect((await read(marked, name)).body.text, name).toBe("цена,b\n1,2\n");
     expect((await read(Buffer.from(marked).swap16())).body.text).toBe("цена,b\n1,2\n");
     expect((await read(Buffer.from("цена,b\n1,2\n"))).body.text).toBe("цена,b\n1,2\n");
     expect(await read(Buffer.from("a,b\n1,2\n", "utf16le"))).toMatchObject({ status: 415, body: { code: "unreadable" } });
