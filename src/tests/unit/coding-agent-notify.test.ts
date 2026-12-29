@@ -288,6 +288,17 @@ describe("the phone leg (TASK-3704)", () => {
 });
 
 describe("the desktop leg", () => {
+  it("hands the card the short title of the run, and of the team, where there is one (TASK-4089)", async () => {
+    await announceCodingAgent(run({ title: "Login remembers you" }));
+    expect(ringEntry().title).toBe("Login remembers you");
+    kvSet.mockClear();
+    await announceCodingTeam(board({ status: "done", title: "The shop opens" }));
+    expect(ringEntry().title).toBe("The shop opens");
+    kvSet.mockClear();
+    await announceCodingAgent(run());
+    expect(ringEntry()).not.toHaveProperty("title");
+  });
+
   it("raises a card the owner can act on, not a toast that slides away", async () => {
     await announceCodingAgent(run());
     const payload = ringEntry();

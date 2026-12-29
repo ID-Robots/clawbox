@@ -98,7 +98,7 @@ export function buildAnnouncement(run: CodingRun): string {
  * belongs. The toast is for one-line remarks with nowhere to go.
  *
  * The extra fields are facts the device already knows (which run, how it
- * ended, which project). Still no task and no summary: those are model-authored
+ * ended, which project) and its short title. Still no task and no summary: those are model-authored
  * and the rule in this file's header applies to a card exactly as it does to a
  * toast.
  *
@@ -114,6 +114,7 @@ async function notifyDesktop(run: CodingRun, message: string): Promise<void> {
         runId: run.id,
         status: run.status,
         projectId: run.projectId,
+        ...(run.title ? { title: run.title } : {}),
       },
       `coding:${run.id}`,
     );
@@ -941,6 +942,7 @@ export async function announceCodingTeam(board: TeamBoard): Promise<void> {
       teamId: board.id,
       projectId: board.projectId,
       status: board.status,
+      ...(board.title ? { title: board.title } : {}),
       tasksDone: tasks.filter((t) => t.status === "complete").length,
       tasksTotal: tasks.length,
       ...(board.pr ? { prNumber: board.pr.number } : {}),

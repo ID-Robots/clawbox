@@ -299,6 +299,14 @@ describe("the desktop's decision card", () => {
     expect(line).not.toHaveTextContent("team-k3x9q2ab");
   });
 
+  it.each([["run", { id: "coding:run-k3x9q2ab", type: "coding_agent", runId: "run-k3x9q2ab" }], ["team", { id: "coding-team:team-k3x9q2ab", type: "coding_team", phase: "settled", teamId: "team-k3x9q2ab" }]])("a finished %s's card says what it is called (TASK-4089)", async (_kind, entry) => {
+    render(<ChromeDesktop />);
+    await desktopDrawn();
+    ring = [{ ...entry, ts: ts + 1_000, status: "completed", projectId: null, message: "", title: "Login remembers you" }];
+    const card = await screen.findByTestId("coding-agent-notice", {}, { timeout: 6_000 });
+    expect(within(card).getByTestId("coding-agent-notice-name")).toHaveTextContent("Login remembers you");
+  });
+
   it("for a question the run asked: the fixed line and Open only, never the run's words; Open hands off to the inbox", async () => {
     render(<ChromeDesktop />);
     await desktopDrawn();

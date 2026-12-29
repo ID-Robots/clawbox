@@ -13,6 +13,7 @@ import WhatsNewCard from "@/components/WhatsNewCard";
 import { UPDATES_APP_ID, UPDATES_SECTION, updatesIntoSettings } from "@/lib/updates-in-settings";
 import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT,notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, type ChatMessageDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp, handoffSettingsSection, handoffCodingDecision, notifyCodingDecisionChanged } from "@/lib/ui-events";
 import { OPEN_AGENT_ROLE_CHAT_EVENT } from "@/lib/agent-roles";
+import { readWorkName } from "@/lib/task-title";
 import { CodingDecisionNotice, DECISIONS_ROUTE, readDecisionNotice, type DecisionNoticeView } from "@/components/CodingDecisionInbox";
 // Not split off: the desktop reads its count for the icon's badge from the
 // same module, which draws with the decision inbox the desktop already loads.
@@ -3486,7 +3487,7 @@ function ChromeDesktopInner() {
    * run's page, or the team — `handoffCodingRun` / `handoffCodingTeam`). A
    * team's finish used to be a plain toast (2026-10-30).
    */
-  const [codingNotices, setCodingNotices] = useState<{ id: string; kind: "run" | "team"; status: string; projectId: string | null; message: string }[]>([]);
+  const [codingNotices, setCodingNotices] = useState<{ id: string; kind: "run" | "team"; status: string; projectId: string | null; message: string; title?: string }[]>([]);
   // A finish card leaves on its own after a while — the owner asked for every
   // top-right card to "hide after some time" — and the run is always one
   // click away in the app. Keyed by id so a card re-shown by a ring replay
@@ -3618,7 +3619,7 @@ function ChromeDesktopInner() {
           setCodingNotices(prev => (
             prev.some(n => n.id === teamId)
               ? prev
-              : [{ id: teamId, kind: "team" as const, status: String(action.status ?? ""), projectId: typeof action.projectId === "string" ? action.projectId : null, message: String(action.message ?? "") }, ...prev].slice(0, 3)
+              : [{ id: teamId, kind: "team" as const, status: String(action.status ?? ""), projectId: typeof action.projectId === "string" ? action.projectId : null, message: String(action.message ?? ""), title: readWorkName(action).title }, ...prev].slice(0, 3)
           ));
         }
         notifyCodingTeamChanged();
@@ -3659,7 +3660,7 @@ function ChromeDesktopInner() {
         setCodingNotices(prev => (
           prev.some(n => n.id === runId)
             ? prev
-            : [{ id: runId, kind: "run" as const, status: String(action.status ?? ""), projectId: typeof action.projectId === "string" ? action.projectId : null, message: String(action.message ?? "") }, ...prev].slice(0, 3)
+            : [{ id: runId, kind: "run" as const, status: String(action.status ?? ""), projectId: typeof action.projectId === "string" ? action.projectId : null, message: String(action.message ?? ""), title: readWorkName(action).title }, ...prev].slice(0, 3)
         ));
         // A notice here can be the first this browser hears of a run — one
         // started from another device, or the server-side review pass that
@@ -4759,7 +4760,7 @@ function ChromeDesktopInner() {
               because it is the same kind of thing: a notice the owner may want
               to act on. The button opens the Coding Agent app, where the run's
               summary and what it changed are — the card itself carries only
-              ClawBox-authored text, never the model's. */}
+              ClawBox-authored text, and the short title the work goes by. */}
           {codingNotices.map((notice) => {
             const failed = notice.status === "failed";
             const stopped = notice.status === "stopped";
@@ -4786,6 +4787,7 @@ function ChromeDesktopInner() {
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="text-sm font-semibold text-white">{title}</div>
+                    {notice.title && <div className="text-xs text-white/80 mt-0.5 break-words" data-testid="coding-agent-notice-name">{notice.title}</div>}
                     {notice.projectId && <div className="text-xs text-white/60 mt-0.5 truncate">{notice.projectId}</div>}
                     <div className="text-[11px] text-white/40 font-mono mt-0.5 truncate">{notice.id}</div>
                   </div>
