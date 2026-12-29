@@ -34,7 +34,7 @@ export const CHAT_SUGGESTIONS: readonly ChatSuggestion[] = [
   { id: "health", group: "care", icon: "monitor_heart", fallback: "Is this box healthy?", owner: true },
   { id: "update", group: "care", icon: "system_update_alt", fallback: "Is there an update for my ClawBox?", owner: true },
   { id: "backup", group: "care", icon: "backup", fallback: "Back up my box", owner: true },
-  { id: "password", group: "care", icon: "key", fallback: "How do I change my password?" },
+  { id: "login", group: "care", icon: "key", fallback: "How do I change my password?" },
   { id: "model", group: "privacy", icon: "neurology", fallback: "Which AI model are you using?" },
   { id: "offline", group: "privacy", icon: "wifi_off", fallback: "Can you work without the internet?", owner: true },
   // Every user of a home box talks to the assistant that remembers the owner.
@@ -43,6 +43,7 @@ export const CHAT_SUGGESTIONS: readonly ChatSuggestion[] = [
 ];
 
 const SHOWN_AT_ONCE = 4;
+const SHOWN_STORAGE_KEY = "clawbox-chat-suggestions-shown";
 
 /**
  * Four of `allowed`, each from a group of its own, new ones before any of
@@ -81,7 +82,7 @@ export function suggestionsFor(chat: string, { user, owner, hermes }: { user: st
   const now = held.get(chat);
   if (now?.who === who) return now.picked;
   // The owner's key is the bare one, as for the chat's tabs (tabsStorageKeyFor).
-  const storageKey = `clawbox-chat-suggestions-shown${user ? `:user:${user}` : ""}`;
+  const storageKey = user ? `${SHOWN_STORAGE_KEY}:user:${user}` : SHOWN_STORAGE_KEY;
   let shown: string[] = [];
   try {
     const stored: unknown = JSON.parse(window.localStorage.getItem(storageKey) ?? "[]");

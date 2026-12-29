@@ -328,7 +328,7 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "chat.suggest.codingAgent": "What can the Coding Agent do for me?",
     "chat.suggest.update": "Is there an update for my ClawBox?",
     "chat.suggest.backup": "Back up my box",
-    "chat.suggest.password": "How do I change my password?",
+    "chat.suggest.login": "How do I change my password?",
     "chat.suggest.model": "Which AI model are you using?",
     "chat.suggest.offline": "Can you work without the internet?",
     "chat.suggest.memory": "What do you remember about me?",

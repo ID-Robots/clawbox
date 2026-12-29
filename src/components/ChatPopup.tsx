@@ -8801,7 +8801,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
   // reply is. The words and files in the composer stay there (TASK-4116).
   const sendSuggestion = (text: string, keyboard: boolean) => {
     // The second press of a double one: the first is on its way.
-    if (sendingRef.current || queuedSendsRef.current.length > 0) return
+    if (sendingRef.current || queuedSendsRef.current.some(q => q.text === text)) return
     if (roleGoneRef.current) {
       setInput(prev => draftWithSuggestion(prev, text))
       inputRef.current?.focus()
