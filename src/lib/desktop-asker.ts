@@ -8,14 +8,14 @@
  * chat's or a live call's), so somebody else's chat running beside it changes
  * nothing (TASK-4107). Where it named none, and on Hermes, which calls a tool
  * without saying for whom, the turns that run at this moment say who is talking
- * (`gatewayWsActiveSessions`, which has the same question to answer). With
- * several people's running, Hermes' own word on which turn has a desktop tool
- * out decides; two people even then, and on OpenClaw, are an answer nobody can
- * give: `null`. A turn just stopped counts as one more person: both runtimes
- * call it over at once, while a tool call it had made can still arrive.
+ * (`gatewayWsActiveSessions`, which has the same question to answer), and two
+ * people at once are an answer nobody can give: `null`. Which turn has a tool
+ * out on Hermes is no proof there: that word can be late, and another person's
+ * be out. A turn just stopped counts as one more person: both runtimes call it
+ * over at once, while a tool call it had made can still arrive.
  */
 
-import { hermesCaller, hermesCalling, personOf, provenConversation } from "@/lib/call/asker";
+import { hermesCalling, personOf, provenConversation } from "@/lib/call/asker";
 import { chatKeyUser } from "@/lib/chat-scope";
 import { getKnown } from "@/lib/config-store";
 import { getActiveHarness } from "@/lib/harness";
@@ -30,10 +30,9 @@ export const DESKTOP_TOOL = /(?:^|_)(?:ui_open_app|ui_desktop_(?:state|arrange)|
 /**
  * Whose assistant asks, `user: null` the owner as in chat-scope.ts; null when
  * that cannot be told. `named` is the conversation OpenClaw's plugin put on the
- * call, believed only with its proof (`provenConversation`). `tool` is what the
- * asking tools are called: only of those does a tool out on Hermes tell.
+ * call, believed only with its proof (`provenConversation`).
  */
-export async function whoAsks(named?: unknown, authorization = "", tool?: RegExp): Promise<{ user: string | null } | null> {
+export async function whoAsks(named?: unknown, authorization = ""): Promise<{ user: string | null } | null> {
   const owner = { user: null };
   try {
     if (await readOrgMode()) return owner;
@@ -49,10 +48,6 @@ export async function whoAsks(named?: unknown, authorization = "", tool?: RegExp
       const turns = await import("@/lib/harness/hermes-live-turn");
       keys = turns.liveTurnKeys().map((turn) => turn.sessionKey);
       stopped = turns.stoppedTurnKeys();
-      if (tool && new Set([...keys, ...stopped].map(chatKeyUser)).size > 1) {
-        const caller = await hermesCaller(tool);
-        if (caller !== undefined) return { user: caller };
-      }
     } else {
       const gateway = await import("@/lib/openclaw-gateway-ws");
       // In this order: a turn stopped between the two is in the second.

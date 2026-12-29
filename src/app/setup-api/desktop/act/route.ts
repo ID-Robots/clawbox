@@ -40,7 +40,7 @@ export async function POST(request: Request) {
   if (!read.ok || !command) return NextResponse.json({ error: "Invalid desktop action.", code: "bad_request" }, { status: 400, headers: NO_STORE });
   const answer = (body: ActAnswer) => NextResponse.json(body, { headers: NO_STORE });
 
-  const asker = await whoAsks(read.body.conversation, authorization ?? "", DESKTOP_TOOL);
+  const asker = await whoAsks(read.body.conversation, authorization ?? "");
   if (!asker) {
     return answer({ ok: false, code: "whose_desktop", message: "Several people are talking to this ClawBox, or were a moment ago, and it cannot tell whose desktop this is about, so nothing was moved." });
   }

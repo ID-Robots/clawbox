@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { hermesUserMainKey, openclawUserMainKey, userTabKeyFor } from "@/lib/chat-scope";
+import { hermesUserMainKey, openclawUserMainKey } from "@/lib/chat-scope";
 import { resetDesktopLines } from "@/lib/desktop-line";
 import { HermesAdapter } from "@/lib/harness/hermes-adapter";
 import { OpenClawGatewayAdapter } from "@/lib/harness/openclaw-gateway-adapter";
@@ -328,7 +328,7 @@ describe("whose desktop moves", () => {
     expect([owner.moved, ivan.moved]).toEqual([0, 0]);
   });
 
-  it("on hermes, with two people talking, moves the desktop of the one whose turn has the tool out, and nobody's when that is not one", async () => {
+  it("on hermes, with two people talking, moves nobody's desktop, whosever tool Hermes says is out", async () => {
     h.harness = "hermes";
     h.users = { value: [user("ivan"), user("maria")], known: true };
     const [ivanKey, mariaKey] = [hermesUserMainKey("ivan"), hermesUserMainKey("maria")];
@@ -336,32 +336,12 @@ describe("whose desktop moves", () => {
     const [ivan, maria] = [desktop(IVAN, "desk-ivan"), desktop(MARIA, "desk-maria")];
     open.push(ivan, maria);
     await settle();
-    h.calling = [[ivanKey]];
-    expect(await (await asks({ action: "menu_open" })).json()).toMatchObject({ did: "ivan: menu_open" });
-    // Hermes' word on it can come a moment after the call itself.
-    h.calling = [[]];
-    setTimeout(() => { h.calling = [[mariaKey]]; }, 100);
-    expect(await (await asks({ action: "menu_open" })).json()).toMatchObject({ did: "maria: menu_open" });
-    // Ivan's is out already then: still hers, or nobody's while both have one.
-    for (const [later, answer] of [[[mariaKey], { did: "maria: menu_open" }], [[mariaKey, ivanKey], { ok: false, code: "whose_desktop" }]] as const) {
-      h.calling = [[ivanKey]];
-      setTimeout(() => { h.calling = [[...later]]; }, 100);
-      expect(await (await asks({ action: "menu_open" })).json()).toMatchObject(answer);
-    }
-    for (const calling of [[ivanKey, mariaKey], []]) {
+    // Ivan's can be out while the word on Maria's is still on its way: it does not tell whose this one is.
+    for (const calling of [[ivanKey], [mariaKey], [ivanKey, mariaKey], []]) {
       h.calling = [calling];
-      expect(await (await asks({ action: "menu_open" })).json()).toMatchObject({ ok: false, code: "whose_desktop" });
+      expect(await (await asks({ action: "menu_open" })).json(), calling.join(" ")).toMatchObject({ ok: false, code: "whose_desktop" });
     }
-    // Ivan pressed Stop while his call was on its way: it moves nothing.
-    h.turns = [mariaKey];
-    h.stopped = [ivanKey];
-    h.calling = [[ivanKey]];
-    expect(await (await asks({ action: "menu_open" })).json()).toMatchObject({ ok: false, code: "whose_desktop" });
-    // Nor while another chat of Ivan's goes on.
-    h.turns = [mariaKey, userTabKeyFor(ivanKey, "0123456789ab")!];
-    expect(await (await asks({ action: "menu_open" })).json()).toMatchObject({ ok: false, code: "whose_desktop" });
-    await settle();
-    expect([ivan.moved, maria.moved]).toEqual([1, 2]);
+    expect([ivan.moved, maria.moved]).toEqual([0, 0]);
   });
 
   it("takes a turn of a channel or a job as the owner's, and an organisation's box as the owner's", async () => {

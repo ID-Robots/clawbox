@@ -359,16 +359,14 @@ describe("whose it is", () => {
     expect(await state()).toEqual({ state: "ringing", about: BACKUP.about });
   });
 
-  it("on Hermes, with two people talking, tells the state to the one whose turn has that tool out, and to nobody when that is not one (TASK-4107)", async () => {
+  it("on Hermes, with two people talking, tells nobody the state, whosever tool Hermes says is out (TASK-4107)", async () => {
     allow();
     harness.mockResolvedValue("hermes");
     hermesTurns.mockReturnValue(["desktop", "desktop-user-alice"]);
     void holdCall("call-alice-1", "desktop-user-alice", "alice", new AbortController().signal);
-    for (const [calling, answer] of [[["desktop-user-alice"], "running"], [["desktop"], "none"], [["desktop", "desktop-user-alice"], "asker_unknown"], [[], "asker_unknown"]] as const) {
-      hermesCalling.mockImplementation((tool: RegExp) => (tool.test("mcp__clawbox__call_state") && !tool.test("mcp__clawbox__call_end") ? calling : []));
-      const told = state("");
-      await pass(250);
-      expect(await told, calling.join(" ")).toEqual({ state: answer });
+    for (const calling of [["desktop-user-alice"], ["desktop"], []]) {
+      hermesCalling.mockReturnValue(calling);
+      expect(await state(""), calling.join(" ")).toEqual({ state: "asker_unknown" });
     }
   });
 
