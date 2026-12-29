@@ -74,38 +74,56 @@ function Entry({ app, work, entry }: { app: App; work: Work; entry: Helped }) {
 /** How many of them the route sends at a time (its own most). */
 const OLDER_PAGE = 50;
 
+/** Every page of one list. `whole` is false when a page could not be read: `list` is what came before it. */
+async function readHelped<T extends { id: string }>(path: string, name: string, signal: AbortSignal): Promise<{ list: T[]; whole: boolean }> {
+  // By id: a list that grows between two pages sends its last one again.
+  const found = new Map<string, T>();
+  try {
+    // The teams come all at once, with no total: one time round.
+    for (let from = 0, total = 1; from < total; from += OLDER_PAGE) {
+      const res = await fetch(`/setup-api/coding-agent/${path}${from ? `&offset=${from}` : ""}`, { cache: "no-store", signal });
+      const data = res.ok ? await res.json() as Record<string, unknown> : {}, list = data[name] as T[];
+      if (!Array.isArray(list)) throw new Error(name);
+      for (const x of list) found.set(x.id, x);
+      total = Number(data.total ?? 0);
+    }
+    return { list: [...found.values()], whole: true };
+  } catch {
+    return { list: [...found.values()], whole: false };
+  }
+}
+
 /**
- * What was helped and is not in the runs and teams the app holds: all of it, page
- * by page, as this page opens, and again when a helped one comes to the app's lists
- * or leaves them, or a question about one is answered (`held`), or its copy here would
- * stay as it was. Null: not read yet.
+ * What was helped and is not in the runs and teams the app holds: all of it, as this
+ * page opens, and again when a helped one comes to the app's lists or leaves them, or a
+ * question about one is answered (`held`), or its copy here would stay as it was. A whole
+ * read takes the place of the one before it. Null: not read yet.
  */
 function useOlderHelped(held: string) {
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [teams, setTeams] = useState<TeamView[] | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [tries, setTries] = useState(0);
   useEffect(() => {
-    let gone = false;
-    const read = async <T extends { id: string }>(path: string, name: string, set: (next: (had: T[] | null) => T[]) => void) => {
-      try {
-        // The teams come all at once, with no total: one time round.
-        for (let from = 0, total = 1; from < total && !gone; from += OLDER_PAGE) {
-          const res = await fetch(`/setup-api/coding-agent/${path}${from ? `&offset=${from}` : ""}`, { cache: "no-store" });
-          const data = res.ok ? await res.json() as Record<string, unknown> : {}, list = data[name] as T[];
-          if (!Array.isArray(list)) throw new Error(name);
-          total = Number(data.total ?? 0);
-          if (!gone) set((had) => [...list, ...(had ?? []).filter((x) => !list.some((y) => y.id === x.id))]);
-        }
-      } catch {
-        if (!gone) setFailed(held);
-      }
-    };
-    void read<Run>(`runs?history=1&helped=1&limit=${OLDER_PAGE}`, "runs", setRuns);
-    void read<TeamView>("team?helped=1&slim=1", "teams", setTeams);
-    return () => { gone = true; };
-  }, [held]);
-  return { runs, teams, failed: failed === held };
+    const stop = new AbortController();
+    void (async () => {
+      const [r, x] = await Promise.all([
+        readHelped<Run>(`runs?history=1&helped=1&limit=${OLDER_PAGE}`, "runs", stop.signal),
+        readHelped<TeamView>("team?helped=1&slim=1", "teams", stop.signal),
+      ]);
+      if (stop.signal.aborted) return;
+      // Not whole: what was there stays, and the page says so.
+      setRuns((had) => (r.whole ? r.list : had ?? (r.list.length ? r.list : null)));
+      setTeams((had) => (x.whole ? x.list : had));
+      setFailed(!r.whole || !x.whole);
+    })();
+    return () => { stop.abort(); };
+  }, [held, tries]);
+  return { runs, teams, failed, again: () => setTries((n) => n + 1) };
 }
+
+/** One of each id, the first in the list. */
+const firstOfEach = <T extends { id: string }>(list: readonly T[]) => [...new Map([...list].reverse().map((x) => [x.id, x])).values()];
 
 /**
  * What the assistant solved, over all projects: the hard tasks on top, what needs
@@ -121,20 +139,17 @@ export default function Solved({ app, work }: { app: App; work: Work }) {
     if (seen.current !== null) void load();
     seen.current = answers;
   }, [answers, load]);
-  const older = useOlderHelped([...[...work.runs, ...work.teams].filter((x) => x.helpRounds?.length).map((x) => x.id), answers].join());
-  // What the app holds is read again and again: it is the newer word on a run or a team.
-  const all: Work = {
-    ...work,
-    runs: [...work.runs, ...(older.runs ?? []).filter((x) => !work.runs.some((r) => r.id === x.id))],
-    teams: [...work.teams, ...(older.teams ?? []).filter((x) => !work.teams.some((y) => y.id === x.id))],
-  };
-  const log = helpLog(all), hard = log.filter((x) => x.hard), rest = log.filter((x) => !x.hard);
+  const older = useOlderHelped([...[...c.runs, ...c.teams].filter((x) => x.helpRounds?.length).map((x) => x.id), answers].join());
+  // The newer word first: what the app reads again and again, what this page read, and the older runs opened before.
+  const all: Work = { ...work, runs: firstOfEach([...c.runs, ...(older.runs ?? []), ...work.runs]), teams: firstOfEach([...work.teams, ...(older.teams ?? [])]) };
+  // An empty list that was never read does not say that nobody is asked.
+  const log = helpLog({ ...all, decisions: c.decisionsRead === "ok" || c.decisions.length > 0 ? c.decisions : null }), hard = log.filter((x) => x.hard), rest = log.filter((x) => !x.hard);
   const lines = (entries: Helped[]) => <ul className="co-jobs">{entries.map((entry) => <Entry key={entry.item.id} app={app} work={all} entry={entry} />)}</ul>;
   // "Nothing" is said only of what was read.
   const nothing = log.length === 0 && older.runs !== null && older.teams !== null && c.decisionsRead === "ok" && !c.decisions.some((d) => d.status === "open");
   return (
     <div className="co-page" data-testid="coding-solved">
-      {older.failed && <Note tone="warn" title={t("codingAgent.history.loadFailed")} testId="coding-solved-unread" />}
+      {older.failed && <Note tone="warn" title={t("codingAgent.history.loadFailed")} testId="coding-solved-unread" action={<Button small onClick={older.again} testId="coding-solved-retry">{t("codingAgent.decisions.retry")}</Button>} />}
       {hard.length > 0 && <Section title={<Counted name={t("codingAgent.app.hard")} n={hard.length} />} about={t("codingAgent.app.hardAbout")} testId="coding-solved-hard">{lines(hard)}</Section>}
       <Questions app={app} decisions={c.decisions}>
         {rest.length > 0 ? <Section title={t("codingAgent.app.solvedLog")} testId="coding-solved-log">{lines(rest)}</Section>

@@ -239,6 +239,19 @@ describe("helpLog: what the assistant helped with, one entry for each task", () 
     expect(ofTeam({ status: "stopped", fixCap: stop, capWake: null, helpRounds: told })).toEqual({ ended: "owner", hard: false });
     // The assistant could not be told, and the owner's card is open: it is nobody's yet.
     expect(ofTeam({ status: "stopped", fixCap: stop, capWake: null, helpRounds: told }, [asked("dec-a", { teamId: "team-a" })])).toEqual({ ended: "owner", hard: true });
+    // Whether anybody is asked was not read yet: nobody says the owner kept it.
+    expect(helpLog({ runs: [], teams: [team("team-a", { status: "stopped", fixCap: stop, capWake: null, helpRounds: told } as never)], decisions: null })[0]).toMatchObject({ ended: "owner", hard: true });
+  });
+
+  it("goes by how a solved one stands since: merged, stopped, or at work again, and solved otherwise", () => {
+    const cleared = rounds(NOW, "open", "cleared");
+    expect(ofTeam({ status: "done", pr: { phase: "merged", number: 7 }, helpRounds: cleared })).toEqual({ ended: "merged", hard: false });
+    expect(ofTeam({ status: "working", helpRounds: cleared })).toEqual({ ended: "working", hard: false });
+    expect(ofTeam({ status: "stopped", helpRounds: cleared })).toEqual({ ended: "stopped", hard: false });
+    expect(ofRun({ pr: { phase: "merged" } as never, helpRounds: cleared })).toEqual({ ended: "merged", hard: false });
+    expect(ofRun({ status: "running", helpRounds: cleared })).toEqual({ ended: "working", hard: false });
+    expect(ofRun({ status: "stopped", helpRounds: cleared })).toEqual({ ended: "stopped", hard: false });
+    for (const status of ["gave_up", "failed", "paused"]) expect(ofRun({ status: status as never, helpRounds: cleared })).toEqual({ ended: "solved", hard: false });
   });
 
   it("says it is being worked on only while it is", () => {

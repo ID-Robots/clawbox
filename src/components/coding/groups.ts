@@ -134,32 +134,32 @@ export interface Helped {
 /** A team that ended with its rounds used up: a task at its limit, a pull request still red, or work rejected. */
 const teamCapped = (team: TeamView) => Boolean(team.fixCap) || team.pr?.phase === "failed" || team.tasks.some((x) => x.status === "rejected");
 
-/** The last round says how the help ended; whoever settled the task after it did not write there, so the record itself is asked too. */
+/** How it stands now is the record's word; the last round, which says how the help ended, comes after it: whoever took the task on or settled it since wrote nothing there. */
 function endOf(item: Item, last: HelpRound): Helped["ended"] {
-  if (last.outcome === "cleared") return "solved";
+  const cleared = last.outcome === "cleared";
   if ((item.kind === "run" ? item.run : item.team).pr?.phase === "merged") return "merged";
   if (item.kind === "run") {
     const { status, review, acceptance, fixRounds } = item.run;
     if (status === "stopped") return "stopped";
     const checked = acceptance?.state === "checking" || acceptance?.state === "fixing";
     if (status !== "paused" && (last.outcome === "working" || !isSettled(status) || isReviewPending(review) || checked)) return "working";
-    if (status === "completed" && !fixRounds?.stop && acceptance?.state !== "failed" && review?.state !== "needs_owner" && review?.state !== "failed") return "solved";
+    if (cleared || (status === "completed" && !fixRounds?.stop && acceptance?.state !== "failed" && review?.state !== "needs_owner" && review?.state !== "failed")) return "solved";
   } else {
     const { team } = item;
     // At its limit a team is `stopped` too: that is no Stop of the owner's.
     if (team.status === "stopped" && !team.fixCap) return "stopped";
     if (isTeamActive(team.status) || last.outcome === "working") return "working";
-    if (team.status === "done" && !teamCapped(team)) return "solved";
+    if (cleared || (team.status === "done" && !teamCapped(team))) return "solved";
   }
   return last.outcome === "owner" ? "owner" : "open";
 }
 
-/** Whether the owner kept it ("Leave it to me", or Stop at its limit): on a team that shows as nobody being asked any more. */
-const ownerKept = (item: Item, decisions: Work["decisions"]) => item.kind === "run" ? Boolean(item.run.fixRounds?.stop?.ownerLeft)
-  : teamCapped(item.team) && !item.team.capWake && !decisions.some((d) => d.status === "open" && d.teamId === item.id);
+/** Whether the owner kept it ("Leave it to me", or Stop at its limit): on a team that shows as nobody being asked any more, once the questions were read (null: not yet). */
+const ownerKept = (item: Item, decisions: Work["decisions"] | null) => item.kind === "run" ? Boolean(item.run.fixRounds?.stop?.ownerLeft)
+  : teamCapped(item.team) && !item.team.capWake && decisions !== null && !decisions.some((d) => d.status === "open" && d.teamId === item.id);
 
 /** What the assistant helped with, one entry for each run or team, the one helped last first. */
-export function helpLog({ runs, teams, decisions }: Pick<Work, "runs" | "teams" | "decisions">): Helped[] {
+export function helpLog({ runs, teams, decisions }: Pick<Work, "runs" | "teams"> & { decisions: Work["decisions"] | null }): Helped[] {
   const items: Item[] = [...runs.map((run) => ({ kind: "run" as const, id: run.id, run })), ...teams.map((team) => ({ kind: "team" as const, id: team.id, team }))];
   return items.flatMap((item): Helped[] => {
     const rounds = (item.kind === "run" ? item.run : item.team).helpRounds ?? [];
