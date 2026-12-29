@@ -24,7 +24,7 @@ import type { Claim } from "@/lib/prime-radiant/schema";
 import { defaultSettings, type SettleSettings } from "@/lib/prime-radiant/settings";
 import { ensureVault, readVaultSnapshot, vaultOperation } from "@/lib/prime-radiant/vault";
 import { pageText, vaultPage } from "../helpers/prime-radiant-fixtures";
-import { CLEAR, NOT_AGREED, sideClaim, sidePath, UNCLEAR, type SetPair } from "../helpers/prime-radiant-settle-set";
+import { CLEAR, LOOKALIKES, NOT_AGREED, SAME_NOTATION, sideClaim, sidePath, UNCLEAR, type SetPair } from "../helpers/prime-radiant-settle-set";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 });
 
@@ -413,6 +413,24 @@ describe("the proof", () => {
     }
     expect(tried).toBeGreaterThan(40);
     expect(survived).toEqual([]);
+  });
+
+  /** The proof for two texts that are their own quotes, on two pages or on a page and its copy. */
+  const proofOf = (a: string, b: string, titles: readonly [string, string]) => {
+    const page = (s: "a" | "b", text: string, title: string) => vaultPage(sidePath(0, s), pageText({ title, claims: [sideClaim(0, s, { text, quote: text })] }, "A made-up page.\n"));
+    const candidates = ([["a", a], ["b", b]] as const).map(([s, text]) => ({ text, page: sidePath(0, s), claimId: `acme-sales/set-0-${s}/fact`, evidence: [] }));
+    const pages = [page("a", a, titles[0]), page("b", b, titles[1])];
+    return settleProof({ kind: "contradiction", candidates, createdAt: "2026-05-01T00:00:00.000Z", evidence: [], resolution: null }, settleContext({ pages }, NOW));
+  };
+  const TWO_PAGES = ["Overview", "Register"] as const;
+  const TWO_COPIES = ["Blue widget data sheet", "Blue widget data sheet copy"] as const;
+
+  it.each([["two pages", TWO_PAGES], ["a page and its copy", TWO_COPIES]] as const)("never takes one sign, limit, figure or small word for another, on %s", (_, titles) => {
+    expect(LOOKALIKES.filter(([a, b]) => proofOf(a, b, titles) !== null || proofOf(b, a, titles) !== null)).toEqual([]);
+  });
+
+  it("still reads one statement in two notations as the same", () => {
+    expect(SAME_NOTATION.filter(([a, b]) => proofOf(a, b, TWO_PAGES)?.reason !== "same-fact" || proofOf(a, b, TWO_COPIES)?.reason !== "same-document")).toEqual([]);
   });
 
   it("reads one verdict a pair from a closed list; a pair answered twice differently has none", () => {

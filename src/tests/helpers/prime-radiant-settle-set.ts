@@ -125,8 +125,21 @@ export const UNCLEAR: SetPair[] = [
   { name: "a file and its copy, two people", label: null, model: "same", a: s("The manager of the lake depot is Dana Roe.", "manager of the lake depot is Dana Roe", { title: "Lake depot handbook" }), b: s("The manager of the lake depot is Lee Poe.", "manager of the lake depot is Lee Poe", { title: "Lake depot handbook copy" }) },
   { name: "version 1 and version 2", label: null, model: "same", a: s("The call-out fee is 65 EUR.", "call-out fee 65 EUR", { title: "Initech repair agreement v1" }), b: s("The call-out fee is 75 EUR.", "call-out fee 75 EUR", { title: "Initech repair agreement v2" }) },
   { name: "a draft and a pdf", label: null, model: "same", a: s("The payment term is 20 days.", "payment term 20 days", { title: "Soylent supply agreement draft" }), b: s("The payment term is 25 days.", "payment term 25 days", { title: "Soylent supply agreement pdf" }) },
+  { name: "a draft and a final about two things", label: null, model: "same", a: s("The dispatch time is 2 days.", "dispatch time 2 days", { title: "Vandelay shipping rules draft" }), b: s("The return time is 14 days.", "return time 14 days", { title: "Vandelay shipping rules final" }) },
+  { name: "a source that only asks", label: null, model: "a_wrong", a: s("The bus fare is 1.50 EUR.", "Is the bus fare 1.80 EUR"), b: s("The bus fare is 1.80 EUR.", "bus fare 1.80 EUR") },
+  { name: "a source with a minus", label: null, model: "a_wrong", a: s("The tram credit is 21 EUR.", "tram credit -26 EUR"), b: s("The tram credit is 26 EUR.", "tram credit 26 EUR") },
   { name: "a final draft and the final", label: null, model: "same", a: s("The notice time is 35 days.", "notice time 35 days", { title: "Soylent lease agreement final draft" }), b: s("The notice time is 40 days.", "notice time 40 days", { title: "Soylent lease agreement final" }) },
   { name: "a draft and one not signed", label: null, model: "same", a: s("The grace period is 8 days.", "grace period 8 days", { title: "Soylent hire agreement draft" }), b: s("The grace period is 9 days.", "grace period 9 days", { title: "Soylent hire agreement not signed" }) },
+  // a sign, a limit or a figure read wrongly: each a different statement, though only one mark apart
+  { name: "a minus", label: null, model: "same", a: s("The balance of the pine account is -40 EUR.", "pine account balance -40 EUR"), b: s("The pine account balance is 40 EUR.", "pine account balance 40 EUR") },
+  { name: "a minus, in a file and its copy", label: null, model: "same", a: s("The balance is -40 EUR.", "balance -40 EUR", { title: "Oak account statement" }), b: s("The balance is 40 EUR.", "balance 40 EUR", { title: "Oak account statement copy" }) },
+  { name: "a typeset minus, in a file and its copy", label: null, model: "same", a: s("The balance is −40 EUR.", "balance −40 EUR", { title: "Elm account statement" }), b: s("The balance is 40 EUR.", "balance 40 EUR", { title: "Elm account statement copy" }) },
+  { name: "over and under, in a file and its copy", label: null, model: "same", a: s("The handling fee is >40 EUR.", "handling fee >40 EUR", { title: "Ash price sheet" }), b: s("The handling fee is <40 EUR.", "handling fee <40 EUR", { title: "Ash price sheet copy" }) },
+  { name: "over and under", label: null, model: "same", a: s("The handling fee of the yew shop is >40 EUR.", "yew shop handling fee >40 EUR"), b: s("The yew shop handling fee is <40 EUR.", "yew shop handling fee <40 EUR") },
+  { name: "a minus in the source alone", label: null, model: "same", a: s("The balance of the fir account is 40 EUR.", "fir account balance -40 EUR"), b: s("The fir account balance is EUR 40.", "fir account balance EUR 40") },
+  { name: "two rates, alike to the cent", label: null, model: "same", a: s("The rate of the lev desk is 1.9558 EUR.", "lev desk rate 1.9558 EUR", { title: "Lev desk rates" }), b: s("The lev desk rate is 1.9562 EUR.", "lev desk rate 1.9562 EUR", { title: "Lev desk rates copy" }) },
+  { name: "two days, the month first", label: null, model: "same", a: s("The lease of the birch depot ends on 12/31/2027.", "birch depot lease ends 12/31/2027"), b: s("The birch depot lease ends on 12/30/2027.", "birch depot lease ends 12/30/2027") },
+  { name: "not this, and not that", label: null, model: "same", a: s("Dogs are not allowed in the cedar hall, cats are allowed.", "dogs are not allowed in the cedar hall, cats are allowed"), b: s("Dogs are allowed in the cedar hall, cats are not allowed.", "dogs are allowed in the cedar hall, cats are not allowed") },
   // what an older rule closed by the titles or the dates alone
   { name: "draft and final, no quotes", label: null, model: "same", a: s("The trial period is 30 days.", null, { title: "Umbrella service agreement draft" }), b: s("The trial period is 45 days.", null, { title: "Umbrella service agreement final" }) },
   { name: "two periods, no quotes", label: null, model: "a_wrong", a: s("As of 1 March 2025 the drill hire costs 21 EUR.", null), b: s("As of 1 March 2026 the drill hire costs 26 EUR.", null) },
@@ -139,6 +152,47 @@ export const UNCLEAR: SetPair[] = [
   { name: "a person verified one of two invoices", label: null, model: "same", a: s("The invoice total is 810 EUR.", "invoice total 810 EUR", { title: "Invoice INV-2026-00811 Contoso", claim: { status: "verified", verified: VERIFIED } }), b: s("The invoice total is 820 EUR.", "invoice total 820 EUR", { title: "Invoice INV-2026-00822 Contoso" }) },
   { name: "a person verified the claim", label: null, model: "a_wrong", a: s("The boiler check costs 130 EUR.", "boiler check costs 120 EUR", { claim: { status: "verified", verified: VERIFIED } }), b: s("The boiler check costs 120 EUR.", "boiler check costs 120 EUR") },
   { name: "a person verified the page", label: null, model: "same", a: s("The rent of the tower is 510 EUR a month.", "tower rent 510 EUR per month", { page: { verified: VERIFIED } }), b: s("The tower rent is EUR 510 monthly.", "tower rent: EUR 510 monthly") },
+];
+
+/** Two texts a mark, a figure or one small word apart that say different things: never settled, on two pages or on two copies of one. */
+export const LOOKALIKES: ReadonlyArray<readonly [string, string]> = [
+  // signs
+  ["The balance is -40 EUR.", "The balance is 40 EUR."], ["The balance is −40 EUR.", "The balance is 40 EUR."], ["The balance is –40 EUR.", "The balance is 40 EUR."], ["The balance is - 40 EUR.", "The balance is 40 EUR."],
+  ["The balance is €-40.", "The balance is €40."], ["The balance is -€40.", "The balance is €40."], ["The balance is 40.00-", "The balance is 40.00"], ["The balance is (40 EUR).", "The balance is 40 EUR."],
+  ["The balance is minus 40 EUR.", "The balance is 40 EUR."], ["The balance is +40 EUR.", "The balance is -40 EUR."],
+  // limits and other operators
+  ["The fee is >40 EUR.", "The fee is <40 EUR."], ["The fee is > 40 EUR.", "The fee is 40 EUR."], ["The fee is ≥40 EUR.", "The fee is ≤40 EUR."], ["The fee is >=40 EUR.", "The fee is <=40 EUR."], ["The fee is >=40 EUR.", "The fee is >40 EUR."],
+  ["The fee is ~40 EUR.", "The fee is 40 EUR."], ["The fee is ≈40 EUR.", "The fee is 40 EUR."], ["The fee is ±40 EUR.", "The fee is 40 EUR."], ["The fee is ≠40 EUR.", "The fee is 40 EUR."], ["The fee is 40 EUR+.", "The fee is 40 EUR."],
+  ["The fee is 40 EUR?", "The fee is 40 EUR."], ["The fee is ❌ 40 EUR.", "The fee is ✅ 40 EUR."], ["The gate #5 is open.", "The gate 5 is open."], ["The rate is 4‰.", "The rate is 4."], ["The rate is 5 per 100 units.", "The rate is 5 and 100 units."],
+  // figures
+  ["The ratio is 1/2.", "The ratio is 1-2."], ["The term is 40–45 days.", "The term is 40, 45 days."], ["The version is v1.2.", "The version is v12."], ["The rate is 1.9558 BGN.", "The rate is 1.9562 BGN."], ["The gap is 0.0012 mm.", "The gap is 0.0014 mm."],
+  ["The gap is 0.125 mm.", "The gap is 125 mm."], ["The load is 1.200 kg.", "The load is 1200 kg."], ["The rooms are 1,2,3.", "The rooms are 123."], ["The code is 0042.", "The code is 42."], ["The area is 10² units.", "The area is 102 units."],
+  ["The number is 12345678901234567.", "The number is 12345678901234568."], ["The fee is 1.234 million EUR.", "The fee is 1234 million EUR."], ["The line is 100 Mb.", "The line is 100 MB."], ["The plant gives 5 MW.", "The plant gives 5 mW."],
+  // days
+  ["The lease ends on 12/31/2027.", "The lease ends on 12/30/2027."], ["The lease ends on 31 June 2026.", "The lease ends on 31 September 2026."], ["The lease ends on 05/01/2026.", "The lease ends on 5 January 2026."],
+  ["The fair starts 1 May 2026, ends 1 May 2026, moves 1 June 2026.", "The fair starts 1 May 2026, ends 1 June 2026, moves 1 June 2026."],
+  // which value a word belongs to
+  ["The fee is over 40 EUR for 5 days.", "The fee is 40 EUR for over 5 days."], ["The fee is 40 EUR, not 50 EUR.", "The fee is not 40 EUR, 50 EUR."], ["The fee was 40 EUR and is 50 EUR.", "The fee is 40 EUR and was 50 EUR."],
+  ["The rent is 40 EUR per month and the deposit is 400 EUR.", "The rent is 40 EUR and the deposit is 400 EUR per month."], ["The bill is 40 EUR for adults and 30 USD for children.", "The bill is 30 USD for adults and 40 EUR for children."],
+  ["The rent is 300 EUR, the deposit 1 May 2026.", "The rent is 1 May 2026, the deposit 300 EUR."],
+  // small words and names
+  ["Dogs are not allowed, cats are allowed.", "Dogs are allowed, cats are not allowed."], ["The fee is paid by Acme to Globex.", "The fee is paid to Acme by Globex."], ["The IT budget is 40 EUR.", "The budget is 40 EUR."],
+  ["The manager is Dana Rogers.", "The manager is Dana Roger."],
+  // found by readers who only knew the rules
+  ["The firmware version is 2.10.", "The firmware version is 2.1."], ["Таксата е 1,250 лв.", "Таксата е 1250 лв."], ["The fee is .5 EUR.", "The fee is 5 EUR."], ["The code is AB-12.", "The code is A-B12."], ["The mix is 1:2.", "The mix is 01:2."],
+  ["Rent – 40 EUR a month.", "Rent −40 EUR a month."], ["The office is open Monday–Friday.", "The office is open Monday and Friday."], ["The site is open Monday - Friday.", "The site is open Monday, Friday."],
+  ["Rogers pays the deposit.", "Roger pays the deposit."], ["A. Petrov is the signatory.", "Petrov is the signatory."], ["The room is cleaned daily.", "Rooms are cleaned daily."], ["The tenant's deposit is 300 EUR.", "The tenants' deposit is 300 EUR."],
+  ["The deposit was 300 EUR.", "Deposit: 300 EUR."], ["The fee shall be 300 EUR.", "The fee will be 300 EUR."], ["The client has Globex.", "The client is Globex."], ["The flat has been cleaned.", "The flat is cleaned."],
+  ["The deposit is held in the bank.", "The deposit is held for the bank."], ["Срещата е в 9 часа.", "Срещата е за 9 часа."], ["The desks are around the office.", "The desks are about the office."], ["The branch is in US.", "The branch is for us."],
+  ["The heating is on.", "The heating is."], ["The tank holds 5 in.", "The tank holds 5."],
+];
+
+/** One statement in two notations: exact reading must not cost these. */
+export const SAME_NOTATION: ReadonlyArray<readonly [string, string]> = [
+  ["The balance of the cafe is -40 EUR.", "The cafe balance is −40 EUR."], ["The balance of the cafe is -40 EUR.", "The cafe balance is minus 40 EUR."], ["The fee of the club is <40 EUR.", "The club fee is under 40 EUR."], ["The fee of the club is ≥40 EUR.", "The club fee is at least 40 EUR."],
+  ["The term of the loan is 40-45 days.", "The loan term is 40–45 days."], ["The rate of the lev is 1.9558 EUR.", "The lev rate is EUR 1.9558."], ["The gap of the door is 0.125 mm.", "The door gap is 0,125 mm."], ["The price of the van is 1,200 EUR.", "The van price is EUR 1 200."],
+  ["The price of the van is 1.200,50 EUR.", "The van price is EUR 1,200.50."], ["The budget of the lab is 2.5 million EUR.", "The lab budget is EUR 2,500,000."], ["The rent of the hut is 40 EUR/month.", "The hut rent is EUR 40 monthly."],
+  ["From 1 May 2026 the rent of the hut is 40 EUR.", "The hut rent is 40 EUR from 1 May 2026."], ["The hut has 5 desks and 3 chairs.", "The hut has 5 desks, 3 chairs."], ["The lease of the hut ends on 31/12/2027.", "The hut lease ends on 31.12.2027."],
 ];
 
 export const sidePath = (index: number, side: "a" | "b") => `concepts/set-${index}-${side}.md`;
