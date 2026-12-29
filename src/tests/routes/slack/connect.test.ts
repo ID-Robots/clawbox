@@ -21,6 +21,8 @@ const OWNER = "agent:main:main";
 const ACCOUNT = "owner (Acme)";
 const TOKEN = "/api/oauth.v2.access";
 const HISTORY = "/api/conversations.history";
+const INFO = "/api/conversations.info";
+const POST = "/api/chat.postMessage";
 
 let box: ConnectionsBox;
 let status: (req: Request) => Promise<Response>;
@@ -49,6 +51,7 @@ async function open(clientId = "test-client") {
   Object.assign(box.routes, { "/setup-api/slack/assistant": assistant });
   box.answers.set("/api/auth.test", () => ({ ok: true, user: "owner", team: "Acme", user_id: "U1" }));
   box.answers.set("/api/auth.revoke", () => ({ ok: true, revoked: true }));
+  box.answers.set(INFO, () => ({ ok: true, channel: { is_im: false, is_mpim: false } }));
 }
 
 /** Press Connect; what Slack's own page is asked for. */
@@ -309,6 +312,29 @@ describe("what the assistant can do", () => {
     const before = box.asked.length;
     for (const channel of ["U1ABC", "D1ABC", "#sales", "C1ABC,C2ABC"]) expect(await use("post", { channel, text: "x", confirm: true })).toMatchObject({ status: 400, body: { code: "bad_request", detail: "channel" } });
     expect(box.asked).toHaveLength(before);
+  });
+
+  it("posts nothing in a group's direct messages, whose id looks like a channel's", async () => {
+    box.answers.set(POST, () => ({ ok: true, channel: "C1ABC", ts: "1767600000.000100" }));
+    for (const channel of [{ is_im: false, is_mpim: true }, { is_im: true }, {}, undefined]) {
+      box.answers.set(INFO, () => ({ ok: true, channel }));
+      for (const id of ["C1ABC", "G1ABC"]) expect(await use("post", { channel: id, text: "x", confirm: true })).toMatchObject({ status: 400, body: { code: "bad_request", detail: "channel" } });
+    }
+    box.answers.set(INFO, () => ({ ok: false, error: "missing_scope" }));
+    expect(await use("post", { channel: "G1ABC", text: "x", confirm: true })).toMatchObject({ status: 422, body: { code: "refused" } });
+    expect(params(box.asksFor(INFO)[1])).toEqual({ channel: "G1ABC" });
+    expect(box.asksFor(POST)).toEqual([]);
+  });
+
+  it("does not say to try a post again when Slack's answer to it was lost, as it does for a read", async () => {
+    const tool = (name: string, more: Record<string, unknown>) => box.tool("openclaw", { microsoft: false, slack: true }, name, { channel: "C1ABC", conversation: box.named(OWNER), ...more });
+    for (const lost of [{ status: 503, text: "busy" }, { ok: false, error: "internal_error" }]) {
+      box.answers.set(POST, () => lost);
+      box.answers.set(HISTORY, () => lost);
+      expect(await tool("slack_post", { text: "x", confirm: true })).toMatchObject({ isError: true, error: { message: "It is not known whether the message was posted.", next: "Do not retry yet: look with slack_read first." } });
+      expect(await tool("slack_read", {})).toMatchObject({ isError: true, error: { next: expect.stringContaining("Retry once") } });
+    }
+    expect(box.asksFor(POST)).toHaveLength(2);
   });
 
   it("passes on what Slack would not do by its short name", async () => {

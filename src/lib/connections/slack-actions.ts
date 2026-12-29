@@ -17,6 +17,11 @@ function channelOf(value: unknown): string {
   if (!/^[CG][A-Z0-9]{2,}$/.test(id)) throw new ConnectionError("bad_request", "channel");
   return id;
 }
+/** The id does not tell a group's direct messages from a channel, so Slack is asked, and what it does not call a channel is none. */
+async function onlyChannel(id: string): Promise<void> {
+  const { channel } = await ask("conversations.info", { channel: id });
+  if (!isRecord(channel) || channel.is_im !== false || channel.is_mpim !== false) throw new ConnectionError("bad_request", "channel");
+}
 function threadOf(value: unknown): Record<string, string> {
   const ts = optionalTextOf(value, 30);
   if (ts && !/^\d{1,12}\.\d{1,8}$/.test(ts)) throw new ConnectionError("bad_request", "thread");
@@ -107,8 +112,10 @@ export const SLACK_ACTIONS: Record<string, Action> = {
     async run(input) {
       // Escaped as Slack asks: what the assistant writes is text, and calls nobody (`<!channel>`, `<@U…>`).
       const text = textOf(input.text, 4_000).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-      const body = await ask("chat.postMessage", { channel: channelOf(input.channel), text, ...threadOf(input.thread) });
-      return { posted: true, channel: body.channel, thread: threadOf(input.thread).thread_ts ?? body.ts };
+      const [channel, thread] = [channelOf(input.channel), threadOf(input.thread)];
+      await onlyChannel(channel);
+      const body = await ask("chat.postMessage", { channel, text, ...thread });
+      return { posted: true, channel: body.channel, thread: thread.thread_ts ?? body.ts };
     },
   },
 };

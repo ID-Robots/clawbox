@@ -64,6 +64,8 @@ async function ask(service: Service, action: string, args: Record<string, unknow
     const answer = refusalOf(err.body);
     const refusal = REFUSALS[String(answer.code)];
     if (!refusal) throw err;
+    // The box waits for the service for a shorter time than this process waits for the box, so a write's lost answer mostly arrives as this refusal.
+    if (answer.code === "no_answer" && options.onUnreadable) throw new ToolError("ENDPOINT_DOWN", options.onUnreadable.message, options.onUnreadable.next);
     const say = (text: string) => text.replaceAll("{service}", NAME[service])
       .replace("{detail}", typeof answer.detail === "string" ? answer.detail : "no known reason given")
       .replace("{wait}", typeof answer.retry_after === "number" ? `in ${answer.retry_after} seconds` : "in a minute");

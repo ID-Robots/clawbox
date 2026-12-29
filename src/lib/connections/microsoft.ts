@@ -86,11 +86,12 @@ export function pollMicrosoft(config: MicrosoftConnectConfig): Promise<SignInPro
     const pending = await readPending();
     if (!pending) return null;
     if (asked.deviceCode !== pending.deviceCode) asked = { deviceCode: pending.deviceCode, nextAt: 0, slower: 0 };
-    if (Date.now() < asked.nextAt) return null;
+    // Before the wait: the page is told of a code that ran out by this answer alone.
     if (pending.expiresAt <= Date.now()) {
       await clearPending();
       return "code_expired";
     }
+    if (Date.now() < asked.nextAt) return null;
     const answer = await askJson(config.tokenEndpoint, form({
       grant_type: "urn:ietf:params:oauth:grant-type:device_code", client_id: config.clientId, device_code: pending.deviceCode,
     }));

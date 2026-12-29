@@ -110,6 +110,16 @@ describe("signing in with a code", () => {
     expect(box.asksFor(`${LOGIN}/token`)).toHaveLength(2);
   });
 
+  it("says that the code ran out, also when it is too early to ask Microsoft again", async () => {
+    box.answers.set(`${LOGIN}/devicecode`, () => ({ ...CODE, expires_in: 0.5, interval: 60 }));
+    box.answers.set(`${LOGIN}/token`, () => PENDING);
+    await box.ask(start, "owner", {});
+    expect((await box.ask(poll, "owner", {})).body.state).toBe("waiting");
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect((await box.ask(poll, "owner", {})).body).toEqual({ configured: true, state: "none", account: null, problem: "code_expired" });
+    expect(box.asksFor(`${LOGIN}/token`)).toHaveLength(1);
+  });
+
   it("says why no code came", async () => {
     box.answers.set(`${LOGIN}/devicecode`, () => ({ status: 400, json: { error: "unauthorized_client", error_codes: [700016] } }));
     expect(await box.ask(start, "owner", {})).toMatchObject({ status: 502, body: { state: "none", problem: "app_setup" } });
@@ -257,6 +267,14 @@ describe("the assistant's tools, asking the box", () => {
     }
     expect(await tool("microsoft_event_add", { ...event, confirm: undefined })).toMatchObject({ isError: true, error: { code: "BAD_ARGUMENT", message: expect.stringContaining("Nothing was done") } });
     expect(box.asked).toHaveLength(before);
+  });
+
+  it("do not say to add an event again when Microsoft's answer to it was lost, as they do for a read", async () => {
+    await connect();
+    for (const path of ["/v1.0/me/events", "/v1.0/me/messages"]) box.answers.set(path, () => ({ status: 503, text: "busy" }));
+    expect(await tool("microsoft_event_add", event)).toMatchObject({ isError: true, error: { message: "It is not known whether the event was added.", next: "Do not retry yet: look with microsoft_events_list first." } });
+    expect(await tool("microsoft_mail_search")).toMatchObject({ isError: true, error: { next: expect.stringContaining("Retry once") } });
+    expect(box.asksFor("/v1.0/me/events")).toHaveLength(1);
   });
 
   it("say where to connect, and where to sign in again", async () => {

@@ -101,12 +101,12 @@ Then put the Application (client) ID in the box's `.env` as `CLAWBOX_MICROSOFT_C
 | Scope | For |
 |---|---|
 | `search:read` | `slack_search` |
-| `channels:read`, `groups:read` | `slack_channels`: public and private channels |
+| `channels:read`, `groups:read` | `slack_channels`: public and private channels. `slack_post`: that it is a channel |
 | `channels:history`, `groups:history` | `slack_read` |
 | `users:read` | Names in `slack_read`: Slack's messages hold only ids |
 | `chat:write` | `slack_post` |
 
-Nothing reads or writes direct messages. The search finds them, because Slack's search does, and gives their link.
+Nothing reads or writes direct messages, a group's included: its id looks like a channel's, so `slack_post` asks `conversations.info` first and posts only where Slack says it is neither. The search finds them, because Slack's search does, and gives their link.
 
 **Tokens.** With token rotation off a user token does not end by itself and comes without a refresh token. With it on, both the first answer and a renewal carry `expires_in` and a `refresh_token`: the box renews with the client id alone, and such a refresh token ends after 30 days, after which the card says "Needs a new sign-in".
 
