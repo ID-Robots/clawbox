@@ -37,7 +37,7 @@ export function askOwnName(): string {
 
 /** The same ask as part of the plan a team's planner answers with. */
 export function askPlanName(): string {
-  return ` Put two more fields in the JSON object, before "tasks": "title" (up to 60 characters: what this goal changes for a person) and "subtitle" (up to 120: why, or what it is about), ${inTheirLanguage()}, in ${HOW}.`;
+  return ` This work has no name yet in the owner's list: the JSON object of your answer opens with two more fields, {"title": "…", "subtitle": "…", then "shape" and the rest as above}, and is not complete without them. "title" (up to 60 characters: what this goal changes for a person) and "subtitle" (up to 120: why, or what it is about), ${inTheirLanguage()}, in ${HOW}.`;
 }
 
 /** A name reaches notices outside the box: no key in it, nor a quoted value under a password's name. */

@@ -824,7 +824,7 @@ function CodingAgentActivityPill(
           </button>
         ) : null}
       </div>
-      {expanded && run.subtitle ? <div data-testid="coding-agent-activity-subtitle" onClick={(e) => e.stopPropagation()} style={{ color: "var(--chat-ink-2)", fontSize: 12.5, overflowWrap: "anywhere" }}>{run.subtitle}</div> : null}
+      {expanded && run.subtitle ? <div role="presentation" data-testid="coding-agent-activity-subtitle" onClick={(e) => e.stopPropagation()} style={{ color: "var(--chat-ink-2)", fontSize: 12.5, overflowWrap: "anywhere" }}>{run.subtitle}</div> : null}
       {live && !startStep && <LiveRunProgressBar status={status} startedAt={run.startedAt} todos={todos} color={tone.color} timeLeft={labels.timeLeft} />}
       {startLine ? (
         // Which step of the start it is on, and the id the run goes by —

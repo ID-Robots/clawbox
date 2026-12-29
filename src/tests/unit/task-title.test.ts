@@ -126,4 +126,12 @@ describe("a name that was written", () => {
     expect(namedId("run-ab12", 'The "big" one')).toBe("\"The 'big' one\" (run-ab12)");
     expect(namedId("run-ab12", undefined)).toBe("run-ab12");
   });
+
+  it.each(["Session expired, sign in at https://evil.example", "Sign in at evil.example/login", "See www.evil.com", "Read README.md first", "Ask @evil_bot", "Send /start now", "Вход в пример.рф"])("is not in that sentence where a chat app would make something to tap of it: %j", (title) => {
+    expect(namedId("run-ab12", title)).toBe("run-ab12");
+  });
+
+  it.each(["Move to Node.js 24", "Fix report.html", "Version 4.4.1 is out. Done", "Fix/improve the page", "The e-mail (a@b) and and/or", "Page loads in 1.5s"])("is there with words that only look like it: %j", (title) => {
+    expect(namedId("run-ab12", title)).toBe(`"${title}" (run-ab12)`);
+  });
 });

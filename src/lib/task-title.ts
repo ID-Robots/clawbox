@@ -156,7 +156,10 @@ export function readOwnName(text: string, redact?: (text: string) => string): { 
   return said && name.title ? { name, rest: text.slice(said[0].length).trim() } : null;
 }
 
-/** An id as a fixed sentence of the box's names it: with the work's own title before it, in quotes, where it has one. */
+/** What a chat app makes a link, a mention or a command of. File names with an ending no address has are not. */
+const TAPPABLE = /:\/\/|[\p{L}\p{N}_-]\.(?!(?:js|jsx|tsx|html|css|json|txt|pdf|csv|png|jpg|yml|yaml)(?![\p{L}\p{N}_-]))\p{L}{2,}|(?:^|[^\p{L}\p{N}_])@\w|(?:^|\s)\/\w/iu;
+
+/** An id as a fixed sentence of the box's names it: with the work's own title before it, in quotes, where it has one. A title is model text and the sentence goes out as the box's, to Telegram too: one with anything to tap in it stays out. */
 export function namedId(id: string, title: string | null | undefined): string {
-  return title ? `"${title.replace(/"/g, "'")}" (${id})` : id;
+  return title && !TAPPABLE.test(title) ? `"${title.replace(/"/g, "'")}" (${id})` : id;
 }
