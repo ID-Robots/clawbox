@@ -5,6 +5,7 @@
  * answered or logged anywhere.
  */
 import fs from "fs";
+import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { hermesUserMainKey } from "@/lib/chat-scope";
@@ -12,7 +13,9 @@ import { ALICE, connectionsBox, SECRET, type Asked, type ConnectionsBox } from "
 
 vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
 
-const h = vi.hoisted(() => ({ harness: "openclaw", talking: [] as string[] }));
+const h = vi.hoisted(() => ({ harness: "openclaw", talking: [] as string[], extract: async (_input: string, _out: string): Promise<boolean> => false }));
+// The box's pdftotext and LibreOffice, which a test machine may not have.
+vi.mock("@/lib/memory-extract", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/memory-extract")>()), extractOne: (input: string, out: string) => h.extract(input, out) }));
 vi.mock("@/lib/harness", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/harness")>()), getActiveHarness: async () => h.harness }));
 vi.mock("@/lib/harness/hermes-live-turn", () => ({ liveTurnKeys: () => h.talking.map((sessionKey) => ({ sessionKey })), stoppedTurnKeys: () => [] }));
 vi.mock("@/lib/openclaw-gateway-ws", () => ({ gatewayWsActiveSessions: async () => ({ mainSessionKey: "agent:main:main", sessionKeys: h.talking }), gatewayWsStoppedSessions: async () => [] }));
@@ -503,6 +506,29 @@ describe("what the assistant can do", () => {
     box.answers.set("/v1.0/me/drive/items/f1", () => ({ name: "log.txt", size: 90_000_000, file: { mimeType: "text/plain" } }));
     expect(await use("file_read", { id: "f1" })).toMatchObject({ status: 413, body: { code: "too_large" } });
     expect(box.asksFor("/v1.0/me/drive/items/f1/content")).toEqual([]);
+  });
+
+  it("reads a document through the box's own extractor, and leaves no copy of it behind", async () => {
+    const copies: string[] = [];
+    const read = (name: string, extract: typeof h.extract) => {
+      h.extract = (input, out) => { copies.push(input); return extract(input, out); };
+      box.answers.set("/v1.0/me/drive/items/f1", () => ({ name, size: 9, file: { mimeType: "application/octet-stream" } }));
+      box.answers.set("/v1.0/me/drive/items/f1/content", () => ({ status: 200, text: "the bytes" }));
+      return use("file_read", { id: "f1" });
+    };
+    for (const name of ["plan.pdf", "plan.docx", "plan.odt", "plan.rtf"]) {
+      const said = await read(name, async (input, out) => { fs.writeFileSync(out, `read: ${fs.readFileSync(input, "utf8")}`); return true; });
+      expect(said.body, name).toMatchObject({ name, text: "read: the bytes" });
+    }
+    expect(await read("broken.pdf", async () => false)).toMatchObject({ status: 415, body: { code: "unreadable" } });
+    expect(copies).toHaveLength(5);
+    for (const copy of copies) expect(fs.existsSync(path.dirname(copy)), copy).toBe(false);
+  });
+
+  it("stops a download over the limit when Microsoft did not tell the size", async () => {
+    box.answers.set("/v1.0/me/drive/items/f1", () => ({ name: "long.log", file: { mimeType: "text/plain" } }));
+    box.answers.set("/v1.0/me/drive/items/f1/content", () => ({ status: 200, text: Buffer.alloc(15 * 1024 * 1024 + 1, "a") }));
+    expect(await use("file_read", { id: "f1" })).toMatchObject({ status: 413, body: { code: "too_large" } });
   });
 
   it("passes on what Microsoft would not do by its short name, and how long to wait", async () => {

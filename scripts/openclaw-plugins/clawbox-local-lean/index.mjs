@@ -52,17 +52,21 @@ function mcpToken() {
 }
 
 /**
- * Who each run's latest message is from, by run id. The model calls an MCP tool
- * through OpenClaw's dispatcher: that call names the requester, and the one it
- * makes to the tool itself does not. Bounded: the oldest go first.
+ * Who each run is from, by run id. The model calls an MCP tool through
+ * OpenClaw's dispatcher: that call names the requester, and the one it makes to
+ * the tool itself does not. A run somebody else than the owner had a word in
+ * stays theirs: a call of theirs may still be on its way. Bounded: the oldest go
+ * first.
  */
 const requesters = new Map();
 function requesterOf(ctx) {
-  if (!ctx?.requester || !ctx.runId) return ctx?.requester ?? requesters.get(ctx?.runId);
+  const kept = requesters.get(ctx?.runId);
+  if (!ctx?.requester || !ctx.runId) return ctx?.requester ?? kept;
+  const requester = kept && kept.senderIsOwner !== true ? kept : ctx.requester;
   requesters.delete(ctx.runId);
-  requesters.set(ctx.runId, ctx.requester);
+  requesters.set(ctx.runId, requester);
   if (requesters.size > 200) requesters.delete(requesters.keys().next().value);
-  return ctx.requester;
+  return requester;
 }
 
 /** A conversation's name with the box's own mark on it, as `call/end` checks it; empty, and so unnamed, without the bearer. */

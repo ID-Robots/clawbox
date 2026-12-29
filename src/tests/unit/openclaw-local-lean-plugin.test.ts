@@ -399,8 +399,9 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
     expect(await through("r4", undefined, "telegram:1002"), "nobody named in a channel").toEqual({ params: { conversation: mark("guest") } });
     expect(await through("r6", undefined, main), "nobody named on the desktop").toEqual({ params: { conversation: mark(main) } });
     expect(await through("r5", undefined, "telegram:1001", "agent:main:cron:backup")).toEqual({ params: { conversation: mark("agent:main:cron:backup") } });
-    // The owner's run goes on after a guest's message came into it: the latest word counts.
-    expect(await through("r1", { channel: "telegram", senderId: "1001" }, "telegram:1001")).toEqual({ params: { conversation: mark("guest") } });
+    // A guest's message came into the owner's run: from then on it is a guest's, whoever writes next.
+    expect(await through("r1", { channel: "telegram", senderId: "1002", senderIsOwner: false }, "telegram:1002")).toEqual({ params: { conversation: mark("guest") } });
+    expect(await through("r1", { channel: "telegram", senderId: "1001", senderIsOwner: true }, "telegram:1001")).toEqual({ params: { conversation: mark("guest") } });
     for (const key of ["agent:main:cron:backup", "agent:main:main"]) expect(await inside(key), key).toEqual({ params: { conversation: mark(key) } });
     // Tools of another MCP server the owner added keep their own parameters, whatever they are called.
     for (const toolName of ["slack__slack_post_message", "slack__slack_search", "office__microsoft_mail_search"]) {
