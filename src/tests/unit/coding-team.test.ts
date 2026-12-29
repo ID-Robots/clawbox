@@ -54,6 +54,8 @@ const runner = vi.hoisted(() => ({
   waitForRunHome: vi.fn(),
   // A run's settle chain past its verdict (its pull request, the merge home): over, unless a case says not.
   runChainOpen: vi.fn(() => false),
+  // What the worker was handed is on the runner's own record (coding-agent-acceptance.test.ts): as it was, unless a case says not.
+  givenSince: vi.fn(),
 }));
 /** How many runs a team may have going at once: the box's own number unless a case says otherwise (read on every use, reset before each case). */
 const teamSlots = vi.hoisted(() => ({ value: null as number | null }));
@@ -315,6 +317,7 @@ beforeEach(async () => {
     return run;
   });
   runner.getRun.mockImplementation((id: string) => runs.get(id) ?? null);
+  runner.givenSince.mockImplementation(async (_id: string | null, now: { name: string }[]) => ({ files: now.map((f) => f.name), refused: [], since: [] }));
   // A single run's settle chain, over: the record as it settled (a case
   // whose run's checker carries the settle on says what it left).
   runner.waitForRunHome.mockImplementation(async (id: string) => runs.get(id) ?? null);
@@ -6475,12 +6478,7 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
       const given = await givenFile();
       const kept = path.join(path.dirname(given.path), "kept.md");
       fs.writeFileSync(kept, "as it was");
-      const start = runner.startRun.getMockImplementation()!;
-      runner.startRun.mockImplementation(async (input: Record<string, unknown>) => {
-        const run = await start(input);
-        if (roleOf(input) === "worker") fs.writeFileSync(given.path, "another reference");
-        return run;
-      });
+      runner.givenSince.mockResolvedValue({ files: ["kept.md"], refused: ["late.md"], since: ["brief.md"] });
       outcomes = [{ summary: CHECKED_PLAN({ parallelism: 1, review: "final", rationale: "" }) }, { summary: "index", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
       reviews = [answer(null, [["pass", "ok"], ["pass", "ok"], ["pass", "ok"]])];
       const board = await team.startTeam({ goal: "g", directory: "site", source: "owner", inputs: [given.path, kept] });
@@ -6488,6 +6486,9 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
       const task = String(ofTask("reviewer", "t1")[0].task);
       expect(task).toContain("The run was given these files: kept.md.");
       expect(task).toContain("Also in your $CLAWBOX_RUN_INPUTS_DIR: brief.md, changed or put there after");
+      expect(task).toContain("The device could not hand the run late.md: what only that file says is no fault of the run either.");
+      // Asked of the worker whose work is checked, about where each file lies now.
+      expect(runner.givenSince).toHaveBeenCalledWith("run-00000002", [{ name: "brief.md", at: given.path }, { name: "kept.md", at: kept }]);
     });
 
     it("starts a local worker's checker on the box's own engine, never the reviewer role's provider (round 6)", async () => {

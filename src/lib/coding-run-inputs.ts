@@ -89,7 +89,7 @@ const RUN_ID_RE = /^run-[a-z0-9]{8}$/;
 export interface RunInputFile {
   name: string;
   bytes: number;
-  /** What it held when it was handed over, on the run's record only: the run can write in that folder. Absent on an older record. */
+  /** What it held when it was handed over, on the run's record only: the run can write in that folder. Absent on an older record, "" when it could not be read then, which counts as changed. */
   sha256?: string;
 }
 

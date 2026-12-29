@@ -7522,6 +7522,27 @@ export function getRun(id: string): CodingRun | null {
   return older ? cloneRun(older) : null;
 }
 
+/** Files a run was given, as a checker is told of them (`checkerTask`): `files` as they were handed over, `since` another by now, `refused` never handed to it. */
+export type GivenSince = { files: string[]; refused: string[]; since: string[] };
+
+/**
+ * How the files at `now` stand to what the run was handed (TASK-4087): for a
+ * team's checker, whose copies come from where the files lie, not from its
+ * worker's folder. Asked here because the digests stay on the box's own record
+ * (`cloneRun`). A run that is gone, or was handed nothing, tells nothing apart.
+ */
+export async function givenSince(runId: string | null, now: readonly { name: string; at: string }[]): Promise<GivenSince> {
+  const handed = runId ? (loadRuns().find((r) => r.id === runId) ?? readOlderRun(runId))?.inputs : null;
+  const out: GivenSince = { files: [], refused: [], since: [] };
+  for (const { name, at } of now) {
+    const file = handed?.files.find((f) => f.name === name);
+    if (handed && !file) out.refused.push(name);
+    else if (file && await inputChanged(at, file)) out.since.push(name);
+    else out.files.push(name);
+  }
+  return out;
+}
+
 /**
  * The newest `limit` runs, and every held one (live, paused, drafted, queued)
  * past them: any number may wait in the queue, and the runs at work are older
@@ -19507,7 +19528,7 @@ async function stageInputs(run: CodingRun, named: unknown): Promise<void> {
     run.inputs = {
       dir: result.dir,
       shared: sharedInputsDir(),
-      files: await Promise.all(result.staged.map(async (f) => ({ ...f, sha256: (await runInputDigest(run.id, f)) || undefined }))),
+      files: await Promise.all(result.staged.map(async (f) => ({ ...f, sha256: (await runInputDigest(run.id, f)) ?? "" }))),
       // The NAME only: the record is drawn on a page and answered by a route,
       // and the absolute path of a file the box refused to copy says more about
       // the box's layout than the owner needs to read.

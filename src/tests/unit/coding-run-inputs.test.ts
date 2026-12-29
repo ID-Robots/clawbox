@@ -123,6 +123,8 @@ describe("a handed-over file as it is now (TASK-4087)", () => {
     expect(await lib.runInputDigest(RUN_ID, file)).toBe(sha256);
     const changed = async () => [await lib.inputChanged(at, { ...file, sha256 }), await lib.inputChanged(at, file)];
     expect(await changed()).toEqual([false, false]);
+    // One that could not be read when it was handed over counts as changed.
+    expect(await lib.inputChanged(at, { ...file, sha256: "" })).toBe(true);
     long[199_999] = 0;
     fs.writeFileSync(at, long);
     expect(await changed()).toEqual([true, false]);

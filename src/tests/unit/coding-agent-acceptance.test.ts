@@ -1497,6 +1497,25 @@ describe("the files the run was given (TASK-4087)", () => {
     expect(first.stdin).toContain("Also in your $CLAWBOX_RUN_INPUTS_DIR: notes.md, BRIEF.md, pipe.md, changed or put there after the run was handed its files.");
   });
 
+  it("tells a team's checker which files are not what its worker was handed: another of the same length, one it never got", async () => {
+    const shared = path.join(root, "data", "coding-agent-inputs", "shared");
+    fs.mkdirSync(shared, { recursive: true });
+    const [same, kept, late] = ["SAME.md", "KEPT.md", "LATE.md"].map((name) => path.join(shared, name));
+    fs.writeFileSync(same, "build it red");
+    fs.writeFileSync(kept, "the whole brief");
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "agent", acceptance: GIVEN, inputs: [same, kept, late] });
+    await settledForGood(started.id);
+    fs.writeFileSync(same, "build it tan");
+    fs.writeFileSync(late, "came later");
+    const now = [same, kept, late].map((at) => ({ name: path.basename(at), at }));
+
+    expect(await lib.givenSince(started.id, now)).toEqual({ files: ["KEPT.md"], refused: ["LATE.md"], since: ["SAME.md"] });
+    expect(await lib.givenSince("run-gone0000", now)).toEqual({ files: ["SAME.md", "KEPT.md", "LATE.md"], refused: [], since: [] });
+    // The digest itself is on no answer.
+    expect(JSON.stringify(lib.getRun(started.id)?.inputs)).not.toContain("sha256");
+  });
+
   it("more files than a run may be given, left there by the run, do not keep its checker from starting", async () => {
     const shared = path.join(root, "data", "coding-agent-inputs", "shared");
     fs.mkdirSync(shared, { recursive: true });
