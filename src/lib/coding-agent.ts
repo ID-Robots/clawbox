@@ -14429,9 +14429,9 @@ function askStands(run: CodingRun): boolean {
   return run.pr?.phase !== "merged" && (run.team ? !isSettled(run.status) : runCanBeTold(run));
 }
 
-/** Whether a question the assistant left unanswered goes to the owner: not one of a run that passed its checks since, as its card would be closed by them (SETTLED_BY_GOOD_WORK, TASK-4087). */
+/** Whether a question the assistant left unanswered goes to the owner: not one of a run that passed its checks or was accepted as it is since, as its card would be closed by them (SETTLED_BY_GOOD_WORK, TASK-4087). */
 function ownerIsAskedInstead(run: CodingRun): boolean {
-  return askStands(run) && run.acceptance?.state !== "passed";
+  return askStands(run) && run.acceptance?.state !== "passed" && run.acceptance?.state !== "accepted";
 }
 
 /**
@@ -14530,7 +14530,7 @@ export const ASSISTANT_ANSWER_MS = 60 * 60_000;
  * What waits on the assistant never waits silently: a stop or a question it
  * did not act on in ASSISTANT_ANSWER_MS goes to the owner too, and at boot one
  * whose turn the restart cut off. A run nobody could tell any more, whose
- * change is merged, or that passed its checks since, is let go.
+ * change is merged, or that passed its checks or was accepted since, is let go.
  */
 function askOwnerWhereUnanswered(boot = false): void {
   void import("@/lib/coding-team")

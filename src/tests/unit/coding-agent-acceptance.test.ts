@@ -3005,6 +3005,24 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
     expect(lib.getRun(id)?.asks ?? []).toEqual([]);
   });
 
+  it("a question written down after its run was accepted as it is never becomes the owner's (TASK-4087)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped("agent");
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    lib.acceptRun(id, "assistant", "I called /health: 200.");
+    // The turn that carried it was still on its way when the run was accepted, and did not arrive.
+    lib.noteAssistantAsked(id, "Which colour?", false);
+    lib.askOwnerUndelivered(id, "Which colour?");
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61 * 60_000);
+    try {
+      lib.watchStaleDecisions();
+    } finally {
+      now.mockRestore();
+    }
+    expect((await entries()).filter((e) => e.status === "open")).toEqual([]);
+    expect(lib.getRun(id)?.asks ?? []).toEqual([]);
+  });
+
   it("an ask not acted on within the hour goes to the owner too, once (TASK-4088)", async () => {
     announceCodingAgent.mockResolvedValue(true);
     const { id } = await capped("agent");
