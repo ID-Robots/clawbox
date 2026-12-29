@@ -50,9 +50,15 @@ const PrimeRadiantMap = lazy(() => import("./PrimeRadiantMap"));
 /** The wiki page on screen: the way here, the last one shown; or that page's history. */
 interface Open { trail: string[]; history: boolean }
 
-/** The pages whose title or path holds the words, as many as the route gives at once. */
-const findPages = async (words: string, signal: AbortSignal) => (await prJson<{ pages: PageListEntry[] }>(`${API}/pages?${new URLSearchParams({ q: words, limit: "500" })}`, { signal }))
-  .pages.map(({ path, title }) => ({ path, title: title || pageLabel(path) }));
+/** Every page whose title or path holds the words: the route gives them in parts. */
+const findPages = async (words: string, signal: AbortSignal) => {
+  const found: PageListEntry[] = [];
+  for (;;) {
+    const { total, pages } = await prJson<{ total: number; pages: PageListEntry[] }>(`${API}/pages?${new URLSearchParams({ q: words, limit: "500", offset: String(found.length) })}`, { signal });
+    found.push(...pages);
+    if (pages.length === 0 || found.length >= total) return found.map(({ path, title }) => ({ path, title: title || pageLabel(path) }));
+  }
+};
 
 /** `windowId` is the desktop window it stands in: the assistant works it by that (radiant-window.ts). */
 export default function PrimeRadiantApp({ windowId }: { windowId?: string } = {}) {

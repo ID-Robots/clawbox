@@ -91,7 +91,8 @@ beforeEach(() => {
       const ask = new URL(url, "http://box.test").searchParams;
       const q = ask.get("q")?.toLowerCase() ?? "";
       const pages = wiki.filter((page) => !(ask.get("domain") && page.domain !== ask.get("domain")) && (page.path.includes(q) || page.title.toLowerCase().includes(q))).map(entry);
-      return ok(ask.get("verified") ? { total: 0, pages: [] } : { total: pages.length, pages });
+      const from = Number(ask.get("offset") ?? 0);
+      return ok(ask.get("verified") ? { total: 0, pages: [] } : { total: pages.length, pages: pages.slice(from, from + Number(ask.get("limit") ?? 100)) });
     }
     if (url.startsWith(`${p}/history/`)) return ok({ path: "", commits: [] });
     if (url.startsWith(`${p}/search?`)) return ok({ initialised: true, shardEnabled, results: shardEnabled ? [{ path: PAGES[1].path, id: PAGES[1].path, kind: "page", type: "concept", title: PAGES[1].title, snippet: "Prices.", score: 0.9, verified: false }] : [] });
@@ -107,6 +108,8 @@ afterEach(() => { vi.unstubAllGlobals(); });
 const WINDOW = "prime-radiant-1";
 /** The desktop's controls as drawn. `open` null: the window is closed. */
 let desk: DeskControls;
+/** How long an app takes to come up. */
+let opensInMs = 0;
 
 function Desktop({ open: first }: { open: boolean }) {
   const [open, setOpen] = useState<"open" | "minimized" | null>(first ? "open" : null);
@@ -115,7 +118,7 @@ function Desktop({ open: first }: { open: boolean }) {
       layout: "desktop", backSettled: () => true, chatWindows: [], chat: { open: false },
       windows: open ? [{ id: WINDOW, appId: "prime-radiant", title: "Prime Radiant", zIndex: 5, minimized: open === "minimized" }] : [],
       apps: [{ id: "prime-radiant", name: "Prime Radiant", kind: "window" }, { id: "files", name: "Files", kind: "window" }],
-      openApp: () => setOpen("open"), showWindow: () => setOpen("open"), minimizeWindow: () => setOpen("minimized"),
+      openApp: () => { if (opensInMs) setTimeout(() => setOpen("open"), opensInMs); else setOpen("open"); }, showWindow: () => setOpen("open"), minimizeWindow: () => setOpen("minimized"),
     } as unknown as DeskControls;
   }, [open]);
   return open === "open" ? <div data-window-id={WINDOW}><PrimeRadiantApp windowId={WINDOW} /></div> : null;
@@ -472,6 +475,16 @@ describe("pages and the search, from the assistant", () => {
     expect((await look()).page?.path).toBe("concepts/acme-returns.md");
   });
 
+  it("asks which of two pages of one title, however many others fit between them", async () => {
+    const twin = (path: string) => ({ path, title: "Support", domain: "acme-support" });
+    wiki = [twin("a/support.md"), ...Array.from({ length: 600 }, (_, i) => ({ path: `support/ticket-${i}.md`, title: `Ticket ${i}`, domain: "acme-support" })), twin("z/support.md")];
+    desktop();
+    const no = await refused("open_page", "Support");
+    expect(no).toMatchObject({ code: "which_one" });
+    for (const path of ["a/support.md", "z/support.md"]) expect(no.message).toContain(path);
+    expect((await look()).page).toBeUndefined();
+  });
+
   it("gives up on a wiki that does not answer before the box gives up on the page", async () => {
     desktop();
     await did("open_tab", "home");
@@ -481,6 +494,17 @@ describe("pages and the search, from the assistant", () => {
       : answers(input as string, init)));
     const began = Date.now();
     expect(await refused("open_page", "Support hours")).toMatchObject({ code: "not_possible", message: expect.stringContaining("did not say in time") });
+    expect(Date.now() - began).toBeLessThan(ANSWER_WAIT_MS);
+  });
+
+  it("counts the time an app took to come up when it was asked for on a tab", async () => {
+    desktop(false);
+    opensInMs = 3_000;
+    slow = (url) => (url.endsWith("/status") ? new Promise(() => {}) : undefined);
+    const began = Date.now();
+    try {
+      expect(await send({ action: "open", target: "prime-radiant", inside: { tab: "map" } })).toMatchObject({ ok: false, message: expect.stringContaining("still loading") });
+    } finally { opensInMs = 0; }
     expect(Date.now() - began).toBeLessThan(ANSWER_WAIT_MS);
   });
 

@@ -339,8 +339,15 @@ describe("whose desktop moves", () => {
     h.calling = [[ivanKey]];
     expect(await (await asks({ action: "menu_open" })).json()).toMatchObject({ did: "ivan: menu_open" });
     // Hermes' word on it can come a moment after the call itself.
-    h.calling = [[], [mariaKey]];
+    h.calling = [[]];
+    setTimeout(() => { h.calling = [[mariaKey]]; }, 100);
     expect(await (await asks({ action: "menu_open" })).json()).toMatchObject({ did: "maria: menu_open" });
+    // Ivan's is out already then: still hers, or nobody's while both have one.
+    for (const [later, answer] of [[[mariaKey], { did: "maria: menu_open" }], [[mariaKey, ivanKey], { ok: false, code: "whose_desktop" }]] as const) {
+      h.calling = [[ivanKey]];
+      setTimeout(() => { h.calling = [[...later]]; }, 100);
+      expect(await (await asks({ action: "menu_open" })).json()).toMatchObject(answer);
+    }
     for (const calling of [[ivanKey, mariaKey], []]) {
       h.calling = [calling];
       expect(await (await asks({ action: "menu_open" })).json()).toMatchObject({ ok: false, code: "whose_desktop" });
@@ -351,7 +358,7 @@ describe("whose desktop moves", () => {
     h.calling = [[ivanKey]];
     expect(await (await asks({ action: "menu_open" })).json()).toMatchObject({ ok: false, code: "whose_desktop" });
     await settle();
-    expect([ivan.moved, maria.moved]).toEqual([1, 1]);
+    expect([ivan.moved, maria.moved]).toEqual([1, 2]);
   });
 
   it("takes a turn of a channel or a job as the owner's, and an organisation's box as the owner's", async () => {

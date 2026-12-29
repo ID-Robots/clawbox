@@ -408,9 +408,33 @@ describe("each person's own call (TASK-4077)", () => {
     await pass(300);
     expect(unclear.answer).toEqual({ ended: false, reason: "asker_unknown" });
     // Hermes' word that the tool began may come a moment after the call itself.
-    hermesCalling.mockReset().mockReturnValueOnce([]).mockImplementation((tool) => (tool.test("mcp__clawbox__call_end") && !tool.test("tool_call") ? ["desktop"] : []));
+    const asked = Date.now();
+    hermesCalling.mockReset().mockImplementation((tool) => (Date.now() - asked >= 100 && tool.test("mcp__clawbox__call_end") && !tool.test("tool_call") ? ["desktop"] : []));
     end(undefined, "");
     await pass(300);
+    expect([owners.answer, alices.answer]).toEqual([{ end: true }, undefined]);
+  });
+
+  it.each([
+    ["both have it out", ["desktop", "desktop-user-alice"], [undefined, undefined]],
+    ["the owner's has ended", ["desktop-user-alice"], [undefined, { end: true }]],
+  ])("on Hermes, is never the owner's when it is Alice who asks and the word on her tool comes after the owner's was out: %s", async (_, later, ended) => {
+    harness.mockReturnValue("hermes");
+    const { owners, alices } = await both();
+    hermesTurns.mockReturnValue(["desktop", "desktop-user-alice"]);
+    const asked = Date.now();
+    hermesCalling.mockImplementation(() => (Date.now() - asked >= 100 ? later : ["desktop"]));
+    end(undefined, "");
+    await pass(300);
+    expect([owners.answer, alices.answer]).toEqual(ended);
+  });
+
+  it("on Hermes, with one person talking, is ended without a wait, a background run of the same assistant or not", async () => {
+    harness.mockReturnValue("hermes");
+    const { owners, alices } = await both();
+    hermesTurns.mockReturnValue(["desktop", "desktop-1f2e"]);
+    end(undefined, "");
+    await pass();
     expect([owners.answer, alices.answer]).toEqual([{ end: true }, undefined]);
   });
 

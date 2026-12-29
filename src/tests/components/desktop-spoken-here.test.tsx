@@ -114,6 +114,35 @@ describe("where a chat goes on", () => {
     });
   });
 
+  it("a page loaded again is the same desktop, so a turn sent before still finds it; one opened beside it is not", async () => {
+    let load = "navigate";
+    vi.spyOn(performance, "getEntriesByType").mockImplementation(() => [{ type: load }] as unknown as PerformanceEntryList);
+    const opened = async () => {
+      sent = [];
+      const page = renderHook(() => useDesktopLine({ on: true, describe: () => ({ name: "a laptop", phone: false }), run: vi.fn() }));
+      await waitFor(() => expect(sent).toHaveLength(1));
+      return { ...page, desk: (sent[0].body as { desk: string }).desk };
+    };
+    const first = await opened();
+    // Its tab duplicated: what the page keeps there is copied, and the browser may call it a reload.
+    load = "reload";
+    const beside = await opened();
+    expect(beside.desk).not.toBe(first.desk);
+    beside.unmount();
+    window.dispatchEvent(new Event("pagehide"));
+    first.unmount();
+    const again = await opened();
+    expect(again.desk).toBe(first.desk);
+    // Left for another page, the sign-in say: whoever comes next is a new one.
+    window.dispatchEvent(new Event("pagehide"));
+    again.unmount();
+    load = "navigate";
+    const next = await opened();
+    expect(next.desk).not.toBe(first.desk);
+    next.unmount();
+    vi.restoreAllMocks();
+  });
+
   it("a page that is closed says so as its last word, and is there again when the browser brings it back", async () => {
     const page = renderHook(() => useDesktopLine({ on: true, describe: () => ({ name: "a laptop", phone: false }), run: vi.fn() }));
     await waitFor(() => expect(sent).toHaveLength(1));

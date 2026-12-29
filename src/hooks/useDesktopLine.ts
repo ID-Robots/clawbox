@@ -25,6 +25,26 @@ const REFUSED_MS = 30_000;
 /** Of several desktops the one used last is asked when it is not known which one the chat is on, so a page says so again when the last word is older than this. */
 const USED_AGAIN_MS = 5_000;
 
+/**
+ * A page loaded again is the same desktop. Its id is left in the tab only as
+ * the page goes, and taken by the one that comes: a tab duplicated from an open
+ * page finds none, and a page come to from another one, the sign-in say, takes none.
+ */
+const DESK_KEY = "clawbox-desk";
+function leaveDesk(id: string | null): void {
+  try {
+    if (id) sessionStorage.setItem(DESK_KEY, id);
+    else sessionStorage.removeItem(DESK_KEY);
+  } catch { /* loaded again, it is a new desktop */ }
+}
+function deskLeft(): string | null {
+  let left: string | null = null;
+  try { left = sessionStorage.getItem(DESK_KEY); } catch { /* none */ }
+  leaveDesk(null);
+  const [load] = performance.getEntriesByType?.("navigation") ?? [];
+  return (load as PerformanceNavigationTiming | undefined)?.type === "reload" ? left : null;
+}
+
 const IN_BACKGROUND: DesktopResult = { ok: false, code: "in_background", message: "The ClawBox desktop went to a browser tab in the background, so nothing was moved." };
 
 export function useDesktopLine({ on, describe, run }: {
@@ -39,7 +59,7 @@ export function useDesktopLine({ on, describe, run }: {
   useEffect(() => {
     if (!on) return;
     // `randomUUID` needs a secure context, which a box on the LAN is not.
-    const desk = `desk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    const desk = deskLeft() ?? `desk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     setThisDesktop(desk);
     let live = true;
     /** Closed, or loaded anew. One the browser keeps for "back" comes up again. */
@@ -109,6 +129,7 @@ export function useDesktopLine({ on, describe, run }: {
 
     const onLeave = () => {
       left = true;
+      leaveDesk(desk);
       again();
       void Promise.resolve(fetch(DESKTOP_LINE_URL, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ desk, gone: true }), keepalive: true,
@@ -117,6 +138,7 @@ export function useDesktopLine({ on, describe, run }: {
     const onBack = () => {
       if (!left) return;
       left = false;
+      leaveDesk(null);
       again();
     };
     const onUse = () => {

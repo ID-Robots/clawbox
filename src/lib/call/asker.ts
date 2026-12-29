@@ -11,6 +11,7 @@ import { hasOpenCall } from "./open-calls";
 const ACTIVE_SESSIONS_MS = 2_500;
 /** Hermes says a tool begins before it calls it, on another connection: long enough for that word to be read. */
 const SAID_LATE_MS = 250;
+const saidLate = () => new Promise((resolve) => setTimeout(resolve, SAID_LATE_MS));
 /** The tools that ask here whose call is meant, as Hermes names them: `mcp__clawbox__call_end`. */
 const CALL_TOOL = /(?:^|_)call_(?:end|state)$/;
 
@@ -39,7 +40,7 @@ export function personOf(key: string): string | null | undefined {
 export async function hermesCalling(tool: RegExp): Promise<string[]> {
   const now = turnsCalling(tool);
   if (now.length > 0) return now;
-  await new Promise((resolve) => setTimeout(resolve, SAID_LATE_MS));
+  await saidLate();
   return turnsCalling(tool);
 }
 
@@ -50,7 +51,9 @@ export async function hermesCalling(tool: RegExp): Promise<string[]> {
  * tool: of any other it says nothing.
  */
 export async function hermesCaller(tool: RegExp): Promise<string | null | undefined> {
-  const people = [...new Set((await hermesCalling(tool)).map(chatKeyUser))];
+  // Another person's can be out while the word on the asking one's is still on its way.
+  await saidLate();
+  const people = [...new Set(turnsCalling(tool).map(chatKeyUser))];
   // A stopped turn's late call does nothing.
   return people.length === 1 && liveTurnKeys().some((turn) => chatKeyUser(turn.sessionKey) === people[0]) ? people[0] : undefined;
 }

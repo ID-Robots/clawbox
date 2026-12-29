@@ -685,9 +685,13 @@ async function open(command: DesktopCommand, read: () => DeskControls): Promise<
   const radiant = await import("@/lib/radiant-hands");
   // Read before the window opens: a tab there is none of opens nothing.
   const wanted = radiant.tabNamed(tab);
-  const said = await openApp({ ...command, inside: undefined }, read);
-  const win = matchWindow(read(), RADIANT);
-  return `${said} ${await radiant.actInRadiant({ action: "open_tab", target: wanted }, async () => win?.id ?? "")}`;
+  let said = "";
+  // Opened from there: the time it takes to come up counts.
+  const shows = await radiant.actInRadiant({ action: "open_tab", target: wanted }, async () => {
+    said = await openApp({ ...command, inside: undefined }, read);
+    return matchWindow(read(), RADIANT)?.id ?? "";
+  });
+  return `${said} ${shows}`;
 }
 
 async function openApp(command: DesktopCommand, read: () => DeskControls): Promise<string> {
