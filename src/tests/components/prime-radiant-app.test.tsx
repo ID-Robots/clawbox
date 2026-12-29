@@ -746,6 +746,39 @@ describe("PrimeRadiantApp", () => {
     expect(screen.getByTestId("prime-radiant-page")).toHaveTextContent("entities/acme-widgets.md");
   });
 
+  it("shows each fact's rating with its reasons, and the system's own check apart from a person's word", async () => {
+    const fact = (id: string, extra: Record<string, unknown> = {}) => ({ ...FM.claims[0], id, text: `Fact ${id}.`, status: "supported", verified: null, ...extra });
+    pageOverride = {
+      ...PAGE,
+      frontmatter: { ...FM, claims: [FM.claims[0], fact("sales/acme-widgets/rent", { historical: true, checked: { at: "2026-05-20T03:00:00.000Z", by: "system", why: "older-value" } }), fact("sales/acme-widgets/plain")] },
+      ratings: {
+        "sales/acme-widgets/hq-city": { score: 1, level: "strong", reasons: ["confirmed", "recent"] },
+        "sales/acme-widgets/rent": { score: 0.5, level: "fair", reasons: ["quoted", "past", "single"] },
+        "sales/acme-widgets/plain": { score: 0.2, level: "weak", reasons: ["none", "recent"] },
+      },
+      systemChecks: { "sales/acme-widgets/rent": { at: "2026-05-20T03:00:00.000Z", why: "older-value" } },
+    };
+    await mount();
+    await openTab("browse");
+    fireEvent.click(await screen.findByTestId("prime-radiant-page-row"));
+    const [person, system, plain] = await screen.findAllByTestId("prime-radiant-claim");
+    const part = (row: HTMLElement, id: string) => row.querySelector(`[data-testid="${id}"]`);
+    // A person's word: the filled sign and "Confirmed by"; no system line.
+    expect(part(person, "prime-radiant-claim-verified")).toHaveTextContent("Confirmed by the owner,");
+    expect(person.querySelector(".k-i")).toHaveTextContent("verified");
+    expect(part(person, "prime-radiant-claim-system")).toBeNull();
+    expect(part(person, "prime-radiant-claim-rating")).toHaveTextContent("Well backed: a person confirmed it, recent");
+    // The system's: its own words and sign, the reason, and still not confirmed.
+    expect(part(system, "prime-radiant-claim-system")).toHaveTextContent(/Checked by the system, .*2026.*This is an older value\. A newer document gives the new one\./);
+    expect(part(system, "prime-radiant-claim-verified")).toBeNull();
+    expect(system).not.toHaveTextContent("Confirmed");
+    expect(system.querySelector(".k-i")).toHaveTextContent("radio_button_unchecked");
+    expect(part(system, "prime-radiant-claim-rating")).toHaveTextContent("Partly backed: quoted from its document, no longer current, one document only");
+    expect(part(plain, "prime-radiant-claim-system")).toBeNull();
+    expect(part(plain, "prime-radiant-claim-rating")).toHaveAttribute("data-level", "weak");
+    pageOverride = null;
+  });
+
   it("says who verified a fact: the owner, the owner via the assistant, or the assistant", async () => {
     const stamp = (verified: Record<string, string>) => ({ ...PAGE, frontmatter: { ...FM, claims: [{ ...FM.claims[0], verified }] } });
     for (const [verified, words] of [

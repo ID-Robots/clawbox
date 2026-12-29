@@ -77,12 +77,13 @@ import { stripRelatedBlock } from "./connect";
 import { parsePage } from "./frontmatter";
 import { currentBranch, git, VAULT_MAIN_BRANCH } from "./git";
 import { isKnowledgePage, safePagePath, vaultDir } from "./paths";
+import { rateClaim, ratingFacts, SOURCE_STRENGTH, type RatingFacts } from "./rating";
 import { readRecordFrontmatter } from "./records";
 import { redactText } from "./redact";
 import { searchIndexLimitBytes } from "./settings";
 import { readInMemorySettings } from "./settings";
 import { stripRecordBlock } from "./structure";
-import { vaultInitialised } from "./vault";
+import { readVaultSnapshot, vaultInitialised } from "./vault";
 import type { PageFrontmatter } from "./schema";
 import { decodeVectorBlob, dequantizeQ8, dotQ8, encodeQ8Blob, float32FromBlob, q8BlobBytes, vectorBlobDims } from "./vector-q8";
 
@@ -175,6 +176,19 @@ const MAX_INDEXED_PAGE_BYTES = 1024 * 1024;
 export const VERIFIED_BOOST = 0.1;
 
 /**
+ * How far the best-backed claim is lifted (rating.ts: its source, its age, a
+ * second source), the others by their share of it. Far under
+ * {@link VERIFIED_BOOST}, and only for a claim nobody verified: at an equal
+ * match a verified claim always comes first.
+ */
+export const RATING_BOOST = 0.03;
+
+/** The lift of one claim by its rating; 0 for a page, a verified claim or one with no rating stored. */
+export function ratingLift(c: { kind: VaultHitKind; verified: boolean; rating?: RatingFacts | null }, now: Date): number {
+  return c.kind === "claim" && !c.verified && c.rating ? RATING_BOOST * rateClaim(c.rating, now).score : 0;
+}
+
+/**
  * How far a hub page (a `synthesis` page rolling up many leaves: a month of
  * shipments, of transfers, of daily reports) is lifted, so a query about the
  * kind of thing finds the hub before the hundred single parcels under it.
@@ -203,6 +217,8 @@ export interface VaultIndexUnit {
   verified: boolean;
   /** Redacted text: what is embedded and what a hit shows. */
   text: string;
+  /** What a claim's rating is worked out from (rating.ts); kept beside its vector, so it ages without a new index. Its own sources only. */
+  rating?: RatingFacts;
 }
 
 export interface VaultPageUnits {
@@ -323,6 +339,7 @@ export function pageIndexUnits(rel: string, text: string): VaultPageUnits | null
       kind: "claim",
       verified: pageVerified || claim.verified != null || claim.status === "verified",
       text: redacted(`${title}: ${claimText}`),
+      rating: ratingFacts(claim, fm),
     });
   }
   // A page with neither body nor claims is still findable by its title.
@@ -340,6 +357,8 @@ export interface RankCandidate {
   text: string;
   verified: boolean;
   similarity: number;
+  /** What a claim's rating is worked out from; absent: no lift. */
+  rating?: RatingFacts | null;
   /** The hub page of a record leaf (both its page and its claim hits): never ranked above that hub when the hub is a hit. */
   hub?: string | null;
 }
@@ -358,20 +377,21 @@ function round3(n: number): number {
 
 /**
  * Boost, deduplicate and order candidate chunks: one hit per page or claim
- * (its best chunk), verified ones lifted by {@link VERIFIED_BOOST} up to
+ * (its best chunk), verified ones lifted by {@link VERIFIED_BOOST}, a claim
+ * nobody verified by its rating ({@link RATING_BOOST}), up to
  * {@link MAX_SCORE}, ties broken by similarity and then by id so the order is
  * stable. A record leaf (`hub` set) whose hub page is among the hits never
  * outranks it: it is put just under the hub, its score no higher than the
  * hub's (searchPrimeRadiant brings a leaf's hub in when it was not found).
  */
-export function rankVaultHits(candidates: readonly RankCandidate[], limit: number): VaultSearchHit[] {
+export function rankVaultHits(candidates: readonly RankCandidate[], limit: number, now: Date = new Date()): VaultSearchHit[] {
   // Ordered by the UNCLAMPED lift, so a verified hit at the ceiling still
   // ranks above an unverified one that reached it on similarity alone; only
   // the score handed out is clamped.
   const best = new Map<string, { hit: VaultSearchHit; rank: number; hub: string | null }>();
   for (const c of candidates) {
     const similarity = Math.max(0, Math.min(1, c.similarity));
-    const rank = similarity + (c.verified ? VERIFIED_BOOST : 0) + (c.kind === "page" && HUB_TYPES.has(c.type) ? HUB_BOOST : 0);
+    const rank = similarity + (c.verified ? VERIFIED_BOOST : 0) + (c.kind === "page" && HUB_TYPES.has(c.type) ? HUB_BOOST : 0) + ratingLift(c, now);
     const key = hitKey(c);
     const held = best.get(key);
     if (held && held.rank >= rank) continue;
@@ -541,9 +561,44 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS chunks_by_path ON chunks(path);
 `;
 
+function hasColumn(db: DatabaseSync, table: "pages" | "chunks", column: string): boolean {
+  return (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name?: unknown }>).some((c) => c.name === column);
+}
 /** Whether the store's `pages` rows say which hub a leaf is under (a store older than record hubs does not). */
-function hasHubColumn(db: DatabaseSync): boolean {
-  return (db.prepare("PRAGMA table_info(pages)").all() as Array<{ name?: unknown }>).some((c) => c.name === "hub");
+const hasHubColumn = (db: DatabaseSync) => hasColumn(db, "pages", "hub");
+/** Whether its claims carry what their rating is worked out from (a store older than ratings does not). */
+const hasRatingColumn = (db: DatabaseSync) => hasColumn(db, "chunks", "rating");
+
+const ratingCell = (rating: RatingFacts | undefined): string | null => (rating ? JSON.stringify(rating) : null);
+
+function readRatingCell(cell: unknown): RatingFacts | null {
+  if (typeof cell !== "string" || cell === "") return null;
+  try {
+    const r = JSON.parse(cell) as RatingFacts;
+    return r && typeof r === "object" && Object.hasOwn(SOURCE_STRENGTH, r.source) ? r : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A store from before ratings: every claim it holds gets its facts once, from the pages as they are. No vector moves. */
+async function fillRatings(db: DatabaseSync, vault: string): Promise<void> {
+  if (metaGet(db, "ratings") === "1") return;
+  if (countOf(db, "SELECT COUNT(*) AS n FROM chunks WHERE kind = 'claim' AND rating IS NULL") > 0) {
+    const { pages } = await readVaultSnapshot(vault);
+    const fill = db.prepare("UPDATE chunks SET rating = ? WHERE path = ? AND ref_id = ? AND kind = 'claim'");
+    db.exec("BEGIN");
+    try {
+      for (const p of pages) if (p.parsed.ok) for (const c of p.parsed.frontmatter.claims) fill.run(ratingCell(ratingFacts(c, p.parsed.frontmatter)), p.path, c.id);
+      metaSet(db, "generation", String(Number(metaGet(db, "generation") ?? 0) + 1));
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+    dropVectorCache(vaultIndexPathFor(vault));
+  }
+  metaSet(db, "ratings", "1");
 }
 
 async function openForWrite(file: string): Promise<DatabaseSync> {
@@ -559,6 +614,8 @@ async function openForWrite(file: string): Promise<DatabaseSync> {
     db.exec(SCHEMA);
     // A store from before record hubs: the column is added in place (no rebuild; a row fills it when its page moves).
     if (!hasHubColumn(db)) db.exec("ALTER TABLE pages ADD COLUMN hub TEXT");
+    // And one from before ratings; fillRatings gives its rows theirs.
+    if (!hasRatingColumn(db)) db.exec("ALTER TABLE chunks ADD COLUMN rating TEXT");
   } catch (err) {
     try { db.close(); } catch { /* nothing more to do */ }
     throw err;
@@ -788,6 +845,8 @@ async function syncOnce(vault: string, paths: ReadonlySet<string> | null, signal
     // first, so the budget below counts what the rows really take.
     if ((await migrateVaultVectors(db, signal)) > 0) dropVectorCache(vaultIndexPathFor(vault));
 
+    await fillRatings(db, vault);
+
     const stored = new Map<string, string>();
     for (const row of db.prepare("SELECT path, blob FROM pages").all() as { path?: unknown; blob?: unknown }[]) {
       if (typeof row.path === "string" && typeof row.blob === "string") stored.set(row.path, row.blob);
@@ -805,7 +864,8 @@ async function syncOnce(vault: string, paths: ReadonlySet<string> | null, signal
       dropPage: db.prepare("DELETE FROM pages WHERE path = ?"),
       chunksFor: db.prepare("SELECT COUNT(*) AS n FROM chunks WHERE path = ?"),
       chunksOf: db.prepare("SELECT ref_id, kind, verified, text FROM chunks WHERE path = ? ORDER BY id"),
-      insertChunk: db.prepare("INSERT INTO chunks (path, ref_id, kind, verified, text, vec) VALUES (?, ?, ?, ?, ?, ?)"),
+      insertChunk: db.prepare("INSERT INTO chunks (path, ref_id, kind, verified, text, vec, rating) VALUES (?, ?, ?, ?, ?, ?, ?)"),
+      rateChunk: db.prepare("UPDATE chunks SET rating = ? WHERE path = ? AND ref_id = ? AND kind = 'claim'"),
       upsertPage: db.prepare(
         `INSERT INTO pages (path, blob, page_id, title, type, verified, chunks, indexed_at, hub)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -865,6 +925,7 @@ async function syncOnce(vault: string, paths: ReadonlySet<string> | null, signal
       if (page && existing > 0 && existing === units.length && sameUnits(sql.chunksOf.all(rel), units)) {
         tx(() => {
           sql.upsertPage.run(rel, entry.blob, page.pageId, page.title, page.type, page.verified ? 1 : 0, units.length, Date.now(), page.hub);
+          for (const u of units) if (u.kind === "claim") sql.rateChunk.run(ratingCell(u.rating), rel, u.refId);
         });
         unchanged += 1;
         wrote = true;
@@ -992,7 +1053,7 @@ async function syncOnce(vault: string, paths: ReadonlySet<string> | null, signal
       tx(() => {
         sql.dropChunks.run(rel);
         units.forEach((u, i) => {
-          sql.insertChunk.run(rel, u.refId, u.kind, u.verified ? 1 : 0, u.text, toBlob(vectors[i]));
+          sql.insertChunk.run(rel, u.refId, u.kind, u.verified ? 1 : 0, u.text, toBlob(vectors[i]), ratingCell(u.rating));
         });
         // An unparseable page is recorded too (with no chunks), so its blob is
         // not read again until it changes.
@@ -1237,7 +1298,7 @@ interface VectorCache {
   scales: Float32Array;
   ids: number[];
   verified: Uint8Array;
-  /** What each row is lifted by: verified, hub page. */
+  /** What each row is lifted by: verified, hub page, a claim's rating. */
   lift: Float32Array;
   /** Chunk id → row, built the first time a search brings a leaf's hub in. */
   rowOf?: Map<number, number>;
@@ -1292,10 +1353,11 @@ function loadVectors(db: DatabaseSync, file: string): VectorCache | null {
   const scales = new Float32Array(total);
   const verified = new Uint8Array(total);
   const lift = new Float32Array(total);
+  const now = new Date();
   for (const raw of db
-    .prepare("SELECT c.id AS id, c.verified AS verified, c.vec AS vec, c.kind AS kind, p.type AS type FROM chunks c LEFT JOIN pages p ON p.path = c.path ORDER BY c.id")
+    .prepare(`SELECT c.id AS id, c.verified AS verified, c.vec AS vec, c.kind AS kind, p.type AS type${hasRatingColumn(db) ? ", c.rating AS rating" : ""} FROM chunks c LEFT JOIN pages p ON p.path = c.path ORDER BY c.id`)
     .iterate()) {
-    const row = raw as { id?: unknown; verified?: unknown; vec?: unknown; kind?: unknown; type?: unknown };
+    const row = raw as { id?: unknown; verified?: unknown; vec?: unknown; kind?: unknown; type?: unknown; rating?: unknown };
     if (!(row.vec instanceof Uint8Array)) continue;
     if (!codes) {
       dim = vectorBlobDims(row.vec);
@@ -1308,7 +1370,10 @@ function loadVectors(db: DatabaseSync, file: string): VectorCache | null {
     codes.set(q.codes, ids.length * dim);
     scales[ids.length] = q.scale;
     verified[ids.length] = Number(row.verified) ? 1 : 0;
-    lift[ids.length] = (Number(row.verified) ? VERIFIED_BOOST : 0) + (row.kind === "page" && typeof row.type === "string" && HUB_TYPES.has(row.type) ? HUB_BOOST : 0);
+    lift[ids.length] =
+      (Number(row.verified) ? VERIFIED_BOOST : 0) +
+      (row.kind === "page" && typeof row.type === "string" && HUB_TYPES.has(row.type) ? HUB_BOOST : 0) +
+      ratingLift({ kind: row.kind === "claim" ? "claim" : "page", verified: !!Number(row.verified), rating: readRatingCell(row.rating) }, now);
     ids.push(Number(row.id));
   }
   if (!codes || ids.length === 0) return null;
@@ -1423,9 +1488,10 @@ export async function searchPrimeRadiant(
     const order = Array.from(cache.ids.keys()).sort((a, b) => boostedAt[b] - boostedAt[a] || a - b);
 
     const withHub = hasHubColumn(db);
+    const withRating = hasRatingColumn(db);
     const detail = db.prepare(
       `SELECT c.path AS path, c.ref_id AS ref_id, c.kind AS kind, c.verified AS verified, c.text AS text,
-              p.title AS title, p.type AS type${withHub ? ", p.hub AS hub" : ""}
+              p.title AS title, p.type AS type${withHub ? ", p.hub AS hub" : ""}${withRating ? ", c.rating AS rating" : ""}
          FROM chunks c JOIN pages p ON p.path = c.path WHERE c.id = ?`,
     );
     const candidateAt = (at: number): RankCandidate | null => {
@@ -1440,6 +1506,7 @@ export async function searchPrimeRadiant(
         text: row.text,
         verified: Number(row.verified) === 1,
         similarity: boostedAt[at] - cache.lift[at],
+        rating: readRatingCell(row.rating),
         hub: typeof row.hub === "string" && row.hub !== "" ? row.hub : null,
       };
     };

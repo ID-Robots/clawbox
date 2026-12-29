@@ -18,7 +18,9 @@ import { pageSummary } from "./frontmatter";
 import { pageBlurb } from "./page-blurb";
 import { generatedSummary } from "./summary-meta";
 import { isPluginFormatFrontmatter } from "./plugin-files";
-import { hasVerification, type PageFrontmatter, type SchemaError } from "./schema";
+import { claimTextKey } from "./claims";
+import { otherSources, rateClaim, ratingFacts, type ClaimRating } from "./rating";
+import { hasVerification, ownerVerified, systemCheck, type PageFrontmatter, type SchemaError } from "./schema";
 import { currentBranch, commitCount, headCommit, type CommitInfo } from "./git";
 import { adoptPluginPages, repairPluginWritesOnce, type PluginRepairResult } from "./plugin-repair";
 import { ensureMemoryWikiWiring, memoryWikiWiringStatus, type WiringPlan, type WiringResult } from "./plugin-wiring";
@@ -26,6 +28,7 @@ import { vaultDir, safePagePath, isKnowledgePage } from "./paths";
 import { readSettings } from "./settings";
 import { readRetiredLedger } from "./state-db";
 import { readStaleClaims, type StaleClaimNote } from "./verify";
+import { versionGroups, versionIndex, versionPages } from "./versions";
 import { seedStarterPagesOnce, starterPagesDone } from "./starter-pages";
 import {
   ensureVault,
@@ -204,6 +207,10 @@ export interface PageDetail {
   /** The summary the summaries pass wrote from the page's connections and sources (node-summary.ts), for the page header; null when it has none of ours. */
   nodeSummary: { text: string; method: "model" | "facts"; at: string } | null;
   verified: boolean;
+  /** How well each claim is backed, by claim id (rating.ts): worked out now, never stored. */
+  ratings: Record<string, ClaimRating>;
+  /** The claims the night settled by itself, by claim id, with its reason (auto-settle.ts). Never a claim a person verified. */
+  systemChecks: Record<string, { at: string; why: string }>;
   /** Pages that link here. */
   backlinks: string[];
   /** Pages this one links to. */
@@ -239,6 +246,25 @@ export async function getPageBlurb(rel: string, vault: string = vaultDir()): Pro
   return { path: page.path, summary: pageBlurb(page.parsed.ok ? page.parsed.frontmatter : null, page.parsed.body) };
 }
 
+/** What the page view says beside each claim: its rating, and the night's own mark. */
+function claimNotes(snapshot: VaultSnapshot, rel: string, fm: PageFrontmatter | null): Pick<PageDetail, "ratings" | "systemChecks"> {
+  const ratings: PageDetail["ratings"] = {};
+  const systemChecks: PageDetail["systemChecks"] = {};
+  if (!fm || fm.claims.length === 0) return { ratings, systemChecks };
+  const texts = new Set(fm.claims.map((c) => claimTextKey(c.text)));
+  // Only the pages that say one of its facts too: which of them are versions of this one is asked of those alone.
+  const saying = snapshot.pages.filter((p) => p.path === rel || (p.parsed.ok && p.parsed.frontmatter.claims.some((c) => texts.has(claimTextKey(c.text)))));
+  const pages = saying.map((p) => ({ path: p.path, claims: p.parsed.ok ? p.parsed.frontmatter.claims : [] }));
+  const others = otherSources({ path: rel, claims: fm.claims }, pages, versionIndex(versionGroups(versionPages({ pages: saying }))));
+  const now = new Date();
+  for (const c of fm.claims) {
+    ratings[c.id] = rateClaim(ratingFacts(c, fm, others.get(c.id)), now);
+    const check = ownerVerified(c, fm) ? null : systemCheck(c);
+    if (check) systemChecks[c.id] = { at: check.at, why: check.why };
+  }
+  return { ratings, systemChecks };
+}
+
 function pageDetail(snapshot: VaultSnapshot, rel: string, vault: string): PageDetail {
   const page = snapshot.pages.find((p) => p.path === rel)!;
   const graph = buildLinkGraph(
@@ -255,6 +281,7 @@ function pageDetail(snapshot: VaultSnapshot, rel: string, vault: string): PageDe
     summary: pageSummary(page.parsed.body),
     nodeSummary: fm ? generatedSummary(fm) : null,
     verified: fm ? hasVerification(fm) : false,
+    ...claimNotes(snapshot, page.path, fm),
     backlinks: [...(graph.inbound.get(rel) ?? [])].sort(),
     links: [...(graph.outbound.get(rel) ?? [])].sort(),
     inIndex: graph.indexed.has(rel),

@@ -12,6 +12,9 @@
  * `claim-id-retired-reuse`. Undo is the owner's; the assistant may undo only a
  * commit it authored itself (`onlyAuthoredBy`).
  *
+ * Undoing a `settle:` commit (auto-settle.ts) opens its contradictions again,
+ * and the night never settles those by itself again.
+ *
  * A VERIFICATION is never undone — not whole, not one page of it, not by the
  * owner and not by the assistant (`lint_blocked`, finding
  * {@link VERIFICATION_UNDO_RULE}). A verification (a `verify:` commit: a
@@ -37,6 +40,8 @@ import { restorePluginOnlyEdits } from "./plugin-repair";
 import { lintSecretsInText, lintVault, type LintFinding } from "./lint";
 import { isKnowledgePage, safePagePath, vaultDir } from "./paths";
 import { notifyVaultChanged } from "./reindex-hook";
+import { reopenSettled } from "./review-store";
+import { OWNER_VERIFIER } from "./schema";
 import { readRetiredLedger, recordRetired } from "./state-db";
 import { INDEX_FILE, readPage, readVaultSnapshot, vaultInitialised } from "./vault";
 
@@ -284,6 +289,8 @@ export interface RevertResult {
   commit: string | null;
   changed: string[];
   findings: LintFinding[];
+  /** Contradictions the night had settled in that commit (auto-settle.ts), open again. */
+  reopened: number;
 }
 
 export interface RevertOptions {
@@ -380,7 +387,14 @@ export async function revertCommit(
     } catch {
       /* the pages carry them */
     }
-    return { reverted: sha, commit, changed: staged, findings: report.findings };
+    // What the night settled with that commit is a question again, and a person's now.
+    let reopened = 0;
+    try {
+      reopened = reopenSettled(vault, sha, page, OWNER_VERIFIER);
+    } catch (err) {
+      console.warn("[prime-radiant] the undone contradictions could not be opened again:", err instanceof Error ? err.message : err);
+    }
+    return { reverted: sha, commit, changed: staged, findings: report.findings, reopened };
   });
   await notifyVaultChanged(result.changed);
   return result;
