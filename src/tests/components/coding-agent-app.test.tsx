@@ -4799,10 +4799,11 @@ describe("what a task is called (TASK-4089)", () => {
       ask: "Which colour?", unblocks: "", askedBy: "agent", choices: [{ id: "reply", label: "Reply", recommended: true }], freeText: true,
       status: "open", createdAt: Date.now() - 60_000, closedAt: null, closedReason: null, answer: null, outcome: null, effect: "tellRun",
     };
-    stubFetch({ enabled: true, readiness: READY }, [{ ...RUN, acceptanceOf: "run-older0001" }], { projects: [SITE_PROJECT], decisions: [entry], decisionNames: { [RUN.id]: { title: "The shop opens" } } });
+    stubFetch({ enabled: true, readiness: READY }, [{ ...RUN, acceptanceOf: "run-older0001" }], { projects: [SITE_PROJECT], decisions: [entry], decisionNames: { [RUN.id]: { title: "The shop opens", subtitle: "People can buy" } } });
     render(<CodingAgentApp />);
     await openProject("site");
     await waitFor(() => expect(screen.getByTestId("coding-decision-inbox")).toHaveTextContent("“The shop opens” asks:"));
+    expect(screen.getByTestId("coding-decision-inbox")).toHaveTextContent("People can buy");
     expect(screen.getByTestId("coding-decision-inbox")).not.toHaveTextContent(/run-older/);
   });
 
