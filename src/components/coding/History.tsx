@@ -31,11 +31,11 @@ export default function History({ app, runs, teams, project, find }: { app: App;
   const rows = [
     ...runs.filter((r) => every || !side(r)).map((run) => ({
       id: run.id, live: isLive(run.status), at: run.completedAt ?? run.startedAt, line: <RunLine key={run.id} app={app} run={run} project={project === null} />,
-      words: `${runTitle(t, run, all, 400)} ${c.projects.find((x) => runBelongsTo(run, x))?.name ?? ""} ${run.id}`,
+      words: `${runTitle(t, run, all, 400)} ${run.subtitle ?? ""} ${run.task} ${c.projects.find((x) => runBelongsTo(run, x))?.name ?? ""} ${run.id}`,
     })),
     ...teams.map((team) => ({
       id: team.id, live: isTeamActive(team.status), at: team.updatedAt ?? team.createdAt, line: <TeamLine key={team.id} app={app} team={team} project={project === null} />,
-      words: `${team.goal} ${c.projects.find((x) => teamBelongsTo(team, x))?.name ?? ""} ${team.id}`,
+      words: `${team.title ?? ""} ${team.subtitle ?? ""} ${team.goal} ${c.projects.find((x) => teamBelongsTo(team, x))?.name ?? ""} ${team.id}`,
     })),
   ].sort((a, b) => Number(b.live) - Number(a.live) || b.at - a.at);
   const wanted = word.trim().toLocaleLowerCase();

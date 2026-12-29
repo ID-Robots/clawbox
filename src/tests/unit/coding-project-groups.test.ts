@@ -170,6 +170,14 @@ describe("what a message is", () => {
     expect(aboutJob("Shorten the harbour menu entries", [run("run-c", { task: "Translate the menu entries" })], "Harbour guide")?.id).toBe("run-c");
   });
 
+  it("finds it by a word of its title or of its brief (TASK-4089)", () => {
+    const jobs = [run("run-a", { title: "Observability", task: "Build charts about errors" }), run("run-b", { title: "Visitors see the harbour", task: "TASK-7: Build observability graphs" })];
+    expect(aboutJob("The charts need a smaller header", jobs)?.id).toBe("run-a");
+    expect(aboutJob("Observability needs a smaller header", jobs.slice(1))?.id).toBe("run-b");
+    expect(aboutJob("Make the harbour larger", jobs)?.id).toBe("run-b");
+    expect(aboutJob("Translate the pricing page", [run("run-c", { title: "Translate the menu", task: "Translate the menu" })])).toBeNull();
+  });
+
   it("does not send a new job to an agent at work for a word any job may have: what is to be done, or one between the others", () => {
     const at = (task: string) => [run("run-a", { task })];
     expect(aboutJob("Create a pricing page", at("Create a contact form"))).toBeNull();

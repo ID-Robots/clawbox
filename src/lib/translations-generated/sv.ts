@@ -3236,6 +3236,7 @@ const table: Record<string, string> = {
   "codingAgent.toggleFailed": "Kunde inte ändra kodagentens inställning.",
   "codingAgent.tokensWord": "tokens",
   "codingAgent.uncommitted": "Ej incheckade ändringar",
+  "codingAgent.untitled": "En kodningsuppgift",
   "codingAgent.viewPr": "Visa PR #{n}",
   "codingAgent.whatChanged": "Vad som ändrades",
   "codingAgent.wizardBack": "Tillbaka",

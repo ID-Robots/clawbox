@@ -46,6 +46,14 @@ const TEAM: TeamActivity = {
 afterEach(() => cleanup());
 
 describe("CodingTeamActivityCard", () => {
+  it("shows its subtitle once open, and stays open when that is pressed (TASK-4089)", () => {
+    render(<CodingTeamActivityCard team={{ ...TEAM, title: "The shop opens", subtitle: "People can buy" }} labels={LABELS} openLabel={OPEN} />);
+    expect(screen.queryByTestId("coding-team-activity-subtitle")).toBeNull();
+    fireEvent.click(screen.getByTestId("coding-team-activity-toggle"));
+    fireEvent.click(screen.getByTestId("coding-team-activity-subtitle"));
+    expect(screen.getByTestId("coding-team-activity-subtitle").textContent).toBe("People can buy");
+  });
+
   it("draws the goal's first line, the status chip, the phase line and a progress bar of tasks done while live", () => {
     render(<CodingTeamActivityCard team={TEAM} labels={LABELS} openLabel={OPEN} />);
     const card = screen.getByTestId("coding-team-activity");

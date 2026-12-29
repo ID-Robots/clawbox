@@ -9,7 +9,7 @@ import type { TeamView } from "../CodingTeamPage";
 import { Button, Icon, Section, Select } from "../kit";
 import { changeDesk, useDesk } from "./desk";
 import { runBelongsTo, type Run } from "./model";
-import { isBoxOwn, type App } from "./parts";
+import { isBoxOwn, workName, type App } from "./parts";
 import { targetOf, type Trouble } from "./use-actions";
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
@@ -27,7 +27,7 @@ export const membersAtWork = (team: TeamView, runs: readonly Run[]): Run[] => ru
 /** "Part t2: Draw the map": a member by what it works on. */
 export function memberName(t: Translate, team: TeamView, run: Run): string {
   const task = team.tasks.find((one) => one.task_id === run.team?.taskId || one.assigned_to === run.id || one.reviewRunId === run.id);
-  const about = task ? taskTitle(task.task_description ?? "", 60) || task.task_id : taskTitle(run.task, 60);
+  const about = task ? taskTitle(task.task_description ?? "", 60) || task.task_id : workName(t, run, 60);
   return run.team?.role === "reviewer" ? t("codingAgent.app.tellReviewer", { task: about }) : about;
 }
 

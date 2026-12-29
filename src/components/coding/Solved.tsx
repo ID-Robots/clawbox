@@ -3,13 +3,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { HelpRound } from "@/lib/coding-help-rounds";
 import { useT } from "@/lib/i18n";
-import { taskTitle } from "@/lib/task-title";
 import { timeAgo } from "../clawkeep-ui";
 import { Button, Icon, Note, Section, State, Status, Tag, type Tone } from "../kit";
 import { helpLog, projectOfRun, projectOfTeam, type Helped, type Work } from "./groups";
 import type { Run, TeamView } from "./model";
 import { Counted, Questions } from "./Overview";
-import { runTitle, type App } from "./parts";
+import { isBoxOwn, runTitle, workName, type App } from "./parts";
 
 /** How it stands: a sign, a word and its colour, never the colour alone. */
 const ENDS: Record<Helped["ended"], { icon: string; says: string; tone?: Tone }> = {
@@ -48,11 +47,13 @@ function Entry({ app, work, entry }: { app: App; work: Work; entry: Helped }) {
   const { item, rounds, hard } = entry, end = ENDS[hard && entry.ended === "owner" ? "open" : entry.ended];
   const last = rounds[rounds.length - 1], before = rounds.slice(0, -1).reverse(), run = item.kind === "run";
   const where = (run ? projectOfRun(item.run, work) : projectOfTeam(item.team, work.projects))?.name;
+  const about = run ? !isBoxOwn(item.run) && item.run.subtitle : item.team.subtitle;
   return (
     <li className="co-ask" data-testid="coding-solved-entry" data-item={item.id} data-ended={entry.ended} data-hard={hard ? "" : undefined}>
       <Icon name={hard ? "warning" : end.icon} />
       <div>
-        <strong>{run ? runTitle(t, item.run, work.runs, 80) : taskTitle(item.team.goal, 80)}</strong>
+        <strong>{run ? runTitle(t, item.run, work.runs, 80) : workName(t, item.team, 80)}</strong>
+        {about && <span className="co-about co-gist" data-testid="coding-solved-about">{about}</span>}
         <span className="co-from">
           {hard && <Tag tone="warn">{t("codingAgent.app.hardTag")}</Tag>}
           <Status tone={end.tone}>{t(end.says)}</Status>

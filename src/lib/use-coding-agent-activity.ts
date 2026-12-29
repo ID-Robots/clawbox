@@ -9,6 +9,7 @@ import { boxNowMs, noteBoxClock } from "@/lib/box-clock";
 import { isSettledTeamStatus, TEAM_STATUSES, type TeamStatus } from "@/lib/coding-team-status";
 import type { TeamCard, TeamCardAgent, TeamCardTask } from "@/lib/coding-agent-slim";
 import { isChatOriginKey } from "@/lib/chat-tabs";
+import { readWorkName, type WorkName } from "@/lib/task-title";
 import { isTeamStartStep, readCodingStarts, runRecordStartStep, START_POLL_MS, type CodingStartView, type RunCardStartStep, type TeamStartStep } from "@/lib/coding-start-phase";
 
 /**
@@ -77,7 +78,7 @@ export interface CodingTodo {
   activeForm?: string;
 }
 
-export interface CodingAgentActivity {
+export interface CodingAgentActivity extends WorkName {
   id: string;
   projectId: string | null;
   task: string;
@@ -196,7 +197,7 @@ export interface CodingAgentActivity {
  * (src/lib/coding-agent-slim.ts `teamCard`) with the few board fields the
  * card names beside it. Polled with the runs, on the same beat.
  */
-export interface TeamActivity {
+export interface TeamActivity extends WorkName {
   id: string;
   projectId: string | null;
   directory: string | null;
@@ -225,6 +226,8 @@ export interface TeamActivity {
 
 interface TeamPayload {
   id: string;
+  title?: unknown;
+  subtitle?: unknown;
   goal?: unknown;
   projectId?: unknown;
   directory?: unknown;
@@ -252,6 +255,8 @@ interface RunPayload {
   id: string;
   projectId: string | null;
   task: string;
+  title?: string;
+  subtitle?: string;
   status: string;
   startedAt: number;
   completedAt: number | null;
@@ -347,6 +352,7 @@ function toActivity(r: RunPayload): CodingAgentActivity {
     id: r.id,
     projectId: r.projectId,
     task: r.task,
+    ...readWorkName(r),
     startedAt: r.startedAt,
     completedAt: typeof r.completedAt === "number" ? r.completedAt : null,
     status: isCodingRunStatus(r.status) ? r.status : "completed",
@@ -398,6 +404,7 @@ function startActivity(start: CodingStartView): CodingAgentActivity {
     id: start.id,
     projectId: start.projectId,
     task: start.task,
+    ...readWorkName(start),
     startedAt: start.requestedAt,
     completedAt: failed ? start.failedAt : null,
     status: failed ? "failed" : "running",
@@ -429,6 +436,7 @@ function startTeamActivity(start: CodingStartView): TeamActivity {
     projectId: start.projectId,
     directory: start.directory,
     goal: start.task,
+    ...readWorkName(start),
     status: "failed",
     source: start.source,
     startedAt: start.requestedAt,
@@ -473,6 +481,7 @@ function toTeam(t: TeamPayload): TeamActivity | null {
     projectId: typeof t.projectId === "string" ? t.projectId : null,
     directory: typeof t.directory === "string" && t.directory ? t.directory : null,
     goal: typeof t.goal === "string" ? t.goal : "",
+    ...readWorkName(t),
     status,
     source: t.source === "owner" ? "owner" : "agent",
     startedAt: typeof t.createdAt === "number" ? t.createdAt : 0,

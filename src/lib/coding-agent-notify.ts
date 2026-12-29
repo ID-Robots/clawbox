@@ -25,7 +25,8 @@
  *
  * WHAT THE MESSAGE SAYS, AND WHAT IT DELIBERATELY DOES NOT
  *
- * The text is a fixed template: status, run id, a few counts. It never
+ * The text is a fixed template: status, run id, a few counts, and the run's
+ * short title in quotes beside its id where it has one (TASK-4089). It never
  * contains the task or the summary. Both were written by a model working from
  * text the assistant read, and email-notify.ts's rule applies unchanged — a
  * notice is ClawBox speaking to the owner, not a channel for anyone else. The
@@ -41,6 +42,7 @@
 
 import { pushPendingAction } from "@/lib/pending-actions";
 import { get as configGet } from "@/lib/config-store";
+import { namedId } from "@/lib/task-title";
 import { kvGet, kvUpdateStrict } from "@/lib/kv-store";
 import { PREFERENCE_KEY_PREFIX } from "@/lib/preference-schema";
 import { getActiveHarness, type Harness } from "@/lib/harness";
@@ -70,19 +72,20 @@ function duration(run: CodingRun): string {
 
 /** The notice text. Exported so the test can pin what it must not contain. */
 export function buildAnnouncement(run: CodingRun): string {
+  const who = namedId(run.id, run.title);
   const where = run.projectId ? `project "${run.projectId}"` : "its folder";
   const files = run.filesTouched.length;
   const counts = `${run.numTurns} turn${run.numTurns === 1 ? "" : "s"}, ${files} file${files === 1 ? "" : "s"} changed, ${duration(run)}`;
   switch (run.status) {
     case "completed":
-      return `Coding agent finished ${run.id} in ${where} (${counts}).`
+      return `Coding agent finished ${who} in ${where} (${counts}).`
         + (run.permissionDenials > 0 ? ` ${run.permissionDenials} action${run.permissionDenials === 1 ? " was" : "s were"} not allowed.` : "")
         + " Ask your assistant for the summary, or open the Coding Agent app.";
     case "stopped":
-      return `Coding agent run ${run.id} in ${where} was stopped (${counts}).`
+      return `Coding agent run ${who} in ${where} was stopped (${counts}).`
         + " Whatever it changed is still there — open the Coding Agent app to see.";
     default:
-      return `Coding agent run ${run.id} in ${where} did not finish (${counts}). Open the Coding Agent app for the reason.`;
+      return `Coding agent run ${who} in ${where} did not finish (${counts}). Open the Coding Agent app for the reason.`;
   }
 }
 
@@ -95,7 +98,7 @@ export function buildAnnouncement(run: CodingRun): string {
  * belongs. The toast is for one-line remarks with nowhere to go.
  *
  * The extra fields are facts the device already knows (which run, how it
- * ended, which project). Still no task and no summary: those are model-authored
+ * ended, which project) and its short title. Still no task and no summary: those are model-authored
  * and the rule in this file's header applies to a card exactly as it does to a
  * toast.
  *
@@ -111,6 +114,7 @@ async function notifyDesktop(run: CodingRun, message: string): Promise<void> {
         runId: run.id,
         status: run.status,
         projectId: run.projectId,
+        ...(run.title ? { title: run.title } : {}),
       },
       `coding:${run.id}`,
     );
@@ -890,11 +894,12 @@ export async function askAssistantInMainChat(notice: { message: string; display:
  * about the team, so the assistant built itself a cron watcher per team.
  *
  * The same rule as the run's text, and the same reason: a fixed template
- * with the status, the task counts and the branch the box itself named —
- * never the goal, a task, a result, a review's notes or `board.error`, every
+ * with the status, the task counts, the branch the box itself named and the
+ * team's short title in quotes — never the goal, a task, a result, a review's notes or `board.error`, every
  * one of which carries a model's words. Exported so the test can pin that.
  */
 export function buildTeamAnnouncement(board: TeamBoard): string {
+  const who = namedId(board.id, board.title);
   const where = board.projectId ? `project "${board.projectId}"` : "its folder";
   // A retired task will never be done: counted, a finished team reads as unfinished.
   const tasks = board.tasks.filter((t) => t.status !== "retired");
@@ -909,11 +914,11 @@ export function buildTeamAnnouncement(board: TeamBoard): string {
     + (board.pr ? `, pull request #${board.pr.number}` : "");
   switch (board.status) {
     case "done":
-      return `Coding team ${board.id} finished in ${where} (${counts}). Ask your assistant for the summary, or open the Coding Agent app.`;
+      return `Coding team ${who} finished in ${where} (${counts}). Ask your assistant for the summary, or open the Coding Agent app.`;
     case "stopped":
-      return `Coding team ${board.id} in ${where} was stopped (${counts}). What it merged is still there — open the Coding Agent app to see.`;
+      return `Coding team ${who} in ${where} was stopped (${counts}). What it merged is still there — open the Coding Agent app to see.`;
     default:
-      return `Coding team ${board.id} in ${where} did not finish (${counts}). Open the Coding Agent app for the reason.`;
+      return `Coding team ${who} in ${where} did not finish (${counts}). Open the Coding Agent app for the reason.`;
   }
 }
 
@@ -937,6 +942,7 @@ export async function announceCodingTeam(board: TeamBoard): Promise<void> {
       teamId: board.id,
       projectId: board.projectId,
       status: board.status,
+      ...(board.title ? { title: board.title } : {}),
       tasksDone: tasks.filter((t) => t.status === "complete").length,
       tasksTotal: tasks.length,
       ...(board.pr ? { prNumber: board.pr.number } : {}),

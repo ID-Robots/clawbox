@@ -3236,6 +3236,7 @@ const table: Record<string, string> = {
   "codingAgent.toggleFailed": "De instelling van de codeeragent kon niet worden gewijzigd.",
   "codingAgent.tokensWord": "tokens",
   "codingAgent.uncommitted": "Niet-gecommitte wijzigingen",
+  "codingAgent.untitled": "Een codeertaak",
   "codingAgent.viewPr": "PR #{n} bekijken",
   "codingAgent.whatChanged": "Wat er is veranderd",
   "codingAgent.wizardBack": "Terug",

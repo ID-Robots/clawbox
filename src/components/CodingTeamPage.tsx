@@ -31,8 +31,8 @@ import { taskProgress, teamGraph } from "@/lib/coding-agent-graph";
 import type { CodingProvider } from "@/lib/coding-provider";
 import type { ModelRole } from "@/lib/coding-role-models";
 import { Bar, Button, ButtonLink, Buttons, Dialog, Fold, Icon, Loading, Note, Pad, Row, Section, State, Status, Tag, type Tone } from "./kit";
-import { ModelName, TeamStatus, teamModelIds } from "./coding/parts";
-import { taskTitle } from "@/lib/task-title";
+import { ModelName, TeamStatus, teamModelIds, workName } from "./coding/parts";
+import { workTitle } from "@/lib/task-title";
 import "./coding/coding.css";
 import CodingAgentDiagram, { DiagramDetails, type DiagramRun } from "./CodingAgentDiagram";
 import CodingTaskDialog from "./CodingTaskDialog";
@@ -205,6 +205,9 @@ export interface TeamLogEntryView {
 export interface TeamView {
   id: string;
   goal: string;
+  /** What it is called, and one line about it, as a run's. */
+  title?: string;
+  subtitle?: string;
   projectId: string | null;
   directory: string;
   /** Who asked for it. Absent from an older server. */
@@ -507,8 +510,8 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
   const progress = taskProgress(team);
   const done = team.tasks.filter((x) => x.status !== "retired" && x.status === "complete" && (!x.review || x.review.verdict === "accepted")).length;
   const pct = progress.total > 0 ? Math.round((done / progress.total) * 100) : 0;
-  const title = taskTitle(team.goal, GOAL_SHOWN);
-  const more = goalHasMore(team.goal);
+  const title = workName(t, team, GOAL_SHOWN);
+  const more = goalHasMore(team.goal) || title !== team.goal.trim();
   const meta = [
     t("codingAgent.team.startedAgo", { when: timeAgo(team.createdAt, t) }),
     team.agents?.total ? t("codingAgent.chatAgents", { n: team.agents.total }) : null,
@@ -546,6 +549,7 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
           {team.pr && <a className="k-link" href={team.pr.url} target="_blank" rel="noreferrer" data-testid="coding-team-pr-chip"><Tag>{t("codingAgent.viewPr", { n: team.pr.number })}</Tag></a>}
         </div>
         <h2 className="k-title co-clamp" data-testid="coding-team-goal">{title}</h2>
+        {team.subtitle && <p className="co-about" data-testid="coding-team-subtitle">{team.subtitle}</p>}
         <p className="k-small" data-testid="coding-team-meta">{meta.join(" · ")}{models.length > 0 && <> · <ModelName ids={models} testId="coding-team-model" /></>}</p>
         {more && <div className="co-refs"><Button small kind="quiet" icon="open_in_full" onClick={() => setGoalOpen(true)} testId="coding-team-goal-open">{t("codingAgent.team.showWholeGoal")}</Button></div>}
       </header>
@@ -632,7 +636,7 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
                 task.hold ? t("codingAgent.team.held", { task: task.hold.dependency }) : null,
                 task.origin === "lead" ? t("codingAgent.team.addedByLead") : null,
               ].filter((x): x is string => Boolean(x)).join(" · ");
-              const name = task.task_description ? taskTitle(task.task_description, 120) : task.task_id;
+              const name = workTitle({ task: task.task_description }, 120) || task.task_id;
               return (
                 <li key={task.task_id} className="co-job" data-testid={`coding-team-task-${task.task_id}`} data-status={task.status} data-depth={depth} data-run={target ?? undefined} style={{ paddingLeft: Math.min(depth, 4) * 18 }}>
                   <div className="co-line">

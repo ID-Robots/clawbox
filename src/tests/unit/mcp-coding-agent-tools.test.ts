@@ -173,6 +173,20 @@ describe("coding_agent_run", () => {
     expect(apiPost).toHaveBeenLastCalledWith("/setup-api/coding-agent/run", { task: "Finish the invoice app", projectId: "site" }, expect.anything());
   });
 
+  it("hands on the title and subtitle, tells how to write them, and shows them back (TASK-4089)", async () => {
+    const NAMED = { title: "Login remembers you", subtitle: "So nobody types a password every morning" };
+    apiPost.mockResolvedValue({ started: true, run: { ...RUN, ...NAMED, status: "running" } });
+    const out = await harness().call("coding_agent_run", { task: "TASK-12: login", project_id: "site", ...NAMED });
+    expect(apiPost).toHaveBeenLastCalledWith("/setup-api/coding-agent/run", { task: "TASK-12: login", projectId: "site", ...NAMED }, expect.anything());
+    expect(out.isError ? null : out.result.structuredContent).toMatchObject({ title: NAMED.title });
+    const shape = harness().get("coding_agent_run").shape as Record<string, { description?: string }>;
+    expect(shape.title.description).toMatch(/what changes for them\. Plain words, their language; no card, repo, branch or commit ids/);
+    expect(shape.subtitle.description).toMatch(/why, or what it is about/);
+    // Cut, never refused, whatever its length: the start is the work.
+    const read = (harness().get("coding_agent_run").shape as Record<string, { parse: (value: unknown) => unknown }>);
+    expect([read.title.parse("x".repeat(5_000)), read.subtitle.parse("y".repeat(5_000)), read.title.parse("")]).toEqual(["x".repeat(200), "y".repeat(300), ""]);
+  });
+
   it("sends the call's note id the runtime set as turnNote, and nothing when there is none (TASK-3660 round 6)", async () => {
     apiPost.mockResolvedValue({ started: true, run: { ...RUN, status: "running" } });
     await harness().call("coding_agent_run", { task: "Finish the invoice app", project_id: "site", turn_note: "0011223344556677" });

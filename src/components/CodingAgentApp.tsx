@@ -28,11 +28,10 @@ import CodingProjectDeleteDialog from "./CodingProjectDeleteDialog";
 import CodingTeamPage from "./CodingTeamPage";
 import { Button, Loading, Note, PageHeader, State, useNarrow, type NavGroup } from "./kit";
 import { AppFrame } from "./kit/app";
-import { taskTitle } from "@/lib/task-title";
 import { itemOfDecision, projectOfRun, projectOfTeam, type Work } from "./coding/groups";
 import type { Project } from "./coding/model";
 import { Questions } from "./coding/Overview";
-import { runTitle, TroubleNote, type App } from "./coding/parts";
+import { runTitle, TroubleNote, workName, type App } from "./coding/parts";
 import ProjectPage, { type Opened } from "./coding/ProjectPage";
 import Projects, { Head } from "./coding/Projects";
 import RunPage from "./coding/RunPage";
@@ -112,7 +111,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
       : older.unread === p.openRunId ? <State alert icon="cloud_off" title={t("codingAgent.app.noAnswer")} testId="coding-agent-run-unread" action={<Button kind="main" icon="refresh" onClick={older.again}>{t("codingAgent.app.again")}</Button>}>{t("codingAgent.app.noAnswerAbout")}</State>
         : <Loading label={t("codingAgent.app.reading")} rows={3} />,
   } : open === "team" ? {
-    id: p.openTeamId!, name: team ? taskTitle(team.goal, 80) : t("codingAgent.app.team"),
+    id: p.openTeamId!, name: team ? workName(t, team, 80) : t("codingAgent.app.team"),
     page: (
       <CodingTeamPage
         key={p.openTeamId} teamId={p.openTeamId!} team={team} runs={c.runs} onOpenRun={p.showMember} onChanged={() => { void c.load(); }} refreshKey={c.runs} tell={team && <Tell app={app} team={team} />}

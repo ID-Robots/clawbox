@@ -8,7 +8,6 @@ import { revokePreviews } from "@/lib/chat-attachments";
 import { MAX_RUN_MESSAGE_CHARS } from "@/lib/coding-run-messages";
 import { buildProjectQuestionPrompt } from "@/lib/coding-project-prompts";
 import { useT } from "@/lib/i18n";
-import { taskTitle } from "@/lib/task-title";
 import { dispatchChatMessage } from "@/lib/ui-events";
 import CodingAgentDiagram, { AgentsMark, type DiagramSource } from "../CodingAgentDiagram";
 import { isTeamActive, type TeamView } from "../CodingTeamPage";
@@ -17,7 +16,7 @@ import { aboutJob, askedAbout, changeDesk, deskOf, isBig, isQuestion, keepPlace,
 import { itemOfDecision, teamOfRun, type Groups, type Item, type Work } from "./groups";
 import type { Project, Run } from "./model";
 import { tokens } from "./model";
-import { isBoxOwn, Job, RunStatus, runTitle, shapeName, TeamStatus, type App } from "./parts";
+import { isBoxOwn, Job, RunStatus, runTitle, shapeName, TeamStatus, workName, type App } from "./parts";
 import { addPictures, dropPicture } from "./pictures";
 import Standing from "./Standing";
 import { deliveryOf, memberName, membersAtWork, refusalOf } from "./Tell";
@@ -122,7 +121,7 @@ function ItemLine({ app, item, waits, onOpen }: { app: App; item: Item; waits: b
   const source: ShapeSource<Run, TeamView> = item.kind === "run" ? { kind: "run", run: item.run, runs: all } : { kind: "team", team: item.team };
   return (
     <Job
-      mark={<AgentsMark source={source} runOf={(id) => all.find((r) => r.id === id)} />} title={item.kind === "run" ? runTitle(t, item.run, all) : taskTitle(item.team.goal, 120)} says={shapeName(t, source)} openId={`coding-talk-open-${item.id}`} data={{ "data-item": item.id }}
+      mark={<AgentsMark source={source} runOf={(id) => all.find((r) => r.id === id)} />} title={item.kind === "run" ? runTitle(t, item.run, all) : workName(t, item.team)} sub={item.kind === "team" ? item.team.subtitle : isBoxOwn(item.run) ? undefined : item.run.subtitle} says={shapeName(t, source)} openId={`coding-talk-open-${item.id}`} data={{ "data-item": item.id }}
       status={waits ? <Tag tone="warn">{t("codingAgent.app.waitsForYou")}</Tag> : item.kind === "run" ? <RunStatus run={item.run} /> : <TeamStatus team={item.team} />} onOpen={() => onOpen(item)}
     />
   );
@@ -205,7 +204,7 @@ function PlanCard({ app, project, plan }: { app: App; project: Project; plan: Pl
 // ── The message box ──
 
 /** A member of a team by name, where more than its team is spoken of. */
-const memberTitle = (t: ReturnType<typeof useT>["t"], team: TeamView, run: Run) => `${taskTitle(team.goal, 40)}: ${memberName(t, team, run)}`;
+const memberTitle = (t: ReturnType<typeof useT>["t"], team: TeamView, run: Run) => `${workName(t, team, 40)}: ${memberName(t, team, run)}`;
 
 /** The tokens of a project, as the box adds them up over every task it keeps, not only the ones listed here; null when it cannot be read. */
 async function tokensOf(project: Project): Promise<number | null> {
@@ -219,7 +218,7 @@ async function tokensOf(project: Project): Promise<number | null> {
 
 /** An answer from the records, with nothing guessed: null when they do not hold one. */
 async function answerFrom(t: ReturnType<typeof useT>["t"], locale: string, question: string, app: App, project: Project, groups: Groups): Promise<string | null> {
-  const name = (run: Run) => t("codingAgent.app.quoted", { name: runTitle(t, run, app.c.runs, 80) }), goal = (team: TeamView) => t("codingAgent.app.quoted", { name: taskTitle(team.goal, 80) });
+  const name = (run: Run) => t("codingAgent.app.quoted", { name: runTitle(t, run, app.c.runs, 80) }), goal = (team: TeamView) => t("codingAgent.app.quoted", { name: workName(t, team, 80) });
   // Five by name, and how many there are besides.
   const list = (names: string[]) => names.length > 5 ? `${names.slice(0, 5).join(", ")} ${t("codingAgent.proof.more", { n: names.length - 5 })}` : new Intl.ListFormat(locale, { type: "conjunction" }).format(names);
   switch (askedAbout(question)) {

@@ -762,6 +762,7 @@ export const sv: Record<string, string> = {
   "codingAgent.app.goneAbout": "Det rensades ur historiken eller var för gammalt för att sparas.",
   "codingAgent.app.left": "ungefär {time} kvar",
   "codingAgent.app.team": "Team",
+  "codingAgent.untitled": "En kodningsuppgift",
   "codingAgent.app.parts": "{done} av {total} delar klara",
   "codingAgent.app.files": "ändrade filer: {n}",
   "codingAgent.app.denied": "nekade: {n}",

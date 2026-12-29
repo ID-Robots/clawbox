@@ -3236,6 +3236,7 @@ const table: Record<string, string> = {
   "codingAgent.toggleFailed": "无法更改编程助手的设置。",
   "codingAgent.tokensWord": "词元",
   "codingAgent.uncommitted": "未提交的更改",
+  "codingAgent.untitled": "编码任务",
   "codingAgent.viewPr": "查看 PR #{n}",
   "codingAgent.whatChanged": "更改内容",
   "codingAgent.wizardBack": "上一步",

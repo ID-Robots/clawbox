@@ -912,7 +912,7 @@ unnoticed is how a device ends up in a posture nobody chose.
 
 | Tool | What it does |
 |---|---|
-| `coding_agent_run` | Hand a whole task to a background Claude Code run in one folder. Answers a run id at once — or, while the box runs every run the owner allows, a QUEUED run id and its place in line (it starts by itself; only the owner cancels it). `fix_ci` with `resume_run_id`: a Fix CI continuation of a run whose pull request's checks failed. `effort`: this run's level (`low`, `medium`, `high`, `xhigh`, `max`, `ultracode`) in place of the owner's setting. `acceptance`: 1–5 checks that define done, one per line as `<evidence>: <what must hold>` (evidence `test`, `command`, `screenshot` or `file`; a leading bullet or number is dropped), sent as the run route's `acceptance` — omitted, the run drafts its own (see acceptance checks below). |
+| `coding_agent_run` | Hand a whole task to a background Claude Code run in one folder. Answers a run id at once — or, while the box runs every run the owner allows, a QUEUED run id and its place in line (it starts by itself; only the owner cancels it). `title` and `subtitle`: what the user sees it called (below). `fix_ci` with `resume_run_id`: a Fix CI continuation of a run whose pull request's checks failed. `effort`: this run's level (`low`, `medium`, `high`, `xhigh`, `max`, `ultracode`) in place of the owner's setting. `acceptance`: 1–5 checks that define done, one per line as `<evidence>: <what must hold>` (evidence `test`, `command`, `screenshot` or `file`; a leading bullet or number is dropped), sent as the run route's `acceptance` — omitted, the run drafts its own (see acceptance checks below). |
 | `coding_agent_status` | One run in full — its summary, deliverable, acceptance checks (each check, its result and the checker's evidence), pull request, deployment, plan — or, with no `run_id`, the recent ids. `wait_seconds` blocks up to two minutes. |
 | `coding_run_message` | STEER a run that is still going: queue plain text for it (≤ 4,000 chars, ≤ 20 waiting). Says "Delivered" (the run has it, mid-turn after a tool call or as its next turn) or "Queued" and when — the end of the tool call under way, or its next start. |
 | `coding_run_list` | Every run at a glance (≤ 30): status, who started it, project, branch and whether that work is home, attempts and the deliverable verdict, the acceptance checks (`acceptance`: each check's `needs`, `check`, `result` and the checker's `evidence`, `fix_rounds`, `checker_run_id`; a checker's own row says `acceptance_checker_of`), why a paused one is paused, `detached`, unread messages, `left_running`, a queued run's `queue_position`, a failed CI (`ci_failed`, `can_fix_ci`). Filter by `status` / `project`. |
@@ -969,6 +969,15 @@ exists to prevent. `anthropic` and `openai` work only where the owner has
 connected their own access; `coding_agent_status` and the Coding Agent app say
 whether they have, and a run against an unconnected account is 409 /
 do-not-retry, never something to try again.
+
+`coding_agent_run` and `coding_team_run` take an optional `title` (about 60
+characters: what changes for a person) and `subtitle` (about 120: why, or what
+it is about), in plain words and the user's language, with no card numbers,
+repository, branch or commit ids (TASK-4089). They are what the app, the chat's
+cards and the notices call the work; the lists carry `title` beside `task` or
+`goal`, and the start tools' `structuredContent.title` is it. Nothing is refused
+over them: they are cut and cleaned at the box (`src/lib/task-title.ts`), and
+without them a run names itself in its first message, a team in its plan.
 
 `coding_agent_run` and `coding_team_run` take an optional `effort` (2026-10-30):
 one of the levels the app offers — `low`, `medium`, `high`, `xhigh`, `max`, `ultracode`

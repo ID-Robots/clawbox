@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { isLive } from "@/lib/coding-agent-status";
 import { teammateOf } from "@/lib/coding-run-messages";
-import { taskTitle } from "@/lib/task-title";
+import { taskTitle, workTitle } from "@/lib/task-title";
 import type { TeamView } from "../CodingTeamPage";
 import { teamOfRun, type Item } from "./groups";
 import type { Run } from "./model";
@@ -107,10 +107,11 @@ export function aboutJob(text: string, runs: readonly Run[], project = ""): Run 
   const longer = (of: string) => new Set(of.toLocaleLowerCase().match(/\p{L}{5,}/gu) ?? []);
   const words = longer(text);
   for (const word of [...longer(project), ...ANY_JOB]) words.delete(word);
-  return runs.find((run) => {
-    const name = taskTitle(run.task, 120), same = begins(name) === begins(text) ? begins(name) : null;
+  // Its title says what comes of it, its brief what to do: the word may be in either.
+  return runs.find((run) => [workTitle(run, 120), taskTitle(run.task, 120)].some((name) => {
+    const same = begins(name) === begins(text) ? begins(name) : null;
     return [...longer(name)].some((word) => words.has(word) && word !== same);
-  }) ?? null;
+  })) ?? null;
 }
 
 export type Asked = "tokens" | "waits" | "works" | "ready";

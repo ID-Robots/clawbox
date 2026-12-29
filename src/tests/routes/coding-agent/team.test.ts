@@ -195,6 +195,11 @@ describe("POST", () => {
     expect(team.startTeam).toHaveBeenCalledWith({ goal: "Build it", projectId: null, directory: "site", source: "agent" });
   });
 
+  it("hands on the title and subtitle that were sent (TASK-4089)", async () => {
+    await POST(req("team", { goal: "Build it", directory: "site", title: "People can order online", subtitle: "Until now they had to call" }));
+    expect(team.startTeam).toHaveBeenLastCalledWith(expect.objectContaining({ title: "People can order online", subtitle: "Until now they had to call" }));
+  });
+
   it("keeps the chat that asked on the board, and never asks for the owner's click", async () => {
     findChatOrigin.mockResolvedValueOnce({ harness: "openclaw", key: "agent:main:clawbox-tab1", at: 1, sole: true });
     await POST(req("team", { goal: "Build it", directory: "site" }));
