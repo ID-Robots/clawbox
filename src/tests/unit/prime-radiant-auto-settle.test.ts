@@ -175,17 +175,17 @@ describe("the labelled set", () => {
 });
 
 describe("a person's word", () => {
-  const names = ["a person verified the claim", "a person verified the page"];
-  const pairs = UNCLEAR.filter((p) => names.includes(p.name));
+  const pairs = UNCLEAR.filter((p) => p.name.startsWith("a person verified"));
 
-  it("leaves a verified claim and a verified page byte for byte as they were, and the items open", async () => {
+  // Also when the two pages are one document's versions, their dates differ, or they are about two invoices.
+  it.each([["on", true], ["off", false]])("leaves a verified claim and a verified page byte for byte as they were, and the items open, with the settle step %s", async (_, enabled) => {
+    expect(pairs).toHaveLength(6);
     const items = await seed(pairs);
     const before = pairs.map((_, i) => [read(sidePath(i, "a")), read(sidePath(i, "b"))]);
-    const { summary } = await night(stub(pairs));
+    const { summary } = await night(stub(pairs), { enabled });
     expect(pairs.map((_, i) => [read(sidePath(i, "a")), read(sidePath(i, "b"))])).toEqual(before);
-    expect(items.map(status)).toEqual(["open", "open"]);
-    expect(items.map((x) => getReviewItem(vaultDir(), x.id)!.resolution)).toEqual([null, null]);
-    expect(summary.settled).toMatchObject({ checked: 2, settled: 0, open: 2, commits: [] });
+    expect(items.map((x) => [status(x), getReviewItem(vaultDir(), x.id)!.resolution])).toEqual(pairs.map(() => ["open", null]));
+    expect(summary.settled).toMatchObject({ settled: 0, commits: [], ...(enabled ? { checked: pairs.length, open: pairs.length } : { skipped: "disabled" }) });
   });
 
   it("never writes a page with a person's word on another of its facts either", async () => {
@@ -297,6 +297,14 @@ describe("the night around it", () => {
     expect(second.summary.contradictions.claims).toBeGreaterThan(0);
     expect(second.summary.settled).toMatchObject({ settled: 0 });
     expect([all(), listReviewItems(vaultDir()).total]).toEqual([total, open]);
+  });
+
+  it("closes a pair about two different invoices as before, with nothing settled", async () => {
+    const pair = UNCLEAR.find((p) => p.name === "a person verified one of two invoices")!;
+    const [item] = await seed([{ ...pair, a: { ...pair.a, claim: undefined } }]);
+    const { summary } = await night(stub([]));
+    expect(getReviewItem(vaultDir(), item.id)).toMatchObject({ status: "resolved", resolution: { by: "auto", action: "dismiss" } });
+    expect(summary.settled).toMatchObject({ checked: 0, settled: 0, commits: [] });
   });
 
   it("the count limit holds, and the rest waits for the next night", async () => {

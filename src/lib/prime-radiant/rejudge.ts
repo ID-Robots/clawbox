@@ -21,9 +21,11 @@
  * person's resolution is left as it is. An item with BOTH sides
  * owner-verified stays open: two facts a person settled disagree, so a person
  * decides. `dryRun` closes nothing and counts what would close, per reason.
- * `leave` keeps an item open that would close: the night passes it for every
- * item with a person's word on one side, and for the ones the settle step
- * closes later that night with the source's words as proof (auto-settle.ts).
+ * `apartOnly` is the night's: it closes only an item whose two facts are about
+ * different things, and none with a person's word on either side. One document
+ * said twice and an old value against a new one are a real question, which the
+ * settle step answers later that night, with the sources' words as proof or
+ * not at all (auto-settle.ts).
  *
  * SERVER ONLY.
  */
@@ -60,7 +62,7 @@ export interface RejudgeResult {
   keptVerified: number;
   /** Open items that carry a person's resolution: never touched. */
   keptOwner: number;
-  /** Open items that still qualify, and the ones `leave` kept: left for the owner. */
+  /** Open items that still qualify, and the ones `apartOnly` kept. */
   stillOpen: number;
   /** Stale notes written for the losing side of a verified claim (with `dryRun`: that would be). */
   staleNotes: number;
@@ -303,7 +305,7 @@ export function openContradictions(stateVault: string): ReviewItem[] {
 export function rejudgeOpenContradictions(
   stateVault: string,
   snapshot: Pick<VaultSnapshot, "pages">,
-  options: { dryRun?: boolean; now?: () => Date; leave?: (item: ReviewItem, code: RejudgeCode) => boolean } = {},
+  options: { dryRun?: boolean; now?: () => Date; apartOnly?: boolean } = {},
 ): RejudgeResult {
   const pages = rejudgePages(snapshot);
   const groups = versionGroups(versionPages(snapshot));
@@ -372,7 +374,7 @@ export function rejudgeOpenContradictions(
       result.stillOpen += 1;
       continue;
     }
-    if (options.leave?.(item, code)) {
+    if (options.apartOnly && (aVerified || bVerified || FAMILY[code] !== "different subjects")) {
       result.stillOpen += 1;
       continue;
     }

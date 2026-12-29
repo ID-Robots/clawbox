@@ -16,10 +16,12 @@
  *
  * THE PROOF is a claim's evidence: `{ kind: source, path, note }`, where `note`
  * is the quote the writer checked against the document (rating.ts `sourceQuotes`).
- * The value, and for `older-value` the date, must stand in that quote. For
- * `own-source` and `same-fact` the model must agree as well; its answer alone
- * settles nothing, and no quote, "unsure", a failed call or a wrong answer
- * leaves the item open. {@link settleProof} is that code, pure.
+ * What the claim is about and its value, and for `older-value` the date, must
+ * stand in that quote, and nothing else beside them ({@link supports}): a
+ * quote about a deposit proves no rent. For `own-source` and `same-fact` the
+ * model must agree as well; its answer alone settles nothing, and no quote,
+ * "unsure", a failed call or a wrong answer leaves the item open.
+ * {@link settleProof} is that code, pure.
  *
  * A settled claim gets its own mark, `checked: { at, by: system, why }`
  * (schema.ts `systemCheck`), never `verified`: that is a person's word. A claim
@@ -137,6 +139,8 @@ const PHRASES: ReadonlyArray<[RegExp, string]> = [
   [/n't(?![\p{L}])/giu, " not"],
   [any("cannot"), "can not"],
   [any("(?:amounts?|comes?) to|equals?|stands? at|възлиза на"), " is "],
+  // No more than the figure's unit says; "last" alone may be "the last offer".
+  [any("lasts|costs|weighs"), " is "],
   [/(?<=(?<![\p{L}])(?:is|are|was|were)\s+)(?:located|situated|based)(?=\s+(?:in|at|on)\s)/giu, " "],
   [/(?:се\s+)?намира(?=\s+(?:в|във|на)\s)/giu, " е "],
   [any("at least|no(?:t)? less than|no fewer than|minimum(?: of)?|поне|най-малко|минимум|не по-малко от"), " ~min "],
@@ -157,11 +161,10 @@ const PHRASES: ReadonlyArray<[RegExp, string]> = [
   [any("with|със?"), " ~with "],
   [any("от"), " ~from "],
 ];
-/** Quantities a quote must word the same way as its claim. */
-const LIMITS: ReadonlySet<string> = new Set(["min", "max", "over", "under", "approx"]);
-
 /** The words before a date that say a claim holds for it, never what it says. */
-const VALIDITY_PHRASE = any("(?:valid |in force |effective |starting |as )?(?:as of|as at|since|from|until|till|through|on|към|считано от|в сила от|в сила до)|effective|starting");
+const VALIDITY_PHRASE = any("(?:valid |in force |effective |starting |as )?(?:as of|as at|since|from|until|till|through|on|към|считано от|в сила от|в сила до|от|до)|effective|starting");
+/** Bare direction words, which validity.ts reads as a period only in a longer phrase. */
+const DIRECTIONS: ReadonlyArray<[RegExp, string]> = [[any("from"), "valid from"], [any("to"), "valid to"], [any("от"), "считано от"], [any("до"), "в сила до"]];
 
 const set = (words: string): ReadonlySet<string> => new Set(words.split(" "));
 const NEGATIONS = set("not no never without none neither nor не няма без никога нито");
@@ -299,6 +302,11 @@ function onlyDifference(a: Said, b: Said): { a: Value; b: Value } | null {
   return found.length === 1 ? found[0] : null;
 }
 
+function sameTense(a: Said, b: Said): boolean {
+  if (a.tense.includes("future") !== b.tense.includes("future")) return false;
+  return a.tense.length !== 1 || b.tense.length !== 1 || a.tense[0] === b.tense[0];
+}
+
 /**
  * Whether two statements are about the same thing in the same way, their values
  * aside: the same negation, limits and direction, the shared words in the same
@@ -307,9 +315,7 @@ function onlyDifference(a: Said, b: Said): { a: Value; b: Value } | null {
  * whatever the sources say.
  */
 function sameWording(a: Said, b: Said, quotesA: readonly Said[], quotesB: readonly Said[]): boolean {
-  if (a.negations !== b.negations || !sameList(a.relations, b.relations)) return false;
-  if (a.tense.includes("future") !== b.tense.includes("future")) return false;
-  if (a.tense.length === 1 && b.tense.length === 1 && a.tense[0] !== b.tense[0]) return false;
+  if (a.negations !== b.negations || !sameList(a.relations, b.relations) || !sameTense(a, b)) return false;
   if (a.places.length > 0 && b.places.length > 0 && !sameList(a.places, b.places)) return false;
   const [moreA, moreB] = [[...without(a.words, b.words), ...without(a.times, b.times)], [...without(b.words, a.words), ...without(b.times, a.times)]];
   if (moreA.length > 0 && moreB.length > 0) return false;
@@ -343,12 +349,29 @@ function sameThing(pair: readonly ContradictionSide[]): boolean {
   return pair.every((s, i) => without(titles[i], titles[1 - i]).every((w) => PAGE_WORDS.has(w) || all(s.text).includes(w)));
 }
 
-/** Whether a quote says what a claim says: its values, worded as firmly, and something it is about; a claim with no value needs all its words. */
-function supports(quote: Said, claim: Said): boolean {
-  if (quote.negations !== claim.negations) return false;
-  if (!sameList(quote.relations.filter((r) => LIMITS.has(r)), claim.relations.filter((r) => LIMITS.has(r)))) return false;
-  if (claim.values.length === 0) return claim.words.length > 0 && without(claim.words, quote.words).length === 0;
-  return claim.values.every((v) => holdsValue(quote, v)) && claim.words.some((w) => quote.words.includes(w));
+/**
+ * Whether a quote is evidence for the very fact a claim states: it names the
+ * same thing, every word of it, gives the claim's values and no other, and
+ * speaks of nothing else. "North office deposit 300 EUR" proves nothing about
+ * that office's rent, and neither does "rent 250 EUR, deposit 300 EUR": what a
+ * further word does to the figure, code cannot tell. The thing's name may come
+ * first or last ("rent north office"). What is said per month must be so in the
+ * quote; only the quote may say it when the `other` claim does.
+ *
+ * `title` lets the page's title stand in for the name the claim opens with
+ * ("the Globex agreement's notice period" and "notice period 30 days"), never
+ * for what is said of it. A title is no source text, so only a proof that
+ * changes no claim may pass one.
+ */
+function supports(quote: Said, claim: Said, other: Said, title: readonly string[] = []): boolean {
+  if (quote.negations !== claim.negations || !sameTense(quote, claim)) return false;
+  if (!sameList([...quote.relations].sort(), [...claim.relations].sort())) return false;
+  if (!sameValues(quote, claim)) return false;
+  if (without(claim.times, quote.times).length > 0 || without(quote.times, [...claim.times, ...other.times]).length > 0) return false;
+  const missing = without(claim.words, quote.words);
+  if (!missing.every((w, i) => w === claim.words[i] && title.includes(w))) return false;
+  const rest = claim.words.slice(missing.length);
+  return rest.some((_, k) => sameList([...rest.slice(k), ...rest.slice(0, k)], quote.words));
 }
 
 const holdsValue = (s: Said, v: Value) => s.values.some((x) => x.unit === v.unit && x.value === v.value);
@@ -401,17 +424,22 @@ function namesPeriod(quote: string, v: Validity): boolean {
   return [v.from, v.until].every((b) => !b || date.has(b.slice(0, 10)));
 }
 
-/** The period a claim holds for, when one quote of its source gives both that date and its value; else null. */
-function provenPeriod(side: ContradictionSide, quotes: readonly SourceQuote[]): { period: Validity; said: Said } | null {
-  for (const { quote } of quotes) {
-    // A page's title is no source text: only the claim's own period, or the quote's.
-    const period = side.validity && side.validity.source !== "page" ? side.validity : textValidity(quote);
-    if (!period || !namesPeriod(quote, period)) continue;
-    const said = readSaid(side.text, period);
-    if (said.values.length > 0 && supports(readSaid(quote, period), said)) return { period, said };
-  }
-  return null;
+/** The period a claim holds for, when every quote of its sources gives both that date and the claim's value; else null. */
+function provenPeriod(side: ContradictionSide, quotes: readonly SourceQuote[], other: Said): { period: Validity; said: Said } | null {
+  // A page's title is no source text: only the claim's own period, or the quote's.
+  const own = side.validity && side.validity.source !== "page" ? side.validity : null;
+  const period = own ?? textValidity(quotes[0].quote);
+  if (!period) return null;
+  const said = readSaid(side.text, period);
+  const proven = quotes.every(({ quote }) => {
+    // "until 31.12." names the day of "from 31.12.", and says the opposite.
+    const worded = textValidity(DIRECTIONS.reduce((t, [re, to]) => t.replace(re, to), quote));
+    return namesPeriod(quote, period) && (!worded || samePeriod(worded, period)) && supports(readSaid(quote, period), said, other);
+  });
+  return proven && said.values.length > 0 ? { period, said } : null;
 }
+
+const samePeriod = (a: Validity, b: Validity) => (["from", "until"] as const).every((k) => a[k]?.slice(0, 10) === b[k]?.slice(0, 10));
 
 /** Of two proven periods, the side that is older; null when they overlap, or the newer has not begun. */
 function olderSide(a: Validity, b: Validity, now: Date): 0 | 1 | null {
@@ -462,13 +490,15 @@ export function settleProof(item: Pick<ReviewItem, "kind" | "candidates" | "crea
   if (mark.length === 0) return null;
   const said = pair.map((s) => readSaid(s.text));
   const read = quotes.map((list) => list.map((q) => readSaid(q.quote)));
-  const supported = ([0, 1] as const).map((i) => read[i].some((q) => supports(q, said[i])));
+  const [first, second] = [provenPeriod(a, quotes[0], said[1]), provenPeriod(b, quotes[1], said[0])];
+  const supported = (i: 0 | 1, title?: readonly string[]) => (i === 0 ? first : second) !== null || read[i].some((q) => supports(q, said[i], said[1 - i], title));
+  /** Both claims are what their documents say: enough to close an item that changes neither. */
+  const bothSaid = () => ([0, 1] as const).every((i) => supported(i, readSaid(pair[i].title ?? "").words));
   const why = noPairReason(a, b);
 
-  if (why?.code === "same-document") return supported[0] && supported[1] ? { reason: "same-document", target: null, mark, ask: false } : null;
+  if (why?.code === "same-document") return bothSaid() ? { reason: "same-document", target: null, mark, ask: false } : null;
   if ((why && why.code !== "superseded-period") || !sameThing(pair)) return null;
 
-  const [first, second] = [provenPeriod(a, quotes[0]), provenPeriod(b, quotes[1])];
   if (first && second) {
     const older = olderSide(first.period, second.period, ctx.now);
     const figures = pair.some((s) => s.text.search(PERIOD_FIGURES) >= 0);
@@ -480,7 +510,7 @@ export function settleProof(item: Pick<ReviewItem, "kind" | "candidates" | "crea
 
   if (!sameWording(said[0], said[1], read[0], read[1])) return null;
   if (sameValues(said[0], said[1])) {
-    if (!supported[0] || !supported[1]) return null;
+    if (!bothSaid()) return null;
     const oneSource = quotes[0].some((x) => quotes[1].some((y) => x.path === y.path && claimTextKey(x.quote) === claimTextKey(y.quote)));
     return oneSource ? { reason: "same-document", target: null, mark, ask: false } : { reason: "same-fact", target: null, mark, ask: true };
   }
@@ -489,16 +519,11 @@ export function settleProof(item: Pick<ReviewItem, "kind" | "candidates" | "crea
   if (!differ) return null;
   for (const x of [0, 1] as const) {
     const y = x === 0 ? 1 : 0;
-    const [mine, theirs] = x === 0 ? [differ.a, differ.b] : [differ.b, differ.a];
+    const mine = x === 0 ? differ.a : differ.b;
     // The doubted value stands in no quote of either side, the other one in both.
-    if (!supported[y] || [...read[0], ...read[1]].some((q) => holdsValue(q, mine))) continue;
-    const title = readSaid(pair[x].title ?? "").words;
-    const says = read[x].some(
-      (q) =>
-        sameList([...new Set(unitValues(q, theirs.unit))], [theirs.value]) &&
-        supports(q, said[y]) &&
-        without(said[x].words, [...q.words, ...title]).length === 0,
-    );
+    if (!supported(y) || [...read[0], ...read[1]].some((q) => holdsValue(q, mine))) continue;
+    // Its own quote is the other claim's proof, and names all this one names.
+    const says = read[x].some((q) => supports(q, said[y], said[x]) && without(said[x].words, q.words).length === 0);
     if (says) return writable[x] ? { reason: "own-source", target: x, mark: [x], ask: true } : null;
   }
   return null;

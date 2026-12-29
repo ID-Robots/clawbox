@@ -99,7 +99,7 @@ import { readRetiredLedger, stateDbExists, takeBackRetired } from "./state-db";
 import { rejudgeOpenContradictions } from "./rejudge";
 import { runStructure, type StructureNowResult } from "./structure-run";
 import { runSummaries, type SummariesRunResult } from "./node-summary-run";
-import { settleContext, settleContradictions, settleProof, type SettleResult } from "./auto-settle";
+import { settleContradictions, type SettleResult } from "./auto-settle";
 import { generatedSummary } from "./summary-meta";
 import { INDEX_FILE, readVaultSnapshot, vaultInitialised, vaultOperation, type VaultPage } from "./vault";
 import { removeFromIndex } from "./writer";
@@ -703,7 +703,6 @@ async function runSteps(run: RunRecord, summary: NightlySummary, deps: NightlyDe
   const settings = deps.settings ?? readSettings();
   const rates = deps.rates ?? effectiveCostRates();
   const notes = summary.notes;
-  const { settle } = settings;
   const online = await (deps.online ?? flashAvailable)().catch(() => false);
   if (!online) {
     notes.push(
@@ -829,15 +828,10 @@ async function runSteps(run: RunRecord, summary: NightlySummary, deps: NightlyDe
       run.usdEstimate += pass.usdEstimate;
     }
 
-    // 3b. open contradiction items today's rules would not raise (different subjects, superseded, one document's
-    // versions) are closed, each with a reason. One with an owner-verified side stays a person's question, and one the
-    // settle step can prove by itself is left to it: it marks the claims too.
+    // 3b. open contradiction items about two different things are closed, each with a reason; one with an owner-verified
+    // side stays a person's question. One document said twice, or an old value: the settle step's (7b), with its proof.
     try {
-      const ctx = settle.enabled && settle.maxItems > 0 ? settleContext(snapshot, now()) : null;
-      const re = rejudgeOpenContradictions(vault, snapshot, {
-        now,
-        leave: (item, code) => code === "verified-wins" || (ctx !== null && settleProof(item, ctx)?.ask === false),
-      });
+      const re = rejudgeOpenContradictions(vault, snapshot, { now, apartOnly: true });
       if (re.closed > 0) {
         const why = Object.entries(re.byFamily)
           .map(([family, n]) => `${family} ${n}`)

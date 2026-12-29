@@ -4652,7 +4652,7 @@ const table: Record<string, string> = {
   "primeRadiant.rating.why.old": "meer dan drie jaar oud",
   "primeRadiant.rating.why.past": "niet meer actueel",
   "primeRadiant.rating.why.quoted": "geciteerd uit het document",
-  "primeRadiant.rating.why.recent": "recent",
+  "primeRadiant.rating.why.recent": "minder dan een half jaar oud",
   "primeRadiant.rating.why.second": "een tweede document zegt hetzelfde",
   "primeRadiant.rating.why.single": "maar één document",
   "primeRadiant.rating.why.stated": "met de hand ingevoerd",
