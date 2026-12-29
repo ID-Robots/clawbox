@@ -3,27 +3,29 @@
 import { useState } from "react";
 import { copyToClipboard } from "@/lib/clipboard";
 import { livePreviewCommand } from "@/lib/coding-run-preview";
+import type { RunMessageDelivery } from "@/lib/coding-run-messages";
 import { dispatchOpenApp, notifyCodingAgentChanged, notifyCodingRunStarted, standaloneAppHref } from "@/lib/ui-events";
 import type { TeamView } from "../CodingTeamPage";
 import { addProjectToDesktop, CONTINUE_TASK, installedAppId, type Project, type Run } from "./model";
 import type { Coding } from "./use-coding";
 
 /** What did not work: our sentence, in the reader's language, and what the box itself answered. */
-export interface Trouble { says: string; said?: string | null }
+export interface Trouble { says: string; said?: string | null; /** The refusal's own name, where the route gives one. */ code?: string }
 
 const toast = (message: string, type?: "success" | "error") => window.dispatchEvent(new CustomEvent("clawbox:toast", { detail: { message, ...(type ? { type } : {}) } }));
-const json = (body: unknown): RequestInit => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+export const json = (body: unknown): RequestInit => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
 /** One request, and its answer. A refusal is thrown as a `Trouble`. */
-async function ask<T>(says: string, url: string, init?: RequestInit): Promise<T | null> {
+export async function ask<T>(says: string, url: string, init?: RequestInit): Promise<T | null> {
   let res: Response;
   try { res = await fetch(url, init); } catch { throw { says } satisfies Trouble; }
-  const data = await res.json().catch(() => null) as (T & { error?: unknown }) | null;
-  if (!res.ok) throw { says, said: typeof data?.error === "string" && data.error ? data.error : null } satisfies Trouble;
+  const data = await res.json().catch(() => null) as (T & { error?: unknown; code?: unknown }) | null;
+  if (!res.ok) throw { says, said: typeof data?.error === "string" && data.error ? data.error : null, ...(typeof data?.code === "string" ? { code: data.code } : {}) } satisfies Trouble;
   return data;
 }
 
 type Target = { projectId: string | null; directory: string };
+const placeOf = (target: Target) => (target.projectId ? { projectId: target.projectId } : { directory: target.directory });
 export const targetOf = (p: Project): Target => ({ projectId: p.kind === "codeProject" ? p.folder : null, directory: p.directory });
 
 /** Everything the app can do to a run, a team or a project: the same routes as before the kit. */
@@ -80,6 +82,33 @@ export function useActions(t: (key: string, params?: Record<string, string | num
       await load();
       if (data?.run?.id) onRun(data.run.id);
     }),
+
+    // The four a message box sends. Refused, they throw a `Trouble`: it is said where it was written, not at the top of the page.
+    /** A job for one agent in a project, with the pictures that go with it. */
+    startRun: async (target: Target, task: string, inputs: string[]): Promise<{ id?: string; queued: boolean }> => {
+      const data = await ask<{ run?: { id?: string }; queued?: boolean }>(t("codingAgent.app.notStarted"), "/setup-api/coding-agent/run", json({ task, ...placeOf(target), ...(inputs.length ? { inputs } : {}) }));
+      notifyCodingRunStarted();
+      await load();
+      return { id: data?.run?.id, queued: data?.queued === true };
+    },
+    startTeam: async (target: Target, goal: string, inputs: string[]): Promise<{ id?: string; queued: boolean }> => {
+      const data = await ask<{ team?: { id?: string }; queued?: boolean }>(t("codingAgent.app.notStarted"), "/setup-api/coding-agent/team", json({ goal, ...placeOf(target), ...(inputs.length ? { inputs } : {}) }));
+      await load();
+      return { id: data?.team?.id, queued: data?.queued === true };
+    },
+    /** A word to a run that can still be told something; how it reaches it, and its id on the run's record. */
+    tell: async (id: string, text: string): Promise<{ delivery: RunMessageDelivery; messageId?: string }> => {
+      const data = await ask<{ delivery?: RunMessageDelivery; messageId?: string }>(t("codingAgent.app.notTold"), "/setup-api/coding-agent/message", json({ runId: id, text }));
+      await load();
+      return { delivery: data?.delivery ?? "next_start", messageId: data?.messageId };
+    },
+    /** More work after a finished run, in its folder and on its branch: a new run, and its page. */
+    carryOn: async (id: string, task: string): Promise<void> => {
+      const data = await ask<{ run?: { id?: string } }>(t("codingAgent.app.notStarted"), "/setup-api/coding-agent/run", json({ task, resumeRunId: id }));
+      notifyCodingRunStarted();
+      await load();
+      if (data?.run?.id) onRun(data.run.id);
+    },
     /** A continuation started from a card on the run's page (Fix CI). */
     continued: (id: string) => { notifyCodingRunStarted(); void load(); onRun(id); },
 
@@ -93,7 +122,7 @@ export function useActions(t: (key: string, params?: Record<string, string | num
     /** Push a folder to GitHub, private, creating the repository if needed. */
     backup: async (target: Target, key: string) => {
       const done = await act(`backup-${key}`, async () => {
-        const out = await ask<{ repo?: string }>(t("codingAgent.backupFailed"), "/setup-api/coding-agent/git", json(target.projectId ? { projectId: target.projectId } : { directory: target.directory }));
+        const out = await ask<{ repo?: string }>(t("codingAgent.backupFailed"), "/setup-api/coding-agent/git", json(placeOf(target)));
         toast(t("codingAgent.backupDone", { repo: out?.repo ?? "GitHub" }));
         // The project page's git block has a remote now; a push changes no commit, so nothing else would make it look again.
         setGitVersion((v) => v + 1);
@@ -104,7 +133,7 @@ export function useActions(t: (key: string, params?: Record<string, string | num
     },
     /** The branch the project is on, against the remote's default. */
     createPr: (target: Target, key: string) => act(`pr-${key}`, async () => {
-      const out = await ask<{ number: number; url: string; existing?: boolean }>(t("codingAgent.prFailed"), "/setup-api/coding-agent/git", json({ ...(target.projectId ? { projectId: target.projectId } : { directory: target.directory }), action: "pr" }));
+      const out = await ask<{ number: number; url: string; existing?: boolean }>(t("codingAgent.prFailed"), "/setup-api/coding-agent/git", json({ ...placeOf(target), action: "pr" }));
       if (!out) throw { says: t("codingAgent.prFailed") } satisfies Trouble;
       setProjectPrs((m) => ({ ...m, [target.directory]: { number: out.number, url: out.url } }));
       toast(t(out.existing ? "codingAgent.prExists" : "codingAgent.prOpened", { n: out.number }));

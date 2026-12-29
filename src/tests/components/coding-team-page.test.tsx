@@ -147,13 +147,14 @@ describe("the Team page", () => {
     expect(phase).toHaveTextContent(t("codingAgent.team.phase.working", { done: 1, total: 3 }));
     expect(phase).toHaveAttribute("data-done", "1");
     expect(within(phase).getByTestId("coding-team-alerts")).toHaveTextContent(t("codingAgent.team.alerts", { n: 1 }));
-    // The real chart, drawn exactly once, four agents on the cast list and the
-    // placeholder for the task nobody has taken.
+    // The real chart, drawn exactly once, four agents on the cast list and a
+    // placeholder for each one still to come; its shape in a word and why.
     const charts = screen.getAllByTestId("coding-team-diagram");
     expect(charts).toHaveLength(1);
     expect(charts[0]).toHaveAttribute("data-shape", "team");
     const nodes = within(charts[0]).getAllByTestId("coding-agent-node");
-    expect(nodes.map((n) => n.getAttribute("data-key"))).toEqual(["run-00000001", "run-00000002", "run-00000004", "run-00000003", "task:t3"]);
+    expect(nodes.map((n) => n.getAttribute("data-key"))).toEqual(["run-00000001", "run-00000002", "run-00000004", "run-00000003", "task:t2:review", "task:t3", "task:t3:review"]);
+    expect(within(charts[0]).getByTestId("coding-team-diagram-shape")).toHaveTextContent(t("codingAgent.shape.lineEach"));
     expect(screen.queryByTestId("coding-team-tree")).toBeNull();
     // Nothing on the page is an input: the chat composes, the app shows.
     expect(page.querySelectorAll("input, textarea, select")).toHaveLength(0);

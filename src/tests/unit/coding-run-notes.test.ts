@@ -251,6 +251,43 @@ describe("the proposal file and the settle", () => {
     expect((await settleRunNotes({ id: "run-abc12345", directory: worktree }, evidence)).added).toEqual([]);
   });
 
+  /** A run that settles with one lesson of its own. */
+  const settles = (id: string, lesson: string) => {
+    const own = path.join(evidence, id);
+    fs.mkdirSync(own);
+    fs.writeFileSync(path.join(own, LESSONS_FILE), JSON.stringify({ lessons: [lesson] }));
+    return settleRunNotes({ id, directory: project }, own);
+  };
+  const lines = () => readRunNotes(project).split("\n").sort();
+
+  it("loses no lesson when two runs settle at the same moment", async () => {
+    await writeRunNotes(project, "- Port 3100");
+    await Promise.all([settles("run-aaaaaaa1", "The first run learned this"), settles("run-aaaaaaa2", "The second run learned that")]);
+    expect(lines()).toEqual(["- Port 3100", "- The first run learned this", "- The second run learned that"]);
+  });
+
+  it("loses no lesson to the owner's edit, made on the notes as they were: added or taken away, whoever is first", async () => {
+    const edits = [{ next: "- Port 3100\n- Old\n- Mine", has: ["- Mine", "- Old", "- Port 3100"] }, { next: "- Port 3100", has: ["- Port 3100"] }];
+    for (const [i, { next, has }] of edits.entries()) for (const first of ["run", "owner"]) {
+      await writeRunNotes(project, "- Port 3100\n- Old");
+      const lesson = `Learned meanwhile, ${i} ${first}`;
+      const save = () => writeRunNotes(project, next, "- Port 3100\n- Old").then(() => "saved", (err: RunNotesError) => err.code);
+      const settle = () => settles(`run-bbbb${i}${first}`, lesson);
+      const both = first === "run" ? [settle(), save()] : [save(), settle()];
+      const said = (await Promise.all(both)).find((one) => typeof one === "string");
+      // Whichever came first, the lesson is there; the edit was made, or refused whole for the page to make again.
+      expect(["saved", "changed"]).toContain(said);
+      expect(lines()).toEqual([...(said === "saved" ? has : ["- Old", "- Port 3100"]), `- ${lesson}`].sort());
+    }
+  });
+
+  it("refuses an edit made on notes that are not there any more, and writes nothing", async () => {
+    await writeRunNotes(project, "- One\n- Two");
+    await expect(writeRunNotes(project, "- One\n- Three", "- One")).rejects.toMatchObject({ code: "changed" });
+    expect(readRunNotes(project)).toBe("- One\n- Two");
+    expect(await writeRunNotes(project, "- Two", "- One\n- Two")).toBe("- Two");
+  });
+
   it("does nothing for a run that proposed nothing, or whose project is gone", async () => {
     expect(await settleRunNotes({ id: "run-abc12345", directory: project }, evidence)).toEqual({ added: [], refused: [] });
     fs.writeFileSync(path.join(evidence, LESSONS_FILE), JSON.stringify(["A lesson for a folder that went"]));
