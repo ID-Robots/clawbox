@@ -332,8 +332,8 @@ export function withTurnNote(toolName, params, call) {
   return { ...params, [TURN_NOTE_PARAM]: call, ...(nested ? { args: { ...params.args, [TURN_NOTE_PARAM]: call } } : {}) };
 }
 
-/** The tools about voice calls and those of a connected account (TASK-4097, TASK-4098), as the ClawBox MCP server names them. */
-const PERSON_TOOL = /(?:^|__)(?:call_(?:end|ring|state)|(?:microsoft|slack)_[a-z_]+)$/;
+/** The tools about voice calls and those of a connected account (TASK-4097, TASK-4098), as the ClawBox MCP server names them. The latter with its prefix: an MCP server the owner added may name its own tools `slack_…` too, and gets no conversation of ours. */
+const PERSON_TOOL = /(?:^|__)(?:call_(?:end|ring|state)|clawbox__(?:microsoft|slack)_[a-z_]+)$/;
 
 /**
  * A call to one of them with the conversation it is made in, set like the run

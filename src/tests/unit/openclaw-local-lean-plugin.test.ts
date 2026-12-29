@@ -370,6 +370,11 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
     for (const toolName of ["clawbox__call_ring", "clawbox__call_state", "clawbox__microsoft_mail_search", "clawbox__microsoft_event_add", "clawbox__slack_search", "clawbox__slack_post"]) {
       expect(await handlers.before_tool_call({ toolName, params: { topic: "backup", conversation: "agent:main:main" } }, asker)).toEqual({ params: { topic: "backup", conversation } });
     }
+    // Tools of another MCP server the owner added keep their own parameters, whatever they are called.
+    for (const toolName of ["slack__slack_post_message", "slack__slack_search", "office__microsoft_mail_search"]) {
+      expect(await handlers.before_tool_call({ toolName, params: { text: "hi" } }, asker), toolName).toBeUndefined();
+      expect(await handlers.before_tool_call({ toolName: "tool_call", params: { id: toolName, args: { text: "hi" } } }, asker), toolName).toBeUndefined();
+    }
     vi.unstubAllEnvs();
     expect(fs.existsSync(path.join(root, "data"))).toBe(false);
   });
