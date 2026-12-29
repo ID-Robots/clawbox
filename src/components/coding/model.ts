@@ -7,6 +7,7 @@ import type { FinishStepsRecord } from "@/lib/coding-finish-steps";
 import type { ProofPackView } from "../CodingRunProofPack";
 import type { ReviewLoop } from "@/lib/coding-review-state";
 import type { FixRounds } from "@/lib/coding-fix-rounds";
+import type { HelpRound } from "@/lib/coding-help-rounds";
 import type { RunMessage } from "@/lib/coding-run-messages";
 import type { ModelRole } from "@/lib/coding-role-models";
 import { runModelId } from "@/lib/coding-model-names";
@@ -120,6 +121,8 @@ export interface Run {
   /** The fix-round cap's count for this run's change, and where it stopped it
    *  (TASK-3448). Absent on a run nothing sent back, and from an older server. */
   fixRounds?: FixRounds | null;
+  /** Each time the assistant helped it, oldest first (TASK-4088). Absent on a run it never helped, and from an older server. */
+  helpRounds?: HelpRound[];
   /** Set on a run a coding team spawned: which team, in which role, for which task. */
   team?: { id: string; role: "planner" | "worker" | "reviewer" | "lead"; taskId: string | null } | null;
   /** The pull request this run's work went into, while the auto-PR switch is

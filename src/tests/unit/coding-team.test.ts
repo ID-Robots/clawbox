@@ -2489,6 +2489,18 @@ describe("the gates", () => {
     expect(notify.announceCodingTeam.mock.calls[0][0]).toMatchObject({ id: board.id, status: "stopped" });
   });
 
+  it("lists the teams the assistant helped, however many came after them", async () => {
+    const { createBoard, saveBoard } = await import("@/lib/coding-team-board");
+    const made = [1, 2, 3].map((n) => {
+      const board = createBoard({ goal: `g${n}`, projectId: null, directory: "/p", source: "owner" }, { kind: "owner" });
+      Object.assign(board, { status: "done", createdAt: n, ...(n === 1 ? { helpRounds: [{ at: 1, open: "It is red.", guidance: "Run it again.", outcome: "cleared" }] } : {}) });
+      saveBoard(board);
+      return board.id;
+    });
+    expect(team.listTeams(1).map((b) => b.id)).toEqual([made[2]]);
+    expect(team.listTeams(1, true)).toMatchObject([{ id: made[0], helpRounds: [{ open: "It is red.", outcome: "cleared" }] }]);
+  });
+
   it("settles a team the web server restarted under as failed, on the next read", async () => {
     const { createBoard, saveBoard } = await import("@/lib/coding-team-board");
     const orphan = createBoard({ goal: "g", projectId: null, directory: "/p", source: "owner" }, { kind: "owner" });

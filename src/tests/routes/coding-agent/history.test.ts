@@ -179,6 +179,34 @@ describe("GET runs?history=1", () => {
     const one = await runsRoute.GET(asAgent("runs?id=run-cccccc01"));
     expect((await one.json()).run).toMatchObject({ id: "run-cccccc01", task: "older 1" });
   });
+
+  it("finds the ones the assistant helped with helped=1, also behind an index from before it said so", async () => {
+    const keep = (n: number, more = {}) => history.writeOlderRun({ id: `run-dddddd0${n}`, task: `older ${n}`, directory: "/srv/p/site", status: "completed", startedAt: n * 1000, ...more } as never);
+    keep(1, { helpRounds: [{ at: 1500, open: "It is red.", guidance: "Run it once more.", outcome: "cleared" }] });
+    keep(2);
+    keep(3, { helpRounds: [] });
+    const read = async () => (await runsRoute.GET(asOwner("runs?history=1&helped=1"))).json();
+    const body = await read();
+    expect(body.total).toBe(1);
+    expect(body.runs).toMatchObject([{ id: "run-dddddd01", helpRounds: [{ open: "It is red.", guidance: "Run it once more.", outcome: "cleared" }] }]);
+    const index = path.join(history.olderRunsRoot(), "index.json");
+    const old = (JSON.parse(fs.readFileSync(index, "utf8")) as Record<string, unknown>[]).map((entry) => { delete entry.helped; return entry; });
+    fs.writeFileSync(index, JSON.stringify(old));
+    expect((await read()).runs.map((r: { id: string }) => r.id)).toEqual(["run-dddddd01"]);
+  });
+
+  it("finds with helped=1 the stuck one the live list still holds past its newest thirty, page by page with the older ones", async () => {
+    const helpRounds = [{ at: 1500, open: "It is red.", guidance: "Run it once more.", outcome: "open" }];
+    const live = Array.from({ length: 31 }, (_, i) => ({ id: `run-eeeeee${String(i).padStart(2, "0")}`, task: `live ${i}`, directory: "/srv/p/site", status: "completed", startedAt: 90_000 - i * 1000 }));
+    fs.writeFileSync(path.join(data, "coding-agent-runs.json"), JSON.stringify([...live.slice(0, 30), { ...live[30], status: "gave_up", helpRounds }]));
+    const ids = async (query: string) => { const body = await (await runsRoute.GET(asOwner(`runs?${query}`))).json(); return [body.total, body.runs.map((r: { id: string }) => r.id)]; };
+    expect((await ids("limit=30"))[1]).not.toContain("run-eeeeee30");
+    expect(await ids("history=1&helped=1")).toEqual([1, ["run-eeeeee30"]]);
+    history.writeOlderRun({ id: "run-dddddd01", task: "older", directory: "/srv/p/site", status: "completed", startedAt: 1000, helpRounds } as never);
+    expect(await ids("history=1&helped=1&limit=1")).toEqual([2, ["run-eeeeee30"]]);
+    expect(await ids("history=1&helped=1&limit=1&offset=1")).toEqual([2, ["run-dddddd01"]]);
+    expect(await ids("history=1")).toEqual([1, ["run-dddddd01"]]);
+  });
 });
 
 describe("POST enable { historyRetention }", () => {

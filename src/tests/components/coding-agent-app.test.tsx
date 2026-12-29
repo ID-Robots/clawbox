@@ -4517,12 +4517,16 @@ describe("the decision inbox face", () => {
     await waitFor(() => expect(screen.getByTestId("coding-agent-project-site")).not.toHaveTextContent(waits));
   });
 
-  it("shows a question of work that is in no listed project on the first page, where it is answered too", async () => {
+  it("counts a question of work that is in no listed project on the first page, and answers it on the page over all projects", async () => {
     stubFetch({ enabled: true, readiness: READY }, [], { decisions: [OPEN] });
     render(<CodingAgentApp />);
-    const loose = await screen.findByTestId("coding-loose");
-    expect(within(loose).getAllByTestId("coding-decision-entry")).toHaveLength(1);
-    fireEvent.click(within(loose).getByTestId("coding-decision-choice-leave"));
+    const line = await screen.findByTestId("coding-waits");
+    expect(line).toHaveTextContent(t("codingAgent.app.waits", { n: 1 }));
+    expect(screen.queryByTestId("coding-decision-entry")).toBeNull();
+    fireEvent.click(line);
+    const page = await screen.findByTestId("coding-solved");
+    expect(within(page).getAllByTestId("coding-decision-entry")).toHaveLength(1);
+    fireEvent.click(within(page).getByTestId("coding-decision-choice-leave"));
     await waitFor(() => expect(posts.filter((p) => p.url === "/setup-api/coding-agent/decisions")).toEqual([
       { url: "/setup-api/coding-agent/decisions", body: { id: "dec-open0001", choice: "leave", text: null, via: "app" } },
     ]));
@@ -4547,13 +4551,12 @@ describe("the decision inbox face", () => {
     const answer: { decisions?: unknown } = { decisions: "not a list" };
     stubFetch({ enabled: true, readiness: READY }, [], answer as { decisions?: unknown[] });
     render(<CodingAgentApp />);
-    const inbox = await screen.findByTestId("coding-decision-inbox");
     // It has no project to stand in: the first page says it, once.
-    expect(screen.getByTestId("coding-loose")).toContainElement(inbox);
-    expect(await within(inbox).findByTestId("coding-decision-read-failed")).toHaveTextContent(translations.en["codingAgent.decisions.readFailed"]);
-    expect(within(inbox).queryByTestId("coding-decision-none")).toBeNull();
+    expect(await screen.findByTestId("coding-decision-read-failed")).toHaveTextContent(translations.en["codingAgent.decisions.readFailed"]);
+    expect(screen.queryByTestId("coding-decision-none")).toBeNull();
+    expect(screen.queryByTestId("coding-waits")).toBeNull();
     answer.decisions = [];
-    fireEvent.click(within(inbox).getByTestId("coding-decision-retry"));
+    fireEvent.click(screen.getByTestId("coding-decision-retry"));
     // Read again and nothing waits: the page has nothing to say about it.
     await waitFor(() => expect(screen.queryByTestId("coding-decision-read-failed")).toBeNull());
     expect(screen.queryByTestId("coding-decision-open")).toBeNull();
@@ -4568,9 +4571,8 @@ describe("the decision inbox face", () => {
     // Once the projects are read, the parked project does not take the window off the question.
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).startsWith("/setup-api/coding-agent/projects"))).toBe(true));
     await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
-    const page = screen.getByTestId("coding-agent-project-page");
-    expect(within(page).getByRole("heading", { level: 2, name: SITE_PROJECT.name })).toBeInTheDocument();
-    expect(within(page).getByTestId("coding-decision-entry")).toHaveAttribute("data-focused", "true");
+    expect(within(screen.getByTestId("coding-solved")).getByTestId("coding-decision-entry")).toHaveAttribute("data-focused", "true");
+    expect(screen.queryByTestId("coding-agent-project-page")).toBeNull();
     expect(screen.queryByText("My Shop")).toBeNull();
   });
 
@@ -4786,6 +4788,7 @@ describe("what a task is called (TASK-4089)", () => {
     };
     stubFetch({ enabled: true, readiness: READY }, [RUN], { projects: [SITE_PROJECT], decisions: [entry, { ...entry, id: "dec-open0002", key: "question:y", runId: "run-older0002" }], decisionNames: { "run-older0001": { title: "The shop opens", subtitle: "People can buy" }, "run-older0002": { title: "" } } });
     render(<CodingAgentApp />);
+    fireEvent.click(await screen.findByTestId("coding-waits"));
     const inbox = await screen.findByTestId("coding-decision-inbox");
     await waitFor(() => expect(inbox).toHaveTextContent("“The shop opens” asks:"));
     expect(inbox).toHaveTextContent("People can buy");
