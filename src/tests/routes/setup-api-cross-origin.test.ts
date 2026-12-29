@@ -57,6 +57,7 @@ const ROUTES: Array<[string, string[], () => Promise<Record<string, unknown>>]> 
   ["coding-agent/enable", ["POST"], () => import("@/app/setup-api/coding-agent/enable/route")],
   ["coding-agent/git", ["DELETE", "POST"], () => import("@/app/setup-api/coding-agent/git/route")],
   ["coding-agent/pause", ["POST"], () => import("@/app/setup-api/coding-agent/pause/route")],
+  ["coding-agent/project-instructions", ["PUT"], () => import("@/app/setup-api/coding-agent/project-instructions/route")],
   ["coding-agent/reset", ["POST"], () => import("@/app/setup-api/coding-agent/reset/route")],
   ["coding-agent/run-notes", ["PUT", "DELETE"], () => import("@/app/setup-api/coding-agent/run-notes/route")],
   ["coding-agent/runs", ["DELETE"], () => import("@/app/setup-api/coding-agent/runs/route")],

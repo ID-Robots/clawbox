@@ -12,6 +12,7 @@ import type { ModelRole } from "@/lib/coding-role-models";
 import { runModelId } from "@/lib/coding-model-names";
 import { HARNESS_TEST_PROJECT } from "@/lib/coding-agent-harness-test";
 import { boxNowMs } from "@/lib/box-clock";
+import { workTitle } from "@/lib/task-title";
 import type { AgentStatus, CodingProviderId, Effort } from "./settings-types";
 import type { RunDenial } from "../CodingRunDenials";
 import type { RunCiView } from "../CodingRunCiCard";
@@ -105,6 +106,10 @@ export interface Run {
   acceptance?: RunAcceptance | null;
   /** The run whose pull request this one is a REVIEW ROUND of, when it is one. */
   reviewLoopOf?: string | null;
+  /** The run whose failed checks on GitHub this one was started to fix. Absent on an older server. */
+  ciFixOf?: { runId: string } | null;
+  /** Whether a second look follows it, as the switch stood when it started. Absent on an older server. */
+  reviewPass?: boolean;
   /** Which round of that loop it is, 1-based. Absent on a run recorded before
    *  the field, where the chip falls back to naming the loop alone. */
   reviewRound?: number | null;
@@ -341,3 +346,6 @@ export const aboutLeft = (ms: number, locale: string) => spell(Math.max(1, Math.
 export const duration = (run: Pick<Run, "startedAt" | "completedAt">, locale: string) => spell((run.completedAt ?? boxNowMs()) - run.startedAt, locale);
 
 export type { CodingStartView, TeamView };
+
+/** What a run or a team is called: its own title, or one read out of its brief; never nothing. */
+export const workName = (t: (key: string) => string, work: Parameters<typeof workTitle>[0], max = 120): string => workTitle(work, max) || t("codingAgent.untitled");
