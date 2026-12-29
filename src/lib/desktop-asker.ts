@@ -15,7 +15,7 @@
  * call it over at once, while a tool call it had made can still arrive.
  */
 
-import { personOf, provenConversation } from "@/lib/call/asker";
+import { hermesCaller, personOf, provenConversation } from "@/lib/call/asker";
 import { chatKeyUser } from "@/lib/chat-scope";
 import { getKnown } from "@/lib/config-store";
 import { getActiveHarness } from "@/lib/harness";
@@ -25,16 +25,15 @@ import { parseUserRegistry, USERS_CONFIG_KEY } from "@/lib/session-identity";
 
 const TURNS_TIMEOUT_MS = 3_000;
 /** The tools that reach a desktop this way, as a runtime names them: `mcp__clawbox__ui_open_app`. */
-const DESKTOP_TOOL = /(?:^|_)(?:ui_open_app|ui_desktop_(?:state|arrange)|clawdle_open|prime_radiant_window(?:_look)?)$/;
-/** Hermes says a tool begins before it calls it, on another connection: long enough for that word to be read. */
-const SAID_LATE_MS = 250;
+export const DESKTOP_TOOL = /(?:^|_)(?:ui_open_app|ui_desktop_(?:state|arrange)|clawdle_open|prime_radiant_window(?:_look)?)$/;
 
 /**
  * Whose assistant asks, `user: null` the owner as in chat-scope.ts; null when
  * that cannot be told. `named` is the conversation OpenClaw's plugin put on the
- * call, believed only with its proof (`provenConversation`).
+ * call, believed only with its proof (`provenConversation`). `tool` is what the
+ * asking tools are called: only of those does a tool out on Hermes tell.
  */
-export async function whoAsks(named?: unknown, authorization = ""): Promise<{ user: string | null } | null> {
+export async function whoAsks(named?: unknown, authorization = "", tool?: RegExp): Promise<{ user: string | null } | null> {
   const owner = { user: null };
   try {
     if (await readOrgMode()) return owner;
@@ -50,15 +49,9 @@ export async function whoAsks(named?: unknown, authorization = ""): Promise<{ us
       const turns = await import("@/lib/harness/hermes-live-turn");
       keys = turns.liveTurnKeys().map((turn) => turn.sessionKey);
       stopped = turns.stoppedTurnKeys();
-      if (new Set([...keys, ...stopped].map(chatKeyUser)).size > 1) {
-        const calling = () => [...new Set(turns.turnsCalling(DESKTOP_TOOL).map(chatKeyUser))];
-        let callers = calling();
-        if (callers.length === 0) {
-          await new Promise((resolve) => setTimeout(resolve, SAID_LATE_MS));
-          callers = calling();
-        }
-        // A stopped turn's late call moves nothing.
-        if (callers.length === 1 && keys.some((key) => chatKeyUser(key) === callers[0])) return { user: callers[0] };
+      if (tool && new Set([...keys, ...stopped].map(chatKeyUser)).size > 1) {
+        const caller = await hermesCaller(tool);
+        if (caller !== undefined) return { user: caller };
       }
     } else {
       const gateway = await import("@/lib/openclaw-gateway-ws");

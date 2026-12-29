@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { readJsonObject } from "@/lib/bounded-json";
 import { readCommand, type ActAnswer } from "@/lib/desktop-command";
-import { whoAsks } from "@/lib/desktop-asker";
+import { DESKTOP_TOOL, whoAsks } from "@/lib/desktop-asker";
 import { askDesktop } from "@/lib/desktop-line";
 import { verifyAssistantMcpBearer } from "@/lib/mcp-token";
 
@@ -36,7 +36,7 @@ export async function POST(request: Request) {
   if (!read.ok || !command) return NextResponse.json({ error: "Invalid desktop action.", code: "bad_request" }, { status: 400, headers: NO_STORE });
   const answer = (body: ActAnswer) => NextResponse.json(body, { headers: NO_STORE });
 
-  const asker = await whoAsks(read.body.conversation, authorization ?? "");
+  const asker = await whoAsks(read.body.conversation, authorization ?? "", DESKTOP_TOOL);
   if (!asker) {
     return answer({ ok: false, code: "whose_desktop", message: "Several people are talking to this ClawBox, or were a moment ago, and it cannot tell whose desktop this is about, so nothing was moved." });
   }

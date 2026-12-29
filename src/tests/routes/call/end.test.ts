@@ -13,11 +13,13 @@ const orgMode = vi.fn();
 const harness = vi.fn();
 /** The conversations with a turn running, on Hermes and as OpenClaw's gateway says. */
 const hermesTurns = vi.fn<() => string[]>();
+/** Of those on Hermes, the ones whose turn has a tool about calls out, asked for by its name. */
+const hermesCalling = vi.fn<(tool: RegExp) => string[]>();
 const gatewayTurns = vi.fn<() => Promise<string[]>>();
 vi.mock("@/lib/owner-session", () => ({ personSession: async () => person() }));
 vi.mock("@/lib/org-mode-server", () => ({ readOrgModeStrict: async () => orgMode() }));
 vi.mock("@/lib/harness", () => ({ getActiveHarness: async () => harness() }));
-vi.mock("@/lib/harness/hermes-live-turn", () => ({ liveTurnKeys: () => hermesTurns().map((sessionKey) => ({ sessionKey, startedAt: 1, turnId: "t" })) }));
+vi.mock("@/lib/harness/hermes-live-turn", () => ({ liveTurnKeys: () => hermesTurns().map((sessionKey) => ({ sessionKey, startedAt: 1, turnId: "t" })), turnsCalling: (tool: RegExp) => hermesCalling(tool) }));
 vi.mock("@/lib/openclaw-gateway-ws", () => ({ gatewayWsActiveSessions: async () => ({ mainSessionKey: "agent:main:main", sessionKeys: await gatewayTurns() }) }));
 vi.mock("@/lib/mcp-token", () => ({ verifyAssistantMcpBearer: (header: string | null) => header === "Bearer assistant" }));
 
@@ -55,6 +57,7 @@ beforeEach(() => {
   orgMode.mockReset().mockReturnValue(false);
   harness.mockReset().mockReturnValue("openclaw");
   hermesTurns.mockReset().mockReturnValue([]);
+  hermesCalling.mockReset().mockReturnValue([]);
   gatewayTurns.mockReset().mockResolvedValue([]);
 });
 afterEach(() => { vi.useRealTimers(); });
@@ -367,7 +370,7 @@ describe("each person's own call (TASK-4077)", () => {
     const { owners, alices } = await both();
     running(main, alice);
     const unclear = end(undefined, "");
-    await pass();
+    await pass(300);
     expect(unclear.answer).toEqual({ ended: false, reason: "asker_unknown" });
     expect([owners.answer, alices.answer]).toEqual([undefined, undefined]);
     // The owner's Telegram has no turn the box can see on Hermes.
@@ -382,6 +385,33 @@ describe("each person's own call (TASK-4077)", () => {
     end(undefined, "");
     await pass();
     expect(alices.answer).toEqual({ end: true });
+  });
+
+  it("is ended by asking for it in that call while helpers and a schedule of the same assistant run (TASK-4107)", async () => {
+    const { owners, alices } = await both();
+    gatewayTurns.mockResolvedValue(["agent:main:subagent:1f2e", "agent:main:cron:job:run:1", "agent:main:main"]);
+    const asked = end();
+    await pass();
+    expect([owners.answer, alices.answer]).toEqual([{ end: true }, undefined]);
+    person.mockReturnValue(OWNER);
+    await over(LAPTOP);
+    await pass();
+    expect(asked.answer).toEqual({ ended: true, already: false });
+  });
+
+  it("on Hermes, with two people talking, is that of the one whose turn has the tool out, and nobody's when both have (TASK-4107)", async () => {
+    harness.mockReturnValue("hermes");
+    const { owners, alices } = await both();
+    hermesTurns.mockReturnValue(["desktop", "desktop-user-alice"]);
+    hermesCalling.mockReturnValue(["desktop", "desktop-user-alice"]);
+    const unclear = end(undefined, "");
+    await pass(300);
+    expect(unclear.answer).toEqual({ ended: false, reason: "asker_unknown" });
+    // Hermes' word that the tool began may come a moment after the call itself.
+    hermesCalling.mockReset().mockReturnValueOnce([]).mockImplementation((tool) => (tool.test("mcp__clawbox__call_end") && !tool.test("tool_call") ? ["desktop"] : []));
+    end(undefined, "");
+    await pass(300);
+    expect([owners.answer, alices.answer]).toEqual([{ end: true }, undefined]);
   });
 
   it("on Hermes is not ended on a user's turn alone while the owner is in a call too, who may be the one asking from Telegram", async () => {

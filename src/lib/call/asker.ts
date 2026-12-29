@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { chatKeyUser } from "@/lib/chat-scope";
 import { getActiveHarness } from "@/lib/harness";
-import { liveTurnKeys } from "@/lib/harness/hermes-live-turn";
+import { liveTurnKeys, turnsCalling } from "@/lib/harness/hermes-live-turn";
 import { gatewayWsActiveSessions } from "@/lib/openclaw-gateway-ws";
 import { hasOpenCall } from "./open-calls";
 
@@ -9,6 +9,10 @@ import { hasOpenCall } from "./open-calls";
 
 /** The gateway answers in well under a second; the tool waits for this route. */
 const ACTIVE_SESSIONS_MS = 2_500;
+/** Hermes says a tool begins before it calls it, on another connection: long enough for that word to be read. */
+const SAID_LATE_MS = 250;
+/** The tools that ask here whose call is meant, as Hermes names them: `mcp__clawbox__call_end`. */
+const CALL_TOOL = /(?:^|_)call_(?:end|state)$/;
 
 /**
  * The conversation OpenClaw's plugin named (`signedConversation` in
@@ -32,12 +36,30 @@ export function personOf(key: string): string | null | undefined {
 }
 
 /**
+ * With several people's turns running on Hermes, whose has a tool named like
+ * `tool` out right now, by Hermes' own word (`turnsCalling`); undefined for
+ * nobody's, and for more than one person's. Only for a caller that IS such a
+ * tool: of any other it says nothing.
+ */
+export async function hermesCaller(tool: RegExp): Promise<string | null | undefined> {
+  const callers = () => [...new Set(turnsCalling(tool).map(chatKeyUser))];
+  let people = callers();
+  if (people.length === 0) {
+    await new Promise((resolve) => setTimeout(resolve, SAID_LATE_MS));
+    people = callers();
+  }
+  // A stopped turn's late call does nothing.
+  return people.length === 1 && liveTurnKeys().some((turn) => chatKeyUser(turn.sessionKey) === people[0]) ? people[0] : undefined;
+}
+
+/**
  * Whose assistant asks: a ClawBox user's name, null for the owner, undefined
  * when that is not certain. On OpenClaw the box's plugin names the conversation
  * the tool was called in. Hermes calls tools without a session, so there, and
  * where the plugin did not run, it is whoever has a turn running: the asking
- * one always is. Only the owner's channels on Hermes have none that shows: with
- * a call of the owner's up, a user's turn there may not be the one that asks.
+ * one always is, and of several on Hermes the one with the tool out. Only the
+ * owner's channels on Hermes have none that shows: with a call of the owner's
+ * up, a user's turn there may not be the one that asks.
  */
 export async function askerOf(named: unknown, authorization: string): Promise<string | null | undefined> {
   const conversation = provenConversation(named, authorization);
@@ -45,6 +67,7 @@ export async function askerOf(named: unknown, authorization: string): Promise<st
   try {
     const { hermes, people } = await talking();
     if (people.length === 1) return hermes && people[0] !== null && hasOpenCall(null) ? undefined : people[0];
+    if (people.length > 1 && hermes) return await hermesCaller(CALL_TOOL);
     return people.length === 0 && hermes ? null : undefined;
   } catch {
     return undefined;
