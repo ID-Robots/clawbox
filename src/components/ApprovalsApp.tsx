@@ -150,12 +150,14 @@ export default function ApprovalsApp() {
 
   useApprovalsBeat(read, true);
 
+  const nameOf = (id: string) => view.names[id] && (view.names[id].title ?? t("codingAgent.untitled"));
+
   return (
     <OnePage label={t("app.approvals")} testId="approvals-app">
       <PageHeader title={t("app.approvals")} about={t("codingAgent.approvals.subtitle")} />
       <CodingDecisionInbox
         decisions={view.decisions}
-        names={{ run: (id) => view.names[id]?.title, team: (id) => view.names[id]?.title, about: (e) => view.names[e.runId ?? e.teamId ?? ""]?.subtitle }}
+        names={{ run: nameOf, team: nameOf, about: (e) => view.names[e.runId ?? e.teamId ?? ""]?.subtitle }}
         readState={readState}
         onRetry={() => { void read(); }}
         onAnswered={(entry) => {

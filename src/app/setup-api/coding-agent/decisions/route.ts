@@ -67,8 +67,8 @@ export async function GET(request: Request) {
 function namesOf(decisions: readonly DecisionEntry[]): Record<string, WorkName> {
   const runOf = (id: string) => { const run = getRun(id); return run && namedRun(run, getRun); };
   return Object.fromEntries(decisions.flatMap((d) => ([[d.runId, d.runId && runOf(d.runId)], [d.teamId, d.teamId && loadBoard(d.teamId)]] as const).flatMap(([id, work]) => {
-    const title = work ? workTitle(work, 80) : "";
-    return id && work && title ? [[id, { title, subtitle: work.subtitle }]] : [];
+    // "" where its brief holds only ids: the app has its own, translated word for that.
+    return id && work ? [[id, { title: workTitle(work, 80), subtitle: work.subtitle }]] : [];
   })));
 }
 

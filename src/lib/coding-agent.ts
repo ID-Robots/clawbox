@@ -1920,8 +1920,8 @@ export interface CodingRun {
   /** What the run is called where a person reads it, and one line about it (coding-work-name.ts). Model text. Absent: the title is read out of `task`. */
   title?: string;
   subtitle?: string;
-  /** Asked to name itself (`askOwnName`), and has said nothing yet. On the record, so a restart of the server in between does not lose the name. */
-  nameAsked?: true;
+  /** Asked to name itself (`askOwnName`): `true` while it has said nothing yet, "taken" once it did, as its result may repeat the lines (`takeOwnName`). On the record, so a restart of the server in between loses neither. */
+  nameAsked?: true | "taken";
   /** Absolute working folder. */
   directory: string;
   projectId: string | null;
@@ -5810,7 +5810,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
     id: raw.id,
     task: raw.task,
     ...readWorkName(raw),
-    ...(raw.nameAsked === true ? { nameAsked: true } : {}),
+    ...(raw.nameAsked === true || raw.nameAsked === "taken" ? { nameAsked: raw.nameAsked } : {}),
     directory: raw.directory,
     projectId: typeof raw.projectId === "string" ? raw.projectId : null,
     source: raw.source === "owner" ? "owner" : "agent",
@@ -6500,8 +6500,6 @@ interface LiveRun {
    * only the second is recorded as a harness fault (TASK-1320).
    */
   sawModelAnswer: boolean;
-  /** The message it named itself in, as its result may repeat it (`takeOwnName`). */
-  namedIn?: string;
   /**
    * `run.tokensUsed` when this spawn began, so the verdict above counts what
    * THIS spawn was billed. The record's bill alone would not do: a resume, an
@@ -10350,18 +10348,13 @@ function pushProgress(run: CodingRun, line: string): void {
 }
 
 /** What a run said, less the two lines it was asked to name itself with (`askOwnName`), which are kept as its name. Only its first words can be that, and its result where it repeats them: any other "Title: …" is its work. A subtitle it was given stays. */
-function takeOwnName(run: CodingRun, state: LiveRun, text: string): string {
-  const said = redactForRun(run.id, text).trim();
-  if (!said) return text;
-  const asked = run.nameAsked === true;
-  delete run.nameAsked;
-  if (!asked && !(state.namedIn && said.startsWith(state.namedIn))) return text;
+function takeOwnName(run: CodingRun, text: string): string {
+  if (!run.nameAsked || !text.trim()) return text;
   const own = ownWorkName(run.id, text);
+  if (run.nameAsked === "taken") return own && own.name.title === run.title ? own.rest : text;
+  delete run.nameAsked;
   if (!own) return text;
-  if (asked) {
-    state.namedIn = said;
-    Object.assign(run, own.name, run.subtitle && { subtitle: run.subtitle });
-  }
+  Object.assign(run, own.name, run.subtitle && { subtitle: run.subtitle }, { nameAsked: "taken" });
   return own.rest;
 }
 
@@ -11178,7 +11171,7 @@ function handleEvent(run: CodingRun, state: LiveRun, event: StreamEvent): void {
     const content = Array.isArray(raw) ? (raw as Record<string, unknown>[]) : [];
     for (const block of content) {
       if (block.type === "text" && typeof block.text === "string") {
-        pushProgress(run, takeOwnName(run, state, block.text));
+        pushProgress(run, takeOwnName(run, block.text));
       } else if (block.type === "tool_use" && typeof block.name === "string") {
         const input = (block.input && typeof block.input === "object" ? block.input : {}) as Record<string, unknown>;
         // A run in a worktree pointing a file tool at the project's own path:
@@ -11379,7 +11372,7 @@ function handleEvent(run: CodingRun, state: LiveRun, event: StreamEvent): void {
     // persisted, rendered, filed as report.md and read back by the agent's own
     // status tool, and a run's closing words are where it explains what it did
     // with the token it was given.
-    const text = typeof event.result === "string" ? takeOwnName(run, state, redactForRun(run.id, event.result).trim()) : "";
+    const text = typeof event.result === "string" ? takeOwnName(run, redactForRun(run.id, event.result).trim()) : "";
     // Not a draft round's (startDraftRound): its reply is about its list, and
     // the summary stays the account of the work — the pull request's body and
     // the assistant's status read it.
@@ -11517,7 +11510,7 @@ function handleCodexEvent(run: CodingRun, state: LiveRun, event: unknown): void 
       case "message":
         state.sawModelAnswer = true;
         state.codexLastMessage = action.text;
-        pushProgress(run, takeOwnName(run, state, action.text));
+        pushProgress(run, takeOwnName(run, action.text));
         break;
       case "command":
         state.sawModelAnswer = true;
@@ -11554,7 +11547,7 @@ function handleCodexEvent(run: CodingRun, state: LiveRun, event: unknown): void 
       case "completed": {
         state.sawResult = true;
         run.numTurns += 1;
-        const text = state.codexLastMessage ? takeOwnName(run, state, redactForRun(run.id, state.codexLastMessage).trim()) : "";
+        const text = state.codexLastMessage ? takeOwnName(run, redactForRun(run.id, state.codexLastMessage).trim()) : "";
         // Not a draft round's: the summary stays the work's (the result event above).
         if (text && !draftRoundSettle(run)) {
           run.summary = text.slice(0, MAX_SUMMARY_CHARS);
@@ -17238,6 +17231,7 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // the retry decision above, so a restarted run never files its first
   // attempt's words; never throwing, so the record settles regardless.
   if (run.resultText || run.summary) writeRunReport(run.id, run.resultText || run.summary!);
+  delete run.nameAsked;
 
   // The COMMIT before anyone is told. Waiters — the team orchestrator above
   // all — act on "finished" at once: a worker's worktree was merged and

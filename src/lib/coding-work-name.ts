@@ -51,7 +51,7 @@ export function givenWorkName(raw: { title?: unknown; subtitle?: unknown } | nul
 /** A continuation keeps the name of the run it continues, unless it was given one of its own. */
 export function continuedWorkName(given: { title?: unknown; subtitle?: unknown }, previous: WorkName | null | undefined): WorkName {
   const own = givenWorkName(given);
-  return own.title ? own : { ...readWorkName(previous), ...own };
+  return own.title ? own : readWorkName({ ...readWorkName(previous), ...own });
 }
 
 /** What a run said, read for the name it gives itself; null when there is none in it. */

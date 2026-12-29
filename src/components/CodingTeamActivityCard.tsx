@@ -312,7 +312,7 @@ function CodingTeamActivityCard(
         ) : null}
       </div>
 
-      {expanded && team.subtitle ? <div data-testid="coding-team-activity-subtitle" style={{ color: "var(--chat-ink-2)", fontSize: 12.5, overflowWrap: "anywhere" }}>{team.subtitle}</div> : null}
+      {expanded && team.subtitle ? <div data-testid="coding-team-activity-subtitle" onClick={(e) => e.stopPropagation()} style={{ color: "var(--chat-ink-2)", fontSize: 12.5, overflowWrap: "anywhere" }}>{team.subtitle}</div> : null}
       <div
         data-testid="coding-team-activity-phase"
         style={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 6, rowGap: 2, color: "var(--chat-ink-3)", fontSize: 12.5 }}

@@ -502,6 +502,9 @@ describe("the badge", () => {
     expect(screen.queryByTestId("coding-agent-activity-subtitle")).toBeNull();
     fireEvent.click(el.querySelector("[aria-expanded]")!);
     expect(screen.getByTestId("coding-agent-activity-subtitle").textContent).toBe("So nobody types a password");
+    // Marking its words does not close the card.
+    fireEvent.click(screen.getByTestId("coding-agent-activity-subtitle"));
+    expect(screen.queryByTestId("coding-agent-activity-subtitle")).not.toBeNull();
   });
 
   it("names the work, the project and how long it has been going", () => {

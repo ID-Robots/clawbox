@@ -91,6 +91,12 @@ describe("a title and a subtitle that were given", () => {
     expect(renamed.run.subtitle).toBeUndefined();
   });
 
+  it("are never the same line twice: a continuation's own subtitle that only repeats the title it keeps is left out", async () => {
+    const { continuedWorkName } = await import("@/lib/coding-work-name");
+    expect(continuedWorkName({ subtitle: NAMED.title }, NAMED)).toEqual({ title: NAMED.title });
+    expect(continuedWorkName({ subtitle: "And the logout" }, NAMED)).toEqual({ title: NAMED.title, subtitle: "And the logout" });
+  });
+
   it("wait in the queue with the run, and are on the start before there is a record", async () => {
     fs.rmSync(flag);
     const first = await start({ directory: "beta" });
@@ -149,12 +155,19 @@ describe("a run nobody named", () => {
     script("Title: Login remembers you\nSubtitle: So nobody types a password\n\nIt already did; nothing to change.");
     const done = await ended((await start()).run.id);
     expect(done).toMatchObject({ title: "Login remembers you", summary: "It already did; nothing to change." });
+    expect(done.nameAsked).toBeUndefined();
   });
 
   it("keeps a subtitle it was given when it says its own", async () => {
     script("Title: Login remembers you\nSubtitle: Something else\n\nOn it.", "All done.");
     const done = await ended((await start({ subtitle: "So nobody types a password" })).run.id);
     expect(done).toMatchObject({ title: "Login remembers you", subtitle: "So nobody types a password" });
+  });
+
+  it("keeps a title in its result that is not the one it named itself with", async () => {
+    script("Title: Login remembers you\n\nOn it.", "Title: Ten ways to tie a knot\n\nTake a rope.");
+    const done = await ended((await start()).run.id);
+    expect(done).toMatchObject({ title: "Login remembers you", summary: "Title: Ten ways to tie a knot\n\nTake a rope." });
   });
 
   it("is not named by a title it writes later: that one is its work, and stays in its result", async () => {

@@ -155,12 +155,12 @@ describe("listing the approvals", () => {
 
   it("says what the run of each question is called, for an app that has no list of runs (TASK-4089)", async () => {
     const entry = { key: "review:x", kind: "merge", reason: "reviewClean", params: {}, teamId: null, taskId: null, projectId: null, ask: "Merge it?", unblocks: "", askedBy: "box", choices: [{ id: "leave", label: "Leave it" }], freeText: false, status: "open", createdAt: 1, closedAt: null, closedReason: null, answer: null, outcome: null, effect: "reviewLoop" };
-    fs.writeFileSync(path.join(session.root, "data", "coding-decisions.json"), JSON.stringify([{ ...entry, id: "dec-open0001", runId: "run-named001" }, { ...entry, id: "dec-open0002", key: "review:y", runId: "run-older001" }, { ...entry, id: "dec-open0003", key: "review:z", runId: "run-gone0001" }]));
-    const runs: Record<string, unknown> = { "run-named001": { title: "Login remembers you", subtitle: "Nobody types a password", task: "TASK-1" }, "run-older001": { task: "TASK-2, repo acme/shop\nFix the login page" } };
+    fs.writeFileSync(path.join(session.root, "data", "coding-decisions.json"), JSON.stringify([{ ...entry, id: "dec-open0001", runId: "run-named001" }, { ...entry, id: "dec-open0002", key: "review:y", runId: "run-older001" }, { ...entry, id: "dec-open0003", key: "review:z", runId: "run-gone0001" }, { ...entry, id: "dec-open0004", key: "review:w", runId: "run-onlyids1" }]));
+    const runs: Record<string, unknown> = { "run-named001": { title: "Login remembers you", subtitle: "Nobody types a password", task: "TASK-1" }, "run-older001": { task: "TASK-2, repo acme/shop\nFix the login page" }, "run-onlyids1": { task: "TASK-2, repo acme/shop" } };
     vi.mocked((await import("@/lib/coding-agent")).getRun).mockImplementation((id) => (runs[id] ?? null) as never);
     const body = await (await get("?approvals=1", "cookie")).json();
-    expect(body.decisions).toHaveLength(3);
-    expect(body.names).toEqual({ "run-named001": { title: "Login remembers you", subtitle: "Nobody types a password" }, "run-older001": { title: "Fix the login page" } });
+    expect(body.decisions).toHaveLength(4);
+    expect(body.names).toEqual({ "run-named001": { title: "Login remembers you", subtitle: "Nobody types a password" }, "run-older001": { title: "Fix the login page" }, "run-onlyids1": { title: "" } });
   });
 
   it("calls a check's question by the run it checks, never by the box's instructions (TASK-4089)", async () => {

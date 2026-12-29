@@ -61,7 +61,9 @@ const REFS = [
   "\\b(?:[Tt]ip(?=\\s+(?:[0-9]*[a-f]|[0-9]+\\s+or\\s+newer))|[Cc]ommit|[Ss]ha|SHA)\\s+[0-9a-f]{7,40}\\b(?:\\s+or\\s+newer)?",
   "(?<![\\w#-])(?=[0-9]*[a-f])(?=[a-f]*[0-9])[0-9a-f]{7,40}(?![\\w-])",
 ].join("|");
-const ONE_REF = new RegExp(REFS), EVERY_REF = new RegExp(REFS, "g"), LAST_REF = new RegExp(`(?:${REFS})[^\\p{L}\\p{N}]*$`, "u");
+const ONE_REF = new RegExp(REFS), EVERY_REF = new RegExp(REFS, "g");
+/** The word that led to a reference (held by \ufffc) which closed the line. */
+const LED_TO_LAST = /\s(?:on|in|for|of|to|from|at|with|and|by|onto|into|against)[\s"'“„([#]*\ufffc[^\p{L}\p{N}]*$/iu;
 /** Another tracker's key (`ABC-123: …`), only where it opens a BRIEF's line: anywhere else it may be `UTF-16`, and in a title somebody wrote `GPT-5: …` is a word of it. */
 const OPENING_KEY = /^[[(]?(?!(?:UTF|ISO|SHA|RFC)-)[A-Z][A-Z0-9]{1,9}-\d+[\])]?\s*(?:[:,–—|]|-\s)\s*/;
 
@@ -79,8 +81,8 @@ function withoutRefs(line: string, brief = false): string {
     .replace(/\s+([,;:.!?])/g, "$1")
     .replace(/[,;:](?=[,;:.])|(?<!\.)\.(?=\.(?!\.))/g, "")
     .replace(/^[\s,;:.|/&+–—-]+|[\s,;:|/&+–—-]+$/g, "");
-  // The word that led to one, only where one closed the line: "Let people sign in" keeps its own.
-  return (LAST_REF.test(bare) ? kept.replace(/\s+(?:on|in|for|of|to|from|at|with|and|by|onto|into|against)\.?$/i, "") : kept).trim();
+  // That word goes too, and only it: "Let people sign in; TASK-12" keeps its own.
+  return (LED_TO_LAST.test(bare.replace(EVERY_REF, "\ufffc")) ? kept.replace(/ (?:on|in|for|of|to|from|at|with|and|by|onto|into|against)\.?$/i, "") : kept).trim();
 }
 
 /** Text without the marks that turn its direction, which would show it reordered. */
