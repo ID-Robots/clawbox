@@ -41,6 +41,16 @@ export const IDLE_CALL: CallState = Object.freeze({
 
 /** How long a call may take to connect before it is given up. */
 export const CALL_CONNECT_TIMEOUT_MS = 20_000;
+/**
+ * On Automatic a live call that fails for a passing reason is tried again,
+ * every second and up to ten seconds after the press. A try still waiting at
+ * fifteen is given up, so that the simple call has its turn within the limit above.
+ */
+export const CALL_LIVE_AGAIN_EVERY_MS = 1_000;
+export const CALL_LIVE_AGAIN_MS = 10_000;
+export const CALL_LIVE_GIVE_UP_MS = 15_000;
+/** A try that began late, after a slow answer about the microphone, still gets this long. */
+export const CALL_LIVE_LEAST_MS = 5_000;
 /** The gateway ends a realtime voice session after 30 minutes; the page stops at the same mark. */
 export const CALL_MAX_MS = 30 * 60_000;
 /** The longest a goodbye may hold up the end the owner asked for. The box waits for the page's word a little longer (`CALL_END_WAIT_MS`). */

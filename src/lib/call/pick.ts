@@ -66,6 +66,17 @@ export function liveStateFromCatalog(catalog: unknown): Extract<CallLiveState, "
   return models.includes(CALL_LIVE_MODEL) ? "ready" : "no_chatgpt";
 }
 
+/** Why Automatic cannot place a live call although this box supports them. The words go into the server's log as they are. */
+export const CALL_LIVE_MISSING = [
+  "no_chatgpt", "cloud_ai_locked", "gateway_refused", // for good, until something here changes
+  "gateway_pending", "gateway_unreachable", "gateway_unavailable", "sign_in_loading", // may be over in a moment
+  "no_answer", "connection", // seen by the page alone: the box did not say, or the live call did not connect
+] as const;
+export type CallLiveMissing = (typeof CALL_LIVE_MISSING)[number];
+/** Worth asking the box again in a moment. */
+export const liveMayReturn = (missing: CallLiveMissing | undefined): boolean =>
+  missing !== undefined && missing !== "no_chatgpt" && missing !== "cloud_ai_locked" && missing !== "gateway_refused";
+
 /** The answer of `GET /setup-api/call/readiness`. */
 export interface CallReadiness {
   engine: CallEngineId | null;
@@ -78,6 +89,8 @@ export interface CallReadiness {
   available: { "openclaw-live": boolean; simple: boolean };
   /** Whether live calls can exist here at all: OpenClaw only. */
   liveSupported: boolean;
+  /** Automatic only, and only while live calls are supported here and not ready. */
+  liveMissing?: CallLiveMissing;
   /** The assistant's own name, or null when it has none. */
   assistantName: string | null;
   /** Hermes: how often the conversation has been cleared (`transcriptClears`), for the turns of a call placed now. */
