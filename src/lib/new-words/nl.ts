@@ -624,7 +624,7 @@ export const nl: Record<string, string> = {
   "primeRadiant.rating.why.stated": "met de hand ingevoerd",
   "primeRadiant.rating.why.derived": "afgeleid van andere pagina's",
   "primeRadiant.rating.why.none": "geen bron",
-  "primeRadiant.rating.why.recent": "recent",
+  "primeRadiant.rating.why.recent": "minder dan een half jaar oud",
   "primeRadiant.rating.why.aging": "meer dan een half jaar oud",
   "primeRadiant.rating.why.old": "meer dan drie jaar oud",
   "primeRadiant.rating.why.past": "niet meer actueel",
