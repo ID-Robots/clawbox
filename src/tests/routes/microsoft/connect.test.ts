@@ -331,6 +331,10 @@ describe("only the owner", () => {
     h.harness = "openclaw";
     box.people([]);
     expect((await use("mail_search", {}, "")).status).toBe(200);
+    expect((await use("mail_search", {}, box.named("agent:main:main"))).status).toBe(200);
+    // Somebody in a channel who is not the owner, as the plugin names them; without the box's mark it is only a word.
+    expect(await use("mail_search", {}, box.named("guest"))).toMatchObject({ status: 403, body: { code: "owner_only" } });
+    expect((await use("mail_search", {}, "guest")).status).toBe(200);
   });
 });
 

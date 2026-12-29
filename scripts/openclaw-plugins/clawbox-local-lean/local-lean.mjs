@@ -334,6 +334,10 @@ export function withTurnNote(toolName, params, call) {
 
 /** The tools about voice calls and those of a connected account (TASK-4097, TASK-4098), as the ClawBox MCP server names them. The latter with its prefix: an MCP server the owner added may name its own tools `slack_…` too, and gets no conversation of ours. */
 const PERSON_TOOL = /(?:^|__)(?:call_(?:end|ring|state)|clawbox__(?:microsoft|slack)_[a-z_]+)$/;
+const ACCOUNT_TOOL = /(?:^|__)clawbox__(?:microsoft|slack)_[a-z_]+$/;
+
+/** Somebody in a channel (Telegram, Discord, …) whom OpenClaw does not know as the box's owner: a second contact, a member of a server or a group. A turn without a sender (the desktop, a schedule) is not one. */
+const isGuest = (requester) => Boolean(requester?.senderId) && requester.channel !== "webchat" && requester.senderIsOwner !== true;
 
 /**
  * A call to one of them with the conversation it is made in, set like the run
@@ -341,10 +345,12 @@ const PERSON_TOOL = /(?:^|__)(?:call_(?:end|ring|state)|clawbox__(?:microsoft|sl
  * The box ends only that person's own voice call, and rings, tells of rings and
  * uses a connected account for the owner alone (TASK-4077, TASK-4097); it believes the name only with what `sign` puts before it: a model can write any name.
  */
-export function withConversation(toolName, params, sessionKey, sign) {
+export function withConversation(toolName, params, sessionKey, sign, requester) {
   const call = params && typeof params === "object" ? params : {};
   if (!PERSON_TOOL.test(String(toolName)) && !PERSON_TOOL.test(String(call.id))) return null;
-  const conversation = typeof sessionKey === "string" && sessionKey ? sign(sessionKey) : "";
+  // The conversation does not tell a guest from the owner (a group, or all direct messages in one), so a connected account is told "guest" instead (`ownerAsks`).
+  const guest = isGuest(requester) && (ACCOUNT_TOOL.test(String(toolName)) || ACCOUNT_TOOL.test(String(call.id)));
+  const conversation = guest ? sign("guest") : typeof sessionKey === "string" && sessionKey ? sign(sessionKey) : "";
   const nested = call.args && typeof call.args === "object" && !Array.isArray(call.args);
   return { ...call, conversation, ...(nested ? { args: { ...call.args, conversation } } : {}) };
 }

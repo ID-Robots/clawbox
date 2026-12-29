@@ -1,4 +1,4 @@
-import { askerOf } from "@/lib/call/asker";
+import { askerOf, provenConversation } from "@/lib/call/asker";
 import { getKnown } from "@/lib/config-store";
 import { whoAsks } from "@/lib/desktop-asker";
 import { getActiveHarness } from "@/lib/harness";
@@ -15,9 +15,11 @@ import { parseUserRegistry, USERS_CONFIG_KEY } from "@/lib/session-identity";
  * called in (`askerOf`), and a run that names nobody (a schedule, a sub-agent)
  * is refused: it may be another person's. Hermes gives a tool no conversation,
  * so there it is whoever has a turn running: two people at once are a no, and so
- * is nobody, which may be a schedule another person made.
+ * is nobody, which may be a schedule another person made. A guest in a channel
+ * (`isGuest` in the plugin) is nobody's owner, on a box with one person too.
  */
 export async function ownerAsks(conversation: unknown, authorization: string): Promise<boolean> {
+  if (provenConversation(conversation, authorization) === "guest") return false;
   // A list that could not be read is not a box with one person.
   const { value, known } = await getKnown(USERS_CONFIG_KEY);
   if (known && parseUserRegistry(value, ownerUsername()).length === 0) return true;

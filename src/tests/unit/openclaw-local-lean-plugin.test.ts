@@ -370,6 +370,16 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
     for (const toolName of ["clawbox__call_ring", "clawbox__call_state", "clawbox__microsoft_mail_search", "clawbox__microsoft_event_add", "clawbox__slack_search", "clawbox__slack_post"]) {
       expect(await handlers.before_tool_call({ toolName, params: { topic: "backup", conversation: "agent:main:main" } }, asker)).toEqual({ params: { topic: "backup", conversation } });
     }
+    // Somebody in a channel who is not the owner is named as such to a connected account, whatever the conversation is called.
+    const mark = (name: string) => `${crypto.createHmac("sha256", "assistant").update(`call_end ${name}`).digest("hex")} ${name}`;
+    const by = (toolName: string, requester: object) => handlers.before_tool_call({ toolName, params: {} }, { ...asker, requester });
+    for (const requester of [{ channel: "telegram", senderId: "7", senderIsOwner: false }, { channel: "discord", senderId: "8" }]) {
+      expect(await by("clawbox__microsoft_mail_search", requester)).toEqual({ params: { conversation: mark("guest") } });
+      expect(await by("clawbox__call_end", requester)).toEqual({ params: { conversation } });
+    }
+    for (const requester of [{ channel: "telegram", senderId: "6", senderIsOwner: true }, { channel: "webchat", senderId: "x" }, { channel: "telegram" }]) {
+      expect(await by("clawbox__slack_post", requester)).toEqual({ params: { conversation } });
+    }
     // Tools of another MCP server the owner added keep their own parameters, whatever they are called.
     for (const toolName of ["slack__slack_post_message", "slack__slack_search", "office__microsoft_mail_search"]) {
       expect(await handlers.before_tool_call({ toolName, params: { text: "hi" } }, asker), toolName).toBeUndefined();
