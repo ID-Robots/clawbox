@@ -21,7 +21,7 @@ import { listed, Refusal, title, until, windowElement } from "@/lib/desktop-hand
 import { radiantView, type RadiantView } from "@/lib/radiant-window";
 import { unsavedIn } from "@/lib/unsaved-work";
 
-/** All that one command waits for: the box gives the page 9 s (ANSWER_WAIT_MS in desktop-line.ts). */
+/** All that one command waits for, the window's coming up included: the box gives the page 9 s (ANSWER_WAIT_MS in desktop-line.ts). */
 const PATIENCE_MS = 7_000;
 /** A flight over the map takes 0.65 s, and the whole graph about as long to come into view (view.ts). */
 const FLIGHT_MS = 1_500;
@@ -90,9 +90,7 @@ function pick(said: string, pages: readonly RadiantPage[]): number {
 
 /** The window's own functions, one command long. */
 class Radiant {
-  private readonly end = Date.now() + PATIENCE_MS;
-
-  constructor(readonly id: string) {}
+  constructor(readonly id: string, private readonly end: number) {}
 
   get view(): RadiantView {
     const view = radiantView(this.id);
@@ -106,8 +104,12 @@ class Radiant {
     return map;
   }
 
+  private get left(): number {
+    return Math.max(0, this.end - Date.now());
+  }
+
   wait(check: () => boolean, most = Infinity): Promise<boolean> {
-    return until(check, Math.max(0, Math.min(most, this.end - Date.now())));
+    return until(check, Math.min(most, this.left));
   }
 
   shown(testId: string): HTMLElement | null {
@@ -178,7 +180,13 @@ class Radiant {
 
   /** The path of the page meant, whichever tab is on screen. */
   async pathOf(said: string): Promise<string> {
-    const find = async (words: string) => { const pages = await this.view.find(words); return pages[pick(said, pages)]?.path; };
+    const find = async (words: string) => {
+      const signal = AbortSignal.timeout(this.left);
+      const pages = await this.view.find(words, signal).catch((err: unknown) => {
+        throw signal.aborted ? new Refusal("not_possible", "The wiki did not say in time which pages it has, so nothing was opened. Ask again in a moment.") : err;
+      });
+      return pages[pick(said, pages)]?.path;
+    };
     // The box looks for the words as they are written; a comma or a dash more, and one long word of them finds more.
     const longest = plain(said).split(" ").sort((a, b) => b.length - a.length)[0];
     const path = await find(said) ?? (longest ? await find(longest) : undefined);
@@ -355,7 +363,8 @@ export async function actInRadiant({ action, target }: DesktopCommand, show: () 
   if (action === "map_hide_domain") need("which domain");
   if (action === "map_colour" && target !== "domain" && target !== "community") throw new Refusal("bad_request", "Say domain or community.");
 
-  const at = new Radiant(await show());
+  const end = Date.now() + PATIENCE_MS;
+  const at = new Radiant(await show(), end);
   await at.ready();
   let first = "";
   /** A change React draws, on the map. */
@@ -411,7 +420,7 @@ export async function actInRadiant({ action, target }: DesktopCommand, show: () 
     }
     case "refresh":
       at.view.refresh();
-      first = "The window reads the wiki again.";
+      first = "The window is reading the wiki again, so this may still change.";
       break;
     case "map_select":
       await selectOnMap(at, target!);

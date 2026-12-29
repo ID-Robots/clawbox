@@ -22,7 +22,7 @@ export interface RadiantView {
   showHistory: () => void;
   back: () => void;
   /** The pages whose title or path holds these words: the Pages list's own question. */
-  find: (words: string) => Promise<RadiantPage[]>;
+  find: (words: string, signal: AbortSignal) => Promise<RadiantPage[]>;
   /** The Search tab's box and its last search. */
   asked: Asked;
   ask: (asked: Asked) => void;

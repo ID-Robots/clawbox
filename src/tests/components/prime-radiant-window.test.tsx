@@ -6,6 +6,7 @@ import { keepMap } from "@/components/prime-radiant-map/model";
 import { MapView } from "@/components/prime-radiant-map/view";
 import { RADIANT_ACTIONS, RADIANT_TABS, readCommand, type RadiantLook } from "@/lib/desktop-command";
 import { runDesktopCommand, type DeskControls } from "@/lib/desktop-hands";
+import { ANSWER_WAIT_MS } from "@/lib/desktop-line";
 import { I18nProvider } from "@/lib/i18n";
 
 /**
@@ -382,6 +383,18 @@ describe("pages and the search, from the assistant", () => {
     expect((await look()).page?.path).toBe("concepts/acme-returns.md");
   });
 
+  it("gives up on a wiki that does not answer before the box gives up on the page", async () => {
+    desktop();
+    await did("open_tab", "home");
+    const answers = fetch;
+    vi.stubGlobal("fetch", (input: unknown, init?: RequestInit) => (String(input).includes("/pages?q=")
+      ? new Promise((_, reject) => { init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)); })
+      : answers(input as string, init)));
+    const began = Date.now();
+    expect(await refused("open_page", "Support hours")).toMatchObject({ code: "not_possible", message: expect.stringContaining("did not say in time") });
+    expect(Date.now() - began).toBeLessThan(ANSWER_WAIT_MS);
+  });
+
   it("runs a search in the window and tells what it found, or why it could not", async () => {
     desktop();
     expect(await did("search", "what does a widget cost")).toBe('Prime Radiant shows the search for "what does a widget cost": 1 result, "Widget pricing" (concepts/widget-pricing.md).');
@@ -400,7 +413,7 @@ describe("pages and the search, from the assistant", () => {
     expect(screen.getAllByTestId("prime-radiant-page-row")).toHaveLength(2);
     expect(await refused("filter", "domain=marketing")).toMatchObject({ code: "bad_request", message: expect.stringContaining("acme-sales and acme-support") });
     expect(await did("filter")).toBe("Prime Radiant shows the Pages tab: 6 pages.");
-    expect(await did("refresh")).toMatch(/^The window reads the wiki again\./);
+    expect(await did("refresh")).toMatch(/^The window is reading the wiki again/);
   });
 });
 
