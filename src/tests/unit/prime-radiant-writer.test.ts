@@ -371,6 +371,7 @@ describe("buildPage", () => {
     for (const fm of [
       frontmatter({ sources: ["~/a.md"], verified: { at: "2026-01-01T00:00:00Z", by: "owner" } }),
       frontmatter({ sources: ["~/a.md"], claims: [claim("sales/x/y", "t", { verified: { at: "2026-01-01T00:00:00Z", by: "owner" } })] }),
+      frontmatter({ sources: ["~/a.md"], claims: [claim("sales/x/y", "t", { status: "verified" })] }),
     ]) {
       const c = ctx({ pagesBySource: new Map([["~/a.md", { path: "concepts/x.md", frontmatter: fm }]]) });
       expect(buildPage(draft(), "~/a.md", c)).toEqual({ ok: false, reason: "verified-page", path: "concepts/x.md" });

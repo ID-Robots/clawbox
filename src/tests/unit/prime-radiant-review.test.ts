@@ -119,6 +119,30 @@ describe("review store", () => {
     expect(full.at(-1)!.note).toMatch(/^2 older lines are not listed here/);
   });
 
+  it("a person's dismissal under an older key answers once, and is the key's from then on", () => {
+    const raise = (key: string, note: string, extra: object = {}) => addReviewItem(vault, { kind: "lint", pages: ["concepts/pricing.md"], evidence: [{ kind: "lint", note }], dedupeKey: key, ...extra });
+    const settle = (key: string, by: "owner" | "auto") => {
+      const { item } = raise(key, key);
+      settleReviewItem(vault, item.id, "resolved", { action: "dismiss", by });
+      return item.id;
+    };
+    const asked = { keepDismissed: (d: { evidence: { note?: string }[] }) => d.evidence.some((e) => e.note === "tonight"), dismissedAs: (d: { pages: string[] }) => d.pages[0] === "concepts/pricing.md" };
+    // One a pass closed is nobody's answer.
+    settle("old:0", "auto");
+    const other = raise("other", "tonight", asked);
+    expect(other).toMatchObject({ created: true });
+    settleReviewItem(vault, other.item.id, "resolved", { action: "dismiss", by: "auto" });
+
+    const olds = [settle("old:1", "owner"), settle("old:2", "owner")];
+    const first = raise("k", "tonight", asked);
+    expect(first).toMatchObject({ created: false, dismissed: true });
+    expect(olds).toContain(first.item.id);
+    expect(getReviewItem(vault, first.item.id)).toMatchObject({ status: "resolved", resolution: { by: "owner" }, evidence: [{ note: "tonight" }, { note: expect.stringMatching(/^old:/) }] });
+    expect(raise("k", "tonight", asked)).toMatchObject({ dismissed: true, item: { id: first.item.id } });
+    // Something it never said: the other old dismissal does not answer for it.
+    expect(raise("k", "tomorrow", { ...asked, keepDismissed: () => false })).toMatchObject({ created: true });
+  });
+
   it("reads a hand-raised item strictly", () => {
     expect(() => createReviewItem({ kind: "nonsense", claimId: PRICE_A.id }, { by: "owner" })).toThrow(ReviewError);
     expect(() => createReviewItem({ claimId: "Bad Id" }, { by: "owner" })).toThrow(ReviewError);
@@ -366,6 +390,10 @@ describe("verified gate", () => {
     expect(judgeTouch("p.md", beside, grown)).toMatchObject({ claims: [], added: ["A blue widget costs 15 EUR.", "Orders over 100 units ship free."], removed: [PRICE_B.text] });
     expect(judgeTouch("p.md", verifiedPage, verifiedPage.replace("sells widgets", "sells gadgets"))).toMatchObject({ claims: [] });
     expect(judgeTouch("p.md", verifiedPage, null)).toMatchObject({ deleted: true, claims: [{ claimId: PRICE_A.id, after: null }] });
+    // `status: verified` with no stamp, a person's hand edit, counts as much.
+    const byHand = pageText({ claims: [claim(PRICE_A.id, PRICE_A.text, { status: "verified" }), PRICE_B] });
+    expect(judgeTouch("p.md", byHand, pageText({ claims: [] }))).toMatchObject({ claims: [{ claimId: PRICE_A.id, before: PRICE_A.text, after: null }], removed: [PRICE_B.text] });
+    expect(judgeTouch("p.md", byHand, null)).toMatchObject({ deleted: true, claims: [{ claimId: PRICE_A.id }], removed: [PRICE_B.text] });
   });
 
   it("compares a branch with main: bookkeeping-only is clean, a verified edit is caught", async () => {

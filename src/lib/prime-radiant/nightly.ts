@@ -445,13 +445,20 @@ interface AskContext {
 
 /**
  * Raise `item`, or bring the one already waiting for its page and reason up
- * to date (`old`: one waiting under a key that named a night's branch, as
- * they all once did). One a person dismissed stays dismissed unless the night
- * has another answer, or a document brings something it did not say. True when
- * a new item was raised.
+ * to date (`old`: one raised under a key that named a night's branch, as they
+ * all once were). One a person dismissed stays dismissed unless the night has
+ * another answer, or a document brings something it did not say. One dismissed
+ * under an old key did not list all a night wrote, so there the rule, or the
+ * documents and answers it named, is the problem: it answers the first night,
+ * takes what that one wrote, and is held to it from then on. True when a new
+ * item was raised.
  */
-function ask(ctx: AskContext, item: Omit<NewReviewItem, "runId" | "evidence"> & { evidence: ReviewEvidence[] }, old: (waiting: ReviewItem) => boolean): boolean {
+function ask(ctx: AskContext, item: Omit<NewReviewItem, "runId" | "evidence"> & { evidence: ReviewEvidence[] }, old: (earlier: ReviewItem) => boolean): boolean {
   const reads = (a = "", b = "") => claimTextKey(a) === claimTextKey(b);
+  const asOld = (w: ReviewItem) => w.pages.length === 1 && w.pages[0] === item.pages?.[0] && w.claimId === (item.claimId ?? null) && old(w);
+  const answersIn = (d: ReviewItem) => (item.candidates ?? []).every((c) => d.candidates.some((x) => reads(x.text, c.text)));
+  // Only the item about a whole verified page named its documents; the others named the rule, or the claim and its answers.
+  const documentsIn = (d: ReviewItem) => item.kind === "lint" || !!item.claimId || item.evidence.every((e) => e.kind !== "source-changed" || d.evidence.some((x) => x.kind === e.kind && x.source === e.source));
   // A document it named, and each fact from it; which commit holds the text is another one every time.
   const saidIn = (d: ReviewItem) => (line: ReviewEvidence) =>
     !line.source || d.evidence.some((e) => e.kind === line.kind && e.source === line.source && (!line.kind.startsWith("nightly-") || reads(e.note, line.note)));
@@ -460,9 +467,10 @@ function ask(ctx: AskContext, item: Omit<NewReviewItem, "runId" | "evidence"> & 
     {
       ...item,
       runId: ctx.runId,
-      waitingAs: (w) => w.pages.length === 1 && w.pages[0] === item.pages?.[0] && w.claimId === (item.claimId ?? null) && old(w),
+      waitingAs: asOld,
       carry: (line) => !!line.source && (line.kind === "lint" || line.kind === "gate" ? ctx.held.has(line.source) : true),
-      keepDismissed: (d) => item.evidence.every(saidIn(d)) && (item.candidates ?? []).every((c) => d.candidates.some((x) => reads(x.text, c.text))),
+      keepDismissed: (d) => item.evidence.every(saidIn(d)) && answersIn(d),
+      dismissedAs: (d) => asOld(d) && answersIn(d) && documentsIn(d),
     },
     ctx.at,
   ).created;

@@ -17,7 +17,8 @@
  * before (`legacyKeys`) still finds the item waiting under it. With
  * `keepDismissed`, a question a person dismissed is not asked again while its
  * candidates read as they did then (or while the caller's own test says it is
- * the same one). With `carry`, the item waiting is brought up to date.
+ * the same one); `dismissedAs` finds one dismissed under an older key. With
+ * `carry`, the item waiting is brought up to date.
  *
  * Reads never create the database (`stateDbExists` first).
  *
@@ -119,6 +120,12 @@ export interface NewReviewItem {
   carry?: (line: ReviewEvidence) => boolean;
   /** Answer, never re-raise, a question a person dismissed under the key while its candidates read the same — or while this says it is the same. */
   keepDismissed?: boolean | ((dismissed: ReviewItem) => boolean);
+  /**
+   * A person's dismissal of this question under some other, older key. It
+   * answers once, while nothing was ever stored under the key; it is the
+   * key's from then on, with this item's evidence beside its own.
+   */
+  dismissedAs?: (dismissed: ReviewItem) => boolean;
   runId?: string | null;
 }
 
@@ -267,28 +274,36 @@ function joinEvidence(fresh: readonly ReviewEvidence[], old: readonly ReviewEvid
 const candidateTexts = (list: readonly ReviewCandidate[]) => JSON.stringify(list.map((c) => claimTextKey(c.text)).sort());
 
 /**
- * A person's dismissal of the same question (`same`; by default one with the
- * same candidate texts): not one a pass made (`auto`), nor one closed because a claim was retired or
- * removed — the claims of such a question are gone, a new one is new.
+ * Whether a person dismissed it: not a pass (`auto`), nor because a claim was
+ * retired or removed — the claims of such a question are gone, a new one is new.
  */
+function personDismissed({ resolution: r }: ReviewItem): boolean {
+  return !!r && r.action === "dismiss" && r.by !== "auto" && !r.retired?.length && !r.removed?.length;
+}
+
+/** A person's dismissal of the same question (`same`; by default one with the same candidate texts). */
 function findDismissed(db: DatabaseSync, keys: readonly string[], same: (dismissed: ReviewItem) => boolean): ReviewItem | null {
   const stmt = db.prepare(`SELECT ${COLUMNS} FROM review_items WHERE dedupe_key = ? AND status = 'resolved' ORDER BY resolved_at DESC`);
   for (const key of keys) {
-    for (const item of (stmt.all(key) as unknown as Row[]).map(fromRow)) {
-      const r = item.resolution;
-      if (!r || r.action !== "dismiss" || r.by === "auto" || (r.retired?.length ?? 0) > 0 || (r.removed?.length ?? 0) > 0) continue;
-      if (same(item)) return item;
-    }
+    const found = (stmt.all(key) as unknown as Row[]).map(fromRow).find((item) => personDismissed(item) && same(item));
+    if (found) return found;
   }
   return null;
 }
 
+/** {@link NewReviewItem.dismissedAs}: the newest such dismissal, unless the key has an item of its own already. */
+function findDismissedAs(db: DatabaseSync, key: string, kind: ReviewKind, same: (dismissed: ReviewItem) => boolean): ReviewItem | null {
+  if (db.prepare("SELECT 1 FROM review_items WHERE dedupe_key = ? LIMIT 1").get(key)) return null;
+  const rows = db.prepare(`SELECT ${COLUMNS} FROM review_items WHERE kind = ? AND status = 'resolved' ORDER BY resolved_at DESC, id`).all(kind) as unknown as Row[];
+  return rows.map(fromRow).find((item) => personDismissed(item) && same(item)) ?? null;
+}
+
 /**
  * Add an item, or answer the one already waiting under the same dedupe key
- * (`created: false`), or — with `keepDismissed` — the dismissal that already
- * answered it (`dismissed: true`). With `carry` the item waiting is brought
- * up to date first. Everything is cleaned here, so every
- * caller (the nightly pass, the POST route) stores the same shape.
+ * (`created: false`), or — with `keepDismissed` or `dismissedAs` — the
+ * dismissal that already answered it (`dismissed: true`). With `carry` the
+ * item waiting is brought up to date first. Everything is cleaned here, so
+ * every caller (the nightly pass, the POST route) stores the same shape.
  */
 export function addReviewItem(
   vault: string,
@@ -312,6 +327,12 @@ export function addReviewItem(
         const same = typeof input.keepDismissed === "function" ? input.keepDismissed : (d: ReviewItem) => candidateTexts(d.candidates) === texts;
         const dismissed = findDismissed(db, keys, same);
         if (dismissed) return { item: dismissed, created: false, dismissed: true };
+      }
+      const earlier = input.dismissedAs ? findDismissedAs(db, key, input.kind, input.dismissedAs) : null;
+      if (earlier) {
+        earlier.evidence = joinEvidence(cleanEvidence(input.evidence), earlier.evidence);
+        db.prepare("UPDATE review_items SET evidence = ?, dedupe_key = ? WHERE id = ?").run(JSON.stringify(earlier.evidence), key, earlier.id);
+        return { item: earlier, created: false, dismissed: true };
       }
     }
     const item: ReviewItem = {

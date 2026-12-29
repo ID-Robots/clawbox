@@ -377,10 +377,15 @@ export function ownerVerified(claim: Pick<Claim, "verified" | "status">, page?: 
   return claim.status === "verified" || personsStamp(page?.verified);
 }
 
+/** Whether the claim itself is marked verified: a stamp, or `status: verified` with none (a person's hand edit). */
+export function claimVerified(claim: Pick<Claim, "verified" | "status">): boolean {
+  return !!claim.verified || claim.status === "verified";
+}
+
 /** True when the page itself or any claim on it carries a human verification. */
 export function hasVerification(fm: Pick<PageFrontmatter, "verified" | "claims">): boolean {
   if (fm.verified) return true;
-  return fm.claims.some((c) => !!c.verified);
+  return fm.claims.some(claimVerified);
 }
 
 /**
