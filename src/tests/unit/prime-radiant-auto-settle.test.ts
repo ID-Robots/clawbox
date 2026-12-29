@@ -433,6 +433,27 @@ describe("the proof", () => {
     expect(OTHER_SUBJECTS.filter(([a, b]) => proofOf(a, b, TWO_PAGES) !== null || proofOf(b, a, TWO_PAGES) !== null)).toEqual([]);
   });
 
+  it("finds the same wherever in the sentence that number stands, and still settles the value of the one thing", () => {
+    const named = ["apartment #", "warehouse #", "room 10#", "gate B1#", "contract 2024-1#", "customers over 6#", "children under 1# years", "orders over #00 EUR", "groups of #0 people", "the 201# van", "зала #"];
+    const places = ["The N for ID is V", "The N is V for ID", "The N of ID is V", "N, ID: V", "N (ID): V", "N: V for ID", "N: ID, V", "ID N: V", "For ID the N is V", "The N is V (ID)", "The N is ID", "N ID V"];
+    const text = (place: string, noun: string, value: string, id: string, since: string) => `${place.replace("N", noun).replace("V", value).replace("ID", id)}${since}.`;
+    const wrong: string[] = [];
+    let same = 0;
+    for (const place of places) {
+      for (const id of named) {
+        for (const [noun, value] of [["rent", "500 EUR"], ["discount", "10%"], ["warranty", "24 months"]]) {
+          const [one, two] = [id.replace("#", "2"), id.replace("#", "5")];
+          const dated = [text(place, noun, value, one, " since 2023"), text(place, noun, value, two, " since 2025")] as const;
+          const plain = [text(place, noun, value, one, ""), text(place, noun, value, two, "")] as const;
+          if (proofOf(...dated, TWO_PAGES) || proofOf(...plain, ["Globex service agreement draft", "Globex service agreement final"])) wrong.push(dated.join(" / "));
+          if (noun === "rent" && proofOf(dated[0], text(place, noun, "600 EUR", one, " since 2025"), TWO_PAGES)?.reason === "older-value") same += 1;
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(same).toBeGreaterThan(25);
+  });
+
   it("still reads one statement in two notations as the same", () => {
     expect(SAME_NOTATION.filter(([a, b]) => proofOf(a, b, TWO_PAGES)?.reason !== "same-fact" || proofOf(a, b, TWO_COPIES)?.reason !== "same-document")).toEqual([]);
   });
