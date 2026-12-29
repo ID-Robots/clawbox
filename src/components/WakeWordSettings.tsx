@@ -6,7 +6,7 @@ import { CALL_ERROR_TEXTS } from "@/components/CallParts";
 import { useWakeTrouble } from "@/components/WakeWord";
 import { claimCallLine, isCallLineTaken, watchCallLine } from "@/lib/call/call-state";
 import { toPcm, WAKE_CHUNK, WAKE_RATE } from "@/lib/call/wake-detector";
-import { micTrouble, readWakeWord, setWakePage, startWakeWorker, switchWakeWord, useWakePage, WAKE_ANSWER_MS, type WakeSaid } from "@/lib/call/wake-listen";
+import { micTrouble, PRESSES, readWakeWord, setWakePage, startWakeWorker, switchWakeWord, useWakePage, WAKE_ANSWER_MS, type WakeSaid } from "@/lib/call/wake-listen";
 import { openWakeMic } from "@/lib/call/wake-mic";
 import type { WakeCheck } from "@/lib/call/wake-check";
 import type { WakeSampleKind, WakeStatus } from "@/lib/call/wake-store";
@@ -35,8 +35,8 @@ async function send(query: string, method: string, body?: BodyInit): Promise<Wak
   return (await res.json()) as WakeStatus;
 }
 
-/** Record `count` pieces one after the other, so that each has the two seconds before it. Aborted, it keeps what is whole. */
-async function record(count: number, chunks: number, signal: AbortSignal, onPiece: (index: number) => void): Promise<ArrayBuffer[]> {
+/** Record `count` pieces one after the other, so that each has the two seconds before it. Aborted, it keeps what is whole. `onPress`: whether the browser wants a press on the page first. */
+async function record(count: number, chunks: number, signal: AbortSignal, onPress: (wanted: boolean) => void, onPiece: (index: number) => void): Promise<ArrayBuffer[]> {
   const stopped = new AbortController();
   const opening = openWakeMic(() => stopped.abort(), signal);
   const given = await Promise.race([opening, new Promise<null>((none) => signal.addEventListener("abort", () => none(null), { once: true }))]);
@@ -47,8 +47,15 @@ async function record(count: number, chunks: number, signal: AbortSignal, onPiec
   }
   const mic = given;
   const pieces: ArrayBuffer[] = [];
+  let { waiting } = mic;
+  const start = () => { void mic.resume().then(() => { if (waiting) onPress(waiting = false); }, () => {}); };
   try {
-    void mic.resume();
+    if (waiting) {
+      onPress(true);
+      for (const press of PRESSES) window.addEventListener(press, start);
+    }
+    // On a slow device the sound may start late, without a press.
+    start();
     await new Promise<void>((done) => {
       const heard: Float32Array[] = [];
       for (const one of [signal, stopped.signal]) {
@@ -66,6 +73,8 @@ async function record(count: number, chunks: number, signal: AbortSignal, onPiec
       };
     });
   } finally {
+    waiting = false;
+    for (const press of PRESSES) window.removeEventListener(press, start);
     // What the microphone had already sent is still delivered after the stop.
     mic.chunks.onmessage = null;
     mic.stop();
@@ -104,7 +113,7 @@ async function train(status: WakeStatus): Promise<boolean> {
   }
 }
 
-type Doing = { t: "ready" } | { t: "phrase"; at: number; of: number } | { t: "talk"; at: number } | null;
+type Doing = { t: "ready" } | { t: "press" } | { t: "phrase"; at: number; of: number } | { t: "talk"; at: number } | null;
 
 /**
  * Settings → Voice → Calls: the wake phrase, in this browser, and the owner's
@@ -119,11 +128,14 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
   const [doing, setDoing] = useState<Doing>(null);
   const [sure, setSure] = useState(false);
   const abort = useRef<AbortController | null>(null);
+  const changes = useRef(0);
 
   // Again when a training ends: the panel may have been opened in the middle of it.
   useEffect(() => {
     let gone = false;
-    readWakeWord().then((answer) => { if (!gone) setStatus(answer); }, () => {});
+    const before = changes.current;
+    // An answer from before a delete would show the recordings again.
+    readWakeWord().then((answer) => { if (!gone && changes.current === before) setStatus(answer); }, () => {});
     return () => { gone = true; };
   }, [training]);
   // Closed, a recording stops as with Stop. What is whole is still saved and learned from.
@@ -142,6 +154,7 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
   const change = async (work: (signal: AbortSignal) => Promise<WakeStatus | null>) => {
     const line = claimCallLine();
     if (!line) return;
+    changes.current += 1;
     abort.current = new AbortController();
     setSaid(null);
     setSure(false);
@@ -168,7 +181,7 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
     // Stopped before the microphone was asked for: it is not.
     if (!held || signal.aborted) return null;
     const chunks = kind === "phrase" ? PHRASE_CHUNKS : TALK_CHUNKS;
-    const recorded = await record(pieces, chunks, signal, (at) => setDoing(kind === "phrase" ? { t: "phrase", at: at + 1, of: pieces } : { t: "talk", at: at + 1 }));
+    const recorded = await record(pieces, chunks, signal, (wanted) => setDoing({ t: wanted ? "press" : "ready" }), (at) => setDoing(kind === "phrase" ? { t: "phrase", at: at + 1, of: pieces } : { t: "talk", at: at + 1 }));
     // From here on there is nothing left to stop.
     if (recorded.length) setWakePage({ training: true });
     let latest: WakeStatus | null = null;
@@ -182,6 +195,7 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
   const busy = insecure || held;
   const doingText = training || !doing ? tr("call.wake.training", "Learning your voice…") : (
     doing.t === "ready" ? tr("call.wake.ready", "Get ready…")
+      : doing.t === "press" ? tr("call.wake.pressRecord", "Click anywhere to start the recording")
       : doing.t === "phrase" ? tr("call.wake.say", "Say “{phrase}” now ({at} of {of})", { phrase, at: doing.at, of: doing.of })
         : tr("call.wake.talk", "Talk about anything, without the phrase ({at} of {of})", { at: doing.at, of: TALKS }));
   const phrases = count("phrase");

@@ -87,7 +87,7 @@ export function micTrouble(err: unknown): Extract<WakeListening, "denied" | "no_
 const LOAD_MS = 3 * 60_000;
 
 /** What lets sound through: with a finger it is the lifting that counts. */
-const PRESSES = ["pointerdown", "pointerup", "keydown"] as const;
+export const PRESSES = ["pointerdown", "pointerup", "keydown"] as const;
 
 /** From the models to the phrase, or to `signal`. The microphone is the last thing opened and the first closed. */
 async function listenOnce(signal: AbortSignal, heard: (sound: WakeHeard) => void): Promise<void> {

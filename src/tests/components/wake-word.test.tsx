@@ -667,6 +667,55 @@ describe("Settings → Voice → Calls → the wake phrase", () => {
     expect(asked.some((one) => one.method === "POST")).toBe(false);
   });
 
+  it("asks for a press before a recording too, where the browser wants one, and only then", async () => {
+    waiting = true;
+    render(<CallSettings />);
+    fireEvent.click(await screen.findByTestId("wake-word-record"));
+    await waitFor(() => expect(screen.getByTestId("wake-word-doing").textContent).toBe("Click anywhere to start the recording"));
+    fireEvent.pointerDown(document.body);
+    await waitFor(() => expect(screen.getByTestId("wake-word-doing").textContent).toBe("Get ready…"));
+    act(() => { for (let i = 0; i < 26; i += 1) wakeMics[0].chunks.onmessage!({ data: new Float32Array(WAKE_CHUNK) }); });
+    // One in the middle of it changes nothing.
+    fireEvent.pointerDown(document.body);
+    await act(async () => {});
+    expect(screen.getByTestId("wake-word-doing").textContent).toBe("Say “Hey Mycroft” now (1 of 10)");
+  });
+
+  it("Stop instead of that press: the microphone is off, and a later press starts nothing", async () => {
+    waiting = true;
+    render(<CallSettings />);
+    fireEvent.click(await screen.findByTestId("wake-word-record"));
+    await screen.findByText("Click anywhere to start the recording");
+    fireEvent.click(screen.getByText("Stop"));
+    await waitFor(() => expect(screen.queryByTestId("wake-word-doing")).toBeNull());
+    expect(wakeMics[0].live).toBe(false);
+    const resume = vi.spyOn(wakeMics[0], "resume");
+    fireEvent.pointerDown(document.body);
+    await act(async () => {});
+    expect(resume).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("wake-word-doing")).toBeNull();
+  });
+
+  it("an answer from before a delete, come after it, does not show the recordings again", async () => {
+    status = { ...status, samples: [{ id: "phrase-1", kind: "phrase" }] };
+    render(<CallSettings />);
+    await screen.findByTestId("wake-word-samples");
+    const fetched = globalThis.fetch;
+    let arrive = () => {};
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (init?.method) return fetched(url, init);
+      const then = status;
+      return new Promise((done) => { arrive = () => done(Response.json(then)); });
+    });
+    act(() => setWakePage({ training: true }));
+    act(() => setWakePage({ training: false }));
+    fireEvent.click(screen.getByTestId("wake-word-delete"));
+    fireEvent.click(screen.getByTestId("wake-word-delete"));
+    await waitFor(() => expect(screen.queryByTestId("wake-word-samples")).toBeNull());
+    await act(async () => { arrive(); await new Promise((done) => setTimeout(done, 20)); });
+    expect(screen.queryByTestId("wake-word-samples")).toBeNull();
+  });
+
   it("Stop turns a microphone off that is still opening", async () => {
     opening = () => new Promise(() => {});
     render(<CallSettings />);

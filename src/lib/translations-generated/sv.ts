@@ -534,6 +534,7 @@ const table: Record<string, string> = {
   "call.wake.mistake": "Den senaste starten var ett misstag",
   "call.wake.noMic": "Ingen mikrofon hittades. En ClawBox har ingen egen: anslut en USB-mikrofon.",
   "call.wake.press": "Klicka var som helst, så lyssnar ClawBox efter ”{phrase}”",
+  "call.wake.pressRecord": "Klicka var som helst för att starta inspelningen",
   "call.wake.ready": "Gör dig redo…",
   "call.wake.recordPhrase": "Spela in frasen",
   "call.wake.recordTalk": "Spela in vanligt prat",

@@ -534,6 +534,7 @@ const table: Record<string, string> = {
   "call.wake.mistake": "前回の開始は間違いだった",
   "call.wake.noMic": "マイクが見つかりません。ClawBox にはマイクが内蔵されていません。USB マイクを接続してください。",
   "call.wake.press": "どこかをクリックすると、ClawBox が「{phrase}」を待ち始めます",
+  "call.wake.pressRecord": "どこかをクリックすると録音が始まります",
   "call.wake.ready": "準備してください…",
   "call.wake.recordPhrase": "フレーズを録音",
   "call.wake.recordTalk": "普段の話し声を録音",
