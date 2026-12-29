@@ -8,21 +8,25 @@ export const CHANNEL_IDS = ["telegram", "email", "whatsapp", "discord"] as const
 export type ChannelId = (typeof CHANNEL_IDS)[number];
 
 export const PAGE_IDS = [
-  "home", "ai", "localAi", "channels", ...CHANNEL_IDS, "voice", "appearance", "monitors", "wifi", "remote", "people", "password",
+  "home", "ai", "localAi", "channels", ...CHANNEL_IDS, "connections", "voice", "appearance", "monitors", "wifi", "remote", "people", "password",
   "update", "system", "power", "about", "harness", "jobs", "performance", "cluster", "linkedBoxes",
 ] as const;
 export type PageId = (typeof PAGE_IDS)[number];
 
 /** A name in use before the pages moved, and the page it opens now. */
 const OLD_NAMES: Readonly<Record<string, PageId>> = { localModels: "localAi", users: "people", account: "password" };
-/** The blocks a link may ask for (`NOTIFY_ACTION_FOCUS`) that live on another page than they did. */
-const MOVED_FOCUS: Readonly<Record<string, PageId>> = { jobAlerts: "jobs" };
+/** The blocks a link may ask for (`NOTIFY_ACTION_FOCUS`, or the block's own id) that live on another page than they did: the page they were on, and the one they are on now. */
+const MOVED_FOCUS: Readonly<Record<string, { from: PageId; to: PageId }>> = {
+  jobAlerts: { from: "harness", to: "jobs" },
+  "set-google": { from: "channels", to: "connections" },
+};
 
 /** A deep link's page: an old name or a new one; null for anything else. */
 export function toPage(value: unknown, focus?: unknown): PageId | null {
   if (typeof value !== "string") return null;
   const page = Object.prototype.hasOwnProperty.call(OLD_NAMES, value) ? OLD_NAMES[value] : PAGE_IDS.find((id) => id === value) ?? null;
-  return page && typeof focus === "string" && Object.prototype.hasOwnProperty.call(MOVED_FOCUS, focus) && value === "harness" ? MOVED_FOCUS[focus] : page;
+  const moved = typeof focus === "string" && Object.prototype.hasOwnProperty.call(MOVED_FOCUS, focus) ? MOVED_FOCUS[focus] : null;
+  return moved && page === moved.from ? moved.to : page;
 }
 
 export const isChannel = (page: PageId): page is ChannelId => (CHANNEL_IDS as readonly string[]).includes(page);
@@ -32,19 +36,19 @@ export const asksForChannel = (page: PageId, id: ChannelId): boolean => page ===
 export const navOf = (page: PageId): PageId => (isChannel(page) ? "channels" : page === "localAi" ? "ai" : page);
 
 export const PAGE_NAME: Readonly<Record<PageId, string>> = {
-  home: "set.home", ai: "set.ai", localAi: "set.ai", channels: "set.channels", telegram: "settings.telegram", email: "settings.email", whatsapp: "settings.whatsapp", discord: "settings.discord",
+  home: "set.home", ai: "set.ai", localAi: "set.ai", channels: "set.channels", telegram: "settings.telegram", email: "settings.email", whatsapp: "settings.whatsapp", discord: "settings.discord", connections: "set.connections",
   voice: "set.voice", appearance: "set.look", monitors: "set.monitors", wifi: "set.wifi", remote: "set.remote", people: "set.people", password: "set.password",
   update: "set.update", system: "set.health", power: "set.power", about: "set.about", harness: "set.harness", jobs: "set.jobs", performance: "set.performance", cluster: "set.cluster", linkedBoxes: "set.linkedBoxes",
 };
 export const PAGE_ICON: Readonly<Record<PageId, string>> = {
-  home: "home", ai: "auto_awesome", localAi: "memory", channels: "forum", telegram: "send", email: "mail", whatsapp: "chat", discord: "forum", voice: "record_voice_over", appearance: "palette", monitors: "desktop_windows",
+  home: "home", ai: "auto_awesome", localAi: "memory", channels: "forum", telegram: "send", email: "mail", whatsapp: "chat", discord: "forum", connections: "link", voice: "record_voice_over", appearance: "palette", monitors: "desktop_windows",
   wifi: "wifi", remote: "travel_explore", people: "group", password: "key", update: "system_update_alt", system: "monitor_heart", power: "power_settings_new", about: "help", harness: "tune", jobs: "schedule", performance: "speed", cluster: "hub", linkedBoxes: "workspaces",
 };
 
 /** The list, by what a person wants to do, the most used first; the rare and technical last and shut. */
 export const NAV: readonly { id: string; label?: SettingsKey; pages: readonly PageId[]; folded?: boolean }[] = [
   { id: "home", pages: ["home"] },
-  { id: "assistant", label: "set.group.assistant", pages: ["ai", "channels", "voice"] },
+  { id: "assistant", label: "set.group.assistant", pages: ["ai", "channels", "connections", "voice"] },
   { id: "desktop", label: "set.group.desktop", pages: ["appearance", "monitors"] },
   { id: "connection", label: "set.group.connection", pages: ["wifi", "remote"] },
   { id: "people", label: "set.group.people", pages: ["people", "password"] },
@@ -65,7 +69,10 @@ export const FINDINGS: readonly Finding[] = [
   { id: "email", page: "email", label: "settings.email", find: "set.find.email" },
   { id: "whatsapp", page: "whatsapp", label: "settings.whatsapp", find: "set.find.whatsapp" },
   { id: "discord", page: "discord", label: "settings.discord", find: "set.find.discord" },
-  { id: "google", page: "channels", label: "settings.googleConnect.title", find: "set.find.google", at: "set-google" },
+  { id: "connections", page: "connections", label: "set.connections", find: "set.find.connections" },
+  { id: "google", page: "connections", label: "settings.googleConnect.title", find: "set.find.google", at: "set-google" },
+  { id: "microsoft", page: "connections", label: "set.connections.microsoft", find: "set.find.microsoft", at: "set-microsoft" },
+  { id: "slack", page: "connections", label: "set.connections.slack", find: "set.find.slack", at: "set-slack" },
   { id: "voice", page: "voice", label: "set.voice", find: "set.find.voice" },
   { id: "calls", page: "voice", label: "call.settings.title", find: "set.find.calls", at: "set-calls" },
   { id: "theme", page: "appearance", label: "settings.theme.label", find: "set.find.theme", at: "set-theme" },

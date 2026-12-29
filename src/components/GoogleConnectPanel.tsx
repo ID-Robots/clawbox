@@ -26,7 +26,7 @@ const SCOPE_LABELS: [string, string][] = [
 /** How often the card asks whether the sign-in in the other tab came back. */
 const POLL_MS = 3000;
 
-// SHAPE-CHECKED, not cast: a body without the fields hides the card.
+// SHAPE-CHECKED, not cast: a body without the fields is no answer.
 function isStatus(body: unknown): body is GoogleConnectStatus {
   if (!body || typeof body !== "object") return false;
   const b = body as Record<string, unknown>;
@@ -44,12 +44,13 @@ function errorOf(body: unknown): string {
  * "Connect Google" (TASK-1731): the owner's Google Calendar and Drive for the
  * assistant, through ClawBox's own Google client. One click opens Google's
  * consent in a new tab; the clawbox.com relay brings the answer back to this
- * box, and the card polls until it lands. Hidden until the box has ClawBox's
- * Google client (or still holds an account connected here).
+ * box, and the card polls until it lands. Without ClawBox's Google client (and
+ * no account connected here) it says that it is not available, with no button.
  */
 export default function GoogleConnectPanel() {
   const { t } = useT();
   const [status, setStatus] = useState<GoogleConnectStatus | null>(null);
+  const [asked, setAsked] = useState(false);
   const [busy, setBusy] = useState(false);
   // The consent address, kept only when the browser refused to open the tab.
   const [authUrl, setAuthUrl] = useState<string | null>(null);
@@ -72,7 +73,11 @@ export default function GoogleConnectPanel() {
 
   useEffect(() => {
     let alive = true;
-    void refresh().then((s) => { if (alive && s) setStatus(s); });
+    void refresh().then((s) => {
+      if (!alive) return;
+      setAsked(true);
+      if (s) setStatus(s);
+    });
     return () => { alive = false; };
   }, [refresh]);
 
@@ -146,7 +151,13 @@ export default function GoogleConnectPanel() {
     }
   }
 
-  if (!status || (!status.configured && !status.connected)) return null;
+  if (!status || (!status.configured && !status.connected)) {
+    return (
+      <Section testId="google-connect-panel" title={t("settings.googleConnect.title")} about={t("settings.googleConnect.hint")}>
+        <Row icon="event" label={<span data-testid="google-connect-state">{t(status ? "set.connections.unavailable" : asked ? "set.noAnswer" : "set.home.checking")}</span>} />
+      </Section>
+    );
+  }
 
   const scopes = SCOPE_LABELS.filter(([scope]) => status.scopes.includes(scope)).map(([, key]) => t(key));
 

@@ -464,7 +464,8 @@ export default function StandaloneAppPage() {
   // Coding Agent's "Settings") lands — and is handed over the same two ways
   // the desktop uses, so it reaches Settings whether it has mounted yet or
   // not: the dynamic import usually resolves after this effect, and reads the
-  // pending value; if it beat us, it hears the event.
+  // pending value; if it beat us, it hears the event. A `#block` in the
+  // address goes along: an old link to one that moved lands on its new page.
   useEffect(() => {
     if (id === UPDATES_APP_ID) {
       handoffSettingsSection(UPDATES_SECTION);
@@ -472,7 +473,7 @@ export default function StandaloneAppPage() {
     }
     if (id !== "settings") return;
     const section = new URLSearchParams(window.location.search).get(STANDALONE_SETTINGS_SECTION_PARAM);
-    if (section) handoffSettingsSection(section);
+    if (section) handoffSettingsSection(section, window.location.hash.slice(1) || undefined);
   }, [id]);
 
   // `/app/coding?decision=…` (or `?run=…`, `?team=…`) opens the Coding Agent

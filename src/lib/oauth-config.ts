@@ -116,6 +116,68 @@ export function googleConnectOAuth(env: Env = process.env): GoogleConnectOAuthCo
   };
 }
 
+// ── ClawBox's own app at Microsoft (Settings → Connections) ──
+// A public client: the device code flow needs no secret and no relay. The id
+// comes from the box's .env. docs/agents/connections.md has the whole flow.
+
+/** All that is asked for: no Mail.Send, no Teams. `offline_access` is the refresh token. */
+export const MICROSOFT_CONNECT_SCOPES = ["User.Read", "Mail.Read", "Calendars.ReadWrite", "Files.Read", "offline_access"] as const;
+
+export interface MicrosoftConnectConfig {
+  clientId: string;
+  scopes: string;
+  deviceCodeEndpoint: string;
+  tokenEndpoint: string;
+  /** The origin of Microsoft Graph: mail, calendar and files. */
+  graphOrigin: string;
+}
+
+/** ClawBox's app at Microsoft, or null while the box has none. CLAWBOX_MICROSOFT_API_ORIGIN is a loopback stand-in for every Microsoft host, for tests. */
+export function microsoftConnectOAuth(env: Env = process.env): MicrosoftConnectConfig | null {
+  const clientId = env.CLAWBOX_MICROSOFT_CLIENT_ID?.trim() ?? "";
+  if (!clientId) return null;
+  const stub = loopbackOrigin(env.CLAWBOX_MICROSOFT_API_ORIGIN);
+  // `common`: work, school and personal accounts alike.
+  const login = `${stub ?? "https://login.microsoftonline.com"}/common/oauth2/v2.0`;
+  return {
+    clientId,
+    scopes: MICROSOFT_CONNECT_SCOPES.join(" "),
+    deviceCodeEndpoint: `${login}/devicecode`,
+    tokenEndpoint: `${login}/token`,
+    graphOrigin: stub ?? "https://graph.microsoft.com",
+  };
+}
+
+// ── ClawBox's own app at Slack (Settings → Connections) ──
+// A public client too: PKCE instead of a secret. docs/agents/connections.md.
+
+/** What the owner's own user token may do; no bot is asked for. Each one is used by a tool in src/lib/connections/slack-actions.ts. */
+export const SLACK_CONNECT_SCOPES = ["search:read", "channels:read", "groups:read", "channels:history", "groups:history", "users:read", "chat:write"] as const;
+const SLACK_CONNECT_DEFAULT_RELAY = "https://clawbox.com/oauth/slack/callback";
+
+export interface SlackConnectConfig {
+  clientId: string;
+  redirectUri: string;
+  scopes: string;
+  authorizeUrl: string;
+  /** Slack's methods are `<apiUrl>/<method>`. */
+  apiUrl: string;
+}
+
+/** ClawBox's app at Slack, or null while the box has none. CLAWBOX_SLACK_REDIRECT_URI names another relay (https), CLAWBOX_SLACK_API_ORIGIN a loopback stand-in for Slack's API, for tests. */
+export function slackConnectOAuth(env: Env = process.env): SlackConnectConfig | null {
+  const clientId = env.CLAWBOX_SLACK_CLIENT_ID?.trim() ?? "";
+  if (!clientId) return null;
+  const relay = env.CLAWBOX_SLACK_REDIRECT_URI?.trim() ?? "";
+  return {
+    clientId,
+    redirectUri: relay.startsWith("https://") && URL.canParse(relay) ? relay : SLACK_CONNECT_DEFAULT_RELAY,
+    scopes: SLACK_CONNECT_SCOPES.join(","),
+    authorizeUrl: "https://slack.com/oauth/v2/authorize",
+    apiUrl: `${loopbackOrigin(env.CLAWBOX_SLACK_API_ORIGIN) ?? "https://slack.com"}/api`,
+  };
+}
+
 export const OAUTH_PROVIDERS: Record<string, OAuthAuthorizeConfig> = {
   anthropic: {
     clientId: "9d1c250a-e61b-44d9-88ed-5944d1962f5e",

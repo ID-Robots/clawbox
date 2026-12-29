@@ -12,10 +12,11 @@ const ACTIVE_SESSIONS_MS = 2_500;
 
 /**
  * The conversation OpenClaw's plugin named (`signedConversation` in
- * clawbox-local-lean), proven with the assistant's bearer; null for a name
+ * clawbox-local-lean), proven with the assistant's bearer (`authorization`); null for a name
  * without that proof, which only the model can have written.
  */
-function provenConversation(named: unknown, bearer: string): string | null {
+export function provenConversation(named: unknown, authorization: string): string | null {
+  const bearer = authorization.replace(/^Bearer\s+/i, "").trim();
   const [, mark, key] = (typeof named === "string" && /^([0-9a-f]{64}) (.+)$/.exec(named)) || [];
   if (!mark) return null;
   const due = crypto.createHmac("sha256", bearer).update(`call_end ${key}`).digest();
@@ -39,7 +40,7 @@ function personOf(key: string): string | null | undefined {
  * a call of the owner's up, a user's turn there may not be the one that asks.
  */
 export async function askerOf(named: unknown, authorization: string): Promise<string | null | undefined> {
-  const conversation = provenConversation(named, authorization.replace(/^Bearer\s+/i, "").trim());
+  const conversation = provenConversation(named, authorization);
   if (conversation) return personOf(conversation);
   try {
     const { hermes, people } = await talking();
@@ -61,7 +62,7 @@ async function talking(): Promise<{ hermes: boolean; people: (string | null | un
 
 /** Whether a ClawBox user's assistant asks, though it may not be certain which user's: only users have a turn running. */
 export async function askedByUser(named: unknown, authorization: string): Promise<boolean> {
-  const conversation = provenConversation(named, authorization.replace(/^Bearer\s+/i, "").trim());
+  const conversation = provenConversation(named, authorization);
   if (conversation) return typeof personOf(conversation) === "string";
   try {
     const { people } = await talking();

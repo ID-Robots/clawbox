@@ -154,6 +154,7 @@ chronically-failing tool takes *every* ClawBox tool offline for the agent.
 | The coding team's settings (`coding_settings_get`, `coding_settings_set`) | when the owner switched the coding agent on | same |
 | Device state reads (`memory_shard_status`, `local_ai_status`, `clawbox_ai_usage`, `anthropic_accounts`) | yes | yes |
 | ClawBox Vault (`vault_list`, `vault_match`, `vault_fill`, `vault_save`, `vault_generate`, `vault_delete`, `vault_audit`) | yes, full profile | yes, full profile |
+| Connected accounts (`microsoft_mail_search`, `microsoft_mail_read`, `microsoft_events_list`, `microsoft_event_add`, `microsoft_file_find`, `microsoft_file_read`; `slack_search`, `slack_channels`, `slack_read`, `slack_post`) | while that service is connected, full profile | same |
 | Prime Radiant (`prime_radiant_*`, 37 tools) | yes | yes |
 | Clawdle, the shared canvas (`clawdle_list`, `clawdle_open`, `clawdle_view`, `clawdle_draw`, `clawdle_update`, `clawdle_erase`, `clawdle_undo`, `clawdle_page`, `clawdle_image`, `clawdle_export`) | yes | yes |
 | Memory Shard management (`memory_shard_reindex`, `_reindex_stop`, `_sources_*`, `_schedule_*`, `_provider_*`, `_enable`, `_reset`) | yes | yes |
@@ -532,8 +533,8 @@ ClawBox tool offline. The route enforces the gate independently, because the two
 live on opposite sides of a process boundary and the owner can change the mode
 under a running server.
 
-This is the ONE gate here that is not startup-only, because it is the one the
-owner changes with the agent already running. A startup-only answer left a
+This gate is not startup-only (connected accounts have the only other such one),
+because the owner changes it with the agent already running. A startup-only answer left a
 long-lived server holding the tool list it built at boot: measured on an OpenClaw
 box (2026-09-10), seven minutes after the mode moved to "Read on demand" the MCP
 child serving the chat still advertised `email_send` alone, while a fresh spawn
@@ -748,6 +749,18 @@ Settings → Email". An exhausted budget answers `CONFLICT` too — the generic 
 mapping is `ENDPOINT_DOWN` ("retry once"), which is the loop the budget exists
 to stop. The budget counts REQUESTS, not deliveries: under the approval gate
 nothing has been sent when it refuses, and a folded retry still spends a slot.
+
+### Connected accounts (both editions, full profile)
+`microsoft_mail_search` · `microsoft_mail_read` · `microsoft_events_list` ·
+`microsoft_event_add` · `microsoft_file_find` · `microsoft_file_read` ·
+`slack_search` · `slack_channels` · `slack_read` · `slack_post`
+
+The accounts the owner connected in Settings → Connections. A service's tools are
+registered only while it is connected, and a running server follows Connect and
+Disconnect (`watchConnections`, every 30 s). They are the owner's alone: each
+takes a `conversation` the box fills in, and the route refuses another person's
+conversation. The two that write need `confirm: true`. Tokens never reach this
+process. See `docs/agents/connections.md`.
 
 ### Browser
 `browser_open` · `browser_navigate` · `browser_screenshot` · `browser_close` ·

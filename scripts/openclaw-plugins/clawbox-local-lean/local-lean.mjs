@@ -332,19 +332,38 @@ export function withTurnNote(toolName, params, call) {
   return { ...params, [TURN_NOTE_PARAM]: call, ...(nested ? { args: { ...params.args, [TURN_NOTE_PARAM]: call } } : {}) };
 }
 
-/** The tools about voice calls, as the ClawBox MCP server names them. */
-const CALL_TOOL = /(?:^|__)call_(?:end|ring|state)$/;
+/** The tools about voice calls and those of a connected account (TASK-4097, TASK-4098), as the ClawBox MCP server names them. The latter with its prefix: an MCP server the owner added may name its own tools `slack_…` too, and gets no conversation of ours. */
+const PERSON_TOOL = /(?:^|__)(?:call_(?:end|ring|state)|clawbox__(?:microsoft|slack)_[a-z_]+)$/;
+const ACCOUNT_TOOL = /(?:^|__)clawbox__(?:microsoft|slack)_[a-z_]+$/;
+
+const CHANNEL_CONVERSATION = /^agent:[^:]+:[^:]+:(?:[^:]+:)?(?:direct|group|channel):/i;
+
+/**
+ * Somebody in a channel (Telegram, Discord, …) whom OpenClaw does not know as
+ * the box's owner: a second contact, a member of a server or a group, and any
+ * sender it does not name in a conversation of a channel's. Direct messages may
+ * all be in the main one, so the channel counts, not the conversation alone. The
+ * desktop is `webchat`; a schedule or a sub-agent is no conversation.
+ */
+export function isGuest(requester, sessionKey, channelId) {
+  // `telegram:1002` in a channel; on the desktop it is the conversation's own name.
+  const channel = requester?.channel ?? String(channelId ?? "").replace(/^agent:.*/i, "").split(":")[0];
+  if (channel === "webchat" || requester?.senderIsOwner === true) return false;
+  return Boolean(requester?.senderId) || CHANNEL_CONVERSATION.test(String(sessionKey)) || (channel !== "" && /^agent:[^:]+:[^:]+$/.test(String(sessionKey)));
+}
 
 /**
  * A call to one of them with the conversation it is made in, set like the run
  * tool's note over whatever the model wrote there; null for any other call.
- * The box ends only that person's own voice call, and rings and tells of rings
- * for the owner alone (TASK-4077); it believes the name only with what `sign` puts before it: a model can write any name.
+ * The box ends only that person's own voice call, and rings, tells of rings and
+ * uses a connected account for the owner alone (TASK-4077, TASK-4097); it believes the name only with what `sign` puts before it: a model can write any name.
  */
-export function withConversation(toolName, params, sessionKey, sign) {
+export function withConversation(toolName, params, sessionKey, sign, requester, channelId) {
   const call = params && typeof params === "object" ? params : {};
-  if (!CALL_TOOL.test(String(toolName)) && !CALL_TOOL.test(String(call.id))) return null;
-  const conversation = typeof sessionKey === "string" && sessionKey ? sign(sessionKey) : "";
+  if (!PERSON_TOOL.test(String(toolName)) && !PERSON_TOOL.test(String(call.id))) return null;
+  // The conversation does not tell a guest from the owner (a group, or all direct messages in one), so a connected account is told "guest" instead (`ownerAsks`).
+  const guest = isGuest(requester, sessionKey, channelId) && (ACCOUNT_TOOL.test(String(toolName)) || ACCOUNT_TOOL.test(String(call.id)));
+  const conversation = guest ? sign("guest") : typeof sessionKey === "string" && sessionKey ? sign(sessionKey) : "";
   const nested = call.args && typeof call.args === "object" && !Array.isArray(call.args);
   return { ...call, conversation, ...(nested ? { args: { ...call.args, conversation } } : {}) };
 }

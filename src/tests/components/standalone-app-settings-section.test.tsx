@@ -51,6 +51,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   delete (window as Window & { __clawboxPendingSettingsSection?: unknown }).__clawboxPendingSettingsSection;
+  delete (window as Window & { __clawboxPendingSettingsFocus?: unknown }).__clawboxPendingSettingsFocus;
   window.history.pushState({}, "", "/");
 });
 
@@ -59,6 +60,17 @@ describe("/app/settings?section=…", () => {
     window.history.pushState({}, "", "/app/settings?section=codingAgent");
     render(<StandaloneAppPage />);
     expect((await screen.findByTestId("settings-section", {}, { timeout: 5000 })).textContent).toBe("codingAgent");
+  });
+
+  it("hands the block in the address over with the section, so an old link to one that moved finds it", async () => {
+    const asked: unknown[] = [];
+    const hear = (event: Event) => asked.push((event as CustomEvent).detail);
+    window.addEventListener(OPEN_SETTINGS_SECTION_EVENT, hear);
+    window.history.pushState({}, "", "/app/settings?section=channels#set-google");
+    render(<StandaloneAppPage />);
+    await screen.findByTestId("settings-section", {}, { timeout: 5000 });
+    window.removeEventListener(OPEN_SETTINGS_SECTION_EVENT, hear);
+    expect(asked).toEqual([{ section: "channels", focus: "set-google" }]);
   });
 
   it("hands nothing over when the URL names no section", async () => {
