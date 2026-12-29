@@ -8,7 +8,7 @@
 import type { MicrosoftConnectConfig } from "@/lib/oauth-config";
 import type { ConnectionStatus, SignInProblem } from "./status";
 import {
-  askJson, endsAt, forgetSignIn, form, isRecord, nonEmpty, oneAtATime, pendingPath, readPrivate, readSignIn, saveSignIn, statusOf, tokensOf, withAccess, writePrivate,
+  askJson, endsAt, forgetSignIn, form, isRecord, lookUp, nonEmpty, oneAtATime, pendingPath, readPrivate, readSignIn, saveSignIn, statusOf, tokensIn, tokensOf, withAccess, withoutTokens, writePrivate,
   ConnectionError, NOT_ACCEPTED, type Renewed,
 } from "./store";
 import fs from "fs/promises";
@@ -57,7 +57,7 @@ const PROBLEM_OF_NAME: Record<string, SignInProblem> = {
 function problemOf(body: Record<string, unknown>): SignInProblem {
   const numbers = Array.isArray(body.error_codes) ? body.error_codes : [];
   for (const number of numbers) if (typeof number === "number" && PROBLEM_OF_CODE[number]) return PROBLEM_OF_CODE[number];
-  return PROBLEM_OF_NAME[String(body.error)] ?? "failed";
+  return lookUp(PROBLEM_OF_NAME, body.error) ?? "failed";
 }
 
 /** Ask Microsoft for a code. "already_connected": disconnect first. */
@@ -68,8 +68,8 @@ export function startMicrosoft(config: MicrosoftConnectConfig): Promise<"started
     if (!answer) return "no_answer";
     const { device_code, user_code, verification_uri, expires_in, interval } = answer.body;
     const [deviceCode, userCode, url, expiresAt] = [nonEmpty(device_code), nonEmpty(user_code), nonEmpty(verification_uri), endsAt(expires_in)];
-    // The address becomes a link the owner signs in behind.
-    if (answer.status !== 200 || !deviceCode || !userCode || !url?.startsWith("https://") || !expiresAt) return problemOf(answer.body);
+    // The address becomes a link the owner signs in behind. The device code is what the tokens are given for: never on the page.
+    if (answer.status !== 200 || !deviceCode || !userCode || !url?.startsWith("https://") || !expiresAt || `${userCode} ${url}`.includes(deviceCode)) return problemOf(answer.body);
     const everyMs = (typeof interval === "number" && interval > 0 ? interval : 5) * 1000;
     await writePrivate(pendingPath("microsoft"), { deviceCode, userCode, url, expiresAt, everyMs } satisfies Pending);
     return "started";
@@ -103,7 +103,7 @@ export function pollMicrosoft(config: MicrosoftConnectConfig): Promise<SignInPro
     if (answer.status !== 200 || !tokens) return problemOf(answer.body);
     const account = await accountOf(config, tokens.accessToken);
     if (!account) return "no_answer";
-    await saveSignIn("microsoft", { account, ...tokens });
+    await saveSignIn("microsoft", { account: withoutTokens(account, tokensIn(tokens)), ...tokens });
     return "connected";
   });
 }

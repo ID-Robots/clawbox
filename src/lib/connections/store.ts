@@ -3,11 +3,13 @@
  * service in data/, 0600, and one more while a sign-in is under way. Tokens
  * leave this box only towards the service they are for; nothing here is logged.
  */
+import { AsyncLocalStorage } from "async_hooks";
 import crypto from "crypto";
 import fs from "fs/promises";
 
 import { DATA_DIR } from "@/lib/config-store";
 import path, { untraced } from "@/lib/runtime-path";
+import { knownDetail } from "./details";
 import type { ConnectionStatus } from "./status";
 
 export type Service = "microsoft" | "slack";
@@ -33,8 +35,8 @@ export class ConnectionError extends Error {
   constructor(readonly code: ConnectionErrorCode, detail?: unknown, retryAfter?: string | null) {
     super(`connection: ${code}`);
     this.name = "ConnectionError";
-    // The service's own short name for it ("not_in_channel"), never a sentence of its.
-    this.detail = typeof detail === "string" && /^[\w.-]{1,60}$/.test(detail) ? detail : null;
+    // The service's own short name for it ("not_in_channel"), when it is a known one.
+    this.detail = knownDetail(detail);
     this.seconds = retryAfter && /^\d{1,6}$/.test(retryAfter) ? Number(retryAfter) : null;
   }
 }
@@ -45,6 +47,8 @@ export const pendingPath = (service: Service) => path.join(DATA_DIR, `${service}
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
+/** What a table says of a name that a service wrote: only what is really in the table, never `constructor`. */
+export const lookUp = <T>(table: Record<string, T>, name: unknown): T | undefined => (typeof name === "string" && Object.hasOwn(table, name) ? table[name] : undefined);
 export function nonEmpty(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
@@ -128,6 +132,17 @@ export function tokensOf(answer: unknown): (Renewed & { accessToken: string }) |
 /** The service's answer to the refresh token: new tokens, or "refused". Throws when it did not answer. */
 export type Renew = (refreshToken: string) => Promise<Renewed | "refused">;
 
+const inUse = new AsyncLocalStorage<Set<string>>();
+/** Do `work` and remember the tokens it uses, so that `withoutTokens` can take them out of what comes of it. */
+export const watchingTokens = <T>(work: () => Promise<T>): Promise<T> => inUse.run(new Set(), work);
+export const tokensIn = ({ accessToken, refreshToken }: Renewed): string[] => [accessToken, refreshToken].filter((token) => token !== null);
+/** What a service wrote, without the tokens it was sent: it may repeat them, in a link as well. */
+export function withoutTokens(text: string, tokens: Iterable<string> = inUse.getStore() ?? []): string {
+  // The longest first, should one be a part of another.
+  const forms = [...new Set([...tokens].flatMap((token) => [token, encodeURIComponent(token), JSON.stringify(token).slice(1, -1)]))].sort((a, b) => b.length - a.length);
+  return forms.reduce((left, form) => left.replaceAll(form, "[removed]"), text);
+}
+
 /** Renewed this long before its end, so that it still holds when it arrives. */
 const EARLY_MS = 60_000;
 
@@ -136,6 +151,7 @@ function accessToken(service: Service, renew: Renew, refused?: string): Promise<
   return oneAtATime(service, async () => {
     const signIn = await readSignIn(service);
     if (!signIn) throw new ConnectionError("not_connected");
+    for (const token of tokensIn(signIn)) inUse.getStore()?.add(token);
     if (!signIn.accessToken) throw new ConnectionError("sign_in_needed");
     if (signIn.accessToken !== refused && (signIn.accessExpiresAt === null || signIn.accessExpiresAt - Date.now() > EARLY_MS)) return signIn.accessToken;
     const renewed = signIn.refreshToken ? await renew(signIn.refreshToken) : "refused";
@@ -143,6 +159,7 @@ function accessToken(service: Service, renew: Renew, refused?: string): Promise<
       await dropTokens(service, signIn);
       throw new ConnectionError("sign_in_needed");
     }
+    for (const token of tokensIn(renewed)) inUse.getStore()?.add(token);
     await saveSignIn(service, { ...signIn, ...renewed });
     return renewed.accessToken;
   });

@@ -65,7 +65,7 @@ async function ask(service: Service, action: string, args: Record<string, unknow
     const refusal = REFUSALS[String(answer.code)];
     if (!refusal) throw err;
     const say = (text: string) => text.replaceAll("{service}", NAME[service])
-      .replace("{detail}", typeof answer.detail === "string" ? answer.detail : "no reason given")
+      .replace("{detail}", typeof answer.detail === "string" ? answer.detail : "no known reason given")
       .replace("{wait}", typeof answer.retry_after === "number" ? `in ${answer.retry_after} seconds` : "in a minute");
     throw new ToolError(refusal[0], say(refusal[1]), say(refusal[2]));
   }

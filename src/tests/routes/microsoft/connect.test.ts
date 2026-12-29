@@ -349,3 +349,83 @@ describe("what the assistant can do", () => {
     expect(await use("constructor")).toMatchObject({ status: 400, body: { code: "bad_request" } });
   });
 });
+
+/**
+ * Whatever Microsoft answers, a token that it was sent never comes out again:
+ * not as the name of an error, and not in what was asked for.
+ */
+describe("a service that repeats the token it was given", () => {
+  const TOKENS = [`${SECRET}access-1`, `${SECRET}refresh-1`, `${SECRET}access-2`, `${SECRET}refresh-2`];
+  const calls: [string, Record<string, unknown>][] = [
+    ["microsoft_mail_search", {}], ["microsoft_mail_read", { id: "m1" }], ["microsoft_events_list", {}],
+    ["microsoft_event_add", { title: "x", start: "2027-01-05T10:00", end: "2027-01-05T10:30", confirm: true }],
+    ["microsoft_file_find", { query: "x" }], ["microsoft_file_read", { id: "f1" }],
+  ];
+  const paths = ["/v1.0/me/messages", "/v1.0/me/messages/m1", "/v1.0/me/calendarView", "/v1.0/me/events", "/v1.0/me/drive/root/search(q='x')", "/v1.0/me/drive/items/f1", "/v1.0/me/drive/items/f1/content"];
+  const everything = async () => {
+    for (const [name, { ...args }] of calls) {
+      const said = await box.tool("openclaw", { microsoft: true, slack: false }, name, { ...args, conversation: box.named(OWNER) });
+      expect(JSON.stringify(said), name).not.toContain(SECRET);
+      expect((await use(name.replace("microsoft_", ""), args)).text, name).not.toContain(SECRET);
+    }
+  };
+
+  it.each([400, 403, 404, 409, 429, 500])("as its error, with a %i", async (status) => {
+    await connect();
+    for (const token of TOKENS) {
+      for (const path of paths) box.answers.set(path, () => ({ status, headers: { "Retry-After": token }, json: { error: { code: token, message: `for ${token}`, innerError: { code: token } } } }));
+      await everything();
+    }
+  });
+
+  it("in what was asked for, before and after a renewal", async () => {
+    const repeats = (token: string) => ({
+      "@odata.nextLink": `${box.origin}/next?$skiptoken=${token}`, webLink: `https://outlook.example/${token}`, webUrl: `https://onedrive.example/?t=${encodeURIComponent(token)}`,
+      id: token, subject: token, name: `${token}.txt`, bodyPreview: `…${token}…`, size: 9, file: { mimeType: "text/plain" }, from: { emailAddress: { name: token, address: token } },
+      // Longer than a part, with the token across the seam.
+      body: { content: `${"a".repeat(9_995)}${token}` }, start: { dateTime: "2027-01-05T08:00:00" }, end: { dateTime: "2027-01-05T09:00:00" }, location: { displayName: token },
+    });
+    const answer = (token: string) => {
+      for (const path of paths) box.answers.set(path, () => ({ ...repeats(token), value: [repeats(token)] }));
+      box.answers.set(paths[6], () => ({ status: 200, text: `${"a".repeat(9_995)}${token}` }));
+    };
+    await connect();
+    for (const token of TOKENS.slice(0, 2)) { answer(token); await everything(); }
+    expect((await use("mail_search")).text).toContain("[removed]");
+    for (const [action, id] of [["mail_read", "m1"], ["file_read", "f1"]]) expect((await use(action, { id })).body.text).not.toMatch(/a.*hush/);
+
+    await box.ask(disconnect, "owner", {});
+    await connect(1);
+    box.answers.set(`${LOGIN}/token`, () => tokens(2));
+    // The question that renews has used both.
+    answer(TOKENS.join(" "));
+    expect((await use("mail_search")).status).toBe(200);
+    for (const token of TOKENS.slice(2)) { answer(token); await everything(); }
+  });
+
+  it("as the owner's name, and as the code to type", async () => {
+    box.answers.set("/v1.0/me", () => ({ mail: `${SECRET}access-1@example.com` }));
+    box.answers.set(`${LOGIN}/token`, () => tokens(1));
+    await box.ask(start, "owner", {});
+    expect((await box.ask(poll, "owner", {})).body).toMatchObject({ state: "connected", account: "[removed]@example.com" });
+    await box.ask(disconnect, "owner", {});
+    for (const more of [{ user_code: CODE.device_code }, { verification_uri: `https://microsoft.com/?c=${CODE.device_code}` }]) {
+      box.answers.set(`${LOGIN}/devicecode`, () => ({ ...CODE, ...more }));
+      expect((await box.ask(start, "owner", {})).body).toMatchObject({ state: "none", problem: "failed" });
+    }
+  });
+
+  it("as the reason of a refused sign-in or renewal", async () => {
+    await connect(1);
+    for (const token of TOKENS.slice(0, 2)) {
+      box.answers.set(`${LOGIN}/token`, () => ({ status: 503, json: { error: token, error_description: token } }));
+      await everything();
+    }
+    box.answers.set(`${LOGIN}/token`, () => ({ status: 400, json: { error: `${SECRET}refresh-1` } }));
+    await everything();
+    await pause();
+    box.answers.set(`${LOGIN}/token`, () => ({ status: 400, json: { error: CODE.device_code } }));
+    await box.ask(start, "owner", {});
+    expect((await box.ask(poll, "owner", {})).body.problem).toBe("failed");
+  });
+});

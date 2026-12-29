@@ -316,5 +316,70 @@ describe("what the assistant can do", () => {
     expect(await use("read", { channel: "C1ABC" })).toMatchObject({ status: 422, body: { code: "refused", detail: "missing_scope" } });
     box.answers.set(HISTORY, () => ({ ok: false, error: "channel_not_found" }));
     expect(await use("read", { channel: "C1ABC" })).toMatchObject({ status: 404, body: { code: "not_found", detail: "channel_not_found" } });
+    // A name that is not one of Slack's own is not passed on: it could be anything.
+    for (const error of ["constructor", "something_else"]) {
+      box.answers.set(HISTORY, () => ({ ok: false, error }));
+      expect((await use("read", { channel: "C1ABC" })).body).toEqual({ error: "The request was refused: refused.", code: "refused" });
+    }
+  });
+});
+
+/**
+ * Whatever Slack answers, a token that it was sent never comes out again: not
+ * as the name of an error, and not in what was asked for.
+ */
+describe("a service that repeats the token it was given", () => {
+  const TOKENS = [`${SECRET}access-1`, `${SECRET}refresh-1`, `${SECRET}access-2`, `${SECRET}refresh-2`];
+  const calls: [string, Record<string, unknown>][] = [["slack_search", { query: "x" }], ["slack_channels", {}], ["slack_read", { channel: "C1ABC" }], ["slack_read", { channel: "C1ABC", thread: "1767600000.000100" }], ["slack_post", { channel: "C1ABC", text: "x", confirm: true }]];
+  const paths = ["search.messages", "users.conversations", "conversations.history", "conversations.replies", "users.info", "chat.postMessage", "auth.revoke"].map((method) => `/api/${method}`);
+  const everything = async () => {
+    for (const [name, args] of calls) {
+      const said = await box.tool("openclaw", { microsoft: false, slack: true }, name, { ...args, conversation: box.named(OWNER) });
+      expect(JSON.stringify(said), name).not.toContain(SECRET);
+      expect((await use(name.replace("slack_", ""), args)).text, name).not.toContain(SECRET);
+    }
+  };
+
+  it.each([200, 400, 429, 500])("as its error, with a %i", async (status) => {
+    await connect(rotating(1));
+    for (const token of TOKENS) {
+      for (const path of paths) box.answers.set(path, () => ({ status, headers: { "Retry-After": token }, json: { ok: false, error: token, needed: token } }));
+      await everything();
+    }
+    expect((await box.ask(disconnect, "owner", {})).text).not.toContain(SECRET);
+  });
+
+  it("in what was asked for, before and after a renewal", async () => {
+    const answer = (token: string) => {
+      const one = { id: token, name: token, user: token, username: token, text: `…${token}… <@U2>`, ts: token, thread_ts: token, permalink: `https://acme.slack.com/?thread_ts=${encodeURIComponent(token)}`, purpose: { value: token }, files: [{ name: token }], channel: { id: token, name: token } };
+      const whole = { ok: true, messages: [one], channels: [one], channel: token, ts: token, user: { name: token, profile: { display_name: token } }, response_metadata: { next_cursor: token } };
+      for (const path of paths) box.answers.set(path, () => whole);
+      box.answers.set("/api/search.messages", () => ({ ok: true, messages: { matches: [one] } }));
+    };
+    await connect(rotating(1));
+    for (const token of TOKENS.slice(0, 2)) { answer(token); await everything(); }
+    expect((await use("read", { channel: "C1ABC" })).text).toContain("[removed]");
+    await box.ask(disconnect, "owner", {});
+    await connect(rotating(1, 1));
+    box.answers.set(TOKEN, () => ({ ok: true, ...rotating(2) }));
+    // The question that renews has used both.
+    answer(TOKENS.join(" "));
+    expect((await use("channels")).status).toBe(200);
+    for (const token of TOKENS.slice(2)) { answer(token); await everything(); }
+  });
+
+  it("as the owner's name, and as the reason of a refused sign-in or renewal", async () => {
+    let url = await begin();
+    box.answers.set(TOKEN, () => ({ ok: false, error: `${SECRET}access-1` }));
+    expect((await answered(url, { code: "slack-code" })).text).toContain('data-result="failed"');
+    url = await begin();
+    box.answers.set(TOKEN, () => ({ ok: true, authed_user: rotating(1, 1) }));
+    box.answers.set("/api/auth.test", () => ({ ok: true, user: `${SECRET}access-1`, team: `${SECRET}refresh-1` }));
+    expect((await answered(url, { code: "slack-code" })).text).toContain("[removed] ([removed])");
+    expect((await box.ask(status, "owner")).body.account).toBe("[removed] ([removed])");
+    for (const error of ["ratelimited", `${SECRET}refresh-1`]) {
+      box.answers.set(TOKEN, () => ({ ok: false, error }));
+      await everything();
+    }
   });
 });

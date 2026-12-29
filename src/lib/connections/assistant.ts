@@ -4,7 +4,7 @@ import { readJsonObject } from "@/lib/bounded-json";
 import { verifyAssistantMcpBearer } from "@/lib/mcp-token";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { ownerAsks } from "./owner";
-import { ConnectionError, nonEmpty, type ConnectionErrorCode, type Service } from "./store";
+import { ConnectionError, nonEmpty, watchingTokens, withoutTokens, type ConnectionErrorCode, type Service } from "./store";
 
 /** The assistant's way to a connected service: one route a service, `{action, …}`, for the assistant's bearer and the owner's conversations only. */
 
@@ -24,7 +24,9 @@ const STATUS: Record<ConnectionErrorCode, number> = {
   not_connected: 409, sign_in_needed: 409, no_answer: 502, refused: 422, not_found: 404, busy: 429, bad_request: 400, unreadable: 415, too_large: 413,
 };
 
-const answer = (body: Record<string, unknown>, status = 200) => NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
+/** Every answer goes through here, and none holds a token that was used for it. */
+const answer = (body: Record<string, unknown>, status = 200) =>
+  new NextResponse(withoutTokens(JSON.stringify(body)), { status, headers: { "Cache-Control": "no-store", "Content-Type": "application/json" } });
 const refuse = (code: string, status: number, more: Pick<ConnectionError, "detail" | "seconds"> = { detail: null, seconds: null }) => answer({
   error: `The request was refused: ${code}.`, code, ...(more.detail ? { detail: more.detail } : {}), ...(more.seconds ? { retry_after: more.seconds } : {}),
 }, status);
@@ -41,14 +43,16 @@ export async function answerAssistant(request: Request, service: Service, action
   if (action.write && read.body.confirm !== true) return refuse("confirm_required", 400);
   const budget = action.write ? { windowMs: HOUR_MS, max: WRITES_AN_HOUR } : { windowMs: 60_000, max: READS_A_MINUTE };
   if (!checkRateLimit(`connections-${action.write ? "write" : "read"}`, service, budget)) return refuse("box_limit", 429);
-  try {
-    return answer(await action.run(read.body));
-  } catch (err) {
-    if (err instanceof ConnectionError) return refuse(err.code, STATUS[err.code], err);
-    // The name alone: a message may quote what was sent.
-    console.error(`[connections] ${service} ${name} failed: ${err instanceof Error ? err.name : "unknown"}`);
-    return refuse("failed", 500);
-  }
+  return watchingTokens(async () => {
+    try {
+      return answer(await action.run(read.body));
+    } catch (err) {
+      if (err instanceof ConnectionError) return refuse(err.code, STATUS[err.code], err);
+      // The name alone: a message may quote what was sent.
+      console.error(`[connections] ${service} ${name} failed: ${err instanceof Error ? err.name : "unknown"}`);
+      return refuse("failed", 500);
+    }
+  });
 }
 
 export function textOf(value: unknown, max: number): string {
@@ -63,7 +67,9 @@ export function countOf(value: unknown, max: number, usual: number): number {
 
 /** Long text is handed out in parts of this many characters. */
 const PART_CHARS = 10_000;
-export function partOf(text: string, value: unknown): { part: number; parts: number; text: string } {
+export function partOf(whole: string, value: unknown): { part: number; parts: number; text: string } {
+  // Before it is cut: half a token would not be found.
+  const text = withoutTokens(whole);
   const parts = Math.max(1, Math.ceil(text.length / PART_CHARS));
   const part = countOf(value, parts, 1);
   return { part, parts, text: text.slice((part - 1) * PART_CHARS, part * PART_CHARS) };

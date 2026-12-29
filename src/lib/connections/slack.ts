@@ -13,7 +13,7 @@ import { encodeState, isRelayReturnOrigin } from "@/lib/google-connect";
 import type { SlackConnectConfig } from "@/lib/oauth-config";
 import type { ConnectionStatus, SignInProblem } from "./status";
 import {
-  askJson, forgetSignIn, form, isRecord, nonEmpty, oneAtATime, pendingPath, readPrivate, readSignIn, saveSignIn, statusOf, tokensOf, withAccess, writePrivate,
+  askJson, forgetSignIn, form, isRecord, lookUp, nonEmpty, oneAtATime, pendingPath, readPrivate, readSignIn, saveSignIn, statusOf, tokensIn, tokensOf, withAccess, withoutTokens, writePrivate,
   ConnectionError, NOT_ACCEPTED, type ConnectionErrorCode, type Renewed,
 } from "./store";
 
@@ -68,17 +68,17 @@ export function finishSlack(config: SlackConnectConfig, query: URLSearchParams):
     // Once: whatever comes now, this state opens nothing again.
     await fs.rm(pendingPath("slack"), { force: true });
     const code = query.get("code");
-    if (!code) return PROBLEM_OF[query.get("error") ?? ""] ?? "failed";
+    if (!code) return lookUp(PROBLEM_OF, query.get("error")) ?? "failed";
     const answer = await askJson(`${config.apiUrl}/oauth.v2.access`, form({ client_id: config.clientId, code, code_verifier: pending.verifier, redirect_uri: config.redirectUri }));
     if (!answer) return "no_answer";
     const tokens = answer.body.ok === true ? tokensOf(answer.body.authed_user) : null;
-    if (!tokens) return PROBLEM_OF[String(answer.body.error)] ?? "failed";
+    if (!tokens) return lookUp(PROBLEM_OF, answer.body.error) ?? "failed";
     // Only for the name on the card. Without it the ids Slack has just given do: the permission is there, and is not to be lost.
     const me = (await askJson(`${config.apiUrl}/auth.test`, withToken(tokens.accessToken)))?.body ?? {};
     const { authed_user, team: given } = answer.body;
     const user = nonEmpty(me.user) ?? (isRecord(authed_user) ? nonEmpty(authed_user.id) : null) ?? "Slack";
     const team = nonEmpty(me.team) ?? (isRecord(given) ? nonEmpty(given.name) : null);
-    const account = team ? `${user} (${team})` : user;
+    const account = withoutTokens(team ? `${user} (${team})` : user, tokensIn(tokens));
     await saveSignIn("slack", { account, ...tokens });
     return { account };
   });
@@ -94,7 +94,7 @@ async function renew(config: SlackConnectConfig, refreshToken: string): Promise<
   const answer = await askJson(`${config.apiUrl}/oauth.v2.access`, form({ grant_type: "refresh_token", client_id: config.clientId, refresh_token: refreshToken }));
   const tokens = answer?.body.ok === true ? tokensOf(answer.body.authed_user) ?? tokensOf(answer.body) : null;
   if (tokens) return { ...tokens, refreshToken: tokens.refreshToken ?? refreshToken };
-  if (answer && nonEmpty(answer.body.error) && PROBLEM_OF[String(answer.body.error)] !== "no_answer") return "refused";
+  if (answer && nonEmpty(answer.body.error) && lookUp(PROBLEM_OF, answer.body.error) !== "no_answer") return "refused";
   throw new ConnectionError("no_answer");
 }
 
@@ -104,6 +104,7 @@ const CODE_OF: Record<string, ConnectionErrorCode> = {
   channel_not_found: "not_found", thread_not_found: "not_found", user_not_found: "not_found",
   invalid_arguments: "bad_request", invalid_cursor: "bad_request", no_text: "bad_request", msg_too_long: "bad_request",
   internal_error: "no_answer", fatal_error: "no_answer", service_unavailable: "no_answer", request_timeout: "no_answer",
+  ratelimited: "busy", rate_limited: "busy",
 };
 
 /** One of Slack's methods, as the owner. Slack says no with a 200 and `ok: false`, and with a 429 that it was asked too often: that is passed on, never waited for. */
@@ -115,9 +116,8 @@ export async function slackCall(config: SlackConnectConfig | null, method: strin
     const body: unknown = await res?.json().catch(() => null);
     if (!isRecord(body)) throw new ConnectionError("no_answer");
     if (body.ok === true) return body;
-    const error = String(body.error);
-    if (TOKEN_REFUSED.has(error)) return NOT_ACCEPTED;
-    throw new ConnectionError(error === "ratelimited" ? "busy" : CODE_OF[error] ?? "refused", error);
+    if (TOKEN_REFUSED.has(String(body.error))) return NOT_ACCEPTED;
+    throw new ConnectionError(lookUp(CODE_OF, body.error) ?? "refused", body.error);
   });
 }
 
