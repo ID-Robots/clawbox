@@ -433,6 +433,15 @@ describe("the wake phrase", () => {
     expect(callMics).toHaveLength(0);
   });
 
+  it("with the live minutes used up, says when they come back", async () => {
+    readiness = { engine: null, reason: "limit", clawboxAi: { available: false, reason: "limit", resetsAt: "2027-01-04T12:00:00Z", planSeconds: 0, creditSeconds: 0, nextCallSeconds: 0, call: null } };
+    render(<Desktop />);
+    act(() => switchWakeWord(true));
+    (await listening()).hear();
+    expect((await screen.findByTestId("call-error")).textContent).toMatch(/come back on .*January/);
+    expect(callMics).toHaveLength(0);
+  });
+
   it("said again while the last refusal is still on screen, asks again", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.spyOn(navigator.mediaDevices, "getUserMedia").mockRejectedValueOnce(new DOMException("no", "NotAllowedError"));

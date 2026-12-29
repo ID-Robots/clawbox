@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { mayUseChatKey } from "@/lib/chat-scope";
 import { callPrincipalOf } from "@/lib/chat-scope-server";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { withoutOthersCall } from "@/lib/call/clawbox-ai-live";
 import { CALL_LIVE_MISSING } from "@/lib/call/pick";
 import { readCallReadiness } from "@/lib/call/readiness";
 import { admitChatRequest, chatLimitSentence } from "@/lib/user-limits";
@@ -38,7 +39,8 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "That conversation belongs to someone else on this ClawBox.", code: "not_your_chat" }, { status: 403, headers: NO_STORE });
   }
   try {
-    const readiness = await readCallReadiness(sessionKey, { fresh: query.get("fresh") === "1" });
+    const asked = await readCallReadiness(sessionKey, { fresh: query.get("fresh") === "1" });
+    const readiness = asked.clawboxAi ? { ...asked, clawboxAi: withoutOthersCall(asked.clawboxAi, principal.username) } : asked;
     const verdict = principal.isOwner ? null : admitChatRequest(principal.username, await readUserLimits(), Date.now(), true);
     return NextResponse.json(verdict && !verdict.ok ? { ...readiness, limit: chatLimitSentence(verdict) } : readiness, { headers: NO_STORE });
   } catch (err) {

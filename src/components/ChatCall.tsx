@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import CallCard from "@/components/CallCard";
 import CallEndedCard from "@/components/CallEndedCard";
-import { PhoneIcon } from "@/components/CallParts";
+import { PhoneIcon, useMinutesLeft } from "@/components/CallParts";
 import CallScreen from "@/components/CallScreen";
 import IncomingCall from "@/components/IncomingCall";
 import { useCall, type CallHost } from "@/hooks/useCall";
@@ -19,7 +19,7 @@ import type { ChatMessage } from "@/lib/chat-history-cache";
 import type { HarnessAdapter, TurnRequest } from "@/lib/harness/transport";
 import { useTr } from "@/lib/i18n-floor";
 import { useWakePage } from "@/lib/call/wake-listen";
-import { CALL_REQUEST_EVENT, CALL_REQUEST_MS } from "@/lib/ui-events";
+import { CALL_REQUEST_EVENT, CALL_REQUEST_MS, CALL_SETTINGS_CHANGED_EVENT } from "@/lib/ui-events";
 import { isOrgMember } from "@/lib/org-mode";
 import type { SessionUser } from "@/lib/use-session-user";
 
@@ -103,6 +103,8 @@ export interface ChatCall {
   /** A call is up, or its end is still on screen: the button waits. */
   busy: boolean;
   label: string;
+  /** The label, and the live minutes a call would have where they are counted. */
+  title: string;
   start: () => void;
   /**
    * The chat is deleting or clearing this conversation: a call placed in it
@@ -163,7 +165,7 @@ async function askForCall(
     if (!known) return null;
     const next = known.engine ?? (known.reason ? null : onButton);
     // At their chat limit no engine is theirs to wait for.
-    const again = !now?.limit && next !== "openclaw-live" && liveMayReturn(known.liveMissing);
+    const again = !now?.limit && (next === null || next === "simple") && liveMayReturn(known.liveMissing);
     if (!again || Date.now() + CALL_LIVE_AGAIN_EVERY_MS >= until) return { now, known };
     await new Promise((resolve) => { setTimeout(resolve, CALL_LIVE_AGAIN_EVERY_MS); });
     if (signal.aborted) return null;
@@ -172,6 +174,7 @@ async function askForCall(
 
 export function useChatCall(options: ChatCallOptions): ChatCall {
   const tr = useTr();
+  const minutesLeft = useMinutesLeft();
   const optionsRef = useRef(options);
   useLayoutEffect(() => { optionsRef.current = options; });
   const { mayCall, isOwner, ready, activeKey, messages, answersRequests = false, open = true } = options;
@@ -208,11 +211,12 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
       if (!told) return null;
       const { now, known } = told;
       if (now?.limit) return { refused: "chat_limit", detail: now.limit };
-      if (now && !now.engine && now.reason) return { refused: now.reason };
+      if (now && !now.engine && now.reason) return { refused: now.reason, detail: now.clawboxAi?.resetsAt ?? undefined };
       // Still asking its gateway: an engine chosen by name is the one to try.
       const engine = now?.engine ?? (known.preference === "auto" ? undefined : known.preference);
       return {
         engine, voice: known.voice, clears: now?.clears, missing: now ? now.liveMissing : known.liveMissing && "no_answer",
+        ...(engine === "clawbox-ai-live" && now?.clawboxAi ? { left: now.clawboxAi.nextCallSeconds } : {}),
         ...(known.preference === "auto" ? { automatic: { simple: known.available.simple } } : {}),
       };
     },
@@ -221,6 +225,13 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ why, detail }),
       }).catch(() => { /* only a line in the log */ });
     },
+    // `chat.history` and not `sessions.describe`: a user's page may ask it of their own conversation.
+    conversationNow: async (sessionKey) => {
+      const { socket, request } = optionsRef.current;
+      if (!socket()) return undefined;
+      const history = (await request("chat.history", { sessionKey, limit: 1 })) as { sessionId?: string; sessionInfo?: { lifecycleRevision?: string } } | null;
+      return history ? `${history.sessionId ?? ""} ${history.sessionInfo?.lifecycleRevision ?? ""}` : null;
+    },
     holdLine: holdCallLine,
     // Only the conversation on screen is read again; another one is read when it is opened.
     onTurnSettled: (key) => { if (optionsRef.current.sessionKey() === key) optionsRef.current.reload(); },
@@ -228,6 +239,8 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
       setEnded((prev) => [...prev, { ...call, name: calledRef.current }]);
       if (optionsRef.current.sessionKey() === call.sessionKey) optionsRef.current.scrollToBottom();
     },
+    // Its minutes are fewer now, on every button and in Settings.
+    onClosed: (engine) => { if (engine === "clawbox-ai-live") window.dispatchEvent(new Event(CALL_SETTINGS_CHANGED_EVENT)); },
   }), []);
 
   const call = useCall({
@@ -236,6 +249,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     engine: ready ? readiness?.engine ?? null : null,
     // No answer yet: the box or its gateway cannot be reached.
     reason: ready && readiness ? readiness.reason : "network",
+    reasonDetail: readiness?.clawboxAi?.resetsAt,
     voice: readiness?.voice ?? DEFAULT_CALL_VOICE,
     goodbye: tr("call.goodbye", "Goodbye!"),
     host,
@@ -358,11 +372,13 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     [messages, ended, activeKey],
   );
   const label = tr("call.start", "Call {name}", { name });
+  const left = readiness?.engine === "clawbox-ai-live" ? readiness.clawboxAi?.nextCallSeconds : undefined;
 
   return {
     available: mayCall && ready && canCall && Boolean(readiness?.engine),
     busy: call.state.phase !== "idle",
     label,
+    title: left === undefined ? label : `${label} · ${minutesLeft(left)}`,
     start: startCall,
     hangUpIn: endIn,
     dropRequest,
@@ -405,7 +421,7 @@ export function CallButton({ call, large = false }: {
       onClick={call.start}
       disabled={call.busy}
       aria-label={call.label}
-      title={call.label}
+      title={call.title}
       data-testid="chat-call"
       className="chat-tool chat-call"
       style={large ? { width: 44, height: 44, borderRadius: 12 } : undefined}

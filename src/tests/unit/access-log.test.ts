@@ -152,6 +152,7 @@ describe("access log — path sanitising", () => {
   });
 
   it("hides a voice call's id", () => {
+    expect(sanitizePath("/setup-api/call/clawbox-ai/state?callId=lc_0b1c2d")).toBe("/setup-api/call/clawbox-ai/state?callId=REDACTED");
     expect(sanitizePath("/setup-api/call/live?callId=0b1c-2d")).toBe("/setup-api/call/live?callId=REDACTED");
   });
 

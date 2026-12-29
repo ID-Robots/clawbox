@@ -149,3 +149,16 @@ describe("a ClawBox AI sign-in the portal refused", () => {
     expect(await errorFor(browser)).toBe(app);
   });
 });
+
+describe("a live call through ClawBox AI (TASK-3944)", () => {
+  it("says what is left and what is wrong, and never where to get more", () => {
+    const keys = ["limit", "limitReached", "callActive", "clawaiSignIn", "emailUnconfirmed", "tryLater"].map((key) => `call.error.${key}`)
+      .concat("call.minutesLeft", "call.lastMinute", "call.settings.engineHintClawboxAi", "call.settings.engineHintClawboxAiOnly", "call.settings.voiceHintClawboxAi", "call.settings.clawboxAiMinutes", "call.settings.clawboxAiCredits");
+    for (const locale of LOCALES) for (const key of keys) {
+      const text = say(locale)(key);
+      expect(text, `${locale} ${key}`).not.toBe(key);
+      expect(text, `${locale} ${key}`).not.toMatch(SELLS);
+      expect(text, `${locale} ${key}`).not.toMatch(/https?:|[$€£¥]/);
+    }
+  });
+});

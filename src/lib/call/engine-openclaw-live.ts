@@ -64,6 +64,20 @@ export function liveErrorCode(message: string, status?: number): CallErrorCode {
   return "network";
 }
 
+/** The goodbye of a voice whose words the page cannot choose: only waited for, to their end. */
+export function voiceFinished(speaking: () => boolean, stopped: () => boolean): Promise<void> {
+  return new Promise((resolve) => {
+    const since = Date.now();
+    let spoke = false;
+    const timer = setInterval(() => {
+      if (speaking() && !stopped()) { spoke = true; return; }
+      if (!stopped() && !spoke && Date.now() - since < LIVE_GOODBYE_LEAD_MS) return;
+      clearInterval(timer);
+      resolve();
+    }, LIVE_LEVEL_POLL_MS);
+  });
+}
+
 /** Our own words for a line that was lost or not there yet, and a 5xx of this box. */
 const PASSING = /^(?:timeout|peer|gateway|no gateway|session\.closed|offer 5\d\d)$/;
 /**
@@ -369,19 +383,7 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     setMuted() { /* the shell switches the track off, and that is all the provider needs */ },
     interrupt() { /* the provider hears the owner talk over it */ },
     outputLevel: () => (speaking ? loudness : 0),
-    goodbye() {
-      // Its own words, which the page cannot choose: only waited for, to their end.
-      return new Promise((resolve) => {
-        const since = Date.now();
-        let spoke = false;
-        const timer = setInterval(() => {
-          if (speaking && !stopped) { spoke = true; return; }
-          if (!stopped && !spoke && Date.now() - since < LIVE_GOODBYE_LEAD_MS) return;
-          clearInterval(timer);
-          resolve();
-        }, LIVE_LEVEL_POLL_MS);
-      });
-    },
+    goodbye: () => voiceFinished(() => speaking, () => stopped),
     stop() {
       if (stopping) return stopping;
       stopped = true;
