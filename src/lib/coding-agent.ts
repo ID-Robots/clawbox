@@ -268,6 +268,7 @@ import {
 } from "@/lib/project-secrets";
 import { appendSecretAudit, SECRETS_AUDIT_FILE_NAME } from "@/lib/secrets-audit";
 import { MACHINES_FILE_NAME } from "@/lib/coding-machines-shape";
+import { redactCredentialShapes } from "@/lib/incident-sanitize";
 import { forgetRunSecrets, redactForRun, redactSecrets, registerRunSecrets, runSecretsOf, type RunSecret } from "@/lib/secret-redact";
 import { CLAWBOX_READ_ONLY_TOOLS, RUN_READ_PROFILE } from "@/lib/clawbox-run-read-tools";
 import { CLAWBOX_READ_ONLY_ENTRY, isProjectScope, resolveRunMcpPlan, type RunMcpPlan } from "@/lib/project-mcp-servers";
@@ -16247,7 +16248,8 @@ export function acceptRun(id: string, by: AcceptedAsIs["by"], rawReason: unknown
   if (seen.status !== "gave_up" || seen.acceptance?.state !== "failed") {
     throw new AcceptanceChoiceError("not_acceptable", "Only a run that gave up because its acceptance checks failed can be accepted as it is.");
   }
-  const reason = typeof rawReason === "string" ? boundEvidence(redactForRun(id, rawReason)) || null : null;
+  // By shape as well: a settled run's own values are off the table redactForRun reads.
+  const reason = typeof rawReason === "string" ? boundEvidence(redactCredentialShapes(redactForRun(id, rawReason))) || null : null;
   if (by === "assistant" && !reason) throw new AcceptanceChoiceError("reason_required", "Say what you checked yourself: the assistant accepts a run only with a reason.");
   recallOlderRun(id);
   const run = loadRuns().find((r) => r.id === id)!;

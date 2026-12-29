@@ -1895,8 +1895,9 @@ describe("accepting a run that gave up on its checks, as it is (TASK-4087)", () 
     expect(lib.getRun(id)?.capWake).toMatchObject({ told: false });
     for (const none of [undefined, null, "", "  \n ", 7]) expect(refusal(id, "assistant", none)).toMatchObject({ code: "reason_required", kind: "invalid" });
     expect(lib.getRun(id)?.status).toBe("gave_up");
-    const accepted = lib.acceptRun(id, "assistant", `I called /health: 200. ${"x".repeat(2_000)}`);
-    expect(accepted.acceptance?.accepted?.reason).toMatch(/^I called \/health: 200\. x+…$/);
+    const accepted = lib.acceptRun(id, "assistant", `I called /health: 200, with sk-live-abcdefghijkl. ${"x".repeat(2_000)}`);
+    expect(accepted.acceptance?.accepted?.reason).toMatch(/^I called \/health: 200, with .+ x+…$/);
+    expect(JSON.stringify(lib.getRun(id))).not.toContain("sk-live-abcdefghijkl");
     expect(accepted.acceptance?.accepted?.reason?.length).toBeLessThanOrEqual(600);
     expect(accepted.acceptance?.accepted?.by).toBe("assistant");
     expect(accepted.progress.at(-1)).toBe("Accepted as it is by the assistant");
