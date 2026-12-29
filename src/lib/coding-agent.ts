@@ -221,6 +221,7 @@ import { chosenProjectFolderFrom, defaultProjectFolder, ensureDefaultProjectFold
 import { beginRunStart, isProjectBeingRemoved } from "@/lib/coding-project-removal-lock";
 import { readClawboxManifest } from "@/lib/clawbox-manifest";
 import { readOnlyDenial } from "@/lib/coding-refusals";
+import { MAX_TEAM_MESSAGES_PER_RUN } from "@/lib/coding-team-messages";
 import { isSettledTeamStatus } from "@/lib/coding-team-status";
 import { registerServerApp } from "@/lib/app-proxy";
 import { registerOrStartServerApp } from "@/lib/app-server-start";
@@ -14319,8 +14320,8 @@ export function leaveCapToOwner(runId: string): void {
   persist(true);
 }
 
-/** Questions one run may have waiting on the assistant, the newest. */
-const MAX_ASKS = 5;
+/** Questions one run may have waiting on the assistant: as many as it may send, so none is dropped before the owner was asked. */
+const MAX_ASKS = MAX_TEAM_MESSAGES_PER_RUN;
 
 function parseAsks(raw: unknown): AssistantAsk[] {
   return (Array.isArray(raw) ? raw : []).flatMap((a: Partial<AssistantAsk> | null) =>
@@ -14383,8 +14384,8 @@ export async function answerEndedRun(runId: string, text: unknown): Promise<Deci
 
 /**
  * Hand what a run waits on the assistant for to the OWNER, as their card: the
- * questions it asked (those `due`), else its cap stop, `question` being what the
- * assistant wants decided. At its cap that question goes first, and what the
+ * questions it asked (those `due`), with what the assistant says to them, else its
+ * cap stop; `question` being what the assistant wants decided. At its cap that question goes first, and what the
  * run asked before stays the assistant's to answer. The assistant may still help; the run is not held. Throws
  * when there is nothing to hand over, or the card could not be written.
  */
@@ -14396,7 +14397,7 @@ export function askOwner(runId: string, question = "", due: (a: AssistantAsk) =>
   const atCap = capStopAsksAssistant(run);
   const asks = question && atCap ? [] : run.asks?.filter(due);
   if (asks?.length) {
-    const left = asks.filter((a) => openDecision(askDecision(run, a.text)) === null);
+    const left = asks.filter((a) => openDecision({ ...askDecision(run, a.text), ...(question ? { tried: [redactForRun(runId, question)] } : {}) }) === null);
     run.asks = run.asks!.filter((a) => !asks.includes(a) || left.includes(a));
     persist(true);
     if (left.length) throw unwritten();

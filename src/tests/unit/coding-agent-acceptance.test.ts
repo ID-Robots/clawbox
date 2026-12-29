@@ -2316,6 +2316,21 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
     expect(lib.getRun(id)?.asks ?? []).toEqual([]);
   });
 
+  it("a run's question handed to the owner carries what the assistant says to it, and none of the questions a run may send is dropped (TASK-4088)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await lib.startRun({ task: "build", projectId: "site", source: "agent" });
+    await settledForGood(id);
+    const { MAX_TEAM_MESSAGES_PER_RUN } = await import("@/lib/coding-team-messages");
+    const all = Array.from({ length: MAX_TEAM_MESSAGES_PER_RUN }, (_, n) => `Question ${n + 1}?`);
+    for (const text of all) lib.noteAssistantAsked(id, text, true);
+    expect(lib.getRun(id)?.asks?.map((a) => a.text)).toEqual(all);
+    expect((await help(id, { askOwner: true, message: "The logo is blue; shall the page be too?" })).status).toBe(200);
+    const cards = await entries();
+    expect(cards.map((e) => e.ask).sort()).toEqual([...all].sort());
+    for (const card of cards) expect(card).toMatchObject({ reason: "runQuestion", tried: ["The logo is blue; shall the page be too?"] });
+    expect(lib.getRun(id)?.asks ?? []).toEqual([]);
+  });
+
   it("a question whose turn did not arrive goes to the owner unless it was answered meanwhile, and one that cannot be written stays on the run (TASK-4088)", async () => {
     announceCodingAgent.mockResolvedValue(true);
     const { id } = await capped("agent");
