@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { askerOf } from "@/lib/call/asker";
+import { askerOf, CALL_STATE_TOOL } from "@/lib/call/asker";
 import { callState } from "@/lib/call/ring";
 import type { CallState } from "@/lib/call/ring-rules";
 import { verifyAssistantMcpBearer } from "@/lib/mcp-token";
@@ -14,7 +14,7 @@ export async function GET(request: Request) {
   if (!verifyAssistantMcpBearer(authorization)) {
     return NextResponse.json({ error: "Only this ClawBox's assistant can ask from here.", code: "assistant_only" }, { status: 403, headers: NO_STORE });
   }
-  const user = await askerOf(new URL(request.url).searchParams.get("conversation"), authorization);
+  const user = await askerOf(new URL(request.url).searchParams.get("conversation"), authorization, CALL_STATE_TOOL);
   const answer: CallState = user === undefined ? { state: "asker_unknown" } : await callState(user);
   return NextResponse.json(answer, { headers: NO_STORE });
 }

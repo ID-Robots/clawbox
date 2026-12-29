@@ -231,6 +231,10 @@ describe("a phone", () => {
       fireEvent.click(screen.getByTestId("prime-radiant-app-back"));
       expect(screen.queryByTestId("prime-radiant-home-q")).toBeNull();
       expect(await look()).toEqual({ window: "in front", list_of_tabs: true });
+      for (const action of ["map_select", "open_page", "page_history"]) {
+        expect(await refused(action, "acme"), action).toMatchObject({ code: "which_one" });
+        expect(await look(), action).toEqual({ window: "in front", list_of_tabs: true });
+      }
       expect(await did("open_tab", "home")).toBe("Prime Radiant shows the Search tab.");
       expect(screen.getByTestId("prime-radiant-home-q")).toBeInTheDocument();
 
@@ -240,6 +244,11 @@ describe("a phone", () => {
       await did("open_tab", "map");
       expect(front).toHaveBeenCalledWith(WINDOW);
       expect(screen.getByTestId("prime-radiant-map")).toBeInTheDocument();
+      // From the list with the Map as its tab: nothing is drawn yet to find the page on.
+      fireEvent.click(screen.getByTestId("prime-radiant-app-back"));
+      expect(await refused("map_select", "acme")).toMatchObject({ code: "which_one" });
+      expect((await look()).list_of_tabs).toBe(true);
+      expect(await did("map_select", "Widget pricing")).toContain('Selected: "Widget pricing"');
     } finally {
       Object.defineProperty(window, "innerWidth", { value: 1024, configurable: true });
     }
@@ -439,7 +448,7 @@ describe("the map, from the assistant", () => {
   });
 
   it("tells the first of very many domains and how many more, short enough to reach the assistant whole", async () => {
-    wiki = Array.from({ length: 300 }, (_, i) => ({ path: `notes/${i}.md`, title: `Note ${i}`, domain: `acme-${i}-${"x".repeat(55)}` }));
+    wiki = Array.from({ length: 300 }, (_, i) => ({ path: `notes/${i}.md`, title: `Note ${i}`, domain: `acme-${i}-${"x".repeat(i ? 55 : 9_000)}` }));
     desktop();
     expect(await did("map_hide_domain", "all")).toContain("and 280 more.");
     const { map } = await look();

@@ -134,6 +134,10 @@ class Radiant {
     const state = radiantView(this.id)?.state;
     if (state === "failed") throw new Refusal("not_possible", "Prime Radiant is open, and could not read the wiki: the window says why, with a button to try again.");
     if (state !== "ready") throw new Refusal("not_possible", "Prime Radiant is open and still loading. Ask again in a moment.");
+  }
+
+  /** From the list of tabs, all that a small window shows then, to the tab. */
+  async leaveList(): Promise<void> {
     if (!atList(this.id)) return;
     this.view.leaveList();
     await this.wait(() => !atList(this.id));
@@ -233,7 +237,7 @@ function found(id: string): { results: RadiantPage[]; says?: string } | null {
 }
 
 function filterSaid({ q, domain, type, verified }: Filters): string {
-  return [q && `words=${title(q)}`, domain && `domain=${domain}`, type && `type=${type}`, verified && `verified=${verified === "true" ? "yes" : "no"}`].filter(Boolean).join(", ");
+  return [q && `words=${title(q)}`, domain && `domain=${title(domain)}`, type && `type=${type}`, verified && `verified=${verified === "true" ? "yes" : "no"}`].filter(Boolean).join(", ");
 }
 
 const domainName = (name: string) => (name === "" ? "no domain" : name);
@@ -244,6 +248,7 @@ function lookAtMap(view: RadiantView): RadiantMapLook {
   const model = map?.model;
   if (!map || !model || state !== "ready") return { state };
   const page = (i: number): RadiantPage => ({ title: title(model.titles[i]), path: model.ids[i] });
+  const domain = (k: number) => title(domainName(model.domains[k]));
   const i = map.selected;
   const near = i === null ? [] : [...new Set(model.adj.subarray(model.offsets[i], model.offsets[i + 1]))].sort((a, b) => model.degree[b] - model.degree[a] || a - b);
   const about = i === null ? null : summaries.get(summaryKey(model.revision, model.ids[i]));
@@ -256,7 +261,7 @@ function lookAtMap(view: RadiantView): RadiantMapLook {
     shown: map.edges?.pages ?? model.n,
     selected: i === null ? null : {
       ...page(i),
-      domain: domainName(model.domains[model.domainOf[i]]),
+      domain: domain(model.domainOf[i]),
       connections: model.degree[i],
       ...(about ? { about: about.replace(/\s+/g, " ").slice(0, 300) } : {}),
       neighbours: near.slice(0, SEEN).map(page),
@@ -264,9 +269,9 @@ function lookAtMap(view: RadiantView): RadiantMapLook {
     },
     zoom_percent: Math.round((map.nearness() ?? 1) * 100),
     animation: map.mode !== "webgl" ? "none: the map is flat here" : map.spin ? "on" : "off",
-    domains: model.domains.slice(0, SEEN).map((name, k) => ({ name: domainName(name), pages: model.domainSize[k] })),
+    domains: model.domains.slice(0, SEEN).map((_, k) => ({ name: domain(k), pages: model.domainSize[k] })),
     ...(model.domains.length > SEEN ? { more_domains: model.domains.length - SEEN } : {}),
-    hidden_domains: [...map.hidden].slice(0, SEEN).map((k) => domainName(model.domains[k])),
+    hidden_domains: [...map.hidden].slice(0, SEEN).map(domain),
     ...(map.hidden.size > SEEN ? { more_hidden_domains: map.hidden.size - SEEN } : {}),
     colours: map.colourMode,
     density: map.density,
@@ -351,9 +356,8 @@ function domainsNamed(said: string | undefined, from: readonly string[], all: re
   return [name];
 }
 
-async function selectOnMap(at: Radiant, said: string): Promise<void> {
-  // Which page, before the Map comes in the place of what is on screen: a name that fits several changes nothing.
-  const path = at.view.tab === "map" && !at.view.page ? null : await at.pathOf(said);
+/** `path`: the page meant, null when it is to be found on the map. */
+async function selectOnMap(at: Radiant, said: string, path: string | null): Promise<void> {
   await at.toMap();
   const { model } = at.map;
   if (!model) return;
@@ -384,6 +388,10 @@ export async function actInRadiant({ action, target }: DesktopCommand, show: () 
   const end = Date.now() + PATIENCE_MS;
   const at = new Radiant(await show(), end);
   await at.ready();
+  // Which page, before anything on the screen changes: a name that fits several leaves it as it is.
+  const mapThere = at.view.tab === "map" && !at.view.page && !atList(at.id);
+  const path = target && (action === "open_page" || action === "page_history" || (action === "map_select" && !mapThere)) ? await at.pathOf(target) : null;
+  await at.leaveList();
   let first = "";
   /** A change React draws, on the map. */
   const onMap = async (change: () => void, drawn: () => boolean) => {
@@ -403,10 +411,10 @@ export async function actInRadiant({ action, target }: DesktopCommand, show: () 
       if (tab === "browse") await at.wait(() => at.view.pages.list !== null || at.view.pages.error !== null);
       break;
     case "open_page":
-      await at.toPage(await at.pathOf(target!));
+      await at.toPage(path!);
       break;
     case "page_history":
-      if (target) await at.toPage(await at.pathOf(target));
+      if (path) await at.toPage(path);
       else if (!at.view.page) throw new Refusal("bad_request", "No page is open. Say whose history, by the page's title or path.");
       at.view.showHistory();
       if (!await at.wait(() => at.view.page?.history === true)) throw new Refusal("not_possible", "The page's history did not open.");
@@ -440,7 +448,7 @@ export async function actInRadiant({ action, target }: DesktopCommand, show: () 
       first = "The window is reading the wiki again, so this may still change.";
       break;
     case "map_select":
-      await selectOnMap(at, target!);
+      await selectOnMap(at, target!, path);
       break;
     case "map_clear":
       await at.toMap();

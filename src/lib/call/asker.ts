@@ -12,8 +12,8 @@ const ACTIVE_SESSIONS_MS = 2_500;
 /** Hermes says a tool begins before it calls it, on another connection: long enough for that word to be read. */
 const SAID_LATE_MS = 250;
 const saidLate = () => new Promise((resolve) => setTimeout(resolve, SAID_LATE_MS));
-/** The tools that ask here whose call is meant, as Hermes names them: `mcp__clawbox__call_end`. */
-const CALL_TOOL = /(?:^|_)call_(?:end|state)$/;
+/** `call_state` as Hermes names it: `mcp__clawbox__call_state`. */
+export const CALL_STATE_TOOL = /(?:^|_)call_state$/;
 
 /**
  * The conversation OpenClaw's plugin named (`signedConversation` in
@@ -64,17 +64,19 @@ export async function hermesCaller(tool: RegExp): Promise<string | null | undefi
  * when that is not certain. On OpenClaw the box's plugin names the conversation
  * the tool was called in. Hermes calls tools without a session, so there, and
  * where the plugin did not run, it is whoever has a turn running: the asking
- * one always is, and of several on Hermes the one with the tool out. Only the
+ * one always is. Of several people on Hermes it is the one with `tool` out, for
+ * a caller that names one: that rests on Hermes' word coming in time and is no
+ * proof, so `call_end`, which could end another person's call, does not. Only the
  * owner's channels on Hermes have none that shows: with a call of the owner's
  * up, a user's turn there may not be the one that asks.
  */
-export async function askerOf(named: unknown, authorization: string): Promise<string | null | undefined> {
+export async function askerOf(named: unknown, authorization: string, tool?: RegExp): Promise<string | null | undefined> {
   const conversation = provenConversation(named, authorization);
   if (conversation) return personOf(conversation);
   try {
     const { hermes, people } = await talking();
     if (people.length === 1) return hermes && people[0] !== null && hasOpenCall(null) ? undefined : people[0];
-    if (people.length > 1 && hermes) return await hermesCaller(CALL_TOOL);
+    if (people.length > 1 && hermes && tool) return await hermesCaller(tool);
     return people.length === 0 && hermes ? null : undefined;
   } catch {
     return undefined;
