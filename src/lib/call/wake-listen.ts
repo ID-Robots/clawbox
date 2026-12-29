@@ -96,12 +96,15 @@ async function listenOnce(signal: AbortSignal, heard: (sound: WakeHeard) => void
   const worker = startWakeWorker();
   const send = (request: WakeWorkerRequest, transfer: Transferable[] = []) => worker.postMessage(request, transfer);
   let mic: WakeMic | null = null;
+  const shut = new AbortController();
   await new Promise<void>((done) => {
     let over = false;
     const end = (listening: WakeListening) => {
       if (over) return;
       over = true;
       clearTimeout(late);
+      // Before there is a `mic` too: it may be on already while it is opening.
+      shut.abort();
       mic?.stop();
       worker.terminate();
       for (const press of PRESSES) window.removeEventListener(press, onPress);
@@ -120,7 +123,7 @@ async function listenOnce(signal: AbortSignal, heard: (sound: WakeHeard) => void
       if (data.t !== "loaded") return;
       clearTimeout(late);
       try {
-        const opened = await openWakeMic(() => end("no_mic"));
+        const opened = await openWakeMic(() => end("no_mic"), shut.signal);
         if (over) { opened.stop(); return; }
         mic = opened;
         send({ t: "listen", chunks: opened.chunks, check: status.check }, [opened.chunks]);

@@ -36,7 +36,7 @@ async function send(query: string, method: string, body?: BodyInit): Promise<Wak
 /** Record `count` pieces one after the other, so that each has the two seconds before it. Aborted, it keeps what is whole. */
 async function record(count: number, chunks: number, signal: AbortSignal, onPiece: (index: number) => void): Promise<ArrayBuffer[]> {
   const stopped = new AbortController();
-  const opening = openWakeMic(() => stopped.abort());
+  const opening = openWakeMic(() => stopped.abort(), signal);
   const given = await Promise.race([opening, new Promise<null>((none) => signal.addEventListener("abort", () => none(null), { once: true }))]);
   if (!given) {
     // Stopped while the browser was still asking: a microphone allowed later is let go.

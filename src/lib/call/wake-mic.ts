@@ -17,8 +17,11 @@ export interface WakeMic {
   stop(): void;
 }
 
-/** `lost`: the microphone was unplugged. Throws what the browser throws when there is none, or it is refused. */
-export async function openWakeMic(lost: () => void = () => {}): Promise<WakeMic> {
+/**
+ * `lost`: the microphone was unplugged. `signal` turns it off at once, also while it is still opening.
+ * Throws what the browser throws when there is none, or it is refused.
+ */
+export async function openWakeMic(lost: () => void, signal: AbortSignal): Promise<WakeMic> {
   // No echo or noise removal: it costs as much as the listening, and the models know rooms.
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true },
@@ -28,7 +31,10 @@ export async function openWakeMic(lost: () => void = () => {}): Promise<WakeMic>
     for (const track of stream.getTracks()) track.stop();
     void opened?.close().catch(() => {});
   };
+  signal.addEventListener("abort", stop, { once: true });
   try {
+    // Allowed only after it was given up.
+    signal.throwIfAborted();
     // Without a sink nothing is played, so no sound device is kept awake for it.
     const context = opened = new AudioContext({ sampleRate: WAKE_RATE, sinkId: { type: "none" } } as AudioContextOptions);
     for (const track of stream.getAudioTracks()) track.addEventListener("ended", lost);

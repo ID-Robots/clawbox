@@ -33,7 +33,7 @@ let uploads: number;
 /** What happens while the microphone is still opening. */
 let opening: ((mic: FakeWakeMic) => Promise<void>) | null;
 vi.mock("@/lib/call/wake-mic", () => ({
-  openWakeMic: async (lost: () => void) => {
+  openWakeMic: async (lost: () => void, signal: AbortSignal) => {
     if (openFails) throw openFails;
     // As the browser does it: `resume` stays without an answer until the sound starts, and in a press it starts at once. A finger has pressed when it is lifted.
     let asked: (() => void)[] = [];
@@ -44,6 +44,7 @@ vi.mock("@/lib/call/wake-mic", () => ({
     const resume = () => new Promise<void>((done) => { asked.push(done); if (pressed) start(); });
     const mic: FakeWakeMic = { chunks: { onmessage: null }, waiting, resume, live: true, stop: () => { mic.live = false; }, lost, start };
     wakeMics.push(mic);
+    signal.addEventListener("abort", mic.stop, { once: true });
     await opening?.(mic);
     return mic;
   },
@@ -620,10 +621,15 @@ describe("Settings → Voice → Calls → the wake phrase", () => {
   });
 
   it("offers no Stop while the recordings are being saved, and gives up on a box that does not answer", async () => {
-    const patience = vi.spyOn(AbortSignal, "timeout");
+    const limits = new Map<AbortSignal, { ms: number; pass: () => void }>();
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const clock = new AbortController();
+      limits.set(clock.signal, { ms, pass: () => clock.abort(new DOMException("late", "TimeoutError")) });
+      return clock.signal;
+    });
     const fetched = globalThis.fetch;
-    let giveUp = () => {};
-    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => init?.method === "POST" ? new Promise((_, refuse) => { giveUp = () => refuse(new DOMException("late", "TimeoutError")); }) : fetched(url, init));
+    let upload: AbortSignal | null | undefined;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => init?.method === "POST" ? new Promise((_, refuse) => { upload = init.signal; upload?.addEventListener("abort", () => refuse(upload?.reason)); }) : fetched(url, init));
     render(<CallSettings />);
     fireEvent.click(await screen.findByTestId("wake-word-record"));
     await waitFor(() => expect(wakeMics[0]?.chunks.onmessage).toBeTruthy());
@@ -631,8 +637,10 @@ describe("Settings → Voice → Calls → the wake phrase", () => {
     act(() => { for (let i = 0; i < 410; i += 1) wakeMics[0].chunks.onmessage?.({ data: new Float32Array(WAKE_CHUNK) }); });
     await waitFor(() => expect(screen.queryByText("Stop")).toBeNull());
     expect(screen.getByTestId("wake-word-doing")).toBeTruthy();
-    expect(patience).toHaveBeenCalledWith(30_000);
-    giveUp();
+    // The upload's own limit, not the one of the question asked when the panel opened.
+    const limit = limits.get(upload!);
+    expect(limit?.ms).toBe(30_000);
+    limit!.pass();
     expect((await screen.findByTestId("wake-word-said")).textContent).toContain("could not be saved");
     expect(isCallLineTaken()).toBe(false);
   });
@@ -648,6 +656,27 @@ describe("Settings → Voice → Calls → the wake phrase", () => {
     await waitFor(() => expect(screen.queryByTestId("wake-word-doing")).toBeNull());
     expect(isCallLineTaken()).toBe(false);
     expect(asked.some((one) => one.method === "POST")).toBe(false);
+  });
+
+  it("Stop turns a microphone off that is still opening", async () => {
+    opening = () => new Promise(() => {});
+    render(<CallSettings />);
+    fireEvent.click(await screen.findByTestId("wake-word-record"));
+    await waitFor(() => expect(wakeMics[0]?.live).toBe(true));
+    fireEvent.click(screen.getByText("Stop"));
+    expect(wakeMics[0].live).toBe(false);
+  });
+
+  it.each<[string, () => void]>([
+    ["switched off", () => switchWakeWord(false)],
+    ["a listener that breaks", () => workers[0].onerror?.()],
+  ])("%s: a microphone that is still opening is off at once", async (_, ends) => {
+    opening = () => new Promise(() => {});
+    render(<Desktop />);
+    act(() => switchWakeWord(true));
+    await listening();
+    act(ends);
+    expect(wakeMics[0].live).toBe(false);
   });
 
   it("Stop before the box has answered: no microphone, no message, and the line is free", async () => {
