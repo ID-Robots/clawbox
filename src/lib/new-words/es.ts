@@ -588,7 +588,7 @@ export const es: Record<string, string> = {
   "primeRadiant.home.needsHelp": "Dos documentos dicen cosas distintas y solo tú sabes cuál es correcta.",
   "primeRadiant.home.seeThem": "Echar un vistazo",
   "primeRadiant.home.held": "Los cambios de anoche esperan tu palabra",
-  "primeRadiant.home.heldHelp": "Tocan algo que confirmaste, así que se apartaron.",
+  "primeRadiant.home.heldHelp": "No se pudieron incorporar solos, así que se apartaron.",
   "primeRadiant.home.seeNight": "Ver la noche",
   "primeRadiant.home.new": "Novedades",
   "primeRadiant.home.allPages": "Ver todas las páginas",

@@ -1,5 +1,6 @@
 /**
- * The verified gate: nothing a person verified changes without a person.
+ * The verified gate: nothing a person verified changes without a person. A
+ * page it answers goes back to the base's version (nightly.ts).
  *
  * A branch (a nightly `dream/…` branch) is compared with the base it left
  * (`main`, three-dot: what the branch did since they diverged). A page counts
@@ -49,6 +50,22 @@ export interface VerifiedTouch {
   removed: string[];
 }
 
+/**
+ * The claims `head` adds (a new id, or new words under one) and the ones of
+ * `base` it drops or rewords. A verified claim's change is never here: it is
+ * a {@link VerifiedClaimChange}.
+ */
+export function factChanges(base: readonly Claim[], head: readonly Claim[]): { added: Claim[]; removed: Claim[] } {
+  const verified = new Set(base.filter((c) => !!c.verified).map((c) => c.id));
+  const said = (c: Claim) => `${c.id}\n${c.text}`;
+  const baseSaid = new Set(base.map(said));
+  const headSaid = new Set(head.map(said));
+  return {
+    added: head.filter((c) => !verified.has(c.id) && !baseSaid.has(said(c))),
+    removed: base.filter((c) => !c.verified && !headSaid.has(said(c))),
+  };
+}
+
 function sameJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
@@ -80,18 +97,14 @@ export function judgeTouch(path: string, baseText: string | null, headText: stri
     if (!now) claims.push({ claimId: c.id, before: c.text, after: null });
     else if (!sameJson(now, c)) claims.push({ claimId: c.id, before: c.text, after: now.text });
   }
-  // A verified claim's change is in `claims`, never again here.
-  const verifiedIds = new Set(verifiedClaims.map((c) => c.id));
-  const said = (c: Claim) => `${c.id}\n${c.text}`;
-  const baseSaid = new Set(base.frontmatter.claims.map(said));
-  const headSaid = new Set(headList.map(said));
+  const facts = factChanges(base.frontmatter.claims, headList);
   return {
     path,
     deleted: false,
     pageVerified,
     claims,
-    added: headList.filter((c) => !verifiedIds.has(c.id) && !baseSaid.has(said(c))).map((c) => c.text),
-    removed: base.frontmatter.claims.filter((c) => !c.verified && !headSaid.has(said(c))).map((c) => c.text),
+    added: facts.added.map((c) => c.text),
+    removed: facts.removed.map((c) => c.text),
   };
 }
 

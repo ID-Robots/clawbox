@@ -355,7 +355,7 @@ export function readClaimPages(vault: string, ids: readonly string[]): Map<strin
   return out;
 }
 
-/** Record retirements. A retired id stays retired whatever is recorded later. */
+/** Record retirements. A retired id stays retired whatever is recorded later (but see {@link takeBackRetired}). */
 export function recordRetired(vault: string, ids: ReadonlyArray<{ id: string; page: string }>, at: string = new Date().toISOString()): void {
   if (ids.length === 0) return;
   withStateDb(vault, (db) => {
@@ -366,6 +366,21 @@ export function recordRetired(vault: string, ids: ReadonlyArray<{ id: string; pa
     );
     runInTransaction(db, () => {
       for (const { id, page } of ids) stmt.run(id, page, at, at);
+    });
+  });
+}
+
+/**
+ * Take back retirements that never reached `main` (a night's page put back
+ * before the merge): the claims stand there, so the ledger says active again.
+ * For no other retirement — a retired id is otherwise never reused.
+ */
+export function takeBackRetired(vault: string, ids: readonly string[], at: string = new Date().toISOString()): void {
+  if (ids.length === 0) return;
+  withStateDb(vault, (db) => {
+    const stmt = db.prepare("UPDATE claim_registry SET state = 'active', retired_at = NULL, updated_at = ? WHERE id = ? AND state = 'retired'");
+    runInTransaction(db, () => {
+      for (const id of ids) stmt.run(at, id);
     });
   });
 }

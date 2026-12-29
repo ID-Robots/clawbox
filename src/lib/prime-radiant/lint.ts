@@ -12,8 +12,8 @@
  * snapshot is always the input and only the scoped pages are judged.
  *
  * Severity:
- *   error    — the page breaks a cap or the contract; the nightly pass will not
- *              auto-merge while one is open.
+ *   error    — the page breaks a cap or the contract; the nightly pass puts a
+ *              page it wrote so back as it was, and merges the rest.
  *   warning  — worth fixing, blocks nothing.
  * `blocksCommit` — the four rules no commit may carry at all
  * (`secret-pattern`, `frontmatter-invalid`, `claim-id-collision`,

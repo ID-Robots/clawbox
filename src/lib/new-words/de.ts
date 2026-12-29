@@ -588,7 +588,7 @@ export const de: Record<string, string> = {
   "primeRadiant.home.needsHelp": "Zwei Dokumente sagen Verschiedenes, und nur Sie wissen, was stimmt.",
   "primeRadiant.home.seeThem": "Ansehen",
   "primeRadiant.home.held": "Die Änderungen der letzten Nacht warten auf Ihr Wort",
-  "primeRadiant.home.heldHelp": "Sie betreffen etwas, das Sie bestätigt haben, deshalb wurden sie zurückgehalten.",
+  "primeRadiant.home.heldHelp": "Sie konnten nicht von selbst übernommen werden, deshalb wurden sie zurückgehalten.",
   "primeRadiant.home.seeNight": "Die Nacht ansehen",
   "primeRadiant.home.new": "Was neu ist",
   "primeRadiant.home.allPages": "Alle Seiten ansehen",

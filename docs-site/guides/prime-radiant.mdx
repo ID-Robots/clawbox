@@ -144,9 +144,11 @@ by the nightly pass without asking you first.
 When a document behind a page you have verified changes, Prime Radiant tells you. An
 import keeps the page as you verified it, lists the document under **Left out**, and
 asks you in **Review**, showing what the document says now. The nightly pass, for the
-folders it reads each night, writes the change on its copy with your verified facts kept
-as they are, and holds the night: the **Review** item lists what the change adds and
-drops. Dismiss it, then **Merge** the night to take the change.
+folders it reads each night, does the same: your page stays as you verified it, the
+other pages of the night go into the wiki, and one **Review** item lists what the change
+would have added and dropped. To take it, edit the page, or add the new facts to it and
+verify them. Dismiss the item to leave the page as it is; you are asked again only when
+a document brings something new.
 
 Below the questions, **Review** lists the wiki's failed checks (see [Checks](#checks)).
 
@@ -167,8 +169,9 @@ fact, verify the right answer.
 
 The **Checks**, under **Review**, run the wiki's rules over every page: pages that grew too long (with
 a suggested way to split them), missing summaries, pages nothing links to, pages without
-sources, pages past their re-check date, and anything that looks like a secret. Errors
-hold the nightly pass back; a secret is refused outright.
+sources, pages past their re-check date, and anything that looks like a secret. A page
+the nightly pass writes with an error in it is put back as it was, and the rest of the
+night goes in; a secret is refused outright.
 
 ## The nightly pass
 
@@ -179,10 +182,19 @@ other, runs its checks, and then merges the copy back. Only facts about the same
 are compared — the same customer, product or document — so two pages that merely word
 things alike (a black hole and a constitution) never become a question for you. Each
 comparison is a short, capped request to ClawBox AI; one that fails is asked again in
-smaller pieces, and what still fails is compared again the next night. When the copy would change a
-verified page, or a check fails, the night is **held**: its changes wait aside and its
-questions go to Review. Once you have settled them, **Merge** in the nightly card puts
-the night's work into the wiki. **Run now** starts a pass by hand.
+smaller pieces, and what still fails is compared again the next night. **Run now** starts
+a pass by hand.
+
+One bad page never keeps the others waiting. When the night would change a page you have
+verified, or writes one that fails a check, that page is put back as it was (a new one is
+left out) and everything else goes into the wiki. You get one question about it in
+**Review**, not a new one every night: it says what the night would have written, and you
+take it by editing or verifying the page.
+
+Only when the wiki as a whole would break — the merged pages would clash with something
+that changed during the night — is the night **held**: the wiki stays as it was and the
+night's changes wait aside. Settle its questions in Review, then **Merge** in the nightly
+card tries again.
 
 Without an internet connection the pass still runs its checks and skips the steps that
 need ClawBox AI.
