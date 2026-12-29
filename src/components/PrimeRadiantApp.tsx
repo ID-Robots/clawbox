@@ -170,7 +170,7 @@ export default function PrimeRadiantApp({ windowId }: { windowId?: string } = {}
           </Start>
         ) : tab === "map" ? (
           <Suspense fallback={<Loading label={tr("primeRadiant.map.loading", "Drawing the map…")} rows={4} />}>
-            <PrimeRadiantMap revision={revision} onOpenPage={openPage} onIngest={() => showTab("ingest")} focusMode={focused} onFocusModeChange={setMapFocus} hands={mapHands} />
+            <PrimeRadiantMap revision={revision} onOpenPage={openPage} onIngest={() => showTab("ingest")} focusMode={focused} onFocusModeChange={setMapFocus} handsRef={mapHands} />
           </Suspense>
         ) : tab === "browse" ? (
           <>

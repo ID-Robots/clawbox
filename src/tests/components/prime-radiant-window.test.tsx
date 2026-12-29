@@ -9,6 +9,7 @@ import { RADIANT_ACTIONS, RADIANT_TABS, readCommand, type RadiantLook } from "@/
 import { runDesktopCommand, type DeskControls } from "@/lib/desktop-hands";
 import { ANSWER_WAIT_MS } from "@/lib/desktop-line";
 import { I18nProvider } from "@/lib/i18n";
+import { radiantView } from "@/lib/radiant-window";
 
 /**
  * TASK-4107: the Prime Radiant window worked by the assistant. The window, its
@@ -345,6 +346,21 @@ describe("the map, from the assistant", () => {
     expect(turn).toHaveBeenLastCalledWith(true);
     expect(button()).toHaveAccessibleName("Rotation on: stop it");
     expect((await look()).map!.animation).toBe("on");
+  });
+
+  it("does not call the slow turn changed before the map has been told", async () => {
+    const turn = vi.spyOn(MapView.prototype, "setSpin");
+    desktop();
+    await did("open_tab", "map");
+    // Right after each drawing, ahead of what it does afterwards: what a command would read, and what the map was told last.
+    const read: [unknown, unknown][] = [];
+    const drawings = new MutationObserver(() => { read.push([radiantView(WINDOW)?.map()?.spin, turn.mock.lastCall?.[0]]); });
+    drawings.observe(screen.getByTestId("prime-radiant-map-spin"), { attributes: true, childList: true, characterData: true, subtree: true });
+    await did("map_animation_stop");
+    await did("map_animation_start");
+    drawings.disconnect();
+    expect(read.length).toBeGreaterThanOrEqual(2);
+    for (const [said, told] of read) expect(said).toBe(told);
   });
 
   it("looks: the tab, the selected page and its neighbours, the zoom and what is hidden", async () => {

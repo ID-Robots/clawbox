@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useImperativeHandle, useRef, type KeyboardEvent, type Ref } from "react";
+import { useEffect, useId, useRef, type KeyboardEvent, type RefObject } from "react";
 import { useT } from "@/lib/i18n";
 import { Button, Icon, Loading, SearchBox, Segments, Slider, State } from "./kit";
 import { CHIPS, GREY, LIST_LIMIT, css, rgb, summaries, summaryKey } from "./prime-radiant-map/model";
@@ -36,10 +36,10 @@ interface Props {
   focusMode?: boolean;
   onFocusModeChange?: (on: boolean) => void;
   /** Everything the Map knows and does, for the assistant (radiant-window.ts). */
-  hands?: Ref<MapHands>;
+  handsRef?: RefObject<MapHands | null>;
 }
 
-export default function PrimeRadiantMap({ revision, onOpenPage, onIngest, focusMode = false, onFocusModeChange, hands }: Props) {
+export default function PrimeRadiantMap({ revision, onOpenPage, onIngest, focusMode = false, onFocusModeChange, handsRef }: Props) {
   const { t } = useT();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
@@ -47,8 +47,12 @@ export default function PrimeRadiantMap({ revision, onOpenPage, onIngest, focusM
   const legendToggle = useRef<HTMLButtonElement>(null);
   const insightsToggle = useRef<HTMLButtonElement>(null);
   const map = useMap({ revision, onOpenPage, canvasRef, tipRef, labelEls });
-  // As last drawn: handed out again after every drawing.
-  useImperativeHandle(hands, () => map);
+  // As last drawn: handed out again after every drawing, once `useMap` has told the view of it.
+  useEffect(() => {
+    if (!handsRef) return;
+    handsRef.current = map;
+    return () => { handsRef.current = null; };
+  });
   const { model, mode, edges, matches, selected: card, hovered, hidden, colourMode, analysis } = map;
   const legendId = useId();
   const insightsId = useId();
