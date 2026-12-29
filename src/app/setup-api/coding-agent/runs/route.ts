@@ -39,8 +39,9 @@ export const dynamic = "force-dynamic";
  *                          → { runs, total, offset }: the OLDER runs a history
  *                            mode keeps past the live thirty (their own files,
  *                            src/lib/coding-run-history.ts), newest first,
- *                            optionally one project folder's, or only those
- *                            the assistant helped (`helped=1`). `?id=` already
+ *                            optionally one project folder's. `helped=1`:
+ *                            every run the assistant helped instead, the live
+ *                            list's before the older ones. `?id=` already
  *                            finds one of them on its own.
  *
  * DELETE                   → forget the finished runs; { cleared: n }.

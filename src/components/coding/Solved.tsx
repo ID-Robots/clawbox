@@ -71,28 +71,39 @@ function Entry({ app, work, entry }: { app: App; work: Work; entry: Helped }) {
   );
 }
 
-/** What was helped before the runs and teams the app holds, read once as the page opens. Null: not read yet. */
-function useOlderHelped() {
+/** How many of them the route sends at a time (its own most). */
+const OLDER_PAGE = 50;
+
+/**
+ * What was helped and is not in the runs and teams the app holds: all of it, page
+ * by page, as this page opens, and again when a helped one comes to the app's lists
+ * or leaves them (`held`), or its copy here would stay as it was. Null: not read yet.
+ */
+function useOlderHelped(held: string) {
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [teams, setTeams] = useState<TeamView[] | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   useEffect(() => {
     let gone = false;
-    const read = async <T,>(path: string, name: string, set: (list: T[]) => void) => {
+    const read = async <T extends { id: string }>(path: string, name: string, set: (next: (had: T[] | null) => T[]) => void) => {
       try {
-        const res = await fetch(`/setup-api/coding-agent/${path}`, { cache: "no-store" });
-        const list = res.ok ? (await res.json() as Record<string, unknown>)[name] : null;
-        if (!Array.isArray(list)) throw new Error(name);
-        if (!gone) set(list);
+        // The teams come all at once, with no total: one time round.
+        for (let from = 0, total = 1; from < total && !gone; from += OLDER_PAGE) {
+          const res = await fetch(`/setup-api/coding-agent/${path}${from ? `&offset=${from}` : ""}`, { cache: "no-store" });
+          const data = res.ok ? await res.json() as Record<string, unknown> : {}, list = data[name] as T[];
+          if (!Array.isArray(list)) throw new Error(name);
+          total = Number(data.total ?? 0);
+          if (!gone) set((had) => [...list, ...(had ?? []).filter((x) => !list.some((y) => y.id === x.id))]);
+        }
       } catch {
-        if (!gone) setFailed(true);
+        if (!gone) setFailed(held);
       }
     };
-    void read<Run>("runs?history=1&helped=1&limit=50", "runs", setRuns);
+    void read<Run>(`runs?history=1&helped=1&limit=${OLDER_PAGE}`, "runs", setRuns);
     void read<TeamView>("team?helped=1&slim=1", "teams", setTeams);
     return () => { gone = true; };
-  }, []);
-  return { runs, teams, failed };
+  }, [held]);
+  return { runs, teams, failed: failed === held };
 }
 
 /**
@@ -101,7 +112,7 @@ function useOlderHelped() {
  */
 export default function Solved({ app, work }: { app: App; work: Work }) {
   const { t } = useT();
-  const { c } = app, older = useOlderHelped();
+  const { c } = app, older = useOlderHelped([...work.runs, ...work.teams].filter((x) => x.helpRounds?.length).map((x) => x.id).join());
   // What the app holds is read again and again: it is the newer word on a run or a team.
   const all: Work = {
     ...work,

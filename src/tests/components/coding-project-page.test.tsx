@@ -89,7 +89,8 @@ function stubBox(over: Partial<typeof box> = {}) {
       });
     }
     if (path === "runs" && url.includes("?id=")) { const id = new URL(url, "http://box").searchParams.get("id"), one = [...box.runs, ...box.older].find((r) => r.id === id); return one ? json({ run: one }) : json({ error: "no such run" }, 404); }
-    if (path === "runs") return url.includes("history=1") ? json({ runs: box.older, total: box.older.length, offset: 0 }) : json({ runs: box.runs });
+    if (path === "runs" && url.includes("history=1")) { const asked = new URL(url, "http://box").searchParams, from = Number(asked.get("offset") ?? 0); return json({ runs: box.older.slice(from, from + Number(asked.get("limit"))), total: box.older.length, offset: from }); }
+    if (path === "runs") return json({ runs: box.runs });
     if (path === "history") return box.tokens ? json(box.tokens) : json({ error: "no" }, 500);
     if (path === "team") { const id = new URL(url, "http://box").searchParams.get("id"); const one = box.teams.find((x) => x.id === id); return id ? (one ? json({ team: one }) : json({ error: "no such team" }, 404)) : json({ teams: box.teams }); }
     if (path === "projects") return json({ directory: "/srv/projects", projects: box.projects });
@@ -1183,6 +1184,30 @@ describe("what the assistant solved: a page over all projects", () => {
     const on = await page();
     expect(await on.findByTestId("coding-solved-unread")).toBeInTheDocument();
     expect(on.queryByTestId("coding-solved-none")).toBeNull();
+  });
+
+  it("reads every page of what was helped before, so not one entry is missing", async () => {
+    const many = Array.from({ length: 120 }, (_, i) => ({ ...SOLVED, id: `run-many${String(i).padStart(4, "0")}`, helpRounds: helped(NOW - (i + 1) * HOUR, "cleared") }));
+    stubBox({ older: many });
+    render(<CodingAgentApp />);
+    await page();
+    await waitFor(() => expect(entries(screen.getByTestId("coding-solved-log"))).toEqual(many.map((r) => r.id)));
+    expect(vi.mocked(fetch).mock.calls.map(([u]) => String(u)).filter((u) => u.includes("runs?history=1&helped=1"))).toHaveLength(3);
+  });
+
+  it("reads again what left the app's list, so a hard task that was solved meanwhile is not hard there", async () => {
+    stubBox({ older: [HARD] });
+    render(<CodingAgentApp />);
+    await page();
+    await waitFor(() => expect(entries(screen.getByTestId("coding-solved-hard"))).toEqual([HARD.id]));
+    box.runs = [{ ...HARD, status: "running", fixRounds: null, completedAt: null, helpRounds: [...HARD.helpRounds, ...helped(NOW, "working")] }];
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(screen.getByTestId("coding-solved-hard")).toHaveTextContent(t("codingAgent.app.atWork")));
+    box.runs = [];
+    box.older = [{ ...HARD, status: "completed", fixRounds: null, helpRounds: [...HARD.helpRounds, ...helped(NOW, "cleared")] }];
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(entries(screen.getByTestId("coding-solved-log"))).toEqual([HARD.id]));
+    expect(screen.queryByTestId("coding-solved-hard")).toBeNull();
   });
 
   it("says one friendly line when nothing ever got stuck, and folds what the assistant said at length", async () => {
