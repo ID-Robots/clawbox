@@ -18,7 +18,8 @@ import { readCaptureAvailability } from "@/lib/chat-voice-input";
 import type { ChatMessage } from "@/lib/chat-history-cache";
 import type { HarnessAdapter, TurnRequest } from "@/lib/harness/transport";
 import { useTr } from "@/lib/i18n-floor";
-import { CALL_SETTINGS_CHANGED_EVENT } from "@/lib/ui-events";
+import { useWakePage } from "@/lib/call/wake-listen";
+import { CALL_REQUEST_EVENT, CALL_REQUEST_MS, CALL_SETTINGS_CHANGED_EVENT } from "@/lib/ui-events";
 import { isOrgMember } from "@/lib/org-mode";
 import type { SessionUser } from "@/lib/use-session-user";
 
@@ -83,6 +84,10 @@ export interface ChatCallOptions {
   reload: () => void;
   /** Back to the newest line, as after a typed send: what the owner says and their hanging up are theirs too. */
   scrollToBottom: () => void;
+  /** This chat answers the wake phrase (CALL_REQUEST_EVENT): one per page, or one phrase would be several calls. */
+  answersRequests?: boolean;
+  /** The chat is on screen; `ready` is also false while it is only reconnecting. */
+  open?: boolean;
   /** What the chat's own turns go out with (provider, model, reasoning), read when a turn of the call is sent. */
   turnOptions?: () => Pick<TurnRequest, "provider" | "model" | "reasoning">;
   /**
@@ -108,6 +113,8 @@ export interface ChatCall {
    * a call ever was placed in it: what it asked for may still be running.
    */
   hangUpIn: (sessionKey: string, keepCards?: boolean) => boolean;
+  /** The owner went to another conversation: a wake phrase that still waits was said to the one before. */
+  dropRequest: () => void;
   view: React.ReactNode;
   /** The cards of the calls that ended after message `index` and before the next; -1 for before them all. */
   cardsAfter: (index: number) => React.ReactNode;
@@ -170,7 +177,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
   const minutesLeft = useMinutesLeft();
   const optionsRef = useRef(options);
   useLayoutEffect(() => { optionsRef.current = options; });
-  const { mayCall, isOwner, ready, activeKey, messages } = options;
+  const { mayCall, isOwner, ready, activeKey, messages, answersRequests = false, open = true } = options;
 
   const canCall = useSyncExternalStore(noSubscription, readCanCall, () => false);
   const phone = useSyncExternalStore(subscribePhone, readPhone, () => false);
@@ -238,7 +245,11 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
 
   const call = useCall({
     allowed: mayCall,
-    engine: readiness?.engine ?? null,
+    // The last answer is kept while the chat reconnects, but no call starts from it: the wake phrase can ask then.
+    engine: ready ? readiness?.engine ?? null : null,
+    // No answer yet: the box or its gateway cannot be reached.
+    reason: ready && readiness ? readiness.reason : "network",
+    reasonDetail: readiness?.clawboxAi?.resetsAt,
     voice: readiness?.voice ?? DEFAULT_CALL_VOICE,
     goodbye: tr("call.goodbye", "Goodbye!"),
     host,
@@ -317,11 +328,45 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     window.addEventListener("pagehide", gone);
     return () => { window.removeEventListener("pagehide", gone); gone(); };
   }, []);
+
+  // The wake phrase is a press on Call, made once this chat is there to take it.
+  const [requestedAt, setRequestedAt] = useState<number | null>(null);
+  /** Taken back at once: the timer of a request may fire before React has cleared it. */
+  const waits = useRef(false);
+  useEffect(() => {
+    if (!answersRequests) return;
+    const onRequest = () => { waits.current = true; setRequestedAt((at) => at ?? Date.now()); };
+    window.addEventListener(CALL_REQUEST_EVENT, onRequest);
+    return () => window.removeEventListener(CALL_REQUEST_EVENT, onRequest);
+  }, [answersRequests]);
+  const dropRequest = useCallback(() => { waits.current = false; setRequestedAt(null); }, []);
+  // Closing the chat takes back what was still waiting for it, and so does switching the wake phrase off.
+  useEffect(() => (open ? dropRequest : undefined), [open, dropRequest]);
+  const { on: wakes } = useWakePage();
+  useEffect(() => (wakes ? dropRequest : undefined), [wakes, dropRequest]);
+  const decided = ready && Boolean(readiness && (readiness.engine || !readiness.pending));
+  /** As the call itself would find it now: a timer may still know the answer from before. */
+  const decidedRef = useRef(decided);
+  useLayoutEffect(() => { decidedRef.current = decided; });
+  useEffect(() => {
+    if (requestedAt === null) return;
+    const until = requestedAt + CALL_REQUEST_MS;
+    const timer = setTimeout(() => {
+      if (!waits.current) return;
+      dropRequest();
+      // A computer that slept in between wakes up with the request long over: no microphone then.
+      if (!decidedRef.current || Date.now() <= until) startCall();
+    }, decided ? 0 : Math.max(0, until - Date.now()));
+    return () => clearTimeout(timer);
+  }, [requestedAt, decided, startCall, dropRequest]);
+
   const endIn = useCallback((key: string, keepCards = false) => {
     hangUpIn(key);
+    // Closed or started anew: a wake phrase that still waits was not said to what comes next.
+    if (optionsRef.current.sessionKey() === key) dropRequest();
     if (!keepCards) setEnded((prev) => prev.filter((one) => one.sessionKey !== key));
     return calledIn.current.has(key);
-  }, [hangUpIn]);
+  }, [hangUpIn, dropRequest]);
   const places = useMemo(
     () => placeEndedCalls(messages, ended.filter((one) => one.sessionKey === activeKey)),
     [messages, ended, activeKey],
@@ -336,6 +381,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     title: left === undefined ? label : `${label} · ${minutesLeft(left)}`,
     start: startCall,
     hangUpIn: endIn,
+    dropRequest,
     view: (
       <>
         {phone ? <CallScreen call={call} name={called} /> : <CallCard call={call} name={called} />}
