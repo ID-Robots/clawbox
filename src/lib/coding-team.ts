@@ -261,6 +261,7 @@ import {
  */
 export type TeamView = TeamBoard & { agents: TeamAgents; advice: TeamAdvice | null; queuePosition?: number };
 import { TeamBus, type Delivered, type TeamMessage } from "@/lib/coding-team-bus";
+import { askPlanName, givenWorkName } from "@/lib/coding-work-name";
 import { clippedNote, leadRoom, leadShouldRun, leadTask, parsePlan, parseReplan, PLANNER_BRIEF, providerWords, REPLAN_BRIEF, replanContext, replanTask, withBoxWidth, withPlannedChecks, type DroppedChecks, type PlanFailure, type PlanParse } from "@/lib/coding-team-planner";
 
 /** A team stops after this many alerts: something is going wrong repeatedly. */
@@ -311,6 +312,9 @@ export const WORKER_BRIEF = [
 
 export interface StartTeamInput {
   goal: string;
+  /** The team's name (TeamBoard.title); none given, its planner names it. */
+  title?: unknown;
+  subtitle?: unknown;
   projectId?: string | null;
   directory?: string | null;
   source: CodingRunSource;
@@ -824,7 +828,7 @@ export async function startTeam(input: StartTeamInput): Promise<TeamView> {
 
   // The owner's team is created in the owner's name; the assistant's by the
   // system on its behalf — the audit says which, and the routes gate on it.
-  const board = createBoard({ goal, projectId, directory, folderProject, projectInstance, source: input.source, originSessionKey: input.originSessionKey, dynamic, effort, placement, ownerPlacement: input.ownerPlacement === true, fixRoundCap, inputs: readInputPaths(input.inputs) }, input.source === "owner" ? OWNER : SYSTEM);
+  const board = createBoard({ goal, ...givenWorkName(input), projectId, directory, folderProject, projectInstance, source: input.source, originSessionKey: input.originSessionKey, dynamic, effort, placement, ownerPlacement: input.ownerPlacement === true, fixRoundCap, inputs: readInputPaths(input.inputs) }, input.source === "owner" ? OWNER : SYSTEM);
   if ("wait" in turn) {
     setTeamStatus(board, SYSTEM, "queued", turn.wait);
     saveBoard(board);
@@ -1541,14 +1545,15 @@ export async function waitForTeam(id: string, timeoutMs: number): Promise<TeamVi
 /**
  * The newest `limit` teams, and every one not settled (queued or at work)
  * past them: any number may wait, and the teams at work are older than the
- * ones queued behind them (TASK-4006).
+ * ones queued behind them (TASK-4006). `helped`: every team the assistant
+ * helped instead, however old.
  */
-export function listTeams(limit = 20): TeamView[] {
+export function listTeams(limit = 20, helped = false): TeamView[] {
   const boards = listBoards();
   // The queue's order once per list, from the boards already read — not one
   // directory scan per queued team.
   const queue = boards.filter((b) => b.status === "queued").sort((a, b) => a.createdAt - b.createdAt).map((b) => b.id);
-  return boards.filter((b, index) => index < limit || !isSettledStatus(b.status)).map((b) => live.get(b.id)?.board ?? settleOrphan(b)).map((b) => snapshot(b, queue));
+  return boards.filter((b, index) => (helped ? b.helpRounds?.length : index < limit || !isSettledStatus(b.status))).map((b) => live.get(b.id)?.board ?? settleOrphan(b)).map((b) => snapshot(b, queue));
 }
 
 /** The team a run belongs to, for the run page's chip. */
@@ -2429,7 +2434,7 @@ async function planTeam(team: LiveTeam, source: CodingRunSource, width: number, 
   // asked for each task's checks only while it is on, and the tasks it posts
   // carry a record only then — off, the brief and the tasks are today's.
   const checksOn = await acceptanceSwitch();
-  const brief = () => withBoxWidth(checksOn ? withPlannedChecks(PLANNER_BRIEF) : PLANNER_BRIEF, width) + givenFilesBrief(board, "planner");
+  const brief = () => withBoxWidth(checksOn ? withPlannedChecks(PLANNER_BRIEF) : PLANNER_BRIEF, width) + givenFilesBrief(board, "planner") + (board.title ? "" : askPlanName());
 
   // 1. The planner: a read-only run whose final message is the plan — once
   //    the box has a slot for it. A box busy with other runs makes the team
@@ -2583,6 +2588,11 @@ async function planTeam(team: LiveTeam, source: CodingRunSource, width: number, 
     }
   }
 
+  if (!board.title && plan.name) {
+    // A subtitle it was given stays.
+    Object.assign(board, givenWorkName(plan.name), board.subtitle && { subtitle: board.subtitle });
+    saveBoard(board);
+  }
   // The shape first, when the planner gave one: it is the frame the tasks
   // are read in. No shape is the default team — every slot, a reviewer per task.
   if (plan.shape) bus.send(PLANNER, { type: "shape", ...plan.shape, box_width: width });
@@ -3042,6 +3052,8 @@ async function runAsSingleRun(team: LiveTeam, tasks: readonly TeamTask[], source
       try {
         run = await startRun({
           task: singleRunTask(board, tasks),
+          title: board.title,
+          subtitle: board.subtitle,
           projectId: board.projectId,
           directory: board.directory,
           // In a team's own copy: forked from, and merged home into, the team's

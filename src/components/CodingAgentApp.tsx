@@ -6,7 +6,8 @@
  * It opens on the projects. A project is ONE conversation, where work is asked
  * for, with an overview beside it: what waits for you, what is ready, what
  * works, what is done (`coding/ProjectPage.tsx`). A run and a team open in that
- * pane, whole. The settings are one gear away.
+ * pane, whole. What the assistant solved, and every question of all projects,
+ * is one button away (`coding/Solved.tsx`), the settings one gear.
  *
  * This file is the shell. Where the window is: `coding/use-places.ts`. What it
  * knows, and how it reads it: `coding/use-coding.ts`. What it can do:
@@ -25,17 +26,17 @@ import { onStandaloneAppPage, openNewAppCard } from "@/lib/ui-events";
 import CodingAgentSetupWizard from "./CodingAgentSetupWizard";
 import CodingProjectDeleteDialog from "./CodingProjectDeleteDialog";
 import CodingTeamPage from "./CodingTeamPage";
-import { Button, Loading, Note, State, useNarrow, type NavGroup } from "./kit";
+import { Button, Loading, Note, PageHeader, State, useNarrow, type NavGroup } from "./kit";
 import { AppFrame } from "./kit/app";
-import { taskTitle } from "@/lib/task-title";
 import { itemOfDecision, projectOfRun, projectOfTeam, type Work } from "./coding/groups";
 import type { Project } from "./coding/model";
 import { Questions } from "./coding/Overview";
-import { runTitle, TroubleNote, type App } from "./coding/parts";
+import { runTitle, TroubleNote, workName, type App } from "./coding/parts";
 import ProjectPage, { type Opened } from "./coding/ProjectPage";
 import Projects, { Head } from "./coding/Projects";
 import RunPage from "./coding/RunPage";
 import Settings from "./coding/Settings";
+import Solved from "./coding/Solved";
 import Tell from "./coding/Tell";
 import { useActions } from "./coding/use-actions";
 import { useCoding } from "./coding/use-coding";
@@ -97,6 +98,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   // The gear was pressed on a project's page: Back leads there.
   const gearOf = at === "settings" && p.settingsFor?.project ? c.projects.find((x) => x.directory === p.settingsFor?.project) : undefined;
   const back = at === "settings" ? (fresh ? null : gearOf ? { id: `settings-${gearOf.directory}`, label: gearOf.name, onBack: () => p.showProject(gearOf.directory) } : { id: "settings", label: first.label, onBack: () => p.go("projects") })
+    : at === "solved" ? (fresh ? null : { id: "solved", label: first.label, onBack: () => p.go("projects") })
     : open && !project ? { id: p.openRunId ?? p.openTeamId!, ...step! }
       // The same page whatever is open in it: nothing of it is drawn anew. Narrow, the frame's Back is the pane's too.
       : open ? { id: home!, ...(narrow && step ? step : narrow && p.beside ? { label: t("codingAgent.app.conversation"), onBack: () => p.showPane(false) } : { label: first.label, onBack: p.closeProject }) } : null;
@@ -109,7 +111,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
       : older.unread === p.openRunId ? <State alert icon="cloud_off" title={t("codingAgent.app.noAnswer")} testId="coding-agent-run-unread" action={<Button kind="main" icon="refresh" onClick={older.again}>{t("codingAgent.app.again")}</Button>}>{t("codingAgent.app.noAnswerAbout")}</State>
         : <Loading label={t("codingAgent.app.reading")} rows={3} />,
   } : open === "team" ? {
-    id: p.openTeamId!, name: team ? taskTitle(team.goal, 80) : t("codingAgent.app.team"),
+    id: p.openTeamId!, name: team ? workName(t, team, 80) : t("codingAgent.app.team"),
     page: (
       <CodingTeamPage
         key={p.openTeamId} teamId={p.openTeamId!} team={team} runs={c.runs} onOpenRun={p.showMember} onChanged={() => { void c.load(); }} refreshKey={c.runs} tell={team && <Tell app={app} team={team} />}
@@ -127,13 +129,14 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
         {a.trouble && <div ref={said} className="co-trouble"><TroubleNote trouble={a.trouble} /></div>}
         {/* A later read that failed: what stands here may be old. The settings say so of themselves. */}
         {c.unread && c.status && at !== "settings" && <Note tone="warn" title={t("codingAgent.app.noAnswer")} testId="coding-agent-stale" action={<Button small icon="refresh" onClick={() => { void c.load(); }}>{t("codingAgent.app.again")}</Button>}>{t("codingAgent.app.noAnswerAbout")}</Note>}
-        {at !== "settings" && !fresh && !project && !opened && <Head app={app} />}
+        {at !== "settings" && !fresh && !project && !opened && (at === "solved" ? <PageHeader title={t("codingAgent.app.solved")} about={t("codingAgent.app.solvedAbout")} /> : <Head app={app} />)}
         {/* The settings read for themselves, and hold what is there without the status: GitHub, the rules, the secrets. */}
         {at === "settings" ? <Settings app={app} onDelete={setDeleting} />
           : c.loading ? <Loading label={t("codingAgent.app.reading")} rows={4} />
             : !c.status ? <State alert icon="cloud_off" title={t("codingAgent.app.noAnswer")} testId="coding-agent-unread" action={<Button kind="main" icon="refresh" onClick={() => { void c.load(); }}>{t("codingAgent.app.again")}</Button>}>{t("codingAgent.app.noAnswerAbout")}</State>
               : fresh ? <CodingAgentSetupWizard status={c.status} onDone={() => { void c.load(); }} />
                 : project ? <ProjectPage key={project.directory} app={app} project={project} work={work} opened={opened} back={step} narrow={narrow} />
+                  : at === "solved" ? <Solved app={app} work={work} />
                   : opened ? <>{asks.length > 0 && <Questions app={app} decisions={asks} inItem />}{opened.page}</>
                     : <Projects app={app} work={work} removed={removed} onSeen={() => setRemoved(null)} finished={finished} onFinished={setFinished} />}
       </AppFrame>

@@ -246,6 +246,7 @@ export interface HistoryRecord {
   directory?: unknown;
   worktree?: unknown;
   tokensUsed?: unknown;
+  helpRounds?: unknown;
   /** The team role the run's provider and model were chosen for; absent on a record from before it. */
   modelRole?: unknown;
 }
@@ -303,6 +304,8 @@ export interface OlderRunEntry {
   project: string;
   /** What the run used, so a project's total opens no file. */
   tokens: number;
+  /** The assistant helped it (coding-help-rounds.ts), so finding those opens no other file. */
+  helped: boolean;
 }
 
 function olderEntryOf(record: HistoryRecord): OlderRunEntry | null {
@@ -317,6 +320,7 @@ function olderEntryOf(record: HistoryRecord): OlderRunEntry | null {
     directory: str(record.directory),
     project: projectOf(record),
     tokens: num(record.tokensUsed) ?? 0,
+    helped: Array.isArray(record.helpRounds) && record.helpRounds.length > 0,
   };
 }
 
@@ -330,7 +334,7 @@ export function hasOlderRuns(): boolean {
  * agrees with it: an entry whose file is gone is dropped, a file the index does
  * not name is read and added — so a crash between the two writes, a restore
  * or a hand edit heals on the next look. An entry from before it held the
- * run's tokens is read again, once.
+ * run's tokens, or whether it was helped, is read again, once.
  */
 export function olderRunIndex(): OlderRunEntry[] {
   const root = olderRunsRoot();
@@ -343,7 +347,7 @@ export function olderRunIndex(): OlderRunEntry[] {
   const onDisk = new Set(names.filter((n) => n.endsWith(".json") && n !== INDEX_FILE).map((n) => n.slice(0, -5)).filter((id) => safeRunId(id) === id));
   const raw = readJson(path.join(root, INDEX_FILE));
   const listed = Array.isArray(raw) ? raw.filter((e): e is OlderRunEntry => !!e && typeof e === "object" && typeof (e as OlderRunEntry).id === "string" && typeof (e as OlderRunEntry).startedAt === "number") : [];
-  const kept = listed.filter((e) => onDisk.has(e.id) && typeof e.tokens === "number");
+  const kept = listed.filter((e) => onDisk.has(e.id) && typeof e.tokens === "number" && typeof e.helped === "boolean");
   const known = new Set(kept.map((e) => e.id));
   let changed = !Array.isArray(raw) || kept.length !== raw.length;
   for (const id of onDisk) {

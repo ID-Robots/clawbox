@@ -151,6 +151,12 @@ describe("GET", () => {
     expect(body.team.metrics.tokensByProvider).toEqual({ "clawbox-ai": 80_000, anthropic: 5_000 });
   });
 
+  it("lists every team the assistant helped on ?helped=1, to the same people", async () => {
+    team.listTeams.mockReturnValue([BOARD, OWNERS]);
+    expect((await (await GET(req("team?helped=1"))).json()).teams.map((x: { id: string }) => x.id)).toEqual([BOARD.id]);
+    expect(team.listTeams).toHaveBeenLastCalledWith(undefined, true);
+  });
+
   it("needs a session", async () => {
     requireSession.mockResolvedValueOnce(new Response("{}", { status: 401 }));
     expect((await GET(req("team"))).status).toBe(401);
@@ -187,6 +193,11 @@ describe("POST", () => {
     expect(res.status).toBe(202);
     expect(await res.json()).toEqual({ started: true, queued: false, team: BOARD });
     expect(team.startTeam).toHaveBeenCalledWith({ goal: "Build it", projectId: null, directory: "site", source: "agent" });
+  });
+
+  it("hands on the title and subtitle that were sent (TASK-4089)", async () => {
+    await POST(req("team", { goal: "Build it", directory: "site", title: "People can order online", subtitle: "Until now they had to call" }));
+    expect(team.startTeam).toHaveBeenLastCalledWith(expect.objectContaining({ title: "People can order online", subtitle: "Until now they had to call" }));
   });
 
   it("keeps the chat that asked on the board, and never asks for the owner's click", async () => {

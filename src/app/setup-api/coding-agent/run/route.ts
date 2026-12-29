@@ -91,7 +91,7 @@ export async function POST(request: Request) {
   if (unauthorized) return unauthorized;
 
   let body: {
-    task?: unknown; projectId?: unknown; directory?: unknown; resumeRunId?: unknown;
+    task?: unknown; title?: unknown; subtitle?: unknown; projectId?: unknown; directory?: unknown; resumeRunId?: unknown;
     provider?: unknown; model?: unknown; effort?: unknown; deliverable?: unknown; acceptance?: unknown;
     inputs?: unknown; experience?: unknown; fixCi?: unknown; userAskedAgain?: unknown; baseBranch?: unknown; turnNote?: unknown;
   };
@@ -193,7 +193,7 @@ export async function POST(request: Request) {
     let held: Awaited<ReturnType<typeof holdForOwner>>;
     try {
       held = await holdForOwner({
-        task, projectId: body.projectId, directory: body.directory, resumeRunId: body.resumeRunId, provider: body.provider, model: body.model,
+        task, title: body.title, subtitle: body.subtitle, projectId: body.projectId, directory: body.directory, resumeRunId: body.resumeRunId, provider: body.provider, model: body.model,
         effort: body.effort, deliverable: body.deliverable, acceptance: body.acceptance, inputs: body.inputs, experience: body.experience,
         baseBranch: body.baseBranch, fixCi: body.fixCi, userAskedAgain: body.userAskedAgain,
         // The card drops it again on No or when it runs out (round 9).
@@ -236,6 +236,8 @@ export async function POST(request: Request) {
     const { run, queued } = await startOrQueueRun({
       runId,
       task,
+      title: body.title,
+      subtitle: body.subtitle,
       projectId: typeof body.projectId === "string" ? body.projectId : null,
       directory: typeof body.directory === "string" ? body.directory : null,
       resumeRunId: typeof body.resumeRunId === "string" ? body.resumeRunId : null,

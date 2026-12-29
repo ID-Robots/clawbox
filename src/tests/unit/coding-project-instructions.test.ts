@@ -260,6 +260,12 @@ describe("whose instructions a run gets", () => {
     expect([row.worktrees, row.copies?.map((x) => x.folder), row.latestRun?.task]).toEqual([[beside("harbour")], ["shop-copy"], "Add a page"]);
   });
 
+  it("lists what a task used under what the task is called (TASK-4089)", async () => {
+    const shop = makeProject("shop");
+    await solo(shop, "TASK-12, repo acme/shop\nAdd a page");
+    expect(agent.runTokenUse().runs.map((run) => run.task)).toEqual(["Add a page"]);
+  });
+
   it("gives a copy that has a row of its own its own text, where its original is only a link in the project folder", async () => {
     const beside = (name: string) => path.join(projects, name), shop = makeProject("shop"), copy = beside("shop-copy");
     git(shop, "remote", "add", "origin", "https://github.com/owner/shop.git");

@@ -16,7 +16,7 @@ import CodingAgentApp from "@/components/CodingAgentApp";
 import Tell from "@/components/coding/Tell";
 import PerProject from "@/components/coding/settings/PerProject";
 import { clearDesks } from "@/components/coding/desk";
-import { NEW_APP_EVENT, OPEN_CODING_RUN_EVENT } from "@/lib/ui-events";
+import { NEW_APP_EVENT, OPEN_CODING_DECISION_EVENT, OPEN_CODING_RUN_EVENT } from "@/lib/ui-events";
 
 const t = (key: string, params?: Record<string, string | number>) => {
   let str = translations.en[key] ?? key;
@@ -89,7 +89,8 @@ function stubBox(over: Partial<typeof box> = {}) {
       });
     }
     if (path === "runs" && url.includes("?id=")) { const id = new URL(url, "http://box").searchParams.get("id"), one = [...box.runs, ...box.older].find((r) => r.id === id); return one ? json({ run: one }) : json({ error: "no such run" }, 404); }
-    if (path === "runs") return url.includes("history=1") ? json({ runs: box.older, total: box.older.length, offset: 0 }) : json({ runs: box.runs });
+    if (path === "runs" && url.includes("history=1")) { const asked = new URL(url, "http://box").searchParams, from = Number(asked.get("offset") ?? 0); return json({ runs: box.older.slice(from, from + Number(asked.get("limit"))), total: box.older.length, offset: from }); }
+    if (path === "runs") return json({ runs: box.runs });
     if (path === "history") return box.tokens ? json(box.tokens) : json({ error: "no" }, 500);
     if (path === "team") { const id = new URL(url, "http://box").searchParams.get("id"); const one = box.teams.find((x) => x.id === id); return id ? (one ? json({ team: one }) : json({ error: "no such team" }, 404)) : json({ teams: box.teams }); }
     if (path === "projects") return json({ directory: "/srv/projects", projects: box.projects });
@@ -566,6 +567,34 @@ describe("the message box: what is said there starts over the route that was alw
     fireEvent.click(overview().getByTestId(`coding-agent-live-open-run-${LIVE.id}`));
     expect(await screen.findByTestId("coding-tell-text")).toHaveValue("Use bl");
     expect(posts.filter((p) => p.url.includes("coding-agent"))).toEqual([]);
+  });
+});
+
+describe("a job by its title and subtitle (TASK-4089)", () => {
+  const BRIEF = "TASK-4078, repo acme/webshop, base origin/beta (tip a03209764 or newer)";
+  const run = { ...LIVE, task: `${BRIEF}\nDraw it.`, source: "agent", title: "Visitors see the harbour map", subtitle: "Until now it was a list" };
+  const team = { ...TEAM, goal: `${BRIEF}\nPlan it.`, source: "agent", title: "The week is on one page", subtitle: "Nobody has to scroll" };
+
+  it("stands under both in the conversation and the overview, and a word finds it by its title", async () => {
+    stubBox({ runs: [run], teams: [team] });
+    render(<CodingAgentApp />);
+    await open();
+    for (const [place, id] of [[talk(), `coding-talk-item-${run.id}`], [overview(), `coding-agent-live-run-${run.id}`]] as const) {
+      const line = await place.findByTestId(id);
+      expect(line).toHaveTextContent("Visitors see the harbour map");
+      expect(line).toHaveTextContent("Until now it was a list");
+    }
+    for (const [place, id] of [[talk(), `coding-talk-item-${team.id}`], [overview(), `coding-agent-live-team-${team.id}`]] as const) {
+      const line = await place.findByTestId(id);
+      expect(line).toHaveTextContent("The week is on one page");
+      expect(line).toHaveTextContent("Nobody has to scroll");
+    }
+    expect(screen.getByTestId("coding-agent-project-page")).not.toHaveTextContent(/TASK-4078|a03209764/);
+    write("Make the harbour larger");
+    expect(says()).toHaveTextContent("Visitors see the harbour map");
+    write("What are you working on?");
+    send();
+    await waitFor(() => expect(talk().getByTestId("coding-talk-box")).toHaveTextContent("“The week is on one page” and “Visitors see the harbour map”"));
   });
 });
 
@@ -1076,5 +1105,258 @@ describe("the settings of one project", () => {
     // Gone: the first of those there are.
     rerender(at([SHOP]));
     expect(screen.getByTestId("coding-agent-settings-project-pick")).toHaveValue(SHOP.directory);
+  });
+});
+
+describe("what the assistant solved: a page over all projects", () => {
+  const helped = (from: number, ...outcomes: string[]) => outcomes.map((outcome, i) => ({ at: from + i * 60_000, open: `Point ${i + 1} is open.`, guidance: `Way ${i + 1} to do it.`, outcome }));
+  const STOP = { source: "checker", rounds: 2, max: 2, openPoint: "The map is empty.", taskId: null, at: NOW - HOUR };
+  const HARD = { ...RUN, id: "run-hard0001", task: "Draw the tram map", status: "gave_up", fixRounds: { used: 2, max: 2, bySource: {}, stop: STOP }, capWake: { at: NOW, told: true, owner: true }, helpRounds: helped(NOW - 4 * HOUR, "open", "open", "owner") };
+  const SOLVED = { ...RUN, id: "run-solved01", task: "Sort the photos", helpRounds: helped(NOW - 2 * HOUR, "open", "cleared") };
+  const HELPED_TEAM = { ...TEAM, id: "team-solved1", goal: "Build the shop window", status: "done", projectId: null, directory: SHOP.directory, helpRounds: helped(NOW - 3 * HOUR, "cleared") };
+  const KEPT = { ...ASKED, id: "dec-hard0001", key: `review:${HARD.id}`, kind: "capped", reason: "fixRoundsOut", params: { round: 2, maxRounds: 2 }, runId: HARD.id, choices: [{ id: "anotherRound", label: "One more round", recommended: true }, { id: "leave", label: "Leave it to me" }] };
+  const page = async () => { fireEvent.click(await screen.findByTestId("coding-agent-solved-open")); return within(await screen.findByTestId("coding-solved")); };
+  const entries = (el: HTMLElement) => within(el).getAllByTestId("coding-solved-entry").map((li) => li.getAttribute("data-item"));
+
+  it("opens from the button beside the gear: hard ones on top, then what needs the owner, then the log, the one helped last first", async () => {
+    stubBox({ runs: [HARD, MERGE, RUN, SOLVED], teams: [HELPED_TEAM], decisions: [ASKED] });
+    render(<CodingAgentApp />);
+    expect((await screen.findByTestId("coding-agent-solved-open")).nextElementSibling).toBe(screen.getByTestId("coding-agent-settings-open"));
+    const on = await page();
+    expect(screen.getByRole("heading", { level: 2, name: t("codingAgent.app.solved") })).toBeInTheDocument();
+    const hard = on.getByTestId("coding-solved-hard"), asks = on.getByTestId("coding-decision-open"), log = on.getByTestId("coding-solved-log");
+    expect(entries(hard)).toEqual([HARD.id]);
+    expect(within(asks).getAllByTestId("coding-decision-entry")).toHaveLength(1);
+    expect(entries(log)).toEqual([SOLVED.id, HELPED_TEAM.id]);
+    expect(hard.compareDocumentPosition(asks) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(asks.compareDocumentPosition(log) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // Orange is said in words too, with what was tried; nobody is at it, so it does not say so.
+    const one = within(hard).getByTestId("coding-solved-entry");
+    expect(one).toHaveAttribute("data-hard");
+    for (const said of ["Draw the tram map", "My Site", t("codingAgent.app.hardTag"), t("codingAgent.decisions.stillOpen"), "Point 3 is open.", "Way 3 to do it.", "Way 1 to do it."]) expect(one).toHaveTextContent(said);
+    expect(one).not.toHaveTextContent(t("codingAgent.app.atWork"));
+    expect(within(one).getByTestId("coding-solved-before")).toHaveAttribute("open");
+    // A solved one: its title, how it ended, the last help, and the one before it folded.
+    const solved = within(log).getAllByTestId("coding-solved-entry")[0];
+    for (const said of ["Sort the photos", t("codingAgent.app.endSolved"), "Point 2 is open.", "Way 2 to do it."]) expect(solved).toHaveTextContent(said);
+    expect(within(solved).getByTestId("coding-solved-before")).not.toHaveAttribute("open");
+    expect(within(log).getAllByTestId("coding-solved-entry")[1]).toHaveTextContent("Build the shop window");
+    expect(screen.getByTestId("coding-solved")).not.toHaveTextContent(/run-|team-|round/);
+
+    // It leads to the page of its run, and Back from this page to the projects.
+    fireEvent.click(within(solved).getByTestId("coding-solved-open"));
+    expect(await screen.findByTestId("coding-agent-run-page")).toHaveAttribute("data-run-id", SOLVED.id);
+  });
+
+  it("calls a task and a team by their own titles, each with its one line about it", async () => {
+    stubBox({ runs: [{ ...SOLVED, title: "Photos in order", subtitle: "Sorts the album by day." }], teams: [{ ...HELPED_TEAM, title: "Shop window", subtitle: "The first page of the shop." }] });
+    render(<CodingAgentApp />);
+    await page();
+    const [run, team] = within(screen.getByTestId("coding-solved-log")).getAllByTestId("coding-solved-entry");
+    expect(within(run).getByText("Photos in order")).toBeInTheDocument();
+    expect(within(run).getByTestId("coding-solved-about")).toHaveTextContent("Sorts the album by day.");
+    expect(within(team).getByText("Shop window")).toBeInTheDocument();
+    expect(within(team).getByTestId("coding-solved-about")).toHaveTextContent("The first page of the shop.");
+    expect(team).not.toHaveTextContent("Build the shop window");
+  });
+
+  it("goes back to the projects, and a hard task that clears is in the log as solved", async () => {
+    stubBox({ runs: [{ ...HARD, status: "running", fixRounds: null, completedAt: null, helpRounds: [...HARD.helpRounds, ...helped(NOW, "working")] }] });
+    render(<CodingAgentApp />);
+    const on = await page();
+    expect(on.getByTestId("coding-solved-hard")).toHaveTextContent(t("codingAgent.app.atWork"));
+    expect(on.queryByTestId("coding-solved-log")).toBeNull();
+    fireEvent.click(screen.getByTestId("coding-agent-panel-back"));
+    expect(await screen.findByTestId("coding-agent-projects")).toBeInTheDocument();
+    box.runs = [{ ...HARD, status: "completed", fixRounds: null, helpRounds: [...HARD.helpRounds, ...helped(NOW, "cleared")] }];
+    fireEvent(document, new Event("visibilitychange"));
+    await page();
+    await waitFor(() => expect(entries(screen.getByTestId("coding-solved-log"))).toEqual([HARD.id]));
+    expect(screen.queryByTestId("coding-solved-hard")).toBeNull();
+    expect(screen.getByTestId("coding-solved-log")).toHaveTextContent(t("codingAgent.app.endSolved"));
+  });
+
+  it("answers a question there over the inbox's own route, once", async () => {
+    stubBox({ runs: [MERGE], decisions: [ASKED] });
+    render(<CodingAgentApp />);
+    const on = await page();
+    fireEvent.click(on.getByTestId("coding-decision-choice-mergeNow"));
+    await waitFor(() => expect(posted("decisions")).toEqual([{ id: ASKED.id, choice: "mergeNow", text: null, via: "app" }]));
+    await waitFor(() => expect(on.queryByTestId("coding-decision-open")).toBeNull());
+  });
+
+  it.each([["on the app's list", "runs"], ["past the app's list", "older"]] as const)("a hard task the owner keeps leaves the hard ones at once, with nothing at work: %s", async (_where, list) => {
+    stubBox({ [list]: [HARD], decisions: [KEPT] });
+    render(<CodingAgentApp />);
+    const on = await page();
+    await waitFor(() => expect(entries(screen.getByTestId("coding-solved-hard"))).toEqual([HARD.id]));
+    box[list] = [{ ...HARD, fixRounds: { ...HARD.fixRounds, stop: { ...STOP, ownerLeft: true } } }];
+    fireEvent.click(on.getByTestId("coding-decision-choice-leave"));
+    await waitFor(() => expect(entries(screen.getByTestId("coding-solved-log"))).toEqual([HARD.id]));
+    expect(screen.queryByTestId("coding-solved-hard")).toBeNull();
+    expect(screen.getByTestId("coding-solved-log")).toHaveTextContent(t("codingAgent.app.endOwner"));
+  });
+
+  it("shows a user who may not answer the question without its answers, as every page of the app does", async () => {
+    stubBox({ runs: [MERGE], decisions: [ASKED] });
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => (String(input).includes("coding-agent/decisions") ? json({ decisions: [ASKED], canAnswer: false }) : real(input, init))));
+    render(<CodingAgentApp />);
+    const on = await page();
+    expect(on.getByTestId("coding-decision-owner-answers")).toBeInTheDocument();
+    expect(on.queryByTestId("coding-decision-choice-mergeNow")).toBeNull();
+  });
+
+  it("lands on it from the desktop's card with the entry marked, whatever project it is in, open or answered", async () => {
+    const CLOSED = { ...ASKED, id: "dec-closed01", runId: null, projectId: null, status: "closed", closedAt: NOW, closedReason: "superseded" };
+    stubBox({ runs: [MERGE], decisions: [ASKED, CLOSED] });
+    render(<CodingAgentApp />);
+    await open("shop");
+    for (const id of [ASKED.id, CLOSED.id]) {
+      act(() => { window.dispatchEvent(new CustomEvent(OPEN_CODING_DECISION_EVENT, { detail: { decisionId: id } })); });
+      await waitFor(() => expect(within(screen.getByTestId("coding-solved")).getAllByTestId("coding-decision-entry").filter((e) => e.getAttribute("data-focused")).map((e) => e.getAttribute("data-decision-id"))).toEqual([id]));
+      expect(screen.queryByTestId("coding-agent-project-page")).toBeNull();
+    }
+    expect(screen.getByTestId("coding-decision-closed").querySelector("button")).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("finds what was helped longer ago than the app's lists go, and says so when that cannot be read", async () => {
+    stubBox({ older: [SOLVED] });
+    const { unmount } = render(<CodingAgentApp />);
+    await page();
+    await waitFor(() => expect(entries(screen.getByTestId("coding-solved-log"))).toEqual([SOLVED.id]));
+    const asked = vi.mocked(fetch).mock.calls.map(([u]) => String(u)).filter((u) => u.includes("helped=1"));
+    expect(asked).toEqual(["/setup-api/coding-agent/runs?history=1&helped=1&limit=50", "/setup-api/coding-agent/team?helped=1&slim=1"]);
+    unmount();
+
+    stubBox();
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => (String(input).includes("helped=1") ? json({ error: "no" }, 500) : real(input, init))));
+    render(<CodingAgentApp />);
+    const on = await page();
+    expect(await on.findByTestId("coding-solved-unread")).toBeInTheDocument();
+    expect(on.queryByTestId("coding-solved-none")).toBeNull();
+
+    // It is asked again from there, and then the warning goes.
+    box.older = [SOLVED];
+    vi.stubGlobal("fetch", real);
+    fireEvent.click(on.getByTestId("coding-solved-retry"));
+    await waitFor(() => expect(entries(screen.getByTestId("coding-solved-log"))).toEqual([SOLVED.id]));
+    expect(on.queryByTestId("coding-solved-unread")).toBeNull();
+  });
+
+  it("drops what is no longer kept, once all of it was read again, and not when that read failed", async () => {
+    const GONE = { ...SOLVED, id: "run-gone0001", helpRounds: helped(NOW - 5 * HOUR, "cleared") };
+    stubBox({ runs: [HARD], older: [SOLVED, GONE], decisions: [KEPT, { ...KEPT, id: "dec-hard0002" }] });
+    const real = globalThis.fetch;
+    render(<CodingAgentApp />);
+    const on = await page();
+    await waitFor(() => expect(entries(screen.getByTestId("coding-solved-log"))).toEqual([SOLVED.id, GONE.id]));
+    box.older = [SOLVED];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => (String(input).includes("helped=1") ? json({ error: "no" }, 500) : real(input, init))));
+    fireEvent.click(on.getAllByTestId("coding-decision-choice-leave")[0]);
+    expect(await on.findByTestId("coding-solved-unread")).toBeInTheDocument();
+    expect(entries(screen.getByTestId("coding-solved-log"))).toEqual([SOLVED.id, GONE.id]);
+    vi.stubGlobal("fetch", real);
+    fireEvent.click(on.getAllByTestId("coding-decision-choice-leave")[0]);
+    await waitFor(() => expect(entries(screen.getByTestId("coding-solved-log"))).toEqual([SOLVED.id]));
+    expect(on.queryByTestId("coding-solved-unread")).toBeNull();
+  });
+
+  it("goes by what it read last, not by the copy an older task was opened with", async () => {
+    stubBox({ older: [HARD], decisions: [KEPT] });
+    render(<CodingAgentApp />);
+    await page();
+    fireEvent.click(await screen.findByTestId("coding-solved-open"));
+    await waitFor(() => expect(screen.getByTestId("coding-agent-run-page")).toHaveAttribute("data-run-id", HARD.id));
+    fireEvent.click(screen.getByTestId("coding-agent-panel-back"));
+    if (!screen.queryByTestId("coding-solved")) await page();
+    await waitFor(() => expect(entries(screen.getByTestId("coding-solved-hard"))).toEqual([HARD.id]));
+    box.older = [{ ...HARD, fixRounds: { ...HARD.fixRounds, stop: { ...STOP, ownerLeft: true } } }];
+    fireEvent.click(screen.getByTestId("coding-decision-choice-leave"));
+    await waitFor(() => expect(entries(screen.getByTestId("coding-solved-log"))).toEqual([HARD.id]));
+    expect(screen.queryByTestId("coding-solved-hard")).toBeNull();
+  });
+
+  it("leaves a team at its limit among the hard ones while the questions could not be read", async () => {
+    stubBox({ teams: [{ ...HELPED_TEAM, id: "team-hard001", status: "stopped", fixCap: STOP, capWake: null, helpRounds: helped(NOW - HOUR, "open", "open", "owner") }], decisions: null as never });
+    render(<CodingAgentApp />);
+    const on = await page();
+    expect(await on.findByTestId("coding-decision-read-failed")).toBeInTheDocument();
+    expect(entries(on.getByTestId("coding-solved-hard"))).toEqual(["team-hard001"]);
+  });
+
+  it("reads every page of what was helped before, so not one entry is missing", async () => {
+    const many = Array.from({ length: 120 }, (_, i) => ({ ...SOLVED, id: `run-many${String(i).padStart(4, "0")}`, helpRounds: helped(NOW - (i + 1) * HOUR, "cleared") }));
+    stubBox({ older: many });
+    render(<CodingAgentApp />);
+    await page();
+    await waitFor(() => expect(entries(screen.getByTestId("coding-solved-log"))).toEqual(many.map((r) => r.id)));
+    expect(vi.mocked(fetch).mock.calls.map(([u]) => String(u)).filter((u) => u.includes("runs?history=1&helped=1"))).toHaveLength(3);
+  });
+
+  it("reads again what left the app's list, so a hard task that was solved meanwhile is not hard there", async () => {
+    stubBox({ older: [HARD] });
+    render(<CodingAgentApp />);
+    await page();
+    await waitFor(() => expect(entries(screen.getByTestId("coding-solved-hard"))).toEqual([HARD.id]));
+    box.runs = [{ ...HARD, status: "running", fixRounds: null, completedAt: null, helpRounds: [...HARD.helpRounds, ...helped(NOW, "working")] }];
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(screen.getByTestId("coding-solved-hard")).toHaveTextContent(t("codingAgent.app.atWork")));
+    box.runs = [];
+    box.older = [{ ...HARD, status: "completed", fixRounds: null, helpRounds: [...HARD.helpRounds, ...helped(NOW, "cleared")] }];
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(entries(screen.getByTestId("coding-solved-log"))).toEqual([HARD.id]));
+    expect(screen.queryByTestId("coding-solved-hard")).toBeNull();
+  });
+
+  it("says one friendly line when nothing ever got stuck, and folds what the assistant said at length", async () => {
+    stubBox({ runs: [RUN] });
+    const { unmount } = render(<CodingAgentApp />);
+    const on = await page();
+    expect(await on.findByTestId("coding-solved-none")).toHaveTextContent(t("codingAgent.app.solvedNone"));
+    unmount();
+
+    stubBox({ runs: [{ ...SOLVED, helpRounds: [{ at: NOW, open: "It is slow.", guidance: "Read it once. ".repeat(40), outcome: "cleared" }] }] });
+    render(<CodingAgentApp />);
+    await page();
+    const more = await screen.findByTestId("coding-solved-whole"), said = screen.getByTestId("coding-solved-did");
+    expect(said).toHaveClass("co-clamp");
+    fireEvent.click(more);
+    expect(said).not.toHaveClass("co-clamp");
+    expect(more).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("leaves the first page one line with the number and the way there, and no question card", async () => {
+    // One in a project, one of work that is in none: neither is drawn, both are counted.
+    const LOOSE = { ...LIVE, id: "run-loose001", projectId: null, directory: "/srv/elsewhere" };
+    stubBox({ runs: [MERGE, LOOSE], decisions: [ASKED, { ...ASKED, id: "dec-loose001", runId: LOOSE.id, projectId: null }] });
+    render(<CodingAgentApp />);
+    const line = await screen.findByTestId("coding-waits");
+    expect(line).toHaveTextContent(t("codingAgent.app.waits", { n: 2 }));
+    expect(screen.queryByTestId("coding-decision-entry")).toBeNull();
+    expect(screen.getByTestId("coding-agent-project-site")).toHaveTextContent(t("codingAgent.app.waits", { n: 1 }));
+    // What is at work outside every project stays, and so does what the question is about.
+    expect(within(screen.getByTestId("coding-loose")).getByTestId(`coding-agent-live-run-${LOOSE.id}`)).toBeInTheDocument();
+    fireEvent.click(line);
+    expect(within(await screen.findByTestId("coding-solved")).getAllByTestId("coding-decision-entry")).toHaveLength(2);
+  });
+
+  it("counts one, says nothing of none, and says once that the read failed", async () => {
+    stubBox({ runs: [MERGE], decisions: [ASKED] });
+    const one = render(<CodingAgentApp />);
+    expect(await screen.findByTestId("coding-waits")).toHaveTextContent(t("codingAgent.app.waits", { n: 1 }));
+    one.unmount();
+    stubBox({ decisions: [{ ...ASKED, status: "closed", closedAt: NOW, closedReason: "superseded" }] });
+    const none = render(<CodingAgentApp />);
+    await screen.findByTestId("coding-agent-projects");
+    expect(screen.queryByTestId("coding-waits")).toBeNull();
+    expect(screen.queryByTestId("coding-decision-entry")).toBeNull();
+    none.unmount();
+    stubBox({ runs: [{ ...LIVE, id: "run-loose001", projectId: null, directory: "/srv/elsewhere" }], decisions: null as never });
+    render(<CodingAgentApp />);
+    expect(await screen.findAllByTestId("coding-decision-read-failed")).toHaveLength(1);
+    expect(screen.queryByTestId("coding-waits")).toBeNull();
   });
 });

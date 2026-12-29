@@ -9,6 +9,7 @@ import { verifyAssistantMcpBearer } from "@/lib/mcp-token";
 import { personSession } from "@/lib/owner-session";
 import { ownerOnlyResponse, requireSession } from "@/lib/route-auth";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { namedRun, workTitle, type WorkName } from "@/lib/task-title";
 import type { SessionIdentity } from "@/lib/session-identity";
 
 export const dynamic = "force-dynamic";
@@ -30,6 +31,8 @@ const STATUS_FOR: Record<DecisionError["code"], number> = {
  * words: those are not the bearer's to read. A signed-in user who is not the
  * owner reads the same, picked to answer or not, and so does a coding run's
  * own token (mcp-token.ts). `canAnswer`: whether POST takes this person's answer.
+ * `names`, for a signed-in user: what the run and team of each open entry are
+ * called, by id, as an app's own list may not reach back to them.
  *
  * &approvals=1 (TASK-3701) adds { approvals, approvalsFailed }: what the
  * other agents wait on (src/lib/approvals-center.ts), newest first, and the
@@ -57,9 +60,19 @@ export async function GET(request: Request) {
   const canAnswer = person !== null && await personMayAnswer(person);
   if (person && person.isOwner && params.get("approvals") === "1") {
     const { approvals, failed } = await listApprovals(person);
-    return NextResponse.json({ decisions, approvals, approvalsFailed: failed, canAnswer });
+    return NextResponse.json({ decisions, names: namesOf(decisions), approvals, approvalsFailed: failed, canAnswer });
   }
-  return NextResponse.json({ decisions: owner ? decisions : decisions.map(withoutTypedText), canAnswer });
+  const open = person ? decisions.filter((d) => d.status === "open") : [];
+  return NextResponse.json({ decisions: owner ? decisions : decisions.map(withoutTypedText), ...(open.length ? { names: namesOf(open) } : {}), canAnswer });
+}
+
+/** What each entry's run and team are called, by id: the Approvals app has no list of them to look them up in, and the Coding Agent app's holds the newest. */
+function namesOf(decisions: readonly DecisionEntry[]): Record<string, WorkName> {
+  const runOf = (id: string) => { const run = getRun(id); return run && namedRun(run, getRun); };
+  return Object.fromEntries(decisions.flatMap((d) => ([[d.runId, d.runId && runOf(d.runId)], [d.teamId, d.teamId && loadBoard(d.teamId)]] as const).flatMap(([id, work]) => {
+    // "" where its brief holds only ids: the app has its own, translated word for that.
+    return id && work ? [[id, { title: workTitle(work, 80), subtitle: work.subtitle }]] : [];
+  })));
 }
 
 /** The owner, or a user on the owner's list as it stands now (settings/decision-answerers). */

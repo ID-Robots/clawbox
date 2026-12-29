@@ -3,17 +3,17 @@
 import { useEffect, useRef, useState } from "react";
 import { OPEN_CODING_DECISION_EVENT, OPEN_CODING_RUN_EVENT, OPEN_CODING_TEAM_EVENT, takePendingCodingDecision, takePendingCodingRun, takePendingCodingTeam } from "@/lib/ui-events";
 import type { WorkspaceTab } from "../CodingProjectWorkspace";
-import { projectOfDecision } from "./groups";
 import type { Coding } from "./use-coding";
 
-export type PageId = "projects" | "settings";
+/** `solved`: what the assistant helped with and what needs the owner, over all projects. */
+export type PageId = "projects" | "solved" | "settings";
 /** The pane beside the conversation, when no job is open in it. */
 export type PaneTab = "overview" | "context";
 /** A project's files and what changed in them: a page of its Context. `back`: the run whose diff it was opened for, and what that run stood over. */
 export interface FilesAt { tab: WorkspaceTab; ref?: string; back?: { run: string; team: string | null; tab: PaneTab; beside: boolean } }
 
 /**
- * Where the window is: the projects or the settings, the one project open over
+ * Where the window is: the projects, what the assistant solved or the settings, the one project open over
  * them, and the one run or team open in it. A project is a conversation with a
  * pane beside it; a run and a team open in that pane, and Back leads to where
  * they were opened from. Narrow, there is room for one of the two: `beside`
@@ -23,7 +23,7 @@ export interface FilesAt { tab: WorkspaceTab; ref?: string; back?: { run: string
  * paths each: a slot on `window` survives a cold open (these effects mount after
  * the card fired), an event reaches a window already up.
  */
-export function usePlaces(meta: Record<string, string> | undefined, { loading, runs, teams, projects, decisions }: Pick<Coding, "loading" | "runs" | "teams" | "projects" | "decisions">) {
+export function usePlaces(meta: Record<string, string> | undefined, { loading, teams, projects }: Pick<Coding, "loading" | "teams" | "projects">) {
   const [page, setPage] = useState<PageId>("projects");
   const [openRunId, setOpenRunId] = useState<string | null>(null);
   /** Kept while one of its member runs is open from it, so Back from that run leads to the team. */
@@ -36,14 +36,12 @@ export function usePlaces(meta: Record<string, string> | undefined, { loading, r
   const [settingsFor, setSettingsFor] = useState<{ project: string | null; at?: "accounts" | "folder" } | null>(null);
   /** The question the desktop's card handed over, marked on the page. */
   const [focusDecisionId, setFocusDecisionId] = useState<string | null>(null);
-  /** …and not found on the list yet: its project is known only then. */
-  const [pendingDecisionId, setPendingDecisionId] = useState<string | null>(null);
   const [pendingTeamId, setPendingTeamId] = useState<string | null>(null);
   /** `ui_open_app coding` with a project: its page, once the list names it, a code project by id, a folder by its name or path. */
   const [pendingProjectId, setPendingProjectId] = useState<string | null>(() => meta?.projectId || null);
 
   /** A place that was asked for by hand: what was still waiting to open does not open over it any more. */
-  const settle = () => { setPendingTeamId(null); setPendingProjectId(null); setPendingDecisionId(null); };
+  const settle = () => { setPendingTeamId(null); setPendingProjectId(null); };
   const open = (run: string | null, team: string | null) => { setOpenRunId(run); setOpenTeamId(team); };
   /** A project's page with nothing open in it, or with none the list of them. */
   const at = (directory: string | null, front = false) => {
@@ -77,7 +75,7 @@ export function usePlaces(meta: Record<string, string> | undefined, { loading, r
 
   useEffect(() => {
     // A team or a project still waiting to open (its list not read yet) would take the window away once it opens: the question is the latest ask.
-    const land = (id: string) => { settle(); at(null); setFocusDecisionId(id); setPendingDecisionId(id); };
+    const land = (id: string) => { settle(); at(null); setFocusDecisionId(id); setPage("solved"); };
     const pending = takePendingCodingDecision();
     if (pending) land(pending);
     const handler = (e: Event) => {
@@ -102,13 +100,6 @@ export function usePlaces(meta: Record<string, string> | undefined, { loading, r
     setPendingProjectId(null);
     if (project) at(project.directory);
   }, [pendingProjectId, loading, projects]);
-  useEffect(() => {
-    const entry = pendingDecisionId && !loading ? decisions.find((d) => d.id === pendingDecisionId) : undefined;
-    if (!entry) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- as above
-    setPendingDecisionId(null);
-    at(projectOfDecision(entry, { runs, teams, projects })?.directory ?? null, true);
-  }, [pendingDecisionId, loading, decisions, runs, teams, projects]);
 
   return {
     page, openRunId, openTeamId, openProjectDir, focusDecisionId, settingsFor, beside, tab, files,

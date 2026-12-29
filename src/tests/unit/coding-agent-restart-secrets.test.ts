@@ -18,6 +18,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "child_process";
+import { createHash } from "crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -352,6 +353,37 @@ afterEach(async () => {
 });
 
 describe("a web server restart under a live builder", () => {
+  it("still takes the name it was asked for, when it had said nothing before the restart (TASK-4089)", async () => {
+    makeProject("site");
+    hold("builder", 1);
+    if (!fs.existsSync(secretsFile())) fs.writeFileSync(secretsFile(), "{}");
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && r.nameAsked === true && turns("builder") === 1);
+    await restart(left, started.id);
+    await printsThenEnds(started.id, [init("sess-builder"), said("Title: The shop opens\nSubtitle: People can buy\n\nI start with the basket."), result("The basket works.")]);
+    const done = await settled(started.id);
+    expect(done).toMatchObject({ title: "The shop opens", subtitle: "People can buy", summary: "The basket works." });
+    expect(done.nameAsked).toBeUndefined();
+    expect(done.progress).toContain("I start with the basket.");
+    expect(done.progress.join("\n")).not.toContain("Title:");
+  });
+
+  it("keeps the lines it named itself with out of its result, when the restart came in between (TASK-4089)", async () => {
+    makeProject("site");
+    hold("builder", 1);
+    if (!fs.existsSync(secretsFile())) fs.writeFileSync(secretsFile(), "{}");
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && r.nameAsked === true && turns("builder") === 1);
+    // As an earlier server left it, which had read the first message; that message is also the result.
+    const OPENING = "Title: The shop opens\nSubtitle: People can buy\n\nThe basket works.";
+    const runs = left.runs.map((r) => (r.id === started.id ? { ...r, title: "The shop opens", subtitle: "People can buy", nameAsked: createHash("sha256").update(OPENING).digest("hex").slice(0, 16) } : r));
+    await restart({ ...left, runs }, started.id);
+    await printsThenEnds(started.id, [init("sess-builder"), result(OPENING)]);
+    const done = await settled(started.id);
+    expect(done).toMatchObject({ title: "The shop opens", summary: "The basket works." });
+    expect(await kept(started.id)).not.toContain("Title:");
+  });
+
   it("puts a stored secret back before a line is read: what the builder and then its checker print is masked in progress, summary and report.md", async () => {
     await withSecrets(false);
     hold("builder", 1);

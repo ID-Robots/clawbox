@@ -5,10 +5,11 @@
  */
 import { describe, expect, it } from "vitest";
 import { aboutJob, askedAbout, isBig, isQuestion, turnsOf } from "@/components/coding/desk";
-import { countOf, groupWork, itemOfDecision, projectOfDecision, REVIEW_MS, workOf, type Item, type Work } from "@/components/coding/groups";
+import { countOf, groupWork, helpLog, itemOfDecision, projectOfDecision, REVIEW_MS, workOf, type Item, type Work } from "@/components/coding/groups";
 import type { Project, Run } from "@/components/coding/model";
 import type { TeamView } from "@/components/CodingTeamPage";
 import type { DecisionEntry } from "@/lib/coding-decision-state";
+import { openHelpRounds, type HelpRound, type HelpRoundOutcome } from "@/lib/coding-help-rounds";
 
 const NOW = 1_800_000_000_000, DAY = 86_400_000;
 const SITE = { folder: "site", directory: "/srv/p/site", kind: "codeProject", name: "Site" } as Project;
@@ -172,6 +173,14 @@ describe("what a message is", () => {
     expect(aboutJob("Shorten the harbour menu entries", [run("run-c", { task: "Translate the menu entries" })], "Harbour guide")?.id).toBe("run-c");
   });
 
+  it("finds it by a word of its title or of its brief (TASK-4089)", () => {
+    const jobs = [run("run-a", { title: "Observability", task: "Build charts about errors" }), run("run-b", { title: "Visitors see the harbour", task: "TASK-7: Build observability graphs" })];
+    expect(aboutJob("The charts need a smaller header", jobs)?.id).toBe("run-a");
+    expect(aboutJob("Observability needs a smaller header", jobs.slice(1))?.id).toBe("run-b");
+    expect(aboutJob("Make the harbour larger", jobs)?.id).toBe("run-b");
+    expect(aboutJob("Translate the pricing page", [run("run-c", { title: "Translate the menu", task: "Translate the menu" })])).toBeNull();
+  });
+
   it("does not send a new job to an agent at work for a word any job may have: what is to be done, or one between the others", () => {
     const at = (task: string) => [run("run-a", { task })];
     expect(aboutJob("Create a pricing page", at("Create a contact form"))).toBeNull();
@@ -192,5 +201,88 @@ describe("what a message is", () => {
     // The thing itself still finds its job, also after such a word.
     expect(aboutJob("Create a larger contact form", at("Create a contact form"))?.id).toBe("run-a");
     expect(aboutJob("Направи формата за контакт по-голяма", at("Създай форма за контакт"))?.id).toBe("run-a");
+  });
+});
+
+describe("helpLog: what the assistant helped with, one entry for each task", () => {
+  /** Helped once for each outcome, a minute apart, the first at `from`. */
+  const rounds = (from: number, ...outcomes: HelpRoundOutcome[]): HelpRound[] => outcomes.map((outcome, i) => ({ at: from + i * 60_000, open: `Wrong ${i + 1}`, guidance: `Try ${i + 1}`, outcome }));
+  const stop = { source: "checker", rounds: 2, max: 2, openPoint: "It is red.", taskId: null, at: NOW } as const;
+  const stuck = { status: "gave_up", fixRounds: { used: 2, max: 2, bySource: {}, stop } } as Partial<Run>;
+  const only = (more: Partial<Work>) => { const log = helpLog(work(more)); expect(log).toHaveLength(1); return { ended: log[0].ended, hard: log[0].hard }; };
+  const ofRun = (more: Partial<Run>) => only({ runs: [run("run-a", more)] });
+  const ofTeam = (more: Record<string, unknown>, decisions: DecisionEntry[] = []) => only({ teams: [team("team-a", more as never)], decisions });
+
+  it("makes one entry of a run or a team however often it was helped, the one helped last first, and none of the rest", () => {
+    const log = helpLog(work({
+      runs: [run("run-old", { helpRounds: rounds(NOW - 3 * DAY, "open", "cleared") }), run("run-never"), run("run-empty", { helpRounds: [] }), run("run-new", { helpRounds: rounds(NOW - DAY, "cleared") })],
+      teams: [team("team-mid", { status: "done", helpRounds: rounds(NOW - 2 * DAY, "open", "open", "cleared") })],
+    }));
+    expect(log.map((x) => [x.item.id, x.rounds.length, x.ended, x.hard])).toEqual([["run-new", 1, "solved", false], ["team-mid", 3, "solved", false], ["run-old", 2, "solved", false]]);
+  });
+
+  it("calls a task hard at the limit, also once the owner was told and while it is helped again, and never before", () => {
+    expect(ofRun({ ...stuck, helpRounds: rounds(NOW, "open", "open") })).toEqual({ ended: "open", hard: false });
+    expect(ofRun({ ...stuck, helpRounds: rounds(NOW, "open", "open", "open") })).toEqual({ ended: "open", hard: true });
+    // The count the owner's card goes by starts again here; the task is as hard as it was.
+    const told = rounds(NOW, "open", "open", "owner");
+    expect(openHelpRounds(told)).toEqual([]);
+    expect(ofRun({ ...stuck, helpRounds: told })).toEqual({ ended: "owner", hard: true });
+    expect(ofRun({ status: "running", helpRounds: rounds(NOW, "open", "open", "owner", "working") })).toEqual({ ended: "working", hard: true });
+    // A round at work counts for nothing yet, and what was cleared before is over.
+    expect(ofRun({ status: "running", helpRounds: rounds(NOW, "open", "open", "working") })).toEqual({ ended: "working", hard: false });
+    expect(ofRun({ ...stuck, helpRounds: rounds(NOW, "open", "open", "owner", "cleared", "open") })).toEqual({ ended: "open", hard: false });
+    expect(ofTeam({ status: "stopped", fixCap: stop, capWake: { at: NOW, told: true, owner: true }, helpRounds: told })).toEqual({ ended: "owner", hard: true });
+  });
+
+  it("takes it out of the hard ones once it is cleared, stopped or merged, and says which", () => {
+    const told = rounds(NOW, "open", "open", "owner");
+    expect(ofRun({ helpRounds: [...told, ...rounds(NOW + DAY, "cleared")] })).toEqual({ ended: "solved", hard: false });
+    expect(ofRun({ status: "stopped", helpRounds: told })).toEqual({ ended: "stopped", hard: false });
+    expect(ofRun({ pr: { phase: "merged" } as never, helpRounds: told })).toEqual({ ended: "merged", hard: false });
+    expect(ofTeam({ status: "stopped", helpRounds: told })).toEqual({ ended: "stopped", hard: false });
+    expect(ofTeam({ status: "done", pr: { phase: "merged", number: 7 }, helpRounds: told })).toEqual({ ended: "merged", hard: false });
+    // The owner sent it on themselves and it was done: no round says so, the record does.
+    expect(ofRun({ helpRounds: told })).toEqual({ ended: "solved", hard: false });
+    expect(ofTeam({ status: "done", helpRounds: told })).toEqual({ ended: "solved", hard: false });
+    // The owner kept it, or stopped it at its limit.
+    expect(ofRun({ ...stuck, fixRounds: { ...stuck.fixRounds!, stop: { ...stop, ownerLeft: true } }, helpRounds: told })).toEqual({ ended: "owner", hard: false });
+    expect(ofTeam({ status: "stopped", fixCap: stop, capWake: null, helpRounds: told })).toEqual({ ended: "owner", hard: false });
+    // The assistant could not be told, and the owner's card is open: it is nobody's yet.
+    expect(ofTeam({ status: "stopped", fixCap: stop, capWake: null, helpRounds: told }, [asked("dec-a", { teamId: "team-a" })])).toEqual({ ended: "owner", hard: true });
+    // Whether anybody is asked was not read yet: nobody says the owner kept it.
+    expect(helpLog({ runs: [], teams: [team("team-a", { status: "stopped", fixCap: stop, capWake: null, helpRounds: told } as never)], decisions: null })[0]).toMatchObject({ ended: "owner", hard: true });
+  });
+
+  it("is done with a run taken as it is, however often it was helped: not hard, not open", () => {
+    const helped = rounds(NOW, "open", "open", "owner");
+    expect(ofRun({ ...stuck, helpRounds: helped }).hard).toBe(true);
+    const accepted = { status: "completed", fixRounds: { used: 2, max: 2, bySource: {}, stop: null }, acceptance: { state: "accepted" } } as Partial<Run>;
+    expect(ofRun({ ...accepted, helpRounds: helped })).toEqual({ ended: "solved", hard: false });
+  });
+
+  it("goes by how a solved one stands since: merged, stopped, or at work again, and solved otherwise", () => {
+    const cleared = rounds(NOW, "open", "cleared");
+    expect(ofTeam({ status: "done", pr: { phase: "merged", number: 7 }, helpRounds: cleared })).toEqual({ ended: "merged", hard: false });
+    expect(ofTeam({ status: "working", helpRounds: cleared })).toEqual({ ended: "working", hard: false });
+    expect(ofTeam({ status: "stopped", helpRounds: cleared })).toEqual({ ended: "stopped", hard: false });
+    expect(ofRun({ pr: { phase: "merged" } as never, helpRounds: cleared })).toEqual({ ended: "merged", hard: false });
+    expect(ofRun({ status: "running", helpRounds: cleared })).toEqual({ ended: "working", hard: false });
+    expect(ofRun({ status: "stopped", helpRounds: cleared })).toEqual({ ended: "stopped", hard: false });
+    for (const status of ["gave_up", "failed", "paused"]) expect(ofRun({ status: status as never, helpRounds: cleared })).toEqual({ ended: "solved", hard: false });
+  });
+
+  it("says it is being worked on only while it is", () => {
+    const told = rounds(NOW, "open", "open", "owner");
+    expect(ofRun({ status: "running", helpRounds: told }).ended).toBe("working");
+    expect(ofRun({ review: { state: "working" } as never, helpRounds: told }).ended).toBe("working");
+    expect(ofRun({ acceptance: { state: "checking" } as never, helpRounds: told }).ended).toBe("working");
+    expect(ofTeam({ status: "working", helpRounds: told }).ended).toBe("working");
+    // Held halfway, or failed: nobody is at it.
+    expect(ofRun({ status: "paused", helpRounds: rounds(NOW, "open", "working") }).ended).toBe("open");
+    expect(ofRun({ status: "failed", helpRounds: rounds(NOW, "open") }).ended).toBe("open");
+    expect(ofRun({ review: { state: "needs_owner" } as never, helpRounds: rounds(NOW, "open") }).ended).toBe("open");
+    expect(ofRun({ acceptance: { state: "failed" } as never, helpRounds: rounds(NOW, "open") }).ended).toBe("open");
+    expect(ofTeam({ status: "done", capWake: { at: NOW, told: true }, tasks: [{ status: "rejected" }], helpRounds: rounds(NOW, "open") }).ended).toBe("open");
   });
 });

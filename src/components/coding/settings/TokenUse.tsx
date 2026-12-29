@@ -52,7 +52,7 @@ export default function TokenUse({ projects, onOpenRun }: { projects: readonly P
               {!all && use.projects.length > FIRST && <Pad><Button small onClick={() => setAll(true)} testId="coding-agent-tokens-more">{t("codingAgent.more")} ({use.projects.length - FIRST})</Button></Pad>}
               {use.runs.length > 0 && (
                 <Fold plain icon="task_alt" title={t("codingAgent.app.tokensByTask")} about={t("codingAgent.app.tokensByTaskAbout")} buttonTestId="coding-agent-tokens-runs">
-                  {use.runs.slice(0, shown).map((run) => <Row key={run.id} label={run.task} help={`${nameOf(run)} · ${timeAgo(run.startedAt, t)}`} value={tokens(run.tokens)} onPress={() => onOpenRun(run.id)} testId={`coding-agent-tokens-${run.id}`} />)}
+                  {use.runs.slice(0, shown).map((run) => <Row key={run.id} label={run.task || t("codingAgent.untitled")} help={`${nameOf(run)} · ${timeAgo(run.startedAt, t)}`} value={tokens(run.tokens)} onPress={() => onOpenRun(run.id)} testId={`coding-agent-tokens-${run.id}`} />)}
                   {use.runs.length > shown && <Pad><Button small onClick={() => setShown((n) => n + PAGE)} testId="coding-agent-tokens-runs-more">{t("codingAgent.more")} ({use.runs.length - shown})</Button></Pad>}
                 </Fold>
               )}

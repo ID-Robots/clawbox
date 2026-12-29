@@ -8,6 +8,7 @@ import {
   MAX_DECISION_ANSWER_CHARS,
   cleanDecisionChoices,
   cleanDecisionParams,
+  decisionAbout,
   decisionWordKeys,
   isApprovalSource,
   isDecisionReason,
@@ -24,6 +25,7 @@ import {
 } from "@/lib/coding-decision-state";
 import { timeAgo } from "./clawkeep-ui";
 import { Button, Buttons, Fold, Icon, Note, Section, Tag } from "./kit";
+import { readWorkName, type WorkName } from "@/lib/task-title";
 
 /**
  * The decision inbox (src/lib/coding-decisions.ts) — everything a Coding
@@ -122,6 +124,10 @@ export async function postDecisionAnswer(
     return { ok: false };
   }
 }
+
+/** What the route says each entry's run and team are called, by id; one with no word of its own has no title. */
+export const readDecisionNames = (raw: unknown): Record<string, WorkName | undefined> =>
+  Object.fromEntries(Object.entries(raw ?? {}).map(([id, name]) => [id, readWorkName(name)]));
 
 /** The route's list, read defensively: a damaged entry is dropped rather than drawn half. */
 export function readDecisionList(raw: unknown): DecisionEntry[] {
@@ -270,7 +276,7 @@ export interface CodingDecisionInboxProps {
   /** A row was answered — here, or elsewhere first (`already`): the caller re-reads. */
   onApprovalAnswered?: (row: ApprovalRow, result: { choice: ApprovalChoice; already: boolean }) => void;
   /** What a run, a team and a project are called, where the app still has them: a person is asked about a name, not an id. */
-  names?: { run?: (id: string) => string | null | undefined; team?: (id: string) => string | null | undefined; project?: (id: string) => string | null | undefined };
+  names?: { run?: (id: string) => string | null | undefined; team?: (id: string) => string | null | undefined; project?: (id: string) => string | null | undefined; /** The subtitle of the run or team an entry is about. */ about?: (id: string) => string | undefined };
   /** On a page of its own things: nothing is drawn while nothing waits and nothing was asked. */
   quiet?: boolean;
   /** The open questions' heading, where the page has a name of its own for them. */
@@ -408,15 +414,21 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", canAn
   };
 
   /** What is asked: the box's sentence, or the run's own words marked as such. */
+  const about = (entry: DecisionEntry) => { const id = decisionAbout(entry)?.id, says = id && names?.about?.(id); return says && <span className="co-about co-gist" data-testid="coding-decision-about">{says}</span>; };
+  const asks = (entry: DecisionEntry) => {
+    const of = decisionAbout(entry), name = of && names?.[of.kind]?.(of.id);
+    return name ? t("codingAgent.app.taskAsks", { task: t("codingAgent.app.quoted", { name }) }) : of ? t("codingAgent.decisions.agentAsksRun", { run: of.id }) : t("codingAgent.decisions.agentAsks");
+  };
   const asked = (entry: DecisionEntry) => entry.askedBy === "agent" ? (
     <>
-      <strong>{entry.runId ? names?.run?.(entry.runId) ? t("codingAgent.app.taskAsks", { task: names.run(entry.runId)! }) : t("codingAgent.decisions.agentAsksRun", { run: entry.runId }) : t("codingAgent.decisions.agentAsks")}</strong>
+      <strong>{asks(entry)}</strong>
+      {about(entry)}
       <blockquote className="co-words" data-testid="coding-decision-agent-words">
         <span className="k-small">{t("codingAgent.decisions.agentWords")}</span>
         <span>{entry.ask}</span>
       </blockquote>
     </>
-  ) : <strong data-testid="coding-decision-ask">{decisionAskText(t, named(entry), entry.ask)}</strong>;
+  ) : <><strong data-testid="coding-decision-ask">{decisionAskText(t, named(entry), entry.ask)}</strong>{about(entry)}</>;
 
   const whoAnswered = (entry: DecisionEntry) => {
     const a = entry.answer;
@@ -609,6 +621,8 @@ export interface DecisionNoticeView {
   runId: string | null;
   teamId: string | null;
   projectId: string | null;
+  /** The run's or team's own title, where it has one. */
+  title?: string;
   askedBy: "box" | "agent";
   choices: DecisionChoice[];
   /** The box's own English line, for a reason this catalogue cannot word. */
@@ -627,6 +641,7 @@ export function readDecisionNotice(action: Record<string, unknown>): DecisionNot
     runId: ref(action.runId),
     teamId: ref(action.teamId),
     projectId: ref(action.projectId),
+    title: readWorkName(action).title,
     askedBy: action.askedBy === "agent" ? "agent" : "box",
     choices: cleanDecisionChoices(action.choices),
     message: typeof action.message === "string" ? action.message.slice(0, 600) : "",
@@ -671,9 +686,11 @@ export function CodingDecisionNotice({ notice, onAnswered, onOpen, onDismiss, ca
   const inFlight = useRef(false);
   const agent = notice.askedBy === "agent";
   const choices = agent || !canAnswer ? [] : notice.choices.filter((c) => c.id !== "reply");
+  // Called by its title, in quotes, where it has one; its id stays under the line.
+  const about = decisionAbout(notice), name = notice.title && t("codingAgent.app.quoted", { name: notice.title });
   const line = agent
-    ? (notice.runId ? t("codingAgent.decisions.noticeAgentRun", { run: notice.runId }) : t("codingAgent.decisions.noticeAgent"))
-    : decisionAskText(t, notice, notice.message);
+    ? (about ? t("codingAgent.decisions.noticeAgentRun", { run: name || about.id }) : t("codingAgent.decisions.noticeAgent"))
+    : decisionAskText(t, name ? { ...notice, params: { ...notice.params, [about?.kind ?? "run"]: name } } : notice, notice.message);
 
   const choose = async (choice: DecisionChoice) => {
     if (inFlight.current) return;
@@ -720,8 +737,8 @@ export function CodingDecisionNotice({ notice, onAnswered, onOpen, onDismiss, ca
         <div className="flex-1 min-w-0">
           <div className="text-sm font-semibold text-white">{t("codingAgent.decisions.noticeTitle")}</div>
           <div className="text-xs text-white/70 mt-0.5 break-words" data-testid="coding-decision-notice-line">{line}</div>
-          {(notice.runId || notice.teamId) && (
-            <div className="text-[11px] text-white/40 font-mono mt-0.5 truncate">{notice.runId ?? notice.teamId}</div>
+          {about && (
+            <div className="text-[11px] text-white/40 font-mono mt-0.5 truncate">{about?.id}</div>
           )}
         </div>
         <button

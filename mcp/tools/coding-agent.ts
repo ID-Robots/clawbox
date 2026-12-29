@@ -26,7 +26,7 @@ import { apiGet, apiPost, apiTry } from "../lib/api";
 import { ApiError, classifyError, redact, ToolError, type ErrorRule, type ToolErrorCode } from "../lib/errors";
 import { json, LIST_MAX_CHARS, text, type Ed, type Registrar } from "../lib/register";
 import { z } from "zod";
-import { zBool, zEnumOf, zInt, zOptText, zText, type Shape } from "../lib/schema";
+import { zBool, zCutText, zEnumOf, zInt, zOptText, zText, type Shape } from "../lib/schema";
 import type { McpContext } from "../lib/context";
 // Pure TypeScript, no Node imports — the one status union every consumer
 // derives from, so this payload cannot fall behind the server's record.
@@ -38,7 +38,7 @@ import { PAUSE_METER_NOUN, RUN_STATUSES, isRollingPauseMeter, pauseResetClock, p
 import { foldReviewChecks, type ReviewLoop } from "../../src/lib/coding-review-state";
 import { FIX_CAP_CHOICES_SENTENCE, type FixCapStop, type FixRounds } from "../../src/lib/coding-fix-rounds";
 import { ACCEPT_WORDS, assistantMayAccept, type AssistantWake, type HelpRound } from "../../src/lib/coding-help-rounds";
-import { taskTitle } from "../../src/lib/task-title";
+import { taskTitle, workTitle } from "../../src/lib/task-title";
 // The effort levels a request may name — the same list the routes validate against.
 import { OFFERED_EFFORT_LEVELS } from "../../src/lib/coding-effort";
 // Pure TypeScript, like the status union above: the providers and the models
@@ -420,6 +420,9 @@ const MESSAGE_RULES: ErrorRule[] = [
 interface RunPayload {
   id: string;
   task: string;
+  /** What it is called where the user reads it, and one line about it. */
+  title?: string;
+  subtitle?: string;
   directory: string;
   projectId: string | null;
   source: string;
@@ -898,6 +901,16 @@ function ciSentence(run: RunPayload): string | null {
   return `${head} Offer the user a Fix CI run (attempt ${ci.attempt + 1} of ${MAX_CI_FIX_ATTEMPTS}): coding_agent_run with resume_run_id "${run.id}", fix_ci true and a one-line task — the box adds what failed. Only if they want it.`;
 }
 
+/** The name the user sees it under (task-title.ts), for the reply to use. In quotes: a model's words, not this tool's. */
+function nameLine(work: { title?: string; subtitle?: string }): string {
+  const quoted = (text: string, max: number) => `"${redact(firstLine(text, max)).replace(/"/g, "'")}"`;
+  return `Title: ${quoted(work.title ?? "", 120)}${work.subtitle ? ` (${quoted(work.subtitle, 200)})` : ""}`;
+}
+
+/** The two start tools' `title` and `subtitle`. */
+const TITLE_DESCRIPTION = "Name the user sees, ~60 chars: what changes for them. Plain words, their language; no card, repo, branch or commit ids.";
+const SUBTITLE_DESCRIPTION = "One line under the title, ~120 characters: why, or what it is about. Plain words, the user's language, no ids.";
+
 function describeRun(run: RunPayload, tail: number): string {
   const parts: string[] = [];
   // A draft has not started: elapsed() would measure time since drafting.
@@ -916,6 +929,7 @@ function describeRun(run: RunPayload, tail: number): string {
   // The same for a checker: its task is the box's own brief.
   if (run.acceptanceOf) parts.push(`Acceptance checker of ${run.acceptanceOf}: it judged that run's checks and changed nothing.`);
   if (run.reviewLoopOf) parts.push(`Review round on the pull request of run ${run.reviewLoopOf}`);
+  if (run.title) parts.push(nameLine(run));
   parts.push(`Task: ${firstLine(run.task)}`);
   parts.push(`Folder: ${run.directory}${run.projectId ? ` (project "${run.projectId}")` : ""}`);
   if (run.ciFixOf) parts.push(`A Fix CI continuation of ${run.ciFixOf.runId} (attempt ${run.ciFixOf.attempt} of ${MAX_CI_FIX_ATTEMPTS}).`);
@@ -1273,6 +1287,7 @@ function runRow(run: RunPayload): Record<string, unknown> {
   return {
     run_id: run.id,
     status: run.status,
+    ...(run.title ? { title: redact(run.title) } : {}),
     task: redact(firstLine(run.task, 80)),
     started_by: run.source,
     project: runProject(run),
@@ -1883,6 +1898,8 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
     "Use for any request to build or fix an app, site, script or tool bigger than one page; don't code it yourself or start servers. A coding session (Codex on openai) works in the background in one folder (project_id or directory); the task must stand alone. Returns a run id at once: say it is running, then STOP; no coding_agent_status until asked. Do not start a second run.",
     {
       task: zText(MAX_TASK_CHARS, "What to build or change, with enough detail to work unattended. Name the files or features involved."),
+      title: zCutText(200, TITLE_DESCRIPTION),
+      subtitle: zCutText(300, SUBTITLE_DESCRIPTION),
       project_id: zOptText(64, "A code project id from code_project_list, or a multi-folder project from coding_project_folders. Give this OR directory."),
       directory: zOptText(512, "A folder inside the owner's project folder to work in (its name, or its absolute path), when it is not a code project."),
       resume_run_id: zOptText(40, "A finished run's id, e.g. \"run-k3x9q2ab\", to continue that session with this task."),
@@ -1920,8 +1937,8 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
       turn_note: zOptText(32, "Leave out: set by the box."),
     },
     { editions: ["openclaw", "hermes"], readOnly: false, openWorld: true, maxChars: 3_000 },
-    async ({ task, project_id, directory, resume_run_id, provider, model, effort, deliverable_files, input_files, base_branch, acceptance, fix_ci, user_asked_again, turn_note }: {
-      task: string; project_id?: string; directory?: string; resume_run_id?: string;
+    async ({ task, title, subtitle, project_id, directory, resume_run_id, provider, model, effort, deliverable_files, input_files, base_branch, acceptance, fix_ci, user_asked_again, turn_note }: {
+      task: string; title?: string; subtitle?: string; project_id?: string; directory?: string; resume_run_id?: string;
       provider?: string; model?: string; effort?: string; deliverable_files?: string;
       input_files?: string; base_branch?: string; acceptance?: string; fix_ci?: boolean; user_asked_again?: boolean; turn_note?: string;
     }) => {
@@ -1961,6 +1978,8 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
         }
       }
       const body: Record<string, unknown> = { task };
+      if (title) body.title = title;
+      if (subtitle) body.subtitle = subtitle;
       if (project_id) body.projectId = project_id;
       if (directory) body.directory = directory;
       if (resume_run_id) body.resumeRunId = resume_run_id;
@@ -2038,7 +2057,7 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
           + `${run.queued?.position ? `, so it is number ${run.queued.position} in line` : ""}. It starts by itself when a running run ends — after a restart too — and only the owner can cancel it. `
           + `Do NOT start it again. The chat shows it as a card and tells you when it finishes; tell the user it is queued and stop — do not poll. coding_run_list shows its place in line.`,
         );
-        return { ...queuedReply, structuredContent: startedContent("coding_run", run.id, run.projectId, run.directory, run.task, "queued", run.queued?.position) };
+        return { ...queuedReply, structuredContent: startedContent("coding_run", run.id, run.projectId, run.directory, workTitle(run, 120) || run.task, "queued", run.queued?.position) };
       }
       if (!res.started || !run?.id) {
         throw new ToolError(
@@ -2069,7 +2088,7 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
       );
       // The same facts as data, for the chat client: the one tool besides
       // coding_team_run that carries structuredContent (mcp/lib/register.ts).
-      return { ...reply, structuredContent: startedContent("coding_run", run.id, run.projectId, run.directory, run.task, "running") };
+      return { ...reply, structuredContent: startedContent("coding_run", run.id, run.projectId, run.directory, workTitle(run, 120) || run.task, "running") };
     },
   );
 
@@ -2099,6 +2118,7 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
         const rows = runs.map((r) => ({
           run_id: r.id,
           status: r.status,
+          ...(r.title ? { title: redact(r.title) } : {}),
           task: redact(firstLine(r.task, 80)),
           project_id: r.projectId,
           started_by: r.source,
@@ -2856,6 +2876,8 @@ interface TeamMetricsPayload {
 }
 
 interface TeamPayload {
+  title?: string;
+  subtitle?: string;
   /** The team's branch in the project and what it forked from; null when the team works in place. */
   branch?: string | null;
   base?: string | null;
@@ -2995,8 +3017,8 @@ function slotWaitName(wait: { role: string; taskId: string | null }): string {
  * The `structuredContent` of the two START tools — `coding_agent_run` and
  * `coding_team_run`, and only those two (mcp/lib/register.ts `ToolResult`):
  * what was started, where, and whether it runs or waits, as data a chat
- * client can draw a card from without parsing the prose. `title` is the
- * task's or goal's first line, redacted like every other line here.
+ * client can draw a card from without parsing the prose. `title` is the name
+ * the user sees (`workTitle`), redacted like every other line here.
  */
 export function startedContent(
   kind: "coding_run" | "coding_team",
@@ -3033,6 +3055,7 @@ function describeTeam(team: TeamPayload, withLog: boolean, edition: Ed): string 
   for (const w of waits) {
     parts.push(`Waiting for a free slot on the box since ${new Date(w.since).toISOString()}: ${slotWaitName(w)} starts once other runs finish (${redact(firstLine(w.reason, 200))}). Nothing has failed; the ClawBox starts it by itself.`);
   }
+  if (team.title) parts.push(nameLine(team));
   parts.push(`Goal: ${redact(firstLine(team.goal, 200))}`);
   parts.push(`Folder: ${team.directory}${team.projectId ? ` (project "${team.projectId}")` : ""}`);
   if (team.plannerRunId) parts.push(`Planner run: ${team.plannerRunId}`);
@@ -3150,6 +3173,8 @@ export function registerCodingTeamTools(reg: Registrar, ctx: Pick<McpContext, "c
     "Hand a LARGER goal with several INDEPENDENT parts to a coding team: a planner splits it, workers do the tasks, a reviewer checks each. Prefer ONE coding_agent_run (cheaper) for one focused change or parts that edit mostly the same files; a one-task plan runs as one run anyway. Workers commit in ONE folder, never open a PR or merge: the box does if the goal asks. Follow it with coding_team_status.",
     {
       goal: zText(MAX_GOAL_CHARS, "What to build or change, as a whole: the outcome and its constraints (a PR or not), not a task list."),
+      title: zCutText(200, TITLE_DESCRIPTION),
+      subtitle: zCutText(300, SUBTITLE_DESCRIPTION),
       project_id: zOptText(64, "A code project id from code_project_list. Give this OR directory."),
       directory: zOptText(512, "A folder inside the owner's project folder to work in (its name, or its absolute path), when it is not a code project."),
       effort: zEnumOf(OFFERED_EFFORT_LEVELS, TEAM_EFFORT_PARAM_DESCRIPTION).optional(),
@@ -3158,8 +3183,10 @@ export function registerCodingTeamTools(reg: Registrar, ctx: Pick<McpContext, "c
       user_asked_again: zBool(false, USER_ASKED_AGAIN_DESCRIPTION),
     },
     { editions: ["openclaw", "hermes"], readOnly: false, openWorld: true, maxChars: 3_000 },
-    async ({ goal, project_id, directory, effort, machines, input_files, user_asked_again }: { goal: string; project_id?: string; directory?: string; effort?: string; machines?: string; input_files?: string; user_asked_again?: boolean }) => {
+    async ({ goal, title, subtitle, project_id, directory, effort, machines, input_files, user_asked_again }: { goal: string; title?: string; subtitle?: string; project_id?: string; directory?: string; effort?: string; machines?: string; input_files?: string; user_asked_again?: boolean }) => {
       const body: Record<string, unknown> = { goal };
+      if (title) body.title = title;
+      if (subtitle) body.subtitle = subtitle;
       if (project_id) body.projectId = project_id;
       if (directory) body.directory = directory;
       if (user_asked_again === true) body.userAskedAgain = true;
@@ -3187,7 +3214,7 @@ export function registerCodingTeamTools(reg: Registrar, ctx: Pick<McpContext, "c
           + `${team.queuePosition ? `, so it is number ${team.queuePosition} in line` : ""}. It starts by itself when the team ahead of it finishes — after a restart too — and only the owner can cancel it. `
           + "Do NOT start it again. The chat shows it as a card and tells you when it finishes; tell the user it is queued and stop — do not poll. coding_team_status shows its place.",
         );
-        return { ...queuedReply, structuredContent: startedContent("coding_team", team.id, team.projectId, team.directory, team.goal, "queued", team.queuePosition) };
+        return { ...queuedReply, structuredContent: startedContent("coding_team", team.id, team.projectId, team.directory, workTitle(team, 120) || team.goal, "queued", team.queuePosition) };
       }
       if (!res.started || !team?.id) {
         throw new ToolError("ENDPOINT_DOWN", "The ClawBox did not start the team.", "Call coding_team_status to see whether a team appeared; if not, tell the user and do not retry more than once.");
@@ -3202,7 +3229,7 @@ export function registerCodingTeamTools(reg: Registrar, ctx: Pick<McpContext, "c
         + "The chat shows this as a card with its progress and tells you when it finishes; say it is running and stop — do not describe progress yourself and do not poll. "
         + `${TEAM_SETTLE_WORD[ctx.edition]} Its result is in coding_team_status.`,
       );
-      return { ...reply, structuredContent: startedContent("coding_team", team.id, team.projectId, team.directory, team.goal, "running") };
+      return { ...reply, structuredContent: startedContent("coding_team", team.id, team.projectId, team.directory, workTitle(team, 120) || team.goal, "running") };
     },
   );
 
@@ -3233,6 +3260,7 @@ export function registerCodingTeamTools(reg: Registrar, ctx: Pick<McpContext, "c
           ...(t.status === "queued" && t.queuePosition ? { queue_position: t.queuePosition } : {}),
           ...(t.status !== "queued" && t.slotWaits?.length ? { waiting_for: `a free slot: ${t.slotWaits.map(slotWaitName).join(", ")}` } : {}),
           ...(t.pr ? { pull_request: `#${t.pr.number} ${t.pr.phase}`, pr_number: t.pr.number } : {}),
+          ...(t.title ? { title: redact(t.title) } : {}),
           goal: redact(firstLine(t.goal, 80)),
           project_id: t.projectId,
           // The chat's team card reads the same three (the slim board's `card`).

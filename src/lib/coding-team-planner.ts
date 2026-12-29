@@ -171,6 +171,8 @@ export interface ClippedField {
 export interface PlanParse {
   ok: true;
   tasks: PlannedTask[];
+  /** The name it gave the team, as it wrote it (`givenWorkName` reads it); never a fault. */
+  name?: { title?: unknown; subtitle?: unknown };
   /** The team's shape as the planner gave it, or null — a bare array, or no shape: the default team. */
   shape: TeamShape | null;
   /**
@@ -258,7 +260,7 @@ export function parsePlan(text: string | null | undefined): PlanParse | PlanFail
   // planner is asked again.
   const forward = forwardDependencies(tasks, 0);
   if (forward.length) return { ok: false, reason: joinProblems(forward) };
-  return { ok: true, tasks, shape, repoMap, ...(clipped.length ? { clipped } : {}), ...(dropped.length ? { droppedChecks: dropped } : {}) };
+  return { ok: true, tasks, shape, repoMap, ...(isObject(raw) && raw.title ? { name: { title: raw.title, subtitle: raw.subtitle } } : {}), ...(clipped.length ? { clipped } : {}), ...(dropped.length ? { droppedChecks: dropped } : {}) };
 }
 
 /** Every dependency of a task (numbered from `t{offset + 1}`) on one listed after it, as the fault the planner or lead must fix. */

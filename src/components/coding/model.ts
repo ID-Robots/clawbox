@@ -7,11 +7,13 @@ import type { FinishStepsRecord } from "@/lib/coding-finish-steps";
 import type { ProofPackView } from "../CodingRunProofPack";
 import type { ReviewLoop } from "@/lib/coding-review-state";
 import type { FixRounds } from "@/lib/coding-fix-rounds";
+import type { HelpRound } from "@/lib/coding-help-rounds";
 import type { RunMessage } from "@/lib/coding-run-messages";
 import type { ModelRole } from "@/lib/coding-role-models";
 import { runModelId } from "@/lib/coding-model-names";
 import { HARNESS_TEST_PROJECT } from "@/lib/coding-agent-harness-test";
 import { boxNowMs } from "@/lib/box-clock";
+import { workTitle } from "@/lib/task-title";
 import type { AgentStatus, CodingProviderId, Effort } from "./settings-types";
 import type { RunDenial } from "../CodingRunDenials";
 import type { RunCiView } from "../CodingRunCiCard";
@@ -24,6 +26,9 @@ import type { TeamView } from "../CodingTeamPage";
 export interface Run {
   id: string;
   task: string;
+  /** What it is called, and one line about it (task-title.ts `workTitle`). Absent: the title is read out of `task`. */
+  title?: string;
+  subtitle?: string;
   directory: string;
   projectId: string | null;
   source: "agent" | "owner";
@@ -116,6 +121,8 @@ export interface Run {
   /** The fix-round cap's count for this run's change, and where it stopped it
    *  (TASK-3448). Absent on a run nothing sent back, and from an older server. */
   fixRounds?: FixRounds | null;
+  /** Each time the assistant helped it, oldest first (TASK-4088). Absent on a run it never helped, and from an older server. */
+  helpRounds?: HelpRound[];
   /** Set on a run a coding team spawned: which team, in which role, for which task. */
   team?: { id: string; role: "planner" | "worker" | "reviewer" | "lead"; taskId: string | null } | null;
   /** The pull request this run's work went into, while the auto-PR switch is
@@ -179,7 +186,7 @@ export interface Project {
   onDesktop: boolean;
   /** The project's own icon, once the box has drawn one; null while it has not. */
   iconUrl?: string | null;
-  latestRun: Pick<Run, "id" | "status" | "task" | "startedAt" | "completedAt"> | null;
+  latestRun: Pick<Run, "id" | "status" | "task" | "title" | "startedAt" | "completedAt"> | null;
   /** The project's clawbox.json, when it is a ClawBox app (src/lib/clawbox-manifest.ts). */
   app?: { name: string; description: string | null; kind: string | null; port: number | null } | null;
 }
@@ -342,3 +349,6 @@ export const aboutLeft = (ms: number, locale: string) => spell(Math.max(1, Math.
 export const duration = (run: Pick<Run, "startedAt" | "completedAt">, locale: string) => spell((run.completedAt ?? boxNowMs()) - run.startedAt, locale);
 
 export type { CodingStartView, TeamView };
+
+/** What a run or a team is called: its own title, or one read out of its brief; never nothing. */
+export const workName = (t: (key: string) => string, work: Parameters<typeof workTitle>[0], max = 120): string => workTitle(work, max) || t("codingAgent.untitled");

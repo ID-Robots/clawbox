@@ -13,6 +13,7 @@
 .co-name button.co-open:focus-visible { outline: none; }
 .co-line:has(.co-open:focus-visible) { outline: 2px solid var(--k-ring); outline-offset: -3px; border-radius: var(--k-r-box); }
 .co-about { color: var(--k-ink-2); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+.co-gist { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .co-warn { color: var(--k-warn); }
 .co-bad { color: var(--k-bad); }
 .co-far { display: flex; align-items: center; gap: 10px; color: var(--k-ink-2); font-size: 12px; margin-top: 3px; }
@@ -72,6 +73,12 @@
 .co-ask p { margin: -4px 0 0; }
 .co-ask .k-field, .co-ask .k-note { width: 100%; }
 .co-ask[data-focused] { outline: 2px solid var(--k-ring); outline-offset: -3px; border-radius: var(--k-r-plate); }
+/* A task that stays stuck, in the warning's orange; its sign and its word say it too. */
+.co-ask[data-hard] { background: var(--k-warn-wash); box-shadow: inset 3px 0 var(--k-warn-deep); }
+.co-jobs:has(> .co-ask[data-hard]) { overflow: hidden; border-radius: var(--k-r-plate); }
+.co-ask[data-hard] > .k-i { color: var(--k-warn); }
+.co-detail > section { display: grid; gap: 6px; margin-top: 12px; }
+.k .co-detail > section > p { margin: 0; }
 .co-words { margin: 0; width: 100%; display: grid; gap: 4px; padding: 10px 14px; border-left: 3px solid var(--k-edge); border-radius: 4px 12px 12px 4px; background: var(--k-well); white-space: pre-wrap; overflow-wrap: anywhere; }
 .co-refs { display: flex; flex-wrap: wrap; gap: 6px; margin-left: -10px; }
 .co-answer { display: grid; justify-items: start; gap: 6px; width: 100%; }

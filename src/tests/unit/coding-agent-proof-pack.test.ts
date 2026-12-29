@@ -70,8 +70,10 @@ vi.mock("@/lib/coding-finish-steps-run", async (importOriginal) => ({
 // The public part as the pull request gets it: a test that needs its read to fail says so.
 const publicRead = vi.hoisted(() => ({ reads: 0 }));
 // The box's camera (src/lib/coding-proof-screens.ts): no browser here, only what it was asked.
-const captureProofScreens = vi.hoisted(() => vi.fn(async (input: { runId: string }) => {
-  void input;
+// The run's copy is looked for while the camera is at work: the box removes it once the run is over.
+const folderAtCapture = vi.hoisted(() => ({ there: false }));
+const captureProofScreens = vi.hoisted(() => vi.fn(async (input: { runId: string; directory?: string }) => {
+  folderAtCapture.there = fs.existsSync(input.directory ?? "");
   return { shots: [{ name: "proof-screen-1-desktop.png", page: "/", viewport: "desktop" as const }], reason: null };
 }));
 vi.mock("@/lib/coding-proof-screens", async (importOriginal) => ({
@@ -347,7 +349,7 @@ describe("screenshots", () => {
       deadlineMs: expect.any(Number),
     });
     expect(input.previewScript).toMatch(/scripts[\\/]clawbox-preview\.mjs$/);
-    expect(fs.existsSync(input.directory as string)).toBe(true);
+    expect(folderAtCapture.there).toBe(true);
     // Bounded: the camera's own deadline is the pack's.
     expect(input.deadlineMs).toBeLessThanOrEqual(3 * 60_000);
     expect(pack.screens).toMatchObject({ status: "present", reason: null, shots: [{ name: "proof-screen-1-desktop.png", page: "/", viewport: "desktop" }] });

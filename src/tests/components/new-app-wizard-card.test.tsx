@@ -10,7 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import { planText, selectPlan, setPlan } from "@/tests/helpers/plan-field";
-import NewAppWizardCard, { lastRunLabel, lastRunSummary, PLANNER_DRAFT_KEY } from "@/components/NewAppWizardCard";
+import NewAppWizardCard, { lastRunLabel, PLANNER_DRAFT_KEY } from "@/components/NewAppWizardCard";
 import { translations } from "@/lib/translations";
 import { buildNewAppPrompt, buildResumeProjectPrompt, buildTeamProjectPrompt, CHAT_MESSAGE_EVENT, OPEN_APP_EVENT, PLAN_FIRST_SENTENCE, ultracodeSentence, type OpenAppDetail } from "@/lib/ui-events";
 
@@ -188,14 +188,15 @@ describe("NewAppWizardCard — an existing project", () => {
   // the" stopped mid-sentence with nothing to say it had been cut.
   it("ends a cut last-run summary with an ellipsis and leaves a short one whole", () => {
     const long = "Automatic review pass. Start by running the project's own verification — its tests or build — in THIS pass and quote the output you saw.";
-    const cut = lastRunSummary(long);
+    const label = (task: string) => lastRunLabel({ task }, (key) => key);
+    const cut = label(long);
     expect(cut.endsWith("…")).toBe(true);
     expect(cut.length).toBeLessThanOrEqual(121);
     expect(long.startsWith(cut.slice(0, -1))).toBe(true);
     // No trailing space left in front of the ellipsis.
     expect(cut).not.toContain(" …");
-    expect(lastRunSummary("Add a PDF export.")).toBe("Add a PDF export.");
-    expect(lastRunSummary("Build the customer list\nwith search")).toBe("Build the customer list");
+    expect(label("Add a PDF export.")).toBe("Add a PDF export.");
+    expect(label("Build the customer list\nwith search")).toBe("Build the customer list");
   });
 
   // "Last run: Automatic review pass. Start by running the project's own
@@ -215,6 +216,8 @@ describe("NewAppWizardCard — an existing project", () => {
     expect(lastRunLabel({ task: "Build the customer list\nwith search", reviewOf: null }, t)).toBe("Build the customer list");
     expect(lastRunLabel({ task: "# Paginate the inventory API", reviewOf: null }, t)).toBe("Paginate the inventory API");
     expect(lastRunLabel({ task: reviewTask, reviewOf: null }, t)).toContain("…");
+    // One whose brief only names a card and a repository is not called by those (TASK-4089).
+    expect(lastRunLabel({ task: "TASK-4078, repo ID-Robots/clawbox, base origin/beta (tip a03209764 or newer)", reviewOf: null }, t)).toBe("A coding task");
   });
 
   // A native select clips its selected option at the control's edge; without
