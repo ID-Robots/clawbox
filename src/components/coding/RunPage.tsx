@@ -228,7 +228,8 @@ export default function RunPage({ app, run }: { app: App; run: Run }) {
   // Its project folder has been removed. The record is kept, so the page has to say so rather than draw a run that belongs nowhere.
   const gone = missingProjectOf(run, c.projects, c.projectsDir);
   const working = isLive(run.status) || run.status === "queued", live = isLive(run.status), settled = isSettled(run.status);
-  const started = run.status !== "draft" && run.status !== "queued";
+  // A queued run whose next round waits for a free slot worked already.
+  const started = run.status !== "draft" && (run.status !== "queued" || run.queued?.round === true);
   // A run that did not finish on its own: the reason goes first. A finished run's refusals fold away.
   const badly = !working && run.status !== "completed" && run.status !== "draft";
   const title = runTitle(t, run, all, 160), own = run.reviewOf || run.acceptanceOf || run.reviewLoopOf;
@@ -239,6 +240,7 @@ export default function RunPage({ app, run }: { app: App; run: Run }) {
   const far = live ? estimateRunProgress(run, c.now) : null;
   const command = live && run.transcriptPath ? livePreviewCommand({ transcriptPath: run.transcriptPath, sessionId: run.sessionId ?? null, directory: run.worktree?.removed ? null : run.directory, live: true }) : null;
   const report = (run.artifacts ?? []).find((x) => x.kind === "markdown" && x.name === "report.md") ?? (run.artifacts ?? []).find((x) => x.kind === "markdown");
+  const models = runModels(run);
   const todos = run.todos ?? [], done = todos.filter((x) => x.status === "completed").length;
   const pr = prWord(t, run), files = run.filesTouched.length, busy = c.busy === run.id, none = t("codingAgent.statNone");
   const reviewedBy = c.runs.find((r) => r.reviewOf === run.id);
@@ -412,7 +414,8 @@ export default function RunPage({ app, run }: { app: App; run: Run }) {
             {/* What it ASKED for beside what answered, only when they differ: on ClawBox AI the plan picks the model. */}
             <dt>{t("codingAgent.statModels")}</dt>
             <dd data-testid="coding-agent-stat-models">
-              <span className="k-mono">{runModels(run) ?? none}</span>
+              <span className="k-mono">{models?.main ?? none}</span>
+              {models && models.others.length > 0 && <span className="k-small co-line2" data-testid="coding-agent-stat-other-models">{(run.subagentsTotal ?? 0) > 0 ? `${t("codingAgent.statHelpers")}: ` : "+ "}{models.others.join(" + ")}</span>}
               {run.requestedModel && run.modelsUsed?.length && !run.modelsUsed.includes(run.requestedModel) ? <span className="k-small"> ({run.requestedModel})</span> : null}
               {run.provider && <span className="k-small co-line2" data-testid="coding-agent-run-provider">{run.modelRole ? t("codingAgent.runModelViaRole", { provider: t(CODING_PROVIDER_NAME_KEY[run.provider]), role: t(`codingAgent.modelRole.${run.modelRole}`) }) : t("codingAgent.runProvider", { provider: t(CODING_PROVIDER_NAME_KEY[run.provider]) })}</span>}
             </dd>

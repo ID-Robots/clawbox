@@ -38,15 +38,26 @@ const INPUT_COMMIT_11_12 =
 const INPUT_COMMIT_12_2 =
   "const o={commandId:randomUUID(),phaseId:`${i}:${a.expectedSessionId}`,expectedState:a.expectedSessionState,lifecycle:{},turn:E};const s=await(i===`acceptInput`?D.acceptInput(o,n,{committed:e=>record(e.value.turn)}):D.adoptRun({...o,sessionId:a.expectedSessionId},n,{committed:e=>record(e.value)}));if(s.kind!==`committed`)throwSessionInputActorFailure(s,t);if(s.failure&&s.failure.origin!==`response`)throw Object.assign(new Error(s.failure.message),{name:s.failure.name});if(!r)throw new Error(`Input actor omitted its committed receipt`);return r.result})";
 
+/**
+ * openclaw@2026.12.22 (dist/session-actor.worker-CiaoGgNv.mjs and
+ * dist/session-accessor.sqlite-transcript-turn-B-urVFhy.mjs), verbatim: the worker's reader
+ * and catch block are byte-identical, the user-turn commit has two names moved. Upstream's
+ * fix (openclaw/openclaw#207645) is still open.
+ */
+const INPUT_COMMIT_12_22 =
+  "const o={commandId:randomUUID(),phaseId:`${i}:${a.expectedSessionId}`,expectedState:a.expectedSessionState,lifecycle:{},turn:T};const s=await(i===`acceptInput`?E.acceptInput(o,n,{committed:e=>record(e.value.turn)}):E.adoptRun({...o,sessionId:a.expectedSessionId},n,{committed:e=>record(e.value)}));if(s.kind!==`committed`)throwSessionInputActorFailure(s,t);if(s.failure&&s.failure.origin!==`response`)throw Object.assign(new Error(s.failure.message),{name:s.failure.name});if(!r)throw new Error(`Input actor omitted its committed receipt`);return r.result})";
+
 const WORKER_FILE_11_12 = `import{x}from"./y.mjs";function createSessionActorWorker(){${WORKER_READER_11_12};…${WORKER_CATCH_11_12}close(){}}export{createSessionActorWorker};\n`;
 const INPUT_FILE_11_12 = `import{randomUUID}from"node:crypto";async function persist(){return e.run(async()=>{},async()=>{${INPUT_COMMIT_11_12}}\n`;
 const INPUT_FILE_12_2 = `import{randomUUID}from"node:crypto";async function persist(){return e.run(async()=>{},async()=>{${INPUT_COMMIT_12_2}}\n`;
+const INPUT_FILE_12_22 = `import{randomUUID}from"node:crypto";async function persist(){return e.run(async()=>{},async()=>{${INPUT_COMMIT_12_22}}\n`;
 const INPUT_12_2 = HUNKS_BY_VERSION["2026.12.2"][1];
 
 /** Each version's minified names around the user-turn commit (see INPUT_COMMIT_*). */
 type InputNames = { start: string; receipt: string; phase: string; turn: string; actor: string; authority: string };
 const NAMES_11_12: InputNames = { start: "const u={commandId:randomUUID()", receipt: "i", phase: "s", turn: "D", actor: "O", authority: "r" };
 const NAMES_12_2: InputNames = { start: "const o={commandId:randomUUID()", receipt: "r", phase: "i", turn: "E", actor: "D", authority: "n" };
+const NAMES_12_22: InputNames = { ...NAMES_12_2, turn: "T", actor: "E" };
 
 const [WORKER, INPUT] = HUNKS;
 
@@ -281,6 +292,32 @@ describe("the 2026.12.6 edits", () => {
     const root = openclawRoot("2026.12.6", { [worker]: WORKER_FILE_11_12, [input]: INPUT_FILE_12_2 });
     expect(patchOpenClawRoot(root)).toEqual({ result: "patched", version: "2026.12.6", files: [`dist/${worker}`, `dist/${input}`] });
     expect(read(root, input)).toBe(patchHunkSource(INPUT_FILE_12_2, INPUT_12_2).source);
+    expect(patchOpenClawRoot(root).result).toBe("already");
+  });
+});
+
+describe("the 2026.12.22 edits", () => {
+  const INPUT_12_22 = HUNKS_BY_VERSION["2026.12.22"][1];
+
+  it("before: a collision refusal loses the turn; after: it is issued once more and commits", async () => {
+    const before = await runInputCommit(INPUT_FILE_12_22, [collisionRefusal(), { kind: "committed" }], "adoptRun", NAMES_12_22);
+    expect(before.error).toBe(SEQ_COLLISION);
+    const patched = patchHunkSource(INPUT_FILE_12_22, INPUT_12_22).source;
+    for (const phase of ["adoptRun", "acceptInput"]) {
+      const run = await runInputCommit(patched, [collisionRefusal(), { kind: "committed" }], phase, NAMES_12_22);
+      expect(run.result).toBe("turn-committed");
+      expect(run.issued.map((c) => c.method)).toEqual([phase, phase]);
+    }
+  });
+
+  it("patches a 2026.12.22 core's two files, which the 2026.12.6 edits do not fit", () => {
+    const worker = "session-actor.worker-CiaoGgNv.mjs";
+    const input = "session-accessor.sqlite-transcript-turn-B-urVFhy.mjs";
+    const root = openclawRoot("2026.12.22", { [worker]: WORKER_FILE_11_12, [input]: INPUT_FILE_12_22 });
+    expect(HUNKS_BY_VERSION["2026.12.22"][0]).toBe(WORKER);
+    expect(patchHunkSource(INPUT_FILE_12_22, INPUT_12_2).verdict).toBe("absent");
+    expect(patchOpenClawRoot(root)).toEqual({ result: "patched", version: "2026.12.22", files: [`dist/${worker}`, `dist/${input}`] });
+    expect(read(root, input)).toBe(patchHunkSource(INPUT_FILE_12_22, INPUT_12_22).source);
     expect(patchOpenClawRoot(root).result).toBe("already");
   });
 });

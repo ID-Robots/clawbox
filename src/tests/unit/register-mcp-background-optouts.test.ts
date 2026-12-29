@@ -16,7 +16,7 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 // `false` into `auxiliary.background_review.enabled` and `curator.enabled`
 // once per box from this script — `production-server.js` fire-and-forgets it
 // on every web-server boot on hermes|dual, and it already holds
-// `${HERMES_CONFIG}.lock` while it read-modify-writes the same file — and
+// `${HERMES_CONFIG}.clawbox.lock` while it read-modify-writes the same file — and
 // recorded it in `data/background-optouts.json`. This is the SECOND GENERATION
 // of that record: a box is brought to both ON once, the record says
 // `generation: 2`, and the harness keys are the owner's for ever.

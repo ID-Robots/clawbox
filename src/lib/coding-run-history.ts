@@ -363,9 +363,11 @@ export function olderRunIndex(): OlderRunEntry[] {
  * Keep a run past the live thirty: its record into a file of its own, then
  * its index entry. Evidence and inputs are not touched — they stay where the
  * run page already finds them. False (and nothing half-written) on failure,
- * so the caller can fall back to what standard would have done.
+ * so the caller can fall back to what standard would have done. `indexed`
+ * false leaves the index to the caller, who moves many at once (retainRuns)
+ * and looks at it once after the last: `olderRunIndex` adopts them all.
  */
-export function writeOlderRun(record: HistoryRecord): boolean {
+export function writeOlderRun(record: HistoryRecord, indexed = true): boolean {
   const file = olderRecordPath(record.id);
   const entry = olderEntryOf(record);
   if (!file || !entry) return false;
@@ -377,7 +379,7 @@ export function writeOlderRun(record: HistoryRecord): boolean {
     return false;
   }
   // The index adopts a file it does not name — which this one now is.
-  olderRunIndex();
+  if (indexed) olderRunIndex();
   invalidateUsage();
   return true;
 }

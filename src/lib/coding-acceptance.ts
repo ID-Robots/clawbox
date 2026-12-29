@@ -449,7 +449,8 @@ export function cloneRunAcceptance(a: RunAcceptance): RunAcceptance {
 
 /** Whether the list may still be edited: before the checker first looks at it. */
 export function acceptanceEditable(a: RunAcceptance): boolean {
-  return a.state === "drafting" || a.state === "ready";
+  // Not while the run is on its way to be asked for its list (its draft round waiting for a slot included).
+  return (a.state === "drafting" || a.state === "ready") && a.draftTurn !== "pending";
 }
 
 /** The owner's size off a stored config value: absent or out of range is the default. */
@@ -586,6 +587,8 @@ export function checkerTask(input: {
   /** The files the run's review pass changed: named among the files, and marked. */
   reviewFiles?: readonly string[];
   diff?: CheckerDiff | null;
+  /** The commit the run started from, where a failure can be shown to be older than its change (TASK-4084); absent for a team's task, whose branch holds the tasks before it. */
+  base?: string | null;
   /** Ask for the changes no check covers (`outside`): a single run's checker, not a team's. */
   askOutside?: boolean;
 }): string {
@@ -602,6 +605,12 @@ export function checkerTask(input: {
     : input.place.copyOf
       ? `Your folder: ${input.place.folder} — a throwaway copy of the run's folder ${input.place.copyOf}, with its node_modules linked in when it has one. Nothing you write here is kept.`
       : `Your folder: ${input.place.folder} — the run's own folder, which you may only read: you can run nothing here, so a check that needs a run is unverified — say so.`;
+  // Said here, not in CHECKER_BRIEF: a team's checker is known by that brief's exact words.
+  const { checkout, copyOf } = input.place;
+  const notTheRuns = [
+    ...(input.base ? [`the same command gives the same errors on the commit the run started from, ${input.base} (${checkout ? `git checkout --detach ${input.base} in your folder, run it, then git checkout -` : `mkdir start-commit && git -C '${copyOf?.replaceAll("'", "'\\''")}' archive ${input.base} | tar -x -C start-commit in your folder, and run it there`})`] : []),
+    "a package the run's change did not bring in is missing from the linked node_modules, or a tool refuses it because it is a link out of your folder",
+  ].join("; or ");
   return [
     `Acceptance check of ${input.runId}. Check each of these against the finished work and answer with the JSON object your brief describes:`,
     listLines(input.checks),
@@ -609,6 +618,7 @@ export function checkerTask(input: {
     // that has to capture a page is given the browser tools to do it with.
     ...(input.checks.some((c) => c.evidence === "screenshot") ? ["For a screenshot check, open the page in the browser and capture it with your browser tools."] : []),
     where,
+    ...(checkout || copyOf ? [`One exception to your brief: a failed check is "unverified", not "fail", only when you have SHOWN that the run's change is not the cause: ${notTheRuns}. Put that proof in the evidence: ${input.base ? "the command, the commit and the errors on both sides, or " : ""}the package and what shows it. A failure the run's change causes or adds to, or whose cause you did not establish, is "fail": an error in a file the run did not touch is no proof by itself. So is anything the run was asked to add, change or fix that is still missing or broken, whatever the code before it shows.`] : []),
     named.length
       ? `Files the run changed:\n${named.map((f) => `- ${f}${reviewFiles.includes(f) ? " (changed by its review pass)" : ""}`).join("\n")}${more > 0 ? `\n- … and ${more} more` : ""}`
       : "The run reported no changed files.",

@@ -21,7 +21,7 @@ const INDEX = {
     {
       name: '100m-leads',
       description: 'Indexed by skills.sh from getagentseal/founder-playbook',
-      source: 'skills.sh',
+      source: 'browse-sh',
       identifier: 'skills-sh/getagentseal/founder-playbook/100m-leads',
       trust_level: 'community',
       repo: 'getagentseal/founder-playbook',
@@ -49,12 +49,12 @@ const INDEX = {
       tags: ['account-management'],
       extra: { hostname: 'plugandpay.com', install_count: 7, source_url: 'https://example.com/x' },
     },
-    // Mangled clawhub row: the "name" is the whole description with a trailing
+    // Mangled lobehub row: the "name" is the whole description with a trailing
     // `metadata:` — unusable and un-installable, must never reach the grid.
     {
       name: '"a very long broken name that the registry mangled ".repeat plus metadata:',
       description: 'broken',
-      source: 'clawhub',
+      source: 'lobehub',
       identifier: 'broken-one',
       trust_level: 'community',
       tags: [],
@@ -64,7 +64,7 @@ const INDEX = {
     {
       name: 'dupe',
       description: 'community copy',
-      source: 'clawhub',
+      source: 'lobehub',
       identifier: 'dupe-id',
       trust_level: 'community',
       tags: [],
@@ -87,6 +87,15 @@ describe('buildCatalogState', () => {
 
   it('drops mangled registry rows', () => {
     expect(state.byId.has('broken-one')).toBe(false);
+  });
+
+  it('drops the registries Hermes refuses to install from', () => {
+    const row = (source: string, identifier: string) => ({ name: 'pdf', identifier, source, trust_level: 'community', tags: [] });
+    const { records, sourceCounts } = buildCatalogState({
+      skills: [row('clawhub', 'pdf'), row('skills.sh', 'skills-sh/a/b/pdf'), row('skills-sh', 'skills-sh/c/d/pdf'), row('github', 'a/b/pdf')],
+    });
+    expect(records.map((r) => r.id)).toEqual(['a/b/pdf']);
+    expect([...sourceCounts.keys()]).toEqual(['github']);
   });
 
   it('keeps the higher-trust copy of a duplicated identifier', () => {
@@ -122,15 +131,15 @@ describe('registry mangling', () => {
   const state = buildCatalogState({
     skills: [
       // Quote chars that were never YAML-unquoted upstream.
-      { name: '"Dictionary"', identifier: 'english-dictionary', source: 'clawhub', trust_level: 'community', tags: ['"dictionary', 'reference"'] },
+      { name: '"Dictionary"', identifier: 'english-dictionary', source: 'lobehub', trust_level: 'community', tags: ['"dictionary', 'reference"'] },
       // Real punctuation must survive.
-      { name: '"What if?" Scenario Builder', identifier: 'what-if', source: 'clawhub', trust_level: 'community', tags: [] },
+      { name: '"What if?" Scenario Builder', identifier: 'what-if', source: 'lobehub', trust_level: 'community', tags: [] },
       // Identifiers the install validator rejects can be neither opened nor
       // installed — they must never reach the grid.
-      { name: 'tdd', identifier: 'skills-sh/obra/superpowers-skills/test-driven-development-(tdd)', source: 'skills.sh', trust_level: 'community', tags: [] },
+      { name: 'tdd', identifier: 'skills-sh/obra/superpowers-skills/test-driven-development-(tdd)', source: 'browse-sh', trust_level: 'community', tags: [] },
       { name: 'document-skills', identifier: 'anthropics/skills/', source: 'claude-marketplace', trust_level: 'trusted', tags: [] },
       // Hermes truncates at exactly 200 chars and leaves no marker.
-      { name: 'cut', identifier: 'clawhub/cut', source: 'clawhub', trust_level: 'community', description: 'x'.repeat(200), tags: [] },
+      { name: 'cut', identifier: 'lobehub/cut', source: 'lobehub', trust_level: 'community', description: 'x'.repeat(200), tags: [] },
     ],
   });
 
@@ -150,7 +159,7 @@ describe('registry mangling', () => {
   });
 
   it('marks a description the registry cut at its 200-char ceiling', () => {
-    expect(state.byId.get('clawhub/cut')?.description?.endsWith('…')).toBe(true);
+    expect(state.byId.get('lobehub/cut')?.description?.endsWith('…')).toBe(true);
   });
 });
 
@@ -217,12 +226,6 @@ describe('official overlay (the agent checkout wins)', () => {
 describe('queryCatalog', () => {
   const state = buildCatalogState(INDEX);
 
-  it('matches the `skills-sh` flag spelling against the index `skills.sh`', () => {
-    const page = queryCatalog(state, { sources: ['skills-sh'], sort: 'trust', page: 1, pageSize: 10 });
-    expect(page.total).toBe(1);
-    expect(page.skills[0].id).toBe('skills-sh/getagentseal/founder-playbook/100m-leads');
-  });
-
   it('ranks an exact name hit first', () => {
     const page = queryCatalog(state, { q: '1password', sort: 'relevance', page: 1, pageSize: 10 });
     expect(page.skills[0].name).toBe('1password');
@@ -282,9 +285,9 @@ describe('queryCatalog facets', () => {
     skills: [
       { name: 'a', identifier: 'official/a', source: 'official', trust_level: 'builtin', tags: [], extra: { category: 'Developer Tools' } },
       { name: 'b', identifier: 'github/b', source: 'github', trust_level: 'trusted', tags: [], extra: { provider: 'NVIDIA', category: 'developer-tools' } },
-      { name: 'c', identifier: 'clawhub/c', source: 'clawhub', trust_level: 'community', tags: [], extra: {} },
-      { name: 'd', identifier: 'clawhub/d', source: 'clawhub', trust_level: 'community', tags: [], extra: { category: 'finance' } },
-      { name: 'e', identifier: 'skills-sh/e', source: 'skills.sh', trust_level: 'community', tags: [], extra: { category: 'other' } },
+      { name: 'c', identifier: 'lobehub/c', source: 'lobehub', trust_level: 'community', tags: [], extra: {} },
+      { name: 'd', identifier: 'lobehub/d', source: 'lobehub', trust_level: 'community', tags: [], extra: { category: 'finance' } },
+      { name: 'e', identifier: 'browse-sh/e', source: 'browse-sh', trust_level: 'community', tags: [], extra: { category: 'other' } },
     ],
   };
   const state = buildCatalogState(FACET_INDEX);
@@ -314,20 +317,15 @@ describe('queryCatalog facets', () => {
     expect(queryCatalog(state, base).categoryCoverage).toBe(3);
   });
 
-  it('emits source ids in the flag spelling the client sends back', () => {
-    expect(facet(queryCatalog(state, base).sources, 'skills-sh')).toBe(1);
-    expect(queryCatalog(state, base).sources.some((f) => f.id === 'skills.sh')).toBe(false);
-  });
-
   it('multi-select inside a group is OR', () => {
     expect(queryCatalog(state, { ...base, sources: ['official'] }).total).toBe(1);
-    expect(queryCatalog(state, { ...base, sources: ['official', 'clawhub'] }).total).toBe(3);
+    expect(queryCatalog(state, { ...base, sources: ['official', 'lobehub'] }).total).toBe(3);
   });
 
   it('across groups is AND', () => {
-    const page = queryCatalog(state, { ...base, sources: ['clawhub'], categories: ['finance'] });
+    const page = queryCatalog(state, { ...base, sources: ['lobehub'], categories: ['finance'] });
     expect(page.total).toBe(1);
-    expect(page.skills[0].id).toBe('clawhub/d');
+    expect(page.skills[0].id).toBe('lobehub/d');
   });
 
   it('counts a group without its own filter, so its siblings never read zero', () => {
@@ -338,7 +336,7 @@ describe('queryCatalog facets', () => {
     expect(facet(page.trust, 'trusted')).toBe(1);
     // … while Source narrows to what Community can reach.
     expect(facet(page.sources, 'official')).toBeUndefined();
-    expect(facet(page.sources, 'clawhub')).toBe(2);
+    expect(facet(page.sources, 'lobehub')).toBe(2);
   });
 
   it('keeps a ticked value in the list even when nothing matches it', () => {
@@ -349,10 +347,6 @@ describe('queryCatalog facets', () => {
     // zero rather than showing a count from before the other group narrowed.
     expect(facet(page.categories, 'finance')).toBe(0);
     expect(facet(page.sources, 'official')).toBe(0);
-  });
-
-  it('matches the skills-sh flag spelling against the index skills.sh', () => {
-    expect(queryCatalog(state, { ...base, sources: ['skills-sh'] }).total).toBe(1);
   });
 
   it('a text query narrows the counts too', () => {
