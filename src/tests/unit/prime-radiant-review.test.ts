@@ -101,6 +101,24 @@ describe("review store", () => {
     expect(countWaitingForRuns(vault, ["run-000000000001"])).toBe(0);
   });
 
+  it("brings a waiting item up to date: the new evidence first, its own lines that pass kept, its candidates untouched, nothing dropped unsaid", () => {
+    const candidates = [{ text: "A", page: null, evidence: [] }];
+    const raise = (lines: string[], extra: object = {}) =>
+      addReviewItem(vault, { kind: "lint", pages: ["concepts/pricing.md"], evidence: [{ kind: "lint", note: lines[0] }, ...lines.slice(1).map((note) => ({ kind: "source", note, source: "doc" }))], dedupeKey: "k", carry: (l) => l.source === "doc", ...extra });
+    const first = addReviewItem(vault, { kind: "lint", pages: ["concepts/pricing.md"], candidates, evidence: [{ kind: "lint", note: "night 1" }, { kind: "source", note: "one", source: "doc" }], dedupeKey: "old:branch:k" });
+    // Found by what it asks, under another key; from then on under this one.
+    const waitingAs = (i: { pages: string[] }) => i.pages[0] === "concepts/pricing.md";
+    expect(raise(["night 2", "two"], { waitingAs, candidates: [{ text: "B", page: null, evidence: [] }] })).toMatchObject({ created: false, item: { id: first.item.id } });
+    expect(raise(["night 3", "two"])).toMatchObject({ created: false, item: { id: first.item.id } });
+    const item = getReviewItem(vault, first.item.id)!;
+    expect(item.evidence.map((e) => e.note)).toEqual(["night 3", "two", "one"]);
+    expect(item.candidates.map((c) => c.text)).toEqual(["A"]);
+    raise(["night 4", ...Array.from({ length: 58 }, (_, i) => `fact ${i}`)]);
+    const full = getReviewItem(vault, first.item.id)!.evidence;
+    expect(full).toHaveLength(60);
+    expect(full.at(-1)!.note).toMatch(/^2 older lines are not listed here/);
+  });
+
   it("reads a hand-raised item strictly", () => {
     expect(() => createReviewItem({ kind: "nonsense", claimId: PRICE_A.id }, { by: "owner" })).toThrow(ReviewError);
     expect(() => createReviewItem({ claimId: "Bad Id" }, { by: "owner" })).toThrow(ReviewError);

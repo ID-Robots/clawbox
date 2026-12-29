@@ -1,7 +1,7 @@
 /**
  * The nightly pass ("dreaming"): the vault looks at itself while nobody is
- * using it, on a branch of its own, and only lets the result onto `main` when
- * nothing a person must decide is in it.
+ * using it, on a branch of its own, and lets onto `main` only what no person
+ * must decide: a page that is not fit to land goes back, the rest merges.
  *
  *   1. branch    `dream/YYYY-MM-DD` from `main`, checked out in a git worktree
  *                beside the vault (`<root>/dream-worktree`), so the owner's
@@ -10,7 +10,7 @@
  *                changed documents only: the ingest's hash-first dedupe); a
  *                changed document behind a verified page rewrites that page
  *                on the branch keeping its verified claims — never on
- *                `main`: the gate (6) holds the night on it;
+ *                `main`: the gate (6) puts the page back and Review asks;
  *   3. contradictions  claims on every page changed since the last finished
  *                comparison — the branch's and what reached `main` by day —
  *                (every claim, the first night) against their 5 nearest
@@ -27,25 +27,32 @@
  *                are skipped, and a page whose summary the lint refuses is
  *                left as it was (a note names it), the rest still saved;
  *   5. lint      every page the branch changed (after every step that
- *                commits to it); an ERROR holds the night and becomes a
- *                `lint` review item;
- *   6. gate      a verified page the branch touched holds the night and
- *                becomes a `verified-touch` review item (one per changed
- *                verified claim, else one for the page, naming its changed
- *                documents and what the branch adds and drops);
- *   7. merge     when lint is green and the gate is clean: `main` takes the
- *                branch (fast-forward, else one merge commit), the result is
- *                linted for the blocking rules once more (and put back if it
- *                fails them), the branch is deleted and the changed pages are
- *                handed to Memory Shard's reindex hook;
+ *                commits to it);
+ *   6. gate      which verified pages the branch touched;
+ *   6b. put back a page with a lint ERROR and a verified page the branch
+ *                touched go back to what they were when the branch left `main`
+ *                (a new one goes, with its index.md line), in one commit,
+ *                worked out by linting again until nothing more has to go
+ *                back. Each is ONE review item however many nights it takes —
+ *                `lint` per page and rule, `verified-touch` per page (or
+ *                changed verified claim) — that says what the night would have
+ *                written: its documents count as read. An error `main` has on a
+ *                page the night leaves as it was is an item too, and holds
+ *                nothing;
+ *   7. merge     `main` takes the branch (fast-forward, else one merge commit),
+ *                the result is linted for the blocking rules once more (and
+ *                the night is held, `main` as it was, if it fails them), the
+ *                branch is deleted and the changed pages are handed to Memory
+ *                Shard's reindex hook;
  *   8. golden    every night that did not fail, merged or not: the golden
  *                questions answered from `main` and judged by Flash, capped
  *                (golden-score.ts) — the score history and its % correct; a
  *                question right last time and wrong now is a `lint` review
  *                item that never holds a night.
  *
- * A held night keeps its branch; once the owner has dealt with its review
- * items, `mergeHeldNight` merges it by hand.
+ * A night is held only when that merge does not go through. It keeps its
+ * branch; once the owner has dealt with its review items, `mergeHeldNight`
+ * merges it by hand.
  *
  * Offline-safe: with no ClawBox AI the remote steps are skipped (and said to
  * be), the lint and the gate still run. A spent ClawBox AI allowance (weekly
@@ -63,28 +70,33 @@ import fs from "fs/promises";
 import { processStore } from "@/lib/process-store";
 import { resolveFolderInsideBrowseRoot } from "@/lib/browse-folder";
 import path from "@/lib/runtime-path";
-import { fullComparisonDone, readComparedThrough, runContradictionPass, type ClaimEmbedder, type ContradictionPassResult } from "./contradictions";
+import { claimTextKey } from "./claims";
+import { collectClaims, fullComparisonDone, readComparedThrough, runContradictionPass, type ClaimEmbedder, type ContradictionPassResult } from "./contradictions";
 import type { CostRates } from "./cost-rates";
 import { ALLOWANCE_SPENT, allowanceSpentText, flashAvailable, flashUnavailableReason, type AllowanceStop, type FlashClient } from "./flash-client";
-import { verifiedTouches, type VerifiedTouch } from "./gate";
-import { changedPaths, git, VAULT_MAIN_BRANCH, withVaultLock } from "./git";
+import { parsePage } from "./frontmatter";
+import { factChanges, verifiedTouches, type VerifiedTouch } from "./gate";
+import { changedPaths, commitPaths, git, showFileAt, VAULT_MAIN_BRANCH, withVaultLock } from "./git";
 import { runGoldenScore, type GoldenScoreResult } from "./golden-score";
 import type { GoldenHit } from "./golden";
 import { getIngestJob, ingestFinished, IngestBusyError, startIngest } from "./ingest";
 import { isOwnOutput } from "./ingest-sources";
 import { readFiles } from "./ingest-store";
-import { lintVault, type LintFinding } from "./lint";
+import { lintVault, type LintFinding, type LintRule } from "./lint";
 import { isKnowledgePage, vaultDir } from "./paths";
 import { adoptPluginPages, repairPluginWritesOnce, restorePluginOnlyEdits } from "./plugin-repair";
 import { notifyVaultChanged } from "./reindex-hook";
-import { addReviewItem, countWaitingForRuns } from "./review-store";
+import { addReviewItem, closeRunContradictions, countWaitingForRuns, type NewReviewItem, type ReviewEvidence, type ReviewItem } from "./review-store";
 import { insertRun, listRuns, newRunId, saveRun, settleOrphanRuns, type RunRecord, type RunStatus, type RunTrigger } from "./runs";
 import { effectiveCostRates, readSettings, type PrimeRadiantSettings } from "./settings";
-import { readRetiredLedger, stateDbExists } from "./state-db";
+import type { Claim } from "./schema";
+import { readRetiredLedger, stateDbExists, takeBackRetired } from "./state-db";
 import { rejudgeOpenContradictions } from "./rejudge";
 import { runStructure, type StructureNowResult } from "./structure-run";
 import { runSummaries, type SummariesRunResult } from "./node-summary-run";
-import { readVaultSnapshot, vaultInitialised, vaultOperation } from "./vault";
+import { generatedSummary } from "./summary-meta";
+import { INDEX_FILE, readVaultSnapshot, vaultInitialised, vaultOperation, type VaultPage } from "./vault";
+import { removeFromIndex } from "./writer";
 
 export const DREAM_BRANCH_PREFIX = "dream/";
 export const WORKTREE_DIR = "dream-worktree";
@@ -116,6 +128,12 @@ export interface NightlySummary {
       })
     | { skipped: string };
   gate: { touched: string[] };
+  /**
+   * The pages that went back to what they were on `main`, so that the rest
+   * could merge: `verified` — a verified page the night changed; `lint` — a
+   * page that broke `rule` (the first, when it broke several). One entry a page.
+   */
+  putBack: Array<{ path: string; reason: "lint" | "verified"; rule?: LintRule }>;
   golden: Pick<GoldenScoreResult, "scoreId" | "tally" | "capped" | "calls" | "usdEstimate" | "regressions" | "allowance"> | { skipped: string };
   /**
    * The model steps a spent ClawBox AI allowance stopped tonight — each one
@@ -245,71 +263,307 @@ async function pagesSinceComparison(vault: string, wt: string): Promise<string[]
   return changedPages(wt, through, "HEAD");
 }
 
-/** Keyed by branch as {@link touchItem} is: an item another night raised must not stand in for this night's. */
-function lintItem(vault: string, f: LintFinding, branch: string, runId: string, at: string): boolean {
+/** One page that goes back, and why. */
+interface PutBackPage {
+  path: string;
+  /** The page as it was when the branch left `main`, and as the night wrote it; null: there was none. */
+  was: VaultPage | null;
+  night: VaultPage | null;
+  /** The gate's reason, when it is one. */
+  touch: VerifiedTouch | null;
+  /** The error rules it broke, each with the lint's words. */
+  rules: Map<LintRule, string[]>;
+}
+
+interface PutBackPlan {
+  pages: PutBackPage[];
+  /** Ids only put-back versions retired: on `main` those claims stand. */
+  undone: string[];
+  /** The errors `main` has now on pages the night leaves as they were. */
+  left: LintFinding[];
+  /** The vault as the branch will hold it. */
+  result: VaultPage[];
+  /** What the night wrote, before anything went back. */
+  lint: NightlySummary["lint"];
+}
+
+/** The most rounds of "put back, lint again" one night takes. Past them the merge's own blocking lint decides. */
+const MAX_PUT_BACK_ROUNDS = 20;
+
+/** The pages of `open` (changed tonight, not put back yet) an error comes from: its own page, else the ones it names. */
+function culprits(f: LintFinding, open: ReadonlySet<string>): string[] {
+  if (open.has(f.path)) return [f.path];
+  const named = [f.details?.pages, f.details?.retiredBy].flatMap((v) => (Array.isArray(v) ? (v as string[]) : []));
+  return named.filter((p) => open.has(p));
+}
+
+/**
+ * The ids only put-back versions retired tonight. A retirement reaches the
+ * ledger with the commit that makes it, on the branch too; once its page is
+ * back, the claim stands on `main` and must not count as retired. `before` is
+ * the ledger as the night found it (null when it could not be read: nothing
+ * is taken back then).
+ */
+async function undoneRetirements(vault: string, back: Iterable<PutBackPage>, result: readonly VaultPage[], before: ReadonlySet<string> | null): Promise<string[]> {
+  const retired = (p: VaultPage | null) => (p?.parsed.ok ? p.parsed.frontmatter.retiredClaimIds : []);
+  const ids = new Set(before ? [...back].flatMap((p) => retired(p.night)).filter((id) => !before.has(id)) : []);
+  if (ids.size === 0) return [];
+  // A person who retired it by day, on `main`, still retired it.
+  const still = new Set([...result, ...(await readVaultSnapshot(vault)).pages].flatMap(retired));
+  const stands = new Set(result.flatMap((p) => (p.parsed.ok ? p.parsed.frontmatter.claims.map((c) => c.id) : [])));
+  return [...ids].filter((id) => stands.has(id) && !still.has(id));
+}
+
+/**
+ * What has to go back so that the rest can merge: every verified page the
+ * branch changed and every page with a lint error, then the ones a put-back
+ * itself breaks (a claim id the night had moved is on two pages again), until
+ * a lint finds nothing more. Worked out in memory; writes nothing.
+ */
+async function planPutBack(
+  vault: string,
+  wt: string,
+  base: string,
+  changed: readonly string[],
+  touches: readonly VerifiedTouch[],
+  options: { ledgerBefore: ReadonlySet<string> | null; domains: string[]; now: Date },
+): Promise<PutBackPlan> {
+  const snapshot = await readVaultSnapshot(wt);
+  const pages = new Map(snapshot.pages.map((p) => [p.path, p]));
+  const back = new Map<string, PutBackPage>();
+  const goBack = async (rel: string): Promise<PutBackPage> => {
+    const known = back.get(rel);
+    if (known) return known;
+    const text = await showFileAt(vault, base, rel);
+    const was = text === null ? null : { path: rel, text, bytes: Buffer.byteLength(text), mtimeMs: 0, parsed: parsePage(text) };
+    const page: PutBackPage = { path: rel, was, night: pages.get(rel) ?? null, touch: null, rules: new Map() };
+    back.set(rel, page);
+    if (was) pages.set(rel, was);
+    else pages.delete(rel);
+    return page;
+  };
+  const plan: PutBackPlan = { pages: [], undone: [], left: [], result: [], lint: { errors: 0, warnings: 0, checked: 0 } };
+  for (let round = 0; round < MAX_PUT_BACK_ROUNDS; round++) {
+    const rules = { ledgerRetired: ledger(vault).filter((id) => !plan.undone.includes(id)), domains: options.domains, now: options.now };
+    const { findings } = lintVault({ ...snapshot, pages: [...pages.values()] }, rules);
+    const errors = findings.filter((f) => f.severity === "error");
+    const open = new Set(changed.filter((p) => !back.has(p)));
+    const before = back.size;
+    if (round === 0) {
+      const own = findings.filter((f) => open.has(f.path));
+      const wrong = own.filter((f) => f.severity === "error").length;
+      plan.lint = { errors: wrong, warnings: own.length - wrong, checked: snapshot.pages.filter((p) => open.has(p.path)).length };
+      for (const t of touches) (await goBack(t.path)).touch = t;
+    }
+    for (const f of errors) {
+      for (const rel of culprits(f, open)) {
+        const { rules: broken } = await goBack(rel);
+        broken.set(f.rule, [...(broken.get(f.rule) ?? []), rel === f.path ? f.message : `${f.path}: ${f.message}`]);
+      }
+    }
+    if (back.size === before) {
+      // Nothing to put back for these. Judged on `main` itself: by day a person may have put one right, or retired a claim the branch still has.
+      const scope = [...new Set(errors.map((f) => f.path))];
+      if (scope.length > 0) plan.left = lintVault(await readVaultSnapshot(vault), { ...rules, scope }).findings.filter((f) => f.severity === "error");
+      break;
+    }
+    plan.undone = await undoneRetirements(vault, back.values(), [...pages.values()], options.ledgerBefore);
+  }
+  plan.pages = [...back.values()];
+  plan.result = [...pages.values()];
+  return plan;
+}
+
+/**
+ * Put the planned pages back on the branch, byte for byte, in one commit. A
+ * page `base` does not have goes, with its index.md line. Answers the commit:
+ * its diff is all the night wrote on them.
+ */
+async function putPagesBack(wt: string, base: string, pages: readonly PutBackPage[]): Promise<string | null> {
+  return withVaultLock(wt, async () => {
+    const kept = pages.filter((p) => p.was).map((p) => p.path);
+    const gone = pages.filter((p) => !p.was).map((p) => p.path);
+    if (kept.length > 0) await git(wt, ["checkout", "--quiet", base, "--", ...kept]);
+    for (const rel of gone) await fs.rm(path.join(wt, ...rel.split("/")), { force: true });
+    const index = path.join(wt, INDEX_FILE);
+    const listed = gone.length > 0 ? await fs.readFile(index, "utf8").catch(() => null) : null;
+    if (listed !== null) {
+      const next = gone.reduce(removeFromIndex, listed);
+      // Nothing of the night's is left in it: exactly the file it was, its last blank lines too.
+      if (next.trim() === (await showFileAt(wt, base, INDEX_FILE))?.trim()) await git(wt, ["checkout", "--quiet", base, "--", INDEX_FILE]);
+      else if (next !== listed) await fs.writeFile(index, next);
+    }
+    return commitPaths(wt, `nightly: put back ${pages.length} page${pages.length === 1 ? "" : "s"}`, [...kept, ...gone, ...(listed === null ? [] : [INDEX_FILE])]);
+  });
+}
+
+/** The facts an item lists, each way (what the night adds, what it drops): one full page of them. */
+const MAX_TOLD_FACTS = 20;
+
+/**
+ * What the night would have written on a page that went back, as an item's
+ * evidence. The documents count as read and no later night reads them again,
+ * so what came from one carries its name as `source` — with the commit that
+ * holds the whole text, its prose too — and an item keeps those lines from
+ * night to night. The rest (a summary, facts worked out from other pages) is
+ * written anew each night and only said as it is now.
+ */
+function nightWrote(p: PutBackPage, documents: readonly string[], commit: string): ReviewEvidence[] {
+  const claims = (v: VaultPage | null) => (v?.parsed.ok ? v.parsed.frontmatter.claims : []);
+  const facts = factChanges(claims(p.was), claims(p.night));
+  const tell = (kind: string, list: readonly Claim[]): ReviewEvidence[] => {
+    const lines = list.slice(0, MAX_TOLD_FACTS).map((c): ReviewEvidence => {
+      const source = documents.find((d) => c.evidence.some((e) => e.path === d));
+      return { kind, note: c.text, ...(source ? { source } : {}) };
+    });
+    const more = list.length - lines.length;
+    if (more > 0) lines.push({ kind, note: `and ${more} more, in commit ${commit}`, ...(documents[0] ? { source: documents[0] } : {}) });
+    return lines;
+  };
+  const summary = (v: VaultPage | null) => (v?.parsed.ok ? (generatedSummary(v.parsed.frontmatter)?.text ?? null) : null);
+  const said = summary(p.night);
+  return [
+    ...documents.flatMap((label): ReviewEvidence[] => [
+      ...(p.was ? [{ kind: "source-changed", note: `Its document ${label} changed.`, source: label }] : []),
+      { kind: "source", note: `The whole text is in the wiki's history: commit ${commit} took it out again.`, source: label },
+    ]),
+    ...tell("nightly-proposal", facts.added),
+    ...tell("nightly-removes", facts.removed),
+    ...(said && said !== summary(p.was) ? [{ kind: "nightly-proposal", note: `Summary: ${said}` }] : []),
+  ];
+}
+
+/** What every item of the night is raised with. */
+interface AskContext {
+  vault: string;
+  /** Null for an item that is no business of this night: it never keeps a held one from being merged. */
+  runId: string | null;
+  at: string;
+  /** The nights still held on a branch of their own: what an item says of one still holds. */
+  held: ReadonlySet<string>;
+}
+
+/**
+ * Raise `item`, or bring the one already waiting for its page and reason up
+ * to date (`old`: one waiting under a key that named a night's branch, as
+ * they all once did). One a person dismissed stays dismissed unless the night
+ * has another answer, or a document brings something it did not say. True when
+ * a new item was raised.
+ */
+function ask(ctx: AskContext, item: Omit<NewReviewItem, "runId" | "evidence"> & { evidence: ReviewEvidence[] }, old: (waiting: ReviewItem) => boolean): boolean {
+  const reads = (a = "", b = "") => claimTextKey(a) === claimTextKey(b);
+  // A document it named, and each fact from it; which commit holds the text is another one every time.
+  const saidIn = (d: ReviewItem) => (line: ReviewEvidence) =>
+    !line.source || d.evidence.some((e) => e.kind === line.kind && e.source === line.source && (!line.kind.startsWith("nightly-") || reads(e.note, line.note)));
   return addReviewItem(
-    vault,
+    ctx.vault,
     {
-      kind: "lint",
-      pages: [f.path],
-      evidence: [{ kind: "lint", verdict: f.rule, note: f.message, page: f.path, source: branch }],
-      dedupeKey: `lint:${branch}:${f.rule}:${f.path}`,
-      runId,
+      ...item,
+      runId: ctx.runId,
+      waitingAs: (w) => w.pages.length === 1 && w.pages[0] === item.pages?.[0] && w.claimId === (item.claimId ?? null) && old(w),
+      carry: (line) => !!line.source && (line.kind === "lint" || line.kind === "gate" ? ctx.held.has(line.source) : true),
+      keepDismissed: (d) => item.evidence.every(saidIn(d)) && (item.candidates ?? []).every((c) => d.candidates.some((x) => reads(x.text, c.text))),
     },
-    at,
+    ctx.at,
   ).created;
 }
 
-/** The facts a page-level touch item lists, each way (what the branch adds, what it drops). */
-const MAX_TOUCH_FACTS = 8;
+const ofABranch = (line: ReviewEvidence) => !!line.source?.startsWith(DREAM_BRANCH_PREFIX);
+
+/** One item per page and rule, whichever night finds it. */
+function lintItem(ctx: AskContext, page: string, rule: LintRule, note: string, wrote: ReviewEvidence[] = []): boolean {
+  return ask(ctx, { kind: "lint", pages: [page], evidence: [{ kind: "lint", verdict: rule, note, page }, ...wrote], dedupeKey: `lint:${rule}:${page}` }, (w) =>
+    w.evidence.some((e) => e.kind === "lint" && e.verdict === rule && ofABranch(e)),
+  );
+}
 
 /**
- * The gate's question about one verified page. A page whose verified claims
- * the branch left as they are (the nightly import keeps them when the page's
- * document changed) is ONE item about the page — naming the changed
- * `documents` and listing what the branch adds and drops, since main still
- * shows the page as it was; the owner takes it by dismissing the item and
- * merging the night. A changed or removed verified claim is an item each.
+ * The gate's question about one verified page: an item per verified claim the
+ * night changed or removed — keeping the night's answer verifies it on the
+ * page — else (and for a page it deleted) ONE about the page. Each says what
+ * the night would have written.
  */
-function touchItem(vault: string, t: VerifiedTouch, branch: string, runId: string, at: string, documents: readonly string[] = []): number {
-  let raised = 0;
-  const note = t.deleted ? `The nightly branch ${branch} deletes this verified page.` : `The nightly branch ${branch} changes this verified page.`;
-  if (t.claims.length === 0) {
-    // A stamp on the page as a whole vouched for its old text: the night's version does not carry it (writer.ts).
-    const kept = t.pageVerified ? "It was verified as a whole; the night's version is not, until you verify it again." : "Its verified facts stay as they are.";
-    const evidence = [
-      {
-        kind: "gate",
-        note: t.deleted ? note : `${note} ${kept} To take the change, dismiss this item, then Merge the night in the nightly card.`,
-        source: branch,
-      },
-      ...documents.map((label) => ({ kind: "source-changed", note: `Its document ${label} changed.`, source: label })),
-      ...t.added.slice(0, MAX_TOUCH_FACTS).map((text) => ({ kind: "nightly-proposal", note: text, source: branch })),
-      ...t.removed.slice(0, MAX_TOUCH_FACTS).map((text) => ({ kind: "nightly-removes", note: text, source: branch })),
-    ];
-    if (addReviewItem(vault, { kind: "verified-touch", pages: [t.path], evidence, dedupeKey: `touch:${branch}:${t.path}`, runId }, at).created) {
-      raised++;
-    }
-    return raised;
+function touchItems(ctx: AskContext, page: string, t: VerifiedTouch, night: string, wrote: ReviewEvidence[]): number {
+  const old = (w: ReviewItem) => w.evidence.some((e) => e.kind === "gate" && ofABranch(e));
+  const gate = (did: string, take: string): ReviewEvidence[] => [
+    { kind: "gate", note: `The night of ${night} would have ${did}. The page stays as it was verified; what the night would have written is listed here. ${take} Dismiss this to leave the page as it is.` },
+    ...wrote,
+  ];
+  if (t.claims.length === 0 || t.deleted) {
+    const evidence = gate(`${t.deleted ? "deleted" : "changed"} this verified page`, t.deleted ? "To take it, delete the page." : "To take it, edit the page, or add the new facts to it and verify them.");
+    return ask(ctx, { kind: "verified-touch", pages: [page], evidence, dedupeKey: `touch:${page}` }, old) ? 1 : 0;
   }
-  for (const c of t.claims) {
-    const created = addReviewItem(
-      vault,
+  return t.claims.filter((c) =>
+    ask(
+      ctx,
       {
         kind: "verified-touch",
         claimId: c.claimId,
-        pages: [t.path],
+        pages: [page],
         candidates: [
-          { text: c.before, page: t.path, claimId: c.claimId, evidence: [{ kind: "verified-claim", page: t.path }] },
-          ...(c.after ? [{ text: c.after, page: t.path, evidence: [{ kind: "nightly-proposal", source: branch }] }] : []),
+          { text: c.before, page, claimId: c.claimId, evidence: [{ kind: "verified-claim", page }] },
+          ...(c.after ? [{ text: c.after, page, evidence: [{ kind: "nightly-proposal" }] }] : []),
         ],
-        evidence: [{ kind: "gate", note: c.after ? note : `${note} It removes this verified claim.`, source: branch }],
-        dedupeKey: `touch:${branch}:${c.claimId}`,
-        runId,
+        // Its candidates stay as an earlier night raised them, so tonight's answer is said here too.
+        evidence: [
+          ...gate(`${c.after ? "changed" : "removed"} this verified fact`, c.after ? "To take it, keep the night's answer." : "To take it, remove the fact from its page."),
+          ...(c.after ? [{ kind: "nightly-proposal", note: c.after }] : []),
+        ],
+        dedupeKey: `touch:${c.claimId}`,
       },
-      at,
-    ).created;
-    if (created) raised++;
+      old,
+    ),
+  ).length;
+}
+
+/** The most items one night raises about errors `main` had before it; the Checks list them all. */
+const MAX_OLD_ERROR_ITEMS = 20;
+
+/** Raise what the put-back leaves to a person, and close what it makes void. Answers how many new items wait. */
+function settlePutBack(ctx: AskContext & { runId: string }, plan: PutBackPlan, night: string, commit: string, documents: ReadonlyMap<string, string[]>, notes: string[]): number {
+  let raised = 0;
+  const { vault, runId, at } = ctx;
+  const leftBy = new Map<string, LintFinding[]>();
+  for (const f of plan.left) leftBy.set(`${f.rule}\n${f.path}`, [...(leftBy.get(`${f.rule}\n${f.path}`) ?? []), f]);
+  const words = (messages: readonly string[]) => `${messages[0]}${messages.length > 1 ? ` (and ${messages.length - 1} more)` : ""}`.slice(0, 200);
+  for (const p of plan.pages) {
+    const wrote = nightWrote(p, documents.get(p.path) ?? [], commit);
+    if (p.touch) {
+      raised += touchItems(ctx, p.path, p.touch, night, [...wrote, ...[...p.rules].map(([rule, messages]) => ({ kind: "lint", verdict: rule, note: `It also broke this rule: ${words(messages)}.` }))]);
+      continue;
+    }
+    for (const [rule, messages] of p.rules) {
+      const already = leftBy.delete(`${rule}\n${p.path}`);
+      const what = p.was
+        ? `The page stays as it was; what the night would have written is listed here. To take it, edit the page${already ? "; it breaks the rule already, so no night can change it until it is put right" : " and keep to the rule"}.`
+        : "The new page was left out; what it would have said is listed here. To take it, add the page yourself, or its facts to another one.";
+      if (lintItem(ctx, p.path, rule, `What the night of ${night} wrote broke this rule: ${words(messages)}. ${what}`, wrote)) raised++;
+    }
+  }
+
+  // Errors `main` had on pages the night leaves as they were: nothing to put back, and no reason to hold anything.
+  let old = 0;
+  for (const [f, ...more] of leftBy.values()) {
+    if (old >= MAX_OLD_ERROR_ITEMS) break;
+    if (lintItem({ ...ctx, runId: null }, f.path, f.rule, `The page breaks this rule as it stands: ${words([f, ...more].map((x) => x.message))}. It holds no night. To settle it, edit the page.`)) old++;
+  }
+  if (leftBy.size > 0) notes.push(`${new Set([...leftBy.values()].map(([f]) => f.path)).size} page(s) broke a rule before this night; that does not hold it. Review asks about them, at most ${MAX_OLD_ERROR_ITEMS} new ones a night, and the Checks list them all.`);
+  raised += old;
+  if (plan.pages.length === 0) return raised;
+
+  const shown = plan.pages.slice(0, 5).map((p) => `${p.path} (${p.touch ? "verified" : [...p.rules.keys()].join(", ")})`).join(", ");
+  notes.push(`${plan.pages.length} page(s) went back to what they were, so that the rest of the night can merge: ${shown}${plan.pages.length > 5 ? ` and ${plan.pages.length - 5} more` : ""}. Review says what the night would have written there, unless that was dismissed before.`);
+  try {
+    // A retirement and a contradiction only a put-back version stands for are not true of the wiki.
+    takeBackRetired(vault, plan.undone, at);
+    const key = (id: string, text: string) => `${id}\n${claimTextKey(text)}`;
+    const wrote = collectClaims({ pages: plan.pages.flatMap((p) => (p.night ? [p.night] : [])) });
+    const ids = new Set(wrote.map((c) => c.id));
+    const stands = new Set(collectClaims({ pages: plan.result.filter((p) => p.parsed.ok && p.parsed.frontmatter.claims.some((c) => ids.has(c.id))) }).map((c) => key(c.id, c.text)));
+    const gone = new Set(wrote.map((c) => key(c.id, c.text)).filter((k) => !stands.has(k)));
+    raised -= closeRunContradictions(vault, runId, (side) => !!side.claimId && gone.has(key(side.claimId, side.text)), "auto: the page that said this went back to what it was before the night", at);
+  } catch (err) {
+    notes.push(`What the put-back pages left in the review queue and the ledger could not be cleared: ${err instanceof Error ? err.message.slice(0, 160) : "error"}.`);
   }
   return raised;
 }
@@ -397,6 +651,7 @@ function emptySummary(): NightlySummary {
     structure: { skipped: "not_run" },
     summaries: { skipped: "not_run" },
     gate: { touched: [] },
+    putBack: [],
     golden: { skipped: "not_run" },
     allowance: null,
     reviewItems: { raised: 0 },
@@ -453,6 +708,12 @@ async function runSteps(run: RunRecord, summary: NightlySummary, deps: NightlyDe
     notes.push(`The pages memory-wiki wrote in its own format could not be converted: ${err instanceof Error ? err.message.slice(0, 160) : "error"}.`);
   }
 
+  let ledgerBefore: ReadonlySet<string> | null = null;
+  try {
+    ledgerBefore = new Set(readRetiredLedger(vault));
+  } catch {
+    // Unread: no retirement of tonight's is taken back.
+  }
   const branch = await dreamBranchName(vault, now());
   const wt = worktreePath(vault);
   const base = await withVaultLock(vault, async () => {
@@ -476,7 +737,7 @@ async function runSteps(run: RunRecord, summary: NightlySummary, deps: NightlyDe
       if (folders.length === 0) summary.ingest = { skipped: "no_folders" };
       else {
         try {
-          // A verified page whose document changed is written on the branch, its verifications kept: the gate (6) holds the night on it.
+          // A verified page whose document changed is written on the branch, its verifications kept: the gate (6) puts it back and asks.
           const job = await startIngest({ kind: "folders", folders }, { vault: wt, client: deps.client, costRates: rates, verifiedPages: "update" });
           await ingestFinished(job.id);
           const done = getIngestJob(job.id, vault) ?? job;
@@ -640,25 +901,18 @@ async function runSteps(run: RunRecord, summary: NightlySummary, deps: NightlyDe
       if (job) run.usdEstimate += job.usdEstimate;
     }
 
-    // 5. lint everything the branch changed — after every step that commits to it
+    // 5. lint everything the branch changed — after every step that commits to it; 6. the gate; 6b. what may not land goes back
     const finalChanged = await changedPages(wt, VAULT_MAIN_BRANCH, "HEAD");
-    const report = lintVault(await readVaultSnapshot(wt), { scope: finalChanged, ledgerRetired: ledger(vault), domains: settings.domains.map((d) => d.name), now: now() });
-    const errors = report.findings.filter((f) => f.severity === "error");
-    summary.lint = { errors: report.errors, warnings: report.warnings, checked: report.checked };
-    const at = now().toISOString();
-    for (const f of errors) if (lintItem(vault, f, branch, run.id, at)) summary.reviewItems.raised++;
-
-    // 6. gate
     const touches = await verifiedTouches(vault, VAULT_MAIN_BRANCH, branch);
     summary.gate.touched = touches.map((t) => t.path);
-    const documents = touches.length > 0 ? ingestDocuments(vault, summary.ingest) : new Map<string, string[]>();
-    for (const t of touches) summary.reviewItems.raised += touchItem(vault, t, branch, run.id, now().toISOString(), documents.get(t.path));
-    if (touches.length > 0) {
-      const shown = touches.slice(0, 5).map((t) => t.path).join(", ");
-      notes.push(
-        `The night is held: it changes ${touches.length} page(s) you verified (${shown}${touches.length > 5 ? ` and ${touches.length - 5} more` : ""}). Settle their items in Review, then Merge the night.`,
-      );
-    }
+    const plan = await planPutBack(vault, wt, base, finalChanged, touches, { ledgerBefore, domains: settings.domains.map((d) => d.name), now: now() });
+    summary.lint = plan.lint;
+    summary.putBack = plan.pages.map((p) => (p.touch ? { path: p.path, reason: "verified" } : { path: p.path, reason: "lint", rule: [...p.rules.keys()][0] }));
+    const commit = plan.pages.length > 0 ? ((await putPagesBack(wt, base, plan.pages)) ?? "").slice(0, 12) : "";
+    const nights = (await git(vault, ["for-each-ref", "--format=%(refname:short)", `refs/heads/${DREAM_BRANCH_PREFIX}`])).stdout.split("\n");
+    const ctx = { vault, runId: run.id, at: now().toISOString(), held: new Set(nights.filter((name) => name !== "" && name !== branch)) };
+    const documents = plan.pages.length > 0 ? ingestDocuments(vault, summary.ingest) : new Map<string, string[]>();
+    summary.reviewItems.raised += settlePutBack(ctx, plan, localDate(now()), commit, documents, notes);
 
     changed = await changedPaths(vault, VAULT_MAIN_BRANCH, branch);
     summary.changedCount = changed.length;
@@ -671,9 +925,6 @@ async function runSteps(run: RunRecord, summary: NightlySummary, deps: NightlyDe
       run.branch = null;
       return "nothing";
     }
-    if (errors.length > 0) summary.held.push("lint");
-    if (touches.length > 0) summary.held.push("verified");
-    if (summary.held.length > 0) return "held";
 
     // 7. merge
     await removeWorktree(vault, wt);

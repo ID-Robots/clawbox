@@ -3,7 +3,7 @@
  *
  * An item is one question only a person can settle — a disputed fact (two
  * claims the judge says cannot both be true), a nightly change that touched a
- * verified page, or a lint error that keeps a night from merging (an `opus`
+ * verified page, or a lint error a night was not let write (an `opus`
  * item is an older box's: see {@link REVIEW_KINDS}). It names the claim it is about (`claimId`, when there is one),
  * the pages involved, the candidate answers with their evidence, and why it
  * was raised. Resolving it is review.ts's business; this module only stores.
@@ -16,7 +16,8 @@
  * two questions whose keys began alike pass for one. A key a caller used
  * before (`legacyKeys`) still finds the item waiting under it. With
  * `keepDismissed`, a question a person dismissed is not asked again while its
- * candidates read as they did then.
+ * candidates read as they did then (or while the caller's own test says it is
+ * the same one). With `carry`, the item waiting is brought up to date.
  *
  * Reads never create the database (`stateDbExists` first).
  *
@@ -48,7 +49,8 @@ export type ReviewStatus = (typeof REVIEW_STATUSES)[number];
 export const MAX_CANDIDATES = 8;
 export const MAX_CANDIDATE_TEXT = 1000;
 export const MAX_REVIEW_PAGES = 20;
-export const MAX_EVIDENCE_ITEMS = 20;
+/** Room for one page's worth of facts each way (lint.ts `maxClaims`), what they came from, and why the item was raised. */
+export const MAX_EVIDENCE_ITEMS = 60;
 const MAX_EVIDENCE_TEXT = 500;
 
 export interface ReviewCandidate {
@@ -60,7 +62,7 @@ export interface ReviewCandidate {
   evidence: ReviewEvidence[];
 }
 
-/** A short, display-only fact about why: who raised it and on what grounds. Never page text beyond a claim. */
+/** A short, display-only fact about why: who raised it and on what grounds. Never page text beyond a claim or a page's summary. */
 export interface ReviewEvidence {
   kind: string;
   note?: string;
@@ -107,8 +109,16 @@ export interface NewReviewItem {
   dedupeKey?: string | null;
   /** Keys the same question was stored under before: an item waiting under one answers too. */
   legacyKeys?: readonly string[];
-  /** Answer, never re-raise, a question a person dismissed under the key while its candidates read the same. */
-  keepDismissed?: boolean;
+  /** An item of this kind waiting under some other key that asks this too: it answers like one under the key. */
+  waitingAs?: (item: ReviewItem) => boolean;
+  /**
+   * Bring the item waiting up to date: its evidence becomes this one's, then
+   * its own lines that pass. Its candidates stay as they are: an answer picked
+   * by its number means what its reader saw.
+   */
+  carry?: (line: ReviewEvidence) => boolean;
+  /** Answer, never re-raise, a question a person dismissed under the key while its candidates read the same — or while this says it is the same. */
+  keepDismissed?: boolean | ((dismissed: ReviewItem) => boolean);
   runId?: string | null;
 }
 
@@ -240,21 +250,34 @@ function findOpenByKey(db: DatabaseSync, keys: readonly string[]): ReviewItem | 
   return null;
 }
 
+function findWaiting(db: DatabaseSync, kind: ReviewKind, same: (item: ReviewItem) => boolean): ReviewItem | null {
+  const rows = db.prepare(`SELECT ${COLUMNS} FROM review_items WHERE kind = ? AND status IN ('open', 'later') ORDER BY created_at, id`).all(kind) as unknown as Row[];
+  return rows.map(fromRow).find(same) ?? null;
+}
+
+/** `fresh`, then the lines of `old` it does not say already; one that does not fit is counted, never dropped unsaid. */
+function joinEvidence(fresh: readonly ReviewEvidence[], old: readonly ReviewEvidence[]): ReviewEvidence[] {
+  const said = new Set(fresh.map((e) => JSON.stringify([e.kind, e.note, e.source, e.verdict])));
+  const all = [...fresh, ...old.filter((e) => !said.has(JSON.stringify([e.kind, e.note, e.source, e.verdict])))];
+  if (all.length <= MAX_EVIDENCE_ITEMS) return all;
+  const left = all.length - (MAX_EVIDENCE_ITEMS - 1);
+  return [...all.slice(0, MAX_EVIDENCE_ITEMS - 1), { kind: "lint", note: `${left} older lines are not listed here; the wiki's history has what each night wrote.` }];
+}
+
 const candidateTexts = (list: readonly ReviewCandidate[]) => JSON.stringify(list.map((c) => claimTextKey(c.text)).sort());
 
 /**
- * A person's dismissal of the same question with the same candidate texts:
- * not one a pass made (`auto`), nor one closed because a claim was retired or
+ * A person's dismissal of the same question (`same`; by default one with the
+ * same candidate texts): not one a pass made (`auto`), nor one closed because a claim was retired or
  * removed — the claims of such a question are gone, a new one is new.
  */
-function findDismissed(db: DatabaseSync, keys: readonly string[], candidates: readonly ReviewCandidate[]): ReviewItem | null {
+function findDismissed(db: DatabaseSync, keys: readonly string[], same: (dismissed: ReviewItem) => boolean): ReviewItem | null {
   const stmt = db.prepare(`SELECT ${COLUMNS} FROM review_items WHERE dedupe_key = ? AND status = 'resolved' ORDER BY resolved_at DESC`);
-  const texts = candidateTexts(candidates);
   for (const key of keys) {
     for (const item of (stmt.all(key) as unknown as Row[]).map(fromRow)) {
       const r = item.resolution;
       if (!r || r.action !== "dismiss" || r.by === "auto" || (r.retired?.length ?? 0) > 0 || (r.removed?.length ?? 0) > 0) continue;
-      if (candidateTexts(item.candidates) === texts) return item;
+      if (same(item)) return item;
     }
   }
   return null;
@@ -263,7 +286,8 @@ function findDismissed(db: DatabaseSync, keys: readonly string[], candidates: re
 /**
  * Add an item, or answer the one already waiting under the same dedupe key
  * (`created: false`), or — with `keepDismissed` — the dismissal that already
- * answered it (`dismissed: true`). Everything is cleaned here, so every
+ * answered it (`dismissed: true`). With `carry` the item waiting is brought
+ * up to date first. Everything is cleaned here, so every
  * caller (the nightly pass, the POST route) stores the same shape.
  */
 export function addReviewItem(
@@ -276,10 +300,17 @@ export function addReviewItem(
     if (key) {
       // An old key was stored as it was only when it fitted; one that was cut is no key to look for.
       const keys = [key, ...(input.legacyKeys ?? []).filter((k) => k.length <= MAX_DEDUPE_KEY && k !== key)];
-      const existing = findOpenByKey(db, keys);
+      const existing = findOpenByKey(db, keys) ?? (input.waitingAs ? findWaiting(db, input.kind, input.waitingAs) : null);
+      if (existing && input.carry) {
+        existing.evidence = joinEvidence(cleanEvidence(input.evidence), existing.evidence.filter(input.carry));
+        // Under this key from now on: what made it match (an older night's line) may be gone from it.
+        db.prepare("UPDATE review_items SET evidence = ?, dedupe_key = ? WHERE id = ?").run(JSON.stringify(existing.evidence), key, existing.id);
+      }
       if (existing) return { item: existing, created: false };
       if (input.keepDismissed) {
-        const dismissed = findDismissed(db, keys, cleanCandidates(input.candidates));
+        const texts = candidateTexts(cleanCandidates(input.candidates));
+        const same = typeof input.keepDismissed === "function" ? input.keepDismissed : (d: ReviewItem) => candidateTexts(d.candidates) === texts;
+        const dismissed = findDismissed(db, keys, same);
         if (dismissed) return { item: dismissed, created: false, dismissed: true };
       }
     }
@@ -437,6 +468,25 @@ export function closeItemsForRemoved(
       const removedIds = [...new Set(hit)];
       const noteText = typeof note === "string" ? note : [...new Set(removedIds.map((id) => note(id)))].join("; ");
       n += Number(close.run(at, JSON.stringify({ action: "dismiss", by, note: noteText, removed: removedIds } satisfies ReviewResolution), item.id).changes);
+    }
+    return n;
+  });
+}
+
+/**
+ * Close the waiting contradictions run `runId` raised with a side that is
+ * `gone` — a claim of a page the night put back, which no page says. Not a
+ * dismissal a person made: the pair is asked again if the claim comes back.
+ */
+export function closeRunContradictions(vault: string, runId: string, gone: (side: ReviewCandidate) => boolean, note: string, at: string = new Date().toISOString()): number {
+  if (!stateDbExists(vault)) return 0;
+  return withStateDb(vault, (db) => {
+    const rows = db.prepare(`SELECT ${COLUMNS} FROM review_items WHERE run_id = ? AND kind = 'contradiction' AND status IN ('open', 'later')`).all(runId) as unknown as Row[];
+    const close = db.prepare("UPDATE review_items SET status = 'resolved', resolved_at = ?, resolution = ? WHERE id = ? AND status IN ('open', 'later')");
+    let n = 0;
+    for (const item of rows.map(fromRow)) {
+      const removed = item.candidates.filter(gone).flatMap((c) => (c.claimId ? [c.claimId] : []));
+      if (removed.length > 0) n += Number(close.run(at, JSON.stringify({ action: "dismiss", by: "auto", note, removed } satisfies ReviewResolution), item.id).changes);
     }
     return n;
   });

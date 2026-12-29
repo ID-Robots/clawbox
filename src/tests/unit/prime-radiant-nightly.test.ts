@@ -1,18 +1,22 @@
 /**
  * The nightly pass end to end over a REAL git vault: the dream branch in its
- * own worktree, the nightly ingest with the model replaced, the lint hold, the
- * contradiction pass, the gate, the merge and the owner's merge of a held
- * night. Offline and "no vault yet" never throw. Fixtures are synthetic.
+ * own worktree, the nightly ingest with the model replaced, the contradiction
+ * pass, the pages the lint and the gate put back, the merge and the owner's
+ * merge of a held night. Offline and "no vault yet" never throw. Fixtures are
+ * synthetic.
  */
 import fs from "fs";
 import os from "os";
 import path from "path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { makeClaimId, slugify } from "@/lib/prime-radiant/claims";
 import { createHashEmbedder, fullComparisonDone, readComparedThrough, readDeferredClaims } from "@/lib/prime-radiant/contradictions";
 import { FlashCallError, type FlashClient } from "@/lib/prime-radiant/flash-client";
 import { git, headCommit } from "@/lib/prime-radiant/git";
+import { lintVault } from "@/lib/prime-radiant/lint";
 import { stubGoldenVerdict } from "@/lib/prime-radiant/flash-stub";
 import { readGoldenItems } from "@/lib/prime-radiant/golden";
+import { vaultDiff } from "@/lib/prime-radiant/history";
 import { getIngestJob } from "@/lib/prime-radiant/ingest";
 import { sourceLabel } from "@/lib/prime-radiant/ingest-sources";
 import { goldenStatus } from "@/lib/prime-radiant/golden-score";
@@ -34,9 +38,9 @@ import {
 import { stateDbPath, vaultDir } from "@/lib/prime-radiant/paths";
 import { setVaultReindexHook } from "@/lib/prime-radiant/reindex-hook";
 import { resolveReviewItem } from "@/lib/prime-radiant/review";
-import { listReviewItems } from "@/lib/prime-radiant/review-store";
+import { addReviewItem, listReviewItems, type ReviewItem } from "@/lib/prime-radiant/review-store";
 import { defaultSettings, type PrimeRadiantSettings } from "@/lib/prime-radiant/settings";
-import { withStateDb } from "@/lib/prime-radiant/state-db";
+import { readRetiredLedger, recordRetired, withStateDb } from "@/lib/prime-radiant/state-db";
 import { ensureVault, readVaultSnapshot, vaultOperation } from "@/lib/prime-radiant/vault";
 import { verifyClaim } from "@/lib/prime-radiant/verify";
 import { readWriterItems } from "@/lib/prime-radiant/writer";
@@ -267,59 +271,93 @@ describe("nightly pass", () => {
     expect(summary.notes.join(" ")).not.toMatch(/could not be saved/);
     const v = vaultDir();
     expect(fs.readFileSync(path.join(v, "concepts", "deposit.md"), "utf8")).toBe(card);
+    // main had that error, on a page the night leaves alone: one item, nothing put back, nothing held.
+    expect(summary).toMatchObject({ held: [], putBack: [], reviewItems: { raised: 1 } });
+    expect(listReviewItems(v, { kind: "lint" }).items).toMatchObject([{ pages: ["concepts/deposit.md"], runId: null, evidence: [{ verdict: "secret-pattern", note: expect.stringMatching(/breaks this rule as it stands.*It holds no night/) }] }]);
     expect(fs.readFileSync(path.join(v, "concepts", "terms.md"), "utf8")).not.toBe(terms);
   });
 
-  it("holds a night whose change carries a lint error; the owner merges it once its items are resolved", async () => {
-    await ensureVault();
-    // A page over the hard size cap: any change to it is a lint error.
-    await vaultOperation("seed: long page", async (tx) => {
-      await tx.write("concepts/long.md", pageText({ title: "Long", claims: [claim("acme-sales/long/fact", "A long page fact.")] }, `${"Acme widgets. ".repeat(1000)}\n`));
-      await tx.write("index.md", "# Index\n\n- [[concepts/long]]\n");
-    });
-    const s = settings();
-    const run = await runNightly("manual", deps({ settings: { ...s, ingest: { ...s.ingest, folders: [] } }, online: async () => false }));
-    expect(run?.status).toBe("held");
-    const summary = run!.summary as unknown as NightlySummary;
-    expect(summary.held).toEqual(["lint"]);
-    expect(await branches()).toEqual(["dream/2026-05-20", "main"]);
-    expect(fs.existsSync(worktreePath(vaultDir()))).toBe(false);
-    const lint = listReviewItems(vaultDir(), { kind: "lint" }).items;
-    expect(lint.length).toBeGreaterThan(0);
-
-    await expect(mergeHeldNight("dream/2026-05-20")).rejects.toMatchObject({ code: "open_items" });
-    for (const item of lint) await resolveReviewItem(item.id, { action: "dismiss" }, { by: "owner" });
-    const merged = await mergeHeldNight("dream/2026-05-20");
-    expect(merged.changed).toEqual(["concepts/long.md"]);
-    expect(await branches()).toEqual(["main"]);
-    expect(listNightlyRuns()[0]).toMatchObject({ status: "merged" });
-    await expect(mergeHeldNight("dream/2026-05-20")).rejects.toBeInstanceOf(HeldNightError);
-  });
-
-  it("a second held night gets its own lint items: an item an earlier night raised cannot clear it", async () => {
-    await ensureVault();
-    await vaultOperation("seed: long page", async (tx) => {
-      await tx.write("concepts/long.md", pageText({ title: "Long", claims: [claim("acme-sales/long/fact", "A long page fact.")] }, `${"Acme widgets. ".repeat(1000)}\n`));
-      await tx.write("index.md", "# Index\n\n- [[concepts/long]]\n");
-    });
-    const s = settings();
-    const night = (day: number) =>
-      runNightly("manual", deps({ settings: { ...s, ingest: { ...s.ingest, folders: [] } }, online: async () => false, now: () => new Date(2026, 4, day, 3, 0) }));
-    const first = await night(20);
-    const second = await night(21);
-    expect(first?.status).toBe("held");
-    expect(second?.status).toBe("held");
-    const lint = listReviewItems(vaultDir(), { kind: "lint" }).items;
-    expect(lint.some((i) => i.runId === first!.id)).toBe(true);
-    expect(lint.some((i) => i.runId === second!.id)).toBe(true);
-    // The first night's items are still open; the second night's are its own.
-    await expect(mergeHeldNight("dream/2026-05-21")).rejects.toMatchObject({ code: "open_items" });
-  });
-
-  it("holds a night that rewrites a page verified as a whole, and says its new text is not verified", async () => {
-    await ensureVault();
+  const LONG = "entities/long.md";
+  const page = (rel: string) => fs.readFileSync(path.join(vaultDir(), rel), "utf8");
+  const said = (item: ReviewItem) => item.evidence.map((e) => [e.kind, e.verdict, e.note, e.source].filter(Boolean).join(": ")).join("\n");
+  const waiting = (kind: "lint" | "verified-touch") => [...listReviewItems(vaultDir(), { kind }).items, ...listReviewItems(vaultDir(), { kind, status: "later" }).items];
+  /** Only the import writes: no summary, hub or judge beside it. */
+  const importOnly = () => {
     const d = defaultSettings();
-    const s = settings({ contradictions: { ...d.contradictions, enabled: false }, structure: { ...d.structure, enabled: false }, summaries: { ...d.summaries, enabled: false } });
+    return settings({ contradictions: { ...d.contradictions, enabled: false }, structure: { ...d.structure, enabled: false }, summaries: { ...d.summaries, enabled: false } });
+  };
+  /** An entity page past its cap (any change to it is a lint error) beside a page that is fine. */
+  const seedLong = () =>
+    vaultOperation("seed: long page", async (tx) => {
+      await tx.write(LONG, pageText({ type: "entity", title: "Long", claims: [claim("acme-sales/long/fact", "A long page fact.")] }, `A long page.\n\n${"Acme widgets. ".repeat(250)}\n\n`));
+      await tx.write("concepts/terms.md", pageText({ title: "Terms", claims: [claim("acme-sales/terms/net", "Acme Widgets Ltd pays suppliers within 30 days.")] }, "Acme terms.\n"));
+      await tx.write("index.md", "# Index\n\n- [[entities/long]]\n- [[concepts/terms]]\n");
+    });
+  /** A night of the summaries pass alone: it writes a summary on every page that has none. */
+  const quietNight = (day: number) => {
+    const s = settings();
+    return runNightly("manual", deps({ settings: { ...s, ingest: { ...s.ingest, folders: [] } }, online: async () => false, now: () => new Date(2026, 4, day, 3, 0) }));
+  };
+
+  it("one too-long page goes back byte for byte, with one item; every other page of the night merges", async () => {
+    await ensureVault();
+    await seedLong();
+    const long = page(LONG);
+    const terms = page("concepts/terms.md");
+    const run = await quietNight(20);
+    expect(run).toMatchObject({ status: "merged" });
+    const summary = run!.summary as unknown as NightlySummary;
+    expect(summary).toMatchObject({ held: [], merged: true, changed: ["concepts/terms.md"], lint: { errors: 1, checked: 2 }, reviewItems: { raised: 1 } });
+    expect(summary.putBack).toEqual([{ path: LONG, reason: "lint", rule: "atomic-too-long" }]);
+    expect(summary.notes.join(" ")).toMatch(/1 page\(s\) went back to what they were, so that the rest of the night can merge: entities\/long\.md \(atomic-too-long\)/);
+    expect(page(LONG)).toBe(long);
+    expect(page("concepts/terms.md")).not.toBe(terms);
+    expect(await branches()).toEqual(["main"]);
+    expect((await git(vaultDir(), ["log", "--format=%s"])).stdout.split("\n").filter((l) => l.startsWith("nightly: put back"))).toEqual(["nightly: put back 1 page"]);
+
+    const [item, ...more] = waiting("lint");
+    expect(more).toEqual([]);
+    expect(item).toMatchObject({ pages: [LONG], runId: run!.id });
+    expect(said(item)).toMatch(/lint: atomic-too-long: What the night of 2026-05-20 wrote broke this rule: entity pages hold one thing: \d+ characters \(cap 3000\)\. The page stays as it was; .* To take it, edit the page; it breaks the rule already/);
+    expect(said(item)).toMatch(/nightly-proposal: Summary: /);
+    expect(said(item)).not.toMatch(/[Mm]erge the night/);
+  });
+
+  it.each([
+    ["none waiting before", null],
+    ["one waiting under an old key that names a branch", "gone"],
+    ["one waiting for an old night that is still held", "held"],
+  ] as const)("the same bad page on later nights is one waiting item: %s", async (_name, old) => {
+    await ensureVault();
+    await seedLong();
+    const branch = "dream/2026-05-01";
+    if (old === "held") await git(vaultDir(), ["branch", branch]);
+    const before = old
+      ? addReviewItem(vaultDir(), { kind: "lint", pages: [LONG], evidence: [{ kind: "lint", verdict: "atomic-too-long", note: "entity pages hold one thing", page: LONG, source: branch }], dedupeKey: `lint:${branch}:atomic-too-long:${LONG}`, runId: "run-000000000001" }).item
+      : null;
+    for (const day of [20, 21, 22]) {
+      expect(await quietNight(day)).toMatchObject({ status: "merged" });
+      expect(waiting("lint")).toHaveLength(1);
+    }
+    const [item] = waiting("lint");
+    if (before) expect(item).toMatchObject({ id: before.id, runId: "run-000000000001" });
+    // It says what is true now: the last night's words once, and an old night's only while that night still waits.
+    expect(said(item).match(/The page stays as it was/g)).toHaveLength(1);
+    expect(said(item)).toMatch(/the night of 2026-05-22/);
+    expect(said(item).includes(branch)).toBe(old === "held");
+
+    // Put off, it still answers; dismissed, the same problem is not asked again.
+    await resolveReviewItem(item.id, { action: "later" }, { by: "owner" });
+    await quietNight(23);
+    expect(waiting("lint").map((i) => i.id)).toEqual([item.id]);
+    await resolveReviewItem(item.id, { action: "dismiss" }, { by: "owner" });
+    const after = await quietNight(24);
+    expect(after!.summary).toMatchObject({ putBack: [{ path: LONG }], reviewItems: { raised: 0 } });
+    expect(waiting("lint")).toEqual([]);
+  });
+
+  it("a page verified as a whole stays as verified when the night rewrites it, and the item says what would have changed", async () => {
+    await ensureVault();
     const label = sourceLabel(path.join(filesRoot, "Documents", "pricing.md"));
     await vaultOperation("seed: verified as a whole", async (tx) => {
       await tx.write(
@@ -328,28 +366,33 @@ describe("nightly pass", () => {
       );
       await tx.write("index.md", "# Index\n\n- [[concepts/acme-pricing]]\n");
     });
-    const night = await runNightly("manual", deps({ settings: s }));
-    expect(night).toMatchObject({ status: "held" });
-    expect((night!.summary as unknown as NightlySummary).gate.touched).toEqual(["concepts/acme-pricing.md"]);
-    const [item] = listReviewItems(vaultDir(), { kind: "verified-touch" }).items;
-    const said = item.evidence.map((e) => `${e.kind}: ${e.note ?? ""}`).join("\n");
-    expect(said).toMatch(/gate: .*It was verified as a whole; the night's version is not, until you verify it again\./);
-    expect(said).toMatch(/nightly-removes: The blue widget costs 9 EUR per unit\./);
-    // The branch's page carries no stamp on the whole (it would vouch for the new claims), only the old text on main does.
-    const onBranch = await git(vaultDir(), ["show", `${night!.branch}:concepts/acme-pricing.md`]);
-    expect(onBranch.stdout).toMatch(/^verified: null$/m);
+    const onMain = page("concepts/acme-pricing.md");
+    // An older night asked about the page already, in the words of its time; its branch is gone.
+    const old = addReviewItem(vaultDir(), {
+      kind: "verified-touch",
+      pages: ["concepts/acme-pricing.md"],
+      evidence: [{ kind: "gate", note: "The nightly branch dream/2026-05-01 changes this verified page. To take the change, dismiss this item, then Merge the night in the nightly card.", source: "dream/2026-05-01" }],
+      dedupeKey: "touch:dream/2026-05-01:concepts/acme-pricing.md",
+    }).item;
+    const night = await runNightly("manual", deps({ settings: importOnly() }));
+    expect(night).toMatchObject({ status: "merged" });
+    expect(night!.summary).toMatchObject({ gate: { touched: ["concepts/acme-pricing.md"] }, putBack: [{ path: "concepts/acme-pricing.md", reason: "verified" }] });
+    expect(page("concepts/acme-pricing.md")).toBe(onMain);
+    expect(page("concepts/acme-catalogue.md")).toMatch(/12 EUR/);
+    const [item, ...more] = waiting("verified-touch");
+    expect(more).toEqual([]);
+    expect(item.id).toBe(old.id);
+    expect(said(item)).not.toMatch(/[Mm]erge the night/);
+    expect(said(item)).toMatch(/gate: The night of 2026-05-20 would have changed this verified page\. The page stays as it was verified/);
+    expect(said(item)).toMatch(/nightly-removes: The blue widget costs 9 EUR per unit\./);
+    expect(said(item)).toContain(`nightly-proposal: The blue widget costs 10 EUR per unit.: ${label}`);
   });
 
-  // TASK-2180 B2: the owner verified a page, its document changed, Run now merged a night that had silently
-  // skipped it (no review item, nothing held, no note). Now the change waits on the held branch and Review asks.
-  it("holds a night whose import changes a verified page's document; Review asks, and Merge takes it once settled", async () => {
+  // TASK-2180 B2: the owner verified a page, its document changed, and the night must neither take the change
+  // silently nor skip it silently. TASK-4115: nor may it keep every other page waiting.
+  it("a changed document behind a verified page: main keeps the page, one item says what is new, the other pages merge", async () => {
     await ensureVault();
-    const d = defaultSettings();
-    const s = settings({
-      contradictions: { ...d.contradictions, enabled: false },
-      structure: { ...d.structure, enabled: false },
-      summaries: { ...d.summaries, enabled: false },
-    });
+    const s = importOnly();
     expect((await runNightly("manual", deps({ settings: s })))?.status).toBe("merged");
     const v = vaultDir();
     const pricing = (await readVaultSnapshot(v)).pages.find((p) => p.parsed.ok && p.parsed.frontmatter.sources.some((src) => src.endsWith("pricing.md")));
@@ -357,44 +400,195 @@ describe("nightly pass", () => {
     const fact = pricing.parsed.frontmatter.claims[0];
     // Review's "Keep this answer": the fact becomes verified by the owner.
     await verifyClaim({ claimId: fact.id, text: fact.text, by: "owner", page: pricing.path, vault: v });
-    const onMain = fs.readFileSync(path.join(v, pricing.path), "utf8");
+    const onMain = page(pricing.path);
 
-    fs.writeFileSync(path.join(filesRoot, "Documents", "pricing.md"), "The blue widget costs 10 EUR per unit.\n\nAddendum: orders over 100 units ship free.");
-    const night = await runNightly("manual", deps({ settings: s, now: () => new Date(2026, 4, 21, 3, 0) }));
-    expect(night).toMatchObject({ status: "held", branch: "dream/2026-05-21" });
-    const summary = night!.summary as unknown as NightlySummary;
-    expect(summary.held).toEqual(["verified"]);
-    expect(summary.gate.touched).toEqual([pricing.path]);
-    expect(summary.reviewItems.raised).toBe(1);
-    expect(summary.ingest).toMatchObject({ status: "done", pages: 1 });
-    expect(summary.notes.join(" ")).toMatch(/The night is held: it changes 1 page\(s\) you verified/);
+    const document = (text: string) => fs.writeFileSync(path.join(filesRoot, "Documents", "pricing.md"), `The blue widget costs 10 EUR per unit.\n\n${text}`);
+    const night = (day: number) => runNightly("manual", deps({ settings: s, now: () => new Date(2026, 4, day, 3, 0) }));
+    document("Addendum: orders over 100 units ship free.");
+    fs.writeFileSync(path.join(filesRoot, "Documents", "shipping.md"), "Orders ship within three working days.");
+    const first = await night(21);
+    expect(first).toMatchObject({ status: "merged" });
+    const summary = first!.summary as unknown as NightlySummary;
+    expect(summary).toMatchObject({ held: [], gate: { touched: [pricing.path] }, putBack: [{ path: pricing.path, reason: "verified" }], reviewItems: { raised: 1 }, ingest: { status: "done", pages: 2 } });
     const job = getIngestJob((summary.ingest as { jobId: string }).jobId, v)!;
-    expect(job.notes.join(" ")).toMatch(/1 page\(s\) you verified were updated from their changed documents, their verified facts kept as they are/);
-
-    // main still has the page as the owner verified it; the change waits on the branch.
-    expect(fs.readFileSync(path.join(v, pricing.path), "utf8")).toBe(onMain);
-    expect(await branches()).toEqual(["dream/2026-05-21", "main"]);
-    const items = listReviewItems(v, { kind: "verified-touch" }).items;
-    expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ runId: night!.id, pages: [pricing.path], claimId: null });
-    const said = items[0].evidence.map((e) => `${e.kind}: ${e.note ?? ""}`).join("\n");
-    expect(said).toMatch(/source-changed: Its document .*pricing\.md changed/);
-    expect(said).toMatch(/nightly-proposal: .*ship free/);
-    expect(said).toMatch(/gate: .*Its verified facts stay as they are\. To take the change, dismiss this item, then Merge the night/);
-
-    await expect(mergeHeldNight("dream/2026-05-21", v)).rejects.toMatchObject({ code: "open_items" });
-    await resolveReviewItem(items[0].id, { action: "dismiss" }, { by: "owner", vault: v });
-    const merged = await mergeHeldNight("dream/2026-05-21", v);
-    expect(merged.changed).toContain(pricing.path);
+    expect(job.notes.join(" ")).toMatch(/1 page\(s\) you verified were updated from their changed documents, their verified facts kept as they are, on the night's copy only/);
+    expect(page(pricing.path)).toBe(onMain);
+    expect(page("concepts/acme-shipping.md")).toMatch(/three working days/);
+    expect(page("index.md")).toContain("[[concepts/acme-shipping]]");
     expect(await branches()).toEqual(["main"]);
-    expect(listNightlyRuns(v)[0]).toMatchObject({ id: night!.id, status: "merged" });
+    const [item, ...more] = waiting("verified-touch");
+    expect(more).toEqual([]);
+    expect(item).toMatchObject({ runId: first!.id, pages: [pricing.path], claimId: null });
+    expect(said(item)).toMatch(/source-changed: Its document .*pricing\.md changed\./);
+    expect(said(item)).toMatch(/nightly-proposal: .*ship free.*: .*pricing\.md/);
+    expect(said(item)).toMatch(/To take it, edit the page, or add the new facts to it and verify them\./);
+    expect(said(item)).not.toMatch(/[Mm]erge the night/);
 
-    // The new content reached the wiki, and the owner's verification is still there.
-    const page = (await readVaultSnapshot(v)).pages.find((p) => p.path === pricing.path);
-    if (!page?.parsed.ok) throw new Error("expected the page");
-    const claims = page.parsed.frontmatter.claims;
-    expect(claims.find((c) => c.id === fact.id)).toMatchObject({ text: fact.text, status: "verified", verified: { by: "owner" } });
-    expect(claims.some((c) => !c.verified && /ship free/.test(c.text))).toBe(true);
+    // The document counts as read: a quiet night asks nothing, and a further change joins the item, the first one's facts kept.
+    expect((await night(22))?.status).toBe("nothing");
+    document("Addendum: returns are free for 30 days.");
+    expect((await night(23))!.summary).toMatchObject({ putBack: [{ path: pricing.path }], reviewItems: { raised: 0 } });
+    expect(waiting("verified-touch").map((i) => i.id)).toEqual([item.id]);
+    const [joined] = waiting("verified-touch");
+    expect(said(joined)).toMatch(/returns are free/);
+    expect(said(joined)).toMatch(/ship free/);
+    expect(said(joined).match(/The page stays as it was verified/g)).toHaveLength(1);
+
+    // Dismissed, it is asked again only when the document says something new.
+    await resolveReviewItem(item.id, { action: "dismiss" }, { by: "owner", vault: v });
+    document("Addendum: gift wrapping costs 2 EUR.");
+    expect((await night(24))!.summary).toMatchObject({ reviewItems: { raised: 1 } });
+    expect(waiting("verified-touch")).toHaveLength(1);
+    expect(page(pricing.path)).toBe(onMain);
+  });
+
+  /** The writer, but `big.md` becomes a NEW entity page past its cap, one of its facts at odds with the catalogue's. */
+  const BIG_FACTS = ["The blue widget costs 99 EUR per unit.", ...Array.from({ length: 11 }, (_, i) => `Fact ${i + 1} of the big document: ${"Acme widgets are blue and round. ".repeat(6)}`.trim())];
+  const withBig: FlashClient = {
+    model: client.model,
+    async complete(request) {
+      const answer = await client.complete(request);
+      const items = readWriterItems(request.user);
+      if (!items || readJudgeItems(request.user)) return answer;
+      const cards = JSON.parse(answer.text) as Array<Record<string, unknown>>;
+      items.forEach((it, at) => {
+        if (it.path.endsWith("big.md")) Object.assign(cards[at], { type: "entity", title: "Big", details: `Only the prose says teal. ${"Big details. ".repeat(80)}`, facts: BIG_FACTS.map((fact) => ({ fact, confidence: 0.7 })) });
+      });
+      return { ...answer, text: JSON.stringify(cards) };
+    },
+  };
+
+  it("a new bad page is left out, with its index line and its contradictions; its facts are in the item", async () => {
+    await ensureVault();
+    fs.writeFileSync(path.join(filesRoot, "Documents", "big.md"), "The big document.");
+    const s = importOnly();
+    const run = await runNightly("manual", deps({ client: withBig, settings: { ...s, contradictions: { ...s.contradictions, enabled: true } } }));
+    expect(run).toMatchObject({ status: "merged" });
+    expect(run!.summary).toMatchObject({ putBack: [{ path: "entities/big.md", reason: "lint", rule: "atomic-too-long" }], held: [] });
+    expect((await readVaultSnapshot()).pages.map((p) => p.path).sort()).toEqual(["concepts/acme-catalogue.md", "concepts/acme-pricing.md"]);
+    expect(page("index.md")).not.toMatch(/entities\/big/);
+    expect(page("index.md")).toContain("[[concepts/acme-pricing]]");
+    const [item, ...more] = waiting("lint");
+    expect(more).toEqual([]);
+    expect(said(item)).toMatch(/The new page was left out/);
+    for (const fact of BIG_FACTS) expect(said(item)).toContain(fact);
+    // What no fact line says is in the commit the item names.
+    const [, commit] = /source: The whole text is in the wiki's history: commit ([0-9a-f]{12}) took it out again\.: .*big\.md/.exec(said(item)) ?? [];
+    expect((await vaultDiff({ to: commit, path: "entities/big.md" })).diff).toMatch(/^-.*Only the prose says teal/m);
+
+    // The two pages that landed still disagree; what only the left-out page said is no question any more.
+    const open = listReviewItems(vaultDir(), { kind: "contradiction" }).items;
+    expect(open).toHaveLength(1);
+    expect(open[0].pages.sort()).toEqual(["concepts/acme-catalogue.md", "concepts/acme-pricing.md"]);
+    const closed = listReviewItems(vaultDir(), { kind: "contradiction", status: "resolved" }).items;
+    expect(closed.length).toBeGreaterThan(0);
+    for (const c of closed) expect(c).toMatchObject({ resolution: { by: "auto", action: "dismiss" }, pages: expect.arrayContaining(["entities/big.md"]) });
+    expect((run!.summary as unknown as NightlySummary).reviewItems.raised).toBe(2);
+  });
+
+  /** The import, with `during` run once while the model is asked: what else happens to the vault that night. */
+  const meanwhile = (during: () => Promise<unknown>): FlashClient => {
+    let ran = false;
+    return {
+      model: client.model,
+      async complete(request) {
+        if (!ran) {
+          ran = true;
+          await during();
+        }
+        return client.complete(request);
+      },
+    };
+  };
+
+  it("a verified fact the night changes stays; keeping the night's answer in Review writes it on the page", async () => {
+    await ensureVault();
+    const fact = claim("acme-sales/terms/net", "Acme Widgets Ltd pays suppliers within 30 days.", { status: "verified", verified: { at: "2026-05-01T00:00:00.000Z", by: "owner" } });
+    const terms = (text: string) => pageText({ title: "Terms", claims: [{ ...fact, text }] }, "Acme terms.\n");
+    await vaultOperation("seed: terms", (tx) => tx.write("concepts/terms.md", terms(fact.text)));
+    const night = meanwhile(() => vaultOperation("night: terms", (tx) => tx.write("concepts/terms.md", terms("Acme Widgets Ltd pays suppliers within 45 days.")), { vault: worktreePath(vaultDir()) }));
+    expect(await runNightly("manual", deps({ client: night, settings: importOnly() }))).toMatchObject({ status: "merged", summary: { putBack: [{ path: "concepts/terms.md", reason: "verified" }], reviewItems: { raised: 1 } } });
+    expect(page("concepts/terms.md")).toBe(terms(fact.text));
+    const [item] = waiting("verified-touch");
+    expect(item).toMatchObject({ claimId: fact.id, candidates: [{ text: fact.text }, { text: "Acme Widgets Ltd pays suppliers within 45 days." }] });
+    await resolveReviewItem(item.id, { action: "pick", candidate: 1 }, { by: "owner" });
+    expect(page("concepts/terms.md")).toMatch(/within 45 days/);
+  });
+
+  it("a put-back that breaks another page puts that one back too, and the ids only it retired are active again", async () => {
+    await ensureVault();
+    await seedLong();
+    const moved = claim("acme-sales/terms/net", "Acme Widgets Ltd pays suppliers within 30 days.");
+    const [long, terms, index] = [page(LONG), page("concepts/terms.md"), page("index.md")];
+    const night = meanwhile(async () => {
+      const wt = worktreePath(vaultDir());
+      // The night's version of the long page retires its claim; its version of Terms, too long now, gives its own to a new page.
+      await vaultOperation("night: retire", (tx) => tx.write(LONG, pageText({ type: "entity", title: "Long", retiredClaimIds: ["acme-sales/long/fact"] }, `A long page.\n\n${"Acme widgets. ".repeat(260)}\n`)), { vault: wt });
+      await vaultOperation("night: move", async (tx) => {
+        await tx.write("concepts/terms.md", pageText({ title: "Terms" }, `Acme terms.\n\n${"Acme terms. ".repeat(1100)}\n`));
+        await tx.write("concepts/payment.md", pageText({ title: "Payment", claims: [moved] }, "Acme payment terms.\n"));
+      }, { vault: wt });
+      // By day, on main, something else was retired: that stands.
+      recordRetired(vaultDir(), [{ id: "acme-sales/gone/by-day", page: "concepts/gone.md" }]);
+    });
+    const run = await runNightly("manual", deps({ client: night, settings: importOnly() }));
+    expect(run).toMatchObject({ status: "merged" });
+    expect((run!.summary as unknown as NightlySummary).putBack).toEqual([
+      { path: "concepts/terms.md", reason: "lint", rule: "page-too-long" },
+      { path: LONG, reason: "lint", rule: "atomic-too-long" },
+      { path: "concepts/payment.md", reason: "lint", rule: "claim-id-collision" },
+    ]);
+    expect([page(LONG), page("concepts/terms.md")]).toEqual([long, terms]);
+    expect(fs.existsSync(path.join(vaultDir(), "concepts", "payment.md"))).toBe(false);
+    expect(page("index.md").startsWith(index.trimEnd())).toBe(true);
+    expect(page("concepts/acme-pricing.md")).toMatch(/10 EUR/);
+
+    expect(readRetiredLedger(vaultDir())).toEqual(["acme-sales/gone/by-day"]);
+    const report = lintVault(await readVaultSnapshot(), { ledgerRetired: readRetiredLedger(vaultDir()) });
+    expect(report.findings.filter((f) => f.blocksCommit)).toEqual([]);
+    await vaultOperation("edit: long page", (tx) => tx.write(LONG, long.replace("title: Long", "title: Longer")));
+  });
+
+  it("an answer a person settled on main while the night ran raises nothing about the branch's older copy", async () => {
+    await ensureVault();
+    const terms = (extra: object) => pageText({ title: "Terms", ...extra }, "Acme terms.\n");
+    await vaultOperation("seed: terms", (tx) => tx.write("concepts/terms.md", terms({ claims: [claim("acme-sales/terms/net")] })));
+    const night = meanwhile(() => vaultOperation("verify: by day", (tx) => tx.write("concepts/terms.md", terms({ retiredClaimIds: ["acme-sales/terms/net"] }))));
+    expect(await runNightly("manual", deps({ client: night, settings: importOnly() }))).toMatchObject({ status: "merged", summary: { putBack: [], reviewItems: { raised: 0 } } });
+    expect(waiting("lint")).toEqual([]);
+    expect(page("concepts/terms.md")).toBe(terms({ retiredClaimIds: ["acme-sales/terms/net"] }));
+    expect(readRetiredLedger(vaultDir())).toEqual(["acme-sales/terms/net"]);
+  });
+
+  it("a merged result that breaks a blocking rule still stops the night: main as it was, the branch kept, Merge once it is settled", async () => {
+    await ensureVault();
+    await seedLong();
+    const long = page(LONG);
+    // By day a page lands on main with the very claim id the night gives its new page.
+    const id = makeClaimId("acme-sales", slugify("Acme pricing", 48), slugify("The blue widget costs 10 EUR per unit.", 48));
+    const s = importOnly();
+    const night = meanwhile(() => vaultOperation("ingest: by day", (tx) => tx.write("concepts/by-day.md", pageText({ title: "By day", claims: [claim(id, "The blue widget costs 11 EUR per unit.")] }))));
+    const run = await runNightly("manual", deps({ client: night, settings: { ...s, summaries: { ...s.summaries, enabled: true } } }));
+    expect(run).toMatchObject({ status: "held", branch: "dream/2026-05-20" });
+    const summary = run!.summary as unknown as NightlySummary;
+    expect(summary).toMatchObject({ held: ["merge"], merged: false, putBack: [{ path: LONG, rule: "atomic-too-long" }] });
+    expect(summary.notes.join(" ")).toMatch(/The night was not merged: the merged result breaks a rule \(claim-id-collision/);
+    expect((await headCommit(vaultDir()))!.subject).toBe("ingest: by day");
+    expect((await git(vaultDir(), ["status", "--porcelain"])).stdout.trim()).toBe("");
+    expect(fs.existsSync(path.join(vaultDir(), "concepts", "acme-pricing.md"))).toBe(false);
+    expect(await branches()).toEqual(["dream/2026-05-20", "main"]);
+    expect(fs.existsSync(worktreePath(vaultDir()))).toBe(false);
+
+    await expect(mergeHeldNight("dream/2026-05-20")).rejects.toMatchObject({ code: "open_items" });
+    for (const item of waiting("lint")) await resolveReviewItem(item.id, { action: "dismiss" }, { by: "owner" });
+    await expect(mergeHeldNight("dream/2026-05-20")).rejects.toMatchObject({ code: "not_merged" });
+    await vaultOperation("delete: concepts/by-day.md", (tx) => tx.remove("concepts/by-day.md"));
+    const merged = await mergeHeldNight("dream/2026-05-20");
+    expect(merged.changed).toContain("concepts/acme-pricing.md");
+    expect(page(LONG)).toBe(long);
+    expect(await branches()).toEqual(["main"]);
+    expect(listNightlyRuns()[0]).toMatchObject({ status: "merged" });
+    await expect(mergeHeldNight("dream/2026-05-20")).rejects.toBeInstanceOf(HeldNightError);
   });
 
   it("a night whose judge failed is not the full comparison: the next night judges its pairs and raises the item", async () => {

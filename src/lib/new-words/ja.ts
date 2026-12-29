@@ -588,7 +588,7 @@ export const ja: Record<string, string> = {
   "primeRadiant.home.needsHelp": "二つの文書の内容が食い違っています。どちらが正しいかは、あなたにしかわかりません。",
   "primeRadiant.home.seeThem": "見てみる",
   "primeRadiant.home.held": "昨夜の変更があなたの判断を待っています",
-  "primeRadiant.home.heldHelp": "あなたが確認した内容に関わるため、保留になっています。",
+  "primeRadiant.home.heldHelp": "自動では取り込めなかったため、保留になっています。",
   "primeRadiant.home.seeNight": "昨夜の内容を見る",
   "primeRadiant.home.new": "新しいこと",
   "primeRadiant.home.allPages": "すべてのページを見る",

@@ -588,7 +588,7 @@ export const sv: Record<string, string> = {
   "primeRadiant.home.needsHelp": "Två dokument säger olika saker och bara du vet vad som stämmer.",
   "primeRadiant.home.seeThem": "Ta en titt",
   "primeRadiant.home.held": "Nattens ändringar väntar på ditt besked",
-  "primeRadiant.home.heldHelp": "De rör något som du har bekräftat, så de lades åt sidan.",
+  "primeRadiant.home.heldHelp": "De kunde inte tas in av sig själva, så de lades åt sidan.",
   "primeRadiant.home.seeNight": "Se natten",
   "primeRadiant.home.new": "Vad som är nytt",
   "primeRadiant.home.allPages": "Se alla sidor",

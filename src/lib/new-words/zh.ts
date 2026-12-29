@@ -588,7 +588,7 @@ export const zh: Record<string, string> = {
   "primeRadiant.home.needsHelp": "两份文档的说法不同，只有你知道哪个是对的。",
   "primeRadiant.home.seeThem": "看一看",
   "primeRadiant.home.held": "昨晚的更改等待你的决定",
-  "primeRadiant.home.heldHelp": "它们涉及你确认过的内容，所以先放在一边。",
+  "primeRadiant.home.heldHelp": "它们无法自动并入，所以先放在一边。",
   "primeRadiant.home.seeNight": "查看昨晚的情况",
   "primeRadiant.home.new": "最新内容",
   "primeRadiant.home.allPages": "查看所有页面",

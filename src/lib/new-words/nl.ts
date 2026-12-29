@@ -588,7 +588,7 @@ export const nl: Record<string, string> = {
   "primeRadiant.home.needsHelp": "Twee documenten zeggen iets anders en alleen jij weet wat klopt.",
   "primeRadiant.home.seeThem": "Even kijken",
   "primeRadiant.home.held": "De wijzigingen van vannacht wachten op jouw oordeel",
-  "primeRadiant.home.heldHelp": "Ze raken iets wat je hebt bevestigd, dus zijn ze apart gehouden.",
+  "primeRadiant.home.heldHelp": "Ze konden niet vanzelf worden overgenomen, dus zijn ze apart gehouden.",
   "primeRadiant.home.seeNight": "Bekijk de nacht",
   "primeRadiant.home.new": "Wat er nieuw is",
   "primeRadiant.home.allPages": "Alle pagina's bekijken",
