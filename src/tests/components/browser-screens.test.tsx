@@ -237,6 +237,8 @@ describe("a box with a second screen", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { findByTestId, findAllByTestId, queryByTestId, getByTestId } = render(<BrowserApp />);
     const picker = await findByTestId("browser-screen-picker");
+    // The main picture first: one still loading at the switch is dropped, and there would never be two.
+    await waitFor(() => expect(MockRFB.instances).toHaveLength(1));
     fireEvent.change(picker, { target: { value: "demo" } });
     await waitFor(() => expect(MockRFB.instances).toHaveLength(2));
     expect(queryByTestId("browser-close")).toBeNull();
@@ -256,6 +258,7 @@ describe("a box with a second screen", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { findByTestId } = render(<BrowserApp />);
     const picker = await findByTestId("browser-screen-picker") as HTMLSelectElement;
+    await waitFor(() => expect(MockRFB.instances).toHaveLength(1));
     fireEvent.change(picker, { target: { value: "demo" } });
     await waitFor(() => expect(MockRFB.instances).toHaveLength(2));
     // The list still names it (a stale read) but the tabs route no longer does.
@@ -272,6 +275,7 @@ describe("a box with a second screen", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { findByTestId, queryByTestId } = render(<BrowserApp />);
     const picker = await findByTestId("browser-screen-picker") as HTMLSelectElement;
+    await waitFor(() => expect(MockRFB.instances).toHaveLength(1));
     fireEvent.change(picker, { target: { value: "demo" } });
     await waitFor(() => expect(MockRFB.instances).toHaveLength(2));
 
