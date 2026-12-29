@@ -415,6 +415,8 @@ interface RunPayload {
   directory: string;
   projectId: string | null;
   source: string;
+  /** Set on a run a coding team started; absent from an older server. */
+  team?: { id: string } | null;
   status: CodingRunStatus;
   /** A QUEUED run's place: since when, and its 1-based position in line. Absent from an older server. */
   queued?: { at: number; position?: number; round?: boolean } | null;
@@ -1065,7 +1067,7 @@ function describeRun(run: RunPayload, tail: number): string {
       + (run.source === "agent" ? " If they ask you to press Resume yourself, coding_agent_resume does it — with `message` to tell the run what it missed." : "")
       // The other way on, where there is one: only a run that gave up on its checks can be accepted.
       + (run.acceptance?.state !== "failed" ? ""
-        : ` Or it can be accepted as it is: Accept as it is on that page${run.source === "agent" ? ", or coding_agent_resume with accept true when you checked the work yourself (say what you checked in `message`)" : ""}.`),
+        : ` Or it can be accepted as it is: Accept as it is on that page${run.source === "agent" && !run.team ? ", or coding_agent_resume with accept true when you checked the work yourself (say what you checked in `message`)" : ""}.`),
     );
   } else if (run.status === "failed" && run.failureKind === "harness_not_ready") {
     // The device, not the task. Said first so the two advice branches below

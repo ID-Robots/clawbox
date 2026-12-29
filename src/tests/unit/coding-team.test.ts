@@ -6463,9 +6463,31 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
       expect(String(ofTask("worker", "t1")[1].task)).toContain("A previous attempt was rejected: Acceptance checks failed (c2):\n- c2: index.html has a <title> — index.html has no <title>");
       expect(done.tasks[0]).toMatchObject({ attempts: 2, review: { verdict: "accepted", notes: "Its acceptance checks passed: 3 passed. The team's final review checks the merged result." } });
       expect(done.tasks[0].acceptance).toMatchObject({ state: "passed", rounds: 2, fixRounds: 1 });
+      // The second look is told what the first one failed (TASK-4087).
+      expect(String(c1.task)).not.toContain("This is not the first look");
+      expect(String(ofTask("reviewer", "t1")[1].task)).toContain("- c2: index.html has a <title> — it said: index.html has no <title>");
       // t2 holds no list: the rule, as today, and no checker.
       expect(done.tasks[1].review?.notes).toBe("Accepted by rule; the team's final review checks the merged result.");
       expect(done.finalReview).toMatchObject({ verdict: "accepted" });
+    });
+
+    it("names a given file apart to the checker when it is no longer what the worker was handed (TASK-4087)", async () => {
+      const given = await givenFile();
+      const kept = path.join(path.dirname(given.path), "kept.md");
+      fs.writeFileSync(kept, "as it was");
+      const start = runner.startRun.getMockImplementation()!;
+      runner.startRun.mockImplementation(async (input: Record<string, unknown>) => {
+        const run = await start(input);
+        if (roleOf(input) === "worker") fs.writeFileSync(given.path, "another reference");
+        return run;
+      });
+      outcomes = [{ summary: CHECKED_PLAN({ parallelism: 1, review: "final", rationale: "" }) }, { summary: "index", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+      reviews = [answer(null, [["pass", "ok"], ["pass", "ok"], ["pass", "ok"]])];
+      const board = await team.startTeam({ goal: "g", directory: "site", source: "owner", inputs: [given.path, kept] });
+      expect((await finished(board.id)).status).toBe("done");
+      const task = String(ofTask("reviewer", "t1")[0].task);
+      expect(task).toContain("The run was given these files: kept.md.");
+      expect(task).toContain("Also in your $CLAWBOX_RUN_INPUTS_DIR: brief.md, changed or put there after");
     });
 
     it("starts a local worker's checker on the box's own engine, never the reviewer role's provider (round 6)", async () => {

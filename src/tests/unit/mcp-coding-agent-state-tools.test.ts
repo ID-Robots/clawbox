@@ -292,6 +292,18 @@ describe("coding_agent_resume", () => {
       expect(early.error).toMatchObject({ code: "CONFLICT", message: expect.stringContaining("This run is still at work.") });
     });
 
+    it("a run that gave up on its checks is offered to the assistant only when it could accept it: never a team's", async () => {
+      const status = async (more: object) => {
+        apiGet.mockResolvedValue({ run: { ...RUN, status: "gave_up", acceptance: { ...CHECKED, state: "failed" }, ...more } });
+        const out = await harness().call("coding_agent_status", { run_id: RUN.id });
+        if (out.isError) throw new Error(out.error.message);
+        expect(out.text).toContain("Or it can be accepted as it is: Accept as it is on that page");
+        return out.text;
+      };
+      expect(await status({})).toContain("or coding_agent_resume with accept true");
+      expect(await status({ team: { id: "team-abcd1234", role: "worker", taskId: "t1" } })).not.toContain("accept true");
+    });
+
     it("an accepted run's status says by whom, why, and which check failed", async () => {
       apiGet.mockResolvedValue({ run: { ...RUN, acceptance: { ...CHECKED, state: "accepted", accepted: { by: "assistant", reason: "I called it: 200", at: 6 } } } });
       const out = await harness().call("coding_agent_status", { run_id: RUN.id });

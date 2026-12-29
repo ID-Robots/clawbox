@@ -84,6 +84,7 @@ import {
   isInputRefusalCode,
   inputsRoot,
   listRunInputs,
+  inputChanged,
   runInputDigest,
   sharedInputsDir,
   readInputPaths,
@@ -15202,8 +15203,7 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
   const recorded = origin.inputs?.files ?? [];
   const since = listRunInputs(origin.id).map((f) => f.name).filter((name) => !recorded.some((f) => f.name === name));
   for (const f of recorded) {
-    const now = f.sha256 ? await runInputDigest(origin.id, f) : null;
-    if (now !== null && now !== f.sha256) since.push(f.name);
+    if (await inputChanged(path.join(runInputsDir(origin.id), f.name), f)) since.push(f.name);
   }
   const given = [...new Set([...recorded.map((f) => f.name), ...since])];
   try {

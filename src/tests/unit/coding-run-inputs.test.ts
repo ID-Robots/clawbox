@@ -18,6 +18,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "child_process";
+import { createHash } from "crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -110,6 +111,25 @@ describe("a handed-over file as it is now (TASK-4087)", () => {
     fs.rmSync(at);
     execFileSync("mkfifo", [at]);
     expect(await now()).toBe("");
+  });
+
+  it("has the digest of the whole of it, however long, and is told from another by it — by its size alone on a record without one", async () => {
+    const src = generated("long.bin");
+    const long = Buffer.alloc(200_000, "ab");
+    fs.writeFileSync(src, long);
+    const { dir, staged: [file] } = await lib.stageRunInputs(RUN_ID, [src]);
+    const at = path.join(dir, "long.bin");
+    const sha256 = createHash("sha256").update(long).digest("hex");
+    expect(await lib.runInputDigest(RUN_ID, file)).toBe(sha256);
+    const changed = async () => [await lib.inputChanged(at, { ...file, sha256 }), await lib.inputChanged(at, file)];
+    expect(await changed()).toEqual([false, false]);
+    long[199_999] = 0;
+    fs.writeFileSync(at, long);
+    expect(await changed()).toEqual([true, false]);
+    fs.appendFileSync(at, "more");
+    expect(await changed()).toEqual([true, true]);
+    fs.rmSync(at);
+    expect(await changed()).toEqual([false, false]);
   });
 
   it("is not listed under a name with a line break in it", async () => {
