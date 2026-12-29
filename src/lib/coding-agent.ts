@@ -15202,7 +15202,7 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
   const recorded = origin.inputs?.files ?? [];
   const since = listRunInputs(origin.id).map((f) => f.name).filter((name) => !recorded.some((f) => f.name === name));
   for (const f of recorded) {
-    const now = f.sha256 ? await runInputDigest(origin.id, f.name) : null;
+    const now = f.sha256 ? await runInputDigest(origin.id, f) : null;
     if (now !== null && now !== f.sha256) since.push(f.name);
   }
   const given = [...new Set([...recorded.map((f) => f.name), ...since])];
@@ -19507,7 +19507,7 @@ async function stageInputs(run: CodingRun, named: unknown): Promise<void> {
     run.inputs = {
       dir: result.dir,
       shared: sharedInputsDir(),
-      files: await Promise.all(result.staged.map(async (f) => ({ ...f, sha256: (await runInputDigest(run.id, f.name)) ?? undefined }))),
+      files: await Promise.all(result.staged.map(async (f) => ({ ...f, sha256: (await runInputDigest(run.id, f)) || undefined }))),
       // The NAME only: the record is drawn on a page and answered by a route,
       // and the absolute path of a file the box refused to copy says more about
       // the box's layout than the owner needs to read.

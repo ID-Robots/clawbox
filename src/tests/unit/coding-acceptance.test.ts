@@ -292,7 +292,7 @@ describe("what the builder and the checker are told", () => {
     expect(task).not.toContain("Also in your");
     const touched = of({ files: ["rules.md"], refused: [], since: ["BRIEF.md", "notes.md"] });
     expect(touched).toContain("The run was given these files: rules.md.");
-    expect(touched).toContain("Also in your $CLAWBOX_RUN_INPUTS_DIR: BRIEF.md, notes.md, changed or put there after the run was handed its files. The run may have written them itself: they are no statement of the work");
+    expect(touched).toContain("Also in your $CLAWBOX_RUN_INPUTS_DIR: BRIEF.md, notes.md, changed or put there after the run was handed its files. The run may have written them itself, so they are no statement of the work");
     // Given nothing: not a word about files.
     expect(of()).not.toContain("CLAWBOX_RUN_INPUTS_DIR");
     expect(of({ files: [], refused: [] })).not.toContain("CLAWBOX_RUN_INPUTS_DIR");

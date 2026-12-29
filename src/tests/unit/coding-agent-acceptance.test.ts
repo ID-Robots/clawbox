@@ -1485,14 +1485,16 @@ describe("the files the run was given (TASK-4087)", () => {
     fs.mkdirSync(shared, { recursive: true });
     fs.writeFileSync(path.join(shared, "BRIEF.md"), "the whole brief");
     fs.writeFileSync(path.join(shared, "rules.md"), "the rules");
+    fs.writeFileSync(path.join(shared, "pipe.md"), "more rules");
     checkerAnswers(1, { c1: "pass", c2: "pass" });
-    builderDoes(1, 'echo "less" > "$CLAWBOX_RUN_INPUTS_DIR/BRIEF.md"; echo "done" > "$CLAWBOX_RUN_INPUTS_DIR/notes.md"\n');
-    const started = await lib.startRun({ task: "build", projectId: "site", source: "agent", acceptance: GIVEN, inputs: ["BRIEF.md", "rules.md"].map((f) => path.join(shared, f)) });
-    await settledForGood(started.id);
+    // A pipe in a file's place: opening it would never return, and the check would never start.
+    builderDoes(1, 'rm "$CLAWBOX_RUN_INPUTS_DIR/pipe.md"; mkfifo "$CLAWBOX_RUN_INPUTS_DIR/pipe.md"; echo "less" > "$CLAWBOX_RUN_INPUTS_DIR/BRIEF.md"; echo "done" > "$CLAWBOX_RUN_INPUTS_DIR/notes.md"\n');
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "agent", acceptance: GIVEN, inputs: ["BRIEF.md", "rules.md", "pipe.md"].map((f) => path.join(shared, f)) });
+    expect((await settledForGood(started.id)).acceptance?.state).toBe("passed");
 
     const [first] = checkerTurns();
     expect(first.stdin).toContain("The run was given these files: rules.md.");
-    expect(first.stdin).toContain("Also in your $CLAWBOX_RUN_INPUTS_DIR: notes.md, BRIEF.md, changed or put there after the run was handed its files.");
+    expect(first.stdin).toContain("Also in your $CLAWBOX_RUN_INPUTS_DIR: notes.md, BRIEF.md, pipe.md, changed or put there after the run was handed its files.");
   });
 });
 

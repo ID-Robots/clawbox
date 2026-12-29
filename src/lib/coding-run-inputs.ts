@@ -371,10 +371,17 @@ export async function stageRunInputs(runId: string, paths: readonly string[]): P
   return { dir, staged, refused };
 }
 
-/** The digest of one file in a run's inputs folder as it is now, or null when it cannot be read. */
-export async function runInputDigest(runId: string, name: string): Promise<string | null> {
+/**
+ * The digest of one handed-over file as it is now: null when it is gone, "" when
+ * it is no longer a plain file of the size that was handed over. That one is
+ * never opened: a pipe put in its place would block, a link could lead anywhere.
+ */
+export async function runInputDigest(runId: string, file: Pick<RunInputFile, "name" | "bytes">): Promise<string | null> {
   try {
-    return createHash("sha256").update(await fsp.readFile(path.join(runInputsDir(runId), name))).digest("hex");
+    const at = path.join(runInputsDir(runId), file.name);
+    const stat = await fsp.lstat(at);
+    if (!stat.isFile() || stat.size !== file.bytes) return "";
+    return createHash("sha256").update(await fsp.readFile(at)).digest("hex");
   } catch {
     return null;
   }
