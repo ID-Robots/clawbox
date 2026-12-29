@@ -197,12 +197,12 @@ describe("assistant_message, a single run's sibling tool (TASK-3449)", () => {
     return h;
   }
 
-  it("says in plain words that a run with no chat to tell put it in the owner's decision inbox", async () => {
+  it("says in plain words that a report the assistant could not be given was put in the owner's decision inbox", async () => {
     apiPost.mockResolvedValueOnce({ sent: true, delivered: "inbox", left: 7 });
     const out = await soloTools().call("assistant_message", { kind: "question", text: "Merge into beta or keep a draft?" });
     expect(out.isError).toBe(false);
     if (!out.isError) {
-      expect(out.text).toMatch(/^This run has no chat to tell, so it was put in the owner's decision inbox instead\. Keep working on what does not depend on the answer/);
+      expect(out.text).toMatch(/^The assistant could not be reached, so it was put in the owner's decision inbox instead\. Keep working on what does not depend on the answer/);
       expect(out.text).toContain("(7 messages to the assistant left in this run.)");
     }
   });
@@ -218,7 +218,7 @@ describe("assistant_message, a single run's sibling tool (TASK-3449)", () => {
     apiPost.mockResolvedValueOnce({ sent: true, delivered: "inbox", left: 6 });
     const out = await soloTools().call("assistant_message", { kind: "blocker", text: "No test runner in the project." });
     expect(out.isError).toBe(false);
-    if (!out.isError) expect(out.text).toMatch(/^This run has no chat to tell, so it was put in the owner's decision inbox instead\. Keep working on what does not depend on the answer; the answer comes to you as a message/);
+    if (!out.isError) expect(out.text).toMatch(/^The assistant could not be reached, so it was put in the owner's decision inbox instead\. Keep working on what does not depend on the answer; the answer comes to you as a message/);
   });
 });
 

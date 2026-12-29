@@ -1,9 +1,10 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useCall, type CallHost, type UseCallOptions } from "@/hooks/useCall";
+import { useCall, type CallHost, type EngineNow, type UseCallOptions } from "@/hooks/useCall";
 import { HarnessError } from "@/lib/harness/transport";
-import { LIVE_GOODBYE_LEAD_MS } from "@/lib/call/engine-openclaw-live";
-import { CALL_CONNECT_TIMEOUT_MS, CALL_GOODBYE_MS, CALL_MAX_MS, CALL_SETTLE_MS } from "@/lib/call/call-state";
+import { createOpenclawLiveEngine, LIVE_GOODBYE_LEAD_MS } from "@/lib/call/engine-openclaw-live";
+import { CallError } from "@/lib/call/engine";
+import { CALL_CONNECT_TIMEOUT_MS, CALL_GOODBYE_MS, CALL_LIVE_AGAIN_MS, CALL_LIVE_GIVE_UP_MS, CALL_MAX_MS, CALL_SETTLE_MS } from "@/lib/call/call-state";
 import { CALL_TONES } from "@/lib/call/tones";
 import type { EndedCall } from "@/lib/call/ended-call";
 import { FakeGatewaySocket, FakeMic, FakePeer, fakeTalkGateway } from "@/tests/helpers/fake-call";
@@ -27,12 +28,13 @@ const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync
 
 function setup(overrides: Partial<UseCallOptions> = {}) {
   const socket = new FakeGatewaySocket();
+  let current = socket;
   const gateway = fakeTalkGateway();
   const ended: EndedCall[] = [];
   let sessionKey = "agent:main:main";
   const host: CallHost = {
     sessionKey: () => sessionKey,
-    socket: () => socket as unknown as WebSocket,
+    socket: () => current as unknown as WebSocket,
     request: gateway.request,
     sendTurn: vi.fn(),
     onEnded: (call) => ended.push(call),
@@ -42,7 +44,9 @@ function setup(overrides: Partial<UseCallOptions> = {}) {
   return {
     ...hook, socket, gateway, ended, options, host,
     openTab: (key: string) => { sessionKey = key; },
-    press: async () => { act(() => hook.result.current.start()); await settle(); },
+    /** The chat has connected again, on a socket of its own. */
+    reconnect: () => (current = new FakeGatewaySocket()),
+    press: async (about?: string) => { act(() => hook.result.current.start(about)); await settle(); },
   };
 }
 
@@ -305,6 +309,14 @@ describe("a call that is up", () => {
     expect(rig.result.current.state).toMatchObject({ phase: "ended", endReason: "hangup" });
   });
 
+  it.each([["hangUp", "hangup"], ["hangUpIn", "cleared"]] as const)("%s tells the engine %s: only a conversation that is going takes its open requests along", async (how, reason) => {
+    const stop = vi.fn(async () => {});
+    const rig = setup({ engine: "simple", createEngine: () => ({ id: "simple", fullDuplex: false, start: async () => {}, setMuted() {}, interrupt() {}, outputLevel: () => 0, stop }) });
+    await rig.press();
+    act(() => rig.result.current[how]("agent:main:main"));
+    expect(stop.mock.calls).toEqual([[reason]]);
+  });
+
   it("leaves a card with how long it was and what was said, and is idle again after 1.5 s", async () => {
     const rig = setup();
     await rig.press();
@@ -333,18 +345,209 @@ describe("a call that is up", () => {
   });
 });
 
+// TASK-4079.
+describe("on Automatic, a live call that does not connect", () => {
+  /** The real live engine, and a simple one that listens at once. */
+  function rig(now: Partial<EngineNow> = {}) {
+    const simpleInstead = vi.fn();
+    const createEngine: UseCallOptions["createEngine"] = (id, { gateway, voice }) => (id === "openclaw-live"
+      ? createOpenclawLiveEngine({ gateway: gateway!, voice })
+      : { id: "simple", fullDuplex: false, start: async () => {}, setMuted() {}, interrupt() {}, outputLevel: () => 0, stop: async () => {} });
+    const base = setup({ createEngine });
+    const answer: EngineNow = { engine: "openclaw-live", voice: "cove", automatic: { simple: true }, ...now };
+    base.rerender({ ...base.options, host: { ...base.host, engineNow: async () => answer, simpleInstead } });
+    const opened = () => base.gateway.of("talk.client.create").length;
+    const leftOpen = () => opened() - base.gateway.of("talk.client.close").length;
+    return { ...base, simpleInstead, opened, leftOpen };
+  }
+  const refused = (status: number, said = "") => () => new Response(said, { status });
+
+  it("is tried again every second, and used once it connects: one microphone, one session left open", async () => {
+    answerOffer = refused(502);
+    const call = rig();
+    await call.press();
+    expect(call.result.current.state.phase).toBe("connecting");
+    await pass(1_000);
+    expect([call.opened(), call.leftOpen()]).toEqual([2, 0]);
+    answerOffer = () => new Response("v=0 answer", { status: 201 });
+    await pass(1_000);
+    expect(call.result.current.state.phase).toBe("listening");
+    expect(call.result.current.engine).toBe("openclaw-live");
+    expect([call.opened(), call.leftOpen()]).toEqual([3, 1]);
+    expect(peers.map((peer) => peer.closed)).toEqual([true, true, false]);
+    expect(mics).toHaveLength(1);
+    expect(liveTracks()).toHaveLength(1);
+    // Up, it is a call like any other: nothing of the tries before may end it or outlive it.
+    await pass(CALL_CONNECT_TIMEOUT_MS);
+    expect(call.result.current.state.phase).toBe("listening");
+    expect(call.simpleInstead).not.toHaveBeenCalled();
+    act(() => call.result.current.hangUp());
+    await settle();
+    expect(liveTracks()).toHaveLength(0);
+    expect(call.leftOpen()).toBe(0);
+  });
+
+  it("answered on the assistant's ring: what it rang about goes along with every try, and with the simple call after them", async () => {
+    const start = vi.fn(async ({ opening }: { opening?: string }) => { void opening; });
+    const rung = setup({ createEngine: (id) => ({
+      id, fullDuplex: false, setMuted() {}, interrupt() {}, outputLevel: () => 0, stop: async () => {},
+      start: async (options) => { await start(options); if (id === "openclaw-live") throw new CallError("network", "offer 502"); },
+    }) });
+    rung.host.engineNow = async () => ({ engine: "openclaw-live", voice: "cove", automatic: { simple: true } });
+    act(() => rung.result.current.start("the backup failed"));
+    await pass(CALL_LIVE_AGAIN_MS);
+    expect(rung.result.current.state.phase).toBe("listening");
+    expect(rung.result.current.engine).toBe("simple");
+    expect(rung.result.current.about).toBe("the backup failed");
+    expect(start.mock.calls.length).toBeGreaterThan(2);
+    expect(start.mock.calls.every(([options]) => options.opening === "the backup failed")).toBe(true);
+  });
+
+  it("becomes a simple call ten seconds after the press, with the reason told and no live session left", async () => {
+    answerOffer = refused(502);
+    const call = rig();
+    await call.press();
+    await pass(CALL_LIVE_AGAIN_MS - 1);
+    expect(call.result.current.state.phase).toBe("connecting");
+    await pass(1);
+    expect(call.result.current.state.phase).toBe("listening");
+    expect(call.result.current.engine).toBe("simple");
+    expect(call.leftOpen()).toBe(0);
+    expect(liveTracks()).toHaveLength(1);
+    expect(call.simpleInstead.mock.calls).toEqual([["connection", "offer 502"]]);
+  });
+
+  it("is given up at fifteen seconds when nothing answers, in time for the simple call", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const call = rig();
+    await call.press();
+    await pass(CALL_LIVE_GIVE_UP_MS - 1);
+    expect(call.result.current.state.phase).toBe("connecting");
+    await pass(1);
+    expect(call.result.current.state.phase).toBe("listening");
+    expect(call.result.current.engine).toBe("simple");
+    expect(call.leftOpen()).toBe(0);
+  });
+
+  it("fails as before where there is no simple call to fall back to", async () => {
+    answerOffer = refused(502);
+    const call = rig({ automatic: { simple: false } });
+    await call.press();
+    await pass(CALL_LIVE_AGAIN_MS);
+    expect(call.result.current.failure).toMatchObject({ code: "network", detail: "offer 502" });
+    expect(liveTracks()).toHaveLength(0);
+  });
+
+  it("goes on when the gateway's line drops while it connects, on the chat's new one", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const call = rig();
+    await call.press();
+    act(() => call.socket.lose());
+    expect(call.result.current.state.phase).toBe("connecting");
+    await settle();
+    const second = call.reconnect();
+    vi.stubGlobal("fetch", vi.fn(async () => answerOffer()));
+    await pass(1_000);
+    expect(call.result.current.state.phase).toBe("listening");
+    expect(call.result.current.engine).toBe("openclaw-live");
+    act(() => second.lose());
+    expect(call.result.current.failure?.code).toBe("network");
+    expect(liveTracks()).toHaveLength(0);
+  });
+
+  it.each<[string, () => Response, Partial<EngineNow>, string]>([
+    ["an engine chosen by name", refused(502), { automatic: undefined }, "network"],
+    ["a refused sign-in", refused(403, "ChatGPT authentication failed"), {}, "auth_failed"],
+    ["a used-up limit", refused(429), {}, "busy"],
+    ["whatever the provider refused: the gateway has one answer for it all", refused(502, "OpenAI GPT-Live transport failed"), {}, "network"],
+    ["live calls switched off on another page", refused(409, '{"code":"engine_off"}'), {}, "no_engine"],
+  ])("ends at once for %s", async (_why, answer, now, code) => {
+    answerOffer = answer;
+    const call = rig(now);
+    await call.press();
+    expect(call.result.current.failure?.code).toBe(code);
+    expect(liveTracks()).toHaveLength(0);
+    await pass(CALL_CONNECT_TIMEOUT_MS);
+    expect(call.opened()).toBe(1);
+  });
+
+  it.each<[string, string, string, boolean?]>([
+    ["not now", "Gateway request entry is closed: code=UNAVAILABLE", "connecting", true],
+    ["a limit, whatever it says of trying again", "rate limit exceeded for talk.client.create; retry after 40s", "error", true],
+    ["a sign-in the gateway cannot use", "The selected ChatGPT OAuth profile is missing its account id", "error"],
+    ["a gateway that is still starting", "talk.client.create unavailable during gateway startup", "connecting", true],
+    ["a gateway that is stopping", "Error: Realtime voice session closed", "connecting"],
+    ["a gateway that has not read the sign-in yet", 'Error: Realtime voice provider "openai" is not configured', "connecting"],
+    ["a line that is not back yet", "Not connected", "connecting"],
+  ])("goes by what the gateway says to the call itself: %s", async (_why, said, phase, retryable) => {
+    const call = rig();
+    call.gateway.request.mockRejectedValueOnce(Object.assign(new Error(said), { retryable }));
+    await call.press();
+    expect(call.result.current.state.phase).toBe(phase);
+    expect(liveTracks()).toHaveLength(phase === "error" ? 0 : 1);
+    await pass(1_000);
+    expect(call.opened()).toBe(phase === "error" ? 0 : 1);
+  });
+
+  it("ends at once when the gateway says so before the offer is answered", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    const call = rig();
+    await call.press();
+    const say = (type: string, message?: string) => call.socket.frame("talk.event", { voiceSessionId: "vs-1", talkEvent: { type, payload: { message } } });
+    act(() => { say("session.error", "OpenAI GPT-Live transport failed"); say("session.closed"); });
+    expect(liveTracks()).toHaveLength(0);
+    expect(call.result.current.failure?.code).toBe("network");
+    await pass(CALL_CONNECT_TIMEOUT_MS);
+    expect([call.opened(), call.leftOpen()]).toEqual([1, 0]);
+  });
+
+  it("hung up between two tries: no call, microphone or session comes after it", async () => {
+    answerOffer = refused(502);
+    const call = rig();
+    await call.press();
+    await pass(1_500);
+    act(() => call.result.current.hangUp());
+    expect(liveTracks()).toHaveLength(0);
+    answerOffer = () => new Response("v=0 answer", { status: 201 });
+    await pass(CALL_CONNECT_TIMEOUT_MS);
+    expect([call.opened(), call.leftOpen()]).toEqual([2, 0]);
+    expect(peers.every((peer) => peer.closed)).toBe(true);
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(call.ended).toHaveLength(0);
+    expect(call.result.current.state.phase).toBe("idle");
+  });
+
+  it("hung up while a second try waits for the gateway: the session it then gets is given back", async () => {
+    answerOffer = refused(502);
+    const call = rig();
+    await call.press();
+    let answer!: (value: unknown) => void;
+    call.gateway.request.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    await pass(1_000);
+    act(() => call.result.current.hangUp());
+    expect(liveTracks()).toHaveLength(0);
+    answer({ voiceSessionId: "vs-late", clientSecret: "ek_late" });
+    await pass(CALL_CONNECT_TIMEOUT_MS);
+    expect(call.gateway.of("talk.client.close").at(-1)).toMatchObject({ voiceSessionId: "vs-late" });
+    expect(peers).toHaveLength(1);
+    expect(call.result.current.state.phase).toBe("idle");
+  });
+});
+
 describe("two calls in one conversation, one after the other", () => {
   /** Calls whose engine is only the way to say something, and a box that answers when told to. */
-  function rig() {
+  function rig(conversations?: (string | null)[]) {
     const say: CallHost["sendTurn"][] = [];
-    const box: ((answer: { voice: "cove"; clears: number }) => void)[] = [];
+    const box: ((answer: { voice: "cove"; clears?: number } | null) => void)[] = [];
     const sendTurn = vi.fn<CallHost["sendTurn"]>();
     const createEngine: UseCallOptions["createEngine"] = (_id, parts) => {
       say.push(parts.host.sendTurn);
       return { id: "simple", fullDuplex: false, start: async () => {}, setMuted() {}, interrupt() {}, outputLevel: () => 0, stop: async () => {} };
     };
+    /** What the gateway says, one answer after the other; past them, none ever comes. */
+    const conversationNow = () => (conversations?.length ? Promise.resolve(conversations.shift()) : new Promise<string>(() => {}));
     const base = setup({ engine: "simple", createEngine });
-    base.rerender({ ...base.options, host: { ...base.host, sendTurn, engineNow: () => new Promise((resolve) => { box.push(resolve); }) } });
+    base.rerender({ ...base.options, host: { ...base.host, sendTurn, engineNow: () => new Promise((resolve) => { box.push(resolve); }), ...(conversations ? { conversationNow } : {}) } });
     return { ...base, say, box, sendTurn };
   }
   const turn = { text: "hello", idempotencyKey: "k", sessionKey: "agent:main:main" };
@@ -384,6 +587,68 @@ describe("two calls in one conversation, one after the other", () => {
     sendTurn.mockResolvedValue({ acknowledged: false, text: "" });
     await say[0](turn);
     expect(sendTurn).toHaveBeenCalledWith(expect.objectContaining({ clears: 1 }));
+  });
+
+  it("what the first still had to send goes out after hanging up, but never once its conversation was cleared", async () => {
+    const { result, press, say, box, sendTurn } = rig();
+    sendTurn.mockResolvedValue({ acknowledged: false, text: "" });
+    await press();
+    box[0]({ voice: "cove", clears: 0 });
+    await settle();
+    act(() => result.current.hangUp());
+    act(() => result.current.hangUpIn("agent:main:other"));
+    await say[0](turn);
+    expect(sendTurn).toHaveBeenCalledTimes(1);
+    act(() => result.current.hangUpIn("agent:main:main"));
+    await expect(say[0](turn)).rejects.toMatchObject({ code: "cleared" });
+    expect(sendTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["the same conversation", ["s r1", "s r1", "s r1"], true],
+    ["one its own turn began", ["", "s r1", "s r1"], true],
+    ["one that was reset, by whichever window", ["s r1", "s r1", "s r2"], false],
+    ["one the gateway did not name", ["s r1", null, "s r1"], false],
+    ["one it does not name now", ["s r1", "s r1", null], false],
+  ])("on OpenClaw what goes out after hanging up asks first which conversation it is: %s", async (_what, answers, goes) => {
+    const { result, press, say, box, sendTurn } = rig(answers);
+    sendTurn.mockResolvedValue({ acknowledged: true });
+    await press();
+    box[0]({ voice: "cove" });
+    await settle();
+    await say[0](turn);
+    act(() => result.current.hangUp());
+    const late = say[0](turn);
+    if (goes) await late;
+    else await expect(late).rejects.toMatchObject({ code: "cleared" });
+    expect(sendTurn).toHaveBeenCalledTimes(goes ? 2 : 1);
+  });
+
+  it("a gateway that never names the conversation holds up no call and no turn in it", async () => {
+    const { result, press, say, box, sendTurn } = rig([]);
+    sendTurn.mockResolvedValue({ acknowledged: true });
+    await press();
+    box[0]({ voice: "cove" });
+    await settle();
+    expect(result.current.state.phase).toBe("listening");
+    await say[0](turn);
+    expect(sendTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[string, { voice: "cove" } | null]>([
+    ["nothing at all", null],
+    ["what the button knew, on Automatic", { voice: "cove" }],
+  ])("nothing goes out after hanging up when the box had not said which conversation it was: %s", async (_known, answer) => {
+    const { result, press, say, box, sendTurn } = rig();
+    sendTurn.mockResolvedValue({ acknowledged: false, text: "" });
+    await press();
+    box[0](answer);
+    await settle();
+    await say[0](turn);
+    expect(sendTurn).toHaveBeenCalledTimes(1);
+    act(() => result.current.hangUp());
+    await expect(say[0](turn)).rejects.toMatchObject({ code: "cleared" });
+    expect(sendTurn).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -677,5 +942,64 @@ describe("asked to end the call", () => {
     act(() => rig.box.end());
     expect(liveTracks()).toHaveLength(0);
     expect(rig.box.over).toHaveBeenCalledTimes(1);
+  });
+
+  describe("through ClawBox AI, which sends what is said in pieces", () => {
+    const piece = (role: "input" | "output", delta: string, start_ms: number) =>
+      act(() => peers[0].event({ type: `session.${role}_transcript.delta`, delta, start_ms, end_ms: start_ms + 200 }));
+    async function called(about?: string) {
+      vi.stubGlobal("fetch", vi.fn(async (path: string) => path.endsWith("/start")
+        ? Response.json({ id: "lc_1", sdp: "v=0 answer" }, { status: 201 })
+        : Response.json({ live: null })));
+      const rig = lined();
+      rig.rerender({ ...rig.options, engine: "clawbox-ai-live" });
+      await rig.press(about);
+      expect(rig.result.current.state.phase).toBe("listening");
+      return { ...rig, asked: () => { let ends: boolean | undefined; act(() => { ends = rig.box.end(); }); return ends; } };
+    }
+
+    it("by the owner's own words, after the voice's goodbye", async () => {
+      const rig = await called();
+      piece("input", "Close the", 1000);
+      piece("input", " call, please.", 1300);
+      await pass(1_100);
+      expect(mics[0].tracks[0].enabled).toBe(false);
+      peers[0].level = 0.2;
+      await pass(900);
+      expect(rig.result.current.state.phase).toBe("speaking");
+      peers[0].level = 0;
+      await pass(600);
+      expect(liveTracks()).toHaveLength(0);
+      expect(rig.result.current.state).toMatchObject({ phase: "ended", endReason: "hangup" });
+      expect(rig.host.sendTurn).not.toHaveBeenCalled();
+    });
+
+    it("not by an assistant that takes a goodbye for a request; by the owner's answer to it", async () => {
+      const rig = await called();
+      piece("input", "OK, Mum, bye-bye.", 1000);
+      await pass(1_100);
+      expect(rig.asked()).toBe(false);
+      piece("output", "Shall I end the call?", 4000);
+      piece("input", "Yes, bye.", 7000);
+      expect(rig.asked()).toBe(true);
+      await pass(CALL_GOODBYE_MS + 100);
+      expect(rig.result.current.state.phase).toBe("ended");
+    });
+
+    it("answered on the assistant's ring: its first turn says what the ring was about, the next one does not", async () => {
+      const rig = await called("The backup has failed twice.");
+      expect(rig.result.current.about).toBe("The backup has failed twice.");
+      const ask = async (id: string, words: string, at: number) => {
+        piece("input", words, at);
+        act(() => peers[0].event({ type: "session.delegation.created", delegation: { id, target: "client" } }));
+        await pass(1_000);
+      };
+      await ask("d1", "What did you just call me about?", 1000);
+      await ask("d2", "And how much space is left on the disk?", 9000);
+      expect(vi.mocked(rig.host.sendTurn).mock.calls.map(([turn]) => [turn.text, turn.rangAbout])).toEqual([
+        ["What did you just call me about?", "The backup has failed twice."],
+        ["And how much space is left on the disk?", undefined],
+      ]);
+    });
   });
 });

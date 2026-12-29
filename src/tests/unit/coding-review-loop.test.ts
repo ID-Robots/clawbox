@@ -325,7 +325,7 @@ describe("the review loop's watcher", () => {
         stop: { source: "finish_step", rounds: 2, max: 2, openPoint: "The build step failed: tsc exited 2." },
       });
       expect(run?.progress.join("\n")).toContain("Fix round 1 of 2 (finish step)");
-      expect(run?.progress.join("\n")).toContain("Stopped at the fix-round cap (2 of 2): waiting for the owner");
+      expect(run?.progress.join("\n")).toContain("Stopped at the fix-round cap (2 of 2): waiting for help");
       // Asked again, it stays stopped and counts nothing more.
       expect((await lib.recordFixRound(RUN_ID, { source: "checker", openPoint: "x" })).action).toBe("stop");
       expect(lib.getRun(RUN_ID)?.fixRounds?.used).toBe(2);

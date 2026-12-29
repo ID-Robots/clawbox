@@ -7,8 +7,8 @@ import { CALL_LIVE_MODEL, CALL_LIVE_PROVIDER, type CallEngineId, type CallErrorC
  */
 
 /** What the owner chose in Settings → Voice. */
-export type CallEnginePreference = "auto" | "openclaw-live" | "simple";
-export const CALL_ENGINE_PREFERENCES: readonly CallEnginePreference[] = ["auto", "openclaw-live", "simple"];
+export type CallEnginePreference = "auto" | "openclaw-live" | "clawbox-ai-live" | "simple";
+export const CALL_ENGINE_PREFERENCES: readonly CallEnginePreference[] = ["auto", "openclaw-live", "clawbox-ai-live", "simple"];
 export function isCallEnginePreference(value: unknown): value is CallEnginePreference {
   return typeof value === "string" && (CALL_ENGINE_PREFERENCES as readonly string[]).includes(value);
 }
@@ -20,9 +20,30 @@ export function isCallEnginePreference(value: unknown): value is CallEnginePrefe
  */
 export type CallLiveState = "ready" | "no_chatgpt" | "unavailable" | "pending";
 
+/** What the ClawBox AI service says about live calls on this box's plan. */
+export interface ClawboxAiLive {
+  /** A call can start now. */
+  available: boolean;
+  /** Why not; null while one can. */
+  reason: CallErrorCode | null;
+  /** When some of the plan's used time comes back, ISO; null when nothing does. */
+  resetsAt: string | null;
+  /** What is left of the plan's time, and of the time prepaid credits cover after it. */
+  planSeconds: number;
+  creditSeconds: number;
+  /** The longest a call placed now could last. */
+  nextCallSeconds: number;
+  /** The call this box has open there. `capped`: it ends for its length, not for want of minutes. */
+  call: { id: string; secondsLeft: number; capped: boolean } | null;
+}
+
 export interface CallFacts {
   preference: CallEnginePreference;
   live: CallLiveState;
+  /** Absent where the service has no live calls or did not say; null while it is being asked. */
+  clawboxAi?: Pick<ClawboxAiLive, "available" | "reason"> | null;
+  /** False on a box that is not signed in to ClawBox AI. */
+  linked?: boolean;
   /** The chat's microphone works on this box: there is something to transcribe with. */
   canTranscribe: boolean;
   /** The box can speak a reply: a voice of its own, or ClawBox AI's. */
@@ -32,13 +53,17 @@ export interface CallFacts {
 export interface CallPick {
   engine: CallEngineId | null;
   /** Why there is none; null while the answer is still on its way. */
-  reason: Extract<CallErrorCode, "no_engine" | "chatgpt_required"> | null;
+  reason: CallErrorCode | null;
 }
 
 export function pickCallEngine(facts: CallFacts): CallPick {
   const simple = facts.canTranscribe && facts.canSpeak;
   if (facts.preference === "simple") {
     return simple ? { engine: "simple", reason: null } : { engine: null, reason: "no_engine" };
+  }
+  if (facts.preference === "clawbox-ai-live") {
+    if (facts.clawboxAi?.available) return { engine: "clawbox-ai-live", reason: null };
+    return { engine: null, reason: facts.clawboxAi === null ? null : facts.clawboxAi?.reason ?? (facts.linked === false ? "clawai_sign_in" : "try_later") };
   }
   if (facts.live === "ready") return { engine: "openclaw-live", reason: null };
   // Not decided on a gateway that is still warming up: a call offered now
@@ -48,7 +73,9 @@ export function pickCallEngine(facts: CallFacts): CallPick {
     // The owner's own choice is never swapped for another engine in silence.
     return { engine: null, reason: "chatgpt_required" };
   }
-  // `clawbox-ai-live` has its place here one day; until it exists it is never offered.
+  if (facts.clawboxAi?.available) return { engine: "clawbox-ai-live", reason: null };
+  // A service still being asked holds up no call there is without it.
+  if (facts.clawboxAi === null && !simple) return { engine: null, reason: null };
   return simple ? { engine: "simple", reason: null } : { engine: null, reason: "no_engine" };
 }
 
@@ -66,6 +93,17 @@ export function liveStateFromCatalog(catalog: unknown): Extract<CallLiveState, "
   return models.includes(CALL_LIVE_MODEL) ? "ready" : "no_chatgpt";
 }
 
+/** Why Automatic cannot place a live call although this box supports them. The words go into the server's log as they are. */
+export const CALL_LIVE_MISSING = [
+  "no_chatgpt", "cloud_ai_locked", "gateway_refused", // for good, until something here changes
+  "gateway_pending", "gateway_unreachable", "gateway_unavailable", "sign_in_loading", // may be over in a moment
+  "no_answer", "connection", // seen by the page alone: the box did not say, or the live call did not connect
+] as const;
+export type CallLiveMissing = (typeof CALL_LIVE_MISSING)[number];
+/** Worth asking the box again in a moment. */
+export const liveMayReturn = (missing: CallLiveMissing | undefined): boolean =>
+  missing !== undefined && missing !== "no_chatgpt" && missing !== "cloud_ai_locked" && missing !== "gateway_refused";
+
 /** The answer of `GET /setup-api/call/readiness`. */
 export interface CallReadiness {
   engine: CallEngineId | null;
@@ -76,8 +114,14 @@ export interface CallReadiness {
   voice: CallVoice;
   /** What each engine could do right now, for the choice in Settings. */
   available: { "openclaw-live": boolean; simple: boolean };
-  /** Whether live calls can exist here at all: OpenClaw only. */
+  /** Whether live calls through ChatGPT can exist here at all: OpenClaw only. */
   liveSupported: boolean;
+  /** Under the local-only lock: calls are simple ones, whatever the choice. */
+  locked?: boolean;
+  /** Live calls through ClawBox AI, on a box whose service has them; null while it is being asked. */
+  clawboxAi?: ClawboxAiLive | null;
+  /** Automatic only, and only while live calls are supported here and not ready. */
+  liveMissing?: CallLiveMissing;
   /** The assistant's own name, or null when it has none. */
   assistantName: string | null;
   /** Hermes: how often the conversation has been cleared (`transcriptClears`), for the turns of a call placed now. */

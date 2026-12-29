@@ -38,6 +38,9 @@ const runner = vi.hoisted(() => ({
   isCodingAgentEnabled: vi.fn(),
   queueRunMessage: vi.fn(),
   noteTeamMessageSent: vi.fn(),
+  noteAssistantAsked: vi.fn(),
+  noteAssistantTold: vi.fn(),
+  askOwnerUndelivered: vi.fn(),
   teamRoleModelMap: vi.fn(),
 }));
 vi.mock("@/lib/coding-agent", async (importOriginal) => {
@@ -60,7 +63,9 @@ vi.mock("@/lib/coding-team-worktree", async (importOriginal) => {
 });
 // The notices, mocked: the finish notice is coding-agent-notify.test.ts's to
 // test, and a real one would reach the owner's own Telegram from a test.
+const tellHermesDesktop = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/coding-agent-notify", () => ({
+  tellHermesDesktop,
   announceCodingAgent: vi.fn(async () => undefined),
   announceCodingTeam: vi.fn(async () => undefined),
   announceAnthropicLimit: vi.fn(async () => undefined),
@@ -201,7 +206,7 @@ describe("the three ways a message goes", () => {
     const { id, planner } = await startTeam();
     const sent = await team.sendTeamMessage({ teamId: id, fromRunId: planner, role: "planner", to: "owner_agent", text: "Stripe or PayPal?" });
     expect(gateway.gatewayWsChatSendMain).toHaveBeenCalledWith(
-      `[Coding team ${id} · planner ${planner}] Stripe or PayPal?`,
+      expect.stringMatching(new RegExp(`^\\[Coding team ${id} · planner ${planner}\\] Stripe or PayPal\\?\n\n`)),
       { idempotencyKey: expect.any(String), timeoutMs: team.OWNER_AGENT_TIMEOUT_MS },
     );
     expect(sent).toMatchObject({ to: "owner_agent", delivered: true, sessionKey: "agent:main:main" });
@@ -211,28 +216,35 @@ describe("the three ways a message goes", () => {
 });
 
 describe("when the box cannot hand it on", () => {
-  it("answers UNSUPPORTED on Hermes, records it as undelivered, and raises no alert", async () => {
+  it("goes to the desktop's conversation on Hermes, and the owner is asked when that turn did not arrive (TASK-4088)", async () => {
     harness.getActiveHarness.mockResolvedValue("hermes");
     const { id, planner } = await startTeam();
-    const err = await refusal(team.sendTeamMessage({ teamId: id, fromRunId: planner, role: "planner", to: "owner_agent", text: "Stripe or PayPal?" }));
-    expect(err.code).toBe("UNSUPPORTED");
+    await expect(team.sendTeamMessage({ teamId: id, fromRunId: planner, role: "planner", to: "owner_agent", text: "Stripe or PayPal?" })).resolves.toMatchObject({ delivered: true });
     expect(gateway.gatewayWsChatSendMain).not.toHaveBeenCalled();
-    expect(messagesOf(id).at(-1)?.payload).toMatchObject({ to: "owner_agent", delivered: false, code: "UNSUPPORTED" });
-    expect(team.getTeam(id)!.alerts).toBe(0);
-    expect(runner.noteTeamMessageSent).not.toHaveBeenCalled();
+    expect(messagesOf(id).at(-1)?.payload).toEqual({ from: planner, to: "owner_agent", text: "Stripe or PayPal?" });
+    expect(runner.noteAssistantAsked).toHaveBeenCalledWith(planner, "Stripe or PayPal?", false);
+    expect(runner.askOwnerUndelivered).not.toHaveBeenCalled();
+    const ended = (tellHermesDesktop.mock.calls[0] as unknown as [string, string, (arrived: boolean) => void])[2];
+    ended(true);
+    expect(runner.noteAssistantTold).toHaveBeenCalledWith(planner, "Stripe or PayPal?");
+    expect(runner.askOwnerUndelivered).not.toHaveBeenCalled();
+    ended(false);
+    expect(runner.askOwnerUndelivered).toHaveBeenCalledWith(planner, "Stripe or PayPal?");
   });
 
-  it("answers NO_SESSION, never a silent drop, when there is no gateway session to post into", async () => {
+  it("asks the owner when there is no gateway session to post into: one inbox entry, recorded as undelivered (TASK-4088)", async () => {
+    const { listDecisions } = await import("@/lib/coding-decisions");
     const { GatewayWsUnavailableError, GatewayRpcError } = await import("@/lib/openclaw-gateway-ws");
     gateway.gatewayWsChatSendMain.mockRejectedValueOnce(new GatewayWsUnavailableError("connect ECONNREFUSED"));
     const { id, planner } = await startTeam();
-    const err = await refusal(team.sendTeamMessage({ teamId: id, fromRunId: planner, role: "planner", to: "owner_agent", text: "Which database?" }));
-    expect(err.code).toBe("NO_SESSION");
-    expect(err.message).toMatch(/not delivered/);
+    await expect(team.sendTeamMessage({ teamId: id, fromRunId: planner, role: "planner", to: "owner_agent", text: "Which database?" })).resolves.toMatchObject({ delivered: false });
     expect(messagesOf(id).at(-1)?.payload).toMatchObject({ delivered: false, code: "NO_SESSION" });
+    expect(listDecisions()).toEqual([expect.objectContaining({ reason: "teamQuestion", runId: planner, ask: "Which database?" })]);
 
     gateway.gatewayWsChatSendMain.mockRejectedValueOnce(new GatewayRpcError("session is busy", "BUSY"));
-    expect((await refusal(team.sendTeamMessage({ teamId: id, fromRunId: planner, role: "planner", to: "owner_agent", text: "Which database?" }))).code).toBe("NOT_DELIVERED");
+    await expect(team.sendTeamMessage({ teamId: id, fromRunId: planner, role: "planner", to: "owner_agent", text: "Which port?" })).resolves.toMatchObject({ delivered: false });
+    expect(listDecisions()).toHaveLength(2);
+    expect(runner.noteAssistantAsked).not.toHaveBeenCalled();
     expect(team.getTeam(id)!.alerts).toBe(0);
   });
 });

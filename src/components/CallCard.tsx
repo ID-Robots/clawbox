@@ -6,6 +6,7 @@ import {
   CallAbout,
   CallCrab,
   CallCrabButton,
+  CallLastMinute,
   CallMotion,
   CallRoundButton,
   CallTimer,
@@ -16,6 +17,7 @@ import {
   ShrinkIcon,
   useCallFailureText,
   useCallStatus,
+  useCallTimeLeft,
   type CallViewProps,
 } from "@/components/CallParts";
 import { isCallLive } from "@/lib/call/call-state";
@@ -105,9 +107,10 @@ export default function CallCard(props: CallViewProps) {
 function Card({ call, name }: CallViewProps) {
   const tr = useTr();
   const status = useCallStatus(call);
+  const timeLeft = useCallTimeLeft(call);
   const errorText = useCallFailureText(call);
   const { state } = call;
-  const { ref, onPointerDown, place } = useDraggable(`${state.phase} ${state.minimised}`);
+  const { ref, onPointerDown, place } = useDraggable(`${state.phase} ${state.minimised} ${timeLeft !== null}`);
   const live = isCallLive(state.phase);
 
   const shell: React.CSSProperties = {
@@ -133,6 +136,7 @@ function Card({ call, name }: CallViewProps) {
       <div ref={ref} onPointerDown={onPointerDown} role="region" aria-label={label} data-testid="call-pill"
         style={{ ...shell, display: "flex", alignItems: "center", gap: 10, padding: "6px 8px 6px 10px", borderRadius: 999, maxWidth: 340 }}>
         <CallMotion />
+        <CallLastMinute call={call} />
         <CallCrab call={call} size={30} />
         <span style={{ fontSize: 13, fontWeight: 600, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{name}</span>
         <CallTimer state={state} style={{ fontSize: 13, color: "rgba(255,255,255,0.85)" }} />
@@ -151,12 +155,14 @@ function Card({ call, name }: CallViewProps) {
     <div ref={ref} onPointerDown={onPointerDown} role="region" aria-label={label} data-testid="call-card" data-phase={state.phase}
       style={{ ...shell, width: WIDTH, borderRadius: 20, padding: 16, boxSizing: "border-box" }}>
       <CallMotion />
+      <CallLastMinute call={call} />
       <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
         <CallCrabButton call={call} name={name} size={64} />
         <div style={{ minWidth: 0, flex: 1 }}>
           <div style={{ fontSize: 15, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", paddingRight: 28 }}>{name}</div>
           {state.phase !== "idle" && <CallTimer state={state} style={{ display: "block", fontSize: 22, fontWeight: 500, lineHeight: 1.3 }} />}
           <div role="status" data-testid="call-status" style={{ fontSize: 13, color: "rgba(255,255,255,0.8)", minHeight: 18 }}>{status}</div>
+          {timeLeft && <div data-testid="call-time-left" style={{ fontSize: 12.5, color: "rgba(255,255,255,0.65)" }}>{timeLeft}</div>}
         </div>
         {live ? (
           <button type="button" onClick={() => call.setMinimised(true)} aria-label={tr("call.minimise", "Minimise")} title={tr("call.minimise", "Minimise")} className="call-focus" data-testid="call-minimise" style={{ ...SMALL_BUTTON, position: "absolute", top: 10, right: 10 }}>

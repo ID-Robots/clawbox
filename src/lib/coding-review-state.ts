@@ -19,6 +19,7 @@
  */
 import type { ReviewDecisionReason } from "@/lib/coding-decision-state";
 import { DEFAULT_FIX_ROUNDS, fixCapDetail, MAX_FIX_ROUNDS, MIN_FIX_ROUNDS } from "./coding-fix-rounds";
+import { NOTHING_TO_FIX_ASK } from "./coding-help-rounds";
 
 /** How often a waiting review round re-reads GitHub, when nothing overrides it. */
 export const DEFAULT_REVIEW_POLL_MS = 180_000;
@@ -1122,6 +1123,8 @@ export function buildReviewFeedback(input: {
   reviewBots?: readonly string[];
   /** The user who gave this round in the decision inbox, when it was not the owner. */
   givenBy?: string | null;
+  /** What the assistant said as it gave the round past the fix-round cap (TASK-4088). */
+  guidance?: string | null;
 }): string {
   const lines: string[] = [];
   lines.push(
@@ -1155,6 +1158,10 @@ export function buildReviewFeedback(input: {
     // re-armed it itself would merge over the findings it was handed.
     + " Leave its auto-merge alone too (no `gh pr merge --auto`): the device turns it back on once nothing is outstanding.",
   );
+
+  if (input.guidance) {
+    lines.push("", "## What your assistant says about it", input.guidance, "", NOTHING_TO_FIX_ASK);
+  }
 
   if (input.conflicting) {
     lines.push(

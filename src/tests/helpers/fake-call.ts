@@ -34,6 +34,7 @@ export class FakeGatewaySocket extends EventTarget {
 
 export class FakePeer {
   connectionState = "new";
+  iceGatheringState = "complete";
   onconnectionstatechange: (() => void) | null = null;
   ontrack: ((event: { streams: MediaStream[]; track: unknown }) => void) | null = null;
   channel: { onopen: (() => void) | null; onmessage: ((event: { data: string }) => void) | null; onclose: (() => void) | null; close: () => void; closed: boolean } | null = null;
