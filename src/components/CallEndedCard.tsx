@@ -11,9 +11,10 @@ import { CLAWBOX_CRAB_DATA_URI } from "@/lib/clawbox-crab-inline";
 import { useTr } from "@/lib/i18n-floor";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
 
-/** An engine's name on the card and in Settings. The reserved engine never gets this far. */
-export const CALL_ENGINE_NAMES: Record<Exclude<CallEngineId, "clawbox-ai-live">, readonly [key: string, english: string]> = {
+/** An engine's name on the card and in Settings. */
+export const CALL_ENGINE_NAMES: Record<CallEngineId, readonly [key: string, english: string]> = {
   "openclaw-live": ["call.engine.live", "Live call (GPT-Live)"],
+  "clawbox-ai-live": ["call.engine.clawboxAi", "Live call (ClawBox AI)"],
   simple: ["call.engine.simple", "Simple call"],
 };
 
@@ -84,7 +85,7 @@ export default function CallEndedCard({ call, name, loadTranscript }: {
   }, [open, call, loadTranscript]);
 
   const title = tr("call.endedTitle", "Call ended · {duration}", { duration: formatRecordingClock(call.durationMs) });
-  const engine = call.engine === "clawbox-ai-live" ? "" : tr(...CALL_ENGINE_NAMES[call.engine]);
+  const engine = tr(...CALL_ENGINE_NAMES[call.engine]);
   const summary = callSummary(call.lines);
   return (
     <>
