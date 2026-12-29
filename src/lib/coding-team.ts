@@ -4016,6 +4016,8 @@ async function reviewIn(
         : localChecker
           ? { machine: null, note: null, release: () => {} }
           : await sendToMachine(board, "reviewer", await placeTeamRun(board, "reviewer", task), checkout);
+    // Before the stop is looked at: the review's words read the given files (TASK-4087).
+    const text = resumeOf ? reviewerNudge(checks.length > 0) : await review();
     // Stopped — or its task held or reopened (`holdDependents`) — while the
     // checkout was sent: a run not started yet has no id they could stop, so
     // nothing starts, and the checkout goes back.
@@ -4028,9 +4030,9 @@ async function reviewIn(
     const machine = placed.machine ? { machine: placed.machine } : {};
     try {
       const run = await startRun(resumeOf
-        ? { task: reviewerNudge(checks.length > 0), resumeRunId: resumeOf, source, team: role, ...readOnly, extraBrief: brief, effort: board.effort, ...machine, ...givenFiles(board) }
+        ? { task: text, resumeRunId: resumeOf, source, team: role, ...readOnly, extraBrief: brief, effort: board.effort, ...machine, ...givenFiles(board) }
         : {
-          task: await review(),
+          task: text,
           projectId: shell ? null : board.projectId,
           directory: shell?.folder ?? board.directory,
           source,

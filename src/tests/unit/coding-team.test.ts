@@ -6491,6 +6491,19 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
       expect(runner.givenSince).toHaveBeenCalledWith("run-00000002", [{ name: "brief.md", at: given.path }, { name: "kept.md", at: kept }]);
     });
 
+    it("starts no checker on a team stopped while its given files are compared (TASK-4087)", async () => {
+      let boardId = "";
+      runner.givenSince.mockImplementation(async () => {
+        team.stopTeam(boardId);
+        return { files: [], refused: [], since: [] };
+      });
+      outcomes = [{ summary: CHECKED_PLAN({ parallelism: 1, review: "final", rationale: "" }) }, { summary: "index", filesTouched: ["index.html"] }];
+      ({ id: boardId } = await team.startTeam({ goal: "g", directory: "site", source: "owner" }));
+      expect((await finished(boardId)).status).toBe("stopped");
+      expect(runner.givenSince).toHaveBeenCalledTimes(1);
+      expect(starts.map(roleOf)).toEqual(["planner", "worker"]);
+    });
+
     it("starts a local worker's checker on the box's own engine, never the reviewer role's provider (round 6)", async () => {
       const start = runner.startRun.getMockImplementation()!;
       // The owner put the team's workers on the box's own engine.
