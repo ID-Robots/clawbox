@@ -133,6 +133,21 @@ describe("Settings → Connections", () => {
     expect(card("microsoft").queryByText("ABCD-EFGH")).toBeNull();
   });
 
+  it("looks again only once the last look was answered, for the box counts from there", async () => {
+    answers["/setup-api/microsoft/connect"] = { ...NOTHING, state: "waiting", code: CODE };
+    const usual = vi.mocked(fetch).getMockImplementation()!;
+    const looks: (() => void)[] = [];
+    vi.mocked(fetch).mockImplementation((input, init) => (String(input) === "/setup-api/microsoft/connect/poll"
+      ? new Promise((resolve) => { looks.push(() => resolve({ ok: true, status: 200, json: () => Promise.resolve({ ...NOTHING, state: "waiting", code: CODE }) } as Response)); })
+      : usual(input, init)));
+    await openPage();
+    await waitFor(() => expect(looks).toHaveLength(1));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 150)));
+    expect(looks).toHaveLength(1);
+    looks[0]();
+    await waitFor(() => expect(looks).toHaveLength(2));
+  });
+
   it("says it plainly when the organisation wants an administrator first", async () => {
     answers["/setup-api/microsoft/connect"] = { ...NOTHING, state: "waiting", code: CODE };
     answers["/setup-api/microsoft/connect/poll"] = { ...NOTHING, problem: "admin_needed" };

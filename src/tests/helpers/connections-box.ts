@@ -17,7 +17,7 @@ import type { Connected } from "../../../mcp/lib/context";
 
 const SESSION_SECRET = "test-session-secret-0123456789abcdef";
 const BEARER = "test-assistant-bearer-0123456789abcdef0123456789abcdef";
-const ALICE = { username: "alice", createdAt: "2026-09-27T10:00:00.000Z", sv: "a1b2c3d4e5f60718" };
+export const ALICE = { username: "alice", createdAt: "2026-09-27T10:00:00.000Z", sv: "a1b2c3d4e5f60718" };
 export const ORIGIN = "http://127.0.0.1";
 /** Every token and secret of these tests starts like this. */
 export const SECRET = "hush-";

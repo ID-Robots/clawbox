@@ -66,8 +66,12 @@ export default function ServiceConnectPanel({ service }: { service: Service }) {
   const everyMs = status?.code?.everyMs ?? LOOK_MS;
   useEffect(() => {
     if (!waiting) return;
-    const timer = setInterval(() => { void ask(service === "microsoft" ? "poll" : undefined); }, everyMs);
-    return () => clearInterval(timer);
+    let over = false;
+    let timer: ReturnType<typeof setTimeout>;
+    // Counted from the last answer, as the box counts for Microsoft: a look that comes sooner is one it does not pass on.
+    const next = () => { timer = setTimeout(() => { void ask(service === "microsoft" ? "poll" : undefined).finally(() => { if (!over) next(); }); }, everyMs); };
+    next();
+    return () => { over = true; clearTimeout(timer); };
   }, [waiting, everyMs, ask, service]);
 
   async function press(what: "start" | "disconnect") {

@@ -8,7 +8,7 @@ import fs from "fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { hermesUserMainKey } from "@/lib/chat-scope";
-import { connectionsBox, SECRET, type Asked, type ConnectionsBox } from "@/tests/helpers/connections-box";
+import { ALICE, connectionsBox, SECRET, type Asked, type ConnectionsBox } from "@/tests/helpers/connections-box";
 
 vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
 
@@ -214,6 +214,14 @@ describe("keeping the sign-in", () => {
     expect((await box.ask(disconnect, "owner", {})).body.state).toBe("none");
     expect(box.files("microsoft")).toEqual([]);
   });
+
+  it("takes away what a write left that the power went out on, and nothing of the other service", async () => {
+    await connect();
+    for (const name of ["microsoft-connect.json", "microsoft-connect-state.json", "slack-connect.json"]) fs.writeFileSync(box.file(`${name}.0123456789ab.tmp`), `${SECRET}refresh-0`);
+    await box.ask(disconnect, "owner", {});
+    expect(box.files("microsoft")).toEqual([]);
+    expect(box.files("slack")).toEqual(["slack-connect.json.0123456789ab.tmp"]);
+  });
 });
 
 describe("only the owner", () => {
@@ -240,6 +248,17 @@ describe("only the owner", () => {
     }
     for (const by of ["owner", "alice", "nobody"] as const) expect(await box.ask(assistant, by, { action: "mail_search" })).toMatchObject({ status: 403, body: { code: "assistant_only" } });
     expect(box.asked).toHaveLength(before);
+  });
+
+  it("takes a run that names nobody for the owner's on an organisation box alone", async () => {
+    await connect();
+    box.answers.set("/v1.0/me/messages", () => ({ value: [] }));
+    const nobody = ["", box.named("agent:main:cron:nightly")];
+    const statuses = (conversations: string[]) => Promise.all(conversations.map(async (one) => (await use("mail_search", {}, one)).status));
+    expect(await statuses(nobody)).toEqual([403, 403]);
+    box.people([ALICE], { org_mode: true });
+    expect(await statuses(nobody)).toEqual([200, 200]);
+    expect(await statuses([box.named("agent:main:clawbox-user-alice")])).toEqual([403]);
   });
 
   it("goes by who is talking on Hermes, and needs nothing on a box with one person", async () => {

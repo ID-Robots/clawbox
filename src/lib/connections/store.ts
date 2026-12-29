@@ -104,10 +104,13 @@ export async function statusOf(service: Service, configured: boolean, waiting: (
   return out ? { ...base, state: "waiting", ...out } : { ...base, state: signIn ? "expired" : "none" };
 }
 
-/** Everything kept of a service is gone after this, a sign-in under way included. */
+/** Everything kept of a service is gone after this, a sign-in under way included, and what a write left that the power went out on. */
 export async function forgetSignIn(service: Service): Promise<void> {
   await fs.rm(pendingPath(service), { force: true });
   await fs.rm(signInPath(service), { force: true });
+  for (const name of await fs.readdir(DATA_DIR)) {
+    if (name.startsWith(`${service}-connect`) && name.endsWith(".tmp")) await fs.rm(untraced(path.join(DATA_DIR, name)), { force: true });
+  }
 }
 
 // One sign-in, renewal or disconnect of a service at a time, whichever route
