@@ -577,7 +577,8 @@ function rowsAfter(run: GraphRun, runs: readonly GraphRun[]): { part: RunPart; r
     if (own === "reviewing" || own === "queued") return real(r, before + i + 1, own);
     // Another one after it: that one was asked to look at the fix, as long as there was a fix for each.
     if (i < checkers.length - 1) return real(r, before + i + 1, (a?.fixRounds ?? 0) >= checkers.length - 1 ? "rejected" : own ?? "done");
-    const verdict: AgentState | undefined = a?.state === "passed" ? "accepted" : a?.state === "failed" || a?.state === "fixing" ? "rejected" : a?.state === "checking" && !r.status ? "reviewing" : undefined;
+    // Accepted as it is, the run is finished; its checker still said no.
+    const verdict: AgentState | undefined = a?.state === "passed" ? "accepted" : a?.state === "failed" || a?.state === "fixing" || a?.state === "accepted" ? "rejected" : a?.state === "checking" && !r.status ? "reviewing" : undefined;
     return real(r, before + i + 1, verdict ?? own ?? "done");
   });
   // Waiting its turn or paused, it is still the one that comes.

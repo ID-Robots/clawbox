@@ -67,8 +67,8 @@ function runReady(run: Run, now: number): boolean {
   // Without a number none was opened: "blocked" is also a run whose checks failed, or that committed nothing.
   if (run.pr?.number && run.pr.phase !== "failed") return true;
   if (run.status !== "completed") return false;
-  // On its branch and not in the project; else in it, and past the checks it had to pass.
-  return run.worktree?.result?.kind === "unmerged" || run.acceptance?.state === "passed" || run.finishSteps?.verdict === "passed";
+  // On its branch and not in the project; else in it, and past the checks it had to pass — or taken as it is, which merges nothing (TASK-4087).
+  return run.worktree?.result?.kind === "unmerged" || run.acceptance?.state === "passed" || run.acceptance?.state === "accepted" || run.finishSteps?.verdict === "passed";
 }
 function teamReady(team: TeamView, now: number): boolean {
   if (isTeamActive(team.status) || team.status === "queued" || now - (team.updatedAt ?? team.createdAt) >= REVIEW_MS || team.pr?.phase === "merged") return false;

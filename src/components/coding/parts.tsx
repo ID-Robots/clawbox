@@ -33,11 +33,13 @@ const TEAM_TONES: Partial<Record<TeamView["status"], Tone>> = { planning: "busy"
 /** The catalogue key of a run's status word: `gave_up` is camelCased there. */
 export const statusKey = (status: CodingRunStatus) => (status === "gave_up" ? "codingAgent.statusGaveUp" : `codingAgent.status${status.charAt(0).toUpperCase()}${status.slice(1)}`);
 
-export function RunStatus({ run, testId }: { run: Pick<Run, "status" | "queued">; testId?: string }) {
+export function RunStatus({ run, testId }: { run: Pick<Run, "status" | "queued" | "acceptance">; testId?: string }) {
   const { t } = useT();
   return (
     <Status tone={RUN_TONES[run.status]} testId={testId}>
       {t(statusKey(run.status))}
+      {/* Its checks failed and somebody took it as it is: never the same word as a run that passed. */}
+      {run.acceptance?.accepted && ` · ${t(run.acceptance.accepted.by === "owner" ? "codingAgent.acceptedByYou" : "codingAgent.acceptedByAssistant")}`}
       {run.status === "queued" && run.queued?.position ? <span data-testid={testId && `${testId}-place`}> · {t("codingAgent.queuePosition", { n: run.queued.position })}</span> : null}
     </Status>
   );

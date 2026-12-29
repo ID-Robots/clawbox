@@ -1463,6 +1463,112 @@ describe("a list the caller GAVE", () => {
   });
 });
 
+describe("the files the run was given (TASK-4087)", () => {
+  /** The checker's turn `n` lists its inputs folder, and prints what is in it. */
+  const checkerReadsInputs = (n: number) => fs.writeFileSync(path.join(base, `checker-${n}.sh`), `(cd "$CLAWBOX_RUN_INPUTS_DIR" && for f in *; do echo "$f=$(cat "$f")"; done) > ${JSON.stringify(path.join(base, `checker-${n}.inputs`))}\n`);
+  const readBy = (n: number) => fs.readFileSync(path.join(base, `checker-${n}.inputs`), "utf-8").trim().split("\n");
+
+  it("are its checker's too, in every round, and it is told to read them; one that cannot be handed over is said, and fails nothing", async () => {
+    const shared = path.join(root, "data", "coding-agent-inputs", "shared");
+    fs.mkdirSync(shared, { recursive: true });
+    fs.writeFileSync(path.join(shared, "BRIEF.md"), "the whole brief");
+    fs.writeFileSync(path.join(shared, "rules.md"), "the rules");
+    for (const n of [1, 2]) checkerReadsInputs(n);
+    checkerAnswers(1, { c1: "pass", c2: "fail" });
+    checkerAnswers(2, { c1: "pass", c2: "pass" });
+    // Gone from the run's own folder before the second look.
+    builderDoes(2, 'rm "$CLAWBOX_RUN_INPUTS_DIR/rules.md"\n');
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "agent", acceptance: GIVEN, inputs: ["BRIEF.md", "rules.md", "never-there.png"].map((f) => path.join(shared, f)) });
+    const run = await settledForGood(started.id);
+
+    expect(run).toMatchObject({ status: "completed", acceptance: { state: "passed", rounds: 2 } });
+    const [first, second] = checkerTurns();
+    expect(readBy(1)).toEqual(["BRIEF.md=the whole brief", "rules.md=the rules"]);
+    expect(first.stdin).toContain("The run was given these files: BRIEF.md, rules.md.");
+    expect(first.stdin).toContain("They are in your $CLAWBOX_RUN_INPUTS_DIR: read them before you judge");
+    // What the run itself was never handed is no gap in its work.
+    expect(first.stdin).toContain("The device could not hand the run never-there.png");
+    expect(readBy(2)).toEqual(["BRIEF.md=the whole brief"]);
+    expect(second.stdin).toContain("The run was given these files: BRIEF.md, rules.md.");
+    expect(second.stdin).toContain("the device could not hand over rules.md (not_a_file)");
+    expect(second.stdin).not.toContain("Also in your");
+  });
+
+  it("one the run changed or put there itself is never named to the checker as given", async () => {
+    const shared = path.join(root, "data", "coding-agent-inputs", "shared");
+    fs.mkdirSync(shared, { recursive: true });
+    fs.writeFileSync(path.join(shared, "BRIEF.md"), "the whole brief");
+    fs.writeFileSync(path.join(shared, "rules.md"), "the rules");
+    fs.writeFileSync(path.join(shared, "pipe.md"), "more rules");
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    // A pipe in a file's place: opening it would never return, and the check would never start.
+    builderDoes(1, 'rm "$CLAWBOX_RUN_INPUTS_DIR/pipe.md"; mkfifo "$CLAWBOX_RUN_INPUTS_DIR/pipe.md"; echo "less" > "$CLAWBOX_RUN_INPUTS_DIR/BRIEF.md"; echo "done" > "$CLAWBOX_RUN_INPUTS_DIR/notes.md"\n');
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "agent", acceptance: GIVEN, inputs: ["BRIEF.md", "rules.md", "pipe.md"].map((f) => path.join(shared, f)) });
+    expect((await settledForGood(started.id)).acceptance?.state).toBe("passed");
+
+    const [first] = checkerTurns();
+    expect(first.stdin).toContain("The run was given these files: rules.md.");
+    expect(first.stdin).toContain("Also in your $CLAWBOX_RUN_INPUTS_DIR: notes.md, BRIEF.md, pipe.md, changed or put there after the run was handed its files.");
+  });
+
+  it("tells a team's checker which files are not what its worker was handed: another of the same length, one it never got", async () => {
+    const shared = path.join(root, "data", "coding-agent-inputs", "shared");
+    fs.mkdirSync(shared, { recursive: true });
+    const [same, kept, late] = ["SAME.md", "KEPT.md", "LATE.md"].map((name) => path.join(shared, name));
+    fs.writeFileSync(same, "build it red");
+    fs.writeFileSync(kept, "the whole brief");
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "agent", acceptance: GIVEN, inputs: [same, kept, late] });
+    await settledForGood(started.id);
+    fs.writeFileSync(same, "build it tan");
+    fs.writeFileSync(late, "came later");
+    const now = [same, kept, late].map((at) => ({ name: path.basename(at), at }));
+
+    expect(await lib.givenSince(started.id, now)).toEqual({ files: ["KEPT.md"], refused: ["LATE.md"], since: ["SAME.md"] });
+    expect(await lib.givenSince("run-gone0000", now)).toEqual({ files: ["SAME.md", "KEPT.md", "LATE.md"], refused: [], since: [] });
+    // The digest itself is on no answer.
+    expect(JSON.stringify(lib.getRun(started.id)?.inputs)).not.toContain("sha256");
+  });
+
+  it("more files than a run may be given, left there by the run, do not keep its checker from starting", async () => {
+    const shared = path.join(root, "data", "coding-agent-inputs", "shared");
+    fs.mkdirSync(shared, { recursive: true });
+    fs.writeFileSync(path.join(shared, "BRIEF.md"), "the whole brief");
+    checkerReadsInputs(1);
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    builderDoes(1, 'for i in $(seq 30); do echo x > "$CLAWBOX_RUN_INPUTS_DIR/extra-$i.txt"; done\n');
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "agent", acceptance: GIVEN, inputs: [path.join(shared, "BRIEF.md")] });
+
+    expect((await settledForGood(started.id)).acceptance?.state).toBe("passed");
+    expect(readBy(1)).toContain("BRIEF.md=the whole brief");
+    expect(checkerTurns()[0].stdin).toContain("The run was given these files: BRIEF.md.");
+  });
+});
+
+describe("a later look at the same work (TASK-4087)", () => {
+  it("is given the failures of the look before, never an older one's or the box's own deliverable check, over a Resume too", async () => {
+    checkerAnswers(1, { c1: "pass", c2: "fail" });
+    checkerAnswers(2, { c1: "fail", c2: "pass" });
+    checkerAnswers(3, { c1: "pass", c2: "pass" });
+    // The deliverable is there from the third turn on: failed in the two looks before.
+    builderDoes(3, "echo done > app.js\n");
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN, deliverable: { kind: "paths", paths: ["app.js"] } });
+    expect(await settledForGood(started.id)).toMatchObject({ status: "gave_up", acceptance: { state: "failed" } });
+    announceCodingAgent.mockClear();
+    await lib.resumeRun(started.id);
+    expect(await settledForGood(started.id)).toMatchObject({ status: "completed", acceptance: { state: "passed", rounds: 3 } });
+
+    const [first, second, third] = checkerTurns().map((t) => t.stdin);
+    expect(first).not.toContain("This is not the first look.");
+    expect(second).toContain("- c2: GET /health answers 200 — it said: c2: expected 200, got 404");
+    expect(second).not.toContain("- c1: npm test passes — it said:");
+    expect(third).toContain("- c1: npm test passes — it said: c1: expected 200, got 404");
+    expect(third).not.toContain("- c2: GET /health answers 200 — it said:");
+    // Judged by the box, not by the checker: an answer that named it would be no answer.
+    for (const task of [second, third]) expect(task).not.toContain("deliverable");
+  });
+});
+
 describe("a failure the run did not cause (TASK-4084)", () => {
   it("the checker is told the commit the run started from, to show it on, though the run left no diff", async () => {
     initGitRepo(projectDir);
@@ -1723,6 +1829,157 @@ describe("after the run gave up on its checks", () => {
     expect(run.status).toBe("completed");
     expect(run.acceptance?.state).toBe("passed");
     expect(noticesOf(run.id)).toHaveLength(1);
+  });
+});
+
+describe("accepting a run that gave up on its checks, as it is (TASK-4087)", () => {
+  /** A run whose two looks both failed c2: `gave_up`, its settle over. */
+  async function gaveUp(source: "agent" | "owner" = "owner"): Promise<Run> {
+    checkerAnswers(1, { c1: "pass", c2: "fail" });
+    checkerAnswers(2, { c1: "pass", c2: "fail" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source, acceptance: GIVEN });
+    const run = await settledForGood(started.id);
+    expect(run).toMatchObject({ status: "gave_up", acceptance: { state: "failed" } });
+    announceCodingAgent.mockClear();
+    return run;
+  }
+  const refusal = (id: string, by: "owner" | "assistant" = "owner", reason?: unknown) => {
+    try { lib.acceptRun(id, by, reason); } catch (err) { return err as { code?: string; kind?: string; message: string }; }
+    throw new Error("it was accepted");
+  };
+
+  it("ends it completed, with who, why and when, and its failed checks kept — and does nothing else, over a restart too", async () => {
+    initGitRepo(projectDir);
+    writeConfig({ coding_agent_auto_pr: true, coding_agent_review_rounds: 1 });
+    newestCommitSince.mockResolvedValue("abc1234");
+    builderDoes(1, "echo work > work.txt && git add -A && git -c user.email=t@example.com -c user.name=T commit -qm work\n");
+    const run = await gaveUp();
+    expect(run.fixRounds?.stop).toBeTruthy();
+    const before = { results: run.acceptance!.results, worktree: run.worktree, pr: run.pr, completedAt: run.completedAt, turns: turns().length };
+    const at = Date.now();
+
+    const accepted = lib.acceptRun(run.id, "owner", "  The 404 is\nthe proxy's.  ");
+    expect(accepted).toMatchObject({ status: "completed", error: null, resumable: false, completedAt: before.completedAt, worktree: before.worktree, pr: before.pr });
+    expect(accepted.acceptance).toMatchObject({ state: "accepted", results: before.results, accepted: { by: "owner", reason: "The 404 is the proxy's." } });
+    expect(accepted.acceptance!.accepted!.at).toBeGreaterThanOrEqual(at);
+    expect(accepted.progress.at(-1)).toBe("Accepted as it is by the owner");
+    // Answered: the stop at the cap has nothing left to ask.
+    expect(accepted.fixRounds).toMatchObject({ used: 1, max: 1, stop: null });
+
+    // The same after a restart, whose sweep replays a failed verdict and nothing of this.
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    await lib.reconcileAfterRestart();
+    await new Promise((r) => setTimeout(r, 200));
+    const after = lib.getRun(run.id)!;
+    expect(after).toMatchObject({ status: "completed", acceptance: { state: "accepted", results: before.results, accepted: accepted.acceptance!.accepted } });
+    // Nothing started, merged, pushed or announced; the branch and the copy as the give-up left them.
+    expect(turns()).toHaveLength(before.turns);
+    expect(openPullRequest).not.toHaveBeenCalled();
+    expect(noticesOf(run.id)).toEqual([]);
+    expect(after.worktree?.removed).toBe(false);
+    expect(fs.existsSync(path.join(after.worktree!.path, "work.txt"))).toBe(true);
+    expect(fs.existsSync(path.join(projectDir, "work.txt"))).toBe(false);
+    // Final: over like any finished run, for a Resume and for a second accept.
+    await expect(lib.resumeRun(run.id)).rejects.toThrow(/Only a paused run, or one that gave up/);
+    expect(refusal(run.id)).toMatchObject({ code: "not_acceptable", kind: "busy" });
+  });
+
+  it("the assistant's word needs a reason, kept without a secret in it; the owner is not asked after it", async () => {
+    writeConfig({ coding_agent_review_rounds: 1 });
+    // Its wake never comes to an end: still on its way when the assistant acts on it.
+    let end: (told: boolean) => void = () => {};
+    announceCodingAgent.mockImplementationOnce(() => new Promise<boolean>((r) => { end = r; }));
+    const { id } = await gaveUp("agent");
+    expect(lib.getRun(id)?.capWake).toMatchObject({ told: false });
+    for (const none of [undefined, null, "", "  \n ", 7]) expect(refusal(id, "assistant", none)).toMatchObject({ code: "reason_required", kind: "invalid" });
+    expect(lib.getRun(id)?.status).toBe("gave_up");
+    const accepted = lib.acceptRun(id, "assistant", `I called /health: 200, with sk-live-abcdefghijkl. ${"x".repeat(2_000)}`);
+    expect(accepted.acceptance?.accepted?.reason).toMatch(/^I called \/health: 200, with .+ x+…$/);
+    expect(JSON.stringify(lib.getRun(id))).not.toContain("sk-live-abcdefghijkl");
+    expect(accepted.acceptance?.accepted?.reason?.length).toBeLessThanOrEqual(600);
+    expect(accepted.acceptance?.accepted?.by).toBe("assistant");
+    expect(accepted.progress.at(-1)).toBe("Accepted as it is by the assistant");
+    end(false);
+    await new Promise((r) => setTimeout(r, 50));
+    expect((await import("@/lib/coding-decisions")).listDecisions({ status: "all" })).toEqual([]);
+  });
+
+  it("is refused while the run is live, being checked or in its fix round, and for a run with nothing failed", async () => {
+    expect(refusal("run-zzzzzzzz")).toMatchObject({ kind: "not_found" });
+    const gate = path.join(base, "release-1");
+    const hold = `for i in $(seq 1 600); do [ -f ${JSON.stringify(gate)}-$N ] && break; sleep 0.05; done\n`;
+    for (const n of [1, 2]) builderDoes(n, hold);
+    holdChecker(2);
+    holdChecker(1);
+    checkerAnswers(1, { c1: "pass", c2: "fail" });
+    checkerAnswers(2, { c1: "pass", c2: "pass" });
+    const { id } = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const busy = () => expect(refusal(id)).toMatchObject({ code: "not_settled", kind: "busy" });
+    const reads = (state: string) => vi.waitFor(() => expect(lib.getRun(id)?.acceptance?.state).toBe(state), { timeout: 20_000, interval: 10 });
+    expect(lib.getRun(id)?.status).toBe("running");
+    busy();
+    fs.writeFileSync(`${gate}-1`, "");
+    await reads("checking");
+    busy();
+    releaseChecker(1);
+    await reads("fixing");
+    busy();
+    fs.writeFileSync(`${gate}-2`, "");
+    await reads("checking");
+    busy();
+    releaseChecker(2);
+    expect(await settledForGood(id)).toMatchObject({ status: "completed", acceptance: { state: "passed" } });
+    expect(refusal(id)).toMatchObject({ code: "not_acceptable" });
+    expect(lib.getRun(id)?.acceptance?.accepted ?? null).toBeNull();
+  });
+});
+
+describe("the inbox entries of a run that is good after all (TASK-4087)", () => {
+  /** What the run asked, what its pull request waits for, and another run's question. */
+  async function ask(id: string): Promise<void> {
+    const { openDecision } = await import("@/lib/coding-decisions");
+    const { reviewDecision, runQuestionDecision } = await import("@/lib/coding-decision-state");
+    openDecision(runQuestionDecision({ runId: id, projectId: "site", text: "Is a 404 right here?" }));
+    openDecision(runQuestionDecision({ runId: "run-other001", projectId: "site", text: "Blue or green?" }));
+    openDecision(reviewDecision({ runId: id, projectId: "site", reason: "reviewHeld", prNumber: 7, base: "main", round: 1, maxRounds: 2 }));
+  }
+  /** Every entry, as `<whose>:<reason>:<how it stands>`. */
+  const inbox = async (id: string) => (await import("@/lib/coding-decisions")).listDecisions({ status: "all" })
+    .map((e) => `${e.runId === id ? "its" : "other"}:${e.reason}:${e.status === "open" ? "open" : e.closedReason}`).sort();
+
+  it("close when its checks pass — its question, nobody else's, and never the merge that is still to decide", async () => {
+    holdChecker(1);
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    const { id } = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await vi.waitFor(() => expect(lib.getRun(id)?.acceptance?.checkerRunId).toBeTruthy(), { timeout: 20_000, interval: 10 });
+    await ask(id);
+    releaseChecker(1);
+    expect(await settledForGood(id)).toMatchObject({ status: "completed", acceptance: { state: "passed" } });
+    expect(await inbox(id)).toEqual(["its:reviewHeld:open", "its:runQuestion:superseded", "other:runQuestion:open"]);
+  });
+
+  it("stay when its checks fail, and close when it is accepted: its question and its \"try again?\", never the merge", async () => {
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    checkerAnswers(2, { c1: "pass", c2: "pass" });
+    const { id } = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN, deliverable: { kind: "paths", paths: ["app.js"] } });
+    expect(await settledForGood(id)).toMatchObject({ status: "gave_up" });
+    await ask(id);
+    expect(await inbox(id)).toEqual(["its:deliverableMissing:open", "its:reviewHeld:open", "its:runQuestion:open", "other:runQuestion:open"]);
+    lib.acceptRun(id, "owner", null);
+    expect(await inbox(id)).toEqual(["its:deliverableMissing:superseded", "its:reviewHeld:open", "its:runQuestion:superseded", "other:runQuestion:open"]);
+  });
+
+  it("the stop at the fix-round cap closes when the run is accepted", async () => {
+    writeConfig({ coding_agent_review_rounds: 1 });
+    checkerAnswers(1, { c1: "pass", c2: "fail" });
+    checkerAnswers(2, { c1: "pass", c2: "fail" });
+    const { id } = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await settledForGood(id);
+    expect(await inbox(id)).toEqual(["its:fixRoundsOut:open"]);
+    lib.acceptRun(id, "owner", null);
+    expect(await inbox(id)).toEqual(["its:fixRoundsOut:superseded"]);
   });
 });
 
@@ -1999,6 +2256,17 @@ describe("a round no slot is free for (TASK-4084)", () => {
     expect(noticesOf(done.id)).toHaveLength(1);
   });
 
+  it("cannot be accepted while it waits: its round is still to come (TASK-4087)", async () => {
+    const { run } = await waitingRound();
+    expect(run.status).toBe("queued");
+    expect(() => lib.acceptRun(run.id, "owner", null)).toThrow(expect.objectContaining({ code: "not_settled" }));
+    expect(lib.getRun(run.id)).toMatchObject({ status: "queued", acceptance: { state: "failed" } });
+    // Nor a run that has not had its turn at all.
+    const later = (await lib.startOrQueueRun(other("later"))).run;
+    expect(later.status).toBe("queued");
+    expect(() => lib.acceptRun(later.id, "owner", null)).toThrow(expect.objectContaining({ code: "not_settled" }));
+  });
+
   it("the owner's Stop ends the wait: stopped, and no round starts when the slot frees", async () => {
     const { run, holder } = await waitingRound();
     const stopped = await lib.cancelQueuedRun(run.id);
@@ -2204,6 +2472,8 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
     expect(message).toMatch(/- c2: GET \/health answers 200 — checker: \S/);
     expect(message).toContain(`call coding_agent_resume (run_id "${id}"`);
     expect(message).toContain("ask_owner true");
+    // …and the way to take it as it is, its own run being good (TASK-4087).
+    expect(message).toContain("with accept true, and what you checked as message");
   });
 
   /** The notice as the box sends it, into a gateway that takes every turn: what the main conversation was sent. */
@@ -2557,6 +2827,88 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
     expect((await help(id, { message: "Go on." })).status).toBe(source === "owner" ? 403 : 409);
   });
 
+  /** The acceptance route's "take it as it is", with the assistant's bearer. */
+  async function accept(runId: string, body: Record<string, unknown> = {}): Promise<Response> {
+    const { POST } = await import("@/app/setup-api/coding-agent/acceptance/route");
+    return POST(new Request("http://127.0.0.1/setup-api/coding-agent/acceptance", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${process.env.CLAWBOX_MCP_TOKEN}` },
+      body: JSON.stringify({ runId, accept: true, reason: "I called /health: 200.", ...body }),
+    }));
+  }
+
+  it.each(["stop", "leave"] as const)("a run the owner kept (%s) is not the assistant's to accept either, until the user asks again; accepted, its card and what it asked are over (TASK-4087, TASK-4088)", async (how) => {
+    if (how === "stop") announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped("agent");
+    if (how === "stop") {
+      await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+      lib.stopRun(id);
+    } else {
+      await vi.waitFor(async () => expect(await entries()).toHaveLength(1));
+      const { answerDecision } = await import("@/lib/coding-decisions");
+      await answerDecision((await entries())[0].id, { choiceId: "leave" }, { by: "owner", via: "app" });
+    }
+    const refused = await accept(id);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ code: "owner_stopped" });
+    expect(lib.getRun(id)).toMatchObject({ status: "gave_up", acceptance: { state: "failed" } });
+    lib.noteAssistantAsked(id, "Which colour?", true);
+    expect((await accept(id, { userAskedAgain: true })).status).toBe(200);
+    expect(lib.getRun(id)).toMatchObject({ status: "completed", acceptance: { state: "accepted", accepted: { by: "assistant" } }, asks: [] });
+    expect((await entries()).filter((e) => e.status === "open")).toEqual([]);
+  });
+
+  it("the owner's run the assistant may help is not its to accept, nor does the ask name it (TASK-4087, TASK-4088)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { buildChatNotice } = await vi.importActual<typeof import("@/lib/coding-agent-notify")>("@/lib/coding-agent-notify");
+    const owners = (await capped("owner")).id;
+    await vi.waitFor(() => expect(lib.getRun(owners)?.capWake?.told).toBe(true));
+    expect(buildChatNotice(noticesOf(owners)[0] as Run, "openclaw").message).not.toContain("accept true");
+    expect((await accept(owners)).status).toBe(403);
+    expect(lib.getRun(owners)?.status).toBe("gave_up");
+  });
+
+  it("the one run a team's plan became says so on its record, over a restart too: the ask does not name accepting it, and the route refuses (TASK-4087)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    writeConfig({ coding_agent_review_rounds: 1 });
+    checkerAnswers(1, { c1: "pass", c2: "fail" });
+    checkerAnswers(2, { c1: "pass", c2: "fail" });
+    const { id } = await lib.startRun({ task: "build", projectId: "site", source: "agent", acceptance: GIVEN, teamPlan: true });
+    await settledForGood(id);
+    await vi.waitFor(() => expect(noticesOf(id)).toHaveLength(1));
+    const { buildChatNotice } = await vi.importActual<typeof import("@/lib/coding-agent-notify")>("@/lib/coding-agent-notify");
+    const { message } = buildChatNotice(noticesOf(id)[0] as Run, "openclaw");
+    expect(message).toContain("You are asked first");
+    expect(message).not.toContain("accept true");
+    await lib._resetCodingAgentStateForTests();
+    expect(lib.getRun(id)).toMatchObject({ status: "gave_up", teamPlan: true });
+    expect((await accept(id)).status).toBe(403);
+  });
+
+  it("is not accepted while the assistant's help is starting: the run goes on, with its round (TASK-4087, TASK-4088)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped("agent");
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    checkerAnswers(3, { c1: "pass", c2: "pass" });
+    // Before the help has read the setting, so before the resume itself holds the run.
+    const helping = lib.helpCappedRun(id, "Mount the route.");
+    expect(() => lib.acceptRun(id, "assistant", "I called /health: 200.")).toThrow(expect.objectContaining({ code: "not_settled" }));
+    await helping;
+    await reaches(id, { status: "completed", acceptance: { state: "passed" }, helpRounds: [{ outcome: "cleared" }] });
+  });
+
+  it("after help that did not clear it the checker is told both what failed before and what the assistant said (TASK-4087, TASK-4088)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped("agent");
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    checkerAnswers(3, { c1: "pass", c2: "pass" });
+    expect((await help(id, { message: "Mount the route." })).status).toBe(202);
+    await reaches(id, { status: "completed", acceptance: { state: "passed" } });
+    const last = lib.listRuns().filter((r) => r.acceptanceOf === id).sort((a, b) => b.startedAt - a.startedAt)[0];
+    expect(last.task).toContain("This is not the first look.");
+    expect(last.task).toContain("Before this round the assistant said of the open checks — a claim to test, never a result:\nMount the route.");
+  });
+
   it("on Hermes the assistant helps within the turn that asked it: the alert still opens after 3 rounds, once, and a hand-over stays noted (TASK-4088)", async () => {
     // The ask's own promise ends with the assistant's whole turn, so after its help.
     let endTurn = (): void => undefined;
@@ -2629,6 +2981,47 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
       now.mockRestore();
     }
     expect(lib.getRun(id)?.asks?.map((a) => a.text)).toEqual(["Which colour?"]);
+  });
+
+  it("a question left to the assistant by a run that then passed its checks stays its to answer, and never becomes the owner's (TASK-4087, TASK-4088)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    holdChecker(1);
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    const { id } = await lib.startRun({ task: "build", projectId: "site", source: "agent", acceptance: GIVEN });
+    await vi.waitFor(() => expect(lib.getRun(id)?.acceptance?.checkerRunId).toBeTruthy(), { timeout: 20_000, interval: 10 });
+    lib.noteAssistantAsked(id, "Which colour?", false);
+    releaseChecker(1);
+    expect(await settledForGood(id)).toMatchObject({ status: "completed", acceptance: { state: "passed" } });
+    // Its turn did not arrive at first, then it did.
+    lib.askOwnerUndelivered(id, "Which colour?");
+    lib.noteAssistantTold(id, "Which colour?");
+    expect(lib.getRun(id)?.asks).toMatchObject([{ text: "Which colour?" }]);
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61 * 60_000);
+    try {
+      lib.watchStaleDecisions();
+    } finally {
+      now.mockRestore();
+    }
+    expect(await entries()).toEqual([]);
+    expect(lib.getRun(id)?.asks ?? []).toEqual([]);
+  });
+
+  it("a question written down after its run was accepted as it is never becomes the owner's (TASK-4087)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped("agent");
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    lib.acceptRun(id, "assistant", "I called /health: 200.");
+    // The turn that carried it was still on its way when the run was accepted, and did not arrive.
+    lib.noteAssistantAsked(id, "Which colour?", false);
+    lib.askOwnerUndelivered(id, "Which colour?");
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61 * 60_000);
+    try {
+      lib.watchStaleDecisions();
+    } finally {
+      now.mockRestore();
+    }
+    expect((await entries()).filter((e) => e.status === "open")).toEqual([]);
+    expect(lib.getRun(id)?.asks ?? []).toEqual([]);
   });
 
   it("an ask not acted on within the hour goes to the owner too, once (TASK-4088)", async () => {
@@ -3098,6 +3491,18 @@ describe("a check a restart cut in two", () => {
     expect(run.fixRounds).toMatchObject({ used: 1, max: 2, bySource: { checker: 1 }, stop: null });
     expect(run.acceptance).toMatchObject({ state: "passed", fixRounds: 1 });
     expect(run.progress.filter((p) => /^Fix round \d+ of 2 \(checker\)$/.test(p))).toEqual(["Fix round 1 of 2 (checker)"]);
+  });
+
+  it("hands the run's given files to the checker that looks again after the restart (TASK-4087)", async () => {
+    const id = await restartAtFailedVerdict(2, (r) => {
+      const dir = path.join(root, "data", "coding-agent-inputs", r.id as string);
+      fs.writeFileSync(path.join(dir, "BRIEF.md"), "the whole brief");
+      return { ...r, inputs: { ...(r.inputs as object), files: [{ name: "BRIEF.md", bytes: 15 }] } };
+    });
+    await vi.waitFor(() => expect(lib.getRun(id)?.acceptance?.state).toBe("passed"), { timeout: 30_000, interval: 20 });
+    const run = await settledForGood(id);
+    expect(lib.getRun(run.acceptance!.checkerRunId!)?.inputs?.files).toEqual([{ name: "BRIEF.md", bytes: 15 }]);
+    expect(checkerTurns()[1].stdin).toContain("The run was given these files: BRIEF.md.");
   });
 
   it("never counts a round twice: one the cap counted before the restart is the round handed back", async () => {

@@ -192,3 +192,88 @@ describe("the draft route", () => {
     expect(await refused.json()).toMatchObject({ kind: "invalid", code: "bad_text" });
   });
 });
+
+describe("accepting a run that gave up on its checks, as it is (TASK-4087)", () => {
+  const runsFile = () => path.join(session.root, "data", "coding-agent-runs.json");
+  const HOME = { origin: "http://localhost" };
+
+  /** A run on disk that gave up on its second check, as `source` started it. */
+  async function gaveUp(source: "owner" | "agent", over: Record<string, unknown> = {}): Promise<string> {
+    const draft = await lib.createDraftRun({ task: "build", projectId: "site", source, acceptance: CHECKS });
+    await lib._resetCodingAgentStateForTests();
+    const runs = JSON.parse(fs.readFileSync(runsFile(), "utf-8")) as Record<string, unknown>[];
+    fs.writeFileSync(runsFile(), JSON.stringify(runs.map((r) => (r.id === draft.id ? {
+      ...r, status: "gave_up", completedAt: 10, sessionId: "sess-1", resumable: true, error: "Acceptance checks still failing.",
+      acceptance: { ...(r.acceptance as object), state: "failed", rounds: 2, checkedAt: 9, results: [{ id: "c1", result: "pass", evidence: "ok", checkedAt: 9 }, { id: "c2", result: "fail", evidence: "no header", checkedAt: 9 }] },
+      ...over,
+    } : r))));
+    await lib._resetCodingAgentStateForTests();
+    return draft.id;
+  }
+  const unchanged = (id: string) => expect(lib.getRun(id)).toMatchObject({ status: "gave_up", acceptance: { state: "failed" } });
+
+  it("the owner, on any run, a reason or none: completed, marked theirs, its failed check kept", async () => {
+    for (const [source, body, reason] of [["owner", {}, null], ["agent", { reason: "The header is on the next page" }, "The header is on the next page"]] as const) {
+      const id = await gaveUp(source);
+      const res = await POST(post({ runId: id, accept: true, ...body }, HOME));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ ok: true, run: { id, status: "completed" } });
+      expect(lib.getRun(id)?.acceptance).toMatchObject({ state: "accepted", accepted: { by: "owner", reason }, results: [{ id: "c1" }, { id: "c2", result: "fail", evidence: "no header" }] });
+    }
+  });
+
+  it("the assistant, on a run it started, with a reason only", async () => {
+    const id = await gaveUp("agent");
+    const bare = await POST(post({ runId: id, accept: true }, { auth: "bearer" }));
+    expect(bare.status).toBe(400);
+    expect(await bare.json()).toMatchObject({ code: "reason_required" });
+    unchanged(id);
+    expect((await POST(post({ runId: id, accept: true, reason: "I opened the page: the header is there" }, { auth: "bearer" }))).status).toBe(200);
+    expect(lib.getRun(id)).toMatchObject({ status: "completed", acceptance: { accepted: { by: "assistant", reason: "I opened the page: the header is there" } } });
+  });
+
+  it("is 403 to the assistant for the owner's run, and for a team's: its own runs, and the one run its plan became", async () => {
+    const boards = await import("@/lib/coding-team-board");
+    const single = await gaveUp("agent");
+    const board = boards.createBoard({ goal: "x", projectId: "site", directory: "/p", source: "agent" }, { kind: "system" });
+    board.runs.push({ id: single, role: "worker", taskId: null });
+    boards.saveBoard(board);
+    const refused = async (id: string) => {
+      const res = await POST(post({ runId: id, accept: true, reason: "I checked it" }, { auth: "bearer" }));
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ kind: "owner_only" });
+      unchanged(id);
+    };
+    await refused(single);
+    await refused(await gaveUp("owner"));
+    await refused(await gaveUp("agent", { team: { id: board.id, role: "worker", taskId: "t1" } }));
+  });
+
+  it("is 403 to a coding run's own token, for a run the assistant started and with a reason", async () => {
+    const { ensureMcpRunTokenFile } = await import("@/lib/mcp-token");
+    const token = fs.readFileSync(ensureMcpRunTokenFile(), "utf8").trim();
+    expect(token).not.toBe(MCP_TOKEN);
+    const id = await gaveUp("agent");
+    const res = await POST(new Request("http://localhost/setup-api/coding-agent/acceptance", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Host: "localhost", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ runId: id, accept: true, reason: "I am done" }),
+    }));
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ kind: "owner_only" });
+    unchanged(id);
+  });
+
+  it("is 409 with its code for a run that is not over, or gave up on nothing it was checked for", async () => {
+    const draft = await lib.createDraftRun({ task: "build", projectId: "site", source: "owner", acceptance: CHECKS });
+    const early = await POST(post({ runId: draft.id, accept: true }, HOME));
+    expect(early.status).toBe(409);
+    expect(await early.json()).toMatchObject({ code: "not_settled" });
+    const other = await gaveUp("owner", { acceptance: null });
+    const none = await POST(post({ runId: other, accept: true }, HOME));
+    expect(none.status).toBe(409);
+    expect(await none.json()).toMatchObject({ code: "not_acceptable" });
+    // Another site's page never accepts for the owner.
+    expect((await POST(post({ runId: await gaveUp("owner"), accept: true }, { origin: "https://elsewhere.example" }))).status).toBe(403);
+  });
+});

@@ -116,5 +116,13 @@ export function helpPoints(points: readonly string[]): string {
   return points.map((p) => `- ${redactCredentialShapes(p).replace(/\s+/g, " ").trim().slice(0, MAX_HELP_POINT_CHARS)}`).join("\n");
 }
 
+/** The other way on from the cap, for a run the assistant started itself whose checks failed (TASK-4087): the owner's run is only theirs to accept. */
+export const ACCEPT_WORDS = "When you checked the work yourself and it is good as it is, accept it instead: coding_agent_resume with accept true, and what you checked as message.";
+
+/** Whether the assistant may take a run as it is, for the words that name it: one it started that gave up on its checks, no team's (one run for a whole plan included), and not one the owner kept. The acceptance route decides. */
+export function assistantMayAccept(run: { source: string; status: string; team?: unknown; teamPlan?: boolean; acceptance?: { state: string } | null; fixRounds?: { stop: { ownerLeft?: boolean } | null } | null }): boolean {
+  return run.source === "agent" && run.status === "gave_up" && run.acceptance?.state === "failed" && !run.team && !run.teamPlan && !run.fixRounds?.stop?.ownerLeft;
+}
+
 /** What stays the owner's, and how a point is handed to them. */
 export const HAND_OVER_WORDS = "Merging, approvals and what the owner wants stay the owner's: for a point only they can decide, call coding_agent_resume with ask_owner true and the question as message, which gives them a card instead of a round.";

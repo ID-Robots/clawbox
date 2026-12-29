@@ -454,6 +454,8 @@ describe("planned: who is still to come, beside who is there", () => {
     expect(plus("completed", { state: "ready", given: true }, [next("run-l1", 2, { reviewOf: "run-m" })])).toEqual([["run-l1", "look", 1, "done", false]]);
     // A team's worker: its task is reviewed, it has no checker of its own.
     for (const status of ["running", "completed"] as const) expect(parts(runGraph({ ...main, status, team: { id: "team-x" }, acceptance: { state: "ready", given: true } }, { planned: true }))).toEqual([]);
+    // The run was accepted as it is: its checker still reads as the one that said no.
+    expect(plus("completed", { state: "accepted", rounds: 1, checkerRunId: "run-c1" }, [next("run-c1", 2, { acceptanceOf: "run-m" })])).toEqual([["run-c1", "check", 1, "rejected", false]]);
     expect(plus("completed", { state: "checking", rounds: 1, checkerRunId: "run-c1" }, [next("run-c1", 2, { acceptanceOf: "run-m", status: "running" })])).toEqual([["run-c1", "check", 1, "reviewing", false]]);
     // Waiting its turn or paused it is still that one: no second is to come.
     for (const status of ["queued", "paused"] as const) expect(plus("completed", { state: "checking", rounds: 1, checkerRunId: "run-c1" }, [next("run-c1", 2, { acceptanceOf: "run-m", status })])).toEqual([["run-c1", "check", 1, "queued", false]]);

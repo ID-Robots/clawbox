@@ -54,6 +54,8 @@ const runner = vi.hoisted(() => ({
   waitForRunHome: vi.fn(),
   // A run's settle chain past its verdict (its pull request, the merge home): over, unless a case says not.
   runChainOpen: vi.fn(() => false),
+  // What the worker was handed is on the runner's own record (coding-agent-acceptance.test.ts): as it was, unless a case says not.
+  givenSince: vi.fn(),
 }));
 /** How many runs a team may have going at once: the box's own number unless a case says otherwise (read on every use, reset before each case). */
 const teamSlots = vi.hoisted(() => ({ value: null as number | null }));
@@ -316,6 +318,7 @@ beforeEach(async () => {
     return run;
   });
   runner.getRun.mockImplementation((id: string) => runs.get(id) ?? null);
+  runner.givenSince.mockImplementation(async (_id: string | null, now: { name: string }[]) => ({ files: now.map((f) => f.name), refused: [], since: [] }));
   // A single run's settle chain, over: the record as it settled (a case
   // whose run's checker carries the settle on says what it left).
   runner.waitForRunHome.mockImplementation(async (id: string) => runs.get(id) ?? null);
@@ -5352,7 +5355,7 @@ describe("cost: run or team, the repo map, tokens per role, and the battery", ()
     expect(starts.map(roleOf)).toEqual(["planner", "run"]);
     const single = starts[1];
     // An ordinary run: in the project, the owner's goal first, the planner's map in its brief.
-    expect(single).toMatchObject({ directory: site, source: "agent" });
+    expect(single).toMatchObject({ directory: site, source: "agent", teamPlan: true });
     expect(single.team).toBeUndefined();
     expect(single.readOnly).toBeUndefined();
     expect(String(single.task).split("\n")[0]).toBe("Fix the typo in the readme");
@@ -6483,9 +6486,42 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
       expect(String(ofTask("worker", "t1")[1].task)).toContain("A previous attempt was rejected: Acceptance checks failed (c2):\n- c2: index.html has a <title> — index.html has no <title>");
       expect(done.tasks[0]).toMatchObject({ attempts: 2, review: { verdict: "accepted", notes: "Its acceptance checks passed: 3 passed. The team's final review checks the merged result." } });
       expect(done.tasks[0].acceptance).toMatchObject({ state: "passed", rounds: 2, fixRounds: 1 });
+      // The second look is told what the first one failed (TASK-4087).
+      expect(String(c1.task)).not.toContain("This is not the first look");
+      expect(String(ofTask("reviewer", "t1")[1].task)).toContain("- c2: index.html has a <title> — it said: index.html has no <title>");
       // t2 holds no list: the rule, as today, and no checker.
       expect(done.tasks[1].review?.notes).toBe("Accepted by rule; the team's final review checks the merged result.");
       expect(done.finalReview).toMatchObject({ verdict: "accepted" });
+    });
+
+    it("names a given file apart to the checker when it is no longer what the worker was handed (TASK-4087)", async () => {
+      const given = await givenFile();
+      const kept = path.join(path.dirname(given.path), "kept.md");
+      fs.writeFileSync(kept, "as it was");
+      runner.givenSince.mockResolvedValue({ files: ["kept.md"], refused: ["late.md"], since: ["brief.md"] });
+      outcomes = [{ summary: CHECKED_PLAN({ parallelism: 1, review: "final", rationale: "" }) }, { summary: "index", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+      reviews = [answer(null, [["pass", "ok"], ["pass", "ok"], ["pass", "ok"]])];
+      const board = await team.startTeam({ goal: "g", directory: "site", source: "owner", inputs: [given.path, kept] });
+      expect((await finished(board.id)).status).toBe("done");
+      const task = String(ofTask("reviewer", "t1")[0].task);
+      expect(task).toContain("The run was given these files: kept.md.");
+      expect(task).toContain("Also in your $CLAWBOX_RUN_INPUTS_DIR: brief.md, changed or put there after");
+      expect(task).toContain("The device could not hand the run late.md: what only that file says is no fault of the run either.");
+      // Asked of the worker whose work is checked, about where each file lies now.
+      expect(runner.givenSince).toHaveBeenCalledWith("run-00000002", [{ name: "brief.md", at: given.path }, { name: "kept.md", at: kept }]);
+    });
+
+    it("starts no checker on a team stopped while its given files are compared (TASK-4087)", async () => {
+      let boardId = "";
+      runner.givenSince.mockImplementation(async () => {
+        team.stopTeam(boardId);
+        return { files: [], refused: [], since: [] };
+      });
+      outcomes = [{ summary: CHECKED_PLAN({ parallelism: 1, review: "final", rationale: "" }) }, { summary: "index", filesTouched: ["index.html"] }];
+      ({ id: boardId } = await team.startTeam({ goal: "g", directory: "site", source: "owner" }));
+      expect((await finished(boardId)).status).toBe("stopped");
+      expect(runner.givenSince).toHaveBeenCalledTimes(1);
+      expect(starts.map(roleOf)).toEqual(["planner", "worker"]);
     });
 
     it("starts a local worker's checker on the box's own engine, never the reviewer role's provider (round 6)", async () => {

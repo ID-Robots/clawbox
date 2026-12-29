@@ -38,6 +38,9 @@ describe("groupWork: one place for each", () => {
     expect(is({ pr: { phase: "waiting", number: 7 } as never })).toBe(true);
     expect(is({ worktree: { result: { kind: "unmerged" } } as never })).toBe(true);
     expect(is({ acceptance: { state: "passed" } as never })).toBe(true);
+    // Accepted as it is: finished, and nothing of it was merged. Not before that.
+    expect(is({ acceptance: { state: "accepted" } as never })).toBe(true);
+    expect(is({ status: "gave_up", acceptance: { state: "failed" } as never })).toBe(false);
     expect(is({ finishSteps: { verdict: "passed" } as never })).toBe(true);
     // A failed run whose pull request is open still has something to look at.
     expect(is({ status: "failed", pr: { phase: "waiting", number: 7 } as never })).toBe(true);
@@ -249,6 +252,13 @@ describe("helpLog: what the assistant helped with, one entry for each task", () 
     expect(ofTeam({ status: "stopped", fixCap: stop, capWake: null, helpRounds: told }, [asked("dec-a", { teamId: "team-a" })])).toEqual({ ended: "owner", hard: true });
     // Whether anybody is asked was not read yet: nobody says the owner kept it.
     expect(helpLog({ runs: [], teams: [team("team-a", { status: "stopped", fixCap: stop, capWake: null, helpRounds: told } as never)], decisions: null })[0]).toMatchObject({ ended: "owner", hard: true });
+  });
+
+  it("is done with a run taken as it is, however often it was helped: not hard, not open", () => {
+    const helped = rounds(NOW, "open", "open", "owner");
+    expect(ofRun({ ...stuck, helpRounds: helped }).hard).toBe(true);
+    const accepted = { status: "completed", fixRounds: { used: 2, max: 2, bySource: {}, stop: null }, acceptance: { state: "accepted" } } as Partial<Run>;
+    expect(ofRun({ ...accepted, helpRounds: helped })).toEqual({ ended: "solved", hard: false });
   });
 
   it("goes by how a solved one stands since: merged, stopped, or at work again, and solved otherwise", () => {

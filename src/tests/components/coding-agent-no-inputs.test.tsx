@@ -18,10 +18,11 @@
  * owner never ticked), the first-run wizard (`CodingAgentSetupWizard`, the same
  * consent as a flow), a project's Context page (`ProjectContext`, TASK-4034: the
  * owner writes the standing instructions and what the tasks should remember
- * there, beside the overview and not drawn until it is opened), and a
+ * there, beside the overview and not drawn until it is opened), a
  * live run's acceptance list AFTER the owner taps Edit checks
  * (`CodingRunAcceptance`: the checks that define done are the owner's to set
- * before the checker looks, and the card itself is text). Among the settings of
+ * before the checker looks, and the card itself is text), and the reason asked
+ * for AFTER the owner taps Accept as it is on a run that gave up on its checks. Among the settings of
  * one project is its Proof pack, whose command and time limit take fields only
  * AFTER the owner taps Change (`CodingProjectProofPackCard`). The Settings case
  * below is the positive control: the same query finds fields THERE, so a green

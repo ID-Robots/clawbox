@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
-import { AcceptanceChoiceError, httpStatusForCodingError, setRunAcceptance } from "@/lib/coding-agent";
+import { AcceptanceChoiceError, acceptRun, getRun, httpStatusForCodingError, setRunAcceptance } from "@/lib/coding-agent";
 import { runLifecycleRoute } from "@/lib/coding-agent-route";
+import { listBoards } from "@/lib/coding-team-board";
+import { verifyAssistantMcpBearer } from "@/lib/mcp-token";
 import { hasPersonSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
@@ -22,6 +24,16 @@ export const dynamic = "force-dynamic";
  * `owner_list`, 403 `owner_only`, to the assistant replacing a list the
  * owner set: weakening the check on its own work is the owner's alone.
  *
+ * POST { runId, accept: true, reason? } → take a run that GAVE UP on its checks
+ * as it is (`acceptRun`): completed, marked with who and why, its failed checks
+ * kept, nothing started or merged. The owner on any run; the assistant's own
+ * bearer on a single run it started, with a reason — never on a team's, the one
+ * run a team's plan became included — and never a coding run's own token (403
+ * `owner_only`). 409 `not_settled` while the run is at work, waiting or being
+ * checked, 409 `not_acceptable` when no failed checks ended it, 409
+ * `owner_stopped` to the assistant for one the owner kept at its cap, unless
+ * `userAskedAgain: true` as on /resume, 400 `reason_required`.
+ *
  * The session check, the `id` alias, the 404 and the owner gate are the
  * factory's (coding-agent-route.ts): agent-callable, with a run the OWNER
  * started answering 403 to the MCP bearer. Same-origin on top, for the
@@ -38,10 +50,17 @@ export const POST = runLifecycleRoute({
         { status: 403 },
       );
     }
-    const checks = (body as { checks?: unknown } | null)?.checks;
+    const { checks, accept, reason, userAskedAgain } = (body ?? {}) as { checks?: unknown; accept?: unknown; reason?: unknown; userAskedAgain?: unknown };
     const source = (await hasPersonSession(request)) ? "owner" : "agent";
+    if (accept === true && source === "agent"
+      && (!verifyAssistantMcpBearer(request.headers.get("authorization")) || getRun(id)?.team || getRun(id)?.teamPlan || listBoards().some((b) => b.runs.some((r) => r.id === id)))) {
+      return NextResponse.json({ error: "Only the owner can accept this run as it is; the assistant accepts a single run it started itself.", kind: "owner_only", code: "owner_only" }, { status: 403 });
+    }
+    if (accept === true && source === "agent" && userAskedAgain !== true && getRun(id)?.fixRounds?.stop?.ownerLeft) {
+      return NextResponse.json({ error: `The owner kept run ${id} for themselves. Accept it only when the user asks for that in a new message.`, kind: "busy", code: "owner_stopped" }, { status: 409 });
+    }
     try {
-      const run = setRunAcceptance(id, checks, source);
+      const run = accept === true ? acceptRun(id, source === "owner" ? "owner" : "assistant", reason) : setRunAcceptance(id, checks, source);
       return NextResponse.json({ ok: true, run });
     } catch (err) {
       if (err instanceof AcceptanceChoiceError) {
