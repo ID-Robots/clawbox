@@ -36,7 +36,7 @@ function Words({ round }: { round: HelpRound }) {
       {round.guidance && <>
         <span className="k-small">{t("codingAgent.app.assistantDid")}</span>
         <span className={long && !whole ? "co-clamp" : undefined} data-testid="coding-solved-did">{round.guidance}</span>
-        {long && <span><Button small kind="quiet" aria-expanded={whole} onClick={() => setWhole((v) => !v)} testId="coding-solved-whole">{t(whole ? "codingAgent.app.lessText" : "codingAgent.app.wholeText")}</Button></span>}
+        {long && <span className="co-refs"><Button small kind="quiet" aria-expanded={whole} onClick={() => setWhole((v) => !v)} testId="coding-solved-whole">{t(whole ? "codingAgent.app.lessText" : "codingAgent.app.wholeText")}</Button></span>}
       </>}
     </blockquote>
   );

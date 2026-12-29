@@ -74,6 +74,7 @@
 .co-ask[data-focused] { outline: 2px solid var(--k-ring); outline-offset: -3px; border-radius: var(--k-r-plate); }
 /* A task that stays stuck, in the warning's orange; its sign and its word say it too. */
 .co-ask[data-hard] { background: var(--k-warn-wash); box-shadow: inset 3px 0 var(--k-warn-deep); }
+.co-jobs:has(> .co-ask[data-hard]) { overflow: hidden; border-radius: var(--k-r-plate); }
 .co-ask[data-hard] > .k-i { color: var(--k-warn); }
 .co-detail > section { display: grid; gap: 6px; margin-top: 12px; }
 .k .co-detail > section > p { margin: 0; }
