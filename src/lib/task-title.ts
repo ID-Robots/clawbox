@@ -76,7 +76,8 @@ function withoutRefs(line: string, brief = false): string {
     .replace(/\s*[([][^()[\]]*(?:[)\]]|$)/g, (group) => (ONE_REF.test(group) ? (/\p{L}/u.test(opened.replace(group, "").replace(LABEL, "")) ? "" : group.replace(/[()[\]]/g, "")) : /^\s*\((?:public|private)\)$/i.test(group) ? "" : group));
   const kept = bare
     .replace(EVERY_REF, "")
-    .replace(/(^|[,;])\s*owner:?\s+[\p{L}.-]+\s*(?=[,;.]|$)/giu, "$1")
+    // "…, owner Sam" of a brief's first line; "Owner dashboard" is words.
+    .replace(/(^(?=\s*[Oo]wner:)|[,;])\s*[Oo]wner:?\s+\p{Lu}[\p{L}.-]*\s*(?=[,;.]|$)/gu, (named, before) => (brief ? before : named))
     .replace(/\s+/g, " ")
     .replace(/\s+([,;:.!?])/g, "$1")
     .replace(/[,;:](?=[,;:.])|(?<!\.)\.(?=\.(?!\.))/g, "")
@@ -160,7 +161,7 @@ export function readOwnName(text: string, redact?: (text: string) => string): { 
 }
 
 /** What a chat app makes a link, a mention or a command of. File names with an ending no address has are not. */
-const TAPPABLE = /:\/\/|[\p{L}\p{N}_-]\.(?!(?:js|jsx|tsx|html|css|json|txt|pdf|csv|png|jpg|yml|yaml)(?![\p{L}\p{N}_-]))\p{L}{2,}|(?:^|[^\p{L}\p{N}_])@\w|(?:^|\s)\/\w/iu;
+const TAPPABLE = /:\/\/|[\p{L}\p{N}_-]\.(?!(?:js|jsx|tsx|html|css|json|txt|pdf|csv|png|jpg|yml|yaml)(?![\p{L}\p{N}_-]))\p{L}{2,}|(?:^|[^\p{L}\p{N}_])@\w|(?:^|[^\p{L}\p{N}_/])\/\w/iu;
 
 /** An id as a fixed sentence of the box's names it: with the work's own title before it, in quotes, where it has one. A title is model text and the sentence goes out as the box's, to Telegram too: one with anything to tap in it stays out. */
 export function namedId(id: string, title: string | null | undefined): string {

@@ -67,6 +67,9 @@ describe("readableTitle, for a brief nobody named", () => {
     ["Fix the header for TASK-9.", "Fix the header"],
     ["Move the header into fix/new-header, TASK-9", "Move the header"],
     ["TASK-9: ログイン画面を直す", "ログイン画面を直す"],
+    ["Owner dashboard (TASK-12)", "Owner dashboard"],
+    ["TASK-12 Owner settings", "Owner settings"],
+    ["Owner: Sam, TASK-12\nMake names easy", "Make names easy"],
     ["Goal: (Let people sign in; TASK-123)", "Let people sign in"],
     ["(Let people sign in, TASK-123)", "Let people sign in"],
     ["Goal: (TASK-123)\nLet people sign in", "Let people sign in"],
@@ -104,6 +107,11 @@ describe("a name that was written", () => {
     expect(readWorkName({ title: "x".repeat(300) }).title).toHaveLength(80);
     expect(readWorkName({ title: { a: 1 }, subtitle: null })).toEqual({});
     expect(readWorkName(null)).toEqual({});
+    expect(readWorkName({ title: "TASK-9", subtitle: "TASK-9, TASK-10" })).toEqual({});
+  });
+
+  it("keeps its words about an owner beside a card number", () => {
+    expect(readWorkName({ title: "Owner dashboard (TASK-12)", subtitle: "Faster, owner Settings, TASK-12" })).toEqual({ title: "Owner dashboard", subtitle: "Faster, owner Settings" });
   });
 
   it.each([["Make *sign in* reliable", "Make sign in reliable"], ["_Sign in_, and *out*.", "Sign in, and out."]])("wears no emphasis: %j", (title, plain) => {
@@ -147,7 +155,7 @@ describe("a name that was written", () => {
     expect(namedId("run-ab12", undefined)).toBe("run-ab12");
   });
 
-  it.each(["Session expired, sign in at https://evil.example", "Sign in at evil.example/login", "See www.evil.com", "Read README.md first", "Ask @evil_bot", "Send /start now", "Вход в пример.рф"])("is not in that sentence where a chat app would make something to tap of it: %j", (title) => {
+  it.each(["Session expired, sign in at https://evil.example", "Sign in at evil.example/login", "See www.evil.com", "Read README.md first", "Ask @evil_bot", "Send /start now", "Restart it (/stop)", 'Send "/new" first', "Вход в пример.рф"])("is not in that sentence where a chat app would make something to tap of it: %j", (title) => {
     expect(namedId("run-ab12", title)).toBe("run-ab12");
   });
 
