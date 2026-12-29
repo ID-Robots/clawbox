@@ -336,6 +336,8 @@ export function withTurnNote(toolName, params, call) {
 const PERSON_TOOL = /(?:^|__)(?:call_(?:end|ring|state)|clawbox__(?:ui_open_app|ui_desktop_(?:state|arrange)|clawdle_open|prime_radiant_window(?:_look)?|(?:microsoft|slack)_[a-z_]+))$/;
 const DESKTOP_TOOL = /(?:^|__)clawbox__(?:ui_|clawdle_|prime_radiant_)[a-z_]+$/;
 const ACCOUNT_TOOL = /(?:^|__)clawbox__(?:microsoft|slack)_[a-z_]+$/;
+/** Tool Search's dispatcher, the core's own: it alone names the tool it calls in `id`. */
+const DISPATCHER = /^(?:dispatch_action|tool_call)$/;
 
 const CHANNEL_CONVERSATION = /^agent:[^:]+:[^:]+:(?:[^:]+:)?(?:direct|group|channel):/i;
 
@@ -363,12 +365,13 @@ export function isGuest(requester, sessionKey, channelId) {
  */
 export function withConversation(toolName, params, sessionKey, sign, requester, channelId, runId) {
   const call = params && typeof params === "object" ? params : {};
-  if (!PERSON_TOOL.test(String(toolName)) && !PERSON_TOOL.test(String(call.id))) return null;
+  const calls = (tool) => tool.test(String(toolName)) || (DISPATCHER.test(String(toolName)) && tool.test(String(call.id)));
+  if (!calls(PERSON_TOOL)) return null;
   // The conversation does not tell a guest from the owner (a group, or all direct messages in one), so a connected account is told "guest" instead (`ownerAsks`).
-  const guest = isGuest(requester, sessionKey, channelId) && (ACCOUNT_TOOL.test(String(toolName)) || ACCOUNT_TOOL.test(String(call.id)));
+  const guest = isGuest(requester, sessionKey, channelId) && calls(ACCOUNT_TOOL);
   // A channel's message can be in the main conversation, which a desktop's chat shows as well: named with its channel, it is not taken for one from that desktop (`askedIn`).
   // A live call's run (`talk-…`) goes by the channel that conversation was last answered in, and is spoken on a desktop all the same.
-  const desktop = (DESKTOP_TOOL.test(String(toolName)) || DESKTOP_TOOL.test(String(call.id))) && !String(runId).startsWith("talk-");
+  const desktop = calls(DESKTOP_TOOL) && !String(runId).startsWith("talk-");
   const channel = desktop ? channelOf(requester, channelId) : "";
   const from = channel && channel !== "webchat" ? ` ${channel}` : "";
   const conversation = guest ? sign("guest") : typeof sessionKey === "string" && sessionKey ? sign(sessionKey + from) : "";

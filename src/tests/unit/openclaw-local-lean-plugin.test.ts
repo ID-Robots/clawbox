@@ -366,6 +366,10 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
     expect(await handlers.before_tool_call({ toolName: "tool_call", params: { id: "clawbox__call_end", args: { conversation: "agent:main:main" } } }, asker))
       .toEqual({ params: { id: "clawbox__call_end", conversation, args: { conversation } } });
     expect(await handlers.before_tool_call({ toolName: "clawbox__call_end", params: { conversation: "agent:main:main" } }, {})).toEqual({ params: { conversation: "" } });
+    // `id` names the tool called for the core's own dispatcher alone: with another server's tool it is only that tool's argument.
+    for (const toolName of ["other__lookup", "other__dispatch_action"]) {
+      expect(await handlers.before_tool_call({ toolName, params: { id: "clawbox__ui_open_app" } }, asker), toolName).toBeUndefined();
+    }
     // The ring and a connected account (TASK-4097) are the owner's alone: their tools are told who asks as well.
     // So are those that reach a desktop: the asker's own one moves, whoever else is talking (TASK-4107).
     for (const toolName of ["clawbox__ui_open_app", "clawbox__ui_desktop_state", "clawbox__ui_desktop_arrange", "clawbox__clawdle_open", "clawbox__prime_radiant_window", "clawbox__prime_radiant_window_look", "clawbox__call_ring", "clawbox__call_state", "clawbox__microsoft_mail_search", "clawbox__microsoft_event_add", "clawbox__slack_search", "clawbox__slack_post"]) {

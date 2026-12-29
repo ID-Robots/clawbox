@@ -13,6 +13,7 @@ const MAX_BODY_BYTES = 8 * 1024;
 const UNHEARD = {
   no_desktop: ["no_desktop", "No ClawBox desktop of this user is open right now, so nothing was moved."],
   closed: ["no_desktop", "The ClawBox desktop this chat or call was on has been closed, so nothing was moved."],
+  closed_meanwhile: ["no_desktop", "The ClawBox desktop this went to was closed before it answered, so whether it changed is not known."],
   which_desktop: ["whose_desktop", "Chats on several desktops of this user are asking at once, and it cannot be told which of them this is about, so nothing was moved."],
   in_background: ["in_background", "The ClawBox desktop this is about is in a browser tab in the background, so nothing was moved."],
   no_answer: ["no_answer", "The desktop did not answer in time, so whether it changed is not known."],

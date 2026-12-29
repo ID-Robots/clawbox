@@ -37,6 +37,8 @@ export function usePages(revision: number, on: boolean) {
   const [error, setError] = useState<string | null>(null);
   /** The filters `list` or `error` answers: those before stay on screen until the new ones have theirs. */
   const [answered, setAnswered] = useState<Filters | null>(null);
+  /** The filters `list` is of: a failed read leaves the one before on screen. */
+  const [listed, setListed] = useState<Filters | null>(null);
   const [adding, setAdding] = useState(false);
   /** The search inside pages last asked for. */
   const [searched, setSearched] = useState<SearchRequest | null>(null);
@@ -50,6 +52,7 @@ export function usePages(revision: number, on: boolean) {
       if (signal.aborted) return;
       current.current = answer;
       setList(answer);
+      setListed(filters);
       setAnswered(filters);
       setError(null);
     } catch (err) {
@@ -107,6 +110,8 @@ export function usePages(revision: number, on: boolean) {
     },
     filtered: isFiltered(filters),
     answered: answered === filters,
+    /** The list on screen is the one of these filters. */
+    listed: listed === filters,
     list, error, more, adding, searched, setSearched,
   };
 }

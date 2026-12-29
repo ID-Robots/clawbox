@@ -424,7 +424,13 @@ export class MapView {
   /** The camera is on its way: a flight, or the whole graph coming into view. */
   get flying(): boolean {
     if (this.flight || !this.fitting) return this.flight !== null;
-    return this.kind === "2d" ? this.zoom !== this.fitZoom(this.fit.r) : Math.abs(this.fitDistance(this.fit.r) - this.distance) > 0.5;
+    return this.kind === "2d" ? this.zoom !== this.fitZoom(this.fit.r) : this.offFit;
+  }
+
+  /** The whole graph is not in view yet: too near or too far, or not in the middle. */
+  private get offFit(): boolean {
+    const f = this.fit, t = this.target;
+    return Math.abs(this.fitDistance(f.r) - this.distance) > 0.5 || Math.abs(f.x - t[0]) + Math.abs(f.y - t[1]) + Math.abs(f.z - t[2]) > 0.5;
   }
 
   /** How near the picture is, or will be when its flight lands: 1 has the whole graph in view, 2 is twice as near. */
@@ -455,9 +461,8 @@ export class MapView {
       this.zoom = this.fitZoom(f.r);
       return false;
     }
-    const d = this.fitDistance(f.r);
-    this.distance += (d - this.distance) * k;
-    return Math.abs(d - this.distance) > 0.5 || Math.abs(f.x - t[0]) + Math.abs(f.y - t[1]) + Math.abs(f.z - t[2]) > 0.5;
+    this.distance += (this.fitDistance(f.r) - this.distance) * k;
+    return this.offFit;
   }
 
   private matrix(): void {

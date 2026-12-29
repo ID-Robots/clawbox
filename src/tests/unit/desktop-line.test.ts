@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ANSWER_WAIT_MS, HIDDEN_GRACE_MS, LINE_GRACE_MS, LINE_HOLD_MS,
-  askDesktop, holdLine, resetDesktopLines, type LineHello,
+  askDesktop, holdLine, leaveLine, resetDesktopLines, type LineHello,
 } from "@/lib/desktop-line";
 
 // TASK-4062: the book of open desktops. A command reaches one page of the
@@ -123,6 +123,14 @@ describe("the desktops of this box", () => {
     await expect(next).resolves.toBeNull();
     vi.advanceTimersByTime(LINE_GRACE_MS + 1);
     await expect(askDesktop(null, { action: "look" })).resolves.toEqual({ heard: false, reason: "no_desktop" });
+  });
+
+  it("says at once that it was closed when its page goes away with a command out, or with one still to come", async () => {
+    const page = open(null, "desk-one");
+    const asked = [askDesktop(null, { action: "chat_open" }), askDesktop(null, { action: "look" })];
+    await page;
+    leaveLine(null, "desk-one");
+    for (const answer of asked) await expect(answer).resolves.toEqual({ heard: false, reason: "closed_meanwhile" });
   });
 
   it("hands a command again to a page that dropped the request it went out on", async () => {

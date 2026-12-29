@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { hermesUserMainKey, openclawUserMainKey } from "@/lib/chat-scope";
+import { hermesUserMainKey, openclawUserMainKey, userTabKeyFor } from "@/lib/chat-scope";
 import { resetDesktopLines } from "@/lib/desktop-line";
 import { HermesAdapter } from "@/lib/harness/hermes-adapter";
 import { OpenClawGatewayAdapter } from "@/lib/harness/openclaw-gateway-adapter";
@@ -356,6 +356,9 @@ describe("whose desktop moves", () => {
     h.turns = [mariaKey];
     h.stopped = [ivanKey];
     h.calling = [[ivanKey]];
+    expect(await (await asks({ action: "menu_open" })).json()).toMatchObject({ ok: false, code: "whose_desktop" });
+    // Nor while another chat of Ivan's goes on.
+    h.turns = [mariaKey, userTabKeyFor(ivanKey, "0123456789ab")!];
     expect(await (await asks({ action: "menu_open" })).json()).toMatchObject({ ok: false, code: "whose_desktop" });
     await settle();
     expect([ivan.moved, maria.moved]).toEqual([1, 2]);

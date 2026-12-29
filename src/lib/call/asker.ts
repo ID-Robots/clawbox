@@ -53,9 +53,10 @@ export async function hermesCalling(tool: RegExp): Promise<string[]> {
 export async function hermesCaller(tool: RegExp): Promise<string | null | undefined> {
   // Another person's can be out while the word on the asking one's is still on its way.
   await saidLate();
-  const people = [...new Set(turnsCalling(tool).map(chatKeyUser))];
-  // A stopped turn's late call does nothing.
-  return people.length === 1 && liveTurnKeys().some((turn) => chatKeyUser(turn.sessionKey) === people[0]) ? people[0] : undefined;
+  const calling = turnsCalling(tool);
+  const people = [...new Set(calling.map(chatKeyUser))];
+  // A stopped turn's late call does nothing, whatever else that person has running.
+  return people.length === 1 && liveTurnKeys().some((turn) => calling.includes(turn.sessionKey)) ? people[0] : undefined;
 }
 
 /**

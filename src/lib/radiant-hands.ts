@@ -73,8 +73,8 @@ function densitySaid(said: string | undefined): number {
 /**
  * The place in `pages` of the one meant, -1 when there is none: the page of
  * that path, else what fits best, and of that there must be one only. Best is
- * the title or the file's name as it was said, then the title without its
- * punctuation, then a page with all the words.
+ * the title as it was said, then the title without its punctuation, then a page
+ * with all the words. A file named just so is one that fits, beside any title.
  */
 function pick(said: string, pages: readonly RadiantPage[]): number {
   const path = said.trim();
@@ -88,15 +88,17 @@ function pick(said: string, pages: readonly RadiantPage[]): number {
     fits.push((page) => plain(page.title) === words);
     fits.push((page) => { const text = plain(`${page.title} ${page.path}`); return words.split(" ").every((word) => text.includes(word)); });
   }
+  const file = (page: RadiantPage) => written(page.path.replace(/^.*\/|\.md$/g, "")) === written(path);
   for (const fit of fits) {
-    const found = pages.flatMap((page, i) => (fit(page) ? [i] : []));
+    const found = pages.some(fit) ? pages.flatMap((page, i) => (fit(page) || file(page) ? [i] : [])) : [];
     if (found.length > 1) throw new Refusal("which_one", `${found.length} pages fit "${title(said)}", so nothing was changed: ${some(found.map((i) => named(pages[i])), CHOICES)}.`);
     if (found.length === 1) return found[0];
   }
-  // "The pricing page", as it is said.
-  const bare = words.replace(/^the /, "").replace(/ page$/, "");
-  return bare === words ? -1 : pick(bare, pages);
+  return bare(words) === words ? -1 : pick(bare(words), pages);
 }
+
+/** "The pricing page", as it is said. */
+const bare = (words: string) => words.replace(/^the /, "").replace(/ page$/, "");
 
 /** The window's own functions, one command long. */
 class Radiant {
@@ -183,16 +185,17 @@ class Radiant {
     }
     const body = () => this.shown("prime-radiant-page-body") !== null;
     const unread = () => !body() && !!this.shown("prime-radiant-page")?.querySelector("[role=alert]");
-    await this.wait(() => this.view.page?.path === path && !this.view.page.history && (body() || unread()));
+    const read = await this.wait(() => this.view.page?.path === path && !this.view.page.history && (body() || unread()));
     if (this.view.page?.path !== path) throw new Refusal("not_possible", "Prime Radiant did not open that page.");
     if (unread()) throw new Refusal("not_possible", `Prime Radiant opened ${named(this.view.page)}, and the page could not be read.`);
+    if (!read) throw new Refusal("not_possible", `Prime Radiant opened ${named(this.view.page)}, and the page is still loading. Ask again in a moment.`);
   }
 
   /** The path of the page meant, whichever tab is on screen. */
   async pathOf(said: string): Promise<string> {
     const signal = AbortSignal.timeout(this.left);
     // The box looks for the words as they are written; one long word of them finds the pages written otherwise.
-    const longest = plain(said).split(" ").sort((a, b) => b.length - a.length)[0];
+    const longest = bare(plain(said)).split(" ").sort((a, b) => b.length - a.length)[0];
     const asks = [...new Set([said.trim(), longest].filter(Boolean))];
     const lists = await Promise.all(asks.map((words) => this.view.find(words, signal))).catch((err: unknown) => {
       throw signal.aborted ? new Refusal("not_possible", "The wiki did not say in time which pages it has, so nothing was opened. Ask again in a moment.") : err;
@@ -262,7 +265,9 @@ function lookAtMap(view: RadiantView): RadiantMapLook {
     zoom_percent: Math.round((map.nearness() ?? 1) * 100),
     animation: map.mode !== "webgl" ? "none: the map is flat here" : map.spin ? "on" : "off",
     domains: model.domains.slice(0, SEEN).map((name, k) => ({ name: domainName(name), pages: model.domainSize[k] })),
-    hidden_domains: [...map.hidden].map((k) => domainName(model.domains[k])),
+    ...(model.domains.length > SEEN ? { more_domains: model.domains.length - SEEN } : {}),
+    hidden_domains: [...map.hidden].slice(0, SEEN).map((k) => domainName(model.domains[k])),
+    ...(map.hidden.size > SEEN ? { more_hidden_domains: map.hidden.size - SEEN } : {}),
     colours: map.colourMode,
     density: map.density,
     legend_open: map.legendOpen,
@@ -286,7 +291,9 @@ export function lookInRadiant(id: string): Omit<RadiantLook, "window"> {
   if (tab === "home" && view.asked.searched) return { tab, search: { words: title(view.asked.searched.q), ...found(id) } };
   if (tab === "browse") {
     const filter = filterSaid(view.pages.filters);
-    return { tab, list: { ...(filter ? { filter } : {}), ...(view.pages.list && view.pages.answered ? { pages: view.pages.list.total } : {}) } };
+    const { pages } = view;
+    const { list } = pages;
+    return { tab, list: { ...(filter ? { filter } : {}), ...(list && pages.listed ? { pages: list.total } : pages.answered ? { not_read: true as const } : {}) } };
   }
   return { tab };
 }
@@ -299,7 +306,7 @@ function says(id: string): string {
     const pages = search.results?.map((hit) => named(hit)) ?? [];
     return `Prime Radiant shows the search for "${search.words}": ${!search.results ? "it is still looking" : [...(search.says ? [search.says] : []), ...(pages.length ? [`${count(pages.length, "result")}, ${some(pages)}`] : [])].join("; ")}.`;
   }
-  if (list) return `Prime Radiant shows the Pages tab: ${list.pages === undefined ? "the list is still loading" : `${count(list.pages, "page")}${list.filter ? ` with ${list.filter}` : ""}`}.`;
+  if (list) return `Prime Radiant shows the Pages tab: ${list.not_read ? "the list could not be read" : list.pages === undefined ? "the list is still loading" : `${count(list.pages, "page")}${list.filter ? ` with ${list.filter}` : ""}`}.`;
   if (!map) return `Prime Radiant shows the ${RADIANT_TABS[tab]} tab.`;
   if (map.state !== "ready") return `Prime Radiant shows the Map tab: ${map.state}.`;
   const { selected } = map;
@@ -309,7 +316,7 @@ function says(id: string): string {
     `Prime Radiant shows the Map: ${map.shown} of ${count(map.pages ?? 0, "page")}, zoom ${map.zoom_percent}%, the slow turn is ${map.animation}.`,
     selected ? `Selected: ${named(selected)}, ${all === 0 ? "with no neighbours" : `with ${count(all, "neighbour")}: ${listed(all > SAID ? [...near.slice(0, SAID), `${all - SAID} more`] : near)}`}.` : "No page is selected.",
     ...(map.find ? [`${count(map.find.pages, "page")} light up for "${map.find.words}".`] : []),
-    ...(map.hidden_domains?.length ? [`Hidden domains: ${listed(map.hidden_domains)}.`] : []),
+    ...(map.hidden_domains?.length ? [`Hidden domains: ${listed([...map.hidden_domains, ...(map.more_hidden_domains ? [`${map.more_hidden_domains} more`] : [])])}.`] : []),
     ...(map.legend_open ? ["The domain legend is open."] : []),
     ...(map.insights ? [`The insights are open: ${Object.entries(map.insights).map(([what, names]) => `${what} ${names.length ? listed(names.map((name) => `"${name}"`)) : "none"}`).join("; ")}.`] : []),
     ...(map.arranging ? ["The pages are still finding their places."] : []),
@@ -345,10 +352,12 @@ function domainsNamed(said: string | undefined, from: readonly string[], all: re
 }
 
 async function selectOnMap(at: Radiant, said: string): Promise<void> {
+  // Which page, before the Map comes in the place of what is on screen: a name that fits several changes nothing.
+  const path = at.view.tab === "map" && !at.view.page ? null : await at.pathOf(said);
   await at.toMap();
   const { model } = at.map;
   if (!model) return;
-  const i = pick(said, model.ids.map((path, n) => ({ path, title: model.titles[n] })));
+  const i = path === null ? pick(said, model.ids.map((id, n) => ({ path: id, title: model.titles[n] }))) : model.index.get(path) ?? -1;
   if (i < 0) throw new Refusal("not_found", `No page on the map is called "${title(said)}".${model.truncated ? ` The map draws the first ${model.n} pages only.` : ""}`);
   if (at.map.hidden.has(model.domainOf[i])) {
     throw new Refusal("not_possible", `${named({ title: model.titles[i], path: model.ids[i] })} is in the domain ${domainName(model.domains[model.domainOf[i]])}, which is hidden on the map, so nothing was selected. Show it with map_show_domain first.`);

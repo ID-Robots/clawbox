@@ -130,7 +130,7 @@ export interface RadiantLook {
   /** The Search tab's last search. */
   search?: { words: string; results?: RadiantPage[]; says?: string };
   /** The Pages tab's list. */
-  list?: { filter?: string; pages?: number };
+  list?: { filter?: string; pages?: number; not_read?: true };
   map?: RadiantMapLook;
 }
 
@@ -153,7 +153,9 @@ export interface RadiantMapLook {
   /** The slow turn. */
   animation?: "on" | "off" | "none: the map is flat here";
   domains?: { name: string; pages: number }[];
+  more_domains?: number;
   hidden_domains?: string[];
+  more_hidden_domains?: number;
   colours?: "domain" | "community";
   density?: number;
   legend_open?: boolean;

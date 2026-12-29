@@ -9,6 +9,7 @@ import { RADIANT_ACTIONS, RADIANT_TABS, readCommand, type RadiantLook } from "@/
 import { runDesktopCommand, type DeskControls } from "@/lib/desktop-hands";
 import { ANSWER_WAIT_MS } from "@/lib/desktop-line";
 import { I18nProvider } from "@/lib/i18n";
+import { LIST_MAX_CHARS } from "../../../mcp/lib/register";
 import { radiantView } from "@/lib/radiant-window";
 
 /**
@@ -291,6 +292,33 @@ describe("the map, from the assistant", () => {
     expect(await did("map_select", "archive/holidays")).toContain("(archive/holidays.md)");
   });
 
+  it("counts the name of a file in a folder too, beside another page's title", async () => {
+    wiki = [["events", "holidays"], ["concepts/holidays", "Days off"], ["prices", "Pricing!"], ["docs/pricing", "Costs"]].map(([file, title]) => ({ path: `${file}.md`, title, domain: "acme" }));
+    desktop();
+    await did("open_tab", "map");
+    for (const [name, one, other] of [["holidays", "(events.md)", "(concepts/holidays.md)"], ["Holidays", "(events.md)", "(concepts/holidays.md)"], ["the holidays page", "(events.md)", "(concepts/holidays.md)"], ["pricing", "(prices.md)", "(docs/pricing.md)"]]) {
+      for (const action of ["map_select", "open_page"]) {
+        const no = await refused(action, name);
+        expect(no.code, `${action} ${name}`).toBe("which_one");
+        expect(no.message).toContain(one);
+        expect(no.message).toContain(other);
+      }
+    }
+    expect((await look()).map!.selected).toBeNull();
+    for (const path of ["concepts/holidays.md", "concepts/holidays"]) expect(await did("map_select", path)).toContain('"Days off" (concepts/holidays.md)');
+  });
+
+  it("leaves the tab or the page that is on screen when a name fits several, and goes to the Map for one", async () => {
+    desktop();
+    await did("open_page", "Support hours");
+    expect(await refused("map_select", "acme")).toMatchObject({ code: "which_one", message: expect.stringContaining('"Acme returns"') });
+    expect(await look()).toMatchObject({ tab: "home", page: { path: "concepts/support-hours.md" } });
+    expect(await refused("map_select", "Globex")).toMatchObject({ code: "not_found" });
+    expect((await look()).page?.path).toBe("concepts/support-hours.md");
+    expect(await did("map_select", "Acme returns")).toContain('Selected: "Acme returns"');
+    expect(tabOnScreen()).toBe("map");
+  });
+
   it("tells titles apart by their signs, and lets a name go without them", async () => {
     wiki = [["cpp", "C++"], ["csharp", "C#"], ["q3-a", "Q3 plan"], ["q3-b", "Q3: plan"], ["sales", "Sales, 2026"]].map(([file, title]) => ({ path: `concepts/${file}.md`, title, domain: "acme" }));
     desktop();
@@ -410,6 +438,25 @@ describe("the map, from the assistant", () => {
     expect((await look()).map!.hidden_domains).toEqual([]);
   });
 
+  it("tells the first of very many domains and how many more, short enough to reach the assistant whole", async () => {
+    wiki = Array.from({ length: 300 }, (_, i) => ({ path: `notes/${i}.md`, title: `Note ${i}`, domain: `acme-${i}-${"x".repeat(55)}` }));
+    desktop();
+    expect(await did("map_hide_domain", "all")).toContain("and 280 more.");
+    const { map } = await look();
+    expect(map).toMatchObject({ more_domains: 280, more_hidden_domains: 280 });
+    expect([map!.domains!.length, map!.hidden_domains!.length]).toEqual([20, 20]);
+    expect(JSON.stringify(map).length).toBeLessThan(2 * LIST_MAX_CHARS);
+  });
+
+  it("is on its way until the graph is in the middle again, not only near enough", async () => {
+    desktop();
+    await did("map_move", "left");
+    await did("map_fit");
+    const map = radiantView(WINDOW)!.map()!;
+    expect(map.flying()).toBe(true);
+    await waitFor(() => expect(map.flying()).toBe(false), { timeout: 5_000 });
+  });
+
   it("opens and closes the legend and the insights, colours, thins out, finds and fills the window", async () => {
     desktop();
     await did("map_focus_on");
@@ -475,6 +522,30 @@ describe("pages and the search, from the assistant", () => {
     expect((await look()).page?.path).toBe("concepts/acme-returns.md");
   });
 
+  it("finds a page with a short name by the way it is said", async () => {
+    wiki = [{ path: "concepts/hr.md", title: "HR", domain: "acme" }, { path: "concepts/pages.md", title: "All pages", domain: "acme" }];
+    desktop();
+    expect(await did("open_page", "the HR page")).toContain('"HR" (concepts/hr.md)');
+  });
+
+  it("tells of the page whose history was chosen in the history itself, and goes back to the one it was opened from", async () => {
+    desktop();
+    await did("page_history", "Support hours");
+    await waitFor(() => expect(within(screen.getByTestId("prime-radiant-history-page")).getByText("Acme returns")).toBeInTheDocument());
+    fireEvent.change(screen.getByTestId("prime-radiant-history-page"), { target: { value: "concepts/acme-returns.md" } });
+    expect((await look()).page).toEqual({ title: "Acme returns", path: "concepts/acme-returns.md", history: true });
+    expect(await did("page_history")).toContain('the history of the page "Acme returns"');
+    expect(await did("go_back")).toContain('shows the page "Support hours"');
+  });
+
+  it("does not call a page open that is still loading when the time is up", async () => {
+    desktop();
+    slow = (url) => (url.includes("/pages/concepts/support-hours.md") ? new Promise(() => {}) : undefined);
+    const began = Date.now();
+    expect(await refused("open_page", "Support hours")).toMatchObject({ code: "not_possible", message: expect.stringContaining("still loading") });
+    expect(Date.now() - began).toBeLessThan(ANSWER_WAIT_MS);
+  });
+
   it("asks which of two pages of one title, however many others fit between them", async () => {
     const twin = (path: string) => ({ path, title: "Support", domain: "acme-support" });
     wiki = [twin("a/support.md"), ...Array.from({ length: 600 }, (_, i) => ({ path: `support/ticket-${i}.md`, title: `Ticket ${i}`, domain: "acme-support" })), twin("z/support.md")];
@@ -527,6 +598,15 @@ describe("pages and the search, from the assistant", () => {
     expect(await refused("filter", "domain=marketing")).toMatchObject({ code: "bad_request", message: expect.stringContaining("acme-sales and acme-support") });
     expect(await did("filter")).toBe("Prime Radiant shows the Pages tab: 6 pages.");
     expect(await did("refresh")).toMatch(/^The window is reading the wiki again/);
+  });
+
+  it("does not give the list before as the one of a filter that could not be read", async () => {
+    desktop();
+    expect(await did("filter", "domain=acme-sales")).toContain("3 pages");
+    slow = (url) => (url.includes("domain=acme-support") ? Promise.reject(new Error("offline")) : undefined);
+    expect(await refused("filter", "domain=acme-support")).toMatchObject({ code: "not_possible", message: expect.stringContaining("could not be read") });
+    expect((await look()).list).toEqual({ filter: "domain=acme-support", not_read: true });
+    expect(await did("open_tab", "browse")).toBe("Prime Radiant shows the Pages tab: the list could not be read.");
   });
 });
 

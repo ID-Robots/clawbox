@@ -456,8 +456,9 @@ takes how the window should stand: `state` (normal, maximized, minimized),
 monitors, with places and sizes) and `ui_desktop_arrange` moves it: one tool with an
 `action`, because every tool's text rides in every turn of the local model. These
 and `ui_open_app` go through `askDesktop` (`mcp/lib/desktop.ts`,
-`POST /setup-api/desktop/act`): they reach the one desktop their user touched
-last, and return what that page says it did, or a refusal (`NOT_FOUND` no desktop
+`POST /setup-api/desktop/act`): they reach the one desktop the chat or call that asks
+is on (closed or in a background tab: refused, never another one), the one their user touched
+last only when that is not known (a channel, a schedule), and return what that page says it did, or a refusal (`NOT_FOUND` no desktop
 open or no such target, `CONFLICT` a window with unsaved text or a desktop in a
 background tab, `NOT_SUPPORTED_HERE` a phone, `TIMEOUT` no word from the page).
 `prime_radiant_window` (one tool with an `action` and a `target`) works the Prime

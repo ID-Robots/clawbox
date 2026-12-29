@@ -47,7 +47,8 @@ export interface HandedCommand {
 }
 
 interface Waiting extends HandedCommand {
-  answer: (result: DesktopResult) => void;
+  /** `null`: its page went away first. */
+  answer: (result: DesktopResult | null) => void;
 }
 
 interface Desk extends DesktopSeen {
@@ -149,12 +150,13 @@ export function leaveLine(user: string | null, id: string): void {
   const desk = book.desks.get(id);
   if (desk?.user !== user) return;
   book.desks.delete(id);
+  for (const waiting of desk.asked.splice(0)) waiting.answer(null);
   desk.hand?.(null);
 }
 
 export type AskAnswer =
   | { heard: true; result: DesktopResult; desktop: DesktopSeen; others: DesktopSeen[] }
-  | { heard: false; reason: "no_desktop" | "closed" | "which_desktop" | "in_background" | "no_answer" };
+  | { heard: false; reason: "no_desktop" | "closed" | "closed_meanwhile" | "which_desktop" | "in_background" | "no_answer" };
 
 const seen = (desk: Desk): DesktopSeen => ({ name: desk.name, phone: desk.phone });
 
@@ -177,15 +179,15 @@ export async function askDesktop(user: string | null, command: DesktopCommand, a
   // Never one a page has seen, not even from the server before a restart: it
   // would answer with what became of that one.
   const id = randomUUID();
-  const result = await new Promise<DesktopResult | null>((resolve) => {
+  const result = await new Promise<DesktopResult | null | undefined>((resolve) => {
     const waiting: Waiting = { id, command, answer: (said) => { clearTimeout(timer); resolve(said); } };
     const timer = setTimeout(() => {
       // The assistant now says nothing was confirmed: a page that comes back later must not make that untrue.
       desk.asked = desk.asked.filter((one) => one !== waiting);
-      resolve(null);
+      resolve(undefined);
     }, waitMs);
     desk.asked.push(waiting);
     if (desk.asked[0] === waiting) desk.hand?.({ id, command });
   });
-  return result ? { heard: true, result, desktop: seen(desk), others: others.map(seen) } : { heard: false, reason: "no_answer" };
+  return result ? { heard: true, result, desktop: seen(desk), others: others.map(seen) } : { heard: false, reason: result === null ? "closed_meanwhile" : "no_answer" };
 }

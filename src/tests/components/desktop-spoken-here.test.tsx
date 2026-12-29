@@ -94,11 +94,17 @@ describe("where a chat goes on", () => {
       for (const heard of words) heard();
       await Promise.all(stopped);
       expect(turns()).toEqual([]);
+      // The button drops every one that waits.
+      const both = [say("three"), say("four")].map((one) => expect(page.sendTurn(one)).rejects.toMatchObject({ code: "aborted" }));
+      await page.abortTurn();
+      for (const heard of words) heard();
+      await Promise.all(both);
+      expect(turns()).toEqual([]);
       // The next one goes out.
-      const next = page.sendTurn(say("three"));
-      words[2]();
+      const next = page.sendTurn(say("five"));
+      words[4]();
       await next;
-      expect(turns()).toEqual(["three"]);
+      expect(turns()).toEqual(["five"]);
     });
 
     it("does not put it in the new chat, or in one that is closed, meanwhile", async () => {

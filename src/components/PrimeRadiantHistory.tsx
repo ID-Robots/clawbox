@@ -38,11 +38,13 @@ const VERIFICATION_UNDO_RULE = "verification-undo";
 /** A line of the comparison: added, taken out, where it is, or as it was. */
 const lineKind = (line: string) => (line.startsWith("+") && !line.startsWith("+++") ? "in" : line.startsWith("-") && !line.startsWith("---") ? "out" : line.startsWith("@@") ? "at" : undefined);
 
-export default function PrimeRadiantHistory({ initialPage, revision, onChanged, onOpenPage }: {
+export default function PrimeRadiantHistory({ initialPage, revision, onChanged, onOpenPage, onPage }: {
   initialPage: string | null;
   revision: number;
   onChanged: () => void;
   onOpenPage: (path: string) => void;
+  /** Another page's history was chosen here. */
+  onPage: (path: string, title: string) => void;
 }) {
   const { t, locale } = useT();
   const stableT = useStableT();
@@ -133,7 +135,7 @@ export default function PrimeRadiantHistory({ initialPage, revision, onChanged, 
         <Row label={t("primeRadiant.history.page")} stack>
           <span className="pr-pick">
             <Select value={path ?? ""} aria-label={t("primeRadiant.history.page")} testId="prime-radiant-history-page"
-              onChange={(e) => { setPath(e.target.value || null); setCommits(null); setSelected(null); setDiff(null); setDone(null); setError(null); }}>
+              onChange={(e) => { const to = e.target.value; if (to) onPage(to, name(to)); setPath(to || null); setCommits(null); setSelected(null); setDiff(null); setDone(null); setError(null); }}>
               <option value="">{t("primeRadiant.history.choose")}</option>
               {path && !pages.some((p) => p.path === path) && <option value={path}>{pageLabel(path)}</option>}
               {pages.map((p) => <option key={p.path} value={p.path}>{p.title ?? pageLabel(p.path)}</option>)}

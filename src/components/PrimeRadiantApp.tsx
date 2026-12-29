@@ -47,8 +47,8 @@ const PrimeRadiantMap = lazy(() => import("./PrimeRadiantMap"));
  * The app shows no money anywhere.
  */
 
-/** The wiki page on screen: the way here, the last one shown; or that page's history. */
-interface Open { trail: string[]; history: boolean }
+/** The wiki page on screen: the way here, the last one shown; or that page's history, or the one of `of`, chosen in it. */
+interface Open { trail: string[]; history: boolean; of?: string }
 
 /** Every page whose title or path holds the words: the route gives them in parts. */
 const findPages = async (words: string, signal: AbortSignal) => {
@@ -103,14 +103,14 @@ export default function PrimeRadiantApp({ windowId }: { windowId?: string } = {}
     else if (open.trail.length > 1) setOpen({ trail: open.trail.slice(0, -1), history: false });
     else { setLeft(open.trail[0]); setOpen(null); }
   };
-  const showHistory = () => setOpen((was) => was && { trail: was.trail, history: true });
+  const showHistory = () => setOpen((was) => was && { ...was, history: true });
   const path = open?.trail.at(-1) ?? null;
 
   const mapHands = useRef<MapHands | null>(null);
   useRadiantWindow(windowId, {
     state: ready ? "ready" : phase === "failed" ? "failed" : "loading",
     leaveList: () => atList[1](false), tab, showTab, openPage, showHistory, back,
-    page: path === null ? null : { path, title: nameOf(path), history: open!.history },
+    page: path === null ? null : { path: open!.of ?? path, title: nameOf(open!.of ?? path), history: open!.history },
     find: findPages, asked, ask: setAsked,
     total: status?.vault?.pages ?? 0, domains: status?.vault?.domains ?? [], pages, refresh: changed,
     mapFocus, setMapFocus, map: () => mapHands.current,
@@ -163,7 +163,7 @@ export default function PrimeRadiantApp({ windowId }: { windowId?: string } = {}
       >
         {path !== null ? (
           open!.history
-            ? <PrimeRadiantHistory key={path} initialPage={path} revision={revision} onChanged={changed} onOpenPage={openPage} />
+            ? <PrimeRadiantHistory key={path} initialPage={path} revision={revision} onChanged={changed} onOpenPage={openPage} onPage={(of, title) => { named(of, title); setOpen((was) => was && { ...was, of }); }} />
             : <PageView key={path} path={path} revision={revision} onOpen={openPage} onTitle={named} onHistory={showHistory} />
         ) : tab === "home" ? (
           <Start status={status} needs={needs} revision={revision} asked={asked} onAsked={setAsked} onTab={showTab} onOpenPage={openPage} onRefresh={changed}>
