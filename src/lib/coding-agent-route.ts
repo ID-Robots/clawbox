@@ -15,13 +15,19 @@
  * at the desk asked for. The gate is applied by SOURCE alone, ahead of any
  * state check: the library's own rules then answer 400/409 for an action the
  * run's state does not allow. An owner's cookie passes both checks.
+ *
+ * ONE EXCEPTION, `assistantMay` (TASK-4088): the owner's run that waits on the
+ * assistant's own help — it stopped at its fix-round cap, or asked it
+ * something — may be resumed or told by the ASSISTANT's bearer while it waits.
+ * Never by a coding run's own token, and never a stop, a pause or a merge.
  */
 
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/route-auth";
 import { CLOUD_AI_LOCKED_CODE, isCloudAiLockedError } from "@/lib/ai-cloud-lock";
 import { hasPersonSession } from "@/lib/owner-session";
-import { CodingAgentError, getRun, httpStatusForCodingError } from "@/lib/coding-agent";
+import { CodingAgentError, getRun, httpStatusForCodingError, type CodingRun } from "@/lib/coding-agent";
+import { verifyAssistantMcpBearer } from "@/lib/mcp-token";
 
 /**
  * The run id a request names: `runId` is the documented field, matching the
@@ -43,6 +49,8 @@ export interface RunLifecycleRoute {
   noun?: "run" | "draft";
   /** Where the id travels: the JSON body (POST) or `?runId=` (DELETE). */
   idFrom?: "body" | "query";
+  /** Whether the assistant, asked to help this owner's run, may take this action on it now (see THE OWNER GATE). */
+  assistantMay?: (run: CodingRun) => boolean;
   /**
    * The action itself, once the run exists and the caller may touch it.
    * Answers the response.
@@ -59,7 +67,7 @@ export interface RunLifecycleRoute {
 }
 
 /** Build the handler: requireSession → id → 404 → owner gate → act → error mapping. */
-export function runLifecycleRoute({ verb, noun = "run", idFrom = "body", act }: RunLifecycleRoute): (request: Request) => Promise<NextResponse> {
+export function runLifecycleRoute({ verb, noun = "run", idFrom = "body", assistantMay, act }: RunLifecycleRoute): (request: Request) => Promise<NextResponse> {
   return async (request: Request) => {
     const unauthorized = await requireSession(request);
     if (unauthorized) return unauthorized;
@@ -83,7 +91,8 @@ export function runLifecycleRoute({ verb, noun = "run", idFrom = "body", act }: 
       if (!run) {
         return NextResponse.json({ error: "There is no coding run with that id.", kind: "not_found" }, { status: 404 });
       }
-      if (run.source === "owner" && !(await hasPersonSession(request))) {
+      const helps = assistantMay?.(run) === true && verifyAssistantMcpBearer(request.headers.get("authorization"));
+      if (run.source === "owner" && !helps && !(await hasPersonSession(request))) {
         const whose = noun === "draft" ? "That draft is the owner's" : "That run was started by the owner";
         return NextResponse.json({ error: `${whose}; only they can ${verb} it.`, kind: "owner_only" }, { status: 403 });
       }

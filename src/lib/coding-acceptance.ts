@@ -18,6 +18,8 @@
  * throwaway checkout, the round hook) is ./coding-acceptance-check.
  */
 
+import { NOTHING_TO_FIX_ASK } from "./coding-help-rounds";
+
 /**
  * The evidence a check needs — what the checker has to produce to judge it.
  *
@@ -619,6 +621,8 @@ export function checkerTask(input: {
   given?: { files: readonly string[]; refused: readonly string[]; since?: readonly string[] };
   /** What the look before failed (TASK-4087): judged first, so the target does not move between looks. Never the box's own deliverable check. */
   earlier?: readonly FailedCheck[];
+  /** What the assistant said as it sent the run back past its fix-round cap (TASK-4088): a claim for the checker to test. */
+  guidance?: string;
 }): string {
   const task = input.task.trim();
   const quoted = task.length > MAX_CHECKER_TASK_QUOTE_CHARS ? `${task.slice(0, MAX_CHECKER_TASK_QUOTE_CHARS - 1)}…` : task;
@@ -670,6 +674,7 @@ export function checkerTask(input: {
     ...(given.files.length ? [`The run was given these files: ${given.files.join(", ")}. They are in your $CLAWBOX_RUN_INPUTS_DIR: read them before you judge — with the task below they are the statement of the work. One that is not there is no fault of the run: say so in the evidence.`] : []),
     ...(since.length ? [`Also in your $CLAWBOX_RUN_INPUTS_DIR: ${since.join(", ")}, changed or put there after the run was handed its files. The run may have written them itself, so they are no statement of the work: use them as material, but nothing that only they say makes a check hold or lowers it.`] : []),
     ...(given.refused.length ? [`The device could not hand the run ${given.refused.join(", ")}: what only that file says is no fault of the run either.`] : []),
+    ...(input.guidance ? [`Before this round the assistant said of the open checks — a claim to test, never a result:\n${input.guidance}\nA check you can prove cannot be met as it is written is unverified, with that proof as its evidence. One the owner set (${input.checks.filter((c) => c.origin === "owner").map((c) => c.id).join(", ") || "none here"}) stays failed.`] : []),
     `The run's task${quoted === task ? "" : `, its first ${MAX_CHECKER_TASK_QUOTE_CHARS} characters`}:\n${quoted}`,
   ].join("\n\n");
 }
@@ -837,6 +842,7 @@ export function acceptanceNudge(failed: readonly FailedCheck[], round?: { round:
     "",
     "Carry on in the same folder from where the transcript leaves off — do not start over, and do not re-do work that is already done.",
     "Fix what failed, verify each of these checks yourself, and then finish with one line saying what you fixed. The checker looks again when you finish.",
+    NOTHING_TO_FIX_ASK,
   ].join("\n");
 }
 

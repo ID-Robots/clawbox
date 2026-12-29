@@ -237,7 +237,6 @@ describe("a box with a second screen", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { findByTestId, findAllByTestId, queryByTestId, getByTestId } = render(<BrowserApp />);
     const picker = await findByTestId("browser-screen-picker");
-    // The main picture first: one still loading at the switch is dropped, and there would never be two.
     await waitFor(() => expect(MockRFB.instances).toHaveLength(1));
     fireEvent.change(picker, { target: { value: "demo" } });
     await waitFor(() => expect(MockRFB.instances).toHaveLength(2));

@@ -273,7 +273,7 @@ describe("coding_agent_resume", () => {
     });
 
     it("needs what the assistant checked, and goes with run_id alone", async () => {
-      for (const args of [{ run_id: RUN.id, accept: true }, { decision_id: "dec-merge001", choice: "leave", accept: true, message: "ok" }]) {
+      for (const args of [{ run_id: RUN.id, accept: true }, { decision_id: "dec-merge001", choice: "leave", accept: true, message: "ok" }, { run_id: RUN.id, team_id: "team-k3x9q2ab", accept: true, message: "ok" }, { run_id: RUN.id, ask_owner: true, accept: true, message: "ok" }]) {
         const out = await harness().call("coding_agent_resume", args);
         if (!out.isError) throw new Error("expected a refusal");
         expect(out.error.code).toBe("BAD_ARGUMENT");
@@ -290,6 +290,14 @@ describe("coding_agent_resume", () => {
       const early = await harness().call("coding_agent_resume", { run_id: RUN.id, accept: true, message: "I ran it" });
       if (!early.isError) throw new Error("expected a refusal");
       expect(early.error).toMatchObject({ code: "CONFLICT", message: expect.stringContaining("This run is still at work.") });
+      // One the owner kept, and the word that goes with it once the user asked again (TASK-4088).
+      apiPost.mockRejectedValueOnce(new ApiError(409, JSON.stringify({ error: "The owner kept it.", kind: "busy", code: "owner_stopped" })));
+      const kept = await harness().call("coding_agent_resume", { run_id: RUN.id, accept: true, message: "I ran it" });
+      if (!kept.isError) throw new Error("expected a refusal");
+      expect(kept.error.next).toContain("user_asked_again true");
+      apiPost.mockResolvedValueOnce({ ok: true, run: RUN });
+      await harness().call("coding_agent_resume", { run_id: RUN.id, accept: true, message: "I ran it", user_asked_again: true });
+      expect(apiPost.mock.calls.at(-1)![1]).toEqual({ runId: RUN.id, accept: true, reason: "I ran it", userAskedAgain: true });
     });
 
     it("a run that gave up on its checks is offered to the assistant only when it could accept it: never a team's", async () => {

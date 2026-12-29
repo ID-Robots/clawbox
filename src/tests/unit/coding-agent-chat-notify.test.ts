@@ -51,6 +51,7 @@ import {
   forgetRunChatOrigin,
   GATEWAY_RETRY_DELAYS_MS,
   recordRunChatOrigin,
+  tellHermesDesktop,
 } from "@/lib/coding-agent-notify";
 import { kvGet, kvGetAll } from "@/lib/kv-store";
 import { noteDelegatedStep, tickDelegatedStepOnCard } from "@/lib/coding-run-progress-card";
@@ -480,10 +481,10 @@ describe("the notice, on OpenClaw", () => {
 });
 
 describe("a run of the assistant's that the fix-round cap stopped (TASK-3924)", () => {
-  const stop = (source: "checker" | "review_loop") => ({ used: 2, max: 2, bySource: { checker: 2 }, stop: { source, rounds: 2, max: 2, openPoint: "sk-live-DO-NOT-LEAK", taskId: null, at: 1 } });
+  const stop = (source: "checker" | "review_loop") => ({ used: 2, max: 2, bySource: { checker: 2 }, stop: { source, rounds: 2, max: 2, openPoint: "The key sk-live-DO-NOT-LEAK is not accepted.", taskId: null, at: 1 } });
   const capped = (over: Partial<CodingRun> = {}) => run({ status: "gave_up", source: "agent", fixRounds: stop("checker"), ...over });
 
-  it.each(["openclaw", "hermes"] as const)("on %s its chat alone is told, and that it decides", async (harness) => {
+  it.each(["openclaw", "hermes"] as const)("on %s its chat alone is told, and asked to help", async (harness) => {
     getActiveHarness.mockResolvedValue(harness);
     recordRunChatOrigin("run-k3x9q2ab", { harness, key: harness === "openclaw" ? TAB : HERMES_TAB, at: 1 });
     await expect(announceCodingAgent(capped())).resolves.toBe(true);
@@ -492,21 +493,47 @@ describe("a run of the assistant's that the fix-round cap stopped (TASK-3924)", 
       : JSON.parse(fetchMock.mock.calls[0][1].body).message;
     expect(message).toContain("stopped at the fix-round limit");
     expect(message).toContain('coding_agent_resume (run_id "run-k3x9q2ab"');
+    expect(message).toMatch(/- The key \S+ is not accepted\./);
     expect(message).not.toContain("sk-live-DO-NOT-LEAK");
     // The OpenClaw chat hides it as it hides every finish notice.
     expect(projectGatewayHistory([{ role: "user", content: [{ type: "text", text: message }], timestamp: 1 }], null).messages).toEqual([]);
     expect(kvGet("ui:pending-actions")).toBeNull();
   });
 
-  it("tells the owner as before when no chat asked for it, or its chat would not take the turn", async () => {
-    await expect(announceCodingAgent(capped())).resolves.toBeUndefined();
-    expect(kvGet("ui:pending-actions")).toContain("run-k3x9q2ab");
+  it("asks in the owner's main conversation when no chat asked for it, or its chat would not take the turn (TASK-4088)", async () => {
+    await expect(announceCodingAgent(capped())).resolves.toBe(true);
+    expect(gateway.gatewayWsChatSendMain).toHaveBeenCalledTimes(1);
+    expect(kvGet("ui:pending-actions")).toBeNull();
     fs.rmSync(KV, { force: true });
     recordRunChatOrigin("run-k3x9q2ab", { harness: "openclaw", key: TAB, at: 1 });
     gateway.gatewayWsCall.mockRejectedValue(new gateway.GatewayRpcError("unknown session"));
-    await expect(announceCodingAgent(capped())).resolves.toBeUndefined();
+    await expect(announceCodingAgent(capped())).resolves.toBe(true);
     expect(gateway.gatewayWsCall).toHaveBeenCalledTimes(1);
+    expect(gateway.gatewayWsChatSendMain).toHaveBeenCalledTimes(2);
+    expect(kvGet("ui:pending-actions")).toBeNull();
+  });
+
+  it("asks in the desktop's conversation on Hermes when no chat asked for it (TASK-4088)", async () => {
+    getActiveHarness.mockResolvedValue("hermes");
+    await expect(announceCodingAgent(capped())).resolves.toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(kvGet("ui:pending-actions")).toBeNull();
+  });
+
+  it("tells the owner as before when no conversation takes the turn", async () => {
+    gateway.gatewayWsChatSendMain.mockRejectedValue(new gateway.GatewayRpcError("no session"));
+    await expect(announceCodingAgent(capped())).resolves.toBeUndefined();
     expect(kvGet("ui:pending-actions")).toContain("run-k3x9q2ab");
+  });
+
+  it.each([
+    ["the owner's run", { source: "owner" as const }],
+    ["a stop by the review loop", { fixRounds: stop("review_loop") }],
+  ])("%s asks the assistant first too (TASK-4088)", async (_what, over) => {
+    recordRunChatOrigin("run-k3x9q2ab", { harness: "openclaw", key: TAB, at: 1 });
+    await expect(announceCodingAgent(capped(over))).resolves.toBe(true);
+    expect(gateway.gatewayWsCall.mock.calls[0][1].message).toContain("stopped at the fix-round limit");
+    expect(kvGet("ui:pending-actions")).toBeNull();
   });
 
   it("on Hermes tells the owner when the chat's turn was stopped before it answered", async () => {
@@ -527,8 +554,6 @@ describe("a run of the assistant's that the fix-round cap stopped (TASK-3924)", 
   });
 
   it.each([
-    ["the owner's run", { source: "owner" as const }],
-    ["a stop by the review loop", { fixRounds: stop("review_loop") }],
     ["a run that gave up short of the limit", { fixRounds: null }],
   ])("%s keeps the owner's card and the old words", async (_what, over) => {
     recordRunChatOrigin("run-k3x9q2ab", { harness: "openclaw", key: TAB, at: 1 });
@@ -610,6 +635,20 @@ describe("the notice, on Hermes", () => {
     await announceCodingAgent(run({ id: "run-second01" }));
     expect(error).toHaveBeenCalledWith(expect.stringContaining("run-second01 was not told"), expect.stringContaining("The assistant could not answer."));
     info.mockRestore();
+    error.mockRestore();
+  });
+
+  it("a turn that did not arrive, whose question cannot be put to the owner either, is logged and rejects nowhere (TASK-4088)", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: "no" }), { status: 502 }));
+    tellHermesDesktop("Stripe or PayPal?", "run-k3x9q2ab's message", () => { throw new Error("nothing left to ask"); });
+    await vi.waitFor(() => expect(error).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    process.off("unhandledRejection", unhandled);
+    expect(unhandled).not.toHaveBeenCalled();
+    expect(error.mock.calls.map((call) => call.join(" ")).join("\n")).toContain("nothing left to ask");
     error.mockRestore();
   });
 

@@ -38,7 +38,7 @@ import {
   type TeamLike,
 } from "@/lib/live-activity";
 import { readLiveActivity } from "@/lib/live-activity-server";
-import { beginLiveTurn, liveTurnActivity, liveTurnKeys, resetLiveTurns, stopLiveTurns } from "@/lib/harness/hermes-live-turn";
+import { beginLiveTurn, liveTurnActivity, liveTurnKeys, resetLiveTurns, stoppedTurnKeys, stopLiveTurns } from "@/lib/harness/hermes-live-turn";
 
 const OWNER = { username: "owner", isOwner: true };
 const NOW = 1_800_000_000_000;
@@ -451,5 +451,21 @@ describe("the server reader, per runtime", () => {
     const activity = await readLiveActivity(OWNER, { timeoutMs: 20 });
     expect(activity.sources).toEqual({ gateway: "unavailable", coding: "ok", teams: "unavailable", tasks: "unavailable", automations: "unavailable" });
     expect(activity.rows.map((r) => r.id)).toEqual(["run:run-aaaa1111"]);
+  });
+});
+
+// TASK-4062: the desktop's tools have to know a stopped turn from one that never was.
+describe("a Hermes turn that was stopped", () => {
+  it("is no longer running and is still known, while one that ended by itself is neither", async () => {
+    resetLiveTurns();
+    const [stopped, done] = ["clawbox-stopped-turn", "clawbox-done-turn"];
+    const one = beginLiveTurn(stopped);
+    beginLiveTurn(done).end();
+    const stopping = stopLiveTurns(stopped);
+    expect(liveTurnKeys().map((turn) => turn.sessionKey)).not.toContain(stopped);
+    expect(stoppedTurnKeys()).toEqual([stopped]);
+    one.end();
+    await stopping;
+    expect(stoppedTurnKeys()).toEqual([stopped]);
   });
 });

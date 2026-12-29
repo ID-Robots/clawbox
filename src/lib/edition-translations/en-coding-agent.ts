@@ -1502,6 +1502,8 @@ export const codingAgentEn: Record<string, string> = {
   "codingAgent.decisions.agentAsksRun": "Run {run} asks you:",
   "codingAgent.decisions.agentAsks": "A coding run asks you:",
   "codingAgent.decisions.agentWords": "In the run's own words",
+  "codingAgent.decisions.assistantTried": "What your assistant tried",
+  "codingAgent.decisions.stillOpen": "Still open",
   "codingAgent.decisions.openRun": "Open run {id}",
   "codingAgent.decisions.openTeam": "Open team {id}",
   "codingAgent.decisions.openProject": "Open project {id}",
@@ -1537,6 +1539,8 @@ export const codingAgentEn: Record<string, string> = {
   "codingAgent.decisions.reason.teamTaskRejected": "Team {team} had work rejected after two tries (tasks: {taskIds}). Try it again?",
   "codingAgent.decisions.reason.teamUnlanded": "Team {team} settled without landing its work.",
   "codingAgent.decisions.reason.teamFixRoundsOut": "Team {team} stopped at the fix-round cap: task {taskId} used {round} of {maxRounds} fix rounds and still was not accepted. Give it one more round?",
+  "codingAgent.decisions.reason.assistantHelped": "Your assistant has helped with {what} {help} times, and it is still not right. It keeps trying; this is only so you know.",
+  "codingAgent.decisions.reason.assistantHandedOver": "Your assistant asks you to decide about {what}: it is still not right, and only you can say what to do.",
   "codingAgent.decisions.unblocks.reviewClean": "Merging lands the run's work on its base branch.",
   "codingAgent.decisions.unblocks.reviewRoundsOut": "One more round hands what is still wrong back to the run to fix, then watches the pull request again.",
   "codingAgent.decisions.unblocks.reviewStalled": "Checking again watches the pull request's checks and review afresh.",
@@ -1552,6 +1556,7 @@ export const codingAgentEn: Record<string, string> = {
   "codingAgent.decisions.unblocks.teamTaskRejected": "Trying again gives the rejected work back to the team for another go.",
   "codingAgent.decisions.unblocks.teamUnlanded": "Nothing on this box waits on it; what happens to the work is yours to decide.",
   "codingAgent.decisions.unblocks.teamFixRoundsOut": "One more round offers that task once more and brings the team back to work; every other task keeps its cap.",
+  "codingAgent.decisions.unblocks.nothingToFix": "The work itself says there is nothing to fix or that a check cannot be met, so another try would not help.",
   "codingAgent.decisions.unblocks.teamQuestion": "Your answer goes to the run that asked, as its next message.",
   "codingAgent.decisions.choice.mergeNow": "Merge now",
   "codingAgent.decisions.choice.anotherRound": "One more round",
@@ -1559,6 +1564,7 @@ export const codingAgentEn: Record<string, string> = {
   "codingAgent.decisions.choice.tryAgain": "Try again",
   "codingAgent.decisions.choice.reply": "Send reply",
   "codingAgent.decisions.choice.leave": "Leave it to me",
+  "codingAgent.decisions.choice.assistant": "Leave it to the assistant",
   // The desktop's top-right card for one entry. An entry the run asked is
   // never quoted on the desktop: the fixed line, and Open.
   "codingAgent.decisions.noticeTitle": "A coding run waits on you",

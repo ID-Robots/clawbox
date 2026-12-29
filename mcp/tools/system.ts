@@ -677,7 +677,7 @@ export function registerSystemTools(reg: Registrar, ctx: McpContext): void {
   if (grabber) {
     reg.tool(
       "screen_capture",
-      "Take a picture of the whole ClawBox desktop as the user sees it on the monitor. Use this when the user says \"look at my screen\" or \"what is on the screen\". For the contents of a web page the tools are driving, use browser_screenshot instead.",
+      "Take a picture of the ClawBox's own monitor. Use this when the user says \"look at my screen\" or \"what is on the screen\". The user's ClawBox desktop may be open on another device: what is open there, ui_desktop_state tells. For the contents of a web page the tools are driving, use browser_screenshot instead.",
       {},
       { editions: ["openclaw", "hermes"], readOnly: true, profile: "core" },
       async (): Promise<ToolResult> => {

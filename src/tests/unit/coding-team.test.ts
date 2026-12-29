@@ -142,6 +142,7 @@ const notify = vi.hoisted(() => ({
   announceCodingAgent: vi.fn(async () => undefined),
   announceCodingTeam: vi.fn<(board: import("@/lib/coding-team-board").TeamBoard) => Promise<undefined>>(async () => undefined),
   announceAnthropicLimit: vi.fn(async () => undefined),
+  askAssistantInMainChat: vi.fn(async (_notice: { message: string; display: string }, _key: string) => true),
 }));
 vi.mock("@/lib/coding-agent-notify", () => notify);
 // The edition and the gateway link the settle's chat line goes over: an
@@ -3375,6 +3376,14 @@ describe("the words", () => {
     expect(text.length).toBeLessThanOrEqual(TEAM_TASK_CHARS);
     expect(text).toContain(`A previous attempt was rejected: ${notes}`);
     for (const c of checks) expect(text).toContain(`- ${c.id} (test): ${c.text}`);
+    // The assistant's guidance at its longest as well (TASK-4088): still inside the limit, all of these whole.
+    const guidance = `${"h".repeat(3_980)} END-OF-GUIDANCE`;
+    const helped = team.workerTask({ ...board, helpRounds: [{ at: 1, open: "c1", guidance, outcome: "working" }] }, task, "/home/clawbox/Projects/site/.clawbox/worktrees/t1-1");
+    expect(helped.length).toBeLessThanOrEqual(TEAM_TASK_CHARS);
+    expect(helped).toContain(`The assistant's guidance for this round: ${guidance}`);
+    expect(helped).toContain(`A previous attempt was rejected: ${notes}`);
+    for (const c of checks) expect(helped).toContain(`- ${c.id} (test): ${c.text}`);
+    expect(helped).toContain("d".repeat(MAX_TASK_DESCRIPTION_CHARS / 2));
   });
 
   it("names files outside a task's hint, folders included, and nothing when there is no hint", () => {
@@ -3548,14 +3557,13 @@ describe("the fix-round cap (TASK-3448)", () => {
     expect(done.log.some((e) => e.type === "fix_cap" && e.task_id === "t1")).toBe(true);
     // Its branch is left as it is: nothing removed it.
     expect(done.branch).toBe(`clawbox/${board.id}`);
-    // The assistant that started it hears it needs the owner — a fixed line, never the reviewer's words.
-    await vi.waitFor(() => expect(gateway.gatewayWsChatSendMain).toHaveBeenCalledTimes(1));
-    const [line] = gateway.gatewayWsChatSendMain.mock.calls[0] as unknown as [string];
-    expect(line).toBe(
-      `[Coding team ${board.id}] stopped at the fix-round cap: task t1 used 1 of 1 fix rounds and still was not accepted; the work stays on branch clawbox/${board.id}.`
-      + " It needs the user: one more round, accept it as it is, or stop. Read coding_team_status and tell them; do not start it again unless they ask.",
-    );
-    expect(line).not.toContain("title");
+    // The assistant is asked to help it, with what is open; no finish line and no owner notice (TASK-4088).
+    await vi.waitFor(() => expect(notify.askAssistantInMainChat).toHaveBeenCalledTimes(1));
+    const [{ message }] = notify.askAssistantInMainChat.mock.calls[0];
+    expect(message).toContain(`[Coding team ${board.id}] stopped at the fix-round limit (1 of 1 used).`);
+    expect(message).toContain("- t1: No <title>.");
+    expect(gateway.gatewayWsChatSendMain).not.toHaveBeenCalled();
+    expect(notify.announceCodingTeam).not.toHaveBeenCalled();
   });
 
   it("leaves the team's own two tries as they were at the default cap: the same team fails as before", async () => {

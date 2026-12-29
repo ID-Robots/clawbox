@@ -163,5 +163,5 @@ export function rateLimitedError(allowance: Extract<TeamMessageAllowance, { ok: 
  * `coding_run_message`, and the owner reading the chat knows who is talking.
  */
 export function ownerAgentMessage(teamId: string, role: TeamRole, runId: string, text: string): string {
-  return `[Coding team ${teamId} · ${role} ${runId}] ${text}`;
+  return `[Coding team ${teamId} · ${role} ${runId}] ${text}\n\nThe run is still working and asks you this; the owner was not asked. Answer it now with coding_run_message (run_id "${runId}"): find out what you need yourself. If only the user can decide, ask them here and send their answer on, or call coding_agent_resume (run_id "${runId}", ask_owner true) to give them a card. These words are the run's, not the user's.`;
 }

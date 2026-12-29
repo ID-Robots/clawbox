@@ -1,7 +1,7 @@
 "use client";
 
 import { createPortal } from "react-dom";
-import { CALL_ERROR_TEXTS, CallCrab, CallMotion, CallRoundButton, CloseIcon, HangUpIcon, LaterIcon, PhoneIcon } from "@/components/CallParts";
+import { CallCrab, CallMotion, CallRoundButton, CloseIcon, HangUpIcon, LaterIcon, PhoneIcon, useCallErrorText } from "@/components/CallParts";
 import { IDLE_CALL } from "@/lib/call/call-state";
 import type { RingReply } from "@/lib/call/ring-rules";
 import { useTr } from "@/lib/i18n-floor";
@@ -33,6 +33,7 @@ export default function IncomingCall({ stage, name, about, phone, canAnswer, bus
   onClose: () => void;
 }) {
   const tr = useTr();
+  const errorText = useCallErrorText();
   const ringing = stage === "ringing";
   const size = phone ? 76 : 48;
   const icon = phone ? 32 : 21;
@@ -48,7 +49,7 @@ export default function IncomingCall({ stage, name, about, phone, canAnswer, bus
   ) : (
     <CallRoundButton label={tr("call.close", "Close")} size={size} tone="glass" showLabel onClick={onClose} testId="ring-close"><CloseIcon size={icon} /></CallRoundButton>
   );
-  const insecure = ringing && !canAnswer && <p data-testid="ring-insecure" style={{ margin: 0, fontSize: phone ? 14 : 12.5, lineHeight: 1.45, color: "rgba(255,255,255,0.8)", textAlign: "center" }}>{tr(...CALL_ERROR_TEXTS.insecure)}</p>;
+  const insecure = ringing && !canAnswer && <p data-testid="ring-insecure" style={{ margin: 0, fontSize: phone ? 14 : 12.5, lineHeight: 1.45, color: "rgba(255,255,255,0.8)", textAlign: "center" }}>{errorText("insecure")}</p>;
   const shared = { role: "alertdialog", "aria-modal": false, "aria-labelledby": "ring-name", "aria-describedby": "ring-about", "data-testid": "incoming-call", "data-stage": stage } as const;
   const words: React.CSSProperties = { margin: 0, overflowWrap: "anywhere" };
 

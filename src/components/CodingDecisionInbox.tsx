@@ -8,6 +8,7 @@ import {
   MAX_DECISION_ANSWER_CHARS,
   cleanDecisionChoices,
   cleanDecisionParams,
+  decisionWordKeys,
   isApprovalSource,
   isDecisionReason,
   parseApprovalRow,
@@ -71,16 +72,17 @@ function worded(t: Translate, key: string, params: Record<string, string | numbe
 /** The slots a sentence may use: the entry's numbers and ids, and its run, team and task when it has them. */
 function slots(e: Wordable): Record<string, string | number> {
   // The entry's own values last: a run or a team the app knows by name is called by it, not by its id.
-  return { ...(e.runId ? { run: e.runId } : {}), ...(e.teamId ? { team: e.teamId } : {}), ...(e.taskId ? { task: e.taskId } : {}), ...e.params };
+  const all = { ...(e.runId ? { run: e.runId } : {}), ...(e.teamId ? { team: e.teamId } : {}), ...(e.taskId ? { task: e.taskId } : {}), ...e.params } as Record<string, string | number>;
+  return { what: all.team ?? all.run ?? "", ...all };
 }
 
 /** What a box-authored entry asks, in the owner's language. */
 export function decisionAskText(t: Translate, e: Wordable, english: string): string {
-  return isDecisionReason(e.reason) ? worded(t, `codingAgent.decisions.reason.${e.reason}`, slots(e), english) : english;
+  return isDecisionReason(e.reason) ? worded(t, `codingAgent.decisions.${decisionWordKeys(e).ask}`, slots(e), english) : english;
 }
 
 function unblocksText(t: Translate, e: DecisionEntry): string {
-  return worded(t, `codingAgent.decisions.unblocks.${e.reason}`, slots(e), e.unblocks);
+  return worded(t, `codingAgent.decisions.${decisionWordKeys(e).unblocks}`, slots(e), e.unblocks);
 }
 
 export function decisionChoiceLabel(t: Translate, choice: Pick<DecisionChoice, "id" | "label">): string {
@@ -441,6 +443,15 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", canAn
     return card(entry, (
       <>
         {asked(entry)}
+        {/* The assistant's help so far, and what is open: a model's words, quoted. */}
+        {(entry.tried?.length || entry.stillOpen) && (
+          <blockquote className="co-words" data-testid="coding-decision-help">
+            {!!entry.tried?.length && <span className="k-small">{t("codingAgent.decisions.assistantTried")}</span>}
+            {entry.tried?.map((said, n) => <span key={n}>{said}</span>)}
+            {entry.stillOpen && <span className="k-small">{t("codingAgent.decisions.stillOpen")}</span>}
+            {entry.stillOpen && <span>{entry.stillOpen}</span>}
+          </blockquote>
+        )}
         {entry.unblocks && <p className="k-help" data-testid="coding-decision-unblocks">{unblocksText(t, named(entry))}</p>}
         <p className="k-small">{t("codingAgent.decisions.askedAgo", { when: timeAgo(entry.createdAt, t) })}</p>
         {refs(entry)}
