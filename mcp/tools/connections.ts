@@ -81,7 +81,8 @@ const shorter = (item: Record<string, unknown>, most: number) => Object.fromEntr
  * An answer over the cap is cut at its end, and the next page would not bring
  * back the items lost there: so the long texts of a list are shortened, no more
  * than it takes for every item to be in it. Links and ids stay whole; a page
- * that is too long for those is asked for again, shorter.
+ * that is too long for those is asked for again, shorter and from the start: a
+ * later page keeps the length the first one was asked for with.
  */
 function listed(answer: Record<string, unknown>): ToolResult {
   let fitting = answer;
@@ -89,7 +90,7 @@ function listed(answer: Record<string, unknown>): ToolResult {
     if (JSON.stringify(fitting, null, 2).length < MAX_CHARS) break;
     fitting = Object.fromEntries(Object.entries(answer).map(([name, value]) => [name, Array.isArray(value) ? value.map((item: Record<string, unknown>) => shorter(item, most)) : value]));
   }
-  if (JSON.stringify(fitting, null, 2).length >= MAX_CHARS) throw new ToolError("TOO_LARGE", "This page of the list is too long for one answer.", "Call it again with a smaller limit, and the same page.");
+  if (JSON.stringify(fitting, null, 2).length >= MAX_CHARS) throw new ToolError("TOO_LARGE", "This page of the list is too long for one answer.", "Start the list again: without page, and with a smaller limit.");
   return json(fitting);
 }
 const read = async (service: Service, action: string, args: Record<string, unknown>, options: Pick<ApiOptions, "timeoutMs"> = {}): Promise<ToolResult> =>

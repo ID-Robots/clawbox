@@ -390,7 +390,7 @@ describe("the assistant's tools, asking the box", () => {
     }
     // Links are of no use shortened: a page too long for them says so, and none is cut.
     box.answers.set("/v1.0/me/drive/root/search(q='x')", () => ({ value: Array.from({ length: 25 }, () => ({ ...pages[2][4], webUrl: `https://onedrive.example/${"%D0%B0".repeat(250)}` })) }));
-    expect(await tool("microsoft_file_find", { query: "x", limit: 25 })).toMatchObject({ isError: true, error: { code: "TOO_LARGE", next: expect.stringContaining("smaller limit") } });
+    expect(await tool("microsoft_file_find", { query: "x", limit: 25 })).toMatchObject({ isError: true, error: { code: "TOO_LARGE", next: "Start the list again: without page, and with a smaller limit." } });
   });
 
   it("refuse an action that is no word, without falling over", async () => {
