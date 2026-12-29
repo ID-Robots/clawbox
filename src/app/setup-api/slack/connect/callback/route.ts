@@ -1,4 +1,5 @@
 import { finishSlack } from "@/lib/connections/slack";
+import { problemText } from "@/lib/connections/status";
 import type { Locale } from "@/lib/i18n";
 import { slackConnectOAuth } from "@/lib/oauth-config";
 import { requireSession } from "@/lib/route-auth";
@@ -33,7 +34,7 @@ export async function GET(req: Request) {
   const t = translations[localeOf(req)];
   const [result, title, detail, next] = typeof outcome === "object"
     ? ["connected", t["set.connections.slackDone"], outcome.account, t["settings.googleConnect.doneBody"]]
-    : [outcome, t["set.connections.slackNotDone"], t[`set.connections.problem.${outcome}`], t["settings.googleConnect.failBody"]];
+    : [outcome, t["set.connections.slackNotDone"], t[problemText(outcome)], t["settings.googleConnect.failBody"]];
   const html = `<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title></head>

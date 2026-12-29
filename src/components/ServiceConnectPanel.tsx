@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { SIGN_IN_PROBLEMS, type ConnectionState, type ConnectionStatus } from "@/lib/connections/status";
+import { problemText, SIGN_IN_PROBLEMS, type ConnectionState, type ConnectionStatus } from "@/lib/connections/status";
 import { useT } from "@/lib/i18n";
 import { Button, ButtonLink, Buttons, CopyButton, Dialog, Note, Pad, Row, Section, Status } from "./kit";
 
@@ -51,7 +51,7 @@ export default function ServiceConnectPanel({ service }: { service: Service }) {
     const next = asStatus(answer);
     if (next) setStatus(next);
     const said = SIGN_IN_PROBLEMS.find((one) => one === (answer?.problem ?? answer?.code));
-    if (said) setProblem(`set.connections.problem.${said}`);
+    if (said) setProblem(problemText(said));
     // Connected from another window meanwhile.
     else if (answer?.code === "already_connected") return ask();
     else if (answer?.revoked === false) setProblem("set.connections.slackNotRevoked");
