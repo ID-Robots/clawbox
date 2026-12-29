@@ -1489,8 +1489,9 @@ describe("a change the fix-round cap stopped (TASK-3448)", () => {
     // Taking it as it is: its own run whose checks failed, never the owner's (TASK-4087).
     expect(yours.text).not.toContain("accept true");
     const acceptance = { minFiles: 3, given: true, state: "failed", checks: [{ id: "c1", text: "GET /health answers 200", evidence: "command", origin: "assistant" }], results: [{ id: "c1", result: "fail", evidence: "404", checkedAt: 5 }], rounds: 2, fixRounds: 1, drafts: 0, outside: [], checkerRunId: null, checkedAt: 5, note: null, chain: null, checkout: null };
-    for (const [source, offered] of [["agent", true], ["owner", false]] as const) {
-      apiGet.mockResolvedValue({ run: { ...capped, source, acceptance, capWake: { at: 1, told: true } } });
+    // …nor the one run a team's plan became.
+    for (const [source, teamPlan, offered] of [["agent", undefined, true], ["owner", undefined, false], ["agent", true, false]] as const) {
+      apiGet.mockResolvedValue({ run: { ...capped, source, teamPlan, acceptance, capWake: { at: 1, told: true } } });
       const out = await harness().call("coding_agent_status", { run_id: RUN.id });
       if (out.isError) throw new Error("status failed");
       expect(out.text.includes("coding_agent_resume with accept true, and what you checked as message")).toBe(offered);

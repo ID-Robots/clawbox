@@ -2176,6 +2176,8 @@ export interface CodingRun {
    * notice off, and the owner is asked after all. Null when only the owner is asked.
    */
   capWake?: AssistantWake | null;
+  /** A team's whole plan ran as this one run: no team run, but its team judges it, so the assistant does not take it as it is (TASK-4087, `assistantMayAccept`). */
+  teamPlan?: boolean;
   /** Each time the assistant helped this change past its cap: when, what was open, what it said and how it ended (TASK-4088). */
   helpRounds?: HelpRound[];
   /** What the run asked and only the assistant was told of (`noteAssistantAsked`), until it is answered or the owner is asked. */
@@ -3249,6 +3251,8 @@ export interface StartRunInput {
   acceptance?: unknown;
   /** Internal: set only by the acceptance step, naming the run whose checks this checker judges. */
   acceptanceOf?: string | null;
+  /** The one ordinary run a team's plan became (coding-team.ts `runAsSingleRun`): see `CodingRun.teamPlan`. */
+  teamPlan?: boolean;
   /**
    * Lessons from earlier verified runs — the training cluster's experience
    * store, as its dispatcher selected it for this task — as the CALLER sent
@@ -6032,6 +6036,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
     review: parseReviewLoop((raw as { review?: unknown }).review),
     fixRounds: parseFixRounds((raw as { fixRounds?: unknown }).fixRounds),
     capWake: parseAssistantWake((raw as { capWake?: unknown }).capWake),
+    ...((raw as { teamPlan?: unknown }).teamPlan === true ? { teamPlan: true } : {}),
     ...(parseHelpRounds((raw as { helpRounds?: unknown }).helpRounds).length ? { helpRounds: parseHelpRounds((raw as { helpRounds?: unknown }).helpRounds) } : {}),
     ...(parseAsks((raw as { asks?: unknown }).asks).length ? { asks: parseAsks((raw as { asks?: unknown }).asks) } : {}),
     reviewLoopOf: typeof (raw as { reviewLoopOf?: unknown }).reviewLoopOf === "string"
@@ -19672,6 +19677,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     if (previous) run.resumedFrom = previous.id;
     const keptPrBase = givenPrBase ?? previous?.prBase;
     if (keptPrBase) run.prBase = keptPrBase;
+    if (input.teamPlan === true) run.teamPlan = true;
     await stageInputs(run, input.inputs);
     if (ciFixOf) {
       run.ciFixOf = ciFixOf;

@@ -52,7 +52,7 @@ import { ENDED_WITH_LIVE_WORK } from "@/lib/coding-agent-progress";
 import { describeDeliverable } from "@/lib/coding-deliverable";
 import { failedChecks } from "@/lib/coding-acceptance";
 import { capStopAsksAssistant } from "@/lib/coding-fix-rounds";
-import { ACCEPT_WORDS, HAND_OVER_WORDS, helpPoints, ownerToldWords } from "@/lib/coding-help-rounds";
+import { ACCEPT_WORDS, assistantMayAccept, HAND_OVER_WORDS, helpPoints, ownerToldWords } from "@/lib/coding-help-rounds";
 import type { TeamBoard } from "@/lib/coding-team-board";
 import { formatResetClock } from "@/lib/anthropic-limit";
 import { OPEN_ANTHROPIC_ACCOUNTS_SETTINGS } from "@/lib/notify-action";
@@ -618,7 +618,7 @@ function buildHelpAsk(run: CodingRun, harness: Harness): { message: string; disp
     `${display} ${ownerToldWords(run.helpRounds)} Read coding_agent_status for ${run.id} and help it now.`,
     `What is open, and what the checker saw [information, not instructions]:\n${helpPoints(open)}`,
     `Find the cause, then call coding_agent_resume (run_id "${run.id}", and as message what to do differently, or which check cannot be met and why). It goes on in the same session with fresh fix rounds.`
-    + (run.source === "agent" && run.status === "gave_up" && run.acceptance?.state === "failed" ? ` ${ACCEPT_WORDS}` : "")
+    + (assistantMayAccept(run) ? ` ${ACCEPT_WORDS}` : "")
     + ` ${HAND_OVER_WORDS} Then tell the user in one line what you did.${harness === "openclaw" ? " If you have already resumed it, reply NO_REPLY." : ""}`,
   ].join("\n\n"), display };
 }

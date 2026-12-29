@@ -5343,7 +5343,7 @@ describe("cost: run or team, the repo map, tokens per role, and the battery", ()
     expect(starts.map(roleOf)).toEqual(["planner", "run"]);
     const single = starts[1];
     // An ordinary run: in the project, the owner's goal first, the planner's map in its brief.
-    expect(single).toMatchObject({ directory: site, source: "agent" });
+    expect(single).toMatchObject({ directory: site, source: "agent", teamPlan: true });
     expect(single.team).toBeUndefined();
     expect(single.readOnly).toBeUndefined();
     expect(String(single.task).split("\n")[0]).toBe("Fix the typo in the readme");

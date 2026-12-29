@@ -37,7 +37,7 @@ import { PAUSE_METER_NOUN, RUN_STATUSES, isRollingPauseMeter, pauseResetClock, p
 // tool cannot describe a state the server never writes.
 import { foldReviewChecks, type ReviewLoop } from "../../src/lib/coding-review-state";
 import { FIX_CAP_CHOICES_SENTENCE, type FixCapStop, type FixRounds } from "../../src/lib/coding-fix-rounds";
-import { ACCEPT_WORDS, type AssistantWake, type HelpRound } from "../../src/lib/coding-help-rounds";
+import { ACCEPT_WORDS, assistantMayAccept, type AssistantWake, type HelpRound } from "../../src/lib/coding-help-rounds";
 import { taskTitle } from "../../src/lib/task-title";
 // The effort levels a request may name — the same list the routes validate against.
 import { OFFERED_EFFORT_LEVELS } from "../../src/lib/coding-effort";
@@ -487,6 +487,7 @@ interface RunPayload {
   reviewOf?: string | null;
   /** Set on an acceptance checker, naming the run whose checks it judges. Absent from an older server. */
   acceptanceOf?: string | null;
+  teamPlan?: boolean;
   /** The checks that define done and what the checker found (src/lib/coding-acceptance.ts). Absent from an older server, null with the feature off. */
   acceptance?: RunAcceptance | null;
   /** Set on a review-loop turn, naming the run whose pull request it is fixing. */
@@ -1075,7 +1076,7 @@ function describeRun(run: RunPayload, tail: number): string {
     parts.push(
       "It stopped at the fix-round limit with its acceptance checks still failing. Its work so far is on disk and its session is intact."
       + " Do NOT start a fresh run for the same task: help it with coding_agent_resume as said above, and tell the user in one line what you did."
-      + (run.source === "agent" && run.acceptance?.state === "failed" ? ` ${ACCEPT_WORDS}` : ""),
+      + (assistantMayAccept(run) ? ` ${ACCEPT_WORDS}` : ""),
     );
   } else if (run.status === "gave_up") {
     // The ending this whole feature exists to make visible. It is NOT a failure
@@ -1095,7 +1096,7 @@ function describeRun(run: RunPayload, tail: number): string {
       + (run.source === "agent" ? " If they ask you to press Resume yourself, coding_agent_resume does it — with `message` to tell the run what it missed." : "")
       // The other way on, where there is one: only a run that gave up on its checks can be accepted.
       + (run.acceptance?.state !== "failed" ? ""
-        : ` Or it can be accepted as it is: Accept as it is on that page${run.source === "agent" && !run.team && !run.fixRounds?.stop?.ownerLeft ? ", or coding_agent_resume with accept true when you checked the work yourself (say what you checked in `message`)" : ""}.`),
+        : ` Or it can be accepted as it is: Accept as it is on that page${assistantMayAccept(run) ? ", or coding_agent_resume with accept true when you checked the work yourself (say what you checked in `message`)" : ""}.`),
     );
   } else if (run.status === "failed" && run.failureKind === "harness_not_ready") {
     // The device, not the task. Said first so the two advice branches below

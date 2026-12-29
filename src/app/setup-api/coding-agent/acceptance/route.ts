@@ -53,7 +53,7 @@ export const POST = runLifecycleRoute({
     const { checks, accept, reason, userAskedAgain } = (body ?? {}) as { checks?: unknown; accept?: unknown; reason?: unknown; userAskedAgain?: unknown };
     const source = (await hasPersonSession(request)) ? "owner" : "agent";
     if (accept === true && source === "agent"
-      && (!verifyAssistantMcpBearer(request.headers.get("authorization")) || getRun(id)?.team || listBoards().some((b) => b.runs.some((r) => r.id === id)))) {
+      && (!verifyAssistantMcpBearer(request.headers.get("authorization")) || getRun(id)?.team || getRun(id)?.teamPlan || listBoards().some((b) => b.runs.some((r) => r.id === id)))) {
       return NextResponse.json({ error: "Only the owner can accept this run as it is; the assistant accepts a single run it started itself.", kind: "owner_only", code: "owner_only" }, { status: 403 });
     }
     if (accept === true && source === "agent" && userAskedAgain !== true && getRun(id)?.fixRounds?.stop?.ownerLeft) {

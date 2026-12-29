@@ -3049,6 +3049,7 @@ async function runAsSingleRun(team: LiveTeam, tasks: readonly TeamTask[], source
           // the project's base the team recorded.
           ...(board.copyOf && board.branch ? { baseBranch: board.branch, prBase: board.base } : {}),
           source,
+          teamPlan: true,
           extraBrief: repoMapBrief(board, null),
           effort: board.effort,
           // The team's worker: on the owner's worker provider, model and effort.

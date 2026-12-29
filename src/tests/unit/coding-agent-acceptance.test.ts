@@ -2867,6 +2867,23 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
     expect(lib.getRun(owners)?.status).toBe("gave_up");
   });
 
+  it("the one run a team's plan became says so on its record, over a restart too: the ask does not name accepting it, and the route refuses (TASK-4087)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    writeConfig({ coding_agent_review_rounds: 1 });
+    checkerAnswers(1, { c1: "pass", c2: "fail" });
+    checkerAnswers(2, { c1: "pass", c2: "fail" });
+    const { id } = await lib.startRun({ task: "build", projectId: "site", source: "agent", acceptance: GIVEN, teamPlan: true });
+    await settledForGood(id);
+    await vi.waitFor(() => expect(noticesOf(id)).toHaveLength(1));
+    const { buildChatNotice } = await vi.importActual<typeof import("@/lib/coding-agent-notify")>("@/lib/coding-agent-notify");
+    const { message } = buildChatNotice(noticesOf(id)[0] as Run, "openclaw");
+    expect(message).toContain("You are asked first");
+    expect(message).not.toContain("accept true");
+    await lib._resetCodingAgentStateForTests();
+    expect(lib.getRun(id)).toMatchObject({ status: "gave_up", teamPlan: true });
+    expect((await accept(id)).status).toBe(403);
+  });
+
   it("is not accepted while the assistant's help is starting: the run goes on, with its round (TASK-4087, TASK-4088)", async () => {
     announceCodingAgent.mockResolvedValue(true);
     const { id } = await capped("agent");
