@@ -13597,6 +13597,8 @@ export async function answerReviewDecision(runId: string, choice: string, answer
   }
 
   if (choice === "anotherRound" || choice === "checkAgain") {
+    // Help that cleared the change stays that: a stop after this is not its failure.
+    if (helpOutcome(run) === "cleared") run.helpRounds = run.helpRounds && endHelpRound(run.helpRounds, "cleared");
     const used = Math.max(run.fixRounds?.used ?? 0, run.review.round);
     const maxRounds = choice === "anotherRound" ? Math.max(run.review.maxRounds, used + 1) : run.review.maxRounds;
     if (choice === "anotherRound" && run.fixRounds) run.fixRounds = { ...run.fixRounds, max: maxRounds, stop: null };

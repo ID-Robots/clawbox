@@ -441,6 +441,22 @@ describe("a review loop that ends waiting on the owner", () => {
     await vi.waitFor(() => { expect(lib.getRun(RUN_ID)).toMatchObject({ status: "completed", fixRounds: { stop: null }, helpRounds: [{ outcome: "open" }] }); });
   });
 
+  it("a help that cleared the change stays cleared when the owner has it checked again and it stops at the cap once more (TASK-4088)", async () => {
+    review.readReviewSnapshot.mockResolvedValue(snap({ checks: [{ name: "build", state: "pending", url: null }] }));
+    await boot();
+    const rec = record({ round: 1, maxRounds: 2 }) as Record<string, unknown>;
+    rec.review = { ...(rec.review as Record<string, unknown>), state: "clean" };
+    rec.fixRounds = { used: 2, max: 2, bySource: { review_loop: 2 }, stop: null };
+    rec.helpRounds = [{ at: Date.now(), open: "the build is red", guidance: "Add the lock file.", outcome: "working" }];
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([rec]));
+    expect(lib.getRun(RUN_ID)?.helpRounds).toMatchObject([{ outcome: "cleared" }]);
+    expect(await lib.answerReviewDecision(RUN_ID, "checkAgain")).toMatchObject({ ok: true });
+    expect((await lib.recordFixRound(RUN_ID, { source: "review_loop", openPoint: "the build is red again" })).action).toBe("stop");
+    await vi.waitFor(() => { expect(open()).toHaveLength(1); });
+    expect(lib.getRun(RUN_ID)?.helpRounds).toMatchObject([{ guidance: "Add the lock file.", outcome: "cleared" }]);
+    expect(open()[0].tried ?? []).toEqual([]);
+  });
+
   it("a help the loop refuses leaves its stop, its count and its record as they were (TASK-4088)", async () => {
     await boot({ coding_agent_review_rounds: 3 });
     askedAtLoopCap("merged");
