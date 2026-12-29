@@ -253,8 +253,9 @@ const ATTRIBUTES = set("rent fee deposit price cost warranty guarantee lease ter
 const FEES = set("rent fee deposit");
 const LET = set("office studio loft flat apartment house hall room shop kiosk depot garage warehouse building annex cabin store yard");
 const DURATIONS = set("warranty guarantee lease term period");
-/** What stands until it is changed, so a later value replaces an earlier one. "5 faults since 2024" is a count that both dates can have. */
-const STANDING = set("rent fee deposit price warranty guarantee lease term limit capacity discount fare allowance salary наем такса депозит цена отстъпка");
+/** What stands until it is changed, so a later value replaces an earlier one: a price, which is money or a percentage, and a rule. "5 faults since 2024" is a count that both dates can have. */
+const PRICES = set("rent fee deposit price discount fare allowance salary наем такса депозит цена отстъпка");
+const RULES = set("warranty guarantee lease term limit capacity");
 /** Words that may belong to either noun: "the old office rent" is the rent of the old office, or the office's old rent. */
 const QUALIFIERS = set(
   "old new last first second third previous next former current total average net gross base full half extra basic standard minimum maximum main annual monthly weekly daily late early final initial original future past " +
@@ -460,6 +461,7 @@ function sameTokens(a: readonly string[], b: readonly string[], quoted: boolean)
     a.every((x, i) => {
       const y = b[i];
       if (x === y) return true;
+      if ([x, y].some((w) => /^\p{Lu}{2,}$/u.test(w))) return false; // "It weighs" and "IT weighs"
       if (x.startsWith("^") || y.startsWith("^")) return bare(x) === bare(y) && (quoted || ATTRIBUTES.has(bare(x)) || /^\p{Lu}/u.test(x.startsWith("^") ? y : x));
       const [open, verb] = x === ":" || x === ":?" ? [x, y] : [y, x];
       if (!verb.startsWith(":") || !(open === ":" || open === ":?") || (!quoted && (open === ":?" || verb === ":?"))) return false;
@@ -480,10 +482,40 @@ function sureValue({ unit, value }: Value): string | null {
   return /^\d+(?:\.\d+)?$/.test(value) && !/^[1-9]\d{0,2}\.\d{3}$/.test(value) ? String(Number(value)) : null;
 }
 
-/** The one value two statements of one wording surely differ in, or null. */
+const isMoney = ({ unit }: Value) => unit === "%" || CURRENCIES.has(unit);
+/** Marks that belong to the figure behind them: "is at least 40 EUR". A "#" does not: it makes a name of it. */
+const LIMITS = set("~min ~max ~over ~above ~under ~approx ~minus ~plus");
+
+/**
+ * What a statement says OF its subject: `at` is the value right behind its only
+ * verb or colon, `head` the noun that has it. Every other number says what the
+ * statement is ABOUT ("the rent of flat 2", "300 EUR for warehouse 4", "10% for
+ * members over 65"), and beside one of those only the one sum of money or
+ * percentage of a price is surely the value: "5 kg, 20 EUR" is the price of
+ * five, "over 500 EUR, 10%" a discount from 500 on, and "warranty: 10% of the
+ * crew, 24 months" says who has it. A year or a code before a noun is
+ * a name: "the 2019 van", "3rd floor", "the 40 kg scale".
+ */
+function statedValue({ values, words }: Said): { at: number; head: string } | null {
+  const verbs = words.flatMap((w, i) => (w !== ":?" && (w.startsWith(":") || EDGES.has(w) || VERBS.has(w)) ? [i] : []));
+  const spotAt = words.findIndex((w, i) => i > verbs[0] && !LIMITS.has(w));
+  if (verbs.length !== 1 || !words[spotAt]?.startsWith("#")) return null;
+  const at = words.slice(0, spotAt).filter((w) => w.startsWith("#")).length;
+  const { unit, value } = values[at];
+  const names = unit === "code" ? /^[^~]/.test(words[spotAt + 1] ?? "~") : unit.startsWith('"') ? unit !== '"_"' : false;
+  if (names || (["", '"_"'].includes(unit) && /^(?:19|20)\d{2}$/.test(value))) return null;
+  const subject = words.slice(0, verbs[0]).filter((w) => w !== ":?");
+  const link = subject.findIndex((w) => LINKS.has(w));
+  const head = bare(subject[link > 0 ? link - 1 : subject.length - 1] ?? "");
+  const price = PRICES.has(head) || words[verbs[0]].endsWith("costs");
+  return values.length === 1 || (price && isMoney(values[at]) && values.filter(isMoney).length === 1) ? { at, head } : null;
+}
+
+/** The value two statements of one wording give one thing, when they surely differ in it and in no other number; else null. */
 function onlyDifference(a: Said, b: Said): { a: Value; b: Value } | null {
-  const found = a.values.flatMap((v, i) => (v.value === b.values[i]?.value ? [] : [{ a: v, b: b.values[i] }]));
+  const found = a.values.flatMap((v, i) => (v.value === b.values[i]?.value ? [] : [{ a: v, b: b.values[i], at: i }]));
   if (a.values.length !== b.values.length || found.length !== 1 || found[0].a.unit !== found[0].b.unit) return null;
+  if ([a, b].some((s) => statedValue(s)?.at !== found[0].at)) return null;
   const [x, y] = [sureValue(found[0].a), sureValue(found[0].b)];
   // "1,200" beside "1.2" is one figure to the reader whose comma is the decimals'.
   const thousand = Math.abs(Math.abs(Math.log10(Number(x) / Number(y))) - 3) < 1e-6;
@@ -499,12 +531,17 @@ const PAGE_WORDS = set(
     "бележки списък регистър обобщение справка",
 );
 
+/** Words that point at a thing without naming it: "the other rent", "the new price". */
+const VAGUE = set("a an this that such same other another first second third last previous next old new current total monthly annual yearly weekly daily");
+
 /**
  * Whether two claims are about one thing by what THEY say. A page's title often
  * carries the half its claims leave out ("The rent is 300 EUR" on "North
  * office" and on "South office"), so whatever one title says and the other does
  * not must stand in its own claim's text. A claim that opens with "They" or
- * "These" is about no one in particular.
+ * "These" is about no one in particular, and one that names nothing itself
+ * ("The rent is 300 EUR", "The other deposit is …") is about what both titles
+ * name, so they must name something.
  */
 function sameThing(pair: readonly ContradictionSide[]): boolean {
   if (pair.some((s) => !s.title || claimOpener(s.text).kind === "other")) return false;
@@ -515,11 +552,18 @@ function sameThing(pair: readonly ContradictionSide[]): boolean {
     return [...words.map((w) => (/^\p{Lu}{2,}$/u.test(w) ? w : bare(w))), ...said.values.map((v) => `${v.unit}=${v.value}`)];
   };
   const titles = pair.map((s) => all(s.title ?? ""));
+  const namesNothing = (s: ContradictionSide) =>
+    readSaid(s.text).words.every((w) => !/^\^?\p{L}/u.test(w) || [LINKS, EDGES, VERBS, ATTRIBUTES, PRICES, RULES, VAGUE].some((known) => known.has(bare(w))));
+  if (pair.some(namesNothing) && !titles[0].some((w) => !w.includes("=") && !PAGE_WORDS.has(normWord(w)) && titles[1].includes(w))) return false;
   return pair.every((s, i) => without(titles[i], titles[1 - i]).every((w) => PAGE_WORDS.has(normWord(w)) || all(s.text).includes(w)));
 }
 
 const DRAFT_WORDS = set("draft чернова");
 const FINAL_WORDS = set("final signed окончателен окончателна подписан подписана");
+/** What a document is, not which one: two leases can both be "Lease draft" and "Lease final". */
+const KIND_WORDS = set(
+  "lease rental rent hire agreement contract term terms conditions offer quote quotation proposal invoice order plan rota roster schedule policy rules договор наем наемен оферта поръчка фактура график план правила условия",
+);
 const COPY_WORDS = set("copy duplicate копие дубликат");
 
 /** A title as a document's name and the words behind it that say which version this is. "Copy shop lease" and "final exam rules" name something else. */
@@ -536,12 +580,14 @@ function oneName(pair: readonly ContradictionSide[]): boolean {
   return a !== "" && a === b;
 }
 
-/** Whether one title says draft and the other final or signed. A format, "copy", "v2", a "final draft" or one title twice does not say which version holds. */
+/** Whether one title says draft and the other final or signed, of a document they name. A format, "copy", "v2", a "final draft" or one title twice does not say which version holds. */
 function draftAndFinal(pair: readonly ContradictionSide[]): boolean {
   const [a, b] = pair.map(({ title }) => {
     const { name, marks } = versionName(title ?? "");
     const [draft, final] = [marks.some((w) => DRAFT_WORDS.has(w)), marks.some((w) => FINAL_WORDS.has(w))];
-    return draft === final || name.split(" ").some((w) => DRAFT_WORDS.has(w) || FINAL_WORDS.has(w)) ? null : draft;
+    const words = name.split(" ");
+    const named = words.length > 1 && words.some((w) => !KIND_WORDS.has(w) && !PAGE_WORDS.has(normWord(w)));
+    return draft === final || !named || words.some((w) => DRAFT_WORDS.has(w) || FINAL_WORDS.has(w)) ? null : draft;
   });
   return a !== null && b !== null && a !== b;
 }
@@ -602,7 +648,7 @@ export function settleContext(snapshot: Pick<VaultSnapshot, "pages">, now: Date)
 
 /** Periods and figures OF a period: another period's figure is another fact, not a newer value of this one. */
 const PERIOD_FIGURES = any(
-  "revenues?|sales|sold|turnover|profits?|loss(?:es)?|income|expenses?|spend(?:ing)?|spent|earned|paid|payments?|invoiced|orders?|visits?|visitors|downloads|приходи?|оборот\\p{L}*|печалб\\p{L}*|разход\\p{L}*|продажби\\p{L}*|плат\\p{L}*",
+  "budgets?|revenues?|sales|sold|turnover|profits?|loss(?:es)?|income|expenses?|spend(?:ing)?|spent|earned|paid|payments?|invoiced|orders?|visits?|visitors|downloads|бюджет\\p{L}*|приходи?|оборот\\p{L}*|печалб\\p{L}*|разход\\p{L}*|продажби\\p{L}*|плат\\p{L}*",
 );
 
 /** "2026-10" when a period is that whole month. */
@@ -646,11 +692,14 @@ const samePeriod = (a: Validity, b: Validity) => (["from", "until"] as const).ev
 
 /** Whether a later value of what a claim states takes the place of this one: the claim says "as of" a day, or it is a price or a rule. The totals of two quarters both stay true. */
 function givesWay(text: string, said: Said): boolean {
-  if (/(?<!\p{L})(?:as (?:of|at)|към|costs)(?!\p{L})/iu.test(text)) return true;
-  const subject = said.words.slice(0, Math.max(0, said.words.findIndex((w) => w.startsWith(":"))));
-  const link = subject.findIndex((w) => LINKS.has(w));
-  return STANDING.has(bare(subject[link > 0 ? link - 1 : subject.length - 1] ?? ""));
+  const stated = statedValue(said);
+  if (!stated) return false;
+  if (PRICES.has(stated.head)) return isMoney(said.values[stated.at]);
+  return RULES.has(stated.head) || /(?<!\p{L})(?:as (?:of|at)|към|costs)(?!\p{L})/iu.test(text);
 }
+
+/** Whether a value was set for a time with an end, a season or an offer: what held before may hold again after it. "As of June 2026" is a look at one moment. */
+const hasEnd = (v: Validity, text: string) => Boolean(v.until && v.from !== v.until && !/(?<!\p{L})(?:as (?:of|at)|към)(?!\p{L})/iu.test(text));
 
 /** Of two proven periods, the side that is older; null when they overlap, or the newer has not begun. */
 function olderSide(a: Validity, b: Validity, now: Date): 0 | 1 | null {
@@ -717,7 +766,8 @@ export function settleProof(item: Pick<ReviewItem, "kind" | "candidates" | "crea
   if (first && second) {
     const older = olderSide(first.period, second.period, ctx.now);
     const figures = pair.some((s) => s.text.search(PERIOD_FIGURES) >= 0) || !givesWay(a.text, first.said) || !givesWay(b.text, second.said);
-    if (older !== null && !figures && onlyDifference(first.said, second.said) && sameWording(first.said, second.said)) {
+    const [newer, text] = older === 0 ? [second.period, b.text] : [first.period, a.text];
+    if (older !== null && !figures && !hasEnd(newer, text) && onlyDifference(first.said, second.said) && sameWording(first.said, second.said)) {
       return writable[older] ? { reason: "older-value", target: older, mark: [older], ask: false } : null;
     }
   }
