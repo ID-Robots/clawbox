@@ -277,7 +277,7 @@ export function lookInRadiant(id: string): Omit<RadiantLook, "window"> {
   if (tab === "home" && view.asked.searched) return { tab, search: { words: title(view.asked.searched.q), ...found(id) } };
   if (tab === "browse") {
     const filter = filterSaid(view.pages.filters);
-    return { tab, list: { ...(filter ? { filter } : {}), ...(view.pages.list ? { pages: view.pages.list.total } : {}) } };
+    return { tab, list: { ...(filter ? { filter } : {}), ...(view.pages.list && view.pages.answered ? { pages: view.pages.list.total } : {}) } };
   }
   return { tab };
 }
@@ -382,8 +382,7 @@ export async function actInRadiant({ action, target }: DesktopCommand, show: () 
   switch (action) {
     case "open_tab":
       await at.toTab(tab!);
-      if (tab === "map") await at.wait(() => mapState(at.view) !== "loading");
-      else if (tab === "browse") await at.wait(() => at.view.pages.list !== null || at.view.pages.error !== null);
+      if (tab === "browse") await at.wait(() => at.view.pages.list !== null || at.view.pages.error !== null);
       break;
     case "open_page":
       await at.toPage(await at.pathOf(target!));
@@ -412,9 +411,9 @@ export async function actInRadiant({ action, target }: DesktopCommand, show: () 
     case "filter": {
       const filters = filtersSaid(target, at.view.domains);
       await at.toTab("browse");
-      const was = at.view.pages.list;
+      const was = at.view.pages.filters;
       at.view.pages.set(filters);
-      await at.wait(() => at.view.pages.list !== was && at.view.pages.list !== null || at.view.pages.error !== null);
+      await at.wait(() => at.view.pages.filters !== was && at.view.pages.answered);
       if (at.view.pages.error) throw new Refusal("not_possible", "Prime Radiant shows the Pages tab, and the list could not be read.");
       break;
     }
@@ -501,5 +500,7 @@ export async function actInRadiant({ action, target }: DesktopCommand, show: () 
     }
     default: throw new Refusal("bad_request", "That is not something the Prime Radiant window does.");
   }
+  // The map is drawn anew when it comes back on screen: told once it is.
+  if (at.view.tab === "map" && !at.view.page) await at.wait(() => mapState(at.view) !== "loading");
   return `${first} ${says(at.id)}`.trim();
 }

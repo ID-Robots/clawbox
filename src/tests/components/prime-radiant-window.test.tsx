@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { fireEvent, render, renderHook, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import PrimeRadiantApp from "@/components/PrimeRadiantApp";
+import { usePages } from "@/components/prime-radiant/use-pages";
 import { keepMap } from "@/components/prime-radiant-map/model";
 import { MapView } from "@/components/prime-radiant-map/view";
 import { RADIANT_ACTIONS, RADIANT_TABS, readCommand, type RadiantLook } from "@/lib/desktop-command";
@@ -48,6 +49,8 @@ const detail = (page: (typeof PAGES)[number]) => ({
 
 let webgl: boolean;
 let shardEnabled: boolean;
+/** What the box takes its time for: awaited before it answers that address. */
+let slow: (url: string) => Promise<void> | undefined;
 let asked: { url: string; method: string }[];
 
 const anything = (canvas: HTMLCanvasElement) => new Proxy({}, {
@@ -58,6 +61,7 @@ const anything = (canvas: HTMLCanvasElement) => new Proxy({}, {
 beforeEach(() => {
   webgl = true;
   shardEnabled = true;
+  slow = () => undefined;
   asked = [];
   window.localStorage.clear();
   // The Map a visit leaves behind, with what was selected on it.
@@ -72,6 +76,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
     const url = String(input);
     asked.push({ url, method: (init?.method ?? "GET").toUpperCase() });
+    await slow(url);
     const ok = (json: unknown, code = 200) => ({ ok: code < 400, status: code, json: async () => json });
     const p = "/setup-api/prime-radiant";
     if (url.startsWith("/setup-api/preferences")) return ok({ ui_language: "en" });
@@ -354,7 +359,10 @@ describe("the map, from the assistant", () => {
     expect(await did("map_open_page")).toBe('Prime Radiant shows the page "Widget pricing" (concepts/widget-pricing.md), opened from the Map tab.');
     expect(screen.getByTestId("prime-radiant-page-body")).toHaveTextContent("Widget pricing in full.");
     expect(await look()).toMatchObject({ tab: "map", page: { title: "Widget pricing", path: "concepts/widget-pricing.md" } });
-    expect(await did("go_back")).toContain("Prime Radiant shows the Map");
+    // Told once the map is drawn again, not "loading".
+    keepMap(null as unknown as Parameters<typeof keepMap>[0]);
+    slow = (url) => (url.endsWith("/graph") ? new Promise((resolve) => setTimeout(resolve, 60)) : undefined);
+    expect(await did("go_back")).toMatch(/^Prime Radiant shows the Map: \d+ of \d+ pages/);
     expect(await refused("go_back")).toMatchObject({ code: "not_possible" });
   });
 
@@ -415,6 +423,31 @@ describe("pages and the search, from the assistant", () => {
     expect(await did("filter")).toBe("Prime Radiant shows the Pages tab: 6 pages.");
     expect(await did("refresh")).toMatch(/^The window is reading the wiki again/);
   });
+});
+
+it("does not take the list of the filters before for that of the new ones, however late it comes", async () => {
+  let arrives = () => {};
+  slow = (url) => (url.includes("domain=") ? undefined : new Promise((resolve) => { arrives = resolve; }));
+  const seen: unknown[] = [];
+  const { result } = renderHook(() => {
+    const pages = usePages(0, true);
+    seen.push([pages.filters.domain, pages.answered, pages.list?.total]);
+    return pages;
+  });
+  await waitFor(() => expect(asked).toHaveLength(1));
+  // Outside act(): the late answer comes before React has drawn the change.
+  const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  env.IS_REACT_ACT_ENVIRONMENT = false;
+  try {
+    arrives();
+    result.current.set({ domain: "acme-support" });
+    await vi.waitFor(() => expect(result.current.answered).toBe(true));
+  } finally {
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+  }
+  expect(seen).toContainEqual(["acme-support", true, 3]);
+  expect(seen).toContainEqual(["acme-support", false, PAGES.length]);
+  expect(seen).not.toContainEqual(["acme-support", true, PAGES.length]);
 });
 
 it("writes nothing to the wiki, whatever is asked", async () => {
