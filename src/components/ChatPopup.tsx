@@ -2407,6 +2407,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
   const closedTabsRef = useRef<string[]>(storedTabs.closed)
   /** Ends a call placed in a conversation that is closed or cleared (useChatCall, below). */
   const hangUpInRef = useRef<(key: string, keepCards?: boolean) => boolean>(() => false)
+  const dropCallRequestRef = useRef(() => {})
   const tabSyncSeqRef = useRef(0)
   // ── Where the owner left off (TASK-1364) ──
   // The strip was one list on every device, but which tab was OPEN stayed this
@@ -4763,6 +4764,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       markActiveSeen(boxActiveRef.current?.at ?? 0)
       absorbRecordRef.current = true
       void syncTabsRef.current()
+      dropCallRequestRef.current()
     }
     const oldKey = sessionKeyRef.current
     // `runId` rides with the rest: the live-frame gates in `dispatchTurn` ask
@@ -7935,6 +7937,8 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     activeKey: activeTabKey ?? mainSessionKey,
     messages,
     adapter,
+    answersRequests: !pinned,
+    open: isOpen,
     sessionKey: () => sessionKeyRef.current,
     isMain: (key) => key === mainSessionKeyRef.current,
     socket: () => wsRef.current,
@@ -7949,6 +7953,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     openToAnswer: pinned ? undefined : dispatchOpenChat,
   })
   useEffect(() => { hangUpInRef.current = chatCall.hangUpIn }, [chatCall.hangUpIn])
+  useEffect(() => { dropCallRequestRef.current = chatCall.dropRequest }, [chatCall.dropRequest])
   const flashModelAttemptRef = useRef<string | null>(null)
   useEffect(() => {
     if (!isOpen) {
