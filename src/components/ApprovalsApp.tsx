@@ -157,7 +157,7 @@ export default function ApprovalsApp() {
       <PageHeader title={t("app.approvals")} about={t("codingAgent.approvals.subtitle")} />
       <CodingDecisionInbox
         decisions={view.decisions}
-        names={{ run: nameOf, team: nameOf, about: (e) => view.names[e.runId ?? e.teamId ?? ""]?.subtitle }}
+        names={{ run: nameOf, team: nameOf, about: (id) => view.names[id]?.subtitle }}
         readState={readState}
         onRetry={() => { void read(); }}
         onAnswered={(entry) => {

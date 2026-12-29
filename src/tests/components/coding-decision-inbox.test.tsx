@@ -572,6 +572,14 @@ describe("the inbox's approval rows", () => {
     expect(screen.getByTestId("coding-decision-inbox")).not.toHaveTextContent("run-k3x9q2ab");
   });
 
+  it("says the team's subtitle, not its run's, where the box asks about the team (TASK-4089)", async () => {
+    const names = { "run-k3x9q2ab": { title: "One part of it", subtitle: "The part" }, "team-k3x9q2ab": { title: "The shop opens", subtitle: "People can buy" } };
+    vi.stubGlobal("fetch", vi.fn(async () => json({ decisions: [entry({ kind: "merge", reason: "teamUnlanded", params: {}, teamId: "team-k3x9q2ab", effect: "team" })], names, approvals: [], approvalsFailed: [] })));
+    render(<ApprovalsApp />);
+    expect(await screen.findByTestId("coding-decision-ask")).toHaveTextContent("Team “The shop opens” is done");
+    expect(screen.getByTestId("coding-decision-about").textContent).toBe("People can buy");
+  });
+
   it("calls a run whose brief holds only ids a coding task, as the other pages do (TASK-4089)", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => json({ decisions: [entry()], names: { "run-k3x9q2ab": { title: "" } }, approvals: [], approvalsFailed: [] })));
     render(<ApprovalsApp />);

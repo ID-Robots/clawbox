@@ -659,6 +659,11 @@ export function runQuestionDecision(f: { runId: string; projectId: string | null
 // answered there too (effect "team"). A team waits on one thing at a time: its
 // pull request, its rejected tasks, or work that did not land.
 
+/** What an entry is about where it carries both ids: what the box asks of a team is about the team, a question a run asked is that run's. */
+export function decisionAbout(entry: Pick<DecisionEntry, "runId" | "teamId" | "askedBy">): "run" | "team" | null {
+  return entry.teamId && (entry.askedBy === "box" || !entry.runId) ? "team" : entry.runId ? "run" : null;
+}
+
 export type TeamDecisionWait = "pr" | "tasks" | "unlanded" | "fixcap";
 
 export function teamDecisionKey(teamId: string, wait: TeamDecisionWait): string {

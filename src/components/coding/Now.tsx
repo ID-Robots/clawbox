@@ -76,7 +76,7 @@ export default function Now({ app }: { app: App }) {
       <CodingDecisionInbox
         quiet decisions={c.decisions} readState={c.decisionsRead} canAnswer={c.canAnswer} onRefused={c.answerRefused} onRetry={() => { void c.readDecisions(); }} focusId={p.focusDecisionId}
         onAnswered={(entry) => c.setDecisions((prev) => prev.map((d) => (d.id === entry.id ? entry : d)))} onOpenRun={p.showRun} onOpenTeam={p.showTeam} onOpenProject={p.showProjectById}
-        names={{ run: nameOf, team: (id) => { const team = c.teams.find((x) => x.id === id); return team ? workName(t, team, 80) : told(id); }, about: (e) => (all.find((r) => r.id === e.runId) ?? c.teams.find((x) => x.id === e.teamId) ?? c.decisionNames[e.runId ?? e.teamId ?? ""])?.subtitle, project: (id) => c.projects.find((x) => x.folder === id)?.name }}
+        names={{ run: nameOf, team: (id) => { const team = c.teams.find((x) => x.id === id); return team ? workName(t, team, 80) : told(id); }, about: (id) => (all.find((r) => r.id === id) ?? c.teams.find((x) => x.id === id) ?? c.decisionNames[id])?.subtitle, project: (id) => c.projects.find((x) => x.folder === id)?.name }}
       >
       <CodingAgentLiveAgents
         // What the box started itself about a finished run is work while it goes on, but never "the last thing that finished".

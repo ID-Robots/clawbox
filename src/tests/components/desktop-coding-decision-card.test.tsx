@@ -278,6 +278,16 @@ describe("the desktop's decision card", () => {
     expect(card).toHaveTextContent("run-k3x9q2ab");
   });
 
+  it("calls the team by its title where the box asks about a team and names a run of it too (TASK-4089)", async () => {
+    render(<ChromeDesktop />);
+    await desktopDrawn();
+    ring = [notice("opened", { kind: "merge", reason: "teamUnlanded", params: {}, teamId: "team-k3x9q2ab", title: "The shop opens", choices: [{ id: "leave", label: "I will look at it myself", recommended: true }] })];
+    const card = await screen.findByTestId("coding-decision-notice", {}, { timeout: 6_000 });
+    expect(within(card).getByTestId("coding-decision-notice-line")).toHaveTextContent("Team “The shop opens” is done, but its work was not added to the project.");
+    expect(card).toHaveTextContent("team-k3x9q2ab");
+    expect(card).not.toHaveTextContent("run-k3x9q2ab");
+  });
+
   it("for a question the run asked: the fixed line and Open only, never the run's words; Open hands off to the inbox", async () => {
     render(<ChromeDesktop />);
     await desktopDrawn();

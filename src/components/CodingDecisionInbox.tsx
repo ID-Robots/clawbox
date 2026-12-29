@@ -8,6 +8,7 @@ import {
   MAX_DECISION_ANSWER_CHARS,
   cleanDecisionChoices,
   cleanDecisionParams,
+  decisionAbout,
   isApprovalSource,
   isDecisionReason,
   parseApprovalRow,
@@ -273,7 +274,7 @@ export interface CodingDecisionInboxProps {
   /** A row was answered — here, or elsewhere first (`already`): the caller re-reads. */
   onApprovalAnswered?: (row: ApprovalRow, result: { choice: ApprovalChoice; already: boolean }) => void;
   /** What a run, a team and a project are called, where the app still has them: a person is asked about a name, not an id. */
-  names?: { run?: (id: string) => string | null | undefined; team?: (id: string) => string | null | undefined; project?: (id: string) => string | null | undefined; /** The subtitle of the run or team an entry is about. */ about?: (entry: Pick<DecisionEntry, "runId" | "teamId">) => string | undefined };
+  names?: { run?: (id: string) => string | null | undefined; team?: (id: string) => string | null | undefined; project?: (id: string) => string | null | undefined; /** The subtitle of the run or team an entry is about. */ about?: (id: string) => string | undefined };
   /** On a page of its own things: nothing is drawn while nothing waits and nothing was asked. */
   quiet?: boolean;
   /** What stands between the open questions and the ones already answered. */
@@ -409,7 +410,7 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", canAn
   };
 
   /** What is asked: the box's sentence, or the run's own words marked as such. */
-  const about = (entry: DecisionEntry) => { const says = names?.about?.(entry); return says && <span className="co-about co-why" data-testid="coding-decision-about">{says}</span>; };
+  const about = (entry: DecisionEntry) => { const id = decisionAbout(entry) === "team" ? entry.teamId : entry.runId, says = id && names?.about?.(id); return says && <span className="co-about co-why" data-testid="coding-decision-about">{says}</span>; };
   const asked = (entry: DecisionEntry) => entry.askedBy === "agent" ? (
     <>
       <strong>{entry.runId ? names?.run?.(entry.runId) ? t("codingAgent.app.taskAsks", { task: t("codingAgent.app.quoted", { name: names.run(entry.runId)! }) }) : t("codingAgent.decisions.agentAsksRun", { run: entry.runId }) : t("codingAgent.decisions.agentAsks")}</strong>
@@ -672,7 +673,7 @@ export function CodingDecisionNotice({ notice, onAnswered, onOpen, onDismiss, ca
   const name = notice.title && t("codingAgent.app.quoted", { name: notice.title });
   const line = agent
     ? (notice.runId ? t("codingAgent.decisions.noticeAgentRun", { run: name || notice.runId }) : t("codingAgent.decisions.noticeAgent"))
-    : decisionAskText(t, name ? { ...notice, params: { ...notice.params, [notice.runId ? "run" : "team"]: name } } : notice, notice.message);
+    : decisionAskText(t, name ? { ...notice, params: { ...notice.params, [decisionAbout(notice) ?? "run"]: name } } : notice, notice.message);
 
   const choose = async (choice: DecisionChoice) => {
     if (inFlight.current) return;
@@ -720,7 +721,7 @@ export function CodingDecisionNotice({ notice, onAnswered, onOpen, onDismiss, ca
           <div className="text-sm font-semibold text-white">{t("codingAgent.decisions.noticeTitle")}</div>
           <div className="text-xs text-white/70 mt-0.5 break-words" data-testid="coding-decision-notice-line">{line}</div>
           {(notice.runId || notice.teamId) && (
-            <div className="text-[11px] text-white/40 font-mono mt-0.5 truncate">{notice.runId ?? notice.teamId}</div>
+            <div className="text-[11px] text-white/40 font-mono mt-0.5 truncate">{decisionAbout(notice) === "team" ? notice.teamId : notice.runId}</div>
           )}
         </div>
         <button

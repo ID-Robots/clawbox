@@ -44,8 +44,11 @@ vi.mock("@/lib/web-push", () => ({ notifyOwnerPhones }));
 const getRun = vi.hoisted(() => vi.fn<(id: string) => { title?: string; task?: string } | null>(() => null));
 vi.mock("@/lib/coding-agent", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-agent")>()), getRun }));
 
-import { announceDecision, decisionChatMessage } from "@/lib/coding-decision-notify";
-import { fixRoundsOutDecision, normalizeOpenDecision, reviewDecision, runQuestionDecision, teamFixRoundsOutDecision } from "@/lib/coding-decision-state";
+const loadBoard = vi.hoisted(() => vi.fn<(id: string) => { title?: string } | null>(() => null));
+vi.mock("@/lib/coding-team-board", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-team-board")>()), loadBoard }));
+
+import { announceDecision, announceDecisionClosed, decisionChatMessage } from "@/lib/coding-decision-notify";
+import { fixRoundsOutDecision, normalizeOpenDecision, reviewDecision, runQuestionDecision, teamFixRoundsOutDecision, teamQuestionDecision, teamUnlandedDecision } from "@/lib/coding-decision-state";
 
 const TOKEN = "123456:AAbbCCddEEffGG-hh_ii";
 const SECRET_QUESTION = "Should I paste the key sk-live-DO-NOT-LEAK into config.js?";
@@ -242,6 +245,21 @@ describe("an entry about a run that has a title (TASK-4089)", () => {
       expect(text).toContain('run "Login remembers you" (run-k3x9q2ab)');
       expect(text).not.toContain("DO-NOT-LEAK");
     }
+  });
+
+  it("names what is asked where it is about a team and one of its runs: the team when the box asks, the run when the run does", async () => {
+    getRun.mockReturnValue({ title: "One part of it" });
+    loadBoard.mockReturnValue({ title: "The shop opens" });
+    const sent = stubTelegram(), both = { teamId: "team-k3x9q2ab", projectId: "site", runId: "run-k3x9q2ab" };
+    const unlanded = entry(teamUnlandedDecision({ ...both, branch: "clawbox/run-k3x9q2ab" }));
+    await announceDecision(unlanded, SECRET);
+    await announceDecisionClosed({ ...unlanded, status: "closed", closedReason: "superseded" });
+    await announceDecision(entry(teamQuestionDecision({ ...both, taskId: "t1", text: SECRET_QUESTION })));
+    const notices = (pushPendingAction.mock.calls as unknown as Array<[{ message: string; title: string }]>).map(([n]) => n);
+    expect(notices.map((n) => n.title)).toEqual(["The shop opens", "The shop opens", "One part of it"]);
+    for (const text of [sent[0].body.text, notices[0].message, notices[1].message]) expect(text).toContain('team "The shop opens" (team-k3x9q2ab)');
+    for (const text of [sent[1].body.text, notices[2].message]) expect(text).toContain('run "One part of it" (run-k3x9q2ab)');
+    loadBoard.mockReset().mockReturnValue(null);
   });
 
   it("names it by its id alone when it has none, never by its brief, and when the record cannot be read", async () => {
