@@ -66,7 +66,7 @@ describe("/setup-api/linked-boxes", () => {
       self: { name: "main-box" },
       boxes: [],
       max: 8,
-      labels: { empty: "Nothing on Ctrl+Shift+{n} yet. Add a ClawBox in Settings → Linked ClawBoxes." },
+      labels: { empty: "Nothing on Ctrl+Shift+{n} yet. Add a ClawBox in Settings → Advanced → Other ClawBoxes." },
       sessionExpiresAt: 1_900_000_000_000,
     });
   });

@@ -20,7 +20,7 @@ import { useT } from "@/lib/i18n";
 import { CODING_PROVIDER_NAME_KEY, isCodingProvider, type CodingProvider } from "@/lib/coding-provider";
 import { MODEL_ROLES, type ModelRole } from "@/lib/coding-role-models";
 import { codingModelName } from "@/lib/coding-model-names";
-import { CARD_SURFACE, SECTION_LABEL } from "./coding-agent-ui";
+import { Fold, Icon, Section } from "./kit";
 
 /**
  * The owner's word for each kind of step — one key per ProgressLabelKey.
@@ -60,6 +60,7 @@ const STEP_KEY: Record<ProgressLabelKey, string> = {
   reviewRound: "codingAgent.stepReviewRound",
   resuming: "codingAgent.stepResuming",
   reattached: "codingAgent.stepReattached",
+  outputUnread: "codingAgent.stepOutputUnread",
   startingFresh: "codingAgent.stepStartingFresh",
   noRepository: "codingAgent.stepNoRepository",
   notRepositoryRoot: "codingAgent.stepNotRepositoryRoot",
@@ -239,14 +240,6 @@ export function describeStep(t: Translate, line: string): { icon: string; kind: 
   return { icon: step.icon, kind: step.kind, label: stepLabel(t, step), detail: stepDetail(t, step) ?? null };
 }
 
-/** The chat card's chip tones, as the app's classes. */
-const TONE: Record<ProgressDescription["kind"], string> = {
-  tool: "bg-sky-400/[0.14] text-sky-200",
-  file: "bg-emerald-400/[0.12] text-emerald-200",
-  command: "bg-black/40 text-white/75 font-mono",
-  text: "bg-transparent text-[var(--text-muted)] !px-0",
-};
-
 interface Props {
   /** The runner's progress lines, oldest first. */
   lines: string[];
@@ -256,11 +249,9 @@ interface Props {
   startedAt?: number;
   /** The run is still going: the newest step is the one happening now. */
   live: boolean;
-  /** While live: the chat card's "Coding agent working" line — the dots alone; the figures are the rail's. */
-  working?: { label: string; busy: string };
-  /** Inside another card (the live card's Timeline tab): no card of its own. */
+  /** Inside a card that has its own heading (the live card's tab): the steps alone. */
   embedded?: boolean;
-  /** A settled run's log: a card folded to its heading, opened on a click. */
+  /** A settled run's log: folded to its heading, opened on a click. */
   folded?: boolean;
   /** The account the run is on — its first step says so beside the model. Absent on a record from before the field. */
   provider?: CodingProvider | null;
@@ -297,7 +288,7 @@ function sinceStart(at: number, startedAt: number): string {
   return `+${m}m ${sec - m * 60}s`;
 }
 
-export default function CodingRunTimeline({ lines, times = [], startedAt, live, working, embedded = false, folded = false, provider, modelRole, testId = "coding-agent-run-activity" }: Props) {
+export default function CodingRunTimeline({ lines, times = [], startedAt, live, embedded = false, folded = false, provider, modelRole, testId = "coding-agent-run-activity" }: Props) {
   const { t } = useT();
   const list = useRef<HTMLOListElement>(null);
   // Hydrated or not — every hook before the early return below.
@@ -316,7 +307,7 @@ export default function CodingRunTimeline({ lines, times = [], startedAt, live, 
   useEffect(() => {
     if (live && list.current) list.current.scrollTop = list.current.scrollHeight;
   }, [live, lines.length]);
-  if (lines.length === 0 && !working) return null;
+  if (lines.length === 0) return null;
   const timed = times.length === lines.length;
   // The clock time is the BROWSER's — its zone — so it is formatted only once
   // hydrated; the server, which may pre-render this, would say a different
@@ -331,106 +322,49 @@ export default function CodingRunTimeline({ lines, times = [], startedAt, live, 
   };
   const label = (step: ProgressDescription) => stepLabel(t, step, { provider, modelRole });
   const detail = (step: ProgressDescription) => stepDetail(t, step);
-  // Folded, the card is a <details> and its heading the <summary>: one
-  // heading either way, and the steps stay in the DOM for a reader that
-  // wants them (a closed <details> keeps its children mounted).
-  const Card = folded ? "details" : "div";
-  const Heading = folded ? "summary" : "p";
-  return (
-    <Card className={embedded ? "" : `mt-3 ${CARD_SURFACE} px-4 py-3`} data-testid={testId} data-live={live || undefined} data-folded={folded || undefined}>
-      <Heading className={`${SECTION_LABEL}${folded ? " cursor-pointer list-none" : ""}`}>
-        {t("codingAgent.timelineTitle")}
-        <span className="rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[var(--text-secondary)]">{lines.length}</span>
-        {live && working && (
-          // The chat card's own sign of life. No figures beside it: the
-          // rail's tiles are the one home of the tokens and the clock.
-          <span className="ml-auto normal-case tracking-normal font-normal text-[11px] text-amber-300 inline-flex items-center gap-2" data-testid="coding-agent-run-working">
-            <span className="inline-flex items-center gap-1.5">
-              {working.label}
-              <span className="coding-agent-working" role="img" aria-label={working.busy} title={working.busy}>
-                <span className="coding-agent-working-dot" />
-                <span className="coding-agent-working-dot" style={{ animationDelay: "0.15s" }} />
-                <span className="coding-agent-working-dot" style={{ animationDelay: "0.3s" }} />
-              </span>
-            </span>
-          </span>
-        )}
-        {live && !working && <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" aria-hidden="true" />}
-      </Heading>
-      {/* Oldest first, the newest at the bottom where a live run adds to it;
-          capped in height so a long run stays a card, and scrolled to its end
-          so the step happening now is the one on screen. */}
-      <ol ref={list} className="mt-2 flex flex-col gap-1 max-h-80 overflow-y-auto" data-testid={`${testId}-steps`}>
-        {lines.map((line, i) => {
-          const step = describeProgressLine(line);
-          const current = live && i === lines.length - 1;
-          const key = `${i}:${line}`;
-          const expanded = open.has(key);
-          // Drawn in full — the whole line, wrapped — when it is the step
-          // happening now or the owner opened it; otherwise a chip on one line.
-          const full = current || expanded;
-          return (
-            <li
-              key={key}
-              className="flex flex-col min-w-0"
-              data-kind={step.kind}
-              data-at={timed ? times[i] : undefined}
-              data-expanded={expanded || undefined}
-              aria-current={current ? "step" : undefined}
-            >
-              <button
-                type="button"
-                onClick={() => toggle(key)}
-                aria-expanded={expanded}
-                title={when(i) ?? undefined}
-                className="flex items-center gap-2 min-w-0 w-full text-left rounded-md hover:bg-white/[0.04]"
-                data-testid={`${testId}-step`}
-              >
-                <span
-                  className={`inline-flex ${full ? "items-start" : "items-center"} gap-1 max-w-full rounded-md px-1.5 py-px text-[11px] leading-4 ${TONE[step.kind]} ${current ? "ring-1 ring-amber-400/40" : ""}`}
-                >
-                  <span className="material-symbols-rounded shrink-0" style={{ fontSize: 13 }} aria-hidden="true">{step.icon}</span>
-                  {/* Opened or happening now, a plain message is drawn whole —
-                      but a KEYED line is the runner's own sentence, and its
-                      raw English is exactly what this card exists to stop
-                      showing. The whole line is in the detail panel below. */}
-                  <span className={full ? "whitespace-normal break-words" : "truncate"}>{full && step.kind === "text" && !step.labelKey ? line : label(step)}</span>
-                  {detail(step) && <span className={`opacity-75 ${full ? "whitespace-normal break-all" : "truncate"}`}>{detail(step)}</span>}
-                </span>
-                {timed && (
-                  // The wall clock, the way a log reads: "when did this
-                  // happen" is a time of day, not a distance from a start the
-                  // owner has to hold in their head. How far into the run it
-                  // was is still there — as the cell's own title, and spelled
-                  // out beside the clock when the step is opened.
-                  <time
-                    dateTime={new Date(times[i]).toISOString()}
-                    title={startedAt !== undefined ? sinceStart(times[i], startedAt) : undefined}
-                    className="ml-auto shrink-0 font-mono text-[10px] text-[var(--text-muted)] pr-1"
-                    data-testid={`${testId}-time`}
-                  >
-                    {clockOf(i) ?? CLOCK_PENDING}
-                  </time>
-                )}
-              </button>
-              {expanded && (
-                <dl className="mt-1 mb-1 ml-6 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[11px] text-[var(--text-secondary)]" data-testid={`${testId}-detail`}>
-                  {timed && (
-                    <>
-                      <dt className="text-[var(--text-muted)]">{t("codingAgent.stepWhen")}</dt>
-                      <dd className="font-mono">{when(i)}</dd>
-                    </>
-                  )}
-                  <dt className="text-[var(--text-muted)]">{t("codingAgent.stepKind")}</dt>
-                  <dd>{t(`codingAgent.stepKind.${step.kind}`)}</dd>
-                  <dt className="text-[var(--text-muted)]">{t("codingAgent.stepLine")}</dt>
-                  <dd className="font-mono whitespace-pre-wrap break-all">{line}</dd>
-                </dl>
+  // Oldest first, the newest at the bottom where a live run adds to it; capped
+  // in height so a long run stays a card, and scrolled to its end so the step
+  // happening now is the one on screen.
+  const steps = (
+    <ol ref={list} className="co-steps-list" data-testid={`${testId}-steps`}>
+      {lines.map((line, i) => {
+        const step = describeProgressLine(line);
+        const current = live && i === lines.length - 1;
+        const key = `${i}:${line}`;
+        const expanded = open.has(key);
+        // Drawn in full, wrapped, when it is the step happening now or the owner opened it; otherwise one line.
+        const full = current || expanded;
+        return (
+          <li key={key} data-kind={step.kind} data-at={timed ? times[i] : undefined} data-expanded={expanded || undefined} data-full={full || undefined} aria-current={current ? "step" : undefined}>
+            <button type="button" className="co-step" onClick={() => toggle(key)} aria-expanded={expanded} title={when(i) ?? undefined} data-testid={`${testId}-step`}>
+              <Icon name={step.icon} />
+              {/* Opened or happening now, a plain message is drawn whole, but a KEYED line is the runner's own sentence, and its raw
+                  English is exactly what this list exists to stop showing. The whole line is in the detail below. */}
+              <span className="co-step-says">{full && step.kind === "text" && !step.labelKey ? line : label(step)}{detail(step) && <span className={step.kind === "text" ? "co-dim" : "co-dim k-mono"}> {detail(step)}</span>}</span>
+              {timed && (
+                // The wall clock, the way a log reads: "when did this happen" is a time of day. How far into the run it was is its title,
+                // and spelled out beside the clock when the step is opened.
+                <time dateTime={new Date(times[i]).toISOString()} title={startedAt !== undefined ? sinceStart(times[i], startedAt) : undefined} data-testid={`${testId}-time`}>{clockOf(i) ?? CLOCK_PENDING}</time>
               )}
-            </li>
-          );
-        })}
-      </ol>
-    </Card>
+            </button>
+            {expanded && (
+              <dl className="co-step-more" data-testid={`${testId}-detail`}>
+                {timed && <><dt>{t("codingAgent.stepWhen")}</dt><dd>{when(i)}</dd></>}
+                <dt>{t("codingAgent.stepKind")}</dt><dd>{t(`codingAgent.stepKind.${step.kind}`)}</dd>
+                <dt>{t("codingAgent.stepLine")}</dt><dd className="k-mono">{line}</dd>
+              </dl>
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+  return (
+    <div data-testid={testId} data-live={live || undefined} data-folded={folded || undefined}>
+      {embedded ? steps
+        // The steps stay in the DOM of a folded log, for a reader that wants them.
+        : folded ? <Fold keep icon="timeline" title={t("codingAgent.timelineTitle")} about={t("codingAgent.app.steps", { n: lines.length })} buttonTestId={`${testId}-open`}>{steps}</Fold>
+          : <Section title={t("codingAgent.timelineTitle")}>{steps}</Section>}
+    </div>
   );
 }

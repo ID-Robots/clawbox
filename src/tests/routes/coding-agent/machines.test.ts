@@ -150,7 +150,7 @@ describe("who may call", () => {
     ];
     for (const res of answers) {
       expect(res.status).toBe(403);
-      expect(await res.json()).toEqual({ kind: "owner_only", error: "Only the box owner can add a machine, in Settings -> Coding Agent -> Machines." });
+      expect(await res.json()).toEqual({ kind: "owner_only", error: "Only the box owner can add a machine, in the Coding Agent app -> Settings -> Remote machines." });
     }
     expect(proc.calls).toEqual([]);
     expect(fs.existsSync(path.join(session.root, "data", "coding-machines.json"))).toBe(false);
@@ -261,7 +261,7 @@ describe("Remote machines off (the owner's switch)", () => {
     ];
     for (const res of answers) {
       expect(res.status).toBe(409);
-      expect(await res.json()).toEqual({ kind: "machines_off", error: expect.stringMatching(/Settings -> Coding Agent/) });
+      expect(await res.json()).toEqual({ kind: "machines_off", error: expect.stringMatching(/Coding Agent app -> Settings/) });
     }
     expect(proc.calls).toEqual([]);
     // Missing is off too.

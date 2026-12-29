@@ -214,7 +214,7 @@ describe("Settings sidebar — the same claim, one screen over", () => {
     render(<SettingsApp ui={settingsUi} />);
 
     const nav = await screen.findByRole("navigation");
-    await waitFor(() => expect(nav.textContent).toContain(translations.en["settings.systemUpdate"]));
+    await waitFor(() => expect(nav.textContent).toContain(translations.en["set.update"]));
     expect(nav.textContent).not.toContain(translations.en["settings.upToDate"]);
   });
 

@@ -3,6 +3,8 @@
 import { useState, useSyncExternalStore } from "react";
 import { CALL_ENGINE_NAMES } from "@/components/CallEndedCard";
 import { CALL_ERROR_TEXTS } from "@/components/CallParts";
+import CallRingSettings from "@/components/CallRingSettings";
+import { Note, Pad, Row, Section, Select, Status } from "@/components/kit";
 import { useCallReadiness } from "@/hooks/useCallReadiness";
 import { CALL_VOICES } from "@/lib/call/engine";
 import { CALL_ENGINE_PREFERENCES, type CallEnginePreference } from "@/lib/call/pick";
@@ -10,19 +12,13 @@ import { readCaptureAvailability } from "@/lib/chat-voice-input";
 import { useTr } from "@/lib/i18n-floor";
 import { CALL_SETTINGS_CHANGED_EVENT } from "@/lib/ui-events";
 
-const CARD = "rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5";
-const ROW = "flex items-center justify-between gap-4";
-const SELECT = "min-w-[12rem] max-w-[60%] rounded-lg border border-white/10 bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)] disabled:opacity-50";
-const LABEL = "text-sm font-medium text-[var(--text-primary)]";
-const MUTED = "text-xs text-[var(--text-muted)]";
-
 const noSubscription = () => () => {};
 const readInsecure = () => readCaptureAvailability() === "insecure";
 
 /**
  * Settings → Voice → Calls: which engine a call uses and which voice a live
  * one has, with what would happen right now underneath — or why there is no
- * Call button in the chat. The owner's alone, like the button.
+ * Call button in the chat. The owner's alone; every user's calls follow it.
  */
 export default function CallSettings() {
   const tr = useTr();
@@ -70,47 +66,41 @@ export default function CallSettings() {
   const unsaved = failed && (failed.engine ? failed.engine !== readiness?.preference : failed.voice !== readiness?.voice);
   const using = readiness?.engine && readiness.engine !== "clawbox-ai-live" ? tr(...CALL_ENGINE_NAMES[readiness.engine]) : null;
 
+  const checking = !readiness || readiness.pending;
   return (
-    <section className={`${CARD} mx-auto mt-4 w-full max-w-2xl space-y-4`} data-testid="call-settings" aria-labelledby="call-settings-title">
-      <div>
-        <h3 id="call-settings-title" className="text-base font-semibold text-[var(--text-primary)]">{tr("call.settings.title", "Calls")}</h3>
-        <p className={`${MUTED} mt-1`}>{tr("call.settings.intro", "Talk to your assistant from the chat, like a phone call.")}</p>
-      </div>
-      <div>
-        <div className={ROW}>
-          <label htmlFor="call-engine" className={LABEL}>{tr("call.settings.engine", "Call engine")}</label>
-          <select id="call-engine" data-testid="call-engine" className={SELECT} value={engine} disabled={!readiness || saving} onChange={(e) => void save({ engine: e.target.value })}>
-            {choices.map((id) => <option key={id} value={id}>{engineName(id)}</option>)}
-          </select>
-        </div>
-        {readiness && (
-          <p data-testid="call-engine-hint" className={`${MUTED} mt-1.5`}>
-            {readiness.liveSupported
-              ? tr("call.settings.engineHint", "Automatic uses the live call when you are signed in with ChatGPT, and the simple call otherwise.")
-              : tr("call.settings.engineHintSimple", "Automatic uses the simple call on this ClawBox.")}
-          </p>
-        )}
-      </div>
+    <Section id="set-calls" title={tr("call.settings.title", "Calls")} about={tr("call.settings.intro", "Talk to your assistant from the chat, like a phone call.")} testId="call-settings">
+      <Row stack label={<label htmlFor="call-engine">{tr("call.settings.engine", "Call engine")}</label>} help={readiness && (
+        <span data-testid="call-engine-hint">
+          {readiness.liveSupported
+            ? tr("call.settings.engineHint", "Automatic uses the live call when you are signed in with ChatGPT, and the simple call otherwise.")
+            : tr("call.settings.engineHintSimple", "Automatic uses the simple call on this ClawBox.")}
+        </span>
+      )}>
+        <Select id="call-engine" testId="call-engine" value={engine} disabled={!readiness || saving} onChange={(e) => void save({ engine: e.target.value })}>
+          {choices.map((id) => <option key={id} value={id}>{engineName(id)}</option>)}
+        </Select>
+      </Row>
       {readiness?.liveSupported !== false && (
-        <div>
-          <div className={ROW}>
-            <label htmlFor="call-voice" className={LABEL}>{tr("call.settings.voice", "Call voice")}</label>
-            <select id="call-voice" data-testid="call-voice" className={SELECT} value={voice} disabled={!readiness || saving} onChange={(e) => void save({ voice: e.target.value })}>
-              {CALL_VOICES.map((id) => <option key={id} value={id}>{id[0].toUpperCase() + id.slice(1)}</option>)}
-            </select>
-          </div>
-          <p className={`${MUTED} mt-1.5`}>{tr("call.settings.voiceHint", "For live calls, from the next call on. Simple calls use the voice chosen above.")}</p>
-        </div>
+        <Row stack label={<label htmlFor="call-voice">{tr("call.settings.voice", "Call voice")}</label>} help={tr("call.settings.voiceHint", "For live calls, from the next call on. Simple calls use the voice chosen above.")}>
+          <Select id="call-voice" testId="call-voice" value={voice} disabled={!readiness || saving} onChange={(e) => void save({ voice: e.target.value })}>
+            {CALL_VOICES.map((id) => <option key={id} value={id}>{id[0].toUpperCase() + id.slice(1)}</option>)}
+          </Select>
+        </Row>
       )}
-      <p role="status" data-testid="call-readiness" className="text-sm text-[var(--text-secondary)]">
-        {!readiness || readiness.pending
-          ? tr("call.settings.checking", "Checking what calls can use…")
-          : using
-            ? tr("call.settings.ready", "Ready. A call would use: {engine}.", { engine: using })
-            : tr(...CALL_ERROR_TEXTS[readiness.reason ?? "no_engine"])}
-      </p>
-      {insecure && <p data-testid="call-insecure" className="text-sm text-[var(--text-secondary)]">{tr(...CALL_ERROR_TEXTS.insecure)}</p>}
-      {unsaved && <p role="alert" className="text-sm text-[#fca5a5]">{tr("call.settings.saveFailed", "That could not be saved. Try again.")}</p>}
-    </section>
+      <Pad>
+        <p role="status" data-testid="call-readiness">
+          <Status tone={checking ? "busy" : using ? "good" : "warn"}>
+            {checking
+              ? tr("call.settings.checking", "Checking what calls can use…")
+              : using
+                ? tr("call.settings.ready", "Ready. A call would use: {engine}.", { engine: using })
+                : tr(...CALL_ERROR_TEXTS[readiness.reason ?? "no_engine"])}
+          </Status>
+        </p>
+        {insecure && <p data-testid="call-insecure" className="k-small">{tr(...CALL_ERROR_TEXTS.insecure)}</p>}
+        {unsaved && <Note tone="bad">{tr("call.settings.saveFailed", "That could not be saved. Try again.")}</Note>}
+      </Pad>
+      <CallRingSettings />
+    </Section>
   );
 }

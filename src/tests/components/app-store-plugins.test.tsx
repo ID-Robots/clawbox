@@ -56,7 +56,11 @@ afterEach(() => {
 });
 
 const store = () => render(<AppStore installedAppIds={[]} onInstall={vi.fn()} onUninstall={vi.fn()} />);
-const cardOf = async (name: string) => (await screen.findByText(name)).closest("div[class*='rounded-xl']") as HTMLElement;
+const cardOf = async (name: string) => (await screen.findByText(name)).closest("[data-app-card]") as HTMLElement;
+/** Kind, order and "show all" are behind one button. */
+const openFilter = () => fireEvent.click(screen.getByRole("button", { expanded: false, name: "st.filter" }));
+const kindKey = (name: string) => { if (!screen.queryByRole("group", { name: "Kind" })) openFilter(); return within(screen.getByRole("group", { name: "Kind" })).getByRole("button", { name }); };
+const goInstalled = () => fireEvent.click(screen.getByTestId("app-store-nav-Installed"));
 
 describe("the Store on the newer portal API", () => {
   it("asks for skills and plugins, validated, in download order, and says what each is", async () => {
@@ -64,13 +68,18 @@ describe("the Store on the newer portal API", () => {
     await screen.findByText("WhatsApp");
     expect(Object.fromEntries(lists[0].searchParams)).toMatchObject({ kind: "all", scope: "validated", sort: "downloads" });
     expect(lists[0].searchParams.has("cursor")).toBe(false);
-    expect(screen.getByText("What are skills and plugins")).toBeInTheDocument();
-    expect(screen.getByText("Skills: know-how for your AI")).toBeInTheDocument();
-    expect(screen.getByText("Plugins: new abilities for OpenClaw itself")).toBeInTheDocument();
+    // What each of them is, is said once: on the question before an install.
+    fireEvent.click(within(await cardOf("WhatsApp")).getByRole("button", { name: "store.install" }));
+    expect(within(await screen.findByRole("dialog")).getByText("st.what.plugin")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "cancel" }));
+    fireEvent.click(within(await cardOf("Self Improving")).getByRole("button", { name: "store.install" }));
+    expect(within(await screen.findByRole("dialog")).getByText("st.what.skill")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "cancel" }));
     // No rating sort, no stars: ClawHub has no ratings.
+    openFilter();
     expect(screen.queryByText("★")).toBeNull();
-    expect(screen.queryByRole("option", { name: "store.sortRating" })).toBeNull();
-    expect((screen.getByRole("combobox", { name: "store.sort" }) as HTMLSelectElement).value).toBe("popular");
+    expect(screen.queryByRole("button", { name: "store.sortRating" })).toBeNull();
+    expect(screen.getByRole("button", { name: "store.sortPopular" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("shows the real download count and marks a plugin", async () => {
@@ -85,7 +94,7 @@ describe("the Store on the newer portal API", () => {
     store();
     await screen.findByText("WhatsApp");
     expect(screen.getByText("Powered by ClawHub — 2 skills and plugins")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Plugins" }));
+    fireEvent.click(kindKey("Plugins"));
     await waitFor(() => expect(lists.at(-1)?.searchParams.get("kind")).toBe("plugin"));
     expect(await screen.findByText("Powered by ClawHub — 2 plugins")).toBeInTheDocument();
     expect(screen.queryByText(/nobody has checked/)).toBeNull();
@@ -152,7 +161,7 @@ describe("the Store on the newer portal API", () => {
     view.rerender(<AppStore installedAppIds={["openclaw-whatsapp-plugin"]} onInstall={onInstall} onUninstall={onUninstall} />);
     fireEvent.click(within(card).getByRole("button", { name: "WhatsApp" }));
     expect(await screen.findByText(detail)).toBeInTheDocument();
-    expect(screen.queryByText("store.installed")).toBeNull();
+    expect(within(document.querySelector<HTMLElement>(".k-main")!).queryByText("store.installed")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "store.uninstall" }));
     expect(onUninstall).toHaveBeenCalledWith("openclaw-whatsapp-plugin");
   });
@@ -177,7 +186,7 @@ describe("the Store on the newer portal API", () => {
       expect(within(card).getByText(detail)).toBeInTheDocument();
       fireEvent.click(within(card).getByRole("button", { name: "WhatsApp" }));
       expect(await screen.findByText(detail)).toBeInTheDocument();
-      expect(screen.queryByText("store.installed")).toBeNull();
+      expect(within(document.querySelector<HTMLElement>(".k-main")!).queryByText("store.installed")).toBeNull();
     });
 
     it("when the uninstall fails, and drops it once the plugin is gone", async () => {
@@ -222,19 +231,19 @@ describe("the Store on the newer portal API", () => {
     const order = () => [...container.querySelectorAll<HTMLElement>("[data-app-open]")].map((node) => node.dataset.appOpen);
     const popular = ["openclaw-whatsapp-plugin", "weather-deck", "openclaw-matrix"];
     expect(order()).toEqual(popular);
-    const sort = screen.getByRole("combobox", { name: "store.sort" });
-    fireEvent.change(sort, { target: { value: "name" } });
+    openFilter();
+    fireEvent.click(within(screen.getByRole("group", { name: "store.sort" })).getByRole("button", { name: "store.sortName" }));
     expect(order()).toEqual(["openclaw-matrix", "weather-deck", "openclaw-whatsapp-plugin"]);
-    fireEvent.change(sort, { target: { value: "popular" } });
+    fireEvent.click(screen.getByRole("button", { name: "store.sortPopular" }));
     expect(order()).toEqual(popular);
   });
 
   it("says nothing matched when the kind filter hides every installed Store app, and keeps the not-from-the-store text for the rest", async () => {
     const view = render(<AppStore installedAppIds={["self-improving-agent"]} onInstall={vi.fn()} onUninstall={vi.fn()} />);
     await screen.findByText("WhatsApp");
-    fireEvent.click(screen.getByRole("button", { name: "store.installed" }));
+    goInstalled();
     expect(await screen.findByText("Self Improving")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Plugins" }));
+    fireEvent.click(kindKey("Plugins"));
     expect(await screen.findByTestId("store-empty-state")).toHaveTextContent("store.noAppsFound");
     // An installed id the Store has no listing for.
     view.rerender(<AppStore installedAppIds={["my-local-app"]} onInstall={vi.fn()} onUninstall={vi.fn()} />);
@@ -244,12 +253,12 @@ describe("the Store on the newer portal API", () => {
   it("applies the kind filter to the Installed view", async () => {
     render(<AppStore installedAppIds={["openclaw-whatsapp-plugin", "self-improving-agent"]} onInstall={vi.fn()} onUninstall={vi.fn()} />);
     await screen.findByText("WhatsApp");
-    fireEvent.click(screen.getByRole("button", { name: "store.installed" }));
+    goInstalled();
     expect(await screen.findByText("Self Improving")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Plugins" }));
+    fireEvent.click(kindKey("Plugins"));
     await waitFor(() => expect(screen.queryByText("Self Improving")).toBeNull());
     expect(screen.getByText("WhatsApp")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Skills" }));
+    fireEvent.click(kindKey("Skills"));
     await waitFor(() => expect(screen.queryByText("WhatsApp")).toBeNull());
     expect(screen.getByText("Self Improving")).toBeInTheDocument();
   });
@@ -276,7 +285,7 @@ describe("the Store on the older portal API", () => {
   it("keeps the Plugins filter honest when the portal ignores `kind`", async () => {
     store();
     await screen.findByText("Weather Deck");
-    fireEvent.click(screen.getByRole("button", { name: "Plugins" }));
+    fireEvent.click(kindKey("Plugins"));
     expect(await screen.findByTestId("store-empty-state")).toHaveTextContent("store.noAppsFound");
     expect(screen.queryByText("Weather Deck")).toBeNull();
     // Its count is its skills catalogue: not shown over the Plugins view.
@@ -284,7 +293,7 @@ describe("the Store on the older portal API", () => {
     expect(screen.queryByText("store.poweredBy")).toBeNull();
     expect(screen.getByText("store.poweredByNoCount")).toBeInTheDocument();
     // The Skills view keeps it.
-    fireEvent.click(screen.getByRole("button", { name: "Skills" }));
+    fireEvent.click(kindKey("Skills"));
     expect(await screen.findByText("store.poweredBy")).toBeInTheDocument();
   });
 });

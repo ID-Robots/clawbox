@@ -2,9 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/lib/i18n";
-import StatusMessage from "./StatusMessage";
-import HelpTip from "./HelpTip";
 import { useRealClawBoxOnly } from "./RealClawBoxOnlyDialog";
+import { Note, Pad, Row, Section, Switch } from "./kit";
 
 /**
  * Settings → System → Desktop environment + Performance mode (TASK-455).
@@ -42,40 +41,6 @@ interface PowerStatus {
   nvpmodelName: string;
   clocksPinned: boolean;
   limits?: PowerLimits;
-}
-
-function Switch({
-  checked, busy, disabled, label, onChange,
-}: {
-  checked: boolean;
-  busy: boolean;
-  disabled: boolean;
-  label: string;
-  onChange: (next: boolean) => void;
-}) {
-  return (
-    <div className="flex items-center gap-2 shrink-0">
-      {busy && (
-        <span className="material-symbols-rounded animate-spin text-[var(--text-muted)]" style={{ fontSize: 18 }} aria-hidden="true">
-          progress_activity
-        </span>
-      )}
-      <button
-        type="button"
-        role="switch"
-        aria-label={label}
-        aria-checked={checked}
-        aria-busy={busy}
-        disabled={disabled || busy}
-        onClick={() => onChange(!checked)}
-        className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-          checked ? "bg-[var(--coral-bright)]" : "bg-gray-600"
-        }`}
-      >
-        <span className={`inline-block h-4 w-4 rounded-full bg-white transition-transform ${checked ? "translate-x-6" : "translate-x-1"}`} />
-      </button>
-    </div>
-  );
 }
 
 export default function SystemProfilePanel() {
@@ -157,103 +122,22 @@ export default function SystemProfilePanel() {
   if (loading) return null;
 
   return (
-    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5">
-      <div className="flex items-center gap-2 mb-4">
-        <span className="material-symbols-rounded text-[var(--coral-bright)]" style={{ fontSize: 18 }}>tune</span>
-        <h3 className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest">
-          {t("systemProfile.title")}
-        </h3>
-      </div>
-
-      {/* Desktop environment */}
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          {/* The paragraph under each switch is accurate and long enough that
-              the controls were hard to find among them. Same treatment the
-              Coding Agent settings got: label on the row, prose one tap away. */}
-          <div className="flex items-center gap-1.5">
-            <p className="text-sm text-[var(--text-primary)]">{t("systemProfile.desktopLabel")}</p>
-            <HelpTip
-              text={t("systemProfile.desktopHelp")}
-              label={t("systemProfile.desktopLabel")}
-              testId="system-profile-desktop-help"
-            />
-          </div>
-          {desktop && !desktop.supported && (
-            <p className="text-[11px] text-[var(--text-muted)] opacity-60 mt-1">{t("systemProfile.unsupported")}</p>
-          )}
-          {desktop?.rebootRequired && (
-            <p className="text-[11px] text-amber-400 mt-2 flex items-center gap-1">
-              <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">restart_alt</span>
-              {t("systemProfile.rebootRequired")}
-            </p>
-          )}
-        </div>
-        <Switch
-          checked={desktop?.enabled ?? true}
-          busy={busy === "desktop"}
-          disabled={!desktop?.supported && !realOnly.trial}
-          label={t("systemProfile.desktopLabel")}
-          // strictGate: the boot target outlives the session, so a box not yet
-          // known to be real (/users/me unanswered or failed) changes nothing.
-          onChange={(next) => { if (!realOnly.strictGate("device")) void toggleDesktop(next); }}
-        />
-      </div>
-
-      <div className="h-px bg-white/[0.06] my-4" />
-
-      {/* Performance mode */}
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
-            <p className="text-sm text-[var(--text-primary)]">{t("systemProfile.performanceLabel")}</p>
-            <HelpTip
-              text={t("systemProfile.performanceHelp")}
-              label={t("systemProfile.performanceLabel")}
-              testId="system-profile-performance-help"
-            />
-          </div>
-          {power && !power.supported && (
-            <p className="text-[11px] text-[var(--text-muted)] opacity-60 mt-1">{t("systemProfile.unsupported")}</p>
-          )}
-          {power?.supported && (
-            <p className="text-[10px] text-[var(--text-muted)] opacity-50 mt-1 font-mono">
-              {t("systemProfile.powerState", {
-                profile: power.nvpmodelName,
-                clocks: power.clocksPinned ? t("systemProfile.clocksPinned") : t("systemProfile.clocksDynamic"),
-              })}
-            </p>
-          )}
-        </div>
-        <Switch
-          checked={power?.mode === "performance"}
-          busy={busy === "power"}
-          disabled={!power?.supported && !realOnly.trial}
-          label={t("systemProfile.performanceLabel")}
-          onChange={(next) => { if (!realOnly.gate("device")) void togglePower(next); }}
-        />
-      </div>
-
-      {power?.limits && (
-        <>
-          <div className="h-px bg-white/[0.06] my-4" />
-          <div className="flex items-center gap-1.5">
-            <p className="text-[11px] text-[var(--text-muted)]">{t("systemProfile.memoryGuardsLabel")}</p>
-            <HelpTip
-              text={t("systemProfile.memoryGuards", {
-                ollama: power.limits.ollama.memoryMax,
-                browser: power.limits.browser.memoryMax,
-                desktop: power.limits.desktop.memoryMax,
-                parallel: String(power.limits.ollamaNumParallel),
-              })}
-              label={t("systemProfile.memoryGuardsLabel")}
-              testId="system-profile-memory-guards-help"
-            />
-          </div>
-        </>
-      )}
-
-      {error && <div className="mt-3"><StatusMessage type="error" message={error} /></div>}
+    <div data-testid="settings-system-profile">
+      <Section>
+        <Row label={t("systemProfile.desktopLabel")} help={t("systemProfile.desktopHelp")}>
+          {/* strictGate: the boot target outlives the session, so a box not yet known to be real (/users/me unanswered or failed) changes nothing. */}
+          <Switch on={desktop?.enabled ?? true} busy={busy === "desktop"} disabled={!desktop?.supported && !realOnly.trial} label={t("systemProfile.desktopLabel")} onChange={(next) => { if (!realOnly.strictGate("device")) void toggleDesktop(next); }} />
+        </Row>
+        {desktop && !desktop.supported && <Pad><p className="k-small">{t("systemProfile.unsupported")}</p></Pad>}
+        {desktop?.rebootRequired && <Pad><Note tone="warn" icon="restart_alt" live={false}>{t("systemProfile.rebootRequired")}</Note></Pad>}
+        <Row label={t("systemProfile.performanceLabel")} help={t("systemProfile.performanceHelp")}>
+          <Switch on={power?.mode === "performance"} busy={busy === "power"} disabled={!power?.supported && !realOnly.trial} label={t("systemProfile.performanceLabel")} onChange={(next) => { if (!realOnly.gate("device")) void togglePower(next); }} />
+        </Row>
+        {power && !power.supported && <Pad><p className="k-small">{t("systemProfile.unsupported")}</p></Pad>}
+        {power?.supported && <Pad><p className="k-small">{t("systemProfile.powerState", { profile: power.nvpmodelName, clocks: power.clocksPinned ? t("systemProfile.clocksPinned") : t("systemProfile.clocksDynamic") })}</p></Pad>}
+        {power?.limits && <Row label={t("systemProfile.memoryGuardsLabel")} help={t("systemProfile.memoryGuards", { ollama: power.limits.ollama.memoryMax, browser: power.limits.browser.memoryMax, desktop: power.limits.desktop.memoryMax, parallel: String(power.limits.ollamaNumParallel) })} />}
+        {error && <Pad><Note tone="bad">{error}</Note></Pad>}
+      </Section>
       {realOnly.dialog}
     </div>
   );

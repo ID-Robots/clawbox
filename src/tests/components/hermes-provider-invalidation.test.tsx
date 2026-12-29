@@ -148,8 +148,8 @@ describe("who emits the signal and who listens", () => {
     // this the two disagreed on screen after a default was chosen from the
     // strip — new default above, old one still named below — until the section
     // was left and re-entered.
-    const SETTINGS = read("src", "components", "SettingsApp.tsx");
-    expect(between(SETTINGS, 'fetch("/setup-api/ai-models/status"', "}, [boxReads, section, isMobile]);")).toContain(
+    const SETTINGS = read("src", "components", "settings", "state", "use-ai-status.ts");
+    expect(between(SETTINGS, 'fetch("/setup-api/ai-models/status"', "}, [reads, page, load]);")).toContain(
       "return onProvidersChanged(load);",
     );
   });

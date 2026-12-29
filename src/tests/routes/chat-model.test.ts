@@ -93,7 +93,9 @@ vi.mock("@/lib/openclaw-config", () => ({
 // Tool Search follows the on-device primary only on a 2026.10+ core
 // (src/lib/local-tool-search.ts). An unknown core — every case here but the
 // ones that say otherwise — writes nothing, which is how they ran before.
-const coreAtLeastMock = vi.fn(async () => false);
+const coreAtLeastMock = vi.fn<(...args: number[]) => Promise<boolean>>(async () => false);
+/** A core that still has `agents.defaults.compaction.model` (retired in 2026.12.9). */
+const coreBeforeCompactionRetired = async (_year: number, month: number, patch = 0) => !(month === 12 && patch >= 9);
 vi.mock("@/lib/openclaw-core-generation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/openclaw-core-generation")>()),
   installedOpenclawCoreAtLeast: (...args: unknown[]) => coreAtLeastMock(...(args as [])),
@@ -838,7 +840,7 @@ describe("/setup-api/chat/model", () => {
     }));
 
     beforeEach(() => {
-      coreAtLeastMock.mockReset().mockResolvedValue(true);
+      coreAtLeastMock.mockReset().mockImplementation(coreBeforeCompactionRetired);
       vi.mocked(runOpenclawConfigUnset).mockReset().mockResolvedValue(undefined);
       vi.mocked(configGet).mockReset().mockResolvedValue(undefined);
       vi.mocked(configSet).mockReset().mockResolvedValue(undefined);
@@ -856,6 +858,19 @@ describe("/setup-api/chat/model", () => {
       expect(batch).toContainEqual([COMPACTION, "deepseek/deepseek-v4-flash"]);
       expect(configSet).toHaveBeenCalledWith("local_compaction_model", "deepseek/deepseek-v4-flash");
       expect(runOpenclawConfigUnset).not.toHaveBeenCalledWith(COMPACTION);
+    });
+
+    it("moves the chat onto the box without the key on a core that retired it", async () => {
+      coreAtLeastMock.mockResolvedValue(true);
+      const calls: string[][][] = [];
+      vi.mocked(runOpenclawConfigSetBatch).mockImplementation(async (ops) => { calls.push(ops as string[][]); });
+
+      const response = await pick("llamacpp/gemma4-e2b-it-q4_0");
+
+      expect(response.status).toBe(200);
+      expect(calls.flat()).toContainEqual(["agents.defaults.model.primary", "llamacpp/gemma4-e2b-it-q4_0"]);
+      expect(calls.flat().some((op) => op[0] === COMPACTION)).toBe(false);
+      expect(configSet).not.toHaveBeenCalledWith("local_compaction_model", expect.anything());
     });
 
     it("leaves an owner's own compaction model alone", async () => {
@@ -899,7 +914,7 @@ describe("/setup-api/chat/model", () => {
       .some(([ops]) => (ops as string[][]).some((op) => op[0] === "agents.defaults.model.primary"));
 
     beforeEach(() => {
-      coreAtLeastMock.mockReset().mockResolvedValue(true);
+      coreAtLeastMock.mockReset().mockImplementation(coreBeforeCompactionRetired);
       vi.mocked(runOpenclawConfigUnset).mockReset().mockResolvedValue(undefined);
       vi.mocked(configGet).mockReset().mockResolvedValue(undefined);
       vi.mocked(configSet).mockReset().mockResolvedValue(undefined);

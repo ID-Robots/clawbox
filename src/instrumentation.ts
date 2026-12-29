@@ -430,6 +430,18 @@ export async function register() {
     console.error('[instrumentation] Could not run the one-shot migrations:', err instanceof Error ? err.message : err)
   }
   try {
+    // A box whose Local-only mode was switched on before the mode set the cloud
+    // AI lock gets it here (TASK-4000). AWAITED: a page this server answers must
+    // not send speech to the cloud first. Hermes' own switch always set it.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { gatewayIsAbsent } = require('./lib/openclaw-config')
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { settleLocalOnlyLock } = require('./lib/ai-cloud-lock')
+    if (!gatewayIsAbsent()) await settleLocalOnlyLock()
+  } catch (err) {
+    console.error('[instrumentation] Could not set the cloud AI lock for Local-only mode:', err instanceof Error ? err.message : err)
+  }
+  try {
     // Can ClawBox AI's model still look at a picture? (TASK-2261) Upstream can
     // take vision away from Flash, so a Hermes box asks at every start and
     // moves `auxiliary.vision` to Flash, the fallback, or nothing. NOT awaited:
@@ -496,6 +508,13 @@ export async function register() {
     // The scheduler is opt-in — if its module fails to load (missing deps,
     // syntax error in dev), the rest of the app must still boot.
     console.error('[instrumentation] Could not load ClawKeep scheduler:', err instanceof Error ? err.message : err)
+  }
+  try {
+    // What the assistant rang about before a restart may still be due in the owner's chat.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require('./lib/call/ring').armRingsLeftBehind()
+  } catch (err) {
+    console.error('[instrumentation] Could not look for calls left behind:', err instanceof Error ? err.message : err)
   }
   try {
     // Old chat transcripts. Age is the only thing left to bound here -- the

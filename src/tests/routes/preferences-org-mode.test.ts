@@ -149,3 +149,54 @@ describe("removing the user", () => {
     expect(store().prefs_by_user).toBeUndefined();
   });
 });
+
+describe("the theme", () => {
+  it("is each person's own on a home box as on any other, and nobody gets the owner's", async () => {
+    writeStore({ "pref:ui_theme": "light", "pref:wp_id": "aurora" });
+    expect(await read("keys=ui_theme")).toEqual({});
+    expect(await read("all=1")).toEqual({ wp_id: "aurora" });
+    expect((await write({ ui_theme: "light" })).status).toBe(200);
+    expect(store()["pref:ui_theme"]).toBe("light");
+    expect(await read("keys=ui_theme")).toEqual({ ui_theme: "light" });
+    as(OWNER);
+    expect(await read("keys=ui_theme")).toEqual({ ui_theme: "light" });
+    expect((await write({ ui_theme: "dark" })).status).toBe(200);
+    expect(store()["pref:ui_theme"]).toBe("dark");
+    expect((await write({ ui_theme: "sepia" })).status).toBe(400);
+  });
+
+  it("reads a stored \"Match this device\" as dark and keeps the rest of the same save, for the owner and anyone else", async () => {
+    writeStore({ "pref:ui_theme": "system", "pref:wp_id": "aurora", "pref:wp_opacity": 40 });
+    as(OWNER);
+    expect(await read("all=1")).toEqual({ ui_theme: "dark", wp_id: "aurora", wp_opacity: 40 });
+    // A tab opened before the update still sends the old word, in one save with others.
+    expect((await write({ ui_theme: "system", wp_id: "dunes" })).status).toBe(200);
+    expect(await read("all=1")).toEqual({ ui_theme: "dark", wp_id: "dunes", wp_opacity: 40 });
+    expect(store()["pref:ui_theme"]).toBe("dark");
+    as({ username: "alice", isOwner: false });
+    expect((await write({ ui_theme: "system" })).status).toBe(200);
+    expect(await read("keys=ui_theme")).toEqual({ ui_theme: "dark" });
+  });
+
+  it("is refused, not said to be saved, when the person's own store is full", async () => {
+    // Filled while the box was an organisation's; it is a home again.
+    as({ username: "bob", isOwner: false });
+    for (let i = 0; i < 200; i += 25) expect((await write(Object.fromEntries(Array.from({ length: 25 }, (_, n) => [`app_own_${i + n}`, 1])))).status).toBe(200);
+    writeStore({ ...store(), org_mode: false });
+    const before = store();
+    expect((await write({ ui_theme: "light" })).status).toBe(400);
+    expect(await read("keys=ui_theme")).toEqual({});
+    // Nor is the rest of what came with it.
+    expect((await write({ ui_theme: "light", ui_language: "de", wp_id: "dunes" })).status).toBe(400);
+    expect(store()).toEqual(before);
+    // What needs no room of theirs still lands.
+    expect((await write({ wp_id: "dunes" })).status).toBe(200);
+  });
+
+  it("is a member of staff's own on an organisation box", async () => {
+    writeStore({ org_mode: true, "pref:ui_theme": "light" });
+    expect(await read("all=1")).toEqual({});
+    await write({ ui_theme: "light" });
+    expect(await read("all=1")).toEqual({ ui_theme: "light" });
+  });
+});

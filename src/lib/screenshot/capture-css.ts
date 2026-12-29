@@ -26,6 +26,17 @@ export function replaceCssUrls(value: string, replace: (url: string) => string |
   });
 }
 
+/**
+ * `:root` that still finds the page. In the picture the document is laid inside
+ * an <svg>, which is the root there, so `html[data-desk="…"]:root .bar` matched
+ * nothing and a window lost its title bar. `:is(:root, html)` weighs the same
+ * as `:root` and finds both. Texts, comments and escaped names that only
+ * spell it (`content: ":root"`) stay as they are.
+ */
+export function rootFindsHtml(css: string): string {
+  return css.replace(/\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|\\[\s\S]|:root(?![\w-])/g, (part) => (part === ":root" ? ":is(:root, html)" : part));
+}
+
 export function normalizeFontFamily(family: string): string {
   return family.trim().replace(/^["']|["']$/g, "").trim().toLowerCase();
 }

@@ -58,6 +58,11 @@ const PX_PER_BAR = 5
 const MIN_BARS = 12
 /** What an arrow key moves, in seconds. */
 const SEEK_STEP_SECONDS = 5
+/**
+ * What is drawn while the clip's own shape is not known: a calm run of bars,
+ * so a recording looks like one from the first frame.
+ */
+const RESTING_PEAKS = Array.from({ length: BUCKETS }, (_, i) => [0.2, 0.35, 0.5, 0.3, 0.2, 0.45, 0.6, 0.4, 0.25, 0.2, 0.35, 0.55, 0.3][i % 13])
 /** Bar heights, in px: a silent bucket is still a visible tick, not a gap. */
 const BAR_MIN_HEIGHT = 3
 const BAR_MAX_HEIGHT = 24
@@ -173,12 +178,12 @@ let decodeQueue: Promise<unknown> = Promise.resolve()
  *
  * `null` — not a throw — is "this cannot be drawn": a container the browser
  * will not decode, no Web Audio at all, a route that refused. The player falls
- * back to a plain progress bar for that, because a reply the owner can still
- * play beats a bar that is missing while a decode is retried.
+ * keeps the resting bars for that, because a reply the owner can still
+ * play beats a control that waits while a decode is retried.
  *
  * Only a DEFINITIVE verdict is remembered. A dropped connection or a 5xx from
  * the media route is the box being busy, not a clip that cannot be drawn, and
- * caching it would leave a bare bar for the life of the page — the
+ * caching it would leave the resting bars for the life of the page — the
  * false-failure shape. Those are answered `null` and left uncached, so the
  * next mount tries again.
  */
@@ -324,7 +329,7 @@ export default function SpokenReplyPlayer({
 
   // The peaks are a NICETY and are read as one: the reply is on screen and
   // playable from the first frame, and the bars replace the placeholder
-  // whenever the decode lands — or never, which is a plain bar, not an error.
+  // whenever the decode lands — or never, which is no error.
   //
   // Read only once the player is ON SCREEN, and one clip at a time (see
   // readPeaks). Drawing the envelope costs the clip's whole body and a decode
@@ -520,8 +525,8 @@ export default function SpokenReplyPlayer({
   const peakState: PeakState = peaks ? (peaks.values ? 'ready' : 'unavailable') : 'placeholder'
   const played = duration > 0 ? Math.min(1, elapsed / duration) : 0
   // As many bars as the track can actually show, from the peaks already read.
-  const bars = peaks?.values ? resample(peaks.values, barsForWidth(waveWidth)) : null
-  const filledBars = Math.round(played * (bars?.length ?? BUCKETS))
+  const bars = resample(peaks?.values ?? RESTING_PEAKS, barsForWidth(waveWidth))
+  const filledBars = Math.round(played * bars.length)
   const wholeElapsed = Math.round(elapsed)
   const wholeDuration = Math.round(duration)
   // The total at rest, elapsed and total once it has been played: a reply
@@ -629,22 +634,14 @@ export default function SpokenReplyPlayer({
         onPointerDown={onWavePointerDown}
         onPointerMove={onWavePointerMove}
       >
-        {bars
-          ? bars.map((peak, index) => (
-            <span
-              key={index}
-              aria-hidden
-              className={`spoken-reply-bar${index < filledBars ? ' on' : ''}`}
-              style={{ height: Math.max(BAR_MIN_HEIGHT, Math.round(peak * BAR_MAX_HEIGHT)) }}
-            />
-          ))
-          // No bars yet, or none to be had: the same control, drawn as the
-          // plain progress bar the clip's shape would have decorated.
-          : (
-            <span aria-hidden className="spoken-reply-track">
-              <span className="spoken-reply-track-fill" style={{ width: `${played * 100}%` }} />
-            </span>
-          )}
+        {bars.map((peak, index) => (
+          <span
+            key={index}
+            aria-hidden
+            className={`spoken-reply-bar${index < filledBars ? ' on' : ''}`}
+            style={{ height: Math.max(BAR_MIN_HEIGHT, Math.round(peak * BAR_MAX_HEIGHT)) }}
+          />
+        ))}
       </div>
       )}
       {!failed && (

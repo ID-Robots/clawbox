@@ -1,0 +1,171 @@
+/*
+ * The desktop in the new look (TASK-3837, TASK-3907): how the shell's parts are
+ * built. finish.css sharpens them, theme.css holds the colours, dark and light,
+ * and colours.css the rest of the page. Every rule hangs on `html[data-desk]`,
+ * which a build with the shipped look (src/lib/look.ts) does not set: there these
+ * files match nothing. Shell surfaces are found by `data-desk-part` (menu, tray,
+ * launcher, shelf, window, titlebar, tile, tile-own, tile-add, recents).
+ *
+ * `!important` answers the shell's own inline styles, never another rule here.
+ * No backdrop blur and no free-running animation: docs/agents/desktop.md says
+ * what each costs on a box.
+ */
+
+/* ── Glyphs ─────────────────────────────────────────────────────────────── */
+html[data-desk] .desk-glyph { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; line-height: 0; }
+
+/* ── App icons ──────────────────────────────────────────────────────────── */
+html[data-desk] :is([data-desk-part="tile"], [data-desk-part="tile-own"], [data-desk-part="tile-add"]) { transition: translate 90ms ease-out, box-shadow 90ms ease-out, background-color 120ms; scale: 1 !important; }
+
+/* The names under the desktop's icons. */
+html[data-desk] :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"]) button { gap: 9px; padding: 6px 10px 4px; border-radius: 12px; }
+html[data-desk] :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"]) button > span:last-child { font-family: var(--dk-font); font-weight: 600; }
+html[data-desk] [data-desktop-icon-id] button:is(:hover, :active) { background: transparent; }
+html[data-desk] [data-desktop-icon-id] button.ring-2 { background: color-mix(in srgb, var(--dk-plate) 62%, transparent); --tw-ring-color: var(--dk-accent); }
+
+/* ── Focus ──────────────────────────────────────────────────────────────── */
+html[data-desk] :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"], [data-desk-part="shelf"], [data-desk-part="tray"], [data-desk-part="launcher"], [data-window-controls]) button:focus-visible { outline: 2px solid var(--dk-accent); outline-offset: 1px; }
+/* Inside the tile: the launcher's scrolling page cuts off anything around it. */
+html[data-desk] [data-desk-part="launcher"] button:focus-visible { outline-offset: -2px; }
+html[data-desk] [data-desk-part="menu"]:focus { outline: none; }
+
+/* ── Text and fills the shell wears, in the look's own ink ──────────────── */
+html[data-desk] :is([data-desk-part="menu"], [data-desk-part="tray"], [data-desk-part="launcher"], [data-desk-part="shelf"], [data-testid="shelf-tooltip"], .desktop-notice-stack > div, .desktop-notice-stack [role="status"]) { font-family: var(--dk-font); }
+html[data-desk] :is([data-desk-part="menu"], [data-desk-part="tray"], [data-desk-part="launcher"], [data-desk-part="shelf"], .desktop-notice-stack) :is(.text-white, .text-white\/90, .text-white\/85, .text-white\/80) { color: var(--dk-ink); }
+html[data-desk] :is([data-desk-part="menu"], [data-desk-part="tray"], [data-desk-part="launcher"], [data-desk-part="shelf"], .desktop-notice-stack) :is(.text-white\/75, .text-white\/70, .text-white\/60) { color: var(--dk-ink-2); }
+html[data-desk] :is([data-desk-part="menu"], [data-desk-part="tray"], [data-desk-part="launcher"], [data-desk-part="shelf"], .desktop-notice-stack) :is(.text-white\/50, .text-white\/40) { color: var(--dk-ink-3); }
+
+/* ── Menus ──────────────────────────────────────────────────────────────── */
+html[data-desk] [data-desk-part="menu"] {
+  min-width: 228px; padding: 6px; color: var(--dk-ink); background: var(--dk-plate) !important; backdrop-filter: none !important;
+  border: 1px solid var(--dk-edge); border-radius: var(--dk-radius); box-shadow: var(--dk-shadow); font-size: 13.5px; font-weight: 500; scrollbar-width: thin;
+}
+html[data-desk] [data-desk-part="menu"] > button {
+  min-height: var(--dk-row); padding: 0 12px 0 10px; gap: 11px; font-size: inherit; line-height: 1.25; color: var(--dk-ink); background: transparent; border-radius: 9px; outline: none; cursor: pointer;
+  transition: none;
+}
+html[data-desk] [data-desk-part="menu"] > button.text-red-400 { color: var(--dk-danger); }
+html[data-desk] [data-desk-part="menu"] > button.text-red-400 [data-glyph] { color: inherit !important; }
+html[data-desk] [data-desk-part="menu"] > button:disabled { opacity: 0.45; cursor: default; }
+html[data-desk] [data-desk-part="menu"] > button > [data-glyph] { width: 18px !important; height: 18px !important; }
+html[data-desk] [data-desk-part="menu"] > button > [data-glyph] svg { width: 18px; height: 18px; }
+html[data-desk] [data-desk-part="menu"] > button:not(.text-red-400) > [data-glyph] { color: var(--dk-ink-2) !important; }
+/* A title row, and the lines between groups. */
+html[data-desk] [data-desk-part="menu"] > div:not(.border-t) { padding: 7px 11px 6px; font-size: 12px; color: var(--dk-ink-3); }
+html[data-desk] [data-desk-part="menu"] > div.border-b { border-color: var(--dk-line); margin-bottom: 5px; }
+html[data-desk] [data-desk-part="menu"] > div.border-t { margin: 5px 8px; border-color: var(--dk-line); }
+html[data-desk] [data-desk-part="menu"] .ml-auto { font-size: 11.5px; color: var(--dk-ink-3); font-family: ui-monospace, monospace; }
+
+/* ── Shelf ──────────────────────────────────────────────────────────────── */
+html[data-desk] [data-desk-part="shelf"]:not(:has([data-compact])) { background: var(--dk-plate-2) !important; border-top: 1px solid var(--dk-edge) !important; }
+html[data-desk] [data-desk-part="shelf"] .bg-white\/10:not(button) { background: var(--dk-line); }
+html[data-desk] [data-desk-part="shelf"] :is(button):is(:hover) { background: color-mix(in srgb, var(--dk-ink) 11%, transparent); }
+html[data-desk] [data-desk-part="shelf"] button:active { background: color-mix(in srgb, var(--dk-ink) 18%, transparent); }
+html[data-desk] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > [class*="w-10"] { transform: scale(0.84) translateY(-2px); }
+/* Running, and the one in front. */
+html[data-desk] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > .absolute > div { background: var(--dk-ink-3); }
+html[data-desk] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > .absolute { bottom: 0; }
+html[data-desk] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > .absolute > .bg-white { background: var(--dk-accent); }
+/* The launcher's button. */
+html[data-desk] [data-testid="shelf-launcher-button"] > div { background: transparent; border: 0; border-radius: inherit; }
+html[data-desk] [data-testid="shelf-launcher-button"] [data-glyph] { color: var(--dk-ink); }
+/* The shield's glow copies the icon font's glyph: in the new look the pulse disc is enough. */
+html[data-desk] .desk-glyph:is(.clawkeep-shelf-glow, .clawkeep-shelf-glow-red, .clawkeep-shelf-glow-orange)::before,
+html[data-desk] .desk-glyph:is(.clawkeep-shelf-glow, .clawkeep-shelf-glow-red, .clawkeep-shelf-glow-orange)::after { content: none; }
+html[data-desk][data-desk-theme="light"] [data-desk-part="shelf"] .text-emerald-300 { color: #0a7a55; }
+html[data-desk][data-desk-theme="light"] [data-desk-part="shelf"] :is(.text-amber-300, .text-amber-400, .text-orange-300) { color: #a85a00; }
+html[data-desk][data-desk-theme="light"] [data-desk-part="shelf"] :is(.text-red-400, .text-red-500) { color: #c3211f; }
+html[data-desk][data-desk-theme="light"] [data-testid="shelf-security-scan-spinner"] > span { border-color: var(--dk-line); border-top-color: #0a7a55; }
+html[data-desk] [data-testid="shelf-tooltip"] { background: var(--dk-plate); color: var(--dk-ink); border: 1px solid var(--dk-edge); border-radius: 7px; font-size: 12.5px; font-weight: 500; }
+/* The phone's handle and its two buttons, at home. */
+html[data-desk] [data-phone-nav] .bg-white\/70 { background: var(--dk-ink-2); }
+html[data-desk] .mobile-app-window { background: var(--dk-plate); }
+
+/* ── Power menu and launcher ────────────────────────────────────────────── */
+html[data-desk] [data-desk-part="tray"] { background: var(--dk-plate) !important; border: 1px solid var(--dk-edge) !important; border-radius: 14px; box-shadow: var(--dk-shadow); }
+html[data-desk] :is([data-desk-part="tray"], [data-desk-part="launcher"]) :is(.border-b, .border-t) { border-color: var(--dk-line); }
+html[data-desk] [data-desk-part="tray"] button { height: 42px; border-radius: 10px; background: color-mix(in srgb, var(--dk-ink) 9%, transparent); }
+html[data-desk] [data-desk-part="tray"] button:hover { background: color-mix(in srgb, var(--dk-ink) 16%, transparent); }
+/* Armed: the second press does it. */
+html[data-desk] [data-desk-part="tray"] button[class*="bg-yellow-500"] { background: #ffc73a; box-shadow: none; }
+html[data-desk] [data-desk-part="tray"] button[class*="bg-red-500"] { background: #d92f2c; box-shadow: none; }
+html[data-desk] [data-desk-part="tray"] button[class*="bg-yellow-500"] span { color: #241a00 !important; }
+html[data-desk] [data-desk-part="tray"] button[class*="bg-red-500"] span { color: #ffffff !important; }
+
+html[data-desk] [data-desk-part="launcher"] { background: var(--dk-plate) !important; border-color: var(--dk-edge) !important; border-radius: 20px 20px 0 0; }
+html[data-desk] [data-desk-part="launcher"] > .sticky { background: var(--dk-plate) !important; }
+html[data-desk] [data-desk-part="launcher"] input { background: var(--dk-plate-2); color: var(--dk-ink); border-color: var(--dk-edge); border-radius: 11px; font-weight: 500; }
+html[data-desk] [data-desk-part="launcher"] input::placeholder { color: var(--dk-ink-3); }
+html[data-desk] [data-desk-part="launcher"] input:focus { border-color: var(--dk-accent); }
+html[data-desk] [data-desk-part="launcher"] button:hover { background: color-mix(in srgb, var(--dk-ink) 9%, transparent); }
+html[data-desk] [data-desk-part="launcher"] [class*="bg-white/70"] { background: var(--dk-accent); }
+html[data-desk] [data-desk-part="launcher"] [class*="bg-white/25"] { background: var(--dk-ink-3); }
+
+/* ── Windows ────────────────────────────────────────────────────────────── */
+html[data-desk] [data-desk-part="titlebar"] { font-family: var(--dk-font); background: var(--dk-plate) !important; border-color: var(--dk-line) !important; border-radius: 0 !important; height: 38px; }
+html[data-desk] [data-desk-part="titlebar"] > div:first-child > span { color: var(--dk-ink); font-size: 13px; font-weight: 600; padding-left: 6px; }
+html[data-desk] [data-active="false"] > [data-desk-part="titlebar"] { background: var(--dk-plate-2) !important; }
+html[data-desk] [data-active="false"] > [data-desk-part="titlebar"] > div:first-child > span { color: var(--dk-ink-3); }
+html[data-desk] [data-window-controls] { gap: 5px; }
+html[data-desk] [data-window-controls] button { width: 28px; height: 26px; border-radius: 8px; }
+html[data-desk] [data-window-controls] [data-glyph] { color: var(--dk-ink-2); }
+html[data-desk] [data-window-controls] button:hover { background: color-mix(in srgb, var(--dk-ink) 13%, transparent); }
+/* What an app puts in its title bar (the Terminal's gear) wears the bar's ink. */
+html[data-desk] [data-window-titlebar-actions] [data-glyph] { color: var(--dk-ink-2); }
+html[data-desk] [data-window-titlebar-actions] button:hover { background: color-mix(in srgb, var(--dk-ink) 13%, transparent); }
+html[data-desk] [data-window-controls] button:last-child:hover { background: #d92f2c; }
+html[data-desk] [data-window-controls] button:last-child:hover [data-glyph] { color: #ffffff; }
+
+/* ── The chat, a window among the desktop's windows ───────────────────── */
+/* Its own tokens (app/chat.css) in the desk's plate and ink. */
+html[data-desk] .chat-surface {
+  --chat-ground: var(--dk-plate); --chat-bar: var(--dk-plate); --chat-well: var(--dk-plate-2);
+  --chat-raised: color-mix(in srgb, var(--dk-ink) 5%, var(--dk-plate)); --chat-raised-2: color-mix(in srgb, var(--dk-ink) 8%, var(--dk-plate));
+  --chat-ink: var(--dk-ink); --chat-ink-2: color-mix(in srgb, var(--dk-ink) 45%, var(--dk-ink-2)); --chat-ink-3: color-mix(in srgb, var(--dk-ink-2) 60%, var(--dk-ink-3));
+}
+html[data-desk][data-desk-theme="dark"] .chat-surface { --chat-user: color-mix(in srgb, var(--dk-accent) 17%, var(--dk-plate)); }
+html[data-desk] .chat-header { font-family: var(--dk-font); }
+
+/* ── Notices ────────────────────────────────────────────────────────────── */
+html[data-desk] .desktop-notice-stack [role="status"] { background: var(--dk-plate); border: 1px solid var(--dk-edge); border-radius: 14px; box-shadow: var(--dk-shadow); }
+html[data-desk][data-desk-theme="light"] .desktop-notice-stack :is(.text-orange-400, .text-orange-300) { color: #b84300; }
+html[data-desk][data-desk-theme="light"] .desktop-notice-stack .text-emerald-400 { color: #0a7a55; }
+html[data-desk][data-desk-theme="light"] .desktop-notice-stack :is(.text-red-300, .text-red-400) { color: #b81f1c; }
+html[data-desk][data-desk-theme="light"] .desktop-notice-stack :is([class~="bg-white/5"], [class~="bg-white/10"], [class*="hover:bg-white/"]:hover) { background: color-mix(in srgb, var(--dk-ink) 9%, transparent); }
+html[data-desk] .desktop-notice-stack :is(.text-white\/30, .text-white\/25, .text-white\/20) { color: var(--dk-ink-3); }
+html[data-desk][data-desk-theme="light"] .desktop-notice-stack [class*="border-white/"] { border-color: var(--dk-ink-3); }
+html[data-desk][data-desk-theme="light"] .desktop-notice-stack > [role="status"][class*="border-white/"] { border-color: var(--dk-edge); }
+/* The card's accent is inline and made for a dark card. */
+html[data-desk][data-desk-theme="light"] [data-testid="coding-agent-notice"] .w-9 [data-glyph] { filter: brightness(0.56) saturate(1.3); }
+html[data-desk][data-desk-theme="light"] .desktop-notice-stack [data-glyph="person_add"] { color: #0f6f9f !important; }
+html[data-desk] .desktop-notice-stack button[class*="bg-orange-500"] { background: #f97316; color: #ffffff; }
+html[data-desk] .desktop-notice-stack button[class*="bg-[#229ED9]"] { background: #0f6f9f; color: #ffffff; }
+
+/* ── The Files app, and any app on the shell's tokens, in the light ─────── */
+html[data-desk] [data-desk-part="files"] { font-family: var(--dk-font); }
+html[data-desk] [data-desk-part="files"] {
+  --bg-deep: var(--dk-plate); --bg-surface: var(--dk-plate-2); --bg-elevated: var(--dk-plate); --text-primary: var(--dk-ink); --text-secondary: var(--dk-ink-2);
+  --text-muted: var(--dk-ink-3); --border-subtle: var(--dk-line); --coral-bright: var(--dk-accent);
+}
+html[data-desk][data-desk-theme="light"] [data-desk-part="files"] { --coral-bright: #8f3400; }
+/* Whole class names (`~=`): a substring would also match the `hover:` ones. */
+html[data-desk][data-desk-theme="light"] [data-desk-part="files"] :is([class~="bg-white/[0.04]"], [class~="bg-white/[0.06]"], [class~="bg-white/[0.08]"]),
+html[data-desk][data-desk-theme="light"] [data-desk-part="files"] :is([class*="hover:bg-white/"]):hover { background: color-mix(in srgb, var(--dk-ink) 8%, transparent); }
+/* The type colours are the app's own, made for a dark window. */
+
+/* ── The uninstall question, the drop cell and the selection band ───────── */
+html[data-desk] [data-testid="uninstall-dialog"] { font-family: var(--dk-font); background: var(--dk-plate); color: var(--dk-ink); border: 1px solid var(--dk-edge); border-radius: 18px; box-shadow: var(--dk-shadow); }
+html[data-desk] [data-testid="uninstall-dialog"] h3 { font-family: inherit; color: var(--dk-ink); }
+html[data-desk] [data-testid="uninstall-dialog"] p { color: var(--dk-ink-2); }
+html[data-desk] [data-testid="uninstall-dialog"] button { color: var(--dk-ink); background: color-mix(in srgb, var(--dk-ink) 10%, transparent); border-radius: 10px; min-height: 42px; }
+html[data-desk] [data-testid="uninstall-dialog"] button:last-child { background: #d92f2c; color: #ffffff; }
+html[data-desk] [data-testid="uninstall-dialog"] button:focus-visible { outline: 2px solid var(--dk-accent); outline-offset: 2px; }
+html[data-desk] [data-desk-part="ghost"] { border-color: var(--dk-accent); background: color-mix(in srgb, var(--dk-accent) 16%, transparent); border-radius: 26%; }
+html[data-desk] [data-testid="desktop-marquee"] { border-color: var(--dk-accent); background: color-mix(in srgb, var(--dk-accent) 16%, transparent); }
+
+/* ── Phone ──────────────────────────────────────────────────────────────── */
+@media (max-width: 767px) {
+  html[data-desk] [data-desk-part="menu"] { --dk-row: 44px; font-size: 15px; min-width: 250px; }
+}
+html[data-desk] [data-desk-part="recents"] { font-family: var(--dk-font); background: color-mix(in srgb, var(--dk-plate-2) 96%, transparent) !important; }
+html[data-desk] [data-desk-part="recents"] :is(.text-white\/90, .text-white\/70, .text-white\/60) { color: var(--dk-ink); }

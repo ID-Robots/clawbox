@@ -78,10 +78,10 @@ export function verifyLocalCodingRequest(headers: Headers): boolean {
 export const MIN_LOCAL_CODING_CONTEXT_TOKENS = 64_000;
 
 export const NO_ENGINE_ERROR =
-  "No engine is set up on this box for local coding runs. Choose an External engine (or switch Local AI on) in Settings → Local AI.";
+  "No engine is set up on this box for local coding runs. Choose an External engine (or switch Local AI on) in Settings → AI → AI on this box.";
 
 export function windowTooSmallError(contextTokens: number): string {
-  return `The box's engine has a window of ${contextTokens.toLocaleString("en-US")} tokens; a Claude Code run needs at least ${MIN_LOCAL_CODING_CONTEXT_TOKENS.toLocaleString("en-US")}. Raise the engine's context window in Settings → Local AI, or use an engine with a larger one.`;
+  return `The box's engine has a window of ${contextTokens.toLocaleString("en-US")} tokens; a Claude Code run needs at least ${MIN_LOCAL_CODING_CONTEXT_TOKENS.toLocaleString("en-US")}. Raise the engine's context window in Settings → AI → AI on this box, or use an engine with a larger one.`;
 }
 
 /**
@@ -224,7 +224,7 @@ export async function handleLocalMessages(request: Request, options: { fetchImpl
   } catch (err) {
     if (request.signal.aborted) return fail(anthropicError(499, "api_error", "The request was cancelled."));
     console.warn(`[local-anthropic] the ${engine.kind} engine did not answer: ${err instanceof Error ? err.message : String(err)}`);
-    return fail(anthropicError(503, "api_error", "The box's engine did not answer. Check that it is running (Settings → Local AI)."));
+    return fail(anthropicError(503, "api_error", "The box's engine did not answer. Check that it is running (Settings → AI → AI on this box)."));
   }
 
   if (!upstream.ok) {

@@ -5,6 +5,8 @@ import { spawn } from "child_process";
 import fsp from "fs/promises";
 import path from "@/lib/runtime-path";
 import { StringDecoder } from "string_decoder";
+import { spokenTurnNote } from "@/lib/call/engine";
+import { RING_REASON_MAX } from "@/lib/call/ring-rules";
 import { HERMES_BIN } from "@/lib/harness";
 import {
   HERMES_AUTO_PROVIDER,
@@ -75,7 +77,7 @@ import { personSession } from "@/lib/owner-session";
 import { sessionExpiredHeaders } from "@/lib/session-expiry";
 import { chatMediaRoot, resolveInMediaRoot } from "@/lib/harness/media-root";
 import { hermesDocumentPrompt } from "@/lib/harness/hermes-document-prompt";
-import { boundedFiles, mediaUrl, splitAssistantMedia, splitMediaDirectives } from "@/lib/chat-media";
+import { boundedFiles, isAudioMedia, mediaUrl, ownAudio, splitAssistantMedia, splitMediaDirectives } from "@/lib/chat-media";
 import { splitEmailRefs } from "@/lib/chat-email-refs";
 import { extractReasoningPanels, stripAgentStatusFrames } from "@/lib/hermes-reasoning-panel";
 import {
@@ -1496,6 +1498,8 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
     turnId?: string;
     /** `true` for a turn of a voice call, whose page speaks the answer: no clip is made of it. */
     callerSpeaks?: unknown;
+    /** With it: the assistant rang for this call, and this is what about. */
+    rangAbout?: unknown;
     /** How often the conversation had been cleared when that call was placed (`transcriptClears`). */
     clears?: unknown;
     /**
@@ -1939,6 +1943,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
   }
   const documentLines = await hermesDocumentPrompt(documentPaths);
 
+  const spokenNote = body.callerSpeaks === true ? spokenTurnNote(typeof body.rangAbout === "string" ? body.rangAbout.slice(0, RING_REASON_MAX) : undefined) : "";
   const promptWithImages = [
     documentLines,
     extraImages.length ? `${safeMessage}\n\n${extraImages.join("\n")}` : safeMessage,
@@ -2000,11 +2005,13 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
     await appendTranscript({
       role: "user",
       // A document is shown as the composer labels it (`📎 name`), the way the
-      // OpenClaw history relabels its `[Attached file: …]` lines.
-      text: [...documentPaths.map((p) => `📎 ${path.basename(p)}`), shownText].join("\n"),
+      // OpenClaw history relabels its `[Attached file: …]` lines; a sound file
+      // is played (`audio`).
+      text: [...documentPaths.filter((p) => !isAudioMedia(p)).map((p) => `📎 ${path.basename(p)}`), shownText].join("\n"),
       timestamp: Date.now(),
       ...(turnId ? { turnId } : {}),
       ...(imagePaths.length ? { media: imagePaths.map((p) => mediaUrl(p)) } : {}),
+      ...(documentPaths.some(isAudioMedia) ? { audio: ownAudio(documentPaths) } : {}),
     }, sessionKey);
 
     // ── A slash command ─────────────────────────────────────────────────────
@@ -2156,6 +2163,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
       try {
         return await openDashboardTurn({
           text: promptWithImages,
+          ...(spokenNote ? { note: spokenNote } : {}),
           ...(rawModel ? { model: rawModel } : {}),
           ...(wantsProvider ? { provider: rawProvider } : {}),
           ...(reportedUserDefined === undefined ? {} : { providerIsUserDefined: reportedUserDefined }),
@@ -2237,7 +2245,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
 
     // The CLI's argv is built here, beside its one use, rather than before the
     // dashboard is tried: only the fallback reads it.
-    const args = ["chat", "-q", promptWithImages, "-Q"];
+    const args = ["chat", "-q", spokenNote ? `${spokenNote}\n\n${promptWithImages}` : promptWithImages, "-Q"];
     // A member of staff's turn runs on their own profile here too: the CLI's
     // global `--profile`, ahead of the subcommand, where Hermes reads it before
     // anything else (hermes_cli/main.py).

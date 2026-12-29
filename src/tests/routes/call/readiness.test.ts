@@ -2,19 +2,27 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /** GET /setup-api/call/readiness and POST /setup-api/call/settings. */
 
-const owner = vi.fn();
+type Person = { username: string; isOwner: boolean };
+const OWNER: Person = { username: "clawbox", isOwner: true };
+const ALICE: Person = { username: "alice", isOwner: false };
+/** Whose session cookie the request carries; null for none. */
+const person = vi.fn<() => Person | null>();
 const harness = vi.fn();
 const token = vi.fn();
 const hermesSpeaks = vi.fn();
 const speaks = vi.fn();
 const gateway = vi.fn();
+const whisper = vi.fn();
+const ownServer = vi.fn();
 const store = new Map<string, unknown>();
 /** The config store cannot be read or written right now. */
 let storeFails: "read" | "write" | null = null;
 
-vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: (...a: unknown[]) => owner(...a) }));
+vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: async () => person()?.isOwner === true, personSession: async () => person() }));
 vi.mock("@/lib/harness", () => ({ getActiveHarness: async () => harness() }));
 vi.mock("@/lib/harness/credentials", () => ({ hasClawaiToken: async () => token() }));
+vi.mock("@/lib/stt-local", () => ({ localSttInstalled: async () => ({ installed: whisper(), detail: "" }) }));
+vi.mock("@/lib/stt-endpoint", () => ({ readSttEndpoint: async () => ownServer() }));
 vi.mock("@/lib/hermes-tts", () => ({ hermesSpeaksReplies: async () => hermesSpeaks() }));
 vi.mock("@/lib/openclaw-config", () => ({ openclawIsAbsent: () => false }));
 vi.mock("@/lib/voice-box", () => ({ probeBox: async () => ({ config: {}, probe: speaks() }) }));
@@ -29,6 +37,7 @@ vi.mock("@/lib/openclaw-gateway-ws", async (importOriginal) => ({
 vi.mock("@/lib/config-store", () => ({
   DATA_DIR: "/tmp/clawbox-readiness-test",
   get: async (key: string) => { if (storeFails === "read") throw new Error("EIO"); return store.get(key); },
+  getKnown: async (key: string) => ({ value: store.get(key), known: storeFails !== "read" }),
   set: async (key: string, value: unknown) => { if (storeFails === "write") throw new Error("ENOSPC"); store.set(key, value); },
 }));
 
@@ -37,6 +46,7 @@ import { POST } from "@/app/setup-api/call/settings/route";
 import { CALL_READINESS_TTL_MS, CALL_READINESS_WAIT_MS, resetCallReadinessCache } from "@/lib/call/readiness";
 import { clearTranscript } from "@/lib/harness/transcript-store";
 import { GatewayRpcError } from "@/lib/openclaw-gateway-ws";
+import { admitChatRequest, forgetChatRequests } from "@/lib/user-limits";
 
 const READY = { realtime: { ready: true, activeProvider: "openai", providers: [{ id: "openai", authRoute: "chatgpt-sign-in", models: ["gpt-live-1.1-codex"] }] } };
 const NOT_READY = { realtime: { ready: false, providers: [] } };
@@ -57,9 +67,11 @@ beforeEach(() => {
   resetCallReadinessCache();
   store.clear();
   storeFails = null;
-  owner.mockResolvedValue(true);
+  person.mockReturnValue(OWNER);
   harness.mockReturnValue("openclaw");
   token.mockReturnValue(true);
+  whisper.mockReturnValue(false);
+  ownServer.mockReturnValue(null);
   speaks.mockReturnValue(true);
   hermesSpeaks.mockReturnValue(true);
   catalog = () => READY;
@@ -70,12 +82,72 @@ beforeEach(() => {
 });
 
 describe("readiness", () => {
-  it("is the owner's alone, and this box's own page's", async () => {
-    owner.mockResolvedValue(false);
-    expect((await ask()).status).toBe(403);
-    owner.mockResolvedValue(true);
-    expect((await ask(undefined, { origin: "https://evil.example" })).status).toBe(403);
+  /** What a refused question answers; the gateway is never asked for one. */
+  const refused = async (query: string, code: string, headers?: Record<string, string>) => {
+    gateway.mockClear();
+    const res = await ask(query, headers);
+    expect([res.status, (await res.json()).code, res.headers.get("cache-control")], query).toEqual([403, code, "no-store"]);
     expect(gateway).not.toHaveBeenCalled();
+  };
+
+  it("is a signed-in person's, and this box's own page's", async () => {
+    await refused("sessionKey=agent%3Amain%3Amain", "cross_origin", { origin: "https://evil.example" });
+    person.mockReturnValue(null);
+    await refused("sessionKey=agent%3Amain%3Amain", "not_allowed");
+    await refused("sessionKey=agent%3Amain%3Aclawbox-user-alice", "not_allowed");
+  });
+
+  it("answers a user for their own conversations, by the owner's settings, and for nobody else's (TASK-4077)", async () => {
+    person.mockReturnValue(ALICE);
+    store.set("call_voice", "juniper");
+    for (const key of ["agent:main:clawbox-user-alice", "agent:main:clawbox-utab-0123456789ab-alice"]) {
+      expect(await (await ask(`sessionKey=${encodeURIComponent(key)}`)).json()).toMatchObject({ engine: "openclaw-live", voice: "juniper" });
+      expect(asked("talk.catalog").at(-1)![1]).toMatchObject({ sessionKey: key });
+    }
+    for (const key of ["agent:main:main", "agent:main:clawbox-user-bob", "desktop", "main", ""]) {
+      await refused(`sessionKey=${encodeURIComponent(key)}`, "not_your_chat");
+    }
+    await refused("", "not_your_chat");
+    // The owner's own, with none named (Settings → Voice), and not a user's.
+    person.mockReturnValue(OWNER);
+    expect((await ask("")).status).toBe(200);
+    await refused("sessionKey=agent%3Amain%3Aclawbox-user-alice", "not_your_chat");
+  });
+
+  it("answers a user on Hermes for their own transcript (TASK-4077)", async () => {
+    harness.mockReturnValue("hermes");
+    person.mockReturnValue(ALICE);
+    expect(await (await ask("sessionKey=desktop-user-alice")).json()).toMatchObject({ engine: "simple", clears: 0 });
+    await refused("sessionKey=desktop", "not_your_chat");
+    await refused("sessionKey=desktop-user-bob", "not_your_chat");
+  });
+
+  it("tells a user at the owner's chat limit so, without counting the question, and never the owner (TASK-4077)", async () => {
+    store.set("user_limits", { chatPerMinute: 1, chatPerHour: 0 });
+    person.mockReturnValue(ALICE);
+    const alices = async () => (await ask("sessionKey=agent%3Amain%3Aclawbox-user-alice")).json();
+    for (let i = 0; i < 3; i++) expect(await alices()).not.toHaveProperty("limit");
+    admitChatRequest("alice", { chatPerMinute: 1, chatPerHour: 0 });
+    expect(await alices()).toMatchObject({ engine: "openclaw-live", limit: expect.stringMatching(/^You have reached your chat limit on this ClawBox: 1 message a minute\. Try again in \d+ seconds?\.$/) });
+    admitChatRequest("clawbox", { chatPerMinute: 1, chatPerHour: 0 });
+    person.mockReturnValue(OWNER);
+    expect(await (await ask()).json()).not.toHaveProperty("limit");
+    forgetChatRequests();
+  });
+
+  it("is not there for a member of staff, nor while the box cannot say whether they are one (TASK-4077)", async () => {
+    const own = "sessionKey=agent%3Amain%3Aclawbox-user-alice";
+    person.mockReturnValue(ALICE);
+    store.set("org_mode", true);
+    await refused(own, "not_allowed");
+    store.delete("org_mode");
+    storeFails = "read";
+    await refused(own, "not_allowed");
+    storeFails = null;
+    // The owner calls on an organisation box as before.
+    store.set("org_mode", true);
+    person.mockReturnValue(OWNER);
+    expect((await ask()).status).toBe(200);
   });
 
   it("offers the live call with ChatGPT signed in, the assistant's name and the chosen voice", async () => {
@@ -100,6 +172,30 @@ describe("readiness", () => {
     store.set("call_engine", "openclaw-live");
     catalog = () => NOT_READY;
     expect(await (await ask()).json()).toMatchObject({ engine: null, reason: "chatgpt_required", preference: "openclaw-live" });
+  });
+
+  it("offers no live call under the local-only AI lock, and does not ask for a ChatGPT sign-in (TASK-4000)", async () => {
+    store.set("ai_cloud_lock", true);
+    store.set("call_engine", "openclaw-live");
+    token.mockReturnValue(false);
+    expect(await (await ask()).json()).toMatchObject({ engine: null, reason: "no_engine", available: { "openclaw-live": false } });
+    expect(asked("talk.catalog")).toEqual([]);
+    store.delete("ai_cloud_lock");
+    expect(await (await ask()).json()).toMatchObject({ engine: "openclaw-live" });
+  });
+
+  it("keeps the simple call under the lock on a box that transcribes and speaks by itself (TASK-4000)", async () => {
+    store.set("ai_cloud_lock", true);
+    token.mockReturnValue(false);
+    const SIMPLE = { engine: "simple", reason: null, available: { "openclaw-live": false, simple: true } };
+    whisper.mockReturnValue(true);
+    expect(await (await ask()).json()).toMatchObject(SIMPLE);
+    speaks.mockReturnValue(false);
+    expect(await (await ask()).json()).toMatchObject({ engine: null, reason: "no_engine" });
+    speaks.mockReturnValue(true);
+    whisper.mockReturnValue(false);
+    ownServer.mockReturnValue({ baseUrl: "http://nas.lan:8000/v1" });
+    expect(await (await ask()).json()).toMatchObject(SIMPLE);
   });
 
   it("asks a Hermes box's gateway nothing and offers the simple call", async () => {
@@ -251,9 +347,11 @@ describe("settings", () => {
   });
 
   it("is the owner's alone, and this box's own page's", async () => {
-    owner.mockResolvedValue(false);
-    expect((await save({ engine: "simple" })).status).toBe(403);
-    owner.mockResolvedValue(true);
+    for (const who of [null, ALICE]) {
+      person.mockReturnValue(who);
+      expect((await save({ engine: "simple" })).status).toBe(403);
+    }
+    person.mockReturnValue(OWNER);
     expect((await save({ engine: "simple" }, { origin: "https://evil.example" })).status).toBe(403);
     expect(store.size).toBe(0);
   });

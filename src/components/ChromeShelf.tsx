@@ -16,6 +16,7 @@ import BatteryIndicator from "./BatteryIndicator";
 import { PhoneNavHandle } from "./PhoneGestureLayer";
 import { PHONE_HANDLE_PX } from "@/lib/phone-gestures";
 import { usePortrait } from "@/lib/use-portrait";
+import DeskGlyph, { useDeskMenu } from "@/components/DeskGlyph";
 
 /** The reasons that put a shield in an at-risk state. `ok` is not among them. */
 type AtRiskReason = Exclude<ProtectionReason, "ok">;
@@ -34,7 +35,7 @@ type AtRiskReason = Exclude<ProtectionReason, "ok">;
  * where the blur used to smear it. kiosk/extension/bar.js wears the same fill
  * on the desktop (kiosk-extension.test.ts).
  */
-const SHELF_FILL = "rgba(17, 24, 39, 0.8)";
+const SHELF_FILL = "rgba(10, 14, 18, 0.8)";
 
 /**
  * The phone bar's fill, more opaque than the shelf's. On a phone the icon grid
@@ -50,7 +51,7 @@ const SHELF_FILL = "rgba(17, 24, 39, 0.8)";
  * the labels 40% brighter than anything the glass let through; anything more
  * opaque only darkens the bar further from the glass's tone.
  */
-const PHONE_BAR_FILL = "rgba(17, 24, 39, 0.93)";
+const PHONE_BAR_FILL = "rgba(10, 14, 18, 0.93)";
 
 /**
  * THE ROOM A BAR HAS, NOT THE DEVICE IT IS ON.
@@ -241,9 +242,9 @@ function ShelfScreenshotButton({ iconSize, className = "" }: { iconSize: number;
       aria-label={label}
       data-testid="shelf-screenshot-button"
     >
-      <span className="material-symbols-rounded text-white/60" style={{ fontSize: iconSize }} aria-hidden="true">
+      <DeskGlyph><span className="material-symbols-rounded text-white/60" style={{ fontSize: iconSize }} aria-hidden="true">
         screenshot_monitor
-      </span>
+      </span></DeskGlyph>
     </button>
   );
 }
@@ -283,6 +284,8 @@ export default function ChromeShelf({
   // The app whose name is showing, drawn below at the bar's level (see
   // `renderApp`): not inside the app row, which scrolls and so would clip it.
   const [appTip, setAppTip] = useState<{ id: string; name: string; x: number; y: number } | null>(null);
+  const ctxMenuRef = useDeskMenu(ctxMenu);
+  const shelfMenuRef = useDeskMenu(shelfMenu);
   const deskScreens = useDeskScreens();
   const mainIns = deskScreens ? mainInsets() : null;
 
@@ -354,7 +357,7 @@ export default function ChromeShelf({
       aria-label={t("shelf.fullscreen")}
       data-testid="shelf-fullscreen-button"
     >
-      <span className="material-symbols-rounded text-white/60" style={{ fontSize: iconSize }}>fullscreen</span>
+      <DeskGlyph><span className="material-symbols-rounded text-white/60" style={{ fontSize: iconSize }}>fullscreen</span></DeskGlyph>
     </button>
   );
   // Priority: restoring (orange) > backup running (green) > lapsed (amber)
@@ -376,7 +379,7 @@ export default function ChromeShelf({
           width: size,
           height: size,
           fontSize: Math.round(size * 0.5),
-          backgroundColor: sessionUser.isOwner ? "#fe6e00" : "#6366f1",
+          backgroundColor: sessionUser.isOwner ? "var(--q-person, #fe6e00)" : "var(--q-person, #6366f1)",
         }}
       >
         {sessionUser.username.charAt(0).toUpperCase()}
@@ -477,12 +480,12 @@ export default function ChromeShelf({
             <span className={`absolute inset-1 rounded-full ${style.pulseDelayed} clawkeep-shelf-pulse-delayed pointer-events-none`} aria-hidden="true" />
           </>
         )}
-        <span
+        <DeskGlyph><span
           className={`material-symbols-rounded relative ${style.icon}`}
           style={{ fontSize: iconSize }}
         >
           shield
-        </span>
+        </span></DeskGlyph>
       </button>
     );
   };
@@ -614,7 +617,7 @@ export default function ChromeShelf({
         aria-label={t("shelf.power")}
         data-testid="shelf-power-button"
       >
-        <span className="material-symbols-rounded text-white/60" style={{ fontSize: phone ? 20 : 18 }}>power_settings_new</span>
+        <DeskGlyph><span className="material-symbols-rounded text-white/60" style={{ fontSize: phone ? 20 : 18 }}>power_settings_new</span></DeskGlyph>
       </button>
     </>
   );
@@ -627,6 +630,8 @@ export default function ChromeShelf({
           on the shelf as the safe-area inset or the viewport changes. Nothing
           reads it on OpenClaw: the crab keeps the desktop floor. */}
       <div
+        data-desk-part="shelf"
+        data-phone={isMobile || undefined}
         data-mascot-ground
         className="fixed bottom-0 left-0 right-0 flex items-center justify-center px-2"
         style={{
@@ -677,7 +682,7 @@ export default function ChromeShelf({
                 data-testid="shelf-launcher-button"
               >
                 <div className="w-9 h-9 rounded-full flex items-center justify-center bg-gradient-to-br from-white/20 to-white/5 border border-white/10">
-                  <span className="material-symbols-rounded text-white/80" style={{ fontSize: 20 }}>apps</span>
+                  <DeskGlyph><span className="material-symbols-rounded text-white/80" style={{ fontSize: 20 }}>apps</span></DeskGlyph>
                 </div>
               </button>
             </div>}
@@ -720,7 +725,7 @@ export default function ChromeShelf({
           data-testid="shelf-launcher-button"
         >
           <div className="w-10 h-10 rounded-full flex items-center justify-center bg-gradient-to-br from-white/20 to-white/5 border border-white/10">
-            <span className="material-symbols-rounded text-white/80" style={{ fontSize: 22 }}>apps</span>
+            <DeskGlyph><span className="material-symbols-rounded text-white/80" style={{ fontSize: 22 }}>apps</span></DeskGlyph>
           </div>
         </button>
 
@@ -768,7 +773,7 @@ export default function ChromeShelf({
         <div
           data-testid="shelf-tooltip"
           aria-hidden="true"
-          className="fixed px-2 py-1 bg-[#1e2939] text-white text-xs rounded pointer-events-none whitespace-nowrap border border-white/10"
+          className="fixed px-2 py-1 bg-[var(--q-raised,#1e2939)] text-[var(--q-ink,#fff)] text-xs rounded pointer-events-none whitespace-nowrap border border-white/10"
           style={{
             zIndex: DESKTOP_LAYERS.shelf,
             left: appTip.x,
@@ -785,6 +790,8 @@ export default function ChromeShelf({
           re-run whenever anything beneath it moved — the crab, a pet. */}
       {ctxMenu && (
         <div
+          ref={ctxMenuRef}
+          data-desk-part="menu"
           className="fixed min-w-[180px] py-1 bg-[#2d2d2d] rounded-lg shadow-2xl border border-white/10 text-sm text-white/90"
           style={{
             zIndex: DESKTOP_LAYERS.menu,
@@ -805,7 +812,7 @@ export default function ChromeShelf({
             onClick={() => { onAppClick(ctxMenu.app.id); setCtxMenu(null); }}
             className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3"
           >
-            <span className="text-base">▶️</span> {ctxMenu.app.isOpen ? t("shelf.focus") : t("shelf.open")}
+            <DeskGlyph name="play_arrow"><span className="text-base">▶️</span></DeskGlyph> {ctxMenu.app.isOpen ? t("shelf.focus") : t("shelf.open")}
           </button>
 
           {/* New Window — only if app is already open, and never for a web
@@ -815,7 +822,7 @@ export default function ChromeShelf({
               onClick={() => { onNewWindow(ctxMenu.app.id); setCtxMenu(null); }}
               className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3"
             >
-              <span className="text-base">🪟</span> {t("shelf.newWindow")}
+              <DeskGlyph name="new_window"><span className="text-base">🪟</span></DeskGlyph> {t("shelf.newWindow")}
             </button>
           )}
 
@@ -831,7 +838,7 @@ export default function ChromeShelf({
               className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3"
               data-testid={ctxMenu.app.external ? "shelf-ctx-new-tab" : undefined}
             >
-              <span className="material-symbols-rounded" style={{ fontSize: 16 }}>open_in_new</span> {t("shelf.openNewTab")}
+              <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>open_in_new</span></DeskGlyph> {t("shelf.openNewTab")}
             </button>
           )}
 
@@ -841,14 +848,14 @@ export default function ChromeShelf({
               onClick={() => { if (onUnpinApp) onUnpinApp(ctxMenu.app.id); setCtxMenu(null); }}
               className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3"
             >
-              <span className="text-base">📌</span> {t("shelf.unpinFromShelf")}
+              <DeskGlyph name="keep"><span className="text-base">📌</span></DeskGlyph> {t("shelf.unpinFromShelf")}
             </button>
           ) : (
             <button
               onClick={() => { if (onPinApp) onPinApp(ctxMenu.app.id); setCtxMenu(null); }}
               className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3"
             >
-              <span className="text-base">📌</span> {t("shelf.pinToShelf")}
+              <DeskGlyph name="keep"><span className="text-base">📌</span></DeskGlyph> {t("shelf.pinToShelf")}
             </button>
           )}
 
@@ -860,7 +867,7 @@ export default function ChromeShelf({
                 onClick={() => { onCloseApp(ctxMenu.app.id); setCtxMenu(null); }}
                 className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3 text-red-400"
               >
-                <span className="text-base">✕</span> {t("shelf.close")}
+                <DeskGlyph name="close"><span className="text-base">✕</span></DeskGlyph> {t("shelf.close")}
               </button>
             </>
           )}
@@ -871,6 +878,8 @@ export default function ChromeShelf({
           blur behind it either (see the menu above). */}
       {shelfMenu && (
         <div
+          ref={shelfMenuRef}
+          data-desk-part="menu"
           className="fixed min-w-[180px] py-1 bg-[#2d2d2d] rounded-lg shadow-2xl border border-white/10 text-sm text-white/90"
           style={{
             zIndex: DESKTOP_LAYERS.menu,
@@ -884,7 +893,7 @@ export default function ChromeShelf({
             onClick={() => { if (onShelfSettings) onShelfSettings(); }}
             className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3"
           >
-            <span className="material-symbols-rounded text-white/60" style={{ fontSize: 18 }}>settings</span>
+            <DeskGlyph><span className="material-symbols-rounded text-white/60" style={{ fontSize: 18 }}>settings</span></DeskGlyph>
             {t("shelf.shelfSettings")}
           </button>
         </div>

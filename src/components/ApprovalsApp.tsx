@@ -6,7 +6,8 @@ import { APPROVAL_SOURCES, type ApprovalRow, type ApprovalSource, type DecisionE
 import { samePlainData } from "@/lib/same-plain-data";
 import { dispatchOpenApp, dispatchOpenCodingRun, dispatchOpenCodingTeam, notifyCodingDecisionChanged, onCodingDecisionChanged } from "@/lib/ui-events";
 import CodingDecisionInbox, { DECISIONS_ROUTE, readApprovalList, readApprovalSources, readClock, readDecisionList } from "./CodingDecisionInbox";
-import { APP_GROUND } from "./coding-agent-ui";
+import { OnePage, PageHeader } from "./kit";
+import "./coding/coding.css";
 
 /**
  * Approvals (TASK-3701): every action an agent waits on the owner for, in one
@@ -146,32 +147,24 @@ export default function ApprovalsApp() {
   useApprovalsBeat(read, true);
 
   return (
-    <div className={`h-full flex flex-col overflow-y-auto ${APP_GROUND} text-white @container`} data-testid="approvals-app">
-      <div className="mx-auto w-full max-w-3xl px-3 py-4 @md:px-5 flex-1 flex flex-col gap-3 min-w-0">
-        <header className="flex items-start gap-3 min-w-0">
-          <span className="material-symbols-rounded text-[var(--coral-bright)] shrink-0" aria-hidden="true" style={{ fontSize: 24 }}>approval</span>
-          <div className="min-w-0">
-            <h2 className="text-base font-semibold text-[var(--text-primary)]">{t("app.approvals")}</h2>
-            <p className="text-xs text-[var(--text-muted)]">{t("codingAgent.approvals.subtitle")}</p>
-          </div>
-        </header>
-        <CodingDecisionInbox
-          decisions={view.decisions}
-          readState={readState}
-          onRetry={() => { void read(); }}
-          onAnswered={(entry) => {
-            setView((prev) => ({ ...prev, decisions: prev.decisions.map((d) => (d.id === entry.id ? entry : d)) }));
-            notifyCodingDecisionChanged();
-          }}
-          approvals={view.approvals ?? undefined}
-          approvalsFailed={view.approvalsFailed}
-          approvalsReadAt={readAt}
-          onApprovalAnswered={() => notifyCodingDecisionChanged()}
-          onOpenRun={(runId) => dispatchOpenCodingRun(runId)}
-          onOpenTeam={(teamId) => dispatchOpenCodingTeam(teamId)}
-          onOpenProject={(projectId) => dispatchOpenApp("coding", { meta: { projectId } })}
-        />
-      </div>
-    </div>
+    <OnePage label={t("app.approvals")} testId="approvals-app">
+      <PageHeader title={t("app.approvals")} about={t("codingAgent.approvals.subtitle")} />
+      <CodingDecisionInbox
+        decisions={view.decisions}
+        readState={readState}
+        onRetry={() => { void read(); }}
+        onAnswered={(entry) => {
+          setView((prev) => ({ ...prev, decisions: prev.decisions.map((d) => (d.id === entry.id ? entry : d)) }));
+          notifyCodingDecisionChanged();
+        }}
+        approvals={view.approvals ?? undefined}
+        approvalsFailed={view.approvalsFailed}
+        approvalsReadAt={readAt}
+        onApprovalAnswered={() => notifyCodingDecisionChanged()}
+        onOpenRun={(runId) => dispatchOpenCodingRun(runId)}
+        onOpenTeam={(teamId) => dispatchOpenCodingTeam(teamId)}
+        onOpenProject={(projectId) => dispatchOpenApp("coding", { meta: { projectId } })}
+      />
+    </OnePage>
   );
 }

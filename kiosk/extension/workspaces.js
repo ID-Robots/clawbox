@@ -117,7 +117,7 @@
   const STYLE = `
     :host { all: initial; position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 2147483647; pointer-events: none; }
     .box { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 20px; max-width: min(92vw, 520px);
-      border-radius: 16px; background: rgba(17, 24, 39, 0.92); border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 16px; background: rgba(10, 14, 18, 0.92); border: 1px solid rgba(255, 255, 255, 0.1);
       box-shadow: 0 20px 40px rgba(0, 0, 0, 0.45); font: 500 14px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif; color: #fff; }
     .dots { display: flex; gap: 8px; }
     .dot { width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
@@ -132,7 +132,7 @@
   function indicatorText(ind) {
     if (ind.kind === "empty") {
       if (typeof ind.text === "string" && ind.text) return ind.text;
-      return `Nothing on Ctrl+Shift+${ind.slot} yet. Add a ClawBox in Settings → Linked ClawBoxes.`;
+      return `Nothing on Ctrl+Shift+${ind.slot} yet. Add a ClawBox in Settings → Advanced → Other ClawBoxes.`;
     }
     return `${ind.slot} · ${ind.name || ""}`;
   }

@@ -133,18 +133,16 @@ afterEach(() => {
 });
 
 describe("the full-page chat's transcript", () => {
-  it("is drawn as it was inline: the owner's pill, the parsed answer, the bubble shapes", async () => {
+  it("is drawn with the mascot chat's own rows: the owner's block, the parsed answer with no box around it", async () => {
     await mountChat();
     const question = screen.getByText("What is on the box?");
-    // The owner's words are the bubble's own text, never parsed as Markdown.
-    expect(question.style.background).toContain("linear-gradient");
-    expect(question.style.borderRadius).toBe("14px 14px 4px 14px");
-    expect(question.parentElement?.style.justifyContent).toBe("flex-end");
-    // The answer is parsed: a heading and a table, in the grey bubble.
-    const heading = screen.getByRole("heading", { name: "Disk" });
-    const bubble = heading.closest("div[style*='border-radius: 14px 14px 14px 4px']") as HTMLElement | null;
-    expect(bubble).not.toBeNull();
-    expect(bubble?.style.background).toBe("rgba(255, 255, 255, 0.06)");
+    // The owner's words are the block's own text, never parsed as Markdown.
+    expect(question).toHaveClass("chat-user");
+    expect(question.closest(".chat-row")).toHaveAttribute("data-role", "user");
+    // The answer is parsed: a heading and a table, on the page itself.
+    const answer = screen.getByRole("heading", { name: "Disk" }).closest(".chat-answer");
+    expect(answer).not.toBeNull();
+    expect(answer?.closest(".chat-row")).toHaveAttribute("data-role", "assistant");
     expect(screen.getByRole("table")).toBeInTheDocument();
   });
 

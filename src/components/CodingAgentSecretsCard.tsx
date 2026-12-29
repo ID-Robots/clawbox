@@ -1,12 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useT } from "@/lib/i18n";
 import { notifyCodingAgentChanged, onCodingAgentChanged } from "@/lib/ui-events";
 import { BOX_SCOPE, MIN_SECRET_VALUE_CHARS, SECRET_NAME_RE } from "@/lib/project-secrets-shape";
-import { BTN_QUIET, BTN_SECONDARY, CARD, FIELD, INSET_SURFACE } from "./coding-agent-ui";
-import CodingAgentSwitch from "./CodingAgentSwitch";
-import HelpTip from "./HelpTip";
+import { saidBy } from "@/lib/failure-words";
+import Ask from "./coding/Ask";
+import { Button, Buttons, Field, Note, Pad, Row, SecretField, Select, Switch } from "./kit";
 
 /**
  * Settings → Coding Agent → "Secrets": the credentials the owner keeps on the
@@ -169,7 +169,7 @@ function rowKey(row: { name: string; scope: string }): string {
 }
 
 export default function CodingAgentSecretsCard() {
-  const { t } = useT();
+  const { t, locale } = useT();
   const [rows, setRows] = useState<SecretRow[]>([]);
   const [max, setMax] = useState(64);
   const [maxValueChars, setMaxValueChars] = useState(8_192);
@@ -192,6 +192,8 @@ export default function CodingAgentSecretsCard() {
   const [importExpiry, setImportExpiry] = useState<ImportExpiry>("none");
   const [importUntil, setImportUntil] = useState("");
   const [copied, setCopied] = useState<string | null>(null);
+  /** The one the owner is asked about before it goes: its value cannot be read back, so it cannot be put back. */
+  const [removing, setRemoving] = useState<SecretRow | null>(null);
 
   const apply = useCallback((payload: SecretsPayload) => {
     setRows(rowsOf(payload));
@@ -222,6 +224,8 @@ export default function CodingAgentSecretsCard() {
     }
   }, [apply, t]);
 
+  // The card has no other moment to ask, and each answer is one render.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void load(); }, [load]);
   // The master switch is also reachable from the panel's own status, and a
   // reset clears it: follow the event the app raises either way.
@@ -278,7 +282,7 @@ export default function CodingAgentSecretsCard() {
       notifyCodingAgentChanged();
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("codingAgent.secretsFailed"));
+      setError(saidBy(err, t("codingAgent.secretsFailed")));
       return false;
     } finally {
       setBusy(null);
@@ -414,7 +418,7 @@ export default function CodingAgentSecretsCard() {
     const until = new Date(row.expiresAt ?? "");
     return Number.isNaN(until.getTime())
       ? t("codingAgent.secretsExpired")
-      : t("codingAgent.secretsExpiryUntil", { date: until.toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" }) });
+      : t("codingAgent.secretsExpiryUntil", { date: until.toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" }) });
   };
 
   const scopeLabel = (s: string): string => {
@@ -428,312 +432,109 @@ export default function CodingAgentSecretsCard() {
   const full = rows.length >= max;
   const formLocked = !loaded || busy !== null || full;
 
+  const scopes = (
+    <>
+      <option value={BOX_SCOPE}>{t("codingAgent.secretsScopeBox")}</option>
+      {projects.map((p) => <option key={p.folder} value={p.folder}>{p.name}</option>)}
+    </>
+  );
+  const pickOne = (label: string, value: string, onChange: (value: string) => void, id: string, options: ReactNode, off: boolean) => (
+    <label className="k-field"><span className="k-field-label">{label}</span><Select value={value} onChange={(e) => onChange(e.target.value)} disabled={off} aria-label={label} testId={id}>{options}</Select></label>
+  );
+
   return (
-    <div className={CARD} data-testid="coding-agent-secrets-card">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span className="text-xs font-medium text-[var(--text-secondary)]">{t("codingAgent.secretsTitle")}</span>
-          <HelpTip
-            text={t("codingAgent.secretsHint")}
-            label={t("codingAgent.secretsTitle")}
-            testId="coding-agent-secrets-help"
-          />
-        </div>
-        <span className="text-[11px] text-[var(--text-muted)] shrink-0" data-testid="coding-agent-secrets-count">
-          {t("codingAgent.secretsCount", { n: rows.length, max })}
-        </span>
-      </div>
-
-      {/* THE CONSENT. Above the list, because it governs every row in it: with
-          this off, a ticked row is stored and still handed to nobody. */}
-      <div className={`${INSET_SURFACE} mt-3 px-3 py-2.5 flex items-center justify-between gap-3`}>
-        <div className="min-w-0">
-          <span className="text-xs text-[var(--text-secondary)]">{t("codingAgent.secretsInjectLabel")}</span>
-          <p className="mt-0.5 text-[11px] text-[var(--text-muted)] leading-relaxed">
-            {t("codingAgent.secretsInjectHint")}
-          </p>
-        </div>
-        <CodingAgentSwitch
-          checked={injectSecrets}
-          busy={busy === "inject"}
-          disabled={!loaded || (busy !== null && busy !== "inject")}
-          label={t("codingAgent.secretsInjectLabel")}
-          testId="coding-agent-secrets-inject"
-          onChange={(next) => void write(
-            { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ injectSecrets: next }) },
-            // The store's own route, not `enable`: this switch is the consent
-            // for handing credentials to an unattended shell, and that route
-            // carries the same-origin check the others do not need.
-            "/setup-api/coding-agent/secrets",
-            "inject",
-          )}
+    <div data-testid="coding-agent-secrets-card" className="co-block">
+      {/* THE CONSENT. Above the list, because it governs every row in it: with this off, a ticked row is stored and still handed to nobody.
+          The store's own route, not `enable`: that route does not carry the same-origin check. */}
+      <Row label={t("codingAgent.secretsInjectLabel")} help={t("codingAgent.secretsInjectHint")}>
+        <Switch
+          on={injectSecrets} busy={busy === "inject"} disabled={!loaded || (busy !== null && busy !== "inject")} label={t("codingAgent.secretsInjectLabel")} testId="coding-agent-secrets-inject"
+          onChange={(next) => void write({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ injectSecrets: next }) }, "/setup-api/coding-agent/secrets", "inject")}
         />
-      </div>
-
-      {loaded && rows.length === 0 ? (
-        <p className="mt-3 text-[11px] text-[var(--text-muted)] leading-relaxed" data-testid="coding-agent-secrets-empty">
-          {t("codingAgent.secretsEmpty")}
-        </p>
-      ) : (
-        <ul className="mt-3 space-y-1.5">
-          {rows.map((row) => (
-            <li
-              key={rowKey(row)}
-              className={`${INSET_SURFACE} px-3 py-2 flex items-center justify-between gap-3`}
-              data-testid="coding-agent-secret-row"
-            >
-              <div className="min-w-0">
-                <code className="text-[11px] font-mono text-[var(--text-secondary)] break-all">{row.name}</code>
-                <p className="mt-0.5 text-[11px] text-[var(--text-muted)] truncate">{scopeLabel(row.scope)}</p>
-                {/* Only ever drawn when it is a problem: a row sealed under a
-                    key this box no longer has cannot be handed to a run, and
-                    the only fix is to type the value again. */}
-                {!row.readable && (
-                  <p className="mt-0.5 text-[11px] text-amber-300 leading-relaxed" data-testid="coding-agent-secret-unreadable">
-                    {t("codingAgent.secretsUnreadable")}
-                  </p>
-                )}
-                {/* A copy the owner limited: how long it may still reach runs,
-                    or that it no longer reaches any. */}
-                {(row.expiresAt || row.expired) && (
-                  <p
-                    className={`mt-0.5 text-[11px] leading-relaxed ${row.expired ? "text-amber-300" : "text-[var(--text-muted)]"}`}
-                    data-testid="coding-agent-secret-expiry"
-                  >
-                    {expiryText(row)}
-                  </p>
-                )}
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <CodingAgentSwitch
-                  checked={row.inject}
-                  busy={busy === rowKey(row)}
-                  disabled={busy !== null && busy !== rowKey(row)}
-                  label={t("codingAgent.secretsRowInject", { name: row.name })}
-                  testId="coding-agent-secret-inject"
-                  onChange={() => void toggleRow(row)}
-                />
-                <button
-                  type="button"
-                  onClick={() => void remove(row)}
-                  disabled={busy !== null}
-                  aria-label={t("codingAgent.secretsRemoveOne", { name: row.name })}
-                  data-testid="coding-agent-secret-remove"
-                  className={BTN_QUIET}
-                >
-                  {t("codingAgent.secretsRemove")}
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {/* Adding one. Disabled at the cap rather than hidden, so the count
-          beside the title explains why nothing can be added. */}
-      <div className="mt-3 space-y-1.5">
-        <label htmlFor="coding-agent-secret-name" className="text-xs font-medium text-[var(--text-secondary)]">
-          {t("codingAgent.secretsAddLabel")}
-        </label>
-        <input
-          id="coding-agent-secret-name"
-          type="text"
-          value={name}
-          spellCheck={false}
-          autoCapitalize="characters"
-          autoCorrect="off"
-          placeholder={t("codingAgent.secretsNamePlaceholder")}
-          aria-label={t("codingAgent.secretsNameLabel")}
-          onChange={(e) => setName(e.target.value)}
-          disabled={formLocked}
-          data-testid="coding-agent-secret-name"
-          className={`w-full text-base sm:text-xs ${FIELD}`}
-        />
-        <input
-          id="coding-agent-secret-value"
-          // `password`, so it is not read out by a screen reader standing over
-          // the owner's shoulder and not offered to a password manager's
-          // autofill as a plain field. It is cleared on save and never re-read.
-          type="password"
-          value={value}
-          spellCheck={false}
-          autoComplete="new-password"
-          maxLength={maxValueChars}
-          placeholder={t("codingAgent.secretsValuePlaceholder")}
-          // A placeholder is not a label: it is gone the moment the owner types
-          // and it is not an accessible name. Both fields carry one of their
-          // own, because the one visible `<label>` above belongs to the group
-          // rather than to either input (found in review).
-          aria-label={t("codingAgent.secretsValueLabel")}
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter") void add(); }}
-          disabled={formLocked}
-          data-testid="coding-agent-secret-value"
-          className={`w-full text-base sm:text-xs ${FIELD}`}
-        />
-        <div className="flex items-center gap-1.5">
-          <select
-            value={scope}
-            onChange={(e) => setScope(e.target.value)}
-            disabled={formLocked}
-            aria-label={t("codingAgent.secretsScopeLabel")}
-            data-testid="coding-agent-secret-scope"
-            className={`flex-1 min-w-0 text-base sm:text-xs ${FIELD}`}
-          >
-            <option value={BOX_SCOPE}>{t("codingAgent.secretsScopeBox")}</option>
-            {projects.map((p) => (
-              <option key={p.folder} value={p.folder}>{p.name}</option>
-            ))}
-          </select>
-          <button
-            type="button"
-            onClick={() => void add()}
-            disabled={formLocked}
-            data-testid="coding-agent-secret-add"
-            className={`${BTN_SECONDARY} shrink-0`}
-          >
-            {t("codingAgent.secretsAdd")}
-          </button>
-        </div>
-      </div>
-
-      {/* Import from assistant — the owner's only, and only where there is a
-          source to copy from (see the header). Names in, names out. */}
-      {assistantKeys === "unreadable" && (
-        <p className="mt-3 text-[11px] text-[var(--text-muted)] leading-relaxed" data-testid="coding-agent-secrets-import-unreadable">
-          {t("codingAgent.secretsImportSourceFailed")}
-        </p>
-      )}
-      {Array.isArray(assistantKeys) && (
-        <div className="mt-3" data-testid="coding-agent-secrets-import">
-          {!importOpen ? (
-            <button
-              type="button"
-              onClick={openImport}
-              disabled={formLocked}
-              data-testid="coding-agent-secrets-import-open"
-              className={BTN_QUIET}
-            >
-              {t("codingAgent.secretsImportOpen")}
-            </button>
-          ) : (
-            <div className={`${INSET_SURFACE} px-3 py-2.5 space-y-1.5`} data-testid="coding-agent-secrets-import-picker">
-              <p className="text-xs font-medium text-[var(--text-secondary)]">{t("codingAgent.secretsImportOpen")}</p>
-              <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">{t("codingAgent.secretsImportHint")}</p>
-              {assistantKeys.length === 0 ? (
-                <p className="text-[11px] text-[var(--text-muted)] leading-relaxed" data-testid="coding-agent-secrets-import-empty">
-                  {t("codingAgent.secretsImportEmpty")}
-                </p>
+      </Row>
+      {rows.map((row) => (
+        <Row
+          key={rowKey(row)} icon="key" wrap testId="coding-agent-secret-row" label={<span className="k-mono">{row.name}</span>}
+          help={
+            <>
+              {scopeLabel(row.scope)}
+              {/* A row sealed under a key this box no longer has cannot be handed on, and the only fix is to type the value again. */}
+              {!row.readable && <span className="co-warn co-line2" data-testid="coding-agent-secret-unreadable">{t("codingAgent.secretsUnreadable")}</span>}
+              {/* A copy the owner limited: how long it may still be used, or that it no longer is. */}
+              {(row.expiresAt || row.expired) && <span className={`co-line2${row.expired ? " co-warn" : ""}`} data-testid="coding-agent-secret-expiry">{expiryText(row)}</span>}
+            </>
+          }
+        >
+          <Button small kind="quiet" onClick={() => setRemoving(row)} disabled={busy !== null} aria-label={t("codingAgent.secretsRemoveOne", { name: row.name })} testId="coding-agent-secret-remove">{t("codingAgent.secretsRemove")}</Button>
+          <Switch on={row.inject} busy={busy === rowKey(row)} disabled={busy !== null && busy !== rowKey(row)} label={t("codingAgent.secretsRowInject", { name: row.name })} testId="coding-agent-secret-inject" onChange={() => void toggleRow(row)} />
+        </Row>
+      ))}
+      <Pad>
+        <div className="co-fold">
+          {loaded && rows.length === 0 && <p className="k-small" data-testid="coding-agent-secrets-empty">{t("codingAgent.secretsEmpty")}</p>}
+          {/* The name it was saved under, and nothing about the value — the one confirmation this card can honestly give. */}
+          {saved && <Note tone="good" testId="coding-agent-secrets-saved">{t("codingAgent.secretsSaved", { name: saved })}</Note>}
+          {copied && <Note tone="good" testId="coding-agent-secrets-imported">{t("codingAgent.secretsImported", { name: copied })}</Note>}
+          {error && <Note tone="bad" testId="coding-agent-secrets-error" action={loaded ? undefined : <Button small onClick={() => void load()} testId="coding-agent-secrets-again">{t("codingAgent.app.again")}</Button>}>{error}</Note>}
+          <h4 className="co-sub">{t("codingAgent.secretsAddLabel")}</h4>
+          {/* Off at the cap rather than hidden, so the count under the name explains why nothing can be added. */}
+          <form className="co-grid2" onSubmit={(e) => { e.preventDefault(); if (!formLocked) void add(); }}>
+            <Field
+              label={t("codingAgent.secretsNameLabel")} value={name} spellCheck={false} autoCapitalize="characters" autoCorrect="off" placeholder={t("codingAgent.secretsNamePlaceholder")} onChange={(e) => setName(e.target.value)} disabled={formLocked}
+              testId="coding-agent-secret-name" help={<span data-testid="coding-agent-secrets-count">{t("codingAgent.secretsCount", { n: rows.length, max })}</span>}
+            />
+            {/* Never read back into it after a save, and not offered to a password manager as a plain field. */}
+            <SecretField
+              label={t("codingAgent.secretsValueLabel")} show={t("set.show")} hide={t("set.hide")} value={value} autoComplete="new-password" maxLength={maxValueChars} placeholder={t("codingAgent.secretsValuePlaceholder")}
+              onChange={(e) => setValue(e.target.value)} disabled={formLocked} testId="coding-agent-secret-value"
+            />
+            {pickOne(t("codingAgent.secretsScopeLabel"), scope, setScope, "coding-agent-secret-scope", scopes, formLocked)}
+            <Buttons><Button type="submit" busy={busy === "add"} disabled={formLocked} testId="coding-agent-secret-add">{t("codingAgent.secretsAdd")}</Button></Buttons>
+          </form>
+          {/* Import from assistant — the owner's only, and only where there is a source to copy from (see the header). Names in, names out. */}
+          {assistantKeys === "unreadable" && <p className="k-small" data-testid="coding-agent-secrets-import-unreadable">{t("codingAgent.secretsImportSourceFailed")}</p>}
+          {Array.isArray(assistantKeys) && (
+            <div className="co-add" data-testid="coding-agent-secrets-import">
+              {!importOpen ? (
+                <Button small icon="content_copy" onClick={openImport} disabled={formLocked} testId="coding-agent-secrets-import-open">{t("codingAgent.secretsImportOpen")}</Button>
               ) : (
-                <div className="flex flex-col sm:flex-row gap-1.5">
-                  <select
-                    value={importChoice}
-                    onChange={(e) => setImportName(e.target.value)}
-                    disabled={busy !== null}
-                    aria-label={t("codingAgent.secretsImportNameLabel")}
-                    data-testid="coding-agent-secrets-import-name"
-                    className={`flex-1 min-w-0 text-base sm:text-xs font-mono ${FIELD}`}
-                  >
-                    {importChoice === "" && <option value="">{t("codingAgent.secretsImportNoneLeft")}</option>}
-                    {assistantKeys.map((k) => {
-                      const here = isHere(k.name, importScope);
-                      return (
-                        <option key={k.name} value={k.name} disabled={here}>
-                          {here ? t("codingAgent.secretsImportHere", { name: k.name }) : k.name}
-                        </option>
-                      );
-                    })}
-                  </select>
-                  <select
-                    value={importScope}
-                    onChange={(e) => setImportScope(e.target.value)}
-                    disabled={busy !== null}
-                    aria-label={t("codingAgent.secretsScopeLabel")}
-                    data-testid="coding-agent-secrets-import-scope"
-                    className={`flex-1 min-w-0 text-base sm:text-xs ${FIELD}`}
-                  >
-                    <option value={BOX_SCOPE}>{t("codingAgent.secretsScopeBox")}</option>
-                    {projects.map((p) => (
-                      <option key={p.folder} value={p.folder}>{p.name}</option>
-                    ))}
-                  </select>
-                </div>
-              )}
-              {/* How long the copy may reach runs. None by default: the copy is
-                  inert until ticked whatever is picked here. */}
-              {assistantKeys.length > 0 && (
-                <div className="flex flex-col sm:flex-row gap-1.5">
-                  <select
-                    value={importExpiry}
-                    onChange={(e) => setImportExpiry(e.target.value as ImportExpiry)}
-                    disabled={busy !== null}
-                    aria-label={t("codingAgent.secretsImportExpiryLabel")}
-                    data-testid="coding-agent-secrets-import-expiry"
-                    className={`flex-1 min-w-0 text-base sm:text-xs ${FIELD}`}
-                  >
-                    <option value="none">{t("codingAgent.secretsImportExpiryNone")}</option>
-                    <option value="run">{t("codingAgent.secretsImportExpiryRun")}</option>
-                    <option value="date">{t("codingAgent.secretsImportExpiryDate")}</option>
-                  </select>
-                  {importExpiry === "date" && (
-                    <input
-                      type="date"
-                      value={importUntil}
-                      min={todayInput()}
-                      onChange={(e) => setImportUntil(e.target.value)}
-                      disabled={busy !== null}
-                      aria-label={t("codingAgent.secretsImportUntilLabel")}
-                      data-testid="coding-agent-secrets-import-until"
-                      className={`flex-1 min-w-0 text-base sm:text-xs ${FIELD}`}
-                    />
+                <div className="co-fold" data-testid="coding-agent-secrets-import-picker">
+                  <h4 className="co-sub">{t("codingAgent.secretsImportOpen")}</h4>
+                  <p className="k-small">{t("codingAgent.secretsImportHint")}</p>
+                  {assistantKeys.length === 0 ? <p className="k-small" data-testid="coding-agent-secrets-import-empty">{t("codingAgent.secretsImportEmpty")}</p> : (
+                    <div className="co-grid2">
+                      {pickOne(t("codingAgent.secretsImportNameLabel"), importChoice, setImportName, "coding-agent-secrets-import-name", (
+                        <>
+                          {importChoice === "" && <option value="">{t("codingAgent.secretsImportNoneLeft")}</option>}
+                          {assistantKeys.map((k) => {
+                            const here = isHere(k.name, importScope);
+                            return <option key={k.name} value={k.name} disabled={here}>{here ? t("codingAgent.secretsImportHere", { name: k.name }) : k.name}</option>;
+                          })}
+                        </>
+                      ), busy !== null)}
+                      {pickOne(t("codingAgent.secretsScopeLabel"), importScope, setImportScope, "coding-agent-secrets-import-scope", scopes, busy !== null)}
+                      {/* How long the copy may be used. No end by default: the copy is inert until ticked whatever is picked here. */}
+                      {pickOne(t("codingAgent.secretsImportExpiryLabel"), importExpiry, (v) => setImportExpiry(v as ImportExpiry), "coding-agent-secrets-import-expiry", (
+                        <>
+                          <option value="none">{t("codingAgent.secretsImportExpiryNone")}</option>
+                          <option value="run">{t("codingAgent.secretsImportExpiryRun")}</option>
+                          <option value="date">{t("codingAgent.secretsImportExpiryDate")}</option>
+                        </>
+                      ), busy !== null)}
+                      {importExpiry === "date" && <Field type="date" label={t("codingAgent.secretsImportUntilLabel")} value={importUntil} min={todayInput()} onChange={(e) => setImportUntil(e.target.value)} disabled={busy !== null} testId="coding-agent-secrets-import-until" />}
+                    </div>
                   )}
+                  <Buttons>
+                    <Button small kind="quiet" onClick={() => setImportOpen(false)} disabled={busy === "import"} testId="coding-agent-secrets-import-cancel">{t("codingAgent.secretsImportCancel")}</Button>
+                    {assistantKeys.length > 0 && <Button small busy={busy === "import"} onClick={() => void copyFromAssistant()} disabled={busy !== null || !importChoice || full} testId="coding-agent-secrets-import-copy">{t("codingAgent.secretsImportCopy")}</Button>}
+                  </Buttons>
                 </div>
               )}
-              <div className="flex items-center justify-end gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setImportOpen(false)}
-                  disabled={busy === "import"}
-                  data-testid="coding-agent-secrets-import-cancel"
-                  className={BTN_QUIET}
-                >
-                  {t("codingAgent.secretsImportCancel")}
-                </button>
-                {assistantKeys.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => void copyFromAssistant()}
-                    disabled={busy !== null || !importChoice || full}
-                    data-testid="coding-agent-secrets-import-copy"
-                    className={`${BTN_SECONDARY} shrink-0`}
-                  >
-                    {t("codingAgent.secretsImportCopy")}
-                  </button>
-                )}
-              </div>
             </div>
           )}
         </div>
-      )}
-
-      {/* The name it was saved under, and nothing about the value — the one
-          confirmation this card can honestly give. */}
-      {saved && (
-        <p className="mt-2 text-[11px] text-emerald-300" data-testid="coding-agent-secrets-saved">
-          {t("codingAgent.secretsSaved", { name: saved })}
-        </p>
-      )}
-      {copied && (
-        <p className="mt-2 text-[11px] text-emerald-300" data-testid="coding-agent-secrets-imported">
-          {t("codingAgent.secretsImported", { name: copied })}
-        </p>
-      )}
-
-      {/* Announced, like the rules card's: a refusal is only ever rendered
-          after the route has answered. */}
-      {error && (
-        <p role="alert" className="mt-2 text-[11px] text-red-300" data-testid="coding-agent-secrets-error">{error}</p>
-      )}
+      </Pad>
+      <Ask open={removing !== null} title={t("codingAgent.app.removeSecretAsk", { name: removing?.name ?? "" })} yes={t("codingAgent.secretsRemove")} onNo={() => setRemoving(null)} onYes={() => { const row = removing; setRemoving(null); if (row) void remove(row); }} testId="coding-agent-secret-remove">{t("codingAgent.app.removeSecretAbout")}</Ask>
     </div>
   );
 }

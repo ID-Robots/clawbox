@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CallSettings from "@/components/CallSettings";
-import { CallButton, placeEndedCalls, useChatCall, type ChatCallOptions } from "@/components/ChatCall";
+import { CallButton, mayCallFrom, placeEndedCalls, useChatCall, type ChatCallOptions } from "@/components/ChatCall";
 import type { CallReadiness } from "@/lib/call/pick";
 import { callLinesFromHistory, type EndedCall } from "@/lib/call/ended-call";
 import type { CallEngine } from "@/lib/call/engine";
@@ -67,7 +67,7 @@ function insecurePage() {
   Object.defineProperty(navigator, "mediaDevices", { value: undefined, configurable: true });
 }
 
-/** A chat reduced to what it gives the call: a header, a view and a conversation. */
+/** A chat reduced to what it gives the call: a button, a view and a conversation. */
 function mountChat(overrides: Partial<ChatCallOptions> = {}, messages: ChatMessage[] = []) {
   const socket = new FakeGatewaySocket();
   const gateway = fakeTalkGateway();
@@ -75,7 +75,7 @@ function mountChat(overrides: Partial<ChatCallOptions> = {}, messages: ChatMessa
   const request = async (method: string, params: unknown) => (method === "chat.history" ? { messages: chat.history } : gateway.request(method, params));
   function Chat({ activeKey }: { activeKey: string }) {
     const call = useChatCall({
-      isOwner: true, ready: true, activeKey, messages, adapter: {} as HarnessAdapter,
+      mayCall: true, isOwner: true, ready: true, activeKey, messages, adapter: {} as HarnessAdapter,
       sessionKey: () => chat.active, socket: () => socket as unknown as WebSocket, request, reload: () => {}, scrollToBottom: () => {}, ...overrides,
     });
     return (
@@ -101,6 +101,18 @@ function mountChat(overrides: Partial<ChatCallOptions> = {}, messages: ChatMessa
   };
 }
 
+it.each([
+  ["the owner, in their own chat", { username: "clawbox", isOwner: true }, null, true],
+  ["the owner of an organisation box", { username: "clawbox", isOwner: true, orgMode: true }, null, true],
+  ["a user, in their own chat", { username: "alice", isOwner: false }, "alice", true],
+  ["a user, in the owner's chat", { username: "alice", isOwner: false }, null, false],
+  ["a user, in another user's chat", { username: "alice", isOwner: false }, "bob", false],
+  ["a member of staff", { username: "alice", isOwner: false, orgMode: true }, "alice", false],
+  ["nobody the box has named", null, null, false],
+])("%s: may call or not (TASK-4077)", (_who, viewer, chatUser, may) => {
+  expect(mayCallFrom(viewer && { multiUser: true, openclawShared: false, orgMode: false, ...viewer }, chatUser)).toBe(may);
+});
+
 describe("the Call button", () => {
   it("names the assistant, and nothing is asked of the microphone until it is pressed", async () => {
     mountChat();
@@ -109,7 +121,7 @@ describe("the Call button", () => {
   });
 
   it.each([
-    ["for anyone but the owner", () => mountChat({ isOwner: false })],
+    ["for somebody who may not call", () => mountChat({ mayCall: false })],
     ["on a page that is not secure", () => { insecurePage(); mountChat(); }],
   ])("is not there %s, and the box is not even asked", async (_who, mount) => {
     mount();
@@ -310,6 +322,38 @@ describe("the desktop card, dragged", () => {
   });
 });
 
+describe("the phone's buttons", () => {
+  const row = () => screen.getByTestId("call-end").parentElement!.parentElement!;
+  const shown = () => Array.from(row().children, (cell) => cell.querySelector("button")?.getAttribute("data-testid"));
+
+  it("stand in the middle as a group, End and Mute as a pair where there is no Speaker", async () => {
+    phone = true;
+    await mountChat().call();
+    expect(shown()).toEqual(["call-end", "call-mute"]);
+    expect(row().style.justifyContent).toBe("center");
+    // The words may take two lines in some languages: they are one line high all the same.
+    const words = () => (screen.getByTestId("call-mute").nextElementSibling as HTMLElement);
+    expect([words().textContent, words().style.height]).toEqual(["Mute", "18px"]);
+    const before = row().style.cssText;
+    fireEvent.click(screen.getByTestId("call-mute"));
+    expect([words().textContent, words().style.height]).toEqual(["Unmute", "18px"]);
+    expect(row().style.cssText).toBe(before);
+  });
+
+  it("are three with a Speaker, End in the middle", async () => {
+    phone = true;
+    const device = (deviceId: string, label: string) => ({ kind: "audiooutput", deviceId, label });
+    Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia, enumerateDevices: async () => [device("a", "Earpiece"), device("b", "Speakerphone")] }, configurable: true });
+    Object.defineProperty(HTMLMediaElement.prototype, "setSinkId", { value: vi.fn(async () => {}), configurable: true });
+    try {
+      await mountChat().call();
+      await screen.findByTestId("call-speaker");
+      expect(shown()).toEqual(["call-speaker", "call-end", "call-mute"]);
+      expect(row().style.justifyContent).toBe("center");
+    } finally { delete (HTMLMediaElement.prototype as { setSinkId?: unknown }).setSinkId; }
+  });
+});
+
 describe("the Speaker button", () => {
   it("starts every call switched off: each call has its own sound", async () => {
     phone = true;
@@ -455,6 +499,25 @@ describe("the conversation during a call", () => {
     chat.openTab(KEY);
     fireEvent.click(screen.getByTestId("call-end"));
     expect(scrollToBottom).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("the end the assistant was asked for", () => {
+  it("closes the call on the page that holds it: microphone off, the box told, the ended card in the chat", async () => {
+    let end!: () => void;
+    const others = doFetch.getMockImplementation()!;
+    doFetch.mockImplementation(async (url: URL | string, init?: RequestInit) => {
+      if (!String(url).startsWith("/setup-api/call/live")) return others(url, init);
+      if (init?.method === "POST") { posted.push(["over", mics[0].tracks[0].readyState]); return Response.json({ ok: true }); }
+      return new Promise((resolve) => { end = () => resolve(Response.json({ end: true })); });
+    });
+    const chat = mountChat();
+    await chat.call();
+    expect(mics[0].tracks[0].readyState).toBe("live");
+    await act(async () => { end(); });
+    await waitFor(() => expect(screen.getByTestId("log").textContent).toContain("Call ended"), { timeout: 5_000 });
+    expect(mics[0].tracks[0].readyState).toBe("ended");
+    expect(posted).toEqual([["over", "ended"]]);
   });
 });
 

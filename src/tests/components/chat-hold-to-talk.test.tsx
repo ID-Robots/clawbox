@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import ChatApp from "@/components/ChatApp";
 import ChatPopup from "@/components/ChatPopup";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { HOLD_MIN_MS, HOLD_TO_TALK_KEY } from "@/lib/chat-hold-to-talk";
 import type { CallEngine } from "@/lib/call/engine";
+import { _resetSessionUserForTest } from "@/lib/use-session-user";
 import { FakeMic } from "@/tests/helpers/fake-call";
 
 /** A voice call's engine without its own microphone and voice. */
@@ -29,6 +31,8 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 type Frame = Record<string, unknown>;
 
+/** The main conversation the hello names: a user's relay names theirs. */
+let gatewayMain = "agent:main:main";
 const sentFrames: Frame[] = [];
 const fetchedUrls: string[] = [];
 
@@ -59,7 +63,7 @@ class FakeGatewayWs {
     sentFrames.push(frame);
     const id = frame.id as string;
     if (frame.method === "connect") {
-      this.respond(id, { snapshot: { sessionDefaults: { mainSessionKey: "agent:main:main" } } });
+      this.respond(id, { snapshot: { sessionDefaults: { mainSessionKey: gatewayMain } } });
       return;
     }
     if (frame.method === "chat.history") {
@@ -506,16 +510,29 @@ describe("hold to talk", () => {
     /** Whose microphone each request was for, by the audio it asked for. */
     const mics: { composer: { stop: ReturnType<typeof vi.fn> }[]; call: FakeMic[] } = { composer: [], call: [] };
     let holdComposerPrompt: Promise<void> | null = null;
+    /** What /setup-api/users/me answers; null for a 401. */
+    let viewer: { username: string; isOwner: boolean; orgMode?: boolean } | null = null;
+    let harness: "openclaw" | "hermes" = "openclaw";
+    /** The conversations the box was asked about for the button. */
+    let askedFor: (string | null)[] = [];
 
     beforeEach(() => {
+      _resetSessionUserForTest();
+      viewer = { username: "owner", isOwner: true };
+      harness = "openclaw";
+      gatewayMain = "agent:main:main";
+      askedFor = [];
       mics.composer = [];
       mics.call = [];
       holdComposerPrompt = null;
       const base = globalThis.fetch;
       vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
-        if (url.includes("/setup-api/users/me")) return { ok: true, json: async () => ({ username: "owner", isOwner: true }) };
+        if (url.includes("/setup-api/users/me")) return viewer ? { ok: true, json: async () => viewer } : { ok: false, status: 401, json: async () => ({}) };
+        if (url.includes("/setup-api/harness/active")) return { ok: true, json: async () => ({ active: harness, edition: harness }) };
+        if (url.includes("/setup-api/chat/capabilities")) return { ok: true, json: async () => ({ harness, facts: { hasClawaiToken: true, hermesSupportsImages: false } }) };
         if (url.includes("/setup-api/call/readiness")) {
+          askedFor.push(new URL(url, "http://localhost").searchParams.get("sessionKey"));
           return { ok: true, json: async () => ({ engine: "simple", reason: null, pending: false, preference: "auto", voice: "cove", available: { "openclaw-live": false, simple: true }, liveSupported: true, assistantName: null }) };
         }
         return base(input, init);
@@ -540,6 +557,46 @@ describe("hold to talk", () => {
       fireEvent.click(await screen.findByTestId("chat-call"));
       await waitFor(() => expect(screen.getByTestId("call-status").textContent).toBe("Listening"));
     };
+
+    const SURFACES = [
+      ["ChatPopup", (chatUser: string | null) => <ChatPopup isOpen onClose={() => {}} chatUser={chatUser} />],
+      ["ChatApp", (chatUser: string | null) => <ChatApp chatUser={chatUser} />],
+    ] as const;
+
+    describe.each(SURFACES)("in %s", (_name, chat) => {
+      it.each([
+        ["a user", "openclaw", "agent:main:clawbox-user-alice"],
+        ["a user", "hermes", "desktop-user-alice"],
+        // Nobody else to the page: /users/me says of an admin what it says of any user.
+        ["an admin user", "openclaw", "agent:main:clawbox-user-alice"],
+      ] as const)("%s on %s has the Call button, for their own conversation (TASK-4077)", async (_who, runtime, own) => {
+        harness = runtime;
+        gatewayMain = "agent:main:clawbox-user-alice";
+        viewer = { username: "alice", isOwner: false };
+        render(chat("alice"));
+        expect(await screen.findByTestId("chat-call")).toBeEnabled();
+        expect(new Set(askedFor)).toEqual(new Set([own]));
+      });
+
+      it.each([
+        ["a member of staff", { username: "alice", isOwner: false, orgMode: true }, "alice"],
+        ["nobody signed in", null, null],
+      ])("%s has none, and the box is not even asked (TASK-4077)", async (_who, who, chatUser) => {
+        viewer = who;
+        render(chat(chatUser));
+        await waitFor(() => expect(composer()).not.toBeDisabled());
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+        expect(screen.queryByTestId("chat-call")).toBeNull();
+        expect(askedFor).toEqual([]);
+      });
+    });
+
+    it("the Call button stands right after the microphone", async () => {
+      render(<ChatPopup isOpen onClose={() => {}} />);
+      const button = await screen.findByTestId("chat-call");
+      expect(button.previousElementSibling).toBe(await screen.findByTestId("voice-record"));
+      expect(screen.getAllByTestId("chat-call")).toHaveLength(1);
+    });
 
     it.each(["recording", "waiting for the browser's permission"])("pressing Call throws away a composer capture that is %s, and uploads nothing", async (state) => {
       let allow = () => {};

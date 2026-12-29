@@ -130,6 +130,12 @@ describe("a member of staff's turn", () => {
 // the core refuses it as a chat message from a socket without operator.admin.
 // The relay runs it as the reset of their OWN agent's session; what the staff
 // policy refuses stays refused, before any reset.
+it("a member of staff has no voice calls, on their own agent either (TASK-4077)", () => {
+  for (const method of ["talk.client.create", "talk.client.transcript", "talk.client.close"]) {
+    expect(refused(relay.filterClientFrame(member(), { type: "req", id: "t", method, params: { sessionKey: MAIN, voiceSessionId: "vs-1" } }))).toMatch(/not available/);
+  }
+});
+
 describe("a member of staff's typed /new", () => {
   it.each([MAIN, TAB])("is run as a reset of their own session on their own agent (%s)", (sessionKey) => {
     const out = relay.filterClientFrame(member(), send(" /new ", { sessionKey, deliver: true, toolBindings: [{ tool: "exec" }] }));

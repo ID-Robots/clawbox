@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import ClawKeepApp from "@/components/ClawKeepApp";
 import { I18nProvider } from "@/lib/i18n";
 
@@ -11,8 +11,8 @@ import { I18nProvider } from "@/lib/i18n";
  */
 
 const HOUR = 60 * 60 * 1000;
-const PAUSED_COPY = "Paused while the ClawKeep account is full — it switches back on by itself once backups can run again.";
-const OFF_COPY = "Off — back up only when you click Back up now.";
+const PAUSED_COPY = "Paused while your space is full. It starts again by itself once there is room.";
+const OFF_COPY = "Off. A copy is made only when you press “Back up now”.";
 
 const SCHEDULE = { enabled: false, frequency: "daily", timeOfDay: "02:00", weekday: 0, retentionKeepLast: 10 };
 
@@ -60,6 +60,7 @@ function installFetch() {
  *  before that it renders catalogue keys. */
 async function scheduleSummary(): Promise<HTMLElement> {
   render(<I18nProvider><ClawKeepApp /></I18nProvider>);
+  fireEvent.click(await screen.findByTestId("clawkeep-nav-when", {}, { timeout: 5000 }));
   const summary = await screen.findByTestId("clawkeep-schedule-summary", {}, { timeout: 5000 });
   await waitFor(() => expect(summary.textContent).not.toMatch(/^clawkeep\./), { timeout: 5000 });
   return summary;
@@ -104,8 +105,29 @@ describe("the ClawKeep schedule card during a quota pause", () => {
     const summary = await scheduleSummary();
     expect(summary.textContent).toBe(PAUSED_COPY);
 
-    fireEvent.click(screen.getByRole("checkbox", { name: "Auto-backup" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Back up by itself" }));
 
-    await waitFor(() => expect(screen.getByTestId("clawkeep-schedule-summary").textContent).toMatch(/^Next run/));
+    await waitFor(() => expect(screen.getByTestId("clawkeep-schedule-summary").textContent).toMatch(/^Next one/));
+  });
+
+  it("keeps the schedule that was just saved when an older look answers after it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      status = { ...BASE_STATUS, scheduleQuotaHoldSinceMs: 0 };
+      const summary = await scheduleSummary();
+      const real = globalThis.fetch;
+      let late: (() => void) | undefined;
+      vi.stubGlobal("fetch", vi.fn((input: unknown, init?: RequestInit) => (
+        String(input) === "/setup-api/clawkeep" && !late
+          ? new Promise((done) => { late = () => done({ ok: true, status: 200, json: async () => ({ ...BASE_STATUS, scheduleQuotaHoldSinceMs: 0 }) }); })
+          : real(input as string, init))));
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_500); });
+      expect(late).toBeDefined();
+      saveAnswer = { schedule: { ...SCHEDULE, enabled: true }, nextRunAtMs: Date.now() + HOUR, scheduleArmedAtMs: Date.now(), scheduleQuotaHoldSinceMs: 0 };
+      fireEvent.click(screen.getAllByRole("switch")[0]);
+      await waitFor(() => expect(summary.textContent).toMatch(/Next one in/));
+      await act(async () => { late!(); await vi.advanceTimersByTimeAsync(5); });
+      expect(summary.textContent).toMatch(/Next one in/);
+    } finally { vi.useRealTimers(); }
   });
 });

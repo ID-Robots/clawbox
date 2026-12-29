@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  CallAbout,
   CallCrab,
   CallCrabButton,
   CallMotion,
@@ -112,7 +113,7 @@ function Card({ call, name }: CallViewProps) {
   const shell: React.CSSProperties = {
     position: "fixed", zIndex: DESKTOP_LAYERS.overlay, ...place,
     color: "#fff", border: "1px solid rgba(255,255,255,0.14)", boxShadow: "0 18px 50px rgba(0,0,0,0.5)",
-    background: "radial-gradient(120% 130% at 0% 0%, rgba(234,88,12,0.38), rgba(234,88,12,0) 60%), radial-gradient(120% 130% at 100% 100%, rgba(20,184,166,0.28), rgba(20,184,166,0) 60%), #172030",
+    background: "radial-gradient(120% 130% at 0% 0%, rgba(234,88,12,0.38), rgba(234,88,12,0) 60%), radial-gradient(120% 130% at 100% 100%, rgba(20,184,166,0.28), rgba(20,184,166,0) 60%), var(--q-call, #172030)",
     cursor: "grab", touchAction: "none", userSelect: "none",
   };
   const mute = (size: number, icon: number) => (
@@ -170,6 +171,7 @@ function Card({ call, name }: CallViewProps) {
       {errorText && !live && (
         <p role="alert" data-testid="call-error" style={{ margin: "12px 0 0", fontSize: 13.5, lineHeight: 1.5 }}>{errorText}</p>
       )}
+      {live && <CallAbout call={call} style={{ marginTop: 12, fontSize: 13.5 }} />}
       {live && !call.fullDuplex && state.phase !== "connecting" && (
         <p data-testid="call-slow-mode" style={{ margin: "12px 0 0", fontSize: 12.5, lineHeight: 1.45, color: "rgba(255,255,255,0.75)" }}>
           {tr("call.slowMode", "Simple call: a little slower. Tap the crab to interrupt.")}

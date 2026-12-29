@@ -283,8 +283,7 @@ test("(c) the owner sketches a UI element and hands it to Create, which holds it
   await win.getByTestId("clawdle-app-idea").click();
   const planner = page.getByTestId("chrome-window-coding-planner");
   await expect(planner).toBeVisible();
-  await expect(planner.getByTestId("coding-agent-planner-image")).toHaveCount(1);
-  await expect(planner.getByTestId("coding-agent-new-what")).toHaveValue(/\[image 1\]/);
+  await expect(planner.getByTestId("coding-agent-new-what").getByTestId("coding-agent-planner-image")).toHaveCount(1);
   // The picture it holds is the canvas as the server draws it.
   const snapshot = clawdle.snapshots.at(-1)!;
   expect(snapshot.objects).toBe(2);

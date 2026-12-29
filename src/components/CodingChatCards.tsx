@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { useCodingAgentActivity, type CodingAgentActivity, type TeamActivity } from "@/lib/use-coding-agent-activity";
@@ -22,8 +23,17 @@ import { useClawdleChatCards, type ClawdleChatCardsState } from "@/lib/clawdle/u
 import ClawdleChatCard from "./ClawdleChatCard";
 import CodingAgentActivityPill, { type CodingAgentCardLabels } from "./CodingAgentActivityPill";
 import CodingTeamActivityCard, { type CodingTeamCardLabels } from "./CodingTeamActivityCard";
-import NewAppWizardCard, { DEFAULT_MAX_TASK_CHARS } from "./NewAppWizardCard";
 import PopoutWindow from "./PopoutWindow";
+
+/** With the planner's window, not with the desktop: its text field brings an editor along (coding/PlanField.tsx). */
+const NewAppWizardCard = dynamic(() => import("./NewAppWizardCard"), {
+  ssr: false,
+  loading: () => (
+    <div className="h-full flex items-center justify-center opacity-40" aria-busy="true">
+      <span className="material-symbols-rounded animate-spin" style={{ fontSize: 28 }}>progress_activity</span>
+    </div>
+  ),
+});
 
 /**
  * The chat's coding cards — ONE host for the mascot popup (ChatPopup) and the
@@ -612,16 +622,8 @@ export function NewAppToggleButton({ card }: { card: NewAppCardState }) {
       aria-label={t("codingAgent.createNewProject")}
       aria-pressed={on}
       data-testid="chat-new-app-toggle"
-      style={{
-        width: 36, height: 36, borderRadius: 10, border: "none",
-        background: on ? "rgba(249,115,22,0.2)" : "rgba(255,255,255,0.06)",
-        color: on ? "#f97316" : "rgba(255,255,255,0.4)",
-        cursor: "pointer",
-        display: "flex", alignItems: "center", justifyContent: "center",
-        flexShrink: 0, transition: "all 0.15s",
-      }}
-      onMouseEnter={(e) => { e.currentTarget.style.background = "rgba(249,115,22,0.15)"; e.currentTarget.style.color = "#f97316"; }}
-      onMouseLeave={(e) => { e.currentTarget.style.background = on ? "rgba(249,115,22,0.2)" : "rgba(255,255,255,0.06)"; e.currentTarget.style.color = on ? "#f97316" : "rgba(255,255,255,0.4)"; }}
+      className="chat-tool"
+      style={on ? { background: "var(--chat-accent-tint)", color: "var(--chat-accent-ink)" } : undefined}
     >
       <span className="material-symbols-rounded" style={{ fontSize: 22 }}>add</span>
     </button>
@@ -644,8 +646,8 @@ export function NewAppCardSlot({ card }: { card: NewAppCardState }) {
     <PopoutWindow
       title={t("codingAgent.planner.windowTitle")}
       appId="coding-planner"
-      defaultWidth={1040}
-      defaultHeight={720}
+      defaultWidth={760}
+      defaultHeight={640}
       onClose={card.close}
     >
       <div data-testid="chat-new-app" className="h-full">
@@ -654,7 +656,7 @@ export function NewAppCardSlot({ card }: { card: NewAppCardState }) {
           initialProject={card.options.project}
           initialTeam={card.options.team}
           attachCanvas={card.options.canvas}
-          maxTaskChars={card.maxChars ?? DEFAULT_MAX_TASK_CHARS}
+          maxTaskChars={card.maxChars ?? undefined}
           onClose={card.close}
         />
       </div>

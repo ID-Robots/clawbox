@@ -62,14 +62,18 @@ describe("the time-of-day validator", () => {
     expect(all[0]).toBe("/^([01]\\d|2[0-3]):[0-5]\\d$/");
   });
 
-  it("is imported by both client components rather than copied into them", async () => {
+  it("is imported by the client component both the app and the setup use, rather than copied into it", async () => {
     const fs = await import("fs/promises");
     const path = await import("path");
-    for (const file of ["src/components/MemoryShardApp.tsx", "src/components/MemoryShardWizard.tsx"]) {
+    for (const file of ["src/components/memory-shard/Timetable.tsx"]) {
       const src = await fs.readFile(path.join(process.cwd(), file), "utf8");
       expect(src, `${file} must import TIME_OF_DAY from memory-shard-state`).toMatch(/import \{[^}]*\bTIME_OF_DAY\b[^}]*\} from "@\/lib\/memory-shard-state"/);
       const code = src.replace(/\/\*[\s\S]*?\*\//g, "").split("\n").map(line => (line.trimStart().startsWith("//") ? "" : line)).join("\n");
       expect([...code.matchAll(/\/\^[^/\n]*:[^/\n]*\$\//g)], `${file} carries its own copy of the validator`).toHaveLength(0);
+    }
+    // One set of hours for the two places that ask for them.
+    for (const file of ["src/components/memory-shard/Home.tsx", "src/components/MemoryShardWizard.tsx"]) {
+      expect(await fs.readFile(path.join(process.cwd(), file), "utf8")).toMatch(/from "\.\/(memory-shard\/)?Timetable"/);
     }
   });
 });

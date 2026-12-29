@@ -167,6 +167,13 @@ describe("sanitizeErrorMessage — handles added for TASK-440", () => {
   });
 });
 
+describe("describeChatFailure, a text that already says Error:", () => {
+  it("says it once", () => {
+    expect(describeChatFailure("Error: The request was not taken")).toBe("Error: The request was not taken");
+    expect(describeChatFailure("Error: Error: The request was not taken")).toBe("Error: The request was not taken");
+  });
+});
+
 describe("describeChatFailure — a refused ClawBox AI credential", () => {
   // TASK-419. The whole customer-visible failure in one line: the box showed a
   // healthy paid badge and then answered a message with
@@ -183,7 +190,7 @@ describe("describeChatFailure — a refused ClawBox AI credential", () => {
     ]) {
       const text = describeChatFailure(raw);
       expect(text).toMatch(/Settings/);
-      expect(text).toMatch(/Providers/);
+      expect(text).toMatch(/Settings, under AI/);
       expect(text).not.toContain("403");
       expect(text).not.toContain("401");
       expect(text).not.toMatch(/openclaw/i);
@@ -235,10 +242,10 @@ describe("describeChatFailure — a provider this box has no sign-in for", () =>
   const GENERIC = "That message did not go through. Send it again — the details stayed in this box's log.";
   const NAMED = (provider: string) =>
     `That message did not go through — this box has no working sign-in for ${provider}, the provider this chat is set to.`
-    + ` Connect ${provider} again in Settings, under Providers, or pick another model in the header, then send it again.`;
+    + ` Connect ${provider} again in Settings, under AI, or pick another model in the header, then send it again.`;
   const UNNAMED =
     "That message did not go through — this box has no working sign-in for the provider this chat is set to."
-    + " Connect it again in Settings, under Providers, or pick another model in the header, then send it again.";
+    + " Connect it again in Settings, under AI, or pick another model in the header, then send it again.";
 
   it("says what is wrong and where to fix it, for every shape the failure arrives in", () => {
     for (const raw of [RAW, FRAME1, FRAME2]) {
@@ -252,7 +259,7 @@ describe("describeChatFailure — a provider this box has no sign-in for", () =>
       const text = shown[0];
       expect(text).toBe(NAMED("Anthropic"));
       expect(text).toMatch(/Settings/);
-      expect(text).toMatch(/Providers/);
+      expect(text).toMatch(/Settings, under AI/);
       expect(text).toMatch(/header/);
       expect(leaks(text)).toBe(false);
       expect(text).not.toMatch(/openclaw|sqlite|paste-api-key|missing-provider-auth|agentDir/i);
@@ -304,7 +311,7 @@ describe("describeChatFailure — a provider this box has no sign-in for", () =>
   });
 
   it("leaves a sign-in the provider really refused on its own sentence", () => {
-    const refused = "That message did not go through — the AI provider is not accepting this box's sign-in any more. Reconnect it in Settings, under Providers, and send it again.";
+    const refused = "That message did not go through — the AI provider is not accepting this box's sign-in any more. Reconnect it in Settings, under AI, and send it again.";
     expect(describeChatFailure("HTTP 401: invalid_api_key", { reason: "auth", provider: "anthropic" })).toBe(refused);
     expect(describeChatFailure("The agent run failed before producing a reply.", { reason: "auth", provider: "anthropic" })).toBe(refused);
   });
@@ -318,7 +325,7 @@ describe("describeChatFailure — a provider this box has no sign-in for", () =>
     });
     expect(note).toBe(
       "This reply came from deepseek-v4-flash, not claude-opus-5-5: this box has no working sign-in for Anthropic."
-      + " Connect Anthropic again in Settings, under Providers, to get claude-opus-5-5 back.",
+      + " Connect Anthropic again in Settings, under AI, to get claude-opus-5-5 back.",
     );
     expect(note).not.toMatch(/did not accept/);
     expect(leaks(note ?? "")).toBe(false);
@@ -451,7 +458,7 @@ describe("describeChatFailure — a spent ClawBox AI allowance", () => {
     const shown = describeChatFailure(envelope("weekly_limit_exceeded", "Weekly token allowance used up."), undefined, { t: en, locale: "en", timeZone: "UTC" });
     expect(shown).toContain("this week's ClawBox AI chat allowance is used up");
     expect(shown).toContain("It frees up at 10:30.");
-    expect(shown).toContain("Settings, under Providers");
+    expect(shown).toContain("Settings, under AI");
     // Not the generic throttling sentence it would otherwise fall to.
     expect(shown).not.toContain("rate-limiting");
   });
@@ -660,7 +667,7 @@ describe("describeChatFailure — a spent weekly or 5-hour limit of a provider a
     [`429 {"error":{"type":"usage_limit_reached","message":"The usage limit has been reached","resets_at":${Date.parse("2026-12-25T11:00:00Z") / 1000}}}`, gpt, "gpt-5.5 has reached its usage limit with OpenAI. It frees up at 11:00."],
   ])("names the model and the reset time: %s", (raw, context, says) => {
     expect(describeChatFailure(raw, context, words))
-      .toBe(`That message did not go through — ${says} To carry on now, pick another model in the chat header, or another provider in Settings, under Providers.`);
+      .toBe(`That message did not go through — ${says} To carry on now, pick another model in the chat header, or another provider in Settings, under AI.`);
   });
 
   it("reads the provider's words off the detail when the gateway says only 'short break'", () => {
@@ -670,7 +677,7 @@ describe("describeChatFailure — a spent weekly or 5-hour limit of a provider a
 
   it("leaves out a reset that has already passed", () => {
     expect(describeChatFailure('429 {"error":{"type":"usage_limit_reached","resets_at":1700000000}}', gpt, words))
-      .toBe("That message did not go through — gpt-5.5 has reached its usage limit with OpenAI. To carry on now, pick another model in the chat header, or another provider in Settings, under Providers.");
+      .toBe("That message did not go through — gpt-5.5 has reached its usage limit with OpenAI. To carry on now, pick another model in the chat header, or another provider in Settings, under AI.");
   });
 
   it("keeps a per-minute throttle on the ordinary sentence", () => {
@@ -770,7 +777,7 @@ describe("a model that needs a newer Codex (TASK-3485)", () => {
   it("points at a ClawBox update, never at npm", () => {
     const text = describeChatFailure(CORE);
     expect(text).toBe(
-      "That message did not go through — gpt-6.3-astra needs a newer Codex than this box runs. A ClawBox update brings it: update the box in Settings, under System Update, then send it again. Or pick another model in the header.",
+      "That message did not go through — gpt-6.3-astra needs a newer Codex than this box runs. A ClawBox update brings it: update the box in Settings, under Updates, then send it again. Or pick another model in the header.",
     );
     expect(text).not.toMatch(/npm|@openai\/codex|restart the Gateway|0\.174\.0/);
   });
@@ -782,7 +789,7 @@ describe("a model that needs a newer Codex (TASK-3485)", () => {
       describeChatFailure(`All models failed (2): openai/gpt-6.3-astra: ${CORE} | deepseek/deepseek-v4-flash: rate limit reached`),
     ]) {
       expect(shown).toMatch(/^That message did not go through — gpt-6\.3-astra needs a newer Codex/);
-      expect(shown).toMatch(/Settings, under System Update/);
+      expect(shown).toMatch(/Settings, under Updates/);
       expect(shown).not.toContain("npm");
     }
   });
@@ -797,7 +804,7 @@ describe("a model that needs a newer Codex (TASK-3485)", () => {
       const text = describeChatFailure(`${label} needs a newer Codex than 0.174.0`);
       expect(text).not.toContain(label);
       expect(text).toBe(
-        "That message did not go through — the current model needs a newer Codex than this box runs. A ClawBox update brings it: update the box in Settings, under System Update, then send it again. Or pick another model in the header.",
+        "That message did not go through — the current model needs a newer Codex than this box runs. A ClawBox update brings it: update the box in Settings, under Updates, then send it again. Or pick another model in the header.",
       );
     }
   });
@@ -822,7 +829,7 @@ describe("a model that needs a newer Codex (TASK-3485)", () => {
       detail: CORE,
     });
     expect(shown).toBe(
-      "This reply came from deepseek-v4-flash, not gpt-6.3-astra: gpt-6.3-astra needs a newer Codex than this box runs. A ClawBox update brings it: update the box in Settings, under System Update, to get gpt-6.3-astra back.",
+      "This reply came from deepseek-v4-flash, not gpt-6.3-astra: gpt-6.3-astra needs a newer Codex than this box runs. A ClawBox update brings it: update the box in Settings, under Updates, to get gpt-6.3-astra back.",
     );
   });
 });
@@ -839,7 +846,7 @@ describe("a box too short of memory to start a CLI live session (TASK-3583)", ()
     ]) {
       expect(shown).toMatch(/^That message did not go through — this box is short of free memory/);
       expect(shown).toContain("local AI model");
-      expect(shown).toContain("Settings → Local AI");
+      expect(shown).toContain("Settings → AI → AI on this box");
       expect(shown).not.toMatch(/having trouble|Nothing is broken|Anthropic|OpenAI/);
     }
   });
@@ -861,7 +868,7 @@ describe("a box too short of memory to start a CLI live session (TASK-3583)", ()
   it("explains a fallback reply the same way", () => {
     const shown = describeFallbackReply({ reason: "overloaded", provider: "anthropic", model: "anthropic/claude-opus-5", detail: CORE, servedModel: "deepseek/deepseek-v4-flash" });
     expect(shown).toMatch(/^This reply came from deepseek-v4-flash, not claude-opus-5: this box was short of free memory/);
-    expect(shown).toContain("Settings → Local AI");
+    expect(shown).toContain("Settings → AI → AI on this box");
     expect(shown).not.toContain("comes back on its own");
   });
 });

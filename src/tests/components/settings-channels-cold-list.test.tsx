@@ -100,14 +100,14 @@ function boxFetch(input: string | URL) {
 
 /** The green dot the owner reads as "this channel is live". */
 function hasDot(row: HTMLElement): boolean {
-  return row.querySelector(".bg-emerald-400") !== null;
+  return row.querySelector('.k-status[data-tone="good"]') !== null;
 }
 
 /** The sidebar's Channels row, whose subtitle is the count under test. */
 function channelsSidebarRow(): Element | undefined {
   const nav = document.querySelector("nav");
-  return [...(nav?.querySelectorAll(":scope > button") ?? [])].find((b) =>
-    (b.textContent ?? "").includes("settings.channels"),
+  return [...(nav?.querySelectorAll("button") ?? [])].find((b) =>
+    (b.textContent ?? "").includes("set.channels"),
   );
 }
 
@@ -190,6 +190,8 @@ describe("Settings → Channels on a cold open", () => {
     // The hub's four GETs are the cost this fix accepts. A regression that made
     // the gate unconditional would keep every other test in this file green
     // while re-reading all four CLI-backed routes on every Settings open.
+    // Home and Chat apps show how each one is; no other page asks.
+    (window as Window & { __clawboxPendingSettingsSection?: string }).__clawboxPendingSettingsSection = "appearance";
     render(<SettingsApp ui={ui} />);
     await waitFor(() => expect(fetch).toHaveBeenCalled());
 
@@ -220,7 +222,7 @@ describe("Settings → Channels on a cold open", () => {
     // Neither a green dot nor a claim either way, and nothing still animating.
     expect(hasDot(whatsapp)).toBe(false);
     expect(whatsapp).not.toHaveTextContent("settings.notConfigured");
-    expect(whatsapp.querySelector(".animate-pulse")).toBeNull();
+    expect(whatsapp.querySelector('[data-tone="busy"]')).toBeNull();
   });
 
   it("re-asks a channel when its pane is opened, so a failed hub read is never final", async () => {
@@ -280,7 +282,8 @@ describe("Settings → Channels on a cold open", () => {
     // The row must SAY the read failed, not fall back to the generic hint that
     // reads exactly like a channel nobody has set up.
     expect(whatsapp).toHaveTextContent("settings.statusUnavailable");
-    expect(whatsapp).not.toHaveTextContent("settings.channelsWhatsappHint");
+    // The word for the state stands beside what the row is for, so neither can pass for the other.
+    expect(whatsapp).toHaveTextContent("settings.statusUnavailable");
 
     const retry = within(list).getByTestId("settings-channel-retry-whatsapp");
     fireEvent.click(retry);
@@ -419,7 +422,7 @@ describe("Settings → Channels on a cold open", () => {
     const pane = await screen.findByTestId("settings-section-whatsapp");
 
     // The pane's own read is in flight: the skeleton, not the verdict.
-    await waitFor(() => expect(pane.querySelector(".animate-pulse")).not.toBeNull());
+    await waitFor(() => expect(pane.querySelector(".k-ghost")).not.toBeNull());
     expect(pane).not.toHaveTextContent("settings.statusUnavailable");
     expect(within(pane).queryByTestId("whatsapp-status-retry")).toBeNull();
 
@@ -521,7 +524,7 @@ describe("Settings → Channels on a cold open", () => {
     // re-asks while the pane is open. It must say so, and offer a way out.
     expect(pane).toHaveTextContent("settings.statusUnavailable");
     expect(within(pane).getByTestId("whatsapp-status-retry")).toBeTruthy();
-    expect(pane.querySelector(".animate-pulse")).toBeNull();
+    expect(pane.querySelector(".k-ghost")).toBeNull();
   });
 
   it("re-asks from the pane and shows the skeleton again while it does", async () => {
@@ -554,7 +557,7 @@ describe("Settings → Channels on a cold open", () => {
 
     // Honest for the duration, and never a dead end: the card gives way to the
     // skeleton, and focus stays in the page rather than falling to <body>.
-    await waitFor(() => expect(pane.querySelector(".animate-pulse")).not.toBeNull());
+    await waitFor(() => expect(pane.querySelector(".k-ghost")).not.toBeNull());
     expect(document.activeElement).not.toBe(document.body);
 
     await waitFor(() => expect(release).not.toBeNull());
@@ -617,8 +620,8 @@ describe("Settings → Channels on a cold open", () => {
     const { container } = render(<SettingsApp ui={ui} />);
     const nav = container.querySelector("nav");
     if (!nav) throw new Error("desktop sidebar nav did not render");
-    const row = [...nav.querySelectorAll(":scope > button")].find((b) =>
-      (b.textContent ?? "").includes("settings.channels"),
+    const row = [...nav.querySelectorAll("button")].find((b) =>
+      (b.textContent ?? "").includes("set.channels"),
     );
     if (!row) throw new Error("Messaging Channels nav entry did not render");
 

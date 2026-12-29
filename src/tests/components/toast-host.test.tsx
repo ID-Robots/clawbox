@@ -8,7 +8,6 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
-import Screensaver from "@/components/Screensaver";
 import ToastHost, { TOAST_EVENT } from "@/components/ToastHost";
 import { OPEN_APP_EVENT, OPEN_SETTINGS_SECTION_EVENT } from "@/lib/ui-events";
 import { NOTICE_AUTO_HIDE_MS } from "@/lib/use-auto-hide";
@@ -113,13 +112,13 @@ describe("ToastHost — a notice that can be acted on", () => {
   it("says where the click goes on the bubble itself, and nothing extra on a plain notice", () => {
     render(<ToastHost />);
     dispatch({ message: "plain notice" });
-    dispatch({ message: "⚠️ Scheduled job “Backup” failed.", action: { open: "settings", section: "harness" } });
+    dispatch({ message: "⚠️ Scheduled job “Backup” failed.", action: { open: "settings", section: "harness", focus: "jobAlerts" } });
     const labels = screen.getAllByTestId("toast-action-label");
     expect(labels).toHaveLength(1);
-    expect(labels[0].textContent).toContain("Open Settings → Harness");
+    expect(labels[0].textContent).toContain("Open Settings → What it does by itself");
     // Already the end of the button's name; said twice it would be read twice.
     expect(labels[0].getAttribute("aria-hidden")).toBe("true");
-    expect(screen.getByRole("button", { name: "⚠️ Scheduled job “Backup” failed. — Open Settings → Harness" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "⚠️ Scheduled job “Backup” failed. — Open Settings → What it does by itself" })).toBeInTheDocument();
   });
 
   it("opens Settings on the email section when the body is clicked, and takes the toast away", () => {
@@ -165,7 +164,7 @@ describe("ToastHost — a notice that can be acted on", () => {
         action: { open: "settings", section: "ai", focus: "anthropicAccounts" },
       });
 
-      act(() => { fireEvent.click(screen.getByRole("button", { name: /— Open Settings → Providers$/ })); });
+      act(() => { fireEvent.click(screen.getByRole("button", { name: /— Open Settings → AI$/ })); });
 
       // Both ways, like the section: the event for a Settings window that is
       // up, the handoff for one that is not open yet.
@@ -355,25 +354,6 @@ describe("ToastHost's cloud budget notice", () => {
     } finally {
       visibility.mockRestore();
     }
-  });
-
-  it("waits, unacknowledged, while the screensaver covers the desktop, and is shown once that is closed", async () => {
-    vi.useFakeTimers();
-    answer = { status: 200, notice: null };
-    render(<><ToastHost budgetNotice /><Screensaver appId="solar-system" url="/apps/solar-system/" name="Solar System" minutes={1} /></>);
-    await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
-    expect(screen.getByTestId("screensaver")).toBeInTheDocument();
-    answer = { status: 200, notice: NOTICE };
-    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
-    expect(screen.queryByText(NOTICE.message)).toBeNull();
-    expect(posts()).toHaveLength(0);
-    // The owner is back: the next ask shows it and acknowledges it.
-    act(() => { fireEvent.keyDown(document.body, { key: "a" }); });
-    expect(screen.queryByTestId("screensaver")).toBeNull();
-    await act(async () => { await vi.advanceTimersByTimeAsync(59_200); });
-    expect(screen.getByText(NOTICE.message)).toBeInTheDocument();
-    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
-    expect(posts()).toHaveLength(1);
   });
 
   it.each([

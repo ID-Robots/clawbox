@@ -275,13 +275,17 @@ export async function loadSpokenHistory(
   // the old file's lines.
   const agentMatch = /^agent:([A-Za-z0-9_-]+):/.exec(sessionKey);
   const agentId = agentMatch?.[1] ?? "main";
-  const fromStore = readTranscriptRaw(sessionKey, agentId, maxTailBytes, path.join(home, "agents"));
+  const cacheScope = [home, sessionKey, maxTailBytes, ""].join("\u0000");
+  // Asked before the transcript is read: the chat calls this on every history
+  // read, and an unchanged one must not cost another pass over 8 MiB.
+  const cached = cachedHistory?.key.startsWith(cacheScope) ? cachedHistory : null;
+  const fromStore = readTranscriptRaw(sessionKey, agentId, maxTailBytes, path.join(home, "agents"), cached?.key.slice(cacheScope.length));
   let raw: string;
   let cacheKey: string;
   if (fromStore) {
+    if (fromStore.raw === null) return cloneHistory(cached?.items ?? []);
     raw = fromStore.raw.length > maxTailBytes ? fromStore.raw.slice(-maxTailBytes) : fromStore.raw;
-    cacheKey = [home, sessionKey, maxTailBytes, fromStore.identity].join("\u0000");
-    if (cachedHistory?.key === cacheKey) return cloneHistory(cachedHistory.items);
+    cacheKey = cacheScope + fromStore.identity;
   } else {
     const transcriptHandle = await resolveTranscript(sessionKey, home);
     if (!transcriptHandle) return [];

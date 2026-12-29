@@ -270,7 +270,7 @@ export async function resolveSignOutTarget(
       ok: false,
       kind: "unknown_provider",
       error: isLocalProviderRow(row)
-        ? "An on-device model has no sign-in: turn it off in Settings → Local AI."
+        ? "An on-device model has no sign-in: turn it off in Settings → AI → AI on this box."
         : "There is no such provider to sign out of.",
     };
   }

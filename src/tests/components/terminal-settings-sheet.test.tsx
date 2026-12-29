@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import TerminalTabs from "@/components/TerminalTabs";
+import { writeTheme } from "@/lib/theme";
 import { WindowChromeContext, type WindowChrome } from "@/lib/window-chrome";
 import {
   DEFAULT_TERMINAL_SETTINGS,
@@ -124,6 +125,25 @@ describe("the settings gear", () => {
 });
 
 describe("the settings sheet", () => {
+  it("leaves the saved starting folder alone when it is closed before that folder was even read", async () => {
+    const real = globalThis.fetch;
+    let answer = () => {};
+    const gate = new Promise<void>((done) => { answer = done; });
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST" || !url.startsWith("/setup-api/preferences")) return real(url, init);
+      await gate;
+      return new Response(JSON.stringify({ [TERMINAL_SETTINGS_KEY]: { ...DEFAULT_TERMINAL_SETTINGS, cwd: "/work" } }));
+    }));
+    render(<TerminalTabs />);
+    fireEvent.click(await screen.findByTestId("terminal-settings-button"));
+    expect(screen.getByTestId("terminal-cwd")).toHaveValue("");
+    await act(async () => { answer(); });
+    await waitFor(() => expect(getTerminalSettings().cwd).toBe("/work"));
+    expect(screen.getByTestId("terminal-cwd")).toHaveValue("/work");
+    fireEvent.keyDown(screen.getByTestId("terminal-settings-sheet"), { key: "Escape" });
+    expect(getTerminalSettings().cwd).toBe("/work");
+  });
+
   it("offers the six themes with ClawBox dark chosen, and the bundled faces with the system one", async () => {
     render(<TerminalTabs />);
     await waitFor(() => expect(terms.length).toBe(1));
@@ -136,6 +156,26 @@ describe("the settings sheet", () => {
       expect(screen.getByTestId(`terminal-font-${id}`)).toBeInTheDocument();
     }
     expect(screen.getByTestId("terminal-font-system")).toHaveTextContent("System monospace");
+  });
+
+  it("an open terminal goes light with the desktop and back, until a theme is picked", async () => {
+    render(<TerminalTabs />);
+    await waitFor(() => expect(terms.length).toBe(1));
+    const ground = () => (terms[0].options.theme as { background: string }).background;
+    const dark = ground();
+    act(() => writeTheme("light"));
+    expect(ground()).toBe("#fafbfc");
+    expect(screen.getByTestId("terminal-tabs")).toHaveAttribute("data-terminal-tone", "light");
+    fireEvent.click(screen.getByTestId("terminal-settings-button"));
+    expect(screen.getByTestId("terminal-theme-clawbox-light")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("terminal-settings-reset")).toBeDisabled();
+    act(() => writeTheme("dark"));
+    expect(ground()).toBe(dark);
+    fireEvent.click(screen.getByTestId("terminal-theme-nord"));
+    act(() => writeTheme("light"));
+    expect(ground()).toBe("#2e3440");
+    act(() => writeTheme("dark"));
+    expect(terms).toHaveLength(1);
   });
 
   it("applies a theme and a font size to the open terminal at once, and turns the window's chrome light", async () => {

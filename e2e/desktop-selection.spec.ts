@@ -35,6 +35,6 @@ test("desktop background context menu can launch the terminal", async ({ page })
   // Scope "Terminal" to the context menu — it also appears as a shelf control.
   const menu = page.getByTestId("desktop-context-menu");
   await expect(menu).toBeVisible();
-  await menu.getByRole("button", { name: "Terminal" }).click();
+  await menu.getByRole("menuitem", { name: "Terminal" }).click();
   await expect(page.getByTestId("chrome-window-terminal")).toBeVisible();
 });

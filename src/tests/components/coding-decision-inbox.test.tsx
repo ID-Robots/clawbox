@@ -125,7 +125,7 @@ describe("the decision inbox", () => {
     const onOpenProject = vi.fn();
     render(<CodingDecisionInbox decisions={[entry()]} onOpenRun={onOpenRun} onOpenProject={onOpenProject} />);
     expect(screen.getByTestId("coding-decision-ask")).toHaveTextContent(
-      "Pull request #12 of run run-k3x9q2ab is green and nothing on it is unresolved. Merge it now?",
+      translations.en["codingAgent.decisions.reason.reviewClean"].replace("{prNumber}", "12").replace("{run}", "run-k3x9q2ab"),
     );
     expect(screen.getByTestId("coding-decision-unblocks")).toHaveTextContent(translations.en["codingAgent.decisions.unblocks.reviewClean"]);
     fireEvent.click(screen.getByTestId("coding-decision-open-run"));
@@ -169,7 +169,7 @@ describe("the decision inbox", () => {
     const words = screen.getByTestId("coding-decision-agent-words");
     expect(words).toHaveTextContent(translations.en["codingAgent.decisions.agentWords"]);
     expect(words).toHaveTextContent("Should the dark mode follow the system setting?");
-    expect(screen.getByText("Run run-k3x9q2ab asks you:")).toBeInTheDocument();
+    expect(screen.getByText("Task run-k3x9q2ab asks you:")).toBeInTheDocument();
     // Never worded as the box's own sentence.
     expect(screen.queryByTestId("coding-decision-ask")).toBeNull();
 
@@ -240,6 +240,24 @@ describe("the decision inbox", () => {
     rerender(<CodingDecisionInbox decisions={[reopened]} />);
     expect(entries()[0]).toHaveAttribute("data-status", "open");
     expect(screen.getByTestId("coding-decision-choice-mergeNow")).not.toBeDisabled();
+  });
+
+  it("opens the answered ones for each new answer, and stays shut when they were shut in between", async () => {
+    const both = [entry(), entry({ id: "dec-aaaa0002", key: "review:run-b", createdAt: NOW - 90_000 })];
+    for (const [at, one] of [[NOW, both[0]], [NOW + 1_000, both[1]]] as const) {
+      answers.push(() => json({ decision: { ...one, status: "closed", closedAt: at, closedReason: "answered", answer: { choiceId: "leave", text: null, by: "owner", via: "app", name: null, at } }, already: false }));
+    }
+    const { rerender } = render(<CodingDecisionInbox decisions={both} />);
+    const answer = async () => { fireEvent.click(screen.getAllByTestId("coding-decision-choice-leave")[0]); };
+    const fold = () => within(screen.getByTestId("coding-decision-closed")).getAllByRole("button")[0];
+    await answer();
+    await waitFor(() => expect(fold()).toHaveAttribute("aria-expanded", "true"));
+    fireEvent.click(fold());
+    rerender(<CodingDecisionInbox decisions={[...both]} />);
+    expect(fold()).toHaveAttribute("aria-expanded", "false");
+    await answer();
+    await waitFor(() => expect(posts).toHaveLength(2));
+    await waitFor(() => expect(fold()).toHaveAttribute("aria-expanded", "true"));
   });
 
   it("marks and brings on screen a handed-off entry that is already closed, as an open one", () => {
@@ -350,7 +368,7 @@ describe("the decision inbox", () => {
     expect(within(desktop).getByTestId("coding-decision-answer")).toHaveTextContent("Answer: Merge now");
     expect(within(desktop).getByTestId("coding-decision-answered-by")).toHaveTextContent("Answered by boxadmin · on the desktop · 3m ago");
     expect(within(telegram).getByTestId("coding-decision-answered-by")).toHaveTextContent("Answered by the owner · in Telegram · 2h ago");
-    expect(within(superseded).getByTestId("coding-decision-superseded")).toHaveTextContent("No longer waiting on you: this decision was overtaken · 3d ago");
+    expect(within(superseded).getByTestId("coding-decision-superseded")).toHaveTextContent("No longer waiting for you: something else settled it · 3d ago");
     // No buttons on a closed entry.
     expect(screen.queryByTestId("coding-decision-choice-mergeNow")).toBeNull();
   });
@@ -405,10 +423,10 @@ describe("the inbox's approval rows", () => {
     // The command whole, line breaks and spacing kept, in monospace.
     const action = within(exec).getByTestId("approval-action");
     expect(action.tagName).toBe("PRE");
-    expect(action.className).toContain("font-mono");
+    expect(action.className).toContain("co-whole");
     expect(action.textContent).toBe("rm -rf ./build &&\n  npm run build   --prod");
     // An e-mail's line is a sentence, not code.
-    expect(within(rows[0]).getByTestId("approval-action").className).not.toContain("font-mono");
+    expect(within(rows[0]).getByTestId("approval-action").className).not.toContain("co-whole");
     // The detail is folded until opened.
     const detail = within(exec).getByTestId("approval-detail");
     expect(detail.tagName).toBe("DETAILS");
@@ -418,6 +436,15 @@ describe("the inbox's approval rows", () => {
     // Coding entries are drawn as they always were, below.
     expect(entries()).toHaveLength(1);
     expect(screen.queryByTestId("coding-decision-none")).toBeNull();
+  });
+
+  it("shows an approval, and a source that could not be read, in the quiet inbox too when no decision is open", () => {
+    const { rerender } = render(<CodingDecisionInbox quiet decisions={[]} approvals={[approval()]} />);
+    expect(screen.getByTestId("approval-row")).toBeInTheDocument();
+    rerender(<CodingDecisionInbox quiet decisions={[]} approvals={[]} approvalsFailed={["email-send"]} />);
+    expect(screen.getByTestId("approvals-read-failed")).toBeInTheDocument();
+    rerender(<CodingDecisionInbox quiet decisions={[]} approvals={[]} />);
+    expect(screen.queryByTestId("coding-decision-inbox")).toBeNull();
   });
 
   it("draws a detail unfolded when an approve covers what it says", () => {
@@ -443,14 +470,14 @@ describe("the inbox's approval rows", () => {
       expect(row).not.toHaveTextContent(translations.en["codingAgent.approvals.wants.exec"]);
       const action = within(row).getByTestId("approval-action");
       expect(action.tagName).not.toBe("PRE");
-      expect(action.className).not.toContain("font-mono");
+      expect(action.className).not.toContain("co-whole");
     }
     expect(within(p).getByTestId("approval-action")).toHaveTextContent("Post to the team channel: Send the weekly summary");
     for (const row of [oc, h]) {
       expect(row).toHaveTextContent(translations.en["codingAgent.approvals.wants.exec"]);
       const action = within(row).getByTestId("approval-action");
       expect(action.tagName).toBe("PRE");
-      expect(action.className).toContain("font-mono");
+      expect(action.className).toContain("co-whole");
     }
   });
 

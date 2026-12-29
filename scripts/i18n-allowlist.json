@@ -10,6 +10,16 @@
     { "key": "ai.plan", "locales": ["es"], "reason": "\"Plan\" is the Spanish word." },
     { "key": "ai.planFeatureFlashModel", "locales": "*", "reason": "DeepSeek V4 Flash is a model name." },
     { "key": "app.chat", "locales": ["de", "es", "it", "nl"], "reason": "\"Chat\" is the everyday loanword in these languages." },
+    { "key": "app.memoryShard", "locales": ["bg"], "reason": "Memory Shard is the name of a ClawBox app." },
+    { "key": "browser.isOpen", "locales": ["nl"], "reason": "\"Open\" is the Dutch word too." },
+    { "key": "ck.details", "locales": ["de", "nl"], "reason": "\"Details\" is the German and Dutch word too." },
+    { "key": "ck.fact.account", "locales": ["it", "nl"], "reason": "\"Account\" is the Italian and Dutch word too." },
+    { "key": "ck.nav.account", "locales": ["it", "nl"], "reason": "\"Account\" is the Italian and Dutch word too." },
+    { "key": "ck.nav.copies", "locales": ["fr"], "reason": "\"Copies\" is the French word too." },
+    { "key": "clawkeep.memory.settings.switchTitle", "locales": ["bg"], "reason": "Memory Shard is the name of a ClawBox app." },
+    { "key": "clawkeep.memory.title", "locales": ["bg"], "reason": "Memory Shard is the name of a ClawBox app." },
+    { "key": "codingAgent.app.quoted", "locales": ["nl", "zh"], "reason": "Only a name in quotation marks, and these are the marks this language uses." },
+    { "key": "codingAgent.app.team", "locales": ["de", "it", "nl", "sv"], "reason": "\"Team\" is the German, Italian, Dutch and Swedish word too." },
     { "key": "desktop.liveActivity.kind.chat", "locales": ["de"], "reason": "\"Chat\" is the everyday German loanword, as for app.chat." },
     { "key": "app.openclaw", "locales": "*", "reason": "OpenClaw is the product name." },
     { "key": "app.skills", "locales": ["de", "nl", "sv"], "reason": "\"Skills\" is the loanword these languages use for agent skills." },
@@ -41,7 +51,7 @@
     { "key": "clawkeep.result.backupOk", "locales": ["it"], "reason": "Italian uses \"Backup\" and \"ok\" as they stand." },
     { "key": "clawkeep.stat.snapshots", "locales": ["de", "nl"], "reason": "\"Snapshots\" is the loanword in German and Dutch." },
     { "key": "cluster.disk", "locales": ["sv"], "reason": "\"Disk\" is the Swedish word." },
-    { "key": "cluster.engine", "locales": ["de", "nl"], "reason": "\"Engine\" is the loanword German and Dutch use for an AI engine, as in Settings → Local AI → External engine." },
+    { "key": "cluster.engine", "locales": ["de", "nl"], "reason": "\"Engine\" is the loanword German and Dutch use for an AI engine, as in Settings → AI → AI on this box → AI on another computer of yours." },
     { "key": "cluster.engineModel", "locales": ["nl"], "reason": "\"Model\" is the Dutch word." },
     { "key": "cluster.engineTokensValue", "locales": "*", "reason": "\"tok/s\" is the unit an inference engine prints its speed in, the same in every language." },
     { "key": "cluster.offline", "locales": ["de", "it", "nl", "sv"], "reason": "\"Offline\" is the everyday loanword in these languages." },
@@ -67,6 +77,12 @@
     { "key": "files.errorPrefix", "locales": ["es"], "reason": "\"Error\" is the Spanish word." },
     { "key": "files.home", "locales": ["it"], "reason": "Italian uses \"Home\" for the home folder." },
     { "key": "files.items", "locales": ["nl"], "reason": "\"item(s)\" is the Dutch form too." },
+    { "key": "files.kind.archive", "locales": ["fr"], "reason": "\"Archive\" is the French word too." },
+    { "key": "files.kind.code", "locales": ["de", "fr", "nl"], "reason": "\"Code\" is the German, French and Dutch word too." },
+    { "key": "files.kind.document", "locales": ["fr", "nl"], "reason": "\"Document\" is the French and Dutch word too." },
+    { "key": "files.kind.file", "locales": ["it"], "reason": "\"File\" is the Italian word." },
+    { "key": "files.kind.text", "locales": ["de", "sv"], "reason": "\"Text\" is the German and Swedish word too." },
+    { "key": "files.kind.video", "locales": ["de", "it", "nl", "sv"], "reason": "\"Video\" is the German, Italian, Dutch and Swedish word too." },
     { "key": "files.name", "locales": ["de"], "reason": "\"Name\" is the German word." },
     { "key": "installed.active", "locales": ["fr"], "reason": "\"Active\" is the French feminine form." },
     { "key": "launcher.groupApps", "locales": ["de", "nl"], "reason": "\"Apps\" is the word German and Dutch use." },
@@ -76,13 +92,14 @@
     { "key": "login.password", "locales": ["it"], "reason": "Italian uses \"Password\"." },
     { "key": "paidGate.featureMemoryShard", "locales": "*", "reason": "Memory Shard is the name of a ClawBox app." },
     { "key": "paidGate.upgradeLink", "locales": ["de"], "reason": "\"Upgrade\" is the loanword in German." },
+    { "key": "primeRadiant.page.file", "locales": ["it"], "reason": "\"File\" is the Italian word." },
     { "key": "progress.telegram", "locales": "*", "reason": "Telegram is a brand name." },
     { "key": "progress.update", "locales": ["de", "nl"], "reason": "\"Update\" is the loanword in German and Dutch." },
     { "key": "progress.wifi", "locales": "*", "reason": "WiFi is a trademark." },
     { "key": "publicLink.password.legend", "locales": ["it"], "reason": "Italian uses \"Password\"." },
     { "key": "browser.picker.sessionTitle", "locales": ["fr", "sv"], "reason": "\"Session\" is the French and Swedish word." },
     { "key": "browser.picker.title", "locales": ["de", "it", "nl"], "reason": "\"Browser\" is the German, Italian and Dutch word." },
-    { "key": "remoteControl.onlineTitle", "locales": ["de", "it", "nl", "sv"], "reason": "\"Tunnel\" and \"online\" are both the same words in these languages." },
+    { "key": "screenshot.engineBuiltIn", "locales": ["bg"], "reason": "ClawBox is the product name." },
     { "key": "screenshot.toolEllipse", "locales": ["de", "fr"], "reason": "\"Ellipse\" is the German and French word." },
     { "key": "screenshot.toolRect", "locales": ["fr"], "reason": "\"Rectangle\" is the French word." },
     { "key": "screenshot.toolText", "locales": ["de", "sv"], "reason": "\"Text\" is the German and Swedish word." },
@@ -100,6 +117,18 @@
     { "key": "primeRadiant.evidence.kind.source", "locales": ["fr"], "reason": "\"Source\" is the French word." },
     { "key": "primeRadiant.evidence.verdict.contradiction", "locales": ["fr"], "reason": "\"contradiction\" is the French word." },
     { "key": "primeRadiant.heading.sources", "locales": ["fr"], "reason": "\"Sources\" is the French word." },
+    { "key": "set.ai.online", "locales": ["de", "it", "nl", "sv"], "reason": "\"Online\" is the German, Italian, Dutch and Swedish word too." },
+    { "key": "set.ai.plan", "locales": ["es"], "reason": "\"Plan\" is the Spanish word too." },
+    { "key": "set.cluster", "locales": "*", "reason": "DGX Sparks, the computers of a Workstation: a product name." },
+    { "key": "set.find.cluster", "locales": ["de", "it", "nl"], "reason": "Search words, never shown; \"cluster\" is the word here too, and Spark and Workstation are product names." },
+    { "key": "set.harness.engine", "locales": ["de"], "reason": "\"Engine\" is the German word too." },
+    { "key": "set.health.disk1", "locales": ["sv"], "reason": "\"Disk\" is the Swedish word too." },
+    { "key": "set.health.processor", "locales": ["nl", "sv"], "reason": "\"Processor\" is the Dutch and Swedish word too." },
+    { "key": "set.home", "locales": ["it"], "reason": "\"Home\" is what Italian calls a start page." },
+    { "key": "set.home.internet", "locales": ["de", "es", "fr", "it", "nl", "sv"], "reason": "\"Internet\" is the German, Spanish, French, Italian, Dutch and Swedish word too." },
+    { "key": "set.home.version", "locales": ["de", "fr", "sv"], "reason": "\"Version\" is the German, French and Swedish word too." },
+    { "key": "set.update", "locales": ["de", "nl"], "reason": "\"Updates\" is the German and Dutch word too." },
+    { "key": "set.wifi", "locales": ["de", "es", "fr", "it", "nl", "sv"], "reason": "\"Internet\" is the German, Spanish, French, Italian, Dutch and Swedish word too." },
     { "key": "settings.anthropicAccounts.apiKeyPlaceholder", "locales": "*", "reason": "The shape of an Anthropic API key." },
     { "key": "settings.botTokenPlaceholder", "locales": "*", "reason": "The shape of a Telegram bot token." },
     { "key": "settings.discord", "locales": "*", "reason": "Discord is a brand name." },
@@ -122,7 +151,6 @@
     { "key": "settings.platform", "locales": ["nl"], "reason": "\"Platform\" is the Dutch word." },
     { "key": "settings.providers", "locales": ["nl"], "reason": "\"Providers\" is the Dutch plural too." },
     { "key": "settings.runtime", "locales": ["it", "nl"], "reason": "\"Runtime\" is the loanword in Italian and Dutch." },
-    { "key": "settings.screensaverMinutes", "locales": ["es", "fr", "it", "nl", "sv"], "reason": "\"min\" is the minute abbreviation these languages write too — see their own tray.batteryMinutes." },
     { "key": "settings.status", "locales": ["de", "nl", "sv"], "reason": "\"Status\" is the same word in these languages." },
     { "key": "settings.support", "locales": ["de", "fr", "sv"], "reason": "\"Support\" is the same word in these languages." },
     { "key": "settings.swap", "locales": "*", "reason": "\"Swap\" is the Linux memory term, kept verbatim." },
@@ -135,8 +163,19 @@
     { "key": "settings.whatsapp", "locales": "*", "reason": "WhatsApp is a brand name." },
     { "key": "shelf.chat", "locales": ["de", "es", "it", "nl"], "reason": "\"Chat\" is the everyday loanword in these languages." },
     { "key": "shelf.focus", "locales": ["fr", "it", "nl"], "reason": "\"Focus\" is the term these languages use for the mode." },
+    { "key": "skills.filtersButton", "locales": ["de", "sv"], "reason": "\"Filter\" is the German and Swedish word too." },
+    { "key": "skills.filtersButtonWithCount", "locales": ["de", "sv"], "reason": "\"Filter\" is the German and Swedish word, with a number." },
+    { "key": "skills.trustBucket.official", "locales": ["bg"], "reason": "Hermes is the product name." },
+    { "key": "st.filter", "locales": ["de"], "reason": "\"Filter\" is the German word too." },
+    { "key": "st.of.documents", "locales": ["fr"], "reason": "\"Documents\" is the French word too." },
+    { "key": "st.of.shopping", "locales": ["sv"], "reason": "\"Shopping\" is the Swedish word too." },
+    { "key": "st.of.socialMedia", "locales": ["it"], "reason": "\"Social media\" is the Italian word too." },
     { "key": "store.appStore", "locales": "*", "reason": "\"App Store\" is the name of the ClawBox app catalogue." },
+    { "key": "store.downloadCount", "locales": ["nl"], "reason": "\"downloads\" is the Dutch plural." },
     { "key": "store.downloads", "locales": ["de", "nl"], "reason": "\"Downloads\" is the loanword in German and Dutch." },
+    { "key": "store.plugin", "locales": ["de", "it", "sv"], "reason": "\"Plugin\" is the German, Italian and Swedish word too." },
+    { "key": "store.plugins", "locales": ["de", "sv"], "reason": "\"Plugins\" is the German and Swedish word too." },
+    { "key": "store.skills", "locales": ["de", "nl", "sv"], "reason": "\"Skills\" is the loanword these languages use for agent skills, as for app.skills." },
     { "key": "store.tags", "locales": ["de", "fr", "nl"], "reason": "\"Tags\" is the loanword in these languages." },
     { "key": "store.title", "locales": "*", "reason": "\"ClawBox App Store\" is a product name." },
     { "key": "store.version", "locales": ["de", "fr", "sv"], "reason": "\"Version\" is the same word in these languages." },
@@ -154,7 +193,6 @@
     { "key": "tray.batteryHoursMinutes", "locales": ["es", "fr", "it"], "reason": "\"h\" and \"min\" are the hour and minute symbols Spanish, French and Italian write too — see their own chat.progressCard.hoursAgo/minutesAgo." },
     { "key": "tray.batteryMinutes", "locales": ["es", "fr", "it", "nl", "sv"], "reason": "\"min\" is the minute abbreviation these languages write too — see their own chat.progressCard.minutesAgo." },
     { "key": "tray.internet", "locales": ["de", "es", "fr", "it", "nl", "sv"], "reason": "\"Internet\" is the same word, and \"ms\" is a unit." },
-    { "key": "update.agent", "locales": ["de", "fr", "nl", "sv"], "reason": "\"Agent\" is the same word in these languages." },
     { "key": "update.badgeUpdate", "locales": ["de"], "reason": "\"UPDATE\" is the loanword German uses on the badge." },
     { "key": "update.showcase.chipGrok", "locales": "*", "reason": "xAI Grok is the product name." },
     { "key": "update.showcase.chipPrimeRadiant", "locales": "*", "reason": "Prime Radiant is the app's name." },
@@ -166,6 +204,36 @@
   ],
   "literals": [
     {
+      "file": "src/components/ClawKeepApp.tsx",
+      "text": "ClawKeep",
+      "reason": "ClawKeep is the name of the app."
+    },
+    {
+      "file": "src/components/CodingAgentSetupWizard.tsx",
+      "text": "GitHub",
+      "reason": "GitHub is a brand name."
+    },
+    {
+      "file": "src/components/SystemUpdateApp.tsx",
+      "text": "ClawBox",
+      "reason": "ClawBox is the product name."
+    },
+    {
+      "file": "src/components/SystemUpdateApp.tsx",
+      "text": "Ubuntu",
+      "reason": "Ubuntu is a product name."
+    },
+    {
+      "file": "src/components/coding/ProjectPage.tsx",
+      "text": "GitHub",
+      "reason": "GitHub is a brand name."
+    },
+    {
+      "file": "src/components/coding/settings/Needs.tsx",
+      "text": "GitHub",
+      "reason": "GitHub is a brand name."
+    },
+    {
       "file": "src/app/portal/subscribe/page.tsx",
       "text": "*",
       "reason": "The public subscribe landing page: server-rendered, outside the desktop's I18nProvider, and nothing in the device UI links to it — its copy is authored in English beside the plan tables in src/lib/max-subscription.ts."
@@ -176,14 +244,29 @@
       "reason": "The accessible title of the chat iframe — the product name, and the one the app.openclaw key carries verbatim in all ten locales."
     },
     {
-      "file": "src/components/SettingsApp.tsx",
+      "file": "src/components/settings/pages/Network.tsx",
       "text": "ClawBox-Setup",
-      "reason": "The default hotspot SSID, shown as the example value — a network name is not translated."
+      "reason": "The real default hotspot name; a translated example would be wrong."
     },
     {
-      "file": "src/components/SettingsApp.tsx",
-      "text": "Next.js + Bun",
-      "reason": "The names of the frameworks the box runs, printed in the About card."
+      "file": "src/components/settings/pages/About.tsx",
+      "text": "ClawBox",
+      "reason": "A product name, the same in every language."
+    },
+    {
+      "file": "src/components/settings/pages/About.tsx",
+      "text": "OpenClaw",
+      "reason": "A product name, the same in every language."
+    },
+    {
+      "file": "src/components/settings/pages/About.tsx",
+      "text": "Hermes",
+      "reason": "A product name, the same in every language."
+    },
+    {
+      "file": "src/components/settings/pages/Telegram.tsx",
+      "text": "BotFather",
+      "reason": "The name of Telegram's own bot."
     },
     {
       "file": "src/components/SetupWizard.tsx",

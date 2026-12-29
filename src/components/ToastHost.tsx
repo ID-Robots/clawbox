@@ -1,12 +1,12 @@
 "use client";
 
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { screensaverOnScreen } from "@/components/Screensaver";
 import { useT } from "@/lib/i18n";
 import { formatAge } from "@/lib/system-age";
 import { notifyActionLabel, parseNotifyAction, type NotifyAction } from "@/lib/notify-action";
 import { dispatchOpenSettingsSection } from "@/lib/ui-events";
 import { NOTICE_AUTO_HIDE_MS } from "@/lib/use-auto-hide";
+import DeskGlyph from "@/components/DeskGlyph";
 import { setVisibleInterval } from "@/lib/visible-interval";
 
 /**
@@ -67,7 +67,7 @@ const BUDGET_NOTICE_URL = "/setup-api/coding-agent/machines/budget/notice";
 const BUDGET_NOTICE_POLL_MS = 60_000;
 const BUDGET_NOTICE_TIMEOUT_MS = 15_000;
 const SYSTEM_AGE_URL = "/setup-api/system/age";
-/** How often a visible desktop asks whether it is the birthday: often enough to come soon after midnight or the screensaver. */
+/** How often a visible desktop asks whether it is the birthday: often enough to come soon after midnight. */
 const BIRTHDAY_POLL_MS = 5 * 60_000;
 /** When a raised notice is looked for on the screen: drawn, and its slide-in over. */
 const BUDGET_NOTICE_DRAWN_MS = 500;
@@ -81,10 +81,10 @@ interface Toast {
   budget: boolean;
 }
 
-/** Whether a toast raised now would be seen: not in a hidden tab, under the screensaver, or under an app or video in fullscreen. */
+/** Whether a toast raised now would be seen: not in a hidden tab, or under an app or video in fullscreen. */
 function toastsInSight(): boolean {
   const full = document.fullscreenElement;
-  return document.visibilityState !== "hidden" && !screensaverOnScreen() && (!full || full === document.documentElement);
+  return document.visibilityState !== "hidden" && (!full || full === document.documentElement);
 }
 
 /** Whether all of `el` is on the screen: not past its edge, and with nothing over it (looked for at nine points, inside its rounded corners). */
@@ -255,9 +255,9 @@ function ToastHost({ onArrive, budgetNotice = false, birthdayNotice = false }: {
         const action = toast.action;
         const body = (
           <>
-            <span className="material-symbols-rounded text-[var(--coral-bright)] shrink-0" style={{ fontSize: 20 }} aria-hidden="true">
+            <DeskGlyph><span className="material-symbols-rounded text-[var(--coral-bright)] shrink-0" style={{ fontSize: 20 }} aria-hidden="true">
               notifications
-            </span>
+            </span></DeskGlyph>
             <span className="block flex-1 min-w-0 text-sm text-white break-words">
               {toast.message}
               {/* Where the click goes, SAID on an actionable notice: the whole
@@ -272,7 +272,7 @@ function ToastHost({ onArrive, budgetNotice = false, birthdayNotice = false }: {
                   data-testid="toast-action-label"
                 >
                   {notifyActionLabel(action, t)}
-                  <span className="material-symbols-rounded" style={{ fontSize: 14 }}>chevron_right</span>
+                  <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 14 }}>chevron_right</span></DeskGlyph>
                 </span>
               )}
             </span>
@@ -318,7 +318,7 @@ function ToastHost({ onArrive, budgetNotice = false, birthdayNotice = false }: {
               onClick={() => dismiss(toast.id)}
               className="shrink-0 cursor-pointer pl-1 pr-4 py-3 text-white/50 hover:text-white"
             >
-              <span className="material-symbols-rounded" style={{ fontSize: 18 }} aria-hidden="true">close</span>
+              <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 18 }} aria-hidden="true">close</span></DeskGlyph>
             </button>
           </div>
         );

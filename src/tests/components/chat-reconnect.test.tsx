@@ -201,6 +201,15 @@ describe.each([
     expect(box_()).toBeEnabled();
   });
 
+  it("asks what the box can do again, once: it may be back with other models", async () => {
+    const asked = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/chat/capabilities")).length;
+    const before = asked();
+    await gatewayGone();
+    box.up = true;
+    await advance(20_000);
+    expect(asked()).toBe(before + 1);
+  });
+
   it.each([
     ["the tab gets focus", () => window.dispatchEvent(new Event("focus"))],
     ["the network returns", () => window.dispatchEvent(new Event("online"))],
@@ -698,4 +707,17 @@ describe("the desktop chat's other conversations when its gateway goes away (TAS
     expect(screen.getByText("About 384,000 km.")).toBeVisible();
     expect(screen.queryByTitle("chat.stop")).toBeNull();
   });
+});
+
+it.each([
+  ["the desktop chat", () => <ChatPopup isOpen onClose={() => {}} />],
+  ["the full-page chat", () => <ChatApp />],
+])("%s opened while the gateway starts asks what the box can do once it is there (TASK-4000)", async (_name, chat) => {
+  await start(chat(), false);
+  const asked = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/chat/capabilities")).length;
+  const before = asked();
+  box.up = true;
+  await advance(20_000);
+  expect(screen.getByText("Good morning.")).toBeVisible();
+  expect(asked()).toBe(before + 1);
 });

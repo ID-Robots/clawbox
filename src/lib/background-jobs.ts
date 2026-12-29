@@ -59,6 +59,10 @@ import { coreVersionAtLeast, installedOpenclawCoreVersion } from "@/lib/openclaw
 //     plugins.entries.skill-workshop.config.autonomous.mode (Doctor moves
 //     `skills.workshop` there; the old key is refused), see skillLearningKey.
 //
+//   OpenClaw 2026.12.21 — Dreaming is gone. The core ignores
+//     plugins.entries.memory-core.config.dreaming and Doctor removes it, so a
+//     switch would change nothing: the row says `supported: false`.
+//
 //   Hermes 0.20.5 (read off the installed package on the box)
 //     auxiliary.background_review.enabled   "Master switch for automatic
 //       post-turn memory/skill review forks" — the one fork that captures BOTH
@@ -297,6 +301,7 @@ async function readOpenclawJobs(): Promise<BackgroundJobsStatus> {
   const dreaming = valueAt(config, OPENCLAW_KEYS.memoryReview);
   const skillKey = await skillLearningKey(async () => config);
   const mode = valueAt(config, skillKey);
+  const dreamingRetired = coreVersionAtLeast(await installedOpenclawCoreVersion(), 2026, 12, 21) === true;
   // A core that retired the heartbeat key is asked about the job instead. When
   // that cannot be done (the gateway does not answer, or the core's version is
   // not readable) the check-ins row alone is a guess, and says so: the other
@@ -333,9 +338,9 @@ async function readOpenclawJobs(): Promise<BackgroundJobsStatus> {
       checkIns,
       {
         id: "memoryReview",
-        enabled: dreaming !== false,
-        supported: true,
-        key: OPENCLAW_KEYS.memoryReview,
+        enabled: !dreamingRetired && dreaming !== false,
+        supported: !dreamingRetired,
+        key: dreamingRetired ? null : OPENCLAW_KEYS.memoryReview,
       },
       {
         id: "skillLearning",

@@ -91,7 +91,7 @@ test("clawkeep renders the pair card when the device is unpaired", async ({ page
   // off. Locating by accessible name avoids matching the chrome-window
   // titlebar buttons (Minimize/Maximize/Close), which sit inside the
   // same testid and would otherwise be picked up by getByRole("button").
-  await expect(clawkeep.getByRole("button", { name: "Pair with portal" })).toBeVisible();
+  await expect(clawkeep.getByRole("button", { name: "Link my account" })).toBeVisible();
 });
 
 test("clawkeep walks through the pair-start challenge", async ({ page }) => {
@@ -119,7 +119,7 @@ test("clawkeep walks through the pair-start challenge", async ({ page }) => {
   });
 
   const clawkeep = await openClawkeep(page);
-  await clawkeep.getByRole("button", { name: "Pair with portal" }).click();
+  await clawkeep.getByRole("button", { name: "Link my account" }).click();
 
   // PairChallengeCard renders the device code in a select-all span — its
   // presence confirms the challenge subtree mounted (covers code-copy

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import TerminalApp, { cellSnapSpacing, terminalBufferText } from "@/components/TerminalApp";
-import { resetTerminalSettingsStoreForTests, updateTerminalSettings } from "@/lib/terminal-settings";
+import { resetTerminalSettingsStoreForTests, terminalThemeFor, updateTerminalSettings } from "@/lib/terminal-settings";
+import { writeTheme } from "@/lib/theme";
 
 /**
  * The Terminal's own keys and clipboard, and how it is drawn.
@@ -76,6 +77,23 @@ afterEach(() => {
   resetTerminalSettingsStoreForTests();
   vi.unstubAllGlobals();
   delete (navigator as { clipboard?: unknown }).clipboard;
+});
+
+it("opens in the desktop's theme of that moment when it changes while the font is still loading (TASK-4052)", async () => {
+  let fontIn: (faces: unknown[]) => void = () => {};
+  const loaded = new Promise<unknown[]>((done) => { fontIn = done; });
+  Object.defineProperty(document, "fonts", { configurable: true, value: { load: vi.fn(() => loaded) } });
+  try {
+    render(<TerminalApp />);
+    await waitFor(() => expect(document.fonts.load).toHaveBeenCalled());
+    act(() => writeTheme("light"));
+    await act(async () => fontIn([{}]));
+    await waitFor(() => expect(terms.length).toBe(1));
+    expect(terms[0].options.theme).toEqual(terminalThemeFor("clawbox-light").colors);
+  } finally {
+    act(() => writeTheme("dark"));
+    delete (document as { fonts?: unknown }).fonts;
+  }
 });
 
 describe("the clipboard keys", () => {

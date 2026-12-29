@@ -144,7 +144,7 @@ describe("the desktop's decision card", () => {
     expect(cards()).toHaveLength(1);
     expect(card).toHaveAttribute("data-decision-id", "dec-merge001");
     expect(within(card).getByTestId("coding-decision-notice-line")).toHaveTextContent(
-      "Pull request #12 of run run-k3x9q2ab is green and nothing on it is unresolved. Merge it now?",
+      "Pull request #12 of task run-k3x9q2ab passed every check, and nobody has an open remark on it. Merge it now?",
     );
     const choices = within(card).getAllByRole("button").filter((b) => b.getAttribute("data-testid")?.startsWith("coding-decision-notice-choice-"));
     expect(choices.map((b) => b.getAttribute("data-testid"))).toEqual(["coding-decision-notice-choice-mergeNow", "coding-decision-notice-choice-leave"]);
@@ -181,7 +181,7 @@ describe("the desktop's decision card", () => {
     const card = await screen.findByTestId("coding-decision-notice", {}, { timeout: 6_000 });
     await within(card).findByTestId("coding-decision-notice-choice-leave");
     expect(within(card).getByTestId("coding-decision-notice-line")).toHaveTextContent(
-      "Team team-k3x9q2ab stopped at the fix-round cap: task t2 used 2 of 2 fix rounds and still was not accepted. Give it one more round?",
+      "Team team-k3x9q2ab used 2 of 2 tries on part t2, and it is still not accepted. Give it one more?",
     );
     expect(within(card).getAllByTestId(/coding-decision-notice-choice-/).map((b) => b.getAttribute("data-testid")))
       .toEqual(["coding-decision-notice-choice-anotherRound", "coding-decision-notice-choice-leave"]);
@@ -283,7 +283,7 @@ describe("the desktop's decision card", () => {
     })];
     const card = await screen.findByTestId("coding-decision-notice", {}, { timeout: 6_000 });
     expect(within(card).getByTestId("coding-decision-notice-line")).toHaveTextContent(
-      "Run run-k3x9q2ab asks you something. Read it and answer in the Coding Agent's inbox.",
+      "Task run-k3x9q2ab asks you something. Read it and answer in the Coding Agent.",
     );
     expect(within(card).queryAllByTestId(/coding-decision-notice-choice-/)).toEqual([]);
 

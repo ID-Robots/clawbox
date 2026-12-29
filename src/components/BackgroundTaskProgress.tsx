@@ -13,6 +13,8 @@ import {
   type BackgroundTaskView,
 } from "@/lib/background-task-client";
 import { EMBED_MODEL_DOWNLOAD_KIND } from "@/lib/background-task-kinds";
+import DeskGlyph from "@/components/DeskGlyph";
+import { Bar, Button, Status, useInKit } from "@/components/kit";
 
 /**
  * One background task's progress, drawn the same way wherever it is drawn:
@@ -31,7 +33,7 @@ type Translate = ReturnType<typeof useT>["t"];
 function StepIcon({ state }: { state: BackgroundTaskView["steps"][number]["state"] }) {
   const icon = state === "done" ? "check_circle" : state === "failed" ? "cancel" : state === "running" ? "progress_activity" : "radio_button_unchecked";
   const tone = state === "done" ? "text-emerald-400" : state === "failed" ? "text-red-400" : state === "running" ? "text-orange-300 animate-spin" : "text-white/30";
-  return <span className={`material-symbols-rounded shrink-0 ${tone}`} style={{ fontSize: 14 }} aria-hidden="true">{icon}</span>;
+  return <DeskGlyph><span className={`material-symbols-rounded shrink-0 ${tone}`} style={{ fontSize: 14 }} aria-hidden="true">{icon}</span></DeskGlyph>;
 }
 
 function etaText(t: Translate, seconds: number | null): string | null {
@@ -131,6 +133,37 @@ export function BackgroundTaskProgress({
     if (logOpen && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [logOpen, task.logCount]);
 
+  const inKit = useInKit();
+  if (inKit) {
+    return (
+      <div className="set-task" data-testid={`${testId}-progress`}>
+        {running && (
+          <>
+            <Bar percent={percent} moving label={task.title} />
+            <p className="k-small">
+              <span data-testid={`${testId}-percent`}>
+                {stepIndex !== null && task.steps.length > 1 ? `${t("backgroundTasks.stepOf", { current: stepIndex, total: task.steps.length })} · ` : ""}
+                {stopping ? t("backgroundTasks.cancelling") : percent === null ? t("backgroundTasks.working") : `${Math.floor(percent)}%`}
+              </span>
+              {eta && !stopping && <span data-testid={`${testId}-eta`}>{eta}</span>}
+            </p>
+          </>
+        )}
+        {task.steps.length > 1 && (
+          <ol className="set-went" data-testid={`${testId}-steps`}>
+            {task.steps.map((step) => <li key={step.id} data-step-state={step.state}><Status tone={step.state === "done" ? "good" : step.state === "failed" ? "bad" : step.state === "running" ? "busy" : undefined}>{step.label}</Status></li>)}
+          </ol>
+        )}
+        <div className="k-btns">
+          {cancellable && <Button small onClick={() => onCancel?.(task.id)} testId={`${testId}-cancel`}>{t("backgroundTasks.cancel")}</Button>}
+          <Button kind="quiet" small icon={logOpen ? "expand_less" : "expand_more"} aria-expanded={logOpen} onClick={() => setLogOpen((open) => !open)} testId={`${testId}-log-toggle`}>{t(logOpen ? "backgroundTasks.hideLog" : "backgroundTasks.showLog")}</Button>
+          {unstoppable && <span className="k-small" data-testid={`${testId}-no-cancel`}>{t("backgroundTasks.notCancellable")}</span>}
+        </div>
+        {logOpen && <pre ref={logRef} className="k-log" data-testid={`${testId}-log`}>{task.log.length > 0 ? task.log.join("\n") : t("backgroundTasks.noLog")}</pre>}
+      </div>
+    );
+  }
+
   return (
     <div data-testid={`${testId}-progress`}>
       {running && (
@@ -177,7 +210,7 @@ export function BackgroundTaskProgress({
           aria-expanded={logOpen}
           data-testid={`${testId}-log-toggle`}
         >
-          <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">{logOpen ? "expand_less" : "expand_more"}</span>
+          <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">{logOpen ? "expand_less" : "expand_more"}</span></DeskGlyph>
           {logOpen ? t("backgroundTasks.hideLog") : t("backgroundTasks.showLog")}
         </button>
         {cancellable && (
@@ -291,7 +324,17 @@ export function BackgroundTaskInline({
   const { t } = useT();
   const task = useBackgroundTask(taskId);
   const { cancel, asked } = useCancelBackgroundTask();
+  const inKit = useInKit();
   if (!task || !isLiveTask(task)) return null;
+  if (inKit) {
+    return (
+      <div className="set-running" data-testid={testId}>
+        {showHeadline && <p role="status" aria-live="polite" data-testid={`${testId}-headline`}>{taskHeadline(t, task)}</p>}
+        <BackgroundTaskProgress task={task} onCancel={(id) => void cancel(id)} cancelAsked={asked.has(task.id)} testId={testId} />
+        {showHint && <p className="k-small">{t("backgroundTasks.closeHint")}</p>}
+      </div>
+    );
+  }
   return (
     <div className="mt-2 rounded-lg border border-white/[0.06] bg-black/20 px-3 pt-2 pb-2" data-testid={testId}>
       {showHeadline && (

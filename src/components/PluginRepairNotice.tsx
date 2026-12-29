@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { Button, Note, Status, useInKit } from "@/components/kit";
 import { useT } from "@/lib/i18n";
 
 // "Needs repair", with the reason and a Retry (TASK-606).
@@ -114,6 +115,19 @@ export default function PluginRepairNotice({
     } catch {
       setPhase("failed");
     }
+  }
+
+  const inKit = useInKit();
+  if (inKit) {
+    return (
+      <Note tone="warn" live={false} testId={`plugin-repair-${repair.pluginId}`} title={t("settings.providers.needsRepair")}
+        action={deviceRepairing && phase !== "working"
+          ? <Status tone="busy" testId={`plugin-repair-repairing-${repair.pluginId}`}>{t("settings.providers.repairing")}</Status>
+          : <Button small busy={phase === "working"} onClick={() => void retry()} testId={`plugin-repair-retry-${repair.pluginId}`}>{t(phase === "working" ? "settings.providers.repairing" : "settings.providers.repairRetry")}</Button>}>
+        <p>{repair.reason}</p>
+        <div role="status">{phase === "failed" && !deviceRepairing && <p>{t("settings.providers.repairFailed")}</p>}</div>
+      </Note>
+    );
   }
 
   return (

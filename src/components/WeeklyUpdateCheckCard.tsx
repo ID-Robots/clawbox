@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { useTr } from "@/lib/i18n-floor";
+import { Row, Section, Switch, useInKit } from "@/components/kit";
 import { CARD } from "@/components/UpdateRunView";
 
 /** GET/POST /setup-api/update/weekly-check (the route keeps its own copy of this shape). */
@@ -69,12 +70,32 @@ export default function WeeklyUpdateCheckCard() {
     }
   }, []);
 
+  const inKit = useInKit();
   if (!info) return null;
 
   const when = (ms: number) => new Date(ms).toLocaleString(locale, {
     weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
   });
   const day = (ms: number) => new Date(ms).toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" });
+
+  if (inKit) {
+    return (
+      <Section testId="weekly-update-check" title={tr("updateNotice.title", "Weekly update check")}>
+        <Row label={tr("updateNotice.switch", "Check for updates every week")} help={(
+          <span id={labelId} className="set-says" data-testid="weekly-update-check-status">
+            <span>{tr("set.update.weeklyAbout", "It tells you once about each new version: in Telegram, or here on the desktop.")}</span>
+            {info.enabled
+              ? info.nextCheckAt && <span>{tr("updateNotice.next", "Next check: {time}", { time: when(info.nextCheckAt) })}</span>
+              : <span>{tr("updateNotice.off", "Off: the box does not look for updates on its own.")}</span>}
+            {info.lastNotified && <span>{tr("updateNotice.lastNotified", "Last told you about {version} on {date}.", { version: info.lastNotified.version, date: day(info.lastNotified.at) })}</span>}
+            {error && <span className="k-help" data-bad="" role="alert">{tr("updateNotice.saveFailed", "The setting could not be saved. Try again.")}</span>}
+          </span>
+        )}>
+          <Switch on={info.enabled} label={tr("updateNotice.switch", "Check for updates every week")} describedBy={labelId} busy={saving} onChange={(on) => void save(on)} testId="weekly-update-check-switch" />
+        </Row>
+      </Section>
+    );
+  }
 
   return (
     <div className={CARD} data-testid="weekly-update-check">

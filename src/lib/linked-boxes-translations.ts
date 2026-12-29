@@ -47,7 +47,7 @@ const en = {
   "settings.linkedBoxes.error.saveFailed": "The change could not be saved. Please try again.",
   "desktop.boxSwitcher.aria": "Linked ClawBoxes",
   "desktop.boxSwitcher.opening": "Opening {name}…",
-  "desktop.boxSwitcher.empty": "Nothing on Ctrl+Shift+{n} yet. Add a ClawBox in Settings → Linked ClawBoxes.",
+  "desktop.boxSwitcher.empty": "Nothing on Ctrl+Shift+{n} yet. Add a ClawBox in Settings → Advanced → Other ClawBoxes.",
   "desktop.boxSwitcher.unlinked": "{name} is not in this ClawBox's list of linked ClawBoxes.",
 };
 
@@ -91,7 +91,7 @@ const bg: Table = {
   "settings.linkedBoxes.error.saveFailed": "Промяната не можа да се запази. Опитайте отново.",
   "desktop.boxSwitcher.aria": "Свързани ClawBox",
   "desktop.boxSwitcher.opening": "Отваряне на {name}…",
-  "desktop.boxSwitcher.empty": "Все още няма нищо на Ctrl+Shift+{n}. Добавете ClawBox от Настройки → Свързани ClawBox.",
+  "desktop.boxSwitcher.empty": "Все още няма нищо на Ctrl+Shift+{n}. Добавете ClawBox от Настройки → За напреднали → Други кутии ClawBox.",
   "desktop.boxSwitcher.unlinked": "{name} не е в списъка със свързани ClawBox на този ClawBox.",
 };
 
@@ -133,7 +133,7 @@ const de: Table = {
   "settings.linkedBoxes.error.saveFailed": "Die Änderung konnte nicht gespeichert werden. Bitte versuchen Sie es erneut.",
   "desktop.boxSwitcher.aria": "Verknüpfte ClawBoxen",
   "desktop.boxSwitcher.opening": "{name} wird geöffnet…",
-  "desktop.boxSwitcher.empty": "Auf Ctrl+Shift+{n} liegt noch nichts. Fügen Sie eine ClawBox unter Einstellungen → Verknüpfte ClawBoxen hinzu.",
+  "desktop.boxSwitcher.empty": "Auf Ctrl+Shift+{n} liegt noch nichts. Fügen Sie eine ClawBox unter Einstellungen → Erweitert → Andere ClawBoxen hinzu.",
   "desktop.boxSwitcher.unlinked": "{name} steht nicht in der Liste der verknüpften ClawBoxen dieser ClawBox.",
 };
 
@@ -175,7 +175,7 @@ const es: Table = {
   "settings.linkedBoxes.error.saveFailed": "No se pudo guardar el cambio. Inténtalo de nuevo.",
   "desktop.boxSwitcher.aria": "ClawBox vinculadas",
   "desktop.boxSwitcher.opening": "Abriendo {name}…",
-  "desktop.boxSwitcher.empty": "Todavía no hay nada en Ctrl+Shift+{n}. Añade una ClawBox en Ajustes → ClawBox vinculadas.",
+  "desktop.boxSwitcher.empty": "Todavía no hay nada en Ctrl+Shift+{n}. Añade una ClawBox en Ajustes → Avanzado → Otras ClawBox.",
   "desktop.boxSwitcher.unlinked": "{name} no está en la lista de ClawBox vinculadas de esta ClawBox.",
 };
 
@@ -217,7 +217,7 @@ const fr: Table = {
   "settings.linkedBoxes.error.saveFailed": "La modification n'a pas pu être enregistrée. Veuillez réessayer.",
   "desktop.boxSwitcher.aria": "ClawBox liées",
   "desktop.boxSwitcher.opening": "Ouverture de {name}…",
-  "desktop.boxSwitcher.empty": "Rien sur Ctrl+Shift+{n} pour l'instant. Ajoutez une ClawBox dans Paramètres → ClawBox liées.",
+  "desktop.boxSwitcher.empty": "Rien sur Ctrl+Shift+{n} pour l'instant. Ajoutez une ClawBox dans Paramètres → Avancé → Autres ClawBox.",
   "desktop.boxSwitcher.unlinked": "{name} ne figure pas dans la liste des ClawBox liées de cette ClawBox.",
 };
 
@@ -259,7 +259,7 @@ const it: Table = {
   "settings.linkedBoxes.error.saveFailed": "Impossibile salvare la modifica. Riprova.",
   "desktop.boxSwitcher.aria": "ClawBox collegate",
   "desktop.boxSwitcher.opening": "Apertura di {name}…",
-  "desktop.boxSwitcher.empty": "Ancora niente su Ctrl+Shift+{n}. Aggiungi una ClawBox in Impostazioni → ClawBox collegate.",
+  "desktop.boxSwitcher.empty": "Ancora niente su Ctrl+Shift+{n}. Aggiungi una ClawBox in Impostazioni → Avanzate → Altri ClawBox.",
   "desktop.boxSwitcher.unlinked": "{name} non è nell'elenco delle ClawBox collegate di questa ClawBox.",
 };
 
@@ -301,7 +301,7 @@ const ja: Table = {
   "settings.linkedBoxes.error.saveFailed": "変更を保存できませんでした。もう一度お試しください。",
   "desktop.boxSwitcher.aria": "リンクした ClawBox",
   "desktop.boxSwitcher.opening": "{name} を開いています…",
-  "desktop.boxSwitcher.empty": "Ctrl+Shift+{n} にはまだ何もありません。設定 → リンクした ClawBox で追加してください。",
+  "desktop.boxSwitcher.empty": "Ctrl+Shift+{n} にはまだ何もありません。設定 → 詳細設定 → ほかのClawBox で追加してください。",
   "desktop.boxSwitcher.unlinked": "{name} はこの ClawBox のリンク一覧にありません。",
 };
 
@@ -343,7 +343,7 @@ const nl: Table = {
   "settings.linkedBoxes.error.saveFailed": "De wijziging kon niet worden opgeslagen. Probeer het opnieuw.",
   "desktop.boxSwitcher.aria": "Gekoppelde ClawBoxen",
   "desktop.boxSwitcher.opening": "{name} wordt geopend…",
-  "desktop.boxSwitcher.empty": "Nog niets op Ctrl+Shift+{n}. Voeg een ClawBox toe via Instellingen → Gekoppelde ClawBoxen.",
+  "desktop.boxSwitcher.empty": "Nog niets op Ctrl+Shift+{n}. Voeg een ClawBox toe via Instellingen → Geavanceerd → Andere ClawBoxen.",
   "desktop.boxSwitcher.unlinked": "{name} staat niet in de lijst met gekoppelde ClawBoxen van deze ClawBox.",
 };
 
@@ -385,7 +385,7 @@ const sv: Table = {
   "settings.linkedBoxes.error.saveFailed": "Ändringen kunde inte sparas. Försök igen.",
   "desktop.boxSwitcher.aria": "Länkade ClawBoxar",
   "desktop.boxSwitcher.opening": "Öppnar {name}…",
-  "desktop.boxSwitcher.empty": "Inget på Ctrl+Shift+{n} än. Lägg till en ClawBox under Inställningar → Länkade ClawBoxar.",
+  "desktop.boxSwitcher.empty": "Inget på Ctrl+Shift+{n} än. Lägg till en ClawBox under Inställningar → Avancerat → Andra ClawBoxar.",
   "desktop.boxSwitcher.unlinked": "{name} finns inte i den här ClawBoxens lista över länkade ClawBoxar.",
 };
 
@@ -427,7 +427,7 @@ const zh: Table = {
   "settings.linkedBoxes.error.saveFailed": "无法保存更改。请重试。",
   "desktop.boxSwitcher.aria": "已关联的 ClawBox",
   "desktop.boxSwitcher.opening": "正在打开 {name}…",
-  "desktop.boxSwitcher.empty": "Ctrl+Shift+{n} 上还没有内容。请在 设置 → 已关联的 ClawBox 中添加。",
+  "desktop.boxSwitcher.empty": "Ctrl+Shift+{n} 上还没有内容。请在 设置 → 高级 → 其他 ClawBox 中添加。",
   "desktop.boxSwitcher.unlinked": "{name} 不在这台 ClawBox 的关联列表中。",
 };
 

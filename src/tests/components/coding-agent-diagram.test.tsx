@@ -501,11 +501,10 @@ describe("home: the agents first", () => {
     expect(row).not.toHaveAttribute("data-shape");
     expect(within(row).getByTestId("coding-agent-live-now-run-solo0002")).toBeInTheDocument();
     expect(screen.queryByTestId("coding-agent-live-run-run-work0002")).toBeNull();
-    // The whole card is the way to the Team page.
+    // Its name is the way to the Team page; the stylesheet stretches that one button over the whole line.
     fireEvent.click(within(card).getByTestId(`coding-agent-live-open-team-${TEAM.id}`));
     expect(onOpenTeam).toHaveBeenCalledWith(TEAM);
-    fireEvent.click(card);
-    expect(onOpenTeam).toHaveBeenCalledTimes(2);
+    expect(onOpenTeam).toHaveBeenCalledTimes(1);
   });
 
   it("draws a solo run that sent helpers out as a compact chart card, and queued teams and runs as rows with their place in line", () => {
@@ -535,7 +534,8 @@ describe("home: the agents first", () => {
     expect(screen.queryByTestId("coding-agent-live-run-run-old00001")).toBeNull();
     view.rerender(<CodingAgentLiveAgents runs={[]} teams={[]} onOpenRun={vi.fn()} onOpenTeam={vi.fn()} onAsk={onAsk} />);
     const empty = screen.getByTestId("coding-agent-live-empty");
-    expect(empty).toHaveTextContent(t("codingAgent.nothingRunYet"));
+    expect(empty).toHaveTextContent(t("codingAgent.app.nothingTitle"));
+    expect(empty).toHaveTextContent("Say what you want in the chat");
     // No drawing: the delegation art went with the fake team chart.
     expect(empty.querySelector("svg")).toBeNull();
     fireEvent.click(within(empty).getByTestId("coding-agent-live-ask"));
@@ -614,7 +614,7 @@ describe("the model each agent runs on (the owner, 2026-11-01)", () => {
       { id: "run-work0002", role: "worker", taskId: "t2", model: "claude-sonnet-5" },
     ] };
     render(<CodingAgentLiveAgents runs={[]} teams={[settled]} onOpenRun={vi.fn()} onOpenTeam={vi.fn()} />);
-    expect(screen.getByTestId(`coding-agent-live-model-${TEAM.id}`)).toHaveTextContent("Sonnet 5 · Opus 5.5");
+    expect(screen.getByTestId(`coding-agent-live-model-${TEAM.id}`)).toHaveTextContent("Sonnet 5, Opus 5.5");
   });
 });
 
@@ -678,15 +678,14 @@ describe("the machine a team member was placed on (TASK-3655)", () => {
 });
 
 describe("Details", () => {
-  it("folds the words under the chart, closed until asked", async () => {
+  it("folds the words under the chart, closed until asked", () => {
     render(<DiagramDetails><p>The board</p></DiagramDetails>);
-    const details = screen.getByTestId("coding-agent-diagram-details");
-    expect(details).not.toHaveAttribute("open");
-    expect(screen.getByTestId("coding-agent-diagram-details-toggle")).toHaveTextContent(t("codingAgent.diagram.details"));
-    await act(async () => {
-      (details as HTMLDetailsElement).open = true;
-      details.dispatchEvent(new Event("toggle"));
-    });
-    expect(details).toHaveAttribute("open");
+    const toggle = screen.getByTestId("coding-agent-diagram-details-toggle");
+    expect(toggle).toHaveTextContent(t("codingAgent.diagram.details"));
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("The board")).not.toBeVisible();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(within(screen.getByTestId("coding-agent-diagram-details")).getByText("The board")).toBeVisible();
   });
 });

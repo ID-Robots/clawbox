@@ -170,7 +170,7 @@ describe("dragging the floating chat over a row of monitors", () => {
 // render. A resize of the spread window reaches the page before the monitors
 // are read again, and the panel used to wait for whatever re-rendered it next.
 describe("the docked chat when the spread window changes size", () => {
-  const GAP = 6; // DESKTOP_GAP, mirrored from window-snap.
+  const GAP = 1; // edgeGap(), mirrored from window-snap.
 
   it("keeps to the main monitor's right edge, measured against the window it is in now", async () => {
     act(() => setDeskScreens(ROW));

@@ -56,7 +56,7 @@ export async function GET(request: Request) {
     if (!settings) {
       return NextResponse.json(
         {
-          error: "Email is not set up on this device. The owner has to add an email account in Settings → Email first.",
+          error: "Email is not set up on this device. The owner has to add an email account in Settings → Chat apps and email → Email first.",
           kind: "unconfigured",
         },
         { status: 409 },
@@ -66,7 +66,7 @@ export async function GET(request: Request) {
       return NextResponse.json(
         {
           error:
-            "This ClawBox is set to send only. The owner has to choose \"Read on demand\" in Settings → Email before the assistant can open the mailbox.",
+            "This ClawBox is set to send only. The owner has to choose \"Read on demand\" in Settings → Chat apps and email → Email before the assistant can open the mailbox.",
           kind: "mode",
         },
         { status: 409 },
@@ -77,7 +77,7 @@ export async function GET(request: Request) {
     if (!isImapConfigUsable(cfg)) {
       return NextResponse.json(
         {
-          error: "The incoming-mail server for this account is not usable. Set it in Settings → Email.",
+          error: "The incoming-mail server for this account is not usable. Set it in Settings → Chat apps and email → Email.",
           kind: "unconfigured",
         },
         { status: 409 },

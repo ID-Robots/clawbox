@@ -5,8 +5,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { refreshClawkeepStatus } from "@/hooks/useClawkeepShieldStatus";
 import { useT } from "@/lib/i18n";
 import type { RepairReport, RepairStep } from "@/lib/gateway-repair";
-import { BTN_SECONDARY } from "./coding-agent-ui";
-import { CARD, timeAgo } from "./clawkeep-ui";
+import { timeAgo } from "./clawkeep-ui";
+import { Button, Note, Pad, Row, Section, Status } from "./kit";
 
 const REPAIR_URL = "/setup-api/clawkeep/repair";
 /** While a repair runs, how often the card asks how it is going. */
@@ -41,7 +41,7 @@ interface RepairStatus {
  * that failed); the desktop's corner spinner reads the ClawKeep status poll
  * instead. A box that cannot repair (Hermes) draws nothing.
  */
-export default function ClawKeepRepair() {
+export function useRepair() {
   const { t } = useT();
   const [status, setStatus] = useState<RepairStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -107,63 +107,44 @@ export default function ClawKeepRepair() {
     }
   };
 
-  if (!status?.repairAvailable) return null;
-  return (
-    <div className={`${CARD} space-y-3`} data-testid="clawkeep-repair-card">
-      {error && <p className="text-sm text-red-300" role="alert">{error}</p>}
-      <RepairSection
-        repairing={status.repairRunning}
-        disabled={status.repairRunning || pressed}
-        report={status.lastRepair ?? null}
-        onRepair={() => { void press(); }}
-      />
-    </div>
-  );
+  return { status, error, pressed, press };
 }
 
-function RepairSection({
-  repairing,
-  disabled,
-  report,
-  onRepair,
-}: {
-  repairing: boolean;
-  disabled: boolean;
-  report: RepairReport | null;
-  onRepair: () => void;
-}) {
+export default function ClawKeepRepair() {
+  return <RepairView repair={useRepair()} />;
+}
+
+export function RepairView({ repair: { status, error, pressed, press } }: { repair: ReturnType<typeof useRepair> }) {
   const { t } = useT();
+  if (!status?.repairAvailable) return null;
+  const repairing = status.repairRunning;
+  const report = status.lastRepair ?? null;
   const health = (ok: boolean) => (ok ? t("clawkeep.repair.healthy") : t("clawkeep.repair.unhealthy"));
   return (
-    <div className="space-y-2 text-sm" data-testid="clawkeep-repair">
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-xs text-[var(--text-muted)]">{t("clawkeep.repair.intro")}</span>
-        <button type="button" className={`${BTN_SECONDARY} shrink-0`} disabled={disabled} onClick={onRepair} data-testid="clawkeep-repair-now">
-          {repairing ? t("clawkeep.repair.repairing") : t("clawkeep.repair.now")}
-        </button>
-      </div>
-      {report && (
-        <div className="text-xs space-y-1" data-testid="clawkeep-repair-report">
-          <p>
-            {t("clawkeep.repair.health", { before: health(report.healthyBefore), after: health(report.healthyAfter) })}
-            {" · "}
-            {timeAgo(report.atMs, t)}
-          </p>
-          {report.steps.length === 0 ? (
-            <p className="text-[var(--text-muted)]">
-              {t(report.note === "restart_in_flight" ? "clawkeep.repair.deferred" : "clawkeep.repair.notNeeded")}
-            </p>
-          ) : (
-            <ol className="list-decimal pl-5 space-y-0.5">
-              {report.steps.map((s) => (
-                <li key={s.id} data-testid={`clawkeep-repair-step-${s.id}`}>
-                  {t(STEP_KEY[s.id])}: <span className={s.status === "failed" ? "text-red-300" : s.status === "ok" ? "text-emerald-300" : ""}>{t(STEP_STATUS_KEY[s.status])}</span>
-                </li>
-              ))}
-            </ol>
-          )}
-        </div>
-      )}
+    <div className="k-form" data-testid="clawkeep-repair-card">
+      {error && <Note tone="bad">{error}</Note>}
+      <Section testId="clawkeep-repair">
+        <Row icon="build" wrap label={t("clawkeep.repair.intro")}>
+          <Button busy={repairing} disabled={repairing || pressed} onClick={() => { void press(); }} testId="clawkeep-repair-now">{repairing ? t("clawkeep.repair.repairing") : t("clawkeep.repair.now")}</Button>
+        </Row>
+        {report && (
+          <Pad testId="clawkeep-repair-report">
+            <p><strong>{t("ck.repair.last")}</strong> · {timeAgo(report.atMs, t)}</p>
+            <p className="k-small">{t("clawkeep.repair.health", { before: health(report.healthyBefore), after: health(report.healthyAfter) })}</p>
+            {report.steps.length === 0 ? (
+              <p className="k-small">{t(report.note === "restart_in_flight" ? "clawkeep.repair.deferred" : "clawkeep.repair.notNeeded")}</p>
+            ) : (
+              <ol className="k-form">
+                {report.steps.map((s) => (
+                  <li key={s.id} className="k-split" data-testid={`clawkeep-repair-step-${s.id}`}>
+                    <span>{t(STEP_KEY[s.id])}</span><Status tone={s.status === "failed" ? "bad" : s.status === "ok" ? "good" : undefined}>{t(STEP_STATUS_KEY[s.status])}</Status>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </Pad>
+        )}
+      </Section>
     </div>
   );
 }

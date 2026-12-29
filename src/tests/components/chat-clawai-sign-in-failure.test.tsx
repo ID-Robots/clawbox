@@ -227,7 +227,7 @@ describe.each([
  */
 // This render's translator answers the key itself; a real one the words.
 const GETTING_READY = /^(?:Getting ClawBox AI ready, one moment…|chat\.clawaiGettingReady)$/;
-const WELCOME = /^(?:👋 Welcome to ClawBox|chat\.portalWelcomeTitle)$/;
+const WELCOME = /^(?:Welcome to ClawBox|chat\.portalWelcomeTitle)$/;
 const chatSends = () => sent.filter((f) => f.method === "chat.send");
 const fetchedUrls = () => (vi.mocked(fetch).mock.calls as unknown[][]).map(([url]) => String(url));
 
@@ -292,7 +292,7 @@ describe.each([
     await waitFor(() => expect(bubbles(TRIAL_CLAWAI_FAILURE_TEXT)).toHaveLength(1));
     expect(screen.queryByTestId("chat-notice-clawai-sign-in")).toBeNull();
     expect(bubbles(SIGN_IN_LINE)).toHaveLength(0);
-    expect(document.body.textContent).not.toMatch(/Sign in to ClawBox AI|Settings, under Providers/);
+    expect(document.body.textContent).not.toMatch(/Sign in to ClawBox AI|Settings, under AI/);
   });
 
   it("physical twin: the same owner off a trial is never held, asks /setup-api/trial nothing, and is offered the sign-in", async () => {

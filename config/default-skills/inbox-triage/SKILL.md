@@ -15,4 +15,4 @@ description: "Check my inbox", "what needs a reply", daily mail digest — read-
    `email-outreach` skill (draft → yes → send).
 5. "Do this every morning" → a daily cron via the `reminders` skill whose job runs this skill and delivers to the
    chat.
-6. If `email_list` is not offered, reading is off for this mailbox: say it can be switched in Settings → Email.
+6. If `email_list` is not offered, reading is off for this mailbox: say it can be switched in Settings → Chat apps and email → Email.

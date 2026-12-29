@@ -27,7 +27,7 @@ export const updateNoticeEn: Record<string, string> = {
   "updateNotice.button": "Update",
   "updateNotice.openButton": "Open ClawBox",
   "updateNotice.openLink": "Open ClawBox: {url}",
-  "updateNotice.openSettings": "To install it, open Settings → System Update on the ClawBox desktop.",
+  "updateNotice.openSettings": "To install it, open Settings → Updates on the ClawBox desktop.",
   "updateNotice.upToDate": "ClawBox is up to date ({current}).",
   "updateNotice.couldNotCheck": "ClawBox could not reach the update server just now. Send /update again later.",
   "updateNotice.ownerOnly": "Only this ClawBox's owner can do that.",
@@ -37,5 +37,5 @@ export const updateNoticeEn: Record<string, string> = {
   "updateNotice.nothingToInstall": "Nothing to install — ClawBox is already up to date ({current}).",
   "updateNotice.alreadyUpdating": "An update is already running on this box.",
   "updateNotice.waitingOnAnother": "The box is already waiting for you to confirm something else, or you just declined. Try again in a minute.",
-  "updateNotice.busy": "Agents are working right now ({count} active), and the update would stop them mid-task. Tap Update again when they finish, or use Update anyway in Settings → System Update.",
+  "updateNotice.busy": "Agents are working right now ({count} active), and the update would stop them mid-task. Tap Update again when they finish, or use Update anyway in Settings → Updates.",
 };

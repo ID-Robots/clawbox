@@ -42,7 +42,7 @@ import { createPortal } from "react-dom";
 import { useTr } from "@/lib/i18n-floor";
 import { SESSION_SWITCH_EVENT } from "@/lib/session-switch";
 import { DESKTOP_LAYERS, shelfHeight } from "@/lib/window-snap";
-import { WINDOW_CHROME, useWindowChrome } from "@/lib/window-chrome";
+import { chromeFor, useWindowChrome } from "@/lib/window-chrome";
 import { terminalWsUrl } from "@/lib/terminal-sessions";
 import {
   getTerminalSettings,
@@ -76,6 +76,7 @@ import {
   xtermLiveOptions as liveOptions,
 } from "@/lib/xterm-setup";
 import "@xterm/xterm/css/xterm.css";
+import DeskGlyph from "@/components/DeskGlyph";
 
 type XTerm = import("@xterm/xterm").Terminal;
 type XFitAddon = import("@xterm/addon-fit").FitAddon;
@@ -995,8 +996,10 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
       const face = terminalFontFor(initial.font);
       const fontLate = await loadTerminalFont(face, initial.fontSize);
       if (!mountedRef.current || !containerRef.current) { connectLockRef.current = false; return; }
+      // The desktop's theme may have changed during the waits, with no terminal here to hear it.
+      const current = { ...initial, theme: getTerminalSettings().theme };
       const term = new Terminal({
-        ...liveOptions(initial),
+        ...liveOptions(current),
         // The look every terminal shares (src/lib/xterm-setup.ts).
         ...XTERM_LOOK,
         macOptionIsMeta: true,
@@ -1004,7 +1007,7 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
         // on a word without dragging first.
         rightClickSelectsWord: true,
       });
-      appliedSettingsRef.current = initial;
+      appliedSettingsRef.current = current;
 
       const fitAddon = new FitAddon();
       term.loadAddon(fitAddon);
@@ -1585,7 +1588,7 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
 
   const theme = terminalThemeFor(settings.theme);
   const colors = theme.colors;
-  const chrome = WINDOW_CHROME[theme.tone];
+  const chrome = chromeFor(theme.tone);
   const light = theme.tone === "light";
 
   const statusDot = {
@@ -1717,6 +1720,7 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
         <div
           ref={menuRef}
           role="menu"
+          data-desk-part="menu"
           aria-label={tr("terminal.menuLabel", "Terminal")}
           data-terminal-menu
           data-testid="terminal-context-menu"
@@ -1725,7 +1729,7 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
           onKeyDown={onMenuKeyDown}
         >
           <button type="button" role="menuitem" data-testid="terminal-menu-copy" disabled={!menu.hasSelection} onClick={menuCopy} className={MENU_ITEM}>
-            <span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">content_copy</span>
+            <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">content_copy</span></DeskGlyph>
             {tr("terminal.copy", "Copy")}
             <span className={MENU_KEYS}>{shortcutLabel("copy", IS_MAC)}</span>
           </button>
@@ -1738,28 +1742,28 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
             className={MENU_ITEM}
             title={canReadClipboard ? undefined : tr("terminal.pasteWith", "Paste with {keys}", { keys: pasteKeys })}
           >
-            <span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">content_paste</span>
+            <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">content_paste</span></DeskGlyph>
             {tr("terminal.paste", "Paste")}
             <span className={MENU_KEYS}>{pasteKeys}</span>
           </button>
           <button type="button" role="menuitem" data-testid="terminal-menu-copy-all" onClick={menuCopyAll} className={MENU_ITEM}>
-            <span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">file_copy</span>
+            <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">file_copy</span></DeskGlyph>
             {tr("terminal.copyAll", "Copy all")}
           </button>
           <button type="button" role="menuitem" data-testid="terminal-menu-select-all" onClick={menuSelectAll} className={MENU_ITEM}>
-            <span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">select_all</span>
+            <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">select_all</span></DeskGlyph>
             {tr("terminal.selectAll", "Select all")}
           </button>
           <div role="separator" className="my-1 border-t border-[var(--border-subtle)]" />
           <button type="button" role="menuitem" data-testid="terminal-menu-clear" onClick={menuClear} className={MENU_ITEM}>
-            <span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">cleaning_services</span>
+            <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">cleaning_services</span></DeskGlyph>
             {tr("terminal.clear", "Clear")}
           </button>
           {onOpenSettings && (
             <>
               <div role="separator" className="my-1 border-t border-[var(--border-subtle)]" />
               <button type="button" role="menuitem" data-testid="terminal-menu-settings" onClick={menuSettings} className={MENU_ITEM}>
-                <span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">settings</span>
+                <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">settings</span></DeskGlyph>
                 {tr("terminal.settingsMenu", "Terminal settings…")}
               </button>
             </>

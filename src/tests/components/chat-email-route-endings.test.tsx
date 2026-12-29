@@ -101,10 +101,10 @@ function installBoxWithLiveQueue(opts: { breakPost?: (action: string) => Respons
 }
 
 /** The card's own colours, as jsdom serialises them. Amber is "look at this". */
-const WARN_FG = "rgb(252, 211, 77)";
-const ERROR_FG = "rgb(248, 113, 113)";
+const WARN_FG = "var(--chat-wait-ink)";
+const ERROR_FG = "var(--chat-bad-ink)";
 /** Green, which on this card means "what you asked for happened". */
-const OK_FG = "rgb(134, 239, 172)";
+const OK_FG = "var(--chat-ok-ink)";
 
 /** The row the card is showing for one draft. */
 function outcomeRow(draftId: string): HTMLElement | null {

@@ -880,7 +880,7 @@ describe("ClawKeep is offered on both editions", () => {
     expect(body.protection).toBeNull();
     const notes = (body.notes as string[]).join("\n");
     expect(notes).toMatch(/not paired/i);
-    expect(notes).toMatch(/Settings -> Backup/);
+    expect(notes).toMatch(/the ClawKeep app/);
     expect(notes).toMatch(/no tool here can pair it/i);
   });
 
@@ -894,7 +894,7 @@ describe("ClawKeep is offered on both editions", () => {
     if (out.isError) return;
     expect(out.text).toMatch(/not available on this edition/i);
     expect(out.text).toMatch(/do not call any backup tool again/i);
-    expect(out.text).not.toMatch(/Settings -> Backup/);
+    expect(out.text).not.toMatch(/the ClawKeep app/);
   });
 
   it("still reports the real status where ClawKeep is supported", async () => {
@@ -1183,7 +1183,7 @@ describe("ClawKeep is offered on both editions", () => {
     if (!out.isError) return;
     expect(out.error.code).toBe("CONFLICT");
     expect(out.error.message).toMatch(/not set up on this device/i);
-    expect(out.error.next).toMatch(/Settings -> Backup/);
+    expect(out.error.next).toMatch(/the ClawKeep app/);
     expect(out.error.next).toMatch(/do not retry/i);
   });
 
@@ -1199,7 +1199,7 @@ describe("ClawKeep is offered on both editions", () => {
     expect(out.isError).toBe(true);
     if (!out.isError) return;
     expect(out.error.code).toBe("CONFLICT");
-    expect(out.error.next).toMatch(/Settings -> Backup/);
+    expect(out.error.next).toMatch(/the ClawKeep app/);
   });
 
   it("reports a successful backup as one", async () => {
@@ -1377,7 +1377,7 @@ describe("a box that cannot draw says so instead of improvising", () => {
     expect(out.isError).toBe(false);
     if (out.isError) return;
     expect(out.text).toMatch(/ClawBox AI/);
-    expect(out.text).toMatch(/Settings -> AI Providers/);
+    expect(out.text).toMatch(/Settings -> AI/);
     // The improvisation itself, named — this is the half that stops the
     // hand-written-SVG answer coming back.
     expect(out.text).toMatch(/terminal/i);

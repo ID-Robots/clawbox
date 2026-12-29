@@ -554,7 +554,7 @@ describe("memory_shard_enable", () => {
     if (!out.isError) return;
     expect(out.error.code).toBe("CONFLICT");
     expect(out.error.message).toBe("Memory Shard needs ClawBox AI Pro or Max.");
-    expect(out.error.next).toMatch(/Settings → Providers; there is no tool for it/);
+    expect(out.error.next).toMatch(/Settings → AI; there is no tool for it/);
   });
 
   it("refuses a switch that is not a boolean", () => {

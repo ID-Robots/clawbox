@@ -10,6 +10,7 @@ import {
   type CallStartOptions,
   type CallVoice,
 } from "./engine";
+import { userChatLimitSentence } from "@/lib/chat-error-text";
 
 /**
  * GPT-Live through OpenClaw Talk: the gateway opens the session on the owner's
@@ -33,6 +34,8 @@ export const LIVE_SPEAKING_LEVEL = 0.01;
 export const LIVE_LEVEL_POLL_MS = 50;
 /** Quiet for this long is the end of what it said, not a breath. */
 export const LIVE_SPEAKING_HOLD_MS = 400;
+/** Asked to end the call, the voice answers by itself; it has this long to begin. */
+export const LIVE_GOODBYE_LEAD_MS = 1_200;
 /** A provider error does not end a session; one this close to the end explains it. */
 const ERROR_EXPLAINS_MS = 5_000;
 /** How long the goodbye waits for transcript lines still on their way. */
@@ -52,9 +55,10 @@ const words = (value: unknown): string => (typeof value === "string" ? value.tri
 
 /** What a refusal of the gateway, or of the provider behind it, means to the owner. */
 export function liveErrorCode(message: string, status?: number): CallErrorCode {
+  if (userChatLimitSentence(message)) return "chat_limit";
   if (/requires? chatgpt sign-in|chatgpt sign-in (?:is )?required/i.test(message)) return "chatgpt_required";
   // This box's own offer route: the owner has chosen against live calls.
-  if (/"engine_off"/.test(message)) return "no_engine";
+  if (/"(engine_off|cloud_ai_locked)"/.test(message)) return "no_engine";
   if (/too many/i.test(message) || status === 429) return "busy";
   if (/authentication|unauthori[sz]ed|forbidden/i.test(message) || status === 401 || status === 403) return "auth_failed";
   return "network";
@@ -119,7 +123,7 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
   };
 
   /** The gateway hears nothing of this call unless the page files it. */
-  const file = (role: "user" | "assistant", text: string) => {
+  const file = (role: "user" | "assistant", text: string, onFail = () => fail("network", "transcript")) => {
     if (!call) return;
     const params = {
       sessionKey: call.sessionKey,
@@ -132,8 +136,10 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     writes = writes.then(async () => {
       try {
         await gateway.request("talk.client.transcript", params);
-      } catch {
-        fail("network", "transcript");
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "";
+        if (liveErrorCode(message) === "chat_limit") fail("chat_limit", message);
+        else onFail();
       }
     });
   };
@@ -326,6 +332,8 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     await pc.setRemoteDescription({ type: "answer", sdp: await answer.text() });
     await opened;
     assertRunning();
+    // The voice cannot open with it, but the agent behind it reads this conversation, which may not be the one that rang.
+    if (call.opening && !call.openingInChat) file("assistant", call.opening, () => { /* the owner reads it on the screen: no reason to end the call */ });
     watchLevel(pc);
   };
 
@@ -344,6 +352,19 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     setMuted() { /* the shell switches the track off, and that is all the provider needs */ },
     interrupt() { /* the provider hears the owner talk over it */ },
     outputLevel: () => (speaking ? loudness : 0),
+    goodbye() {
+      // Its own words, which the page cannot choose: only waited for, to their end.
+      return new Promise((resolve) => {
+        const since = Date.now();
+        let spoke = false;
+        const timer = setInterval(() => {
+          if (speaking && !stopped) { spoke = true; return; }
+          if (!stopped && !spoke && Date.now() - since < LIVE_GOODBYE_LEAD_MS) return;
+          clearInterval(timer);
+          resolve();
+        }, LIVE_LEVEL_POLL_MS);
+      });
+    },
     stop() {
       if (stopping) return stopping;
       stopped = true;

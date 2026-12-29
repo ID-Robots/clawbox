@@ -1,0 +1,51 @@
+/*
+ * The new look's colours on the desktop (TASK-3907), dark and light. Near-black
+ * surfaces (colours.css has them), orange for what acts and what is on, plain fills and thin lines. A
+ * shadow stands only under what floats, soft and neutral. The apps have theirs in
+ * src/components/kit/kit.css, the rest of the page in colours.css.
+ */
+html[data-desk="classic"]:root {
+  --dk-plate: var(--dark-raised); --dk-plate-2: var(--dark-ground); --dk-edge: var(--dark-line-2); --dk-top: transparent;
+  --dk-ink: #f9fafb; --dk-ink-2: #cbd3de; --dk-ink-3: #a3aebd; --dk-line: var(--dark-line); --dk-accent: #f97316; --dk-danger: #fca5a5;
+  --dk-shadow: 0 16px 40px -8px rgba(0, 0, 0, 0.55);
+  --now-own-shadow: inset 0 0 0 1px var(--tile-edge); --tile-edge: rgba(255, 255, 255, 0.1);
+  --now-menu: var(--dark-raised-2); --now-head: var(--dark-raised-2);
+  --now-row: rgba(255, 255, 255, 0.1); --now-row-edge: none; --now-row-ink: #ffffff; --now-row-mark: #fb923c; --now-danger: #b92828;
+  --now-key: rgba(255, 255, 255, 0.08); --now-key-lit: rgba(255, 255, 255, 0.14); --now-key-edge: none;
+  --now-well: var(--dark-well); --now-well-edge: var(--dark-line-2); --now-well-in: 0 0 #0000;
+  --now-shelf: rgba(10, 14, 18, 0.8); --now-shelf-edge: var(--dark-line-2);
+  --now-mark: #f97316; --now-mark-glow: none;
+  --now-frame: var(--dark-line-2); --now-bar: var(--dark-bar); --now-float: 0 24px 56px -12px rgba(0, 0, 0, 0.6); --now-behind: 0 10px 28px -10px rgba(0, 0, 0, 0.5);
+
+  /* ── Tiles ── the desktop's own icons as they are, flat: a hairline round them so a dark tile keeps its edge, and nothing laid over. */
+  button:is(:hover, :focus-visible) > [data-desk-part^="tile"] { translate: none; scale: 1.03 !important; }
+  /* The sign on a tile is white on any bar: the bar's own words are ink in the light. */
+  :is([data-desk-part^="tile"], [data-testid^="shelf-app-"] > [class*="w-10"]) .text-white { color: #ffffff; }
+  [data-desk-part="tile-add"] { border: 1px solid rgba(249, 115, 22, 0.6) !important; background: color-mix(in srgb, var(--dark-ground) 60%, transparent) !important; box-shadow: none !important; }
+
+  /* ── Menus and tray ── */
+  [data-desk-part="menu"] > button.text-red-400:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) { background: var(--now-danger); box-shadow: none; }
+  [data-desk-part="tray"] button[class*="bg-red-500"] { background: var(--now-danger); }
+
+  /* ── Windows, the chat, the rest ── */
+  /* A flat tint, never a blur, and nearly solid on a phone, where the icons scroll under it: see SHELF_FILL in ChromeShelf.tsx. */
+  [data-desk-part="shelf"][data-phone] { --now-shelf: rgba(10, 14, 18, 0.93); }
+  [data-testid="shelf-tooltip"] { box-shadow: 0 8px 20px -8px rgba(0, 0, 0, 0.5); }
+  [data-desk-part="window"], .chat-surface[data-chat-window] { box-shadow: 0 0 0 1px var(--now-frame), var(--now-behind) !important; }
+  :is([data-desk-part="window"][data-active="true"], .chat-surface[data-chat-window]) { box-shadow: 0 0 0 1px var(--now-frame), var(--now-float) !important; }
+  [data-desk-part="titlebar"] { box-shadow: none; border-bottom: 1px solid var(--dk-line) !important; }
+  [data-desk-part="files"] [role="option"] [data-glyph] .material-symbols-rounded { background: none; -webkit-text-fill-color: currentColor; }
+}
+html[data-desk="classic"][data-desk-theme="light"]:root {
+  --dk-plate: #ffffff; --dk-plate-2: #f5f6f8; --dk-edge: rgba(31, 41, 55, 0.18); --dk-top: transparent;
+  --dk-ink: #111827; --dk-ink-2: #374151; --dk-ink-3: #56606f; --dk-line: rgba(31, 41, 55, 0.12); --dk-accent: #c2410c; --dk-danger: #b31b1b;
+  --dk-shadow: 0 16px 40px -10px rgba(17, 24, 39, 0.32);
+  --now-menu: #ffffff; --now-head: #ffffff;
+  --now-row: #e9edf3; --now-row-ink: #111827; --now-row-mark: #b93c07;
+  --now-key: rgba(31, 41, 55, 0.06); --now-key-lit: rgba(31, 41, 55, 0.12);
+  --now-well: #f5f6f8; --now-well-edge: rgba(31, 41, 55, 0.24);
+  --now-shelf: rgba(245, 246, 248, 0.8); --now-shelf-edge: rgba(31, 41, 55, 0.18);
+  --now-frame: rgba(31, 41, 55, 0.2); --now-bar: #ffffff; --now-float: 0 24px 56px -14px rgba(17, 24, 39, 0.42); --now-behind: 0 10px 28px -12px rgba(17, 24, 39, 0.3);
+  [data-desk-part="shelf"][data-phone] { --now-shelf: rgba(245, 246, 248, 0.93); }
+  :is([data-desk-part="window"][data-active="true"], .chat-surface[data-chat-window]) { box-shadow: 0 0 0 1px var(--now-frame), var(--now-float) !important; }
+}

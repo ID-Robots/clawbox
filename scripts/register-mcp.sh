@@ -55,7 +55,7 @@ API_BASE="${CLAWBOX_API_BASE:-http://127.0.0.1:80}"
 # does not. Both call sites also pass `-k 5`, because plain `timeout` only sends
 # SIGTERM: a `hermes` that ignores it keeps running after `timeout` has returned
 # 124, and both calls are inside the `acquire_config_lock` critical section, so
-# a survivor inherits fd 9 and holds ~/.hermes/config.yaml.lock after this
+# a survivor inherits fd 9 and holds the config lock after this
 # script exits — leaving setup-hermes-dashboard-auth.sh to burn its 120 s wait
 # and then write unlocked, which is the config-clobber that lock exists to stop.
 HERMES_CLI_TIMEOUT="${HERMES_CLI_TIMEOUT:-45}"
@@ -84,8 +84,10 @@ esac
 # right after). Without a shared lock, whichever one snapshotted the file first
 # and wrote last silently erased the other's block — the auth script's dashboard
 # block vanished and its verify failed, blaming credentials that were correct.
-# Same path derivation on both sides (HERMES_CONFIG + ".lock") so they collide.
-CONFIG_LOCK="${HERMES_CONFIG}.lock"
+# Same path derivation on both sides so they collide. NOT "${HERMES_CONFIG}.lock":
+# since v1.1 that is Hermes' own lock, and a `hermes` run below while we held it
+# would wait on us for 15 s and then fail.
+CONFIG_LOCK="${HERMES_CONFIG}.clawbox.lock"
 
 log() { echo "[register-mcp] $*"; }
 
@@ -1570,7 +1572,7 @@ esac
 # plain selection with no notion of a plan, and the tier lives only in ClawBox's
 # device store because only ClawBox talks to the portal.
 #
-# WHY HERE. Same answer as §4b: this script already holds `${HERMES_CONFIG}.lock`
+# WHY HERE. Same answer as §4b: this script already holds the config lock
 # and already makes CLI calls under it, and `production-server.js` fire-and-
 # forgets it on every web-server boot on hermes|dual. A Node boot hook would be a
 # second, unlocked writer racing this one.
@@ -2170,7 +2172,7 @@ hermes_voice_restore_name() {
 # in the clawbox-setup journal reading as this script having been killed.
 hermes_voice_write() {
   # A COLLECTIVE budget, not four independent ceilings. This runs inside
-  # `${HERMES_CONFIG}.lock`, and `setup-hermes-dashboard-auth.sh` waits exactly
+  # the config lock, and `setup-hermes-dashboard-auth.sh` waits exactly
   # `flock -w 120` for that lock before proceeding WITHOUT it — which is the
   # config clobber the lock exists to stop. Four writes at the full
   # `HERMES_CLI_TIMEOUT` each would add up to 200 s to the hold on their own.
@@ -2382,7 +2384,7 @@ esac
 # WHY HERE, AND NOT IN THE WEB SERVER. This was first written as a Node boot
 # hook calling `patchHermesConfig`, the comment-preserving writer the Settings
 # toggles use — and that is a SECOND, UNLOCKED writer of config.yaml on a boot
-# path where two already cooperate over `${HERMES_CONFIG}.lock`.
+# path where two already cooperate over the config lock.
 # `production-server.js` spawns THIS script on every web-server boot (on every
 # edition; §1 above is what makes it a no-op on the OpenClaw SKU), and it holds
 # that lock from §3 to exit while doing a PyYAML read-modify-write plus two CLI
@@ -2499,7 +2501,7 @@ record = read_record(state_path)
 if record is None:
     print("[register-mcp] WARN: the background-job record (data/background-optouts.json) exists but"
           " cannot be read; the Hermes background jobs are left exactly as they are and nothing is"
-          " recorded. Settings -> Harness switches each of them.", file=sys.stderr)
+          " recorded. Settings -> Advanced -> What it does by itself switches each of them.", file=sys.stderr)
     raise SystemExit(0)
 seeded, generation = record
 # A done box pays one small file read and nothing else — no YAML load, no

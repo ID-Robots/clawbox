@@ -40,13 +40,15 @@ import { createPortal } from "react-dom";
 import { useT } from "@/lib/i18n";
 import { useTr } from "@/lib/i18n-floor";
 import { DESKTOP_LAYERS, shelfHeight } from "@/lib/window-snap";
-import { WINDOW_CHROME, useWindowChrome } from "@/lib/window-chrome";
+import { chromeFor, useWindowChrome } from "@/lib/window-chrome";
+import "./terminal-tabs.css";
 import { terminalThemeFor, useTerminalSettings } from "@/lib/terminal-settings";
 import { MAX_TAB_TITLE, MAX_TERMINAL_TABS, type SavedTerminalTabs } from "@/lib/desktop-state";
 import { endTerminalSession } from "@/lib/terminal-sessions";
 import { isMacPlatform, shortcutLabel, terminalShortcut } from "@/lib/terminal-keys";
 import TerminalApp, { type TerminalTabAction } from "./TerminalApp";
 import TerminalSettingsSheet from "./TerminalSettingsSheet";
+import DeskGlyph from "@/components/DeskGlyph";
 
 export interface TerminalTabsProps {
   /** Typed into the FIRST tab's shell once it is alive — see TerminalApp. */
@@ -228,7 +230,7 @@ export default function TerminalTabs({ initialCommand, pasteCommand, runCommand,
   }, []);
   const { settings } = useTerminalSettings();
   const theme = terminalThemeFor(settings.theme);
-  const palette = WINDOW_CHROME[theme.tone];
+  const palette = chromeFor(theme.tone);
   const light = theme.tone === "light";
   const chrome = useWindowChrome();
   const [mac] = useState(() => isMacPlatform());
@@ -384,11 +386,6 @@ export default function TerminalTabs({ initialCommand, pasteCommand, runCommand,
     setTimeout(focusTerminal, 0);
   }, [focusTerminal]);
 
-  const stripBackground = chrome && !chrome.active ? palette.titleBarInactive : palette.strip;
-  const text = light ? "rgba(0, 0, 0," : "rgba(255, 255, 255,";
-  const hoverFill = light ? "hover:bg-black/[0.05]" : "hover:bg-white/[0.05]";
-  const buttonHover = light ? "hover:bg-black/[0.07] active:bg-black/[0.12]" : "hover:bg-white/10 active:bg-white/[0.16]";
-  const glyph = light ? "text-black/55 hover:text-black/85" : "text-white/55 hover:text-white/90";
   const settingsLabel = tr("terminal.settings.title", "Terminal settings");
   const newTabTitle = `${t("terminal.newTab")} (${shortcutLabel("newTab", mac)})`;
 
@@ -402,9 +399,9 @@ export default function TerminalTabs({ initialCommand, pasteCommand, runCommand,
       title={settingsLabel}
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => setSettingsOpen((open) => !open)}
-      className={`w-6 h-6 flex items-center justify-center rounded-full transition-colors cursor-pointer border-none bg-transparent ${chrome?.actions ? palette.controlHoverClass : buttonHover} ${settingsOpen ? (light ? "bg-black/[0.08]" : "bg-white/10") : ""}`}
+      className={chrome?.actions ? `w-6 h-6 flex items-center justify-center rounded-full transition-colors cursor-pointer border-none bg-transparent ${palette.controlHoverClass} ${settingsOpen ? (light ? "bg-black/[0.08]" : "bg-white/10") : ""}` : "tt-do"}
     >
-      <span className={`material-symbols-rounded ${chrome?.actions ? palette.controlClass : glyph}`} style={{ fontSize: 16 }} aria-hidden="true">settings</span>
+      <DeskGlyph><span className={`material-symbols-rounded ${chrome?.actions ? palette.controlClass : ""}`} style={{ fontSize: 16 }} aria-hidden="true">settings</span></DeskGlyph>
     </button>
   );
 
@@ -418,8 +415,8 @@ export default function TerminalTabs({ initialCommand, pasteCommand, runCommand,
       onKeyDown={onRootKeyDown}
     >
       <div
-        className="flex items-end shrink-0 h-[34px] pl-1.5 pr-1 gap-0.5 select-none"
-        style={{ background: stripBackground, boxShadow: `inset 0 -1px 0 ${palette.hairline}` }}
+        className="k tt"
+        data-away={chrome && !chrome.active ? "" : undefined}
         onWheel={onStripWheel}
         onDoubleClick={(e) => {
           // A double click on the empty strip opens a tab, as it does in a browser.
@@ -433,7 +430,7 @@ export default function TerminalTabs({ initialCommand, pasteCommand, runCommand,
             data-testid="terminal-tabs-scroll-left"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => scrollTabs(-1)}
-            className={`mb-[3px] w-6 h-7 shrink-0 flex items-center justify-center rounded-md bg-transparent border-none cursor-pointer ${buttonHover} ${glyph}`}
+            className="tt-do"
           >
             <span className="material-symbols-rounded" style={{ fontSize: 18 }} aria-hidden="true">chevron_left</span>
           </button>
@@ -465,7 +462,8 @@ export default function TerminalTabs({ initialCommand, pasteCommand, runCommand,
               <div
                 key={tab.id}
                 data-tab-shell={tab.id}
-                className={`group relative flex items-center h-[30px] rounded-t-lg transition-colors ${selected ? "" : hoverFill}`}
+                className="group tt-tab"
+                data-front={selected ? "" : undefined}
                 style={{
                   flex: "0 1 13rem",
                   // Narrow enough to squeeze, wide enough that "Terminal 12"
@@ -473,8 +471,8 @@ export default function TerminalTabs({ initialCommand, pasteCommand, runCommand,
                   // 7.5rem every tab of a full strip read "Termina…". The
                   // strip scrolls for the rest.
                   minWidth: "8.75rem",
-                  background: selected ? theme.colors.background : undefined,
-                  boxShadow: selected ? `inset 0 1px 0 ${palette.hairline}, inset 1px 0 0 ${palette.hairline}, inset -1px 0 0 ${palette.hairline}` : undefined,
+                  // The tab in front is one ground with the shell under it.
+                  ...(selected ? { background: theme.colors.background, color: theme.colors.foreground } : {}),
                 }}
                 onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); onClose(tab.id); } }}
                 onContextMenu={(e) => {
@@ -487,8 +485,8 @@ export default function TerminalTabs({ initialCommand, pasteCommand, runCommand,
                 }}
               >
                 {selected && (
-                  // The coral line the desktop marks the thing in front with.
-                  <span aria-hidden="true" className="absolute left-2 right-2 top-0 h-[2px] rounded-b-full" style={{ background: "var(--coral-bright)" }} />
+                  // The line the desktop marks the thing in front with.
+                  <span aria-hidden="true" className="tt-line" />
                 )}
                 {renaming ? (
                   <RenameField
@@ -518,12 +516,11 @@ export default function TerminalTabs({ initialCommand, pasteCommand, runCommand,
                     onClick={() => onSelect(tab.id)}
                     onDoubleClick={() => setRenamingId(tab.id)}
                     onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(tab.id); } }}
-                    className="flex flex-1 items-center gap-1.5 h-full pl-3 pr-1 text-xs cursor-pointer min-w-0 rounded-t-lg outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--coral-bright)]"
-                    style={{ color: selected ? `${text} ${light ? 0.88 : 0.92})` : `${text} ${light ? 0.55 : 0.55})` }}
+                    className="flex flex-1 items-center gap-1.5 h-full pl-3 pr-1 text-xs cursor-pointer min-w-0 rounded-t-lg"
                   >
                     <span
-                      className="material-symbols-rounded shrink-0"
-                      style={{ fontSize: 15, color: selected || tab.bell ? "var(--coral-bright)" : `${text} 0.4)` }}
+                      className={`material-symbols-rounded shrink-0${tab.bell ? " tt-ring" : ""}`}
+                      style={{ fontSize: 15 }}
                       aria-hidden="true"
                     >
                       {tab.bell ? "notifications_active" : "terminal"}
@@ -541,7 +538,7 @@ export default function TerminalTabs({ initialCommand, pasteCommand, runCommand,
                     onMouseDown={(e) => e.preventDefault()}
                     // `detail === 0`: a click the keyboard made (Enter, Space).
                     onClick={(e) => { if (e.detail === 0) focusSelectedRef.current = true; onClose(tab.id); }}
-                    className={`terminal-tab-close mr-1.5 w-5 h-5 shrink-0 rounded-md flex items-center justify-center bg-transparent border-none cursor-pointer transition-opacity ${buttonHover} ${glyph} ${
+                    className={`terminal-tab-close mr-1.5 w-5 h-5 shrink-0 rounded-md flex items-center justify-center bg-transparent border-none cursor-pointer transition-opacity ${
                       selected ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                     }`}
                   >
@@ -559,7 +556,7 @@ export default function TerminalTabs({ initialCommand, pasteCommand, runCommand,
             data-testid="terminal-tabs-scroll-right"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => scrollTabs(1)}
-            className={`mb-[3px] w-6 h-7 shrink-0 flex items-center justify-center rounded-md bg-transparent border-none cursor-pointer ${buttonHover} ${glyph}`}
+            className="tt-do"
           >
             <span className="material-symbols-rounded" style={{ fontSize: 18 }} aria-hidden="true">chevron_right</span>
           </button>
@@ -572,12 +569,12 @@ export default function TerminalTabs({ initialCommand, pasteCommand, runCommand,
           disabled={tabs.length >= MAX_TERMINAL_TABS}
           onMouseDown={(e) => e.preventDefault()}
           onClick={onAdd}
-          className={`mb-[3px] ml-0.5 w-7 h-7 shrink-0 flex items-center justify-center rounded-md bg-transparent border-none cursor-pointer disabled:opacity-30 disabled:cursor-default disabled:hover:bg-transparent ${buttonHover} ${glyph}`}
+          className="tt-do"
         >
           <span className="material-symbols-rounded" style={{ fontSize: 18 }} aria-hidden="true">add</span>
         </button>
         <div className="flex-1 self-stretch" onDoubleClick={onAdd} />
-        {!chrome?.actions && <div className="mb-[5px] shrink-0">{gear}</div>}
+        {!chrome?.actions && gear}
       </div>
       {chrome?.actions && createPortal(gear, chrome.actions)}
 
@@ -612,6 +609,7 @@ export default function TerminalTabs({ initialCommand, pasteCommand, runCommand,
         <div
           ref={tabMenuRef}
           role="menu"
+          data-desk-part="menu"
           data-terminal-tab-menu
           data-testid="terminal-tab-menu"
           className="fixed min-w-[200px] py-1.5 rounded-xl shadow-2xl border border-[var(--border-subtle)] text-sm text-[var(--text-primary)]"
@@ -619,23 +617,23 @@ export default function TerminalTabs({ initialCommand, pasteCommand, runCommand,
           onKeyDown={onTabMenuKeyDown}
         >
           <button type="button" role="menuitem" data-testid="terminal-tab-menu-rename" className={TAB_MENU_ITEM} onClick={() => { const id = tabMenu.id; closeTabMenu(); setState((prev) => selectTab(prev, id)); setRenamingId(id); }}>
-            <span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">edit</span>
+            <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">edit</span></DeskGlyph>
             {tr("terminal.renameTab", "Rename tab")}
             <span className={TAB_MENU_KEYS}>F2</span>
           </button>
           <button type="button" role="menuitem" data-testid="terminal-tab-menu-new" className={TAB_MENU_ITEM} disabled={tabs.length >= MAX_TERMINAL_TABS} onClick={() => { closeTabMenu(); onAdd(); }}>
-            <span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">add</span>
+            <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">add</span></DeskGlyph>
             {t("terminal.newTab")}
             <span className={TAB_MENU_KEYS}>{shortcutLabel("newTab", mac)}</span>
           </button>
           <div role="separator" className="my-1 border-t border-[var(--border-subtle)]" />
           <button type="button" role="menuitem" data-testid="terminal-tab-menu-close" className={TAB_MENU_ITEM} onClick={() => { const id = tabMenu.id; closeTabMenu(); onClose(id); setTimeout(focusTerminal, 0); }}>
-            <span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">close</span>
+            <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">close</span></DeskGlyph>
             {t("terminal.closeTab")}
             <span className={TAB_MENU_KEYS}>{shortcutLabel("closeTab", mac)}</span>
           </button>
           <button type="button" role="menuitem" data-testid="terminal-tab-menu-close-others" className={TAB_MENU_ITEM} disabled={tabs.length < 2} onClick={() => { const id = tabMenu.id; closeTabMenu(); setState((prev) => closeOtherTabs(prev, id)); setTimeout(focusTerminal, 0); }}>
-            <span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">tab_close</span>
+            <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">tab_close</span></DeskGlyph>
             {tr("terminal.closeOtherTabs", "Close other tabs")}
           </button>
         </div>,
@@ -679,7 +677,7 @@ function RenameField({ initial, label, light, onDone }: { initial: string; label
       }}
       onBlur={() => finish(value)}
       className={`mx-1.5 my-1 h-[22px] min-w-0 flex-1 rounded-md px-1.5 text-xs font-medium outline-none border ${
-        light ? "bg-white text-black/85 border-orange-500/60" : "bg-black/30 text-white/90 border-orange-500/60"
+        light ? "bg-white text-black/85 border-[var(--k-ring)]" : "bg-black/30 text-white/90 border-[var(--k-ring)]"
       }`}
     />
   );

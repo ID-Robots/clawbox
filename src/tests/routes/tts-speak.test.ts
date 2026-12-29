@@ -15,7 +15,8 @@ const inventoryMock = vi.fn();
 const stateMock = vi.fn();
 const autoReplyMock = vi.fn();
 const speakReplyMock = vi.fn();
-const ownerMock = vi.fn();
+const personMock = vi.fn();
+const orgModeMock = vi.fn();
 
 vi.mock("@/lib/openclaw-config", () => ({
   openclawIsAbsent: () => false,
@@ -31,8 +32,9 @@ vi.mock("@/lib/voice-output-store", () => ({
 }));
 vi.mock("@/lib/owner-session", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/owner-session")>();
-  return { ...actual, hasOwnerSession: (...a: unknown[]) => ownerMock(...a) };
+  return { ...actual, personSession: (...a: unknown[]) => personMock(...a) };
 });
+vi.mock("@/lib/org-mode-server", () => ({ readOrgModeStrict: (...a: unknown[]) => orgModeMock(...a) }));
 vi.mock("@/lib/voice-reply", () => ({ getVoiceAutoReply: (...a: unknown[]) => autoReplyMock(...a) }));
 vi.mock("@/lib/voice-speak", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/voice-speak")>();
@@ -97,9 +99,13 @@ describe("POST /setup-api/tts/speak", () => {
     expect(speakReplyMock).not.toHaveBeenCalled();
   });
 
-  it("speaks in the owner's call while the switch is off, and still not for another site or another person", async () => {
+  it.each([
+    ["the owner's", { username: "clawbox", isOwner: true }],
+    ["a user's", { username: "alice", isOwner: false }],
+  ])("speaks in %s call while the switch is off, and still not for another site or nobody signed in", async (_whose, person) => {
     autoReplyMock.mockResolvedValue(false);
-    ownerMock.mockResolvedValue(true);
+    personMock.mockResolvedValue(person);
+    orgModeMock.mockResolvedValue(false);
     const { POST } = await route();
     expect((await POST(post({ text: "hello", purpose: "call" }))).status).toBe(200);
     expect(speakReplyMock).toHaveBeenCalledTimes(1);
@@ -114,13 +120,24 @@ describe("POST /setup-api/tts/speak", () => {
     expect((await res.json()).code).toBe("cross_origin");
 
     expect((await POST(post({ text: "hello", purpose: "other" }))).status).toBe(409);
-    ownerMock.mockResolvedValue(false);
+    personMock.mockResolvedValue(null);
     expect((await POST(post({ text: "hello", purpose: "call" }))).status).toBe(409);
     expect(speakReplyMock).toHaveBeenCalledTimes(1);
   });
 
+  it("holds a member of staff to the switch, whatever they say it is for (TASK-4077)", async () => {
+    autoReplyMock.mockResolvedValue(false);
+    personMock.mockResolvedValue({ username: "alice", isOwner: false });
+    const { POST } = await route();
+    for (const org of [true, null]) {
+      orgModeMock.mockResolvedValue(org);
+      expect((await POST(post({ text: "hello", purpose: "call" }))).status).toBe(409);
+    }
+    expect(speakReplyMock).not.toHaveBeenCalled();
+  });
+
   it("reads no more than a reply can need, and says 413, in a call too", async () => {
-    ownerMock.mockResolvedValue(true);
+    personMock.mockResolvedValue({ username: "clawbox", isOwner: true });
     const { POST } = await route();
     /** Declares no length, as a chunked request, and says how much of it was taken. */
     const endless = (start: string) => {

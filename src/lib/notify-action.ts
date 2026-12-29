@@ -35,7 +35,7 @@
  * screen reader still heard in English (UI sweep 2026-09-07, shell-7).
  */
 export const NOTIFY_ACTION_TARGETS = {
-  settings: { email: "settings.email", ai: "settings.providers", harness: "settings.harness", update: "settings.systemUpdate", system: "settings.system" },
+  settings: { email: "settings.email", ai: "set.ai", harness: "set.harness", update: "set.update", password: "set.password" },
 } as const;
 
 type NotifyActionApp = keyof typeof NOTIFY_ACTION_TARGETS;
@@ -98,8 +98,8 @@ export const OPEN_ANTHROPIC_ACCOUNTS_SETTINGS: NotifyAction = { open: "settings"
 /** Settings → Update — for the weekly "a newer ClawBox is available" notice (TASK-2260). */
 export const OPEN_UPDATE_SETTINGS: NotifyAction = { open: "settings", section: "update" };
 
-/** System, where the owner's password card is: a trial VM's prompt to choose one (TASK-3117). */
-export const OPEN_SYSTEM_SETTINGS: NotifyAction = { open: "settings", section: "system" };
+/** Your password, where the owner's password is: a trial VM's prompt to choose one (TASK-3117). */
+export const OPEN_SYSTEM_SETTINGS: NotifyAction = { open: "settings", section: "password" };
 
 /**
  * The allowlisted pair this value names, or null.
@@ -129,7 +129,8 @@ export function parseNotifyAction(value: unknown): NotifyAction | null {
 /** The phrase that says where clicking such a notice goes, in the desktop's language. */
 export function notifyActionLabel(action: NotifyAction, t: NotifyTranslate): string {
   const sections: Record<string, string> = NOTIFY_ACTION_TARGETS[action.open];
-  return t(NOTIFY_ACTION_PHRASE_KEYS[action.open], { section: t(sections[action.section]) });
+  // The job alerts' card is on a page of its own now; the link still says `harness`, and `toPage` follows it.
+  return t(NOTIFY_ACTION_PHRASE_KEYS[action.open], { section: t(action.focus === "jobAlerts" ? "set.jobs" : sections[action.section]) });
 }
 
 /** What `ToastHost` is handed for one notice: the words, and where clicking goes. */

@@ -41,6 +41,7 @@ describe("SttEndpointCard", () => {
   it("tests a server without saving it", async () => {
     stub({});
     render(<I18nProvider><SttEndpointCard /></I18nProvider>);
+    fireEvent.click(screen.getByTestId("local-ai-stt-endpoint-card-open"));
     fireEvent.click(await screen.findByRole("button", { name: "Add a server" }));
     fireEvent.change(screen.getByLabelText("Server address"), { target: { value: BASE } });
     fireEvent.change(screen.getByLabelText("API key (optional)"), { target: { value: "lan-key" } });
@@ -54,6 +55,7 @@ describe("SttEndpointCard", () => {
     stub({ status: () => (saved ? SAVED : NOT_CONFIGURED), save: () => { saved = true; return json({ ok: true }); } });
     const onChanged = vi.fn();
     render(<I18nProvider><SttEndpointCard onChanged={onChanged} /></I18nProvider>);
+    fireEvent.click(screen.getByTestId("local-ai-stt-endpoint-card-open"));
     fireEvent.click(await screen.findByRole("button", { name: "Add a server" }));
     fireEvent.change(screen.getByLabelText("Server address"), { target: { value: BASE } });
     fireEvent.click(screen.getByTestId("local-ai-stt-endpoint-save"));
@@ -67,6 +69,7 @@ describe("SttEndpointCard", () => {
   it("warns, without holding the save back, when a key would go over plain HTTP to another machine", async () => {
     stub({ status: () => SAVED });
     render(<I18nProvider><SttEndpointCard /></I18nProvider>);
+    fireEvent.click(screen.getByTestId("local-ai-stt-endpoint-card-open"));
     fireEvent.click(await screen.findByTestId("local-ai-stt-endpoint-edit"));
     const warning = () => screen.queryByTestId("local-ai-stt-endpoint-http-warning");
     // The saved key, for its own plain-HTTP LAN address.
@@ -89,6 +92,7 @@ describe("SttEndpointCard", () => {
   it("names a refused address in the owner's words", async () => {
     stub({ save: () => json({ error: "x", code: "address_refused" }, 400) });
     render(<I18nProvider><SttEndpointCard /></I18nProvider>);
+    fireEvent.click(screen.getByTestId("local-ai-stt-endpoint-card-open"));
     fireEvent.click(await screen.findByRole("button", { name: "Add a server" }));
     fireEvent.change(screen.getByLabelText("Server address"), { target: { value: "http://8.8.8.8/v1" } });
     fireEvent.click(screen.getByTestId("local-ai-stt-endpoint-save"));
@@ -110,6 +114,7 @@ describe("SttEndpointCard", () => {
   it("offers Use for a saved server not in use, and a two-tap Remove", async () => {
     stub({ status: () => ({ ...SAVED, primary: "local" }) });
     render(<I18nProvider><SttEndpointCard /></I18nProvider>);
+    fireEvent.click(screen.getByTestId("local-ai-stt-endpoint-card-open"));
     expect(await screen.findByText(`Saved: ${BASE} (whisper-1). Not in use.`)).toBeTruthy();
     fireEvent.click(screen.getByTestId("local-ai-stt-endpoint-use"));
     await waitFor(() => expect(calls.some((c) => c.url === "/setup-api/stt" && c.method === "POST" && c.body?.primary === "endpoint")).toBe(true));
@@ -121,6 +126,7 @@ describe("SttEndpointCard", () => {
   it("says the local-only AI lock in words", async () => {
     stub({ status: () => ({ ...NOT_CONFIGURED, localOnly: true }) });
     render(<I18nProvider><SttEndpointCard /></I18nProvider>);
+    fireEvent.click(screen.getByTestId("local-ai-stt-endpoint-card-open"));
     // The translated words, not only the element: until the table loads, t() answers the raw key.
     await waitFor(() =>
       expect(screen.getByTestId("local-ai-stt-endpoint-local-only").textContent).toMatch(/never in the cloud/));

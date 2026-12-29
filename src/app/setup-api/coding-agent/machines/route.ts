@@ -49,7 +49,7 @@ export async function POST(request: Request) {
   const refused = await admitMachines(request);
   if (refused) return refused;
   if (!(await personSession(request))?.isOwner) {
-    return machineRefusal("Only the box owner can add a machine, in Settings -> Coding Agent -> Machines.", "owner_only", 403);
+    return machineRefusal("Only the box owner can add a machine, in the Coding Agent app -> Settings -> Remote machines.", "owner_only", 403);
   }
   const body = await machineBody(request);
   if (body instanceof Response) return body;
@@ -82,7 +82,7 @@ export async function DELETE(request: Request) {
   if (!id || !MACHINE_ID_RE.test(id)) return machineRefusal("Name the machine to remove by its id (?id=m-…), as the list shows it.", "invalid", 400, { field: "id" });
   const discardKept = query.get("discardKept");
   if (discardKept && !(await personSession(request))?.isOwner) {
-    return machineRefusal("Only the box owner can discard work a machine keeps, in Settings -> Coding Agent -> Machines.", "owner_only", 403);
+    return machineRefusal("Only the box owner can discard work a machine keeps, in the Coding Agent app -> Settings -> Remote machines.", "owner_only", 403);
   }
   try {
     const removed = await removeMachine(id, { discardKept });

@@ -28,6 +28,17 @@ function draw(text: string) {
 }
 
 describe("renderText block parsing", () => {
+  it("draws quotes in quotes, and says the rest as written past what anybody nests", () => {
+    const four = draw(`${"> ".repeat(4)}deep`);
+    expect(four.container.querySelectorAll("blockquote")).toHaveLength(4);
+    expect(four.getByTestId("bubble").textContent?.trim()).toBe("deep");
+    four.unmount();
+    const many = draw(`${"> ".repeat(3_000)}bottom <b>as text</b>`);
+    expect(many.container.querySelectorAll("blockquote").length).toBeLessThan(50);
+    expect(many.getByTestId("bubble").textContent).toContain("bottom <b>as text</b>");
+    expect(many.container.querySelector("b")).toBeNull();
+  });
+
   describe("the regression: a heading never swallows what follows it", () => {
     it("keeps the body when heading and body are one newline apart", () => {
       // The exact shape that was lost. Before this fix the assertion below
@@ -269,7 +280,7 @@ describe("renderText block parsing", () => {
       const { container } = draw(
         "- `bun run build` — **succeeds**. Only a benign\n  chunk-size warning (`>500 kB`, one vendor bundle).\n- The dev server answers on\n  http://127.0.0.1:4310/ and serves the rebuilt bundle.",
       );
-      const items = [...container.querySelectorAll("div.flex.gap-1\\.5")];
+      const items = [...container.querySelectorAll("div.flex.gap-2")];
       expect(items).toHaveLength(2);
       expect(items[0].textContent).toContain("Only a benign chunk-size warning (>500 kB, one vendor bundle).");
       expect(items[1].textContent).toContain("The dev server answers on http://127.0.0.1:4310/ and serves the rebuilt bundle.");
@@ -288,7 +299,7 @@ describe("renderText block parsing", () => {
     // follows the list at column 0 is far commoner in what models write.
     it("ends the list at an unindented line", () => {
       const { container } = draw("- pull\n- build\nThat is the whole procedure.");
-      expect([...container.querySelectorAll("div.flex.gap-1\\.5")]).toHaveLength(2);
+      expect([...container.querySelectorAll("div.flex.gap-2")]).toHaveLength(2);
       expect(container.textContent).toContain("That is the whole procedure.");
       expect(container.textContent).not.toContain("build That is");
     });

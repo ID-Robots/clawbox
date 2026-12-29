@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
  * system cannot provide.
  */
 const css = fs.readFileSync(new URL("../../app/globals.css", import.meta.url), "utf-8");
+const chatCss = fs.readFileSync(new URL("../../app/chat.css", import.meta.url), "utf-8");
 const chatPopup = fs.readFileSync(new URL("../../components/ChatPopup.tsx", import.meta.url), "utf-8");
 
 const namesIn = (source: string) =>
@@ -26,12 +27,15 @@ describe("globals.css keyframes", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("defines every animation name ChatPopup asks for inline", () => {
-    // ChatPopup declares some of its own animations in a local <style> element,
+  it("defines every animation name the chat asks for", () => {
+    // Inline in ChatPopup, or in the chat's stylesheet. ChatPopup declares some of its own animations in a local <style> element,
     // so a name is legitimate if either source defines it. What is not
     // legitimate is a name defined by neither.
-    const defined = new Set([...globalKeyframes, ...namesIn(chatPopup)]);
-    const used = [...chatPopup.matchAll(/animation:\s*'([A-Za-z0-9_-]+)/g)].map((m) => m[1]);
+    const defined = new Set([...globalKeyframes, ...namesIn(chatPopup), ...namesIn(chatCss)]);
+    const used = [
+      ...chatPopup.matchAll(/animation:\s*'([A-Za-z0-9_-]+)/g),
+      ...chatCss.matchAll(/animation(?:-name)?:\s*([A-Za-z][A-Za-z0-9_-]+)/g),
+    ].map((m) => m[1]);
     // The recording dot is the reason this test exists; if the selector above
     // ever stops finding it, the test has gone vacuous rather than green.
     expect(used).toContain("claw-pulse");

@@ -160,10 +160,9 @@ describe("App Store detail's Back button", () => {
     fireEvent.click(await findCard());
 
     const back = screen.getByRole("button", { name: "store.back" });
-    expect(back.getAttribute("aria-label")).toBe("store.back");
-    // The ligature is decoration once the button has a name of its own.
-    expect(back.querySelector('[aria-hidden="true"]')?.textContent).toBe("arrow_back");
-    expect(screen.queryByRole("button", { name: "arrow_back" })).toBeNull();
+    // It says the word itself; the ligature beside it is decoration.
+    expect(back.querySelector('[aria-hidden="true"]')?.textContent).toBe("chevron_left");
+    expect(screen.queryByRole("button", { name: /chevron_left/ })).toBeNull();
 
     fireEvent.click(back);
     expect(detailOpen()).toBe(false);
@@ -178,7 +177,7 @@ describe("App Store header count", () => {
       </I18nProvider>,
     );
     // The provider starts at "en" and loads the catalogue in an effect.
-    expect(await screen.findByText(/9,397 AI Skills/, {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(await screen.findByText(/9,397 skills from ClawHub/, {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.queryByText(/9397/)).toBeNull();
   });
 });

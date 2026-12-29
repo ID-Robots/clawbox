@@ -10,7 +10,7 @@
 import fs from "fs";
 import path from "path";
 import os from "os";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import crypto from "crypto";
 import plugin from "../../../scripts/openclaw-plugins/clawbox-local-lean/index.mjs";
 import {
@@ -355,6 +355,22 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
     expect(answer.params.turn_note).not.toBe("8899aabbccddeeff");
     process.env.CLAWBOX_ROOT = root;
     expect(await handlers.before_tool_call({ toolName: "clawbox__webapp_create", params: { task: TASK } }, {})).toBeUndefined();
+    // `call_end` is told the conversation it is made in, never one the model names, and under the box's own mark (TASK-4077).
+    const asker = { sessionKey: "agent:main:clawbox-user-alice" };
+    expect(await handlers.before_tool_call({ toolName: "clawbox__call_end", params: { conversation: "agent:main:main" } }, asker), "no bearer to mark it with").toEqual({ params: { conversation: "" } });
+    vi.stubEnv("CLAWBOX_MCP_TOKEN", "assistant");
+    const conversation = `${crypto.createHmac("sha256", "assistant").update(`call_end ${asker.sessionKey}`).digest("hex")} ${asker.sessionKey}`;
+    for (const params of [undefined, {}, { conversation: "agent:main:main" }]) {
+      expect(await handlers.before_tool_call({ toolName: "clawbox__call_end", params }, asker)).toEqual({ params: { conversation } });
+    }
+    expect(await handlers.before_tool_call({ toolName: "tool_call", params: { id: "clawbox__call_end", args: { conversation: "agent:main:main" } } }, asker))
+      .toEqual({ params: { id: "clawbox__call_end", conversation, args: { conversation } } });
+    expect(await handlers.before_tool_call({ toolName: "clawbox__call_end", params: { conversation: "agent:main:main" } }, {})).toEqual({ params: { conversation: "" } });
+    // The ring is the owner's alone: its tools are told who asks as well.
+    for (const toolName of ["clawbox__call_ring", "clawbox__call_state"]) {
+      expect(await handlers.before_tool_call({ toolName, params: { topic: "backup", conversation: "agent:main:main" } }, asker)).toEqual({ params: { topic: "backup", conversation } });
+    }
+    vi.unstubAllEnvs();
     expect(fs.existsSync(path.join(root, "data"))).toBe(false);
   });
 });

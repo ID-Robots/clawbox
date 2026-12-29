@@ -12,7 +12,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import { translations } from "@/lib/translations";
 import CodingProjectDeleteDialog, { DELETE_CONFIRM_MS, type ProjectDeletePreview } from "@/components/CodingProjectDeleteDialog";
 
@@ -23,6 +23,13 @@ const t = (key: string, params?: Record<string, string | number>) => {
 };
 
 vi.mock("@/lib/i18n", () => ({ useT: () => ({ locale: "en", t }) }));
+
+/** What a note says, without the name of its icon. */
+const said = (note: HTMLElement) => {
+  const copy = note.cloneNode(true) as HTMLElement;
+  copy.querySelectorAll('[aria-hidden="true"]').forEach((icon) => icon.remove());
+  return copy.textContent;
+};
 
 const CLEAN: ProjectDeletePreview = {
   folder: "shop",
@@ -233,7 +240,7 @@ describe("a project that may go", () => {
     fireEvent.click(confirm);
     fireEvent.click(confirm);
     await screen.findByTestId("coding-agent-delete-done");
-    expect(screen.getByTestId("coding-agent-delete-purged").textContent).toBe(t("codingAgent.delete.purged", { names: "old-site" }));
+    expect(said(screen.getByTestId("coding-agent-delete-purged"))).toBe(t("codingAgent.delete.purged", { names: "old-site" }));
     first.unmount();
 
     stubFetch(CLEAN);
@@ -311,7 +318,7 @@ describe("the refusals no flag clears", () => {
     open();
     const refusal = await screen.findByTestId("coding-agent-delete-refusal");
     expect(refusal).toHaveAttribute("data-refusal", "live_run");
-    expect(refusal.textContent).toBe(t("codingAgent.delete.refusal.liveRun"));
+    expect(said(refusal)).toBe(t("codingAgent.delete.refusal.liveRun"));
     expect(screen.queryByTestId("coding-agent-delete-confirm")).toBeNull();
     expect(screen.queryByTestId("coding-agent-delete-facts")).toBeNull();
   });
@@ -321,7 +328,7 @@ describe("the refusals no flag clears", () => {
     open();
     const refusal = await screen.findByTestId("coding-agent-delete-refusal");
     expect(refusal).toHaveAttribute("data-refusal", "protected_checkout");
-    expect(refusal.textContent).toBe(t("codingAgent.delete.refusal.protectedCheckout"));
+    expect(said(refusal)).toBe(t("codingAgent.delete.refusal.protectedCheckout"));
     expect(screen.queryByTestId("coding-agent-delete-confirm")).toBeNull();
   });
 
@@ -329,7 +336,7 @@ describe("the refusals no flag clears", () => {
     stubFetch({ error: "Something new went wrong.", code: "brand_new_code" });
     open();
     const refusal = await screen.findByTestId("coding-agent-delete-refusal");
-    expect(refusal.textContent).toBe("Something new went wrong.");
+    expect(said(refusal)).toBe("Something new went wrong.");
   });
 
   it("shows a refusal the REMOVAL met, even when the preview was clean", async () => {
@@ -340,7 +347,7 @@ describe("the refusals no flag clears", () => {
     fireEvent.click(confirm);
     const failure = await screen.findByTestId("coding-agent-delete-error");
     expect(failure).toHaveAttribute("data-refusal", "live_run");
-    expect(failure.textContent).toBe(t("codingAgent.delete.refusal.liveRun"));
+    expect(said(failure)).toBe(t("codingAgent.delete.refusal.liveRun"));
     expect(screen.queryByTestId("coding-agent-delete-done")).toBeNull();
   });
 });
@@ -362,6 +369,7 @@ describe("getting out of the dialog", () => {
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveAttribute("aria-modal", "true");
     expect(dialog).toHaveAccessibleName(t("codingAgent.delete.title", { name: "My Shop" }));
-    expect(dialog).toHaveAccessibleDescription("/srv/projects/shop");
+    // The folder it is about stands in it, for whoever has it read out.
+    expect(await within(dialog).findByText("/srv/projects/shop")).toBeInTheDocument();
   });
 });

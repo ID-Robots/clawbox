@@ -108,9 +108,9 @@ export const anthropicAccountsEn: Record<string, string> = {
   "settings.anthropicAccounts.chatSwitchedResend": "That Claude account could not answer, so ClawBox moved everything that uses Claude to {label}. Send your message again to carry on.",
   "settings.anthropicAccounts.chatAllLimited": "Every Claude account on this box is at its limit. ClawBox sends your message again by itself at {time}.",
   "settings.anthropicAccounts.chatAllLimitedNoRetry": "Every Claude account on this box is at its limit until {time}.",
-  "settings.anthropicAccounts.chatNoAccount": "No Claude account on this box can answer. Re-authenticate one in Settings → Providers.",
+  "settings.anthropicAccounts.chatNoAccount": "No Claude account on this box can answer. Re-authenticate one in Settings → AI.",
   "settings.anthropicAccounts.chatThrottled": "Anthropic is briefly rate-limiting this Claude account. ClawBox sends your message again in a minute.",
   "settings.anthropicAccounts.chatSwitching": "That Claude account could not answer. ClawBox is moving to the next account and will send your message again.",
-  "settings.anthropicAccounts.weeklyWarningAll": "Claude account \"{account}\" has used {percent}% of its weekly limit for all models. Resets: {time}. To switch, use the model picker in the chat or Settings → Providers.",
-  "settings.anthropicAccounts.weeklyWarningModel": "Claude account \"{account}\" has used {percent}% of its weekly limit for {model}. Resets: {time}. To switch, use the model picker in the chat or Settings → Providers.",
+  "settings.anthropicAccounts.weeklyWarningAll": "Claude account \"{account}\" has used {percent}% of its weekly limit for all models. Resets: {time}. To switch, use the model picker in the chat or Settings → AI.",
+  "settings.anthropicAccounts.weeklyWarningModel": "Claude account \"{account}\" has used {percent}% of its weekly limit for {model}. Resets: {time}. To switch, use the model picker in the chat or Settings → AI.",
 };

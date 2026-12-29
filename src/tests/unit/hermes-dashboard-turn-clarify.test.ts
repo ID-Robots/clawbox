@@ -118,8 +118,8 @@ async function settle(): Promise<void> {
  * clarify actually reaches a client: it is NOT an event, it is a member of the
  * `session.resume` / `session.info` RESULT.
  */
-async function connect(extraResult: Record<string, unknown> = {}) {
-  const opening = openDashboardTurn({ text: "Hey", model: "deepseek-v4-flash", provider: "clawai" });
+async function connect(extraResult: Record<string, unknown> = {}, note?: string) {
+  const opening = openDashboardTurn({ text: "Hey", note, model: "deepseek-v4-flash", provider: "clawai" });
   const socket = await latest();
   socket.open();
   await Promise.resolve();
@@ -758,6 +758,22 @@ describe("a new message while the agent is parked on a question", () => {
     });
     socket.deliver({ jsonrpc: "2.0", id: socket.method("clarify.respond")?.id, result: { status: "ok" } });
     await settle();
+    socket.event("message.complete", { text: "ok", status: "complete" });
+    await running;
+  });
+
+  it.each([true, false])("answers with the message alone when a note goes with it (multi-select: %s), and keeps the note for a prompt", async (multi) => {
+    const { turn, socket } = await connect({
+      pending_clarify: { question: "Which colour?", choices: ["Blue"], ...(multi ? { multi_select: true } : {}), request_id: "fw112233" },
+    }, "[Said aloud]");
+    const running = turn!.run(() => {}, () => {});
+    await settle();
+    const answer = socket.method("clarify.respond");
+    expect(answer?.params).toEqual({ request_id: "fw112233", answer: multi ? '["Hey"]' : "Hey" });
+    // Too late for the question: the message is a prompt after all.
+    socket.deliver({ jsonrpc: "2.0", id: answer?.id, result: { status: "expired" } });
+    await settle();
+    expect(socket.method("prompt.submit")?.params).toMatchObject({ text: "[Said aloud]\n\nHey" });
     socket.event("message.complete", { text: "ok", status: "complete" });
     await running;
   });

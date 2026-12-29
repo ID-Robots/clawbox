@@ -1,0 +1,111 @@
+/*
+ * The new look (TASK-3907) on the rest of the page: the dark theme's one set of surfaces, which
+ * theme.css, the kit and the chat all read; what is drawn without the kit; what brought a gradient
+ * or a glow of its own; and the colours set from code (`var(--q-…, today's)`).
+ * Apart from that set, without data-desk nothing here matches.
+ */
+
+/* ── The dark theme's surfaces: near-black, and white lines (TASK-4052). Whoever needs one names it; nobody writes it again. ── */
+:root {
+  --dark-ground: #0d1117; --dark-bar: #0a0e12; --dark-raised: #181c20; --dark-raised-2: #1e2227; --dark-well: #070a0e;
+  --dark-line: rgba(255, 255, 255, 0.06); --dark-line-2: rgba(255, 255, 255, 0.12);
+  --dark-lit: color-mix(in srgb, #ffffff 8%, var(--dark-raised-2)); /* a raised key under the pointer, a chosen row */
+}
+
+/* ── The chat (src/app/chat.css): an owner's words and a quiet fill are no tint of orange; the faintest ink reads too ── */
+html[data-desk]:root:not([data-desk-theme="light"]) .chat-surface {
+  --chat-ground: var(--dark-ground); --chat-bar: var(--dark-bar); --chat-raised: var(--dark-raised); --chat-raised-2: var(--dark-raised-2); --chat-well: var(--dark-well); --chat-line: var(--dark-line); --chat-line-2: var(--dark-line-2);
+  --chat-ink-4: #98a4b5; --chat-user: var(--dark-raised-2); --chat-user-ink: #f9fafb; --chat-accent-wash: rgba(255, 255, 255, 0.065); --chat-accent-tint: rgba(255, 255, 255, 0.1);
+}
+html[data-desk]:root[data-desk-theme="light"] .chat-surface {
+  --chat-ink-4: #646f80; --chat-user: #e9edf3; --chat-user-ink: #111827; --chat-accent-wash: rgba(31, 41, 55, 0.05); --chat-accent-tint: rgba(31, 41, 55, 0.09);
+}
+/* An approval being answered: its buttons go grey at once instead of fading, so their words read all along. */
+html[data-desk] [data-testid="chat-approval"] .chat-button[aria-disabled="true"] {
+  opacity: 1; background: var(--chat-fill-1); border-color: var(--chat-line); color: var(--chat-ink-3); transition: none;
+}
+
+/* ── What brought a gradient or a glow of its own ── */
+html[data-desk] {
+  .title-gradient { background: none; -webkit-text-fill-color: currentColor; color: var(--text-primary); }
+  .btn-gradient, .btn-gradient:hover { background: var(--coral-bright); box-shadow: none; transform: none; color: #ffffff; }
+  .chat-voice-large { background: var(--chat-accent); color: var(--chat-on-accent); box-shadow: none; }
+  .chat-voice-large--recording { background: var(--chat-bad); }
+  /* A gradient or a coloured shadow from Tailwind: its first colour, flat. The wallpaper is a picture and keeps its own. */
+  :is(.bg-gradient-to-r, .bg-gradient-to-br, .bg-gradient-to-b, .bg-gradient-to-t):not([data-testid*="wallpaper"], [data-testid*="wallpaper"] *) { background-image: none; background-color: var(--tw-gradient-from); }
+  [class*="drop-shadow-["] { filter: none; }
+  .text-white:is(.from-fuchsia-500, .from-pink-500, .bg-green-500, .bg-pink-500) { color: #111827; }
+  /* On orange the words are white in both themes, also where the light one turns white by name to ink. */
+  .text-white:is(.from-orange-500, .bg-orange-500, [class*=" bg-[var(--coral-bright)]"]:not([class*="bg-[var(--coral-bright)]/"])), .text-white:is(.from-orange-500, .bg-orange-500, [class*=" bg-[var(--coral-bright)]"]:not([class*="bg-[var(--coral-bright)]/"])) .text-white { color: #ffffff; }
+  .btn-gradient :is(.text-white, [class*="bg-white/"]) { color: inherit; }
+  [data-testid="whats-new-showcase-glow"] { display: none; }
+  .wns-pts { background: var(--q-well); }
+  .wns-ring { box-shadow: none; }
+  /* A long skill page ends at a line, not in a fade; "Show all" stands under it. */
+  .hs-doc[data-short]::after { height: 1px; background: var(--k-line); }
+  /* An app without a picture in the Store: its own colour, not the darkened one (that makes orange brown), and its letter white or black, whichever reads. */
+  .st-icon[style*="--st-own"] { background: var(--st-own) !important; }
+  .st-icon[style*="--st-own"] > span { color: oklch(from var(--st-own) clamp(0, (0.565 - l) * 1000, 1) 0 0); }
+  /* The page behind everything: no stars, no nebula. A wallpaper that has them is a picture and keeps them. */
+  --background: var(--dark-ground);
+  /* White words stand on the test version's bar. */
+  [data-testid="trial-banner"] { --coral-mid: #c2410c; }
+  body.bg-stars { background-image: none; } body.bg-nebula::before { content: none; }
+}
+
+/*
+ * ── What is drawn without the kit ──
+ * Sign-in, the setup wizard, the update's screen and the desktop's dialogs wear the page's own tokens
+ * (globals.css) and white by name: here those are the look's surfaces, and in the light its ink on white.
+ */
+html[data-desk] { --ground: var(--dark-ground); --ground-fade: color-mix(in srgb, var(--dark-ground) 88%, transparent); --ground-0: color-mix(in srgb, var(--dark-ground) 0%, transparent); }
+html[data-desk]:not([data-desk-theme="light"]) {
+  --bg-deep: var(--dark-ground); --bg-deep-veil: color-mix(in srgb, var(--dark-ground) 40%, transparent); --bg-surface: var(--dark-raised); --bg-elevated: var(--dark-raised-2); --surface-card: var(--dark-raised); --surface-card-strong: var(--dark-raised);
+  --border-subtle: var(--dark-line-2); --color-gray-600: #4b5057; --color-gray-700: #363a3f; --color-gray-800: #26292e;
+  --q-space: var(--dark-ground); /* the Deep Space wallpaper */
+  --q-call: var(--dark-raised-2); --q-call-ground: var(--dark-ground); --q-dim: color-mix(in srgb, var(--dark-bar) 92%, transparent);
+}
+html[data-desk][data-desk-theme="light"] { --ground: #f5f6f8; --ground-fade: rgba(245, 246, 248, 0.88); --ground-0: rgba(245, 246, 248, 0); }
+html[data-desk] :is(.look-plain, .setup-shell, .reconnect-stage, .header-dropdown-popover, .main-screen-scrim > [role="dialog"]) {
+  --bg-deep: var(--dark-ground); --bg-surface: var(--dark-raised); --bg-elevated: var(--dark-raised-2); --surface-card: var(--dark-raised); --surface-card-strong: var(--dark-raised);
+  --text-secondary: #cbd3de; --text-muted: #a3aebd; --border-subtle: var(--dark-line-2); --coral-halo: transparent;
+  color: var(--text-primary); font-family: "Inter Desk", system-ui, sans-serif;
+  .card-surface { box-shadow: none; backdrop-filter: none; }
+  [class*="shadow-lg"] { box-shadow: none; }
+  :is([class*="text-white/3"], [class*="text-white/4"], [class*="text-white/5"], [class*="text-gray-5"]) { color: var(--text-muted); }
+  ::placeholder { color: var(--text-muted); opacity: 1; }
+}
+html[data-desk][data-desk-theme="light"] :is(.look-plain, .setup-shell, .reconnect-stage, .header-dropdown-popover, .main-screen-scrim > [role="dialog"]) {
+  --color-white: #111827; --color-gray-100: #111827; --color-gray-200: #111827; --color-gray-300: #374151; --color-gray-400: #56606f; --color-gray-500: #56606f; --color-gray-600: #9aa3b0; --color-gray-700: #d3d9e2;
+  --color-orange-50: #111827; --color-orange-100: #9a3412; --color-orange-200: #b93c07; --color-orange-300: #b93c07; --color-orange-400: #b93c07; --color-amber-100: #855000; --color-amber-200: #855000; --color-amber-300: #855000; --color-amber-400: #855000;
+  --color-emerald-300: #0b6f66; --color-emerald-400: #0b6f66; --color-red-300: #b31b1b; --color-red-400: #b31b1b; --color-sky-300: #0f6f9f; --color-sky-400: #0f6f9f; --color-fuchsia-50: #111827; --color-fuchsia-100: #86198f; --color-fuchsia-200: #86198f; --color-fuchsia-300: #86198f;
+  --bg-deep: #f5f6f8; --bg-surface: #ffffff; --bg-elevated: #ffffff; --surface-card: #ffffff; --surface-card-strong: #ffffff;
+  --text-primary: #111827; --text-secondary: #374151; --text-muted: #56606f; --border-subtle: rgba(31, 41, 55, 0.18); --border-strong: rgba(31, 41, 55, 0.3); --border-accent: rgba(194, 65, 12, 0.4);
+  --fill-1: rgba(31, 41, 55, 0.03); --fill-2: rgba(31, 41, 55, 0.06); --fill-3: rgba(31, 41, 55, 0.1); --fill-4: rgba(31, 41, 55, 0.15); --hair: rgba(31, 41, 55, 0.12); --hair-2: rgba(31, 41, 55, 0.2);
+  --coral-bright: #c2410c; --coral-mid: #c2410c; --cyan-bright: #0b6f66; --cyan-mid: #0b6f66; --cyan-ink: #ffffff; --amber-ink: #855000; --red-ink: #b31b1b;
+  --cyan-wash: rgba(13, 148, 136, 0.09); --cyan-edge: rgba(13, 148, 136, 0.3); --cyan-rim: rgba(13, 148, 136, 0.4); --cyan-mist: rgba(13, 148, 136, 0.07); --cyan-veil: rgba(13, 148, 136, 0.05);
+  --k-ink: #111827; --k-solid: #ffffff; /* the providers' marks (AIProviderIcon.tsx) */
+  color-scheme: light;
+  .bg-white { background-color: #ffffff; }
+  .btn-gradient, .btn-gradient:hover { background: #f97316; }
+  [class*="text-[#00e5cc]"] { color: var(--cyan-bright); }
+  :is([class*="text-[#fb923c]"], [class*="text-[#f97316]"]) { color: var(--coral-bright); }
+  [class*="text-[#5eb8e6]"] { color: #0f6f9f; }
+  .text-white:is([class*=" bg-red-6"], [class*=" bg-red-5"]:not([class*="bg-red-500/"]), [class*=" bg-emerald-7"]) { color: #ffffff; }
+}
+
+/* ── Colours set from code (`var(--q-…, today's)`) ── */
+html[data-desk] {
+  --q-surface: var(--dark-raised); --q-raised: var(--dark-raised-2); --q-well: var(--dark-well); --q-line: var(--dark-line-2); --q-ink: #f9fafb; --q-ink-2: #cbd3de; --q-ink-3: #a3aebd;
+  --q-main: linear-gradient(#f97316, #f97316); --q-on-main: #ffffff;
+  --q-pick-wash: rgba(249, 115, 22, 0.12); --q-pick-edge: rgba(249, 115, 22, 0.55);
+  --q-bubble: var(--dark-raised-2); --q-bubble-ring: 0 0 0 1px var(--dark-line-2); --q-glow: 0 0 #0000; --q-glow-drop: none;
+  /* A person's initial: the owner's disc is orange, anyone else's indigo, as the bar has them. */
+  [style*="--q-person"] { --q-person: #f97316; color: #ffffff !important; }
+  [style*="--q-person"][style*="6366f1"] { --q-person: #4f46e5; color: #ffffff !important; }
+}
+html[data-desk][data-desk-theme="light"] {
+  --background: #f5f6f8; --foreground: #111827;
+  --q-surface: #ffffff; --q-raised: #ffffff; --q-well: #f5f6f8; --q-line: #d3d9e2; --q-ink: #111827; --q-ink-2: #374151; --q-ink-3: #56606f; --q-accent-ink: #b93c07; --q-danger: #b31b1b;
+  --q-bubble: #ffffff; --q-bubble-ring: 0 0 0 1px #d3d9e2;
+}

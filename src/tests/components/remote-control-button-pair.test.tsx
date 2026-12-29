@@ -26,7 +26,7 @@ afterEach(() => {
  * one-line neighbour stretched to match it.
  */
 describe("Remote Control action pair", () => {
-  it("splits into two columns only when a column fits its label", async () => {
+  it("stands in one row that wraps, never in two halves of the viewport", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({
       ok: true,
       json: async () => ({
@@ -43,10 +43,8 @@ describe("Remote Control action pair", () => {
     const pair = addDevice.parentElement!;
     expect(pair).toContainElement(regenerate);
 
-    // jsdom has no layout, so the track definition is the assertion: the pair
-    // wraps to one full-width column below 18rem per cell instead of squeezing
-    // both onto a viewport-derived half.
-    expect(pair.className).toContain("grid-cols-[repeat(auto-fit,minmax(min(18rem,100%),1fr))]");
-    expect(pair.className).not.toContain("sm:grid-cols-2");
+    // One row of buttons that wraps by itself: neither is squeezed onto a half
+    // of the viewport, whatever the width of the page they stand in.
+    expect(pair).toHaveClass("k-btns");
   });
 });

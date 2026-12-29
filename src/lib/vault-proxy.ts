@@ -34,7 +34,7 @@ export const VAULT_MAX_BODY_BYTES = 64 * 1024;
 
 export const VAULT_PROXY_METHODS: readonly string[] = ["GET", "HEAD", "POST", "DELETE"];
 
-const STATIC_PATHS: ReadonlySet<string> = new Set(["/", "/index.html", "/app.js", "/app.css", "/favicon.png"]);
+const STATIC_PATHS: ReadonlySet<string> = new Set(["/", "/index.html", "/app.js", "/theme.js", "/app.css", "/favicon.png"]);
 
 /** `/api/ui/status`, `/api/ui/card-reveal`, `/api/ui/pairing/auto`: lower-case words, at most two deep. */
 const UI_API_RE = /^\/api\/ui\/[a-z][a-z-]{0,39}(\/[a-z][a-z-]{0,39})?$/;

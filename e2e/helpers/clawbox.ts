@@ -673,7 +673,7 @@ export async function installClawboxMocks(page: Page, options: MockOptions = {})
     const clawaiConnected = setupState.ai_model_configured;
     const problems = clawaiConnected
       ? []
-      : ["ClawBox AI is not connected. Open Settings → AI Models and sign in to ClawBox AI first."];
+      : ["ClawBox AI is not connected. Open Settings → AI and sign in to ClawBox AI first."];
     return {
       enabled: codingAgent.enabled,
       ready: clawaiConnected,

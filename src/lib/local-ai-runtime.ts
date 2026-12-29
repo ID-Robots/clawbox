@@ -750,7 +750,7 @@ async function readyLocalAi(provider: LocalAiProvider): Promise<void> {
   // runtimes are not started by any caller — the proxy, the Ollama pull and
   // delete routes, an activation. The memory embedder is not one of them.
   if (provider !== "embed" && await externalEngineSelected()) {
-    throw new Error("An external AI engine is selected as Local AI, so the on-device model is not started. Remove the engine in Settings → Local AI first.");
+    throw new Error("An external AI engine is selected as Local AI, so the on-device model is not started. Remove the engine in Settings → AI → AI on this box first.");
   }
   clearIdleTimer(provider);
 

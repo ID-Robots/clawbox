@@ -270,6 +270,8 @@ function run(opts: RunOpts = {}) {
     env: {
       ...process.env,
       PATH: `${binDir}:${process.env.PATH}`,
+      // No gateway unless a test makes one: this machine may run its own.
+      GATEWAY_CGROUP_DIRS: "/nonexistent",
       OPENCLAW_BIN: openclawBin,
       OPENCLAW_CONFIG: configPath,
       CLAWBOX_OPENCLAW_V2: opts.v2Env ?? "",
@@ -430,7 +432,7 @@ describe.skipIf(!canRun)("ensure-local-embeddings.sh", () => {
     expect(reindexes(r.calls)).toEqual([]);
     expect(r.state).toBe("");
     expect(r.stdout).toMatch(/may not fetch it/);
-    expect(r.stdout).toMatch(/Settings → Local AI/);
+    expect(r.stdout).toMatch(/Settings → AI → AI on this box/);
     expect(r.memorySearch).toEqual({});
   });
 
@@ -1165,7 +1167,7 @@ describe.skipIf(!canRun)("install.sh local embeddings post-run check", () => {
     expect(run.steps).toEqual([]);
     expect(run.cliCalls).toBe("");
     expect(run.out).toMatch(/not installed on this box/);
-    expect(run.out).toMatch(/Settings → Local AI/);
+    expect(run.out).toMatch(/Settings → AI → AI on this box/);
     expect(run.out).not.toContain(READY);
   });
 

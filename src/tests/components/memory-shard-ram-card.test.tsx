@@ -50,10 +50,10 @@ describe("Keep the index in RAM", () => {
     panel();
     const sw = await screen.findByTestId("memory-shard-ram-switch");
     expect(sw).toHaveAttribute("aria-checked", "false");
-    expect(screen.getByTestId("memory-shard-ram-card")).toHaveTextContent("the system then frees that memory as other programs need it");
+    expect(screen.getByTestId("memory-shard-ram-card")).toHaveTextContent("Turns itself off when that gets short");
     expect(screen.queryByTestId("memory-shard-ram-holds")).toBeNull();
     fireEvent.click(sw);
-    expect(await screen.findByTestId("memory-shard-ram-holds")).toHaveTextContent("Keeping 300 MB of index files in memory.");
+    expect(await screen.findByTestId("memory-shard-ram-holds")).toHaveTextContent("Uses 300 MB now.");
     expect(sw).toHaveAttribute("aria-checked", "true");
     fireEvent.click(sw);
     await waitFor(() => expect(sw).toHaveAttribute("aria-checked", "false"));
@@ -68,14 +68,14 @@ describe("Keep the index in RAM", () => {
     );
     panel();
     fireEvent.click(await screen.findByTestId("memory-shard-ram-switch"));
-    expect(await screen.findByText("Not switched on: the index (3 GB) is more than half of the memory free now (4 GB).")).toBeInTheDocument();
+    expect(await screen.findByText("Not turned on: it needs 3 GB, more than half of the 4 GB that is free now.")).toBeInTheDocument();
     expect(screen.getByTestId("memory-shard-ram-switch")).toHaveAttribute("aria-checked", "false");
   });
 
   it("says why it switched itself off", async () => {
     stubRam({ on: false, bytes: 600 * MB, files: 2, availableBytes: 1000 * MB, stopped: { reason: "too_big", bytes: 600 * MB, availableBytes: 1000 * MB, at: "2026-11-28T12:00:00.000Z" } });
     panel();
-    expect(await screen.findByTestId("memory-shard-ram-stopped")).toHaveTextContent("Switched itself off: the index (600 MB) grew past half of the memory free (1,000 MB).");
+    expect(await screen.findByTestId("memory-shard-ram-stopped")).toHaveTextContent("It turned itself off: it takes 600 MB, more than half of the 1,000 MB that was free.");
   });
 
   it("is not drawn on a server from before the setting", async () => {

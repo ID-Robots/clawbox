@@ -246,14 +246,15 @@ test.describe("on a phone held upright", () => {
     await expect(mic).toHaveCSS("background-image", "none");
     await expect(mic).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     // Send draws a 36px disc in its 44px target, and no accent while empty.
+    const accent = "rgb(249, 115, 22)";
     await expect(send).toHaveCSS("background-clip", "content-box");
     await expect(send).toHaveCSS("padding-left", "4px");
     await expect(send).toHaveCSS("border-top-left-radius", "9999px");
-    await expect(send).toHaveCSS("background-image", "none");
+    await expect(send).not.toHaveCSS("background-color", accent);
     await page.screenshot({ path: testInfo.outputPath("6-composer-empty.png") });
 
     await primary.locator("textarea").fill("Make the buttons calmer");
-    await expect(send).toHaveCSS("background-image", /linear-gradient/);
+    await expect(send).toHaveCSS("background-color", accent);
     await expect(mic).toHaveCSS("background-image", "none");
     await page.screenshot({ path: testInfo.outputPath("7-composer-with-text.png") });
   });

@@ -287,9 +287,12 @@ export interface TurnRequest {
   /**
    * The page speaks the answer itself, as a voice call does. A box that speaks
    * replies on its own (Hermes) makes no clip for it: the page would wait for
-   * that one before it could start its own.
+   * that one before it could start its own. The assistant is told that the
+   * turn was spoken in an open call (`SPOKEN_TURN_FACTS`).
    */
   readonly callerSpeaks?: boolean;
+  /** With `callerSpeaks`: the call is one the assistant rang for, and this is what about. */
+  readonly rangAbout?: string;
   /**
    * How often the conversation had been cleared when the caller began
    * (`CallReadiness.clears`): Hermes refuses the turn with `cleared` when it has

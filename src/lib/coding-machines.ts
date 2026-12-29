@@ -810,7 +810,7 @@ export async function removeMachine(idOrName: unknown, opts: { discardKept?: str
       // A restart forgets the holders, not the run (it is reattached): a live or paused run placed here counts as in use too.
       if (await runOnMachine(machine.id)) throw inUse();
       const keepsWork = () =>
-        new MachineError("kept_work", `${opts.discardKept ? "The work it keeps has changed since you were asked. " : ""}"${machine.name}" keeps, or may keep, work of a run that was not brought back, and it is only on its EC2 instance: removing the machine ends that instance and the work is gone. Copy it off first, or the box owner confirms the removal again in Settings -> Coding Agent -> Machines to discard it.`, null, ec2KeptDigest(machine.id));
+        new MachineError("kept_work", `${opts.discardKept ? "The work it keeps has changed since you were asked. " : ""}"${machine.name}" keeps, or may keep, work of a run that was not brought back, and it is only on its EC2 instance: removing the machine ends that instance and the work is gone. Copy it off first, or the box owner confirms the removal again in the Coding Agent app -> Settings -> Remote machines to discard it.`, null, ec2KeptDigest(machine.id));
       if (machine.kind === "ec2" && ec2KeepsWork(machine.id) && opts.discardKept !== ec2KeptDigest(machine.id)) throw keepsWork();
       // A list with a row it cannot read refuses BEFORE anything is ended or deleted.
       // Gone from it: another removal had its turn before this one.
@@ -830,7 +830,7 @@ export async function removeMachine(idOrName: unknown, opts: { discardKept?: str
         }
         // Nothing here could ask what a dead server's holder left there: its work goes out of reach with the keys, so the owner says so first.
         if (!forgot.ok && (ec2LeftHeld(machine.id) || ec2KeepsWork(machine.id)) && opts.discardKept !== ec2KeptDigest(machine.id)) {
-          throw new MachineError("kept_work", `${opts.discardKept ? "What it holds has changed since you were asked. " : ""}"${machine.name}" may hold work of a run that was not brought back, and ${forgot.reason === "aws_auth" ? "AWS refuses its keys" : "its AWS keys are gone"}, so this ClawBox cannot reach it: removing the machine forgets that work. Copy it off its EC2 instance first, or the box owner confirms the removal again in Settings -> Coding Agent -> Machines to discard it.`, null, ec2KeptDigest(machine.id));
+          throw new MachineError("kept_work", `${opts.discardKept ? "What it holds has changed since you were asked. " : ""}"${machine.name}" may hold work of a run that was not brought back, and ${forgot.reason === "aws_auth" ? "AWS refuses its keys" : "its AWS keys are gone"}, so this ClawBox cannot reach it: removing the machine forgets that work. Copy it off its EC2 instance first, or the box owner confirms the removal again in the Coding Agent app -> Settings -> Remote machines to discard it.`, null, ec2KeptDigest(machine.id));
         }
         if (!forgot.ok) {
           warning = `"${machine.name}" was removed, but ${forgot.reason === "aws_auth" ? "AWS refused its keys" : "its AWS keys were gone"}, so this ClawBox could not end its EC2 instances. Any still running or stopped keep costing money: end the instances tagged clawbox-machine=${machine.id} in the AWS console. This ClawBox cannot see them end, so its cloud budget goes on counting them.`;

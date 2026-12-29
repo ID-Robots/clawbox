@@ -352,7 +352,7 @@ if found:
     print(
         "%s. An older version cannot open data a newer one has written, so the update stopped before it changed anything. "
         "Stay on an update branch that installs these versions or newer, or choose \"Back up and update anyway\" "
-        "in Settings > System Update, which backs the data up first." % "; ".join(found)
+        "in Settings > Updates, which backs the data up first." % "; ".join(found)
     )
     sys.exit(3)
 PY
@@ -1075,7 +1075,7 @@ ERROR: this device is already the '$CLAWBOX_RECORDED_EDITION' edition; it cannot
 
        'unselected' is the factory state of the unified image, before the
        owner picks an agent in the setup wizard. A box that has been locked
-       to an agent keeps it; changing it is Settings -> Harness, or a reflash.
+       to an agent keeps it; changing it is Settings -> Advanced -> Engine and permissions, or a reflash.
 
        Nothing has been changed. The edition lock still reads '$CLAWBOX_RECORDED_EDITION'.
 
@@ -1369,7 +1369,7 @@ OPENCLAW_RETRY=/usr/bin/env
 if [ -n "${SRC_DIR:-}" ] && [ -x "$SRC_DIR/scripts/openclaw-maintenance-retry.sh" ]; then
   OPENCLAW_RETRY="$SRC_DIR/scripts/openclaw-maintenance-retry.sh"
 fi
-OPENCLAW_VERSION="2026.12.6"
+OPENCLAW_VERSION="2026.12.22"
 
 # Pinned Hermes agent release, in the same spirit as $OPENCLAW_VERSION above:
 # the fleet runs the build WE chose instead of whatever
@@ -1390,8 +1390,8 @@ OPENCLAW_VERSION="2026.12.6"
 # Bump the default in a PR, ship it through beta -> main, and the fleet
 # follows on its next update.
 #
-# Current pin: upstream tag v1.0.0 == "Hermes Agent v1.0.0".
-HERMES_PIN_COMMIT="${HERMES_PIN_COMMIT:-2e0157dd930767521e3f9ed1a7f61a7b59a0576d}"
+# Current pin: upstream tag v1.1.2 == "Hermes Agent v1.1.2".
+HERMES_PIN_COMMIT="${HERMES_PIN_COMMIT:-d8778557d325ba4ad5c7da02ec9717c7e7b72e66}"
 
 # WHO OWNS THE GATEWAY SERVICE, said to the core rather than left for it to
 # guess. ClawBox supervises the gateway itself, as the SYSTEM unit
@@ -6799,15 +6799,24 @@ step_hermes_install() {
     # settle inside the restart serialises the first seconds of it, and serving
     # deleted code for five more minutes is the worse trade.
     #
-    # Before the restart: the dashboard unit on disk is still the previous
-    # build's until step_hermes_edition installs ours, and a v1.0.0 dashboard
-    # with `dashboard.sessions` unset relays chats to the gateway and may start
-    # one beside hermes-gateway.service (config/clawbox-hermes-dashboard.service).
+    # Our dashboard unit first, when one is installed: `--step hermes_install`
+    # alone never reaches step_hermes_edition, and the previous build's unit
+    # sets dashboard.sessions while it holds the lock Hermes takes itself since
+    # v1.1, so after re-minted credentials the setting would stay lost.
+    local dash_unit="${CLAWBOX_HERMES_DASHBOARD_UNIT:-/etc/systemd/system/clawbox-hermes-dashboard.service}"
+    if [ -f "$dash_unit" ]; then
+      { install_root_file "$SRC_DIR/config/clawbox-hermes-dashboard.service" "$dash_unit" 0644 \
+        && systemctl daemon-reload; } \
+        || echo "  Warning: could not update clawbox-hermes-dashboard.service; the hermes_edition step installs it" >&2
+    fi
+    # Before the restart as well: a dashboard with `dashboard.sessions` unset
+    # relays chats to the gateway and may start one beside
+    # hermes-gateway.service (config/clawbox-hermes-dashboard.service).
     # Under the writers' shared lock, as in that unit: the previous dashboard
     # is still running here. The 30 s bound is on the wait for the lock only,
     # never on the write; a lock that stays busy leaves the write to the unit.
     runuser -u "$CLAWBOX_USER" -- env HOME="$CLAWBOX_HOME" \
-      flock -w 30 "$CLAWBOX_HOME/.hermes/config.yaml.lock" \
+      flock -w 30 "$CLAWBOX_HOME/.hermes/config.yaml.clawbox.lock" \
       "$CLAWBOX_HOME/.local/bin/hermes" config set dashboard.sessions legacy >/dev/null 2>&1 \
       || echo "  Warning: could not set dashboard.sessions to legacy; the dashboard unit sets it on its next start" >&2
     hermes_dashboard_restart_after_install
@@ -7662,12 +7671,12 @@ harness_swap_to_hermes() {
   echo "[harness-swap] phase=install"
   if ! harness_swap_substep hermes_install hermes; then
     harness_swap_say_failed install "the Hermes install step did not finish. This box is still the $was edition and nothing was changed." \
-      "nothing to undo; the install step's own lines are above — swap again from Settings → Harness"
+      "nothing to undo; the install step's own lines are above — swap again from Settings → Advanced → Engine and permissions"
     return 1
   fi
   if ! harness_swap_hermes_runnable; then
     harness_swap_say_failed install "Hermes does not run on this box after its install step ($HARNESS_SWAP_PROBE_SAID). This box is still the $was edition and nothing was changed." \
-      "nothing to undo; swap again from Settings → Harness once that is answered"
+      "nothing to undo; swap again from Settings → Advanced → Engine and permissions once that is answered"
     return 1
   fi
   echo "  Hermes runs"
@@ -7723,12 +7732,12 @@ harness_swap_to_openclaw() {
   echo "[harness-swap] phase=install"
   if ! harness_swap_substep openclaw_install openclaw; then
     harness_swap_say_failed install "the OpenClaw install step did not finish. This box is still the $was edition and nothing was changed." \
-      "nothing to undo; the install step's own lines are above — swap again from Settings → Harness"
+      "nothing to undo; the install step's own lines are above — swap again from Settings → Advanced → Engine and permissions"
     return 1
   fi
   if ! harness_swap_openclaw_runnable; then
     harness_swap_say_failed install "OpenClaw does not run on this box after its install step ($HARNESS_SWAP_PROBE_SAID). This box is still the $was edition and nothing was changed." \
-      "nothing to undo; swap again from Settings → Harness once that is answered"
+      "nothing to undo; swap again from Settings → Advanced → Engine and permissions once that is answered"
     return 1
   fi
   echo "  OpenClaw runs"
@@ -8080,7 +8089,7 @@ step_edition_select() {
       if [ "$recorded" != "$target" ]; then
         # THE rule: a box whose agent is chosen keeps it. Changing it is the
         # swap, on its own plan gate.
-        echo "Error: this box already runs $(harness_swap_label "$recorded"), so its assistant cannot be chosen again here — changing it is Settings → Harness." >&2
+        echo "Error: this box already runs $(harness_swap_label "$recorded"), so its assistant cannot be chosen again here — changing it is Settings → Advanced → Engine and permissions." >&2
         return 1
       fi
       if [ "$pending" != "$target" ]; then
@@ -10758,7 +10767,7 @@ step_openclaw_tts() {
            # and a deploy failure (VOICE_RC=1) that keeps its own reason.
            KOKORO_HAVE=false
            KOKORO_ABSENT=true
-           [ -n "$KOKORO_REASON" ] || KOKORO_REASON="it is not installed; Settings → Local AI installs it"
+           [ -n "$KOKORO_REASON" ] || KOKORO_REASON="it is not installed; Settings → AI → AI on this box installs it"
            ;;
     ?*)    KOKORO_HAVE=false
            # Reached by every non-zero exit that published a verdict, and by a
@@ -10773,7 +10782,7 @@ step_openclaw_tts() {
     # ONE line, informational, and the step's whole verdict on an engineless
     # box: no banner, no record_provision_failure, no 12/13. Nothing is wrong
     # with a box whose owner has not pressed Install.
-    echo "  On-device voice is not installed — install it from Settings → Local AI"
+    echo "  On-device voice is not installed — install it from Settings → AI → AI on this box"
   elif [ "$KOKORO_HAVE" != true ]; then
     # No engine claim here: on VOICE_RC=1 with no verdict on file Kokoro's
     # state is unknown, so naming an engine would be a guess. The summary at
@@ -11016,7 +11025,7 @@ step_openclaw_tts() {
                 # nothing failed. The selection is kept for the same reason
                 # they keep it — an unset key is Microsoft's cloud, not
                 # silence — and the install is one click away.
-                echo "  Note: this box has no on-device engine yet (install it from Settings → Local AI); until then, or until ClawBox AI is linked on a plan that includes cloud speech, its Hermes voice stays SILENT. The $HERMES_TTS_PROVIDER selection is kept deliberately: clearing it would hand the box to Hermes' factory Edge cloud."
+                echo "  Note: this box has no on-device engine yet (install it from Settings → AI → AI on this box); until then, or until ClawBox AI is linked on a plan that includes cloud speech, its Hermes voice stays SILENT. The $HERMES_TTS_PROVIDER selection is kept deliberately: clearing it would hand the box to Hermes' factory Edge cloud."
               elif [ "$KOKORO_HAVE" != true ]; then
                 # Qualified by SKU. `applyClawaiToHermes` — the only writer of
                 # the Hermes cloud voice — runs where `getActiveHarness()`
@@ -11146,7 +11155,7 @@ step_openclaw_tts() {
     CLOUD_ONLY=$(tts_managed_cloud_provider "$TTS_HOME")
     if [ -n "$CLOUD_ONLY" ]; then
       if oc_config_set "$TTS_HOME.provider" "$CLOUD_ONLY"; then
-        echo "  ClawBox AI cloud voice selected ($CLOUD_ONLY); the box's own voice can be installed from Settings → Local AI"
+        echo "  ClawBox AI cloud voice selected ($CLOUD_ONLY); the box's own voice can be installed from Settings → AI → AI on this box"
       else
         echo "  Warning: could not select the $CLOUD_ONLY cloud voice — Settings → Voice can" >&2
       fi
@@ -14025,7 +14034,7 @@ ensure_local_embeddings() {
   local MODEL_PATH
   MODEL_PATH="$(embed_model_path)"
   if [ ! -f "$MODEL_PATH" ]; then
-    echo "  The memory-search embedder is not installed on this box — install it from Settings → Local AI (Memory search); semantic memory keeps its current provider"
+    echo "  The memory-search embedder is not installed on this box — install it from Settings → AI → AI on this box (Memory search); semantic memory keeps its current provider"
     return 0
   fi
   # No `timeout` on the helper. It runs `memory index --force`, and 600 s was
@@ -17737,7 +17746,7 @@ step_validate_services() {
           # Not a failed probe, and not silent either: an operator reading the
           # report should learn where the engine comes from, in the words the
           # install step used.
-          echo "  On-device TTS: not installed on this box (a plain state — Settings → Local AI installs it), not a failed probe"
+          echo "  On-device TTS: not installed on this box (a plain state — Settings → AI → AI on this box installs it), not a failed probe"
           ;;
         skipped:?*)
           # The mute box: the same recorded, named, non-fatal fact as
@@ -18159,7 +18168,7 @@ step_ollama_install
 log "Installing llama.cpp runtime..."
 step_llamacpp_install
 
-log "Memory-search model (the owner's click in Settings → Local AI)..."
+log "Memory-search model (the owner's click in Settings → AI → AI on this box)..."
 # NOT DOWNLOADED HERE, on any edition. The one model a flash fetches is Gemma 4,
 # through step_llamacpp_install above (owner's ruling, 2026-09-15: "we are not
 # force installing any models in install.sh except gemma4"); this 639 MB GGUF
@@ -18167,7 +18176,7 @@ log "Memory-search model (the owner's click in Settings → Local AI)..."
 # owner presses Install in Settings → Local AI or runs the Memory Shard wizard.
 # The step is still announced, because the progress counter counts one line
 # per step and every edition runs this one.
-echo "  Deferred: Settings → Local AI (Memory search) fetches it on the owner's click (639 MB)."
+echo "  Deferred: Settings → AI → AI on this box (Memory search) fetches it on the owner's click (639 MB)."
 
 log "Installing Chromium..."
 step_chromium_install
@@ -18182,7 +18191,7 @@ log "Installing Google Chrome..."
 # it did not install, that same job tries the step again and, failing, leaves
 # the box on ClawBox's Chromium with the reason in Settings → Agent browser.
 step_google_chrome_install \
-  || echo "  Warning: Google Chrome did not install; the box uses ClawBox's Chromium until it does (Settings → Agent browser says why)"
+  || echo "  Warning: Google Chrome did not install; the box uses ClawBox's Chromium until it does (the Agent Browser app's Settings say why)"
 
 log "Installing Cloudflare Tunnel (cloudflared)..."
 step_cloudflared_install

@@ -129,14 +129,14 @@ const HOSTS = [
     name: "the App Store (OpenClaw)",
     open: async () => {
       render(<AppStore installedAppIds={[]} onInstall={vi.fn()} onUninstall={vi.fn()} />);
-      fireEvent.click(await screen.findByTestId("store-tab-agent-roles"));
+      fireEvent.click(await screen.findByTestId("app-store-nav-AgentRoles"));
     },
   },
   {
     name: "the Skills store (Hermes)",
     open: async () => {
       render(<HermesSkillsStore />);
-      fireEvent.click(await screen.findByTestId("skill-tab-roles"));
+      fireEvent.click(await screen.findByTestId("hermes-skills-store-nav-roles"));
     },
   },
 ];
@@ -535,7 +535,7 @@ describe("Agent roles when the box cannot list them", () => {
         : base(input, init)
     )));
     render(<AppStore installedAppIds={[]} onInstall={vi.fn()} onUninstall={vi.fn()} />);
-    fireEvent.click(await screen.findByTestId("store-tab-agent-roles"));
+    fireEvent.click(await screen.findByTestId("app-store-nav-AgentRoles"));
     const el = await screen.findByTestId("agent-roles-section");
     expect(await within(el).findByText("The agent roles could not be read.")).toBeInTheDocument();
     expect(within(el).getByText("The assistant is not running yet.")).toBeInTheDocument();
@@ -546,7 +546,7 @@ describe("Agent roles when the box cannot list them", () => {
 
   it("is not fetched until its tab is opened", async () => {
     render(<AppStore installedAppIds={[]} onInstall={vi.fn()} onUninstall={vi.fn()} />);
-    await screen.findByTestId("store-tab-agent-roles");
+    await screen.findByTestId("app-store-nav-AgentRoles");
     expect(listReads).toBe(0);
   });
 });
@@ -598,7 +598,8 @@ describe("Agent roles while the box answers late", () => {
     )));
     fireEvent.click(screen.getByTestId("agent-role-install-customer-support"));
     const banner = await screen.findByTestId("agent-roles-refresh-error");
-    expect(banner).toHaveTextContent("The agent roles could not be read. The assistant is not running yet.");
+    expect(banner).toHaveTextContent("The agent roles could not be read.");
+    expect(banner).toHaveTextContent("The assistant is not running yet.");
     // The last list read stays on screen.
     expect(screen.getByTestId("agent-role-install-customer-support")).toBeInTheDocument();
     fail = false;

@@ -65,7 +65,7 @@ export const usersEn: Record<string, string> = {
   "login.incorrectPassword": "Incorrect password",
   "login.incorrectCredentials": "Incorrect username or password",
   "login.tooManyAttempts": "Too many failed attempts. Try again in a few minutes.",
-  "login.signinUnavailable": "This box cannot check other users' passwords yet. Ask the owner to open Settings → System → Users, which shows the one-time repair.",
+  "login.signinUnavailable": "This box cannot check other users' passwords yet. Ask the owner to open Settings → People, which shows the one-time repair.",
   "login.codeHint": "Two-factor sign-in is on. Enter the 6-digit code from your authenticator app, or one of your recovery codes.",
   "login.codePlaceholder": "6-digit code or recovery code",
   "login.incorrectCode": "Incorrect or already used code",

@@ -161,7 +161,7 @@ describe("HermesProviderConfig inline OAuth", () => {
    *  the polls issued so far, so a test can assert the loop stopped. */
   async function startDeviceFlow(fetchMock: ReturnType<typeof stubFetch>) {
     render(<HermesProviderConfig embedded testId="hermes-ai" />);
-    fireEvent.click(await screen.findByRole("radio", { name: /OpenAI/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /OpenAI/ }));
     fireEvent.click(await screen.findByRole("button", { name: /^Sign in$/ }));
     await screen.findByTestId("hermes-oauth-user-code");
     return () =>
@@ -173,12 +173,12 @@ describe("HermesProviderConfig inline OAuth", () => {
 
     render(<HermesProviderConfig embedded testId="hermes-ai" />);
 
-    fireEvent.click(await screen.findByRole("radio", { name: /Anthropic/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Anthropic/ }));
     fireEvent.click(await screen.findByRole("button", { name: /^Sign in$/ }));
 
     // The provider's consent page opens in a NEW tab; the panel itself never
     // navigates anywhere (especially not to :8090).
-    const codeInput = await screen.findByPlaceholderText("Paste the code from Anthropic");
+    const codeInput = await screen.findByLabelText("Paste the code from Anthropic");
     expect(openMock).toHaveBeenCalledWith(
       "https://claude.ai/oauth/authorize?x=1",
       "_blank",
@@ -190,7 +190,7 @@ describe("HermesProviderConfig inline OAuth", () => {
     fireEvent.click(screen.getByRole("button", { name: /Submit code/ }));
 
     await waitFor(() => {
-      expect(screen.getByText("Connected")).toBeInTheDocument();
+      expect(screen.getByText(/^(You are signed in|Connected)\./)).toBeInTheDocument();
     });
     const submitCall = fetchMock.mock.calls.find(([u]) => String(u) === "/setup-api/hermes/oauth/submit");
     expect(submitCall).toBeTruthy();
@@ -207,10 +207,10 @@ describe("HermesProviderConfig inline OAuth", () => {
 
     render(<HermesProviderConfig embedded testId="hermes-ai" />);
 
-    fireEvent.click(await screen.findByRole("radio", { name: /Anthropic/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Anthropic/ }));
     fireEvent.click(await screen.findByRole("button", { name: /^Sign in$/ }));
 
-    const codeInput = await screen.findByPlaceholderText("Paste the code from Anthropic");
+    const codeInput = await screen.findByLabelText("Paste the code from Anthropic");
     fireEvent.change(codeInput, { target: { value: "wrongcode" } });
     fireEvent.click(screen.getByRole("button", { name: /Submit code/ }));
 
@@ -218,7 +218,7 @@ describe("HermesProviderConfig inline OAuth", () => {
       expect(screen.getByRole("alert")).toHaveTextContent("Invalid authorization code");
     });
     // Still on the paste step: the user can correct the code without a new session.
-    expect(screen.getByPlaceholderText("Paste the code from Anthropic")).toBeInTheDocument();
+    expect(screen.getByLabelText("Paste the code from Anthropic")).toBeInTheDocument();
   });
 
   it("runs the device_code flow inline: shows the user code, copy button and verification link", async () => {
@@ -226,7 +226,7 @@ describe("HermesProviderConfig inline OAuth", () => {
 
     render(<HermesProviderConfig embedded testId="hermes-ai" />);
 
-    fireEvent.click(await screen.findByRole("radio", { name: /OpenAI/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /OpenAI/ }));
     fireEvent.click(await screen.findByRole("button", { name: /^Sign in$/ }));
 
     const code = await screen.findByTestId("hermes-oauth-user-code");
@@ -245,9 +245,9 @@ describe("HermesProviderConfig inline OAuth", () => {
 
     render(<HermesProviderConfig embedded testId="hermes-ai" />);
 
-    fireEvent.click(await screen.findByRole("radio", { name: /Anthropic/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Anthropic/ }));
     fireEvent.click(await screen.findByRole("button", { name: /^Sign in$/ }));
-    await screen.findByPlaceholderText("Paste the code from Anthropic");
+    await screen.findByLabelText("Paste the code from Anthropic");
 
     fireEvent.click(screen.getByRole("button", { name: /Start over/ }));
 
@@ -262,7 +262,7 @@ describe("HermesProviderConfig inline OAuth", () => {
 
   it("cancels a session minted by a /start that resolves after the user moved on", async () => {
     // Own stub: /start must stay pending until after the user abandons the
-    // flow (switches rows — the only abandon affordance while stage is
+    // flow (chooses another — the only way out while stage is
     // "starting"), so the generation-token branch is what handles the late
     // session, not the normal reset path.
     let resolveStart!: () => void;
@@ -309,12 +309,13 @@ describe("HermesProviderConfig inline OAuth", () => {
 
     render(<HermesProviderConfig embedded testId="hermes-ai" />);
 
-    fireEvent.click(await screen.findByRole("radio", { name: /Anthropic/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Anthropic/ }));
     fireEvent.click(await screen.findByRole("button", { name: /^Sign in$/ }));
     await screen.findByText("Starting sign-in with Anthropic...");
 
     // Abandon while /start is still in flight, then let it resolve late.
-    fireEvent.click(screen.getByRole("radio", { name: /OpenRouter/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^(Choose another|set\.connect\.other)$/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /OpenRouter/ }));
     resolveStart();
 
     await waitFor(() => {
@@ -323,7 +324,7 @@ describe("HermesProviderConfig inline OAuth", () => {
       expect(JSON.parse(String(cancelCall?.[1]?.body))).toEqual({ sessionId: "sess-late-1" });
     });
     // The dead flow must not resurrect: no paste step, no consent tab.
-    expect(screen.queryByPlaceholderText("Paste the code from Anthropic")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Paste the code from Anthropic")).not.toBeInTheDocument();
     expect(openMock).not.toHaveBeenCalled();
   });
 
@@ -337,7 +338,7 @@ describe("HermesProviderConfig inline OAuth", () => {
 
     render(<HermesProviderConfig embedded testId="hermes-ai" />);
 
-    fireEvent.click(await screen.findByRole("radio", { name: /OpenAI/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /OpenAI/ }));
     fireEvent.click(await screen.findByRole("button", { name: /^Sign in$/ }));
     await screen.findByTestId("hermes-oauth-user-code");
 
@@ -354,7 +355,7 @@ describe("HermesProviderConfig inline OAuth", () => {
 
     render(<HermesProviderConfig embedded testId="hermes-ai" />);
 
-    fireEvent.click(await screen.findByRole("radio", { name: /GitHub Copilot/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /GitHub Copilot/ }));
 
     await screen.findByText(/command-line tool, which is not installed on this box yet/);
     expect(screen.queryByText("hermes auth login copilot")).not.toBeInTheDocument();

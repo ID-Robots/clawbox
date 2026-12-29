@@ -9,7 +9,7 @@ import { _resetSessionUserForTest } from "@/lib/use-session-user";
 // mascot are stubbed: what is pinned is what the desktop hands them and saves.
 
 const PANEL = 420;
-const GAP = 12;
+const GAP = 1; // edgeGap()
 
 vi.mock("@/components/Mascot", () => ({
   default: (props: { rightInset?: number; leftInset?: number }) => (
@@ -17,7 +17,6 @@ vi.mock("@/components/Mascot", () => ({
   ),
 }));
 vi.mock("@/components/ChatPopup", () => ({
-  CHAT_PANEL_GAP: 12,
   default: (props: {
     windowSession?: string;
     dockSide?: "left" | "right";
@@ -109,7 +108,7 @@ describe("the chat docked to the left or the right", () => {
     prefs = { ...prefs, ui_chat_dock_side: "left", ui_chat_panel_width: PANEL };
     render(<ChromeDesktop />);
     await waitFor(() => expect(screen.getByTestId("chat-main-stub")).toHaveAttribute("data-dock-side", "left"));
-    await waitFor(() => expect(mascot()).toHaveAttribute("data-left", String(PANEL + GAP)));
-    expect(mascot()).toHaveAttribute("data-right", "0");
+    // The mascot leaves the desktop to a chat that stands in its strip.
+    await waitFor(() => expect(screen.queryByTestId("mascot-stub")).toBeNull());
   });
 });

@@ -22,7 +22,7 @@
   "agentPrefix": "clawbox-staff-",
 
   "_mcpEntryPrefix": [
-    "The MCP servers the owner lets members of staff use (Settings -> System -> Users,",
+    "The MCP servers the owner lets members of staff use (Settings -> People,",
     "src/lib/staff-mcp.ts) reach each member's agent as an OpenClaw mcp.servers entry",
     "of its own, named <prefix><8 hex of the username>-<server>, pointing at ClawBox's",
     "loopback relay with THAT member's relay token. The member's agent gets",

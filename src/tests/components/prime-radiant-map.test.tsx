@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import PrimeRadiantMap from "@/components/PrimeRadiantMap";
 import { I18nProvider } from "@/lib/i18n";
 import { MapView } from "@/components/prime-radiant-map/view";
@@ -176,6 +176,31 @@ describe("PrimeRadiantMap", () => {
     expect(glCalls.some(([k]) => k === "bufferSubData")).toBe(true);
   });
 
+  it("keeps the list of matches open while the keyboard moves into it", async () => {
+    await mount();
+    const box = screen.getByTestId("prime-radiant-map-search");
+    fireEvent.change(box, { target: { value: "acme" } });
+    const [first] = await screen.findAllByTestId("prime-radiant-map-result");
+    fireEvent.blur(box, { relatedTarget: first });
+    expect(first).toBeInTheDocument();
+    fireEvent.blur(first, { relatedTarget: document.body });
+    expect(screen.queryByTestId("prime-radiant-map-results")).toBeNull();
+  });
+
+  it("gives the keyboard back to the search field when a match picked with it closes the list", async () => {
+    await mount();
+    const box = screen.getByTestId("prime-radiant-map-search");
+    fireEvent.change(box, { target: { value: "acme" } });
+    const [first] = await screen.findAllByTestId("prime-radiant-map-result");
+    act(() => first.focus());
+    fireEvent.click(first);
+    expect(screen.queryByTestId("prime-radiant-map-results")).toBeNull();
+    expect(box).toHaveFocus();
+    // The map keeps the picked page for its next opening: the tests after this one start with none.
+    fireEvent.keyDown(screen.getByTestId("prime-radiant-map-canvas"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("prime-radiant-map-selected")).toBeNull());
+  });
+
   it("lights up the pages a search matches, lists them and opens the one picked", async () => {
     const setStates = vi.spyOn(MapView.prototype, "setStates");
     const flyTo = vi.spyOn(MapView.prototype, "flyTo");
@@ -197,7 +222,8 @@ describe("PrimeRadiantMap", () => {
     fireEvent.click(results[1]);
     const card = await screen.findByTestId("prime-radiant-map-selected");
     expect(card).toHaveTextContent("Acme returns");
-    expect(card).toHaveTextContent("concepts/acme-returns.md");
+    // Its file name is on the button that opens it, not in the card's text.
+    expect(within(card).getByTestId("prime-radiant-map-open")).toHaveAttribute("title", "concepts/acme-returns.md");
     // Picked out with its one neighbour.
     await waitFor(() => expect(lastStates(setStates)[2]).toBe(STATE_SELECTED));
     expect(lastStates(setStates)[0]).toBe(STATE_MATCH);
@@ -249,7 +275,7 @@ describe("PrimeRadiantMap", () => {
     fireEvent.click(screen.getByTestId("prime-radiant-map-legend-toggle"));
     const legend = screen.getByTestId("prime-radiant-map-legend");
     const support = within(legend).getAllByTestId("prime-radiant-map-domain").find((b) => b.textContent?.includes("acme-support"))!;
-    expect(within(legend).getAllByTestId("prime-radiant-map-domain").map((b) => b.textContent)).toEqual(["acme-sales3", "acme-support2", "No domain1"]);
+    expect(within(legend).getAllByTestId("prime-radiant-map-domain").map((b) => b.textContent)).toEqual(["acme-sales 3", "acme-support 2", "No area 1"]);
     fireEvent.click(support);
     expect(support).toHaveAttribute("aria-pressed", "false");
     await waitFor(() => expect(lastStates(setStates)[3]).toBe(STATE_HIDDEN));
@@ -285,9 +311,9 @@ describe("PrimeRadiantMap", () => {
     );
     await waitFor(() =>
       expect(within(screen.getByTestId("prime-radiant-map-legend")).getAllByTestId("prime-radiant-map-domain").map((b) => b.textContent)).toEqual([
-        "acme-support3",
-        "acme-sales2",
-        "No domain1",
+        "acme-support 3",
+        "acme-sales 2",
+        "No area 1",
       ]),
     );
     const support = within(screen.getByTestId("prime-radiant-map-legend")).getAllByTestId("prime-radiant-map-domain")[0];
@@ -343,7 +369,7 @@ describe("PrimeRadiantMap", () => {
     const toggle = screen.getByTestId("prime-radiant-map-legend-toggle");
     expect(screen.queryByTestId("prime-radiant-map-legend")).toBeNull();
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(toggle).toHaveTextContent("Domains3");
+    expect(toggle).toHaveTextContent("Areas 3");
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(within(screen.getByTestId("prime-radiant-map-legend")).getAllByTestId("prime-radiant-map-domain")[2]);
@@ -362,7 +388,6 @@ describe("PrimeRadiantMap", () => {
     await waitFor(() => expect(glCalls.some(([k]) => k === "drawArraysInstanced")).toBe(true));
     const canvas = screen.getByTestId("prime-radiant-map-canvas");
     expect(canvas.className).not.toMatch(/grab/);
-    expect(canvas).toHaveClass("cursor-default");
     fireEvent.pointerMove(canvas, { pointerId: 1, pointerType: "mouse", clientX: 40, clientY: 50 });
     expect(["", "default"]).toContain(canvas.style.cursor);
     pick.mockReturnValue(1);
@@ -390,7 +415,7 @@ describe("PrimeRadiantMap", () => {
     fireEvent.change(search, { target: { value: "holidays" } });
     fireEvent.keyDown(search, { key: "Enter" });
     expect(await screen.findByTestId("prime-radiant-map-selected")).toHaveTextContent("Office holidays");
-    await waitFor(() => expect(tip).toHaveClass("hidden"));
+    await waitFor(() => expect(tip).not.toBeVisible());
     expect(canvas.style.cursor).toBe("default");
   });
 
@@ -536,7 +561,7 @@ describe("PrimeRadiantMap", () => {
   it("gives a screen reader the pages as a list that opens them", async () => {
     const { onOpenPage } = await mount();
     const list = screen.getByTestId("prime-radiant-map-list");
-    expect(list).toHaveClass("sr-only");
+    expect(list).toHaveClass("k-sr");
     const items = within(list).getAllByRole("button");
     expect(items[0]).toHaveTextContent("Acme Widgets Ltd — acme-sales, Connections: 3");
     fireEvent.click(items[0]);
@@ -564,7 +589,7 @@ describe("PrimeRadiantMap", () => {
     flat = false;
     await mount();
     await waitFor(() => expect(screen.getByTestId("prime-radiant-map")).toHaveAttribute("data-mode", "none"));
-    expect(screen.getByTestId("prime-radiant-map-list")).not.toHaveClass("sr-only");
+    expect(screen.getByTestId("prime-radiant-map-list")).not.toHaveClass("k-sr");
     expect(screen.getByText("This browser cannot draw the map; the pages are listed below.")).toBeInTheDocument();
   });
 
@@ -577,7 +602,7 @@ describe("PrimeRadiantMap", () => {
       </I18nProvider>,
     );
     const empty = await screen.findByTestId("prime-radiant-map-empty");
-    await waitFor(() => expect(empty).toHaveTextContent("Nothing to map yet"));
+    await waitFor(() => expect(empty).toHaveTextContent("Nothing on the map yet"));
     fireEvent.click(within(empty).getByRole("button"));
     expect(onIngest).toHaveBeenCalled();
     expect(contexts).toEqual([]);
@@ -623,7 +648,7 @@ describe("PrimeRadiantMap", () => {
     const status = () => screen.getByTestId("prime-radiant-map-status");
     // √(50 · 200) = 100 of the busiest, and the verified page 150 however few links it has.
     await waitFor(() => expect(status()).toHaveTextContent("Pages: 101 of 200 · Links: 99 of 199"), { timeout: 15_000 });
-    const slider = screen.getByRole("slider", { name: "Pages shown (the most connected first)" });
+    const slider = screen.getByRole("slider", { name: "How many pages to show" });
     expect(slider).toHaveValue("50");
     expect(slider).toHaveAttribute("aria-valuetext", "101 of 200 pages");
     expect(shownOf(lastStates(setStates))).toEqual([...Array.from({ length: 100 }, (_, i) => i), 150]);
@@ -649,7 +674,7 @@ describe("PrimeRadiantMap", () => {
         <PrimeRadiantMap revision={0} onOpenPage={vi.fn()} onIngest={vi.fn()} />
       </I18nProvider>,
     );
-    expect(await screen.findByRole("slider", { name: "Pages shown (the most connected first)" }, { timeout: 15_000 })).toHaveValue("0");
+    expect(await screen.findByRole("slider", { name: "How many pages to show" }, { timeout: 15_000 })).toHaveValue("0");
     // The page list walks the whole vault: the verified pages are asked for once per revision, not per visit.
     await waitFor(() => expect(screen.getByTestId("prime-radiant-map-status")).toHaveTextContent("Pages: 51 of 200"));
     expect(vi.mocked(fetch).mock.calls.filter(([u]) => String(u).includes("verified=true"))).toHaveLength(1);
@@ -803,11 +828,11 @@ describe("PrimeRadiantMap", () => {
     const chrome = ["toolbar", "status", "legend-toggle", "insights-toggle"].map((id) => screen.getByTestId(`prime-radiant-map-${id}`));
     const controls = ["density", "spin", "focus"].map((id) => screen.getByTestId(`prime-radiant-map-${id}`));
     const focus = screen.getByTestId("prime-radiant-map-focus");
-    expect(focus).toHaveAccessibleName("Focus mode: give the map the whole window");
+    expect(focus).toHaveAccessibleName("Give the map the whole window");
     fireEvent.click(focus);
     chrome.forEach((el) => expect(el).not.toBeVisible());
     controls.forEach((el) => expect(el).toBeVisible());
-    expect(focus).toHaveAccessibleName("Leave focus mode (Esc)");
+    expect(focus).toHaveAccessibleName("Back to the usual window (Esc)");
     // Escape first lets go of a picked page; the next one leaves focus mode.
     fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 100, clientY: 100 });
     fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 100, clientY: 100 });

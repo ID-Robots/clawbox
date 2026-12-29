@@ -25,7 +25,7 @@ export const whatsNewEn: Record<string, string> = {
     "On a phone, apps open full screen. Swipe in from the edge to go back, swipe up from the bottom to go home, and swipe up and hold for Recents, one card per open app. Held upright, the home screen shows your apps on pages you swipe through, and you can drag an icon to any free spot.",
   "whatsNew.oneClaudeSignInTitle": "One Claude sign-in for the whole box",
   "whatsNew.oneClaudeSignInBody":
-    "On OpenClaw, a Claude sign-in for the chat in Settings → Providers → Anthropic accounts now serves the Coding Agent too. The chat and the Coding Agent use the same account, with no second sign-in and no Connect Anthropic step.",
+    "On OpenClaw, a Claude sign-in for the chat in Settings → AI → Claude accounts now serves the Coding Agent too. The chat and the Coding Agent use the same account, with no second sign-in and no Connect Anthropic step.",
   "whatsNew.makeAnAppTitle": "Make me an app",
   "whatsNew.makeAnAppBody":
     "Ask the assistant for an app and it makes a real one on the desktop. For a bigger app it starts a Coding Agent run and tells you its run id. Scripts, commands and questions still get a plain answer.",
@@ -72,7 +72,7 @@ export const whatsNewEn: Record<string, string> = {
     "Start a Local AI install while another one runs and it waits its turn instead of being refused. Its card says what it is waiting for, it starts by itself, and you can cancel it.",
   "whatsNew.jobAlertsTitle": "Alerts for scheduled jobs",
   "whatsNew.jobAlertsBody":
-    "When one of the assistant's scheduled jobs fails, keeps being skipped or does not run when it is due, the desktop tells you, and Telegram too when a bot is connected. Settings → Harness lists the jobs in trouble.",
+    "When one of the assistant's scheduled jobs fails, keeps being skipped or does not run when it is due, the desktop tells you, and Telegram too when a bot is connected. Settings → Advanced → What it does by itself lists the jobs in trouble.",
 
   // The card's slides: one highlight each, under a screenshot of it, so each
   // gets a one- or two-line summary. The bodies above stay whole for the
@@ -111,9 +111,9 @@ export const whatsNewEn: Record<string, string> = {
   // The plan section: only the lines the box's plan does not cover yet.
   "whatsNew.planTitle": "Unlock with a ClawBox AI plan",
   "whatsNew.planPaidFeatures": "Coding Agent and Memory Shard need the Pro or Max plan.",
-  "whatsNew.planSwitchToHermes": "Switching this box to Hermes in Settings → Harness needs the Max plan.",
+  "whatsNew.planSwitchToHermes": "Switching this box to Hermes in Settings → Advanced → Engine and permissions needs the Max plan.",
   // Hermes edition wording.
-  "whatsNew.planSwitchToOpenclaw": "Switching this box back to OpenClaw in Settings → Harness needs the Max plan.",
+  "whatsNew.planSwitchToOpenclaw": "Switching this box back to OpenClaw in Settings → Advanced → Engine and permissions needs the Max plan.",
   "whatsNew.seePlans": "See plans",
 
   "whatsNew.gotIt": "Got it",
