@@ -515,6 +515,127 @@ describe("nightly pass", () => {
     expect(page("concepts/terms.md")).toMatch(/within 45 days/);
   });
 
+  // `status: verified` with no stamp is a person's hand edit: as much theirs as a stamped fact.
+  it("a fact a person marked verified by hand, with no stamp, stays when the night changes its page or removes it", async () => {
+    await ensureVault();
+    const label = sourceLabel(path.join(filesRoot, "Documents", "pricing.md"));
+    const price = claim("acme-sales/acme-pricing/old", "The blue widget costs 9 EUR per unit.", { status: "verified" });
+    const fact = claim("acme-sales/terms/net", "Acme Widgets Ltd pays suppliers within 30 days.", { status: "verified" });
+    const terms = (extra: object) => pageText({ title: "Terms", ...extra }, "Acme terms.\n");
+    await vaultOperation("seed: by hand", async (tx) => {
+      await tx.write("concepts/acme-pricing.md", pageText({ title: "Acme pricing", sources: [label], claims: [price] }));
+      await tx.write("concepts/terms.md", terms({ claims: [fact] }));
+      await tx.write("index.md", "# Index\n\n- [[concepts/acme-pricing]]\n- [[concepts/terms]]\n");
+    });
+    const onMain = [page("concepts/acme-pricing.md"), page("concepts/terms.md")];
+    const night = meanwhile(() => vaultOperation("night: terms", (tx) => tx.write("concepts/terms.md", terms({ retiredClaimIds: [fact.id] })), { vault: worktreePath(vaultDir()) }));
+    const run = await runNightly("manual", deps({ client: night, settings: importOnly() }));
+    expect(run).toMatchObject({
+      status: "merged",
+      summary: { held: [], putBack: [{ path: "concepts/acme-pricing.md", reason: "verified" }, { path: "concepts/terms.md", reason: "verified" }], reviewItems: { raised: 2 } },
+    });
+    expect([page("concepts/acme-pricing.md"), page("concepts/terms.md")]).toEqual(onMain);
+    expect(page("concepts/acme-catalogue.md")).toMatch(/12 EUR/);
+    expect(readRetiredLedger(vaultDir())).toEqual([]);
+
+    const items = waiting("verified-touch");
+    expect(items).toHaveLength(2);
+    // The import kept the fact on the night's copy, so its item is about the page and what the document adds.
+    const pricing = items.find((i) => i.pages[0] === "concepts/acme-pricing.md")!;
+    expect(pricing.claimId).toBeNull();
+    expect(said(pricing)).toContain(`nightly-proposal: The blue widget costs 10 EUR per unit.: ${label}`);
+    expect(said(pricing)).not.toMatch(/nightly-removes/);
+    const removed = items.find((i) => i.pages[0] === "concepts/terms.md")!;
+    expect(removed).toMatchObject({ claimId: fact.id, candidates: [{ text: fact.text }] });
+    expect(said(removed)).toMatch(/would have removed this verified fact/);
+
+    // Nor does the summaries pass write on such a page only to have it put back and asked about every night.
+    expect((await quietNight(21))!.summary).toMatchObject({ gate: { touched: [] }, putBack: [], reviewItems: { raised: 0 } });
+    expect([page("concepts/acme-pricing.md"), page("concepts/terms.md")]).toEqual(onMain);
+  });
+
+  /** An item as a night before TASK-4115 raised it, under a key that names its branch, and a person dismissed. */
+  const dismissedOld = async (day: number, rest: string, item: { kind: "lint" | "verified-touch"; pages: string[]; claimId?: string; candidates?: ReviewItem["candidates"]; evidence: ReviewItem["evidence"] }) => {
+    const branch = `dream/2026-05-0${day}`;
+    const evidence = item.evidence.map((e) => ({ source: branch, ...e }));
+    const { id } = addReviewItem(vaultDir(), { ...item, evidence, dedupeKey: `${item.kind === "lint" ? "lint" : "touch"}:${branch}:${rest}` }).item;
+    await resolveReviewItem(id, { action: "dismiss" }, { by: "owner" });
+    return id;
+  };
+  const all = (kind: "lint" | "verified-touch") => listReviewItems(vaultDir(), { kind, status: "all" }).items;
+
+  it("a rule dismissed under old keys that name a branch is not raised again; what a document says new after that is", async () => {
+    await ensureVault();
+    const BIG = "entities/big.md";
+    const old: string[] = [];
+    for (const day of [1, 2, 3]) old.push(await dismissedOld(day, `atomic-too-long:${BIG}`, { kind: "lint", pages: [BIG], evidence: [{ kind: "lint", verdict: "atomic-too-long", note: "entity pages hold one thing", page: BIG }] }));
+    const big = (text: string) => fs.writeFileSync(path.join(filesRoot, "Documents", "big.md"), text);
+    const night = (day: number, asked: FlashClient = withBig) => runNightly("manual", deps({ client: asked, settings: importOnly(), now: () => new Date(2026, 4, day, 3, 0) }));
+    const outcome = { putBack: [{ path: BIG, reason: "lint", rule: "atomic-too-long" }] };
+    big("The big document.");
+    expect(await night(20)).toMatchObject({ status: "merged", summary: { ...outcome, reviewItems: { raised: 0 } } });
+    expect(all("lint").map((i) => i.id).sort()).toEqual([...old].sort());
+    // What that night would have written is not lost: the dismissed item holds it.
+    expect(all("lint").filter((i) => said(i).includes(BIG_FACTS[11]))).toHaveLength(1);
+    big("The big document, saved once more.");
+    expect(await night(21)).toMatchObject({ status: "merged", summary: { ...outcome, reviewItems: { raised: 0 } } });
+    expect(all("lint")).toHaveLength(3);
+
+    // The other two old dismissals do not answer for a fact nobody has seen.
+    big("The big document, with news.");
+    const news: FlashClient = { model: client.model, complete: async (request) => { const a = await withBig.complete(request); return { ...a, text: a.text.replace("Fact 11 of", "News in") }; } };
+    expect(await night(22, news)).toMatchObject({ status: "merged", summary: { ...outcome, reviewItems: { raised: 1 } } });
+    expect(waiting("lint")).toHaveLength(1);
+    expect(said(waiting("lint")[0])).toMatch(/News in the big document/);
+  });
+
+  it.each([
+    ["the same document", "pricing.md", 0],
+    ["another document", "catalogue.txt", 1],
+  ] as const)("a verified page dismissed under an old key is asked about again only when another document changes it: %s", async (_name, named, raised) => {
+    await ensureVault();
+    const rel = "concepts/acme-pricing.md";
+    const label = (file: string) => sourceLabel(path.join(filesRoot, "Documents", file));
+    const price = claim("acme-sales/acme-pricing/old", "The blue widget costs 9 EUR per unit.", { status: "verified", verified: { at: "2026-05-01T00:00:00.000Z", by: "owner" } });
+    await vaultOperation("seed: verified", (tx) => tx.write(rel, pageText({ title: "Acme pricing", sources: [label("pricing.md")], claims: [price] })));
+    const id = await dismissedOld(1, rel, {
+      kind: "verified-touch",
+      pages: [rel],
+      evidence: [
+        { kind: "gate", note: "The nightly branch dream/2026-05-01 changes this verified page." },
+        { kind: "source-changed", note: `Its document ${label(named)} changed.`, source: label(named) },
+        { kind: "nightly-proposal", note: "The blue widget costs 8 EUR per unit." },
+      ],
+    });
+    const run = await runNightly("manual", deps({ settings: importOnly() }));
+    expect(run).toMatchObject({ status: "merged", summary: { putBack: [{ path: rel, reason: "verified" }], reviewItems: { raised } } });
+    expect(waiting("verified-touch")).toHaveLength(raised);
+    expect(all("verified-touch")).toHaveLength(1 + raised);
+    expect(said(all("verified-touch").find((i) => i.id === id)!).includes("costs 10 EUR")).toBe(raised === 0);
+  });
+
+  it.each([
+    ["the same answer", "Acme Widgets Ltd pays suppliers within 45 days.", 0],
+    ["another answer", "Acme Widgets Ltd pays suppliers within 60 days.", 1],
+  ] as const)("a verified fact dismissed under an old key is asked about again only for another answer: %s", async (_name, then, raised) => {
+    await ensureVault();
+    const rel = "concepts/terms.md";
+    const fact = claim("acme-sales/terms/net", "Acme Widgets Ltd pays suppliers within 30 days.", { status: "verified", verified: { at: "2026-05-01T00:00:00.000Z", by: "owner" } });
+    const terms = (text: string) => pageText({ title: "Terms", claims: [{ ...fact, text }] }, "Acme terms.\n");
+    await vaultOperation("seed: terms", (tx) => tx.write(rel, terms(fact.text)));
+    await dismissedOld(1, fact.id, {
+      kind: "verified-touch",
+      claimId: fact.id,
+      pages: [rel],
+      candidates: [{ text: fact.text, page: rel, claimId: fact.id, evidence: [] }, { text: then, page: rel, evidence: [] }],
+      evidence: [{ kind: "gate", note: "The nightly branch dream/2026-05-01 changes this verified page." }],
+    });
+    const night = meanwhile(() => vaultOperation("night: terms", (tx) => tx.write(rel, terms("Acme Widgets Ltd pays suppliers within 45 days.")), { vault: worktreePath(vaultDir()) }));
+    expect(await runNightly("manual", deps({ client: night, settings: importOnly() }))).toMatchObject({ status: "merged", summary: { putBack: [{ path: rel }], reviewItems: { raised } } });
+    expect(page(rel)).toBe(terms(fact.text));
+    expect(waiting("verified-touch")).toHaveLength(raised);
+  });
+
   it("a put-back that breaks another page puts that one back too, and the ids only it retired are active again", async () => {
     await ensureVault();
     await seedLong();

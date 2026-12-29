@@ -5,7 +5,8 @@
  * A branch (a nightly `dream/…` branch) is compared with the base it left
  * (`main`, three-dot: what the branch did since they diverged). A page counts
  * as TOUCHED when the branch changed its frontmatter or its body AND the page
- * as the base has it carries a verification — on the page or on any claim.
+ * as the base has it carries a verification — on the page or on any claim, a
+ * stamp or a `status: verified` a person wrote by hand.
  * Bookkeeping never counts: `.openclaw-wiki/`, `log.md`, `log.jsonl`,
  * `index.md`, `_views/` and everything else that is not a knowledge page (a
  * branch that only re-indexed is not a branch that edited a verified fact).
@@ -20,7 +21,7 @@
 import { parsePage } from "./frontmatter";
 import { changedPaths, git, showFileAt } from "./git";
 import { isKnowledgePage } from "./paths";
-import { hasVerification, type Claim } from "./schema";
+import { claimVerified, hasVerification, type Claim } from "./schema";
 
 /** The bookkeeping paths the gate never looks at (on top of every non-page path). */
 const GATE_IGNORE_RE = /(^|\/)(\.openclaw-wiki\/|_views\/)|(^|\/)(log\.md|log\.jsonl|index\.md)$/;
@@ -56,13 +57,13 @@ export interface VerifiedTouch {
  * a {@link VerifiedClaimChange}.
  */
 export function factChanges(base: readonly Claim[], head: readonly Claim[]): { added: Claim[]; removed: Claim[] } {
-  const verified = new Set(base.filter((c) => !!c.verified).map((c) => c.id));
+  const verified = new Set(base.filter(claimVerified).map((c) => c.id));
   const said = (c: Claim) => `${c.id}\n${c.text}`;
   const baseSaid = new Set(base.map(said));
   const headSaid = new Set(head.map(said));
   return {
     added: head.filter((c) => !verified.has(c.id) && !baseSaid.has(said(c))),
-    removed: base.filter((c) => !c.verified && !headSaid.has(said(c))),
+    removed: base.filter((c) => !claimVerified(c) && !headSaid.has(said(c))),
   };
 }
 
@@ -76,7 +77,7 @@ export function judgeTouch(path: string, baseText: string | null, headText: stri
   const base = parsePage(baseText);
   if (!base.ok || !hasVerification(base.frontmatter)) return null;
   const pageVerified = !!base.frontmatter.verified;
-  const verifiedClaims = base.frontmatter.claims.filter((c) => !!c.verified);
+  const verifiedClaims = base.frontmatter.claims.filter(claimVerified);
   if (headText === null) {
     return {
       path,
@@ -84,7 +85,7 @@ export function judgeTouch(path: string, baseText: string | null, headText: stri
       pageVerified,
       claims: verifiedClaims.map((c) => ({ claimId: c.id, before: c.text, after: null })),
       added: [],
-      removed: base.frontmatter.claims.filter((c) => !c.verified).map((c) => c.text),
+      removed: base.frontmatter.claims.filter((c) => !claimVerified(c)).map((c) => c.text),
     };
   }
   const head = parsePage(headText);
