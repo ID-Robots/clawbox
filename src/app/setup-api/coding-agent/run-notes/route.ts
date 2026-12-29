@@ -7,7 +7,7 @@ import { isSameOriginRequest } from "@/lib/same-origin";
 
 export const dynamic = "force-dynamic";
 
-/** A PUT body is the notes and a project name: far below this, whatever the notes' bytes. */
+/** A PUT body is the notes, the notes they were made on and a project name: below this, whatever the notes' bytes. */
 const MAX_BODY_BYTES = 64 * 1024;
 
 /**
@@ -15,7 +15,8 @@ const MAX_BODY_BYTES = 64 * 1024;
  * it learned, injected into every run and team role brief.
  *
  * GET    ?projectId=<id> | ?directory=<abs>   → { notes, maxChars, file }
- * PUT    { projectId | directory, notes }      → the owner's edit, saved whole
+ * PUT    { projectId | directory, notes, was? } → the owner's edit, saved whole;
+ *        `was`, the notes it was made on: 409 "changed" when they are others now
  * DELETE ?projectId=<id> | ?directory=<abs>   → the owner's Clear
  *
  * The project is resolved through `resolveWorkingDirectory`, the rule a run is
@@ -76,7 +77,7 @@ function ownerOnly() {
 
 function refusal(err: unknown) {
   if (err instanceof RunNotesError) {
-    const status = err.code === "write_failed" ? 500 : 400;
+    const status = err.code === "write_failed" ? 500 : err.code === "changed" ? 409 : 400;
     return NextResponse.json({ error: err.message, kind: err.code }, { status });
   }
   return NextResponse.json({ error: err instanceof Error ? err.message : "Could not save the run notes" }, { status: 500 });
@@ -106,14 +107,14 @@ export async function PUT(request: Request) {
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     return NextResponse.json({ error: "Invalid request body", kind: "invalid" }, { status: 400 });
   }
-  const fields = body as { projectId?: unknown; directory?: unknown; notes?: unknown };
-  if (typeof fields.notes !== "string") {
-    return NextResponse.json({ error: "Send the notes as text: { notes: string }.", kind: "invalid" }, { status: 400 });
+  const fields = body as { projectId?: unknown; directory?: unknown; notes?: unknown; was?: unknown };
+  if (typeof fields.notes !== "string" || (fields.was !== undefined && typeof fields.was !== "string")) {
+    return NextResponse.json({ error: "Send the notes as text: { notes: string, was?: string }.", kind: "invalid" }, { status: 400 });
   }
   const project = await resolveProject(fields.projectId, fields.directory);
   if ("response" in project) return project.response;
   try {
-    return answer(await writeRunNotes(project.directory, fields.notes));
+    return answer(await writeRunNotes(project.directory, fields.notes, fields.was));
   } catch (err) {
     return refusal(err);
   }

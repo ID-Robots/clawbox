@@ -5,12 +5,14 @@ import { estimateRunProgress } from "@/lib/coding-agent-progress";
 import { isLive, type CodingRunStatus } from "@/lib/coding-agent-status";
 import { useT } from "@/lib/i18n";
 import { taskTitle } from "@/lib/task-title";
+import { shapeNameKey, shapeOf, type ShapeSource } from "@/lib/coding-agent-shape";
 import { timeAgo } from "../clawkeep-ui";
+import { AgentsMark, effortWord, type DiagramRun } from "../CodingAgentDiagram";
 import { describeStep } from "../CodingRunTimeline";
 import { isTeamActive, type TeamView } from "../CodingTeamPage";
 import InstalledAppIcon from "../InstalledAppIcon";
 import { Button, Icon, Note, Status, Tag, type Tone } from "../kit";
-import { codingModelName, teamMemberModels, teamModelsLabel } from "@/lib/coding-model-names";
+import { codingModelName, runModelId, teamMemberModels, teamModelsLabel } from "@/lib/coding-model-names";
 import { aboutLeft, duration, runBelongsTo, spell, teamBelongsTo, type Project, type Run } from "./model";
 import type { Actions, Trouble } from "./use-actions";
 import type { Coding } from "./use-coding";
@@ -82,7 +84,7 @@ export function teamCount(team: TeamView): { done: number; total: number } {
 
 /** A run or a team as one line: what it is, how it stands, and the one thing to do to it. The whole line opens it. */
 export function Job({ icon, mark, title, tag, status, says, far, left, action, onOpen, testId, openId, data, children }: {
-  icon?: string; /** In place of the icon: a project's picture. */ mark?: ReactNode; title: string; tag?: ReactNode; status: ReactNode; says?: ReactNode; /** 0–100, where there is something honest to draw. */ far?: number | null; left?: string | null; action?: ReactNode; onOpen?: () => void; testId?: string; openId?: string; data?: Record<`data-${string}`, string | undefined>; children?: ReactNode;
+  icon?: string; /** In place of the icon: a project's picture, or a run's or a team's agents. */ mark?: ReactNode; title: string; tag?: ReactNode; status: ReactNode; says?: ReactNode; /** 0–100, where there is something honest to draw. */ far?: number | null; left?: string | null; action?: ReactNode; onOpen?: () => void; testId?: string; openId?: string; data?: Record<`data-${string}`, string | undefined>; children?: ReactNode;
 }) {
   return (
     <li className="co-job" data-testid={testId} {...data}>
@@ -107,11 +109,23 @@ export function runFar(t: Translate, locale: string, run: Run, now: number): { f
   return { far: is.fraction == null ? null : is.fraction * 100, left: is.etaMs == null ? null : t("codingAgent.app.left", { time: aboutLeft(is.etaMs, locale) }) };
 }
 
-/** What a row runs on: "Opus 5.6", its whole name under the pointer. */
-export function ModelName({ ids, testId }: { ids: readonly string[]; testId?: string }) {
+/** What a row runs on: "Opus 5.6", its whole name under the pointer; and how hard `run` thinks, where its record says. */
+export function ModelName({ ids, run, testId }: { ids: readonly string[]; run?: Pick<DiagramRun, "effort" | "status">; testId?: string }) {
+  const { t } = useT();
+  const effort = effortWord(t, run);
   const names = [...new Set(ids.map(codingModelName))];
-  if (names.length === 0) return null;
-  return <span title={ids.join(", ")} data-testid={testId}>{names.slice(0, 2).join(", ")}{names.length > 2 && ` +${names.length - 2}`}</span>;
+  if (names.length === 0 && !effort) return null;
+  return (
+    <>
+      {names.length > 0 && <span title={ids.join(", ")} data-testid={testId}>{names.slice(0, 2).join(", ")}{names.length > 2 && ` +${names.length - 2}`}</span>}
+      {effort && <span title={t("codingAgent.effortLabel")} data-testid={testId && `${testId}-effort`}>{names.length > 0 && " · "}{effort}</span>}
+    </>
+  );
+}
+/** How a row's agents are organised, in a word; nothing where the record does not say. */
+export function shapeName(t: Translate, source: ShapeSource): string | null {
+  const { id } = shapeOf(source);
+  return id && t(shapeNameKey(id));
 }
 /** The models a team's members run on, the workers' first. */
 export function teamModelIds(team: TeamView, runOf: (id: string) => Pick<Run, "id"> | undefined): string[] {
@@ -147,23 +161,27 @@ export function RunLine({ app, run, project }: { app: App; run: Run; /** Name th
   const over = run.status !== "draft" && run.status !== "queued" && !isLive(run.status);
   const where = project ? c.projects.find((x) => runBelongsTo(run, x))?.name : null;
   const files = run.filesTouched?.length ?? 0;
+  const all = [...c.runs, ...app.older.older], source = { kind: "run", run, runs: all } as const;
+  const shape = shapeName(t, source), started = run.status !== "draft" && run.status !== "queued", model = started ? runModelId(run) : null;
   return (
     <Job
-      icon={isBoxOwn(run) ? "fact_check" : "smart_toy"} title={runTitle(t, run, [...c.runs, ...app.older.older])}
-      testId={`coding-agent-run-row-${run.id}`} openId={`coding-agent-details-${run.id}`} data={{ "data-run-id": run.id, "data-status": run.status }}
+      mark={<AgentsMark source={source} />} title={runTitle(t, run, all)}
+      testId={`coding-agent-run-row-${run.id}`} openId={`coding-agent-details-${run.id}`} data={{ "data-item": run.id, "data-run-id": run.id, "data-status": run.status }}
       tag={pr && <Tag tone={pr.tone}>{pr.says}</Tag>}
       status={<RunStatus run={run} testId={`coding-agent-status-${run.id}`} />}
       says={
         <span data-testid={`coding-agent-run-meta-${run.id}`}>
           {where && <>{where} · </>}
+          {shape && <span data-testid={`coding-agent-run-shape-${run.id}`}>{shape} · </span>}
           {step ? t("codingAgent.rowNow", { step })
             : over ? <>{timeAgo(run.completedAt ?? run.startedAt, t)} · {duration(run, locale)}{files > 0 && <> · {t("codingAgent.app.files", { n: files })}</>}</>
               : isLive(run.status) ? t("codingAgent.startedAgo", { when: timeAgo(run.startedAt, t) })
                 : t(run.source === "owner" ? "codingAgent.startedByOwner" : "codingAgent.startedByAgent")}
+          {started && (model || run.effort) && <> · <ModelName ids={model ? [model] : []} run={run} testId={`coding-agent-run-model-${run.id}`} /></>}
           {run.permissionDenials > 0 && <span className="co-warn"> · {t("codingAgent.app.denied", { n: run.permissionDenials })}</span>}
         </span>
       }
-      {...runFar(t, locale, run, c.now)} action={<RunDo run={run} a={a} busy={c.busy === run.id} />} onOpen={() => p.showRun(run.id)}
+      {...runFar(t, locale, run, c.now)} action={c.runs.some((r) => r.id === run.id) && <RunDo run={run} a={a} busy={c.busy === run.id} />} onOpen={() => p.showRun(run.id)}
     />
   );
 }
@@ -174,17 +192,19 @@ export function TeamLine({ app, team, project }: { app: App; team: TeamView; pro
   const { c, a, p } = app;
   const { done, total } = teamCount(team);
   const where = project ? c.projects.find((x) => teamBelongsTo(team, x))?.name : null;
+  const runOf = (id: string) => c.runs.find((r) => r.id === id), models = teamModelIds(team, runOf);
   const wall = team.metrics?.wallMs ?? 0, over = !isTeamActive(team.status) && team.status !== "queued";
   return (
     <Job
-      icon="groups" title={taskTitle(team.goal, 120)} testId={`coding-team-row-${team.id}`} openId={`coding-team-row-open-${team.id}`} data={{ "data-team-id": team.id, "data-status": team.status }}
+      mark={<AgentsMark source={{ kind: "team", team }} runOf={runOf} />} title={taskTitle(team.goal, 120)} testId={`coding-team-row-${team.id}`} openId={`coding-team-row-open-${team.id}`} data={{ "data-item": team.id, "data-team-id": team.id, "data-status": team.status }}
       tag={team.pr && <Tag>{t("codingAgent.viewPr", { n: team.pr.number })}</Tag>}
       status={<TeamStatus team={team} testId={`coding-team-row-status-${team.id}`} />}
       says={
         <>
-          {where && <>{where} · </>}{t("codingAgent.app.team")}
+          {where && <>{where} · </>}<span data-testid={`coding-team-row-shape-${team.id}`}>{shapeName(t, { kind: "team", team }) ?? t("codingAgent.app.team")}</span>
           {total > 0 && <span data-testid={`coding-team-row-tasks-${team.id}`}> · {t("codingAgent.app.parts", { done, total })}</span>}
           {over && <> · {timeAgo(team.updatedAt ?? team.createdAt, t)}{wall > 0 && <> · {spell(wall, locale)}</>}</>}
+          {models.length > 0 && <> · <ModelName ids={models} testId={`coding-team-row-model-${team.id}`} /></>}
         </>
       }
       far={!over && total > 0 ? (done / total) * 100 : null}

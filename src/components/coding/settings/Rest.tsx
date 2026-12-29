@@ -3,17 +3,62 @@
 import { MAX_ACCEPTANCE_MIN_FILES, MIN_ACCEPTANCE_MIN_FILES } from "@/lib/coding-acceptance";
 import { codingModelName } from "@/lib/coding-model-names";
 import type { PrBodyTaskMode } from "@/lib/coding-pr-body";
-import { CODING_PROVIDER_NAME_KEY } from "@/lib/coding-provider";
+import { CODING_PROVIDER_NAME_KEY, defaultModelForProvider } from "@/lib/coding-provider";
 import { MODEL_ROLES, ROLE_AUTO, ROLE_DEFAULTS, ROLE_MODEL_TIERS, roleModelOptions, type ModelRole } from "@/lib/coding-role-models";
 import { CODING_SKILL_KEYS } from "@/lib/coding-skills";
 import { useT } from "@/lib/i18n";
 import { useCodingSkillsFlag } from "@/lib/use-box-switcher";
-import { Button, Buttons, Field, Fold, Note, Pad, Row, Select } from "../../kit";
+import { Button, Buttons, Field, Fold, Note, Pad, Row, Section, Segments, Select } from "../../kit";
 import type { CodingProviderId, Effort } from "../settings-types";
 import type { SettingsState } from "../use-settings";
 import { OnOff, Pick, range, Refused, useRefusedFold } from "./parts";
 
-/** How one task is done: how hard it thinks, what it checks its work with, who looks at it afterwards. */
+/** What is changed often: what a task thinks with and how hard, how many go at once, and what happens to a result. */
+export function Common({ s }: { s: SettingsState }) {
+  const { t } = useT();
+  const { status, connectedProviders } = s;
+  if (!status) return null;
+  // The account decides the model of a task on its own (src/lib/coding-provider.ts); a role of a team can have one of its own.
+  const model = (id: CodingProviderId) => { const own = id === "local" ? status.localEngineModel : defaultModelForProvider(id); return own ? codingModelName(own) : t("codingAgent.app.modelOfPlan"); };
+  const many = range(status.minMaxParallelRuns ?? 1, status.maxMaxParallelRuns ?? 4);
+  return (
+    <Section title={t("codingAgent.app.common")} testId="coding-agent-settings-common">
+      {status.provider && (
+        <Pick
+          s={s} id="coding-agent-model" name="model" label={t("codingAgent.app.model")} help={t("codingAgent.app.modelAbout")} value={status.provider}
+          options={(connectedProviders.includes(status.provider) ? connectedProviders : [status.provider, ...connectedProviders]).map((id) => ({ id, label: `${model(id)} · ${t(CODING_PROVIDER_NAME_KEY[id])}` }))}
+          patch={(provider) => ({ provider })} failed={t("codingAgent.providerFailed")}
+        />
+      )}
+      {status.effortLevels?.length > 0 && (
+        <Pick
+          s={s} id="coding-agent-effort" name="effort" label={t("codingAgent.effortLabel")} help={t("codingAgent.app.effortAbout")} value={status.effort}
+          options={status.effortLevels.map((level) => ({ id: level, label: t(`codingAgent.effort.${level}`) }))} patch={(effort) => ({ effort })} failed={t("codingAgent.effortFailed")}
+        />
+      )}
+      {/* A server that does not answer a field has no such feature, and nothing is drawn. */}
+      {typeof status.maxParallelRuns === "number" && (many.length > 4 ? (
+        // A bigger host offers up to sixteen: a row of buttons that long does not fit a phone.
+        <Pick
+          s={s} id="coding-agent-max-parallel-runs" name="maxParallelRuns" label={t("codingAgent.maxParallelRunsLabel")} help={t("codingAgent.maxParallelRunsHint")} value={String(status.maxParallelRuns)}
+          options={many} patch={(n) => ({ maxParallelRuns: Number(n) })} failed={t("codingAgent.maxParallelRunsFailed")}
+        />
+      ) : (
+        <Row label={t("codingAgent.maxParallelRunsLabel")} help={t("codingAgent.maxParallelRunsHint")} wrap testId="coding-agent-max-parallel-runs">
+          <Segments
+            label={t("codingAgent.maxParallelRunsLabel")} value={String(status.maxParallelRuns)} options={many.map((one) => ({ ...one, testId: `coding-agent-max-parallel-runs-${one.id}` }))} disabled={s.saving}
+            onPick={(n) => { if (n !== String(status.maxParallelRuns)) void s.saveSetting({ maxParallelRuns: Number(n) }, "maxParallelRuns", t("codingAgent.maxParallelRunsFailed")); }}
+          />
+        </Row>
+      ))}
+      <OnOff s={s} id="coding-agent-review-pass" name="review" label={t("codingAgent.reviewPassLabel")} help={t("codingAgent.reviewPassHint")} on={status.reviewPass} patch={(on) => ({ reviewPass: on })} failed={t("codingAgent.reviewPassFailed")} />
+      <OnOff s={s} id="coding-agent-auto-pr" name="autoPr" label={t("codingAgent.autoPrLabel")} help={t("codingAgent.autoPrHint")} on={status.autoPr ?? false} patch={(on) => ({ autoPr: on })} failed={t("codingAgent.autoPrFailed")} />
+      <Refused s={s} place="common" />
+    </Section>
+  );
+}
+
+/** How one task is done: what it checks its work with, and what it may make. */
 export function HowItWorks({ s }: { s: SettingsState }) {
   const { t } = useT();
   const fold = useRefusedFold(s, "how");
@@ -21,17 +66,9 @@ export function HowItWorks({ s }: { s: SettingsState }) {
   if (!status) return null;
   return (
     <Fold {...fold} icon="tune" title={t("codingAgent.app.howItWorks")} about={t("codingAgent.app.howItWorksAbout")} buttonTestId="coding-agent-settings-how">
-      {status.effortLevels?.length > 0 && (
-        <Pick
-          s={s} id="coding-agent-effort" name="effort" label={t("codingAgent.effortLabel")} help={t("codingAgent.app.effortAbout")} value={status.effort}
-          options={status.effortLevels.map((level) => ({ id: level, label: t(`codingAgent.effort.${level}`) }))} patch={(effort) => ({ effort })} failed={t("codingAgent.effortFailed")}
-        />
-      )}
       {/* ON unless the owner says otherwise: a server that predates the field is a box that IS driving the screen. Off is not a loss of
           browsing: an invisible Chromium is used instead. */}
       <OnOff s={s} id="coding-agent-real-browser" name="realBrowser" label={t("codingAgent.realBrowserLabel")} help={t("codingAgent.realBrowserHint")} on={status.realBrowser ?? true} patch={(on) => ({ realBrowser: on })} failed={t("codingAgent.realBrowserFailed")} />
-      <OnOff s={s} id="coding-agent-review-pass" name="review" label={t("codingAgent.reviewPassLabel")} help={t("codingAgent.reviewPassHint")} on={status.reviewPass} patch={(on) => ({ reviewPass: on })} failed={t("codingAgent.reviewPassFailed")} />
-      {/* A server that does not answer a field has no such feature, and nothing is drawn. */}
       {typeof status.finishSteps === "boolean" && (
         <OnOff s={s} id="coding-agent-finish-steps" name="finishSteps" label={t("codingAgent.finishStepsLabel")} help={t("codingAgent.finishStepsHint")} on={status.finishSteps} patch={(on) => ({ finishSteps: on })} failed={t("codingAgent.finishStepsFailed")} />
       )}
@@ -96,7 +133,7 @@ const PR_BODY_TASK_LABEL_KEY: Record<PrBodyTaskMode, string> = {
   none: "codingAgent.prBodyIncludesTaskNone",
 };
 
-/** What the box does with finished work on GitHub: the pull request, its merge, what it says and in whose name. */
+/** What a pull request says, in whose name, and whether the box may merge it. Opening one by itself is among the common ones. */
 export function PullRequests({ s }: { s: SettingsState }) {
   const { t } = useT();
   const fold = useRefusedFold(s, "pr");
@@ -106,7 +143,6 @@ export function PullRequests({ s }: { s: SettingsState }) {
   const enter = (e: React.KeyboardEvent) => { if (e.key === "Enter" && !same) void s.saveGitAuthor(); };
   return (
     <Fold {...fold} icon="merge" title={t("codingAgent.settingsGroupPullRequest")} about={t("codingAgent.app.pullRequestsAbout")} buttonTestId="coding-agent-settings-pr">
-      <OnOff s={s} id="coding-agent-auto-pr" name="autoPr" label={t("codingAgent.autoPrLabel")} help={t("codingAgent.autoPrHint")} on={status.autoPr ?? false} patch={(on) => ({ autoPr: on })} failed={t("codingAgent.autoPrFailed")} />
       {/* A consent, off until the owner says so. */}
       {typeof status.autoMerge === "boolean" && (
         <OnOff s={s} id="coding-agent-auto-merge" name="autoMerge" label={t("codingAgent.autoMergeLabel")} help={t("codingAgent.autoMergeHint")} on={status.autoMerge} patch={(on) => ({ autoMerge: on })} failed={t("codingAgent.autoMergeFailed")} />
@@ -132,20 +168,14 @@ export function PullRequests({ s }: { s: SettingsState }) {
   );
 }
 
-/** Several tasks at once, and teams: how many, and what each role of a team runs on. */
-export function ManyAtOnce({ s }: { s: SettingsState }) {
+/** Teams: how many, whether their lead may change the plan, and what each role runs on. */
+export function Teams({ s }: { s: SettingsState }) {
   const { t } = useT();
   const fold = useRefusedFold(s, "many");
   const { status } = s;
   if (!status) return null;
   return (
-    <Fold {...fold} icon="groups" title={t("codingAgent.app.many")} about={t("codingAgent.app.manyAbout")} buttonTestId="coding-agent-settings-many">
-      {typeof status.maxParallelRuns === "number" && (
-        <Pick
-          s={s} id="coding-agent-max-parallel-runs" name="maxParallelRuns" label={t("codingAgent.maxParallelRunsLabel")} help={t("codingAgent.maxParallelRunsHint")} value={String(status.maxParallelRuns)}
-          options={range(status.minMaxParallelRuns ?? 1, status.maxMaxParallelRuns ?? 4)} patch={(n) => ({ maxParallelRuns: Number(n) })} failed={t("codingAgent.maxParallelRunsFailed")}
-        />
-      )}
+    <Fold {...fold} icon="groups" title={t("codingAgent.app.teams")} about={t("codingAgent.app.teamsAbout")} buttonTestId="coding-agent-settings-many">
       {typeof status.teamsAtOnce === "number" && (
         <Pick
           s={s} id="coding-agent-teams-at-once" name="teamsAtOnce" label={t("codingAgent.teamsAtOnceLabel")} help={t("codingAgent.teamsAtOnceHint")} value={String(status.teamsAtOnce)}

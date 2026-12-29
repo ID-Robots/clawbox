@@ -17,12 +17,13 @@ import type { AgentStatus, CodingProviderId, GitHubState } from "./settings-type
  * Where a refusal is said: beside the control that was refused. One message at the foot of the page used to stand for almost every
  * setting, a screen away from the press it answered.
  */
-export type Place = "top" | "folder" | "accounts" | "github" | "how" | "pr" | "many" | "history" | "skills" | "machines";
+export type Place = "top" | "common" | "folder" | "accounts" | "github" | "how" | "pr" | "many" | "history" | "skills" | "machines";
 const PLACE_OF: Record<string, Place> = {
   dir: "folder", providers: "accounts",
-  effort: "how", review: "how", acceptance: "how", acceptanceMinFiles: "how", finishSteps: "how", realBrowser: "how", genMedia: "how",
-  autoPr: "pr", autoMerge: "pr", prBodyIncludesTask: "pr", gitAuthor: "pr",
-  maxParallelRuns: "many", teamDynamic: "many", teamsAtOnce: "many", teamsPerProject: "many", roleModels: "many", rolePlacement: "many",
+  model: "common", effort: "common", maxParallelRuns: "common", review: "common", autoPr: "common",
+  acceptance: "how", acceptanceMinFiles: "how", finishSteps: "how", realBrowser: "how", genMedia: "how",
+  autoMerge: "pr", prBodyIncludesTask: "pr", gitAuthor: "pr",
+  teamDynamic: "many", teamsAtOnce: "many", teamsPerProject: "many", roleModels: "many", rolePlacement: "many",
   machinesEnabled: "machines", skills: "skills",
   history: "history",
 };

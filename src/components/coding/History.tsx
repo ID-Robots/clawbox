@@ -20,7 +20,8 @@ export default function History({ app, runs, teams, project, find }: { app: App;
   const { c, older } = app;
   const [word, setWord] = useState("");
   const [own, setOwn] = useState(false);
-  const [shown, setShown] = useState(LIST_PAGE);
+  // What was asked for already stays asked for: the first page of an empty project moves its list into the Done fold.
+  const [shown, setShown] = useState(() => LIST_PAGE + (older.paged[project ?? ""]?.loaded ?? 0));
   const all = [...c.runs, ...older.older.filter((o) => !c.runs.some((r) => r.id === o.id))];
   const inTeam = new Set(c.teams.flatMap((team) => (team.runs ?? []).map((r) => r.id)));
   const side = (r: Run) => (isBoxOwn(r) || Boolean(r.team) || inTeam.has(r.id)) && !isLive(r.status);
