@@ -123,8 +123,11 @@ export async function slackCall(config: SlackConnectConfig | null, method: strin
 
 /** Everything kept here goes, whatever Slack says. Whether Slack ended its side too, which it says of an access token alone: a refresh token may outlive it there. null when there was nothing to end. */
 export async function disconnectSlack(config: SlackConnectConfig | null): Promise<boolean | null> {
-  // In turn, so a sign-in that is being finished is ended too.
-  const signIn = await oneAtATime("slack", () => readSignIn("slack"));
+  // In turn, so a sign-in that is being finished is ended too, and one that comes back from Slack after this finds nothing to finish.
+  const signIn = await oneAtATime("slack", async () => {
+    await fs.rm(pendingPath("slack"), { force: true });
+    return readSignIn("slack");
+  });
   const revoked = signIn?.accessToken
     // A token Slack takes no more is one that has ended.
     ? await slackCall(config, "auth.revoke", {}).then((answer) => answer.revoked === true && !signIn.refreshToken, (err: unknown) => err instanceof ConnectionError && err.code === "sign_in_needed")

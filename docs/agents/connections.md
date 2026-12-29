@@ -61,7 +61,7 @@ The owner, and nobody else.
 
 1. Connect: `POST /setup-api/microsoft/connect/start` asks `https://login.microsoftonline.com/common/oauth2/v2.0/devicecode`. The card shows the code, a copy button and a link to the address Microsoft gave.
 2. The card asks `POST …/connect/poll`; the box asks Microsoft's token address no more often than Microsoft allows, however many pages are open.
-3. Signed in: the account's name is read from `/v1.0/me` and the sign-in is kept.
+3. Signed in: the account's name is read from `/v1.0/me` and the sign-in is kept, as "Microsoft" when the name cannot be had.
 
 **Asked for** (`MICROSOFT_CONNECT_SCOPES`, delegated): `User.Read`, `Mail.Read`, `Calendars.ReadWrite`, `Files.Read`, `offline_access`. No `Mail.Send`, nothing of Teams.
 

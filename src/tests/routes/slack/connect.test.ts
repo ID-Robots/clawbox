@@ -262,6 +262,27 @@ describe("only the owner", () => {
   });
 });
 
+describe("Cancel while Slack is sending the owner back", () => {
+  it("lets no sign-in be finished behind it, whose permission would stay at Slack", async () => {
+    const url = await begin();
+    box.answers.set(TOKEN, () => ({ ok: true, authed_user: user(1), team: { name: "Acme" } }));
+    const { oneAtATime } = await import("@/lib/connections/store");
+    // Both wait for their turn, Cancel first.
+    let go = () => {};
+    const busy = oneAtATime("slack", () => new Promise<void>((resolve) => { go = resolve; }));
+    const cancelled = box.ask(disconnect, "owner", {});
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const back = answered(url, { code: "slack-code" });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    go();
+    await busy;
+    expect((await cancelled).body).toEqual({ configured: true, state: "none", account: null });
+    expect((await back).text).toContain('data-result="failed"');
+    expect(box.asksFor(TOKEN)).toEqual([]);
+    expect(box.files("slack")).toEqual([]);
+  });
+});
+
 describe("what the assistant can do", () => {
   beforeEach(() => connect());
   const last = () => box.asked[box.asked.length - 1];
@@ -312,6 +333,16 @@ describe("what the assistant can do", () => {
     const before = box.asked.length;
     for (const channel of ["U1ABC", "D1ABC", "#sales", "C1ABC,C2ABC"]) expect(await use("post", { channel, text: "x", confirm: true })).toMatchObject({ status: 400, body: { code: "bad_request", detail: "channel" } });
     expect(box.asked).toHaveLength(before);
+  });
+
+  it("posts twenty times an hour and no more, and goes on reading", async () => {
+    box.answers.set(POST, () => ({ ok: true, channel: "C1ABC", ts: "1767600000.000100" }));
+    box.answers.set("/api/users.conversations", () => ({ ok: true, channels: [] }));
+    const post = () => use("post", { channel: "C1ABC", text: "x", confirm: true });
+    for (let i = 0; i < 20; i++) expect((await post()).status).toBe(200);
+    expect(await post()).toMatchObject({ status: 429, body: { code: "box_limit" } });
+    expect(box.asksFor(POST)).toHaveLength(20);
+    expect((await use("channels")).status).toBe(200);
   });
 
   it("posts nothing in a group's direct messages, whose id looks like a channel's", async () => {

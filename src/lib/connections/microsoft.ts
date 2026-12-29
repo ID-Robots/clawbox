@@ -80,6 +80,9 @@ export function startMicrosoft(config: MicrosoftConnectConfig): Promise<"started
 // the box asks Microsoft no sooner than that, whoever asked.
 let asked = { deviceCode: "", nextAt: 0, slower: 0 };
 
+/** The code is still good after these. */
+const KEEP_WAITING = new Set(["authorization_pending", "slow_down", "temporarily_unavailable"]);
+
 /** Ask Microsoft whether the owner has signed in. The problem, when that ended the sign-in without a connection. */
 export function pollMicrosoft(config: MicrosoftConnectConfig): Promise<SignInProblem | "connected" | null> {
   return oneAtATime("microsoft", async () => {
@@ -97,13 +100,13 @@ export function pollMicrosoft(config: MicrosoftConnectConfig): Promise<SignInPro
     }));
     if (answer?.body.error === "slow_down") asked.slower += 5_000;
     asked.nextAt = Date.now() + pending.everyMs + asked.slower;
-    if (!answer || answer.status >= 500 || answer.body.error === "authorization_pending" || answer.body.error === "slow_down") return null;
+    if (!answer || answer.status === 429 || answer.status >= 500 || KEEP_WAITING.has(String(answer.body.error))) return null;
     // The code is used up now, whatever came.
     await clearPending();
     const tokens = tokensOf(answer.body);
     if (answer.status !== 200 || !tokens) return problemOf(answer.body);
-    const account = await accountOf(config, tokens.accessToken);
-    if (!account) return "no_answer";
+    // Only for the name on the card. The sign-in is done and its code used up: it is not to be lost for that.
+    const account = await accountOf(config, tokens.accessToken) ?? "Microsoft";
     await saveSignIn("microsoft", { account: withoutTokens(account, tokensIn(tokens)), ...tokens });
     return "connected";
   });

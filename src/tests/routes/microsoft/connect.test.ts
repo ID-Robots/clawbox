@@ -98,6 +98,23 @@ describe("signing in with a code", () => {
     expect(box.files("microsoft")).toEqual([]);
   });
 
+  it.each([[429, "too_many_requests"], [400, "temporarily_unavailable"]])("keeps the code when Microsoft is only busy: %i %s", async (code, error) => {
+    box.answers.set(`${LOGIN}/token`, () => ({ status: code, json: { error } }));
+    await box.ask(start, "owner", {});
+    expect((await box.ask(poll, "owner", {})).body).toMatchObject({ state: "waiting", code: { userCode: "ABCD-EFGH" } });
+    await pause();
+    box.answers.set(`${LOGIN}/token`, () => tokens(1));
+    expect((await box.ask(poll, "owner", {})).body.state).toBe("connected");
+  });
+
+  it("keeps a sign-in that is done when only the account's name cannot be had", async () => {
+    box.answers.set("/v1.0/me", () => ({ status: 503, text: "busy" }));
+    box.answers.set(`${LOGIN}/token`, () => tokens(1));
+    await box.ask(start, "owner", {});
+    expect((await box.ask(poll, "owner", {})).body).toEqual({ configured: true, state: "connected", account: "Microsoft" });
+    expect(box.kept("microsoft-connect.json")).toMatchObject({ accessToken: `${SECRET}access-1`, refreshToken: `${SECRET}refresh-1` });
+  });
+
   it("keeps waiting while Microsoft does not answer, and asks less often when told to slow down", async () => {
     box.answers.set(`${LOGIN}/token`, () => ({ status: 503, text: "busy" }));
     await box.ask(start, "owner", {});
