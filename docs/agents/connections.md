@@ -47,7 +47,7 @@ The owner, and nobody else.
 | `microsoft_event_add` | **Write.** Add an event. No attendees: Microsoft would mail each of them an invitation |
 | `microsoft_file_find`, `microsoft_file_read` | Find a OneDrive file; read its text (text, PDF, Word, OpenDocument text, RTF, up to 15 MB) |
 | `slack_search` | Search what the owner can see in Slack |
-| `slack_channels`, `slack_read` | The channels the owner is in; a channel or one thread, 15 messages at a time |
+| `slack_channels`, `slack_read` | The channels the owner is in; a channel or one thread, 15 messages at a time. Like every list of these tools, one too long for an answer keeps all its items and has its long texts shortened, which it says |
 | `slack_post` | **Write.** Post in a channel or thread, as the owner. Never to a person, and the text calls nobody (`<`, `>` and `&` are escaped) |
 
 - Answers are short: pages (`next_page`) and parts of 10,000 characters (`part`).

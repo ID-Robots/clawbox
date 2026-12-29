@@ -294,6 +294,23 @@ describe("the assistant's tools, asking the box", () => {
     expect(box.asksFor("/v1.0/me/events")).toHaveLength(1);
   });
 
+  it("have every item of the longest page in the answer", async () => {
+    await connect();
+    const long = "w".repeat(255);
+    const who = { emailAddress: { name: "n".repeat(60), address: `${"a".repeat(40)}@example.com` } };
+    const time = { dateTime: "2027-01-05T08:00:00.0000000" };
+    const pages: [string, string, string, number, Record<string, unknown>][] = [
+      ["microsoft_mail_search", "/v1.0/me/messages", "messages", 25, { id: "i".repeat(152), subject: long, from: who, receivedDateTime: "2027-01-05T08:00:00Z", bodyPreview: long }],
+      ["microsoft_events_list", "/v1.0/me/calendarView", "events", 40, { subject: long, start: time, end: time, location: { displayName: "Meeting room 1" }, organizer: who, bodyPreview: long }],
+      ["microsoft_file_find", "/v1.0/me/drive/root/search(q='x')", "files", 25, { id: "i".repeat(40), name: "f".repeat(120), size: 9, webUrl: `https://onedrive.example/${"l".repeat(300)}`, lastModifiedDateTime: "2027-01-05T08:00:00Z" }],
+    ];
+    for (const [name, path, list, count, item] of pages) {
+      box.answers.set(path, () => ({ value: Array.from({ length: count }, () => item) }));
+      const said = await tool(name, { query: "x", limit: count });
+      expect((JSON.parse(said.isError ? "{}" : said.text) as Record<string, unknown[]>)[list], name).toHaveLength(count);
+    }
+  });
+
   it("say where to connect, and where to sign in again", async () => {
     expect(await tool("microsoft_mail_search")).toMatchObject({ isError: true, error: { message: "Microsoft is not connected on this ClawBox.", next: expect.stringContaining("Settings → Connections") } });
     await connect(1);

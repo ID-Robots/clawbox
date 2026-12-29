@@ -81,7 +81,7 @@ export const SLACK_ACTIONS: Record<string, Action> = {
     async run(input) {
       const page = optionalTextOf(input.page, 500);
       const body = await ask("users.conversations", {
-        types: "public_channel,private_channel", exclude_archived: "true", limit: String(countOf(input.limit, 200, 100)), ...(page ? { cursor: page } : {}),
+        types: "public_channel,private_channel", exclude_archived: "true", limit: String(countOf(input.limit, 50, 50)), ...(page ? { cursor: page } : {}),
       });
       return {
         ...nextPage(body),

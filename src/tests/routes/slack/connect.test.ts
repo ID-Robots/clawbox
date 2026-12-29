@@ -339,6 +339,26 @@ describe("what the assistant can do", () => {
     expect(box.asked).toHaveLength(before);
   });
 
+  it("has every message or channel of a page in the answer, long ones shortened, for the next page begins after them", async () => {
+    const tool = async (name: string, args: Record<string, unknown>) => {
+      const said = await box.tool("openclaw", { microsoft: false, slack: true }, name, { ...args, conversation: box.named(OWNER) });
+      return JSON.parse(said.isError ? "{}" : said.text) as Record<string, Record<string, string>[]>;
+    };
+    const page = (texts: string[]) => box.answers.set(HISTORY, () => ({ ok: true, messages: texts.map((text, i) => ({ user: "U2", ts: `17676000${10 + i}.000100`, text })), response_metadata: { next_cursor: "next=" } }));
+    page(["short", ...Array.from({ length: 14 }, (_one, i) => `${i} "so"\n`.repeat(5_000))]);
+    const { messages, next_page } = await tool("slack_read", { channel: "C1ABC" });
+    expect(next_page).toBe("next=");
+    expect(messages).toHaveLength(15);
+    expect(messages[0].text).toBe("short");
+    for (const one of messages.slice(1)) expect(one.text).toMatch(/… \[shortened, \d{5} characters in all\]$/);
+    // One that fits is whole.
+    page(["x".repeat(15_000)]);
+    expect((await tool("slack_read", { channel: "C1ABC" })).messages[0].text).toHaveLength(15_000);
+
+    box.answers.set("/api/users.conversations", () => ({ ok: true, channels: Array.from({ length: 50 }, (_one, i) => ({ id: `C0123ABC${100 + i}`, name: "n".repeat(80), is_private: false, purpose: { value: "p".repeat(250) } })) }));
+    expect((await tool("slack_channels", {})).channels).toHaveLength(50);
+  });
+
   it("posts twenty times an hour and no more, and goes on reading", async () => {
     box.answers.set(POST, () => ({ ok: true, channel: "C1ABC", ts: "1767600000.000100" }));
     box.answers.set("/api/users.conversations", () => ({ ok: true, channels: [] }));

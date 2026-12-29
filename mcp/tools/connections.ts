@@ -22,7 +22,8 @@ import { zConfirm, zInt, zOptText, zText } from "../lib/schema";
 export type Service = keyof Connected;
 const NAME: Record<Service, string> = { microsoft: "Microsoft", slack: "Slack" };
 
-const OPTS: ToolOpts = { editions: ["openclaw", "hermes"], openWorld: true, maxChars: 20_000 };
+const MAX_CHARS = 24_000;
+const OPTS: ToolOpts = { editions: ["openclaw", "hermes"], openWorld: true, maxChars: MAX_CHARS };
 const conversation = zOptText(600, "Leave out: set by the box.");
 const page = zOptText(4_000, "For the next page: next_page of the last answer, unchanged, with the same other values.");
 const part = zInt(1, 1_000, 1, "Which part of a long text: the answer says how many parts there are.");
@@ -72,8 +73,25 @@ async function ask(service: Service, action: string, args: Record<string, unknow
     throw new ToolError(refusal[0], say(refusal[1]), say(refusal[2]));
   }
 }
+/** What people write at length in a list. Everything else there is short, or has to stay whole. */
+const LONG = new Set(["text", "preview", "about", "title", "subject"]);
+const shorter = (item: Record<string, unknown>, most: number) => Object.fromEntries(Object.entries(item).map(([key, value]) =>
+  [key, LONG.has(key) && typeof value === "string" && value.length > most ? `${value.slice(0, most)}… [shortened, ${value.length} characters in all]` : value]));
+/**
+ * An answer over the cap is cut at its end, and the next page would not bring
+ * back the items lost there: so the long texts of a list are shortened, no more
+ * than it takes for every item to be in it.
+ */
+function listed(answer: Record<string, unknown>): ToolResult {
+  let fitting = answer;
+  for (const most of [4_000, 2_000, 1_000, 500, 200, 60]) {
+    if (JSON.stringify(fitting, null, 2).length < MAX_CHARS) break;
+    fitting = Object.fromEntries(Object.entries(answer).map(([name, value]) => [name, Array.isArray(value) ? value.map((item: Record<string, unknown>) => shorter(item, most)) : value]));
+  }
+  return json(fitting);
+}
 const read = async (service: Service, action: string, args: Record<string, unknown>, options: Pick<ApiOptions, "timeoutMs"> = {}): Promise<ToolResult> =>
-  json({ note: OUTSIDE, ...(await ask(service, action, args, options)) });
+  listed({ note: OUTSIDE, ...(await ask(service, action, args, options)) });
 
 /** A write whose answer was lost may have been done, so it is looked for before it is tried again. */
 const notKnown = (what: string, look: string) => {
@@ -144,13 +162,13 @@ const TOOLS: Record<Service, (reg: Registrar) => void> = {
     reg.tool(
       "slack_channels",
       "List the Slack channels the owner is in, public and private: name, what it is for, and the id slack_read and slack_post take.",
-      { limit: zInt(1, 200, 100, "How many channels."), page, conversation },
+      { limit: zInt(1, 50, 50, "How many channels."), page, conversation },
       OPTS,
       (args) => read("slack", "channels", args),
     );
     reg.tool(
       "slack_read",
-      "Read a Slack channel, newest message first, or one thread of it, first message first: 15 messages at a time. Slack may allow this once a minute only; when it says to wait, tell the user how long instead of trying again.",
+      "Read a Slack channel, newest message first, or one thread of it, first message first: 15 messages at a time, long ones shortened where it says so. Slack may allow this once a minute only; when it says to wait, tell the user how long instead of trying again.",
       { channel, thread: zOptText(30, "To read one thread: the `thread` of a message in it."), page, conversation },
       OPTS,
       (args) => read("slack", "read", args),
