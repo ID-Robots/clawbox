@@ -398,9 +398,113 @@ describe("a review loop that ends waiting on the owner", () => {
     expect((await lib.recordFixRound(RUN_ID, { source, openPoint: "Lint failed on SECRET_WORDS" })).action).toBe("stop");
     expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner");
     const [entry] = open();
-    expect(open()).toHaveLength(1);
+    // A checker's stop is the assistant's to be asked about, as the run ends (TASK-4088).
+    expect(open()).toHaveLength(source === "checker" ? 0 : 1);
+    if (source === "checker") return;
     expect(entry).toMatchObject({ kind: "capped", reason: "fixRoundsOut", effect: "resumeRun", params: { round: 2, maxRounds: 2 } });
     expect(`${entry.ask} ${entry.unblocks}`).not.toContain("SECRET_WORDS");
+  });
+
+  /** The loop's own cap stop, two rounds spent, the assistant asked about it. */
+  function askedAtLoopCap(state: string): void {
+    const rec = record({ round: 2, maxRounds: 2 }) as Record<string, unknown>;
+    rec.review = { ...(rec.review as Record<string, unknown>), state };
+    rec.fixRounds = { used: 2, max: 2, bySource: { review_loop: 2 }, stop: { source: "review_loop", rounds: 2, max: 2, openPoint: "the build is red", taskId: null, at: Date.now() } };
+    rec.capWake = { at: Date.now(), told: true };
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([rec]));
+  }
+
+  it("the assistant's help at the loop's cap gives as many rounds as the setting, each told its guidance (TASK-4088)", async () => {
+    review.readReviewSnapshot.mockResolvedValue(snap({ checks: [{ name: "build", state: "fail", url: null }] }));
+    await boot({ coding_agent_review_rounds: 3 });
+    installRoundHarness();
+    askedAtLoopCap("needs_owner");
+    const helped = await lib.helpCappedRun(RUN_ID, "The build needs the lock file.");
+    expect(helped).toMatchObject({ review: { state: "polling", round: 0, maxRounds: 3 }, fixRounds: { used: 0, max: 3, stop: null } });
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.fixRounds?.stop).toMatchObject({ source: "review_loop", rounds: 3, max: 3 }); }, { timeout: 25_000, interval: 50 });
+    const rounds = lib.listRuns().filter((r) => r.reviewLoopOf === RUN_ID);
+    expect(rounds).toHaveLength(3);
+    for (const r of rounds) expect(r.task).toContain("The build needs the lock file.");
+    // The assistant is out of reach here, so the round that did not clear it ends with the owner's card.
+    await vi.waitFor(() => { expect(open()).toHaveLength(1); });
+    expect(lib.getRun(RUN_ID)?.helpRounds).toMatchObject([{ guidance: "The build needs the lock file.", outcome: "owner" }]);
+  });
+
+  it("a help whose fix run did not finish left the change open, not cleared (TASK-4088)", async () => {
+    review.readReviewSnapshot.mockResolvedValue(snap({ checks: [{ name: "build", state: "fail", url: null }] }));
+    await boot({ coding_agent_review_rounds: 3 });
+    installRoundHarness();
+    fs.writeFileSync(path.join(binDir, "claude-ds"), "#!/usr/bin/env bash\nexit 1\n", { mode: 0o755 });
+    askedAtLoopCap("needs_owner");
+    await lib.helpCappedRun(RUN_ID, "The build needs the lock file.");
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review).toMatchObject({ state: "needs_owner", detail: expect.stringContaining("did not finish") }); }, { timeout: 25_000, interval: 50 });
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)).toMatchObject({ status: "completed", fixRounds: { stop: null }, helpRounds: [{ outcome: "open" }] }); });
+  });
+
+  it("a help that cleared the change stays cleared when the owner has it checked again and it stops at the cap once more (TASK-4088)", async () => {
+    review.readReviewSnapshot.mockResolvedValue(snap({ checks: [{ name: "build", state: "pending", url: null }] }));
+    await boot();
+    const rec = record({ round: 1, maxRounds: 2 }) as Record<string, unknown>;
+    rec.review = { ...(rec.review as Record<string, unknown>), state: "clean" };
+    rec.fixRounds = { used: 2, max: 2, bySource: { review_loop: 2 }, stop: null };
+    rec.helpRounds = [{ at: Date.now(), open: "the build is red", guidance: "Add the lock file.", outcome: "working" }];
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([rec]));
+    expect(lib.getRun(RUN_ID)?.helpRounds).toMatchObject([{ outcome: "cleared" }]);
+    expect(await lib.answerReviewDecision(RUN_ID, "checkAgain")).toMatchObject({ ok: true });
+    expect((await lib.recordFixRound(RUN_ID, { source: "review_loop", openPoint: "the build is red again" })).action).toBe("stop");
+    await vi.waitFor(() => { expect(open()).toHaveLength(1); });
+    expect(lib.getRun(RUN_ID)?.helpRounds).toMatchObject([{ guidance: "Add the lock file.", outcome: "cleared" }]);
+    expect(open()[0].tried ?? []).toEqual([]);
+  });
+
+  it("a help the loop refuses leaves its stop, its count and its record as they were (TASK-4088)", async () => {
+    await boot({ coding_agent_review_rounds: 3 });
+    askedAtLoopCap("merged");
+    const before = lib.getRun(RUN_ID)!;
+    await expect(lib.helpCappedRun(RUN_ID, "Go on.")).rejects.toThrow(/already merged/);
+    const { fixRounds, review: loop, capWake, helpRounds } = lib.getRun(RUN_ID)!;
+    expect({ fixRounds, loop, capWake, helpRounds }).toEqual({ fixRounds: before.fixRounds, loop: before.review, capWake: before.capWake, helpRounds: before.helpRounds });
+  });
+
+  it("the loop's cap card that could not be written is not taken for asked: the next sweep asks again (TASK-4088)", async () => {
+    await boot();
+    const rec = record({ round: 2, maxRounds: 2 }) as Record<string, unknown>;
+    rec.review = { ...(rec.review as Record<string, unknown>), state: "needs_owner" };
+    rec.fixRounds = { used: 2, max: 2, bySource: { review_loop: 2 }, stop: { source: "review_loop", rounds: 2, max: 2, openPoint: "a finding", taskId: null, at: Date.now() } };
+    rec.capWake = { at: Date.now(), told: false };
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([rec]));
+    const file = path.join(root, "data", "coding-decisions.json");
+    fs.mkdirSync(file, { recursive: true });
+    const timers = vi.spyOn(globalThis, "setInterval");
+    lib.watchStaleDecisions();
+    const sweep = timers.mock.calls.find(([, ms]) => ms === 10 * 60_000)![0] as () => void;
+    timers.mockRestore();
+    expect(lib.getRun(RUN_ID)?.capWake).toMatchObject({ told: false });
+    fs.rmSync(file, { recursive: true });
+    sweep();
+    expect(open()).toEqual([expect.objectContaining({ reason: "reviewRoundsOut", runId: RUN_ID })]);
+    expect(lib.getRun(RUN_ID)?.capWake ?? null).toBeNull();
+    // The sweep's look at the teams is over before the module is dropped.
+    await import("@/lib/coding-team");
+  });
+
+  it.each(["whose pull request is merged", "of a team that has ended"])("a question left on a run %s is over: the owner is not asked it an hour later (TASK-4088)", async (which) => {
+    await boot();
+    const rec = record() as Record<string, unknown>;
+    if (which.startsWith("whose")) {
+      rec.pr = { ...(rec.pr as Record<string, unknown>), phase: "merged" };
+      rec.review = { ...(rec.review as Record<string, unknown>), state: "merged" };
+    } else {
+      Object.assign(rec, { status: "completed", team: { id: "team-ab12cd34", role: "worker", taskId: "t1" }, pr: null, review: null });
+    }
+    rec.sessionId = "sess";
+    rec.asks = [{ text: "Which colour?", at: Date.now() - 61 * 60_000, told: true }];
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([rec]));
+    expect(lib.getRun(RUN_ID)?.asks).toHaveLength(1);
+    lib.watchStaleDecisions();
+    expect(open()).toEqual([]);
+    expect(lib.getRun(RUN_ID)?.asks ?? []).toEqual([]);
+    await import("@/lib/coding-team");
   });
 
   it("a finish step's stop after the loop ENDED is answered by resuming the run, not by re-arming the loop (TASK-3449)", async () => {
@@ -1330,9 +1434,10 @@ describe("a run that gives up, and what then", () => {
 });
 
 describe("a run's question to the assistant", () => {
-  it("opens question / runQuestion with the run's words, asked by the agent — never for a milestone, a team or a review-loop turn", async () => {
+  it("the assistant out of reach: opens question / runQuestion with the run's words, asked by the agent — never for a milestone, a team or a review-loop turn", async () => {
     await boot();
     const { reportToAssistant, _resetRunReportsForTests } = await import("@/lib/coding-run-report");
+    const { TeamMessageError } = await import("@/lib/coding-team-messages");
     _resetRunReportsForTests();
     const runs: Record<string, { id: string; status: string; projectId: string | null; team?: unknown; reviewLoopOf?: string | null }> = {
       "run-ab12cd34": { id: "run-ab12cd34", status: "running", projectId: "shop" },
@@ -1342,16 +1447,16 @@ describe("a run's question to the assistant", () => {
     const deps = {
       getRun: (id: string) => runs[id] ?? null,
       note: () => {},
-      deliver: vi.fn(async () => "origin" as const),
+      deliver: vi.fn(async (): Promise<"origin"> => { throw new TeamMessageError("NO_SESSION", "no chat"); }),
       openDecision: store.openDecision,
     };
 
     await reportToAssistant({ runId: "run-ab12cd34", kind: "question", text: "Merge into beta or keep a draft?" }, deps);
-    await reportToAssistant({ runId: "run-ab12cd34", kind: "milestone", text: "Board matrix 7/7 passed." }, deps);
-    await reportToAssistant({ runId: "run-fixx0001", kind: "blocker", text: "Stuck." }, deps);
+    await expect(reportToAssistant({ runId: "run-ab12cd34", kind: "milestone", text: "Board matrix 7/7 passed." }, deps)).rejects.toMatchObject({ code: "NO_SESSION" });
+    await expect(reportToAssistant({ runId: "run-fixx0001", kind: "blocker", text: "Stuck." }, deps)).rejects.toMatchObject({ code: "NO_SESSION" });
     await expect(reportToAssistant({ runId: "run-team0001", kind: "question", text: "x" }, deps)).rejects.toMatchObject({ code: "FORBIDDEN" });
 
-    // The chat delivery is unchanged.
+    // The assistant is always tried first.
     expect(deps.deliver).toHaveBeenCalledTimes(3);
     const entries = open();
     expect(entries).toHaveLength(1);

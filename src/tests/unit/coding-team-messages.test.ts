@@ -128,7 +128,7 @@ describe("the caps", () => {
 
 describe("how a message is worded to its reader", () => {
   it("prefixes the assistant's copy with the team, the role and the run", () => {
-    expect(ownerAgentMessage("team-k3x9q2ab", "worker", A, "Which database?")).toBe(`[Coding team team-k3x9q2ab · worker ${A}] Which database?`);
+    expect(ownerAgentMessage("team-k3x9q2ab", "worker", A, "Which database?")).toMatch(new RegExp(`^\\[Coding team team-k3x9q2ab · worker ${A}\\] Which database\\?\n\n.*coding_run_message \\(run_id "${A}"\\).*ask_owner true`));
   });
 
   it("frames a teammate's message as a teammate's, never as the owner's, and says not to acknowledge it", () => {
