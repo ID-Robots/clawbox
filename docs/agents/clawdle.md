@@ -40,7 +40,7 @@ Server-Sent Events: `event: doc {doc, canUndo, canRedo, presented}` first, alway
 
 ## `presented`, and the owner-notice ring
 
-`POST …/<id>/present` records `{surface, ts}` on the canvas (`presented`) and makes it current. For `window` and `mini` it pushes ONE entry on the owner-notice ring (`pushPendingAction`, `ui:pending-actions`): `{type: "open_app", appId: "clawdle", target: {canvasId, mode}}`, which `page.tsx`'s ring handler turns into the window's `meta`. That is the only use of the ring — it OPENS the app; what is drawn travels on the canvas's stream. `chat` pushes nothing: the chat draws its card from the recorded surface. The ring is fire-and-forget, so `clawdle_open` says it ASKED the desktop.
+`POST …/<id>/present` records `{surface, ts}` on the canvas (`presented`) and makes it current. For `window` and `mini` it pushes ONE entry on the owner-notice ring (`pushPendingAction`, `ui:pending-actions`): `{type: "open_app", appId: "clawdle", target: {canvasId, mode}}`, which `page.tsx`'s ring handler turns into the window's `meta`. That is the only use of the ring — it OPENS the app; what is drawn travels on the canvas's stream. `chat` pushes nothing: the chat draws its card from the recorded surface. The assistant's `clawdle_open` opens the window through `POST /setup-api/desktop/act` first and posts it after that, only when the desktop did, with `ask: false`, which leaves the ring alone: on the desktop of the person who asked only, and with that page's answer (desktop.md, "The assistant's hands").
 
 ## The app window
 

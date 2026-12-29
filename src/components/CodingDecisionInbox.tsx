@@ -412,10 +412,14 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", canAn
   };
 
   /** What is asked: the box's sentence, or the run's own words marked as such. */
-  const about = (entry: DecisionEntry) => { const id = decisionAbout(entry) === "team" ? entry.teamId : entry.runId, says = id && names?.about?.(id); return says && <span className="co-about co-why" data-testid="coding-decision-about">{says}</span>; };
+  const about = (entry: DecisionEntry) => { const id = decisionAbout(entry)?.id, says = id && names?.about?.(id); return says && <span className="co-about co-why" data-testid="coding-decision-about">{says}</span>; };
+  const asks = (entry: DecisionEntry) => {
+    const of = decisionAbout(entry), name = of && names?.[of.kind]?.(of.id);
+    return name ? t("codingAgent.app.taskAsks", { task: t("codingAgent.app.quoted", { name }) }) : of ? t("codingAgent.decisions.agentAsksRun", { run: of.id }) : t("codingAgent.decisions.agentAsks");
+  };
   const asked = (entry: DecisionEntry) => entry.askedBy === "agent" ? (
     <>
-      <strong>{entry.runId ? names?.run?.(entry.runId) ? t("codingAgent.app.taskAsks", { task: t("codingAgent.app.quoted", { name: names.run(entry.runId)! }) }) : t("codingAgent.decisions.agentAsksRun", { run: entry.runId }) : t("codingAgent.decisions.agentAsks")}</strong>
+      <strong>{asks(entry)}</strong>
       {about(entry)}
       <blockquote className="co-words" data-testid="coding-decision-agent-words">
         <span className="k-small">{t("codingAgent.decisions.agentWords")}</span>
@@ -681,10 +685,10 @@ export function CodingDecisionNotice({ notice, onAnswered, onOpen, onDismiss, ca
   const agent = notice.askedBy === "agent";
   const choices = agent || !canAnswer ? [] : notice.choices.filter((c) => c.id !== "reply");
   // Called by its title, in quotes, where it has one; its id stays under the line.
-  const name = notice.title && t("codingAgent.app.quoted", { name: notice.title });
+  const about = decisionAbout(notice), name = notice.title && t("codingAgent.app.quoted", { name: notice.title });
   const line = agent
-    ? (notice.runId ? t("codingAgent.decisions.noticeAgentRun", { run: name || notice.runId }) : t("codingAgent.decisions.noticeAgent"))
-    : decisionAskText(t, name ? { ...notice, params: { ...notice.params, [decisionAbout(notice) ?? "run"]: name } } : notice, notice.message);
+    ? (about ? t("codingAgent.decisions.noticeAgentRun", { run: name || about.id }) : t("codingAgent.decisions.noticeAgent"))
+    : decisionAskText(t, name ? { ...notice, params: { ...notice.params, [about?.kind ?? "run"]: name } } : notice, notice.message);
 
   const choose = async (choice: DecisionChoice) => {
     if (inFlight.current) return;
@@ -731,8 +735,8 @@ export function CodingDecisionNotice({ notice, onAnswered, onOpen, onDismiss, ca
         <div className="flex-1 min-w-0">
           <div className="text-sm font-semibold text-white">{t("codingAgent.decisions.noticeTitle")}</div>
           <div className="text-xs text-white/70 mt-0.5 break-words" data-testid="coding-decision-notice-line">{line}</div>
-          {(notice.runId || notice.teamId) && (
-            <div className="text-[11px] text-white/40 font-mono mt-0.5 truncate">{decisionAbout(notice) === "team" ? notice.teamId : notice.runId}</div>
+          {about && (
+            <div className="text-[11px] text-white/40 font-mono mt-0.5 truncate">{about?.id}</div>
           )}
         </div>
         <button

@@ -586,6 +586,14 @@ describe("the inbox's approval rows", () => {
     expect(screen.getByTestId("coding-decision-inbox")).not.toHaveTextContent("run-k3x9q2ab");
   });
 
+  it("names a question of a team's run by the team, as its notice does (TASK-4089)", async () => {
+    const names = { "run-k3x9q2ab": { title: "One part of it", subtitle: "The part" }, "team-k3x9q2ab": { title: "The shop opens", subtitle: "People can buy" } };
+    vi.stubGlobal("fetch", vi.fn(async () => json({ decisions: [entry({ kind: "question", reason: "teamQuestion", params: {}, teamId: "team-k3x9q2ab", askedBy: "agent", effect: "team", ask: "Dark or light?" })], names, approvals: [], approvalsFailed: [] })));
+    render(<ApprovalsApp />);
+    expect((await screen.findByTestId("coding-decision-agent-words")).parentElement).toHaveTextContent("“The shop opens” asks:");
+    expect(screen.getByTestId("coding-decision-about").textContent).toBe("People can buy");
+  });
+
   it("says the team's subtitle, not its run's, where the box asks about the team (TASK-4089)", async () => {
     const names = { "run-k3x9q2ab": { title: "One part of it", subtitle: "The part" }, "team-k3x9q2ab": { title: "The shop opens", subtitle: "People can buy" } };
     vi.stubGlobal("fetch", vi.fn(async () => json({ decisions: [entry({ kind: "merge", reason: "teamUnlanded", params: {}, teamId: "team-k3x9q2ab", effect: "team" })], names, approvals: [], approvalsFailed: [] })));

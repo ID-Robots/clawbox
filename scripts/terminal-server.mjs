@@ -23,7 +23,8 @@
  *            /?session=new | /?session=<id> | /?end=<id> — a shell that
  *            outlives the page, reattached by id (TASK-1306)
  *   Client → Server:
- *     { type: "input", data: string }       — raw keyboard input
+ *     { type: "input", data: string, reply? } — raw keyboard input; `reply`:
+ *                                             the terminal's own answer
  *     { type: "resize", cols: N, rows: N }  — terminal resize event
  *   Server → Client:
  *     { type: "started", session?, shell, cwd, shellRefused?, cwdRefused? }
@@ -69,6 +70,7 @@ import {
   DEFAULT_MAX_DETACHED_PER_USER,
   DEFAULT_SCROLLBACK_CHARS,
   OWNER_KEY,
+  PROMPT_COMMAND,
   createSessionRegistry,
   envInt,
   handleConnection,
@@ -270,6 +272,7 @@ function spawnShell(asUser, requested) {
       PATH: process.env.PATH || "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       LANG: lang,
       POWERLEVEL9K_INSTANT_PROMPT: "quiet",
+      PROMPT_COMMAND,
       // The web server that starts this has no DISPLAY, so the shell has none
       // and xdg-open exits 3. scripts/terminal-display-env.mjs finds the one
       // the owner's Remote Desktop is on, or adds nothing at all.

@@ -341,6 +341,11 @@ export function liveTurnKeys(): Array<{ sessionKey: string; startedAt: number; t
   return out.sort((a, b) => b.startedAt - a.startedAt);
 }
 
+/** Every conversation with a turn that was stopped and is still kept (ENDED_TURN_RETENTION_MS): a tool call of it can still be on its way. */
+export function stoppedTurnKeys(): string[] {
+  return [...registry()].filter(([, turns]) => turns.some((turn) => turn.controller.signal.aborted)).map(([sessionKey]) => sessionKey);
+}
+
 /**
  * What the newest running turn under `sessionKey` is doing: its latest
  * `status` or `tool` frame, or null when it has said neither (or nothing is

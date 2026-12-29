@@ -35,9 +35,9 @@ export function decisionNoticeId(id: string): string {
 }
 
 /** What the entry is for, as the box names it: `run <id>`, `team <id>`, or neither. */
-export function decisionSubject(entry: Pick<DecisionEntry, "runId" | "teamId" | "askedBy">): string {
+export function decisionSubject(entry: Pick<DecisionEntry, "runId" | "teamId">): string {
   const about = decisionAbout(entry);
-  return about ? `${about} ${about === "team" ? entry.teamId : entry.runId}` : "a coding run";
+  return about ? `${about.kind} ${about.id}` : "a coding run";
 }
 
 /** The notice's one line, in the box's own words. */
@@ -53,11 +53,11 @@ export function decisionNoticeMessage(entry: DecisionEntry, phase: "opened" | "c
 }
 
 /** The title of the run or team an entry is about, where it has one. */
-async function titleOf(entry: Pick<DecisionEntry, "runId" | "teamId" | "askedBy">): Promise<string | undefined> {
+async function titleOf(entry: Pick<DecisionEntry, "runId" | "teamId">): Promise<string | undefined> {
   try {
     // Lazy: the run engine imports the store, which imports this module.
-    if (entry.runId && decisionAbout(entry) === "run") return (await import("@/lib/coding-agent")).getRun(entry.runId)?.title;
     if (entry.teamId) return (await import("@/lib/coding-team-board")).loadBoard(entry.teamId)?.title;
+    if (entry.runId) return (await import("@/lib/coding-agent")).getRun(entry.runId)?.title;
   } catch {
     // The id alone names it.
   }
@@ -65,8 +65,8 @@ async function titleOf(entry: Pick<DecisionEntry, "runId" | "teamId" | "askedBy"
 }
 
 /** A sentence of the box's with that title beside the id it names. */
-function withTitle(text: string, entry: Pick<DecisionEntry, "runId" | "teamId" | "askedBy">, title: string | undefined): string {
-  const id = decisionAbout(entry) === "team" ? entry.teamId : entry.runId;
+function withTitle(text: string, entry: Pick<DecisionEntry, "runId" | "teamId">, title: string | undefined): string {
+  const id = decisionAbout(entry)?.id;
   return id && title ? text.replace(id, () => namedId(id, title)) : text;
 }
 

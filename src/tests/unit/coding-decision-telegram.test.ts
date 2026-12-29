@@ -247,8 +247,7 @@ describe("an entry about a run that has a title (TASK-4089)", () => {
     }
   });
 
-  it("names what is asked where it is about a team and one of its runs: the team when the box asks, the run when the run does", async () => {
-    getRun.mockReturnValue({ title: "One part of it" });
+  it("names what is asked by the team where it is about one of a team's runs, whoever asks: a run of a team has no title of its own", async () => {
     loadBoard.mockReturnValue({ title: "The shop opens" });
     const sent = stubTelegram(), both = { teamId: "team-k3x9q2ab", projectId: "site", runId: "run-k3x9q2ab" };
     const unlanded = entry(teamUnlandedDecision({ ...both, branch: "clawbox/run-k3x9q2ab" }));
@@ -256,9 +255,8 @@ describe("an entry about a run that has a title (TASK-4089)", () => {
     await announceDecisionClosed({ ...unlanded, status: "closed", closedReason: "superseded" });
     await announceDecision(entry(teamQuestionDecision({ ...both, taskId: "t1", text: SECRET_QUESTION })));
     const notices = (pushPendingAction.mock.calls as unknown as Array<[{ message: string; title: string }]>).map(([n]) => n);
-    expect(notices.map((n) => n.title)).toEqual(["The shop opens", "The shop opens", "One part of it"]);
-    for (const text of [sent[0].body.text, notices[0].message, notices[1].message]) expect(text).toContain('team "The shop opens" (team-k3x9q2ab)');
-    for (const text of [sent[1].body.text, notices[2].message]) expect(text).toContain('run "One part of it" (run-k3x9q2ab)');
+    expect(notices.map((n) => n.title)).toEqual(["The shop opens", "The shop opens", "The shop opens"]);
+    for (const text of [...sent.map((s) => s.body.text), ...notices.map((n) => n.message)]) expect(text).toContain('team "The shop opens" (team-k3x9q2ab)');
     loadBoard.mockReset().mockReturnValue(null);
   });
 
