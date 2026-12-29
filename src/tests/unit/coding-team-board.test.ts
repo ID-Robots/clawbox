@@ -1574,7 +1574,7 @@ describe("the fix-round cap on a task (TASK-3448)", () => {
     expect(b.log[b.log.length - 2]).toMatchObject({
       type: "fix_cap",
       task_id: "t1",
-      message: "Task t1 stopped at the fix-round cap (1 of 1): the team stops for the owner.",
+      message: "Task t1 stopped at the fix-round cap (1 of 1): the team stops and asks for help.",
       payload: { rounds: 1, max: 1, source: "team_review" },
     });
     // On disk too.

@@ -7,9 +7,13 @@
 // This script is put first in every web app document (GET /setup-api/webapps)
 // and every HTML page the /apps/<id>/ proxy hands a window; it takes itself
 // out of the page the moment it has run (nothing of the app's — a selector, a
-// hydration pass — ever sees it) and leaves one `message` listener behind.
+// hydration pass — ever sees it) and leaves a `message` and an `input`
+// listener behind.
 //
-// It answers ONE message: `{ clawboxCapture: { id, width, height, dpr } }`,
+// It answers TWO messages: `{ clawboxCapture: { id, width, height, dpr } }`
+// with its picture, and `{ clawboxHoldsWords: { id } }` with whether a field
+// typed in still holds words (`held`, a yes or a no and never the words: the
+// assistant does not close a window over them, src/lib/unsaved-work.ts),
 // and only from its parent or the top window (the desktop, or the standalone
 // /app/<id> page inside it) AND only from the page's own origin — the desktop
 // that framed it; a site that frames the app gets nothing. The picture is made
@@ -463,14 +467,24 @@ const GUEST_JS = String.raw`
     });
   }
 
+  var WORDS = "textarea,input:not([type]),input[type=text],input[type=url],input[type=email],[contenteditable=''],[contenteditable=true],[contenteditable=plaintext-only]", typed = [];
+  window.addEventListener("input", function (event) {
+    var at = event.composedPath()[0], box = at && at.closest && at.closest(WORDS);
+    if (box && typed.indexOf(box) < 0) typed.push(box);
+  }, true);
+  function held() {
+    return typed.some(function (box) { return box.isConnected && /\S/.test("value" in box ? box.value : box.textContent); });
+  }
+
   window.addEventListener("message", function (event) {
-    var req = event.data && event.data.clawboxCapture;
+    var words = event.data && event.data.clawboxHoldsWords, req = words || (event.data && event.data.clawboxCapture);
     if (!req || typeof req !== "object") return;
     var from = event.source;
     if (!from || (from !== window.parent && from !== window.top)) return;
     if (event.origin !== location.origin) return;
     var id = req.id;
     if (typeof id !== "string" || !/^[A-Za-z0-9_-]{8,128}$/.test(id)) return;
+    if (words) { from.postMessage({ clawboxHoldsWordsResult: { id: id, held: held() } }, "*"); return; }
     var dpr = Number(req.dpr);
     dpr = dpr > 0 && isFinite(dpr) ? Math.min(dpr, 4) : 1;
     var answer = function (result) { try { from.postMessage({ clawboxCaptureResult: result }, "*"); } catch (e) {} };

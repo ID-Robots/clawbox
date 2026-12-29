@@ -315,6 +315,45 @@ describe("the guest — whom it answers", () => {
     document.getElementById("g")?.remove();
   });
 
+  // TASK-4062: what the desktop asks before it closes the window.
+  it("says yes or no to whether a field typed in holds words, and never the words", async () => {
+    const words = async (message: unknown = { clawboxHoldsWords: { id: ID } }) => {
+      const heard: unknown[] = [];
+      const hear = (event: MessageEvent) => { if (event.data?.clawboxHoldsWordsResult) heard.push(event.data); };
+      window.addEventListener("message", hear);
+      ask(message);
+      await settle();
+      window.removeEventListener("message", hear);
+      return heard;
+    };
+    const page = document.getElementById("g")!;
+    page.insertAdjacentHTML("beforeend", '<textarea id="letter"></textarea><input type="search" id="search"><div id="note" contenteditable="true"></div><div id="plain" contenteditable="plaintext-only"></div>');
+    const type = (id: string, value: string) => {
+      const box = document.getElementById(id)!;
+      if ("value" in box) (box as HTMLInputElement).value = value; else box.textContent = value;
+      box.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    };
+    const no = [{ clawboxHoldsWordsResult: { id: ID, held: false } }];
+    const yes = [{ clawboxHoldsWordsResult: { id: ID, held: true } }];
+    // What the app put there itself, and a search, are nobody's work.
+    expect(await words()).toEqual(no);
+    type("search", "invoice");
+    expect(await words()).toEqual(no);
+    type("letter", "Dear Maria");
+    expect(await words()).toEqual(yes);
+    type("letter", " ");
+    expect(await words()).toEqual(no);
+    type("note", "half a letter");
+    expect(await words()).toEqual(yes);
+    document.getElementById("note")!.remove();
+    expect(await words()).toEqual(no);
+    type("plain", "half a letter");
+    expect(await words()).toEqual(yes);
+    type("plain", "");
+    expect(await words()).toEqual(no);
+    expect(await words({ clawboxHoldsWords: { id: "short" } })).toEqual([]);
+  });
+
   it("answers its parent, from its own origin, with its picture and the id it was given", async () => {
     ask({ clawboxCapture: { id: ID, width: 640, height: 480, dpr: 2 } });
     await settle();

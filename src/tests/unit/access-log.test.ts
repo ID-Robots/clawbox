@@ -452,6 +452,20 @@ describe("access log — repeated polls", () => {
     expect(s.lines).toHaveLength(4);
   });
 
+  it("folds an open desktop's held line, long and given up by design, and never what was asked of it (TASK-4062)", () => {
+    const s = server();
+    const line = { url: "/setup-api/desktop/line", method: "POST" };
+    s.request(line, { ms: 20_000 });
+    s.request(line, { ms: 20_000 });
+    s.request(line, { ms: 4_000, aborted: true });
+    expect(s.lines).toHaveLength(1);
+    s.request(line, { status: 403 });
+    expect(s.lines).toHaveLength(2);
+    s.request({ url: "/setup-api/desktop/act", method: "POST" });
+    s.request({ url: "/setup-api/desktop/act", method: "POST" });
+    expect(s.lines).toHaveLength(4);
+  });
+
   it("CLAWBOX_ACCESS_LOG_POLLS=1 writes every poll again", () => {
     expect(logsEveryPoll(testEnv())).toBe(false);
     expect(logsEveryPoll(testEnv({ CLAWBOX_ACCESS_LOG_POLLS: "1" }))).toBe(true);

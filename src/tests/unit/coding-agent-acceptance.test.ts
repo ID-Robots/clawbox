@@ -53,6 +53,20 @@ vi.mock("@/lib/coding-git", async (importOriginal) => {
     },
   };
 });
+// Called once while a run's launch is prepared, before its record is flipped to running.
+const duringPreparation = vi.hoisted(() => ({ hook: null as null | (() => void) }));
+vi.mock("@/lib/coding-git-identity", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/coding-git-identity")>();
+  return {
+    ...actual,
+    resolveCodingGitIdentity: async (dir: string) => {
+      const hook = duringPreparation.hook;
+      duringPreparation.hook = null;
+      hook?.();
+      return actual.resolveCodingGitIdentity(dir);
+    },
+  };
+});
 const openPullRequest = vi.hoisted(() => vi.fn());
 // The chain's look for a pull request on a run's branch it did not open: held
 // once by `hook` when a case sets one, and answered "none" meanwhile.
@@ -2013,6 +2027,26 @@ describe("a round no slot is free for (TASK-4084)", () => {
     expect(noticesOf(done.id)).toHaveLength(1);
   });
 
+  it("\"Leave it to me\" said while the assistant's help waits for a slot stays said when that round cannot start (TASK-4088)", async () => {
+    const { run } = await waitingRound();
+    const runsFile = path.join(root, "data", "coding-agent-runs.json");
+    // The same wait, of a run the assistant is helping past its cap.
+    const before = { used: 1, max: 2, bySource: { checker: 1 }, stop: null };
+    fs.writeFileSync(runsFile, JSON.stringify((JSON.parse(fs.readFileSync(runsFile, "utf-8")) as Run[]).map((r) => (r.id !== run.id ? r : {
+      ...r,
+      fixRounds: { used: 2, max: 2, bySource: { checker: 2 }, stop: null },
+      helpRounds: [{ at: 5, open: "c2", guidance: "Mount /health.", outcome: "working" }],
+      queued: { ...r.queued, start: { kind: "round", round: { round: 2, max: 2 }, roundsBefore: before } },
+    }))));
+    await restartWaiting(run.id);
+    lib.leaveCapToOwner(run.id);
+    expect(lib.getRun(run.id)?.fixRounds?.ownerLeft).toBe(true);
+    fs.rmSync(projectDir, { recursive: true, force: true });
+    await lib.pumpRunQueue();
+    const done = await settledForGood(run.id);
+    expect(done).toMatchObject({ status: "gave_up", fixRounds: { ...before, ownerLeft: true } });
+  });
+
   it("a team waits a waiting round out: the run is home only once it is over", async () => {
     const { run } = await waitingRound();
     let home: Run | null = null;
@@ -2146,10 +2180,11 @@ describe("a round no slot is free for (TASK-4084)", () => {
 
 describe("a cap stop goes to who started the run (TASK-3924)", () => {
   /** A run stopped at a cap of one round by its checker: two failed verdicts. */
-  async function capped(source: "agent" | "owner"): Promise<Run> {
+  async function capped(source: "agent" | "owner", said?: string): Promise<Run> {
     writeConfig({ coding_agent_review_rounds: 1 });
     checkerAnswers(1, { c1: "pass", c2: "fail" });
     checkerAnswers(2, { c1: "pass", c2: "fail" });
+    if (said) fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-builder"), result(said)]));
     const started = await lib.startRun({ task: "build", projectId: "site", source, acceptance: GIVEN });
     const run = await settledForGood(started.id);
     expect(run).toMatchObject({ status: "gave_up", fixRounds: { used: 1, max: 1, stop: { source: "checker" } } });
@@ -2157,7 +2192,7 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
   }
   const entries = async () => (await import("@/lib/coding-decisions")).listDecisions({ status: "all" });
 
-  it("the assistant's run: no decision, and its wake names the limit and how to give one more round", async () => {
+  it("the assistant's run: no decision, and its wake says what the checker saw and asks for help", async () => {
     announceCodingAgent.mockResolvedValueOnce(true);
     const { id } = await capped("agent");
     await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
@@ -2165,16 +2200,450 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
     const { buildChatNotice } = await vi.importActual<typeof import("@/lib/coding-agent-notify")>("@/lib/coding-agent-notify");
     const { message } = buildChatNotice(noticesOf(id)[0] as Run, "openclaw");
     expect(message).toContain("stopped at the fix-round limit");
-    expect(message).toContain("No one else was asked, so you decide");
-    expect(message).toContain(`one more round with coding_agent_resume (run_id "${id}"`);
-    expect(message).toContain("or leave it as it is");
+    expect(message).toContain("You are asked first: the owner was not.");
+    expect(message).toMatch(/- c2: GET \/health answers 200 — checker: \S/);
+    expect(message).toContain(`call coding_agent_resume (run_id "${id}"`);
+    expect(message).toContain("ask_owner true");
   });
 
-  it("the owner's run: the fixRoundsOut decision opens as before", async () => {
-    announceCodingAgent.mockResolvedValueOnce(true);
+  /** The notice as the box sends it, into a gateway that takes every turn: what the main conversation was sent. */
+  async function realNotice(): Promise<ReturnType<typeof vi.fn>> {
+    const mainSend = vi.fn(async () => ({ sessionKey: "agent:main:main" }));
+    vi.doMock("@/lib/openclaw-gateway-ws", () => ({ GatewayWsUnavailableError: class extends Error {}, gatewayWsChatSendMain: mainSend, gatewayWsCall: vi.fn(async () => ({})) }));
+    vi.doMock("@/lib/harness", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/harness")>()), getActiveHarness: async () => "openclaw" }));
+    const actual = await vi.importActual<typeof import("@/lib/coding-agent-notify")>("@/lib/coding-agent-notify");
+    announceCodingAgent.mockImplementation(async (run) => (await actual.announceCodingAgent(run as Run)) === true);
+    return mainSend;
+  }
+
+  it("the assistant's run with no chat on record: the owner's main conversation is asked, and no owner decision opens (TASK-4088)", async () => {
+    const mainSend = await realNotice();
+    const { id } = await capped("agent");
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true), { timeout: 5_000 });
+    expect(mainSend).toHaveBeenCalledTimes(1);
+    expect(String((mainSend.mock.calls as unknown[][])[0][0])).toContain(id);
+    expect(await entries()).toEqual([]);
+    // Nor the owner's finish card.
+    expect((await import("@/lib/kv-store")).kvGet("ui:pending-actions") ?? "").not.toContain(id);
+  });
+
+  it("the owner's run: the assistant is asked first too, and may send it back to work (TASK-4088)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
     const { id } = await capped("owner");
-    expect(await entries()).toEqual([expect.objectContaining({ reason: "fixRoundsOut", runId: id, status: "open" })]);
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    expect(await entries()).toEqual([]);
+    checkerAnswers(3, { c1: "pass", c2: "pass" });
+    expect((await help(id, { message: "Mount the route." })).status).toBe(202);
+    await reaches(id, { status: "completed", source: "owner", helpRounds: [{ outcome: "cleared" }] });
+  });
+
+  /** The run where its next ending leaves it: it settles once per round, so an earlier one is not this. */
+  async function reaches(id: string, shape: Record<string, unknown>): Promise<Run> {
+    await vi.waitFor(() => expect(lib.getRun(id)).toMatchObject(shape), { timeout: 40_000, interval: 50 });
+    expect(await lib.waitForRunSettled(id, 20_000)).toBe(true);
+    return lib.getRun(id)!;
+  }
+
+  /** coding_agent_resume: the resume route with the assistant's bearer (or another caller's). */
+  async function help(runId: string, body: Record<string, unknown> = {}, bearer = process.env.CLAWBOX_MCP_TOKEN): Promise<Response> {
+    const { POST } = await import("@/app/setup-api/coding-agent/resume/route");
+    return POST(new Request("http://127.0.0.1/setup-api/coding-agent/resume", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${bearer}` },
+      body: JSON.stringify({ runId, ...body }),
+    }));
+  }
+
+  it("the assistant's help gives fresh fix rounds up to the setting; after 3 that did not clear it exactly one alert opens, and it may help on (TASK-4088)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped("agent");
+    for (let n = 3; n <= 14; n++) checkerAnswers(n, { c1: "pass", c2: "fail" });
+    // The setting now: two rounds, so each help is two builder turns and two looks at them.
+    writeConfig({ coding_agent_review_rounds: 2 });
+    for (let round = 1; round <= 3; round++) {
+      await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+      expect(await entries()).toEqual([]);
+      const before = builderTurns().length;
+      const res = await help(id, { message: `Try ${round}: mount /health.` });
+      expect(res.status).toBe(202);
+      expect((await res.json()).run.fixRounds).toMatchObject({ used: 1, max: 2, stop: null });
+      const again = await reaches(id, { status: "gave_up", fixRounds: { used: 2, max: 2, stop: { source: "checker" } } });
+      expect(builderTurns().length - before).toBe(2);
+      expect(again.messages?.at(-1)).toMatchObject({ text: `Try ${round}: mount /health.`, deliveredAt: expect.any(Number) });
+    }
+    await vi.waitFor(async () => expect(await entries()).toHaveLength(1));
+    const [alert] = await entries();
+    expect(alert).toMatchObject({ status: "open", reason: "fixRoundsOut", runId: id, params: { help: 3 }, tried: [1, 2, 3].map((n) => `Try ${n}: mount /health.`) });
+    expect(alert.stillOpen).toContain("GET /health answers 200");
+    // The record every round leaves, as the run's status answers it.
+    expect(lib.getRun(id)?.helpRounds).toEqual([1, 2, 3].map((n) => ({ at: expect.any(Number), open: expect.stringContaining("GET /health"), guidance: `Try ${n}: mount /health.`, outcome: n === 3 ? "owner" : "open" })));
+
+    // Only an alert: the run is not stopped or held by it, and the assistant's next help clears it.
+    checkerAnswers(checkerTurns().length + 1, { c1: "pass", c2: "pass" });
+    const res = await help(id, { message: "The port is wrong." });
+    expect(res.status).toBe(202);
+    expect((await res.json()).run.status).toBe("running");
+    expect((await entries()).map((e) => [e.id, e.status])).toEqual([[alert.id, "open"]]);
+    await reaches(id, { status: "completed", acceptance: { state: "passed" } });
+    await vi.waitFor(() => expect(lib.getRun(id)?.helpRounds?.at(-1)).toMatchObject({ guidance: "The port is wrong.", outcome: "cleared" }));
+    await vi.waitFor(async () => expect((await entries()).map((e) => [e.id, e.status])).toEqual([[alert.id, "closed"]]));
+  }, 60_000);
+
+  it("the assistant hands a point over when only the owner can decide: one card with its question, and the run is not held (TASK-4088)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped("agent");
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    const res = await help(id, { askOwner: true, message: "Is /health still wanted?" });
+    expect(await res.json()).toMatchObject({ handedOver: true });
+    expect(await entries()).toEqual([expect.objectContaining({ status: "open", params: expect.objectContaining({ handed: 1 }), tried: ["Is /health still wanted?"] })]);
+    expect(lib.getRun(id)).toMatchObject({ status: "gave_up", helpRounds: [{ outcome: "owner" }] });
+    checkerAnswers(3, { c1: "pass", c2: "pass" });
+    expect((await help(id, { message: "Found it myself." })).status).toBe(202);
+    await reaches(id, { status: "completed", acceptance: { state: "passed" } });
+    expect((await entries()).map((e) => e.status)).toEqual(["closed"]);
+  });
+
+  it("a hand-over after help that did not clear it says what was tried too, and one that cannot be written leaves the card before it open (TASK-4088)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped("agent");
+    checkerAnswers(3, { c1: "pass", c2: "fail" });
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    expect((await help(id, { message: "Mount /health." })).status).toBe(202);
+    await reaches(id, { status: "gave_up", fixRounds: { stop: { source: "checker" } } });
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    expect((await help(id, { askOwner: true, message: "Is /health still wanted?" })).status).toBe(200);
+    const [card] = await entries();
+    expect(card).toMatchObject({ status: "open", params: { handed: 1 }, tried: ["Mount /health.", "Is /health still wanted?"] });
+
+    // Only the write of a new card fails; closing the old one alone would have gone through.
+    const rename = fs.renameSync;
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (String(to).endsWith("coding-decisions.json") && (JSON.parse(fs.readFileSync(from, "utf-8")) as { status: string }[]).some((e) => e.status === "open")) throw new Error("ENOSPC: no space left on device");
+      rename(from, to);
+    });
+    try {
+      expect((await help(id, { askOwner: true, message: "Or shall it answer 204?" })).ok).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await entries()).map((e) => [e.id, e.status])).toEqual([[card.id, "open"]]);
+    expect(lib.getRun(id)?.helpRounds?.at(-1)?.guidance).toBe("Is /health still wanted?");
+    // Written, it takes that card's place: still one open.
+    expect((await help(id, { askOwner: true, message: "Or shall it answer 204?" })).status).toBe(200);
+    expect((await entries()).filter((e) => e.status === "open")).toEqual([expect.objectContaining({ tried: ["Or shall it answer 204?"] })]);
+  });
+
+  it("at the cap the assistant's own question goes to the owner, not one the run asked before, which stays its to answer (TASK-4088)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped("agent");
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    lib.noteAssistantAsked(id, "Which colour?", true);
+    expect((await help(id, { askOwner: true, message: "Is /health still wanted?" })).status).toBe(200);
+    expect(await entries()).toEqual([expect.objectContaining({ reason: "fixRoundsOut", status: "open", tried: ["Is /health still wanted?"] })]);
+    expect(lib.getRun(id)).toMatchObject({ helpRounds: [{ guidance: "Is /health still wanted?", outcome: "owner" }], asks: [{ text: "Which colour?" }] });
+    // Stopped, it waits for no answer any more.
+    lib.stopRun(id);
+    expect(lib.getRun(id)?.asks ?? []).toEqual([]);
+  });
+
+  it("a run's question handed to the owner carries what the assistant says to it, and none of the questions a run may send is dropped (TASK-4088)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await lib.startRun({ task: "build", projectId: "site", source: "agent" });
+    await settledForGood(id);
+    const { MAX_TEAM_MESSAGES_PER_RUN } = await import("@/lib/coding-team-messages");
+    const all = Array.from({ length: MAX_TEAM_MESSAGES_PER_RUN }, (_, n) => `Question ${n + 1}?`);
+    for (const text of all) lib.noteAssistantAsked(id, text, true);
+    expect(lib.getRun(id)?.asks?.map((a) => a.text)).toEqual(all);
+    expect((await help(id, { askOwner: true, message: "The logo is blue; shall the page be too?" })).status).toBe(200);
+    const cards = await entries();
+    expect(cards.map((e) => e.ask).sort()).toEqual([...all].sort());
+    for (const card of cards) expect(card).toMatchObject({ reason: "runQuestion", tried: ["The logo is blue; shall the page be too?"] });
+    expect(lib.getRun(id)?.asks ?? []).toEqual([]);
+  });
+
+  it("a question whose turn did not arrive goes to the owner unless it was answered meanwhile, and one that cannot be written stays on the run (TASK-4088)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped("agent");
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    // Answered: nothing left to ask, and the cap stop is not asked in its place.
+    lib.askOwnerUndelivered(id, "Which colour?");
+    expect(await entries()).toEqual([]);
+    lib.noteAssistantAsked(id, "Which colour?", false);
+    const file = path.join(root, "data", "coding-decisions.json");
+    fs.mkdirSync(file, { recursive: true });
+    lib.askOwnerUndelivered(id, "Which colour?");
+    expect(lib.getRun(id)?.asks).toMatchObject([{ text: "Which colour?" }]);
+    fs.rmSync(file, { recursive: true });
+    // Another one the assistant did get stays its to answer.
+    lib.noteAssistantAsked(id, "Which font?", true);
+    lib.askOwnerUndelivered(id, "Which colour?");
+    expect(await entries()).toEqual([expect.objectContaining({ reason: "runQuestion", ask: "Which colour?" })]);
+    expect(lib.getRun(id)?.asks).toMatchObject([{ text: "Which font?", told: true }]);
+  });
+
+  it("the assistant's answer reaches a run that ended its turn while it waited, once; the owner's run is not its to carry on (TASK-4088)", async () => {
+    const { POST } = await import("@/app/setup-api/coding-agent/message/route");
+    const { ensureMcpRunTokenFile } = await import("@/lib/mcp-token");
+    const answer = (runId: string, bearer = process.env.CLAWBOX_MCP_TOKEN, text = "Blue.") => POST(new Request("http://127.0.0.1/setup-api/coding-agent/message", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${bearer}` },
+      body: JSON.stringify({ runId, text }),
+    }));
+    const asked = async (source: "agent" | "owner") => {
+      const { id } = await lib.startRun({ task: "build", projectId: "site", source });
+      expect((await settledForGood(id)).status).toBe("completed");
+      lib.noteAssistantAsked(id, "Which colour?", true);
+      return id;
+    };
+    const id = await asked("agent");
+    // A coding run's own token carries nothing on.
+    expect((await answer(id, fs.readFileSync(ensureMcpRunTokenFile(), "utf-8").trim())).status).toBe(409);
+    const [first, second] = await Promise.all([answer(id), answer(id)]);
+    expect([first.status, second.status]).toEqual([200, 409]);
+    expect(await first.json()).toMatchObject({ queued: true, delivery: "follow_up" });
+    expect(lib.getRun(id)?.asks ?? []).toEqual([]);
+    const next = lib.listRuns().filter((r) => r.resumedFrom === id);
+    expect(next).toEqual([expect.objectContaining({ source: "agent", task: expect.stringContaining("Answer to your question, from the assistant:\n\nBlue.") })]);
+    await settledForGood(next[0].id);
+
+    // As long as a message may be, it still goes; a start that fails for now is not "not yours to carry on".
+    const long = await asked("agent");
+    const switched = fs.readFileSync(path.join(root, "data", "config.json"), "utf-8");
+    writeConfig({ coding_agent_enabled: false });
+    const failed = await answer(long);
+    expect(failed.ok).toBe(false);
+    expect((await failed.json()).code).not.toBe("answer_refused");
+    expect(lib.getRun(long)?.asks).toMatchObject([{ text: "Which colour?" }]);
+    fs.writeFileSync(path.join(root, "data", "config.json"), switched);
+    const most = "b".repeat(4_000);
+    expect((await answer(long, undefined, most)).status).toBe(200);
+    const [follow] = lib.listRuns().filter((r) => r.resumedFrom === long);
+    expect(follow.task).toBe(most);
+    await settledForGood(follow.id);
+
+    const owners = await asked("owner");
+    const refused = await answer(owners);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ code: "answer_refused", error: expect.stringContaining("only the owner can carry it on") });
+    // Still there to hand over, and the owner's card takes it.
+    expect(lib.getRun(owners)?.asks).toMatchObject([{ text: "Which colour?" }]);
+    expect((await help(owners, { askOwner: true })).status).toBe(200);
+    expect(await entries()).toEqual([expect.objectContaining({ reason: "runQuestion", runId: owners, status: "open" })]);
+  });
+
+  it.each([
+    ["said there is nothing to fix", "The checker reads the wrong file; there is nothing to fix.", "assistant"],
+    ["said a check cannot be met", "c2 cannot be met: this box has no network.", "assistant"],
+    ["said it is done", "All fixed.", "anotherRound"],
+  ])("the owner's card of a run that %s recommends the right way on (TASK-4088)", async (_what, said, recommended) => {
+    const { id } = await capped("agent", said);
+    await vi.waitFor(async () => expect(await entries()).toHaveLength(1));
+    const [card] = await entries();
+    expect(card).toMatchObject({ runId: id, status: "open" });
+    expect(card.choices.filter((c) => c.recommended).map((c) => c.id)).toEqual([recommended]);
+    if (recommended === "assistant") {
+      expect(card.params.nothingToFix).toBe(1);
+      expect(card.unblocks).toBe("The run itself says there is nothing to fix or that a check cannot be met, so another try would not help.");
+      // Left to the assistant, reachable now: asked again, with nothing more for the owner.
+      announceCodingAgent.mockResolvedValue(true);
+      const { answerDecision } = await import("@/lib/coding-decisions");
+      await answerDecision(card.id, { choiceId: "assistant" }, { by: "owner", via: "app" });
+      await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+      expect((await entries()).map((e) => e.status)).toEqual(["closed"]);
+    }
+  });
+
+  it.each(["owner", "agent"] as const)("what stays the owner's: a coding run's own token helps nothing, and an owner's Stop ends the assistant's part (the %s's run, TASK-4088)", async (source) => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped(source);
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    const { ensureMcpRunTokenFile } = await import("@/lib/mcp-token");
+    const runToken = fs.readFileSync(ensureMcpRunTokenFile(), "utf-8").trim();
+    for (const body of [{}, { message: "go" }, { message: "What now?", askOwner: true }]) expect((await help(id, body, runToken)).status).toBe(403);
+    lib.stopRun(id);
     expect(lib.getRun(id)?.capWake ?? null).toBeNull();
+    const refused = await help(id, { message: "go" });
+    expect(refused.status).toBe(source === "owner" ? 403 : 409);
+    if (source === "agent") expect(await refused.json()).toMatchObject({ code: "owner_stopped" });
+    expect((await help(id)).status).toBe(refused.status);
+    expect(builderTurns()).toHaveLength(2);
+    expect(await entries()).toEqual([]);
+    // Its own run, once the user asks for it again: helped as before.
+    if (source === "owner") return;
+    expect((await help(id, { message: "go", userAskedAgain: true })).status).toBe(202);
+    await settledForGood(id);
+    expect(builderTurns()).toHaveLength(3);
+  });
+
+  it("the owner's \"Leave it to me\" keeps the assistant's own run from it too (TASK-4088)", async () => {
+    const { id } = await capped("agent");
+    await vi.waitFor(async () => expect(await entries()).toHaveLength(1));
+    const { answerDecision } = await import("@/lib/coding-decisions");
+    await answerDecision((await entries())[0].id, { choiceId: "leave" }, { by: "owner", via: "app" });
+    expect((await help(id, { message: "go" })).status).toBe(409);
+    expect((await help(id, { message: "What now?", askOwner: true })).status).toBe(400);
+    expect(builderTurns()).toHaveLength(2);
+    expect((await entries()).map((e) => e.status)).toEqual(["closed"]);
+  });
+
+  it("\"Leave it to me\" on the alert while the assistant's next help is at work: that round ends, and the stop after it is the owner's (TASK-4088)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped("agent");
+    for (let n = 3; n <= 6; n++) checkerAnswers(n, { c1: "pass", c2: "fail" });
+    for (let round = 1; round <= 3; round++) {
+      await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+      expect((await help(id, { message: `Try ${round}.` })).status).toBe(202);
+      await reaches(id, { status: "gave_up", fixRounds: { stop: { source: "checker" } } });
+    }
+    await vi.waitFor(async () => expect(await entries()).toHaveLength(1));
+    expect((await help(id, { message: "Try 4." })).status).toBe(202);
+    const { answerDecision } = await import("@/lib/coding-decisions");
+    await answerDecision((await entries())[0].id, { choiceId: "leave" }, { by: "owner", via: "app" });
+    expect(lib.getRun(id)).toMatchObject({ status: "running", fixRounds: { ownerLeft: true, stop: null } });
+    const asked = announceCodingAgent.mock.calls.length;
+    const run = await reaches(id, { status: "gave_up", fixRounds: { stop: { ownerLeft: true } } });
+    expect(run.capWake ?? null).toBeNull();
+    expect((await entries()).filter((e) => e.status === "open")).toEqual([expect.objectContaining({ reason: "fixRoundsOut", runId: id, tried: ["Try 4."] })]);
+    // Its ending is told as the owner's, not as an ask to help.
+    const { buildChatNotice } = await vi.importActual<typeof import("@/lib/coding-agent-notify")>("@/lib/coding-agent-notify");
+    expect(announceCodingAgent.mock.calls.length).toBeGreaterThan(asked);
+    expect(buildChatNotice(announceCodingAgent.mock.calls.at(-1)![0] as Run, "openclaw").message).not.toContain("coding_agent_resume");
+    expect((await help(id, { message: "Try 5." })).status).toBe(409);
+  }, 60_000);
+
+  it("a Hermes question that arrived is not taken for cut off by a restart (TASK-4088)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped("agent");
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    lib.noteAssistantAsked(id, "Which colour?", false);
+    lib.noteAssistantTold(id, "Another question");
+    expect(lib.getRun(id)?.asks).toMatchObject([{ told: false }]);
+    lib.noteAssistantTold(id, "Which colour?");
+    expect(lib.getRun(id)?.asks).toMatchObject([{ text: "Which colour?", told: true }]);
+    // The restart cut this one's turn off: only it goes to the owner.
+    lib.noteAssistantAsked(id, "Which font?", false);
+    await lib._resetCodingAgentStateForTests();
+    lib.watchStaleDecisions();
+    expect((await entries()).filter((e) => e.reason === "runQuestion").map((e) => e.ask)).toEqual(["Which font?"]);
+    expect(lib.getRun(id)?.asks).toMatchObject([{ text: "Which colour?", told: true }]);
+  });
+
+  it("two helps at once are one round: the second is refused and leaves nothing on the run (TASK-4088)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped("agent");
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    checkerAnswers(3, { c1: "pass", c2: "fail" });
+    const answers = await Promise.all([help(id, { message: "Mount the route." }), help(id, { message: "Mount the route, please." })]);
+    expect(answers.map((r) => r.status).sort()).toEqual([202, 409]);
+    const run = await reaches(id, { status: "gave_up", fixRounds: { stop: { source: "checker" } } });
+    expect(run.helpRounds).toHaveLength(1);
+    expect(run.messages).toHaveLength(1);
+    expect(builderTurns()).toHaveLength(3);
+  });
+
+  it.each(["agent", "owner"] as const)("the owner's Stop while the assistant's help is being prepared holds: nothing starts, and no round is left behind (the %s's run, TASK-4088)", async (source) => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped(source);
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    const { fixRounds } = lib.getRun(id)!;
+    duringPreparation.hook = () => { lib.stopRun(id); };
+    expect((await help(id, { message: "Mount the route." })).status).toBe(409);
+    expect(duringPreparation.hook).toBeNull();
+    const run = lib.getRun(id)!;
+    expect(run).toMatchObject({ status: "gave_up", fixRounds: { ...fixRounds, stop: { ...fixRounds!.stop, ownerLeft: true } }, messages: [] });
+    expect(run.capWake ?? null).toBeNull();
+    expect(run.helpRounds ?? []).toEqual([]);
+    expect(builderTurns()).toHaveLength(2);
+    expect((await help(id, { message: "Go on." })).status).toBe(source === "owner" ? 403 : 409);
+  });
+
+  it("on Hermes the assistant helps within the turn that asked it: the alert still opens after 3 rounds, once, and a hand-over stays noted (TASK-4088)", async () => {
+    // The ask's own promise ends with the assistant's whole turn, so after its help.
+    let endTurn = (): void => undefined;
+    announceCodingAgent.mockImplementation(() => new Promise<boolean>((resolve) => { endTurn = () => resolve(true); }));
+    const { id } = await capped("agent");
+    for (let n = 3; n <= 6; n++) checkerAnswers(n, { c1: "pass", c2: "fail" });
+    for (let round = 1; round <= 3; round++) {
+      await vi.waitFor(() => expect(noticesOf(id)).toHaveLength(round));
+      expect(await entries()).toEqual([]);
+      const over = endTurn;
+      expect((await help(id, { message: `Try ${round}.` })).status).toBe(202);
+      over();
+      await reaches(id, { status: "gave_up", capWake: { told: false }, fixRounds: { stop: { source: "checker" } } });
+    }
+    await vi.waitFor(() => expect(noticesOf(id)).toHaveLength(4));
+    const [alert] = await entries();
+    expect(alert).toMatchObject({ status: "open", reason: "fixRoundsOut", runId: id, params: { help: 3 }, tried: ["Try 1.", "Try 2.", "Try 3."] });
+    expect(lib.getRun(id)?.capWake).toMatchObject({ told: false, owner: true });
+    const { buildChatNotice } = await vi.importActual<typeof import("@/lib/coding-agent-notify")>("@/lib/coding-agent-notify");
+    expect(buildChatNotice(noticesOf(id)[3] as Run, "hermes").message).toContain("Your last 3 rounds of help did not clear it, so the owner is told too.");
+
+    // Helped on within that turn: still the one alert.
+    const fourth = endTurn;
+    expect((await help(id, { message: "Try 4." })).status).toBe(202);
+    fourth();
+    await reaches(id, { status: "gave_up", capWake: { told: false } });
+    expect((await entries()).map((e) => [e.id, e.status])).toEqual([[alert.id, "open"]]);
+
+    // Handed over within the turn: its end does not forget that the owner has the card.
+    expect((await help(id, { askOwner: true, message: "Is /health still wanted?" })).status).toBeLessThan(300);
+    endTurn();
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake).toMatchObject({ told: true, owner: true }));
+    expect((await entries()).filter((e) => e.status === "open")).toHaveLength(1);
+  }, 60_000);
+
+  it("the owner's alert that could not be written at the third round is tried again by the next sweep, not after an hour (TASK-4088)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped("agent");
+    for (let n = 3; n <= 5; n++) checkerAnswers(n, { c1: "pass", c2: "fail" });
+    const file = path.join(root, "data", "coding-decisions.json");
+    for (let round = 1; round <= 3; round++) {
+      await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+      expect(await entries()).toEqual([]);
+      const dbg = await help(id, { message: `Try ${round}.` });
+      expect([round, dbg.status, await dbg.text()]).toEqual([round, 202, expect.anything()]);
+      if (round === 3) fs.mkdirSync(file, { recursive: true });
+      await reaches(id, { status: "gave_up", fixRounds: { stop: { source: "checker" } } });
+    }
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    expect(lib.getRun(id)?.capWake?.owner).toBeUndefined();
+    fs.rmSync(file, { recursive: true });
+    lib.watchStaleDecisions();
+    expect(await entries()).toEqual([expect.objectContaining({ status: "open", reason: "fixRoundsOut", runId: id, params: expect.objectContaining({ help: 3 }) })]);
+    expect(lib.getRun(id)?.capWake).toMatchObject({ told: true, owner: true });
+  }, 60_000);
+
+  it("only the question the assistant left for an hour goes to the owner, not one just asked (TASK-4088)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped("agent");
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    const start = Date.now();
+    lib.noteAssistantAsked(id, "Stripe or PayPal?", true);
+    const now = vi.spyOn(Date, "now").mockReturnValue(start + 50 * 60_000);
+    try {
+      lib.noteAssistantAsked(id, "Which colour?", true);
+      now.mockReturnValue(start + 61 * 60_000);
+      lib.watchStaleDecisions();
+      expect((await entries()).filter((e) => e.reason === "runQuestion").map((e) => e.ask)).toEqual(["Stripe or PayPal?"]);
+    } finally {
+      now.mockRestore();
+    }
+    expect(lib.getRun(id)?.asks?.map((a) => a.text)).toEqual(["Which colour?"]);
+  });
+
+  it("an ask not acted on within the hour goes to the owner too, once (TASK-4088)", async () => {
+    announceCodingAgent.mockResolvedValue(true);
+    const { id } = await capped("agent");
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61 * 60_000);
+    try {
+      lib.watchStaleDecisions();
+      lib.watchStaleDecisions();
+      expect(await entries()).toEqual([expect.objectContaining({ reason: "fixRoundsOut", runId: id, status: "open" })]);
+    } finally {
+      now.mockRestore();
+    }
+    expect(lib.getRun(id)?.capWake).toMatchObject({ told: true, owner: true });
   });
 
   it.each(["passes", "fails again"] as const)("the assistant's resume starts one more round in the same session, and the checker judges it: %s", async (how) => {
@@ -2222,6 +2691,15 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
     expect(lib.getRun(id)?.capWake ?? null).toBeNull();
   });
 
+  it("the boot's look asks the owner about a team whose ask the restart cut off too (TASK-4088)", async () => {
+    const { createBoard, saveBoard, loadBoard } = await import("@/lib/coding-team-board");
+    const board = createBoard({ goal: "Build the site", projectId: "p", directory: projectDir, source: "agent" }, { kind: "owner" });
+    saveBoard({ ...board, status: "stopped", finishedAt: Date.now(), fixCap: { taskId: null, rounds: 1, max: 1, openPoint: "the page is empty", source: "checker", at: Date.now() }, capWake: { at: Date.now(), told: false } });
+    lib.watchStaleDecisions();
+    await vi.waitFor(async () => expect(await entries()).toEqual([expect.objectContaining({ teamId: board.id, status: "open" })]));
+    expect(loadBoard(board.id)?.capWake ?? null).toBeNull();
+  });
+
   it("the ending and the wake's marker reach the disk in one write", async () => {
     const runsFile = path.join(root, "data", "coding-agent-runs.json");
     const rename = fs.renameSync;
@@ -2252,14 +2730,14 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
     expect(await entries()).toEqual([]);
   });
 
-  it("an owner's entry that could not be written is asked again by the next boot", async () => {
+  it.each(["boot", "sweep"] as const)("an owner's entry that could not be written is asked again by the next %s", async (by) => {
     const decisionsFile = path.join(root, "data", "coding-decisions.json");
     fs.mkdirSync(decisionsFile, { recursive: true });
     const { id } = await capped("agent");
     await vi.waitFor(() => expect(noticesOf(id)).toHaveLength(1));
     expect(lib.getRun(id)?.capWake).toMatchObject({ told: false });
     fs.rmSync(decisionsFile, { recursive: true });
-    await lib._resetCodingAgentStateForTests();
+    if (by === "boot") await lib._resetCodingAgentStateForTests();
     lib.watchStaleDecisions();
     expect(await entries()).toEqual([expect.objectContaining({ reason: "fixRoundsOut", runId: id, status: "open" })]);
   });
