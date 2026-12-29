@@ -6,8 +6,10 @@
  * (nightly.ts), never after one that stopped or was held, over every open
  * contradiction item, old ones too. Four cases, everything else stays open:
  *
- *  - `same-document`: the two pages are versions of one document (versions.ts),
- *    or both facts rest on the same words of the same source. The item closes.
+ *  - `same-document`: the two pages are versions of one document (versions.ts)
+ *    and say the same of it, or both facts rest on the same words of the same
+ *    source. The item closes. Two versions that disagree are a question, unless
+ *    one title says draft and the other final or signed.
  *  - `older-value`: one value of one fact at two times (validity.ts). The older
  *    claim becomes `historical: true`.
  *  - `own-source`: a claim's own source gives another value, the one the other
@@ -54,7 +56,7 @@ import { getReviewItem, SETTLE_UNDONE, settleReviewItem, type ReviewItem } from 
 import { claimVerified, hasVerification, SYSTEM_CHECKER, systemCheck, type Claim, type PageFrontmatter } from "./schema";
 import type { SettleSettings } from "./settings";
 import { runInTransaction, stateDbExists, withStateDb } from "./state-db";
-import { claimOpener, normWord } from "./subject";
+import { claimOpener, contentWords, normWord } from "./subject";
 import { laterOf, periodsDisjoint, textValidity, validityRange, type Validity } from "./validity";
 import { VaultLintBlockedError, vaultOperation, type VaultSnapshot } from "./vault";
 import { versionGroups, versionIndex, versionPages } from "./versions";
@@ -150,8 +152,7 @@ const PHRASES: ReadonlyArray<[RegExp, string]> = [
   [any("about|around|approximately|roughly|nearly|almost|approx\\.?|circa|ca\\.|около|приблизително|почти"), " ~approx "],
   [any("as (?:of|at)|към"), " ~asof "],
   [any("(?:valid |in force )?(?:until|till|through|thru)|валиден до|валидна до|валидно до|в сила до"), " ~until "],
-  [any("since"), " ~since "],
-  [any("(?:valid |effective |starting |as )?from|effective(?: on| as of)?|starting(?: on)?|считано от|в сила от"), " ~from "],
+  [any("since|(?:valid |effective |starting |as )?from|effective(?: on| as of)?|starting(?: on)?|считано от|в сила от"), " ~from "],
   [any("before|prior to|преди"), " ~before "],
   [any("after|following|след"), " ~after "],
   [any("between|между"), " ~between "],
@@ -349,6 +350,20 @@ function sameThing(pair: readonly ContradictionSide[]): boolean {
   return pair.every((s, i) => without(titles[i], titles[1 - i]).every((w) => PAGE_WORDS.has(w) || all(s.text).includes(w)));
 }
 
+const DRAFT_WORDS = set("draft чернова");
+const FINAL_WORDS = set("final signed окончателен окончателна подписан подписана");
+
+/** Whether one title says draft and the other final or signed, in words. A format, "copy", "v2" or one title twice does not say which version holds. */
+function draftAndFinal(pair: readonly ContradictionSide[]): boolean {
+  const [a, b] = pair.map(({ title }) => {
+    const words = [...contentWords(title ?? "")];
+    const draft = words.some((w) => DRAFT_WORDS.has(w));
+    // "Final draft" and "not signed" are neither.
+    return draft === words.some((w) => FINAL_WORDS.has(w)) || readSaid(title ?? "").negations > 0 ? null : draft;
+  });
+  return a !== null && b !== null && a !== b;
+}
+
 /**
  * Whether a quote is evidence for the very fact a claim states: it names the
  * same thing, every word of it, gives the claim's values and no other, and
@@ -496,7 +511,11 @@ export function settleProof(item: Pick<ReviewItem, "kind" | "candidates" | "crea
   const bothSaid = () => ([0, 1] as const).every((i) => supported(i, readSaid(pair[i].title ?? "").words));
   const why = noPairReason(a, b);
 
-  if (why?.code === "same-document") return bothSaid() ? { reason: "same-document", target: null, mark, ask: false } : null;
+  if (why?.code === "same-document") {
+    // A copy that gives another figure or another name is a question; only a draft gives way, to its final.
+    const alike = sameValues(said[0], said[1]) && sameWording(said[0], said[1], read[0], read[1]);
+    return (alike || draftAndFinal(pair)) && bothSaid() ? { reason: "same-document", target: null, mark, ask: false } : null;
+  }
   if ((why && why.code !== "superseded-period") || !sameThing(pair)) return null;
 
   if (first && second) {
@@ -808,6 +827,6 @@ async function settleBatch(vault: string, batch: readonly Plan[], result: Settle
 const SETTLE_NOTES: Readonly<Record<SettleReason, string>> = {
   "same-fact": "auto: the same fact in other words; both sources say it",
   "older-value": "auto: an older value of the same fact; its source and the newer one give the dates",
-  "same-document": "auto: one document said it twice",
+  "same-document": "auto: one document said it twice, or its draft gave way to its final",
   "own-source": "auto: the source of one of them gives the other's value",
 };
