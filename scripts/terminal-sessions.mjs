@@ -38,6 +38,11 @@
  *   `end=<id>`          — the owner closed the window or the tab by hand: the
  *                         shell is killed and the session forgotten
  *                         (`{ type: "ended" }`, or `gone` for an unknown id).
+ *   `end-idle=<id>:<n>,…` — the assistant closes a window (TASK-4062): all its
+ *                         sessions end together, or none. `n` is the `inputs` of
+ *                         the `foreground` answer the page went by: one more
+ *                         since, or anything but a shell at an empty prompt
+ *                         with no job behind it, and it is `{ type: "busy" }`.
  *
  * A session another page is still attached to keeps both: output goes to every
  * attached client, input comes from any of them.
@@ -113,6 +118,70 @@ export class Scrollback {
 }
 
 /**
+ * What bash runs before each prompt of its own, and never before the `> ` of an
+ * unfinished command or while anything runs, a builtin such as `read` too: it
+ * prints the mark a terminal knows as the start of a prompt, which shows nothing.
+ */
+export const PROMPT_COMMAND = String.raw`printf '\033]133;A\007'`;
+const PROMPT_MARK = "\x1b]133;A\x07";
+/** What bash prints as it takes a line, one typed ahead too (the end of bracketed paste). */
+const LINE_TAKEN = "\x1b[?2004l";
+
+/**
+ * The line at a shell's prompt: words stand there unsent; the next key is text,
+ * whatever it does otherwise; a line was sent and the shell has not been back at
+ * its prompt since; the end of its output, for a mark that comes in two pieces.
+ *
+ * @typedef {{ words: boolean, literal: boolean, sent: boolean, tail: string }} Prompt
+ */
+
+/**
+ * The prompt after more output. A shell that gives no mark (zsh, one whose own
+ * settings replace PROMPT_COMMAND) is not known to be back once a line was sent.
+ *
+ * @param {Prompt} prompt
+ * @param {string} data
+ * @returns {Prompt}
+ */
+function shownAfter(prompt, data) {
+  const text = prompt.tail + data;
+  const mark = text.lastIndexOf(PROMPT_MARK);
+  const taken = text.lastIndexOf(LINE_TAKEN);
+  return { ...prompt, sent: mark === taken ? prompt.sent : taken > mark, tail: text.slice(1 - PROMPT_MARK.length) };
+}
+
+/**
+ * The prompt after one more piece of input (TASK-4062): closing the window would
+ * lose its words. Kept here because the shell, and the words in it, outlive the
+ * page that typed them. Only Enter and Ctrl+C count as emptying it, and what they
+ * sent may be half a command (`shownAfter`). Everything
+ * else may leave words behind, so this says yes too often rather than once too
+ * seldom.
+ *
+ * @param {Prompt} prompt
+ * @param {string} data
+ * @returns {Prompt}
+ */
+export function unsentAfter({ words, literal, sent, tail }, data) {
+  // The line ends inside a bracketed paste send nothing.
+  if (data.includes("\x1b[200~")) return { words: true, literal: false, sent, tail };
+  for (const key of data) {
+    if (literal) {
+      words = true;
+      literal = false;
+    } else if ("\x16\x11\x1b".includes(key)) {
+      // Ctrl+V and Ctrl+Q quote the next key, and Alt sends its key after an
+      // Escape: that Enter or Ctrl+C is not one. It may be in the next message.
+      literal = true;
+    } else {
+      words = key !== "\r" && key !== "\x03";
+      if (!words) sent = true;
+    }
+  }
+  return { words, literal, sent, tail };
+}
+
+/**
  * @typedef {object} PtyLike
  * @property {(data: string) => void} write
  * @property {(cols: number, rows: number) => void} resize
@@ -138,6 +207,8 @@ export class Scrollback {
  * @property {boolean} claimed                      a client has spoken on it — see `detach`
  * @property {Set<SessionClient>} clients
  * @property {Scrollback} scrollback
+ * @property {Prompt} prompt                       after every client's input
+ * @property {number} inputs                       how many inputs the shell was sent, by any client
  * @property {{ code: number } | null} exited
  * @property {number} createdAt
  * @property {number | null} detachedAt
@@ -249,6 +320,8 @@ export function createSessionRegistry(opts = {}) {
         claimed: false,
         clients: new Set(),
         scrollback: new Scrollback(scrollbackChars),
+        prompt: { words: false, literal: false, sent: false, tail: "" },
+        inputs: 0,
         exited: null,
         createdAt: now(),
         detachedAt: null,
@@ -257,6 +330,7 @@ export function createSessionRegistry(opts = {}) {
       sessions.set(session.id, session);
       pty.onData((data) => {
         if (!ephemeral) session.scrollback.append(data);
+        session.prompt = shownAfter(session.prompt, data);
         broadcast(session, { type: "output", data });
       });
       pty.onExit(({ exitCode }) => {
@@ -376,7 +450,7 @@ function closeQuietly(ws) {
  *   params: URLSearchParams,
  *   spawn: (params: URLSearchParams) => { pty: PtyLike, info: Record<string, unknown> },
  *   log?: (line: string) => void,
- *   foreground?: (pty: PtyLike) => { taker: "claude" | "shell" | null, name: string | null },
+ *   foreground?: (pty: PtyLike) => { taker: "claude" | "shell" | null, name: string | null, jobs?: true },
  * }} ctx
  */
 export function handleConnection(registry, ws, { owner, params, spawn, log = () => {}, foreground = foregroundTaker }) {
@@ -388,6 +462,37 @@ export function handleConnection(registry, ws, { owner, params, spawn, log = () 
       registry.end(doomed);
     }
     sendTo(ws, { type: doomed ? "ended" : "gone" });
+    closeQuietly(ws);
+    return;
+  }
+
+  const endIdle = params.get("end-idle");
+  if (endIdle !== null) {
+    const asked = endIdle.split(",").map((one) => {
+      const [id, inputs] = one.split(":");
+      const named = SESSION_ID_RE.test(id);
+      return { named, session: named ? registry.get(id, owner) : null, inputs };
+    });
+    // Nothing is awaited from here to the last kill: no input can come between.
+    const idle = asked.every(({ named, session, inputs }) => {
+      if (!named) return false;
+      // The page has no count for one it saw ended or gone: nothing to lose. One
+      // it saw idle, and that ended since, is held to its count like the rest:
+      // `exit` from another device is input too.
+      if (!inputs && (!session || session.exited)) return true;
+      if (!session || String(session.inputs) !== inputs || session.prompt.words) return false;
+      if (session.exited) return true;
+      const { taker, jobs } = foreground(session.pty);
+      return taker === "shell" && !jobs && !session.prompt.sent;
+    });
+    if (idle) {
+      for (const { session } of asked) {
+        if (!session) continue;
+        log(`[terminal-server] Session ${session.id} closed by the assistant, idle — ending it`);
+        registry.end(session);
+      }
+    }
+    sendTo(ws, { type: idle ? "ended" : "busy" });
     closeQuietly(ws);
     return;
   }
@@ -455,6 +560,9 @@ export function handleConnection(registry, ws, { owner, params, spawn, log = () 
     if (session.exited) return;
     try {
       if (msg?.type === "input" && typeof msg.data === "string") {
+        // `reply`: the terminal answering the shell by itself, nobody's typing.
+        if (msg.reply !== true) session.prompt = unsentAfter(session.prompt, msg.data);
+        session.inputs++;
         session.pty.write(msg.data);
       } else if (msg?.type === "resize") {
         const cols = Number(msg.cols);
@@ -466,11 +574,12 @@ export function handleConnection(registry, ws, { owner, params, spawn, log = () 
         }
       } else if (msg?.type === "foreground") {
         // "May a pasted picture go to what is in front?" (terminal-foreground.mjs).
+        // And would closing the window lose words at the prompt?
         // A question, not input: nothing reaches the PTY. The id is the
         // asker's, handed back so it can tell its answers apart.
         const id = Number.isSafeInteger(msg.id) ? msg.id : null;
-        const { taker, name } = foreground(session.pty);
-        client.send(JSON.stringify({ type: "foreground", id, taker, name }));
+        const { taker, name, jobs } = foreground(session.pty);
+        client.send(JSON.stringify({ type: "foreground", id, taker, name, jobs: jobs || session.prompt.sent || undefined, unsent: session.prompt.words, inputs: session.inputs }));
       }
     } catch (err) {
       // A write to a PTY that is exiting under us.

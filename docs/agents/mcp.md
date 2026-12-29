@@ -32,8 +32,9 @@ of them kept failing.
     `update_check`, `logs_tail`, `screen_capture`, `backup_status/list/now`,
     `telegram_status`, `email_send`, `wifi_scan`, `wifi_status`, `vnc_status`,
     `preferences_get`, `preferences_set`, `ui_open_app` (with `run_id` /
-    `team_id` / `project_id` for the `coding` app, a `target` on the ring's
-    `open_app`), `ui_open_card` (`new_app`: the chat's Create card, an
+    `team_id` / `project_id` for the `coding` app, and `state` / `side` /
+    `monitor` for any), `ui_desktop_state` and `ui_desktop_arrange` (the user's desktop seen and
+    moved: chat, windows, icons, bar; desktop.md, "The assistant's hands"), `ui_open_card` (`new_app`: the chat's Create card, an
     `open_card` ring action `page.tsx` opens the chat for), `ui_list_apps`,
     `ui_notify`, `call_end` (ends the asker's own voice call), `call_ring` (rings the
     owner, for the owner only) and `call_state` (how the asker's own call stands),
@@ -107,9 +108,10 @@ of them kept failing.
     init, the document drop and reindex/rejudge/migrate stay owner-only.
   - **Clawdle** (both editions, no probe gate, full profile; its two reads,
     `clawdle_list` and `clawdle_view`, also in a run's `run-read`): the
-    `clawdle_*` family (`mcp/tools/clawdle.ts`, 10 tools) — list, open (window,
-    mini window or chat card; the ring is fire-and-forget, so it says it
-    ASKED), view (a PNG image part plus the object list, the list alone when
+    `clawdle_*` family (`mcp/tools/clawdle.ts`, 10 tools) — list, open (a
+    window or mini window goes through `askDesktop`, so it says what the desktop
+    then shows, and "not known" when no desktop answers; a chat card is only
+    recorded, and opens no window), view (a PNG image part plus the object list, the list alone when
     the box cannot render), draw (a one-line shape notation, posted one shape at
     a time so the owner watches it appear), update, erase, undo/redo, crop /
     resize / rename, place an existing or generated picture, export to Files →

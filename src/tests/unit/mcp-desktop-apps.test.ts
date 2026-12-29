@@ -58,7 +58,7 @@ const ctx = (edition: "openclaw" | "hermes"): McpContext => ({
 });
 
 beforeEach(() => {
-  apiPost.mockResolvedValue({});
+  apiPost.mockResolvedValue({ ok: true, did: "It is open and in front.", desktop: "Chrome on Linux", others: [] });
   apiGet.mockResolvedValue({ installed_apps: [] });
   apiTry.mockResolvedValue(null);
 });
