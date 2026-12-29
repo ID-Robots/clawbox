@@ -52,6 +52,7 @@
  *
  * SERVER ONLY (fs, and the absolute paths of the box's own directories).
  */
+import { createHash } from "crypto";
 import fs from "fs";
 import fsp from "fs/promises";
 import path from "@/lib/runtime-path";
@@ -88,6 +89,8 @@ const RUN_ID_RE = /^run-[a-z0-9]{8}$/;
 export interface RunInputFile {
   name: string;
   bytes: number;
+  /** What it held when it was handed over, on the run's record only: the run can write in that folder. Absent on an older record, "" when it could not be read then, which counts as changed. */
+  sha256?: string;
 }
 
 /**
@@ -368,6 +371,51 @@ export async function stageRunInputs(runId: string, paths: readonly string[]): P
   return { dir, staged, refused };
 }
 
+/**
+ * The digest of one file of a known size as it is now: null when it is gone, ""
+ * when it is no longer a plain file of that size. That one is never read: opened
+ * so that a pipe put in its place cannot block and a link is not followed, and
+ * judged by what was opened.
+ */
+async function fileDigest(at: string, bytes: number): Promise<string | null> {
+  let handle: fsp.FileHandle | null = null;
+  try {
+    handle = await fsp.open(at, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size !== bytes) return "";
+    // Piece by piece: a run may be given many large files at once.
+    const hash = createHash("sha256");
+    const piece = Buffer.allocUnsafe(64 * 1024);
+    for (let left = bytes; left >= 0;) {
+      const { bytesRead } = await handle.read(piece, 0, piece.length, null);
+      if (bytesRead === 0) return hash.digest("hex");
+      hash.update(piece.subarray(0, bytesRead));
+      left -= bytesRead;
+    }
+    return ""; // Still being written to.
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ENOENT" ? null : "";
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}
+
+/** `fileDigest` of a file in the run's inputs folder. */
+export function runInputDigest(runId: string, file: Pick<RunInputFile, "name" | "bytes">): Promise<string | null> {
+  return fileDigest(path.join(runInputsDir(runId), file.name), file.bytes);
+}
+
+/**
+ * Whether the file at `at` is something else than what `file` says was handed
+ * over; one that is gone is not. A record from before digests were kept is
+ * judged by its size alone: nothing shows a change of the same size, and
+ * calling every such brief changed would leave its run judged without one.
+ */
+export async function inputChanged(at: string, file: RunInputFile): Promise<boolean> {
+  const now = await fileDigest(at, file.bytes);
+  return now !== null && (now === "" || (file.sha256 !== undefined && now !== file.sha256));
+}
+
 /** What is in a run's inputs folder now, oldest first. Missing folder is []. */
 export function listRunInputs(runId: string): RunInputFile[] {
   let dir: string;
@@ -380,7 +428,9 @@ export function listRunInputs(runId: string): RunInputFile[] {
   }
   const out: { file: RunInputFile; at: number }[] = [];
   for (const name of names) {
-    if (name.startsWith(".")) continue;
+    // A run can write here, and these names go into its checker's first turn: one
+    // with a line break in it could pass for the box's own words.
+    if (name.startsWith(".") || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(name)) continue;
     let stat: fs.Stats;
     try {
       stat = fs.statSync(path.join(dir, name));

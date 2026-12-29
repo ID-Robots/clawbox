@@ -85,6 +85,7 @@ import {
   getMaxParallelRuns,
   getPrBodyIncludesTask,
   getRun,
+  givenSince,
   getFixRoundsFor,
   getMachinesEnabled,
   getRolePlacement,
@@ -3060,6 +3061,7 @@ async function runAsSingleRun(team: LiveTeam, tasks: readonly TeamTask[], source
           // the project's base the team recorded.
           ...(board.copyOf && board.branch ? { baseBranch: board.branch, prBase: board.base } : {}),
           source,
+          teamPlan: true,
           extraBrief: repoMapBrief(board, null),
           effort: board.effort,
           // The team's worker: on the owner's worker provider, model and effort.
@@ -4248,8 +4250,11 @@ async function reviewIn(
     // a path the worker wrote in its worktree — gone by now — is said there.
     const here = (text: string) => toFolderPaths(text, board.directory, shell?.folder ?? board.directory);
     const checks = listed.map((c) => ({ ...c, text: here(c.text) }));
-    const review = () => checker
-      ? checkerTask({ runId: opts.workerRunId ?? task.task_id, task: here(task.task_description), checks, files: work.files, place: { folder: checker.folder, checkout: checker.shell ? { branch: checker.shell.branch, project: checker.shell.project } : null } })
+    // What the look at the task's last attempt failed: judged first, as a single run's is.
+    const last = board.tasks.find((t) => t.task_id === task.task_id)?.acceptance;
+    const earlier = last?.state === "failed" ? failedChecks(last, null) : [];
+    const review = async () => checker
+      ? checkerTask({ runId: opts.workerRunId ?? task.task_id, task: here(task.task_description), checks, files: work.files, given: await givenSince(opts.workerRunId ?? null, inputNames(board.inputs ?? []).map((name, i) => ({ name, at: board.inputs![i] }))), earlier, place: { folder: checker.folder, checkout: checker.shell ? { branch: checker.shell.branch, project: checker.shell.project } : null } })
       : reviewerTask({ taskId: task.task_id, description: here(task.task_description), files: work.files, strayed: work.strayed, report: here(work.report), goal: board.goal, checkout: shell, ...(checks.length ? { checks } : {}) });
     const asked = (base: string) => (checks.length ? withReviewChecks(base, shell !== null) : base);
     const brief = checker
@@ -4267,6 +4272,8 @@ async function reviewIn(
         : localChecker
           ? { machine: null, note: null, release: () => {} }
           : await sendToMachine(board, "reviewer", await placeTeamRun(board, "reviewer", task), checkout);
+    // Before the stop is looked at: the review's words read the given files (TASK-4087).
+    const text = resumeOf ? reviewerNudge(checks.length > 0) : await review();
     // Stopped — or its task held or reopened (`holdDependents`) — while the
     // checkout was sent: a run not started yet has no id they could stop, so
     // nothing starts, and the checkout goes back.
@@ -4279,9 +4286,9 @@ async function reviewIn(
     const machine = placed.machine ? { machine: placed.machine } : {};
     try {
       const run = await startRun(resumeOf
-        ? { task: reviewerNudge(checks.length > 0), resumeRunId: resumeOf, source, team: role, ...readOnly, extraBrief: brief, effort: board.effort, ...machine, ...givenFiles(board) }
+        ? { task: text, resumeRunId: resumeOf, source, team: role, ...readOnly, extraBrief: brief, effort: board.effort, ...machine, ...givenFiles(board) }
         : {
-          task: review(),
+          task: text,
           projectId: shell ? null : board.projectId,
           directory: shell?.folder ?? board.directory,
           source,

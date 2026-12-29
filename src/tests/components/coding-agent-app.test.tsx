@@ -3329,6 +3329,57 @@ describe("CodingAgentApp — the run page's honesty", () => {
       expect(within(page).queryByTestId("coding-agent-acceptance")).toBeNull();
     });
 
+    describe("accepting it as it is (TASK-4087)", () => {
+      const results = [{ id: "c1", result: "pass", evidence: "ok", checkedAt: 1 }, { id: "c2", result: "fail", evidence: "No toggle", checkedAt: 1 }];
+      const failed = { ...RUN, id: "run-accept01", status: "gave_up", resumable: true, error: "Acceptance checks still failing.", acceptance: { ...LIST, state: "failed", rounds: 2, fixRounds: 1, checkedAt: 1, results } };
+
+      it("is one button beside Resume, asks for a reason that may stay empty, and posts it", async () => {
+        stubFetch({ enabled: true, readiness: READY }, [failed], { projects: [SITE_PROJECT] });
+        const real = globalThis.fetch as typeof fetch;
+        const sent: unknown[] = [];
+        vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
+          if (input.toString() !== "/setup-api/coding-agent/acceptance") return real(input, init);
+          sent.push(JSON.parse(String(init?.body)));
+          return json({ ok: true, run: failed });
+        }));
+        const page = await openRun(failed.id);
+        expect(within(page).getByTestId(`coding-agent-resume-${failed.id}`)).toBeInTheDocument();
+        fireEvent.click(within(page).getByTestId(`coding-agent-accept-${failed.id}`));
+        let dialog = screen.getByTestId("coding-agent-accept-dialog");
+        expect(dialog).toHaveTextContent(t("codingAgent.acceptAbout"));
+        fireEvent.click(within(dialog).getByTestId("coding-agent-accept-confirm"));
+        await waitFor(() => expect(screen.queryByTestId("coding-agent-accept-dialog")).toBeNull());
+        fireEvent.click(within(page).getByTestId(`coding-agent-accept-${failed.id}`));
+        dialog = screen.getByTestId("coding-agent-accept-dialog");
+        fireEvent.change(within(dialog).getByTestId("coding-agent-accept-reason"), { target: { value: "The toggle is in the menu" } });
+        fireEvent.click(within(dialog).getByTestId("coding-agent-accept-confirm"));
+        await waitFor(() => expect(sent).toEqual([{ runId: failed.id, accept: true }, { runId: failed.id, accept: true, reason: "The toggle is in the menu" }]));
+      });
+
+      it("is not offered for a run that gave up on something else, or is not over", async () => {
+        stubFetch({ enabled: true, readiness: READY }, [{ ...failed, acceptance: null }], { projects: [SITE_PROJECT] });
+        const page = await openRun(failed.id);
+        expect(within(page).getByTestId(`coding-agent-resume-${failed.id}`)).toBeInTheDocument();
+        expect(within(page).queryByTestId(`coding-agent-accept-${failed.id}`)).toBeNull();
+      });
+
+      it.each([["owner", "codingAgent.acceptedByYou"], ["assistant", "codingAgent.acceptedByAssistant"]] as const)("reads Finished, accepted by the %s, with the reason and the failed check still on the page", async (by, key) => {
+        const taken = { ...failed, status: "completed", error: null, resumable: false, acceptance: { ...failed.acceptance, state: "accepted", accepted: { by, reason: "The toggle is in the menu", at: Date.now() - 120_000 } } };
+        stubFetch({ enabled: true, readiness: READY }, [taken], { projects: [SITE_PROJECT] });
+        const page = await openRun(taken.id);
+        const status = within(page).getByTestId("coding-agent-run-status");
+        expect(status).toHaveTextContent(t("codingAgent.statusCompleted"));
+        expect(status).toHaveTextContent(t(key));
+        const card = within(page).getByTestId("coding-agent-acceptance");
+        expect(within(card).getByTestId("coding-agent-acceptance-accepted")).toHaveTextContent("The toggle is in the menu");
+        expect(within(card).getByTestId("coding-agent-acceptance-accepted")).toHaveTextContent(/2 ?m/);
+        expect(within(card).getByTestId("coding-agent-acceptance-check-c2")).toHaveTextContent(t("codingAgent.acceptanceResultFail"));
+        expect(within(card).getByTestId("coding-agent-acceptance-found-c2")).toHaveTextContent("No toggle");
+        expect(within(page).queryByTestId(`coding-agent-resume-${taken.id}`)).toBeNull();
+        expect(within(page).queryByTestId(`coding-agent-accept-${taken.id}`)).toBeNull();
+      });
+    });
+
     it("shows each check's evidence kind, result and the checker's evidence, a screenshot it filed, the fix round and the checker", async () => {
       const at = Date.now();
       const failed = {

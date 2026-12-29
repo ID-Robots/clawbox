@@ -1500,6 +1500,23 @@ describe("a change the fix-round cap stopped (TASK-3448)", () => {
     expect(yours.text).toContain("[fix rounds — needs_your_help]");
     expect(yours.text).toContain("It is yours to help before the owner is asked: find the cause, then call coding_agent_resume with `message`");
     expect(yours.text).not.toMatch(/tell the user it needs them|If they ask you to press Resume/);
+    // Taking it as it is: its own run whose checks failed, never the owner's (TASK-4087).
+    expect(yours.text).not.toContain("accept true");
+    const acceptance = { minFiles: 3, given: true, state: "failed", checks: [{ id: "c1", text: "GET /health answers 200", evidence: "command", origin: "assistant" }], results: [{ id: "c1", result: "fail", evidence: "404", checkedAt: 5 }], rounds: 2, fixRounds: 1, drafts: 0, outside: [], checkerRunId: null, checkedAt: 5, note: null, chain: null, checkout: null };
+    // …nor the one run a team's plan became.
+    for (const [source, teamPlan, offered] of [["agent", undefined, true], ["owner", undefined, false], ["agent", true, false]] as const) {
+      apiGet.mockResolvedValue({ run: { ...capped, source, teamPlan, acceptance, capWake: { at: 1, told: true } } });
+      const out = await harness().call("coding_agent_status", { run_id: RUN.id });
+      if (out.isError) throw new Error("status failed");
+      expect(out.text.includes("coding_agent_resume with accept true, and what you checked as message")).toBe(offered);
+    }
+    // Kept by the owner: the route refuses it, so it is not named either.
+    for (const [ownerLeft, offered] of [[undefined, true], [true, false]] as const) {
+      apiGet.mockResolvedValue({ run: { ...capped, acceptance, fixRounds: { ...capped.fixRounds, stop: { ...stop, ownerLeft } } } });
+      const out = await harness().call("coding_agent_status", { run_id: RUN.id });
+      if (out.isError) throw new Error("status failed");
+      expect(out.text.includes("coding_agent_resume with accept true")).toBe(offered);
+    }
     // No mark: the owner was asked, and it reads as before.
     apiGet.mockResolvedValue({ run: capped });
     const owners = await harness().call("coding_agent_status", { run_id: RUN.id });

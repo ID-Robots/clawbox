@@ -84,6 +84,8 @@ import {
   isInputRefusalCode,
   inputsRoot,
   listRunInputs,
+  inputChanged,
+  runInputDigest,
   sharedInputsDir,
   readInputPaths,
   removeRunInputs,
@@ -266,6 +268,7 @@ import {
 } from "@/lib/project-secrets";
 import { appendSecretAudit, SECRETS_AUDIT_FILE_NAME } from "@/lib/secrets-audit";
 import { MACHINES_FILE_NAME } from "@/lib/coding-machines-shape";
+import { redactCredentialShapes } from "@/lib/incident-sanitize";
 import { forgetRunSecrets, redactForRun, redactSecrets, registerRunSecrets, runSecretsOf, type RunSecret } from "@/lib/secret-redact";
 import { CLAWBOX_READ_ONLY_TOOLS, RUN_READ_PROFILE } from "@/lib/clawbox-run-read-tools";
 import { CLAWBOX_READ_ONLY_ENTRY, isProjectScope, resolveRunMcpPlan, type RunMcpPlan } from "@/lib/project-mcp-servers";
@@ -425,6 +428,7 @@ import {
   reviewDecision,
   reviewDecisionKey,
   type DecisionEntry,
+  type KnownDecisionReason,
   type ReviewDecisionReason,
   runQuestionDecision,
   teamQuestionDecision,
@@ -489,6 +493,7 @@ import {
   readAcceptanceInput,
   type AcceptanceRefusalCode,
   type AcceptanceResult,
+  type AcceptedAsIs,
   type CheckerDiff,
   type RunAcceptance,
 } from "@/lib/coding-acceptance";
@@ -2179,6 +2184,8 @@ export interface CodingRun {
    * notice off, and the owner is asked after all. Null when only the owner is asked.
    */
   capWake?: AssistantWake | null;
+  /** A team's whole plan ran as this one run: no team run, but its team judges it, so the assistant does not take it as it is (TASK-4087, `assistantMayAccept`). */
+  teamPlan?: boolean;
   /** Each time the assistant helped this change past its cap: when, what was open, what it said and how it ended (TASK-4088). */
   helpRounds?: HelpRound[];
   /** What the run asked and only the assistant was told of (`noteAssistantAsked`), until it is answered or the owner is asked. */
@@ -3255,6 +3262,8 @@ export interface StartRunInput {
   acceptance?: unknown;
   /** Internal: set only by the acceptance step, naming the run whose checks this checker judges. */
   acceptanceOf?: string | null;
+  /** The one ordinary run a team's plan became (coding-team.ts `runAsSingleRun`): see `CodingRun.teamPlan`. */
+  teamPlan?: boolean;
   /**
    * Lessons from earlier verified runs — the training cluster's experience
    * store, as its dispatcher selected it for this task — as the CALLER sent
@@ -4405,11 +4414,12 @@ export class ExperienceChoiceError extends CodingAgentError {
  * An acceptance list refused, with its stable code: the list's own refusals
  * (`invalid`, 400) and the run's — the switch was off when it was made (`off`)
  * or the checker has already looked at the list (`not_editable`), both `busy`,
- * 409: nothing is wrong with the list, the run cannot take one now.
+ * 409: nothing is wrong with the list, the run cannot take one now. And
+ * `acceptRun`'s: `not_settled` and `not_acceptable` (409), `reason_required` (400).
  */
 export class AcceptanceChoiceError extends CodingAgentError {
-  constructor(readonly code: AcceptanceRefusalCode | "off" | "not_editable" | "owner_list", message: string) {
-    super(code === "off" || code === "not_editable" ? "busy" : "invalid", message);
+  constructor(readonly code: AcceptanceRefusalCode | "off" | "not_editable" | "owner_list" | "not_settled" | "not_acceptable" | "reason_required", message: string) {
+    super(code === "off" || code === "not_editable" || code === "not_settled" || code === "not_acceptable" ? "busy" : "invalid", message);
     this.name = "AcceptanceChoiceError";
   }
 }
@@ -5935,7 +5945,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
           .filter((f): f is RunInputFile => !!f && typeof f === "object"
             && typeof (f as RunInputFile).name === "string" && typeof (f as RunInputFile).bytes === "number")
           .slice(0, MAX_RUN_INPUTS)
-          .map((f) => ({ name: f.name, bytes: f.bytes }))
+          .map((f) => ({ name: f.name, bytes: f.bytes, ...(typeof f.sha256 === "string" ? { sha256: f.sha256 } : {}) }))
         : [];
       // A code this build does not know is dropped with its row rather than
       // passed on: the page words it from a fixed table, and an unknown code
@@ -6042,6 +6052,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
     review: parseReviewLoop((raw as { review?: unknown }).review),
     fixRounds: parseFixRounds((raw as { fixRounds?: unknown }).fixRounds),
     capWake: parseAssistantWake((raw as { capWake?: unknown }).capWake),
+    ...((raw as { teamPlan?: unknown }).teamPlan === true ? { teamPlan: true } : {}),
     ...(parseHelpRounds((raw as { helpRounds?: unknown }).helpRounds).length ? { helpRounds: parseHelpRounds((raw as { helpRounds?: unknown }).helpRounds) } : {}),
     ...(parseAsks((raw as { asks?: unknown }).asks).length ? { asks: parseAsks((raw as { asks?: unknown }).asks) } : {}),
     reviewLoopOf: typeof (raw as { reviewLoopOf?: unknown }).reviewLoopOf === "string"
@@ -7519,7 +7530,7 @@ function cloneRun(run: CodingRun, positions?: ReadonlyMap<string, number>): Codi
     // Nested, so it needs its own copy: a route holding a clone must not be
     // able to write the staged list the record keeps.
     inputs: run.inputs
-      ? { dir: run.inputs.dir, shared: run.inputs.shared, files: run.inputs.files.map((f) => ({ ...f })), refused: run.inputs.refused.map((r) => ({ ...r })) }
+      ? { dir: run.inputs.dir, shared: run.inputs.shared, files: run.inputs.files.map((f) => ({ name: f.name, bytes: f.bytes })), refused: run.inputs.refused.map((r) => ({ ...r })) }
       : null,
     secretNames: [...run.secretNames],
     ...(run.secretScopes ? { secretScopes: { ...run.secretScopes } } : {}),
@@ -7566,6 +7577,27 @@ export function getRun(id: string): CodingRun | null {
   // on demand. Settled by construction — nothing at work ever leaves the list.
   const older = readOlderRun(id);
   return older ? cloneRun(older) : null;
+}
+
+/** Files a run was given, as a checker is told of them (`checkerTask`): `files` as they were handed over, `since` another by now, `refused` never handed to it. */
+export type GivenSince = { files: string[]; refused: string[]; since: string[] };
+
+/**
+ * How the files at `now` stand to what the run was handed (TASK-4087): for a
+ * team's checker, whose copies come from where the files lie, not from its
+ * worker's folder. Asked here because the digests stay on the box's own record
+ * (`cloneRun`). A run that is gone, or was handed nothing, tells nothing apart.
+ */
+export async function givenSince(runId: string | null, now: readonly { name: string; at: string }[]): Promise<GivenSince> {
+  const handed = runId ? (loadRuns().find((r) => r.id === runId) ?? readOlderRun(runId))?.inputs : null;
+  const out: GivenSince = { files: [], refused: [], since: [] };
+  for (const { name, at } of now) {
+    const file = handed?.files.find((f) => f.name === name);
+    if (handed && !file) out.refused.push(name);
+    else if (file && await inputChanged(at, file)) out.since.push(name);
+    else out.files.push(name);
+  }
+  return out;
 }
 
 /**
@@ -14429,6 +14461,11 @@ function askStands(run: CodingRun): boolean {
   return run.pr?.phase !== "merged" && (run.team ? !isSettled(run.status) : runCanBeTold(run));
 }
 
+/** Whether a question the assistant left unanswered goes to the owner: not one of a run that passed its checks or was accepted as it is since, as its card would be closed by them (SETTLED_BY_GOOD_WORK, TASK-4087). */
+function ownerIsAskedInstead(run: CodingRun): boolean {
+  return askStands(run) && run.acceptance?.state !== "passed" && run.acceptance?.state !== "accepted";
+}
+
 /**
  * The assistant's answer to a run that asked it something and ENDED its turn
  * before the answer came: a follow-up turn in its session, as the owner's
@@ -14504,7 +14541,7 @@ export function askOwner(runId: string, question = "", due: (a: AssistantAsk) =>
 export function askOwnerUndelivered(runId: string, text: string): void {
   const run = loadRuns().find((r) => r.id === runId);
   const due = (a: AssistantAsk) => a.text === text;
-  if (!run?.asks?.some(due) || !askStands(run)) return;
+  if (!run?.asks?.some(due) || !ownerIsAskedInstead(run)) return;
   try {
     askOwner(runId, "", due);
   } catch (err) {
@@ -14524,8 +14561,8 @@ export const ASSISTANT_ANSWER_MS = 60 * 60_000;
 /**
  * What waits on the assistant never waits silently: a stop or a question it
  * did not act on in ASSISTANT_ANSWER_MS goes to the owner too, and at boot one
- * whose turn the restart cut off. A run nobody could tell any more, or whose
- * change is merged, is let go.
+ * whose turn the restart cut off. A run nobody could tell any more, whose
+ * change is merged, or that passed its checks or was accepted since, is let go.
  */
 function askOwnerWhereUnanswered(boot = false): void {
   void import("@/lib/coding-team")
@@ -14544,7 +14581,7 @@ function askOwnerWhereUnanswered(boot = false): void {
       }
       const due = (a: AssistantAsk) => late(a.at) || (boot && !a.told);
       if (run.asks?.some(due)) {
-        if (askStands(run)) askOwner(run.id, "", due);
+        if (ownerIsAskedInstead(run)) askOwner(run.id, "", due);
         else {
           run.asks = [];
           persist(true);
@@ -15640,6 +15677,9 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
   const found = await checkerDiff(origin, checkout);
   // Redacted like the checker's answer will be: the diff is quoted in a task the record keeps.
   const diff = found ? { ...found, text: redactSecrets(redactForRun(origin.id, found.text), acceptanceScrub.get(origin.id) ?? []) } : null;
+  // What the look before failed, for this one to judge first (TASK-4087): the
+  // box judges the deliverable itself.
+  const earlier = failedChecks(a, null).filter((f) => f.id !== DELIVERABLE_CHECK_ID);
   a.rounds = round;
   a.state = "checking";
   a.checkerRunId = null;
@@ -15650,6 +15690,16 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
   a.chain = { runId: finished.id, review: verdict };
   a.checkout = checkout ? { path: checkout.path, project: checkout.project } : copy ? { path: copy, project: origin.directory } : null;
   persist(true);
+  // The files the run was given (TASK-4087), its record's and any its folder
+  // holds since: the checker's own staging copies each, and one that is gone by
+  // now is said in the checker's first turn (runInputsNote). The run can write
+  // in that folder, so one that is not what was handed over is named apart.
+  const recorded = origin.inputs?.files ?? [];
+  const since = listRunInputs(origin.id).map((f) => f.name).filter((name) => !recorded.some((f) => f.name === name));
+  for (const f of recorded) {
+    if (await inputChanged(path.join(runInputsDir(origin.id), f.name), f)) since.push(f.name);
+  }
+  const given = [...new Set([...recorded.map((f) => f.name), ...since])];
   try {
     const checker = await startRun({
       task: checkerTask({
@@ -15661,11 +15711,14 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
         diff,
         base: origin.headAtStart,
         askOutside: true,
+        given: { files: given.filter((name) => !since.includes(name)), refused: (origin.inputs?.refused ?? []).map((r) => r.name), since },
+        earlier,
         guidance: origin.helpRounds?.findLast((r) => r.outcome === "working")?.guidance,
         place: checkout
           ? { folder: checkout.path, checkout: { branch: checkout.branch, project: checkout.project } }
           : copy ? { folder: copy, checkout: null, copyOf: origin.directory } : { folder: origin.directory, checkout: null },
       }),
+      ...(given.length ? { inputs: given.map((name) => path.join(runInputsDir(origin.id), name)) } : {}),
       directory: checkout?.path ?? copy ?? origin.directory,
       // In the run's own folder it only reads: no shell that could write there.
       ...(checkout || copy ? {} : { readOnly: true }),
@@ -15967,6 +16020,7 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
       a.state = "passed";
       pushProgress(origin, RUNNER_STEP.acceptancePassed(results.filter((r) => r.result === "pass").length, results.length));
       persist(true);
+      supersedeDecisions({ runId: origin.id, reasons: SETTLED_BY_GOOD_WORK });
       await continueAcceptanceChain(finished, review, deliverable && deliverable.kind !== "pr" ? origin.deliverableCheck : null);
       return;
     }
@@ -16165,6 +16219,53 @@ export function setRunAcceptance(id: string, raw: unknown, source: CodingRunSour
   a.note = null;
   pushProgress(run, RUNNER_STEP.acceptanceSet(a.checks.length, by));
   persist(true);
+  return cloneRun(run);
+}
+
+/**
+ * A run's own inbox entries that nobody needs to answer once its checks passed
+ * or it was accepted as it is (TASK-4087): its questions, its stop at the
+ * fix-round cap, its "try again?". Never a review loop's: a merge is still to
+ * be decided.
+ */
+const SETTLED_BY_GOOD_WORK = ["runQuestion", "fixRoundsOut", "deliverableMissing", "finishStepsFailed"] as const satisfies readonly KnownDecisionReason[];
+
+/**
+ * Take a run that GAVE UP on its acceptance checks as it is (TASK-4087): the
+ * owner's word, or the assistant's with what it checked itself — who may say
+ * it for which run is the route's. It ends `completed` with the mark, and its
+ * failed checks and their evidence stay. Only the record changes: nothing is
+ * started, merged, pushed or announced, and the branch and the copy stay as
+ * the give-up left them. Final: a completed run is not resumed in place. One
+ * in the older history is taken back to the live list first, as for a Resume.
+ */
+export function acceptRun(id: string, by: AcceptedAsIs["by"], rawReason: unknown): CodingRun {
+  const seen = getRun(id);
+  if (!seen) throw new CodingAgentError("not_found", "There is no coding run with that id.");
+  if (!isSettled(seen.status) || runChainOpen(id) || transitions.has(id) || capAnswerLaunching.has(id) || capHelpStarting.has(id)) {
+    throw new AcceptanceChoiceError("not_settled", "This run is still at work, waiting its turn or being checked, so there is nothing to accept yet. Look again once it has ended.");
+  }
+  if (seen.status !== "gave_up" || seen.acceptance?.state !== "failed") {
+    throw new AcceptanceChoiceError("not_acceptable", "Only a run that gave up because its acceptance checks failed can be accepted as it is.");
+  }
+  // By shape as well: a settled run's own values are off the table redactForRun reads.
+  const reason = typeof rawReason === "string" ? boundEvidence(redactCredentialShapes(redactForRun(id, rawReason))) || null : null;
+  if (by === "assistant" && !reason) throw new AcceptanceChoiceError("reason_required", "Say what you checked yourself: the assistant accepts a run only with a reason.");
+  recallOlderRun(id);
+  const run = loadRuns().find((r) => r.id === id)!;
+  run.acceptance = { ...run.acceptance!, state: "accepted", accepted: { by, reason, at: Date.now() } };
+  run.status = "completed";
+  run.error = null;
+  run.resumable = false;
+  // Answered: the stop at the cap, and whoever was still to be asked about it (settleCapWake).
+  if (run.fixRounds?.stop) run.fixRounds = { ...run.fixRounds, stop: null };
+  run.capWake = null;
+  // Nor does what it asked wait on the assistant any more.
+  if (run.asks?.length) run.asks = [];
+  pushProgress(run, RUNNER_STEP.acceptedAsIs(by));
+  persist(true);
+  supersedeDecisions({ runId: run.id, reasons: SETTLED_BY_GOOD_WORK });
+  console.error(`[coding-agent] ${run.id} accepted as it is by the ${by}, its acceptance checks still failing`);
   return cloneRun(run);
 }
 
@@ -19671,6 +19772,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     Object.assign(run, continuedWorkName(input, previous));
     const keptPrBase = givenPrBase ?? previous?.prBase;
     if (keptPrBase) run.prBase = keptPrBase;
+    if (input.teamPlan === true) run.teamPlan = true;
     await stageInputs(run, input.inputs);
     if (ciFixOf) {
       run.ciFixOf = ciFixOf;
@@ -19917,7 +20019,7 @@ async function stageInputs(run: CodingRun, named: unknown): Promise<void> {
     run.inputs = {
       dir: result.dir,
       shared: sharedInputsDir(),
-      files: result.staged,
+      files: await Promise.all(result.staged.map(async (f) => ({ ...f, sha256: (await runInputDigest(run.id, f)) ?? "" }))),
       // The NAME only: the record is drawn on a page and answered by a route,
       // and the absolute path of a file the box refused to copy says more about
       // the box's layout than the owner needs to read.

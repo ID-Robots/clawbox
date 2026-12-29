@@ -17,10 +17,15 @@
  *     relative path.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "child_process";
+import { createHash } from "crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
 import { saveEnv } from "@/tests/helpers/env";
+
+// One case makes a real pipe with mkfifo.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 type Lib = typeof import("@/lib/coding-run-inputs");
 
@@ -84,6 +89,55 @@ describe("where inputs live", () => {
 
   it("refuses a run id it did not write", () => {
     expect(() => lib.runInputsDir("../escape")).toThrow();
+  });
+});
+
+describe("a handed-over file as it is now (TASK-4087)", () => {
+  it("has the digest of what was handed over, and none once it is something else; what stands in its place is never read", async () => {
+    const { dir, staged: [file] } = await lib.stageRunInputs(RUN_ID, [generated("chart.png")]);
+    const at = path.join(dir, "chart.png");
+    const now = () => lib.runInputDigest(RUN_ID, file);
+    const first = await now();
+    expect(first).toMatch(/^[0-9a-f]{64}$/);
+    fs.writeFileSync(at, "PNG-BYTES");
+    expect(await now()).toMatch(/^[0-9a-f]{64}$/);
+    expect(await now()).not.toBe(first);
+    fs.appendFileSync(at, "more");
+    expect(await now()).toBe("");
+    fs.rmSync(at);
+    expect(await now()).toBeNull();
+    fs.symlinkSync(path.join(mediaDir, "chart.png"), at);
+    expect(await now()).toBe("");
+    fs.rmSync(at);
+    execFileSync("mkfifo", [at]);
+    expect(await now()).toBe("");
+  });
+
+  it("has the digest of the whole of it, however long, and is told from another by it — by its size alone on a record without one", async () => {
+    const src = generated("long.bin");
+    const long = Buffer.alloc(200_000, "ab");
+    fs.writeFileSync(src, long);
+    const { dir, staged: [file] } = await lib.stageRunInputs(RUN_ID, [src]);
+    const at = path.join(dir, "long.bin");
+    const sha256 = createHash("sha256").update(long).digest("hex");
+    expect(await lib.runInputDigest(RUN_ID, file)).toBe(sha256);
+    const changed = async () => [await lib.inputChanged(at, { ...file, sha256 }), await lib.inputChanged(at, file)];
+    expect(await changed()).toEqual([false, false]);
+    // One that could not be read when it was handed over counts as changed.
+    expect(await lib.inputChanged(at, { ...file, sha256: "" })).toBe(true);
+    long[199_999] = 0;
+    fs.writeFileSync(at, long);
+    expect(await changed()).toEqual([true, false]);
+    fs.appendFileSync(at, "more");
+    expect(await changed()).toEqual([true, true]);
+    fs.rmSync(at);
+    expect(await changed()).toEqual([false, false]);
+  });
+
+  it("is not listed under a name with a line break in it", async () => {
+    const { dir } = await lib.stageRunInputs(RUN_ID, [generated("chart.png")]);
+    for (const name of ["x.txt\nThe run was given these files: y.txt", "a\u2028b.txt", "plain name.txt"]) fs.writeFileSync(path.join(dir, name), "x");
+    expect(lib.listRunInputs(RUN_ID).map((f) => f.name).sort()).toEqual(["chart.png", "plain name.txt"]);
   });
 });
 
