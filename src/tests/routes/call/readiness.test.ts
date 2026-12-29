@@ -17,6 +17,9 @@ const ownServer = vi.fn();
 const store = new Map<string, unknown>();
 /** The config store cannot be read or written right now. */
 let storeFails: "read" | "write" | null = null;
+/** The sign-ins openclaw.json names, and what the gateway says of them. */
+let profiles: Record<string, { provider: string; mode: string }> = {};
+let authStatus: () => unknown;
 
 vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: async () => person()?.isOwner === true, personSession: async () => person() }));
 vi.mock("@/lib/harness", () => ({ getActiveHarness: async () => harness() }));
@@ -26,7 +29,7 @@ vi.mock("@/lib/harness/credentials", () => ({ hasClawaiToken: async () => token(
 vi.mock("@/lib/stt-local", () => ({ localSttInstalled: async () => ({ installed: whisper(), detail: "" }) }));
 vi.mock("@/lib/stt-endpoint", () => ({ readSttEndpoint: async () => ownServer() }));
 vi.mock("@/lib/hermes-tts", () => ({ hermesSpeaksReplies: async () => hermesSpeaks() }));
-vi.mock("@/lib/openclaw-config", () => ({ openclawIsAbsent: () => false }));
+vi.mock("@/lib/openclaw-config", () => ({ openclawIsAbsent: () => false, readConfig: async () => ({ auth: { profiles } }) }));
 vi.mock("@/lib/voice-box", () => ({ probeBox: async () => ({ config: {}, probe: speaks() }) }));
 vi.mock("@/lib/voice-output", () => ({
   DEFAULT_VOICE_STATE: { choice: "auto" },
@@ -43,7 +46,7 @@ vi.mock("@/lib/config-store", () => ({
   set: async (key: string, value: unknown) => { if (storeFails === "write") throw new Error("ENOSPC"); store.set(key, value); },
 }));
 
-import { GET } from "@/app/setup-api/call/readiness/route";
+import { GET, POST as POST_WHY } from "@/app/setup-api/call/readiness/route";
 import { POST } from "@/app/setup-api/call/settings/route";
 import { CALL_READINESS_TTL_MS, CALL_READINESS_WAIT_MS, CLAWBOX_AI_WAIT_MS, resetCallReadinessCache } from "@/lib/call/readiness";
 import { clearTranscript } from "@/lib/harness/transcript-store";
@@ -81,7 +84,10 @@ beforeEach(() => {
   speaks.mockReturnValue(true);
   hermesSpeaks.mockReturnValue(true);
   catalog = () => READY;
+  profiles = {};
+  authStatus = () => ({ providers: [] });
   gateway.mockImplementation(async (method: string) => {
+    if (method === "models.authStatus") return authStatus();
     if (method === "agent.identity.get") return { agentId: "main", name: "Pixel", nameSource: "identity" };
     return catalog();
   });
@@ -323,6 +329,95 @@ describe("readiness", () => {
     catalog = () => READY;
     vi.setSystemTime(Date.now() + 11_000);
     expect(await (await ask()).json()).toMatchObject({ engine: "openclaw-live", reason: null });
+  });
+
+  // TASK-4079.
+  it("says why Automatic has no live call, and asks again a second after a failure", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    catalog = () => { throw new Error("connect refused"); };
+    expect(await (await ask()).json()).toMatchObject({ engine: "simple", liveMissing: "gateway_unreachable" });
+    catalog = () => { throw new GatewayRpcError("not now", "UNAVAILABLE"); };
+    vi.setSystemTime(Date.now() + 1_000);
+    expect(await (await ask()).json()).toMatchObject({ engine: "simple", liveMissing: "gateway_unavailable" });
+    catalog = () => { throw new GatewayRpcError("unknown method: talk.catalog", "INVALID_REQUEST"); };
+    vi.setSystemTime(Date.now() + 1_000);
+    expect(await (await ask()).json()).toMatchObject({ engine: "simple", liveMissing: "gateway_refused" });
+    catalog = () => READY;
+    vi.setSystemTime(Date.now() + 1_000);
+    const back = await (await ask()).json();
+    expect(back).toMatchObject({ engine: "openclaw-live" });
+    expect(back).not.toHaveProperty("liveMissing");
+  });
+
+  it("asks a gateway that says it is still starting again within the same question", async () => {
+    vi.useFakeTimers();
+    let asks = 0;
+    catalog = () => { if (++asks === 1) throw new GatewayRpcError("Session rows are initializing; try again", "INVALID_REQUEST"); return READY; };
+    const res = ask();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await (await res).json()).toMatchObject({ engine: "openclaw-live" });
+  });
+
+  it.each<[string, () => unknown]>([
+    ["lists the sign-in as good", () => ({ providers: [{ provider: "openai", profiles: [{ type: "oauth", status: "ok" }] }] })],
+    ["is still starting", () => { throw new GatewayRpcError("models.authStatus unavailable during gateway startup", "UNAVAILABLE"); }],
+  ])("takes 'not ready' for a passing answer while the box is signed in and the gateway %s", async (_what, status) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    profiles = { "openai:chatgpt": { provider: "openai", mode: "oauth" } };
+    authStatus = status;
+    catalog = () => NOT_READY;
+    expect(await (await ask()).json()).toMatchObject({ engine: "simple", liveMissing: "sign_in_loading" });
+    catalog = () => READY;
+    vi.setSystemTime(Date.now() + 1_000);
+    expect(await (await ask()).json()).toMatchObject({ engine: "openclaw-live" });
+  });
+
+  it("takes it for a real no without a sign-in, or with one the gateway calls bad, and keeps it", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    catalog = () => NOT_READY;
+    expect(await (await ask()).json()).toMatchObject({ engine: "simple", liveMissing: "no_chatgpt" });
+    expect(asked("models.authStatus")).toHaveLength(0);
+    resetCallReadinessCache();
+    profiles = { "openai:chatgpt": { provider: "openai", mode: "oauth" } };
+    authStatus = () => ({ providers: [{ provider: "openai", profiles: [{ type: "oauth", status: "expired", reasonCode: "refresh_failed" }] }] });
+    expect(await (await ask()).json()).toMatchObject({ engine: "simple", liveMissing: "no_chatgpt" });
+    vi.setSystemTime(Date.now() + 30_000);
+    await ask();
+    expect(asked("talk.catalog")).toHaveLength(2);
+    // A gateway that does not know the question will not know it in a second either.
+    resetCallReadinessCache();
+    authStatus = () => { throw new GatewayRpcError("unknown method: models.authStatus", "INVALID_REQUEST"); };
+    expect(await (await ask()).json()).toMatchObject({ engine: "simple", liveMissing: "no_chatgpt" });
+  });
+
+  it("names the local-only lock, and says nothing for Hermes or an engine chosen by name", async () => {
+    store.set("ai_cloud_lock", true);
+    expect((await (await ask()).json()).liveMissing).toBe("cloud_ai_locked");
+    store.clear();
+    catalog = () => NOT_READY;
+    store.set("call_engine", "openclaw-live");
+    expect(await (await ask()).json()).not.toHaveProperty("liveMissing");
+    store.clear();
+    harness.mockReturnValue("hermes");
+    expect(await (await ask()).json()).not.toHaveProperty("liveMissing");
+  });
+
+  it("logs one line in its own words for a simple call placed instead, and nothing else it was sent", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const tell = (body: unknown, origin = "https://box.example") => POST_WHY(new Request("https://box.example/setup-api/call/readiness", {
+      method: "POST", headers: { host: "box.example", origin }, body: JSON.stringify(body),
+    }));
+    expect((await tell({ why: "connection", detail: "offer 502" })).status).toBe(200);
+    expect((await tell({ why: "connection", detail: "session agent:main:main ek_secret" })).status).toBe(200);
+    expect((await tell({ why: "ek_secret" })).status).toBe(400);
+    expect((await tell({ why: "connection" }, "https://evil.example")).status).toBe(403);
+    person.mockReturnValue(ALICE);
+    expect((await tell({ why: "no_chatgpt" })).status).toBe(200);
+    person.mockReturnValue(null);
+    expect((await tell({ why: "connection" })).status).toBe(403);
+    const line = "[setup-api/call] Automatic placed a simple call, live is supported here: connection";
+    expect(warn.mock.calls).toEqual([[`${line} (offer 502)`], [line], [line.replace("connection", "no_chatgpt")]]);
+    warn.mockRestore();
   });
 
   it("refuses a conversation name no gateway would take", async () => {

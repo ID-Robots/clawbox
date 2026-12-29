@@ -314,7 +314,7 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
       asking = true;
       const limit = withDeadline(signal, STATE_TIMEOUT_MS);
       try {
-        const res = await doFetch(`${CLAWBOX_AI_CALL_PATH}/state?call=${encodeURIComponent(id)}`, { cache: "no-store", signal: limit.signal });
+        const res = await doFetch(`${CLAWBOX_AI_CALL_PATH}/state?callId=${encodeURIComponent(id)}`, { cache: "no-store", signal: limit.signal });
         if (!res.ok) throw new Error(String(res.status));
         const { live: state, locked } = (await res.json()) as { live?: ClawboxAiLive | null; locked?: boolean };
         reachedAt = Date.now();

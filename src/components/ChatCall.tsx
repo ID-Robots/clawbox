@@ -10,9 +10,10 @@ import { useCall, type CallHost } from "@/hooks/useCall";
 import { askCallReadiness, useCallReadiness } from "@/hooks/useCallReadiness";
 import { ringNotOpened, useIncomingCall } from "@/hooks/useIncomingCall";
 import { callLinesFromHistory, type CallLine, type EndedCall } from "@/lib/call/ended-call";
-import { isCallLive } from "@/lib/call/call-state";
-import { DEFAULT_CALL_VOICE } from "@/lib/call/engine";
+import { CALL_LIVE_AGAIN_EVERY_MS, CALL_LIVE_AGAIN_MS, isCallLive } from "@/lib/call/call-state";
+import { DEFAULT_CALL_VOICE, type CallEngineId } from "@/lib/call/engine";
 import { holdCallLine } from "@/lib/call/hold-line";
+import { liveMayReturn, type CallReadiness } from "@/lib/call/pick";
 import { readCaptureAvailability } from "@/lib/chat-voice-input";
 import type { ChatMessage } from "@/lib/chat-history-cache";
 import type { HarnessAdapter, TurnRequest } from "@/lib/harness/transport";
@@ -124,6 +125,46 @@ export function placeEndedCalls<Call extends EndedCall>(messages: readonly Pick<
   return places;
 }
 
+/** One question to the box about the call being placed: `ms` at most, and none once the owner has hung up. */
+async function askWithin(sessionKey: string, signal: AbortSignal, ms: number): Promise<CallReadiness | null> {
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), ms);
+  const hungUp = () => stop.abort();
+  signal.addEventListener("abort", hungUp, { once: true });
+  try {
+    return await askCallReadiness(sessionKey, { signal: stop.signal });
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", hungUp);
+  }
+}
+
+/**
+ * What the box says at the press (`now`), and what the call goes by (`known`:
+ * that, or else what the button was told). Asked again while Automatic is about
+ * to place a simple call for a reason that may pass, or about to refuse the
+ * call: a box without a simple engine has nothing else to offer. Null when
+ * nothing is known, or once the owner has hung up.
+ */
+async function askForCall(
+  sessionKey: string,
+  { onButton, held, signal }: { onButton: CallEngineId; held: CallReadiness | null; signal: AbortSignal },
+): Promise<{ now: CallReadiness | null; known: CallReadiness } | null> {
+  const until = Date.now() + CALL_LIVE_AGAIN_MS;
+  let now: CallReadiness | null = null;
+  for (;;) {
+    now = (await askWithin(sessionKey, signal, Math.min(ENGINE_NOW_MS, until - Date.now()))) ?? now;
+    const known = now ?? held;
+    if (!known) return null;
+    const next = known.engine ?? (known.reason ? null : onButton);
+    // At their chat limit no engine is theirs to wait for.
+    const again = !now?.limit && (next === null || next === "simple") && liveMayReturn(known.liveMissing);
+    if (!again || Date.now() + CALL_LIVE_AGAIN_EVERY_MS >= until) return { now, known };
+    await new Promise((resolve) => { setTimeout(resolve, CALL_LIVE_AGAIN_EVERY_MS); });
+    if (signal.aborted) return null;
+  }
+}
+
 export function useChatCall(options: ChatCallOptions): ChatCall {
   const tr = useTr();
   const minutesLeft = useMinutesLeft();
@@ -134,6 +175,8 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
   const canCall = useSyncExternalStore(noSubscription, readCanCall, () => false);
   const phone = useSyncExternalStore(subscribePhone, readPhone, () => false);
   const readiness = useCallReadiness({ enabled: mayCall && ready && canCall, sessionKey: activeKey });
+  const readinessRef = useRef(readiness);
+  useLayoutEffect(() => { readinessRef.current = readiness; });
   /** With the name the call was placed to: another tab may belong to another assistant. */
   const [ended, setEnded] = useState<(EndedCall & { name: string })[]>([]);
   const [called, setCalled] = useState("ClawBox");
@@ -154,19 +197,26 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
       const result = await optionsRef.current.adapter.sendTurn({ text, attachments: [], idempotencyKey, sessionKey, ownRun: true, callerSpeaks: true, rangAbout, clears, ...picks });
       return result.acknowledgedOnly ? { acknowledged: true } : { acknowledged: false, text: result.text };
     },
-    engineNow: async (sessionKey) => {
-      const stop = new AbortController();
-      const timer = setTimeout(() => stop.abort(), ENGINE_NOW_MS);
-      try {
-        const now = await askCallReadiness(sessionKey, { signal: stop.signal });
-        if (!now) return null;
-        if (now.limit) return { refused: "chat_limit", detail: now.limit };
-        const { clawboxAi } = now;
-        if (!now.engine && now.reason) return { refused: now.reason, detail: clawboxAi?.resetsAt ?? undefined };
-        // Still asking its gateway: an engine chosen by name is the one to try.
-        const engine = now.engine ?? (now.preference === "auto" ? undefined : now.preference);
-        return { engine, voice: now.voice, clears: now.clears, ...(engine === "clawbox-ai-live" && clawboxAi ? { left: clawboxAi.nextCallSeconds } : {}) };
-      } finally { clearTimeout(timer); }
+    engineNow: async (sessionKey, { engine: onButton, signal }) => {
+      // While the box does not say, what the button was told on Automatic stands.
+      const held = readinessRef.current?.preference === "auto" ? readinessRef.current : null;
+      const told = await askForCall(sessionKey, { onButton, held, signal });
+      if (!told) return null;
+      const { now, known } = told;
+      if (now?.limit) return { refused: "chat_limit", detail: now.limit };
+      if (now && !now.engine && now.reason) return { refused: now.reason, detail: now.clawboxAi?.resetsAt ?? undefined };
+      // Still asking its gateway: an engine chosen by name is the one to try.
+      const engine = now?.engine ?? (known.preference === "auto" ? undefined : known.preference);
+      return {
+        engine, voice: known.voice, clears: now?.clears, missing: now ? now.liveMissing : known.liveMissing && "no_answer",
+        ...(engine === "clawbox-ai-live" && now?.clawboxAi ? { left: now.clawboxAi.nextCallSeconds } : {}),
+        ...(known.preference === "auto" ? { automatic: { simple: known.available.simple } } : {}),
+      };
+    },
+    simpleInstead: (why, detail) => {
+      void fetch("/setup-api/call/readiness", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ why, detail }),
+      }).catch(() => { /* only a line in the log */ });
     },
     // `chat.history` and not `sessions.describe`: a user's page may ask it of their own conversation.
     conversationNow: async (sessionKey) => {

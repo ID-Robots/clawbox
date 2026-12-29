@@ -4,6 +4,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, u
 import {
   CALL_CONNECT_TIMEOUT_MS,
   CALL_GOODBYE_MS,
+  CALL_LIVE_AGAIN_EVERY_MS,
+  CALL_LIVE_AGAIN_MS,
+  CALL_LIVE_GIVE_UP_MS,
+  CALL_LIVE_LEAST_MS,
   CALL_MAX_MS,
   CALL_SETTLE_MS,
   callReducer,
@@ -25,11 +29,12 @@ import {
   type CallVoice,
 } from "@/lib/call/engine";
 import { createClawboxAiLiveEngine } from "@/lib/call/engine-clawbox-ai-live";
-import { createOpenclawLiveEngine } from "@/lib/call/engine-openclaw-live";
+import { createOpenclawLiveEngine, liveMayRecover } from "@/lib/call/engine-openclaw-live";
 import { createSimpleCallEngine } from "@/lib/call/engine-simple";
 import { asksToEndCall, saysOnlyGoodbye, speaksOfEndingCall } from "@/lib/call/end-request";
 import { createCallTones, type CallTones } from "@/lib/call/tones";
 import type { EndedCall } from "@/lib/call/ended-call";
+import type { CallLiveMissing } from "@/lib/call/pick";
 import { userChatLimitSentence } from "@/lib/chat-error-text";
 import { uuid } from "@/lib/chat-history-cache";
 import { readCaptureAvailability } from "@/lib/chat-voice-input";
@@ -45,6 +50,15 @@ import { HarnessError } from "@/lib/harness/transport";
  * closing all take it. It never waits for the network.
  */
 
+export interface EngineNow {
+  engine?: CallEngineId;
+  voice: CallVoice;
+  clears?: number;
+  automatic?: { simple: boolean };
+  missing?: CallLiveMissing;
+  left?: number;
+}
+
 /** What the chat lends a call. Every function reads the chat's live state when it is called. */
 export interface CallHost {
   /** The conversation on screen: the one a new call belongs to. */
@@ -58,9 +72,14 @@ export interface CallHost {
    * chosen another one on a page this one has not heard from. `refused` when
    * their choice cannot be used: it is never swapped for another engine. Null
    * when the box does not say, no `engine` while it has not picked one: the
-   * engine on the button is tried. `left`: the live seconds the plan has.
+   * engine on the button is tried. `automatic` when the owner chose no engine by
+   * name: a live call that does not connect may then become a simple one, where
+   * there is one. `missing`: why Automatic had no live call to offer. `left`: the
+   * live seconds the plan has.
    */
-  engineNow?(sessionKey: string): Promise<{ engine?: CallEngineId; voice: CallVoice; clears?: number; left?: number } | { refused: CallErrorCode; detail?: string } | null>;
+  engineNow?(sessionKey: string, going: { engine: CallEngineId; signal: AbortSignal }): Promise<EngineNow | { refused: CallErrorCode; detail?: string } | null>;
+  /** Automatic goes out on the simple engine instead of the live one. */
+  simpleInstead?(why: CallLiveMissing, detail?: string): void;
   /**
    * On OpenClaw: which conversation `sessionKey` stands for now. Another answer
    * after a reset, which keeps the session's id, so its `lifecycleRevision` is
@@ -156,6 +175,8 @@ function defaultEngine(id: CallEngineId, { gateway, voice, host }: EngineParts):
     newId: uuid,
   });
 }
+
+type Failure = { code: CallErrorCode; detail?: string };
 
 interface LiveCall {
   sessionKey: string;
@@ -379,7 +400,7 @@ export function useCall(options: UseCallOptions): CallControls {
       return true;
     });
     if (letGo) call.cleanups.push(letGo);
-    const asked = host.engineNow?.(call.sessionKey).catch(() => null) ?? null;
+    const asked = host.engineNow?.(call.sessionKey, { engine: engineId, signal: call.abort.signal }).catch(() => null) ?? null;
     const conversationNow = async () => host.conversationNow?.(call.sessionKey).catch(() => null);
     /** The conversation the call is in. Nobody waits for it but a turn that goes out after the hang-up. */
     let conversation = conversationNow();
@@ -414,80 +435,124 @@ export function useCall(options: UseCallOptions): CallControls {
         call.engineId = now.engine;
         setEngine(now.engine);
       }
-      try {
-        const socket = host.socket();
-        if (socket) {
-          const onLost = () => stopIf({ code: "network", detail: "gateway" });
-          if (socket.readyState !== WebSocket.OPEN) { onLost(); return; }
-          socket.addEventListener("close", onLost);
-          call.cleanups.push(() => socket.removeEventListener("close", onLost));
-        }
-        const gateway = socket ? gatewayFromSocket(socket, (method, params) => host.request(method, params)) : null;
-        const cleared = clearedRef.current.get(call.sessionKey);
-        let untold = rangAbout;
-        const built = (createEngine ?? defaultEngine)(call.engineId, {
-          gateway,
-          voice: now?.voice ?? voice,
-          host: {
-            ...host,
-            sendTurn: async (turn) => {
-              // Hung up, and only now sent: not into the conversation that came after this one,
-              // nor when the box never said which one this is.
-              const gone = () => !now || clearedRef.current.get(call.sessionKey) !== cleared;
-              if (!mine()) {
-                // The gateway cannot be told "only if it was not reset": it is asked right before.
-                const [then, today] = gone() ? [null, null] : await Promise.all([conversation, conversationNow()]);
-                if (then === null || then !== today || gone()) throw new HarnessError("cleared", "The call's conversation is gone.");
-              }
-              const first = untold ? { rangAbout: untold } : {};
-              untold = undefined;
-              const live = mine();
-              return host.sendTurn({ ...turn, clears: now?.clears, ...first }).then((taken) => {
-                // In the call it follows its conversation, as typing does: also into the one this turn began.
-                if (live) conversation = conversationNow();
-                return taken;
-              }, (err: unknown) => {
-                // Not told after all: the next turn says it.
-                untold ??= first.rangAbout;
-                // Another window or device cleared the conversation: THIS call is over, not one placed since.
-                if (err instanceof HarnessError && err.code === "cleared") stopIf({ reason: "hangup", cleared: true });
-                const limit = userChatLimitSentence(err instanceof Error ? err.message : "");
-                if (limit) stopIf({ code: "chat_limit", detail: limit });
-                throw err;
-              });
-            },
-          },
-        });
-        call.engine = built;
-        setFullDuplex(built.fullDuplex);
-        built.setMuted(call.muted);
-        call.tones.hush();
-        await built.start({
-          sessionKey: call.sessionKey,
-          mic,
-          output,
-          signal: call.abort.signal,
-          opening: rangAbout,
-          openingInChat: host.isMain?.(call.sessionKey),
-          on: (event) => {
-            // The engine says "listening" a moment before `start` resolves;
-            // the phases leave `connecting` through `ready` alone.
-            if (mine() && event.t === "state" && !call.connected) {
-              call.connected = true;
-              clearTimeout(connectTimer);
-              dispatch({ type: "ready" });
-            }
-            on(event);
-          },
-        });
-        if (mine() && !call.connected) {
+      if (call.engineId === "simple" && now?.missing) host.simpleInstead?.(now.missing);
+
+      /**
+       * One try at the engine. Null once it listens, or once the call is over;
+       * a failure that may pass comes back instead of ending the call when
+       * `again`, with everything the try had opened closed.
+       */
+      const connect = (again: boolean) => new Promise<Failure | null>((resolve) => {
+        const line = new AbortController();
+        let engine: CallEngine | null = null;
+        let given = false;
+        let offLost = () => {};
+        let giveUp: ReturnType<typeof setTimeout> | undefined;
+        const over = () => { clearTimeout(giveUp); offLost(); line.abort(); resolve(null); };
+        call.abort.signal.addEventListener("abort", over, { once: true });
+        const failed = (how: Failure) => {
+          if (given || !mine()) return;
+          if (!again || call.connected || !liveMayRecover(how)) { finish(how); return; }
+          given = true;
+          call.abort.signal.removeEventListener("abort", over);
+          void engine?.stop("error").catch(() => {});
+          output.srcObject = null;
+          resolve(how);
+          over();
+        };
+        const ready = () => {
+          if (given || !mine() || call.connected) return;
           call.connected = true;
           clearTimeout(connectTimer);
+          clearTimeout(giveUp);
           dispatch({ type: "ready" });
+          resolve(null);
+        };
+        void (async () => {
+          const socket = host.socket();
+          if (socket) {
+            const onLost = () => failed({ code: "network", detail: "gateway" });
+            if (socket.readyState !== WebSocket.OPEN) { onLost(); return; }
+            socket.addEventListener("close", onLost);
+            offLost = () => socket.removeEventListener("close", onLost);
+          }
+          if (again && now?.automatic?.simple) {
+            const left = Math.max(CALL_LIVE_GIVE_UP_MS - (Date.now() - startedAt), CALL_LIVE_LEAST_MS);
+            giveUp = setTimeout(() => failed({ code: "network", detail: "timeout" }), left);
+          }
+          const gateway = socket ? gatewayFromSocket(socket, (method, params) => host.request(method, params)) : null;
+          const cleared = clearedRef.current.get(call.sessionKey);
+          let untold = rangAbout;
+          engine = (createEngine ?? defaultEngine)(call.engineId, {
+            gateway,
+            voice: now?.voice ?? voice,
+            host: {
+              ...host,
+              sendTurn: async (turn) => {
+                // Hung up, and only now sent: not into the conversation that came after this one,
+                // nor when the box never said which one this is.
+                const gone = () => !now || clearedRef.current.get(call.sessionKey) !== cleared;
+                if (!mine()) {
+                  // The gateway cannot be told "only if it was not reset": it is asked right before.
+                  const [then, today] = gone() ? [null, null] : await Promise.all([conversation, conversationNow()]);
+                  // Null on OpenClaw, neither this nor `clears` on Hermes: nobody said which conversation it was.
+                  if (then === null || then !== today || (then === undefined && now?.clears === undefined) || gone()) throw new HarnessError("cleared", "The call's conversation is gone.");
+                }
+                const first = untold ? { rangAbout: untold } : {};
+                untold = undefined;
+                const live = mine();
+                return host.sendTurn({ ...turn, clears: now?.clears, ...first }).then((taken) => {
+                  // In the call it follows its conversation, as typing does: also into the one this turn began.
+                  if (live) conversation = conversationNow();
+                  return taken;
+                }, (err: unknown) => {
+                  // Not told after all: the next turn says it.
+                  untold ??= first.rangAbout;
+                  // Another window or device cleared the conversation: THIS call is over, not one placed since.
+                  if (err instanceof HarnessError && err.code === "cleared") stopIf({ reason: "hangup", cleared: true });
+                  const limit = userChatLimitSentence(err instanceof Error ? err.message : "");
+                  if (limit) stopIf({ code: "chat_limit", detail: limit });
+                  throw err;
+                });
+              },
+            },
+          });
+          call.engine = engine;
+          setFullDuplex(engine.fullDuplex);
+          engine.setMuted(call.muted);
+          call.tones.hush();
+          await engine.start({
+            sessionKey: call.sessionKey,
+            mic,
+            output,
+            signal: line.signal,
+            opening: rangAbout,
+            openingInChat: host.isMain?.(call.sessionKey),
+            on: (event) => {
+              if (given) return;
+              // The engine says "listening" a moment before `start` resolves;
+              // the phases leave `connecting` through `ready` alone.
+              if (event.t === "state") ready();
+              if (event.t === "error" && !call.connected) failed({ code: event.code, detail: event.detail });
+              else on(event);
+            },
+          });
+          ready();
+        })().catch((err: unknown) => failed(err instanceof CallError ? { code: err.code, detail: err.detail } : { code: "network" }));
+      });
+
+      for (;;) {
+        const failure = await connect(Boolean(now?.automatic) && call.engineId === "openclaw-live");
+        if (!failure || !mine()) return;
+        if (Date.now() - startedAt + CALL_LIVE_AGAIN_EVERY_MS <= CALL_LIVE_AGAIN_MS) {
+          await new Promise((resolve) => { setTimeout(resolve, CALL_LIVE_AGAIN_EVERY_MS); });
+          if (!mine()) return;
+          continue;
         }
-      } catch (err) {
-        if (!mine()) return;
-        finish(err instanceof CallError ? { code: err.code, detail: err.detail } : { code: "network" });
+        if (!now?.automatic?.simple) { finish(failure); return; }
+        call.engineId = "simple";
+        setEngine("simple");
+        host.simpleInstead?.("connection", failure.detail);
       }
     })();
     // The microphone is already asked for: the sound holds nothing up.

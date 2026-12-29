@@ -12,7 +12,7 @@ const NO_STORE = { "Cache-Control": "no-store" };
 const WAIT_MS = 5_000;
 
 /**
- * GET /setup-api/call/clawbox-ai/state?call=<id> → `{ live }`: what is left of
+ * GET /setup-api/call/clawbox-ai/state?callId=<id> → `{ live }`: what is left of
  * the plan's live minutes and of the call that is up, by the service's own
  * count; null while the service does not say, and `locked` under local-only. A page in a call asks every
  * fifteen seconds, and that is also how the box knows the page is still there.
@@ -25,7 +25,7 @@ export async function GET(request: Request) {
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "Calls only work from this ClawBox's own pages.", code: "cross_origin" }, { status: 403, headers: NO_STORE });
   }
-  const call = new URL(request.url).searchParams.get("call");
+  const call = new URL(request.url).searchParams.get("callId");
   if (call !== null && !isClawboxAiCallId(call)) {
     return NextResponse.json({ error: "Invalid call.", code: "bad_request" }, { status: 400, headers: NO_STORE });
   }

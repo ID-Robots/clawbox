@@ -49,7 +49,7 @@ const start = async (body = OFFER, extra: Record<string, string> = {}, signal?: 
 const end = async (id: unknown, extra: Record<string, string> = {}) =>
   heard(await endRoute(new Request(url("end"), { method: "POST", headers: headers({ "content-type": "application/json", ...extra }), body: JSON.stringify({ id }) })));
 const state = async (call?: string, extra: Record<string, string> = {}) =>
-  heard(await stateRoute(new Request(url(`state${call ? `?call=${call}` : ""}`), { headers: { host: "box.example", ...extra } })));
+  heard(await stateRoute(new Request(url(`state${call ? `?callId=${call}` : ""}`), { headers: { host: "box.example", ...extra } })));
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 /** What the service does arrives there, and no answer comes back, until the returned function is called. */
 const loseAnswers = () => {

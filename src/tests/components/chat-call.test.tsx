@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CallCard from "@/components/CallCard";
 import CallSettings from "@/components/CallSettings";
+import accessLog from "../../../scripts/access-log.js";
 import { CallButton, mayCallFrom, placeEndedCalls, useChatCall, type ChatCallOptions } from "@/components/ChatCall";
 import type { CallControls } from "@/hooks/useCall";
 import { IDLE_CALL } from "@/lib/call/call-state";
@@ -288,6 +289,22 @@ describe.each([["phone", true], ["desktop", false]])("a live call through ClawBo
     await waitFor(() => expect(screen.getByTestId("chat-call").title).toBe("Call Nova · 11 min left"));
   });
 
+  // TASK-4079 waits for ChatGPT only where the other choice is a simple call.
+  it("is placed at once on Automatic, also while the ChatGPT check failed for a reason that may pass, and its id stays out of the log", async () => {
+    readiness = { ...LIVE, liveMissing: "gateway_unreachable" };
+    mountChat();
+    const button = await screen.findByTestId("chat-call");
+    doFetch.mockClear();
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.getByTestId("call-status").textContent).toBe("Say hello"), { timeout: 900 });
+    const asked = doFetch.mock.calls.map(([url]) => String(url));
+    expect(asked.filter((url) => url.includes("/call/readiness?"))).toHaveLength(1);
+    expect(asked.filter((url) => url.endsWith("/call/readiness"))).toEqual([]);
+    const state = asked.find((url) => url.includes("/clawbox-ai/state"));
+    expect(state).toContain("lc_1");
+    expect(accessLog.sanitizePath(state)).not.toContain("lc_1");
+  });
+
   it("says so in the last minute", async () => {
     secondsLeft = 59;
     const chat = mountChat();
@@ -569,6 +586,120 @@ describe("a call engine chosen on a page this one has not heard from", () => {
     fireEvent.click(screen.getByTestId("chat-call"));
     await waitFor(() => expect(document.body.textContent).toContain("Calls need ChatGPT sign-in"));
     expect(mics.flatMap((mic) => mic.tracks).every((track) => track.readyState === "ended")).toBe(true);
+  });
+});
+
+// TASK-4079.
+describe("on Automatic, a live check that said no at the press", () => {
+  const SIMPLE = { engine: "simple" as const, available: { "openclaw-live": false, simple: true } };
+  const reads = () => doFetch.mock.calls.filter(([url, init]) => String(url).includes("/call/readiness?") && !init?.method).length;
+  const told = () => doFetch.mock.calls.filter(([url, init]) => String(url).endsWith("/call/readiness") && init?.method === "POST").map(([, init]) => JSON.parse(String(init.body)));
+  const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const status = () => screen.getByTestId("call-status").textContent;
+  /** The box's answer at the press, on a page whose button says Simple. */
+  async function press(answer: Partial<CallReadiness> | null, button: Partial<CallReadiness> = SIMPLE) {
+    vi.useFakeTimers();
+    readiness = button;
+    const chat = mountChat();
+    await pass(0);
+    readiness = answer;
+    doFetch.mockClear();
+    fireEvent.click(screen.getByTestId("chat-call"));
+    await pass(0);
+    return chat;
+  }
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each(["gateway_unreachable", "gateway_unavailable", "sign_in_loading", "gateway_pending"] as const)("(%s) is asked again, and the live call is used when it recovers", async (liveMissing) => {
+    const chat = await press({ ...SIMPLE, liveMissing, ...(liveMissing === "gateway_pending" ? { engine: null, pending: true } : {}) });
+    expect(screen.getByTestId("call-card").dataset.phase).toBe("connecting");
+    readiness = {};
+    await pass(1_000);
+    expect(status()).toBe("Say hello");
+    expect(chat.gateway.of("talk.client.create")).toHaveLength(1);
+    expect(told()).toEqual([]);
+  });
+
+  it("that never recovers is a simple call within ten seconds, with one line for the log", async () => {
+    const chat = await press({ ...SIMPLE, liveMissing: "gateway_unreachable" });
+    await pass(8_000);
+    expect(screen.getByTestId("call-card").dataset.phase).toBe("connecting");
+    await pass(2_000);
+    expect(status()).toBe("Listening");
+    expect(chat.gateway.of("talk.client.create")).toHaveLength(0);
+    expect(told()).toEqual([{ why: "gateway_unreachable" }]);
+  });
+
+  it.each<[string, Partial<CallReadiness>, unknown[]]>([
+    ["no ChatGPT sign-in", { liveMissing: "no_chatgpt" }, [{ why: "no_chatgpt" }]],
+    ["a check the gateway refuses", { liveMissing: "gateway_refused" }, [{ why: "gateway_refused" }]],
+    ["the local-only lock", { liveMissing: "cloud_ai_locked" }, [{ why: "cloud_ai_locked" }]],
+    ["Hermes", { liveSupported: false }, []],
+    ["Simple chosen by name", { preference: "simple" }, []],
+  ])("for good (%s) is asked once and the simple call starts at once", async (_why, answer, lines) => {
+    await press({ ...SIMPLE, ...answer });
+    expect(status()).toBe("Listening");
+    expect(reads()).toBe(1);
+    expect(told()).toEqual(lines);
+  });
+
+  it("at the caller's chat limit is not waited for: the call is refused at once, in the limit's words", async () => {
+    const limit = "You have reached your chat limit on this ClawBox: 2 messages a minute. Try again in 42 seconds.";
+    await press({ ...SIMPLE, liveMissing: "gateway_unreachable", limit });
+    expect(reads()).toBe(1);
+    expect(document.body.textContent).toContain(limit);
+    expect(mics.flatMap((mic) => mic.tracks).every((track) => track.readyState === "ended")).toBe(true);
+    expect(told()).toEqual([]);
+  });
+
+  it("is asked again on a box without a simple engine too, and the call is refused only when it never recovers", async () => {
+    const none = { engine: null, reason: "no_engine" as const, available: { "openclaw-live": false, simple: false }, liveMissing: "gateway_unreachable" as const };
+    const chat = await press(none, {});
+    expect(screen.getByTestId("call-card").dataset.phase).toBe("connecting");
+    readiness = {};
+    await pass(1_000);
+    expect(status()).toBe("Say hello");
+    expect(chat.gateway.of("talk.client.create")).toHaveLength(1);
+    cleanup();
+    await press(none, {});
+    await pass(10_000);
+    expect(screen.getByTestId("call-card").dataset.phase).toBe("error");
+    expect(told()).toEqual([]);
+  });
+
+  it("that the box did not answer at all goes by what the button knew: asked again, then live", async () => {
+    await press(null, { ...SIMPLE, liveMissing: "no_chatgpt" });
+    expect(status()).toBe("Listening");
+    expect(told()).toEqual([{ why: "no_answer" }]);
+    cleanup();
+    const chat = await press(null, { ...SIMPLE, liveMissing: "gateway_unreachable" });
+    expect(screen.getByTestId("call-card").dataset.phase).toBe("connecting");
+    readiness = {};
+    await pass(1_000);
+    expect(status()).toBe("Say hello");
+    expect(chat.gateway.of("talk.client.create")).toHaveLength(1);
+  });
+
+  it("without an answer, a live call that does not connect still becomes a simple one", async () => {
+    const base = doFetch.getMockImplementation()!;
+    doFetch.mockImplementation(async (url: URL | string, init?: RequestInit) => (String(url).includes("/realtime/calls") ? new Response("", { status: 502 }) : base(url, init)));
+    await press(null, {});
+    await pass(10_000);
+    expect(status()).toBe("Listening");
+    expect(told()).toEqual([{ why: "connection", detail: "offer 502" }]);
+  });
+
+  it("hung up while it is asked again: nothing more is asked, and no call comes after", async () => {
+    const chat = await press({ ...SIMPLE, liveMissing: "gateway_unreachable" });
+    fireEvent.click(screen.getByTestId("call-end"));
+    expect(mics.flatMap((mic) => mic.tracks).every((track) => track.readyState === "ended")).toBe(true);
+    readiness = {};
+    await pass(15_000);
+    expect(reads()).toBe(1);
+    expect(mics).toHaveLength(1);
+    expect(chat.gateway.of("talk.client.create")).toHaveLength(0);
+    expect(screen.queryByTestId("call-card")).toBeNull();
+    expect(told()).toEqual([]);
   });
 });
 
