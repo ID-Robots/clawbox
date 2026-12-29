@@ -340,6 +340,8 @@ describe("a detected step judges the run's own change (TASK-3760)", () => {
     fs.writeFileSync(gpg, [
       "#!/bin/sh",
       `case "$*" in *--verify*) touch "${path.join(home, "gpg-ran")}"; exit 1;; esac`,
+      // Git fails the commit when its signer ends before it has read the text to sign.
+      "cat >/dev/null",
       "echo '[GNUPG:] SIG_CREATED D 1 8 00 1 X' >&2",
       "printf -- '-----BEGIN PGP SIGNATURE-----\\n\\nx\\n-----END PGP SIGNATURE-----\\n'",
     ].join("\n"), { mode: 0o755 });

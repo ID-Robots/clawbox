@@ -158,11 +158,13 @@ function newDecisionId(taken: ReadonlySet<string>): string {
  * key with a DIFFERENT reason means the wait changed (a review loop that ended
  * green after it had stalled): the old entry is superseded and a new one
  * opened. A new entry is announced once (coding-decision-notify.ts).
+ * `replace`: this one says more than the open one of the same wait, so it takes
+ * its place, in one write: a write that fails leaves the open one as it was.
  *
  * Null when the input is not an entry or the store could not be written.
  * Never throws.
  */
-export function openDecision(input: OpenDecisionInput): DecisionEntry | null {
+export function openDecision(input: OpenDecisionInput, replace = false): DecisionEntry | null {
   try {
     const fields = normalizeOpenDecision(input);
     if (!fields) {
@@ -173,7 +175,7 @@ export function openDecision(input: OpenDecisionInput): DecisionEntry | null {
     const tapSecret = newDecisionTapSecret();
     const result = mutate((list) => {
       const open = list.find((e) => e.status === "open" && e.key === fields.key);
-      if (open && open.reason === fields.reason) return { changed: false, value: { entry: clone(open), created: false, replaced: null as DecisionEntry | null } };
+      if (open && open.reason === fields.reason && !replace) return { changed: false, value: { entry: clone(open), created: false, replaced: null as DecisionEntry | null } };
       const now = Date.now();
       let replaced: DecisionEntry | null = null;
       if (open) {
@@ -342,7 +344,7 @@ export async function answerDecision(
  * `runId`, `teamId`, `key`; `reasons` narrows further. Answers what it
  * closed. Never throws.
  */
-export function supersedeDecisions(match: { runId?: string; teamId?: string; key?: string; reasons?: readonly string[] }): DecisionEntry[] {
+export function supersedeDecisions(match: { runId?: string; teamId?: string; key?: string; reasons?: readonly string[]; keepAlert?: boolean }): DecisionEntry[] {
   if (!match || (!match.runId && !match.teamId && !match.key)) return [];
   try {
     const closed = mutate((list) => {
@@ -361,6 +363,8 @@ export function supersedeDecisions(match: { runId?: string; teamId?: string; key
         if (match.teamId && e.teamId !== match.teamId) continue;
         if (match.key && e.key !== match.key) continue;
         if (match.reasons && !match.reasons.includes(e.reason)) continue;
+        // The alert after several rounds of the assistant's help, while it helps on (coding-decision-state.ts withHelp).
+        if (match.keepAlert && e.params.help) continue;
         if (inFlight) {
           e.closedReason = "superseded";
           marked = true;

@@ -1,0 +1,475 @@
+import { isSentinel } from "@/lib/chat-sentinels";
+import { speechTextFor } from "@/lib/speech-text";
+import {
+  CallError,
+  CLAWBOX_AI_CALL_GONE_MS,
+  CLAWBOX_AI_CALL_PATH,
+  CLAWBOX_AI_CALL_POLL_MS,
+  type CallEngine,
+  type CallErrorCode,
+  type CallEvent,
+  type CallStartOptions,
+} from "./engine";
+import { asksToEndCall, speaksOfEndingCall } from "./end-request";
+import { LIVE_LEVEL_POLL_MS, LIVE_SPEAKING_HOLD_MS, LIVE_SPEAKING_LEVEL, voiceFinished } from "./engine-openclaw-live";
+import { askAssistant, withDeadline, type SimpleCallOptions } from "./engine-simple";
+import type { ClawboxAiLive } from "./pick";
+
+/**
+ * GPT-Live on the box's ClawBox AI plan. The sound runs between the browser and
+ * the provider over WebRTC, as in `openclaw-live`; the session is opened, timed
+ * and closed by the service, which the box asks for it (`clawbox-ai-live.ts`).
+ *
+ * The provider only talks. What needs the assistant arrives as a client
+ * delegation, which names no task: the request is made here of what was said,
+ * goes to THIS box's assistant as an ordinary turn of the call's own chat, on
+ * OpenClaw and Hermes alike, and its answer goes back to be spoken.
+ */
+
+/** A turn that takes longer is still answered in the chat. */
+export const DELEGATION_ANSWER_MAX_MS = 5 * 60_000;
+/** The words a delegation is about can arrive after it: wait until they have stopped coming, but not for ever. */
+const WORDS_QUIET_MS = 500;
+const WORDS_MIN_MS = 300;
+const WORDS_MAX_MS = 3_000;
+/** Words from before this are not what a delegation is about: its own are still to come. */
+const WORDS_RECENT_MS = 3_000;
+/** Silence this long, by the provider's own clock, ends a stretch of speech, unless it falls inside a sentence nobody else spoke into. */
+const NEW_STRETCH_MS = 1_000;
+/** After a finished stretch, how long the voice has to hand over a wish to end the call. */
+const WISH_WAIT_MS = 1_500;
+const SENTENCE_END = /[.!?…。！？]\s*$/;
+/** A short answer ("yes", "the second one") means nothing without what it answers. */
+const NEEDS_CONTEXT_CHARS = 40;
+const CONTEXT_CHARS = 240;
+/** The provider takes 500 tokens in one append; these are counted on the high side. */
+const APPEND_MAX_TOKENS = 440;
+const ICE_WAIT_MS = 2_000;
+const STATE_TIMEOUT_MS = 10_000;
+/** The end is said again this often by a page that cannot reach its box. */
+const END_RETRY_MS = [1_000, 3_000, 9_000, 27_000];
+/** The last count is up to a question old: this near to nothing left, that is why the call was closed. */
+const RAN_OUT_SECONDS = 20;
+
+/** For the voice to put into the caller's language, not to read out. */
+const NOT_HEARD = "The request was not understood. Ask the user to say it again.";
+const NO_ANSWER = "The assistant has not answered yet. Tell the user that its answer will be in the chat.";
+const FAILED = "The assistant could not take this request. Tell the user that it did not work and that they can try again.";
+/** The owner answered a ring: asked what it was about, the voice otherwise says at times that it never called. */
+const rangNote = (about: string) => `You rang the user a moment ago and they have just answered. You rang to tell them: ${JSON.stringify(about)}. Asked why you called, say that.`;
+const REST_IN_CHAT = " (The rest of the answer is in the chat.)";
+
+export interface ClawboxAiLiveOptions extends Pick<SimpleCallOptions, "sendTurn" | "gateway" | "onTurnSettled" | "newId"> {
+  /** Test seams. */
+  createPeer?: () => RTCPeerConnection;
+  fetch?: typeof fetch;
+}
+
+/** One stretch of speech by one side. */
+interface Run {
+  role: "user" | "assistant";
+  text: string;
+  at: number;
+  endMs: number;
+  /** How much of `text` has already gone out with a request. */
+  sent: number;
+  /** What the voice had said, and no request had carried yet, when the words after `sent` began. */
+  answers: string;
+}
+
+/** What of a stretch has not gone out yet. */
+const tidy = (run?: Run): string => run?.text.slice(run.sent).replace(/\s+/g, " ").trim() ?? "";
+const record = (value: unknown): Record<string, unknown> =>
+  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
+
+/** As much of an answer as one append holds, up to the end of a sentence. */
+export function fitAppend(text: string): string {
+  let tokens = 0;
+  let end = 0;
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    tokens += code < 0x80 ? 0.44 : code < 0x2000 ? 0.65 : 1.5;
+    if (tokens > APPEND_MAX_TOKENS) break;
+    end += char.length;
+  }
+  if (end >= text.length) return text;
+  const head = text.slice(0, end);
+  const stop = Math.max(...[". ", "! ", "? ", "。", "！", "？", "\n"].map((mark) => head.lastIndexOf(mark)));
+  return `${(stop > end * 0.5 ? head.slice(0, stop + 1) : head).trim()}${REST_IN_CHAT}`;
+}
+
+export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEngine {
+  const doFetch = options.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
+  const createPeer = options.createPeer ?? (() => new RTCPeerConnection());
+
+  let call: CallStartOptions | null = null;
+  let stopped = false;
+  /** The conversation went with the call: what was asked in it goes too. */
+  let cleared = false;
+  let stopping: Promise<void> | null = null;
+  let callId: string | null = null;
+  let peer: RTCPeerConnection | null = null;
+  let channel: RTCDataChannel | null = null;
+  let levelTimer: ReturnType<typeof setInterval> | null = null;
+  let stateTimer: ReturnType<typeof setInterval> | null = null;
+  let refuseLine: ((error: CallError) => void) | null = null;
+  let closed = false;
+  let left: { seconds: number; at: number } | null = null;
+
+  const runs: Run[] = [];
+  let ownerHeardAt = 0;
+  /** The last words went to the assistant without a delegation; one that comes for them after all finds none. */
+  let wishTaken = false;
+  /** Runs out when the owner has said nothing more: the provider sends pieces and never says which one is the last. */
+  let finishedTimer: ReturnType<typeof setTimeout> | null = null;
+  /** One turn per delegation, however often it is announced, and one at a time. */
+  const taken = new Set<string>();
+  let turns: Promise<void> = Promise.resolve();
+  /** Each takes its own words as it is announced, however long the turn before it runs. */
+  let words: Promise<string | null> = Promise.resolve("");
+  let waiting = 0;
+
+  let live = false;
+  let speaking = false;
+  let loudness = 0;
+  let shown: "listening" | "speaking" | "working" | null = null;
+
+  const emit = (event: CallEvent) => { if (!stopped) call?.on(event); };
+  const show = () => {
+    if (!live) return;
+    const next = speaking ? "speaking" : waiting > 0 ? "working" : "listening";
+    if (next === shown) return;
+    shown = next;
+    emit({ t: "state", s: next });
+  };
+  const fail = (code: CallErrorCode, detail?: string) => emit({ t: "error", code, ...(detail ? { detail } : {}) });
+
+  const closedByProvider = () => {
+    if (closed) return;
+    closed = true;
+    if (!live) {
+      refuseLine?.(new CallError("network", "session.closed"));
+      return;
+    }
+    if (left && left.seconds - (Date.now() - left.at) / 1000 <= RAN_OUT_SECONDS) fail("limit_reached");
+    else emit({ t: "closed" });
+  };
+
+  /* ── What is said ──────────────────────────────────────────────────── */
+
+  /** Both sides can speak at once, so a piece belongs to its own side's last stretch unless that has long ended. */
+  const hear = (role: Run["role"], event: Record<string, unknown>) => {
+    const text = typeof event.delta === "string" ? event.delta : "";
+    if (!text) return;
+    const startMs = typeof event.start_ms === "number" ? event.start_ms : 0;
+    const endMs = typeof event.end_ms === "number" ? event.end_ms : startMs;
+    if (role === "user") ownerHeardAt = Date.now();
+    const last = runs.findLast((run) => run.role === role);
+    const answers = tidy(runs.findLast((run) => run.role !== role && run.sent < run.text.length));
+    if (last && (startMs - last.endMs < NEW_STRETCH_MS || (last === runs.at(-1) && !SENTENCE_END.test(last.text)))) {
+      if (last.sent === last.text.length) last.answers = answers;
+      last.text += text;
+      last.endMs = endMs;
+    } else runs.push({ role, text, at: Date.now(), endMs, sent: 0, answers });
+    emit({ t: "transcript", role, text, final: false });
+    if (role !== "user") return;
+    wishTaken = false;
+    if (finishedTimer) clearTimeout(finishedTimer);
+    finishedTimer = setTimeout(() => {
+      ownerFinished(runs.findLast((run) => run.role === "user")?.text ?? "");
+      if (!stopped) finishedTimer = setTimeout(takeWish, WISH_WAIT_MS);
+    }, NEW_STRETCH_MS);
+  };
+
+  /** The shell listens for the request to end the call in what is finished. */
+  const ownerFinished = (text: string) => emit({ t: "transcript", role: "user", text: text.trim(), final: true });
+
+  /**
+   * What the owner has said since the last request; behind a short one, as a
+   * quote, what the voice had said to them. Null when it was the wish to end
+   * the call: that is the shell's, and no turn for the assistant.
+   */
+  const takeRequest = (): string | null => {
+    const said = runs.filter((run) => run.role === "user" && tidy(run));
+    const owner = said.map(tidy).join(" ");
+    const before = owner.length > NEEDS_CONTEXT_CHARS ? "" : said.at(-1)?.answers;
+    // What the voice said stays for the next short answer when this request does not carry it.
+    for (const run of runs) if (run.role === "user" || before) run.sent = run.text.length;
+    if (asksToEndCall(owner)) { ownerFinished(owner); return null; }
+    if (!before) return owner;
+    return `> ${before.length > CONTEXT_CHARS ? `…${before.slice(-CONTEXT_CHARS).trimStart()}` : before}\n\n${owner}`;
+  };
+
+  const request = async (announcedAt: number): Promise<string | null> => {
+    const from = Date.now();
+    const unsent = () => runs.some((run) => run.role === "user" && run.text.slice(run.sent).trim());
+    for (;;) {
+      const now = Date.now();
+      if (stopped || now - from >= WORDS_MAX_MS) break;
+      if (now - from >= WORDS_MIN_MS && now - ownerHeardAt >= WORDS_QUIET_MS && announcedAt - ownerHeardAt < WORDS_RECENT_MS && unsent()) break;
+      await sleep(100);
+    }
+    return takeRequest();
+  };
+
+  const append = (type: "commentary" | "thinking", delegationId: string | null, content: string) => {
+    if (stopped) return;
+    try {
+      channel?.send(JSON.stringify({ type: `session.${type}.append`, event_id: options.newId(), delegation_id: delegationId, content }));
+    } catch { /* the line has just gone: its own event says so, and an answer is in the chat */ }
+  };
+  const say = (delegationId: string | null, content: string) => { if (delegationId) append("commentary", delegationId, content); };
+
+  const answer = async (delegationId: string | null, asked: string | null) => {
+    // A wish nobody handed over is about this call alone: over, there is nothing left to end, and the owner may be in the next one.
+    if (!call || cleared || asked === null || (stopped && !delegationId)) return;
+    // Also for an owner who has hung up since: the voice has already said that it
+    // is being done. Nobody waits then, and the answer is in the chat.
+    if (!asked) { say(delegationId, wishTaken ? NO_ANSWER : NOT_HEARD); return; }
+    try {
+      const reply = await askAssistant(options, call.sessionKey, asked, call.signal, DELEGATION_ANSWER_MAX_MS);
+      const spoken = isSentinel(reply) ? "" : speechTextFor(reply, Infinity);
+      say(delegationId, spoken ? fitAppend(spoken) : NO_ANSWER);
+    } catch {
+      say(delegationId, FAILED);
+    }
+  };
+
+  const delegate = (delegation: Record<string, unknown>) => {
+    const { id, target } = delegation;
+    if (target !== "client" || typeof id !== "string" || !id || taken.has(id)) return;
+    taken.add(id);
+    const announcedAt = Date.now();
+    queue(id, () => request(announcedAt));
+  };
+
+  const queue = (id: string | null, take: () => string | null | Promise<string | null>) => {
+    waiting++;
+    show();
+    const asked = (words = words.then(take));
+    turns = turns.then(async () => answer(id, await asked)).finally(() => { waiting--; show(); });
+  };
+
+  /**
+   * The voice can say "ending the call now" by itself and hand nothing over, and
+   * the microphone would stay on. The assistant is asked then all the same.
+   */
+  const takeWish = () => {
+    const last = runs.findLast((run) => run.role === "user");
+    if (!last || !speaksOfEndingCall(last.text.slice(last.sent))) return;
+    wishTaken = true;
+    queue(null, takeRequest);
+  };
+
+  const onChannelMessage = (raw: unknown) => {
+    let event: Record<string, unknown>;
+    try { event = record(JSON.parse(String(raw))); } catch { return; }
+    switch (event.type) {
+      case "session.input_transcript.delta": hear("user", event); return;
+      case "session.output_transcript.delta": hear("assistant", event); return;
+      case "session.delegation.created": delegate(record(event.delegation)); return;
+      case "session.closed": closedByProvider(); return;
+      // Said of a session that never began it is the end; of a running one it is about one command.
+      case "error": if (!live) refuseLine?.(new CallError("network", "error")); return;
+      default: return;
+    }
+  };
+
+  /* ── The line ──────────────────────────────────────────────────────── */
+
+  const watchLevel = (pc: RTCPeerConnection) => {
+    let quietSince: number | null = null;
+    let reading = false;
+    levelTimer = setInterval(() => {
+      if (reading) return;
+      reading = true;
+      void pc.getStats().then((stats) => {
+        if (peer !== pc) return;
+        let level = 0;
+        stats.forEach((entry: { type?: string; kind?: string; audioLevel?: number }) => {
+          if (entry.type === "inbound-rtp" && entry.kind === "audio") level = Math.max(level, entry.audioLevel ?? 0);
+        });
+        loudness = level;
+        const now = Date.now();
+        if (level > LIVE_SPEAKING_LEVEL) {
+          quietSince = null;
+          speaking = true;
+        } else if (speaking) {
+          quietSince ??= now;
+          if (now - quietSince >= LIVE_SPEAKING_HOLD_MS) { speaking = false; quietSince = null; }
+        }
+        show();
+      }).catch(() => { /* a peer that is closing has no stats */ }).finally(() => { reading = false; });
+    }, LIVE_LEVEL_POLL_MS);
+  };
+
+  /** Asks the box what is left, which also tells it that this page is still in the call. */
+  const watchTime = (id: string, signal: AbortSignal) => {
+    let reachedAt = Date.now();
+    let running = false;
+    let asking = false;
+    const askState = async () => {
+      if (asking || stopped) return;
+      asking = true;
+      const limit = withDeadline(signal, STATE_TIMEOUT_MS);
+      try {
+        const res = await doFetch(`${CLAWBOX_AI_CALL_PATH}/state?callId=${encodeURIComponent(id)}`, { cache: "no-store", signal: limit.signal });
+        if (!res.ok) throw new Error(String(res.status));
+        const { live: state, locked } = (await res.json()) as { live?: ClawboxAiLive | null; locked?: boolean };
+        reachedAt = Date.now();
+        if (locked) { left = null; closedByProvider(); return; }
+        if (state?.call?.id === id) {
+          running = true;
+          left = state.call.capped ? null : { seconds: state.call.secondsLeft, at: reachedAt };
+          emit({ t: "left", seconds: state.call.secondsLeft });
+        } else if (state && running) closedByProvider(); // over at the service, which may name the next one already, and its goodbye was lost
+      } catch {
+        // Neither work nor the end of the call gets through without the box, and it ends the call by now.
+        if (Date.now() - reachedAt >= CLAWBOX_AI_CALL_GONE_MS) fail("network", "box");
+      } finally {
+        limit.done();
+        asking = false;
+      }
+    };
+    stateTimer = setInterval(() => void askState(), CLAWBOX_AI_CALL_POLL_MS);
+    void askState();
+  };
+
+  const releaseLine = () => {
+    if (levelTimer) clearInterval(levelTimer);
+    if (stateTimer) clearInterval(stateTimer);
+    if (finishedTimer) clearTimeout(finishedTimer);
+    levelTimer = stateTimer = finishedTimer = null;
+    const dc = channel;
+    const pc = peer;
+    channel = null;
+    peer = null;
+    if (dc) {
+      dc.onopen = null; dc.onmessage = null; dc.onclose = null;
+      try { dc.send(JSON.stringify({ type: "session.close" })); } catch { /* never opened, or closed already */ }
+      try { dc.close(); } catch { /* already closed */ }
+    }
+    if (pc) {
+      pc.ontrack = null;
+      pc.onconnectionstatechange = null;
+      try { pc.close(); } catch { /* already closed */ }
+    }
+  };
+
+  /** To the box, which sees it through. `keepalive`: it goes out from a page that is closing too. */
+  const tellEnd = async (id: string) => {
+    for (const pause of [...END_RETRY_MS, 0]) {
+      try {
+        const res = await doFetch(`${CLAWBOX_AI_CALL_PATH}/end`, {
+          method: "POST", keepalive: true, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }),
+        });
+        if (res.status < 500) return;
+      } catch { /* the box was not reached */ }
+      if (pause) await sleep(pause);
+    }
+  };
+
+  const assertRunning = () => {
+    if (stopped || call?.signal.aborted) throw new DOMException("The call was ended.", "AbortError");
+  };
+
+  const gathered = (pc: RTCPeerConnection) => new Promise<void>((resolve) => {
+    if (pc.iceGatheringState === "complete") { resolve(); return; }
+    const timer = setTimeout(resolve, ICE_WAIT_MS);
+    pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === "complete") { clearTimeout(timer); resolve(); } };
+  });
+
+  const open = async (): Promise<void> => {
+    if (!call) return;
+    const { mic, output, signal } = call;
+    const pc = createPeer();
+    peer = pc;
+    const opened = new Promise<void>((resolve, reject) => {
+      refuseLine = reject;
+      signal.addEventListener("abort", () => reject(new DOMException("The call was ended.", "AbortError")), { once: true });
+      pc.onconnectionstatechange = () => {
+        if (peer !== pc || pc.connectionState !== "failed") return;
+        if (live) fail("network", "peer");
+        else reject(new CallError("network", "peer"));
+      };
+      pc.ontrack = (event) => {
+        output.srcObject = event.streams[0] ?? new MediaStream([event.track]);
+        void output.play()?.catch?.(() => { /* the owner's press on Call allows sound; nothing else to do */ });
+      };
+      // Before the offer is made, so that the offer carries it.
+      const dc = pc.createDataChannel("oai-events");
+      channel = dc;
+      dc.onopen = () => resolve();
+      dc.onmessage = (message) => onChannelMessage(message.data);
+      dc.onclose = () => { if (channel === dc) closedByProvider(); };
+    });
+    // Awaited at the end; an early refusal below must not leave it unhandled.
+    opened.catch(() => {});
+    for (const track of mic.getAudioTracks()) pc.addTrack(track, mic);
+    await pc.setLocalDescription(await pc.createOffer());
+    await gathered(pc);
+    assertRunning();
+
+    // Sent once. Not tied to the call's signal either: hung up meanwhile, its
+    // answer still has to be read, or nobody here could end what it opened.
+    let res: Response;
+    let body: Record<string, unknown>;
+    try {
+      res = await doFetch(`${CLAWBOX_AI_CALL_PATH}/start`, {
+        method: "POST", headers: { "Content-Type": "application/sdp" }, body: pc.localDescription?.sdp,
+      });
+      body = record(await res.json().catch(() => null));
+    } catch {
+      throw new CallError("network", "start");
+    }
+    if (res.status !== 201 || typeof body.id !== "string" || typeof body.sdp !== "string") {
+      throw new CallError(startErrorCode(body.code), typeof body.detail === "string" ? body.detail : undefined);
+    }
+    if (stopped || signal.aborted) {
+      await tellEnd(body.id);
+      assertRunning();
+    }
+    callId = body.id;
+    watchTime(callId, signal);
+    await pc.setRemoteDescription({ type: "answer", sdp: body.sdp });
+    await opened;
+    assertRunning();
+    watchLevel(pc);
+  };
+
+  return {
+    id: "clawbox-ai-live",
+    fullDuplex: true,
+    async start(startOptions) {
+      call = startOptions;
+      await open();
+      live = true;
+      // Context, not given words: the voice mostly opens with it, in words of its own.
+      if (call.opening) append("thinking", null, fitAppend(rangNote(call.opening)));
+      show();
+      emit({ t: "greeting", spoken: false });
+    },
+    setMuted() { /* the shell switches the track off, and that is all the provider needs */ },
+    interrupt() { /* the provider hears the owner talk over it */ },
+    outputLevel: () => (speaking ? loudness : 0),
+    goodbye: () => voiceFinished(() => speaking, () => stopped),
+    heard: () => runs.map(({ role, text, at }) => ({ role, text: text.trim(), at })).filter((line) => line.text),
+    stop(reason) {
+      if (stopping) return stopping;
+      stopped = true;
+      cleared = reason === "cleared";
+      releaseLine();
+      stopping = callId ? tellEnd(callId) : Promise.resolve();
+      return stopping;
+    },
+  };
+}
+
+const START_CODES: readonly CallErrorCode[] = ["limit", "limit_reached", "chat_limit", "call_active", "clawai_sign_in", "email_unconfirmed", "try_later"];
+
+/** The box's own words for a refused start; its other codes are the page's own doing, or the owner's other choice. */
+function startErrorCode(code: unknown): CallErrorCode {
+  if (code === "engine_off" || code === "cloud_ai_locked" || code === "no_engine") return "no_engine";
+  return START_CODES.find((known) => known === code) ?? "try_later";
+}

@@ -10,10 +10,10 @@ import { failCodingStart } from "@/lib/coding-run-starts";
 import { findChatOrigin } from "@/lib/coding-agent-notify";
 import { chatOriginKey, withoutChatOrigin } from "@/lib/chat-tabs";
 import { pushPendingAction } from "@/lib/pending-actions";
-import { getTeam, listTeams, startTeam, waitForTeam } from "@/lib/coding-team";
+import { assistantAskedAboutTeam, getTeam, listTeams, startTeam, waitForTeam } from "@/lib/coding-team";
 import { givenWorkName } from "@/lib/coding-work-name";
 import { hasOwnerSession, hasPersonSession } from "@/lib/owner-session";
-import { isMcpRunBearer } from "@/lib/mcp-token";
+import { isMcpRunBearer, verifyAssistantMcpBearer } from "@/lib/mcp-token";
 import { requireSession } from "@/lib/route-auth";
 
 export const dynamic = "force-dynamic";
@@ -91,6 +91,8 @@ export async function GET(request: Request) {
   // The owner gate the run routes apply: the MCP bearer sees only the teams
   // it started. An owner's team, its goal and its log are the owner's.
   const owner = await hasPersonSession(request);
+  // The assistant itself, never a coding run's own token.
+  const assistant = verifyAssistantMcpBearer(request.headers.get("authorization"));
   const url = new URL(request.url);
   const id = url.searchParams.get("id");
   const slim = url.searchParams.get("slim") === "1";
@@ -101,7 +103,9 @@ export async function GET(request: Request) {
     const waitMs = Number.isFinite(waitRaw) ? Math.max(0, Math.min(waitRaw, MAX_WAIT_MS / 1000)) * 1000 : 0;
     const team = waitMs > 0 ? await waitForTeam(id, waitMs) : getTeam(id);
     if (!team) return NextResponse.json({ error: "There is no coding team with that id.", kind: "not_found" }, { status: 404 });
-    if (!owner && team.source === "owner") {
+    // …unless the assistant was asked to help it (TASK-4088).
+    const asked = assistant && assistantAskedAboutTeam(team);
+    if (!owner && !asked && team.source === "owner") {
       return NextResponse.json({ error: "That team was started by the owner; only the owner can read it.", kind: "owner_only" }, { status: 403 });
     }
     return NextResponse.json({ team: view(team) });

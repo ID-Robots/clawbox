@@ -187,8 +187,8 @@ describe("the offer that is refused", () => {
     await refused(offer({ drop: ["origin"], headers: { "sec-fetch-site": "cross-site" } }), 403, "cross_origin");
   });
 
-  it("while the owner has calls set to Simple, whatever the page still believes", async () => {
-    settings.mockResolvedValue({ preference: "simple", voice: "cove" });
+  it.each(["simple", "clawbox-ai-live"])("while the owner has calls set to %s, whatever the page still believes", async (preference) => {
+    settings.mockResolvedValue({ preference, voice: "cove" });
     await refused(offer(), 409, "engine_off");
     person.mockReturnValue(ALICE);
     await refused(offer(secretFor(ALICES)), 409, "engine_off");

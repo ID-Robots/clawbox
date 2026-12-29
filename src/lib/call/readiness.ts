@@ -10,6 +10,7 @@ import { readSttEndpoint } from "@/lib/stt-endpoint";
 import { localSttInstalled } from "@/lib/stt-local";
 import { probeBox } from "@/lib/voice-box";
 import { buildVoiceOutputStatus, DEFAULT_VOICE_STATE } from "@/lib/voice-output";
+import { readClawboxAiLive } from "./clawbox-ai-live";
 import { CALL_LIVE_MODEL, CALL_LIVE_PROVIDER } from "./engine";
 import { liveStateFromCatalog, pickCallEngine, type CallLiveMissing, type CallLiveState, type CallReadiness } from "./pick";
 import { readCallSettings } from "./settings";
@@ -33,6 +34,8 @@ const CATALOG_TIMEOUT_MS = 120_000;
 /** How long one request waits for the gateway before it answers `pending`. */
 export const CALL_READINESS_WAIT_MS = 4_000;
 const WARMING_RETRY_MS = 1_000;
+/** The longest an answer waits for the ClawBox AI service: only where it had live calls the last time, or nothing else could call. */
+export const CLAWBOX_AI_WAIT_MS = 1_000;
 const MAX_KEPT = 50;
 
 interface LiveFacts {
@@ -202,6 +205,8 @@ export async function readCallReadiness(
   const liveSupported = harness === "openclaw" && !openclawIsAbsent();
   // GPT-Live is a cloud model: under the local-only lock it is neither asked for nor offered.
   const locked = await isCloudAiLocked();
+  // Out at once, so that it is on its way while the box's own facts are read.
+  if (!locked) void readClawboxAiLive({ fresh }).catch(() => {});
   const [settings, canTranscribe, speaks, facts] = await Promise.all([
     readCallSettings(),
     (locked && harness === "openclaw" ? transcribesItself() : hasClawaiToken()).catch(() => false),
@@ -211,9 +216,16 @@ export async function readCallReadiness(
       : Promise.resolve<LiveFacts>({ live: "unavailable", assistantName: null }),
   ]);
   const live: CallLiveState = facts?.live ?? "pending";
+  const preference = locked ? "simple" : settings.preference;
+  const decided = preference === "simple" || preference === "openclaw-live" || (preference === "auto" && live !== "no_chatgpt" && live !== "unavailable");
+  const clawboxAi = locked ? undefined : await readClawboxAiLive({
+    waitMs: decided ? 0 : CLAWBOX_AI_WAIT_MS,
+    firstWaitMs: decided || (preference === "auto" && canTranscribe && speaks) ? 0 : CLAWBOX_AI_WAIT_MS,
+  }).catch(() => undefined);
   const liveMissing = !liveSupported || settings.preference !== "auto" ? undefined
     : locked ? "cloud_ai_locked" : facts ? facts.missing : "gateway_pending";
-  const pick = pickCallEngine({ preference: locked ? "simple" : settings.preference, live, canTranscribe, canSpeak: speaks });
+  // Off the lock it is the ClawBox AI sign-in that transcribes, and nothing else.
+  const pick = pickCallEngine({ preference, live, clawboxAi, linked: locked || canTranscribe, canTranscribe, canSpeak: speaks });
   return {
     ...pick,
     pending: pick.engine === null && pick.reason === null,
@@ -221,6 +233,8 @@ export async function readCallReadiness(
     voice: settings.voice,
     available: { "openclaw-live": live === "ready", simple: canTranscribe && speaks },
     liveSupported,
+    ...(locked ? { locked } : {}),
+    ...(clawboxAi === undefined ? {} : { clawboxAi }),
     ...(liveMissing ? { liveMissing } : {}),
     assistantName: facts?.assistantName ?? null,
     ...(harness === "hermes" ? { clears: transcriptClears(sessionKey) } : {}),

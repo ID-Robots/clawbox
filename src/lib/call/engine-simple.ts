@@ -82,7 +82,7 @@ export function spokenSentences(text: string): string[] {
 }
 
 /** `signal`, or `ms` from now, whichever is first. By hand: `AbortSignal.any` is missing on phones still in use. */
-function withDeadline(signal: AbortSignal, ms: number): { signal: AbortSignal; done: () => void } {
+export function withDeadline(signal: AbortSignal, ms: number): { signal: AbortSignal; done: () => void } {
   const controller = new AbortController();
   const abort = () => controller.abort();
   if (signal.aborted) abort();
@@ -181,6 +181,70 @@ export const browserCallMedia: SimpleCallMedia = {
   },
 };
 
+/** The answer to a turn the gateway only acknowledged, off the call's own conversation. */
+function answerOverGateway(gateway: CallGateway | null, sessionKey: string, runId: string, signal: AbortSignal) {
+  let off: (() => void) | undefined;
+  const answer = new Promise<string>((resolve) => {
+    // The gateway names a turn's run after the key it was sent with, and every
+    // turn of a call has one (`ownRun`). Another run's answer is to a message
+    // typed during the call, or to a question the owner talked over.
+    let atEnd = "";
+    off = gateway?.onEvent((name, payload) => {
+      if (payload.sessionKey !== sessionKey || payload.runId !== runId) return;
+      // A run that had to wait for another says its answer as it ends (the
+      // first 4096 characters), and its `final` comes without one.
+      if (name === "agent") {
+        const { terminalReply } = (payload.data ?? {}) as { terminalReply?: { text?: unknown } };
+        if (typeof terminalReply?.text === "string") atEnd = terminalReply.text;
+      }
+      if (name !== "chat") return;
+      if (payload.state === "final") {
+        const message = payload.message ?? { role: "assistant", content: atEnd };
+        const reply = readLiveReply(message);
+        resolve(isInterSessionEnvelope(reply.raw, message) ? "" : reply.text);
+      } else if (payload.state === "error" || payload.state === "aborted") resolve("");
+    });
+    // On a harness that answers directly nothing arrives here later: a turn it only acknowledges is over.
+    if (!gateway || signal.aborted) resolve("");
+    signal.addEventListener("abort", () => resolve(""), { once: true });
+  });
+  return { answer, off: () => off?.() };
+}
+
+/** One turn of a call in its own conversation, and the assistant's answer to it; "" when there is none in time. */
+export async function askAssistant(
+  options: Pick<SimpleCallOptions, "sendTurn" | "gateway" | "onTurnSettled" | "newId">,
+  sessionKey: string,
+  text: string,
+  signal: AbortSignal,
+  maxMs = SIMPLE_ANSWER_MAX_MS,
+): Promise<string> {
+  const idempotencyKey = options.newId();
+  const limit = withDeadline(signal, maxMs);
+  const patience = limit.signal;
+  // Subscribed before the send: a short answer can beat its own receipt.
+  const pending = answerOverGateway(options.gateway, sessionKey, idempotencyKey, patience);
+  try {
+    // Only the wait is cut short by an interruption, never the turn: what the
+    // owner asked is answered in the chat either way.
+    const sent = options.sendTurn({ text, idempotencyKey, sessionKey });
+    void sent
+      .then((answer) => (answer.acknowledged ? pending.answer : undefined))
+      .catch(() => {})
+      .then(() => options.onTurnSettled?.(sessionKey));
+    const gaveUp = new Promise<null>((resolve) => {
+      if (patience.aborted) resolve(null);
+      patience.addEventListener("abort", () => resolve(null), { once: true });
+    });
+    const answer = await Promise.race([sent, gaveUp]);
+    if (!answer) return "";
+    return answer.acknowledged ? await pending.answer : answer.text;
+  } finally {
+    limit.done();
+    pending.off();
+  }
+}
+
 export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
   const doFetch = options.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
   const media = options.media ?? browserCallMedia;
@@ -231,60 +295,6 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
       return typeof payload?.text === "string" ? payload.text.trim() : "";
     } finally {
       limit.done();
-    }
-  };
-
-  /** The answer to a turn the gateway only acknowledged, off the call's own conversation. */
-  const answerOverGateway = (sessionKey: string, runId: string, signal: AbortSignal) => {
-    let off: (() => void) | undefined;
-    const answer = new Promise<string>((resolve) => {
-      // The gateway names a turn's run after the key it was sent with, and every
-      // turn of a call has one (`ownRun`). Another run's answer is to a message
-      // typed during the call, or to a question the owner talked over.
-      let atEnd = "";
-      off = options.gateway?.onEvent((name, payload) => {
-        if (payload.sessionKey !== sessionKey || payload.runId !== runId) return;
-        // A run that had to wait for another says its answer as it ends (the
-        // first 4096 characters), and its `final` comes without one.
-        if (name === "agent") {
-          const { terminalReply } = (payload.data ?? {}) as { terminalReply?: { text?: unknown } };
-          if (typeof terminalReply?.text === "string") atEnd = terminalReply.text;
-        }
-        if (name !== "chat") return;
-        if (payload.state === "final") {
-          const message = payload.message ?? { role: "assistant", content: atEnd };
-          const reply = readLiveReply(message);
-          resolve(isInterSessionEnvelope(reply.raw, message) ? "" : reply.text);
-        } else if (payload.state === "error" || payload.state === "aborted") resolve("");
-      });
-      signal.addEventListener("abort", () => resolve(""), { once: true });
-    });
-    return { answer, off: () => off?.() };
-  };
-
-  const askAssistant = async (text: string, signal: AbortSignal): Promise<string> => {
-    if (!call) return "";
-    const { sessionKey } = call;
-    const idempotencyKey = options.newId();
-    const limit = withDeadline(signal, SIMPLE_ANSWER_MAX_MS);
-    const patience = limit.signal;
-    // Subscribed before the send: a short answer can beat its own receipt.
-    const pending = answerOverGateway(sessionKey, idempotencyKey, patience);
-    try {
-      // Only the wait is cut short by an interruption, never the turn: what the
-      // owner asked is answered in the chat either way.
-      const sent = options.sendTurn({ text, idempotencyKey, sessionKey });
-      void sent
-        .then((answer) => (answer.acknowledged ? pending.answer : undefined))
-        .catch(() => {})
-        .then(() => options.onTurnSettled?.(sessionKey));
-      const gaveUp = new Promise<null>((resolve) => { patience.addEventListener("abort", () => resolve(null), { once: true }); });
-      const answer = await Promise.race([sent, gaveUp]);
-      if (!answer) return "";
-      return answer.acknowledged ? await pending.answer : answer.text;
-    } finally {
-      limit.done();
-      pending.off();
     }
   };
 
@@ -343,7 +353,7 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
         // Those words ended the call (`goodbye`, below): they are no question for the assistant.
         if (signal.aborted) return;
         emit({ t: "state", s: "working" });
-        const answer = await askAssistant(said, signal);
+        const answer = call ? await askAssistant(options, call.sessionKey, said, signal) : "";
         if (signal.aborted) return;
         if (answer.trim() && !isSentinel(answer)) {
           emit({ t: "transcript", role: "assistant", text: answer.trim(), final: true });

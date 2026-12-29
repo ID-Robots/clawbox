@@ -50,6 +50,9 @@ vi.mock("@/lib/harness", async (importOriginal) => ({ ...(await importOriginal<t
 const gateway = vi.hoisted(() => ({ gatewayWsChatSendMain: vi.fn() }));
 vi.mock("@/lib/openclaw-gateway-ws", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/openclaw-gateway-ws")>()), ...gateway }));
 
+const tellHermesDesktop = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/coding-agent-notify", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-agent-notify")>()), tellHermesDesktop }));
+
 const MCP_TOKEN = "mcp-bearer-token-for-the-agent-0123456789";
 let POST: (req: Request) => Promise<Response>;
 let team: typeof import("@/lib/coding-team");
@@ -181,15 +184,16 @@ describe("a message that goes", () => {
     const res = await post({ teamId: id, fromRunId: b, role: "worker", to: "owner_agent", text: "Stripe or PayPal?" });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ to: "owner_agent", sessionKey: "agent:main:main" });
-    expect(gateway.gatewayWsChatSendMain).toHaveBeenCalledWith(`[Coding team ${id} · worker ${b}] Stripe or PayPal?`, expect.objectContaining({ idempotencyKey: expect.any(String) }));
+    expect(gateway.gatewayWsChatSendMain).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`^\\[Coding team ${id} · worker ${b}\\] Stripe or PayPal\\?\n\nThe run is still working and asks you this`)), expect.objectContaining({ idempotencyKey: expect.any(String) }));
   });
 
-  it("answers 501 UNSUPPORTED for the assistant on a Hermes box", async () => {
+  it("goes to the desktop's conversation on a Hermes box (TASK-4088)", async () => {
     harness.getActiveHarness.mockResolvedValue("hermes");
     const { id, a } = await liveTeam();
     const res = await post({ teamId: id, fromRunId: a, role: "worker", to: "owner_agent", text: "Stripe or PayPal?" });
-    expect(res.status).toBe(501);
-    expect(await res.json()).toMatchObject({ code: "UNSUPPORTED" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ to: "owner_agent", delivered: true });
+    expect(tellHermesDesktop).toHaveBeenCalledWith(expect.stringContaining("Stripe or PayPal?"), expect.any(String), expect.any(Function));
   });
 });
 

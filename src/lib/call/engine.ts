@@ -4,10 +4,9 @@
  * card, the order things close in — belongs to the shell (`src/hooks/useCall.ts`),
  * so every engine is started, muted and stopped the same way.
  *
- * `openclaw-live` is GPT-Live through OpenClaw Talk, `simple` is the box's own
+ * `openclaw-live` is GPT-Live through OpenClaw Talk, `clawbox-ai-live` is the
+ * same kind of call through the box's ClawBox AI plan, `simple` is the box's own
  * transcription, the normal chat turn and the box's own voice.
- * `clawbox-ai-live` is a RESERVED id: nothing builds it yet and nothing may
- * offer it.
  */
 
 export type CallEngineId = "openclaw-live" | "clawbox-ai-live" | "simple";
@@ -21,6 +20,11 @@ export type CallErrorCode =
   | "chatgpt_required"
   | "auth_failed"
   | "limit"
+  | "limit_reached"
+  | "call_active"
+  | "clawai_sign_in"
+  | "email_unconfirmed"
+  | "try_later"
   /** The owner's chat limit for this user (scripts/user-limits.js); the detail is its sentence. */
   | "chat_limit"
   | "busy"
@@ -30,6 +34,8 @@ export type CallEvent =
   | { t: "state"; s: "listening" | "speaking" | "working" }
   | { t: "transcript"; role: "user" | "assistant"; text: string; final: boolean }
   | { t: "usage"; seconds: number }
+  /** How long this call may still go on, by the side that counts its time. */
+  | { t: "left"; seconds: number }
   /**
    * Who opens the conversation: the assistant greets by voice (`spoken`), or
    * the owner has to speak first and the screen says so.
@@ -47,8 +53,9 @@ export interface CallStartOptions {
   on: (event: CallEvent) => void;
   /**
    * What the assistant rang about: an engine that speaks given words opens the
-   * call with it. GPT-Live cannot: there the owner speaks first and reads it,
-   * and it is filed as the call's first line for the agent.
+   * call with it. GPT-Live cannot be given words: `openclaw-live` files it as
+   * the call's first line for the agent, and the owner speaks first and reads it;
+   * `clawbox-ai-live` tells the voice, which mostly opens with it by itself.
    */
   opening?: string;
   /** The box has put `opening` into this very conversation already. */
@@ -61,6 +68,8 @@ export interface CallEngine {
   readonly fullDuplex: boolean;
   /** The provider's id for this call, once there is one: its transcript rows are filed under it. */
   readonly voiceSessionId?: string | null;
+  /** What was said, from an engine that hears it in pieces and puts them together itself. */
+  heard?(): { role: "user" | "assistant"; text: string; at: number }[];
   /** Resolves when the engine is listening. */
   start(options: CallStartOptions): Promise<void>;
   setMuted(muted: boolean): void;
@@ -77,9 +86,10 @@ export interface CallEngine {
   /**
    * Idempotent. Everything the ENGINE opened is closed before this returns;
    * the promise only covers the goodbye to the other side. Never touches the
-   * microphone or the audio element: those are the shell's.
+   * microphone or the audio element: those are the shell's. `cleared`: the
+   * conversation is going, and nothing may be sent into it any more.
    */
-  stop(reason: "hangup" | "error" | "pagehide"): Promise<void>;
+  stop(reason: "hangup" | "error" | "pagehide" | "cleared"): Promise<void>;
 }
 
 /** A failure an engine already knows the owner's words for. */
@@ -148,3 +158,9 @@ export const CALL_LIVE_PROVIDER = "openai";
 export const CALL_LIVE_MODEL = "gpt-live-1.1-codex";
 /** Where the browser posts its SDP offer; `src/app/plugins/openai/realtime/calls/route.ts` answers. */
 export const CALL_OFFER_PATH = "/plugins/openai/realtime/calls";
+
+/** The box's own way to a live call through ClawBox AI (`src/lib/call/clawbox-ai-live.ts`). */
+export const CLAWBOX_AI_CALL_PATH = "/setup-api/call/clawbox-ai";
+/** A page in a call asks for its time this often, and is taken for gone after this long without. */
+export const CLAWBOX_AI_CALL_POLL_MS = 15_000;
+export const CLAWBOX_AI_CALL_GONE_MS = 60_000;

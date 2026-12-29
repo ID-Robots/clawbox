@@ -158,8 +158,17 @@ async function ownerStopHold(entry: DecisionEntry, choice: string): Promise<stri
 export async function runDecisionEffect(entry: DecisionEntry, ctx: { revision?: number | null } = {}): Promise<DecisionEffectResult> {
   const choice = entry.answer?.choiceId;
   if (!choice) return failed("The decision has no answer to act on.");
-  if (choice === "leave") return { ok: true, detail: "Left as it is." };
+  if (choice === "leave") {
+    // A capped change the owner keeps: the assistant is no longer asked about it (TASK-4088).
+    if ((entry.reason === "fixRoundsOut" || entry.reason === "reviewRoundsOut") && entry.runId) (await import("@/lib/coding-agent")).leaveCapToOwner(entry.runId);
+    if (entry.kind === "capped" && entry.teamId) (await import("@/lib/coding-team")).leaveTeamToOwner(entry.teamId);
+    return { ok: true, detail: "Left as it is." };
+  }
   try {
+    if (choice === "assistant") {
+      if (entry.teamId) return (await import("@/lib/coding-team")).leaveTeamToAssistant(entry.teamId);
+      return entry.runId ? (await import("@/lib/coding-agent")).leaveCapToAssistant(entry.runId) : failed("The decision names no run.");
+    }
     const held = await ownerStopHold(entry, choice);
     if (held) return failed(held);
     switch (entry.effect) {

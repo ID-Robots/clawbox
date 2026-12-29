@@ -46,7 +46,7 @@ function setup(overrides: Partial<UseCallOptions> = {}) {
     openTab: (key: string) => { sessionKey = key; },
     /** The chat has connected again, on a socket of its own. */
     reconnect: () => (current = new FakeGatewaySocket()),
-    press: async () => { act(() => hook.result.current.start()); await settle(); },
+    press: async (about?: string) => { act(() => hook.result.current.start(about)); await settle(); },
   };
 }
 
@@ -309,6 +309,14 @@ describe("a call that is up", () => {
     expect(rig.result.current.state).toMatchObject({ phase: "ended", endReason: "hangup" });
   });
 
+  it.each([["hangUp", "hangup"], ["hangUpIn", "cleared"]] as const)("%s tells the engine %s: only a conversation that is going takes its open requests along", async (how, reason) => {
+    const stop = vi.fn(async () => {});
+    const rig = setup({ engine: "simple", createEngine: () => ({ id: "simple", fullDuplex: false, start: async () => {}, setMuted() {}, interrupt() {}, outputLevel: () => 0, stop }) });
+    await rig.press();
+    act(() => rig.result.current[how]("agent:main:main"));
+    expect(stop.mock.calls).toEqual([[reason]]);
+  });
+
   it("leaves a card with how long it was and what was said, and is idle again after 1.5 s", async () => {
     const rig = setup();
     await rig.press();
@@ -528,16 +536,18 @@ describe("on Automatic, a live call that does not connect", () => {
 
 describe("two calls in one conversation, one after the other", () => {
   /** Calls whose engine is only the way to say something, and a box that answers when told to. */
-  function rig() {
+  function rig(conversations?: (string | null)[]) {
     const say: CallHost["sendTurn"][] = [];
-    const box: ((answer: { voice: "cove"; clears: number }) => void)[] = [];
+    const box: ((answer: { voice: "cove"; clears?: number } | null) => void)[] = [];
     const sendTurn = vi.fn<CallHost["sendTurn"]>();
     const createEngine: UseCallOptions["createEngine"] = (_id, parts) => {
       say.push(parts.host.sendTurn);
       return { id: "simple", fullDuplex: false, start: async () => {}, setMuted() {}, interrupt() {}, outputLevel: () => 0, stop: async () => {} };
     };
+    /** What the gateway says, one answer after the other; past them, none ever comes. */
+    const conversationNow = () => (conversations?.length ? Promise.resolve(conversations.shift()) : new Promise<string>(() => {}));
     const base = setup({ engine: "simple", createEngine });
-    base.rerender({ ...base.options, host: { ...base.host, sendTurn, engineNow: () => new Promise((resolve) => { box.push(resolve); }) } });
+    base.rerender({ ...base.options, host: { ...base.host, sendTurn, engineNow: () => new Promise((resolve) => { box.push(resolve); }), ...(conversations ? { conversationNow } : {}) } });
     return { ...base, say, box, sendTurn };
   }
   const turn = { text: "hello", idempotencyKey: "k", sessionKey: "agent:main:main" };
@@ -577,6 +587,68 @@ describe("two calls in one conversation, one after the other", () => {
     sendTurn.mockResolvedValue({ acknowledged: false, text: "" });
     await say[0](turn);
     expect(sendTurn).toHaveBeenCalledWith(expect.objectContaining({ clears: 1 }));
+  });
+
+  it("what the first still had to send goes out after hanging up, but never once its conversation was cleared", async () => {
+    const { result, press, say, box, sendTurn } = rig();
+    sendTurn.mockResolvedValue({ acknowledged: false, text: "" });
+    await press();
+    box[0]({ voice: "cove", clears: 0 });
+    await settle();
+    act(() => result.current.hangUp());
+    act(() => result.current.hangUpIn("agent:main:other"));
+    await say[0](turn);
+    expect(sendTurn).toHaveBeenCalledTimes(1);
+    act(() => result.current.hangUpIn("agent:main:main"));
+    await expect(say[0](turn)).rejects.toMatchObject({ code: "cleared" });
+    expect(sendTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["the same conversation", ["s r1", "s r1", "s r1"], true],
+    ["one its own turn began", ["", "s r1", "s r1"], true],
+    ["one that was reset, by whichever window", ["s r1", "s r1", "s r2"], false],
+    ["one the gateway did not name", ["s r1", null, "s r1"], false],
+    ["one it does not name now", ["s r1", "s r1", null], false],
+  ])("on OpenClaw what goes out after hanging up asks first which conversation it is: %s", async (_what, answers, goes) => {
+    const { result, press, say, box, sendTurn } = rig(answers);
+    sendTurn.mockResolvedValue({ acknowledged: true });
+    await press();
+    box[0]({ voice: "cove" });
+    await settle();
+    await say[0](turn);
+    act(() => result.current.hangUp());
+    const late = say[0](turn);
+    if (goes) await late;
+    else await expect(late).rejects.toMatchObject({ code: "cleared" });
+    expect(sendTurn).toHaveBeenCalledTimes(goes ? 2 : 1);
+  });
+
+  it("a gateway that never names the conversation holds up no call and no turn in it", async () => {
+    const { result, press, say, box, sendTurn } = rig([]);
+    sendTurn.mockResolvedValue({ acknowledged: true });
+    await press();
+    box[0]({ voice: "cove" });
+    await settle();
+    expect(result.current.state.phase).toBe("listening");
+    await say[0](turn);
+    expect(sendTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[string, { voice: "cove" } | null]>([
+    ["nothing at all", null],
+    ["what the button knew, on Automatic", { voice: "cove" }],
+  ])("nothing goes out after hanging up when the box had not said which conversation it was: %s", async (_known, answer) => {
+    const { result, press, say, box, sendTurn } = rig();
+    sendTurn.mockResolvedValue({ acknowledged: false, text: "" });
+    await press();
+    box[0](answer);
+    await settle();
+    await say[0](turn);
+    expect(sendTurn).toHaveBeenCalledTimes(1);
+    act(() => result.current.hangUp());
+    await expect(say[0](turn)).rejects.toMatchObject({ code: "cleared" });
+    expect(sendTurn).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -870,5 +942,64 @@ describe("asked to end the call", () => {
     act(() => rig.box.end());
     expect(liveTracks()).toHaveLength(0);
     expect(rig.box.over).toHaveBeenCalledTimes(1);
+  });
+
+  describe("through ClawBox AI, which sends what is said in pieces", () => {
+    const piece = (role: "input" | "output", delta: string, start_ms: number) =>
+      act(() => peers[0].event({ type: `session.${role}_transcript.delta`, delta, start_ms, end_ms: start_ms + 200 }));
+    async function called(about?: string) {
+      vi.stubGlobal("fetch", vi.fn(async (path: string) => path.endsWith("/start")
+        ? Response.json({ id: "lc_1", sdp: "v=0 answer" }, { status: 201 })
+        : Response.json({ live: null })));
+      const rig = lined();
+      rig.rerender({ ...rig.options, engine: "clawbox-ai-live" });
+      await rig.press(about);
+      expect(rig.result.current.state.phase).toBe("listening");
+      return { ...rig, asked: () => { let ends: boolean | undefined; act(() => { ends = rig.box.end(); }); return ends; } };
+    }
+
+    it("by the owner's own words, after the voice's goodbye", async () => {
+      const rig = await called();
+      piece("input", "Close the", 1000);
+      piece("input", " call, please.", 1300);
+      await pass(1_100);
+      expect(mics[0].tracks[0].enabled).toBe(false);
+      peers[0].level = 0.2;
+      await pass(900);
+      expect(rig.result.current.state.phase).toBe("speaking");
+      peers[0].level = 0;
+      await pass(600);
+      expect(liveTracks()).toHaveLength(0);
+      expect(rig.result.current.state).toMatchObject({ phase: "ended", endReason: "hangup" });
+      expect(rig.host.sendTurn).not.toHaveBeenCalled();
+    });
+
+    it("not by an assistant that takes a goodbye for a request; by the owner's answer to it", async () => {
+      const rig = await called();
+      piece("input", "OK, Mum, bye-bye.", 1000);
+      await pass(1_100);
+      expect(rig.asked()).toBe(false);
+      piece("output", "Shall I end the call?", 4000);
+      piece("input", "Yes, bye.", 7000);
+      expect(rig.asked()).toBe(true);
+      await pass(CALL_GOODBYE_MS + 100);
+      expect(rig.result.current.state.phase).toBe("ended");
+    });
+
+    it("answered on the assistant's ring: its first turn says what the ring was about, the next one does not", async () => {
+      const rig = await called("The backup has failed twice.");
+      expect(rig.result.current.about).toBe("The backup has failed twice.");
+      const ask = async (id: string, words: string, at: number) => {
+        piece("input", words, at);
+        act(() => peers[0].event({ type: "session.delegation.created", delegation: { id, target: "client" } }));
+        await pass(1_000);
+      };
+      await ask("d1", "What did you just call me about?", 1000);
+      await ask("d2", "And how much space is left on the disk?", 9000);
+      expect(vi.mocked(rig.host.sendTurn).mock.calls.map(([turn]) => [turn.text, turn.rangAbout])).toEqual([
+        ["What did you just call me about?", "The backup has failed twice."],
+        ["And how much space is left on the disk?", undefined],
+      ]);
+    });
   });
 });

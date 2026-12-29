@@ -2,7 +2,7 @@
 
 import { useState, useSyncExternalStore } from "react";
 import { CALL_ENGINE_NAMES } from "@/components/CallEndedCard";
-import { CALL_ERROR_TEXTS } from "@/components/CallParts";
+import { useCallErrorText } from "@/components/CallParts";
 import CallRingSettings from "@/components/CallRingSettings";
 import { Note, Pad, Row, Section, Select, Status } from "@/components/kit";
 import { useCallReadiness } from "@/hooks/useCallReadiness";
@@ -22,6 +22,7 @@ const readInsecure = () => readCaptureAvailability() === "insecure";
  */
 export default function CallSettings() {
   const tr = useTr();
+  const errorText = useCallErrorText();
   const readiness = useCallReadiness({ enabled: true, sessionKey: "" });
   const insecure = useSyncExternalStore(noSubscription, readInsecure, () => false);
   const [picked, setPicked] = useState<{ engine?: string; voice?: string }>({});
@@ -59,19 +60,30 @@ export default function CallSettings() {
 
   const engineName = (id: CallEnginePreference) =>
     id === "auto" ? tr("call.engine.auto", "Automatic") : tr(...CALL_ENGINE_NAMES[id]);
+  const saved = picked.engine ?? readiness?.preference ?? "auto";
+  // Kept for later under the local-only lock, but no choice there: calls are simple ones.
+  const engine = readiness?.locked && saved === "clawbox-ai-live" ? "simple" : saved;
+  const clawboxAi = readiness?.clawboxAi;
   // GPT-Live is OpenClaw's: on Hermes the choice would be one that can never work.
-  const choices = CALL_ENGINE_PREFERENCES.filter((id) => id !== "openclaw-live" || readiness?.liveSupported !== false);
-  const engine = picked.engine ?? readiness?.preference ?? "auto";
+  // Calls through ClawBox AI are a choice while the service has one to give, or once they are the owner's.
+  const choices = CALL_ENGINE_PREFERENCES.filter((id) => id === "openclaw-live" ? readiness?.liveSupported !== false
+    : id !== "clawbox-ai-live" || clawboxAi?.available || engine === id);
+  // Named in the hints only where Automatic could use it now, or where the owner chose it.
+  const viaClawboxAi = clawboxAi?.available || engine === "clawbox-ai-live";
   const voice = picked.voice ?? readiness?.voice ?? "cove";
   const unsaved = failed && (failed.engine ? failed.engine !== readiness?.preference : failed.voice !== readiness?.voice);
-  const using = readiness?.engine && readiness.engine !== "clawbox-ai-live" ? tr(...CALL_ENGINE_NAMES[readiness.engine]) : null;
+  const using = readiness?.engine ? tr(...CALL_ENGINE_NAMES[readiness.engine]) : null;
 
   const checking = !readiness || readiness.pending;
   return (
     <Section id="set-calls" title={tr("call.settings.title", "Calls")} about={tr("call.settings.intro", "Talk to your assistant from the chat, like a phone call.")} testId="call-settings">
       <Row stack label={<label htmlFor="call-engine">{tr("call.settings.engine", "Call engine")}</label>} help={readiness && (
         <span data-testid="call-engine-hint">
-          {readiness.liveSupported
+          {viaClawboxAi
+            ? readiness.liveSupported
+              ? tr("call.settings.engineHintClawboxAi", "Automatic uses the live call through ChatGPT when you are signed in there, then the one through ClawBox AI while there are minutes left, and the simple call otherwise.")
+              : tr("call.settings.engineHintClawboxAiOnly", "Automatic uses the live call through ClawBox AI while there are minutes left, and the simple call otherwise.")
+            : readiness.liveSupported
             ? tr("call.settings.engineHint", "Automatic uses the live call when you are signed in with ChatGPT, and the simple call otherwise.")
             : tr("call.settings.engineHintSimple", "Automatic uses the simple call on this ClawBox.")}
         </span>
@@ -81,7 +93,9 @@ export default function CallSettings() {
         </Select>
       </Row>
       {readiness?.liveSupported !== false && (
-        <Row stack label={<label htmlFor="call-voice">{tr("call.settings.voice", "Call voice")}</label>} help={tr("call.settings.voiceHint", "For live calls, from the next call on. Simple calls use the voice chosen above.")}>
+        <Row stack label={<label htmlFor="call-voice">{tr("call.settings.voice", "Call voice")}</label>} help={viaClawboxAi
+          ? tr("call.settings.voiceHintClawboxAi", "For live calls through ChatGPT, from the next call on. Live calls through ClawBox AI have a voice of their own, and simple calls use the voice chosen above.")
+          : tr("call.settings.voiceHint", "For live calls, from the next call on. Simple calls use the voice chosen above.")}>
           <Select id="call-voice" testId="call-voice" value={voice} disabled={!readiness || saving} onChange={(e) => void save({ voice: e.target.value })}>
             {CALL_VOICES.map((id) => <option key={id} value={id}>{id[0].toUpperCase() + id.slice(1)}</option>)}
           </Select>
@@ -94,10 +108,18 @@ export default function CallSettings() {
               ? tr("call.settings.checking", "Checking what calls can use…")
               : using
                 ? tr("call.settings.ready", "Ready. A call would use: {engine}.", { engine: using })
-                : tr(...CALL_ERROR_TEXTS[readiness.reason ?? "no_engine"])}
+                : errorText(readiness.reason ?? "no_engine", clawboxAi?.resetsAt)}
           </Status>
         </p>
-        {insecure && <p data-testid="call-insecure" className="k-small">{tr(...CALL_ERROR_TEXTS.insecure)}</p>}
+        {clawboxAi && (clawboxAi.available || (clawboxAi.reason !== readiness.reason && clawboxAi.reason !== "try_later")) && (
+          <p data-testid="call-clawbox-ai" className="k-small">
+            {clawboxAi.available
+              ? tr("call.settings.clawboxAiMinutes", "Live calls through ClawBox AI: {minutes} min left.", { minutes: Math.floor(clawboxAi.planSeconds / 60) })
+              : errorText(clawboxAi.reason ?? "try_later", clawboxAi.resetsAt)}
+            {clawboxAi.available && clawboxAi.creditSeconds >= 60 && ` ${tr("call.settings.clawboxAiCredits", "Your credits cover {minutes} min more.", { minutes: Math.floor(clawboxAi.creditSeconds / 60) })}`}
+          </p>
+        )}
+        {insecure && <p data-testid="call-insecure" className="k-small">{errorText("insecure")}</p>}
         {unsaved && <Note tone="bad">{tr("call.settings.saveFailed", "That could not be saved. Try again.")}</Note>}
       </Pad>
       <CallRingSettings />

@@ -30,6 +30,7 @@ import { emptyTokenBreakdown, readTokenBreakdown, type TokenBreakdown } from "@/
 import { isOfferedEffort, type CodingEffort } from "@/lib/coding-effort";
 import { isChatOriginKey } from "@/lib/chat-tabs";
 import { clampFixRounds, fixCapStop, parseFixCapStop, type FixCapStop, type FixRoundSource } from "@/lib/coding-fix-rounds";
+import { parseAssistantWake, parseHelpRounds, type AssistantWake, type HelpRound } from "@/lib/coding-help-rounds";
 import { CODING_PROVIDERS, isCodingProvider, type CodingProvider } from "@/lib/coding-provider";
 import { DENIAL_FULL_TEXT_CUT, DENIAL_TEXT_CUT, mayBeCut, readOnlyDenial } from "@/lib/coding-refusals";
 import { isSettledTeamStatus, type TeamStatus } from "@/lib/coding-team-status";
@@ -662,6 +663,12 @@ export interface TeamBoard {
   fixRoundCap?: number;
   /** Where the cap stopped the team for the owner, once it did; the team is then `stopped`. */
   fixCap?: FixCapStop | null;
+  /** The ASSISTANT was asked to help with what stopped the team before the owner (coding-team.ts askAssistantAboutTeam): when, and whether it was told. */
+  capWake?: AssistantWake | null;
+  /** Each time the assistant helped the team past its cap: when, what was open, what it said and how it ended (TASK-4088). */
+  helpRounds?: HelpRound[];
+  /** "Leave it to me" while that help is at work: the team's next stop is the owner's. */
+  ownerLeft?: boolean;
   /** The pull request the goal asked for, once the orchestrator opened it; null for a team whose goal asked for none. */
   pr: TeamPr | null;
   /** The figures, kept current on every save (`teamMetrics`). */
@@ -890,6 +897,9 @@ function normalizeBoard(raw: unknown): TeamBoard | null {
     ...(typeof b.finalFixRounds === "number" && Number.isInteger(b.finalFixRounds) && b.finalFixRounds > 0 ? { finalFixRounds: b.finalFixRounds } : {}),
     ...(typeof b.fixRoundCap === "number" && Number.isFinite(b.fixRoundCap) ? { fixRoundCap: clampFixRounds(b.fixRoundCap) } : {}),
     ...(parseFixCapStop(b.fixCap) ? { fixCap: parseFixCapStop(b.fixCap) } : {}),
+    ...(parseAssistantWake(b.capWake) ? { capWake: parseAssistantWake(b.capWake) } : {}),
+    ...(parseHelpRounds(b.helpRounds).length ? { helpRounds: parseHelpRounds(b.helpRounds) } : {}),
+    ...(b.ownerLeft === true ? { ownerLeft: true } : {}),
     pr: normalizeTeamPr(b.pr),
     metrics: EMPTY_METRICS,
     ...(slotWaits.length ? { slotWaits } : {}),
@@ -1385,7 +1395,7 @@ export function fixCapReached(board: TeamBoard, actor: Actor, task: TeamTask, so
     actor,
     type: "fix_cap",
     task_id: task.task_id,
-    message: `Task ${task.task_id} stopped at the fix-round cap (${stop.rounds} of ${stop.max}): the team stops for the owner.`,
+    message: `Task ${task.task_id} stopped at the fix-round cap (${stop.rounds} of ${stop.max}): the team stops and asks for help.`,
     payload: { rounds: stop.rounds, max: stop.max, source },
   });
   return true;
@@ -1405,12 +1415,13 @@ function taskFixRoundCap(board: TeamBoard, task: TeamTask): number {
 
 /**
  * The owner's answer offers `task` again (TASK-3449): that answer IS one more
- * fix round for it, so its cap becomes `used + 1` — never lower than it was.
+ * fix round for it, so its cap becomes `used + 1` — never lower than it was —
+ * and the assistant's help gives `rounds` (TASK-4088).
  * Every other task keeps its cap; a board with the cap off is left as it is.
  */
-export function grantFixRound(board: TeamBoard, task: TeamTask, used: number): void {
+export function grantFixRound(board: TeamBoard, task: TeamTask, used: number, rounds = 1): void {
   const cap = taskFixRoundCap(board, task);
-  if (cap > 0) task.fixRoundCap = Math.max(cap, used + 1);
+  if (cap > 0) task.fixRoundCap = Math.max(cap, used + rounds);
 }
 
 /**

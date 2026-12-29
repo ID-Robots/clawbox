@@ -288,6 +288,17 @@ describe("the desktop's decision card", () => {
     expect(card).not.toHaveTextContent("run-k3x9q2ab");
   });
 
+  it("calls it by its title too where the card says the assistant helped with it (TASK-4089)", async () => {
+    render(<ChromeDesktop />);
+    await desktopDrawn();
+    ring = [notice("opened", { kind: "capped", reason: "teamFixRoundsOut", params: { round: 3, maxRounds: 3, help: 3 }, runId: null, teamId: "team-k3x9q2ab", title: "The shop opens" })];
+    const card = await screen.findByTestId("coding-decision-notice", {}, { timeout: 6_000 });
+    const line = within(card).getByTestId("coding-decision-notice-line");
+    expect(line).toHaveTextContent("“The shop opens”");
+    expect(line).toHaveTextContent("assistant");
+    expect(line).not.toHaveTextContent("team-k3x9q2ab");
+  });
+
   it("for a question the run asked: the fixed line and Open only, never the run's words; Open hands off to the inbox", async () => {
     render(<ChromeDesktop />);
     await desktopDrawn();

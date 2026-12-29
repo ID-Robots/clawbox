@@ -392,6 +392,20 @@ describe("the decision inbox", () => {
     rerender(<CodingDecisionInbox decisions={[]} readState="ok" onRetry={onRetry} />);
     expect(screen.getByTestId("coding-decision-none")).toBeInTheDocument();
   });
+
+  it("a capped card after the assistant's help says how often it helped, what it tried and what is open, and recommends it where another try cannot help (TASK-4088)", () => {
+    const capped = entry({
+      kind: "capped", reason: "fixRoundsOut", effect: "resumeRun", params: { round: 2, maxRounds: 2, help: 3, nothingToFix: 1 },
+      choices: [{ id: "assistant", label: "Leave it to the assistant", recommended: true }, { id: "anotherRound", label: "One more round" }, { id: "leave", label: "Leave it to me" }],
+      tried: ["Mount the route.", "Read the port."], stillOpen: "GET /health answers 404.",
+    });
+    render(<CodingDecisionInbox decisions={[capped]} canAnswer onAnswered={() => {}} />);
+    expect(screen.getByTestId("coding-decision-ask").textContent).toBe("Your assistant has helped with run-k3x9q2ab 3 times, and it is still not right. It keeps trying; this is only so you know.");
+    expect(screen.getByTestId("coding-decision-help").textContent).toBe("What your assistant triedMount the route.Read the port.Still openGET /health answers 404.");
+    expect(screen.getByTestId("coding-decision-unblocks").textContent).toBe("The work itself says there is nothing to fix or that a check cannot be met, so another try would not help.");
+    expect(screen.getByTestId("coding-decision-choice-assistant").getAttribute("data-recommended")).toBe("true");
+    expect(screen.getByTestId("coding-decision-choice-anotherRound").getAttribute("data-recommended")).toBeNull();
+  });
 });
 
 // ── The Approvals app's rows (TASK-3701) ─────────────────────────────────────
