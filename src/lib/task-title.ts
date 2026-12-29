@@ -72,8 +72,8 @@ function withoutRefs(line: string, brief = false): string {
   const opened = brief ? line.replace(OPENING_KEY, "") : line;
   if (opened === line && !ONE_REF.test(line)) return line;
   const bare = opened
-    // A bracket holding one goes whole: "(tip a03209764 or newer, after …".
-    .replace(/\s*[([][^()[\]]*(?:[)\]]|$)/g, (group) => (ONE_REF.test(group) || /^\s*\((?:public|private)\)$/i.test(group) ? "" : group));
+    // A bracket holding one goes whole: "(tip a03209764 or newer, after …". Unless the line says nothing outside it: then its words are the task.
+    .replace(/\s*[([][^()[\]]*(?:[)\]]|$)/g, (group) => (ONE_REF.test(group) ? (/\p{L}/u.test(opened.replace(group, "").replace(LABEL, "")) ? "" : group.replace(/[()[\]]/g, "")) : /^\s*\((?:public|private)\)$/i.test(group) ? "" : group));
   const kept = bare
     .replace(EVERY_REF, "")
     .replace(/(^|[,;])\s*owner:?\s+[\p{L}.-]+\s*(?=[,;.]|$)/giu, "$1")
@@ -88,9 +88,12 @@ function withoutRefs(line: string, brief = false): string {
 /** Text without the marks that turn its direction, which would show it reordered. */
 const noMarks = (text: string): string => text.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "");
 
+/** `*sign in*` and `_sign in_`, as whole words: `snake_case`, `5*3*2` and `*.ts` keep theirs. */
+const EMPHASIS = /(^|[\s("'“„[])([*_])(?=[\p{L}\p{N}])([^*_]*[^\s*_])\2(?![\p{L}\p{N}*_])/gu;
+
 /** One line of any text without its Markdown, the quotes round it and the braces a translated sentence's slots are written in. A line is read only so far: a brief may be one of thousands of characters. */
 const plainLine = (raw: string): string =>
-  taskTitle(noMarks(raw.slice(0, 2_000)).replace(/[\p{Cc}\s]+/gu, " ").replace(/^ ?(?:[-*+•>]|\d+[.)]) /, ""), 2_000).replace(/\*\*|[`{}]/g, "");
+  taskTitle(noMarks(raw.slice(0, 2_000)).replace(/[\p{Cc}\s]+/gu, " ").replace(/^ ?(?:[-*+•>]|\d+[.)]) /, ""), 2_000).replace(/\*\*|[`{}]/g, "").replace(EMPHASIS, "$1$3");
 const unquoted = (line: string): string => line.replace(/^["“„«]([^"“”„«»]*)["”“»]$/, "$1").trim();
 
 /** Two words, or a few characters of a script that writes none apart. */
@@ -135,8 +138,8 @@ export function namedRun(run: AboutRun, find: (id: string) => AboutRun | null | 
 /** One line of model text as a title: no control or direction marks, no markup, no refs; "" for none. */
 function nameLine(raw: unknown, max: number, redact: (text: string) => string): string {
   if (typeof raw !== "string") return "";
-  // The marks go before the redaction: one inside a key would hide it. And once more at the end: taking the markup off can uncover one.
-  return redact(cut(withoutRefs(unquoted(plainLine(redact(noMarks(raw))))), max));
+  // The marks go before the redaction: one inside a key would hide it. And once more before the cut, which would leave the front of one: taking the markup off can uncover it.
+  return cut(redact(withoutRefs(unquoted(plainLine(redact(noMarks(raw)))))), max);
 }
 
 /**

@@ -67,6 +67,10 @@ describe("readableTitle, for a brief nobody named", () => {
     ["Fix the header for TASK-9.", "Fix the header"],
     ["Move the header into fix/new-header, TASK-9", "Move the header"],
     ["TASK-9: ログイン画面を直す", "ログイン画面を直す"],
+    ["Goal: (Let people sign in; TASK-123)", "Let people sign in"],
+    ["(Let people sign in, TASK-123)", "Let people sign in"],
+    ["Goal: (TASK-123)\nLet people sign in", "Let people sign in"],
+    ["Make *sign in* reliable", "Make sign in reliable"],
   ])("takes the numbers off and the first line that says something: %j", (brief, title) => {
     expect(readableTitle(brief, 120)).toBe(title);
   });
@@ -100,6 +104,22 @@ describe("a name that was written", () => {
     expect(readWorkName({ title: "x".repeat(300) }).title).toHaveLength(80);
     expect(readWorkName({ title: { a: 1 }, subtitle: null })).toEqual({});
     expect(readWorkName(null)).toEqual({});
+  });
+
+  it.each([["Make *sign in* reliable", "Make sign in reliable"], ["_Sign in_, and *out*.", "Sign in, and out."]])("wears no emphasis: %j", (title, plain) => {
+    expect(readWorkName({ title })).toEqual({ title: plain });
+  });
+
+  it.each(["Rename snake_case_name", "Show 5*3*2 as 30", "Show a * b * c", "Read *.ts and *.js", 'Allow "*" and "*"', "Keep __init__ files"])("keeps a star or an underscore that is no emphasis: %j", (title) => {
+    expect(readWorkName({ title })).toEqual({ title });
+  });
+
+  it("holds no part of a key that its markup had split and the cut would shorten", () => {
+    const key = "k3y".repeat(14), redact = (text: string) => text.split(key).join("[key]");
+    for (const mark of ["**", "`"]) {
+      const { title } = readWorkName({ title: `${"The page opens for all ".repeat(2)}${key.slice(0, 8)}${mark}${key.slice(8)}` }, redact);
+      expect(title).toBe(`${"The page opens for all ".repeat(2)}[key]`);
+    }
   });
 
   it.each(["GPT-5: faster answers", "COVID-19: opening hours are right", "RTX-4090 - the page names it"])("keeps the name it opens with, which only a brief's tracker key looks like: %j", (title) => {

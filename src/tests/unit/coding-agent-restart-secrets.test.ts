@@ -18,6 +18,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "child_process";
+import { createHash } from "crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -375,7 +376,7 @@ describe("a web server restart under a live builder", () => {
     const left = await leftOnDisk(started.id, (r) => r.status === "running" && r.nameAsked === true && turns("builder") === 1);
     // As an earlier server left it, which had read the first message; that message is also the result.
     const OPENING = "Title: The shop opens\nSubtitle: People can buy\n\nThe basket works.";
-    const runs = left.runs.map((r) => (r.id === started.id ? { ...r, title: "The shop opens", subtitle: "People can buy", nameAsked: OPENING } : r));
+    const runs = left.runs.map((r) => (r.id === started.id ? { ...r, title: "The shop opens", subtitle: "People can buy", nameAsked: createHash("sha256").update(OPENING).digest("hex").slice(0, 16) } : r));
     await restart({ ...left, runs }, started.id);
     await printsThenEnds(started.id, [init("sess-builder"), result(OPENING)]);
     const done = await settled(started.id);

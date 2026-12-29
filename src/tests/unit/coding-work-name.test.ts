@@ -178,6 +178,41 @@ describe("a run nobody named", () => {
     expect(done.progress.join("\n")).toContain("Subtitle: The report");
   });
 
+  it("keeps the lines of a later report even where the first message was those two lines alone", async () => {
+    const lines = "Title: Login remembers you\nSubtitle: Nobody types a password", report = `${lines}\n\nIt works.`;
+    script(lines, report);
+    const done = await ended((await start()).run.id);
+    expect(done).toMatchObject({ title: "Login remembers you", subtitle: "Nobody types a password", summary: report });
+  });
+
+  it("keeps no text of that message beside the name: a quoted password in it is nowhere on the record", async () => {
+    script('Title: Set {"password": "correct horse battery staple"}\n\nOn it.', "All done.");
+    fs.rmSync(flag);
+    const { run } = await start();
+    fs.writeFileSync(says, fs.readFileSync(says, "utf-8").split("\n")[0] + "\n");
+    fs.writeFileSync(flag, "go");
+    await vi.waitFor(() => expect(lib.getRun(run.id)?.title).toContain("[redacted]"), { timeout: 20_000, interval: 5 });
+    expect(JSON.stringify(lib.getRun(run.id))).not.toMatch(/horse/);
+    await ended(run.id);
+  });
+
+  it("still takes the name when it was paused before its first word and goes on", async () => {
+    fs.rmSync(flag);
+    fs.writeFileSync(path.join(binDir, "claude-ds"), ["#!/usr/bin/env bash", `echo '${JSON.stringify({ type: "system", subtype: "init", session_id: "sess-1" })}'`, readFirstTurn(told), `while [ ! -f "${flag}" ]; do sleep 0.05; done`, `cat "${says}"`, "exit 0"].join("\n"), { mode: 0o755 });
+    script("Title: Login remembers you\nSubtitle: Nobody types a password\n\nOn it.", "All done.");
+    const { run } = await start();
+    await vi.waitFor(() => expect(lib.getRun(run.id)?.sessionId).toBe("sess-1"), { timeout: 20_000 });
+    lib.pauseRun(run.id);
+    expect(await ended(run.id)).toMatchObject({ status: "paused", nameAsked: true });
+    await reload();
+    fs.writeFileSync(flag, "go");
+    await lib.resumeRun(run.id);
+    const done = await ended(run.id);
+    expect(done).toMatchObject({ status: "completed", title: "Login remembers you", subtitle: "Nobody types a password", summary: "All done." });
+    expect(done.progress.join("\n")).not.toContain("Title:");
+    expect(done.nameAsked).toBeUndefined();
+  });
+
   it("is not named by a title it writes later: that one is its work, and stays in its result", async () => {
     script("I will write the post now.", "Title: Ten ways to tie a knot\n\nTake a rope.");
     const done = await ended((await start()).run.id);

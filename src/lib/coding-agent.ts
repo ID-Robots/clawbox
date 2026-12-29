@@ -71,7 +71,7 @@ import fs from "fs";
 import os from "os";
 import path, { untraced } from "@/lib/runtime-path";
 import { CAPABILITY_DROP_ARGS, CAPABILITY_DROP_COMMAND, SETPRIV_PATH } from "@/lib/capability-drop";
-import { randomBytes } from "crypto";
+import { createHash, randomBytes } from "crypto";
 import { CONFIG_ROOT, DATA_DIR, get as configGet, getAll as configGetAll, getKnownSync as configGetKnownSync, set as configSet, setMany as configSetMany } from "@/lib/config-store";
 import { ensureMcpRunTokenFile } from "@/lib/mcp-token";
 import { APP_STYLES, DEFAULT_APP_STYLE_ID } from "@/lib/app-styles";
@@ -1932,7 +1932,7 @@ export interface CodingRun {
   /** What the run is called where a person reads it, and one line about it (coding-work-name.ts). Model text. Absent: the title is read out of `task`. */
   title?: string;
   subtitle?: string;
-  /** Asked to name itself (`askOwnName`): `true` while it has said nothing yet, then the start of the message it did it in, as its result may repeat that message (`takeOwnName`). On the record, so a restart of the server in between loses neither. */
+  /** Asked to name itself (`askOwnName`): `true` while it has said nothing yet, then a digest of the message it did it in, as its result may repeat that message (`takeOwnName`). On the record, so a restart of the server in between loses neither. */
   nameAsked?: true | string;
   /** Absolute working folder. */
   directory: string;
@@ -10406,11 +10406,14 @@ function pushProgress(run: CodingRun, line: string): void {
 /** What a run said, less the two lines it was asked to name itself with (`askOwnName`), which are kept as its name. Only its first words can be that, and its result where it repeats them: any other "Title: …" is its work. A subtitle it was given stays. */
 function takeOwnName(run: CodingRun, text: string): string {
   const asked = run.nameAsked, said = asked ? redactForRun(run.id, text).trim() : "";
-  if (!asked || !said || (asked !== true && !said.startsWith(asked))) return text;
+  if (!asked || !said) return text;
+  // The whole message, not its start: a later report may open with the same two lines.
+  const message = createHash("sha256").update(said).digest("hex").slice(0, 16);
+  if (asked !== true && message !== asked) return text;
   const own = ownWorkName(run.id, text);
   if (asked === true) {
     delete run.nameAsked;
-    if (own) Object.assign(run, own.name, run.subtitle && { subtitle: run.subtitle }, { nameAsked: said.slice(0, 500) });
+    if (own) Object.assign(run, own.name, run.subtitle && { subtitle: run.subtitle }, { nameAsked: message });
   }
   if (!own) return text;
   return own.rest;
@@ -17375,7 +17378,8 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // the retry decision above, so a restarted run never files its first
   // attempt's words; never throwing, so the record settles regardless.
   if (run.resultText || run.summary) writeRunReport(run.id, run.resultText || run.summary!);
-  delete run.nameAsked;
+  // Paused before its first words, it may still answer when it goes on.
+  if (run.status !== "paused") delete run.nameAsked;
 
   // The COMMIT before anyone is told. Waiters — the team orchestrator above
   // all — act on "finished" at once: a worker's worktree was merged and
@@ -18127,8 +18131,11 @@ function spawnRun(
   live.set(run.id, state);
   // Said with the first turn, not in the brief: the cached prompt every run shares stays as it is.
   const nameNote = run.title || isBoxWrittenTask(run) ? "" : ` ${askOwnName()}`;
-  if (nameNote && stdinText == null) run.nameAsked = true;
-  else delete run.nameAsked;
+  // A continuation was asked in its first turn, and answers now if it had not yet.
+  if (stdinText == null) {
+    if (nameNote) run.nameAsked = true;
+    else delete run.nameAsked;
+  }
   // Recorded now rather than derived at settle: by then the child object is the
   // only thing that still knows the group, and a leftover server has to be
   // reachable after `live` has forgotten the run. The UNIT is recorded for the
