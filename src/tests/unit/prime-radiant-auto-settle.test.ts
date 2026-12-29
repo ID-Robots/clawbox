@@ -24,7 +24,7 @@ import type { Claim } from "@/lib/prime-radiant/schema";
 import { defaultSettings, type SettleSettings } from "@/lib/prime-radiant/settings";
 import { ensureVault, readVaultSnapshot, vaultOperation } from "@/lib/prime-radiant/vault";
 import { pageText, vaultPage } from "../helpers/prime-radiant-fixtures";
-import { CLEAR, LOOKALIKES, NOT_AGREED, SAME_NOTATION, sideClaim, sidePath, UNCLEAR, type SetPair } from "../helpers/prime-radiant-settle-set";
+import { CLEAR, LOOKALIKES, NOT_AGREED, OTHER_SUBJECTS, SAME_NOTATION, sideClaim, sidePath, UNCLEAR, type SetPair } from "../helpers/prime-radiant-settle-set";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 });
 
@@ -157,7 +157,7 @@ describe("the labelled set", () => {
     expect(wrong.map((r) => `${r.pair.name}: ${r.settled}, changed "${r.changed}"`)).toEqual([]);
     expect(open.map((r) => r.pair.name)).toEqual([...NOT_AGREED, ...UNCLEAR].map((p) => p.name));
     expect(right).toHaveLength(CLEAR.length);
-    expect(summary.settled).toMatchObject({ checked: set.length, settled: CLEAR.length, open: NOT_AGREED.length + UNCLEAR.length, byReason: { "same-fact": 6, "older-value": 6, "same-document": 6, "own-source": 5 } });
+    expect(summary.settled).toMatchObject({ checked: set.length, settled: CLEAR.length, open: NOT_AGREED.length + UNCLEAR.length, byReason: { "same-fact": 6, "older-value": 7, "same-document": 6, "own-source": 5 } });
     expect(summary.settled.skipped).toBeUndefined();
     // The model was only asked about pairs the code had proof for.
     expect(asked).toHaveLength(6 + 5 + NOT_AGREED.length);
@@ -427,6 +427,10 @@ describe("the proof", () => {
 
   it.each([["two pages", TWO_PAGES], ["a page and its copy", TWO_COPIES]] as const)("never takes one sign, limit, figure or small word for another, on %s", (_, titles) => {
     expect(LOOKALIKES.filter(([a, b]) => proofOf(a, b, titles) !== null || proofOf(b, a, titles) !== null)).toEqual([]);
+  });
+
+  it("never takes the number of an apartment, a warehouse or an age for a value that changed", () => {
+    expect(OTHER_SUBJECTS.filter(([a, b]) => proofOf(a, b, TWO_PAGES) !== null || proofOf(b, a, TWO_PAGES) !== null)).toEqual([]);
   });
 
   it("still reads one statement in two notations as the same", () => {

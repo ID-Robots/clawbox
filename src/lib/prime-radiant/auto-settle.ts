@@ -253,8 +253,9 @@ const ATTRIBUTES = set("rent fee deposit price cost warranty guarantee lease ter
 const FEES = set("rent fee deposit");
 const LET = set("office studio loft flat apartment house hall room shop kiosk depot garage warehouse building annex cabin store yard");
 const DURATIONS = set("warranty guarantee lease term period");
-/** What stands until it is changed, so a later value replaces an earlier one. "5 faults since 2024" is a count that both dates can have. */
-const STANDING = set("rent fee deposit price warranty guarantee lease term limit capacity discount fare allowance salary наем такса депозит цена отстъпка");
+/** What stands until it is changed, so a later value replaces an earlier one: a price, which is money or a percentage, and a rule. "5 faults since 2024" is a count that both dates can have. */
+const PRICES = set("rent fee deposit price discount fare allowance salary наем такса депозит цена отстъпка");
+const RULES = set("warranty guarantee lease term limit capacity");
 /** Words that may belong to either noun: "the old office rent" is the rent of the old office, or the office's old rent. */
 const QUALIFIERS = set(
   "old new last first second third previous next former current total average net gross base full half extra basic standard minimum maximum main annual monthly weekly daily late early final initial original future past " +
@@ -480,10 +481,33 @@ function sureValue({ unit, value }: Value): string | null {
   return /^\d+(?:\.\d+)?$/.test(value) && !/^[1-9]\d{0,2}\.\d{3}$/.test(value) ? String(Number(value)) : null;
 }
 
-/** The one value two statements of one wording surely differ in, or null. */
+const isMoney = ({ unit }: Value) => unit === "%" || CURRENCIES.has(unit);
+/** Marks that belong to the figure behind them: "is at least 40 EUR". A "#" does not: it makes a name of it. */
+const LIMITS = set("~min ~max ~over ~above ~under ~approx ~minus ~plus");
+
+/**
+ * What a statement says OF its subject: `at` is the value right behind its only
+ * verb or colon, `head` the noun that has it. Every other number says what the
+ * statement is ABOUT ("the rent of flat 2", "300 EUR for warehouse 4", "10% for
+ * members over 65"), and beside one of those only money or a percentage is
+ * surely the value: "5 kg, 20 EUR" is the price of five.
+ */
+function statedValue({ values, words }: Said): { at: number; head: string } | null {
+  const verbs = words.flatMap((w, i) => (w !== ":?" && (w.startsWith(":") || EDGES.has(w) || VERBS.has(w)) ? [i] : []));
+  const spotAt = words.findIndex((w, i) => i > verbs[0] && !LIMITS.has(w));
+  if (verbs.length !== 1 || !words[spotAt]?.startsWith("#")) return null;
+  const at = words.slice(0, spotAt).filter((w) => w.startsWith("#")).length;
+  if (values.length > 1 && !isMoney(values[at])) return null;
+  const subject = words.slice(0, verbs[0]).filter((w) => w !== ":?");
+  const link = subject.findIndex((w) => LINKS.has(w));
+  return { at, head: bare(subject[link > 0 ? link - 1 : subject.length - 1] ?? "") };
+}
+
+/** The value two statements of one wording give one thing, when they surely differ in it and in no other number; else null. */
 function onlyDifference(a: Said, b: Said): { a: Value; b: Value } | null {
-  const found = a.values.flatMap((v, i) => (v.value === b.values[i]?.value ? [] : [{ a: v, b: b.values[i] }]));
+  const found = a.values.flatMap((v, i) => (v.value === b.values[i]?.value ? [] : [{ a: v, b: b.values[i], at: i }]));
   if (a.values.length !== b.values.length || found.length !== 1 || found[0].a.unit !== found[0].b.unit) return null;
+  if ([a, b].some((s) => statedValue(s)?.at !== found[0].at)) return null;
   const [x, y] = [sureValue(found[0].a), sureValue(found[0].b)];
   // "1,200" beside "1.2" is one figure to the reader whose comma is the decimals'.
   const thousand = Math.abs(Math.abs(Math.log10(Number(x) / Number(y))) - 3) < 1e-6;
@@ -646,10 +670,10 @@ const samePeriod = (a: Validity, b: Validity) => (["from", "until"] as const).ev
 
 /** Whether a later value of what a claim states takes the place of this one: the claim says "as of" a day, or it is a price or a rule. The totals of two quarters both stay true. */
 function givesWay(text: string, said: Said): boolean {
-  if (/(?<!\p{L})(?:as (?:of|at)|към|costs)(?!\p{L})/iu.test(text)) return true;
-  const subject = said.words.slice(0, Math.max(0, said.words.findIndex((w) => w.startsWith(":"))));
-  const link = subject.findIndex((w) => LINKS.has(w));
-  return STANDING.has(bare(subject[link > 0 ? link - 1 : subject.length - 1] ?? ""));
+  const stated = statedValue(said);
+  if (!stated) return false;
+  if (PRICES.has(stated.head)) return isMoney(said.values[stated.at]);
+  return RULES.has(stated.head) || /(?<!\p{L})(?:as (?:of|at)|към|costs)(?!\p{L})/iu.test(text);
 }
 
 /** Of two proven periods, the side that is older; null when they overlap, or the newer has not begun. */
