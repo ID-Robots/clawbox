@@ -103,6 +103,7 @@ import { isSentinel, isInterSessionEnvelope } from '@/lib/chat-sentinels'
 import { useHarnessAdapter } from '@/lib/harness/use-harness-adapter'
 import { useSlashCommands } from '@/lib/use-slash-commands'
 import { isSlashCommandMessage } from '@/lib/chat-slash-commands'
+import { draftWithSuggestion, endSuggestions } from '@/lib/chat-suggestions'
 import SlashCommandMenu from '@/components/SlashCommandMenu'
 import { shouldPatchSessionDefaults } from '@/lib/harness/capabilities'
 // `extractText` stays with the gateway adapter: it strips that gateway's own
@@ -8796,6 +8797,23 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     requestAnimationFrame(() => el?.setSelectionRange(reply.send.length, reply.send.length))
   }
 
+  // A press on an idea of the empty chat: a message of its own, as a suggested
+  // reply is. The words and files in the composer stay there (TASK-4116).
+  const sendSuggestion = (text: string, keyboard: boolean) => {
+    // The second press of a double one: the first is on its way.
+    if (sendingRef.current || queuedSendsRef.current.length > 0) return
+    if (roleGoneRef.current) {
+      setInput(prev => draftWithSuggestion(prev, text))
+      inputRef.current?.focus()
+      return
+    }
+    stopSpokenReply()
+    enqueueRun(text, { asked: true })
+    if (keyboard) inputRef.current?.focus()
+  }
+  const conversationBegun = messages.length > 0
+  useEffect(() => { if (conversationBegun) endSuggestions(chatOriginKey(activeTabKey)) }, [conversationBegun, activeTabKey])
+
   // The Create planner is a window of its own (PopoutWindow, portalled to the
   // body), so it stays up with the conversation closed: the desktop's `+`
   // tile and the Coding Agent's Create open the planner, not the chat. The
@@ -10015,8 +10033,10 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
         ) : (
           <ChatEmptyState
             hermes={harnessId === 'hermes'}
+            chat={chatOriginKey(activeTabKey)}
+            user={chatUser}
             owner={chatUser === null && !orgMember}
-            onSuggest={(text) => { setInput(text); inputRef.current?.focus() }}
+            onSuggest={sendSuggestion}
           />
         ))}
 

@@ -58,6 +58,7 @@ import { prettifyAssistantText, isSentinel, isInterSessionEnvelope } from '@/lib
 // apart again.
 import { splitEmailRefs, streamingEmailRefsText, dropUnfinishedDirective, parseEmailUid, CONTROL_UI_EMAIL_PARAM } from '@/lib/chat-email-refs'
 import { EmailCard, EmailFullView } from '@/lib/chat-email'
+import { draftWithSuggestion, endSuggestions } from '@/lib/chat-suggestions'
 import { splitDraftRefs, streamingDraftRefsText } from '@/lib/chat-email-draft-refs'
 // Same reason, one convention over: a generated picture and a spoken reply are
 // named by a `MEDIA:` line inside the reply text rather than delivered as
@@ -2528,6 +2529,22 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     requestAnimationFrame(() => el?.setSelectionRange(reply.send.length, reply.send.length))
   }
 
+  // A press on an idea of the empty chat: a message of its own, as a suggested
+  // reply is. The words and files in the composer stay there (TASK-4116).
+  const sendSuggestion = (text: string, keyboard: boolean) => {
+    if (sending || openQuestion || withdrawing) {
+      setInput(prev => draftWithSuggestion(prev, text))
+      inputRef.current?.focus()
+      return
+    }
+    // The second press of a double one: the first is on its way.
+    if (runIdRef.current) return
+    void sendTurn(text, [])
+    if (keyboard) inputRef.current?.focus()
+  }
+  const conversationBegun = messages.length > 0
+  useEffect(() => { if (conversationBegun) endSuggestions(MAIN_CHAT_ORIGIN) }, [conversationBegun])
+
   // One row of the transcript, keyed by position.
   const renderRow = (msg: ChatMessage, i: number) => {
           const longKey = `${i}:${msg.timestamp}`
@@ -2679,8 +2696,10 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         {canWrite && messages.length === 0 && !streaming && !restoreState && (transcriptRead || !caps.canListHistory) && (
           <ChatEmptyState
             hermes={harnessId === 'hermes'}
+            chat={MAIN_CHAT_ORIGIN}
+            user={chatUser}
             owner={chatUser === null}
-            onSuggest={(text) => { setInput(text); inputRef.current?.focus() }}
+            onSuggest={sendSuggestion}
           >
             {offerAllowed && !clawboxLogin.loading && !clawboxLogin.loggedIn && !welcomeDismissed && (
               <div className="chat-notice" style={{ maxWidth: 460, marginTop: 6, textAlign: 'left' }}>

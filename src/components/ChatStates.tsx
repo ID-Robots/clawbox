@@ -1,7 +1,8 @@
 'use client'
 
-import React from 'react'
+import React, { useMemo } from 'react'
 
+import { suggestionsFor } from '@/lib/chat-suggestions'
 import { useT } from '@/lib/i18n'
 import { useTr } from '@/lib/i18n-floor'
 
@@ -74,27 +75,23 @@ export function ChatErrorStrip({ message, retryLabel, onRetry }: { message: stri
   )
 }
 
-const SUGGESTIONS: { id: string; icon: string; fallback: string; owner?: boolean }[] = [
-  { id: 'abilities', icon: 'explore', fallback: 'What can you do on this box?' },
-  { id: 'mail', icon: 'mail', fallback: 'Summarise my unread email', owner: true },
-  { id: 'app', icon: 'widgets', fallback: 'Build me a small app', owner: true },
-  { id: 'health', icon: 'monitor_heart', fallback: 'Is this box healthy?', owner: true },
-]
-
 /**
- * An empty conversation. A suggestion goes into the composer, unsent: the owner
- * finishes the sentence, and nothing runs on a stray click. `owner` ones ask for
- * things only the owner's chat can do.
+ * An empty conversation. A press on a suggestion sends it at once
+ * (chat-suggestions.ts has the list and says which four it is).
  */
-export function ChatEmptyState({ hermes, owner, onSuggest, children }: {
+export function ChatEmptyState({ chat, user, hermes, owner, onSuggest, children }: {
+  /** The conversation on screen: its four stay the same until it has begun. */
+  chat: string
+  /** Whose chat it is; null is the owner's. */
+  user: string | null
   hermes: boolean
   owner: boolean
-  onSuggest?: (text: string) => void
+  onSuggest?: (text: string, keyboard: boolean) => void
   children?: React.ReactNode
 }) {
   const { t } = useT()
   const tr = useTr()
-  const offered = SUGGESTIONS.filter(s => owner || !s.owner)
+  const offered = useMemo(() => suggestionsFor(chat, { user, owner, hermes }), [chat, user, owner, hermes])
   return (
     <div className="chat-state">
       <img src={hermes ? '/hermes-agent.png' : '/clawbox-crab.png'} alt="" style={{ width: 52, height: 52, objectFit: 'contain' }} />
@@ -104,7 +101,7 @@ export function ChatEmptyState({ hermes, owner, onSuggest, children }: {
           {offered.map(s => {
             const text = tr(`chat.suggest.${s.id}`, s.fallback)
             return (
-              <button key={s.id} type="button" className="chat-suggestion" data-testid="chat-suggestion" onClick={() => onSuggest(text)}>
+              <button key={s.id} type="button" className="chat-suggestion" data-testid="chat-suggestion" onClick={(e) => onSuggest(text, e.detail === 0)}>
                 <span className="material-symbols-rounded" aria-hidden="true">{s.icon}</span>
                 <span>{text}</span>
               </button>
