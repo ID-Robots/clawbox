@@ -1,5 +1,7 @@
 import type { CodingStartView } from "@/lib/coding-start-phase";
 import type { DecisionEntry } from "@/lib/coding-decision-state";
+import { HELP_ROUNDS_BEFORE_OWNER, type HelpRound } from "@/lib/coding-help-rounds";
+import { isReviewPending } from "@/lib/coding-review-state";
 import { isSettled } from "@/lib/coding-agent-status";
 import { isTeamActive, type TeamView } from "../CodingTeamPage";
 import { runBelongsTo, teamBelongsTo, type Project, type Run } from "./model";
@@ -117,3 +119,54 @@ export const countOf = (groups: Groups, teams: readonly TeamView[] = []) => ({
   working: groups.working.runs.length + groups.working.teams.length + groups.working.starts.length,
   done: groups.done.teams.length + groups.done.runs.filter((run) => !isBoxOwn(run) && !run.team && !teamOfRun(run, teams)).length,
 });
+
+/** A task that got stuck, once, however often the assistant helped it. */
+export interface Helped {
+  item: Item;
+  /** Each time it was helped, oldest first. */
+  rounds: readonly HelpRound[];
+  /** How it stands now, or how it ended. */
+  ended: "solved" | "working" | "open" | "owner" | "stopped" | "merged";
+  /** Helped as often as it takes to tell the owner, and still not cleared. */
+  hard: boolean;
+}
+
+/** A team that ended with its rounds used up: a task at its limit, a pull request still red, or work rejected. */
+const teamCapped = (team: TeamView) => Boolean(team.fixCap) || team.pr?.phase === "failed" || team.tasks.some((x) => x.status === "rejected");
+
+/** The last round says how the help ended; whoever settled the task after it did not write there, so the record itself is asked too. */
+function endOf(item: Item, last: HelpRound): Helped["ended"] {
+  if (last.outcome === "cleared") return "solved";
+  if ((item.kind === "run" ? item.run : item.team).pr?.phase === "merged") return "merged";
+  if (item.kind === "run") {
+    const { status, review, acceptance, fixRounds } = item.run;
+    if (status === "stopped") return "stopped";
+    const checked = acceptance?.state === "checking" || acceptance?.state === "fixing";
+    if (status !== "paused" && (last.outcome === "working" || !isSettled(status) || isReviewPending(review) || checked)) return "working";
+    if (status === "completed" && !fixRounds?.stop && acceptance?.state !== "failed" && review?.state !== "needs_owner" && review?.state !== "failed") return "solved";
+  } else {
+    const { team } = item;
+    // At its limit a team is `stopped` too: that is no Stop of the owner's.
+    if (team.status === "stopped" && !team.fixCap) return "stopped";
+    if (isTeamActive(team.status) || last.outcome === "working") return "working";
+    if (team.status === "done" && !teamCapped(team)) return "solved";
+  }
+  return last.outcome === "owner" ? "owner" : "open";
+}
+
+/** Whether the owner kept it ("Leave it to me", or Stop at its limit): on a team that shows as nobody being asked any more. */
+const ownerKept = (item: Item, decisions: Work["decisions"]) => item.kind === "run" ? Boolean(item.run.fixRounds?.stop?.ownerLeft)
+  : teamCapped(item.team) && !item.team.capWake && !decisions.some((d) => d.status === "open" && d.teamId === item.id);
+
+/** What the assistant helped with, one entry for each run or team, the one helped last first. */
+export function helpLog({ runs, teams, decisions }: Pick<Work, "runs" | "teams" | "decisions">): Helped[] {
+  const items: Item[] = [...runs.map((run) => ({ kind: "run" as const, id: run.id, run })), ...teams.map((team) => ({ kind: "team" as const, id: team.id, team }))];
+  return items.flatMap((item): Helped[] => {
+    const rounds = (item.kind === "run" ? item.run : item.team).helpRounds ?? [];
+    if (rounds.length === 0) return [];
+    const is = endOf(item, rounds[rounds.length - 1]), kept = (is === "open" || is === "owner") && ownerKept(item, decisions);
+    // Not `openHelpRounds`: that counts anew once the owner was told, and the task is as hard as before.
+    const uncleared = rounds.slice(rounds.findLastIndex((r) => r.outcome === "cleared") + 1).filter((r) => r.outcome === "open" || r.outcome === "owner").length;
+    return [{ item, rounds, ended: kept ? "owner" : is, hard: !kept && uncleared >= HELP_ROUNDS_BEFORE_OWNER && (is === "working" || is === "open" || is === "owner") }];
+  }).sort((a, b) => b.rounds[b.rounds.length - 1].at - a.rounds[a.rounds.length - 1].at);
+}

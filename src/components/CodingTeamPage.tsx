@@ -26,6 +26,7 @@ import { isLive } from "@/lib/coding-agent-status";
 import { renderText } from "@/lib/chat-markdown";
 import { MAX_TEAM_CI_ROUNDS } from "@/lib/coding-ci-limits";
 import { FIX_CAP_REASON_KEYS, type FixCapStop } from "@/lib/coding-fix-rounds";
+import type { AssistantWake, HelpRound } from "@/lib/coding-help-rounds";
 import { taskProgress, teamGraph } from "@/lib/coding-agent-graph";
 import type { CodingProvider } from "@/lib/coding-provider";
 import type { ModelRole } from "@/lib/coding-role-models";
@@ -234,6 +235,9 @@ export interface TeamView {
   /** The cap on each task's fix rounds, frozen when the team was made (0 = off), and where it stopped the team for the owner (TASK-3448). Absent from an older server. */
   fixRoundCap?: number;
   fixCap?: FixCapStop | null;
+  /** Each time the assistant helped the team, oldest first, and whether it is asked now (TASK-4088). Absent on a team it never helped, and from an older server. */
+  helpRounds?: HelpRound[];
+  capWake?: AssistantWake | null;
   /** The pull request the goal asked for, once the orchestrator opened it (coding-team-board.ts TeamPr). Absent from an older server. */
   pr?: {
     number: number;

@@ -49,7 +49,8 @@ export default function Overview({ app, project, groups, elsewhere }: { app: App
   const history = project && <History app={app} find project={project.directory} runs={done.runs} teams={done.teams} />;
   return (
     <div className="co-page" data-testid="coding-overview">
-      <Questions app={app} decisions={[...waiting, ...answered].filter((d) => !elsewhere?.has(d.id))}>
+      {/* On the first page none is drawn, nor how their read went: one line there says both. */}
+      <Questions app={app} inItem={!project} decisions={[...waiting, ...answered].filter((d) => !elsewhere?.has(d.id))}>
         {ready.length > 0 && (
           <Section title={<Counted name={t("codingAgent.app.ready")} n={n.ready} />} about={t("codingAgent.app.readyAbout")} testId="coding-overview-ready">
             <ul className="co-jobs">{(all ? ready : ready.slice(0, FIRST)).map(line)}</ul>

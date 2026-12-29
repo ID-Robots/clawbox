@@ -35,11 +35,12 @@ export const dynamic = "force-dynamic";
  *                            (src/lib/coding-agent-slim.ts). A live run is
  *                            always whole.
  *
- * GET ?history=1[&offset=&limit=&project=]
+ * GET ?history=1[&offset=&limit=&project=&helped=1]
  *                          → { runs, total, offset }: the OLDER runs a history
  *                            mode keeps past the live thirty (their own files,
  *                            src/lib/coding-run-history.ts), newest first,
- *                            optionally one project folder's. `?id=` already
+ *                            optionally one project folder's, or only those
+ *                            the assistant helped (`helped=1`). `?id=` already
  *                            finds one of them on its own.
  *
  * DELETE                   → forget the finished runs; { cleared: n }.
@@ -134,7 +135,7 @@ export async function GET(request: Request) {
       const limit = Number.isFinite(pageRaw) ? Math.max(1, Math.min(Math.floor(pageRaw), MAX_HISTORY_LIMIT)) : DEFAULT_LIMIT;
       const projectRaw = url.searchParams.get("project");
       const project = projectRaw && projectRaw.startsWith("/") && projectRaw.length <= MAX_PROJECT_CHARS ? projectRaw : null;
-      const page = listOlderRuns({ offset, limit, project });
+      const page = listOlderRuns({ offset, limit, project, helped: url.searchParams.get("helped") === "1" });
       return NextResponse.json({ runs: page.runs.map((run) => view(withDerived(run, withArtifacts))), total: page.total, offset });
     }
     const limitRaw = Number(url.searchParams.get("limit") ?? String(DEFAULT_LIMIT));

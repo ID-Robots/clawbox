@@ -7605,10 +7605,10 @@ function recallOlderRun(id: string): void {
  * own files, so the runs file this whole module rewrites every second never
  * holds them.
  */
-export function listOlderRuns(options: { offset?: number; limit?: number; project?: string | null } = {}): { runs: CodingRun[]; total: number } {
+export function listOlderRuns(options: { offset?: number; limit?: number; project?: string | null; /** Only the ones the assistant helped. */ helped?: boolean } = {}): { runs: CodingRun[]; total: number } {
   if (!hasOlderRuns()) return { runs: [], total: 0 };
   const project = options.project ? path.resolve(options.project) : null;
-  const index = olderRunIndex().filter((e) => !project || path.resolve(e.project || e.directory) === project || path.resolve(e.directory) === project);
+  const index = olderRunIndex().filter((e) => !options.helped || e.helped).filter((e) => !project || path.resolve(e.project || e.directory) === project || path.resolve(e.directory) === project);
   const offset = Math.max(0, Math.floor(options.offset ?? 0));
   const limit = Math.max(0, Math.floor(options.limit ?? MAX_RUNS_KEPT));
   const runs = index.slice(offset, offset + limit).flatMap((e) => {

@@ -151,6 +151,12 @@ describe("GET", () => {
     expect(body.team.metrics.tokensByProvider).toEqual({ "clawbox-ai": 80_000, anthropic: 5_000 });
   });
 
+  it("lists every team the assistant helped on ?helped=1, to the same people", async () => {
+    team.listTeams.mockReturnValue([BOARD, OWNERS]);
+    expect((await (await GET(req("team?helped=1"))).json()).teams.map((x: { id: string }) => x.id)).toEqual([BOARD.id]);
+    expect(team.listTeams).toHaveBeenLastCalledWith(undefined, true);
+  });
+
   it("needs a session", async () => {
     requireSession.mockResolvedValueOnce(new Response("{}", { status: 401 }));
     expect((await GET(req("team"))).status).toBe(401);
