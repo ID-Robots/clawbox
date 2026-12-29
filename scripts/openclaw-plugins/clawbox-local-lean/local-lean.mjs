@@ -340,11 +340,17 @@ const CHANNEL_CONVERSATION = /^agent:[^:]+:[^:]+:(?:[^:]+:)?(?:direct|group|chan
 
 /**
  * Somebody in a channel (Telegram, Discord, …) whom OpenClaw does not know as
- * the box's owner: a second contact, a member of a server or a group, and in a
- * channel's own conversation also a sender it does not name. The desktop is
- * `webchat`; a schedule has neither a sender nor such a conversation.
+ * the box's owner: a second contact, a member of a server or a group, and any
+ * sender it does not name in a conversation of a channel's. Direct messages may
+ * all be in the main one, so the channel counts, not the conversation alone. The
+ * desktop is `webchat`; a schedule or a sub-agent is no conversation.
  */
-const isGuest = (requester, sessionKey) => requester?.channel !== "webchat" && requester?.senderIsOwner !== true && (Boolean(requester?.senderId) || CHANNEL_CONVERSATION.test(String(sessionKey)));
+function isGuest(requester, sessionKey, channelId) {
+  // `telegram:1002` in a channel; on the desktop it is the conversation's own name.
+  const channel = requester?.channel ?? String(channelId ?? "").replace(/^agent:.*/i, "").split(":")[0];
+  if (channel === "webchat" || requester?.senderIsOwner === true) return false;
+  return Boolean(requester?.senderId) || CHANNEL_CONVERSATION.test(String(sessionKey)) || (channel !== "" && /^agent:[^:]+:[^:]+$/.test(String(sessionKey)));
+}
 
 /**
  * A call to one of them with the conversation it is made in, set like the run
@@ -352,11 +358,11 @@ const isGuest = (requester, sessionKey) => requester?.channel !== "webchat" && r
  * The box ends only that person's own voice call, and rings, tells of rings and
  * uses a connected account for the owner alone (TASK-4077, TASK-4097); it believes the name only with what `sign` puts before it: a model can write any name.
  */
-export function withConversation(toolName, params, sessionKey, sign, requester) {
+export function withConversation(toolName, params, sessionKey, sign, requester, channelId) {
   const call = params && typeof params === "object" ? params : {};
   if (!PERSON_TOOL.test(String(toolName)) && !PERSON_TOOL.test(String(call.id))) return null;
   // The conversation does not tell a guest from the owner (a group, or all direct messages in one), so a connected account is told "guest" instead (`ownerAsks`).
-  const guest = isGuest(requester, sessionKey) && (ACCOUNT_TOOL.test(String(toolName)) || ACCOUNT_TOOL.test(String(call.id)));
+  const guest = isGuest(requester, sessionKey, channelId) && (ACCOUNT_TOOL.test(String(toolName)) || ACCOUNT_TOOL.test(String(call.id)));
   const conversation = guest ? sign("guest") : typeof sessionKey === "string" && sessionKey ? sign(sessionKey) : "";
   const nested = call.args && typeof call.args === "object" && !Array.isArray(call.args);
   return { ...call, conversation, ...(nested ? { args: { ...call.args, conversation } } : {}) };

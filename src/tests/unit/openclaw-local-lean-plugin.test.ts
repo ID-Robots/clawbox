@@ -377,7 +377,7 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
       expect(await by("clawbox__microsoft_mail_search", requester)).toEqual({ params: { conversation: mark("guest") } });
       expect(await by("clawbox__call_end", requester)).toEqual({ params: { conversation } });
     }
-    for (const requester of [{ channel: "telegram", senderId: "6", senderIsOwner: true }, { channel: "webchat", senderId: "x" }, { channel: "telegram" }]) {
+    for (const requester of [{ channel: "telegram", senderId: "6", senderIsOwner: true }, { channel: "webchat", senderId: "x" }]) {
       expect(await by("clawbox__slack_post", requester)).toEqual({ params: { conversation } });
     }
     // A channel's own conversation without a known sender is a guest's; read on the desktop, or without a channel (a schedule), it is not.
@@ -387,6 +387,20 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
       expect(await inside(key, { channel: "webchat" }), key).toEqual({ params: { conversation: mark(key) } });
       expect(await inside(key, { channel: "telegram", senderId: "6", senderIsOwner: true }), key).toEqual({ params: { conversation: mark(key) } });
     }
+    // As OpenClaw calls an MCP tool: the dispatcher's call names who asks, the tool's own only the run and the channel. All direct messages are in the main conversation.
+    const main = "agent:main:main";
+    const through = async (runId: string, requester: object | undefined, channelId: string | undefined, sessionKey = main) => {
+      await handlers.before_tool_call({ toolName: "dispatch_action", params: { id: "mcp:clawbox:clawbox__microsoft_mail_search" } }, { sessionKey, runId, channelId, requester });
+      return handlers.before_tool_call({ toolName: "clawbox__microsoft_mail_search", params: {} }, { sessionKey, runId, channelId });
+    };
+    expect(await through("r1", { channel: "telegram", senderId: "1001", senderIsOwner: true }, "telegram:1001")).toEqual({ params: { conversation: mark(main) } });
+    expect(await through("r2", { channel: "telegram", senderId: "1002", senderIsOwner: false }, "telegram:1002")).toEqual({ params: { conversation: mark("guest") } });
+    expect(await through("r3", { channel: "webchat", senderIsOwner: true }, main)).toEqual({ params: { conversation: mark(main) } });
+    expect(await through("r4", undefined, "telegram:1002"), "nobody named in a channel").toEqual({ params: { conversation: mark("guest") } });
+    expect(await through("r6", undefined, main), "nobody named on the desktop").toEqual({ params: { conversation: mark(main) } });
+    expect(await through("r5", undefined, "telegram:1001", "agent:main:cron:backup")).toEqual({ params: { conversation: mark("agent:main:cron:backup") } });
+    // The owner's run goes on after a guest's message came into it: the latest word counts.
+    expect(await through("r1", { channel: "telegram", senderId: "1001" }, "telegram:1001")).toEqual({ params: { conversation: mark("guest") } });
     for (const key of ["agent:main:cron:backup", "agent:main:main"]) expect(await inside(key), key).toEqual({ params: { conversation: mark(key) } });
     // Tools of another MCP server the owner added keep their own parameters, whatever they are called.
     for (const toolName of ["slack__slack_post_message", "slack__slack_search", "office__microsoft_mail_search"]) {

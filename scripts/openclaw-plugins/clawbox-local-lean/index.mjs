@@ -51,6 +51,20 @@ function mcpToken() {
   return (process.env.CLAWBOX_MCP_TOKEN || readFileSync(join(root, "data", ".mcp-token"), "utf8")).trim();
 }
 
+/**
+ * Who each run's latest message is from, by run id. The model calls an MCP tool
+ * through OpenClaw's dispatcher: that call names the requester, and the one it
+ * makes to the tool itself does not. Bounded: the oldest go first.
+ */
+const requesters = new Map();
+function requesterOf(ctx) {
+  if (!ctx?.requester || !ctx.runId) return ctx?.requester ?? requesters.get(ctx?.runId);
+  requesters.delete(ctx.runId);
+  requesters.set(ctx.runId, ctx.requester);
+  if (requesters.size > 200) requesters.delete(requesters.keys().next().value);
+  return ctx.requester;
+}
+
 /** A conversation's name with the box's own mark on it, as `call/end` checks it; empty, and so unnamed, without the bearer. */
 function signedConversation(sessionKey) {
   try {
@@ -148,7 +162,7 @@ const clawboxLocalLeanPlugin = {
     // the lean prompt registered above.
     try {
       api.on("before_tool_call", async (event, ctx) => {
-        const ending = withConversation(event?.toolName, event?.params, ctx?.sessionKey, signedConversation, ctx?.requester);
+        const ending = withConversation(event?.toolName, event?.params, ctx?.sessionKey, signedConversation, requesterOf(ctx), ctx?.channelId);
         if (ending) return { params: ending };
         let params = null;
         const call = randomBytes(8).toString("hex");
