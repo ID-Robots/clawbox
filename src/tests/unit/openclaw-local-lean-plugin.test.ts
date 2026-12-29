@@ -411,12 +411,14 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
     }
     for (const key of ["agent:main:cron:backup", "agent:main:main"]) expect(await inside(key), key).toEqual({ params: { conversation: mark(key) } });
     // A message of the owner's own from a channel is in the main conversation too: for the desktop it is named with the channel, as it was not said on one.
-    const desk = (requester: object | undefined, channelId: string) => handlers.before_tool_call({ toolName: "clawbox__prime_radiant_window", params: {} }, { sessionKey: main, channelId, requester });
+    const desk = (requester: object | undefined, channelId: string, runId = "a-run") => handlers.before_tool_call({ toolName: "clawbox__prime_radiant_window", params: {} }, { sessionKey: main, channelId, requester, runId });
     for (const requester of [{ channel: "telegram", senderId: "1001", senderIsOwner: true }, undefined]) {
       expect(await desk(requester, "telegram:1001")).toEqual({ params: { conversation: mark(`${main} telegram`) } });
     }
-    expect(await desk({ channel: "webchat", senderIsOwner: true }, main)).toEqual({ params: { conversation: mark(main) } });
-    expect(await desk(undefined, main)).toEqual({ params: { conversation: mark(main) } });
+    // A live call's run goes by the last channel of the conversation it is in, and is spoken on a desktop.
+    expect(await desk({ channel: "telegram", senderIsOwner: true }, "telegram:1001", "talk-realtime-consult-1")).toEqual({ params: { conversation: mark(main) } });
+    expect(await desk({ channel: "webchat", senderIsOwner: true }, main, "b-run")).toEqual({ params: { conversation: mark(main) } });
+    expect(await desk(undefined, main, "c-run")).toEqual({ params: { conversation: mark(main) } });
     // Tools of another MCP server the owner added keep their own parameters, whatever they are called.
     for (const toolName of ["slack__slack_post_message", "slack__slack_search", "office__microsoft_mail_search", "other__ui_open_app", "other__prime_radiant_window", "ui_desktop_state"]) {
       expect(await handlers.before_tool_call({ toolName, params: { text: "hi" } }, asker), toolName).toBeUndefined();

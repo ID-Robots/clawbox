@@ -361,13 +361,15 @@ export function isGuest(requester, sessionKey, channelId) {
  * The box ends only that person's own voice call, moves only their desktop, and rings, tells of rings and
  * uses a connected account for the owner alone (TASK-4077, TASK-4097); it believes the name only with what `sign` puts before it: a model can write any name.
  */
-export function withConversation(toolName, params, sessionKey, sign, requester, channelId) {
+export function withConversation(toolName, params, sessionKey, sign, requester, channelId, runId) {
   const call = params && typeof params === "object" ? params : {};
   if (!PERSON_TOOL.test(String(toolName)) && !PERSON_TOOL.test(String(call.id))) return null;
   // The conversation does not tell a guest from the owner (a group, or all direct messages in one), so a connected account is told "guest" instead (`ownerAsks`).
   const guest = isGuest(requester, sessionKey, channelId) && (ACCOUNT_TOOL.test(String(toolName)) || ACCOUNT_TOOL.test(String(call.id)));
   // A channel's message can be in the main conversation, which a desktop's chat shows as well: named with its channel, it is not taken for one from that desktop (`askedIn`).
-  const channel = DESKTOP_TOOL.test(String(toolName)) || DESKTOP_TOOL.test(String(call.id)) ? channelOf(requester, channelId) : "";
+  // A live call's run (`talk-…`) goes by the channel that conversation was last answered in, and is spoken on a desktop all the same.
+  const desktop = (DESKTOP_TOOL.test(String(toolName)) || DESKTOP_TOOL.test(String(call.id))) && !String(runId).startsWith("talk-");
+  const channel = desktop ? channelOf(requester, channelId) : "";
   const from = channel && channel !== "webchat" ? ` ${channel}` : "";
   const conversation = guest ? sign("guest") : typeof sessionKey === "string" && sessionKey ? sign(sessionKey + from) : "";
   const nested = call.args && typeof call.args === "object" && !Array.isArray(call.args);
