@@ -716,6 +716,26 @@ describe("Settings → Voice → Calls → the wake phrase", () => {
     expect(screen.queryByTestId("wake-word-samples")).toBeNull();
   });
 
+  it("asks for what the box has now, not for what it had when the panel opened", async () => {
+    render(<CallSettings />);
+    const button = await screen.findByTestId("wake-word-record");
+    status = { ...status, phrase: "Hey Nova", voice: "v2", samples: Array.from({ length: 7 }, (_, i) => ({ id: `phrase-${i}`, kind: "phrase" as const })) };
+    fireEvent.click(button);
+    await waitFor(() => expect(wakeMics[0]?.chunks.onmessage).toBeTruthy());
+    act(() => { for (let i = 0; i < 26; i += 1) wakeMics[0].chunks.onmessage!({ data: new Float32Array(WAKE_CHUNK) }); });
+    expect(screen.getByTestId("wake-word-doing").textContent).toBe("Say “Hey Nova” now (1 of 3)");
+  });
+
+  it("opens no microphone when the models have gone from the box since", async () => {
+    render(<CallSettings />);
+    const button = await screen.findByTestId("wake-word-record");
+    status = { ...status, phrase: null };
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.queryByTestId("wake-word-switch")).toBeNull());
+    await waitFor(() => expect(isCallLineTaken()).toBe(false));
+    expect(wakeMics).toHaveLength(0);
+  });
+
   it("Stop turns a microphone off that is still opening", async () => {
     opening = () => new Promise(() => {});
     render(<CallSettings />);

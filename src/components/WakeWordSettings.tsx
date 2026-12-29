@@ -175,11 +175,19 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
       setWakePage({ training: false });
     }
   };
-  const add = (kind: WakeSampleKind, pieces: number) => change(async (signal) => {
+  const add = (kind: WakeSampleKind) => change(async (signal) => {
     setDoing({ t: "ready" });
-    const held = await readWakeWord(signal).catch((err) => { if (signal.aborted) return null; throw err; });
+    const held = await readWakeWord(signal).catch((err) => {
+      if (signal.aborted) return null;
+      throw err;
+    });
     // Stopped before the microphone was asked for: it is not.
     if (!held || signal.aborted) return null;
+    // What is asked for and how often goes by this answer: another browser may have changed it since the panel opened.
+    setStatus(held);
+    if (!held.phrase) return null;
+    const missing = PHRASES - held.samples.filter((one) => one.kind === "phrase").length;
+    const pieces = kind === "other" ? TALKS : missing > 0 ? missing : 1;
     const chunks = kind === "phrase" ? PHRASE_CHUNKS : TALK_CHUNKS;
     const recorded = await record(pieces, chunks, signal, (wanted) => setDoing({ t: wanted ? "press" : "ready" }), (at) => setDoing(kind === "phrase" ? { t: "phrase", at: at + 1, of: pieces } : { t: "talk", at: at + 1 }));
     // From here on there is nothing left to stop.
@@ -227,10 +235,10 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
           </Buttons>
         ) : (
           <Buttons>
-            <Button small icon="mic" disabled={busy} testId="wake-word-record" onClick={() => void add("phrase", phrases < PHRASES ? PHRASES - phrases : 1)}>
+            <Button small icon="mic" disabled={busy} testId="wake-word-record" onClick={() => void add("phrase")}>
               {phrases < PHRASES ? tr("call.wake.recordPhrase", "Record the phrase") : tr("call.wake.missed", "It missed me: record once more")}
             </Button>
-            <Button small icon="mic" disabled={busy} testId="wake-word-record-talk" onClick={() => void add("other", TALKS)}>{tr("call.wake.recordTalk", "Record ordinary talk")}</Button>
+            <Button small icon="mic" disabled={busy} testId="wake-word-record-talk" onClick={() => void add("other")}>{tr("call.wake.recordTalk", "Record ordinary talk")}</Button>
             {heard && (
               <Button small disabled={busy} testId="wake-word-mistake" onClick={() => void change(async () => {
                 // Taken or not, it is offered once: after a delete the box refuses it for good.
