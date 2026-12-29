@@ -120,6 +120,8 @@ function stubFetch(
     older?: unknown[];
     /** The decision inbox, as GET /setup-api/coding-agent/decisions?status=all lists it — read on every call, so a test may change it. */
     decisions?: unknown[];
+    /** …and what it says their runs and teams are called. */
+    decisionNames?: Record<string, unknown>;
   } = {},
 ) {
   let runs = runsArg;
@@ -318,7 +320,7 @@ function stubFetch(
       list[at] = { ...list[at], status: "closed", closedAt: Date.now(), closedReason: "answered", answer: { choiceId: body.choice, text: null, by: "owner", via: "app", name: null, at: Date.now() } };
       return json({ decision: list[at], already: false });
     }
-    if (url.startsWith("/setup-api/coding-agent/decisions")) return json({ decisions: opts.decisions ?? [] });
+    if (url.startsWith("/setup-api/coding-agent/decisions")) return json({ decisions: opts.decisions ?? [], names: opts.decisionNames });
     return json({ error: "unexpected" }, 404);
   }));
 }
@@ -4624,6 +4626,21 @@ describe("what a task is called (TASK-4089)", () => {
     expect(inbox).toHaveTextContent("“Login remembers you” asks:");
     expect(within(inbox).getAllByTestId("coding-decision-about").map((x) => x.textContent)).toEqual(["So nobody types a password every morning", "So nobody types a password every morning"]);
     expect(inbox).not.toHaveTextContent(/TASK-4078|run-k3x9q2ab/);
+  });
+
+  it("is what a question says about a run and a team the lists no longer reach (TASK-4089)", async () => {
+    const entry = {
+      id: "dec-open0001", key: "question:x", kind: "question", reason: "runQuestion", params: {}, runId: "run-older0001", teamId: null, taskId: null, projectId: null,
+      ask: "Which colour?", unblocks: "", askedBy: "agent", choices: [{ id: "reply", label: "Reply", recommended: true }], freeText: true,
+      status: "open", createdAt: Date.now() - 60_000, closedAt: null, closedReason: null, answer: null, outcome: null, effect: "tellRun",
+    };
+    stubFetch({ enabled: true, readiness: READY }, [RUN], { projects: [SITE_PROJECT], decisions: [entry, { ...entry, id: "dec-open0002", key: "question:y", runId: "run-older0002" }], decisionNames: { "run-older0001": { title: "The shop opens", subtitle: "People can buy" }, "run-older0002": { title: "" } } });
+    render(<CodingAgentApp />);
+    const inbox = await screen.findByTestId("coding-decision-inbox");
+    await waitFor(() => expect(inbox).toHaveTextContent("“The shop opens” asks:"));
+    expect(inbox).toHaveTextContent("People can buy");
+    expect(inbox).toHaveTextContent(`“${t("codingAgent.untitled")}” asks:`);
+    expect(inbox).not.toHaveTextContent(/run-older/);
   });
 
   it("is a team's too, on its line and on its page", async () => {

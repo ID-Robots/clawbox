@@ -5,8 +5,8 @@ import { useT } from "@/lib/i18n";
 import { APPROVAL_SOURCES, type ApprovalRow, type ApprovalSource, type DecisionEntry } from "@/lib/coding-decision-state";
 import { samePlainData } from "@/lib/same-plain-data";
 import { dispatchOpenApp, dispatchOpenCodingRun, dispatchOpenCodingTeam, notifyCodingDecisionChanged, onCodingDecisionChanged } from "@/lib/ui-events";
-import { readWorkName, type WorkName } from "@/lib/task-title";
-import CodingDecisionInbox, { DECISIONS_ROUTE, readApprovalList, readApprovalSources, readClock, readDecisionList } from "./CodingDecisionInbox";
+import type { WorkName } from "@/lib/task-title";
+import CodingDecisionInbox, { DECISIONS_ROUTE, readApprovalList, readApprovalSources, readClock, readDecisionList, readDecisionNames } from "./CodingDecisionInbox";
 import { OnePage, PageHeader } from "./kit";
 import "./coding/coding.css";
 
@@ -46,7 +46,7 @@ async function readApprovalsView(status: "open" | "all"): Promise<ApprovalsView 
     if (!data || !Array.isArray(data.decisions)) return null;
     return {
       decisions: readDecisionList(data.decisions),
-      names: Object.fromEntries(Object.entries(data.names ?? {}).map(([id, name]) => [id, readWorkName(name)])),
+      names: readDecisionNames(data.names),
       approvals: Array.isArray(data.approvals) ? readApprovalList(data.approvals) : null,
       approvalsFailed: readApprovalSources(data.approvalsFailed),
     };

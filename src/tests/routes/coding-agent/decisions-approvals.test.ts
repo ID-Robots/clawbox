@@ -163,6 +163,14 @@ describe("listing the approvals", () => {
     expect(body.names).toEqual({ "run-named001": { title: "Login remembers you", subtitle: "Nobody types a password" }, "run-older001": { title: "Fix the login page" }, "run-onlyids1": { title: "" } });
   });
 
+  it("says it for the open entries to any signed-in user without the approvals too, and not to the bearer (TASK-4089)", async () => {
+    const entry = { id: "dec-open0001", key: "ask:x", kind: "question", reason: "question", params: {}, runId: "run-named001", teamId: null, taskId: null, projectId: null, ask: "Which one?", unblocks: "", askedBy: "agent", choices: [{ id: "leave", label: "Leave it" }], freeText: true, status: "open", createdAt: NOW, closedAt: null, closedBy: null, note: null, answer: null, applied: null, applyError: null };
+    fs.writeFileSync(path.join(session.root, "data", "coding-decisions.json"), JSON.stringify([entry, { ...entry, id: "dec-done0001", key: "ask:y", runId: "run-closed01", status: "closed", closedAt: NOW, closedReason: "superseded" }]));
+    vi.mocked((await import("@/lib/coding-agent")).getRun).mockImplementation(() => ({ title: "Login remembers you", task: "TASK-1" }) as never);
+    for (const who of ["cookie", "user"] as const) expect((await (await get("?status=all", who)).json()).names).toEqual({ "run-named001": { title: "Login remembers you" } });
+    expect(await (await get("?status=all", "bearer")).json()).not.toHaveProperty("names");
+  });
+
   it("calls a check's question by the run it checks, never by the box's instructions (TASK-4089)", async () => {
     const entry = { id: "dec-open0001", key: "ask:x", kind: "question", reason: "question", params: {}, runId: "run-checker01", teamId: null, taskId: null, projectId: null, ask: "Which one?", unblocks: "", askedBy: "agent", choices: [{ id: "leave", label: "Leave it" }], freeText: true, status: "open", createdAt: NOW, closedAt: null, closedBy: null, note: null, answer: null, applied: null, applyError: null };
     fs.writeFileSync(path.join(session.root, "data", "coding-decisions.json"), JSON.stringify([entry]));

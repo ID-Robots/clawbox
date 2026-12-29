@@ -23,7 +23,7 @@ import {
 } from "@/lib/coding-decision-state";
 import { timeAgo } from "./clawkeep-ui";
 import { Button, Buttons, Fold, Icon, Note, Section, Tag } from "./kit";
-import { readWorkName } from "@/lib/task-title";
+import { readWorkName, type WorkName } from "@/lib/task-title";
 
 /**
  * The decision inbox (src/lib/coding-decisions.ts) — everything a Coding
@@ -121,6 +121,10 @@ export async function postDecisionAnswer(
     return { ok: false };
   }
 }
+
+/** What the route says each entry's run and team are called, by id; one with no word of its own has no title. */
+export const readDecisionNames = (raw: unknown): Record<string, WorkName | undefined> =>
+  Object.fromEntries(Object.entries(raw ?? {}).map(([id, name]) => [id, readWorkName(name)]));
 
 /** The route's list, read defensively: a damaged entry is dropped rather than drawn half. */
 export function readDecisionList(raw: unknown): DecisionEntry[] {

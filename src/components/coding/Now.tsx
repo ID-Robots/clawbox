@@ -58,7 +58,9 @@ export default function Now({ app }: { app: App }) {
   const held = c.runs.filter((r) => (r.status === "paused" || r.status === "draft") && !r.team && !inTeam.has(r.id));
   // Before the first task the page says one thing, and its button is that thing's.
   const first = c.runs.length === 0 && c.teams.length === 0 && c.starts.length === 0;
-  const nameOf = (id: string) => { const run = all.find((r) => r.id === id); return run ? runTitle(t, run, all, 80) : null; };
+  // An open question may be about one older than the lists reach: the inbox says its name.
+  const told = (id: string) => c.decisionNames[id] ? c.decisionNames[id].title ?? t("codingAgent.untitled") : null;
+  const nameOf = (id: string) => { const run = all.find((r) => r.id === id); return run ? runTitle(t, run, all, 80) : told(id); };
   return (
     <>
       <PageHeader
@@ -74,7 +76,7 @@ export default function Now({ app }: { app: App }) {
       <CodingDecisionInbox
         quiet decisions={c.decisions} readState={c.decisionsRead} canAnswer={c.canAnswer} onRefused={c.answerRefused} onRetry={() => { void c.readDecisions(); }} focusId={p.focusDecisionId}
         onAnswered={(entry) => c.setDecisions((prev) => prev.map((d) => (d.id === entry.id ? entry : d)))} onOpenRun={p.showRun} onOpenTeam={p.showTeam} onOpenProject={p.showProjectById}
-        names={{ run: nameOf, team: (id) => { const team = c.teams.find((x) => x.id === id); return team ? workName(t, team, 80) : null; }, about: (e) => (all.find((r) => r.id === e.runId) ?? c.teams.find((x) => x.id === e.teamId))?.subtitle, project: (id) => c.projects.find((x) => x.folder === id)?.name }}
+        names={{ run: nameOf, team: (id) => { const team = c.teams.find((x) => x.id === id); return team ? workName(t, team, 80) : told(id); }, about: (e) => (all.find((r) => r.id === e.runId) ?? c.teams.find((x) => x.id === e.teamId) ?? c.decisionNames[e.runId ?? e.teamId ?? ""])?.subtitle, project: (id) => c.projects.find((x) => x.folder === id)?.name }}
       >
       <CodingAgentLiveAgents
         // What the box started itself about a finished run is work while it goes on, but never "the last thing that finished".
