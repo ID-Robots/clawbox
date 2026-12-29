@@ -81,7 +81,13 @@ async function fileText(config: MicrosoftConnectConfig | null, id: string, name:
   const bounded = boundedBody(res.body, { limit: FILE_LIMIT, message: "The file is too large." });
   const data = await new Response(bounded.stream).arrayBuffer().then((bytes) => Buffer.from(bytes), () => null);
   if (!data) throw new ConnectionError(bounded.overflowed() ? "too_large" : "no_answer");
-  if (!document) return data.toString("utf-8");
+  if (!document) {
+    // Excel's "Unicode Text" and some Windows logs are UTF-16 and say so in their first two bytes. No text has a NUL.
+    const mark = data.subarray(0, 2).toString("hex");
+    const text = new TextDecoder(mark === "fffe" ? "utf-16le" : mark === "feff" ? "utf-16be" : "utf-8").decode(data);
+    if (text.includes("\0")) throw new ConnectionError("unreadable");
+    return text;
+  }
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "clawbox-connections-"));
   try {
     const text = await extractText(data, document, scratch);

@@ -479,6 +479,19 @@ describe("what the assistant can do", () => {
     expect(last().headers.authorization).toBeUndefined();
   });
 
+  it("reads a text file in UTF-16, and refuses one that is no text", async () => {
+    box.answers.set("/v1.0/me/drive/items/f1", () => ({ name: "цени.csv", size: 40, file: { mimeType: "text/csv" } }));
+    const read = (bytes: Buffer) => {
+      box.answers.set("/v1.0/me/drive/items/f1/content", () => ({ status: 200, text: bytes }));
+      return use("file_read", { id: "f1" });
+    };
+    const marked = Buffer.from("\uFEFFцена,b\n1,2\n", "utf16le");
+    expect((await read(marked)).body.text).toBe("цена,b\n1,2\n");
+    expect((await read(Buffer.from(marked).swap16())).body.text).toBe("цена,b\n1,2\n");
+    expect((await read(Buffer.from("цена,b\n1,2\n"))).body.text).toBe("цена,b\n1,2\n");
+    expect(await read(Buffer.from("a,b\n1,2\n", "utf16le"))).toMatchObject({ status: 415, body: { code: "unreadable" } });
+  });
+
   it("does not fetch what it cannot read as text, or what is too large", async () => {
     box.answers.set("/v1.0/me/drive/items/f1", () => ({ name: "plan.xlsx", size: 9, file: { mimeType: "application/vnd.ms-excel" } }));
     expect(await use("file_read", { id: "f1" })).toMatchObject({ status: 415, body: { code: "unreadable" } });

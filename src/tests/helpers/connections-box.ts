@@ -24,7 +24,7 @@ export const SECRET = "hush-";
 
 export interface Asked { method: string; path: string; query: URLSearchParams; headers: http.IncomingHttpHeaders; body: string }
 /** What the stand-in answers: a JSON body, or a whole answer. */
-export type Answer = Record<string, unknown> | { status: number; json?: unknown; text?: string; headers?: Record<string, string> };
+export type Answer = Record<string, unknown> | { status: number; json?: unknown; text?: string | Buffer; headers?: Record<string, string> };
 
 type Handler = (req: Request) => Response | Promise<Response>;
 
