@@ -17,6 +17,7 @@
  *     relative path.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -84,6 +85,28 @@ describe("where inputs live", () => {
 
   it("refuses a run id it did not write", () => {
     expect(() => lib.runInputsDir("../escape")).toThrow();
+  });
+});
+
+describe("a handed-over file as it is now (TASK-4087)", () => {
+  it("has the digest of what was handed over, and none once it is something else; what stands in its place is never read", async () => {
+    const { dir, staged: [file] } = await lib.stageRunInputs(RUN_ID, [generated("chart.png")]);
+    const at = path.join(dir, "chart.png");
+    const now = () => lib.runInputDigest(RUN_ID, file);
+    const first = await now();
+    expect(first).toMatch(/^[0-9a-f]{64}$/);
+    fs.writeFileSync(at, "PNG-BYTES");
+    expect(await now()).toMatch(/^[0-9a-f]{64}$/);
+    expect(await now()).not.toBe(first);
+    fs.appendFileSync(at, "more");
+    expect(await now()).toBe("");
+    fs.rmSync(at);
+    expect(await now()).toBeNull();
+    fs.symlinkSync(path.join(mediaDir, "chart.png"), at);
+    expect(await now()).toBe("");
+    fs.rmSync(at);
+    execFileSync("mkfifo", [at]);
+    expect(await now()).toBe("");
   });
 });
 

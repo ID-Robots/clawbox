@@ -374,16 +374,20 @@ export async function stageRunInputs(runId: string, paths: readonly string[]): P
 /**
  * The digest of one handed-over file as it is now: null when it is gone, "" when
  * it is no longer a plain file of the size that was handed over. That one is
- * never opened: a pipe put in its place would block, a link could lead anywhere.
+ * never read: opened so that a pipe put in its place cannot block and a link is
+ * not followed, and judged by what was opened.
  */
 export async function runInputDigest(runId: string, file: Pick<RunInputFile, "name" | "bytes">): Promise<string | null> {
+  let handle: fsp.FileHandle | null = null;
   try {
-    const at = path.join(runInputsDir(runId), file.name);
-    const stat = await fsp.lstat(at);
+    handle = await fsp.open(path.join(runInputsDir(runId), file.name), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    const stat = await handle.stat();
     if (!stat.isFile() || stat.size !== file.bytes) return "";
-    return createHash("sha256").update(await fsp.readFile(at)).digest("hex");
-  } catch {
-    return null;
+    return createHash("sha256").update(await handle.readFile()).digest("hex");
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ENOENT" ? null : "";
+  } finally {
+    await handle?.close().catch(() => {});
   }
 }
 
