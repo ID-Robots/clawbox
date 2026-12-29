@@ -2512,6 +2512,41 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
     expect((await help(id, { message: "Go on." })).status).toBe(source === "owner" ? 403 : 409);
   });
 
+  it("on Hermes the assistant helps within the turn that asked it: the alert still opens after 3 rounds, once, and a hand-over stays noted (TASK-4088)", async () => {
+    // The ask's own promise ends with the assistant's whole turn, so after its help.
+    let endTurn = (): void => undefined;
+    announceCodingAgent.mockImplementation(() => new Promise<boolean>((resolve) => { endTurn = () => resolve(true); }));
+    const { id } = await capped("agent");
+    for (let n = 3; n <= 6; n++) checkerAnswers(n, { c1: "pass", c2: "fail" });
+    for (let round = 1; round <= 3; round++) {
+      await vi.waitFor(() => expect(noticesOf(id)).toHaveLength(round));
+      expect(await entries()).toEqual([]);
+      const over = endTurn;
+      expect((await help(id, { message: `Try ${round}.` })).status).toBe(202);
+      over();
+      await reaches(id, { status: "gave_up", capWake: { told: false }, fixRounds: { stop: { source: "checker" } } });
+    }
+    await vi.waitFor(() => expect(noticesOf(id)).toHaveLength(4));
+    const [alert] = await entries();
+    expect(alert).toMatchObject({ status: "open", reason: "fixRoundsOut", runId: id, params: { help: 3 }, tried: ["Try 1.", "Try 2.", "Try 3."] });
+    expect(lib.getRun(id)?.capWake).toMatchObject({ told: false, owner: true });
+    const { buildChatNotice } = await vi.importActual<typeof import("@/lib/coding-agent-notify")>("@/lib/coding-agent-notify");
+    expect(buildChatNotice(noticesOf(id)[3] as Run, "hermes").message).toContain("Your last 3 rounds of help did not clear it, so the owner is told too.");
+
+    // Helped on within that turn: still the one alert.
+    const fourth = endTurn;
+    expect((await help(id, { message: "Try 4." })).status).toBe(202);
+    fourth();
+    await reaches(id, { status: "gave_up", capWake: { told: false } });
+    expect((await entries()).map((e) => [e.id, e.status])).toEqual([[alert.id, "open"]]);
+
+    // Handed over within the turn: its end does not forget that the owner has the card.
+    expect((await help(id, { askOwner: true, message: "Is /health still wanted?" })).status).toBeLessThan(300);
+    endTurn();
+    await vi.waitFor(() => expect(lib.getRun(id)?.capWake).toMatchObject({ told: true, owner: true }));
+    expect((await entries()).filter((e) => e.status === "open")).toHaveLength(1);
+  }, 60_000);
+
   it("the owner's alert that could not be written at the third round is tried again by the next sweep, not after an hour (TASK-4088)", async () => {
     announceCodingAgent.mockResolvedValue(true);
     const { id } = await capped("agent");

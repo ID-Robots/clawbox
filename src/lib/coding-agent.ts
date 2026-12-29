@@ -14120,10 +14120,17 @@ function helpFacts(run: CodingRun, stop: FixCapStop): Parameters<typeof withHelp
 /**
  * Ask the ASSISTANT to help a run that stopped at the cap, in place of the
  * owner's entry and notices (TASK-3924, TASK-4088). Where it could not be told
- * the owner is asked as before.
+ * the owner is asked as before. The alert due after HELP_ROUNDS_BEFORE_OWNER
+ * rounds opens now, not when the chat's turn is over: on Hermes the assistant
+ * resumes the run within that turn, and then there is no stop left to tell of.
  */
 function askAssistantAtCap(run: CodingRun, at: number): void {
-  void announceCodingAgent(cloneRun(run)).catch((err: unknown) => {
+  const asked = cloneRun(run);
+  if (run.capWake && openHelpRounds(run.helpRounds).length >= HELP_ROUNDS_BEFORE_OWNER && tellOwnerOfCap(run)) {
+    run.capWake = { ...run.capWake, owner: true };
+    persist(true);
+  }
+  void announceCodingAgent(asked).catch((err: unknown) => {
     console.error("[coding-agent] announce failed:", err instanceof Error ? err.message : err);
   }).then((told) => settleCapWake(run.id, at, told === true));
 }
@@ -14146,8 +14153,8 @@ function markCapWake(run: CodingRun, at = run.completedAt ?? Date.now()): void {
  * The end of `askAssistantAtCap`, or of one a restart cut off. A run resumed
  * meanwhile has no stop left to ask about, unless its launch fails: then
  * `launchOrPutBack` settles it again. The owner gets the card when the
- * assistant could not be told, and once when its help did not clear the change
- * HELP_ROUNDS_BEFORE_OWNER times — beside the ask, never instead of it. An
+ * assistant could not be told, or when the alert due with the ask could not be
+ * written then — never a second one for a stop they were asked about. An
  * owner's entry that could not be written keeps the marker, so the next boot or
  * slow sweep asks again.
  */
@@ -14156,8 +14163,7 @@ function settleCapWake(runId: string, at: number, told: boolean): void {
   if (sent?.at === at) sent.told = told;
   const run = loadRuns().find((r) => r.id === runId);
   if (!run || run.capWake?.at !== at || run.capWake.told) return;
-  const owner = !told || openHelpRounds(run.helpRounds).length >= HELP_ROUNDS_BEFORE_OWNER;
-  const noted = owner && tellOwnerOfCap(run);
+  const noted = !!run.capWake.owner || ((!told || openHelpRounds(run.helpRounds).length >= HELP_ROUNDS_BEFORE_OWNER) && tellOwnerOfCap(run));
   if (!told && !noted) {
     capWakesHere.set(runId, { at, told });
     return;
@@ -20206,6 +20212,8 @@ function retainRuns(list: CodingRun[], policy: HistoryPolicy): void {
   // A queued continuation starts from its original's record: it stays until the
   // continuation has started or been canceled, however long the queue (TASK-4006).
   const stays = resumedByQueue(list);
+  // Whatever its status, and in every mode: what waits on the assistant is over within the hour (askOwnerWhereUnanswered).
+  for (const run of list) if (waitsOnAssistant(run)) stays.add(run.id);
   // Where they move, the count is of SETTLED runs alone: what is held stands
   // beside the newest thirty, a run the owner is asked about included, and
   // never pushes them out (TASK-4084).
@@ -20307,8 +20315,8 @@ function folderPresent(directory: string): boolean {
  * `moves`: a leaving run is moved to the older history, not deleted
  * (retainRuns). One that gave up is then history like any finished run — its
  * session, evidence and copy stay, and a resume takes it back
- * (recallOlderRun) — unless its settle or a resume is under way, a process it started is
- * still there to be ended, or it waits on the assistant (waitsOnAssistant).
+ * (recallOlderRun) — unless its settle or a resume is under way, or a process it started is
+ * still there to be ended.
  * Kept for good they filled the live list: 277 of 282 records (TASK-4084).
  */
 function heldOn(r: CodingRun, moves = false): boolean {
@@ -20327,13 +20335,13 @@ function heldOn(r: CodingRun, moves = false): boolean {
   // …nor a queued one, whatever its folder says: its turn settles it, with the
   // reason, and gives back what it claimed (TASK-4006).
   if (r.status === "queued") return true;
-  if (moves && r.status === "gave_up") return settleChains.has(r.id) || store.transitions.has(r.id) || r.leftover === true || waitsOnAssistant(r);
+  if (moves && r.status === "gave_up") return settleChains.has(r.id) || store.transitions.has(r.id) || r.leftover === true;
   return holdsResumableSession(r.status) && (isLive(r.status) || folderPresent(r.directory));
 }
 
-/** Whether a gave-up run still waits on the assistant alone: the sweep that asks the owner when nothing comes (askOwnerWhereUnanswered) reads the live list only. */
+/** Whether a run still waits on the assistant alone, at its cap or with a question: the sweep that asks the owner when nothing comes (askOwnerWhereUnanswered) reads the live list only. */
 function waitsOnAssistant(r: CodingRun): boolean {
-  return (!!r.capWake && !r.capWake.told) || ((!!(r.capWake && !r.capWake.owner) || !!r.asks?.length) && !runFolderGone(r));
+  return (!!r.capWake && !r.capWake.told) || (((assistantAskedAtCap(r) && !r.capWake?.owner) || !!r.asks?.length) && !runFolderGone(r));
 }
 
 /** The oldest run that is history — see heldOn for what is not, and

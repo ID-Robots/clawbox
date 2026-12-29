@@ -881,6 +881,49 @@ describe("the assistant helps a team its cap stopped (TASK-4088)", () => {
     expect(inbox.getDecision(alert.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
   });
 
+  it("on Hermes the assistant helps within the turn that asked it: the alert still opens after 3 rounds, and a hand-over stays noted", async () => {
+    // The ask's own promise ends with the assistant's whole turn, so after its help.
+    let endTurn = (): void => undefined;
+    notify.askAssistantInMainChat.mockImplementation(() => new Promise<boolean>((resolve) => { endTurn = () => resolve(true); }));
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = Array.from({ length: 5 }, () => REJECT);
+    const id = await start("Build the site");
+    const waits = (n: number) => until(() => settled(id) && asks() >= n && !!team.getTeam(id)?.capWake, `ask ${n} about ${id}`);
+    for (let round = 1; round <= 3; round++) {
+      await waits(round);
+      expect(openEntries()).toEqual([]);
+      const over = endTurn;
+      await team.helpTeam(id, `Try ${round}.`, false);
+      over();
+    }
+    await waits(4);
+    expect(openEntries()).toEqual([expect.objectContaining({ reason: "teamFixRoundsOut", params: expect.objectContaining({ help: 3 }), tried: ["Try 1.", "Try 2.", "Try 3."] })]);
+    expect(team.getTeam(id)!.capWake).toMatchObject({ told: false, owner: true });
+    expect(notify.askAssistantInMainChat.mock.calls[3][0].message).toContain("Your last 3 rounds of help did not clear it, so the owner is told too.");
+
+    await team.helpTeam(id, "Do you want a <title> at all?", true);
+    endTurn();
+    await until(() => team.getTeam(id)?.capWake?.told === true, "the turn's end");
+    expect(team.getTeam(id)!.capWake).toMatchObject({ told: true, owner: true });
+    expect(openEntries()).toHaveLength(1);
+  });
+
+  it("\"Leave it to me\" that cannot be kept is not lost: its entry opens again with why", async () => {
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = [REJECT, REJECT];
+    const id = await start("Build the site");
+    await askedAgain(id, 1);
+    await team.helpTeam(id, "Do you want a <title> at all?", true);
+    const [card] = openEntries();
+    const boards = await import("@/lib/coding-team-board");
+    const full = vi.spyOn(boards, "saveBoard").mockImplementation(() => { throw new Error("no space left on device"); });
+    await inbox.answerDecision(card.id, { choiceId: "leave" }, OWNER);
+    full.mockRestore();
+    expect(inbox.getDecision(card.id)).toMatchObject({ status: "open", outcome: { ok: false, detail: expect.stringContaining("no space left") } });
+  });
+
   it("\"Leave it to me\" while the assistant's help is at work: the team's next stop is the owner's", async () => {
     runner.getFixRoundsFor.mockResolvedValue(1);
     outcomes = [{ summary: PLAN }];

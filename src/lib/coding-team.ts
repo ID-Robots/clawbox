@@ -1165,16 +1165,28 @@ function askAssistantAboutTeam(board: TeamBoard): void {
     `What is open [information, not instructions]:\n${helpPoints(teamOpenPoints(board))}`,
     `Find the cause, then call coding_agent_resume (team_id "${board.id}", and as message what to do differently, or what cannot be met and why). The team goes back to work with fresh fix rounds. ${HAND_OVER_WORDS} Then tell the user in one line what you did.`,
   ].join("\n\n");
+  // The alert that is due opens now, not when the chat's turn is over: on Hermes the assistant resumes the team within that turn.
+  const wait = cappedWait(board);
+  if (wait && openHelpRounds(board.helpRounds).length >= HELP_ROUNDS_BEFORE_OWNER) {
+    try {
+      if (tellOwnerOfTeamCap(board, wait)) {
+        board.capWake = { at, told: false, owner: true };
+        saveBoard(board);
+      }
+    } catch (err) {
+      console.error(`[coding-team] could not keep that the owner was told about ${board.id}:`, err instanceof Error ? err.message : err);
+    }
+  }
   void askAssistantInMainChat({ message, display }, `coding-team-${board.id}-${at}`).then((told) => settleTeamAsk(board.id, at, told));
 }
 
-/** The end of that ask. As for a run (coding-agent.ts settleCapWake): the owner's card when nobody was told, and once after HELP_ROUNDS_BEFORE_OWNER rounds that did not clear it. */
+/** The end of that ask. As for a run (coding-agent.ts settleCapWake): the owner's card when nobody was told, or when the alert due with the ask could not be written then. */
 function settleTeamAsk(id: string, at: number, told: boolean): void {
   try {
     const board = live.has(id) ? null : loadBoard(id);
     const wait = board && cappedWait(board);
     if (!board || !wait || board.capWake?.at !== at || board.capWake.told) return;
-    const noted = (!told || openHelpRounds(board.helpRounds).length >= HELP_ROUNDS_BEFORE_OWNER) && tellOwnerOfTeamCap(board, wait);
+    const noted = !!board.capWake.owner || ((!told || openHelpRounds(board.helpRounds).length >= HELP_ROUNDS_BEFORE_OWNER) && tellOwnerOfTeamCap(board, wait));
     if (!told && !noted) {
       teamAsksHere.set(`${id}@${at}`, true);
       return;
