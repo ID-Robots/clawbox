@@ -13,10 +13,12 @@ export const pageAnswer = (status: ConnectionStatus, extra: { problem?: SignInPr
 export const refusal = (code: string, error: string, status: number) =>
   NextResponse.json({ error, code }, { status, headers: { "Cache-Control": "no-store" } });
 
-/** The account the owner confirmed Disconnect for, as the card showed it; null for Cancel, which ends whatever is there. */
-export async function accountShown(req: Request): Promise<string | null> {
+/** The account the owner confirmed Disconnect for, as the card showed it; null for Cancel, which ends whatever is there. A request that cannot be read is refused, never taken for a Cancel. */
+export async function accountShown(req: Request): Promise<string | null | Response> {
   const read = await readJsonObject(req, 4_096);
-  return read.ok ? nonEmpty(read.body.account) : null;
+  if (!read.ok) return read.reason === "too_long" ? refusal("body_too_large", "That request body is too large.", 413) : refusal("bad_body", "Invalid JSON.", 400);
+  const account = read.body.account ?? null;
+  return account === null ? null : nonEmpty(account) ?? refusal("bad_body", "That is not an account.", 400);
 }
 
 /** Only the owner, never the assistant's bearer, and only from this box's own pages; null when it may go on. */

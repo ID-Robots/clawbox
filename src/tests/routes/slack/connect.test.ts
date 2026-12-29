@@ -222,6 +222,14 @@ describe("keeping the sign-in", () => {
     expect((await box.ask(disconnect, "owner", { account: ACCOUNT })).body).toMatchObject({ state: "none", revoked: true });
   });
 
+  it("disconnects nothing on a request it cannot read", async () => {
+    await connect();
+    for (const [body, code] of [[[], 400], ["before (Acme)", 400], [{ account: 5 }, 400], [{ account: "x".repeat(5_000) }, 413]] as const) {
+      expect((await box.ask(disconnect, "owner", body)).status).toBe(code);
+    }
+    expect((await box.ask(status, "owner")).body.state).toBe("connected");
+  });
+
   it("removes the token all the same when Slack does not answer, and says that Slack did not confirm", async () => {
     await connect();
     box.answers.set("/api/auth.revoke", () => ({ status: 503, text: "down" }));

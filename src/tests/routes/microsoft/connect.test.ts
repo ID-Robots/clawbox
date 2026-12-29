@@ -223,6 +223,14 @@ describe("keeping the sign-in", () => {
     expect(box.files("microsoft")).toEqual([]);
   });
 
+  it("disconnects nothing on a request it cannot read", async () => {
+    await connect();
+    for (const [body, code] of [[[], 400], ["owner@example.com", 400], [{ account: 5 }, 400], [{ account: "x".repeat(5_000) }, 413]] as const) {
+      expect((await box.ask(disconnect, "owner", body)).status).toBe(code);
+    }
+    expect((await box.ask(status, "owner")).body.state).toBe("connected");
+  });
+
   it("does not do in another account what was asked of the one before", async () => {
     await connect();
     const events: string[] = [];

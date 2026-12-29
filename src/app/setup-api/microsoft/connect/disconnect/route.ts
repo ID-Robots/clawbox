@@ -8,7 +8,9 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request) {
   const denied = await refuseUnlessOwnerPage(req);
   if (denied) return denied;
-  const done = await disconnectMicrosoft(await accountShown(req));
+  const account = await accountShown(req);
+  if (account instanceof Response) return account;
+  const done = await disconnectMicrosoft(account);
   const status = await microsoftStatus(microsoftConnectOAuth());
   return done ? pageAnswer(status) : pageAnswer(status, { problem: "failed" }, 409);
 }

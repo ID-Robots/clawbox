@@ -8,8 +8,10 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request) {
   const denied = await refuseUnlessOwnerPage(req);
   if (denied) return denied;
+  const account = await accountShown(req);
+  if (account instanceof Response) return account;
   const config = slackConnectOAuth();
-  const revoked = await disconnectSlack(config, await accountShown(req));
+  const revoked = await disconnectSlack(config, account);
   const status = await slackStatus(config);
   return revoked === "another" ? pageAnswer(status, { problem: "failed" }, 409) : pageAnswer(status, revoked === null ? {} : { revoked });
 }
