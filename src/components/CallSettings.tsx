@@ -4,6 +4,7 @@ import { useState, useSyncExternalStore } from "react";
 import { CALL_ENGINE_NAMES } from "@/components/CallEndedCard";
 import { useCallErrorText } from "@/components/CallParts";
 import CallRingSettings from "@/components/CallRingSettings";
+import WakeWordSettings from "@/components/WakeWordSettings";
 import { Note, Pad, Row, Section, Select, Status } from "@/components/kit";
 import { useCallReadiness } from "@/hooks/useCallReadiness";
 import { CALL_VOICES } from "@/lib/call/engine";
@@ -123,6 +124,7 @@ export default function CallSettings() {
         {unsaved && <Note tone="bad">{tr("call.settings.saveFailed", "That could not be saved. Try again.")}</Note>}
       </Pad>
       <CallRingSettings />
+      <WakeWordSettings insecure={insecure} />
     </Section>
   );
 }

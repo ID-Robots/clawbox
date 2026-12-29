@@ -21,7 +21,7 @@ export interface CallViewProps {
 export const END_RED = "#dc2626";
 
 /** The codes the engines speak, as the catalogue's camelCase keys, with the English beside them. */
-const CALL_ERROR_TEXTS: Record<Exclude<CallErrorCode, "chat_limit">, readonly [key: string, english: string]> = {
+export const CALL_ERROR_TEXTS: Record<Exclude<CallErrorCode, "chat_limit">, readonly [key: string, english: string]> = {
   insecure: ["call.error.insecure", "Calls need a secure page. Open ClawBox through Remote Access (https) to call."],
   mic_denied: ["call.error.micDenied", "ClawBox can't use your microphone. Allow it in the browser and try again."],
   mic_lost: ["call.error.micLost", "The microphone was disconnected, so the call ended."],

@@ -105,6 +105,10 @@ export interface UseCallOptions {
   /** The session of the person whose chat this is: false ends a call that is up. */
   allowed: boolean;
   engine: CallEngineId | null;
+  /** Why there is no `engine`. The Call button is not there then, but the wake phrase still is. */
+  reason?: CallErrorCode | null;
+  /** What `reason` names beside itself: the day the live minutes come back. */
+  reasonDetail?: string | null;
   voice: CallVoice;
   /** What an engine that speaks given words says when the owner asked for the end. */
   goodbye?: string;
@@ -305,20 +309,20 @@ export function useCall(options: UseCallOptions): CallControls {
   }, [finish]);
 
   /** A press on Call that cannot even begin: the reason, and no line held. */
-  const refuse = useCallback((code: CallErrorCode) => {
+  const refuse = useCallback((code: CallErrorCode, detail?: string) => {
     const at = Date.now();
-    setFailure({ code });
+    setFailure({ code, detail });
     dispatch({ type: "press", at });
     dispatch({ type: "fail", at, code });
   }, []);
 
   const start = useCallback((rangAbout?: string) => {
     if (callRef.current || phaseRef.current !== "idle") return;
-    const { allowed, engine: engineId, host, voice, createEngine } = optionsRef.current;
+    const { allowed, engine: engineId, reason, reasonDetail, host, voice, createEngine } = optionsRef.current;
     if (!allowed) return;
     setFailure(null);
     if (readCaptureAvailability() === "insecure") { refuse("insecure"); return; }
-    if (!engineId) { refuse("no_engine"); return; }
+    if (!engineId) { refuse(reason ?? "no_engine", reasonDetail ?? undefined); return; }
     if (typeof navigator.mediaDevices?.getUserMedia !== "function") { refuse("mic_denied"); return; }
     const line = claimCallLine();
     if (!line) { refuse("busy"); return; }

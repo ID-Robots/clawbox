@@ -6,7 +6,7 @@ import { RING_IDLE_POLL_MS, RING_POLL_MS } from "@/hooks/useIncomingCall";
 import type { CallEngine, CallStartOptions } from "@/lib/call/engine";
 import type { SimpleCallOptions } from "@/lib/call/engine-simple";
 import { DEFAULT_RING_SETTINGS } from "@/lib/call/ring-rules";
-import { CALL_SETTINGS_CHANGED_EVENT } from "@/lib/ui-events";
+import { CALL_REQUEST_EVENT, CALL_SETTINGS_CHANGED_EVENT } from "@/lib/ui-events";
 import type { HarnessAdapter } from "@/lib/harness/transport";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
 import { FakeMic } from "@/tests/helpers/fake-call";
@@ -75,6 +75,20 @@ async function mountChat(overrides: Partial<ChatCallOptions> = {}) {
   await pass();
   return { ...spies, leave: view.unmount, open: async () => { ready = true; view.rerender(<Chat />); await pass(); } };
 }
+
+it("Answer and the wake phrase together are one call, the one that rang", async () => {
+  const chat = await mountChat({ answersRequests: true });
+  fireEvent.click(screen.getByTestId("ring-answer"));
+  act(() => { window.dispatchEvent(new Event(CALL_REQUEST_EVENT)); });
+  await pass();
+  expect(getUserMedia).not.toHaveBeenCalled();
+  await chat.open();
+  await pass(100);
+  expect(getUserMedia).toHaveBeenCalledTimes(1);
+  await say({ text: "What is it?", idempotencyKey: "k", sessionKey: "main" } as Parameters<typeof say>[0]);
+  expect(chat.sendTurn).toHaveBeenCalledWith(expect.objectContaining({ rangAbout: RING.about }));
+  expect(replies).toEqual([{ id: "ring-1", reply: "answer" }]);
+});
 
 describe.each([["phone", true], ["desktop", false]])("an incoming call on a %s", (_where, small) => {
   beforeEach(() => { phone = small; });
