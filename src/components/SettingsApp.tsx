@@ -84,8 +84,8 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   // real ClawBox" instead of acting; every other box acts as before.
   const realOnly = useRealClawBoxOnly();
   // Which pages this person is drawn. Until /users/me answers, the owner's
-  // set (as the desktop draws). A user never gets System Update nor People —
-  // both are the owner's on every box — and on an organisation box
+  // set (as the desktop draws). A user never gets System Update, People nor
+  // Connections — the owner's on every box — and on an organisation box
   // (src/lib/org-mode.ts) gets only their own: Appearance and their password.
   // The routes behind every other page answer them 403 whatever is drawn.
   const owner = sessionUser?.isOwner === true;
@@ -131,7 +131,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
     if (id === "cluster") return clusterAvailable;
     if (id === "linkedBoxes") return !nonOwner && linkedBoxesOn === true;
     // Who can sign in is asked for only once it is known that the owner is looking (no answer counts as the owner, as on the desktop).
-    return !(nonOwner && (id === "home" || id === "update" || id === "people"));
+    return !(nonOwner && (id === "home" || id === "update" || id === "people" || id === "connections"));
   }, [nonOwner, orgMember, monitorsAvailable, clusterAvailable, linkedBoxesOn]);
   const start: PageId = nonOwner ? "appearance" : "home";
   // A deep link to Linked ClawBoxes waits for the switch's answer (`null`), one

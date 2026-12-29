@@ -10,6 +10,7 @@ import About from "./pages/About";
 import Ai from "./pages/Ai";
 import Appearance from "./pages/Appearance";
 import Channels from "./pages/Channels";
+import Connections from "./pages/Connections";
 import Discord from "./pages/Discord";
 import Email from "./pages/Email";
 import { ClusterPage, HarnessPage, JobsPage, LinkedBoxesPage, PerformancePage } from "./pages/Advanced";
@@ -49,7 +50,7 @@ export interface PageProps {
 }
 
 const PAGES: Record<PageId, (props: PageProps) => React.ReactNode> = {
-  home: Home, ai: Ai, localAi: Ai, channels: Channels, telegram: Telegram, email: Email, whatsapp: Whatsapp, discord: Discord, voice: Voice, appearance: Appearance, monitors: MonitorsPage,
+  home: Home, ai: Ai, localAi: Ai, channels: Channels, telegram: Telegram, email: Email, whatsapp: Whatsapp, discord: Discord, connections: Connections, voice: Voice, appearance: Appearance, monitors: MonitorsPage,
   wifi: Network, remote: Remote, people: People, password: Password, update: Update, system: Health, power: Power, about: About,
   harness: HarnessPage, jobs: JobsPage, performance: PerformancePage, cluster: ClusterPage, linkedBoxes: LinkedBoxesPage,
 };
