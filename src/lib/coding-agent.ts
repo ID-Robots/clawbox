@@ -370,7 +370,7 @@ import {
   type MergeHomeBlocker,
 } from "@/lib/coding-run-worktree";
 import { toFolderPaths, worktreeHintFor, worktreeHintText, worktreeProject } from "@/lib/coding-worktree-paths";
-import { classifyFolders } from "@/lib/coding-folder-kind";
+import { classifyFolders, MAX_CLASSIFIED_FOLDERS } from "@/lib/coding-folder-kind";
 import {
   countFixRound,
   decideFixRound,
@@ -546,6 +546,7 @@ import {
 } from "@/lib/coding-run-unit";
 import { cpuBudgetBrief, hostCpuCount, MAX_CPU_BUDGET, onBatteryPower, RUN_CPU_BUDGET_ENV, runCpuBudget } from "@/lib/coding-run-cpu";
 import { LESSON_CHANNEL_BRIEF, readRunNotes, runNotesBlock, runNotesHaveRoom, settleRunNotes } from "@/lib/coding-run-notes";
+import { instructionsForRun, projectInstructionsBlock, projectNamer } from "@/lib/project-instructions";
 import { looksVisual, mentionsPullRequest } from "@/lib/coding-diet";
 import {
   applyRoleModelsPatch,
@@ -4677,9 +4678,6 @@ export interface ProjectCopy {
   branch: string | null;
 }
 
-/** How many folders the listing classifies before it keeps its hundred projects. */
-const MAX_CLASSIFIED_FOLDERS = 2_000;
-
 /**
  * The listing's classification, kept for a short while: the app polls the
  * projects every few seconds while something runs, and a project folder of
@@ -4712,6 +4710,21 @@ interface ProjectCandidate {
    * be a project — the run is how they find it again.
    */
   fromRun?: boolean;
+}
+
+/**
+ * Originals the box knows: a project it made a run worktree or a team
+ * worker's tree in. A run that only worked IN a folder proves nothing —
+ * runs are pointed at copies too.
+ */
+function originalProjects(): Set<string> {
+  const known = new Set<string>();
+  for (const run of loadRuns()) {
+    if (typeof run.directory !== "string") continue;
+    const original = run.worktree?.project ?? worktreeProject(projectDirectoryOf(run));
+    if (original) known.add(path.resolve(original));
+  }
+  return known;
 }
 
 /**
@@ -4757,16 +4770,7 @@ export async function listProjects(): Promise<{ directory: string | null; projec
   // a worktree is not listed at all, and a copy is grouped under its parent
   // when the parent is listed. Classified BEFORE the hundred are kept, so a
   // folder full of worktrees cannot push the owner's projects off the list.
-  // Originals the box knows: a project it made a run worktree or a team
-  // worker's tree in. A run that only worked IN a folder proves nothing —
-  // runs are pointed at copies too.
-  const knownProjects = new Set<string>();
-  for (const run of loadRuns()) {
-    if (typeof run.directory !== "string") continue;
-    const original = run.worktree?.project ?? worktreeProject(projectDirectoryOf(run));
-    if (original) knownProjects.add(path.resolve(original));
-  }
-  const kinds = classifiedFolders(ownerFolder, allNames, knownProjects);
+  const kinds = classifiedFolders(ownerFolder, allNames, originalProjects());
   // A folder's runs go to its parent only when the folder is not a row of its
   // own: every worktree, and a copy once it is grouped under a listed parent
   // (below). An ungrouped copy is listed, and its runs are its own row's.
@@ -7683,6 +7687,46 @@ export async function runHistorySummary(): Promise<RunHistorySummary> {
   };
 }
 
+/** What the coding runs used: per project, and run by run for the live list. */
+export interface TokenUse {
+  /** The most used first. `kind` and `project` are the listing's own for it (two kinds may share a name), null for a folder that is none of the owner's projects. */
+  projects: { kind: CodingProjectKind | null; project: string | null; directory: string; tokens: number; runs: number }[];
+  /** The live list, newest first. */
+  runs: { id: string; task: string; kind: CodingProjectKind | null; project: string | null; directory: string; startedAt: number; tokens: number }[];
+}
+
+/**
+ * The tokens of every run this box still holds a record of — the live list and
+ * the older runs — added up per project. A team's members count with their
+ * project, whatever copy of it they worked in. Throws when the settings file
+ * cannot be read: whose a run is is not known then, and no project's total is.
+ */
+export function runTokenUse(): TokenUse {
+  const namer = projectNamer(originalProjects());
+  const nameOf = (run: Parameters<typeof namer>[0]): Pick<TokenUse["runs"][number], "kind" | "project"> => {
+    const named = namer(run);
+    if (named === undefined) throw new Error("This ClawBox could not read its settings file.");
+    return { kind: named?.kind ?? null, project: named?.name ?? null };
+  };
+  const live = loadRuns();
+  const projects = new Map<string, TokenUse["projects"][number]>();
+  const count = (named: ReturnType<typeof nameOf>, directory: string, tokens: number) => {
+    const key = named.project ? `${named.kind}:${named.project}` : `/${directory}`;
+    const row = projects.get(key) ?? { ...named, directory, tokens: 0, runs: 0 };
+    projects.set(key, { ...row, tokens: row.tokens + tokens, runs: row.runs + 1 });
+  };
+  for (const run of live) count(nameOf(run), projectDirectoryOf(run), run.tokensUsed);
+  const known = new Set(live.map((run) => run.id));
+  for (const e of hasOlderRuns() ? olderRunIndex() : []) {
+    if (!known.has(e.id)) count(nameOf(e), e.project || e.directory, e.tokens);
+  }
+  return {
+    projects: [...projects.values()].filter((row) => row.tokens > 0).sort((a, b) => b.tokens - a.tokens),
+    runs: live.filter((run) => run.tokensUsed > 0).sort((a, b) => b.startedAt - a.startedAt)
+      .map((run) => ({ id: run.id, task: firstLineOf(run.task), ...nameOf(run), directory: projectDirectoryOf(run), startedAt: run.startedAt, tokens: run.tokensUsed })),
+  };
+}
+
 /**
  * Every file of the run history, for "Export all history" — the live list,
  * the older runs, their evidence, inputs and transcripts. See
@@ -8885,7 +8929,7 @@ export interface RunMcpArgs {
 }
 
 /** What a run's argv — and its brief — are built from. */
-export interface RunArgsOptions { resumeSessionId?: string | null; maxTurns?: number; effort?: CodingEffort; readOnly?: boolean; extraBrief?: string | null; experience?: string | null; reviewedSeparately?: boolean; draftPullRequests?: boolean; allowRules?: readonly string[]; provider?: CodingProvider; streamInput?: boolean; hookSettings?: string | null; cpuBudget?: number | null; runNotes?: string | null; lessonChannel?: boolean; run?: { id: string; directory: string; media?: RunMedia; team?: RunTeam | null };
+export interface RunArgsOptions { resumeSessionId?: string | null; maxTurns?: number; effort?: CodingEffort; readOnly?: boolean; extraBrief?: string | null; experience?: string | null; reviewedSeparately?: boolean; draftPullRequests?: boolean; allowRules?: readonly string[]; provider?: CodingProvider; streamInput?: boolean; hookSettings?: string | null; cpuBudget?: number | null; projectInstructions?: string | null; runNotes?: string | null; lessonChannel?: boolean; run?: { id: string; directory: string; media?: RunMedia; team?: RunTeam | null };
   /** The run's frozen visual decision (CodingRun.visual); omitted = visual. */
   visual?: boolean;
   /** The task talks about a pull request — the lean brief's auto-merge sentence. */
@@ -8926,8 +8970,8 @@ export interface RunArgsOptions { resumeSessionId?: string | null; maxTurns?: nu
 }
 
 /**
- * The run's system prompt: the device's brief, then the project's run notes and
- * the lessons of earlier runs. Claude Code gets it as `--append-system-prompt`,
+ * The run's system prompt: the device's brief, then the project's instructions,
+ * its run notes and the lessons of earlier runs. Claude Code gets it as `--append-system-prompt`,
  * Codex as `developer_instructions` — one text, so the two runners are told the
  * same things. Exported for the contract test.
  */
@@ -9036,13 +9080,14 @@ export function buildRunSystemPrompt(opts: RunArgsOptions): string {
     // or work to the list it holds (src/lib/coding-acceptance.ts).
     ...(opts.acceptance && !opts.readOnly ? [opts.acceptance] : []),
   ].join(" ");
-  // The project's run notes (src/lib/coding-run-notes.ts) — what earlier runs
-  // in this project learned and the owner kept — then the lessons from earlier
-  // verified runs (src/lib/coding-experience.ts), last and on their own lines:
-  // delimited blocks after every word of the device's own. In the system
-  // prompt rather than the task, so the task stays what the caller typed. A
-  // run given neither gets the brief above unchanged, byte for byte.
-  return [brief, opts.runNotes, opts.experience].filter((part): part is string => Boolean(part)).join("\n\n");
+  // The project's instructions (src/lib/project-instructions.ts) — the owner's
+  // orders for every run in it — then its run notes (src/lib/coding-run-notes.ts)
+  // — what earlier runs in this project learned and the owner kept — then the
+  // lessons from earlier verified runs (src/lib/coding-experience.ts), last and
+  // on their own lines: delimited blocks after every word of the device's own.
+  // In the system prompt rather than the task, so the task stays what the
+  // caller typed. A run given none gets the brief above unchanged, byte for byte.
+  return [brief, opts.projectInstructions, opts.runNotes, opts.experience].filter((part): part is string => Boolean(part)).join("\n\n");
 }
 
 /**
@@ -18355,8 +18400,10 @@ function spawnRun(
   // The CPU budget frozen at start; a record from before it existed gets the
   // lone-run figure rather than none.
   const cpuBudget = run.cpuBudget ?? runCpuBudget({ cpus: hostCpuCount() });
-  // The project's run notes, read at EVERY spawn (src/lib/coding-run-notes.ts):
-  // a resume sees a lesson the owner added meanwhile.
+  // The project's instructions and its run notes, read at EVERY spawn
+  // (src/lib/project-instructions.ts, src/lib/coding-run-notes.ts): a resume,
+  // and a team's next worker, see what the owner changed meanwhile.
+  const projectInstructions = projectInstructionsBlock(instructionsForRun(run, originalProjects()));
   const projectNotes = readRunNotes(run.directory);
   const runNotes = runNotesBlock(projectNotes);
   // The visual decision, made ONCE — at this record's first spawn — and kept
@@ -18376,7 +18423,7 @@ function spawnRun(
         readOnlyTools: mcpPlan.readOnlyTools,
       }
     : null;
-  const runArgs: RunArgsOptions = { resumeSessionId, maxTurns: settings.maxTurns, effort: settings.effort, readOnly: run.readOnly, extraBrief: run.extraBrief, experience: run.experienceBrief, reviewedSeparately, draftPullRequests, allowRules: run.allowRules, provider: run.provider, streamInput, hookSettings: hookSettings?.json ?? null, cpuBudget, runNotes, lessonChannel: !run.readOnly && !run.acceptanceOf && runNotesHaveRoom(projectNotes), appStyles: run.visual === true || /\bapps?\b/i.test(run.task) || APP_STYLE_NAMED_RE.test(run.task), run: { id: run.id, directory: run.directory, media: run.media, team: run.team }, visual: run.visual, pullRequestMentioned: mentionsPullRequest(run.task), mcp: runMcp, skills: codex || remote ? null : spawnSkills(run, hookSettings?.json ?? null), acceptance: acceptanceBriefOf(run), noEdits: run.acceptanceOf !== null };
+  const runArgs: RunArgsOptions = { resumeSessionId, maxTurns: settings.maxTurns, effort: settings.effort, readOnly: run.readOnly, extraBrief: run.extraBrief, experience: run.experienceBrief, reviewedSeparately, draftPullRequests, allowRules: run.allowRules, provider: run.provider, streamInput, hookSettings: hookSettings?.json ?? null, cpuBudget, projectInstructions, runNotes, lessonChannel: !run.readOnly && !run.acceptanceOf && runNotesHaveRoom(projectNotes), appStyles: run.visual === true || /\bapps?\b/i.test(run.task) || APP_STYLE_NAMED_RE.test(run.task), run: { id: run.id, directory: run.directory, media: run.media, team: run.team }, visual: run.visual, pullRequestMentioned: mentionsPullRequest(run.task), mcp: runMcp, skills: codex || remote ? null : spawnSkills(run, hookSettings?.json ?? null), acceptance: acceptanceBriefOf(run), noEdits: run.acceptanceOf !== null };
   if (codex) writeCodexRules(run.id);
   // On a machine: the run's own argv as it makes sense there, behind ssh.
   // Its copy of the project there is the folder it starts in (REMOTE_RUN_BRIEF),

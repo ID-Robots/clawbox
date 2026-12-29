@@ -37,6 +37,24 @@
 .co-mark .k-i { font-size: 19px; }
 .co-mark[data-big] { width: 48px; height: 48px; border-radius: var(--k-r-box); }
 .co-mark[data-big] .k-i { font-size: 26px; }
+@container k-main (max-width: 560px) { .co-mark + .co-says { flex-basis: calc(100% - 44px); } .co-mark ~ .co-side { padding-left: 44px; } }
+/* The agents of a run or a team, small on its row. Each state has a form of its own, not only a colour. */
+.co-agents { flex: none; display: grid; place-items: center; width: 72px; height: 48px; }
+.co-agents svg { width: 100%; height: 100%; }
+.co-agents path { fill: none; stroke: var(--k-ink-3); stroke-opacity: .7; stroke-width: 1.3; }
+.co-agents :is(circle, rect) { fill: color-mix(in srgb, var(--co-state) 30%, var(--k-solid)); stroke: var(--co-state); stroke-width: 1.4; }
+.co-agents [data-state="accepted"] circle, .co-agents [data-state="done"] circle { fill: var(--co-state); }
+.co-agents :is([data-state="queued"], [data-state="reviewing"]) circle { fill: var(--k-solid); }
+.co-agents [data-state="reviewing"] .co-agents-eye { fill: var(--co-state); }
+.co-agents [data-planned] circle { stroke-dasharray: 2.2 1.7; }
+.co-agents g .co-agents-halo.co-agents-halo { fill: none; stroke-width: 1.1; }
+.co-agents .co-agents-cross { stroke: var(--co-state); stroke-opacity: 1; stroke-width: 2.4; }
+.co-agents .co-agents-tick { stroke: var(--k-solid); stroke-opacity: 1; stroke-width: 1.5; }
+@container k-main (max-width: 560px) {
+  .co-agents { width: 52px; height: 40px; }
+  .co-agents + .co-says { flex-basis: calc(100% - 64px); }
+  .co-agents ~ .co-side { padding-left: 64px; }
+}
 @media (prefers-reduced-motion: reduce) { .co-far i { transition: none; } }
 /* A question that waits for its answer. */
 .co-ask { display: flex; gap: 14px; padding: 16px 18px; }
@@ -251,13 +269,18 @@
 .co-node[data-placeholder] .co-node-face { border-style: dashed; color: var(--k-ink-3); }
 .co-node:hover .co-node-face { background: var(--k-chosen); }
 .co-node:is([data-selected], :focus-visible) .co-node-face { outline: 2px solid var(--k-ring); outline-offset: 3px; }
-.co-node[data-current]:not([data-selected]) .co-node-face { outline: 1.5px dashed var(--k-ink-3); outline-offset: 4px; }
+.co-node[data-current]:not([data-selected]) .co-node-face { outline: 1.5px solid var(--k-ink-3); outline-offset: 4px; }
 .co-node-pulse { position: absolute; inset: -4px; border-radius: 50%; border: 1px solid var(--co-state); opacity: .55; }
 .co-node-state { position: absolute; right: -5px; bottom: -5px; display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: var(--k-solid); color: var(--co-state); }
 .co-node-state .material-symbols-rounded { font-size: 15px; }
 .co-node-name, .co-node-model { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; line-height: 12px; color: var(--k-ink-2); }
 .co-node[data-selected] .co-node-name { color: var(--k-ink); font-weight: 600; }
 .co-node-model { margin-top: -4px; font-size: 10.5px; color: var(--k-ink-3); }
+/* Under the chart: its shape, why, and what its lines mean. */
+.co-why { display: grid; gap: 8px; margin-top: 12px; }
+.co-why p { margin: 0; font-size: 13px; line-height: 1.45; color: var(--k-ink-2); overflow-wrap: anywhere; }
+.co-why b { font-weight: 640; color: var(--k-ink); }
+.co-why .co-legend { font-size: 12px; }
 .co-node-machine .k-i { margin-right: 3px; font-size: 11px; vertical-align: -1px; }
 /* What one of them does right now. */
 .co-agent { flex: none; width: 336px; min-width: 0; display: grid; gap: 14px; padding: 14px 16px; border-radius: var(--k-r-plate); background: var(--k-well); }
@@ -283,8 +306,25 @@
 .co-agent-figures { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; color: var(--k-ink-3); }
 .co-agent-do { display: flex; flex-wrap: wrap; gap: 8px; }
 .co-good { color: var(--k-good); }
+/* A project's context: its instructions, and its notes a line each. */
+.co-write { display: grid; gap: 10px; }
+.co-write textarea { min-height: 128px; }
+.co-write .co-after > :first-child { flex: 1 1 200px; min-width: 0; }
+.co-notes > li { align-items: center; padding-block: 8px; }
+.co-notes > li > .k-btn { flex: none; }
+/* What each project used: its name, the figure, and how much that is beside the most. */
+.co-spent > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 14px; padding: 8px 18px; }
+.co-spent > li:first-child { padding-top: 14px; }
+.co-spent > li:last-child { padding-bottom: 16px; }
+.co-spent > li > span { overflow-wrap: anywhere; }
+.co-spent > li > b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.co-spent > li > .k-bar { grid-column: 1 / -1; }
 /* The settings: folds under one another, a small number, a key with its button, a role with its three choices. */
 .co-folds { display: grid; gap: 10px; }
+/* What one project has for itself, apart from what is above it, which is for all of them. */
+.co-one { margin-top: 18px; }
+.co-one .k-sec-head { flex-wrap: wrap; }
+.co-one .k-sec-head > :last-child { flex: 0 1 260px; }
 .co-block > * + * { border-top: 1px solid var(--k-line); }
 .co-number { width: 104px; }
 .co-key { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 10px; }
@@ -326,3 +366,86 @@
   .k.k .co-plain > li { min-height: 46px; }
   .k.k .co-plain > li > .k-link { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
 }
+/* A project (TASK-4033): a line on top, and under it the conversation with the overview beside it, each with a scroll of its own. */
+.k-app .k-main:has(> .k-page > .co-project) { overflow: hidden; }
+.k-app .k-main > .k-page:has(> .co-project) { display: grid; grid-template: auto auto auto minmax(0, 1fr) / auto minmax(0, 1fr); height: 100%; max-width: none; padding: 0; }
+.k-app .k-main > .k-page:has(> .co-project) > * { margin: 0 !important; }
+.k-app .k-main > .k-page:has(> .co-project) > .k-back-in { grid-area: 3 / 1; align-self: center; margin-inline-start: 10px !important; }
+.k-page:has(> .co-project) > .co-trouble { grid-area: 1 / 1 / auto / -1; padding: 10px 16px 0; }
+.k-page:has(> .co-project) > .k-note { grid-area: 2 / 1 / auto / -1; margin: 10px 16px 0 !important; }
+.co-project { display: contents; }
+.co-project-head { grid-area: 3 / 2; flex-wrap: nowrap; min-width: 0; padding: 12px 16px 12px 10px; }
+.co-project-head.co-head > div:not(.k-btns) { flex: 1 1 0; }
+.co-project-head .k-title { font-size: 20px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.co-project-head .co-tags { margin-top: 3px; font-size: 12.5px; }
+.co-project-head .k-btns { flex: none; flex-wrap: nowrap; }
+.k-frame[data-narrow] .co-project-head { grid-column: 1 / -1; padding: 0 10px 10px 16px; }
+.k-frame[data-narrow] .co-project-head > .co-mark { display: none; }
+.co-split { grid-area: 4 / 1 / auto / -1; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(340px, 600px); min-height: 0; border-top: 1px solid var(--k-line); }
+@container k-main (max-width: 1100px) {
+  .co-split { grid-template-columns: minmax(0, 1fr) 46%; }
+  .co-split[data-open] { grid-template-columns: minmax(0, 1fr) 54%; }
+}
+.k-frame[data-narrow] .co-split.co-split { grid-template-columns: minmax(0, 1fr); }
+/* The conversation. */
+.co-talk { display: flex; flex-direction: column; min-width: 0; min-height: 0; container: k-main / inline-size; }
+.co-talk-notes { flex: none; display: grid; gap: 10px; width: 100%; max-width: 720px; margin-inline: auto; padding: 14px 20px 10px; }
+.co-talk-notes:empty { display: none; }
+/* Its own place for what is only read out (.k-sr is placed): else that stretches the whole app frame. */
+.co-turns { position: relative; flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable both-edges; padding: 20px 20px 8px; scrollbar-width: thin; scrollbar-color: var(--k-edge) transparent; }
+.co-turns:focus-visible { outline: 2px solid var(--k-focus); outline-offset: -3px; border-radius: var(--k-r-box); }
+.co-turns > * { max-width: 680px; margin-inline: auto; }
+.co-turns > * + * { margin-top: 18px; }
+.co-earlier { display: flex; justify-content: center; }
+.co-you { display: grid; justify-items: end; gap: 4px; }
+.co-you > p { width: fit-content; max-width: min(520px, 88%); padding: 9px 14px; border-radius: 16px 16px 5px 16px; background: var(--k-blue-wash); box-shadow: inset 0 0 0 1px var(--k-line); overflow-wrap: anywhere; white-space: pre-wrap; }
+.co-you > .k-small { max-width: 88%; text-align: end; overflow-wrap: anywhere; }
+.co-boxsaid { display: grid; gap: 8px; }
+.co-boxsaid > p { color: var(--k-ink-2); overflow-wrap: anywhere; }
+.co-boxsaid > .co-jobs { overflow: hidden; }
+.co-boxsaid[data-bad] > p { color: var(--k-bad); }
+.co-boxsaid > p > .k-i { margin-inline-end: 7px; font-size: 18px; vertical-align: -4px; }
+/* The plan before a start. */
+.co-plan-says { font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
+.co-plan-card .k-help { display: block; margin-top: 2px; }
+/* The message box. */
+.co-say { flex: none; display: grid; gap: 8px; width: 100%; max-width: 720px; margin-inline: auto; padding: 10px 20px 14px; }
+.co-say > .k-box, .co-tell .k-box { align-items: flex-end; padding: 5px; border-radius: 16px; }
+.co-say textarea, .co-tell textarea { min-height: 38px !important; max-height: 200px; overflow-y: auto; resize: none !important; }
+.co-tell textarea { field-sizing: content; }
+.co-say .k-box > .k-btn, .co-tell .k-box > .k-btn { flex: none; margin-block-end: 1px; }
+.co-say-under { display: flex; align-items: center; gap: 6px 12px; min-width: 0; }
+.co-say-under > .k-select { flex: 0 1 auto; width: auto; max-width: 42%; min-height: 32px; padding-block: 4px; font-size: 13px; text-overflow: ellipsis; }
+.co-say-under > p { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+:is(.co-say-under, .co-tell) p[data-bad] { color: var(--k-bad); }
+.co-strip { display: flex; flex-wrap: wrap; gap: 10px; }
+.co-strip > li { position: relative; display: grid; place-items: center; width: 60px; height: 60px; border-radius: var(--k-r); background: var(--k-well); box-shadow: inset 0 0 0 1px var(--k-line); }
+.co-strip img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.co-strip > li[aria-busy] img { opacity: 0.5; }
+.co-strip > li > .k-btn { position: absolute; top: -7px; inset-inline-end: -7px; width: 24px; min-height: 24px; padding: 0; border-radius: 99px; background: var(--k-pop); }
+.co-strip > li > .k-btn .k-i { font-size: 15px; }
+@container k-main (max-width: 520px) {
+  .co-turns, .co-say, .co-talk-notes { padding-inline: 14px; }
+  .co-say textarea { padding-inline: 2px 4px; }
+  .co-say-under { flex-wrap: wrap; }
+  .co-say-under > p { order: -1; flex-basis: 100%; }
+  .co-say-under > .k-select { max-width: calc(100% - 56px); margin-inline-end: auto; }
+}
+/* Beside it: its two pages, or the one thing that is open. */
+.co-pane { display: grid; min-width: 0; min-height: 0; background: var(--k-over); border-inline-start: 1px solid var(--k-line); container: k-main / inline-size; }
+.k-frame[data-narrow] .co-pane { background: none; border: 0; }
+.co-pane-in { position: relative; min-width: 0; min-height: 0; overflow-y: auto; padding: 14px 16px 28px; outline: none; scrollbar-width: thin; scrollbar-color: var(--k-edge) transparent; }
+.co-pane-in > * + * { margin-top: 18px; }
+.co-beside > .k-seg { max-width: 280px; }
+.co-pane-back { display: flex; width: fit-content; max-width: 100%; min-height: 32px; margin: -4px 0 0 -8px; }
+.co-item .k-title { font-size: 20px; }
+.co-count { font-weight: 500; color: var(--k-ink-3); }
+/* A word to one task. */
+.co-tell { display: grid; gap: 14px; }
+.co-tell > form { display: grid; gap: 7px; }
+.co-tell > form > .k-help { margin: 0; }
+.co-tell > form > .k-help:empty { display: none; }
+.co-tell .co-plain > li { align-items: flex-start; padding-block: 5px; }
+.co-tell .co-plain .co-grow { overflow-wrap: anywhere; white-space: pre-wrap; }
+.co-loose { padding-top: 6px; }
+@media (pointer: coarse) { .k-app.k-app .co-strip > li > .k-btn { width: 30px; min-height: 30px; } .k-app.k-app .co-say-under > .k-select { min-height: 44px; } }

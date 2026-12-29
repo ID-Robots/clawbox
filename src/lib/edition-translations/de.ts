@@ -1332,7 +1332,7 @@ export const de: Record<string, string> = {
   "codingAgent.projectFinishStepsLoadFailed": "Die Abschlussschritte dieses Projekts konnten nicht gelesen werden.",
   "codingAgent.projectFinishStepsSaveFailed": "Die Änderung konnte nicht gespeichert werden.",
   "codingAgent.finishStepsLabel": "Abschlussschritte",
-  "codingAgent.finishStepsHint": "Nachdem sich ein einzelner Lauf fertig meldet, führt die Box Lint und Tests des Projekts selbst aus, an den Dateien, die der Lauf geändert hat. Sie sind nur ein Hinweis: Ein fehlgeschlagener Schritt wird beim Lauf angezeigt und hält ihn nie auf. Die Schritte jedes Projekts stehen auf seiner Seite.",
+  "codingAgent.finishStepsHint": "Nachdem sich ein einzelner Lauf fertig meldet, führt die Box Lint und Tests des Projekts selbst aus, an den Dateien, die der Lauf geändert hat. Sie sind nur ein Hinweis: Ein fehlgeschlagener Schritt wird beim Lauf angezeigt und hält ihn nie auf. Welche das sind, legen Sie unter „Für ein Projekt“ fest.",
   "codingAgent.finishStepsFailed": "Die Abschlussschritte konnten nicht geändert werden.",
   "codingAgent.proof.title": "Nachweispaket",
   "codingAgent.proof.pending": "Noch nicht vollständig",

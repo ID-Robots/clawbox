@@ -1333,7 +1333,7 @@ export const fr: Record<string, string> = {
   "codingAgent.projectFinishStepsLoadFailed": "Impossible de lire les étapes finales de ce projet.",
   "codingAgent.projectFinishStepsSaveFailed": "La modification n'a pas pu être enregistrée.",
   "codingAgent.finishStepsLabel": "Étapes finales",
-  "codingAgent.finishStepsHint": "Quand une exécution seule dit avoir terminé, la box lance elle-même le lint et les tests du projet sur les fichiers qu'elle a modifiés. Ils sont indicatifs : une étape en échec est affichée sur l'exécution et ne la retient jamais. Les étapes de chaque projet sont sur sa page.",
+  "codingAgent.finishStepsHint": "Quand une exécution seule dit avoir terminé, la box lance elle-même le lint et les tests du projet sur les fichiers qu'elle a modifiés. Ils sont indicatifs : une étape en échec est affichée sur l'exécution et ne la retient jamais. Vous choisissez lesquelles sous « Pour un projet ».",
   "codingAgent.finishStepsFailed": "Impossible de modifier les étapes finales.",
   "codingAgent.proof.title": "Dossier de preuves",
   "codingAgent.proof.pending": "Pas encore complet",

@@ -1334,7 +1334,7 @@ export const ja: Record<string, string> = {
   "codingAgent.projectFinishStepsLoadFailed": "このプロジェクトの仕上げのステップを読み込めませんでした。",
   "codingAgent.projectFinishStepsSaveFailed": "変更を保存できませんでした。",
   "codingAgent.finishStepsLabel": "仕上げのステップ",
-  "codingAgent.finishStepsHint": "単独の実行が完了と言ったあと、ボックスがプロジェクト自身の lint とテストを、実行の変更したファイルに対して自分で実行します。結果は参考情報です。失敗したステップは実行に表示されますが、実行を止めることはありません。各プロジェクトのステップはそのページにあります。",
+  "codingAgent.finishStepsHint": "単独の実行が完了と言ったあと、ボックスがプロジェクト自身の lint とテストを、実行の変更したファイルに対して自分で実行します。結果は参考情報です。失敗したステップは実行に表示されますが、実行を止めることはありません。どのステップを行うかは「プロジェクトごと」で設定します。",
   "codingAgent.finishStepsFailed": "仕上げのステップを変更できませんでした。",
   "codingAgent.proof.title": "証拠パック",
   "codingAgent.proof.pending": "まだ完成していません",

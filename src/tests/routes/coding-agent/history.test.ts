@@ -69,7 +69,7 @@ afterEach(async () => {
 describe("GET history", () => {
   it("answers the card's summary: the mode, the counts, the weight, the disk and the transcript period", async () => {
     older("run-aaaaaaa1");
-    const res = await historyRoute.GET();
+    const res = await historyRoute.GET(asOwner("history"));
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body).toMatchObject({
@@ -87,6 +87,45 @@ describe("GET history", () => {
     expect(typeof body.disk.low).toBe("boolean");
     // A `local` run's own Claude Code state too (TASK-2501 PR-E).
     expect(body.transcripts.map((t: { label: string }) => t.label)).toEqual(["~/.claude-ds/settings.json", "~/.claude/settings.json", "~/.claude-ds-local/settings.json"]);
+  });
+
+  it("adds up the tokens per project — a worktree's run and an older one with their project — and lists the live runs", async () => {
+    const projects = path.join(home, "Projects");
+    const live = [
+      { id: "run-bbbbbbb1", task: "Add a page\n\nWith a form.", directory: path.join(projects, "site"), status: "completed", startedAt: 5_000, tokensUsed: 1_200 },
+      { id: "run-bbbbbbb2", task: "One task of a team", directory: path.join(projects, "site", ".clawbox", "worktrees", "t1-1"), status: "completed", startedAt: 6_000, tokensUsed: 800 },
+      { id: "run-bbbbbbb3", task: "Fix the cart", directory: path.join(projects, "shop"), status: "completed", startedAt: 7_000, tokensUsed: 5_000 },
+      { id: "run-bbbbbbb4", task: "Never answered", directory: path.join(projects, "shop"), status: "failed", startedAt: 8_000, tokensUsed: 0 },
+    ];
+    fs.writeFileSync(path.join(data, "coding-agent-runs.json"), JSON.stringify(live));
+    expect(history.writeOlderRun({ id: "run-aaaaaaa1", task: "Older", status: "completed", startedAt: 1_000, completedAt: 1_001, directory: path.join(projects, "site"), tokensUsed: 10_000 })).toBe(true);
+    // An index from before it held the tokens: read again from the record.
+    const index = path.join(data, "coding-agent-history", "index.json");
+    const entries = JSON.parse(fs.readFileSync(index, "utf8")) as Record<string, unknown>[];
+    fs.writeFileSync(index, JSON.stringify(entries.map(({ tokens: _tokens, ...entry }) => entry)));
+
+    const res = await historyRoute.GET(asOwner("history?tokens=1"));
+    expect(res.status).toBe(200);
+    const use = await res.json();
+    expect(use.projects.map((p: Record<string, unknown>) => [p.project, p.tokens, p.runs])).toEqual([["site", 12_000, 3], ["shop", 5_000, 2]]);
+    expect(use.runs.map((r: Record<string, unknown>) => [r.id, r.task, r.project, r.tokens])).toEqual([
+      ["run-bbbbbbb3", "Fix the cart", "shop", 5_000],
+      ["run-bbbbbbb2", "One task of a team", "site", 800],
+      ["run-bbbbbbb1", "Add a page", "site", 1_200],
+    ]);
+  });
+
+  it("adds up a code project's tokens and a folder project's of the same name apart, and guesses at none when the settings cannot be read", async () => {
+    const projects = path.join(home, "Projects");
+    fs.writeFileSync(path.join(data, "coding-agent-runs.json"), JSON.stringify([
+      { id: "run-ccccccc1", task: "The folder", directory: path.join(projects, "shop"), status: "completed", startedAt: 5_000, tokensUsed: 300 },
+      { id: "run-ccccccc2", task: "The app", projectId: "shop", directory: path.join(data, "code-projects", "shop"), status: "completed", startedAt: 6_000, tokensUsed: 7_000 },
+    ]));
+    const use = await (await historyRoute.GET(asOwner("history?tokens=1"))).json();
+    expect(use.projects.map((p: Record<string, unknown>) => [p.kind, p.project, p.tokens])).toEqual([["codeProject", "shop", 7_000], ["folder", "shop", 300]]);
+    expect(use.runs.map((r: Record<string, unknown>) => [r.id, r.kind])).toEqual([["run-ccccccc2", "codeProject"], ["run-ccccccc1", "folder"]]);
+    fs.writeFileSync(path.join(data, "config.json"), "{ not json");
+    expect((await historyRoute.GET(asOwner("history?tokens=1"))).status).toBe(500);
   });
 
   it("has no archive to page or clear any more", () => {

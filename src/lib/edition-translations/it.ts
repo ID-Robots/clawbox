@@ -1344,7 +1344,7 @@ export const it: Record<string, string> = {
   "codingAgent.projectFinishStepsLoadFailed": "Impossibile leggere i passaggi finali di questo progetto.",
   "codingAgent.projectFinishStepsSaveFailed": "Impossibile salvare la modifica.",
   "codingAgent.finishStepsLabel": "Passaggi finali",
-  "codingAgent.finishStepsHint": "Quando una singola esecuzione dice di aver finito, il box esegue da solo lint e test del progetto sui file che ha modificato. Sono indicativi: un passaggio fallito viene mostrato sull'esecuzione e non la ferma mai. I passaggi di ogni progetto sono nella sua pagina.",
+  "codingAgent.finishStepsHint": "Quando una singola esecuzione dice di aver finito, il box esegue da solo lint e test del progetto sui file che ha modificato. Sono indicativi: un passaggio fallito viene mostrato sull'esecuzione e non la ferma mai. Quali sono, si sceglie in «Per un progetto».",
   "codingAgent.finishStepsFailed": "Impossibile modificare i passaggi finali.",
   "codingAgent.proof.title": "Pacchetto di prove",
   "codingAgent.proof.pending": "Non ancora completo",
