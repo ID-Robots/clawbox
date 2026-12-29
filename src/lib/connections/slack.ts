@@ -56,7 +56,7 @@ const PROBLEM_OF: Record<string, SignInProblem> = {
   invalid_client_id: "app_setup", bad_client_secret: "app_setup", bad_redirect_uri: "app_setup", oauth_authorization_url_mismatch: "app_setup",
   pkce_not_allowed: "app_setup", no_scopes: "app_setup",
   accesslimited: "blocked", org_login_required: "blocked", team_access_not_granted: "blocked", no_permission: "blocked",
-  ratelimited: "no_answer", internal_error: "no_answer", fatal_error: "no_answer", service_unavailable: "no_answer", request_timeout: "no_answer",
+  ratelimited: "no_answer", rate_limited: "no_answer", internal_error: "no_answer", fatal_error: "no_answer", service_unavailable: "no_answer", request_timeout: "no_answer",
 };
 
 /** Slack's answer, brought by the relay: the account's name, or why there is none. */
@@ -94,7 +94,7 @@ async function renew(config: SlackConnectConfig, refreshToken: string): Promise<
   const answer = await askJson(`${config.apiUrl}/oauth.v2.access`, form({ grant_type: "refresh_token", client_id: config.clientId, refresh_token: refreshToken }));
   const tokens = answer?.body.ok === true ? tokensOf(answer.body.authed_user) ?? tokensOf(answer.body) : null;
   if (tokens) return { ...tokens, refreshToken: tokens.refreshToken ?? refreshToken };
-  if (answer && nonEmpty(answer.body.error) && lookUp(PROBLEM_OF, answer.body.error) !== "no_answer") return "refused";
+  if (answer && answer.status !== 429 && answer.status < 500 && nonEmpty(answer.body.error) && lookUp(PROBLEM_OF, answer.body.error) !== "no_answer") return "refused";
   throw new ConnectionError("no_answer");
 }
 

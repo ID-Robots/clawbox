@@ -357,6 +357,15 @@ describe("what the assistant can do", () => {
     });
   });
 
+  it("adds nothing on a day that is not in the calendar, instead of moving it to the next month", async () => {
+    for (const day of ["2027-02-29", "2027-06-31", "2027-02-29T10:00", "2027-06-31T10:00:00Z", "2027-13-01"]) {
+      expect(await use("event_add", { title: "x", start: day, end: "2027-12-01T10:00", confirm: true }), day).toMatchObject({ status: 400, body: { code: "bad_request" } });
+    }
+    expect(box.asksFor("/v1.0/me/events")).toEqual([]);
+    box.answers.set("/v1.0/me/events", () => ({ status: 201, json: {} }));
+    expect((await use("event_add", { title: "x", start: "2028-02-29T10:00", end: "2028-02-29T11:00", confirm: true })).status).toBe(200);
+  });
+
   it("finds a file and reads it, and the token does not go to the address the file is fetched from", async () => {
     box.answers.set("/v1.0/me/drive/root/search(q='Anna''s notes')", () => ({ value: [{ id: "f1", name: "notes.csv", size: 9, file: {}, webUrl: "https://onedrive.example/f1" }] }));
     expect((await use("file_find", { query: "Anna's notes" })).body.files).toEqual([{ id: "f1", folder: false, bytes: 9, link: "https://onedrive.example/f1", name: "notes.csv" }]);

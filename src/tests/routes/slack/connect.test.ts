@@ -192,8 +192,12 @@ describe("keeping the sign-in", () => {
 
   it("needs a new sign-in after a refused renewal, and keeps the old one when Slack only did not answer", async () => {
     await connect(rotating(1, 1));
-    box.answers.set(TOKEN, () => ({ ok: false, error: "ratelimited" }));
-    expect(await use("channels")).toMatchObject({ status: 502, body: { code: "no_answer" } });
+    const busy: Answer[] = [{ ok: false, error: "ratelimited" }, { ok: false, error: "rate_limited" }, ...[429, 503].map((code) => ({ status: code, json: { ok: false, error: "something_else" } }))];
+    for (const answer of busy) {
+      box.answers.set(TOKEN, () => answer);
+      expect(await use("channels")).toMatchObject({ status: 502, body: { code: "no_answer" } });
+    }
+    expect(box.kept("slack-connect.json")).toMatchObject({ refreshToken: `${SECRET}refresh-1` });
     expect((await box.ask(status, "owner")).body.state).toBe("connected");
     box.answers.set(TOKEN, () => ({ ok: false, error: "invalid_refresh_token" }));
     expect(await use("channels")).toMatchObject({ status: 409, body: { code: "sign_in_needed" } });

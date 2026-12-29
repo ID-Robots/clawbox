@@ -40,7 +40,9 @@ function whenOf(value: unknown, end = false): Date {
   const day = /^\d{4}-\d{2}-\d{2}$/.test(text);
   if (!day && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/.test(text)) throw new ConnectionError("bad_request");
   const date = new Date(day ? `${text}T00:00:00` : text);
-  if (Number.isNaN(date.getTime())) throw new ConnectionError("bad_request");
+  // A day its month does not have (30 February) is no error to `Date`, which goes on into the next month.
+  const named = new Date(`${text.slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(date.getTime()) || Number.isNaN(named.getTime()) || named.toISOString().slice(0, 10) !== text.slice(0, 10)) throw new ConnectionError("bad_request");
   if (day && end) date.setDate(date.getDate() + 1);
   return date;
 }
