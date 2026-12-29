@@ -39,8 +39,8 @@ describe("both writers share ONE lock file", () => {
     // Same right-hand side in both scripts => same absolute lock file for the
     // same config. If one ever changes this expression, they stop excluding
     // each other and the lost update comes back.
-    expect(AUTH_SRC).toContain('CONFIG_LOCK="${HERMES_CONFIG}.lock"');
-    expect(REGISTER_SRC).toContain('CONFIG_LOCK="${HERMES_CONFIG}.lock"');
+    expect(AUTH_SRC).toContain('CONFIG_LOCK="${HERMES_CONFIG}.clawbox.lock"');
+    expect(REGISTER_SRC).toContain('CONFIG_LOCK="${HERMES_CONFIG}.clawbox.lock"');
   });
 
   it("both take the lock before they touch config.yaml", () => {
@@ -95,7 +95,7 @@ describe("both writers share ONE lock file", () => {
     // This is a LOCK invariant, which is why it lives here. Both `hermes` calls
     // run inside the fd-9 critical section, and a child inherits that fd: a
     // `hermes` that ignores SIGTERM outlives `timeout` and goes on holding
-    // ~/.hermes/config.yaml.lock after this script has exited, leaving
+    // the config lock after this script has exited, leaving
     // setup-hermes-dashboard-auth.sh to burn its 120 s wait and then write
     // UNLOCKED — the lost update this whole file exists to prevent, with the
     // lock in place and doing nothing. Plain `timeout` sends SIGTERM only, so
@@ -149,7 +149,39 @@ describe.runIf(RUNNABLE)("the lock is really taken at runtime", () => {
     expect(proc.status, proc.stderr).toBe(0);
     // The lock file exists next to the config (it is opened even on the happy
     // path). On a box without flock the script logs and skips — tolerate that.
-    if (FLOCK) expect(fs.existsSync(`${configPath}.lock`)).toBe(true);
+    if (FLOCK) expect(fs.existsSync(`${configPath}.clawbox.lock`)).toBe(true);
+  });
+
+  it.runIf(FLOCK)("leaves Hermes' own lock free for the hermes commands the registrar runs", () => {
+    // Since v1.1 `hermes` takes config.yaml.lock itself for every config write,
+    // waits 15 s for it and exits 1. While the registrar held that same file, the
+    // built-in browser toolset was never switched off.
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-lockown-"));
+    const configPath = path.join(root, ".hermes", "config.yaml");
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.writeFileSync(configPath, "model:\n  default: deepseek-v4-flash\n");
+    fs.mkdirSync(path.join(root, "mcp"));
+    fs.writeFileSync(path.join(root, "mcp", "clawbox-mcp.ts"), "// stand-in\n");
+    fs.writeFileSync(path.join(root, "edition.env"), "CLAWBOX_EDITION=hermes\n");
+    const hermes = path.join(root, "fake-hermes");
+    fs.writeFileSync(hermes, `#!/bin/sh\nexec flock -n "${configPath}.lock" true\n`, { mode: 0o755 });
+    const bun = path.join(root, "fake-bun");
+    fs.writeFileSync(bun, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+
+    const proc = spawnSync("bash", [REGISTER], {
+      encoding: "utf-8",
+      env: {
+        ...process.env,
+        HOME: root,
+        CLAWBOX_ROOT: root,
+        HERMES_CONFIG: configPath,
+        HERMES_BIN: hermes,
+        BUN_BIN: bun,
+        CLAWBOX_EDITION_FILE: path.join(root, "edition.env"),
+      },
+    });
+    expect(proc.status, proc.stderr).toBe(0);
+    expect(proc.stdout).toContain("built-in browser toolset off");
   });
 
   it.runIf(FLOCK)("waits for a held lock instead of racing through it", () => {
@@ -191,7 +223,7 @@ describe.runIf(RUNNABLE)("the lock is really taken at runtime", () => {
     // Pre-seed a foreign writer's content; it must survive the auth script's
     // write (the auth script preserves unrelated top-level keys).
     fs.writeFileSync(configPath, "mcp_servers:\n  clawbox:\n    enabled: true\n");
-    const lockFile = `${configPath}.lock`;
+    const lockFile = `${configPath}.clawbox.lock`;
 
     // Background holder: takes the shared lock and keeps it for HOLD_S.
     const holder = spawn("bash", ["-c", `exec 9>"${lockFile}"; flock 9; sleep ${HOLD_S}`], {

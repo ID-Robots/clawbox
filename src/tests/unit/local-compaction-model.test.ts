@@ -8,6 +8,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const coreAtLeast = vi.fn();
+/** `installedOpenclawCoreAtLeast` on a box whose core is this version. */
+const coreIs = (y: number, m: number, p: number) => async (year: number, month: number, patch = 0) =>
+  [y, m, p].map((n) => String(n).padStart(4, "0")).join() >= [year, month, patch].map((n) => String(n).padStart(4, "0")).join();
 vi.mock("@/lib/openclaw-core-generation", () => ({
   installedOpenclawCoreAtLeast: (...args: unknown[]) => coreAtLeast(...args),
 }));
@@ -45,7 +48,7 @@ const cfg = (defaults: Record<string, unknown> = {}): OpenClawConfig =>
 
 beforeEach(() => {
   store.clear();
-  coreAtLeast.mockReset().mockResolvedValue(true);
+  coreAtLeast.mockReset().mockImplementation(coreIs(2026, 12, 6));
   unset.mockReset().mockResolvedValue(undefined);
 });
 
@@ -95,6 +98,15 @@ describe("arming, in the batch that puts the primary on the box", () => {
     coreAtLeast.mockResolvedValue(false);
     await expect(localCompactionModelArmOps(cfg(), LOCAL, CLOUD)).resolves.toEqual([]);
     expect(coreAtLeast).toHaveBeenCalledWith(2026, 10);
+  });
+
+  it("writes nothing from 2026.12.9 on, which retired the key and refuses the switch with it", async () => {
+    coreAtLeast.mockImplementation(coreIs(2026, 12, 8));
+    await expect(localCompactionModelArmOps(cfg(), LOCAL, CLOUD)).resolves.toEqual([[COMPACTION_MODEL_PATH, CLOUD]]);
+    for (const patch of [9, 22]) {
+      coreAtLeast.mockImplementation(coreIs(2026, 12, patch));
+      await expect(localCompactionModelArmOps(cfg(), LOCAL, CLOUD)).resolves.toEqual([]);
+    }
   });
 
   it("records what a landed batch wrote, and nothing for a batch without it", async () => {

@@ -984,7 +984,8 @@ describe("a run that gives up, and what then", () => {
     // Its folder gone, a run that gave up can no longer be resumed: the owner's
     // Clear takes it (clearFinishedRuns), and its entries go with it.
     fs.rmSync(projectDir, { recursive: true, force: true });
-    expect(lib.clearFinishedRuns()).toBe(1);
+    // Held while its settle is still going; the first Clear after that takes it.
+    await vi.waitFor(() => expect(lib.clearFinishedRuns()).toBe(1), { timeout: 10_000 });
     expect(lib.getRun(run.id)).toBeNull();
     expect(open()).toEqual([]);
     expect(store.listDecisions({ status: "closed" })[0]).toMatchObject({ runId: run.id, closedReason: "superseded" });
@@ -1258,14 +1259,14 @@ describe("a run that gives up, and what then", () => {
       expect(entryOf(entry.id).status).toBe("open");
     });
 
-    it("1a: a run kept only among the older runs can be neither resumed nor told, so its entries close", async () => {
+    it("1a: a run that is over, kept only among the older runs, can be neither resumed nor told, so its entries close", async () => {
       const { run, entry } = await cappedRun();
       const asked = store.openDecision(state.runQuestionDecision({ runId: run.id, projectId: null, text: "Which branch?" }))!;
       const history = await import("@/lib/coding-run-history");
       await editRuns((runs) => {
         const at = runs.findIndex((r) => r.id === run.id);
         const [leaving] = runs.splice(at, 1);
-        expect(history.writeOlderRun(leaving as unknown as Parameters<typeof history.writeOlderRun>[0])).toBe(true);
+        expect(history.writeOlderRun({ ...leaving, status: "completed" } as unknown as Parameters<typeof history.writeOlderRun>[0])).toBe(true);
         runs.push({ ...leaving, id: "run-other00001" });
       });
       expect(await lib.answerFixCapDecision(run.id)).toMatchObject({ ok: false });
