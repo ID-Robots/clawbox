@@ -296,14 +296,15 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
           "Tell the user; to show a page anywhere else, use browser_open.",
         );
       }
+      const where = openPlace(place);
       // It is that screen's to open, whichever desktop was used last: every open
       // desktop reads the ring, and only that one acts on this.
       if (apps.find((a) => a.id === app_id)?.desktopSession) {
         await pushUiAction({ type: "open_app", appId: app_id });
-        const placed = Object.keys(openPlace(place)).length ? " Its place and size cannot be set from here." : "";
+        const placed = Object.keys(where).length ? " Its place and size cannot be set from here." : "";
         return text(`Asked the box's own screen to open Google Chrome there. Whether it opened was not checked.${placed}`);
       }
-      const { said } = await askDesktop({ action: "open", target: app_id, ...openPlace(place), ...(Object.keys(target).length ? { inside: target } : {}) });
+      const { said } = await askDesktop({ action: "open", target: app_id, ...where, ...(Object.keys(target).length ? { inside: target } : {}) });
       if (app_id === "browser") {
         return text(`${said} That is the settings panel — to actually browse the web, use browser_open.`);
       }

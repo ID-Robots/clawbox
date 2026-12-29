@@ -109,6 +109,12 @@ describe("Google Chrome, a window of the box's own screen", () => {
     expect(opened).toMatchObject({ isError: false, text: "Asked the box's own screen to open Google Chrome there. Whether it opened was not checked. Its place and size cannot be set from here." });
     expect(apiPost).toHaveBeenCalledExactlyOnceWith("/setup-api/kv", { key: "ui:pending-action", value: expect.stringContaining('"type":"open_app","appId":"chrome"') }, expect.anything());
   });
+
+  it("is not asked for with a side that is none", async () => {
+    apiTry.mockResolvedValue({ available: true });
+    expect(await tools().call("ui_open_app", { app_id: "chrome", side: "next door" })).toMatchObject({ isError: true, error: { code: "BAD_ARGUMENT" } });
+    expect(apiPost).not.toHaveBeenCalled();
+  });
 });
 
 describe("what they may not be used for", () => {
