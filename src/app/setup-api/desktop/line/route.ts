@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { readJsonObject } from "@/lib/bounded-json";
-import { DESK_ID_RE, type DesktopResult } from "@/lib/desktop-command";
+import type { DesktopResult } from "@/lib/desktop-command";
 import { holdLine, spokenOn } from "@/lib/desktop-line";
 import { personSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
@@ -8,6 +8,7 @@ import { isSameOriginRequest } from "@/lib/same-origin";
 export const dynamic = "force-dynamic";
 
 const NO_STORE = { "Cache-Control": "no-store" };
+const DESK_ID_RE = /^[\w-]{8,64}$/;
 /** The gateway's own bound. */
 const SESSION_KEY_MAX = 512;
 /** A desktop's own description of itself is a few KiB. */
@@ -30,7 +31,8 @@ function readDone(raw: unknown): { id: string; result: DesktopResult } | undefin
  * what became of the command before. See src/lib/desktop-line.ts.
  *
  * POST /setup-api/desktop/line {desk, spoke} → a page's word that it is about
- * to send a turn in the conversation `spoke`; `desk` null when it is no desktop.
+ * to send a turn in the conversation `spoke`, or that a call in it is on, or
+ * spoken in; `desk` null when the page is no desktop.
  *
  * A person's page alone: the user is the session's, never the request's, and
  * the assistant's bearer is no desktop.

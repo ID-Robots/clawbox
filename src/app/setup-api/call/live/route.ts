@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server";
 import { mayUseChatKey, type ChatPrincipal } from "@/lib/chat-scope";
 import { callPrincipalOf } from "@/lib/chat-scope-server";
-import { DESK_ID_RE } from "@/lib/desktop-command";
-import { spokenOn } from "@/lib/desktop-line";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import { callOver, callStays, holdCall } from "@/lib/call/open-calls";
 
@@ -32,10 +30,9 @@ const userOf = (principal: ChatPrincipal) => (principal.isOwner ? null : princip
 const badRequest = () => NextResponse.json({ error: "Invalid call.", code: "bad_request" }, { status: 400, headers: NO_STORE });
 
 /**
- * GET /setup-api/call/live?callId=&sessionKey=&desk= → the page's word that its call
+ * GET /setup-api/call/live?callId=&sessionKey= → the page's word that its call
  * is up, kept open until the call should end (`{end:true}`) or for 20 seconds
- * (`{end:false}`: ask again). See src/lib/call/open-calls.ts. `desk`: the
- * desktop the call is on, left out by a page that is none.
+ * (`{end:false}`: ask again). See src/lib/call/open-calls.ts.
  */
 export async function GET(request: Request) {
   const principal = await caller(request);
@@ -47,8 +44,6 @@ export async function GET(request: Request) {
   if (!mayUseChatKey(principal, sessionKey) && !(principal.isOwner && !sessionKey)) {
     return NextResponse.json({ error: "That conversation belongs to someone else on this ClawBox.", code: "not_your_chat" }, { status: 403, headers: NO_STORE });
   }
-  const desk = query.get("desk") ?? "";
-  if (sessionKey) spokenOn(userOf(principal), sessionKey, DESK_ID_RE.test(desk) ? desk : null);
   return NextResponse.json(await holdCall(callId, sessionKey, userOf(principal), request.signal), { headers: NO_STORE });
 }
 

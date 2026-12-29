@@ -23,7 +23,7 @@ vi.mock("@/lib/owner-session", () => ({ personSession: async () => h.person }));
 vi.mock("@/lib/mcp-token", () => ({ verifyAssistantMcpBearer: (header: string | null) => header === "Bearer test-assistant" }));
 vi.mock("@/lib/config-store", async (original) => ({ ...(await original<typeof import("@/lib/config-store")>()), getKnown: async () => h.users }));
 vi.mock("@/lib/owner-username", () => ({ ownerUsername: () => "clawbox" }));
-vi.mock("@/lib/org-mode-server", () => ({ readOrgMode: async () => h.org, readOrgModeStrict: async () => false }));
+vi.mock("@/lib/org-mode-server", () => ({ readOrgMode: async () => h.org }));
 vi.mock("@/lib/harness", () => ({ getActiveHarness: async () => h.harness }));
 vi.mock("@/lib/harness/hermes-live-turn", () => ({ liveTurnKeys: () => h.turns.map((sessionKey) => ({ sessionKey })), stoppedTurnKeys: () => h.stopped, turnsCalling: () => (h.calling.length > 1 ? h.calling.shift() : h.calling[0]) }));
 vi.mock("@/lib/openclaw-gateway-ws", () => ({
@@ -36,7 +36,6 @@ vi.mock("@/lib/openclaw-gateway-ws", () => ({
 
 const { POST: line } = await import("@/app/setup-api/desktop/line/route");
 const { POST: act } = await import("@/app/setup-api/desktop/act/route");
-const { GET: live } = await import("@/app/setup-api/call/live/route");
 
 const post = (path: string, body: unknown, headers: Record<string, string> = {}, signal?: AbortSignal) =>
   new Request(`http://clawbox.local/setup-api/desktop/${path}`, {
@@ -69,17 +68,10 @@ function desktop(who: typeof OWNER, desk: string, idleMs = 0) {
   })();
   return state;
 }
-/** A page's word that `who` sends a turn in `key` from that desktop; null: from a page that is none. */
+/** A page's word that `who` sends a turn in `key` from that desktop, or speaks in a call there; null: from a page that is none (its half: desktop-spoken-here.test.tsx, use-call.test.tsx). */
 const says = async (who: typeof OWNER, key: string, desk: string | null) => {
   h.person = who;
   expect((await line(post("line", { desk, spoke: key }))).status).toBe(200);
-};
-/** A page of `who` that has a call up in `key`, on that desktop. */
-const calls = (who: typeof OWNER, key: string, desk: string) => {
-  const gone = new AbortController();
-  h.person = who;
-  void live(new Request(`http://clawbox.local/setup-api/call/live?${new URLSearchParams({ callId: `call-${desk}`, sessionKey: key, desk })}`, { headers: { host: "clawbox.local" }, signal: gone.signal }));
-  return { leave: () => gone.abort() };
 };
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
@@ -229,10 +221,17 @@ describe("whose desktop moves", () => {
     });
 
     it("moves the one the live call is on, though the other was touched later", async () => {
-      open.push(calls(OWNER, key, "desk-laptop"));
-      await settle();
+      // The call begins on the laptop, over a chat that was written in on the monitor.
+      await says(OWNER, key, "desk-monitor");
+      await says(OWNER, key, "desk-laptop");
       expect(await command("open_tab")).toMatchObject({ ok: true, did: "clawbox: open_tab" });
       expect(await moved()).toEqual([1, 0]);
+      // A line typed on the monitor meanwhile moves the monitor, and the next word spoken the laptop again.
+      await says(OWNER, key, "desk-monitor");
+      expect(await command("open_tab")).toMatchObject({ ok: true });
+      await says(OWNER, key, "desk-laptop");
+      expect(await command("open_tab")).toMatchObject({ ok: true });
+      expect(await moved()).toEqual([2, 1]);
     });
 
     it("moves nothing when that one was closed or went to the background, and says so", async () => {

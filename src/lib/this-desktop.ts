@@ -15,7 +15,7 @@ export function setThisDesktop(id: string | null): void {
   desk = id;
 }
 
-/** A turn is about to be sent in `conversation` from this page. */
+/** A turn is about to be sent in `conversation` from this page, or it is spoken in a call here. */
 export function saySpokenHere(conversation: string): void {
   if (!conversation || typeof window === "undefined") return;
   void Promise.resolve(fetch(DESKTOP_LINE_URL, {

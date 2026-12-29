@@ -165,9 +165,6 @@ export interface RadiantMapLook {
   names_on_screen?: string[];
 }
 
-/** A page's own id for its desktop. */
-export const DESK_ID_RE = /^[\w-]{8,64}$/;
-
 /** The desktop that answered, and the asker's others. */
 export interface DesktopSeen {
   name: string;

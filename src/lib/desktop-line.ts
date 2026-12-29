@@ -78,7 +78,7 @@ export function resetDesktopLines(): void {
 /** Under the person who says it: nobody's word is one on another's conversation. */
 const spokenKey = (user: string | null, conversation: string) => JSON.stringify([user, conversation.trim().toLowerCase()]);
 
-/** A page's word that a turn, or a call, in this conversation comes from it. `desk` null: a page that is no desktop, so which one is meant is not known. */
+/** A page's word that this conversation is written or spoken in on it, the last one counts. `desk` null: a page that is no desktop, so which one is meant is not known. */
 export function spokenOn(user: string | null, conversation: string, desk: string | null): void {
   const at = spokenKey(user, conversation);
   book.spoken.delete(at);

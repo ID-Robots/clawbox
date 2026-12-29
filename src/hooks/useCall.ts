@@ -94,6 +94,8 @@ export interface CallHost {
   holdLine?(call: { callId: string; sessionKey: string }, onEndAsked: () => boolean): () => void;
   /** Whether it is the owner's main conversation, where the box itself puts what the assistant rang about. */
   isMain?(sessionKey: string): boolean;
+  /** The call begins, or its caller begins to speak in it: from now on what is asked for in `sessionKey` is asked for on this page's desktop. */
+  spokenHere?(sessionKey: string): void;
   /** A turn the call sent has settled in `sessionKey`. */
   onTurnSettled?(sessionKey: string): void;
   onEnded(call: EndedCall): void;
@@ -370,6 +372,8 @@ export function useCall(options: UseCallOptions): CallControls {
       window.removeEventListener("pagehide", onPageHide);
     });
 
+    host.spokenHere?.(call.sessionKey);
+    let speaking = false;
     const on = (event: CallEvent) => {
       if (!mine()) return;
       switch (event.t) {
@@ -379,6 +383,10 @@ export function useCall(options: UseCallOptions): CallControls {
           return;
         case "transcript":
           setSayHello(false);
+          if (event.role === "user") {
+            if (event.final || !speaking) host.spokenHere?.(call.sessionKey);
+            speaking = !event.final;
+          }
           if (event.final) call.lines.push({ role: event.role, text: event.text, at: Date.now() });
           // Here, and not only through the assistant's tool: an agent's turn takes far longer than the voice's "closing it now".
           if (event.final && event.role === "user" && asksToEndCall(event.text)) leave();

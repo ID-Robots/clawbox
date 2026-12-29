@@ -299,6 +299,19 @@ describe("a call that is up", () => {
     expect(rig.ended[0].sessionKey).toBe("agent:main:main");
   });
 
+  it("says that its conversation is spoken in here as it begins, and at each thing its caller says", async () => {
+    const rig = setup();
+    const spokenHere = rig.host.spokenHere = vi.fn();
+    await rig.press();
+    expect(spokenHere.mock.calls).toEqual([["agent:main:main"]]);
+    const heard = (role: string) => act(() => peers[0].event({ type: "turn.done", turn: { role, transcript: "Open the Map." } }));
+    heard("user");
+    heard("assistant");
+    rig.openTab("agent:main:tab-2");
+    heard("user");
+    expect(spokenHere.mock.calls).toEqual([["agent:main:main"], ["agent:main:main"], ["agent:main:main"]]);
+  });
+
   it("ends when its own conversation is deleted, and not for another's", async () => {
     const rig = setup();
     await rig.press();
