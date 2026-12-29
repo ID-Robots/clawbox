@@ -28,12 +28,13 @@ const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync
 
 function setup(overrides: Partial<UseCallOptions> = {}) {
   const socket = new FakeGatewaySocket();
+  let current = socket;
   const gateway = fakeTalkGateway();
   const ended: EndedCall[] = [];
   let sessionKey = "agent:main:main";
   const host: CallHost = {
     sessionKey: () => sessionKey,
-    socket: () => socket as unknown as WebSocket,
+    socket: () => current as unknown as WebSocket,
     request: gateway.request,
     sendTurn: vi.fn(),
     onEnded: (call) => ended.push(call),
@@ -43,6 +44,8 @@ function setup(overrides: Partial<UseCallOptions> = {}) {
   return {
     ...hook, socket, gateway, ended, options, host,
     openTab: (key: string) => { sessionKey = key; },
+    /** The chat has connected again, on a socket of its own. */
+    reconnect: () => (current = new FakeGatewaySocket()),
     press: async () => { act(() => hook.result.current.start()); await settle(); },
   };
 }
@@ -434,12 +437,12 @@ describe("on Automatic, a live call that does not connect", () => {
     act(() => call.socket.lose());
     expect(call.result.current.state.phase).toBe("connecting");
     await settle();
-    call.socket.readyState = 1; // the chat has connected again
+    const second = call.reconnect();
     vi.stubGlobal("fetch", vi.fn(async () => answerOffer()));
     await pass(1_000);
     expect(call.result.current.state.phase).toBe("listening");
     expect(call.result.current.engine).toBe("openclaw-live");
-    act(() => call.socket.lose());
+    act(() => second.lose());
     expect(call.result.current.failure?.code).toBe("network");
     expect(liveTracks()).toHaveLength(0);
   });
