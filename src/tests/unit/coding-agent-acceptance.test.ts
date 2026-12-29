@@ -1477,6 +1477,22 @@ describe("the files the run was given (TASK-4087)", () => {
     expect(readBy(2)).toEqual(["BRIEF.md=the whole brief"]);
     expect(second.stdin).toContain("The run was given these files: BRIEF.md, rules.md.");
     expect(second.stdin).toContain("the device could not hand over rules.md (not_a_file)");
+    expect(second.stdin).not.toContain("Also in your");
+  });
+
+  it("one the run changed or put there itself is never named to the checker as given", async () => {
+    const shared = path.join(root, "data", "coding-agent-inputs", "shared");
+    fs.mkdirSync(shared, { recursive: true });
+    fs.writeFileSync(path.join(shared, "BRIEF.md"), "the whole brief");
+    fs.writeFileSync(path.join(shared, "rules.md"), "the rules");
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    builderDoes(1, 'echo "less" > "$CLAWBOX_RUN_INPUTS_DIR/BRIEF.md"; echo "done" > "$CLAWBOX_RUN_INPUTS_DIR/notes.md"\n');
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "agent", acceptance: GIVEN, inputs: ["BRIEF.md", "rules.md"].map((f) => path.join(shared, f)) });
+    await settledForGood(started.id);
+
+    const [first] = checkerTurns();
+    expect(first.stdin).toContain("The run was given these files: rules.md.");
+    expect(first.stdin).toContain("Also in your $CLAWBOX_RUN_INPUTS_DIR: notes.md, BRIEF.md, changed or put there after the run was handed its files.");
   });
 });
 

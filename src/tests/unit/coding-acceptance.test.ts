@@ -288,6 +288,11 @@ describe("what the builder and the checker are told", () => {
     expect(task).toContain("One that is not there is no fault of the run: say so in the evidence.");
     expect(task).toContain("The device could not hand the run logo.png: what only that file says is no fault of the run either.");
     expect(task).toMatch(/The run's task:\nBuild what BRIEF\.md says$/);
+    // What the run may have written in that folder is named apart, never as the work's statement.
+    expect(task).not.toContain("Also in your");
+    const touched = of({ files: ["rules.md"], refused: [], since: ["BRIEF.md", "notes.md"] });
+    expect(touched).toContain("The run was given these files: rules.md.");
+    expect(touched).toContain("Also in your $CLAWBOX_RUN_INPUTS_DIR: BRIEF.md, notes.md, changed or put there after the run was handed its files. The run may have written them itself: they are no statement of the work");
     // Given nothing: not a word about files.
     expect(of()).not.toContain("CLAWBOX_RUN_INPUTS_DIR");
     expect(of({ files: [], refused: [] })).not.toContain("CLAWBOX_RUN_INPUTS_DIR");

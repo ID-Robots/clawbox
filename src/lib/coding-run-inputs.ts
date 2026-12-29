@@ -52,6 +52,7 @@
  *
  * SERVER ONLY (fs, and the absolute paths of the box's own directories).
  */
+import { createHash } from "crypto";
 import fs from "fs";
 import fsp from "fs/promises";
 import path from "@/lib/runtime-path";
@@ -88,6 +89,8 @@ const RUN_ID_RE = /^run-[a-z0-9]{8}$/;
 export interface RunInputFile {
   name: string;
   bytes: number;
+  /** What it held when it was handed over, on the run's record only: the run can write in that folder. Absent on an older record. */
+  sha256?: string;
 }
 
 /**
@@ -366,6 +369,15 @@ export async function stageRunInputs(runId: string, paths: readonly string[]): P
     }
   }
   return { dir, staged, refused };
+}
+
+/** The digest of one file in a run's inputs folder as it is now, or null when it cannot be read. */
+export async function runInputDigest(runId: string, name: string): Promise<string | null> {
+  try {
+    return createHash("sha256").update(await fsp.readFile(path.join(runInputsDir(runId), name))).digest("hex");
+  } catch {
+    return null;
+  }
 }
 
 /** What is in a run's inputs folder now, oldest first. Missing folder is []. */

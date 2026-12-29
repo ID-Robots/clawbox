@@ -84,6 +84,7 @@ import {
   isInputRefusalCode,
   inputsRoot,
   listRunInputs,
+  runInputDigest,
   sharedInputsDir,
   readInputPaths,
   removeRunInputs,
@@ -5891,7 +5892,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
           .filter((f): f is RunInputFile => !!f && typeof f === "object"
             && typeof (f as RunInputFile).name === "string" && typeof (f as RunInputFile).bytes === "number")
           .slice(0, MAX_RUN_INPUTS)
-          .map((f) => ({ name: f.name, bytes: f.bytes }))
+          .map((f) => ({ name: f.name, bytes: f.bytes, ...(typeof f.sha256 === "string" ? { sha256: f.sha256 } : {}) }))
         : [];
       // A code this build does not know is dropped with its row rather than
       // passed on: the page words it from a fixed table, and an unknown code
@@ -7474,7 +7475,7 @@ function cloneRun(run: CodingRun, positions?: ReadonlyMap<string, number>): Codi
     // Nested, so it needs its own copy: a route holding a clone must not be
     // able to write the staged list the record keeps.
     inputs: run.inputs
-      ? { dir: run.inputs.dir, shared: run.inputs.shared, files: run.inputs.files.map((f) => ({ ...f })), refused: run.inputs.refused.map((r) => ({ ...r })) }
+      ? { dir: run.inputs.dir, shared: run.inputs.shared, files: run.inputs.files.map((f) => ({ name: f.name, bytes: f.bytes })), refused: run.inputs.refused.map((r) => ({ ...r })) }
       : null,
     secretNames: [...run.secretNames],
     ...(run.secretScopes ? { secretScopes: { ...run.secretScopes } } : {}),
@@ -15196,8 +15197,15 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
   persist(true);
   // The files the run was given (TASK-4087), its record's and any its folder
   // holds since: the checker's own staging copies each, and one that is gone by
-  // now is said in the checker's first turn (runInputsNote).
-  const given = [...new Set([...(origin.inputs?.files ?? []), ...listRunInputs(origin.id)].map((f) => f.name))];
+  // now is said in the checker's first turn (runInputsNote). The run can write
+  // in that folder, so one that is not what was handed over is named apart.
+  const recorded = origin.inputs?.files ?? [];
+  const since = listRunInputs(origin.id).map((f) => f.name).filter((name) => !recorded.some((f) => f.name === name));
+  for (const f of recorded) {
+    const now = f.sha256 ? await runInputDigest(origin.id, f.name) : null;
+    if (now !== null && now !== f.sha256) since.push(f.name);
+  }
+  const given = [...new Set([...recorded.map((f) => f.name), ...since])];
   try {
     const checker = await startRun({
       task: checkerTask({
@@ -15209,7 +15217,7 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
         diff,
         base: origin.headAtStart,
         askOutside: true,
-        given: { files: given, refused: (origin.inputs?.refused ?? []).map((r) => r.name) },
+        given: { files: given.filter((name) => !since.includes(name)), refused: (origin.inputs?.refused ?? []).map((r) => r.name), since },
         earlier,
         place: checkout
           ? { folder: checkout.path, checkout: { branch: checkout.branch, project: checkout.project } }
@@ -19499,7 +19507,7 @@ async function stageInputs(run: CodingRun, named: unknown): Promise<void> {
     run.inputs = {
       dir: result.dir,
       shared: sharedInputsDir(),
-      files: result.staged,
+      files: await Promise.all(result.staged.map(async (f) => ({ ...f, sha256: (await runInputDigest(run.id, f.name)) ?? undefined }))),
       // The NAME only: the record is drawn on a page and answered by a route,
       // and the absolute path of a file the box refused to copy says more about
       // the box's layout than the owner needs to read.
