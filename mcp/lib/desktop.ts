@@ -10,8 +10,8 @@ import { ToolError, type ErrorRule, type ToolErrorCode } from "./errors";
 import { zEnumOf, zOptText, zReqInt } from "./schema";
 import { OPEN_STATES, parsePlace, type ActAnswer, type DesktopCommand, type DesktopLook } from "../../src/lib/desktop-command";
 
-/** Above the route's own patience with the page, so its answer is the one that counts. */
-const ACT_TIMEOUT_MS = 15_000;
+/** Above the route's own patience, 6 s for who asks and 9 s for the page, so its answer is the one that counts. */
+const ACT_TIMEOUT_MS = 20_000;
 
 const LOOK_FIRST = "Call ui_desktop_state to see how the desktop stands before you try again.";
 /** What is known of a command nobody heard back about: nothing. A retry could do it twice. */

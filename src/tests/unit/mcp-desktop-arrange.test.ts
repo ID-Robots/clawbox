@@ -101,6 +101,16 @@ describe("what the tools say", () => {
   });
 });
 
+describe("Google Chrome, a window of the box's own screen", () => {
+  it("is asked of that screen, not of the desktop used last", async () => {
+    apiTry.mockResolvedValue({ available: true });
+    answers({ ok: false, code: "not_found", message: "There is no app \"chrome\" on this desktop.", desktop: "Safari on iPhone", others: ["Chrome on Linux"] });
+    const opened = await tools().call("ui_open_app", { app_id: "chrome", side: "left" });
+    expect(opened).toMatchObject({ isError: false, text: "Asked the box's own screen to open Google Chrome there. Whether it opened was not checked. Its place and size cannot be set from here." });
+    expect(apiPost).toHaveBeenCalledExactlyOnceWith("/setup-api/kv", { key: "ui:pending-action", value: expect.stringContaining('"type":"open_app","appId":"chrome"') }, expect.anything());
+  });
+});
+
 describe("what they may not be used for", () => {
   it("offers nothing past the desktop layer", () => {
     expect(ARRANGE_ACTIONS.filter((action) => /pass|pin_code|vault|approv|reset|user|pay|send|setting|uninstall|power|logout/.test(action))).toEqual([]);
