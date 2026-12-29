@@ -18,7 +18,7 @@ import { deskScreens, screenAt, screenForRect, type DeskRect, type DeskScreen } 
 import { parsePlace, parseSize, type Box, type DesktopCommand, type DesktopLook, type DesktopResult, type Place, type RefusalCode } from "@/lib/desktop-command";
 import { endIdleTerminalSessions, forgetIdleSessions } from "@/lib/terminal-sessions";
 import { unsavedIn } from "@/lib/unsaved-work";
-import { edgeGap, getSnapRect, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, workArea, type SnapZone } from "@/lib/window-snap";
+import { edgeGap, getSnapRect, MIN_DOCKED_CHAT_WIDTH, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, workArea, type SnapZone } from "@/lib/window-snap";
 
 export interface DeskWindow {
   id: string;
@@ -92,6 +92,8 @@ const CHAT_READY_MS = 4_000;
 const POLL_MS = 15;
 /** The gutter a floating chat keeps from the page's edges (ChatPopup's VIEWPORT_MARGIN). */
 const CHAT_GUTTER = 8;
+/** What a chat tab's own window needs of an arrangement, its gutters included (MIN_CHAT_HEIGHT in ChatPopup.tsx is 250). */
+const CHAT_CELL = { width: MIN_DOCKED_CHAT_WIDTH + 2 * CHAT_GUTTER, height: 250 + 2 * CHAT_GUTTER };
 /** How long a command waits for `backSettled`. */
 const BACK_MS = 500;
 
@@ -547,20 +549,22 @@ async function ask(win: DeskWindow, to: WindowAsk["to"], at: WindowAsk["at"], re
   return windowNow(again(read, win.id) ?? win);
 }
 
+async function placeChatWindow(chat: DeskControls["chatWindows"][number], place: Place | null, monitor: DeskScreen | null, size: string | undefined, read: () => DeskControls): Promise<string> {
+  if (!chat.control) throw new Refusal("not_possible", "That chat window did not move.");
+  read().showChatWindow(chat.session);
+  const its = () => read().chatWindows.find((one) => one.session === chat.session)?.control ?? null;
+  await standChat(its, place, monitor, size, read, false);
+  const rect = its()?.look().rect;
+  return rect ? `That chat window stands ${shown(rect)}${onMonitor(rect)}.` : "That chat window moved.";
+}
+
 async function placeWindow(win: DeskWindow, command: DesktopCommand, read: () => DeskControls): Promise<string> {
   const desk = read();
   const place = placeSaid(command.place);
   const monitor = monitorNamed(command.monitor);
   if (!place && !command.size && !monitor) throw new Refusal("bad_request", "Say where the window should go, or how big.");
   const chat = chatWindowOf(desk, win);
-  if (chat) {
-    if (!chat.control) throw new Refusal("not_possible", "That chat window did not move.");
-    desk.showChatWindow(chat.session);
-    const its = () => read().chatWindows.find((one) => one.session === chat.session)?.control ?? null;
-    await standChat(its, place, monitor, command.size, read, false);
-    const rect = its()?.look().rect;
-    return rect ? `That chat window stands ${shown(rect)}${onMonitor(rect)}.` : "That chat window moved.";
-  }
+  if (chat) return placeChatWindow(chat, place, monitor, command.size, read);
   const stands = rectOf(win) ?? { x: 0, y: 0, width: 800, height: 600 };
   const screen = screenMeant(monitor, place, stands);
   const at = centre(screen);
@@ -714,8 +718,11 @@ async function arrange(command: DesktopCommand, read: () => DeskControls): Promi
   // the first of them opens.
   const planned = new Map<string, DeskWindow | DeskControls["apps"][number]>();
   for (const name of names.filter((one) => !CHAT_WORDS.test(one))) {
-    if (read().chatWindows.some((one) => chatWindowId(one.session) === name)) {
-      throw new Refusal("not_possible", `"${name}" is a chat tab's own window, and those are not arranged with others, so nothing was arranged. Give each window its place with window_place.`);
+    const chat = read().chatWindows.find((one) => chatWindowId(one.session) === name);
+    if (chat) {
+      if (!chat.control) throw new Refusal("not_possible", "That chat window is not on the desktop yet, so nothing was arranged.");
+      planned.set(`window ${name}`, findWindow(read(), name));
+      continue;
     }
     // "files" is the Files app, also when only a window called My Files is open.
     const exact = matchWindow(read(), name, true);
@@ -733,7 +740,8 @@ async function arrange(command: DesktopCommand, read: () => DeskControls): Promi
   }
   const main = deskScreens().find((screen) => screen.main) ?? deskScreens()[0];
   const first = [...planned.values()].find((one): one is DeskWindow => "zIndex" in one);
-  const screen = monitor ?? (withChat ? main : screenForRect((first && rectOf(first)) ?? main));
+  const chatOf = (win: DeskWindow) => chatWindowOf(read(), win);
+  const screen = monitor ?? (withChat ? main : screenForRect((first && (chatOf(first)?.control?.look().rect ?? rectOf(first))) ?? main));
   const at = centre(screen);
   const columns = Math.max(1, pair ? count : Math.ceil(Math.sqrt(count)));
   const rows = Math.max(1, Math.ceil(count / columns));
@@ -761,9 +769,12 @@ async function arrange(command: DesktopCommand, read: () => DeskControls): Promi
   const all = workArea(screen);
   const strip = chatWidth + CHAT_GUTTER;
   const rest = withChat && !screen.main ? { ...all, x: all.x + (chatSide === "left" ? strip : 0), width: all.width - strip } : undefined;
-  const snaps = rest ? undefined : zones[count];
+  // A chat tab's own window only floats, so with one of them every place is a rect.
+  const chats = [...planned.values()].some((one) => "zIndex" in one && chatOf(one));
+  const snaps = rest || chats ? undefined : zones[count];
   const { width, height } = cell(0, rest ?? (withChat ? workArea(screen, chatWidth + edgeGap()) : undefined));
-  if (!snaps && (width < MIN_WINDOW_WIDTH || height < MIN_WINDOW_HEIGHT)) {
+  const least = chats ? CHAT_CELL : { width: MIN_WINDOW_WIDTH, height: MIN_WINDOW_HEIGHT };
+  if (!snaps && (width < least.width || height < least.height)) {
     throw new Refusal("not_possible", `${count === 1 ? "One window does" : `${count} windows do`} not fit ${withChat ? "beside the chat" : "on this monitor"}, so nothing was arranged.`);
   }
   let chatSaid = "";
@@ -783,7 +794,13 @@ async function arrange(command: DesktopCommand, read: () => DeskControls): Promi
   }
   const said: string[] = [];
   // From the last to the first, so the first named ends in front.
-  for (const [i, win] of [...wins.entries()].reverse()) said.unshift(await ask(win, snaps?.[i] ?? cell(i, rest), at, read));
+  for (const [i, win] of [...wins.entries()].reverse()) {
+    const chat = chatOf(win);
+    const its = cell(i, rest);
+    said.unshift(chat
+      ? await placeChatWindow(chat, { x: its.x + CHAT_GUTTER, y: its.y + CHAT_GUTTER }, null, `${Math.floor(its.width - 2 * CHAT_GUTTER)}x${Math.floor(its.height - 2 * CHAT_GUTTER)}`, read)
+      : await ask(win, snaps?.[i] ?? its, at, read));
+  }
   return [...said, chatSaid].filter(Boolean).join(" ");
 }
 

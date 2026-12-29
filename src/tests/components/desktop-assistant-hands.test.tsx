@@ -326,8 +326,48 @@ describe("the chat, from the assistant", () => {
     expect(await did({ action: "window_place", target: second, place: "middle" })).toMatch(/^That chat window stands/);
     // The one asked from is always in front, so no name never means it.
     expect(await refused({ action: "window_close" })).toMatchObject({ code: "not_found", message: expect.stringMatching(/only a chat window\. Name it by its id/) });
-    expect(await refused({ action: "side_by_side", target: `files,${second}` })).toMatchObject({ code: "not_possible", message: expect.stringContaining("with window_place") });
-    expect(win("files")).toBeNull();
+  });
+
+  it("arranges a chat tab's own window with the others, beside them and on the monitor asked for", async () => {
+    await desktop();
+    screenSize(3200, H);
+    act(() => setDeskScreens([
+      { id: "a", label: "Left", main: true, x: 0, y: 0, width: 1600, height: H },
+      { id: "b", label: "Right", main: false, x: 1600, y: 0, width: 1600, height: 900 },
+    ]));
+    await did({ action: "chat_new_tab" });
+    fireEvent.click(screen.getByTestId("chat-open-in-window"));
+    await did({ action: "chat_close" });
+    const its = async () => (await look()).windows.find((one) => one.app === "chat")!;
+    const { id } = await its();
+    for (const [action, target, monitor, chatLeft] of [
+      ["side_by_side", `files,${id}`, 1, false], ["side_by_side", `${id},files`, 1, true],
+      ["side_by_side", `files,${id}`, 2, false], ["grid", `${id},files,settings,terminal`, 2, true],
+    ] as const) {
+      expect(await did({ action, target, monitor })).toContain("That chat window stands");
+      const chatAt = await its();
+      expect(chatAt).toMatchObject({ monitor });
+      const from = monitor === 1 ? 0 : 1600;
+      expect(chatAt.x).toBeGreaterThanOrEqual(from);
+      expect(chatAt.x! + chatAt.width!).toBeLessThanOrEqual(from + 1600);
+      expect(chatAt.width).toBeGreaterThan(700);
+      const files = box(win("files"));
+      expect(files.x).toBeGreaterThanOrEqual(from);
+      expect(files.x + files.width).toBeLessThanOrEqual(from + 1600);
+      if (chatLeft) expect(files.x).toBeGreaterThanOrEqual(chatAt.x! + chatAt.width!);
+      else expect(files.x + files.width).toBeLessThanOrEqual(chatAt.x!);
+    }
+  });
+
+  it("moves nothing when a chat tab's own window would not fit its place", async () => {
+    await desktop();
+    await did({ action: "chat_new_tab" });
+    fireEvent.click(screen.getByTestId("chat-open-in-window"));
+    await did({ action: "chat_close" });
+    const was = await look();
+    const { id } = was.windows.find((one) => one.app === "chat")!;
+    expect(await refused({ action: "side_by_side", target: `${id},files,settings,terminal,coding` })).toMatchObject({ code: "not_possible", message: "5 windows do not fit on this monitor, so nothing was arranged." });
+    expect(await look()).toEqual(was);
   });
 
   it("comes back pinned when it was pinned, and says so", async () => {
