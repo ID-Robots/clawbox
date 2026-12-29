@@ -345,7 +345,7 @@ const CHANNEL_CONVERSATION = /^agent:[^:]+:[^:]+:(?:[^:]+:)?(?:direct|group|chan
  * all be in the main one, so the channel counts, not the conversation alone. The
  * desktop is `webchat`; a schedule or a sub-agent is no conversation.
  */
-function isGuest(requester, sessionKey, channelId) {
+export function isGuest(requester, sessionKey, channelId) {
   // `telegram:1002` in a channel; on the desktop it is the conversation's own name.
   const channel = requester?.channel ?? String(channelId ?? "").replace(/^agent:.*/i, "").split(":")[0];
   if (channel === "webchat" || requester?.senderIsOwner === true) return false;

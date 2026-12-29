@@ -31,7 +31,7 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { codingOffered, codingRunTask, isLeanTurn, promptBuild, turnNote, turnProvider, withConversation, withTurnNote } from "./local-lean.mjs";
+import { codingOffered, codingRunTask, isGuest, isLeanTurn, promptBuild, turnNote, turnProvider, withConversation, withTurnNote } from "./local-lean.mjs";
 
 /** The plugin id, which must match `openclaw.plugin.json` and the config key. */
 const PLUGIN_ID = "clawbox-local-lean";
@@ -54,15 +54,14 @@ function mcpToken() {
 /**
  * Who each run is from, by run id. The model calls an MCP tool through
  * OpenClaw's dispatcher: that call names the requester, and the one it makes to
- * the tool itself does not. A run somebody else than the owner had a word in
- * stays theirs: a call of theirs may still be on its way. Bounded: the oldest go
- * first.
+ * the tool itself does not. A run a guest had a word in stays a guest's: a
+ * call of theirs may still be on its way. Bounded: the oldest go first.
  */
 const requesters = new Map();
 function requesterOf(ctx) {
   const kept = requesters.get(ctx?.runId);
   if (!ctx?.requester || !ctx.runId) return ctx?.requester ?? kept;
-  const requester = kept && kept.senderIsOwner !== true ? kept : ctx.requester;
+  const requester = kept && isGuest(kept, ctx.sessionKey, ctx.channelId) ? kept : ctx.requester;
   requesters.delete(ctx.runId);
   requesters.set(ctx.runId, requester);
   if (requesters.size > 200) requesters.delete(requesters.keys().next().value);
