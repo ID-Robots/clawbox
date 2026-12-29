@@ -1,6 +1,7 @@
 "use client";
 
 import GoogleConnectPanel from "@/components/GoogleConnectPanel";
+import ServiceConnectPanel from "@/components/ServiceConnectPanel";
 import { PageHeader } from "@/components/kit";
 import type { PageProps } from "../SettingsPage";
 
@@ -11,6 +12,7 @@ export default function Connections({ titleId, state }: PageProps) {
     <>
       <PageHeader id={titleId} title={t("set.connections")} about={t("set.connections.about")} />
       <div id="set-google" className="k-host"><GoogleConnectPanel /></div>
+      <ServiceConnectPanel service="microsoft" />
     </>
   );
 }

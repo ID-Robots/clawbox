@@ -30,6 +30,8 @@ const ui: UISettings = {
   onWallpaperChange: vi.fn(), onWpFitChange: vi.fn(), onWpBgColorChange: vi.fn(), onWpOpacityChange: vi.fn(),
   onMascotToggle: vi.fn(), onWallpaperUpload: vi.fn(), onCustomWallpaperDelete: vi.fn(),
 };
+const NOTHING = { configured: true, state: "none", account: null };
+const CODE = { userCode: "ABCD-EFGH", url: "https://microsoft.com/devicelogin", expiresAt: Date.now() + 900_000, everyMs: 20 };
 const GOOGLE_OFF = { configured: false, connected: false, email: null, scopes: [], pending: false, ownClient: false };
 
 type PendingWindow = Window & { __clawboxPendingSettingsSection?: unknown; __clawboxPendingSettingsFocus?: unknown };
@@ -40,6 +42,7 @@ beforeEach(() => {
   answers = {
     "/setup-api/users/me": { username: "clawbox", isOwner: true, multiUser: false, openclawShared: false, orgMode: false },
     "/setup-api/google/connect": GOOGLE_OFF,
+    "/setup-api/microsoft/connect": NOTHING,
   };
   vi.stubGlobal("fetch", vi.fn((input: string | URL | undefined) => {
     const body = answers[String(input ?? "")] ?? {};
@@ -58,6 +61,10 @@ async function openPage() {
   render(<SettingsApp ui={ui} />);
   expect(await screen.findByRole("heading", { level: 2, name: "Connections" })).toBeInTheDocument();
 }
+
+const card = (service: string) => within(screen.getByTestId(`${service}-connect-panel`));
+const says = (service: string, text: string) => waitFor(() => expect(card(service).getByTestId(`${service}-connect-state`)).toHaveTextContent(text));
+const buttons = (service: string) => card(service).queryAllByRole("button").map((one) => one.textContent);
 
 describe("Settings → Connections", () => {
   it.each([["set up, not connected", true, "Not connected"], ["without its client id", false, "Not available on this ClawBox yet"]])(
@@ -90,5 +97,55 @@ describe("Settings → Connections", () => {
     fireEvent.click(await screen.findByTestId("settings-found-google"));
     expect(await screen.findByRole("heading", { level: 2, name: "Connections" })).toBeInTheDocument();
     expect(document.getElementById("set-google")).toContainElement(screen.getByTestId("google-connect-panel"));
+  });
+
+  it.each([
+    ["not connected", NOTHING, "Not connected", ["Connect"]],
+    ["without its client id", { ...NOTHING, configured: false }, "Not available on this ClawBox yet", []],
+    ["connected", { ...NOTHING, state: "connected", account: "owner@example.com" }, "Connected as owner@example.com", ["Disconnect"]],
+    ["with a sign-in Microsoft ended", { ...NOTHING, state: "expired", account: "owner@example.com" }, "Needs a new sign-in", ["Connect", "Disconnect"]],
+    ["connected, its client id gone since", { configured: false, state: "connected", account: "owner@example.com" }, "Connected as owner@example.com", ["Disconnect"]],
+  ])("shows Microsoft %s", async (_what, status, text, offers) => {
+    answers["/setup-api/microsoft/connect"] = status;
+    await openPage();
+    await says("microsoft", text);
+    expect(buttons("microsoft")).toEqual(offers);
+  });
+
+  it("signs in to Microsoft with a code: shown to copy, Microsoft's page beside it, and connected without a reload", async () => {
+    answers["/setup-api/microsoft/connect/start"] = answers["/setup-api/microsoft/connect/poll"] = { ...NOTHING, state: "waiting", code: CODE };
+    await openPage();
+    fireEvent.click(await screen.findByTestId("microsoft-connect-connect"));
+    await says("microsoft", "Waiting for your sign-in");
+    expect(card("microsoft").getByText("ABCD-EFGH")).toBeInTheDocument();
+    expect(card("microsoft").getByRole("button", { name: /Copy$/ })).toBeInTheDocument();
+    expect(card("microsoft").getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+    const page = card("microsoft").getByRole("link", { name: /Open Microsoft's page/ });
+    expect(page).toHaveAttribute("href", CODE.url);
+    expect(page).toHaveAttribute("target", "_blank");
+
+    answers["/setup-api/microsoft/connect/poll"] = { ...NOTHING, state: "connected", account: "owner@example.com" };
+    await says("microsoft", "Connected as owner@example.com");
+    expect(card("microsoft").queryByText("ABCD-EFGH")).toBeNull();
+  });
+
+  it("says it plainly when the organisation wants an administrator first", async () => {
+    answers["/setup-api/microsoft/connect"] = { ...NOTHING, state: "waiting", code: CODE };
+    answers["/setup-api/microsoft/connect/poll"] = { ...NOTHING, problem: "admin_needed" };
+    await openPage();
+    expect(await screen.findByTestId("microsoft-connect-problem")).toHaveTextContent("Your organisation wants an administrator to approve ClawBox first.");
+    await says("microsoft", "Not connected");
+  });
+
+  it("disconnects Microsoft only after saying where the owner removes ClawBox at Microsoft", async () => {
+    answers["/setup-api/microsoft/connect"] = { ...NOTHING, state: "connected", account: "owner@example.com" };
+    answers["/setup-api/microsoft/connect/disconnect"] = NOTHING;
+    await openPage();
+    fireEvent.click(await screen.findByTestId("microsoft-connect-disconnect"));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["https://myapplications.microsoft.com", "https://account.microsoft.com"]);
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).not.toContain("/setup-api/microsoft/connect/disconnect");
+    fireEvent.click(dialog.getByRole("button", { name: "Disconnect" }));
+    await says("microsoft", "Not connected");
   });
 });
