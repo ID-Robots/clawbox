@@ -136,7 +136,7 @@ export default function PrimeRadiantHistory({ initialPage, revision, onChanged, 
           <span className="pr-pick">
             <Select value={path ?? ""} aria-label={t("primeRadiant.history.page")} testId="prime-radiant-history-page"
               onChange={(e) => { const to = e.target.value; if (to) onPage(to, name(to)); setPath(to || null); setCommits(null); setSelected(null); setDiff(null); setDone(null); setError(null); }}>
-              <option value="">{t("primeRadiant.history.choose")}</option>
+              <option value="" disabled>{t("primeRadiant.history.choose")}</option>
               {path && !pages.some((p) => p.path === path) && <option value={path}>{pageLabel(path)}</option>}
               {pages.map((p) => <option key={p.path} value={p.path}>{p.title ?? pageLabel(p.path)}</option>)}
             </Select>

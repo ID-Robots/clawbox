@@ -541,6 +541,8 @@ describe("pages and the search, from the assistant", () => {
     desktop();
     await did("page_history", "Support hours");
     await waitFor(() => expect(within(screen.getByTestId("prime-radiant-history-page")).getByText("Acme returns")).toBeInTheDocument());
+    // The history is always that of a page: "none" cannot be chosen.
+    expect(screen.getByTestId("prime-radiant-history-page").querySelector('option[value=""]')).toBeDisabled();
     fireEvent.change(screen.getByTestId("prime-radiant-history-page"), { target: { value: "concepts/acme-returns.md" } });
     expect((await look()).page).toEqual({ title: "Acme returns", path: "concepts/acme-returns.md", history: true });
     expect(await did("page_history")).toContain('the history of the page "Acme returns"');
