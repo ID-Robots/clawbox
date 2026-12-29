@@ -49,7 +49,7 @@ let restore: () => void;
 const GIT_ENV = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@x", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@x" };
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", env: GIT_ENV }).trim();
 
-const result = (text: string) => JSON.stringify({ type: "result", subtype: "success", is_error: false, num_turns: 1, result: text, session_id: "sess-1" });
+const result = (text: string) => JSON.stringify({ type: "result", subtype: "success", is_error: false, num_turns: 1, result: text, session_id: "sess-1", usage: { input_tokens: 100, output_tokens: 20 } });
 
 /** Two tasks nobody waits for, so two workers go out, each in a worktree of its own. */
 const PLAN = JSON.stringify([
@@ -254,7 +254,7 @@ describe("whose instructions a run gets", () => {
     expect(of("shop-copy", new Set([beside("shop-copy")]))).toBe("");
     expect(await solo(beside("harbour"))).toContain(RULE);
     const used = agent.runTokenUse().runs;
-    for (const run of used) expect([run.kind, run.project]).toEqual(["folder", "shop"]);
+    expect(used.map((run) => [run.kind, run.project, run.tokens > 0])).toEqual([["folder", "shop", true]]);
     // As the projects listing files it.
     const row = (await agent.listProjects()).projects.find((x) => x.folder === "shop")!;
     expect([row.worktrees, row.copies?.map((x) => x.folder), row.latestRun?.task]).toEqual([[beside("harbour")], ["shop-copy"], "Add a page"]);
