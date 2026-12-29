@@ -439,9 +439,9 @@ describe("the proof", () => {
   });
 
   it("reads values with their units, and a period apart from what holds in it", () => {
-    expect(readSaid("The rent is EUR 1,200.50 for 30 days from 1 May 2026.").values).toEqual([{ unit: "day", value: "2026-05-01" }, { unit: "eur", value: "1200.5" }, { unit: "days", value: "30" }]);
+    expect(readSaid("The rent is EUR 1,200.50 for 30 days from 1 May 2026.").values).toEqual([{ unit: "eur", value: "1200.5" }, { unit: "days", value: "30" }, { unit: "day", value: "2026-05-01" }]);
     expect(readSaid("The rent is 2 million EUR since 2024.", { from: "2024-01-01", until: null, source: "text" }).values).toEqual([{ unit: "eur", value: "2000000" }]);
-    expect(readSaid("The rent of the north office").words).toEqual(readSaid("The north office's rent").words);
-    expect(readSaid("The client of the supplier").words).not.toEqual(readSaid("The supplier of the client").words);
+    expect(readSaid("The rent of the north office is 300 EUR.").turned).toEqual(readSaid("The north office's rent is 300 EUR.").turned);
+    expect(readSaid("The client of the supplier is Globex.").turned).toBeNull();
   });
 });
