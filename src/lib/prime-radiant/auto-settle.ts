@@ -9,7 +9,8 @@
  *  - `same-document`: the two pages are versions of one document (versions.ts)
  *    and say the same of it, or both facts rest on the same words of the same
  *    source. The item closes. Two versions that disagree are a question, unless
- *    one title says draft and the other final or signed.
+ *    one title says draft and the other final or signed, and they give one thing
+ *    two values.
  *  - `older-value`: one value of one fact at two times (validity.ts). The older
  *    claim becomes `historical: true`.
  *  - `own-source`: a claim's own source gives another value, the one the other
@@ -43,13 +44,12 @@ import { claimTextKey } from "./claims";
 import { judgeMaxTokens, JUDGE_BATCH_PAIRS } from "./contradictions";
 import { estimateUsd, type CostRates } from "./cost-rates";
 import { allowanceStopOf, completeWithRetry, flashClient, FlashCallError, itemsThatFit, type AllowanceStop, type FlashClient } from "./flash-client";
-import { textDates, withoutDates } from "./identifiers";
+import { MONTH_NAMES, textDates, withoutDates } from "./identifiers";
 import { recordCost } from "./ingest-store";
 import { jsonObjectsIn, readIndex, verdictObjects } from "./judge";
 import { worstCaseCallUsd } from "./node-summary-run";
 import { noPairReason } from "./pairing";
 import { sourceQuotes, type SourceQuote } from "./rating";
-import { parseAmountNumber } from "./records";
 import { redactText } from "./redact";
 import { candidateVerified, openContradictions, rejudgePages, sidesOf, verifiedIndex, type ContradictionSide, type RejudgePage, type VerifiedIndex } from "./rejudge";
 import { getReviewItem, SETTLE_UNDONE, settleReviewItem, type ReviewItem } from "./review-store";
@@ -79,24 +79,39 @@ interface Value {
   value: string;
 }
 
-/** A text as two of them are compared: its values in order, and the words around them. */
+/**
+ * A text as two of them are compared: its values in order, and the words around
+ * them. Nothing in it is dropped but articles, plain punctuation and the space
+ * between: a sign, an operator or a symbol this file does not know is kept, so
+ * two texts that differ in one are not the same.
+ */
 export interface Said {
   values: Value[];
-  /** Content words, "the rent of the office" read as "the office rent". */
+  /**
+   * Content words, "the rent of the office" read as "the office rent". Beside
+   * them, in their places: `~not` and `~by` before a word, and in a text with
+   * more than one value each value's unit (`#eur`), so it stays known which
+   * value belongs to which word.
+   */
   words: string[];
-  /** "month" for "a month", "monthly". */
+  /** "month" for "a month", "monthly", in order. */
   times: string[];
-  /** `min`, `max`, `over`, `under`, `approx`, `until`, `from`, `to` …, in order. */
+  /** `min`, `max`, `over`, `approx`, `until`, `sub` (a minus), `not` …, in order, with the value each stands before (`over@eur0`). */
   relations: string[];
-  /** "in", "on", "at" before a word. */
+  /** "in", "on", "at" before a word or a figure, not before a day or a time of day. */
   places: string[];
+  /** Whether it says "for": "held for the bank" is not "held in the bank". */
+  forWhom: boolean;
   negations: number;
+  /** Each change of tense or verb, in order ({@link TENSES}). */
   tense: string[];
 }
 
 const L = "(?<![\\p{L}\\p{N}])";
 const R = "(?![\\p{L}\\p{N}])";
 const any = (words: string) => new RegExp(`${L}(?:${words})${R}`, "giu");
+/** Only right before a value: "about 40", never "about the office". */
+const anyBefore = (words: string) => new RegExp(`${L}(?:${words})${R}(?=\\s*(?:~\\p{L}+\\s*)*[\\ue000-\\uf8ff])`, "giu");
 
 const UNITS: ReadonlyArray<[unit: string, words: string]> = [
   ["eur", "€|eur|euros?|евро"],
@@ -129,12 +144,91 @@ const SCALES: ReadonlyArray<[factor: number, words: string]> = [
 ];
 const UNIT_WORDS = UNITS.map(([, w]) => w).join("|");
 const CURRENCY_WORDS = UNITS.slice(0, 4).map(([, w]) => w).join("|");
+const CURRENCIES: ReadonlySet<string> = new Set(UNITS.slice(0, 4).map(([unit]) => unit));
 const NUMBER = new RegExp(
   `(?<![\\p{L}\\p{N}])(?<![\\p{L}\\p{N}][-/.,:])(?:(${CURRENCY_WORDS})\\s?)?(\\d{1,3}(?:[ \\u00a0]\\d{3})+(?:[.,]\\d{1,2})?|\\d+(?:[.,:]\\d+)*)(?![-/.,:]?\\d)` +
     `(?:[\\s-]?(${SCALES.map(([, w]) => w).join("|")})${R})?(?:[\\s-]?(${UNIT_WORDS})${R})?(?![\\p{L}\\p{N}]|[-/]\\p{L}*\\d)`,
   "giu",
 );
 const wordOf = (table: ReadonlyArray<[string | number, string]>, raw: string) => table.find(([, words]) => new RegExp(`^(?:${words})$`, "iu").test(raw))?.[0];
+/** The unit a word names. "M" and "Mb" are no metres and no megabytes. */
+const unitOf = (raw: string) => (/^(?:[MG]|[MGT]b)$/.test(raw) ? raw : String(wordOf(UNITS, raw) ?? ""));
+
+/** A day or month as a text writes it, in the forms identifiers.ts reads. */
+const DATE_LIKE = new RegExp(
+  `(?<![\\p{L}\\p{N}])(?:\\d{4}[-_./]\\d{1,2}[-_./]\\d{1,2}|\\d{1,2}[-./]\\d{1,2}[-./]\\d{4}|\\d{1,2}(?:st|nd|rd|th)?\\.?[\\s/-]*(?:of\\s+)?(?:${MONTH_NAMES})\\.?,?[\\s/-]*\\d{4}|` +
+    `(?:${MONTH_NAMES})\\.?[\\s/-]*\\d{1,2}(?:st|nd|rd|th)?,?[\\s/-]+\\d{4}|(?:${MONTH_NAMES})\\.?,?[\\s/-]*\\d{4}|20\\d{2}[-_./]\\d{1,2}(?![-./]\\d))(?![\\p{L}\\p{N}])`,
+  "giu",
+);
+/** "05/01/2026" and "05-01-2026": the 5th of January to one reader, the 1st of May to another. */
+const TWO_WAY_DAY = /(?<!\d)(0?[1-9]|1[0-2])([/-])(0?[1-9]|1[0-2])\2(?:19|20)\d{2}(?!\d)/g;
+
+/** Whether a text writes a day that can be read two ways, or that is on no calendar ("12/31/2026", "31 June 2026"): no proof rests on it. */
+function unsureDay(text: string): boolean {
+  if ([...text.matchAll(TWO_WAY_DAY)].some((m) => Number(m[1]) !== Number(m[3]))) return true;
+  return [...text.matchAll(DATE_LIKE)].some(([m]) => {
+    const { date, month } = textDates(m);
+    return date.size + month.size === 0 && withoutDates(m).trim() === "";
+  });
+}
+
+/**
+ * A figure exactly as it is written: never rounded, so a rate of 1.9558 is not
+ * 1.9562. What can be read two ways ("1.200 kg", "1,2,3") or is no quantity
+ * ("0042") keeps its own spelling, and is the same only as itself. Without a
+ * unit the closing zeros count: version 2.10 is not 2.1.
+ */
+function figure(raw: string, unit: string, money: boolean, factor: number): string {
+  const s = raw.replace(/\s/gu, "");
+  const own = factor === 1 ? s : `${s}*${factor}`;
+  // One mark and three digits after it: thousands when it is money, else thousands or decimals.
+  if (/^[1-9]\d{0,2}[.,]\d{3}$/.test(s) && (!money || factor !== 1)) return own;
+  const grouped = /^([1-9]\d{0,2}(?:([.,])\d{3})(?:\2\d{3})*)(?:(?!\2)[.,](\d+))?$/.exec(s);
+  const plain = /^(0|[1-9]\d*)(?:[.,](\d+))?$/.exec(s);
+  if (!grouped && !plain) return own;
+  const whole = (grouped ? grouped[1] : plain![1]).replace(/\D/g, "");
+  const written = (grouped ? grouped[3] : plain![2]) ?? "";
+  const decimals = unit === "" && !money && factor === 1 ? written : written.replace(/0+$/, "");
+  const exact = decimals === "" ? whole : `${whole}.${decimals}`;
+  if (factor === 1) return exact;
+  return exact.length > 15 ? own : String(Number((Number(exact) * factor).toPrecision(15)));
+}
+
+/** Where a value stood in a text, by its number in `values`: a private-use character, which no word or phrase rule reads. */
+const SPOT = "[\\ue000-\\uf8ff]";
+const spot = (index: number) => String.fromCharCode(0xe000 + index);
+const spotIndex = (token: string | undefined): number | null => (token && token >= "\ue000" && token <= "\uf8ff" ? token.charCodeAt(0) - 0xe000 : null);
+/** A day left out because the text only says WHEN with it. */
+const GONE = "\ufffc";
+const DASH = "[-\u2010-\u2013\u2212]";
+const DAY_NAMES = `(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?|понеделник|вторник|сряда|четвъртък|петък|събота|неделя|${MONTH_NAMES}`;
+/** Signs and operators, before the wordings below: `~sub` is a minus, `~dash` a dash that may be one. */
+const SIGNS: ReadonlyArray<[RegExp, string]> = [
+  [/[~≈≃≅∼]+/g, " about "],
+  [/[-=]+>|[→⇒]/g, " ~arrow "],
+  [/≠|!=|<>/g, " not "],
+  [/<=|[≤⩽≦]/g, " at most "],
+  [/>=|[≥⩾≧]/g, " at least "],
+  [/</g, " under "],
+  [/>/g, " over "],
+  [/±|\+\/-/g, " ~within "],
+  [/\+/g, " ~add "],
+  [/=+/g, " is "],
+  // "Monday–Friday" is not Monday and Friday
+  [new RegExp(`(?<=(?<!\\p{L})(?:${DAY_NAMES}))\\s*[-\\u2010-\\u2015\\u2212]\\s*(?=(?:${DAY_NAMES})(?!\\p{L}))|(?<=\\p{L})[\\u2013\\u2014](?=\\p{L})`, "giu"), " ~span "],
+  // "-40", "€-40", "40-" and the "(40)" of accounts; "Rent - 40" and "40 - 45" may be read as either; "Rent \u2014 40" with a space is a separator.
+  [new RegExp(`(?:${DASH}|[\\u2014\\u2015])(?=${SPOT})`, "gu"), " ~sub "],
+  [new RegExp(`${DASH}\\s(?=${SPOT})`, "gu"), " ~dash "],
+  [new RegExp(`(?<=${SPOT})(?:${DASH}(?!\\p{L})|\\s${DASH}(?=\\s*(?:$|[.,;:)])))`, "gu"), " ~sub "],
+  [new RegExp(`\\(\\s*(?=${SPOT}\\s*\\))`, "gu"), " ~bracket "],
+  // "...300" may be the end of a longer figure
+  [new RegExp(`\\.{2,}(?=${SPOT})|(?<=${SPOT})\\.{2,}`, "gu"), " ~cut "],
+  // 5' and 5"
+  [new RegExp(`(?<=${SPOT})['"]`, "gu"), " ~tick "],
+  [/\*\*|^\s*\*\s/g, " "],
+];
+/** Punctuation that says nothing about what stands beside it; any other symbol is kept as a relation. */
+const PLAIN = /^[.,;:()[\]{}!"'«»„“”‚‘&|/\\•▪◦‣●\u2010-\u2015-]$/u;
 
 /** Wordings of one thing, brought to one before the words are read. `~x` is a relation. */
 const PHRASES: ReadonlyArray<[RegExp, string]> = [
@@ -147,9 +241,9 @@ const PHRASES: ReadonlyArray<[RegExp, string]> = [
   [/(?:се\s+)?намира(?=\s+(?:в|във|на)\s)/giu, " е "],
   [any("at least|no(?:t)? less than|no fewer than|minimum(?: of)?|поне|най-малко|минимум|не по-малко от"), " ~min "],
   [any("no(?:t)? more than|at most|up to|maximum(?: of)?|най-много|максимум|не повече от"), " ~max "],
-  [any("more than|over|above|exceed(?:s|ing)|in excess of|над|повече от"), " ~over "],
-  [any("less than|fewer than|under|below|под|по-малко от"), " ~under "],
-  [any("about|around|approximately|roughly|nearly|almost|approx\\.?|circa|ca\\.|около|приблизително|почти"), " ~approx "],
+  [anyBefore("more than|over|above|exceed(?:s|ing)|in excess of|над|повече от"), " ~over "],
+  [anyBefore("less than|fewer than|under|below|под|по-малко от"), " ~under "],
+  [anyBefore("about|around|approximately|roughly|nearly|almost|approx\\.?|circa|ca\\.|около|приблизително|почти"), " ~approx "],
   [any("as (?:of|at)|към"), " ~asof "],
   [any("(?:valid |in force )?(?:until|till|through|thru)|валиден до|валидна до|валидно до|в сила до"), " ~until "],
   [any("since|(?:valid |effective |starting |as )?from|effective(?: on| as of)?|starting(?: on)?|считано от|в сила от"), " ~from "],
@@ -161,6 +255,8 @@ const PHRASES: ReadonlyArray<[RegExp, string]> = [
   [any("to|до"), " ~to "],
   [any("with|със?"), " ~with "],
   [any("от"), " ~from "],
+  [any("minus|negative|минус"), " ~sub "],
+  [any("plus|плюс"), " ~add "],
 ];
 /** The words before a date that say a claim holds for it, never what it says. */
 const VALIDITY_PHRASE = any("(?:valid |in force |effective |starting |as )?(?:as of|as at|since|from|until|till|through|on|към|считано от|в сила от|в сила до|от|до)|effective|starting");
@@ -169,12 +265,17 @@ const DIRECTIONS: ReadonlyArray<[RegExp, string]> = [[any("from"), "valid from"]
 
 const set = (words: string): ReadonlySet<string> => new Set(words.split(" "));
 const NEGATIONS = set("not no never without none neither nor не няма без никога нито");
-const PAST = set("was were had did беше бяха");
-const PRESENT = set("is are has have do does е са има");
-const FUTURE = set("will shall ще");
+/** When a statement holds, and which verb says so: "has" is not "is", "shall" not "will". */
+const TENSES: ReadonlyArray<[string, ReadonlySet<string>]> = [
+  ["past be", set("was were беше бяха")], ["past have", set("had")], ["past do", set("did")],
+  ["present be", set("is are е са")], ["present have", set("has have има")], ["present do", set("do does")],
+  ["future will", set("will ще")], ["future shall", set("shall")],
+];
+/** A text that asks: no proof, with or without its question mark. */
+const ASKS = /^[^\p{L}\p{N}]*(?:is|are|was|were|do|does|did|has|have|had|will|shall)\s+\p{L}/iu;
 const OF = set("of for на за");
 const PLACES = set("in on at в във");
-const IGNORED = set("a an the and as per it its there be been being и се си");
+const IGNORED = set("a an the and there be и");
 const SYNONYMS: Readonly<Record<string, string>> = {
   begin: "start", commence: "start", commences: "start", expire: "end", expires: "end", telephone: "phone", "e-mail": "email", hq: "headquarter",
   "head-office": "headquarter", staff: "employee", personnel: "employee", eur: "euro",
@@ -189,23 +290,12 @@ const TIMES: Readonly<Record<string, string>> = {
 const VERBS = set("end start last cost weigh hold open close change take run fit seat lift include contain need pay charge serve ship employ expect use make");
 
 function fold(raw: string): string {
-  let w = normWord(raw);
+  const one = normWord(raw);
+  if (SYNONYMS[one]) return SYNONYMS[one];
+  // One tenant is not all of them, nor Roger Rogers: only a verb's "s" is no part of the word.
+  let w = VERBS.has(one) || TIMES[one] ? one : raw.toLowerCase().replace(/'s?$/, "");
   if (/^[\u0400-\u04ff-]{5,}$/.test(w)) w = w.replace(/(?:ът|ят|та|то|те)$/, "");
-  return SYNONYMS[w] ?? w;
-}
-
-/** The days and months a text names, in the order it names them. */
-function datesInOrder(text: string): Value[] {
-  const all = textDates(text);
-  if (all.date.size + all.month.size === 0) return [];
-  const out: Value[] = [];
-  for (const m of text.matchAll(/\S+/gu)) {
-    const sofar = textDates(text.slice(0, (m.index ?? 0) + m[0].length));
-    for (const [unit, found, known] of [["day", sofar.date, all.date], ["month", sofar.month, all.month]] as const) {
-      for (const value of found) if (known.has(value) && !out.some((v) => v.unit === unit && v.value === value)) out.push({ unit, value });
-    }
-  }
-  return out;
+  return w;
 }
 
 /** The text without the words that say WHEN it holds ("as of 1 Oct 2026", "since 2024"). */
@@ -222,63 +312,116 @@ function withoutValidity(text: string): string {
  * is left out: its words, and the dates that are the period's own bounds.
  */
 export function readSaid(text: string, holds?: Validity | null): Said {
-  let t = text.normalize("NFKC").replace(/[’`]/g, "'");
+  let t = text
+    .replace(/[\ue000-\uf8ff]/g, "\ufffd")
+    .replace(/(?<=\d)(?=[\p{No}⁻])|(?<=\p{No})(?=\d)/gu, "^") // 10² is not 102, 1½ not 11/2
+    .normalize("NFKC")
+    .replace(/[’`]/g, "'")
+    .replace(/(?<=\d)[\u2010-\u2015\u2212](?=\d)/g, "-")
+    .replace(/(?<=^|[^\p{L}\p{N}.,])[.,](?=\d)/gu, "0."); // .5 is not 5
+  const cyrillic = /\p{Script=Cyrillic}/u.test(t);
   if (holds !== undefined) t = withoutValidity(t);
   const bounds = [holds?.from, holds?.until].map((b) => b?.slice(0, 10));
-  const values = datesInOrder(t).filter((v) => !(v.unit === "day" && bounds.includes(v.value)) && !(holds?.from && wholeMonth(holds) === v.value));
-  let rest = withoutDates(t).replace(NUMBER, (_m, before: string | undefined, number: string, scale: string | undefined, after: string | undefined) => {
-    const unit = String(wordOf(UNITS, after ?? before ?? "") ?? "");
-    const factor = scale ? Number(wordOf(SCALES, scale)) : 1;
-    if (number.includes(":")) values.push({ unit: "time", value: number.replace(/^(\d):/, "0$1:") });
-    else if (/^\d+(?:\.\d+){2,}$/.test(number) && !/^\d{1,3}(?:\.\d{3})+$/.test(number)) values.push({ unit: "code", value: number });
-    else values.push({ unit, value: String((parseAmountNumber(number) ?? Number.NaN) * factor) });
+  const month = holds ? wholeMonth(holds) : null;
+  const values: Value[] = [];
+  const add = (unit: string, value: string): string => spot(values.push({ unit, value }) - 1);
+  let rest = t.replace(DATE_LIKE, (m) => {
+    const [unit, value] = [...[...textDates(m).date].map((d) => ["day", d]), ...[...textDates(m).month].map((d) => ["month", d])][0] ?? [];
+    if (!unit) return m;
+    return (unit === "day" ? bounds.includes(value) : value === month) ? GONE : add(unit, value);
+  });
+  rest = rest.replace(NUMBER, (_m, before: string | undefined, number: string, scale: string | undefined, after: string | undefined) => {
+    const unit = unitOf(after ?? before ?? "");
+    // "1,200 лв." may be 1.20: in Bulgarian the comma is the decimals'.
+    const money = !cyrillic && [before, after].some((u) => u !== undefined && CURRENCIES.has(unitOf(u)));
+    let at: string;
+    // "8:30 h" is a time of day; with any other unit it is something else.
+    if (number.includes(":")) at = add(unit === "" || unit === "hours" ? "time" : `time ${unit}`, number.replace(/^(\d:\d\d)/, "0$1"));
+    else if (/^\d+(?:\.\d+){2,}$/.test(number) && !/^\d{1,3}(?:\.\d{3})+$/.test(number)) at = add("code", `${number} ${unit}`.trim());
+    else at = add(unit, figure(number, unit, money, scale ? Number(wordOf(SCALES, scale)) : 1));
     // A currency in front and a length behind ("EUR 300 month"): the length stays a word.
-    return before && after && wordOf(UNITS, before) !== unit ? ` ${after} ` : " ";
+    return before && after && unitOf(before) !== unit ? `${at} ${after} ` : at;
   });
-  rest = rest.replace(/(?<![\p{L}\p{N}])[\p{L}\p{N}]+(?:[-/.:][\p{L}\p{N}]+)*/gu, (m) => {
-    if (!/\d/.test(m)) return m;
-    values.push({ unit: "code", value: m.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "") });
-    return " ";
-  });
-  for (const [re, to] of PHRASES) rest = rest.replace(re, to);
+  // A code is the same only as itself: 1/2 is not 12, v1.2 not v12, AB-12 not A-B12.
+  rest = rest.replace(/(?<![\p{L}\p{N}])[\p{L}\p{N}]+(?:[-/.:][\p{L}\p{N}]+)*/gu, (m) => (/\d/.test(m) ? add("code", m) : m));
+  for (const [re, to] of [...SIGNS, ...PHRASES]) rest = rest.replace(re, to);
 
-  const said: Said = { values, words: [], times: [], relations: [], places: [], negations: 0, tense: [] };
-  const tokens = [...rest.matchAll(/~\p{L}+|\p{L}+(?:['&-]\p{L}+)*|[.,;:()!?–—]/gu)].map((m) => m[0]);
+  const said: Said = { values, words: [], times: [], relations: ASKS.test(text) ? ["?"] : [], places: [], forWhom: false, negations: 0, tense: [] };
+  const tokens = [...rest.matchAll(/~\p{L}+|\p{L}+(?:['&-]\p{L}+)*|[^\s\p{L}]/gu)].map((m) => m[0]);
+  const prose = /(?<!\p{L})\p{Ll}{2}/u.test(text);
   // "the rent of the office": the groups around each "of" change places, within one phrase.
   let groups: string[][] = [[]];
+  const put = (word: string) => groups[groups.length - 1].push(word);
   const flush = () => {
     said.words.push(...groups.reverse().flat());
     groups = [[]];
   };
+  /** A relation, a sign or a negation: with the value it stands before, else in its place among the words. */
+  const relate = (name: string, i: number) => {
+    const at = spotIndex(tokens.slice(i + 1).find((x) => !x.startsWith("~")));
+    if (at === null) (tokens[i].startsWith("~") ? said.words : groups[groups.length - 1]).push(`~${name}`);
+    said.relations.push(at === null ? name : `${name}@${values[at].unit}${values.slice(0, at).filter((v) => v.unit === values[at].unit).length}`);
+  };
   tokens.forEach((token, i) => {
     const low = token.toLowerCase();
-    const tense = PAST.has(low) ? "past" : PRESENT.has(low) ? "present" : FUTURE.has(low) ? "future" : null;
-    if (token.startsWith("~")) {
-      said.relations.push(token.slice(1));
+    // "the IT budget", "plan A": a name, not the small word it looks like.
+    const name = token !== low && token === token.toUpperCase() && (token.length > 1 ? prose : i > 0 || tokens[1] === ".");
+    const tense = name ? undefined : TENSES.find(([, words]) => words.has(low))?.[0];
+    const index = spotIndex(token);
+    if (token === GONE) return;
+    if (index !== null) {
+      // Said first, it belongs to the whole phrase, not to the name an "of" moves.
+      if (values.length > 1) (groups.length === 1 && groups[0].length === 0 ? said.words : groups[groups.length - 1]).push(`#${values[index].unit}`);
+    } else if (token.startsWith("~") && token.length > 1) {
       flush();
-    } else if (!/\p{L}/u.test(token)) flush();
-    else if (NEGATIONS.has(low)) said.negations += 1;
-    else if (tense) {
-      if (!said.tense.includes(tense)) said.tense.push(tense);
+      relate(token.slice(1), i);
+    } else if (low === "per" || token === "/") {
+      const next = tokens[i + 1] ?? "";
+      if (TIMES[fold(next)]) return;
+      if (low === "per" || spotIndex(tokens[i - 1]) !== null || spotIndex(next) !== null) relate("per", i);
+    } else if (!/\p{L}/u.test(token)) {
+      if (!PLAIN.test(token)) relate(token, i);
+      else if (/^[.,;:()!|\u2010-\u2015-]$/u.test(token)) flush();
+    } else if (NEGATIONS.has(low)) {
+      said.negations += 1;
+      relate("not", i);
+    } else if (tense) {
+      if (said.tense[said.tense.length - 1] !== tense) said.tense.push(tense);
       flush();
-    } else if (OF.has(low)) groups.push([]);
-    else if (PLACES.has(low)) {
-      const next = tokens.slice(i + 1).find((x) => !IGNORED.has(x.toLowerCase()));
-      if (next && /^\p{L}/u.test(next)) said.places.push(low);
+    } else if (OF.has(low) && !name) {
+      if (low === "for" || low === "за") said.forWhom = true;
       groups.push([]);
-    } else if (IGNORED.has(low) && !(token === "A" && i > 0)) return;
+    } else if (PLACES.has(low) && !name) {
+      const next = tokens.slice(i + 1).find((x) => !IGNORED.has(x.toLowerCase()));
+      const v = values[spotIndex(next) ?? -1];
+      if (v ? !["day", "month", "time"].includes(v.unit) && !/^(?:19|20)\d{2}$/.test(v.value) : next && /^\p{L}/u.test(next)) said.places.push(low);
+      // "The heating is on."
+      if (!next || PLAIN.test(next)) put(low);
+      groups.push([]);
+    } else if (IGNORED.has(low) && !name) return;
     else {
-      const w = token === "A" ? "A" : fold(token);
-      if (TIMES[w]) said.times.push(TIMES[w]);
-      else if (VERBS.has(w) && groups[groups.length - 1].length > 0) {
+      const w = foldToken(token, name, tokens[i - 1]);
+      if (TIMES[w]) {
+        said.times.push(TIMES[w]);
+        if (values.length > 1) put(`~${TIMES[w]}`);
+      } else if (VERBS.has(w) && groups[groups.length - 1].length > 0) {
         flush();
         said.words.push(w);
-      } else if (w !== "") groups[groups.length - 1].push(w);
+      } else if (w !== "") put(w);
     }
   });
   flush();
-  said.times = [...new Set(said.times)].sort();
+  said.times = [...new Set(said.times)];
+  // "From 1 May the rent is 300 EUR" and "the rent is 300 EUR from 1 May": a value said first may as well be said last.
+  const first = said.words.findIndex((w) => !w.startsWith("#"));
+  if (first > 0) said.words.push(...said.words.splice(0, first));
   return said;
+}
+
+/** A word as it is compared, but a name in capitals or a unit's symbol as it is written: "US" is not "us", nor "MW" "mW". */
+function foldToken(token: string, name: boolean, before: string | undefined): string {
+  const symbol = token.length <= 3 && token !== token.toLowerCase() && spotIndex(before) !== null;
+  return name || symbol ? (SYNONYMS[token.toLowerCase()] ?? token) : fold(token);
 }
 
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -304,8 +447,10 @@ function onlyDifference(a: Said, b: Said): { a: Value; b: Value } | null {
 }
 
 function sameTense(a: Said, b: Said): boolean {
-  if (a.tense.includes("future") !== b.tense.includes("future")) return false;
-  return a.tense.length !== 1 || b.tense.length !== 1 || a.tense[0] === b.tense[0];
+  if (a.tense.length > 0 && b.tense.length > 0) return sameList(a.tense, b.tense);
+  // No verb at all ("rent 300 EUR") says it of today.
+  const only = [...a.tense, ...b.tense];
+  return only.length === 0 || (only.length === 1 && only[0].startsWith("present"));
 }
 
 /**
@@ -317,13 +462,15 @@ function sameTense(a: Said, b: Said): boolean {
  */
 function sameWording(a: Said, b: Said, quotesA: readonly Said[], quotesB: readonly Said[]): boolean {
   if (a.negations !== b.negations || !sameList(a.relations, b.relations) || !sameTense(a, b)) return false;
-  if (a.places.length > 0 && b.places.length > 0 && !sameList(a.places, b.places)) return false;
+  if (!sameList(a.places, b.places)) return false;
   const [moreA, moreB] = [[...without(a.words, b.words), ...without(a.times, b.times)], [...without(b.words, a.words), ...without(b.times, a.times)]];
   if (moreA.length > 0 && moreB.length > 0) return false;
   const [more, quotes] = moreA.length > 0 ? [moreA, quotesB] : [moreB, quotesA];
-  if (more.length > MAX_EXTRA_WORDS || !more.every((w) => quotes.some((q) => q.words.includes(w) || q.times.includes(w)))) return false;
-  const shared = a.words.filter((w) => b.words.includes(w));
-  return shared.length > 0 && sameList(shared, b.words.filter((w) => a.words.includes(w)));
+  const [shared, times] = [a.words.filter((w) => b.words.includes(w)), a.times.filter((w) => b.times.includes(w))];
+  // In ONE quote, and one about the same thing: a word of another line says nothing here.
+  const says = (q: Said) => [...more, ...shared].every((w) => q.words.includes(w) || q.times.includes(w));
+  if (more.length > MAX_EXTRA_WORDS || (more.length > 0 && !quotes.some(says))) return false;
+  return shared.some((w) => /^\p{L}/u.test(w)) && sameList(shared, b.words.filter((w) => a.words.includes(w))) && sameList(times, b.times.filter((w) => a.times.includes(w)));
 }
 
 /** Title words that name a kind of page, not what it is about. */
@@ -344,10 +491,10 @@ function sameThing(pair: readonly ContradictionSide[]): boolean {
   if (pair[0].candidate.page === pair[1].candidate.page) return true;
   const all = (text: string) => {
     const said = readSaid(text);
-    return [...said.words, ...said.times, ...said.values.map((v) => `${v.unit}=${v.value}`)];
+    return [...said.words.filter((w) => !w.startsWith("#")), ...said.times, ...said.relations, ...said.values.map((v) => `${v.unit}=${v.value}`)];
   };
   const titles = pair.map((s) => all(s.title ?? ""));
-  return pair.every((s, i) => without(titles[i], titles[1 - i]).every((w) => PAGE_WORDS.has(w) || all(s.text).includes(w)));
+  return pair.every((s, i) => without(titles[i], titles[1 - i]).every((w) => PAGE_WORDS.has(normWord(w)) || all(s.text).includes(w)));
 }
 
 const DRAFT_WORDS = set("draft чернова");
@@ -382,7 +529,10 @@ function supports(quote: Said, claim: Said, other: Said, title: readonly string[
   if (quote.negations !== claim.negations || !sameTense(quote, claim)) return false;
   if (!sameList([...quote.relations].sort(), [...claim.relations].sort())) return false;
   if (!sameValues(quote, claim)) return false;
+  // A quote may leave the "at" out ("keys: front desk"), not say another word for it.
+  if (quote.places.length > 0 ? !sameList(quote.places, claim.places) : claim.places.length > 0 && quote.forWhom) return false;
   if (without(claim.times, quote.times).length > 0 || without(quote.times, [...claim.times, ...other.times]).length > 0) return false;
+  if (!sameList(claim.times, quote.times.filter((w) => claim.times.includes(w)))) return false;
   const missing = without(claim.words, quote.words);
   if (!missing.every((w, i) => w === claim.words[i] && title.includes(w))) return false;
   const rest = claim.words.slice(missing.length);
@@ -449,7 +599,8 @@ function provenPeriod(side: ContradictionSide, quotes: readonly SourceQuote[], o
   const proven = quotes.every(({ quote }) => {
     // "until 31.12." names the day of "from 31.12.", and says the opposite.
     const worded = textValidity(DIRECTIONS.reduce((t, [re, to]) => t.replace(re, to), quote));
-    return namesPeriod(quote, period) && (!worded || samePeriod(worded, period)) && supports(readSaid(quote, period), said, other);
+    // A day alone does not say whether something began or ended on it.
+    return namesPeriod(quote, period) && (worded ? samePeriod(worded, period) : Boolean(period.from && period.until)) && supports(readSaid(quote, period), said, other);
   });
   return proven && said.values.length > 0 ? { period, said } : null;
 }
@@ -493,7 +644,7 @@ export function settleProof(item: Pick<ReviewItem, "kind" | "candidates" | "crea
     if (claimTextKey(redactText(side.claim.text.slice(0, MAX_CLAIM_CHARS)).text) !== claimTextKey(side.text) && claimTextKey(side.claim.text) !== claimTextKey(side.text)) return null;
     if (side.claim.status === "contested") return null;
     const words = sourceQuotes(side.claim);
-    if (words.length === 0) return null;
+    if (words.length === 0 || unsureDay(side.text) || words.some((w) => unsureDay(w.quote))) return null;
     claims.push(side.claim);
     quotes.push(words);
     // A page with a person's word anywhere on it is not this pass's to write.
@@ -512,9 +663,9 @@ export function settleProof(item: Pick<ReviewItem, "kind" | "candidates" | "crea
   const why = noPairReason(a, b);
 
   if (why?.code === "same-document") {
-    // A copy that gives another figure or another name is a question; only a draft gives way, to its final.
-    const alike = sameValues(said[0], said[1]) && sameWording(said[0], said[1], read[0], read[1]);
-    return (alike || draftAndFinal(pair)) && bothSaid() ? { reason: "same-document", target: null, mark, ask: false } : null;
+    // A copy that gives another figure is a question; only a draft gives way, to its final, and only on the same thing.
+    const alike = sameValues(said[0], said[1]) || (draftAndFinal(pair) && onlyDifference(said[0], said[1]) !== null);
+    return alike && sameWording(said[0], said[1], read[0], read[1]) && bothSaid() ? { reason: "same-document", target: null, mark, ask: false } : null;
   }
   if ((why && why.code !== "superseded-period") || !sameThing(pair)) return null;
 
