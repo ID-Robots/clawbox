@@ -6,7 +6,7 @@ import { CALL_ERROR_TEXTS } from "@/components/CallParts";
 import { useWakeTrouble } from "@/components/WakeWord";
 import { claimCallLine, isCallLineTaken, watchCallLine } from "@/lib/call/call-state";
 import { toPcm, WAKE_CHUNK, WAKE_RATE } from "@/lib/call/wake-detector";
-import { micTrouble, readWakeWord, setWakePage, startWakeWorker, switchWakeWord, useWakePage } from "@/lib/call/wake-listen";
+import { micTrouble, readWakeWord, setWakePage, startWakeWorker, switchWakeWord, useWakePage, WAKE_ANSWER_MS } from "@/lib/call/wake-listen";
 import { openWakeMic } from "@/lib/call/wake-mic";
 import type { WakeCheck } from "@/lib/call/wake-check";
 import type { WakeSampleKind, WakeStatus } from "@/lib/call/wake-store";
@@ -21,7 +21,6 @@ const TALK_CHUNKS = Math.round((8 * WAKE_RATE) / WAKE_CHUNK);
 const TALKS = 4;
 
 const ROUTE = "/setup-api/call/wake-word";
-const SAVE_MS = 30_000;
 /** All recordings back from the box and learned from, on a slow device too. */
 const TRAIN_MS = 5 * 60_000;
 
@@ -29,8 +28,7 @@ const TRAIN_MS = 5 * 60_000;
 const addSample = (kind: WakeSampleKind, pcm: ArrayBuffer, voice: string) => send(`?kind=${kind}&voice=${encodeURIComponent(voice)}`, "POST", pcm);
 
 async function send(query: string, method: string, body?: BodyInit): Promise<WakeStatus> {
-  // The page's one line is held meanwhile: a box that never answers must not keep it.
-  const res = await fetch(`${ROUTE}${query}`, { method, body, signal: AbortSignal.timeout(SAVE_MS) });
+  const res = await fetch(`${ROUTE}${query}`, { method, body, signal: AbortSignal.timeout(WAKE_ANSWER_MS) });
   if (!res.ok) throw new Error(String(res.status));
   return (await res.json()) as WakeStatus;
 }
@@ -104,7 +102,7 @@ async function train(status: WakeStatus): Promise<boolean> {
   }
 }
 
-type Doing = { t: "ready" } | { t: "phrase"; at: number; of: number } | { t: "talk"; at: number } | { t: "training" } | null;
+type Doing = { t: "ready" } | { t: "phrase"; at: number; of: number } | { t: "talk"; at: number } | null;
 
 /**
  * Settings → Voice → Calls: the wake phrase, in this browser, and the owner's
@@ -112,7 +110,7 @@ type Doing = { t: "ready" } | { t: "phrase"; at: number; of: number } | { t: "ta
  */
 export default function WakeWordSettings({ insecure }: { /** No microphone on this page: the section says why. */ insecure: boolean }) {
   const tr = useTr();
-  const { on, heard } = useWakePage();
+  const { on, heard, training } = useWakePage();
   const trouble = useWakeTrouble();
   const taken = useSyncExternalStore(watchCallLine, isCallLineTaken, () => false);
   const [status, setStatus] = useState<WakeStatus | null>(null);
@@ -121,11 +119,14 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
   const [sure, setSure] = useState(false);
   const abort = useRef<AbortController | null>(null);
 
+  // Again when a training ends: the panel may have been opened in the middle of it.
   useEffect(() => {
     let gone = false;
     readWakeWord().then((answer) => { if (!gone) setStatus(answer); }, () => {});
-    return () => { gone = true; abort.current?.abort(); };
-  }, []);
+    return () => { gone = true; };
+  }, [training]);
+  // Closed, a recording stops as with Stop. What is whole is still saved and learned from.
+  useEffect(() => () => abort.current?.abort(), []);
 
   if (!status?.phrase) return null;
   const { phrase, samples } = status;
@@ -147,15 +148,16 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
       if (!changed) return;
       setStatus(changed);
       if (!changed.samples.some((one) => one.kind === "phrase") || !changed.samples.some((one) => one.kind === "other")) return;
-      setDoing({ t: "training" });
+      setWakePage({ training: true });
       if (!(await train(changed))) setSaid(["call.wake.tooFew", "Too few recordings had the phrase in them. Record it again, close to the microphone."]);
-      setStatus(await readWakeWord(AbortSignal.timeout(SAVE_MS)));
+      setStatus(await readWakeWord());
     } catch (err) {
       const mic = micTrouble(err);
       setSaid(mic === "denied" ? CALL_ERROR_TEXTS.mic_denied : mic === "no_mic" ? ["call.wake.noMic", "No microphone was found. A ClawBox has none of its own: connect a USB microphone."] : ["call.settings.saveFailed", "That could not be saved. Try again."]);
     } finally {
       line.release();
       setDoing(null);
+      setWakePage({ training: false });
     }
   };
   const add = (kind: WakeSampleKind, pieces: number) => change(async (signal) => {
@@ -166,7 +168,7 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
     const chunks = kind === "phrase" ? PHRASE_CHUNKS : TALK_CHUNKS;
     const recorded = await record(pieces, chunks, signal, (at) => setDoing(kind === "phrase" ? { t: "phrase", at: at + 1, of: pieces } : { t: "talk", at: at + 1 }));
     // From here on there is nothing left to stop.
-    if (recorded.length) setDoing({ t: "training" });
+    if (recorded.length) setWakePage({ training: true });
     let latest: WakeStatus | null = null;
     // Shown one by one: if the next one fails, these are on the box all the same.
     for (const pcm of recorded) setStatus(latest = await addSample(kind, pcm, held.voice));
@@ -174,13 +176,12 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
   });
 
   // Deleting needs no microphone.
-  const held = doing !== null || taken;
+  const held = doing !== null || training || taken;
   const busy = insecure || held;
-  const doingText = doing && (
+  const doingText = training || !doing ? tr("call.wake.training", "Learning your voice…") : (
     doing.t === "ready" ? tr("call.wake.ready", "Get ready…")
       : doing.t === "phrase" ? tr("call.wake.say", "Say “{phrase}” now ({at} of {of})", { phrase, at: doing.at, of: doing.of })
-        : doing.t === "talk" ? tr("call.wake.talk", "Talk about anything, without the phrase ({at} of {of})", { at: doing.at, of: TALKS })
-          : tr("call.wake.training", "Learning your voice…"));
+        : tr("call.wake.talk", "Talk about anything, without the phrase ({at} of {of})", { at: doing.at, of: TALKS }));
   const phrases = count("phrase");
   return (
     <>
@@ -196,17 +197,17 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
           <span className="k-row-label">{tr("call.wake.voice", "Your voice")}</span>
           <span className="k-row-help">{tr("call.wake.voiceAbout", "Record the phrase ten times and some ordinary talk, and it answers you better and other people less. The recordings stay on this ClawBox.")}</span>
         </p>
-        {samples.length > 0 && !doing && (
+        {samples.length > 0 && !doing && !training && (
           <p><Status tone={status.check ? "good" : "warn"} testId="wake-word-samples">
             {status.check
               ? tr("call.wake.trained", "Trained: {phrases} recordings of the phrase, {others} of other talk.", { phrases, others: count("other") })
               : tr("call.wake.untrained", "Not trained yet: {phrases} recordings of the phrase, {others} of other talk.", { phrases, others: count("other") })}
           </Status></p>
         )}
-        {doing ? (
+        {doing || training ? (
           <Buttons>
             <Status tone="busy" live testId="wake-word-doing">{doingText}</Status>
-            {doing.t !== "training" && <Button small onClick={() => abort.current?.abort()}>{tr("call.wake.stopRecording", "Stop")}</Button>}
+            {!training && <Button small onClick={() => abort.current?.abort()}>{tr("call.wake.stopRecording", "Stop")}</Button>}
           </Buttons>
         ) : (
           <Buttons>

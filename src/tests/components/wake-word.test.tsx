@@ -140,7 +140,7 @@ beforeEach(() => {
   statusRead = null;
   asked.length = 0;
   window.localStorage.clear();
-  setWakePage({ on: false, listening: "off", heard: null });
+  setWakePage({ on: false, listening: "off", heard: null, training: false });
   Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
   Object.defineProperty(navigator, "mediaDevices", {
     value: Object.assign(new EventTarget(), { getUserMedia: async () => { const mic = new FakeMic(); callMics.push(mic); return mic; } }), configurable: true,
@@ -641,6 +641,43 @@ describe("Settings → Voice → Calls → the wake phrase", () => {
     expect(isCallLineTaken()).toBe(false);
     expect(wakeMics).toHaveLength(0);
     expect(screen.queryByTestId("wake-word-said")).toBeNull();
+  });
+
+  it("a box that never says what it has: the recording gives up, with a message, and the line is free", async () => {
+    render(<CallSettings />);
+    const button = await screen.findByTestId("wake-word-record");
+    const late = new AbortController();
+    const real = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => (ms === 30_000 ? late.signal : real(ms)));
+    statusRead = (signal) => new Promise((_, refuse) => { signal?.addEventListener("abort", () => refuse(signal.reason)); });
+    fireEvent.click(button);
+    await screen.findByText("Stop");
+    late.abort(new DOMException("late", "TimeoutError"));
+    expect((await screen.findByTestId("wake-word-said")).textContent).toContain("could not be saved");
+    expect(isCallLineTaken()).toBe(false);
+    expect(wakeMics).toHaveLength(0);
+  });
+
+  it("closed in the middle of a training, it goes on, and shows it when it is opened again", async () => {
+    const learn: (() => void)[] = [];
+    const { postMessage } = FakeWorker.prototype;
+    vi.spyOn(FakeWorker.prototype, "postMessage").mockImplementation(function (this: FakeWorker, request) {
+      if (request.t === "train") learn.push(() => postMessage.call(this, request)); else postMessage.call(this, request);
+    });
+    status = { ...status, samples: [{ id: "phrase-1", kind: "phrase" }] };
+    setWakePage({ heard: { pcm: new ArrayBuffer(8), voice: "v0" } });
+    const first = render(<CallSettings />);
+    fireEvent.click(await screen.findByTestId("wake-word-mistake"));
+    await waitFor(() => expect(learn).toHaveLength(1));
+    first.unmount();
+    render(<CallSettings />);
+    expect((await screen.findByTestId("wake-word-doing")).textContent).toBe("Learning your voice…");
+    expect(screen.queryByText("Stop")).toBeNull();
+    expect(screen.queryByTestId("wake-word-record")).toBeNull();
+    expect(isCallLineTaken()).toBe(true);
+    act(() => learn[0]());
+    await waitFor(() => expect(screen.getByTestId("wake-word-samples").textContent).toContain("Trained: 1 recordings"));
+    expect(isCallLineTaken()).toBe(false);
   });
 
   it("Stop does not wait for the browser's question about the microphone", async () => {

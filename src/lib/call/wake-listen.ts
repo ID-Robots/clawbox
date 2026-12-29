@@ -25,6 +25,8 @@ export interface WakePage {
   phrase: string;
   /** The last sound that opened a call, until the page closes: the owner may say it was a mistake. */
   heard: WakeHeard | null;
+  /** The box takes in recordings, or this page learns from them: it goes on when Settings is closed. */
+  training: boolean;
 }
 
 /** With the `voice` of the box when the listening began: recordings deleted since take it with them. */
@@ -36,7 +38,7 @@ export const WAKE_COOLDOWN_MS = CALL_REQUEST_MS + 1_000;
 const ON_KEY = "clawbox-wake-word";
 const readOn = () => { try { return window.localStorage.getItem(ON_KEY) === "on"; } catch { return false; } };
 
-const OFF: WakePage = Object.freeze({ on: false, listening: "off", phrase: "", heard: null });
+const OFF: WakePage = Object.freeze({ on: false, listening: "off", phrase: "", heard: null, training: false });
 let page: WakePage | null = null;
 const watchers = new Set<() => void>();
 
@@ -59,8 +61,12 @@ export function switchWakeWord(on: boolean): void {
   setWakePage({ on });
 }
 
+/** The page's one line, or the microphone's lock, is held meanwhile: a box that never answers must not keep it. */
+export const WAKE_ANSWER_MS = 30_000;
+
 export async function readWakeWord(signal?: AbortSignal): Promise<WakeStatus> {
-  const res = await fetch("/setup-api/call/wake-word", { cache: "no-store", signal });
+  const late = AbortSignal.timeout(WAKE_ANSWER_MS);
+  const res = await fetch("/setup-api/call/wake-word", { cache: "no-store", signal: signal ? AbortSignal.any([signal, late]) : late });
   if (!res.ok) throw new Error(String(res.status));
   return (await res.json()) as WakeStatus;
 }
