@@ -212,6 +212,8 @@ export const LOOKALIKES: ReadonlyArray<readonly [string, string]> = [
   ["The fee is 1.200 EUR.", "The fee is 1,200 EUR."], ["The fee is €1.200.", "The fee is €1200."], ["The fee is 1.200 EUR.", "The fee is 1.20 EUR."], ["The fee is 12.345 EUR.", "The fee is 12,345 EUR."], ["The fuel is 1.459 EUR per litre.", "The fuel is 1459 EUR per litre."],
   ["The fee is 1,200 EUR, a third is 12,5 EUR.", "The fee is 1200 EUR, a third is 12,5 EUR."], ["The fee is $40.", "The fee is 40 USD."], ["The fee is C$40.", "The fee is $40."],
   // wordings that are near, not the same
+  ["The effective rent is 300 EUR.", "The starting rent is 300 EUR."], ["The release is 2026.5.", "The release is May 2026."], ["The release is 2026.5.1.", "The release is 1 May 2026."], ["The fee is 2026.5 EUR.", "The fee is 2026-05 EUR."],
+  ["The rent is 300 -400 EUR.", "The rent is 300 minus 400 EUR."], ["The rent is 300~400 EUR.", "The rent is 300 about 400 EUR."], ["The rent is paid over 12 months.", "The rent is paid more than 12 months."],
   ["The rent of the flat is 300 EUR.", "The rent of a flat is 300 EUR."], ["Option a costs 5 EUR.", "Option costs 5 EUR."], ["Smith rent is 300 EUR.", "smith rent is 300 EUR."], ["The course takes 8:30 hours.", "The course takes 8:30."],
   ["The deposit for the landlord is 300 EUR.", "The landlord's deposit is 300 EUR."], ["Самото правило е 300 евро.", "Само правило е 300 евро."], ["Защото наемът е 300 евро.", "Защо наемът е 300 евро."], ["Стаите са 3.", "Стаи са 3."],
   ["The shop is never open.", "The shop is not open."], ["The fee is nearly 40 EUR.", "The fee is about 40 EUR."], ["The battery lasts 5 years.", "The battery is 5 years."], ["Acme is based in Varna.", "Acme is in Varna."],

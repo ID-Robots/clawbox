@@ -96,7 +96,7 @@ export interface Said {
   words: string[];
   /** "the office rent" of a text that says "the rent of the office", when that turn is safe. */
   turned: string[] | null;
-  /** "rent office" of the same, as a note writes it. */
+  /** "rent north office" of the same, as a note writes it; of one word it may be a name, a "rent office". */
   short: string[] | null;
 }
 
@@ -132,6 +132,7 @@ const CURRENCIES: ReadonlySet<string> = new Set(UNITS.slice(0, 5).map(([unit]) =
 const SYMBOLS: Readonly<Record<string, string>> = {
   h: "hours", kg: "kg", кг: "kg", g: "g", гр: "g", km: "km", км: "km", cm: "cm", см: "cm", mm: "mm", мм: "mm", m: "m", м: "m", kWh: "kWh", kW: "kW", W: "W", GB: "GB", TB: "TB", MB: "MB",
 };
+const EXTENTS = set("minutes hours days weeks months years km m cm mm");
 const SCALES: ReadonlyArray<[factor: number, words: string]> = [
   [1_000, "k|thousand|хил\\.?|хиляди"],
   [1_000_000, "million|mln|млн\\.?|милиона?"],
@@ -153,10 +154,10 @@ const CLOSERS =
 const CLOSED = new RegExp(`^(?:\\s*(?:$|[.,;:)!?/${GONE}]|${SPOT})|\\s+(?:${CLOSERS.replaceAll(" ", "|")})${R})`, "iu");
 const CLOSER_WORDS = set(CLOSERS);
 
-/** A day or month as a text writes it, in the forms identifiers.ts reads. */
+/** A day or month as a text writes it, of the forms identifiers.ts reads: year first only as ISO has it, for "2026.5.1" is as often a version. */
 const DATE =
-  `(?<![\\p{L}\\p{N}])(?:\\d{4}[-_./]\\d{1,2}[-_./]\\d{1,2}|\\d{1,2}[-./]\\d{1,2}[-./]\\d{4}|\\d{1,2}(?:st|nd|rd|th)?\\.?[\\s/-]*(?:of\\s+)?(?:${MONTH_NAMES})\\.?,?[\\s/-]*\\d{4}|` +
-  `(?:${MONTH_NAMES})\\.?[\\s/-]*\\d{1,2}(?:st|nd|rd|th)?,?[\\s/-]+\\d{4}|(?:${MONTH_NAMES})\\.?,?[\\s/-]*\\d{4}|20\\d{2}[-_./]\\d{1,2}(?![-./]\\d))(?![\\p{L}\\p{N}])`;
+  `(?<![\\p{L}\\p{N}])(?:\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[-./]\\d{1,2}[-./]\\d{4}|\\d{1,2}(?:st|nd|rd|th)?\\.?[\\s/-]*(?:of\\s+)?(?:${MONTH_NAMES})\\.?,?[\\s/-]*\\d{4}|` +
+  `(?:${MONTH_NAMES})\\.?[\\s/-]*\\d{1,2}(?:st|nd|rd|th)?,?[\\s/-]+\\d{4}|(?:${MONTH_NAMES})\\.?,?[\\s/-]*\\d{4}|20\\d{2}-(?:0[1-9]|1[0-2])(?![-./]\\d))(?![\\p{L}\\p{N}])`;
 const DATE_LIKE = new RegExp(DATE, "giu");
 /** "05/01/2026" and "05-01-2026": the 5th of January to one reader, the 1st of May to another. */
 const TWO_WAY_DAY = /(?<!\d)(0?[1-9]|1[0-2])([/-])(0?[1-9]|1[0-2])\2(?:19|20)\d{2}(?!\d)/g;
@@ -203,12 +204,12 @@ const PHRASES: ReadonlyArray<[RegExp, string]> = [
   [/>=|[≥⩾≧]/g, " ~min "],
   [new RegExp(`<(?=\\s*${SPOT})`, "gu"), " ~under "],
   [new RegExp(`>(?=\\s*${SPOT})`, "gu"), " ~over "],
-  [new RegExp(`[≈≃](?=\\s*${SPOT})`, "gu"), " ~approx "],
+  [new RegExp(`(?<!${SPOT}\\s*)[≈≃](?=\\s*${SPOT})`, "gu"), " ~approx "], // behind a figure it is a range: "300~400"
   [/\+\/-/g, "±"],
   [/\+/g, " ~plus "],
   [/(?<!=)=(?!=)/g, " is "],
-  // "-40" and "−40"; a dash with a space after it, or an en dash, may be one or not
-  [new RegExp(`[-\\u2212](?=${SPOT})`, "gu"), " ~minus "],
+  // "-40" and "−40"; a dash with a space after it, an en dash, or one behind another figure ("300 -400"), may be one or not
+  [new RegExp(`(?<!${SPOT}\\s*)[-\\u2212](?=${SPOT})`, "gu"), " ~minus "],
   [/#/g, " ~hash "],
   [/\^/g, " ~raised "],
   [/^\s*[-*•]\s+(?=\p{L})/u, ""],
@@ -222,7 +223,8 @@ const PHRASES: ReadonlyArray<[RegExp, string]> = [
   [/(?<!\p{L})(?:се\s+)?намира(?=\s+(?:в|във|на)\s)/giu, "е"],
   [anyBefore("at least|no(?:t)? less than|поне|най-малко|не по-малко от"), " ~min "],
   [anyBefore("at most|no(?:t)? more than|най-много|не повече от"), " ~max "],
-  [anyBefore("more than|over|над|повече от"), " ~over "],
+  [anyBefore("more than|повече от"), " ~over "],
+  [anyBefore("over|над"), " ~above "],
   [anyBefore("less than|under|под|по-малко от"), " ~under "],
   [anyBefore("about|around|approximately|roughly|circa|около|приблизително"), " ~approx "],
   [anyBefore("minus|минус"), " ~minus "],
@@ -230,7 +232,9 @@ const PHRASES: ReadonlyArray<[RegExp, string]> = [
   [any("as (?:of|at)|към"), " ~asof "],
   [any("(?:valid |in force )?(?:until|till)|валид(?:ен|на|но) до|в сила до"), " ~until "],
   [any("since"), " ~since "],
-  [any("valid from|effective(?: from| as of)?|starting(?: from| on)?|считано от|в сила от"), " ~starting "],
+  [any("valid from|считано от|в сила от"), " ~valid "],
+  [any("effective(?: from| as of)?"), " ~effective "],
+  [any("starting(?: from| on)?"), " ~starting "],
   [any("from|от"), " ~from "],
 ];
 /** Bare direction words, which validity.ts reads as a period only in a longer phrase. */
@@ -343,7 +347,7 @@ export function readSaid(text: string, holds?: Validity | null): Said {
 function arrange(raw: readonly string[], found: readonly Value[]): Said {
   const unitAt = (token: string | undefined) => found[spotIndex(token) ?? -1]?.unit;
   const isWhen = (token: string | undefined) => ["day", "month"].includes(unitAt(token) ?? "") || (unitAt(token) === "" && /^(?:19|20)\d{2}$/.test(found[spotIndex(token)!].value));
-  const starts = (token: string | undefined) => token === "~from" || token === "~since" || token === "~starting";
+  const starts = (token: string | undefined) => ["~from", "~since", "~valid", "~effective", "~starting"].includes(token ?? "");
   // "From 1 May the rent is 300 EUR" is "the rent is 300 EUR from 1 May".
   const lead = (starts(raw[0]) || raw[0] === "~until") && isWhen(raw[1]) && /^[\p{L}]/u.test(raw[raw[2] === "," ? 3 : 2] ?? "") ? [starts(raw[0]) ? "~from" : raw[0], raw[1]] : [];
   const out: string[] = [];
@@ -390,6 +394,8 @@ function arrange(raw: readonly string[], found: readonly Value[]): Said {
       out.push(count ? "," : low || token);
       if (count) i = to - 1;
     } else if (starts(token) && isWhen(next) && (spotIndex(last) !== null || last?.startsWith("~") || raw[i - 1] === ",")) out.push("~from");
+    // "Paid over 12 months" and "hangs over 2 m" are not "more than"
+    else if (token === "~above") out.push(EXTENTS.has(unitAt(next) ?? "") ? token : "~over");
     else if (token === "/" && (spotIndex(last) !== null || last === ")") && /^\p{L}/u.test(next ?? "")) out.push("per");
     else if (edge < 0 && !first && (token === ":" || EDGES.has(low))) {
       edge = out.length;
@@ -432,7 +438,7 @@ function turns(subject: readonly string[], rest: readonly string[]): Pick<Said, 
     const head = bare(left[left.length - 1] ?? "");
     const turnable = links[0] === "of" ? ATTRIBUTES.has(head) : links[0] === "for" && FEES.has(head) && LET.has(bare(right[right.length - 1] ?? ""));
     if (!isName(left, false) || !isName(right, true) || !turnable) return none;
-    return { turned: [...right, ...left, ...rest], short: [...left, ...right, ...rest] };
+    return { turned: [...right, ...left, ...rest], short: right.length > 1 ? [...left, ...right, ...rest] : null };
   }
   const owner = subject.findIndex((w) => w.endsWith("'s"));
   if (links.length > 0 || owner < 0) return none;
