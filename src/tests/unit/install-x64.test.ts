@@ -742,7 +742,7 @@ describe("CLAWBOX_SKIP_LOCAL_AI", () => {
     );
     const skipped = out.filter((l) => /skipped/.test(l));
     expect(skipped).toHaveLength(2);
-    expect(skipped[0]).toMatch(/Ollama skipped.*later in Settings/);
+    expect(skipped[0]).toMatch(/Ollama skipped.*--step ollama_install/);
     expect(skipped[1]).toMatch(/llama\.cpp runtime skipped.*later in Settings/);
   });
 

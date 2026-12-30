@@ -21,9 +21,9 @@
 #                          clawbox-browser units exactly as they are (for hosts
 #                          where another user already owns the virtual desktop)
 #   CLAWBOX_SKIP_LOCAL_AI=1 — full install only: leave out Ollama and the
-#                          llama.cpp runtime with its model (add them later in
-#                          Settings; --step ollama_install / llamacpp_install
-#                          still install them)
+#                          llama.cpp runtime with its model (add them later with
+#                          --step ollama_install / --step llamacpp_install; only
+#                          llama.cpp can also be added in Settings)
 #
 # Shared-host safety: the full install runs `preflight_host` first and refuses
 # to continue when a port it needs belongs to a foreign process, when
@@ -2855,11 +2855,11 @@ step_openclaw_setup
 log "Setting up directories and permissions..."
 step_directories_permissions
 
-# CLAWBOX_SKIP_LOCAL_AI is read here and never inside the two steps: Settings
-# runs the same steps later through --step, and there they must install.
+# CLAWBOX_SKIP_LOCAL_AI is read here and never inside the two steps: --step (and
+# Settings, for llama.cpp) runs them later, and there they must install.
 log "Installing Ollama..."
 if [ "$SKIP_LOCAL_AI" = "1" ]; then
-  echo "  Ollama skipped (CLAWBOX_SKIP_LOCAL_AI=1); it can be added later in Settings"
+  echo "  Ollama skipped (CLAWBOX_SKIP_LOCAL_AI=1); add it later with: sudo bash install-x64.sh --step ollama_install"
 else
   step_ollama_install
 fi
