@@ -247,13 +247,14 @@ describe.each([
     expect(screen.getAllByText("water the plants")).toHaveLength(1);
   });
 
-  it("keeps the file of a message it sends again", async () => {
+  it.each(["read this", "/etc/hosts is in here"])("keeps the file of a message it sends again (%s)", async (caption) => {
     box.ackSends = false;
     await act(async () => {
       window.dispatchEvent(new CustomEvent(CHAT_ATTACH_EVENT, { detail: { name: "plan.pdf", path: "/data/chat/plan.pdf", type: "application/pdf" } }));
     });
-    await type("read this");
+    await type(caption);
     expect(sends()[0].text).toContain("plan.pdf");
+    expect(sends()[0].text).toContain(caption);
     await gatewayGone();
     await advance(60_000);
     box.up = true;
@@ -261,6 +262,7 @@ describe.each([
     await advance(20_000);
     expect(sends()).toHaveLength(2);
     expect(sends()[1]).toEqual(sends()[0]);
+    expect(screen.queryByText(/not connected/i)).toBeNull();
   });
 
   it("sends nothing later when Stop is pressed on a message held for the connection", async () => {

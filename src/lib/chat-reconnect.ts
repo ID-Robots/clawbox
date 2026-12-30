@@ -72,8 +72,8 @@ export const RESTART_WAIT_MS = 10 * 60_000;
  * nothing more goes out on that socket). A typed command on a gateway goes out
  * once only (`canResendUnacknowledged`); Hermes knows a command it has done.
  */
-export function heldAfter(err: unknown, text: string, liveConnection: boolean): "drop" | "refused" | null {
-  if (liveConnection && !canResendUnacknowledged(text)) return null;
+export function heldAfter(err: unknown, text: string, liveConnection: boolean, attachments: readonly unknown[] = []): "drop" | "refused" | null {
+  if (liveConnection && !canResendUnacknowledged(text, attachments)) return null;
   if (isConnectionDrop(err)) return "drop";
   return liveConnection && isGatewayRestartingRefusal(err) ? "refused" : null;
 }

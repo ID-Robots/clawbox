@@ -231,10 +231,11 @@ export function isInputCancelledRefusal(err: unknown): boolean {
  * agent work and looks that row up when the key comes back, after a restart too
  * (`readChatSendRetryComparison`), so the second ask never starts a second run.
  * A text command (the core's own test: it starts with "/") is run without that
- * row, and the core's memory of the key dies with the process.
+ * row, and the core's memory of the key dies with the process. A message with
+ * files is none, whatever its caption: their lines come first in what is sent.
  */
-export function canResendUnacknowledged(text: string): boolean {
-  return !text.trim().startsWith("/");
+export function canResendUnacknowledged(text: string, attachments: readonly unknown[] = []): boolean {
+  return attachments.length > 0 || !text.trim().startsWith("/");
 }
 
 /**

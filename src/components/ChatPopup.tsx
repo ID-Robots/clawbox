@@ -7837,7 +7837,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
         : await retryWhileAgentStarting(() => {
           // Until the gateway answers it is still this chat's to deliver: gone
           // before that, the message goes back with the tab under this key.
-          waitingSendRef.current = caps.hasLiveConnection && canResendUnacknowledged(text) ? { text, attachments: sendAttachments, idempotencyKey } : null
+          waitingSendRef.current = caps.hasLiveConnection && canResendUnacknowledged(text, sendAttachments) ? { text, attachments: sendAttachments, idempotencyKey } : null
           return adapter.sendTurn({
           text,
           attachments: sendAttachments,
@@ -7861,7 +7861,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
             waitingSendRef.current = { text, attachments: sendAttachments, idempotencyKey }
             if (runIdRef.current === idempotencyKey) setTurnStatus(startingUp)
           },
-          admissionEnded: caps.hasLiveConnection && canResendUnacknowledged(text),
+          admissionEnded: caps.hasLiveConnection && canResendUnacknowledged(text, sendAttachments),
         }).then((sent) => {
           setTurnStatus(prev => (prev === startingUp ? null : prev))
           return sent
@@ -7881,7 +7881,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       // or not; either way it goes out again under the SAME key once the chat
       // is back, and a key starts one turn. Nothing failed, so nothing is said.
       // Nor when the gateway refused it on its way down for a restart.
-      const again = attach ? null : heldAfter(err, text, caps.hasLiveConnection)
+      const again = attach ? null : heldAfter(err, text, caps.hasLiveConnection, sendAttachments)
       const tries = heldFor?.tries ?? 0
       if (again && tries < MAX_RESENDS) {
         const held: (typeof pendingSendsRef.current)[number] = {

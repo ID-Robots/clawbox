@@ -1984,7 +1984,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       }, onEvent), {
         signal: startingWait.signal,
         onWaiting: () => { if (runIdRef.current === idempotencyKey) setStartingUp(true) },
-        admissionEnded: transport.capabilities.hasLiveConnection && canResendUnacknowledged(text),
+        admissionEnded: transport.capabilities.hasLiveConnection && canResendUnacknowledged(text, attachments),
       }).catch((err: unknown) => {
         // Stop during the wait: the turn was never taken, and must not be sent later.
         throw err instanceof Error && err.name === 'AbortError' ? new HarnessError('aborted', 'Stopped.') : err
@@ -1999,7 +1999,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // The connection went away under the send: it goes out again under the
       // SAME key once the page is back, and a key starts one turn. So does one
       // the gateway refused on its way down for a restart.
-      const again = attach ? null : heldAfter(err, text, transport.capabilities.hasLiveConnection)
+      const again = attach ? null : heldAfter(err, text, transport.capabilities.hasLiveConnection, attachments)
       const tries = heldFor?.tries ?? 0
       if (again && tries < MAX_RESENDS) {
         const held: (typeof pendingSendsRef.current)[number] = {
