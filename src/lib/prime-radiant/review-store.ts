@@ -194,7 +194,7 @@ function cleanEvidence(list: readonly unknown[] | undefined): ReviewEvidence[] {
 }
 
 /** A candidate's text as an item keeps it: one line, cut at the most. */
-export const candidateText = (text: string) => oneLine(text, MAX_CANDIDATE_TEXT);
+const candidateText = (text: string) => oneLine(text, MAX_CANDIDATE_TEXT);
 
 /** Candidates read strictly: text required, page rebuilt or null, claim id only when it is one. */
 export function cleanCandidates(list: readonly unknown[] | undefined): ReviewCandidate[] {

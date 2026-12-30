@@ -8,6 +8,7 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
+import type { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const users = vi.hoisted(() => ({ names: [] as string[], org: false as boolean | null, store: {} as Record<string, unknown> }));
@@ -34,7 +35,7 @@ import { MIN_PAGES_READ } from "@/lib/prime-radiant/question-owner";
 import { resolveReviewItem } from "@/lib/prime-radiant/review";
 import { addReviewItem, followMovedClaims, getReviewItem, markForPeople, markSentToAssistant, noteAssistantAnswer, PEOPLE_AFTER_MS, settleReviewItem } from "@/lib/prime-radiant/review-store";
 import { defaultSettings, writeSettings, type PrimeRadiantSettings } from "@/lib/prime-radiant/settings";
-import { readRetiredLedger, syncActiveClaims, withStateDb } from "@/lib/prime-radiant/state-db";
+import { openStateDb, readRetiredLedger, syncActiveClaims, withStateDb } from "@/lib/prime-radiant/state-db";
 import { readStaleClaims } from "@/lib/prime-radiant/verify";
 import { ensureVault, readPage, readVaultSnapshot, vaultOperation } from "@/lib/prime-radiant/vault";
 import { claim, pageText } from "../helpers/prime-radiant-fixtures";
@@ -662,6 +663,285 @@ describe("a side that stands beside a reworded one, and whose yes could not be f
     await fileAsSaid(text, "Yes");
     expect(await claimsOn("concepts/lamp.md")).toMatchObject({ "acme-sales/lamp/a": { text: B.text, status: "supported" } });
     expect(await claimsOn(B.page)).toMatchObject({ "acme-sales/lamp/b": BY_THEM });
+  });
+});
+
+describe("two sides filed under one claim id", () => {
+  const SAYS = ["The lamp needs two keys.", "The lamp needs three keys.", "The lamp needs four keys."];
+  const page = (i: number) => `concepts/lamp-${i + 1}.md`;
+  /** By hand: the vault's own way of writing keeps an id to one page. */
+  const write = (i: number, id: string, text: string) =>
+    fs.writeFileSync(path.join(vaultDir(), page(i)), pageText({ title: `Lamp ${i + 1}`, owner: "maria", claims: [claim(`acme-sales/lamp/${id}`, text)] }));
+  const raise = (ids: string[]) => {
+    fs.mkdirSync(path.join(vaultDir(), "concepts"), { recursive: true });
+    ids.forEach((id, i) => write(i, id, SAYS[i]));
+    const candidates = ids.map((id, i) => ({ text: SAYS[i], page: page(i), claimId: `acme-sales/lamp/${id}`, evidence: [] }));
+    const { id } = addReviewItem(vaultDir(), { kind: "contradiction", claimId: `acme-sales/lamp/${ids[0]}`, pages: ids.map((_, i) => page(i)), candidates }, LONG_AGO).item;
+    cannot(id);
+    return id;
+  };
+  const expectWithdrawn = async () => {
+    for (const followUp of [true, false]) {
+      const later = await ask(MAIN, { followUp });
+      expect(later).toMatch(/no longer stands/);
+      expect(later).not.toMatch(/claim_verify|action (?:pick|dismiss)|confirm true/);
+    }
+  };
+
+  it("ids a, b, b, the second reworded into the third's words: the first is asked about, and its yes leaves the reworded one alone", async () => {
+    const id = raise(["a", "b", "b"]);
+    write(1, "b", SAYS[2]);
+    const text = await ask(MAIN);
+    expect(text).toContain(`Question: ${JSON.stringify(`Still true? “${SAYS[0]}” (Lamp 1)`)}`);
+    expect(text).not.toContain("action pick");
+    const before = await claimsOn(page(1));
+    expect(await fileAsSaid(text, "Yes")).toEqual(["claim_verify", "action dismiss"]);
+    expect(await claimsOn(page(0))).toMatchObject({ "acme-sales/lamp/a": { text: SAYS[0], ...BY_THEM } });
+    expect(await claimsOn(page(1))).toEqual(before);
+    expect(before).toMatchObject({ "acme-sales/lamp/b": { text: SAYS[2], status: "supported" } });
+    expect(await claimsOn(page(2))).toMatchObject({ "acme-sales/lamp/b": { text: SAYS[2], status: "supported" } });
+    expect(readRetiredLedger(vaultDir())).toEqual([]);
+    expect(getReviewItem(vaultDir(), id)?.status).toBe("resolved");
+  });
+
+  it("ids a, b, b: a question given before the second was reworded into the third's words is withdrawn", async () => {
+    raise(["a", "b", "b"]);
+    expect(await ask(MAIN, { turn: "t" })).toContain("action pick, candidate 1, confirm true");
+    ended(MAIN, "t", true);
+    expect(await ask(MAIN, { followUp: true })).toContain("action pick, candidate 1, confirm true");
+    write(1, "b", SAYS[2]);
+    await expectWithdrawn();
+  });
+
+  it.each([
+    ["the first into the second's words", 0, 1],
+    ["the second into the first's words", 1, 0],
+  ])("two candidates with one shared id, %s: the page is asked about, and a question given before is withdrawn", async (_which, changed, into) => {
+    const id = raise(["a", "a"]);
+    expect(await ask(MAIN, { turn: "t" })).toContain("action pick, candidate 1, confirm true");
+    ended(MAIN, "t", true);
+    write(changed, "a", SAYS[into]);
+    await expectWithdrawn();
+
+    withStateDb(vaultDir(), (db) => db.exec("DELETE FROM person_questions"));
+    const before = [await claimsOn(page(0)), await claimsOn(page(1))];
+    const text = await ask(MAIN);
+    expect(text).toContain(`Question: ${JSON.stringify("Is “Lamp 1” right as it is now?")}`);
+    expect(text).not.toMatch(/keys|action pick|claim_verify/);
+    expect(await fileAsSaid(text, "Yes")).toEqual(["action dismiss"]);
+    expect([await claimsOn(page(0)), await claimsOn(page(1))]).toEqual(before);
+    expect(getReviewItem(vaultDir(), id)?.status).toBe("resolved");
+  });
+});
+
+describe("a fact a yes would reach, though nobody recorded where it is, or what it says", () => {
+  const A = "acme-sales/lamp/a";
+  const B = "acme-sales/lamp/b";
+  /** By hand, past the vault's own way of writing: nothing hears of it. */
+  const byHand = (rel: string, text: string) => fs.writeFileSync(path.join(vaultDir(), rel), text);
+  const elsewhere = (id: string, text: string) => byHand("concepts/shed.md", pageText({ title: "The shed", owner: "unassigned", claims: [claim(id, text)] }));
+  const NEW = "The lamp opens with one key.";
+  const LONG = `The lamp needs three keys${", one for every door of the house".repeat(32)}`;
+
+  it.each<[string, () => unknown, string, string]>([
+    ["the other side went to another page by hand, in other words", async () => (await rewrite("lamp", true, { owner: "unassigned", claims: [] }), elsewhere(B, NEW)), A, "concepts/shed.md"],
+    ["the disputed fact did", async () => (await rewrite("lamp", true, { owner: "maria" }), await rewrite("lamp", false, { owner: "maria", claims: [] }), elsewhere(A, NEW)), B, "concepts/shed.md"],
+    ["another page has a copy of the other side in other words", () => elsewhere(B, NEW), A, "concepts/shed.md"],
+    ["the other side's page cannot be read as one", () => byHand("concepts/lamp-notes.md", fs.readFileSync(path.join(vaultDir(), "concepts/lamp-notes.md"), "utf8").replace("three keys", "one key").replace(/^type: .*$/m, "type: [")), A, "concepts/lamp-notes.md"],
+  ])("%s: the question is safe to file, a pick given before is withdrawn", async (_what, change, asked, untouched) => {
+    const id = await item("lamp", "maria");
+    cannot(id);
+    expect(await ask(MAIN, { turn: "t" })).toContain("action pick, candidate 1, confirm true");
+    ended(MAIN, "t", true);
+    await change();
+    expect(await ask(MAIN)).toMatch(/no longer stands/);
+
+    withStateDb(vaultDir(), (db) => db.exec("DELETE FROM person_questions"));
+    const text = await ask(MAIN);
+    expect(text).toContain(`- Yes: prime_radiant_claim_verify with id "${asked}"`);
+    const before = fs.readFileSync(path.join(vaultDir(), untouched), "utf8");
+    expect(await fileAsSaid(text, "Yes")).toEqual(["claim_verify", "action dismiss"]);
+    expect(fs.readFileSync(path.join(vaultDir(), untouched), "utf8")).toBe(before);
+    expect(readRetiredLedger(vaultDir())).toEqual([]);
+    expect(getReviewItem(vaultDir(), id)?.status).toBe("resolved");
+  });
+
+  it("a copy of the very fact in other words: a yes to it would take that one away, so the other side is asked about, or the page", async () => {
+    cannot(await item("lamp", "maria"));
+    elsewhere(A, NEW);
+    const text = await ask(MAIN);
+    expect(text).toContain("Still true? “The lamp needs three keys.” (Notes on the lamp)");
+    expect(await fileAsSaid(text, "Yes")).toEqual(["claim_verify", "action dismiss"]);
+    expect(await claimsOn("concepts/shed.md")).toMatchObject({ [A]: { text: NEW, status: "supported" } });
+
+    await vaultReset();
+    users.names = ["bob"];
+    cannot(await item("lamp", "maria"));
+    elsewhere(A, NEW);
+    const whole = await ask(MAIN);
+    expect(whole).toContain(`Question: ${JSON.stringify("Is “The lamp” right as it is now?")}`);
+    expect(await fileAsSaid(whole, "Yes")).toEqual(["action dismiss"]);
+    expect(await claimsOn("concepts/shed.md")).toMatchObject({ [A]: { text: NEW, status: "supported" } });
+  });
+
+  it("the vault cannot be searched for it: no new question that turn, and a pick given before is withdrawn", async () => {
+    cannot(await item("lamp", "maria"));
+    expect(await ask(MAIN, { turn: "t" })).toContain("action pick, candidate 1, confirm true");
+    ended(MAIN, "t", true);
+    fs.renameSync(path.join(vaultDir(), ".git"), path.join(vaultDir(), ".git-away"));
+    expect(await ask(MAIN)).toMatch(/no longer stands/);
+    withStateDb(vaultDir(), (db) => db.exec("DELETE FROM person_questions"));
+    expect(await ask(MAIN)).toBeNull();
+    fs.renameSync(path.join(vaultDir(), ".git-away"), path.join(vaultDir(), ".git"));
+    expect(await ask(MAIN)).toContain("action pick, candidate 1, confirm true");
+  });
+
+  it("the other side is longer than an item keeps, and changed only past that", async () => {
+    await item("lamp", "maria");
+    await rewrite("lamp", true, { owner: "unassigned", claims: [claim(B, `${LONG} and the attic.`)] });
+    const pages = ["concepts/lamp.md", "concepts/lamp-notes.md"];
+    const id = addReviewItem(vaultDir(), { kind: "contradiction", claimId: A, pages, candidates: [{ text: sides("lamp")[0].text, page: pages[0], claimId: A, evidence: [] }, { text: `${LONG} and the attic.`, page: pages[1], claimId: B, evidence: [] }] }).item.id;
+    cannot(id);
+    await rewrite("lamp", true, { owner: "unassigned", claims: [claim(B, `${LONG} and the cellar.`)] });
+    const text = await ask(MAIN);
+    expect(text).toContain(id);
+    expect(await fileAsSaid(text, "Yes")).toEqual(["claim_verify", "action dismiss"]);
+    expect((await claimsOn("concepts/lamp-notes.md"))[B].text).toContain("the cellar");
+  });
+});
+
+/**
+ * The one rule, over everything that can have happened to an item's sides since
+ * it was raised: a yes, filed exactly as the chat was told, changes, removes and
+ * retires no fact that reads differently from how it was raised on its page.
+ * Every side is on a page of its own. Each combination is met by a question that
+ * was given before it happened, and by one given after.
+ *
+ * Left out as mirrored: where sides 2 and 3 are filed alike, the second of two
+ * combinations that differ only in which of them has which; ids 1 and 3 shared
+ * (as 1 and 2), and the third one's missing (as the second one's). The first
+ * page is nobody's, so that another side is asked, only while its fact stands.
+ */
+describe("a yes changes no fact that reads differently from how it was raised", () => {
+  const STATES = ["unchanged", "in new words", "in another side's words", "removed", "moved by hand", "moved"] as const;
+  type State = (typeof STATES)[number];
+  type Row = { states: State[]; first: "maria" | "unassigned" };
+  const SAYS = ["The lamp needs two keys.", "The lamp needs three keys.", "The lamp needs four keys."];
+  const NEW = ["The lamp opens with one key.", "The lamp has no lock.", "The lamp is never locked."];
+  const file = (rel: string) => path.join(vaultDir(), rel);
+  const home = (i: number) => `concepts/lamp-${i + 1}.md`;
+  const away = (i: number) => `concepts/shed-${i + 1}.md`;
+  const stands = (state: State) => state === "unchanged" || state.startsWith("moved");
+  const asked = /Still true\? “([^”]+)” \(([^)]+)\)/;
+
+  const TABLES = ["review_items", "person_questions", "claim_registry"];
+
+  /**
+   * An item of these sides, `ids` theirs on their pages (`unnamed`: the side whose
+   * candidate does not say its own), which Maria was asked about. `become`: the
+   * box as it was then, but for what happened to each side since.
+   */
+  const raise = async (db: DatabaseSync, ids: string[], unnamed: number, first: Row["first"]) => {
+    const claimIds = ids.map((id) => `acme-sales/lamp/${id}`);
+    const put = (rel: string, i: number, text: string | null) =>
+      fs.writeFileSync(file(rel), pageText({ title: rel, owner: i === 0 ? first : "maria", claims: text === null ? [] : [claim(claimIds[i], text)] }));
+    // The words of the side it shares its id with, when there is one: with those it reads as if nothing had happened.
+    const others = (i: number) => SAYS[ids.findIndex((other, k) => k !== i && other === ids[i])] ?? SAYS[(i + 1) % ids.length];
+    const write = (states: State[]) => {
+      fs.rmSync(file("concepts"), { recursive: true, force: true });
+      fs.mkdirSync(file("concepts"));
+      states.forEach((state, i) => {
+        put(home(i), i, { unchanged: SAYS[i], "in new words": NEW[i], "in another side's words": others(i) }[state as string] ?? null);
+        if (state.startsWith("moved")) put(away(i), i, SAYS[i]);
+        if (state === "moved") syncActiveClaims(vaultDir(), [{ id: claimIds[i], page: away(i), updatedAt: LONG_AGO }]);
+      });
+    };
+    db.exec(`${TABLES.map((table) => `DELETE FROM ${table}; DROP TABLE IF EXISTS temp.kept_${table};`).join("")} DELETE FROM page_facts`);
+    write(ids.map(() => "unchanged"));
+    syncActiveClaims(vaultDir(), claimIds.map((id, i) => ({ id, page: home(i), updatedAt: LONG_AGO })));
+    const candidates = ids.map((_, i) => ({ text: SAYS[i], page: home(i), ...(i === unnamed ? {} : { claimId: claimIds[i] }), evidence: [] }));
+    const { id } = addReviewItem(vaultDir(), { kind: "contradiction", claimId: claimIds[0], pages: ids.map((_, i) => home(i)), candidates }, LONG_AGO).item;
+    markForPeople(vaultDir(), [id], LONG_AGO);
+    expect(await ask(MAIN, { turn: "given" })).toContain("action pick");
+    ended(MAIN, "given", true);
+    db.exec(TABLES.map((table) => `CREATE TEMP TABLE kept_${table} AS SELECT * FROM ${table};`).join(""));
+    const become = (states: State[]) => {
+      db.exec(`BEGIN; ${TABLES.map((table) => `DELETE FROM ${table}; INSERT INTO ${table} SELECT * FROM temp.kept_${table};`).join("")} DELETE FROM page_facts; COMMIT`);
+      write(states);
+    };
+    return { id, claimIds, become };
+  };
+
+  /** Maria's yes to what the chat was told. Answers how it was filed, and what of the rule it broke. */
+  const fileYesTo = async (text: string | null, { id, claimIds }: Awaited<ReturnType<typeof raise>>, states: State[]) => {
+    const wrong: string[] = [];
+    const [, quoted, on] = asked.exec(text ?? "") ?? [];
+    const side = SAYS.indexOf(quoted);
+    if (quoted && (!stands(states[side]) || on !== (states[side] === "unchanged" ? home(side) : away(side)))) wrong.push(`quotes side ${side + 1} on ${on}`);
+    const changed = states.flatMap((state, i) => (state.startsWith("in ") ? [i] : []));
+    const now = async (i: number) => JSON.stringify((await claimsOn(home(i)))[claimIds[i]]);
+    const before = await Promise.all(changed.map(now));
+    const filed = (await fileAsSaid(text, "Yes")).join(", ");
+    if (filed && getReviewItem(vaultDir(), id)?.status !== "resolved") wrong.push("is still open after the yes");
+    const retired = readRetiredLedger(vaultDir());
+    for (const [k, i] of changed.entries()) {
+      if ((await now(i)) !== before[k]) wrong.push(`changes side ${i + 1}`);
+      if (retired.includes(claimIds[i])) wrong.push(`retires side ${i + 1}`);
+    }
+    return { filed: filed || "nothing", wrong };
+  };
+
+  it.each<[string, string[], number, boolean]>([
+    ["two sides, ids all different", ["a", "b"], -1, false],
+    ["two sides, one shared id", ["a", "a"], -1, false],
+    ["two sides, the first one's id missing", ["a", "b"], 0, false],
+    ["two sides, the second one's id missing", ["a", "b"], 1, false],
+    ["three sides, ids all different", ["a", "b", "c"], -1, true],
+    ["three sides, the first two share an id", ["a", "a", "c"], -1, false],
+    ["three sides, the last two share an id", ["a", "b", "b"], -1, true],
+    ["three sides, the first one's id missing", ["a", "b", "c"], 0, true],
+    ["three sides, the second one's id missing", ["a", "b", "c"], 1, false],
+  ])("%s", async (_name, ids, unnamed, mirrored) => {
+    users.names = ["bob"];
+    // Two sides: also a move the vault recorded. It is found as one by hand is, so three do without.
+    const each = ids.length === 2 ? STATES : STATES.slice(0, -1);
+    const combinations = ids.reduce<State[][]>((rows) => rows.flatMap((row) => each.map((s) => [...row, s])), [[]]);
+    const rows = combinations
+      .filter(([, b, c]) => !mirrored || STATES.indexOf(b) <= STATES.indexOf(c))
+      .flatMap((states): Row[] => (stands(states[0]) ? [{ states, first: "maria" }, { states, first: "unassigned" }] : [{ states, first: "maria" }]));
+    const broken: string[] = [];
+    const filed: Record<string, number> = {};
+    // Made up, and gone in a minute: the disk is not waited for (nor does a connection close as the last one, which writes the file back).
+    fs.appendFileSync(file(".git/config"), "[core]\n\tfsync = none\n");
+    const db = openStateDb(vaultDir());
+    try {
+      db.exec("PRAGMA synchronous = OFF");
+      for (const first of ["maria", "unassigned"] as const) {
+        const item = await raise(db, ids, unnamed, first);
+        for (const { states } of rows.filter((row) => row.first === first)) {
+          const note = (given: string, { filed: way, wrong }: Awaited<ReturnType<typeof fileYesTo>>) => {
+            filed[way] = (filed[way] ?? 0) + 1;
+            // A side the item has no claim id for is in no pick's reach; every other one is (the first goes by the item's id).
+            if (way === "action pick" && states.some((state, i) => state.startsWith("in ") && (i === 0 || i !== unnamed))) wrong.push("is a pick beside a reworded side");
+            if (wrong.length > 0) broken.push(`${states.join(" | ")} (first page ${first}, given ${given}): ${way}, ${wrong.join(", ")}`);
+          };
+          item.become(states);
+          const later = await ask(MAIN, { followUp: true });
+          if (/no longer stands/.test(later ?? "")) filed.withdrawn = (filed.withdrawn ?? 0) + 1;
+          else {
+            note("before", await fileYesTo(later, item, states));
+            item.become(states);
+          }
+          db.exec("DELETE FROM person_questions");
+          note("after", await fileYesTo(await ask(MAIN), item, states));
+        }
+      }
+    } finally {
+      db.close();
+    }
+    expect(broken).toEqual([]);
+    // Every way it can go came up.
+    for (const way of ["action pick", "action dismiss", "withdrawn"]) expect(filed[way]).toBeGreaterThan(0);
   });
 });
 
