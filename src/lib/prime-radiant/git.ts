@@ -83,6 +83,8 @@ export interface GitOptions {
   timeoutMs?: number;
   /** Return a failed result instead of throwing. */
   allowFail?: boolean;
+  /** stdout as git wrote it: a patch may end in an empty line of the page, which trimming takes off. */
+  rawStdout?: boolean;
   /** The author a commit made by this call records. Default {@link VAULT_AUTHOR}. */
   author?: VaultAuthor;
 }
@@ -93,6 +95,7 @@ export async function git(vault: string, args: readonly string[], opts: GitOptio
     timeoutMs: opts.timeoutMs ?? GIT_TIMEOUT_MS,
     env: gitEnv(opts.author),
     input: opts.input,
+    rawStdout: opts.rawStdout,
     notStarted: "git is not installed",
   });
   if (result.code !== 0 && !opts.allowFail) {

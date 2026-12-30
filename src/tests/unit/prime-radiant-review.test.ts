@@ -588,6 +588,15 @@ describe("history, diff and revert", () => {
     await expect(revertCommit({ sha: rootSha })).rejects.toMatchObject({ code: "invalid" });
   });
 
+  it("undoes a change whose patch ends in an empty line of the page", async () => {
+    const body = (price: string) => `## Prices\n\nThe blue widget costs ${price}.\nIt ships flat.\nIt is sold in pairs.\n\nAsk for a quote.\n`;
+    await seed({ "concepts/pricing.md": pageText({ claims: [PRICE_A] }, body("10 EUR")) });
+    const before = (await readPage("concepts/pricing"))!.text;
+    const edit = await vaultOperation("edit: pricing", async (tx) => tx.write("concepts/pricing.md", pageText({ claims: [PRICE_A] }, body("15 EUR"))));
+    expect(await revertCommit({ sha: edit.commit! })).toMatchObject({ changed: ["concepts/pricing.md"] });
+    expect((await readPage("concepts/pricing"))!.text).toBe(before);
+  });
+
   it("undoes a commit that created pages: the new pages go, the index edit comes off, nothing is left staged", async () => {
     await seed({ "concepts/pricing.md": pageText({ claims: [PRICE_A] }) });
     // What an ingest commits: new pages plus the index naming them.

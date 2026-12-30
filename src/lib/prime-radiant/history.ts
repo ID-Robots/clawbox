@@ -397,9 +397,9 @@ export async function revertCommit(
     const status = await git(vault, ["status", "--porcelain", "--untracked-files=no"]);
     if (status.stdout.trim() !== "") throw new HistoryError("dirty", "The vault has uncommitted changes; try again in a moment.", 409);
     const pathArgs = page ? ["--", page] : [];
-    const patch = await git(vault, ["diff", "--binary", "--no-color", "--no-ext-diff", parent, sha, ...pathArgs], { timeoutMs: 60_000 });
+    const patch = await git(vault, ["diff", "--binary", "--no-color", "--no-ext-diff", parent, sha, ...pathArgs], { timeoutMs: 60_000, rawStdout: true });
     if (patch.stdout.trim() === "") throw new HistoryError("nothing_to_revert", "That commit changed nothing there.", 409);
-    const applied = await git(vault, ["apply", "-R", "--index", "--whitespace=nowarn", "-"], { input: `${patch.stdout}\n`, allowFail: true }); // runChild trims the newline git apply needs
+    const applied = await git(vault, ["apply", "-R", "--index", "--whitespace=nowarn", "-"], { input: patch.stdout, allowFail: true });
     if (applied.code !== 0) {
       await git(vault, ["reset", "--quiet", "--hard", "HEAD"], { allowFail: true });
       throw new HistoryError("conflict", "A later change touched the same lines; that commit can no longer be undone on its own.", 409);
