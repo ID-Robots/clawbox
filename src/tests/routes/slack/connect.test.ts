@@ -163,9 +163,9 @@ describe("signing in through the relay", () => {
   it("offers nothing when it is switched off", async () => {
     await box.close();
     await open("off");
-    expect((await box.ask(status, "owner")).body).toEqual({ configured: false, state: "none", account: null });
-    expect(await box.ask(start, "owner", {})).toMatchObject({ status: 404, body: { code: "not_configured" } });
     expect(await use("channels")).toMatchObject({ status: 409, body: { code: "not_connected" } });
+    expect(await box.ask(start, "owner", {})).toMatchObject({ status: 404, body: { code: "not_configured" } });
+    expect((await box.ask(status, "owner")).body).toEqual({ configured: false, state: "none", account: null });
     expect(box.asked).toEqual([]);
   });
 });
