@@ -17,10 +17,11 @@
 //
 // A non-bundled plugin's `before_prompt_build` needs
 // `plugins.entries.<id>.hooks.allowConversationAccess: true`; gateway-pre-start.sh
-// writes it when it installs this plugin. The handler looks at how the message
-// begins, to leave out the box's own notices, and sends none of it anywhere.
+// writes it when it installs this plugin. The handlers look at how the message
+// begins, to leave out the box's own notices, and at whether the last message
+// is an answer, and send none of it anywhere.
 
-import { askBox, promptContext } from "./person-question.mjs";
+import { askBox, promptContext, tellBox, turnEnded } from "./person-question.mjs";
 
 /** The plugin id, which must match `openclaw.plugin.json` and the config key. */
 const PLUGIN_ID = "clawbox-prime-radiant-question";
@@ -30,13 +31,20 @@ const clawboxPrimeRadiantQuestionPlugin = {
   name: "ClawBox Prime Radiant question",
   description: "Gives the agent at most one open Prime Radiant question a day to ask a person in their own desktop chat, when the owner turned that on.",
   register(api) {
+    const carried = new Map();
+    // The box hears how the last turn ended before it is asked for the next one.
+    let told = Promise.resolve();
     // Total: a fault here costs this turn its question, never the turn.
     api.on("before_prompt_build", async (event, ctx) => {
       try {
-        return await promptContext(event, ctx, askBox);
+        return await promptContext(event, ctx, async (turn) => (await told, askBox(turn)), carried);
       } catch {
         return undefined;
       }
+    });
+    api.on("agent_end", async (event, ctx) => {
+      told = Promise.allSettled([told, turnEnded(event, ctx, tellBox, carried)]);
+      await told;
     });
   },
 };

@@ -6,9 +6,9 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import plugin from "../../../scripts/openclaw-plugins/clawbox-prime-radiant-question/index.mjs";
-import { askBox, personsTurn, promptContext } from "../../../scripts/openclaw-plugins/clawbox-prime-radiant-question/person-question.mjs";
+import { answered, askBox, personsTurn, promptContext, turnEnded } from "../../../scripts/openclaw-plugins/clawbox-prime-radiant-question/person-question.mjs";
 import { buildBatchMessage } from "@/lib/prime-radiant/assistant-batch";
-import { openclawUserMainKey, userTabKeyFor } from "@/lib/chat-scope";
+import { DESKTOP_OWN_TURN, openclawUserMainKey, userTabKeyFor } from "@/lib/chat-scope";
 
 const said = { currentUserMessage: "What is on for today?", currentUserMessageId: "msg-1" };
 const desktop = { trigger: "user", channel: "webchat", messageProvider: "webchat", sessionKey: "agent:main:main", runId: "run-1", modelProviderId: "clawai" };
@@ -64,6 +64,12 @@ describe("which turns may carry a question", () => {
     expect(personsTurn(undefined, undefined)).toBeNull();
   });
 
+  it("never a turn the desktop sends by itself, named by the message's id or by the run's", () => {
+    expect(personsTurn({ ...said, currentUserMessage: "hi", currentUserMessageId: `${DESKTOP_OWN_TURN}0123:user` }, desktop)).toBeNull();
+    expect(personsTurn({ currentUserMessage: "hi" }, { ...desktop, runId: `${DESKTOP_OWN_TURN}0123` })).toBeNull();
+    expect(personsTurn({ ...said, currentUserMessage: "hi" }, desktop)).not.toBeNull();
+  });
+
   it("names the turn by the message's own id, else by the run's", () => {
     expect(personsTurn({ currentUserMessage: "hi" }, desktop)?.turn).toBe("run-1");
     expect(personsTurn({ currentUserMessage: "hi" }, { ...desktop, runId: undefined })).toBeNull();
@@ -96,14 +102,81 @@ describe("the context", () => {
     expect(await askBox({ sessionKey: "agent:main:main", turn: "msg-1" }, ENV)).toBeNull();
   });
 
-  it("registers one prompt hook that costs a turn its question, never the turn", async () => {
+  it("registers its two hooks, which cost a turn its question, never the turn", async () => {
     const hooks = new Map<string, (event: unknown, ctx: unknown) => Promise<unknown>>();
     plugin.register({ on: (name: string, fn: (event: unknown, ctx: unknown) => Promise<unknown>) => hooks.set(name, fn) });
-    expect([...hooks.keys()]).toEqual(["before_prompt_build"]);
+    expect([...hooks.keys()]).toEqual(["before_prompt_build", "agent_end"]);
     vi.stubEnv("CLAWBOX_MCP_TOKEN", ENV.CLAWBOX_MCP_TOKEN);
     vi.stubEnv("CLAWBOX_API_BASE", ENV.CLAWBOX_API_BASE);
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("no box"); }));
     await expect(hooks.get("before_prompt_build")?.(said, desktop)).resolves.toBeUndefined();
+    await expect(hooks.get("agent_end")?.({ success: true, messages: [] }, desktop)).resolves.toBeUndefined();
+    vi.unstubAllEnvs();
+  });
+});
+
+describe("how the turn that got a question ended", () => {
+  const answer = { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Nothing today. Still true?" }] };
+  const asked = { role: "user", content: "What is on for today?" };
+  /** One turn: the prompt built with what `ask` does, then the run ended as `event` says. What the box was told. */
+  async function told(ask: () => Promise<unknown>, event: unknown, ctx: Record<string, unknown> = desktop) {
+    const carried = new Map();
+    const tell = vi.fn(async (_ended: unknown) => {});
+    await promptContext(said, desktop, ask, carried).catch(() => undefined);
+    await turnEnded(event, ctx, tell, carried);
+    return tell.mock.calls.map(([ended]) => ended);
+  }
+  const is = (asked: boolean) => [{ sessionKey: "agent:main:main", turn: "msg-1", asked }];
+
+  it("is asked when the run ended in an answer", async () => {
+    expect(await told(async () => "One question", { success: true, messages: [asked, answer] })).toEqual(is(true));
+    expect(answered({ success: true, messages: [asked, { role: "assistant", content: "Nothing today." }] })).toBe(true);
+    expect(answered({ success: true })).toBe(true);
+  });
+
+  it.each([
+    ["the run failed", { success: false, error: "429", messages: [asked] }],
+    ["the model's own error ended it", { success: true, messages: [asked, { role: "assistant", stopReason: "error", errorMessage: "429", content: [] }] }],
+    ["it was stopped", { success: true, messages: [asked, { ...answer, stopReason: "aborted" }] }],
+    ["nothing was said", { success: true, messages: [asked] }],
+    ["the answer was empty", { success: true, messages: [asked, { role: "assistant", stopReason: "stop", content: [{ type: "text", text: " " }] }] }],
+  ])("is not asked when %s", async (_why, event) => {
+    expect(await told(async () => "One question", event)).toEqual(is(false));
+  });
+
+  it("is not asked when the box answered too late, or with something that is no question", async () => {
+    const fine = { success: true, messages: [asked, answer] };
+    expect(await told(async () => { throw new DOMException("timed out", "TimeoutError"); }, fine)).toEqual(is(false));
+    expect(await told(async () => "x".repeat(6_001), fine)).toEqual(is(false));
+  });
+
+  it("is told to nobody for a turn that got none, or by another run of the same session", async () => {
+    const fine = { success: true, messages: [asked, answer] };
+    expect(await told(async () => null, fine)).toEqual([]);
+    expect(await told(async () => "One question", fine, { ...desktop, runId: "run-2" })).toEqual([]);
+    expect(await told(async () => "One question", fine, { ...desktop, sessionKey: "agent:main:clawbox-m1abc" })).toEqual([]);
+  });
+
+  it("is told to the box before it is asked for the next turn", async () => {
+    const hooks = new Map<string, (event: unknown, ctx: unknown) => Promise<unknown>>();
+    plugin.register({ on: (name: string, fn: (event: unknown, ctx: unknown) => Promise<unknown>) => hooks.set(name, fn) });
+    vi.stubEnv("CLAWBOX_MCP_TOKEN", ENV.CLAWBOX_MCP_TOKEN);
+    const got: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string);
+      if ("asked" in body) await new Promise((r) => setTimeout(r, 20));
+      got.push(body);
+      return Response.json({ context: "One question" });
+    }));
+    await hooks.get("before_prompt_build")?.(said, desktop);
+    // The core does not wait for an observer.
+    void hooks.get("agent_end")?.({ success: false, messages: [asked] }, desktop);
+    await hooks.get("before_prompt_build")?.({ ...said, currentUserMessageId: "msg-2" }, { ...desktop, runId: "run-2" });
+    expect(got).toEqual([
+      { sessionKey: "agent:main:main", turn: "msg-1" },
+      { sessionKey: "agent:main:main", turn: "msg-1", asked: false },
+      { sessionKey: "agent:main:main", turn: "msg-2" },
+    ]);
     vi.unstubAllEnvs();
   });
 });

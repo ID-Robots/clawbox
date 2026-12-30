@@ -1,4 +1,5 @@
-// Which turns may carry a Prime Radiant question, and the asking of the box.
+// Which turns may carry a Prime Radiant question, the asking of the box, and
+// what became of a turn that got one.
 //
 // Everything here decides "no question" whenever it cannot prove that a person
 // started this turn, at the desktop, in a chat of their own. A Telegram
@@ -17,6 +18,8 @@ const LOCAL_PROVIDER = "llamacpp";
 const NAME = "[a-z_][a-z0-9_-]{0,31}";
 /** A person's own chat: the main one, an owner's tab, a ClawBox user's main or tab (src/lib/chat-scope.ts, chat-tabs.ts). */
 const PERSON_CHAT_RE = new RegExp(`^agent:[a-z0-9][a-z0-9_-]{0,63}:(?:main|clawbox-[a-z0-9]{1,24}|clawbox-user-${NAME}|clawbox-utab-[0-9a-f]{12}-${NAME})$`);
+/** What the id of a turn begins with that the desktop sends by itself, its greeting for one (src/lib/chat-scope.ts, DESKTOP_OWN_TURN). */
+const DESKTOP_OWN_TURN = "clawbox-auto-";
 /** A command, or a notice the box itself posts into a chat (coding-agent-notify.ts, coding-team.ts). */
 const NOT_A_PERSON_RE = /^\s*(?:\/|\[(?:Coding run|Coding team|Prime Radiant review)\b)/;
 
@@ -36,7 +39,9 @@ export function personsTurn(event, ctx) {
   if (!PERSON_CHAT_RE.test(sessionKey)) return null;
   const message = event?.currentUserMessage;
   if (typeof message !== "string" || !message.trim() || NOT_A_PERSON_RE.test(message)) return null;
-  // The admitted message's own id: the same on a rebuild or a retry of the turn.
+  if ([event.currentUserMessageId, ctx.runId].some((id) => typeof id === "string" && id.startsWith(DESKTOP_OWN_TURN))) return null;
+  // The admitted message's own id: the same when the core builds or tries the
+  // turn again, another one when the message is sent again (chat.send's key).
   const turn = event.currentUserMessageId || ctx.runId;
   return typeof turn === "string" && turn !== "" ? { sessionKey, turn: turn.slice(0, 200) } : null;
 }
@@ -58,24 +63,72 @@ export function readBearer(env = process.env) {
   }
 }
 
-/** The question for this turn, or null (POST /setup-api/prime-radiant/person-question). */
-export async function askBox(turn, env = process.env) {
+/** One POST to /setup-api/prime-radiant/person-question; its answer, or null when the box refuses it. Throws when the box does not answer in time. */
+async function postBox(body, env) {
   const token = readBearer(env);
   if (!token) return null;
   const res = await fetch(`${env.CLAWBOX_API_BASE || "http://127.0.0.1:80"}/setup-api/prime-radiant/person-question`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify(turn),
+    body: JSON.stringify(body),
     redirect: "manual",
     signal: AbortSignal.timeout(ASK_TIMEOUT_MS),
   });
-  return res.ok ? (await res.json())?.context : null;
+  return res.ok ? res.json() : null;
 }
 
-/** The `before_prompt_build` answer for one turn: the question as system context, or nothing. */
-export async function promptContext(event, ctx, ask) {
+/** The question for this turn, or null. */
+export async function askBox(turn, env = process.env) {
+  return (await postBox(turn, env))?.context ?? null;
+}
+
+/** Tells the box how a turn it gave a question for ended: `{ sessionKey, turn, asked }`. */
+export async function tellBox(ended, env = process.env) {
+  await postBox(ended, env);
+}
+
+/**
+ * The `before_prompt_build` answer for one turn: the question as system context,
+ * or nothing. `carried` (session key -> turn) keeps what the box was asked for
+ * until {@link turnEnded}. It is noted before the box is asked: a box that
+ * answers too late has given its question to a turn that never got it.
+ */
+export async function promptContext(event, ctx, ask, carried = new Map()) {
   const turn = personsTurn(event, ctx);
   if (!turn) return undefined;
+  const entry = { turn: turn.turn, runId: ctx.runId, got: false };
+  carried.set(turn.sessionKey, entry);
   const context = await ask(turn);
-  return typeof context === "string" && context !== "" && context.length <= MAX_CONTEXT_CHARS ? { appendSystemContext: context } : undefined;
+  if (typeof context !== "string" || context === "") {
+    if (carried.get(turn.sessionKey) === entry) carried.delete(turn.sessionKey);
+    return undefined;
+  }
+  if (context.length > MAX_CONTEXT_CHARS) return undefined;
+  entry.got = true;
+  return { appendSystemContext: context };
+}
+
+/** Whether the run gave the person an answer. A model's own error can end a run the core calls a success: the last message says so. */
+export function answered(event) {
+  if (event?.success !== true) return false;
+  const last = Array.isArray(event.messages) ? event.messages.findLast((m) => m?.role === "user" || m?.role === "assistant") : undefined;
+  if (!last) return true;
+  if (last.role === "user" || last.stopReason === "error" || last.stopReason === "aborted") return false;
+  if (typeof last.content === "string") return last.content.trim() !== "";
+  return !Array.isArray(last.content) || last.content.some((part) => typeof part?.text === "string" && part.text.trim() !== "");
+}
+
+/**
+ * The `agent_end` of a run: when it carried a question, the box hears whether
+ * the person was asked it. A turn whose model failed, that was stopped, or that
+ * never got the box's answer did not ask, and its question goes to their next one.
+ */
+export async function turnEnded(event, ctx, tell, carried) {
+  const sessionKey = typeof ctx?.sessionKey === "string" ? ctx.sessionKey.trim().toLowerCase() : "";
+  const entry = carried.get(sessionKey);
+  const runId = ctx?.runId ?? event?.runId;
+  // Another run of the same session (a compaction, a memory flush) is not the turn.
+  if (!entry || (entry.runId && runId && entry.runId !== runId)) return;
+  carried.delete(sessionKey);
+  await tell({ sessionKey, turn: entry.turn, asked: entry.got && answered(event) });
 }
