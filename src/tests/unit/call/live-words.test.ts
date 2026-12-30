@@ -104,6 +104,29 @@ describe("the light", () => {
   });
 });
 
+describe("the light and the browser's meter", () => {
+  // As Chrome reads after a voice that stopped at once: a quarter of it every 100 ms.
+  it("goes out while the meter still falls", () => {
+    words.hear("One two three", 0);
+    loud();
+    level = 0.4;
+    after(500);
+    expect(lit()).toBe("One two three");
+    for (const next of [0.4, 0.1, 0.025]) { level = next; after(100); }
+    after(50);
+    expect(level).toBeGreaterThan(0.01);
+    expect(lit()).toBeNull();
+  });
+
+  it("stays with a voice that only grows softer", () => {
+    words.hear("One two three", 0);
+    loud();
+    level = 0.4;
+    after(500);
+    for (const next of [0.2, 0.08, 0.04, 0.02]) { level = next; after(200); expect(lit()).toBe("One two three"); }
+  });
+});
+
 describe("the end of a row", () => {
   it("is what the engine says was said, with the time it is filed under", () => {
     words.hear("That is the wrong answer", 0);
