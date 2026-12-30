@@ -20,6 +20,46 @@ export const CODING_SKILL_KEYS: Readonly<Record<string, { name: string; about: s
     name: "codingAgent.skills.verificationBeforeCompletion.name",
     about: "codingAgent.skills.verificationBeforeCompletion.about",
   },
+  "frontend-design": {
+    name: "codingAgent.skills.frontendDesign.name",
+    about: "codingAgent.skills.frontendDesign.about",
+  },
+  "webapp-testing": {
+    name: "codingAgent.skills.webappTesting.name",
+    about: "codingAgent.skills.webappTesting.about",
+  },
+  "mcp-builder": {
+    name: "codingAgent.skills.mcpBuilder.name",
+    about: "codingAgent.skills.mcpBuilder.about",
+  },
+  "web-artifacts-builder": {
+    name: "codingAgent.skills.webArtifactsBuilder.name",
+    about: "codingAgent.skills.webArtifactsBuilder.about",
+  },
+  "skill-creator": {
+    name: "codingAgent.skills.skillCreator.name",
+    about: "codingAgent.skills.skillCreator.about",
+  },
+  "theme-factory": {
+    name: "codingAgent.skills.themeFactory.name",
+    about: "codingAgent.skills.themeFactory.about",
+  },
+  "systematic-debugging": {
+    name: "codingAgent.skills.systematicDebugging.name",
+    about: "codingAgent.skills.systematicDebugging.about",
+  },
+  "test-driven-development": {
+    name: "codingAgent.skills.testDrivenDevelopment.name",
+    about: "codingAgent.skills.testDrivenDevelopment.about",
+  },
+  "writing-plans": {
+    name: "codingAgent.skills.writingPlans.name",
+    about: "codingAgent.skills.writingPlans.about",
+  },
+  "requesting-code-review": {
+    name: "codingAgent.skills.requestingCodeReview.name",
+    about: "codingAgent.skills.requestingCodeReview.about",
+  },
 };
 
 export const CODING_SKILLS: readonly string[] = Object.keys(CODING_SKILL_KEYS);
