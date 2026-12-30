@@ -17,7 +17,7 @@
 
 import { claimFactKey } from "./claims";
 import { MONTH_NAMES } from "./identifiers";
-import { named, plain, readSaid, supports, titlesAgree, unsureDay, whenOf } from "./said";
+import { named, plain, readSaid, supports, titlesAgree, unsure, whenOf } from "./said";
 import { ownerVerified, type Claim, type PageFrontmatter } from "./schema";
 import { FORMAT_WORDS, normWord, VERSION_WORDS } from "./subject";
 import { isValidityDate, validityRange } from "./validity";
@@ -197,20 +197,23 @@ export function documentLinks(snapshot: Pick<VaultSnapshot, "pages">): (a: strin
  * more or otherwise leaves none.
  */
 function backing(claim: Claim, page: Pick<PageFrontmatter, "status">): string[] {
-  if (claim.status === "contested" || page.status === "deprecated" || unsureDay(claim.text)) return [];
+  if (claim.status === "contested" || page.status === "deprecated" || unsure(claim.text)) return [];
   const said = readSaid(claim.text);
   const when = whenOf(claim, said);
   const quotes = sourceQuotes(claim);
   if (!named(plain(said.words)) || when === undefined || quotes.length !== claim.evidence.length) return [];
-  return quotes.every((q) => !unsureDay(q.quote) && supports(readSaid(q.quote), said.words, when)) ? namedSources(claim) : [];
+  return quotes.every((q) => !unsure(q.quote) && supports(readSaid(q.quote), said.words, when)) ? namedSources(claim) : [];
 }
+
+/** Whether two claims say one thing word for word, each value with its unit. {@link claimFactKey} finds them, but it folds case and small marks: "100 Mb" is not "100 MB", nor "10⁵" "105". */
+const sameWords = (a: Claim, b: Claim) => JSON.stringify(readSaid(a.text)) === JSON.stringify(readSaid(b.text));
 
 /**
  * The claims of a page that a second, independent document says too, by id:
- * another page has the same fact, in the same words and for the same dates,
- * about the same thing as far as the two titles tell, each fact is
- * {@link backing backed} by its own quotes, and no document of the one is a
- * document of the other ({@link documentLinks}). Two documents behind one claim
+ * another page has the same fact, in the same words and units ({@link
+ * sameWords}) and for the same dates, about the same thing as far as the two
+ * titles tell, each fact is {@link backing backed} by its own quotes, and no
+ * document of the one is a document of the other ({@link documentLinks}). Two documents behind one claim
  * are never counted as two. For any page of one snapshot: the search index asks
  * for all of them.
  */
@@ -237,7 +240,7 @@ export function secondSources(snapshot: Pick<VaultSnapshot, "pages">): (path: st
     const page = pages.get(path);
     for (const claim of page?.claims ?? []) {
       if (!facts && backing(claim, page!).length === 0) continue;
-      const others = (facts ??= read()).get(claimFactKey(claim))!.filter((o) => o.path !== path);
+      const others = (facts ??= read()).get(claimFactKey(claim))!.filter((o) => o.path !== path && sameWords(o.claim, claim));
       const docs = others.length > 0 ? backing(claim, page!) : [];
       if (docs.length === 0) continue;
       const second = others.some((o) => {

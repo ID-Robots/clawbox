@@ -615,6 +615,26 @@ describe("the proof", () => {
     expect(NEAR_NOTATION.filter(([a, b]) => proofOf(a, b, TWO_PAGES) || proofOf(a, b, TWO_COPIES))).toEqual([]);
   });
 
+  it("never takes one unit for another, nor rests on a figure that reads two ways", () => {
+    const disk = (size: string): Pages => [`The disk of the north server is ${size}.`, `The north server disk is ${size}.`];
+    const sizes = ["100 MB", "100 Mb", "100 mb", "5 kW", "5 KW", "5 mW", "5 MW", "105 GB", "10⁵ GB", "100 m2", "100 m²"];
+    expect(sizes.map((x) => proofOf(...disk(x), TWO_PAGES)?.reason)).toEqual(sizes.map(() => "same-fact"));
+    const pairs = sizes.flatMap((x) => sizes.filter((y) => y !== x).map((y): Pages => [disk(x)[0], disk(y)[1]]));
+    expect(pairs.filter(([a, b]) => proofOf(a, b, TWO_PAGES) || proofOf(a, b, TWO_COPIES))).toEqual([]);
+    expect(["1.200 kg", "1,200 GB", "1.200"].map((x) => proofOf(...disk(x), TWO_PAGES))).toEqual([null, null, null]);
+    expect(proofOf(...disk("1,200 EUR"), TWO_PAGES)?.reason).toBe("same-fact");
+  });
+
+  it("proves a claim as its page writes it now, not as an old item has it", () => {
+    const [now, then] = ["The north server disk is 100 Mb.", "The north server disk is 100 MB."];
+    const quote = "north server disk is 100 MB";
+    const pages = [pageWith("a", TWO_PAGES[0], { text: now, quote }), pageWith("b", TWO_PAGES[1], { text: then, quote })];
+    const candidates = SIDES.map((side) => ({ text: then, page: sidePath(0, side), claimId: sideClaim(0, side, { text: then, quote }).id, evidence: [] }));
+    const item = { kind: "contradiction" as const, candidates, createdAt: "2026-05-01T00:00:00.000Z", evidence: [], resolution: null };
+    expect(settleProof(item, settleContext({ pages }, NOW))).toBeNull();
+    expect(settleProof(item, settleContext({ pages: [pageWith("a", TWO_PAGES[0], { text: then, quote }), pages[1]] }, NOW))?.reason).toBe("same-fact");
+  });
+
   it("reads one verdict a pair from a closed list; a pair answered twice differently has none", () => {
     expect([...parseSettleResponse('```json\n[{"i":0,"verdict":"same"},{"i":1,"verdict":"SURE"},{"i":2,"verdict":"unsure"},{"i":2,"verdict":"same"},{"i":9,"verdict":"same"}]\n```', 3)]).toEqual([[0, "same"]]);
     expect(parseSettleResponse("they are the same", 2).size).toBe(0);

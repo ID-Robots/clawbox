@@ -61,7 +61,7 @@ import { sameSource, sourceQuotes, type SourceQuote } from "./rating";
 import { redactText } from "./redact";
 import { candidateVerified, openContradictions, rejudgePages, sidesOf, verifiedIndex, type ContradictionSide, type RejudgePage, type VerifiedIndex } from "./rejudge";
 import { getReviewItem, SETTLE_UNDONE, settleReviewItem, type ReviewItem } from "./review-store";
-import { firstDay, named, plain, readSaid, sameList, supports, titlesAgree, unsureDay, whenOf, type Said } from "./said";
+import { firstDay, named, plain, readSaid, sameList, supports, titlesAgree, unsure, whenOf, type Said } from "./said";
 import { claimVerified, hasVerification, SYSTEM_CHECKER, systemCheck, type Claim, type PageFrontmatter } from "./schema";
 import type { SettleSettings } from "./settings";
 import { runInTransaction, stateDbExists, withStateDb } from "./state-db";
@@ -167,7 +167,7 @@ export function settleProof(item: Pick<ReviewItem, "kind" | "candidates" | "crea
     if (claimTextKey(redactText(side.claim.text.slice(0, MAX_CLAIM_CHARS)).text) !== claimTextKey(side.text) && claimTextKey(side.claim.text) !== claimTextKey(side.text)) return null;
     if (side.claim.status === "contested") return null;
     const words = sourceQuotes(side.claim);
-    if (words.length === 0 || unsureDay(side.text) || words.some((w) => unsureDay(w.quote))) return null;
+    if (words.length === 0 || unsure(side.claim.text) || words.some((w) => unsure(w.quote))) return null;
     claims.push(side.claim);
     quotes.push(words);
     // A page with a person's word anywhere on it is not this pass's to write.
@@ -181,7 +181,8 @@ export function settleProof(item: Pick<ReviewItem, "kind" | "candidates" | "crea
   const why = noPairReason(a, b);
   const versions = why?.code === "same-document";
   if (why && !versions && why.code !== "superseded-period") return null;
-  const said = pair.map((s) => readSaid(s.text));
+  // As its page writes it now: an old item may have "100 MB" where the claim has "100 Mb".
+  const said = claims.map((c) => readSaid(c.text));
   const [x, y] = said.map((s) => plain(s.words));
   if (!named(x) || !named(y) || (!versions && !titlesAgree(pair.map((s) => s.title), [...x, ...y]))) return null;
   const [since, sinceB] = claims.map((c, i) => whenOf(c, said[i]));
@@ -267,7 +268,7 @@ function askOf(item: ReviewItem, proof: SettleProof, ctx: SettleContext): { ask:
   const [x, y] = proof.target === 1 || (proof.target === null && pair[1].text < pair[0].text) ? [pair[1], pair[0]] : pair;
   const clean = (text: string) => redactText(text.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, MAX_CLAIM_CHARS)).text;
   const words = (s: ContradictionSide) => clean((s.claim ? sourceQuotes(s.claim) : []).map((q) => q.quote).join(" | "));
-  const ask = { a: clean(x.text), b: clean(y.text), quoteA: words(x), quoteB: words(y) };
+  const ask = { a: clean(x.claim?.text ?? x.text), b: clean(y.claim?.text ?? y.text), quoteA: words(x), quoteB: words(y) };
   return { ask, want: proof.reason === "own-source" ? "a_wrong" : "same", hash: `settle:${crypto.createHash("sha256").update(JSON.stringify([1, ask])).digest("hex")}` };
 }
 
