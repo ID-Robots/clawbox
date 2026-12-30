@@ -80,9 +80,17 @@ function dayOf(written: string): string | null {
   return [...date, ...month][0] ?? null;
 }
 
-/** Whether a text writes a day that can be read two ways, or that is on no calendar ("12/31/2026", "31 June 2026"): no proof rests on it. */
-export function unsureDay(text: string): boolean {
-  return [...text.matchAll(TWO_WAY_DAY)].some((m) => Number(m[1]) !== Number(m[3])) || [...text.matchAll(DATE_LIKE)].some(([m]) => dayOf(m) === null);
+/** "1.200 kg": 1200 to one reader, 1.2 to another. An amount of money has no third decimal, so it is sure. */
+const TWO_WAY_FIGURE = /^(?:=(?!eur|\$|usd|gbp|bgn)\S+ \?)?[1-9]\d{0,2}[.,]\d{3}$/;
+
+/** Whether a text writes a figure or a day that can be read two ways, a day that is on no calendar ("12/31/2026", "31 June 2026"), or a sign only its own font can show: no proof rests on it. */
+export function unsure(text: string): boolean {
+  return (
+    /[\ue000-\uf8ff\ufffd]/.test(text) ||
+    [...text.matchAll(TWO_WAY_DAY)].some((m) => Number(m[1]) !== Number(m[3])) ||
+    [...text.matchAll(DATE_LIKE)].some(([m]) => dayOf(m) === null) ||
+    readSaid(text).words.some((w) => TWO_WAY_FIGURE.test(w))
+  );
 }
 
 /** A figure with its unit, "2.40" and "2,4" as "2.4"; one that reads two ways ("1.200", "1,200") is the same only as itself. */
@@ -159,10 +167,10 @@ export function named([a, b, head, verb]: readonly string[]): boolean {
   return isThing(a, b) && (isNoun(head) ? VERBS.has(verb) : head === "costs" || head === "weighs");
 }
 
-/** Titles can only hold a pair open: what they name beside the claims' own words must be the same. */
+/** Titles can only hold a pair open: what they name beside the claims' own words must be the same, sign for sign. Only a capitalised word is its small one: "MB" is not "Mb". */
 export function titlesAgree(titles: readonly (string | null | undefined)[], claim: readonly string[]): boolean {
   const [a, b] = titles.map((title) =>
-    (withoutDates(title ?? "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => !PAGE_WORDS.has(w) && !SMALL.has(w) && !claim.includes(w) && !/^(?:19|20)\d{2}$/.test(w)),
+    (withoutDates(title ?? "").match(/[\p{L}\p{N}]+|[^\s\p{L}\p{N}]/gu) ?? []).map((w) => (/^\p{Lu}\p{Ll}{2,}$/u.test(w) ? w.toLowerCase() : w)).filter((w) => !PAGE_WORDS.has(w) && !SMALL.has(w) && !claim.includes(w) && !/^(?:19|20)\d{2}$/.test(w)),
   );
   return sameList(a, b);
 }
@@ -181,10 +189,10 @@ export function whenOf(claim: Claim, said: Said): When | null | undefined {
 
 export const firstDay = ({ day }: When) => `${day}-01-01`.slice(0, 10);
 
-/** Whether a quote gives a claim's day, in the claim's own word for it when it has one. */
+/** Whether a quote gives a claim's day, in the claim's own word for it when it has one. "Since 2026" does not give the 1st of January. */
 function sameWhen(claim: When | null, quote: When | null): boolean {
   if (!claim || !quote) return claim === quote;
-  return claim.kind === quote.kind && (claim.word === null ? claim.day === firstDay(quote) : claim.word === quote.word && claim.day === quote.day);
+  return claim.kind === quote.kind && claim.day === quote.day && (claim.word === null || claim.word === quote.word);
 }
 
 /**

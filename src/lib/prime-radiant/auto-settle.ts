@@ -26,7 +26,8 @@
  *     quote, and the quote has no word beside them (said.ts `supports`).
  *  3. Two values are compared only when the quotes are one sentence, word for
  *     word, but for the value and its date ({@link frame}).
- *  4. Two values of one document, or of two versions of it, stay open.
+ *  4. Two values of one document, or of two versions of it, stay open, and so
+ *     do two whose titles or files differ in numbers and days alone.
  *  5. Two claims say the same only in the same words with the same values and
  *     units, and when the model says so too, but for one line of one source.
  *  6. A claim says itself which one thing it is about (said.ts `named`).
@@ -57,11 +58,11 @@ import { recordCost } from "./ingest-store";
 import { jsonObjectsIn, readIndex, verdictObjects } from "./judge";
 import { worstCaseCallUsd } from "./node-summary-run";
 import { noPairReason } from "./pairing";
-import { sameSource, sourceQuotes, type SourceQuote } from "./rating";
+import { namedSources, sameSource, sameTitle, sourceQuotes, type SourceQuote } from "./rating";
 import { redactText } from "./redact";
 import { candidateVerified, openContradictions, rejudgePages, sidesOf, verifiedIndex, type ContradictionSide, type RejudgePage, type VerifiedIndex } from "./rejudge";
 import { getReviewItem, SETTLE_UNDONE, settleReviewItem, type ReviewItem } from "./review-store";
-import { firstDay, named, plain, readSaid, sameList, supports, titlesAgree, unsureDay, whenOf, type Said } from "./said";
+import { firstDay, named, plain, readSaid, sameList, supports, titlesAgree, unsure, whenOf, type Said } from "./said";
 import { claimVerified, hasVerification, SYSTEM_CHECKER, systemCheck, type Claim, type PageFrontmatter } from "./schema";
 import type { SettleSettings } from "./settings";
 import { runInTransaction, stateDbExists, withStateDb } from "./state-db";
@@ -96,15 +97,17 @@ function statedValue(claim: readonly string[]): { unit: string; value: number; w
 
 type Stated = NonNullable<ReturnType<typeof statedValue>>;
 
-/** Whether two values are surely two: neither is the other rounded, the day beside it, or a whole multiple of it, by the month and by the year. */
+/** Whether two values are surely two: neither is the other rounded (335 may be written as 340), the day beside it, or a whole multiple of it, by the month and by the year. */
 function apart(a: Stated, b: Stated): boolean {
   if (a.unit !== b.unit) return false;
   const gap = Math.abs(a.value - b.value);
   if (a.unit === "day") return gap > 1;
   const times = Math.max(a.value, b.value) / Math.min(a.value, b.value);
   /** What the last digit that is no nought counts: 10 of "340", 0.1 of "2.4". */
-  const step = Math.max(...[a.written, b.written].map((v) => 10 ** (v.includes(".") ? v.indexOf(".") - v.length + 1 : /0*$/.exec(v)![0].length)));
-  return Number.isFinite(times) && Math.abs(times - Math.round(times)) > 1e-6 && gap >= (step > 1 ? step / 2 : step);
+  const steps = [a.written, b.written].map((v) => 10 ** (v.includes(".") ? v.indexOf(".") - v.length + 1 : /0*$/.exec(v)![0].length));
+  const step = Math.max(...steps);
+  const [round, other] = steps[0] === step ? [a.value, b.value] : [b.value, a.value];
+  return Number.isFinite(times) && Math.abs(times - Math.round(times)) > 1e-6 && (step > 1 ? Math.round(other / step) * step !== round : gap >= step);
 }
 
 export interface SettleProof {
@@ -133,7 +136,7 @@ export function settleContext(snapshot: Pick<VaultSnapshot, "pages">, now: Date)
   for (const { path, parsed } of snapshot.pages) {
     const group = versions.get(path);
     if (!group || !parsed.ok) continue;
-    for (const file of [...parsed.frontmatter.sources, ...parsed.frontmatter.claims.flatMap((c) => sourceQuotes(c).map((q) => q.path))]) files.set(file, (files.get(file) ?? new Set()).add(group));
+    for (const file of [...parsed.frontmatter.sources, ...parsed.frontmatter.claims.flatMap(namedSources)]) files.set(file, (files.get(file) ?? new Set()).add(group));
   }
   return { pages: rejudgePages(snapshot), versions, files, verified: verifiedIndex(snapshot), now };
 }
@@ -167,7 +170,7 @@ export function settleProof(item: Pick<ReviewItem, "kind" | "candidates" | "crea
     if (claimTextKey(redactText(side.claim.text.slice(0, MAX_CLAIM_CHARS)).text) !== claimTextKey(side.text) && claimTextKey(side.claim.text) !== claimTextKey(side.text)) return null;
     if (side.claim.status === "contested") return null;
     const words = sourceQuotes(side.claim);
-    if (words.length === 0 || unsureDay(side.text) || words.some((w) => unsureDay(w.quote))) return null;
+    if (words.length === 0 || unsure(side.claim.text) || words.some((w) => unsure(w.quote))) return null;
     claims.push(side.claim);
     quotes.push(words);
     // A page with a person's word anywhere on it is not this pass's to write.
@@ -181,7 +184,8 @@ export function settleProof(item: Pick<ReviewItem, "kind" | "candidates" | "crea
   const why = noPairReason(a, b);
   const versions = why?.code === "same-document";
   if (why && !versions && why.code !== "superseded-period") return null;
-  const said = pair.map((s) => readSaid(s.text));
+  // As its page writes it now: an old item may have "100 MB" where the claim has "100 Mb".
+  const said = claims.map((c) => readSaid(c.text));
   const [x, y] = said.map((s) => plain(s.words));
   if (!named(x) || !named(y) || (!versions && !titlesAgree(pair.map((s) => s.title), [...x, ...y]))) return null;
   const [since, sinceB] = claims.map((c, i) => whenOf(c, said[i]));
@@ -198,10 +202,11 @@ export function settleProof(item: Pick<ReviewItem, "kind" | "candidates" | "crea
     return { reason: oneDocument ? "same-document" : "same-fact", target: null, mark, ask: !oneLine };
   }
 
-  // Two values of one document, or of two versions of it: which one holds is for a person.
+  // Two values of one document, or of two versions of it: which one holds is for a person. A document counts though it is named without a quote.
   const [v, w] = [statedValue(x), statedValue(y)];
-  const [groups, groupsB] = quotes.map((list) => list.flatMap((q) => [...(ctx.files.get(q.path) ?? [])]));
-  if (oneDocument || groups.some((g) => groupsB.includes(g))) return null;
+  const [docs, docsB] = claims.map(namedSources);
+  const [groups, groupsB] = [docs, docsB].map((list) => list.flatMap((path) => [...(ctx.files.get(path) ?? [])]));
+  if (versions || sameTitle(a.title ?? "", b.title ?? "") || docs.some((p) => docsB.some((q) => sameSource(p, q))) || groups.some((g) => groupsB.includes(g))) return null;
   if (!v || !w || !apart(v, w) || !sameList(x.slice(0, 4), y.slice(0, 4)) || new Set(read.flat().map(frame)).size !== 1) return null;
   if (since && sinceB && firstDay(since) !== firstDay(sinceB)) {
     const older = firstDay(since) < firstDay(sinceB) ? 0 : 1;
@@ -267,7 +272,7 @@ function askOf(item: ReviewItem, proof: SettleProof, ctx: SettleContext): { ask:
   const [x, y] = proof.target === 1 || (proof.target === null && pair[1].text < pair[0].text) ? [pair[1], pair[0]] : pair;
   const clean = (text: string) => redactText(text.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, MAX_CLAIM_CHARS)).text;
   const words = (s: ContradictionSide) => clean((s.claim ? sourceQuotes(s.claim) : []).map((q) => q.quote).join(" | "));
-  const ask = { a: clean(x.text), b: clean(y.text), quoteA: words(x), quoteB: words(y) };
+  const ask = { a: clean(x.claim?.text ?? x.text), b: clean(y.claim?.text ?? y.text), quoteA: words(x), quoteB: words(y) };
   return { ask, want: proof.reason === "own-source" ? "a_wrong" : "same", hash: `settle:${crypto.createHash("sha256").update(JSON.stringify([1, ask])).digest("hex")}` };
 }
 

@@ -328,6 +328,20 @@ describe("the rating's lift", () => {
     expect(pageIndexUnits(SURVEY, survey)!.units.map((u) => u.rating?.second)).toEqual([undefined, false]);
   });
 
+  it("never lifts one size by another whose unit differs in the case of a letter, as the page view", async () => {
+    const disks = (a: string, b: string) => ({
+      "concepts/disk.md": fact("disk", "North server", "docs/order.pdf", { text: `The north server disk is ${a}.` }),
+      "concepts/disk-2.md": fact("disk-2", "North server notes", "mail/setup.txt", { text: `The north server disk is ${b}.` }),
+    });
+    await commit(disks("100 MB", "100 Mb"));
+    await reindexPrimeRadiantVault();
+    expect((await claimHits()).map((h) => h.id).sort()).toEqual(["acme/disk", "acme/disk-2"]);
+    expect(await seconded()).toEqual([]);
+    await commit(disks("100 MB", "100 MB"));
+    await reindexPrimeRadiantVault();
+    expect(await seconded()).toEqual(["acme/disk", "acme/disk-2"]);
+  });
+
   it("gives and takes a second source as other pages come, change and go, and embeds only what changed", async () => {
     const step = async (pages: Record<string, string | null>, embedded: number): Promise<string[]> => {
       embed.texts = [];

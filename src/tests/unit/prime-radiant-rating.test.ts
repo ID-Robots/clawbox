@@ -160,11 +160,48 @@ describe("secondedClaims", () => {
     expect(seconded({}, { fact: { evidence: [quote("mail/permit.txt", SAYS), quote("mail/permit.txt", "north office rent is not 300 EUR")] } })).toBe("");
   });
 
+  /** Both pages say the disk is this big, each in its own document's words. */
+  const disk = (size: string): Page => ({ text: `The north server disk is ${size}.`, quote: `north server disk is ${size}` });
+
+  it("never counts one figure in another unit, though only the case of a letter or a small mark tells them apart", () => {
+    const sizes = ["100 MB", "100 Mb", "100 mB", "100 mb", "100MB/s", "100Mb/s", "5 kW", "5 KW", "5 mW", "5 MW", "5 m", "5 M", "5 mm", "5 Mm", "105 GB", "10⁵ GB", "100 m2", "100 m²", "100 m³", "2½ TB", "21/2 TB", "21⁄2 TB"];
+    // Each beside itself is a second source, so nothing but the unit holds a pair apart.
+    expect(sizes.filter((x) => seconded(disk(x), disk(x)) !== "ab")).toEqual([]);
+    expect(sizes.flatMap((x) => sizes.filter((y) => x !== y && seconded(disk(x), disk(y)) !== "").map((y) => `${x} / ${y}`))).toEqual([]);
+    // The case of any other letter tells two apart as well, but for the first of the text and a currency's.
+    const flipped = [...RENT].flatMap((c, i) => {
+      const other = c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase();
+      return i > 0 && other !== c && !/[EUR]/.test(c) ? [RENT.slice(0, i) + other + RENT.slice(i + 1)] : [];
+    });
+    expect(flipped.length).toBeGreaterThan(18);
+    expect(flipped.filter((text) => seconded({}, { text, quote: text }) !== "")).toEqual([]);
+    expect(seconded({}, { text: RENT.replace("EUR", "eur"), quote: SAYS })).toBe("ab");
+  });
+
+  it("never counts a day the quote does not give in full, whichever page the lesser quote is on", () => {
+    const from = (words: string, fields: Partial<Claim>): Page => ({ quote: `${SAYS} ${words}`, fact: { evidence: [quote("docs/survey.pdf", `${SAYS} ${words}`)], ...fields } });
+    const onPermit = (p: Page): Page => ({ ...p, fact: { ...p.fact, evidence: [quote("mail/permit.txt", p.quote!)] } });
+    const day: Array<[fields: Partial<Claim>, full: string, less: string[]]> = [
+      [{ valid_from: "2026-01-01" }, "since 1 January 2026", ["since 2026", "since January 2026", "from 2026"]],
+      [{ as_of: "2026-05-01" }, "as of 1 May 2026", ["as of May 2026", "as of 2026"]],
+      [{ valid_from: "2026-05-01", valid_until: "2026-05-01" }, "as of 2026-05-01", ["as of May 2026"]],
+    ];
+    expect(day.map(([f, full]) => seconded(from(full, f), onPermit(from(full, f))))).toEqual(["ab", "ab", "ab"]);
+    expect(day.flatMap(([f, full, less]) => less.filter((x) => seconded(from(x, f), onPermit(from(full, f))) !== "" || seconded(from(full, f), onPermit(from(x, f))) !== ""))).toEqual([]);
+  });
+
+  it("never counts a figure that reads two ways, but an amount of money does not", () => {
+    // The last holds a sign only its own font can show.
+    expect(["1.200 kg", "1,200 kg", "1.200", "12,500 GB", "20 \uf0b0"].map((x) => seconded(disk(x), disk(x)))).toEqual(["", "", "", "", ""]);
+    expect(["1.250,5 kg", "0.125 mm", "1,200 EUR", "1,200,000 GB"].map((x) => seconded(disk(x), disk(x)))).toEqual(["ab", "ab", "ab", "ab"]);
+  });
+
   it("never counts the same words about another thing, or about one the fact does not name itself", () => {
     const rent = { text: "The office rent is 300 EUR.", quote: "office rent is 300 EUR" };
     const pages: Array<[Page, Page]> = [
       [{ ...rent, title: "North office" }, { ...rent, title: "South office" }], [{ ...rent, title: "North office" }, { ...rent, title: "North office notes" }], [{ ...rent, title: "North office and South office" }, { ...rent, title: "North office and South office notes" }],
       [{ title: "Acme" }, { title: "Globex" }], [{ title: "North office 2025" }, { title: "North office notes 2026" }], [{}, { title: "North office of Globex" }],
+      [{ title: "North office, 100 MB plan" }, { title: "North office, 100 Mb plan notes" }], [{ title: "North office +5" }, { title: "North office -5 notes" }],
     ];
     expect(pages.map(([a, b]) => seconded(a, b))).toEqual(pages.map(() => ""));
   });

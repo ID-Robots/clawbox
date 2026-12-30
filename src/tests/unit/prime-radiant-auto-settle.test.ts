@@ -516,13 +516,16 @@ describe("the proof", () => {
 
   it("two values stay open on two versions of one document, by their titles, by their files' names or by the original both name", () => {
     const pairs = CLEAR.filter((p) => p.label === "older-value" || p.label === "own-source");
-    const versions: Pages[] = [["Rent register draft", "Rent register final"], ["Rent register", "Rent register copy"], ["Rent register", "Rent register"], ["Rent register v1", "Rent register v2"], ["Rent register pdf", "Rent register docx"], ["North office and South office draft", "North office and South office signed"]];
+    const versions: Pages[] = [["Rent register draft", "Rent register final"], ["Rent register", "Rent register copy"], ["Rent register", "Rent register"], ["Rent register v1", "Rent register v2"], ["Rent register pdf", "Rent register docx"], ["North office and South office draft", "North office and South office signed"], ["Rent register 2023", "Rent register 2025"], ["Rent register", "Rent register 2026-05-01"], ["2023", "2025"]];
     expect(versions.flatMap((titles) => pairs.filter((p) => proofFor(p, titles)).map((p) => p.name))).toEqual([]);
     const files: Pages[] = [["docs/rents draft.pdf", "docs/rents final.pdf"], ["docs/rents version 001.pdf", "docs/rents version 002.pdf"], ["docs/rents.pdf", "old/Rents - Copy (2).docx"], ["docs/rents 2024.pdf", "docs/rents 2026.pdf"], ["docs/rents.pdf", "docs/rents.pdf"]];
     const from = (pair: SetPair, [a, b]: Pages) => withSide(withSide(pair, "a", { source: a }), "b", { source: b });
     expect(files.flatMap((paths) => pairs.filter((p) => proofFor(from(p, paths))).map((p) => p.name))).toEqual([]);
     const revision = { version_of: "concepts/no-longer-there.md" };
     expect(pairs.filter((p) => proofFor(withSide(withSide(p, "a", { page: { ...p.a.page, ...revision } }), "b", { page: { ...p.b.page, ...revision } }))).map((p) => p.name)).toEqual([]);
+    // By a document both name, though only one of them quotes it.
+    const named = (p: SetPair) => ({ ...p.a.claim, evidence: [{ kind: "source", path: "docs/left.pdf", note: p.a.quote! }, { kind: "source", path: "docs/rents.pdf" }] });
+    expect(pairs.filter((p) => proofFor(withSide(from(p, ["docs/left.pdf", "docs/rents.pdf"]), "a", { claim: named(p) }))).map((p) => p.name)).toEqual([]);
     // By a third page alone, which has the second file as a version of the first page or of a fourth.
     const file = (path: string, source: string, extra = {}) => vaultPage(path, pageText({ title: path.slice(9, -3), sources: [source], ...extra }, "A made-up page.\n"));
     const ties = [
@@ -613,6 +616,42 @@ describe("the proof", () => {
   it("reads one figure, currency, rate or day in two notations as the same, and nothing nearer than that", () => {
     expect(SAME_NOTATION.filter(([a, b]) => proofOf(a, b, TWO_PAGES)?.reason !== "same-fact" || proofOf(a, b, TWO_COPIES)?.reason !== "same-document")).toEqual([]);
     expect(NEAR_NOTATION.filter(([a, b]) => proofOf(a, b, TWO_PAGES) || proofOf(a, b, TWO_COPIES))).toEqual([]);
+  });
+
+  it("never takes one unit for another, nor rests on a figure that reads two ways", () => {
+    const disk = (size: string): Pages => [`The disk of the north server is ${size}.`, `The north server disk is ${size}.`];
+    const sizes = ["100 MB", "100 Mb", "100 mb", "5 kW", "5 KW", "5 mW", "5 MW", "105 GB", "10⁵ GB", "100 m2", "100 m²"];
+    expect(sizes.map((x) => proofOf(...disk(x), TWO_PAGES)?.reason)).toEqual(sizes.map(() => "same-fact"));
+    const pairs = sizes.flatMap((x) => sizes.filter((y) => y !== x).map((y): Pages => [disk(x)[0], disk(y)[1]]));
+    expect(pairs.filter(([a, b]) => proofOf(a, b, TWO_PAGES) || proofOf(a, b, TWO_COPIES))).toEqual([]);
+    expect(["1.200 kg", "1,200 GB", "1.200"].map((x) => proofOf(...disk(x), TWO_PAGES))).toEqual([null, null, null]);
+    expect(proofOf(...disk("1,200 EUR"), TWO_PAGES)?.reason).toBe("same-fact");
+  });
+
+  it("never takes an amount for a newer one that may be it rounded, and still settles its neighbours", () => {
+    const rent = (a: string, b: string) => proofOf(`The north office rent is ${a} EUR since 2023.`, `The north office rent is ${b} EUR since 2025.`, TWO_PAGES);
+    const rounded = [["340", "335"], ["340", "344"], ["400", "350"], ["1200", "1150"], ["2000", "1500"], ["300", "250"], ["2.5", "2.45"], ["3", "2.5"], ["340", "335.50"]];
+    expect(rounded.flatMap(([a, b]) => [[a, b], [b, a]]).filter(([a, b]) => rent(a, b))).toEqual([]);
+    const two = [["340", "345"], ["340", "334"], ["400", "450"], ["1200", "1250"], ["1200", "1149"], ["2.5", "2.4"], ["341", "342"]];
+    expect(two.flatMap(([a, b]) => [[a, b], [b, a]]).filter(([a, b]) => rent(a, b)?.reason !== "older-value")).toEqual([]);
+  });
+
+  it("never takes the 1st of January from a year, nor one unreadable sign for another", () => {
+    const rent = (value: string, words: string, valid_from: string): SetSide => ({ text: `The north office rent is ${value} EUR.`, quote: `north office rent is ${value} EUR since ${words}`, claim: { valid_from } });
+    const of = (older: string, newer: string) => proofFor({ a: rent("300", older, "2024-01-01"), b: rent("350", newer, "2026-01-01") });
+    expect(of("1 January 2024", "1 January 2026")).toMatchObject({ reason: "older-value", target: 0 });
+    expect([of("2024", "2026"), of("1 January 2024", "2026"), of("January 2024", "January 2026")]).toEqual([null, null, null]);
+    expect(proofOf("The north disk size is 20 \uf0b0.", "The size of the north disk is 20 \uf0b1.", TWO_PAGES)).toBeNull();
+  });
+
+  it("proves a claim as its page writes it now, not as an old item has it", () => {
+    const [now, then] = ["The north server disk is 100 Mb.", "The north server disk is 100 MB."];
+    const quote = "north server disk is 100 MB";
+    const pages = [pageWith("a", TWO_PAGES[0], { text: now, quote }), pageWith("b", TWO_PAGES[1], { text: then, quote })];
+    const candidates = SIDES.map((side) => ({ text: then, page: sidePath(0, side), claimId: sideClaim(0, side, { text: then, quote }).id, evidence: [] }));
+    const item = { kind: "contradiction" as const, candidates, createdAt: "2026-05-01T00:00:00.000Z", evidence: [], resolution: null };
+    expect(settleProof(item, settleContext({ pages }, NOW))).toBeNull();
+    expect(settleProof(item, settleContext({ pages: [pageWith("a", TWO_PAGES[0], { text: then, quote }), pages[1]] }, NOW))?.reason).toBe("same-fact");
   });
 
   it("reads one verdict a pair from a closed list; a pair answered twice differently has none", () => {
