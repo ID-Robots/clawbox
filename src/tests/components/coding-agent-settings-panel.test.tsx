@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import { openAdvanced, openFolds } from "@/tests/helpers/open-folds";
 import { translations } from "@/lib/translations";
+import { CODING_SKILL_KEYS, CODING_SKILLS } from "@/lib/coding-skills";
 import CodingAgentFolderPicker from "@/components/CodingAgentFolderPicker";
 import CodingAgentSettingsPanel from "@/components/CodingAgentSettingsPanel";
 import { CODING_AGENT_CHANGED_EVENT } from "@/lib/ui-events";
@@ -895,8 +896,8 @@ describe("bundled skills (TASK-3465)", () => {
   const ID = "verification-before-completion";
   const NAME = translations.en["codingAgent.skills.verificationBeforeCompletion.name"];
   /** The panel's own stub, plus the box preference that switches the experiment on. */
-  function stubWithFlag(on: boolean) {
-    stubFetch({ enabled: true, readiness: READY, skills: { [ID]: false } });
+  function stubWithFlag(on: boolean, skills: Record<string, boolean> = { [ID]: false }) {
+    stubFetch({ enabled: true, readiness: READY, skills });
     const panel = globalThis.fetch;
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => (
       String(input) === "/setup-api/preferences?keys=ui_coding_skills" ? Response.json({ ui_coding_skills: on }) : panel(input, init)
@@ -922,6 +923,17 @@ describe("bundled skills (TASK-3465)", () => {
     fireEvent.click(toggle);
     await waitFor(() => expect(posts).toEqual([{ url: "/setup-api/coding-agent/enable", body: { skills: { [ID]: true } } }]));
     await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+  });
+
+  it("are all listed by name with their one line, every switch off", async () => {
+    stubWithFlag(true, Object.fromEntries(CODING_SKILLS.map((id) => [id, false])));
+    await openPanel();
+    const section = within(await screen.findByTestId("coding-agent-skills"));
+    expect(section.getAllByRole("switch")).toHaveLength(CODING_SKILLS.length);
+    for (const { name, about } of Object.values(CODING_SKILL_KEYS)) {
+      expect(section.getByRole("switch", { name: translations.en[name] })).toHaveAttribute("aria-checked", "false");
+      expect(section.getByText(translations.en[about])).toBeInTheDocument();
+    }
   });
 });
 
