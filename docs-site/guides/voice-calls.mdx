@@ -1,0 +1,56 @@
+---
+title: "Voice Calls"
+icon: "phone"
+summary: "Call your assistant from the chat, start a call by voice, and choose when it may call you."
+---
+
+Press the call button beside the microphone in the chat and talk. The assistant answers out loud and
+can work on the box during the call. Everyone who signs in to your ClawBox can call, each in their
+own chat. On an organisation box, staff cannot call.
+
+## What a call needs
+
+- **A page where the browser allows the microphone**: the box's Remote Access address (https), or the
+  box's own screen with a USB microphone. On `http://clawbox.local` there is no call button.
+- **A way to speak and to listen.** **Settings → Voice → Calls** says which kind of call is ready.
+
+| Kind of call | Where | What it needs |
+|---|---|---|
+| **Live call (GPT-Live)** | OpenClaw | A ChatGPT sign-in under **Settings → AI**. You can interrupt it by talking. |
+| **Simple call** | OpenClaw and Hermes | Voice input and spoken replies on the box. A little slower: it listens, thinks, then speaks. |
+
+**Call engine** is **Automatic** until you choose: the live call when it is ready, and the simple one
+otherwise. A third choice, **Live call (ClawBox AI)**, appears only when the ClawBox AI service offers
+live calls to your account.
+
+<Note>
+The box has one ChatGPT sign-in. A live call made by another user of the box runs on it too and uses
+its allowance. What a user asks in a call counts toward their chat limit like a typed message.
+</Note>
+
+## During the call
+
+- On a phone the call fills the screen; on a computer it is a small card you can drag, with the chat
+  beside it. Both have **Mute**, **Minimise** and **End**.
+- In a live call, what the assistant says appears in the chat while it says it.
+- Say "close the call" to hang up. A plain goodbye does not end it.
+- Afterwards a **Call ended** card in the chat has the length and the transcript.
+
+## Start a call by voice
+
+**Settings → Voice → Calls → Wake phrase** is off until you turn it on, in each browser. With it on,
+say "Hey Mycroft" and the call opens. The browser listens by itself while the ClawBox desktop is open
+in it, and nothing it hears is sent anywhere before that. A small sign above the shelf shows that it
+listens, and one click stops it.
+
+Under **Your voice** you can record the phrase ten times and some ordinary talk, so it answers you
+better and other people less. The recordings stay on the ClawBox, and you can delete them.
+
+## Let the assistant call you
+
+**Settings → Voice → Calls → Let the assistant call you** is off until the owner turns it on. You
+choose what it may call about, how many times a day, and the quiet hours. The ClawBox pages you have
+open then ring, with one line that says what it is about and **Answer**, **Later** and **Decline**.
+Your microphone opens only when you press **Answer**. If you do not answer, the message is in the chat.
+
+It does not ring a locked phone.

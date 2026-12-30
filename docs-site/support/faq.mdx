@@ -12,7 +12,7 @@ summary: "Frequently asked questions about ClawBox hardware, software, and subsc
     arrives already set up with the agent you picked (a box that left the factory without one
     asks once during first setup, with your order's choice preselected).
 
-    You are not locked in. **Settings → Harness** re-makes a box you already own as
+    You are not locked in. **Settings → Advanced → Engine and permissions** re-makes a box you already own as
     the other edition — no reflash and no second box. It takes a few minutes, needs an
     internet connection and the **Max** plan, and the same button switches back. See
     [Switching editions](/editions/switching).
@@ -45,20 +45,20 @@ summary: "Frequently asked questions about ClawBox hardware, software, and subsc
     [Prime Radiant](/guides/prime-radiant) turns your documents into a wiki of facts, each
     with where it came from, and checks it every night; adding documents needs the box
     signed in to ClawBox AI, Local AI set up on it, or your own Anthropic account picked under
-    **Model that writes the pages**.
+    **Who writes the pages**.
   </Accordion>
   <Accordion title="Can it work without the internet?">
     Partly. The desktop, the terminal, files, your webapps and a model running on the box
-    all work offline. Once the box's own model is primary or fallback, **Local-only mode** in
-    **Settings → Local AI** routes every request to the box and switches the cloud providers
+    all work offline. Once the box's own model is primary or fallback, **Use only the AI on this box** in
+    **Settings → AI → AI on this box** routes every request to the box and switches the cloud providers
     off. Anything that reaches a cloud provider, a messaging channel or an update obviously
     does not.
   </Accordion>
   <Accordion title="Can it read a message out loud?">
-    Yes — **Settings → Voice → Spoken replies**, which is off until you turn it on, and
+    Yes — **Settings → Voice → Speak its answers**, which is off until you turn it on, and
     **Auto-play every spoken reply** reads out answers to typed questions too. A box
     on the Max plan speaks with the ClawBox AI cloud voice; any box can install a voice of
-    its own from **Settings → Local AI**. You can talk to it as well: hold the chat's
+    its own from **Settings → AI → AI on this box**. You can talk to it as well: hold the chat's
     microphone button, or F8. See [Chat](/guides/chat#voice).
   </Accordion>
   <Accordion title="What's the difference between ClawBox and Workstation?">
@@ -68,7 +68,7 @@ summary: "Frequently asked questions about ClawBox hardware, software, and subsc
     [Workstation page](/hardware/clawbox-workstation).
   </Accordion>
   <Accordion title="Which chat apps does it support?">
-    Telegram, Discord, WhatsApp and email all have guided setup in **Settings → Channels**,
+    Telegram, Discord, WhatsApp and email all have guided setup in **Settings → Chat apps and email**,
     and the web chat is built into the desktop. Advanced users can add other OpenClaw channels manually
     when their installed OpenClaw version and plugins support them. See
     [Messaging Channels](/guides/messaging-channels).

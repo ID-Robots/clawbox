@@ -19,7 +19,7 @@ channel tokens stay as they are.
 
 <Steps>
   <Step title="Open System Update">
-    Open **Settings**, then **System Update**. The **System Update** app in the app list opens
+    Open **Settings**, then **Updates**. The **System Update** app in the app list opens
     the same page of Settings. When a new version is ready, the desktop also shows a card
     **Update available**: click **View update** to get here.
 
@@ -57,11 +57,11 @@ finds one, it tells you once about that version. The check is on by default, on 
 
 <Steps>
   <Step title="Find the card">
-    Open **Settings**, then **System Update**. Below the **ClawBox** and **Agent** rows is the
+    Open **Settings**, then **Updates**. Below the **ClawBox** and **Agent** rows is the
     card **Weekly update check**. It says when the box looks next, for example
     **Next check: Mon, Nov 30, 10:22 AM**.
 
-    <Frame caption="Settings → System Update with the Weekly update check card at the bottom">
+    <Frame caption="Settings → Updates with the Weekly update check card at the bottom">
       <img src="/images/4.4/update-weekly-check.webp" alt="Settings, System Update: 1 update available with an Update everything button, the ClawBox row with an Update ClawBox button, the Agent row, and the Weekly update check card with its switch on, the next check on Monday at 10:22 AM, and the last version it told you about." />
     </Frame>
   </Step>
@@ -76,9 +76,19 @@ Where the box tells you:
 - **In Telegram**, when a Telegram bot is connected and your account is approved for it. You get
   a message with an **Update** button. See [Update from Telegram](#update-from-telegram).
 - **On the ClawBox desktop**, when no Telegram bot is connected, or the Telegram message reached
-  nobody. A notice says which version is available. Click **Open Settings → System Update** on it to go to the update screen.
+  nobody. A notice says which version is available. Click **Open Settings → Updates** on it to go to the update screen.
 
 After it has told you, the card says which version it told you about, and on which day.
+
+## Update Ubuntu
+
+On a ClawBox, **Settings → Updates** also shows how many updates Ubuntu has waiting. Press **Check for
+Ubuntu updates**, then **Install updates**. It can take from a few minutes to an hour: keep the box on.
+The network and the desktop can drop for a moment, and the box says if it needs a restart at the end.
+
+Only packages for the Ubuntu release the box runs are installed. NVIDIA, kernel and boot packages are
+left as they are. An Ubuntu update and a ClawBox update do not run at the same time. A ClawBox
+installed on a PC does not offer this.
 
 ## Update from Telegram
 
@@ -93,7 +103,7 @@ installed until you confirm.
     - Nothing new: the bot answers that ClawBox is up to date.
     - A new version: the bot says which version is ready and which one the box runs now. When
       the release has highlights, it lists up to three of them under **What's new:**. When the
-      box skips releases on the way, for example from 4.4.2 to 4.5.1, the highlights come from
+      box skips releases on the way, for example from 4.5.0 to 4.6.0, the highlights come from
       all of them, newest release first. Next comes "Everything new:" with a link to
       [What's new](/whats-new), then "Tap Update to install it. The box asks you to confirm
       first and is offline for a few minutes while it updates." An **Update** button is under
@@ -119,7 +129,7 @@ installed until you confirm.
       <img src="/images/4.4/update-confirm.webp" alt="A card titled Waiting for your approval: System Update, the line The assistant is asking to do this. Nothing happens until you answer, the reason Update button in Telegram, and two buttons, Deny and Allow once." />
     </Frame>
 
-    If you connected an approvals bot (**Approve from Telegram** in **Settings → Channels →
+    If you connected an approvals bot (**Approve from Telegram** in **Settings → Chat apps and email →
     Email**), the bot's answer tells you to confirm with the button the approvals bot just sent
     you, or on the desktop. The approvals bot asks "Install the ClawBox software update now?"
     with **Update** and **Cancel**. Tap **Update** there, or click **Allow once** on the
@@ -153,7 +163,7 @@ yet and a dialog says:
 
 In Telegram, a tap on **Update** while agents are working asks nothing. The bot answers:
 
-> Agents are working right now (1 active), and the update would stop them mid-task. Tap Update again when they finish, or use Update anyway in Settings → System Update.
+> Agents are working right now (1 active), and the update would stop them mid-task. Tap Update again when they finish, or use Update anyway in Settings → Updates.
 
 On OpenClaw the box counts the Coding Agent's runs and the assistant's own work. On Hermes it
 counts only the Coding Agent's runs, so a chat reply that is being written does not hold the
@@ -237,7 +247,7 @@ shows which, and holds:
   current. Use it if a recovery step told you to, or if the assistant or services misbehave after
   an update.
 
-On `main` an update is offered by its release name (`v4.5.1`); on any other branch it is named by
+On `main` an update is offered by its release name (`v4.6.0`); on any other branch it is named by
 its commit.
 
 <Warning>
@@ -292,7 +302,7 @@ run through Bun (`bun run /home/clawbox/clawbox/mcp/clawbox-cli.ts update`), but
 does is run `install.sh` again with `sudo`, so calling the installer directly is the same
 and works in a non-interactive SSH session too.
 
-On a [Hermes](/editions/hermes) box, update from **Settings → System Update**: the CLI refuses,
+On a [Hermes](/editions/hermes) box, update from **Settings → Updates**: the CLI refuses,
 because running the OpenClaw-edition installer path by hand is not how a Hermes box updates.
 </Note>
 

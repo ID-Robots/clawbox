@@ -12,7 +12,7 @@ Commands marked **over SSH** are typed after connecting with `ssh clawbox@YOUR_B
 system password from setup). The Terminal app on the desktop runs the same commands, as long as
 the desktop still loads.
 
-<Frame caption="Settings → System → Device, the first place to look when the box is behaving oddly">
+<Frame caption="Settings → Health, the first place to look when the box is behaving oddly">
   <img src="/images/4.0/settings-system.png" alt="The System settings panel: device uptime, hostname, operating system, kernel and architecture, with CPU, memory and disk meters below." />
 </Frame>
 
@@ -340,7 +340,7 @@ cat /etc/clawbox/edition.env        # CLAWBOX_EDITION=openclaw | hermes | dual
     it is done.
 
     **Fix:** free the disk space it names ([The disk is full](#the-disk-is-full)), then run the
-    update again from **Settings → System Update**. If it says the data was written by a newer
+    update again from **Settings → Updates**. If it says the data was written by a newer
     OpenClaw than the one installed, update ClawBox — don't switch to an older branch.
   </Accordion>
   <Accordion title="OpenClaw: 'OpenClaw could not start over an agent database'">
@@ -348,8 +348,7 @@ cat /etc/clawbox/edition.env        # CLAWBOX_EDITION=openclaw | hermes | dual
     ClawBox runs OpenClaw's own repair, and if that does not help, puts back the database's copy
     from before the last update. The app says which it did; anything set aside is kept.
 
-    **Fix:** if it says ClawBox stopped trying, run the update again from **Settings → System
-    Update**, or contact support. Nothing was deleted. Chat channels such as Telegram stay paused
+    **Fix:** if it says ClawBox stopped trying, run the update again from **Settings → Updates**, or contact support. Nothing was deleted. Chat channels such as Telegram stay paused
     until the gateway has run cleanly for a few minutes; if they are still off after a quarter of an
     hour, restart the box.
   </Accordion>
@@ -359,7 +358,7 @@ cat /etc/clawbox/edition.env        # CLAWBOX_EDITION=openclaw | hermes | dual
     `clawbox-gateway` on a Hermes box. See [Hermes Edition](/editions/hermes).
   </Accordion>
   <Accordion title="Hermes: `clawbox-cli.ts update` refuses">
-    **That is by design.** Update a Hermes box from **Settings → System Update**.
+    **That is by design.** Update a Hermes box from **Settings → Updates**.
   </Accordion>
   <Accordion title="Hermes: a plugin you installed does not reach the chat">
     **Cause:** Hermes loads plugins only when it starts. ClawBox restarts Hermes when the plugin set
@@ -373,16 +372,16 @@ cat /etc/clawbox/edition.env        # CLAWBOX_EDITION=openclaw | hermes | dual
     does not, update the box. A **new session** you started yourself is meant to start fresh.
   </Accordion>
   <Accordion title="Switching the edition failed or would not start">
-    **Settings → Harness** names the reason it refused: no Max plan, offline, not enough disk (about
+    **Settings → Advanced → Engine and permissions** names the reason it refused: no Max plan, offline, not enough disk (about
     3 GB) or memory, a coding run still working, or an update or another switch already running. Fix
     that and try again. If the connection dropped mid-switch, close the dialog and reopen **Settings →
-    Harness** — the switch carries on by itself. If the box comes back still reporting its old
+    Advanced → Engine and permissions** — the switch carries on by itself. If the box comes back still reporting its old
     edition, stop and [contact support](mailto:yanko@idrobots.com) rather than switching again. See
     [Switching Editions](/editions/switching).
   </Accordion>
   <Accordion title="Dual box: the backup or the chat shows the other agent's data">
     A dual box serves and backs up the agent it is switched to. Check which one is active in
-    **Settings → Harness** before you look for chats or memory.
+    **Settings → Advanced → Engine and permissions** before you look for chats or memory.
   </Accordion>
 </AccordionGroup>
 
@@ -392,14 +391,14 @@ cat /etc/clawbox/edition.env        # CLAWBOX_EDITION=openclaw | hermes | dual
   <Accordion title="'This box has no working sign-in for the provider this chat is set to'">
     **Cause:** the key or sign-in for that provider is gone — signed out, expired, or never saved.
 
-    **Fix:** open **Settings → Providers** and connect that provider again, or pick another model
+    **Fix:** open **Settings → AI** and connect that provider again, or pick another model
     in the chat header. Then send the message again. A Claude sign-in that needs renewing is marked
     on the Providers strip.
   </Accordion>
   <Accordion title="ClawBox AI: the sign-in failed, or setup sits on 'Warming up'">
     **Cause:** the box's ClawBox AI sign-in was revoked or replaced.
 
-    **Fix:** use the sign-in button the chat shows under the failed turn, or **Settings → Providers →
+    **Fix:** use the sign-in button the chat shows under the failed turn, or **Settings → AI →
     ClawBox AI**, and sign in again with the device code. Saving ClawBox AI clears a revoked sign-in
     by itself; a save the box has not answered within 90 seconds stops and says so — try once more.
     See [ClawBox AI](/guides/clawbox-ai#when-the-sign-in-stops-working).
@@ -409,28 +408,28 @@ cat /etc/clawbox/edition.env        # CLAWBOX_EDITION=openclaw | hermes | dual
     message says which one and when it frees up.
 
     **Fix:** wait for the time it names, top up credits, add an extra-usage pack (weekly
-    allowance), or upgrade the plan — all from the usage card in **Settings → Providers**. See
+    allowance), or upgrade the plan — all from the usage card in **Settings → AI**. See
     [Subscriptions](/guides/subscriptions#usage-allowances-and-credits).
   </Accordion>
   <Accordion title="Claude: 'hit your limit', or an account marked 'Needs re-authentication'">
     With several Anthropic accounts the box moves to the next one by itself; with one, work waits
-    until the reset. An account marked **Needs re-authentication** was refused by Anthropic —
-    press **Re-authenticate** on its row. See [Multiple Anthropic Accounts](/guides/anthropic-accounts).
+    until the reset. An account marked **Sign in again** was refused by Anthropic —
+    press **Sign in again** on its row. See [Multiple Anthropic Accounts](/guides/anthropic-accounts).
   </Accordion>
   <Accordion title="'Incorrect API key … sk-proj-…' after switching OpenAI to the ChatGPT subscription">
     Cause: OpenAI has two separate lanes with different credentials, and after a switch an old dead API key can keep being used — recurring `401` on every reply, returning after each restart. (Full explanation: [AI Providers](/technical/ai-providers).)
 
-    **Fix:** open **Settings → Providers**, choose **OpenAI GPT** → **Subscription** and complete
+    **Fix:** open **Settings → AI**, choose **OpenAI GPT** → **Subscription** and complete
     the sign-in again, then reboot once and confirm it still works after the restart. The box also
     [self-heals this on boot](/technical/ai-providers#self-healing-on-boot-beta-channel); if the
     manual fix doesn't stick, contact support.
   </Accordion>
   <Accordion title="Replies stopped after changing provider or plan">
-    Re-save the provider in **Settings → Providers** (this rewrites the full provider config). Check quota and billing on the provider's own dashboard — an exhausted key returns errors that look like auth failures. When the box cannot read its own settings for a moment, the plan shows as unknown rather than Free; it corrects itself on the next read.
+    Re-save the provider in **Settings → AI** (this rewrites the full provider config). Check quota and billing on the provider's own dashboard — an exhausted key returns errors that look like auth failures. When the box cannot read its own settings for a moment, the plan shows as unknown rather than Free; it corrects itself on the next read.
   </Accordion>
   <Accordion title="The on-device model or Ollama does not answer">
     Local models share the box's memory, and the on-device model sleeps between requests, so the
-    first message after a quiet period is slow. Check **Settings → Local AI**: the row says what the
+    first message after a quiet period is slow. Check **Settings → AI → AI on this box**: the row says what the
     model is doing. Over SSH: `systemctl status ollama --no-pager` and, for Ollama,
     `sudo systemctl restart ollama`.
   </Accordion>
@@ -445,14 +444,14 @@ cat /etc/clawbox/edition.env        # CLAWBOX_EDITION=openclaw | hermes | dual
     never left with neither.
 
     **Fix:** join **`ClawBox-Setup`** from a phone or laptop, open `http://clawbox.local`,
-    sign in, and pick your network in **Settings → Network**. Plugging in
+    sign in, and pick your network in **Settings → Internet**. Plugging in
     Ethernet also brings it back online at once.
   </Accordion>
   <Accordion title="Wi-Fi will not connect">
     **Cause:** almost always the password; sometimes a 5 GHz-only or hidden network the box cannot
     see.
 
-    **Fix on screen:** **Settings → Network**, choose the network again and retype the password —
+    **Fix on screen:** **Settings → Internet**, choose the network again and retype the password —
     the page says when authentication fails. Remember the box has one radio: connecting it to Wi-Fi
     stops the hotspot.
 
@@ -470,7 +469,7 @@ cat /etc/clawbox/edition.env        # CLAWBOX_EDITION=openclaw | hermes | dual
     [Networking](/technical/networking#why-clawboxlocal-sometimes-fails--and-what-to-do).
   </Accordion>
   <Accordion title="The hotspot will not come back, or will not go away">
-    **Settings → Network → Hotspot** switches it on and off; a hotspot you switched off stays off,
+    **Settings → Internet → The box's own Wi‑Fi** switches it on and off; a hotspot you switched off stays off,
     also when Ethernet is unplugged before setup has finished. The box has one Wi-Fi radio, so the
     hotspot and a Wi-Fi connection cannot run at the same time — Ethernet can.
   </Accordion>
@@ -478,12 +477,12 @@ cat /etc/clawbox/edition.env        # CLAWBOX_EDITION=openclaw | hermes | dual
 
 ## Remote access
 
-Remote access is **Settings → Remote Control**. It needs the box signed in to ClawBox AI, and
+Remote access is **Settings → From anywhere**. It needs the box signed in to ClawBox AI, and
 **Remote Desktop** is part of the Pro and Max plans.
 
 <AccordionGroup>
   <Accordion title="'Cloudflare Tunnel not installed'">
-    Press **Install Cloudflare Tunnel** (it takes a few minutes). On a ClawBox installed on your own
+    Press **Install it** (it takes a few minutes). On a ClawBox installed on your own
     x64 machine a download that stalls gives up within minutes with a warning, and the button can
     try again. Over SSH:
 
@@ -492,7 +491,7 @@ Remote access is **Settings → Remote Control**. It needs the box signed in to 
     ```
   </Accordion>
   <Accordion title="'Tunnel failed to start', or 'Remote access is off'">
-    Press **Start Remote Access** or **Retry**. If it fails again, read the tunnel's log over SSH:
+    Press **Turn on** or **Retry**. If it fails again, read the tunnel's log over SSH:
 
     ```bash
     systemctl status clawbox-tunnel --no-pager | head -12
@@ -500,9 +499,9 @@ Remote access is **Settings → Remote Control**. It needs the box signed in to 
     cat /home/clawbox/clawbox/data/cloudflared/tunnel.mode     # named or quick
     ```
 
-    A box with a **Permanent address** (`<name>.clawbox.tech`) keeps it across restarts; when its
+    A box with a **Its address** (`<name>.clawbox.tech`) keeps it across restarts; when its
     credential is refused, the box falls back to a temporary quick-tunnel address, and
-    `tunnel.mode` says so. **Regenerate Tunnel URL** gets a new temporary address.
+    `tunnel.mode` says so. **Get a new address** gets a new temporary address.
   </Accordion>
   <Accordion title="The remote address answers 'not found'">
     Update the box: 4.3 fixed remote access answering every request with "not found" when the box's
@@ -510,7 +509,7 @@ Remote access is **Settings → Remote Control**. It needs the box signed in to 
   </Accordion>
   <Accordion title="Remote access is off after a restore">
     Restoring a ClawKeep backup turns remote access back on and keeps it on after a reboot. If it is
-    off anyway, press **Start Remote Access** once.
+    off anyway, press **Turn on** once.
   </Accordion>
   <Accordion title="A public link to an app stopped working">
     A public link's address changes when the box restarts, and a disabled or expired link tells
@@ -542,7 +541,7 @@ say why a backup did not run.
   </Accordion>
   <Accordion title="A backup sits on 'Uploading'">
     A refused upload is reported on the dashboard. If the dashboard still shows a run that is clearly
-    over, use **Looks stuck? Reset**, then **Back up now**.
+    over, use **Nothing is moving?**, then **Back up now**.
   </Accordion>
   <Accordion title="'A database in your assistant's data is damaged'">
     The backup stopped rather than save damaged data; earlier backups are untouched. Contact support
@@ -566,14 +565,14 @@ say why a backup did not run.
 
 ## Telegram and other channels
 
-Start with the channel's own card in **Settings → Channels** — it names the state.
+Start with the channel's own card in **Settings → Chat apps and email** — it names the state.
 
 <AccordionGroup>
   <Accordion title="Telegram says 'Set up, but not receiving'">
     **Cause:** the bot is configured but not getting messages — usually Telegram rejected its token
     (revoked in BotFather, or a second box polling the same bot).
 
-    **Fix:** in BotFather, create a new token (`/token`), paste it in **Settings → Channels →
+    **Fix:** in BotFather, create a new token (`/token`), paste it in **Settings → Chat apps and email →
     Telegram**, and make sure no other device uses the same bot.
   </Accordion>
   <Accordion title="The bot doesn't answer a new person">
@@ -606,16 +605,16 @@ See [Messaging Channels](/guides/messaging-channels) for setting each channel up
 ## The disk is full
 
 **Symptoms:** an update stops with *not enough free disk*, a backup or an edition switch is
-refused, Local AI installs wait, or the disk meter in **Settings → System → Device** is near full.
+refused, Local AI installs wait, or the disk meter in **Settings → Health** is near full.
 
 <Steps>
   <Step title="Free space from the screen">
-    - **Settings → Local AI** — **Uninstall** models you do not use (the Kokoro voice, a Whisper
+    - **Settings → AI → AI on this box** — **Uninstall** models you do not use (the Kokoro voice, a Whisper
       size). The memory-search model is managed in Memory Shard's settings.
     - **Coding Agent → Settings → Advanced → Old run folders** — **Show what would be cleaned up**,
       then **Clean now**. Your own projects and anything with unsaved work are never touched.
     - **Files** — delete large downloads, videos and old exports you no longer need.
-    - On OpenClaw, **Settings → System → Device → Agent databases → Run now** compacts the
+    - On OpenClaw, **Settings → Advanced → Power and storage → The assistant's records → Run now** compacts the
       assistant's databases when they hold space they no longer use.
   </Step>
   <Step title="Find what is using it (over SSH)">

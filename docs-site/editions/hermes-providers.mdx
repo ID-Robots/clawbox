@@ -14,7 +14,7 @@ You reach it in two places, and they are the same panel:
 - during first-boot setup, at the **AI provider** step — which opens on
   **ClawBox AI**, with **Show more providers...** for the rest and
   **Skip — I'll use only local AI** at the bottom;
-- afterwards, in **Settings → Providers**, headed **AI Providers**.
+- afterwards, in **Settings → AI**, headed **AI Providers**.
 
 Every connection — a device code, a sign-in, an API key, a save — runs behind a
 progress overlay that stays up until the box has actually applied it, so
@@ -110,7 +110,7 @@ has never heard of.
 
 ## Signing out of a provider
 
-Each connected provider in **Settings → Providers** has a **Sign out** button on its row;
+Each connected provider in **Settings → AI** has a **Sign out** button on its row;
 tap it, then **Tap again** to confirm. The box removes that provider's key or sign-in from
 Hermes' credential pool and configuration, restarts Hermes, and checks with Hermes that it
 is gone. The default provider cannot be signed out — make another provider the default
@@ -123,7 +123,7 @@ something that cannot answer.
 ## The on-device model
 
 A Hermes ClawBox can also run a model locally, with nothing leaving the box. It
-is configured separately, in **Settings → [Local AI](/guides/local-ai)**, because
+is configured separately, in **Settings → AI → [AI on this box](/guides/local-ai)**, because
 it works the same way on both editions.
 
 - It appears in the provider and chat pickers as **Gemma 4 (on-device)**.
@@ -170,5 +170,5 @@ default. Two details worth knowing:
 
 ## Changing provider later
 
-Any time, from **Settings → Providers**. Nothing needs restarting and no
+Any time, from **Settings → AI**. Nothing needs restarting and no
 re-setup is involved; the next message uses the new provider.
