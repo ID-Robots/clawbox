@@ -212,7 +212,7 @@ bun run test:e2e         # end-to-end tests (Playwright)
 bun run check:mcp-tools  # the MCP tools match mcp/README.md
 ```
 
-**How it fits together.** `install.sh` prepares the device. A Next.js web OS serves the setup wizard and the desktop on port 80 and passes chat, terminal and remote desktop through to services on the box. The agent works the device through more than 150 MCP tools. A firewall closes everything else to the network. The details are in [Architecture](https://docs.clawbox.com/technical/architecture) and [Networking](https://docs.clawbox.com/technical/networking).
+**How it fits together.** `install.sh` prepares the device. A Next.js web OS serves the setup wizard and the desktop on port 80 and passes chat, terminal and remote desktop through to services on the box. The agent works the device through more than 150 MCP tools. On a ClawBox, a firewall limits what your network can reach. The details are in [Architecture](https://docs.clawbox.com/technical/architecture) and [Networking](https://docs.clawbox.com/technical/networking).
 
 **Built with** Next.js 16, React 19, Tailwind CSS 4, TypeScript 5, Node.js 24 in production, Bun for tooling, llama.cpp and Ollama for local models.
 
