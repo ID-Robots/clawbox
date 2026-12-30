@@ -9,7 +9,7 @@ import path from "node:path";
 // does, with stand-ins for the two Hermes modules it asks (the session's
 // ContextVars and the profile home).
 
-vi.setConfig({ testTimeout: 30_000 });
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 const PLUGINS_ROOT = path.resolve(__dirname, "../../../scripts/hermes-plugins");
 const hasPython3 = spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0;
