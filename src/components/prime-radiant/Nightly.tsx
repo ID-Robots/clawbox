@@ -14,6 +14,19 @@ interface NightlyAnswer {
 
 const TONE: Record<string, Tone | undefined> = { merged: "good", held: "warn", failed: "bad", interrupted: "warn", running: "busy" };
 
+/** What a night came to, in five numbers; null for a night from before they were counted, or one that stopped before it could. */
+function countsOf(run: RunRecord): Array<[name: string, n: number]> | null {
+  const s = run.summary as { mergedPages?: unknown; putBack?: unknown; settled?: { settled?: unknown }; assistant?: { sent?: unknown }; people?: { waiting?: unknown } | null } | null;
+  const counts: Array<[string, unknown]> = [
+    ["merged", s?.mergedPages],
+    ["putBack", Array.isArray(s?.putBack) ? s.putBack.length : undefined],
+    ["settled", s?.settled?.settled],
+    ["assistant", s?.assistant?.sent],
+    ["people", s?.people?.waiting],
+  ];
+  return counts.every((c): c is [string, number] => typeof c[1] === "number") ? counts : null;
+}
+
 /** The nightly pass, rows of the "every night" plate: do it now, the night that waits for the owner, and the nights before. */
 export default function Nightly({ revision, onChanged }: { revision: number; onChanged: () => void }) {
   const { t, locale } = useT();
@@ -83,6 +96,7 @@ export default function Nightly({ revision, onChanged }: { revision: number; onC
   const row = (run: RunRecord) => {
     const held = run.status === "held" && !!run.branch;
     const reasons = Array.isArray((run.summary as { held?: unknown } | null)?.held) ? (run.summary as { held: string[] }).held : [];
+    const counts = countsOf(run);
     return (
       <div key={run.id} className="k-pad pr-night" data-testid="prime-radiant-nightly-run-row" data-status={run.status}>
         <div className="k-split">
@@ -100,6 +114,11 @@ export default function Nightly({ revision, onChanged }: { revision: number; onC
             </Button>
           )}
         </div>
+        {counts && (
+          <ul className="k-small pr-bits" data-testid="prime-radiant-nightly-counts">
+            {counts.map(([name, n]) => <li key={name}>{t(`primeRadiant.nightly.count.${name}`, { n })}</li>)}
+          </ul>
+        )}
         {held && <p className="k-small">{t("primeRadiant.nightly.heldHelp")}</p>}
       </div>
     );

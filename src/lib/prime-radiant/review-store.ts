@@ -81,8 +81,10 @@ export interface ReviewResolution {
   by: string;
   /** `assistant` when the assistant settled it on the owner's word (`by: owner`). */
   via?: string;
-  /** Why it was settled: a pass's reason, or the one the person gave. */
+  /** Why it was settled: a pass's reason, or the one the person (or the assistant) gave. */
   note?: string;
+  /** What the assistant's own answer rests on, in its words (assistant-batch.ts). */
+  source?: string;
   /** Claims removed from their page (deleted, or folded into a same-worded claim): the item asks about nothing now. */
   removed?: string[];
   /** Why the night settled it by itself, with the proof in the sources (auto-settle.ts); `commit` is the one that undoes it. */
@@ -91,6 +93,15 @@ export interface ReviewResolution {
 
 /** The evidence line of an item whose settling a person undid: the night never settles it by itself again. */
 export const SETTLE_UNDONE = "settle-undone";
+
+/** What the assistant answered to an item the night put to it. */
+export interface AssistantAnswer {
+  answer: "settled" | "cannot";
+  reason: string;
+  /** Required for `settled`. */
+  source?: string;
+  at: string;
+}
 
 export interface ReviewItem {
   id: string;
@@ -104,6 +115,12 @@ export interface ReviewItem {
   resolvedAt: string | null;
   resolution: ReviewResolution | null;
   runId: string | null;
+  /** When the night put it to the box's assistant; null while it never did. */
+  sentAt: string | null;
+  /** What came back from the assistant. */
+  assistant: AssistantAnswer | null;
+  /** Since when only a person can answer it: a side a person verified, or the assistant's `cannot`. */
+  peopleAt: string | null;
 }
 
 export interface NewReviewItem {
@@ -216,6 +233,9 @@ interface Row {
   resolved_at: string | null;
   resolution: string | null;
   run_id: string | null;
+  sent_at: string | null;
+  came_back: string | null;
+  people_at: string | null;
 }
 
 function parseJson<T>(text: string | null, fallback: T): T {
@@ -240,10 +260,13 @@ function fromRow(r: Row): ReviewItem {
     resolvedAt: r.resolved_at,
     resolution: parseJson<ReviewResolution | null>(r.resolution, null),
     runId: r.run_id,
+    sentAt: r.sent_at,
+    assistant: parseJson<AssistantAnswer | null>(r.came_back, null),
+    peopleAt: r.people_at,
   };
 }
 
-const COLUMNS = "id, kind, claim_id, pages, candidates, evidence, status, created_at, resolved_at, resolution, run_id";
+const COLUMNS = "id, kind, claim_id, pages, candidates, evidence, status, created_at, resolved_at, resolution, run_id, sent_at, came_back, people_at";
 
 /** The longest dedupe key stored as it is. */
 export const MAX_DEDUPE_KEY = 200;
@@ -355,6 +378,9 @@ export function addReviewItem(
       resolvedAt: null,
       resolution: null,
       runId: input.runId ?? null,
+      sentAt: null,
+      assistant: null,
+      peopleAt: null,
     };
     db.prepare(
       `INSERT INTO review_items (id, kind, claim_id, pages, candidates, evidence, status, created_at, dedupe_key, run_id)
@@ -387,6 +413,8 @@ export interface ReviewListFilter {
   status?: ReviewStatus | "all";
   kind?: ReviewKind;
   claimId?: string;
+  /** Only these items. */
+  ids?: readonly string[];
   offset?: number;
   limit?: number;
 }
@@ -418,6 +446,10 @@ export function listReviewItems(vault: string, filter: ReviewListFilter = {}): R
       where.push("claim_id = ?");
       params.push(filter.claimId);
     }
+    if (filter.ids) {
+      where.push(`id IN (${filter.ids.map(() => "?").join(", ")})`);
+      params.push(...filter.ids);
+    }
     const clause = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
     const total = Number((db.prepare(`SELECT COUNT(*) AS n FROM review_items ${clause}`).get(...params) as { n: number }).n);
     const limit = Math.max(1, Math.min(filter.limit ?? 50, MAX_REVIEW_LIST));
@@ -431,6 +463,58 @@ export function listReviewItems(vault: string, filter: ReviewListFilter = {}): R
     }
     return { total, counts, items: rows.map(fromRow) };
   });
+}
+
+/** Every open item, the oldest first. */
+export function openReviewItems(vault: string): ReviewItem[] {
+  if (!stateDbExists(vault)) return [];
+  return withStateDb(vault, (db) => (db.prepare(`SELECT ${COLUMNS} FROM review_items WHERE status = 'open' ORDER BY created_at, id`).all() as unknown as Row[]).map(fromRow));
+}
+
+/** Put to the assistant at `at`. Marked before the turn: its answers may arrive while the turn still runs. */
+export function markSentToAssistant(vault: string, ids: readonly string[], at: string): void {
+  withStateDb(vault, (db) => {
+    const stmt = db.prepare("UPDATE review_items SET sent_at = ? WHERE id = ? AND sent_at IS NULL");
+    runInTransaction(db, () => ids.forEach((id) => stmt.run(at, id)));
+  });
+}
+
+/** The turn at `at` never reached the assistant: what it did not answer was not sent. Answers how many stay sent. */
+export function unmarkSentToAssistant(vault: string, ids: readonly string[], at: string): number {
+  return withStateDb(vault, (db) => {
+    const stmt = db.prepare("UPDATE review_items SET sent_at = NULL WHERE id = ? AND sent_at = ? AND came_back IS NULL");
+    return runInTransaction(db, () => ids.reduce((kept, id) => kept - Number(stmt.run(id, at).changes), ids.length));
+  });
+}
+
+/** When an item last went to the assistant, null when none ever did. */
+export function lastSentToAssistant(vault: string): string | null {
+  if (!stateDbExists(vault)) return null;
+  return withStateDb(vault, (db) => (db.prepare("SELECT MAX(sent_at) AS at FROM review_items").get() as { at: string | null }).at);
+}
+
+/** Keep what the assistant answered; its `cannot` leaves the item open, for people. */
+export function noteAssistantAnswer(vault: string, id: string, answer: AssistantAnswer): void {
+  withStateDb(vault, (db) => db.prepare("UPDATE review_items SET came_back = ? WHERE id = ?").run(JSON.stringify(answer), id));
+  if (answer.answer === "cannot") markForPeople(vault, [id], answer.at);
+}
+
+/** These are for people from `at` on (one already marked keeps its day). */
+export function markForPeople(vault: string, ids: readonly string[], at: string): void {
+  if (ids.length === 0) return;
+  withStateDb(vault, (db) => {
+    const stmt = db.prepare("UPDATE review_items SET people_at = ? WHERE id = ? AND people_at IS NULL");
+    runInTransaction(db, () => ids.forEach((id) => stmt.run(at, id)));
+  });
+}
+
+/** An item the assistant had this long without settling it is for people. */
+export const PEOPLE_AFTER_MS = 2 * 86_400_000;
+
+/** The open items only people can answer now, the oldest first: marked for them, or sent {@link PEOPLE_AFTER_MS} ago. */
+export function itemsForPeople(vault: string, now: Date): ReviewItem[] {
+  const before = new Date(now.getTime() - PEOPLE_AFTER_MS).toISOString();
+  return openReviewItems(vault).filter((item) => item.peopleAt !== null || (item.sentAt !== null && item.sentAt <= before));
 }
 
 /**

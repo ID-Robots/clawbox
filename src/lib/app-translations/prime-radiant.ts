@@ -178,6 +178,13 @@ export const primeRadiantWords = words({
   // The map
   "primeRadiant.map.unread": ["The map did not open", "Картата не се отвори"],
   "primeRadiant.map.legendHelp": ["Press a colour to hide its pages, press again to show them.", "Натиснете цвят, за да скриете страниците му, и пак, за да ги покажете."],
+
+  // What a night came to
+  "primeRadiant.nightly.count.merged": ["Merged: {n}", "Приети: {n}"],
+  "primeRadiant.nightly.count.putBack": ["Put back: {n}", "Върнати: {n}"],
+  "primeRadiant.nightly.count.settled": ["Settled alone: {n}", "Решени без човек: {n}"],
+  "primeRadiant.nightly.count.assistant": ["Sent to the assistant: {n}", "Дадени на асистента: {n}"],
+  "primeRadiant.nightly.count.people": ["Waiting for people: {n}", "Чакат човек: {n}"],
 }, {
   // The app's own words: "confirmed" for what a person vouches for, "test
   // questions" for the known answers, "tidy-up" for the work of the night.
@@ -311,9 +318,9 @@ export const primeRadiantWords = words({
   "primeRadiant.questions.openReview": ["Settle it", "Реши го"],
   "primeRadiant.questions.checks": ["How the questions are asked", "Как се задават въпросите"],
   "primeRadiant.questions.perOwner": ["Questions a day for one person, at most", "Най-много въпроси на ден за един човек"],
-  "primeRadiant.questions.sendLabel": ["The assistant may ask them in the chat", "Асистентът може да ги задава в чата"],
-  "primeRadiant.questions.sendOff": ["Off: they are shown here, and the assistant says them only when somebody asks. Nothing is sent by itself.", "Изключено: показват се тук, а асистентът ги казва само ако някой попита. Нищо не се изпраща само."],
-  "primeRadiant.questions.sendOn": ["On: the assistant may bring them up in a chat. It never sends them by the clock.", "Включено: асистентът може да ги спомене в чат. Никога не ги изпраща по часовник."],
+  "primeRadiant.questions.sendLabel": ["The assistant may ask people in the chat", "Асистентът може да пита хората в чата"],
+  "primeRadiant.questions.sendOff": ["Off: they are shown here, and the assistant says them only when somebody asks. Nobody is asked in the chat.", "Изключено: показват се тук, а асистентът ги казва само ако някой попита. Никой не получава въпрос в чата."],
+  "primeRadiant.questions.sendOn": ["On: at most one question a day for each person, inside a chat they already have. No message is sent just to ask.", "Включено: най-много един въпрос на ден за всеки човек, в чат, който той вече води. Не се изпраща съобщение само за въпрос."],
 
   "primeRadiant.ingest.foldersBody": ["Text, PDF, Word and OpenDocument files are read. Programs, logs and temporary files are left out, and a document already in the wiki is not written twice.", "Четат се текстови, PDF, Word и OpenDocument файлове. Програми, дневници и временни файлове се пропускат, а документ, който вече е в уикито, не се пише два пъти."],
   "primeRadiant.ingest.foldersTitle": ["From folders on this box", "От папки на тази кутия"],

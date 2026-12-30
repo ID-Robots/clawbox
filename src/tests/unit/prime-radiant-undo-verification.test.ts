@@ -155,7 +155,7 @@ describe("undo of a verification is refused", () => {
     const resolved = await resolveReviewItem(
       item.id,
       { action: "new", text: "The Sprocket X200 weighs 1.25 kg." },
-      { by: "owner", via: "assistant", author: ASSISTANT_AUTHOR, person: false },
+      { by: "owner", via: "assistant", author: ASSISTANT_AUTHOR, person: true },
     );
     expect(resolved.retired).toEqual([SPEC.id]);
     const sha = resolved.commit!;

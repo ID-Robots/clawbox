@@ -1,0 +1,46 @@
+// One open Prime Radiant question for the person who is chatting, as an
+// OpenClaw plugin.
+//
+// WHAT IT IS FOR. The box's wiki keeps questions only a person can answer.
+// When the owner turned it on (Prime Radiant → Test questions), the page's owner is
+// asked one a day, inside a chat they already have: the question rides along
+// in a turn THEY started, as context for the agent. ClawBox decides whether
+// there is one and for whom (src/lib/prime-radiant/person-question.ts); this
+// plugin only knows which turns may carry it. Nothing is ever sent for a
+// question.
+//
+// HARNESS FIRST. The pinned core's seam for "add context to a turn" is the
+// typed `before_prompt_build` hook (docs/plugins/hooks/prompt-and-session.md),
+// as in clawbox-user-language: `appendSystemContext` is rebuilt with the system
+// prompt on every turn and never lands in the transcript, so the question is
+// never read as the person's words.
+//
+// A non-bundled plugin's `before_prompt_build` needs
+// `plugins.entries.<id>.hooks.allowConversationAccess: true`; gateway-pre-start.sh
+// writes it when it installs this plugin. The handler looks at how the message
+// begins, to leave out the box's own notices, and sends none of it anywhere.
+
+import { askBox, promptContext } from "./person-question.mjs";
+
+/** The plugin id, which must match `openclaw.plugin.json` and the config key. */
+const PLUGIN_ID = "clawbox-prime-radiant-question";
+
+const clawboxPrimeRadiantQuestionPlugin = {
+  id: PLUGIN_ID,
+  name: "ClawBox Prime Radiant question",
+  description: "Gives the agent at most one open Prime Radiant question a day to ask a person in their own desktop chat, when the owner turned that on.",
+  register(api) {
+    // Total: a fault here costs this turn its question, never the turn.
+    api.on("before_prompt_build", async (event, ctx) => {
+      try {
+        return await promptContext(event, ctx, askBox);
+      } catch {
+        return undefined;
+      }
+    });
+  },
+};
+
+// The loader follows only the `default` and `module` export keys, and its one
+// hard requirement is that `register` is a function.
+export default clawboxPrimeRadiantQuestionPlugin;

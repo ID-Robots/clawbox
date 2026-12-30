@@ -1,0 +1,7 @@
+{
+  "id": "clawbox-prime-radiant-question",
+  "name": "ClawBox Prime Radiant question",
+  "description": "Gives the agent at most one open Prime Radiant question a day to ask a person in their own desktop chat, when the owner turned that on.",
+  "activation": { "onStartup": true },
+  "configSchema": { "type": "object", "additionalProperties": false }
+}

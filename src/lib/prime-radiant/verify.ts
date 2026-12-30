@@ -152,6 +152,8 @@ export interface VerifyInput {
    * was — the stamp says who verified, and `checked_by` is not a lie.
    */
   person?: boolean;
+  /** Throws when the vault, as it is under the lock, does not allow this verification: nothing is written then. */
+  allowed?: (snapshot: VaultSnapshot) => void;
   vault?: string;
   now?: Date;
 }
@@ -202,6 +204,7 @@ export async function verifyClaim(input: VerifyInput): Promise<VerifyResult> {
     async (tx) => {
       // Read under the lock: what the commit changes is what is on disk now.
       const snapshot = await tx.snapshot();
+      input.allowed?.(snapshot);
       const valid = snapshot.pages.flatMap((p) => (p.parsed.ok ? [{ path: p.path, frontmatter: p.parsed.frontmatter, body: p.parsed.body }] : []));
       const index = buildClaimIndex(valid, ledger(tx.vault));
       if (index.retired.has(claimId)) throw new VerifyError("retired", `The claim id ${claimId} was retired and cannot be verified again.`);

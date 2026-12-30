@@ -1198,6 +1198,25 @@ describe("PrimeRadiantApp", () => {
     });
   });
 
+  it("says what each night came to in five counts, and nothing of it for a night from before they were counted", async () => {
+    const night = (id: string, status: string, summary: unknown) => ({ id, kind: "nightly", branch: null, status, trigger: "schedule", startedAt: "2026-01-05T03:00:00.000Z", finishedAt: "2026-01-05T03:10:00.000Z", usdEstimate: 0, summary });
+    const putBack = [{ path: "concepts/a.md", reason: "lint", rule: "atomic-too-long" }];
+    nightlyRuns = [
+      night("run-0123456789ab", "merged", { mergedPages: 12, putBack, settled: { settled: 3 }, assistant: { sent: 10 }, people: { waiting: 2 } }),
+      night("run-0123456789ac", "merged", { putBack, settled: { settled: 3 } }),
+      night("run-0123456789ad", "failed", { mergedPages: 0, putBack: [], settled: { settled: 0 }, assistant: { sent: 0 }, people: null }),
+      night("run-0123456789ae", "interrupted", null),
+    ];
+    await mount();
+    await openTab("settings");
+    const rows = await screen.findAllByTestId("prime-radiant-nightly-run-row");
+    expect(rows).toHaveLength(4);
+    expect(within(rows[0]).getAllByRole("listitem", { hidden: true }).map((li) => li.textContent)).toEqual([
+      "Merged: 12", "Put back: 1", "Settled alone: 3", "Sent to the assistant: 10", "Waiting for people: 2",
+    ]);
+    for (const old of rows.slice(1)) expect(within(old).queryByTestId("prime-radiant-nightly-counts")).toBeNull();
+  });
+
   it("says a started nightly pass has started only while it runs, and no longer once it has ended (B9)", async () => {
     await mount();
     await openTab("settings");
@@ -2078,7 +2097,7 @@ describe("PrimeRadiantApp — Questions", () => {
     expect(screen.getByTestId("prime-radiant-daily-language")).toHaveValue("bg");
     const outbound = screen.getByTestId("prime-radiant-daily-outbound");
     expect(outbound).not.toBeChecked();
-    expect(screen.getByTestId("prime-radiant-daily")).toHaveTextContent("Nothing is sent by itself.");
+    expect(screen.getByTestId("prime-radiant-daily")).toHaveTextContent("Nobody is asked in the chat.");
     fireEvent.click(outbound);
     await waitFor(() => expect(calls.find((c) => c.method === "PUT" && c.url.endsWith("/settings"))?.body).toEqual({ verification: { outbound: true } }));
   });
