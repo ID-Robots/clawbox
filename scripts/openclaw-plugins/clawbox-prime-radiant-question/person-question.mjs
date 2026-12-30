@@ -20,8 +20,8 @@ const NAME = "[a-z_][a-z0-9_-]{0,31}";
 const PERSON_CHAT_RE = new RegExp(`^agent:[a-z0-9][a-z0-9_-]{0,63}:(?:main|clawbox-[a-z0-9]{1,24}|clawbox-user-${NAME}|clawbox-utab-[0-9a-f]{12}-${NAME})$`);
 /** What the id of a turn begins with that the desktop sends by itself, its greeting for one (src/lib/chat-scope.ts, DESKTOP_OWN_TURN). */
 const DESKTOP_OWN_TURN = "clawbox-auto-";
-/** A command, or a notice the box itself posts into a chat (coding-agent-notify.ts, coding-team.ts). */
-const NOT_A_PERSON_RE = /^\s*(?:\/|\[(?:Coding run|Coding team|Prime Radiant review)\b)/;
+/** A command, or a notice the box itself posts into a chat (coding-agent-notify.ts, coding-team.ts), on whichever line of a prompt it stands. */
+const NOT_A_PERSON_RE = /^\s*\/|(?:^|\n)\s*\[(?:Coding run|Coding team|Prime Radiant review)\b/;
 
 /**
  * `{ sessionKey, turn }` of a turn a person started in their own desktop chat;
@@ -37,7 +37,8 @@ export function personsTurn(event, ctx) {
   if (ctx.modelProviderId === LOCAL_PROVIDER) return null;
   const sessionKey = typeof ctx.sessionKey === "string" ? ctx.sessionKey.trim().toLowerCase() : "";
   if (!PERSON_CHAT_RE.test(sessionKey)) return null;
-  const message = event?.currentUserMessage;
+  // The core's ordinary turn names no message of its own: there the prompt is what the person wrote.
+  const message = event?.currentUserMessage ?? event?.prompt;
   if (typeof message !== "string" || !message.trim() || NOT_A_PERSON_RE.test(message)) return null;
   if ([event.currentUserMessageId, ctx.runId].some((id) => typeof id === "string" && id.startsWith(DESKTOP_OWN_TURN))) return null;
   // The admitted message's own id: the same when the core builds or tries the

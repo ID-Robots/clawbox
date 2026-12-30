@@ -70,6 +70,17 @@ describe("which turns may carry a question", () => {
     expect(personsTurn({ ...said, currentUserMessage: "hi" }, desktop)).not.toBeNull();
   });
 
+  it("reads the prompt in the core's ordinary turn, which names no message", () => {
+    const ordinary = (prompt: string, extra = {}) => personsTurn({ prompt, messages: [] }, { ...desktop, ...extra });
+    expect(ordinary("What is on for today?")).toEqual({ sessionKey: "agent:main:main", turn: "run-1" });
+    expect(ordinary("[Coding run run-abc] finished: completed.")).toBeNull();
+    expect(ordinary(`Some context first.\n\n${buildBatchMessage(["rev-0123456789ab"])}`)).toBeNull();
+    expect(ordinary("/status")).toBeNull();
+    expect(ordinary("hi", { runId: `${DESKTOP_OWN_TURN}0123` })).toBeNull();
+    // An empty message of the person's own (a picture alone) is not made up from the prompt.
+    expect(personsTurn({ prompt: "older words", currentUserMessage: "" }, desktop)).toBeNull();
+  });
+
   it("names the turn by the message's own id, else by the run's", () => {
     expect(personsTurn({ currentUserMessage: "hi" }, desktop)?.turn).toBe("run-1");
     expect(personsTurn({ currentUserMessage: "hi" }, { ...desktop, runId: undefined })).toBeNull();
