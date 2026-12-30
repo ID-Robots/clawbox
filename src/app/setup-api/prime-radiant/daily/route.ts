@@ -5,8 +5,9 @@
  * at most `perOwner`, phrased in their language: open review items in their
  * domains first, then unverified claims on hubs, metrics and decisions, then
  * pages past their re-check day. Each names the tool its answer goes back
- * through. `outbound` is the owner's switch for the assistant sending them
- * over chat — off by default; nothing is ever sent from here.
+ * through. `outbound` is the owner's switch for asking a page's owner one
+ * question a day in a chat they already have (person-question.ts) — off by
+ * default; nothing is ever sent from here.
  *
  * `?pick=1` with no owner answers for the owner the Questions tab shows
  * first (the first with something waiting, else the first): one read where

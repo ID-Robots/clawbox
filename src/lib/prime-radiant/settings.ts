@@ -97,6 +97,9 @@ export const MAX_SUMMARIES_CAP_USD = 100;
  */
 export const DEFAULT_SETTLE_MAX_ITEMS = 200;
 export const MAX_SETTLE_MAX_ITEMS = 5000;
+/** Open items the night puts to the box's assistant at most (assistant-batch.ts): one small turn. */
+export const DEFAULT_SETTLE_ASSISTANT_ITEMS = 10;
+export const MAX_SETTLE_ASSISTANT_ITEMS = 50;
 export const DEFAULT_SETTLE_CAP_USD = 0.25;
 export const MAX_SETTLE_CAP_USD = 100;
 
@@ -159,6 +162,8 @@ export interface SettleSettings {
   maxItems: number;
   /** Hard ceiling on one night's estimated model spend for settling, USD; 0 settles only what needs no model. */
   capUsd: number;
+  /** Items left open that one night puts to the box's assistant at most; 0 puts none. */
+  assistantItems: number;
 }
 
 export interface DomainSetting {
@@ -183,10 +188,11 @@ export interface VerificationSettings {
   /** Daily questions an owner gets at most. */
   perOwner: number;
   /**
-   * Whether the assistant may SEND an owner their daily questions over chat.
-   * Off by default: until the owner turns it on, the questions are only shown
-   * — in the app, and to the assistant when someone asks for them. Nothing is
-   * ever sent on a timer.
+   * Whether a page's owner may be ASKED in chat (person-question.ts): at most
+   * one yes/no question a day, inside a chat they already have, when they
+   * write there themselves. Off by default: the questions are then only shown
+   * — in the app, and to the assistant when someone asks for them. No message
+   * is ever sent for a question, on a timer or otherwise.
    */
   outbound: boolean;
   /** The language each owner's questions are written in (English when not listed). */
@@ -241,7 +247,7 @@ export function defaultSettings(): PrimeRadiantSettings {
     search: { indexLimitMb: DEFAULT_SEARCH_INDEX_LIMIT_MB },
     structure: { enabled: true, company: "", enrichTop: DEFAULT_STRUCTURE_ENRICH_TOP, modelFallback: DEFAULT_STRUCTURE_MODEL_FALLBACK },
     summaries: { enabled: true, maxPages: DEFAULT_SUMMARIES_MAX_PAGES, capUsd: DEFAULT_SUMMARIES_CAP_USD },
-    settle: { enabled: true, maxItems: DEFAULT_SETTLE_MAX_ITEMS, capUsd: DEFAULT_SETTLE_CAP_USD },
+    settle: { enabled: true, maxItems: DEFAULT_SETTLE_MAX_ITEMS, capUsd: DEFAULT_SETTLE_CAP_USD, assistantItems: DEFAULT_SETTLE_ASSISTANT_ITEMS },
     domains: [],
     golden: { enabled: true, maxQuestions: DEFAULT_GOLDEN_MAX_QUESTIONS },
     verification: { perOwner: DEFAULT_DAILY_PER_OWNER, outbound: false, languages: [] },
@@ -394,6 +400,10 @@ const FIELDS = {
         ? { ok: true, value: v }
         : { ok: false, error: `settle.maxItems must be a whole number from 0 to ${MAX_SETTLE_MAX_ITEMS}.` },
     capUsd: (v: unknown) => readNumber(v, 0, MAX_SETTLE_CAP_USD, "settle.capUsd"),
+    assistantItems: (v: unknown): Read<number> =>
+      typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= MAX_SETTLE_ASSISTANT_ITEMS
+        ? { ok: true, value: v }
+        : { ok: false, error: `settle.assistantItems must be a whole number from 0 to ${MAX_SETTLE_ASSISTANT_ITEMS}.` },
   },
   model: {
     provider: (v: unknown): Read<ModelProvider> =>
@@ -496,7 +506,7 @@ export interface SettingsPatch {
   search?: { indexLimitMb?: unknown } | null;
   structure?: { enabled?: unknown; company?: unknown; enrichTop?: unknown; modelFallback?: unknown } | null;
   summaries?: { enabled?: unknown; maxPages?: unknown; capUsd?: unknown } | null;
-  settle?: { enabled?: unknown; maxItems?: unknown; capUsd?: unknown } | null;
+  settle?: { enabled?: unknown; maxItems?: unknown; capUsd?: unknown; assistantItems?: unknown } | null;
   domains?: unknown;
   golden?: { enabled?: unknown; maxQuestions?: unknown } | null;
   verification?: { perOwner?: unknown; outbound?: unknown; languages?: unknown } | null;

@@ -14,6 +14,7 @@
  */
 
 import { processStore } from "@/lib/process-store";
+import { askBoxAssistant } from "./assistant-ask";
 import { runNightly } from "./nightly";
 import { parseNightlyTime, readSettings, type NightlySettings } from "./settings";
 import { vaultInitialised } from "./vault";
@@ -66,7 +67,7 @@ async function runSlot(): Promise<void> {
     console.log("[prime-radiant-scheduler] skipped: an update is in progress");
     return;
   }
-  const run = await runNightly("schedule");
+  const run = await runNightly("schedule", { askAssistant: askBoxAssistant });
   console.log(run ? `[prime-radiant-scheduler] nightly pass ${run.id}: ${run.status}` : "[prime-radiant-scheduler] skipped: a pass is already running");
 }
 

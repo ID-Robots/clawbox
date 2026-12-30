@@ -307,7 +307,7 @@ describe("nightly pass", () => {
     const run = await quietNight(20);
     expect(run).toMatchObject({ status: "merged" });
     const summary = run!.summary as unknown as NightlySummary;
-    expect(summary).toMatchObject({ held: [], merged: true, changed: ["concepts/terms.md"], lint: { errors: 1, checked: 2 }, reviewItems: { raised: 1 } });
+    expect(summary).toMatchObject({ held: [], merged: true, mergedPages: 1, changed: ["concepts/terms.md"], lint: { errors: 1, checked: 2 }, reviewItems: { raised: 1 } });
     expect(summary.putBack).toEqual([{ path: LONG, reason: "lint", rule: "atomic-too-long" }]);
     expect(summary.notes.join(" ")).toMatch(/1 page\(s\) went back to what they were, so that the rest of the night can merge: entities\/long\.md \(atomic-too-long\)/);
     expect(page(LONG)).toBe(long);
@@ -708,7 +708,7 @@ describe("nightly pass", () => {
     expect(merged.changed).toContain("concepts/acme-pricing.md");
     expect(page(LONG)).toBe(long);
     expect(await branches()).toEqual(["main"]);
-    expect(listNightlyRuns()[0]).toMatchObject({ status: "merged" });
+    expect(listNightlyRuns()[0]).toMatchObject({ status: "merged", summary: { mergedPages: merged.changed.filter((p) => p !== "index.md").length } });
     await expect(mergeHeldNight("dream/2026-05-20")).rejects.toBeInstanceOf(HeldNightError);
   });
 

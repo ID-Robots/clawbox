@@ -49,6 +49,9 @@
  *                `main` with a proof from the sources' own words, within the
  *                settings' count and cost limits (auto-settle.ts); a claim or
  *                page a person verified is never touched, its item stays open;
+ *   7c. assistant  a small batch of what is still open, the most important
+ *                first, put to the box's own assistant in one turn
+ *                (assistant-batch.ts); what a person verified is for people;
  *   8. golden    every night that did not fail, merged or not: the golden
  *                questions answered from `main` and judged by Flash, capped
  *                (golden-score.ts) — the score history and its % correct; a
@@ -91,7 +94,7 @@ import { lintVault, type LintFinding, type LintRule } from "./lint";
 import { isKnowledgePage, vaultDir } from "./paths";
 import { adoptPluginPages, repairPluginWritesOnce, restorePluginOnlyEdits } from "./plugin-repair";
 import { notifyVaultChanged } from "./reindex-hook";
-import { addReviewItem, closeRunContradictions, countWaitingForRuns, type NewReviewItem, type ReviewEvidence, type ReviewItem } from "./review-store";
+import { addReviewItem, closeRunContradictions, countWaitingForRuns, itemsForPeople, type NewReviewItem, type ReviewEvidence, type ReviewItem } from "./review-store";
 import { insertRun, listRuns, newRunId, saveRun, settleOrphanRuns, type RunRecord, type RunStatus, type RunTrigger } from "./runs";
 import { effectiveCostRates, readSettings, type PrimeRadiantSettings } from "./settings";
 import type { Claim } from "./schema";
@@ -100,6 +103,7 @@ import { rejudgeOpenContradictions } from "./rejudge";
 import { runStructure, type StructureNowResult } from "./structure-run";
 import { runSummaries, type SummariesRunResult } from "./node-summary-run";
 import { settleContradictions, type SettleResult } from "./auto-settle";
+import { sendAssistantBatch, type AskAssistant, type BatchResult } from "./assistant-batch";
 import { generatedSummary } from "./summary-meta";
 import { INDEX_FILE, readVaultSnapshot, vaultInitialised, vaultOperation, type VaultPage } from "./vault";
 import { removeFromIndex } from "./writer";
@@ -146,6 +150,12 @@ export interface NightlySummary {
    * undo opens them again. `skipped` says why it did not run.
    */
   settled: Pick<SettleResult, "checked" | "settled" | "byReason" | "open" | "costUsd" | "commits"> & { skipped?: string };
+  /** The knowledge pages the night's merge changed; 0 for a night that merged nothing, or waits for the owner. */
+  mergedPages: number;
+  /** The open items the night put to the box's assistant (assistant-batch.ts); `skipped` says why none. */
+  assistant: Omit<BatchResult, "skipped"> & { skipped?: string };
+  /** The open items only people can answer, as the night left them; null when it stopped before it could count. */
+  people: { waiting: number } | null;
   golden: Pick<GoldenScoreResult, "scoreId" | "tally" | "capped" | "calls" | "usdEstimate" | "regressions" | "allowance"> | { skipped: string };
   /**
    * The model steps a spent ClawBox AI allowance stopped tonight — each one
@@ -170,6 +180,8 @@ export interface NightlyDeps {
   online?: () => Promise<boolean>;
   /** The vault search the golden check answers with (default: Memory Shard's index of the vault, when it is there). */
   goldenSearch?: (question: string, signal?: AbortSignal) => Promise<readonly GoldenHit[]>;
+  /** How the box's assistant is asked (assistant-ask.ts). Given by the scheduler and the Run now route; a pass without it asks nobody. */
+  askAssistant?: AskAssistant;
 }
 
 export class NightlyBusyError extends Error {
@@ -673,6 +685,9 @@ function emptySummary(): NightlySummary {
     gate: { touched: [] },
     putBack: [],
     settled: { checked: 0, settled: 0, byReason: {}, open: 0, costUsd: 0, commits: [], skipped: "not_run" },
+    mergedPages: 0,
+    assistant: { sent: 0, skipped: "not_run" },
+    people: null,
     golden: { skipped: "not_run" },
     allowance: null,
     reviewItems: { raised: 0 },
@@ -957,6 +972,7 @@ async function runSteps(run: RunRecord, summary: NightlySummary, deps: NightlyDe
     }
     summary.merged = true;
     summary.mergeCommit = merged.commit;
+    summary.mergedPages = merged.changed.filter(isKnowledgePage).length;
     await notifyVaultChanged(merged.changed);
     return "merged";
   } finally {
@@ -986,6 +1002,33 @@ async function settleStep(run: RunRecord, summary: NightlySummary, deps: Nightly
   } catch (err) {
     summary.settled.skipped = "failed";
     summary.notes.push(`The contradictions could not be settled: ${err instanceof Error ? err.message.slice(0, 160) : "error"}.`);
+  }
+}
+
+/**
+ * What is still open goes to the box's assistant, a small batch once a night,
+ * and what only people can answer is counted (assistant-batch.ts). Under the
+ * settle step's switch, after it, on `main` as it left it. Never throws.
+ */
+async function assistantStep(run: RunRecord, summary: NightlySummary, deps: NightlyDeps, vault: string): Promise<void> {
+  const settings = (deps.settings ?? readSettings()).settle;
+  const now = (deps.now ?? (() => new Date()))();
+  if (!settings.enabled) {
+    summary.assistant.skipped = "disabled";
+    return;
+  }
+  try {
+    summary.assistant = await sendAssistantBatch(vault, await readVaultSnapshot(vault), {
+      limit: settings.assistantItems,
+      ask: deps.askAssistant,
+      runId: run.id,
+      now,
+      sameDay: (a, b) => localDate(a) === localDate(b),
+    });
+    if (summary.assistant.skipped === "unreachable") summary.notes.push("The assistant could not be reached: no question was put to it, and the next night tries again.");
+  } catch (err) {
+    summary.assistant.skipped = "failed";
+    summary.notes.push(`The open questions could not be put to the assistant: ${err instanceof Error ? err.message.slice(0, 160) : "error"}.`);
   }
 }
 
@@ -1048,7 +1091,15 @@ async function execute(run: RunRecord, deps: NightlyDeps, vault: string): Promis
     summary.notes.push(`The pass stopped: ${err instanceof Error ? err.message.slice(0, 200) : "error"}.`);
     console.warn("[prime-radiant] nightly pass failed:", err instanceof Error ? err.message : err);
   }
-  if (run.status === "merged" || run.status === "nothing") await settleStep(run, summary, deps, vault);
+  if (run.status === "merged" || run.status === "nothing") {
+    await settleStep(run, summary, deps, vault);
+    await assistantStep(run, summary, deps, vault);
+  }
+  try {
+    if (run.status !== "failed") summary.people = { waiting: itemsForPeople(vault, now()).length };
+  } catch {
+    /* the card says nothing of it */
+  }
   if (run.status !== "failed") await goldenStep(run, summary, deps, vault);
   run.finishedAt = now().toISOString();
   run.usdEstimate = Math.round(run.usdEstimate * 1e6) / 1e6;
@@ -1163,7 +1214,7 @@ export async function mergeHeldNight(branchInput: unknown, vault: string = vault
   const merged = await mergeIntoMain(vault, branch);
   if (!merged.ok) throw new HeldNightError("not_merged", `The night was not merged: ${merged.reason}.`, 409);
   for (const r of runs) {
-    r.summary = { ...(r.summary ?? {}), merged: true, mergeCommit: merged.commit, mergedByOwner: true };
+    r.summary = { ...(r.summary ?? {}), merged: true, mergeCommit: merged.commit, mergedByOwner: true, mergedPages: merged.changed.filter(isKnowledgePage).length };
     r.status = "merged";
     try {
       saveRun(vault, r);

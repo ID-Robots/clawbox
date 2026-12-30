@@ -155,7 +155,7 @@ chronically-failing tool takes *every* ClawBox tool offline for the agent.
 | Device state reads (`memory_shard_status`, `local_ai_status`, `clawbox_ai_usage`, `anthropic_accounts`) | yes | yes |
 | ClawBox Vault (`vault_list`, `vault_match`, `vault_fill`, `vault_save`, `vault_generate`, `vault_delete`, `vault_audit`) | yes, full profile | yes, full profile |
 | Connected accounts (`microsoft_mail_search`, `microsoft_mail_read`, `microsoft_events_list`, `microsoft_event_add`, `microsoft_file_find`, `microsoft_file_read`; `slack_search`, `slack_channels`, `slack_read`, `slack_post`) | while that service is connected, full profile | same |
-| Prime Radiant (`prime_radiant_*`, 37 tools) | yes | yes |
+| Prime Radiant (`prime_radiant_*`, 38 tools) | yes | yes |
 | Clawdle, the shared canvas (`clawdle_list`, `clawdle_open`, `clawdle_view`, `clawdle_draw`, `clawdle_update`, `clawdle_erase`, `clawdle_undo`, `clawdle_page`, `clawdle_image`, `clawdle_export`) | yes | yes |
 | Memory Shard management (`memory_shard_reindex`, `_reindex_stop`, `_sources_*`, `_schedule_*`, `_provider_*`, `_enable`, `_reset`) | yes | yes |
 | Memory Shard search (`memory_shard_search`) | **no** — the index is OpenClaw's, searched in its own turn | yes |
@@ -1564,7 +1564,13 @@ output), the page `checked_by: human`, and it wins over a claim that disagrees
 with it exactly like one the owner made in the app; History and the page say
 "verified by the owner (via the assistant)". A route call from the bearer
 without `confirm: true` stays the assistant's own (`verified.by: assistant`,
-which wins nothing). Undo is the owner's: the bearer may revert only a commit
+which wins nothing). For a review item that own answer is a tool of its own,
+`prime_radiant_review_answer`: only for the items the night put to the assistant
+(`put_to_you` in `prime_radiant_review_list`, whose `ids` reads just those), with
+a reason and the source that proves it, or `cannot` with a reason, which leaves
+the item for a person. The route enforces it (409 `not_sent`, 409
+`person_verified` for an item with a side a person verified, 400 without a
+reason or a source). Undo is the owner's: the bearer may revert only a commit
 whose author is the assistant (403 `owner_only` otherwise).
 
 **Stays the owner's, no tool:** `POST init` (it writes openclaw.json), the
@@ -1574,9 +1580,10 @@ document drop (`ingest/upload` — the assistant names files by path,
 bearer may run `connect` only), and the settings' cost rates — what the
 nightly dollar caps (summaries, golden check) are measured in (a rate of 0 and
 a cap never trips). So is
-`verification.outbound`, whether the assistant may send the daily questions
-over chat at all: off by default, and `prime_radiant_daily_questions` says
-which way it is set — it never sends anything itself.
+`verification.outbound`, whether people may be asked in the chat: off by
+default, at most one question a day for a person, inside a chat they already
+have — ClawBox puts it into a turn they started, no tool sends one.
+`prime_radiant_daily_questions` says which way it is set.
 
 **The model provider** (`model_provider`: `auto` or `anthropic`, `anthropic_model`:
 one of the Claude models Prime Radiant prices, `reset: ["model"]`) is part of
@@ -1623,6 +1630,7 @@ owner when it touches a verified page.
 | — add / edit / delete a claim | `POST claims`, `PATCH` / `DELETE claims/<id>` | `prime_radiant_claim_add` / `_edit` / `_delete` |
 | Review: pick / new answer (verifies); — verify a claim directly | `POST review/<id>/resolve`; `POST claims/verify` | `prime_radiant_review_resolve`, `prime_radiant_claim_verify` |
 | Review: later / dismiss | `POST review/<id>/resolve` | `prime_radiant_review_resolve` |
+| — the assistant's own answer to an item put to it, or `cannot` | `POST review/<id>/resolve` (no `confirm`) | `prime_radiant_review_answer` |
 | — raise a review item | `POST review` | `prime_radiant_review_raise` |
 | History: Undo (never a verification) | `POST revert` | `prime_radiant_undo` (own commits only; a verification is refused) |
 | Add: count a folder (preview) | `POST ingest/preview` | `prime_radiant_ingest_preview` |
@@ -1631,7 +1639,7 @@ owner when it touches a verified page.
 | Add: Retry failed files | `POST ingest/<id>/retry` | `prime_radiant_ingest_retry` |
 | Questions: the golden questions, their last verdicts, the % correct and its trend | `GET golden` | `prime_radiant_golden_list` (whole rows to its reply cap, narrowed by `domain` / `owner`; the % correct also in `prime_radiant_status`) |
 | Questions: add / edit / delete a golden question | `POST golden`, `PATCH` / `DELETE golden/<id>` | `prime_radiant_golden_add` / `_edit` / `_delete` |
-| Questions: an owner's daily questions, in their language | `GET daily?owner=` | `prime_radiant_daily_questions` (sending stays off until the owner turns it on; answers go back through `prime_radiant_claim_verify`, `prime_radiant_review_resolve` and `prime_radiant_page_edit`; a review item with no claim to verify carries `fix_first`: the page is put right, then the item dismissed; a page still current is answered with the `recheck_after` its type gives it from today, or `by_type` for a type never re-checked) |
+| Questions: an owner's daily questions, in their language | `GET daily?owner=` | `prime_radiant_daily_questions` (asking in the chat stays off until the owner turns it on; answers go back through `prime_radiant_claim_verify`, `prime_radiant_review_resolve` and `prime_radiant_page_edit`; a review item with no claim to verify carries `fix_first`: the page is put right, then the item dismissed; a page still current is answered with the `recheck_after` its type gives it from today, or `by_type` for a type never re-checked) |
 | Settings: Run now / Merge a held night | `POST nightly/run` / `POST nightly/run { merge }` | `prime_radiant_nightly_run` / `prime_radiant_nightly_merge` |
 | — run the connect pass | `POST maintenance { action: "connect" }` | `prime_radiant_connect_run` |
 | Settings: Save (schedule, contradictions, domains and owners, exclude list, parallel, skip code projects, nightly folders, the model provider, Memory switches); Questions → Question settings (golden check on/off + nightly cap, daily questions per owner) and Daily questions (owners' languages) | `PUT settings` | `prime_radiant_settings_update` |

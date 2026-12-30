@@ -27,6 +27,8 @@ vi.mock("@/lib/mcp-token", () => bearer);
 // Whether an Anthropic API key is among the coding agent's accounts: the settings answer says so, never the key.
 const anthropicKey = vi.hoisted(() => ({ saved: false }));
 vi.mock("@/lib/coding-anthropic", () => ({ hasAnthropicKey: async () => anthropicKey.saved }));
+// A night started here must never reach the assistant of the box the suite runs on.
+vi.mock("@/lib/prime-radiant/assistant-ask", () => ({ askBoxAssistant: async () => false }));
 
 import { GET as reviewGET, POST as reviewPOST } from "@/app/setup-api/prime-radiant/review/route";
 import { POST as resolvePOST } from "@/app/setup-api/prime-radiant/review/[id]/resolve/route";
@@ -335,7 +337,7 @@ describe("settings", () => {
     expect(Object.keys(get.settings).sort()).toEqual(["contradictions", "costRates", "domains", "golden", "inMemory", "ingest", "model", "nightly", "search", "settle", "structure", "summaries", "verification"]);
     expect(get.limits.summariesMaxPages).toEqual({ min: 0, max: 2000 });
     expect(get.defaults.summaries).toEqual({ enabled: true, maxPages: 150, capUsd: 0.25 });
-    expect(get.defaults.settle).toEqual({ enabled: true, maxItems: 200, capUsd: 0.25 });
+    expect(get.defaults.settle).toEqual({ enabled: true, maxItems: 200, capUsd: 0.25, assistantItems: 10 });
     // The removed Opus tier: no section, no limits, no account source.
     expect(get.defaults).not.toHaveProperty("opus");
     expect(Object.keys(get.limits).filter((k) => /opus/i.test(k))).toEqual([]);

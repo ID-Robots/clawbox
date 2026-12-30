@@ -24,7 +24,7 @@
  * memory before the answer; one turned on loads in the background.
  * The owner (cookie AND same origin), or the assistant through the MCP bearer
  * — whose tool asks for the owner's word first — except the cost rates, which
- * decide what the nightly spending caps measure, and `verification.outbound`, whether the assistant may message the owners at
+ * decide what the nightly spending caps measure, and `verification.outbound`, whether a page's owner may be asked in chat at
  * all (403 `owner_only` for the bearer). Never another site.
  */
 import { requireSession } from "@/lib/route-auth";
@@ -144,9 +144,9 @@ export async function PUT(req: Request) {
   if (!gate.writer.person && patch.costRates !== undefined) {
     return fail("owner_only", "Only the owner can change the cost rates: they are what the spending caps measure.", 403);
   }
-  // Whether the assistant may message the owners is the owner's to say, never the assistant's own.
+  // Whether people are asked in chat is the owner's to say, never the assistant's own.
   if (!gate.writer.person && (patch.verification === null || (patch.verification && patch.verification.outbound !== undefined))) {
-    return fail("owner_only", "Only the owner can let the assistant send the daily questions.", 403);
+    return fail("owner_only", "Only the owner can let people be asked in chat.", 403);
   }
   const folders = patch.ingest?.folders;
   if (Array.isArray(folders)) {

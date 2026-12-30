@@ -13,7 +13,10 @@
 // verification it gives (claim_verify, review_resolve: `confirm: true`, only
 // when the user confirmed the fact in their own words) is the owner's, through
 // the assistant — stamped `verified: { by: owner, via: assistant }`, it wins
-// like one the owner made in the app. Undo itself stays
+// like one the owner made in the app. An answer of the assistant's OWN
+// (review_answer, no `confirm`) is taken by the route only for an item the
+// night put to it, with a reason and a source, never against a person's
+// verification, and is stamped the assistant's. Undo itself stays
 // the owner's — the assistant may undo only a commit it made — and so do init,
 // the document drop, and the reindex / rejudge / migration passes, which have
 // no tool here.
@@ -24,7 +27,7 @@
 // carry.
 //
 // Both editions: the vault is ClawBox's, not a harness's. `profile: "full"`
-// only — thirty-seven tools are context a 4-8B model on the core profile should not
+// only — thirty-eight tools are context a 4-8B model on the core profile should not
 // pay for; `memory_shard_search` already reads the wiki there.
 
 import { z } from "zod";
@@ -75,6 +78,7 @@ export const PRIME_RADIANT_TOOLS = [
   "prime_radiant_claim_delete",
   "prime_radiant_claim_verify",
   "prime_radiant_review_resolve",
+  "prime_radiant_review_answer",
   "prime_radiant_review_raise",
   "prime_radiant_undo",
   "prime_radiant_ingest_preview",
@@ -198,6 +202,8 @@ const NEXT: Record<string, { code: ToolErrorCode; next: string }> = {
   dirty: { code: "CONFLICT", next: "Try again in a moment, once." },
   already_resolved: { code: "CONFLICT", next: "List the queue again with prime_radiant_review_list." },
   no_claim: { code: "CONFLICT", next: "That item is about no single claim: dismiss it once it has been dealt with." },
+  not_sent: { code: "CONFLICT", next: "Leave it: only a person answers it. When the user tells you how to settle it, use prime_radiant_review_resolve." },
+  person_verified: { code: "CONFLICT", next: "Leave it: a person's verification stands until a person changes it." },
   verify_failed: { code: "CONFLICT", next: "Tell the user why, and ask which page the answer belongs on." },
   nothing_to_retry: { code: "CONFLICT", next: "Nothing is left to retry; prime_radiant_ingest_status shows the job." },
   not_running: { code: "CONFLICT", next: "It already ended; prime_radiant_ingest_status shows how." },
@@ -427,6 +433,8 @@ interface ReviewListBody {
     status?: string;
     createdAt?: string;
     resolution?: unknown;
+    sentAt?: string | null;
+    assistant?: unknown;
   }>;
 }
 
@@ -533,8 +541,9 @@ function accuracyOf(g: GoldenScoreBody): Record<string, unknown> {
   };
 }
 
-const DAILY_SENDING_OFF = "Sending is off: show these only when the owner asks for their questions; do not message anyone.";
-const DAILY_SENDING_ON = "Sending is on: you may send them to this owner over chat as one short message in their language — not on a timer of your own.";
+const DAILY_SENDING_OFF = "Asking in chat is off: show these only when the owner asks for their questions; do not message anyone.";
+const DAILY_SENDING_ON =
+  "Asking in chat is on: ClawBox itself gives you at most one question a day for a person, inside a chat they already have and are writing in. Show these only when the owner asks for their questions, and never send a message for one.";
 const DAILY_ANSWERS =
   "Put each answer back through the tool named in answer_with: a fact confirmed (or corrected, with their text) → prime_radiant_claim_verify; a review item → prime_radiant_review_resolve with action pick and the option's number as candidate, or own_answer with their words; one with fix_first has no claim to verify — put the page right with that tool first, then dismiss the item; a page still current → prime_radiant_page_edit with the recheck_after given (its type's interval from today).";
 
@@ -768,8 +777,9 @@ function registerReadTools(reg: Registrar): void {
 
   reg.tool(
     "prime_radiant_review_list",
-    `List the wiki's review queue — contradictions and questions only the owner settles — each with its id, claim, pages and numbered candidate answers. Settle one with prime_radiant_review_resolve. ${INFORMATION}`,
+    `List the wiki's review queue — contradictions and questions for the owner — each with its id, claim, pages and numbered candidate answers. Settle one with prime_radiant_review_resolve; one the night put to you, with prime_radiant_review_answer. ${INFORMATION}`,
     {
+      ids: z.array(z.string().regex(REVIEW_ID_RE, "rev- and 12 hex characters")).min(1).max(50).optional().describe("Only these items, by id."),
       status: zEnumOf([...REVIEW_STATUSES, "all"], "Which items: open (default), later, resolved or all.").default("open"),
       kind: zEnumOf(REVIEW_KINDS, "Only items of this kind.").optional(),
       claim_id: zClaimId("Only items about this claim.").optional(),
@@ -777,9 +787,9 @@ function registerReadTools(reg: Registrar): void {
       limit: zInt(1, 50, 20, "How many items to return."),
     },
     { ...READ, maxChars: LIST_MAX_CHARS },
-    async (a: { status: string; kind?: string; claim_id?: string; offset: number; limit: number }) => {
+    async (a: { ids?: string[]; status: string; kind?: string; claim_id?: string; offset: number; limit: number }) => {
       const body = await pr<ReviewListBody>("GET", "/review", {
-        query: { status: a.status, kind: a.kind, claimId: a.claim_id, offset: a.offset || undefined, limit: a.limit },
+        query: { ids: a.ids?.join(","), status: a.status, kind: a.kind, claimId: a.claim_id, offset: a.offset || undefined, limit: Math.max(a.limit, a.ids?.length ?? 0) },
       });
       const items = (body.items ?? []).map((i) => ({
         id: i.id,
@@ -790,6 +800,8 @@ function registerReadTools(reg: Registrar): void {
         candidates: (i.candidates ?? []).map((c, n) => ({ number: n + 1, text: clip(c.text, 300), ...(c.page ? { page: c.page } : {}) })),
         ...(i.evidence?.length ? { notes: i.evidence.slice(0, 3).map((e) => clip(e.note ?? e.source ?? e.kind, 200)) } : {}),
         raised: i.createdAt,
+        ...(i.sentAt ? { put_to_you: i.sentAt } : {}),
+        ...(i.assistant ? { you_answered: i.assistant } : {}),
         ...(i.resolution ? { resolution: i.resolution } : {}),
       }));
       return json({ total: body.total ?? items.length, counts: body.counts ?? {}, items });
@@ -1141,6 +1153,38 @@ function registerReviewTools(reg: Registrar): void {
       if (a.action === "later" || a.action === "dismiss") return text(`Review item ${a.id} is now ${r.item?.status ?? a.action}.`);
       const retired = r.retired?.length ? ` Retired the other answers' ids: ${r.retired.join(", ")}.` : "";
       return text(committed(r.commit, `Settled ${a.id}: verified under ${r.item?.claimId ?? "its claim"} by the owner (via the assistant).${retired}`));
+    },
+  );
+
+  reg.tool(
+    "prime_radiant_review_answer",
+    "Answer a review item the box's night put to YOU, on your own reading of the sources and with no user's word: pick a numbered candidate, write the right fact, dismiss it when nothing has to change, or answer cannot when the sources do not decide it — a person is asked then. Stamped as yours, never as a person's. Only for items put to you.",
+    {
+      id: z.string().regex(REVIEW_ID_RE, "rev- and 12 hex characters").describe("The item id you were given."),
+      action: zEnumOf(["pick", "own_answer", "dismiss", "cannot"], "pick a candidate, your own answer, dismiss, or cannot."),
+      candidate: z.number().int().min(1).max(8).optional().describe("For pick: the candidate's number from prime_radiant_review_list."),
+      text: zOptText(240, "For own_answer: the right fact, one line."),
+      page: zOptPagePath("For own_answer: the page it goes on, when not the item's first page."),
+      reason: zText(500, "Why, in a sentence."),
+      source: zOptText(300, "What proves it: the page or document, and the line in it. Needed for every answer but cannot."),
+    },
+    WRITE,
+    async (a: { id: string; action: string; candidate?: number; text?: string; page?: string; reason: string; source?: string }) => {
+      let body: Record<string, unknown> = { action: a.action };
+      if (a.action === "pick") {
+        if (a.candidate === undefined) throw new ToolError("BAD_ARGUMENT", "pick needs the candidate's number.", "Call again with candidate set to the number prime_radiant_review_list showed.");
+        body = { action: "pick", candidate: a.candidate - 1 };
+      } else if (a.action === "own_answer") {
+        if (!a.text) throw new ToolError("BAD_ARGUMENT", "own_answer needs the fact.", "Call again with text set to the fact, one line.");
+        body = { action: "new", text: a.text, ...(a.page ? { page: a.page } : {}) };
+      }
+      if (a.action !== "cannot" && !a.source) throw new ToolError("BAD_ARGUMENT", "An answer of your own needs its source.", "Call again with source set to what proves it, or answer cannot.");
+      const r = await pr<{ item?: { claimId?: string | null }; commit?: string | null }>("POST", `/review/${a.id}/resolve`, {
+        body: { ...body, reason: a.reason, ...(a.source ? { source: a.source } : {}) },
+      });
+      if (a.action === "cannot") return text(`Noted. ${a.id} stays open, and a person is asked.`);
+      if (a.action === "dismiss") return text(`Review item ${a.id} is now resolved, on your word.`);
+      return text(committed(r.commit, `Settled ${a.id}: under ${r.item?.claimId ?? "its claim"}, stamped as your own answer, not a person's.`));
     },
   );
 

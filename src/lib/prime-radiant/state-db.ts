@@ -259,6 +259,28 @@ CREATE INDEX IF NOT EXISTS golden_results_question ON golden_results (question_i
 `;
 
 /**
+ * v10: the questions the night cannot settle (assistant-batch.ts,
+ * person-question.ts). On a review item: when it went to the box's assistant,
+ * what came back (JSON), and since when it is for people. And one row a person
+ * and day for the question put to them in their own chat: the key is what
+ * keeps it to one a day, across chats and restarts.
+ */
+const SCHEMA_V10 = `
+ALTER TABLE review_items ADD COLUMN sent_at TEXT;
+ALTER TABLE review_items ADD COLUMN came_back TEXT;
+ALTER TABLE review_items ADD COLUMN people_at TEXT;
+CREATE TABLE IF NOT EXISTS person_questions (
+  person   TEXT NOT NULL,
+  day      TEXT NOT NULL,
+  item_id  TEXT NOT NULL,
+  chat     TEXT NOT NULL,
+  turn     TEXT NOT NULL,
+  asked_at TEXT NOT NULL,
+  PRIMARY KEY (person, day)
+);
+`;
+
+/**
  * Run `fn` in one transaction. A failed ROLLBACK (SQLite may already have
  * ended the transaction after an I/O or disk-full error) is logged and never
  * replaces the error that caused it.
@@ -298,6 +320,7 @@ export function openStateDb(vault: string): DatabaseSync {
       [7, SCHEMA_V7],
       [8, SCHEMA_V8],
       [9, SCHEMA_V9],
+      [10, SCHEMA_V10],
     ];
     for (const [target, sql] of steps) {
       if (version >= target) continue;

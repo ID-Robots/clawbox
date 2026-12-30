@@ -87,6 +87,7 @@ const TOOL_ROWS: [wire: string, label: string, brand: ToolBrand][] = [
   ["clawbox__prime_radiant_claim_delete", "Prime Radiant Remove", "prime-radiant"],
   ["clawbox__prime_radiant_claim_verify", "Prime Radiant Verify", "prime-radiant"],
   ["clawbox__prime_radiant_review_resolve", "Prime Radiant Review", "prime-radiant"],
+  ["clawbox__prime_radiant_review_answer", "Prime Radiant Review", "prime-radiant"],
   ["mcp_clawbox_prime_radiant_review_raise", "Prime Radiant Review", "prime-radiant"],
   ["clawbox__prime_radiant_undo", "Prime Radiant Undo", "prime-radiant"],
   ["clawbox__prime_radiant_ingest_preview", "Prime Radiant Import", "prime-radiant"],

@@ -1,8 +1,8 @@
 /**
  * Today's daily questions from the vault as it is: daily.ts's selection over
  * a snapshot of `main`, the open review items and the settings. Read-only —
- * nothing is created, nothing is sent (delivery is the assistant's, and only
- * when `verification.outbound` is on).
+ * nothing is created, nothing is sent (what a person is asked in chat is
+ * person-question.ts's, and only when `verification.outbound` is on).
  *
  * SERVER ONLY.
  */
@@ -26,7 +26,7 @@ export interface DailyOwnerEntry {
 
 export interface DailyAnswerBody {
   initialised: boolean;
-  /** Whether the assistant may send the questions over chat (the owner's switch; off by default). */
+  /** Whether a page's owner may be asked one question a day in their own chat (the owner's switch; off by default). */
   outbound: boolean;
   perOwner: number;
   owners: DailyOwnerEntry[];

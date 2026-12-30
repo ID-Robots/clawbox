@@ -375,15 +375,15 @@ describe("settle: what the night settles by itself", () => {
   it("is on by default, with a count and a cost limit, and takes only sane ones", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "prime-radiant-settle-settings-"));
     try {
-      expect(readSettings(root).settle).toEqual({ enabled: true, maxItems: 200, capUsd: 0.25 });
-      expect(writeSettings(readSettingsPatch({ settle: { maxItems: 0, capUsd: 1.5 } }), root).settle).toEqual({ enabled: true, maxItems: 0, capUsd: 1.5 });
-      for (const bad of [{ enabled: "yes" }, { maxItems: -1 }, { maxItems: 1.5 }, { maxItems: 5001 }, { capUsd: -0.1 }, { capUsd: 101 }, { capUsd: "1" }]) {
+      expect(readSettings(root).settle).toEqual({ enabled: true, maxItems: 200, capUsd: 0.25, assistantItems: 10 });
+      expect(writeSettings(readSettingsPatch({ settle: { maxItems: 0, capUsd: 1.5, assistantItems: 0 } }), root).settle).toEqual({ enabled: true, maxItems: 0, capUsd: 1.5, assistantItems: 0 });
+      for (const bad of [{ enabled: "yes" }, { maxItems: -1 }, { maxItems: 1.5 }, { maxItems: 5001 }, { capUsd: -0.1 }, { capUsd: 101 }, { capUsd: "1" }, { assistantItems: 51 }, { assistantItems: -1 }]) {
         expect(() => writeSettings({ settle: bad }, root)).toThrow(SettingsError);
       }
       expect(() => readSettingsPatch({ settle: { maxPages: 1 } })).toThrow(SettingsError);
       // A bad field in the file reads as its default, the good ones stand.
       fs.writeFileSync(settingsPath(root), JSON.stringify({ settle: { maxItems: "many", capUsd: 2 } }));
-      expect(readSettings(root).settle).toEqual({ enabled: true, maxItems: 200, capUsd: 2 });
+      expect(readSettings(root).settle).toEqual({ enabled: true, maxItems: 200, capUsd: 2, assistantItems: 10 });
       expect(writeSettings({ settle: null }, root).settle).toEqual(defaultSettings().settle);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });

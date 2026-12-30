@@ -46,6 +46,7 @@ import { namedId } from "@/lib/task-title";
 import { kvGet, kvUpdateStrict } from "@/lib/kv-store";
 import { PREFERENCE_KEY_PREFIX } from "@/lib/preference-schema";
 import { getActiveHarness, type Harness } from "@/lib/harness";
+import { agentIdOfKey } from "@/lib/chat-scope";
 import { isOwnerChatTabKey, type ChatActiveRecord } from "@/lib/chat-tabs";
 import { DESKTOP_TRANSCRIPT_KEY } from "@/lib/harness/transcript-key";
 import { notifyOwnerTelegram } from "@/lib/owner-telegram";
@@ -884,6 +885,28 @@ export async function askAssistantInMainChat(notice: { message: string; display:
     return true;
   } catch (err) {
     console.error("[coding-agent] the assistant could not be asked:", err instanceof Error ? err.message : err);
+    return false;
+  }
+}
+
+/**
+ * One background turn of the assistant in a session of its own, which no
+ * person reads and no chat shows: `name` under the main agent on OpenClaw, a
+ * transcript of that name and a fresh session on Hermes (Prime Radiant's
+ * nightly questions). True when the assistant was reached; never throws.
+ */
+export async function askAssistantInOwnSession(name: string, notice: { message: string; display: string }, idempotencyKey: string): Promise<boolean> {
+  try {
+    if ((await getActiveHarness()) === "openclaw") {
+      const { gatewayWsActiveSessions } = await import("@/lib/openclaw-gateway-ws");
+      const { mainSessionKey } = await gatewayWsActiveSessions({ timeoutMs: GATEWAY_SEND_TIMEOUT_MS });
+      await sendOpenClawChatNotice(`agent:${agentIdOfKey(mainSessionKey)}:${name}`, notice.message, idempotencyKey);
+    } else {
+      await hermesChatTurn({ message: notice.message, displayText: notice.display, sessionKey: name });
+    }
+    return true;
+  } catch (err) {
+    console.error(`[assistant] the ${name} turn did not reach the assistant:`, err instanceof Error ? err.message : err);
     return false;
   }
 }

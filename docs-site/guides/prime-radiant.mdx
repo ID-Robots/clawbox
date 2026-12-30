@@ -8,7 +8,7 @@ summary: "A living wiki on your box: pages and facts written from your own docum
 writes a page for each one, with the facts it found listed on the page, each with
 where it came from and how sure it is.
 Every night it tidies the wiki, looks for facts that contradict each other, and asks
-you about anything it cannot settle alone.
+you about what neither it nor your assistant can settle.
 
 Open it from the **Prime Radiant** icon on the desktop, next to Memory Shard. The first
 time you open it, the box creates the wiki; there is nothing to set up.
@@ -161,8 +161,8 @@ would have added and dropped. To take it, edit the page, or add the new facts to
 verify them. Dismiss the item to leave the page as it is; you are asked again only when
 a document brings something new.
 
-The clear ones do not wait for you: the nightly pass settles them by itself (see
-[The nightly pass](#the-nightly-pass)).
+The clear ones do not wait for you: the nightly pass settles them by itself, and gives
+your assistant a few of the rest (see [The nightly pass](#the-nightly-pass)).
 
 Below the questions, **Review** lists the wiki's failed checks (see [Checks](#checks)).
 
@@ -236,6 +236,25 @@ Facts and pages you have confirmed are never touched, and a question about one o
 stays yours. A night settles at most 200 questions; the rest wait for the next one. **Undo** in
 **History** takes such a change back and opens its questions again, and the system then
 leaves them to you.
+
+What is still open then goes to your assistant, at most ten questions a night, the most
+important first. It reads the pages and their documents, and either answers with a reason
+and the source that proves it, or says it cannot tell. Its answers carry the assistant's
+name, never yours. A question about something a person has verified is never given to it.
+
+What the assistant cannot tell, or has not answered in two days, waits for a person in
+**Review**. The assistant can also ask that person itself, in the chat: turn on **The
+assistant may ask people in the chat** in **Test questions**. It is off by default, and only the
+owner can turn it on. Then the assistant asks at most one yes/no question a day for each
+person, at the end of an answer in a chat they are already having with it on this box. It
+never sends a message just to ask, and never asks in a group, in a messaging app such as
+Telegram, or in a guest's chat. The question goes to the page's owner when that name is a
+ClawBox username; on a box with one user it is always you. A question for anyone else
+stays in the app.
+
+Each night in the nightly card says in five numbers what it came to: pages merged, pages
+put back, questions settled alone, questions sent to the assistant, and questions waiting
+for people.
 
 Without an internet connection the pass still runs its checks and skips the steps that
 need ClawBox AI.
