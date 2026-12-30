@@ -308,7 +308,7 @@ Yes, with a local model. Updates, messaging, web browsing and cloud AI need a co
 On ClawBox AI it is DeepSeek V4 Flash, on the Free, Pro and Max plan alike. You can change it in the chat, under the message box.
 
 **How do I reach my box when I am away?**<br/>
-Turn on Remote Access in **Settings → From anywhere**. The box gets an address on `clawbox.tech` that stays the same. You do not need a Cloudflare account.
+Turn on Remote Access in **Settings → From anywhere**. On the Pro and Max plan the box gets an address on `clawbox.tech` that stays the same. Without one of them it gets a random address that can change. You do not need a Cloudflare account.
 
 **Can I use it in my company?**<br/>
 The [license](LICENSE) covers personal, non-commercial use. For commercial use of this software, write to yanko@idrobots.com.
