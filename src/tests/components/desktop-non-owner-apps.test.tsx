@@ -34,6 +34,8 @@ const ALICE = { username: "alice", isOwner: false, multiUser: true };
 let me: unknown = {};
 /** The box's shared `icon_grid`; undefined is a box that never saved one. */
 let iconGrid: Record<string, { row: number; col: number }> | undefined;
+/** How long /users/me takes to answer. */
+let meDelayMs = 0;
 let updateLocked = false;
 let signedOut = false;
 let filesAnswer: "ok" | "session-gate" | "wrong-password" = "ok";
@@ -73,7 +75,10 @@ function installFetch() {
     if (probeRefused && url.includes("/setup-api/users/me")) {
       return { ok: false, status: 401, headers: new Headers(sessionExpiredHeaders()), json: async () => ({ error: "Authentication required" }), text: async () => "" };
     }
-    if (url.includes("/setup-api/users/me")) return answer(me, lock);
+    if (url.includes("/setup-api/users/me")) {
+      if (meDelayMs) await wait(meDelayMs);
+      return answer(me, lock);
+    }
     if (url.includes("/setup-api/kv")) return answer({}, lock);
     if (url.includes("/setup-api/setup/status")) return answer({ setup_complete: true });
     if (url.includes("/setup-api/harness/active")) return answer({ active: "openclaw", edition: "openclaw", activeKnown: true });
@@ -139,6 +144,7 @@ beforeEach(() => {
   mounted.mascot = 0;
   mounted.timezone = 0;
   iconGrid = undefined;
+  meDelayMs = 0;
   updateLocked = false;
   signedOut = false;
   filesAnswer = "ok";
@@ -213,29 +219,6 @@ describe("the desktop's installed apps — every signed-in person's", () => {
     await drainOwnerWrites();
   });
 
-  // `icon_grid` is shared: a desktop that does not draw the owner's icons must
-  // not take their places away.
-  it.each([["the owner", OWNER], ["a second ClawBox user", ALICE]])("saves the owner's Vault icons back where they were from the desktop of %s", async (_who, viewer) => {
-    me = viewer;
-    iconGrid = {
-      "clawbox-vault": { row: 0, col: 0 },
-      "desktop-settings": { row: 1, col: 0 },
-      "desktop-vault": { row: 2, col: 0 },
-      weather: { row: 3, col: 0 },
-    };
-    render(<ChromeDesktop />);
-    expect(await screen.findByTestId("shelf-user-badge")).toBeInTheDocument();
-    // Past the preference writer's 500 ms debounce.
-    await wait(900);
-    const saved = fetchStub.mock.calls
-      .filter(([input, init]) => String(input).includes("/setup-api/preferences") && init?.method === "POST")
-      .map(([, init]) => JSON.parse(String(init?.body)).icon_grid as IconLayout | undefined)
-      .filter((grid) => grid !== undefined);
-    expect(saved.length).toBeGreaterThan(0);
-    const last = saved[saved.length - 1];
-    expect(readSequence(Object.keys(last), last, []).slice(0, 4)).toEqual(["clawbox-vault", "desktop-settings", "desktop-vault", "weather"]);
-  });
-
   it("offers a second ClawBox user OpenClaw too while the owner shares it with every user", async () => {
     me = { ...ALICE, openclawShared: true };
     render(<ChromeDesktop />);
@@ -244,6 +227,80 @@ describe("the desktop's installed apps — every signed-in person's", () => {
     const launcher = await screen.findByTestId("app-launcher");
     await waitFor(() => expect(launcher.textContent ?? "").toContain("OpenClaw"));
     await drainOwnerWrites();
+  });
+});
+
+// `icon_grid` is the box's (TASK-4121): a desktop that does not draw the
+// owner-only icons must not take their places off the owner's.
+describe("the shared icon grid — what each person's desktop saves", () => {
+  const savedGrids = () => fetchStub.mock.calls
+    .filter(([input, init]) => String(input).includes("/setup-api/preferences") && init?.method === "POST")
+    .map(([, init]) => JSON.parse(String(init?.body)).icon_grid as IconLayout | undefined)
+    .filter((grid) => grid !== undefined);
+  /** The first icons of the last grid saved, in the order it holds. */
+  const savedOrder = (count: number) => {
+    const last = savedGrids().at(-1) ?? {};
+    return readSequence(Object.keys(last), last, []).slice(0, count);
+  };
+  const PLACED = ["clawbox-vault", "desktop-settings", "desktop-vault", "weather"];
+  /** Past the preference writer's 500 ms debounce. */
+  const settle = () => wait(800);
+
+  async function openDesktop() {
+    render(<ChromeDesktop />);
+    expect(await screen.findByTestId("shelf-user-badge")).toBeInTheDocument();
+    await settle();
+  }
+
+  beforeEach(() => {
+    iconGrid = Object.fromEntries(PLACED.map((id, row) => [id, { row, col: 0 }]));
+  });
+
+  it.each([["the owner", OWNER], ["a second ClawBox user", ALICE]])("keeps the owner-only icons' places, and settles: %s", async (_who, viewer) => {
+    me = viewer;
+    await openDesktop();
+    expect(savedOrder(4)).toEqual(PLACED);
+    const saves = savedGrids().length;
+    await settle();
+    expect(savedGrids()).toHaveLength(saves);
+  });
+
+  it.each([["the owner", OWNER], ["a second ClawBox user", ALICE]])("keeps them while who is signed in is not known yet: %s", async (_who, viewer) => {
+    me = viewer;
+    meDelayMs = 1_000;
+    render(<ChromeDesktop />);
+    await settle();
+    expect(screen.queryByTestId("shelf-user-badge")).toBeNull();
+    for (const grid of savedGrids()) expect(Object.keys(grid)).toEqual(expect.arrayContaining(PLACED));
+    expect(await screen.findByTestId("shelf-user-badge")).toBeInTheDocument();
+    await settle();
+    expect(savedOrder(4)).toEqual(PLACED);
+  });
+
+  it("keeps them when a second ClawBox user drags an icon", async () => {
+    me = ALICE;
+    await openDesktop();
+    const rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1_000, 700));
+    try {
+      const icon = screen.getAllByText(APP_NAME)[0];
+      fireEvent.pointerDown(icon, { button: 0, clientX: 40, clientY: 150 });
+      fireEvent.pointerMove(window, { clientX: 10, clientY: 10 });
+      fireEvent.pointerUp(window, { clientX: 10, clientY: 10 });
+    } finally {
+      rect.mockRestore();
+    }
+    await settle();
+    expect(savedOrder(4)).toEqual(["clawbox-vault", "weather", "desktop-vault", "desktop-settings"]);
+  });
+
+  it("keeps them when a second ClawBox user removes an icon from the desktop", async () => {
+    me = ALICE;
+    await openDesktop();
+    fireEvent.contextMenu(screen.getAllByText(APP_NAME)[0], { clientX: 40, clientY: 150 });
+    fireEvent.click(await screen.findByText("Remove from desktop"));
+    await settle();
+    expect(savedOrder(3)).toEqual(["clawbox-vault", "desktop-settings", "desktop-vault"]);
+    expect(Object.keys(savedGrids().at(-1) ?? {})).not.toContain("weather");
   });
 });
 

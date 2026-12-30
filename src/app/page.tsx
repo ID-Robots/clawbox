@@ -2468,16 +2468,17 @@ function ChromeDesktopInner() {
   }, [storedIconLayout, iconPositions, allIconIds.length]);
 
   // `icon_grid` is the box's, shared with the owner: another person's desktop
-  // saves the owner-only icons it does not draw back where they were.
+  // saves the owner-only icons it does not draw back where they were. On an
+  // organisation box each person saves their own.
   const savedIconGrid = useMemo(
-    () => (isOwner ? iconPositions : keepWithheldIcons(
+    () => (isOwner || orgMember ? iconPositions : keepWithheldIcons(
       iconPositions,
       loadedIconGrid,
       [INSTALLED_VAULT_APP_ID, ...ownerOnlyAppIds(openclawShared).map((id) => `desktop-${id}`)],
       iconGeometry,
       iconCanonicalOrder,
     )),
-    [isOwner, iconPositions, loadedIconGrid, openclawShared, iconGeometry, iconCanonicalOrder],
+    [isOwner, orgMember, iconPositions, loadedIconGrid, openclawShared, iconGeometry, iconCanonicalOrder],
   );
   useEffect(() => { savePreferences({ icon_grid: savedIconGrid }); }, [savedIconGrid, savePreferences]);
 
