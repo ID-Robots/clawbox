@@ -81,7 +81,7 @@ export async function systemAge(): Promise<SystemAgeAnswer | null> {
 }
 
 /** The name in OpenClaw's IDENTITY.md ("- **Name:** Clawd"). Hermes keeps none, and a file still holding the template's "(pick something)" has none. */
-async function assistantName(): Promise<string> {
+export async function assistantName(): Promise<string> {
   try {
     if ((await getActiveHarness()) !== "openclaw") return DEFAULT_ASSISTANT_NAME;
     const identity = await fs.readFile(path.join(openclawWorkspaceDir(), "IDENTITY.md"), "utf-8");

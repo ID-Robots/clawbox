@@ -467,11 +467,15 @@ def is_local_model(base_url: Any) -> bool:
     return isinstance(base_url, str) and LOCAL_PROXY_PATH in base_url
 
 
-def _is_coding_run(name: Any) -> bool:
-    return isinstance(name, str) and (name in _mcp_names("coding_agent_run") or name == "coding_agent_run")
+#: The Coding Agent's run tool, and the one that tells a run something (TASK-4135): where each keeps its words.
+_CODING_TOOLS = {"coding_agent_run": "task", "coding_run_message": "text"}
 
 
-#: The run tool's parameter that carries this call's note id to the box's run route, which takes only
+def _coding_field(name: Any) -> Optional[str]:
+    return next((field for tool, field in _CODING_TOOLS.items() if name == tool or name in _mcp_names(tool)), None)
+
+
+#: The parameter of both that carries this call's note id to the box's route, which takes only
 #: the note under that id (``takeTurnNote`` in src/lib/local-handoff.ts).
 TURN_NOTE_PARAM = "turn_note"
 
@@ -485,9 +489,9 @@ def _args_dict(arguments: Any) -> Optional[dict]:
     return arguments if isinstance(arguments, dict) else None
 
 
-def _task_of(arguments: Any) -> Optional[str]:
+def _task_of(arguments: Any, field: str) -> Optional[str]:
     arguments = _args_dict(arguments)
-    task = arguments.get("task") if arguments is not None else None
+    task = arguments.get(field) if arguments is not None else None
     # Empty as the run route reads it (JavaScript's trim): a task it accepts is always one this stamps.
     return task if isinstance(task, str) and task.strip(_JS_TRIM) else None
 
@@ -498,11 +502,12 @@ def _as_given(arguments: Any, value: dict) -> Any:
 
 
 def _call_runs(name: Any, arguments: Any, new_call: Optional[Callable[[], str]]) -> tuple[Any, list[tuple[str, Optional[str]]]]:
-    """The run-tool calls in one tool call — the run tool itself, or Hermes' bridge carrying it —
-    as (task, note id), and the call's arguments with each one's ``turn_note`` set to a new id
+    """The run-tool calls in one tool call — the run tool itself (or the one that tells a run
+    something), or Hermes' bridge carrying it — as (task or text, note id), and the call's arguments with each one's ``turn_note`` set to a new id
     from ``new_call``, over whatever the model wrote there (unchanged without ``new_call``)."""
-    if _is_coding_run(name):
-        task = _task_of(arguments)
+    field = _coding_field(name)
+    if field:
+        task = _task_of(arguments, field)
         if not task:
             return arguments, []
         if new_call is None:
@@ -532,7 +537,8 @@ def _items(value: Any) -> list:
 
 
 def coding_runs(response: Any, new_call: Optional[Callable[[], str]] = None) -> list[tuple[str, Optional[str]]]:
-    """Every call to the Coding Agent's run tool in a provider's answer, as (task, note id), in the
+    """Every call to the Coding Agent's run tool in a provider's answer, as (task, note id), and
+    every one that tells a run something, as (text, note id), in the
     shapes Hermes' providers answer in: chat completions (``choices[].message.tool_calls``),
     Anthropic messages (``content[]`` ``tool_use``) and Responses (``output[]`` ``function_call``).
     With ``new_call``, each call's ``turn_note`` is set in the answer to its own new id, before
@@ -569,12 +575,26 @@ def coding_run_tasks(response: Any) -> list[str]:
 _JS_TRIM = "\t\n\x0b\x0c\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
 
 
-def turn_note(task: str, local: bool, now_ms: int, call: str) -> tuple[str, str]:
-    """The note the box's run route reads to tell which model made the call
+def request_effort(request: Any) -> Optional[str]:
+    """How hard this provider call was told to think, as Hermes wrote it into the request in the shape of
+    its provider: chat completions, OpenRouter's and Responses' ``reasoning``, Anthropic's
+    ``output_config``. None where the request names no level (TASK-4135)."""
+    extra = _field(request, "extra_body")
+    for found in (_field(request, "reasoning_effort"), _field(extra, "reasoning_effort"),
+                  *(_field(_field(at, key), "effort") for at in (request, extra) for key in ("reasoning", "output_config"))):
+        if isinstance(found, str) and found.strip():
+            return found.strip().lower()
+    return None
+
+
+def turn_note(task: str, local: bool, now_ms: int, call: str,
+              model: Optional[str] = None, effort: Optional[str] = None) -> tuple[str, str]:
+    """The note the box's run and message routes read to tell which model made the call
     (``takeTurnNote`` in src/lib/local-handoff.ts): named by sha256 of the
     trimmed task (32 hex digits), then ``call``, this call's own id, so no other
-    call's note is written over it; saying whether this call was on the on-device model."""
+    call's note is written over it; saying whether this call was on the on-device model, which model
+    it was on and how hard it was told to think (null when not known)."""
     import hashlib
 
     name = hashlib.sha256(task.strip(_JS_TRIM).encode("utf-8")).hexdigest()[:32] + f".{call}.json"
-    return name, json.dumps({"local": bool(local), "at": int(now_ms)})
+    return name, json.dumps({"local": bool(local), "at": int(now_ms), "model": model, "effort": effort})

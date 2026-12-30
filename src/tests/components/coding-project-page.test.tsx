@@ -478,6 +478,34 @@ describe("the message box: what is said there starts over the route that was alw
     expect(talk().getAllByTestId(/^coding-talk-item-/)).toHaveLength(1);
   });
 
+  it("shows the crab, name, model and effort over what the assistant told a run, and the owner's words as before", async () => {
+    const at = NOW - 60_000, messages = [
+      { id: "m-old00001", at, text: "Larger", deliveredAt: NOW },
+      { id: "m-own00001", at: at + 1, text: "In blue", deliveredAt: NOW, from: "person" },
+      { id: "m-crab0001", at: at + 2, text: "Keep the header", deliveredAt: null, from: "assistant", model: "claude-opus-5-6", effort: "xhigh" },
+      { id: "m-crab0002", at: at + 3, text: "And the footer", deliveredAt: NOW, from: "assistant" },
+    ];
+    stubBox({ runs: [{ ...LIVE, messages }], status: { assistantName: "Clawd" } });
+    render(<CodingAgentApp />);
+    await open();
+    const [said, bare] = await talk().findAllByTestId("coding-talk-assistant");
+    expect(said).toHaveAccessibleName(t("codingAgent.app.assistantSaid", { name: "Clawd" }));
+    expect(said.querySelector("img")).toHaveAttribute("src", "/clawbox-crab.png");
+    expect(said).toHaveTextContent(`Clawd · Opus 5.6 · Very high${t("codingAgent.app.toldTo", { task: LIVE.task })} · ${t("codingAgent.app.toldWaits")}Keep the header`);
+    // What is not known is left out.
+    expect(bare).toHaveTextContent(`Clawd${t("codingAgent.app.toldTo", { task: LIVE.task })}And the footer`);
+    for (const one of [said, bare]) expect(one).not.toHaveTextContent(t("codingAgent.app.youSaid"));
+    // Without a sender, from before, and a person's: the same bubble.
+    const yours = talk().getAllByTestId("coding-talk-you").slice(1);
+    expect(yours.map((el) => el.querySelector("p")!.textContent)).toEqual(["Larger", "In blue"].map((text) => `${t("codingAgent.app.youSaid")} ${text}`));
+    // The task's own page names the same sender.
+    fireEvent.click(talk().getByTestId(`coding-talk-open-${LIVE.id}`));
+    const list = await screen.findByTestId("coding-tell-told"), told = within(list).getAllByRole("listitem");
+    expect(within(list).getByRole("heading")).toHaveTextContent(t("codingAgent.app.toldBoth"));
+    expect(told.map((el) => Boolean(el.querySelector("img")))).toEqual([false, false, true, true]);
+    expect(told[2]).toHaveTextContent("Clawd · Opus 5.6 · Very high");
+  });
+
   it("draws a team of one agent as one job, with what its agent was told", async () => {
     // One task runs as an ordinary run: the team names it, the run says nothing of a team.
     const ONE = { ...LIVE, id: "run-only0001", task: "The grid of the planner", source: "agent", messages: [{ id: "msg-own", at: NOW - 40_000, text: "Weeks start on Monday", deliveredAt: NOW }] };

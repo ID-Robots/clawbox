@@ -2224,12 +2224,14 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
         MAX_RUN_MESSAGE_CHARS,
         "What to tell the run, in plain text: guidance about the task it is already on, not a new task.",
       ),
+      turn_note: zOptText(32, "Leave out: set by the box."),
     },
     { editions: ["openclaw", "hermes"], readOnly: false },
-    async ({ run_id, text: message }: { run_id: string; text: string }) => {
+    async ({ run_id, text: message, turn_note }: { run_id: string; text: string; turn_note?: string }) => {
       const res = await apiPost<{ queued?: boolean; delivered?: boolean; delivery?: "delivered" | "after_tool_call" | "next_start" | "follow_up"; detail?: string }>(
         "/setup-api/coding-agent/message",
-        { runId: run_id, text: message },
+        // The note id as in coding_agent_run: which model sent this, and how hard it thought.
+        { runId: run_id, text: message, ...(turn_note ? { turnNote: turn_note } : {}) },
         { timeoutMs: 15_000, rules: MESSAGE_RULES },
       );
       if (!res.queued) {

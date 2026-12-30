@@ -1710,7 +1710,7 @@ export async function answerTeamDecision(entry: DecisionEntry, revision: number 
       // Overtaken by a message to the run after this answer was claimed (tellRun's rule).
       if (revision !== null && runMessageRevision(run.id) !== revision) return overtakenReply(run.id);
       // The answer to this entry alone: the run's other open questions stay open.
-      const sent = queueRunMessage(run.id, message, { answersDecision: true });
+      const sent = queueRunMessage(run.id, message, { answersDecision: true, fromAssistant: entry.answer?.by === "assistant" });
       return { ok: true, detail: sent.delivered ? `Sent to run ${run.id}.` : `Queued for run ${run.id}; it reads it when its current turn ends.` };
     }
     case "teamPrGreen:mergeNow":

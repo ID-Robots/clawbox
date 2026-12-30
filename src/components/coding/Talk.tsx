@@ -16,7 +16,7 @@ import { aboutJob, askedAbout, changeDesk, deskOf, isBig, isQuestion, keepPlace,
 import { itemOfDecision, teamOfRun, type Groups, type Item, type Work } from "./groups";
 import type { Project, Run } from "./model";
 import { tokens } from "./model";
-import { isBoxOwn, Job, RunStatus, runTitle, shapeName, TeamStatus, workName, type App } from "./parts";
+import { assistantOf, Crab, isBoxOwn, Job, RunStatus, runTitle, SaidBy, shapeName, TeamStatus, workName, type App } from "./parts";
 import { addPictures, dropPicture } from "./pictures";
 import Standing from "./Standing";
 import { deliveryOf, memberName, membersAtWork, refusalOf } from "./Tell";
@@ -92,14 +92,24 @@ export default function Talk({ app, project, here, groups, hidden, onOpen }: { a
 function Said({ app, project, turn, waits, onOpen }: { app: App; project: Project; turn: Turn; waits: boolean; onOpen: (item: Item) => void }) {
   const { t } = useT();
   const [whole, setWhole] = useState(false);
-  if (turn.who === "you") {
+  if (turn.who !== "box") {
     // A brief of a page long is read on its job's own page; here it is its first lines.
-    const long = turn.text.length > 420;
+    const long = turn.text.length > 420, text = long && !whole ? `${turn.text.slice(0, 400).trimEnd()}…` : turn.text;
+    const to = turn.to && <span className="k-small">{t("codingAgent.app.toldTo", { task: turn.to })}{turn.unread && ` · ${t("codingAgent.app.toldWaits")}`}</span>;
+    const more = long && <Button small kind="quiet" onClick={() => setWhole((v) => !v)} aria-expanded={whole}>{t(whole ? "codingAgent.artifactsShowFewer" : "codingAgent.app.wholeText")}</Button>;
+    if (turn.who === "assistant") {
+      return (
+        <div className="co-its" role="group" aria-label={t("codingAgent.app.assistantSaid", { name: assistantOf(app) })} data-testid="coding-talk-assistant">
+          <Crab />
+          <div><SaidBy app={app} by={turn.by} />{to}<p>{text}</p>{more}</div>
+        </div>
+      );
+    }
     return (
       <div className="co-you" data-testid="coding-talk-you">
-        {turn.to && <span className="k-small">{t("codingAgent.app.toldTo", { task: turn.to })}{turn.unread && ` · ${t("codingAgent.app.toldWaits")}`}</span>}
-        <p><span className="k-sr">{t("codingAgent.app.youSaid")} </span>{long && !whole ? `${turn.text.slice(0, 400).trimEnd()}…` : turn.text}</p>
-        {long && <Button small kind="quiet" onClick={() => setWhole((v) => !v)} aria-expanded={whole}>{t(whole ? "codingAgent.artifactsShowFewer" : "codingAgent.app.wholeText")}</Button>}
+        {to}
+        <p><span className="k-sr">{t("codingAgent.app.youSaid")} </span>{text}</p>
+        {more}
       </div>
     );
   }

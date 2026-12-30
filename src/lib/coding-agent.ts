@@ -20792,9 +20792,10 @@ export function runMessageRevision(runId: string): number {
  * `fromTeammate`: a coding team's sibling message (coding-team.ts) — words from
  * another run, which answer nothing the run asked the owner.
  *
- * `fromAssistant`: the box's own assistant sent it, not a person signed in.
+ * `fromAssistant`: the box's own assistant sent it (true, with what is known of
+ * its `turn`), or a person signed in (false). Left out, the message names nobody.
  */
-export function queueRunMessage(id: string, text: unknown, opts: { fromTeammate?: boolean; answersDecision?: boolean; fromAssistant?: boolean } = {}): { run: CodingRun; delivered: boolean; delivery: RunMessageDelivery; messageId: string } {
+export function queueRunMessage(id: string, text: unknown, opts: { fromTeammate?: boolean; answersDecision?: boolean; fromAssistant?: boolean; turn?: Pick<RunMessage, "model" | "effort"> } = {}): { run: CodingRun; delivered: boolean; delivery: RunMessageDelivery; messageId: string } {
   recallOlderRun(id);
   const run = loadRuns().find((r) => r.id === id);
   if (!run) throw new CodingAgentError("not_found", "There is no coding run with that id.");
@@ -20807,7 +20808,8 @@ export function queueRunMessage(id: string, text: unknown, opts: { fromTeammate?
   // Both of these throw a RunMessageError with a stable code — the text's own
   // rules, then the queue's bound — which the route answers verbatim.
   const message = normalizeRunMessage(text);
-  run.messages = appendRunMessage(run.messages, message, Date.now());
+  const from = opts.fromAssistant === undefined ? undefined : opts.fromAssistant ? "assistant" : "person";
+  run.messages = appendRunMessage(run.messages, message, Date.now(), from, opts.turn);
   const messageId = run.messages[run.messages.length - 1].id;
   // Written before anything is attempted: a delivery that fails must still
   // leave the message on the record, waiting.

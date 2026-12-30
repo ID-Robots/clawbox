@@ -11,6 +11,8 @@ import { describeStep } from "../CodingRunTimeline";
 import { isTeamActive, type TeamView } from "../CodingTeamPage";
 import InstalledAppIcon from "../InstalledAppIcon";
 import { Button, Icon, Note, Status, Tag, type Tone } from "../kit";
+import { lastModelSegment } from "@/lib/chat-header-pills";
+import type { RunMessage } from "@/lib/coding-run-messages";
 import { codingModelName, runModelId, teamMemberModels, teamModelsLabel } from "@/lib/coding-model-names";
 import { aboutLeft, duration, runBelongsTo, spell, teamBelongsTo, type Project, type Run, workName } from "./model";
 import type { Actions, Trouble } from "./use-actions";
@@ -131,6 +133,25 @@ export function ModelName({ ids, run, testId }: { ids: readonly string[]; run?: 
       {names.length > 0 && <span title={ids.join(", ")} data-testid={testId}>{names.slice(0, 2).join(", ")}{names.length > 2 && ` +${names.length - 2}`}</span>}
       {effort && <span title={t("codingAgent.effortLabel")} data-testid={testId && `${testId}-effort`}>{names.length > 0 && " · "}{effort}</span>}
     </>
+  );
+}
+/** The assistant's face beside its words. */
+// eslint-disable-next-line @next/next/no-img-element -- a small picture of the app's own
+export const Crab = () => <span className="co-crab"><img src="/clawbox-crab.png" alt="" /></span>;
+/** What the assistant is called here. */
+export const assistantOf = (app: App) => app.c.status?.assistantName || "ClawBox";
+/** Who told a run something, where that was the assistant: "ClawBox · Opus 5.6 · Very high", with only what is known. */
+export function SaidBy({ app, by }: { app: App; by: Pick<RunMessage, "model" | "effort"> }) {
+  const { t } = useT();
+  const { model, effort } = by;
+  // The coding agent's own words for a level; the chat's for one only a chat has.
+  const hard = effort && t(`${["low", "medium", "high", "xhigh", "max"].includes(effort) ? "codingAgent" : "chat"}.effort.${effort}`);
+  return (
+    <span className="k-small co-by">
+      <strong>{assistantOf(app)}</strong>
+      {model && <span title={model}> · {codingModelName(lastModelSegment(model))}</span>}
+      {hard && <span title={t("codingAgent.effortLabel")}> · {hard}</span>}
+    </span>
   );
 }
 /** How a row's agents are organised, in a word; nothing where the record does not say. */
