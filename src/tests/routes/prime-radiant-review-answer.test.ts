@@ -23,6 +23,8 @@ import { pageHistory } from "@/lib/prime-radiant/history";
 import { vaultDir } from "@/lib/prime-radiant/paths";
 import { addReviewItem, getReviewItem, itemsForPeople, markSentToAssistant } from "@/lib/prime-radiant/review-store";
 import { ownerVerified, type Claim } from "@/lib/prime-radiant/schema";
+import { getPage, getStatus, listPages } from "@/lib/prime-radiant/service";
+import { pageIndexUnits } from "@/lib/prime-radiant/shard-index";
 import { readPage, vaultOperation } from "@/lib/prime-radiant/vault";
 import { claim, pageText } from "../helpers/prime-radiant-fixtures";
 
@@ -102,6 +104,12 @@ describe("the assistant's own answer", () => {
     expect(settled).toMatchObject({ text: B.text, verified: { by: "assistant" } });
     expect(settled?.verified).not.toHaveProperty("via");
     expect(ownerVerified(settled as Claim)).toBe(false);
+    // Nor is it shown as confirmed by a person: not in the count, the list, the page or a search.
+    expect((await getStatus()).vault).toMatchObject({ pages: 2, verifiedPages: 0 });
+    expect((await listPages()).pages.map((p) => p.verified)).toEqual([false, false]);
+    const page = await readPage("concepts/pricing.md");
+    expect(await getPage("concepts/pricing.md")).toMatchObject({ verified: false });
+    expect(pageIndexUnits(page!.path, page!.text)?.units.some((u) => u.verified)).toBe(false);
     expect(settled?.evidence.at(-1)).toMatchObject({ kind: "assistant-verification", note: expect.stringContaining(`source: ${WHY.source}`) });
     // No person looked at the page.
     expect(await checkedBy("concepts/pricing.md")).toBe("flash");
@@ -173,6 +181,32 @@ describe("the assistant's own answer", () => {
     expect(getReviewItem(vaultDir(), id)?.status).toBe("open");
   });
 
+  it("is refused for an item that names its fact alone, when that fact is on a page a person verified", async () => {
+    await seed({ text: B.text }, {}, { verified: { at: SENT_AT, by: "owner" } });
+    const { item } = addReviewItem(vaultDir(), { kind: "contradiction", claimId: A.id, pages: [], candidates: [{ text: A.text, page: null, evidence: [] }] });
+    markSentToAssistant(vaultDir(), [item.id], SENT_AT);
+    const before = await headCommit(vaultDir());
+    for (const action of [{ action: "pick", candidate: 0 }, { action: "new", text: A.text }, { action: "dismiss" }, { action: "cannot" }]) {
+      const r = await answer(item.id, { ...action, ...WHY });
+      expect([r.status, r.body.code]).toEqual([409, "person_verified"]);
+    }
+    expect(await headCommit(vaultDir())).toEqual(before);
+    expect(await claimOn("concepts/pricing.md", A.id)).toMatchObject({ text: B.text });
+    // The person's own word settles it as ever.
+    expect((await answer(item.id, { action: "pick", candidate: 0, confirm: true })).status).toBe(200);
+  });
+
+  it("may not write its answer on a page a person verified", async () => {
+    await seed();
+    await vaultOperation("seed: a verified page", (tx) => tx.write("concepts/offers.md", pageText({ title: "Offers", verified: { at: SENT_AT, by: "owner" } })));
+    const { item } = addReviewItem(vaultDir(), { kind: "contradiction", claimId: "acme-sales/offers/red-widget", pages: ["concepts/pricing.md"], candidates: [] });
+    markSentToAssistant(vaultDir(), [item.id], SENT_AT);
+    const own = { action: "new", text: "The red widget costs 11 EUR.", ...WHY };
+    expect((await answer(item.id, { ...own, page: "concepts/offers.md" })).body.code).toBe("person_verified");
+    expect((await answer(item.id, { ...own, page: "concepts/offers" })).body.code).toBe("person_verified");
+    expect((await answer(item.id, { ...own, page: "concepts/pricing.md" })).status).toBe(200);
+  });
+
   it("may answer over a stamp of its own: that is no person's", async () => {
     await seed({}, { verified: { at: SENT_AT, by: "assistant" }, status: "verified" });
     expect((await answer(raise(), { action: "pick", candidate: 1, ...WHY })).status).toBe(200);
@@ -188,6 +222,15 @@ describe("the assistant's own answer", () => {
     expect(await headCommit(vaultDir())).toEqual(before);
     expect(getReviewItem(vaultDir(), id)).toMatchObject({ status: "open", resolution: null, assistant: { answer: "cannot", reason: "Neither page has a date." }, peopleAt: expect.any(String) });
     expect(itemsForPeople(vaultDir(), new Date()).map((i) => i.id)).toEqual([id]);
+
+    // It said so once: from here on only a person answers.
+    for (const action of [{ action: "pick", candidate: 1 }, { action: "new", text: "The blue widget costs 11 EUR." }, { action: "dismiss" }, { action: "cannot" }]) {
+      const again = await answer(id, { ...action, ...WHY });
+      expect([action.action, again.status, again.body.code]).toEqual([action.action, 409, "not_sent"]);
+    }
+    expect(await headCommit(vaultDir())).toEqual(before);
+    expect(getReviewItem(vaultDir(), id)).toMatchObject({ status: "open", assistant: { answer: "cannot", reason: "Neither page has a date." } });
+    expect((await answer(id, { action: "pick", candidate: 1, confirm: true })).status).toBe(200);
   });
 
   it("may not put an item off, nor answer one a person put off", async () => {

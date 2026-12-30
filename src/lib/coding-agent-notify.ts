@@ -687,16 +687,16 @@ async function sendOpenClawChatNotice(key: string | null, message: string, idemp
  * too: a second `hermes chat --resume` on a busy session is a second agent
  * beside the first, not a turn after it.
  *
- * Resolves "late" when the route had not answered within its timeout: the turn
- * belongs to the box and goes on without this request, so that is not a
- * notice lost.
+ * Resolves "late" or "unanswered" when the route had not answered within its
+ * timeout: the turn belongs to the box and goes on without this request, so
+ * that is not a notice lost.
  *
  * Never sent twice. The route writes the question into the transcript before
  * the turn runs, so a second try would show the owner the notice twice, and a
  * try in a fresh session would move their chat off its conversation. A turn
  * that fails is logged, and the card and Telegram have told the owner.
  */
-async function sendHermesChatNotice(key: string, notice: { message: string; display: string }): Promise<"sent" | "late"> {
+async function sendHermesChatNotice(key: string, notice: { message: string; display: string }): Promise<HermesTurnEnd> {
   const { whenLiveTurnsSettle } = await import("@/lib/harness/hermes-live-turn");
   await Promise.race([whenLiveTurnsSettle(key), sleep(HERMES_BUSY_WAIT_MS)]);
   const { readTranscript } = await import("@/lib/harness/transcript-store");
@@ -704,6 +704,13 @@ async function sendHermesChatNotice(key: string, notice: { message: string; disp
   const sessionId = (await readTranscript(50, key)).findLast((record) => record.sessionId)?.sessionId;
   return hermesChatTurn({ message: notice.message, displayText: notice.display, sessionKey: key, ...(sessionId ? { sessionId } : {}) });
 }
+
+/**
+ * How a turn through the chat route went: answered; taken, its end not heard
+ * within the timeout; or not one byte of a response, so nothing says that the
+ * assistant got it.
+ */
+type HermesTurnEnd = "sent" | "late" | "unanswered";
 
 /**
  * One turn through the chat route, STREAMED, as the desktop chat sends its own
@@ -715,10 +722,10 @@ async function sendHermesChatNotice(key: string, notice: { message: string; disp
  * how the turn went, its status being spent on the first byte. A JSON answer is the
  * route's CLI fallback when the dashboard is not up.
  */
-async function hermesChatTurn(body: Record<string, unknown>): Promise<"sent" | "late"> {
+async function hermesChatTurn(body: Record<string, unknown>): Promise<HermesTurnEnd> {
   const { getMcpToken } = await import("@/lib/mcp-token");
   const port = /^\d{1,5}$/.test(process.env.PORT ?? "") ? process.env.PORT : "80";
-  let res: Response;
+  let res: Response | undefined;
   let text: string;
   try {
     res = await fetch(`http://127.0.0.1:${port}/setup-api/hermes/chat`, {
@@ -729,7 +736,7 @@ async function hermesChatTurn(body: Record<string, unknown>): Promise<"sent" | "
     });
     text = await res.text();
   } catch (err) {
-    if (err instanceof Error && err.name === "TimeoutError") return "late";
+    if (err instanceof Error && err.name === "TimeoutError") return res ? "late" : "unanswered";
     throw err;
   }
   if (!res.ok) throw new Error(`the chat answered ${res.status}${errorOf(parseJson(text))}`);
@@ -803,7 +810,7 @@ async function notifyOriginChat(run: CodingRun, help = false): Promise<boolean> 
         if (!help || key === null || err instanceof (await import("@/lib/openclaw-gateway-ws")).GatewayWsUnavailableError) throw err;
         await sendOpenClawChatNotice(null, notice.message, once);
       }
-    } else if ((await sendHermesChatNotice(key ?? DESKTOP_TRANSCRIPT_KEY, notice)) === "late") {
+    } else if ((await sendHermesChatNotice(key ?? DESKTOP_TRANSCRIPT_KEY, notice)) !== "sent") {
       console.warn(`[coding-agent] the chat's turn about ${run.id} is still running after ${HERMES_TURN_TIMEOUT_MS / 60_000} min; it answers in the chat when it is done`);
       return true;
     }
@@ -893,7 +900,8 @@ export async function askAssistantInMainChat(notice: { message: string; display:
  * One background turn of the assistant in a session of its own, which no
  * person reads and no chat shows: `name` under the main agent on OpenClaw, a
  * transcript of that name and a fresh session on Hermes (Prime Radiant's
- * nightly questions). True when the assistant was reached; never throws.
+ * nightly questions). True when the assistant was reached: a route that never
+ * answered at all is not proof of that. Never throws.
  */
 export async function askAssistantInOwnSession(name: string, notice: { message: string; display: string }, idempotencyKey: string): Promise<boolean> {
   try {
@@ -901,8 +909,8 @@ export async function askAssistantInOwnSession(name: string, notice: { message: 
       const { gatewayWsActiveSessions } = await import("@/lib/openclaw-gateway-ws");
       const { mainSessionKey } = await gatewayWsActiveSessions({ timeoutMs: GATEWAY_SEND_TIMEOUT_MS });
       await sendOpenClawChatNotice(`agent:${agentIdOfKey(mainSessionKey)}:${name}`, notice.message, idempotencyKey);
-    } else {
-      await hermesChatTurn({ message: notice.message, displayText: notice.display, sessionKey: name });
+    } else if ((await hermesChatTurn({ message: notice.message, displayText: notice.display, sessionKey: name })) === "unanswered") {
+      throw new Error(`the chat did not answer within ${HERMES_TURN_TIMEOUT_MS / 60_000} minutes`);
     }
     return true;
   } catch (err) {

@@ -60,7 +60,7 @@ export default function Daily({ revision, onOpenPage, onOpenReview }: { revision
     return () => ctl.abort();
   }, [owner, revision, load]);
 
-  /** Settings the owner changes here: the language of one owner's questions, and whether the assistant may send them. */
+  /** Settings changed here: the language of one owner's questions, and (the box owner alone) whether people are asked in chat. */
   const saveSettings = async (patch: (s: PrimeRadiantSettings) => Record<string, unknown>) => {
     setSaving(true);
     try {

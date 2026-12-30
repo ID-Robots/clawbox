@@ -30,6 +30,7 @@ import { personQuestion } from "@/lib/prime-radiant/person-question";
 import { resolveReviewItem } from "@/lib/prime-radiant/review";
 import { addReviewItem, markForPeople, markSentToAssistant, noteAssistantAnswer, settleReviewItem } from "@/lib/prime-radiant/review-store";
 import { defaultSettings, writeSettings, type PrimeRadiantSettings } from "@/lib/prime-radiant/settings";
+import { syncActiveClaims } from "@/lib/prime-radiant/state-db";
 import { ensureVault, vaultOperation } from "@/lib/prime-radiant/vault";
 import { claim, pageText } from "../helpers/prime-radiant-fixtures";
 
@@ -259,6 +260,35 @@ describe("whose question it is", () => {
     cannot(id);
     expect(await ask(BOB)).toBeNull();
     expect(await ask(MAIN)).toContain(id);
+  });
+
+  it("the box owner's own name is theirs too, unless a user is called that", async () => {
+    users.names = ["bob"];
+    users.store = { "pref:ui_user_name": "Maya  Lee" };
+    const id = await item("lamp", "maya lee");
+    cannot(id);
+    expect(await ask(BOB)).toBeNull();
+    expect(await ask(MAIN)).toContain(id);
+
+    await vaultReset();
+    users.store = { "pref:ui_user_name": "Bob" };
+    const bobs = await item("stove", "bob");
+    cannot(bobs);
+    expect(await ask(MAIN)).toBeNull();
+    expect(await ask(BOB)).toContain(bobs);
+  });
+
+  it("an item that names its fact alone is the owner's of the page that holds it", async () => {
+    users.names = ["bob"];
+    await item("lamp", "bob");
+    // As an import or an edit registers what it wrote.
+    syncActiveClaims(vaultDir(), [{ id: "acme-sales/lamp/a", page: "concepts/lamp.md", updatedAt: LONG_AGO }]);
+    const alone = addReviewItem(vaultDir(), { kind: "contradiction", claimId: "acme-sales/lamp/a", pages: [], candidates: [{ text: "The lamp needs four keys.", page: null, evidence: [] }] }).item.id;
+    markForPeople(vaultDir(), [alone], LONG_AGO);
+    expect(await ask(MAIN)).toBeNull();
+    const text = await ask(BOB);
+    expect(text).toContain(alone);
+    expect(text).toContain('"page":"concepts/lamp.md"');
   });
 
   it("a domain's owner in the settings answers for its pages", async () => {

@@ -19,7 +19,7 @@ import { pageBlurb } from "./page-blurb";
 import { generatedSummary } from "./summary-meta";
 import { isPluginFormatFrontmatter } from "./plugin-files";
 import { rateClaim, ratingFacts, secondedClaims, type ClaimRating } from "./rating";
-import { hasVerification, ownerVerified, systemCheck, type PageFrontmatter, type SchemaError } from "./schema";
+import { ownerVerified, personVerified, systemCheck, type PageFrontmatter, type SchemaError } from "./schema";
 import { currentBranch, commitCount, headCommit, type CommitInfo } from "./git";
 import { adoptPluginPages, repairPluginWritesOnce, type PluginRepairResult } from "./plugin-repair";
 import { ensureMemoryWikiWiring, memoryWikiWiringStatus, type WiringPlan, type WiringResult } from "./plugin-wiring";
@@ -148,7 +148,7 @@ export async function getStatus(vault: string = vaultDir()): Promise<PrimeRadian
       pages: snapshot.pages.length,
       // A page memory-wiki wrote in its own format is converted on the next pass, not broken.
       invalidPages: snapshot.pages.filter((p) => !p.parsed.ok && !isPluginFormatFrontmatter(p.parsed.raw)).length,
-      verifiedPages: valid.filter(hasVerification).length,
+      verifiedPages: valid.filter(personVerified).length,
       claims: valid.reduce((n, fm) => n + fm.claims.length, 0),
       domains: [...new Set(valid.map((fm) => fm.domain))].sort(),
       truncated: snapshot.truncated,
@@ -274,7 +274,7 @@ function pageDetail(snapshot: VaultSnapshot, rel: string, vault: string): PageDe
     body: page.parsed.body,
     summary: pageSummary(page.parsed.body),
     nodeSummary: fm ? generatedSummary(fm) : null,
-    verified: fm ? hasVerification(fm) : false,
+    verified: fm ? personVerified(fm) : false,
     ...claimNotes(snapshot, page.path, fm),
     backlinks: [...(graph.inbound.get(rel) ?? [])].sort(),
     links: [...(graph.outbound.get(rel) ?? [])].sort(),

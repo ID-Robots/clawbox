@@ -33,26 +33,39 @@ import type { VaultSnapshot } from "./vault";
 /** Starts one turn of the assistant in a session of its own; false when it could not be reached. Never throws. */
 export type AskAssistant = (message: string, idempotencyKey: string) => Promise<boolean>;
 
+/** Every claim id an item names: the disputed one and its sides'. */
+const claimIds = (item: Pick<ReviewItem, "claimId" | "candidates">) =>
+  [item.claimId, ...item.candidates.map((c) => c.claimId)].filter((id): id is string => !!id);
+
 /**
- * Whether only a person may answer an item: a side of it is a person's
- * verification, by its claim id on any page too (an answer retires the other
- * side's id everywhere); an item with no sides is about whole pages, so any
- * fact a person verified on them counts; or a person answered it before (put
- * off, or took back what the night had settled). Pure.
+ * Whether only a person may answer an item. A side of it is a person's
+ * verification: a fact they verified, or any fact on a page they verified as a
+ * whole. Sides are followed by claim id to every page that holds them, named by
+ * the item or not, since an answer changes them everywhere. A side that names a
+ * page but no fact on it, or an item with no fact of its own, may be any fact
+ * of the pages named, so one verified fact there counts; a side that names
+ * neither is only another wording of the item's own fact. Or a person answered
+ * it before (put it off, or took back what the night had settled). Pure.
  */
 export function onlyForPeople(item: Pick<ReviewItem, "claimId" | "pages" | "candidates" | "evidence" | "resolution">, verified: VerifiedIndex): boolean {
   if (item.resolution && item.resolution.by !== "auto") return true;
   if (item.evidence.some((e) => e.kind === SETTLE_UNDONE)) return true;
-  if (item.claimId && verified.claims.has(item.claimId)) return true;
-  if (item.candidates.some((c) => candidateVerified(c, verified) || (!!c.claimId && verified.claims.has(c.claimId)))) return true;
-  return item.candidates.length === 0 && item.pages.some((p) => verified.pages.has(p) || verified.texts.has(p));
+  const ids = claimIds(item);
+  if (ids.some((id) => verified.claims.has(id)) || item.candidates.some((c) => candidateVerified(c, verified))) return true;
+  if ([...item.pages, ...ids.flatMap((id) => verified.heldOn.get(id) ?? [])].some((p) => verified.pages.has(p))) return true;
+  const held = (id?: string | null) => !!id && verified.heldOn.has(id);
+  const unplaced = item.candidates.flatMap((c) => (c.page && !held(c.claimId) ? [c.page] : []));
+  return [...unplaced, ...(item.candidates.length > 0 && held(item.claimId) ? [] : item.pages)].some((p) => verified.texts.has(p));
 }
 
 /** The items in the order they are worth an answer: hubs, metrics and decisions, then the most linked, then the oldest. Pure. */
 export function byImportance(items: readonly ReviewItem[], pages: readonly DailyPage[]): ReviewItem[] {
   const byPath = new Map(pages.map((p) => [p.path, p]));
+  const holding = new Map<string, DailyPage[]>();
+  for (const p of pages) for (const c of p.fm.claims) holding.set(c.id, [...(holding.get(c.id) ?? []), p]);
   const weigh = (item: ReviewItem) => {
-    const on = [...new Set([...item.pages, ...item.candidates.flatMap((c) => (c.page ? [c.page] : []))])].flatMap((p) => byPath.get(p) ?? []);
+    // An item may name its fact alone: the pages that hold it say how much it matters then.
+    const on = [...[...item.pages, ...item.candidates.map((c) => c.page ?? "")].flatMap((p) => byPath.get(p) ?? []), ...claimIds(item).flatMap((id) => holding.get(id) ?? [])];
     return {
       item,
       top: on.some((p) => p.fm.type === "metric" || p.fm.type === "decision" || isHub(p)) ? 1 : 0,

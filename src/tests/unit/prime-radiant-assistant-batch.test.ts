@@ -169,6 +169,7 @@ describe("the batch a night puts to the assistant", () => {
     ["openclaw", "a turn the gateway refuses", () => gateway.gatewayWsCall.mockRejectedValue(new Error("refused"))],
     ["hermes", "no web server to ask", () => fetchMock.mockRejectedValue(new Error("ECONNREFUSED"))],
     ["hermes", "a turn that fails", () => fetchMock.mockImplementation(async () => new Response('event: error\ndata: {"error":"no model"}\n\n', { headers: { "content-type": "text/event-stream" } }))],
+    ["hermes", "a request that runs out of time with no response", () => fetchMock.mockRejectedValue(new DOMException("The operation timed out.", "TimeoutError"))],
     ["hermes", "a refused turn", () => fetchMock.mockImplementation(async () => Response.json({ error: "busy" }, { status: 503 }))],
   ] as const)("on %s, %s: nothing is marked as sent, and the next night tries again", async (edition, _what, breaks) => {
     getActiveHarness.mockResolvedValue(edition);
@@ -186,6 +187,15 @@ describe("the batch a night puts to the assistant", () => {
     fetchMock.mockImplementation(async () => Response.json({ text: "done" }));
     expect((await run(21)).assistant).toEqual({ sent: 1 });
     expect(getReviewItem(vaultDir(), lamp)?.sentAt).toBe(night(21).toISOString());
+  });
+
+  it("on hermes, a turn that was taken and is still running at the timeout was sent", async () => {
+    getActiveHarness.mockResolvedValue("hermes");
+    await seed({ lamp: {} });
+    const lamp = raise("lamp", 3);
+    fetchMock.mockResolvedValue({ ok: true, status: 200, headers: new Headers({ "content-type": "text/event-stream" }), text: () => Promise.reject(new DOMException("The operation timed out.", "TimeoutError")) });
+    expect((await run(20)).assistant).toEqual({ sent: 1 });
+    expect(getReviewItem(vaultDir(), lamp)?.sentAt).toBe(night(20).toISOString());
   });
 
   it("takes an answer that comes while the turn still runs, and keeps it when the turn then fails", async () => {
@@ -238,6 +248,19 @@ describe("the batch a night puts to the assistant", () => {
     expect(getReviewItem(vaultDir(), lamp)).toMatchObject({ sentAt: null, peopleAt: night(20).toISOString() });
   });
 
+  it("knows an item that names its fact alone by the page that holds it: how much it matters, and whether a person verified that page", async () => {
+    await seed({ lamp: {}, door: { type: "metric" }, gate: {} });
+    const alone = (slug: string, day: number) => addReviewItem(vaultDir(), { kind: "contradiction", claimId: sides(slug)[0].id, pages: [], candidates: [{ text: `The ${slug} needs four keys.`, page: null, evidence: [] }] }, new Date(2026, 3, day).toISOString()).item.id;
+    const lamp = alone("lamp", 3);
+    const door = alone("door", 4);
+    const gate = alone("gate", 2);
+    const [a] = sides("gate");
+    await vaultOperation("seed: verified page", (tx) => tx.write("concepts/gate.md", pageText({ title: "gate", claims: [a], verified: { at: "2026-05-01T10:00:00.000Z", by: "owner" } }, "About the gate.\n")));
+    await run(20);
+    expect(idsIn(gateway.gatewayWsCall.mock.calls[0][1].message)).toEqual([door, lamp]);
+    expect(getReviewItem(vaultDir(), gate)).toMatchObject({ sentAt: null, peopleAt: night(20).toISOString() });
+  });
+
   it("counts for people what the assistant could not settle, at once or two days after it had it", async () => {
     await seed({ lamp: {}, stove: {} });
     const lamp = raise("lamp", 3);
@@ -287,6 +310,16 @@ describe("the batch's parts", () => {
     expect(onlyForPeople(about("concepts/stove.md"), verified)).toBe(false);
     expect(onlyForPeople(about("concepts/stove.md", { resolution: { action: "later", by: "owner" } }), verified)).toBe(true);
     expect(onlyForPeople(about("concepts/stove.md", { claimId: "acme-sales/lamp/a" }), verified)).toBe(true);
+    // A side with no claim id may be any fact of the page it names, or of the item's.
+    const side = (page: string | null, claimId: string | null = null) => ({ candidates: [{ text: "The lamp needs four keys.", page, claimId, evidence: [] }] });
+    expect(onlyForPeople(about("concepts/stove.md", side("concepts/lamp.md")), verified)).toBe(true);
+    expect(onlyForPeople(about("concepts/lamp.md", side(null)), verified)).toBe(true);
+    expect(onlyForPeople(about("concepts/lamp.md", side("concepts/lamp.md", "acme-sales/lamp/gone")), verified)).toBe(true);
+    // One that is a claim by its id is that claim alone.
+    expect(onlyForPeople(about("concepts/stove.md", side("concepts/lamp-notes.md", "acme-sales/lamp/b")), verified)).toBe(false);
+    expect(onlyForPeople(about("concepts/stove.md", side(null)), verified)).toBe(false);
+    // One that names neither is another wording of the item's own fact, whatever else its page holds.
+    expect(onlyForPeople(about("concepts/lamp.md", { claimId: "acme-sales/lamp/b", ...side(null) }), verified)).toBe(false);
   });
 
   it("adds the new columns to a box's older queue without losing an item", async () => {

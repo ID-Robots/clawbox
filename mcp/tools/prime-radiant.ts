@@ -758,7 +758,7 @@ function registerReadTools(reg: Registrar): void {
 
   reg.tool(
     "prime_radiant_settings",
-    "Read Prime Radiant's settings: nightly schedule, contradiction pass, search index limit (MB), domains and owners, golden-question check, daily questions (per owner, languages, sending), import excludes, parallelism, nightly folders, what is kept in memory (in_memory: pages, page text, search vectors, each with the MB it holds now) — with defaults and limits.",
+    "Read Prime Radiant's settings: nightly schedule, contradiction pass, search index limit (MB), domains and owners, golden-question check, daily questions (per owner, languages, asking in chat), import excludes, parallelism, nightly folders, what is kept in memory (in_memory: pages, page text, search vectors, each with the MB it holds now) — with defaults and limits.",
     {},
     { ...READ, maxChars: 8_000 },
     async () => {

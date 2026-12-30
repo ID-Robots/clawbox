@@ -1213,7 +1213,8 @@ export async function mergeHeldNight(branchInput: unknown, vault: string = vault
   if (countWaitingForRuns(vault, runs.map((r) => r.id)) > 0) throw new HeldNightError("open_items", "Resolve this night's review items first.", 409);
   const merged = await mergeIntoMain(vault, branch);
   if (!merged.ok) throw new HeldNightError("not_merged", `The night was not merged: ${merged.reason}.`, 409);
-  for (const r of runs) {
+  // An earlier night of the same day had the same branch name: what it merged stays its own.
+  for (const r of runs.filter((x) => x.status !== "merged")) {
     r.summary = { ...(r.summary ?? {}), merged: true, mergeCommit: merged.commit, mergedByOwner: true, mergedPages: merged.changed.filter(isKnowledgePage).length };
     r.status = "merged";
     try {

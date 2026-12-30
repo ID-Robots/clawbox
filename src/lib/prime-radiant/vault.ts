@@ -18,7 +18,7 @@ import { withPluginFields } from "./plugin-compat";
 import { parsePage, serializePage, pageSummary, type ParsedPage } from "./frontmatter";
 import { parseHead, splitFrontmatter, withBody, type ParsedHead } from "./frontmatter";
 import { readInMemorySettings } from "./settings";
-import { hasVerification, type PageFrontmatter } from "./schema";
+import { personVerified, type PageFrontmatter } from "./schema";
 import { generatedSummary } from "./summary-meta";
 import { isKnowledgePage, pageAbsPath, RESERVED_DIRS, safePagePath, vaultDir } from "./paths";
 import { PLUGIN_GITIGNORE_LINES, stripManagedBlocks } from "./plugin-files";
@@ -485,7 +485,7 @@ export function listEntry(page: VaultPage): PageListEntry {
     owner: fm?.owner ?? null,
     status: fm?.status ?? null,
     privacy: fm?.privacy ?? null,
-    verified: fm ? hasVerification(fm) : false,
+    verified: fm ? personVerified(fm) : false,
     claims: fm?.claims.length ?? 0,
     // The summary written from the page's connections, when it has one; else its own first paragraph.
     summary: (fm ? generatedSummary(fm)?.text : null) ?? pageSummary(p.body),
