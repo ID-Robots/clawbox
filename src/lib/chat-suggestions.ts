@@ -113,5 +113,5 @@ export function endSuggestions(chat: string): void {
 /** The composer with a suggestion that cannot go out now: under the words already there, once. */
 export function draftWithSuggestion(draft: string, text: string): string {
   if (!draft.trim()) return text;
-  return draft.endsWith(text) ? draft : `${draft}\n\n${text}`;
+  return draft === text || draft.endsWith(`\n\n${text}`) ? draft : `${draft}\n\n${text}`;
 }

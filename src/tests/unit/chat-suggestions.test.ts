@@ -90,6 +90,9 @@ describe("a suggestion that cannot go out", () => {
     expect(draftWithSuggestion("", "Hello")).toBe("Hello");
     expect(draftWithSuggestion("Dear all", "Hello")).toBe("Dear all\n\nHello");
     expect(draftWithSuggestion("Dear all\n\nHello", "Hello")).toBe("Dear all\n\nHello");
+    expect(draftWithSuggestion("Hello", "Hello")).toBe("Hello");
+    // The owner's own sentence that ends in the same words is not the idea.
+    expect(draftWithSuggestion("Say Hello", "Hello")).toBe("Say Hello\n\nHello");
   });
 });
 
