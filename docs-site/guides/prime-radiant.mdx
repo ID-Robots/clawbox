@@ -119,7 +119,9 @@ verified it. A page shows:
 - **how well each fact is backed** — well, partly or weakly — with the reasons: whether its
   document is quoted, how recent it is, and whether a second, independent document says
   the same. A copy or another version of the same document ("Lease - Copy (2)", "Lease
-  version 2") does not count as a second one;
+  version 2") does not count as a second one, and neither does a file whose name differs
+  only in a number or a date ("Invoice 417" and "Invoice 418"): when in doubt, two files
+  count as one;
 - **Checked by the system** on a fact the nightly pass settled by itself, with the reason.
   That is not a confirmation: only a person confirms a fact;
 - **where it came from**: the documents behind the page, and the evidence behind each fact;
@@ -209,21 +211,25 @@ card tries again.
 Once the night is in the wiki, the pass goes through the open disagreements, old ones too,
 and settles the clear ones by itself:
 
-- both pages say the same fact in other words;
-- one of them is an older value of the same fact, and the documents give the dates;
-- both come from the same document, or from two versions of it that say the same. When two
-  versions disagree, only a draft gives way, to the one named final or signed;
-- a fact says something else than its own document does, and both cannot be true.
+- both facts say the same in the same words, whatever order or notation they use: "the rent
+  of the north office is 300 EUR a month" and "the north office rent is €300 monthly";
+- both say the same and come from one document, or from two versions of it. Two versions
+  that disagree, a draft and its final too, stay with you;
+- one is an older price of the same thing, and both documents give the date;
+- a fact says something else than its own document does, and the other fact has what the
+  document says.
 
-It does so only when the answer stands in the documents' own words: a line about a deposit
-is no proof for a rent, neither -40 EUR nor "under 40 EUR" is 40 EUR, 5 feet are not
-5 inches, and 1.200 EUR may be 1200 or 1.20, so it is never taken for either. The rents of
-apartment 1 and apartment 2 are two facts, not an old and a new one, so are the fares from
-North to South and from South to North, and a summer price does not replace the winter one.
-A fact must also say itself which thing it is about, as "the north office rent" or "the rent
-of flat 2" do. "The office rent" could be any office's, so it stays open. When it is not
-sure, the question stays in **Review** for you. No fact is deleted: an older one is marked
-as no longer current, a wrong one as disputed, and each is marked **Checked by the system**.
+Its rules are strict, so that a doubt always leaves the question open. Every word, number
+and unit of a fact must stand in the line of the document it was taken from: a line about
+"the office rent" is no proof for the rent of the north office. Two values are compared
+only when the two documents use the same sentence, word for word, apart from the value and
+its date. A fact must say itself which thing it is about, by a number, a direction or a
+colour ("flat 2", "the north office", "the red scanner"). A page's title never fills in
+what a line does not say. When ClawBox AI is asked, its answer alone settles nothing. What
+stays open waits in **Review** for you.
+
+No fact is deleted: an older one is marked as no longer current, a wrong one as disputed,
+and each is marked **Checked by the system**.
 Facts and pages you have confirmed are never touched, and a question about one of them
 stays yours. A night settles at most 200 questions; the rest wait for the next one. **Undo** in
 **History** takes such a change back and opens its questions again, and the system then

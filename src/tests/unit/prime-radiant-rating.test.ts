@@ -97,11 +97,33 @@ describe("ratingFacts", () => {
     }
   });
 
-  it("still tells two documents apart: another name, or a number or a day of their own", () => {
-    const pairs = [["Blue tower.pdf", "Red tower.pdf"], ["Blue tower.pdf", "Blue tower invoice.pdf"], ["invoice-00417.pdf", "invoice-00418 copy.pdf"], ["2026-05-01.md", "2026-05-08.md"], ["report 2026-05-01.md", "report 2026-05-08.md"], ["flat 2 lease signed.pdf", "flat 3 lease signed.pdf"], ["part one.pdf", "part two.pdf"], ["budget 2026 final.xlsx", "budget 2027 final.xlsx"], ["invoice 418.pdf", "invoice copy 417.pdf"]];
-    expect(pairs.filter(([a, b]) => sameSource(`docs/${a}`, `docs/${b}`))).toEqual([]);
-    expect(sameSource("docs/Blue tower draft 2026-05-01.docx", "docs/Blue tower final 2026-06-01.pdf")).toBe(true);
-    expect(sameSource("docs/Blue tower scanned 20260501 103045.pdf", "docs/Blue tower scanned 2026-05-01.pdf")).toBe(true);
+  it("tells two documents apart by names that differ in half of their words or more", () => {
+    const two = [["Blue tower.pdf", "Red tower.pdf"], ["globex-lease.pdf", "contoso-lease signed.pdf"], ["Lease.pdf", "Office costs 2026.xlsx"], ["invoice 417.pdf", "receipt 417.pdf"], ["2026-05-01 minutes.md", "2026-05-01 budget.md"]];
+    expect(two.filter(([a, b]) => sameSource(`docs/${a}`, `docs/${b}`))).toEqual([]);
+  });
+
+  it("takes names for one document when only numbers, days, letters or a few words tell them apart", () => {
+    const one = [
+      ["invoice-00417.pdf", "invoice-00418 copy.pdf"], ["invoice 418.pdf", "invoice copy 417.pdf"], ["2026-05-01.md", "2026-05-08.md"], ["report 2026-05-01.md", "report 2026-05-08.md"], ["report 1 May 2026.md", "report 8 June 2026.md"], ["monday report.md", "friday report.md"],
+      ["flat 2 lease signed.pdf", "flat 3 lease signed.pdf"], ["flat A lease.pdf", "flat B lease.pdf"], ["part one.pdf", "part two.pdf"], ["annex II.pdf", "annex IV.pdf"], ["budget 2026 final.xlsx", "budget 2027 final.xlsx"],
+      ["Blue tower.pdf", "Blue tower invoice.pdf"], ["Blue tower for Dana.pdf", "Blue tower for Lee.pdf"], ["Blue tower draft 2026-05-01.docx", "Blue tower final 2026-06-01.pdf"], ["Blue tower scanned 20260501 103045.pdf", "Blue tower scanned 2026-05-01.pdf"],
+      ["417.pdf", "Blue tower.pdf"], ["scan (2).pdf", "Blue tower.pdf"],
+    ];
+    expect(one.filter(([a, b]) => !sameSource(`docs/${a}`, `docs/${b}`) || !sameSource(`docs/${b}`, `docs/${a}`))).toEqual([]);
+  });
+
+  it("never counts a name that differs in its numbers alone, whatever number it is and wherever it stands", () => {
+    const places = ["Blue tower version #.pdf", "Blue tower #.pdf", "Blue tower v#.docx", "BlueTower#.pdf", "Blue_tower_(#).pdf", "# Blue tower.pdf", "Blue tower No. #.pdf", "invoice-#.pdf", "INV#/scan.pdf", "#.pdf", "flat # lease rev #.pdf"];
+    const numbers = ["1", "2", "12", "001", "002", "417", "0042", "2026", "10000", "20260501", "1.2", "3-4", "A12"];
+    const counted = places.flatMap((place) =>
+      numbers.flatMap((x) =>
+        numbers.flatMap((y) => {
+          const claimed = claim("a/b/c", "x", { updatedAt: daysAgo(10), evidence: [quote(`docs/${place.replaceAll("#", x)}`), quote(`docs/${place.replaceAll("#", y)}`)] });
+          return rateClaim(ratingFacts(claimed), NOW).score === 0.75 ? [] : [`${place}: ${x}, ${y}`];
+        }),
+      ),
+    );
+    expect(counted).toEqual([]);
   });
 });
 
