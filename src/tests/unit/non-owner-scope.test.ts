@@ -1,6 +1,7 @@
 import { createRequire } from "module";
 import { describe, expect, it } from "vitest";
 import {
+  INSTALLED_VAULT_APP_ID,
   nonOwnerVerdict,
   NON_OWNER_HOME,
   OPENCLAW_SHARED_KEY,
@@ -256,9 +257,10 @@ describe("the desktop apps that stay the owner's", () => {
     // ClawBox Vault: the owner's passwords (TASK-2524).
     // Live activity: every run on the box, with Stop (TASK-3702).
     // Approvals: every agent's waiting exec and e-mail, answered as the owner (TASK-3701).
-    expect(OWNER_ONLY_APP_IDS).toEqual(["openclaw", "hermes", "system_update", "vault", "live-activity", "approvals"]);
+    expect(OWNER_ONLY_APP_IDS).toEqual(["openclaw", "hermes", "system_update", "vault", "clawbox-vault", "live-activity", "approvals"]);
     const ids = apps.map((a) => a.id);
-    for (const id of OWNER_ONLY_APP_IDS) expect(ids, id).toContain(id);
+    // All built in but the older installed Vault app (TASK-4121).
+    for (const id of OWNER_ONLY_APP_IDS.filter((x) => x !== INSTALLED_VAULT_APP_ID)) expect(ids, id).toContain(id);
     // Their standalone pages are the owner's too.
     for (const id of OWNER_ONLY_APP_IDS) expect(verdict(`/app/${id}`, "GET", "navigation"), id).toBe("redirect-home");
     for (const id of ids.filter((x) => !OWNER_ONLY_APP_IDS.includes(x))) {
@@ -373,7 +375,18 @@ describe("nonOwnerVerdict — the owner shares OpenClaw with every user", () => 
 
   it("hides Hermes (and System Update, and ClawBox Vault) from a non-owner's desktop while OpenClaw is shared", () => {
     expect(ownerOnlyAppIds(false)).toEqual(OWNER_ONLY_APP_IDS);
-    expect(ownerOnlyAppIds(true)).toEqual(["hermes", "system_update", "vault", "live-activity", "approvals"]);
+    expect(ownerOnlyAppIds(true)).toEqual(["hermes", "system_update", "vault", "clawbox-vault", "live-activity", "approvals"]);
+  });
+
+  it("hides the older installed Vault app from a non-owner, with OpenClaw shared or not", () => {
+    for (const shared of [false, true]) {
+      expect(ownerOnlyAppIds(shared), String(shared)).toContain("clawbox-vault");
+      // Its own page as well, asked for by a browser that sends no Sec-Fetch-Dest.
+      for (const intent of ["navigation", "unknown"] as const) {
+        expect(verdict("/app/installed-clawbox-vault", "GET", intent, "alice", shared), `${intent} ${shared}`).toBe("redirect-home");
+      }
+    }
+    expect(verdict("/app/installed-weather", "GET", "navigation")).toBe("allow");
   });
 
   it("shares only on a literal true", () => {
