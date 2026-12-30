@@ -27,6 +27,7 @@ vi.mock("@/components/TimezoneAdopter", () => ({ default: () => { mounted.timezo
 vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
 
 const APP_NAME = "Weather Now";
+const OLD_VAULT_NAME = "Old Vault";
 const OWNER = { username: "clawbox", isOwner: true, multiUser: true };
 const ALICE = { username: "alice", isOwner: false, multiUser: true };
 let me: unknown = {};
@@ -75,8 +76,11 @@ function installFetch() {
     if (url.includes("/setup-api/harness/active")) return answer({ active: "openclaw", edition: "openclaw", activeKnown: true });
     if (url.includes("/setup-api/preferences?all=1")) {
       return answer({
-        installed_apps: ["weather"],
-        installed_meta: { weather: { name: APP_NAME, color: "#0ea5e9", webappUrl: "/setup-api/webapps?app=weather" } },
+        installed_apps: ["weather", "clawbox-vault"],
+        installed_meta: {
+          weather: { name: APP_NAME, color: "#0ea5e9", webappUrl: "/setup-api/webapps?app=weather" },
+          "clawbox-vault": { name: OLD_VAULT_NAME, color: "#f97316", webappUrl: "/apps/clawbox-vault/" },
+        },
       });
     }
     return answer({});
@@ -113,6 +117,15 @@ const drainOwnerWrites = () => wait(650);
 
 async function openLauncher() {
   fireEvent.click((await screen.findAllByTestId("shelf-launcher-button"))[0]);
+}
+
+/** What the launcher's search offers for `query`: every app it has, not only the page it opened on. */
+async function searchLauncher(query: string): Promise<string> {
+  await openLauncher();
+  const launcher = await screen.findByTestId("app-launcher");
+  fireEvent.change(launcher.querySelector("input")!, { target: { value: query } });
+  await wait(50);
+  return launcher.textContent ?? "";
 }
 
 beforeEach(() => {
@@ -173,6 +186,25 @@ describe("the desktop's installed apps — every signed-in person's", () => {
     });
     // The harness's own console lists every conversation on the box.
     expect(launcher.textContent ?? "").not.toContain("OpenClaw");
+    await drainOwnerWrites();
+  });
+
+  // The older installed Vault app (TASK-4121): its page is the owner's.
+  it("keeps the installed Vault app on the owner's desktop and in their launcher", async () => {
+    me = OWNER;
+    render(<ChromeDesktop />);
+    expect((await screen.findAllByText(OLD_VAULT_NAME)).length).toBeGreaterThan(0);
+    expect(await searchLauncher(OLD_VAULT_NAME)).toContain(OLD_VAULT_NAME);
+    await drainOwnerWrites();
+  });
+
+  it.each([false, true])("never offers a second ClawBox user the installed Vault app (OpenClaw shared: %s)", async (openclawShared) => {
+    me = { ...ALICE, openclawShared };
+    render(<ChromeDesktop />);
+    expect(await screen.findByTestId("shelf-user-badge")).toBeInTheDocument();
+    expect((await screen.findAllByText(APP_NAME)).length).toBeGreaterThan(0);
+    expect(screen.queryAllByText(OLD_VAULT_NAME)).toEqual([]);
+    expect(await searchLauncher(OLD_VAULT_NAME)).not.toContain(OLD_VAULT_NAME);
     await drainOwnerWrites();
   });
 

@@ -77,7 +77,7 @@ import { useDeskScreens } from "@/lib/use-desk-screens";
 import { DESKTOP_CHROME_APP_ID, onBoxScreen, openDesktopChrome, useDesktopChrome } from "@/lib/desktop-chrome-client";
 import { useMonitorLayoutSync } from "@/lib/use-monitor-layout";
 import MonitorIdentifyOverlay from "@/components/MonitorIdentifyOverlay";
-import { OWNER_ONLY_NOTICE, ownerOnlyAppIds } from "@/lib/non-owner-scope";
+import { INSTALLED_VAULT_APP_ID, OWNER_ONLY_NOTICE, ownerOnlyAppIds } from "@/lib/non-owner-scope";
 import { desktopNoticePolicy, isOrgMember, orgHiddenAppIds } from "@/lib/org-mode";
 import { customWallpaperId, customWallpaperIndex, wallpaperIdAfterDelete } from "@/lib/custom-wallpapers";
 import { isShowableCustomWallpaper, readWallpaperFile, useUndecodableImage } from "@/lib/wallpaper-image";
@@ -1219,16 +1219,22 @@ function ChromeDesktopInner() {
     [desktopApps, harnessHiddenAppIds],
   );
   const [hiddenInstalledApps, setHiddenInstalledApps] = useState<string[]>([]);
+  // The installed apps this person's desktop may show at all. An organisation
+  // box's are the owner's: none for a member of staff. The older installed
+  // Vault is the owner's everywhere.
+  const permittedInstalledApps = useMemo(
+    () => (orgMember ? [] : isOwner ? installedApps : installedApps.filter((id) => id !== INSTALLED_VAULT_APP_ID)),
+    [orgMember, isOwner, installedApps],
+  );
   // Store-installed apps that should actually be drawn. Computed ONCE here
   // because four different layout paths need the same answer — when they
   // diverge, a hidden app keeps its grid slot and leaves a gap.
   const visibleInstalledAppIds = useMemo(
     () =>
-      // An organisation box's installed apps are the owner's: none for a member of staff.
-      orgMember ? [] : installedApps.filter(
+      permittedInstalledApps.filter(
         (id) => !hiddenInstalledApps.includes(id) && isInstalledAppVisible(installedMeta[id], activeHarness),
       ),
-    [orgMember, installedApps, hiddenInstalledApps, installedMeta, activeHarness],
+    [permittedInstalledApps, hiddenInstalledApps, installedMeta, activeHarness],
   );
   const handleAddToDesktop = useCallback((appId: string) => {
     // The launcher hands over its own ids, which for an installed app carry
@@ -2408,9 +2414,9 @@ function ChromeDesktopInner() {
   const phoneHomeInstalledIds = useMemo(
     () => (!phonePortrait ? visibleInstalledAppIds : [
       ...visibleInstalledAppIds,
-      ...(orgMember ? [] : installedApps.filter((id) => !visibleInstalledAppIds.includes(id) && isInstalledAppVisible(installedMeta[id], activeHarness))),
+      ...permittedInstalledApps.filter((id) => !visibleInstalledAppIds.includes(id) && isInstalledAppVisible(installedMeta[id], activeHarness)),
     ]),
-    [phonePortrait, visibleInstalledAppIds, orgMember, installedApps, installedMeta, activeHarness],
+    [phonePortrait, visibleInstalledAppIds, permittedInstalledApps, installedMeta, activeHarness],
   );
   const phoneHomeBuiltinIds = useMemo(
     () => (!phonePortrait ? visibleDesktopApps : [
@@ -3173,9 +3179,8 @@ function ChromeDesktopInner() {
   const getAllApps = useCallback((): AppDef[] => {
     const installedAppDefs: AppDef[] = [];
     // Installed apps reach the launcher, the shelf and openApp for every
-    // signed-in person, by the same rule as the icon grid — none on an
-    // organisation box for a member of staff, whose apps are three.
-    for (const appId of orgMember ? [] : installedApps) {
+    // signed-in person, by the same rule as the icon grid.
+    for (const appId of permittedInstalledApps) {
       const meta = installedMeta[appId];
       // Store-installed OpenClaw skills are unusable on Hermes (see
       // isInstalledAppVisible) — they must not reach the launcher, the shelf,
@@ -3214,7 +3219,7 @@ function ChromeDesktopInner() {
         defaultHeight: 760,
       },
     ];
-  }, [orgMember, installedApps, installedMeta, activeHarness, harnessHiddenAppIds]);
+  }, [permittedInstalledApps, installedMeta, activeHarness, harnessHiddenAppIds]);
   // The same list as one value per change of what it is built from: an
   // installed app's AppDef is built fresh by every call, and a window handed a
   // new one re-renders with its app (see DesktopWindow).

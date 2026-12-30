@@ -182,10 +182,42 @@ describe("proxy — multi-user", () => {
     }
   });
 
+  it("a frame asking for an owner page is told so in the frame, never sent to the desktop", async () => {
+    const alice = await sign({ u: "alice", sv: ALICE_SV });
+    for (const p of ["/apps/clawbox-vault/", "/app/hermes", "/chat"]) {
+      for (const dest of ["iframe", "frame"]) {
+        const label = `${dest} ${p}`;
+        const res = await proxy(request(p, alice, { headers: { "sec-fetch-dest": dest } }));
+        expect(res.status, label).toBe(403);
+        expect(res.headers.get("location"), label).toBeNull();
+        expect(res.headers.get("content-type"), label).toContain("text/html");
+        expect(res.headers.get("cache-control"), label).toBe("no-store");
+        const html = await res.text();
+        expect(html, label).toContain("Only the box owner can open this.");
+        expect(html, label).not.toMatch(/<script/i);
+      }
+    }
+  });
+
+  it("the same Vault address typed in a tab, or asked for without Sec-Fetch-Dest, still lands on the desktop", async () => {
+    const alice = await sign({ u: "alice", sv: ALICE_SV });
+    expectDesktopWithNotice(await proxy(request("/apps/clawbox-vault/", alice, { document: true })), "document");
+    expectDesktopWithNotice(await proxy(request("/apps/clawbox-vault/", alice, { headers: { accept: "text/html" } })), "no Sec-Fetch-Dest");
+  });
+
+  it("the owner's Vault frame, and a frame of an app that is every user's, pass", async () => {
+    const headers = { "sec-fetch-dest": "iframe" };
+    const owner = await proxy(request("/apps/clawbox-vault/", await sign({ u: "clawbox" }), { headers }));
+    expect(owner.headers.get("x-middleware-next")).toBe("1");
+    const alice = await proxy(request("/apps/my-app/", await sign({ u: "alice", sv: ALICE_SV }), { headers }));
+    expect(alice.headers.get("x-middleware-next")).toBe("1");
+  });
+
   it("API requests keep their 403 JSON, navigation or not", async () => {
     const alice = await sign({ u: "alice", sv: ALICE_SV });
     await expectOwnerOnlyJson(await proxy(request("/setup-api/system/credentials", alice, { document: true })), "document setup-api");
     await expectOwnerOnlyJson(await proxy(request("/api/chat", alice, { document: true })), "document gateway api");
+    await expectOwnerOnlyJson(await proxy(request("/apps/clawbox-vault/api/ui/status", alice, { headers: { "sec-fetch-dest": "iframe" } })), "framed Vault api");
     // A console page fetched by code (fetch/XHR, the Next router) is code asking.
     await expectOwnerOnlyJson(
       await proxy(request("/settings", alice, { headers: { "sec-fetch-dest": "empty" } })),
