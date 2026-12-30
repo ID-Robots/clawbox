@@ -55,10 +55,11 @@ const FALLING_OVER_MS = 160;
 const CLOCK_SLACK_MS = 150;
 /**
  * On the session's clock, from the last piece of an answer that was talked over
- * to the first of the next: 1.8 s and more in real calls, and never over 1 s
- * inside an answer.
+ * to the first of the next: 1 s and more in real calls, and at most 0.8 s where
+ * the answer went on. The words are here less than half a second before their
+ * sound, so what is older than this was heard, and a wrong cut loses none.
  */
-const NEXT_ANSWER_MS = 1_100;
+const NEXT_ANSWER_MS = 900;
 /** The words of an answer run on for about this long after the owner's first word over it. */
 const OWNER_NEAR_MS = 1_000;
 

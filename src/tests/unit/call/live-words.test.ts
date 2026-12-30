@@ -231,7 +231,7 @@ describe("the end of a row", () => {
     }
   });
 
-  it.each([1_200, 1_800, 2_400])("cuts what was not said when the owner talks over it, and takes the next answer, %i ms on, for a new row", (jump) => {
+  it.each([1_000, 1_800, 2_400])("cuts what was not said when the owner talks over it, and takes the next answer, %i ms on, for a new row", (jump) => {
     for (const lead of [250, 350, 450]) for (const ahead of [200, 400, 600]) for (const late of [-100, 0, 200, 400]) {
       const last = 800 + ahead;
       const said = ["One ", "two ", "three ", "four "].map((text, i) => piece(text, i * 200, lead));
