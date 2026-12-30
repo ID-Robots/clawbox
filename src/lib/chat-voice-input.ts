@@ -246,6 +246,10 @@ export function createSpeechWatch(): (level: number, at: number) => SpeechVerdic
   let quietSince: number | null = null;
   let roomFrom = Infinity;
   let spoke = false;
+  // Speech can outlast the window, and with it the quiet it stood over. It goes on
+  // while the level stays above this: near the loudest that was heard of it, where
+  // a hum that is left when it ends is not.
+  let goesOnOver = 0;
   return (level, at) => {
     const last = readings[readings.length - 1];
     if (quietSince === null || (last && at - last.at > MAX_READING_GAP_MS)) {
@@ -263,10 +267,13 @@ export function createSpeechWatch(): (level: number, at: number) => SpeechVerdic
       let floor = before;
       for (let j = i; j < readings.length && readings[j].at - reading.at <= WORD_END_MS; j++) floor = Math.min(floor, readings[j].level);
       if (reading.at >= roomFrom) before = Math.min(before, reading.level);
-      run = reading.level > Math.max(MIN_SPEECH_LEVEL, floor * SPEECH_OVER_NOISE) ? run + 1 : 0;
+      const speechOver = Math.max(MIN_SPEECH_LEVEL, floor * SPEECH_OVER_NOISE);
+      run = reading.level > Math.min(speechOver, goesOnOver || Infinity) ? run + 1 : 0;
       if (run < MIN_LOUD_RUN || reading.at < roomFrom) return;
       spoke = true;
       quietSince = Math.max(quietSince ?? at, reading.at);
+      const held = Math.min(...readings.slice(i + 1 - MIN_LOUD_RUN, i + 1).map((r) => r.level));
+      if (held > speechOver) goesOnOver = Math.max(goesOnOver, speechOver, held / SPEECH_OVER_NOISE);
     });
     const quiet = at - quietSince;
     if (spoke) return quiet >= SEND_AFTER_QUIET_MS ? "send" : "listening";

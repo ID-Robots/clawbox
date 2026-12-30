@@ -248,6 +248,23 @@ describe("createSpeechWatch", () => {
     expect(heard!.at).toBeLessThan(3000);
   });
 
+  it("listens on while someone talks longer than it looks back, and ends after the last word", () => {
+    for (const room of [0.001, 0.02]) {
+      expect(run([[room, 1000], [0.12, 20_000], [room, 5000]]))
+        .toEqual({ verdict: "send", at: 21_000 - LEVEL_EVERY_MS + SEND_AFTER_QUIET_MS });
+    }
+    // Louder and softer, and never quiet.
+    const talk = Array.from({ length: 60 }, (_, i): [number, number] => [[0.1, 0.07, 0.12, 0.06][i % 4], 200]);
+    expect(run([[0.001, 1000], ...talk, [0.001, 5000]]))
+      .toEqual({ verdict: "send", at: 13_000 - LEVEL_EVERY_MS + SEND_AFTER_QUIET_MS });
+  });
+
+  it("does not take a fan that starts while someone talks for more of it", () => {
+    expect(run([[0.001, 1000], [0.1, 3000], [0.02, 20_000]])?.verdict).toBe("send");
+    // Nor after a last word that was said softly.
+    expect(run([[0.001, 1000], [0.1, 3000], [0.012, 300], [0.001, 500], [0.02, 20_000]])?.verdict).toBe("send");
+  });
+
   it("hears speech over a hum, and its end", () => {
     expect(run([[0.02, 1000], [0.12, 1000], [0.02, 5000]])?.verdict).toBe("send");
   });
