@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import ChromeDesktop from "@/app/page";
 import { resetHarnessCache } from "@/lib/client-harness";
+import { snapshotDesktop, type DesktopState } from "@/lib/desktop-state";
 import { rememberPhoneChatClosed } from "@/lib/mobile-chat-first";
 import { phoneCellsKey, type PhoneIconCells } from "@/lib/phone-icon-grid";
 import { _resetSessionUserForTest } from "@/lib/use-session-user";
@@ -24,6 +25,8 @@ const F1 = "phone-folder:1";
 let prefs: Record<string, unknown>;
 let links: Array<Record<string, unknown>>;
 let saved: Array<Record<string, unknown>>;
+/** The windows the box brings back. */
+let desktop: DesktopState | null;
 
 const size = (width: number, height: number) => {
   Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
@@ -51,6 +54,7 @@ beforeEach(() => {
   };
   links = [];
   saved = [];
+  desktop = null;
   size(390, 844);
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(() => window.innerWidth);
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function rect(this: HTMLElement) {
@@ -60,7 +64,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
     const url = String(input);
     const read = (init?.method ?? "GET").toUpperCase() === "GET";
-    if (url.includes("/setup-api/desktop/state")) return answer(read ? { user: "clawbox", state: null } : { ok: true });
+    if (url.includes("/setup-api/desktop/state")) return answer(read ? { user: "clawbox", state: desktop } : { ok: true });
     if (url.includes("/setup-api/preferences")) {
       if (!read) saved.push(JSON.parse(String(init?.body ?? "{}")));
       return answer(read ? prefs : { ok: true });
@@ -184,6 +188,33 @@ describe("the open folder", () => {
     await open();
     act(() => { window.history.back(); });
     await waitFor(() => expect(screen.queryByTestId("phone-folder")).not.toBeInTheDocument());
+  });
+
+  it("stays open over a window whose app is gone, and Back closes it alone", async () => {
+    const window_ = { zIndex: 100, minimized: false, x: 40, y: 60, width: 400, height: 300 };
+    desktop = snapshotDesktop([{ ...window_, id: "installed-gone-1", appId: "installed-gone" }], { savedAt: 1 });
+    store(FOLDER);
+    await home();
+    const depth = () => (window.history.state as { clawboxDepth?: number } | null)?.clawboxDepth;
+    await waitFor(() => expect(depth()).toBe(1));
+    expect(screen.queryByTestId("mobile-app-window")).not.toBeInTheDocument();
+
+    await open();
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(screen.getByTestId("phone-folder")).toBeInTheDocument();
+    expect(depth()).toBe(2);
+    act(() => { window.history.back(); });
+    await waitFor(() => expect(screen.queryByTestId("phone-folder")).not.toBeInTheDocument());
+    expect(depth()).toBe(1);
+
+    // One that is drawn still closes it.
+    fireEvent.click(within(await open()).getByRole("button", { name: "Terminal" }));
+    await waitFor(() => expect(screen.getByTestId("mobile-app-window")).toBeInTheDocument());
+    expect(screen.queryByTestId("phone-folder")).not.toBeInTheDocument();
+    expect(depth()).toBe(2);
+    act(() => { window.history.back(); });
+    await waitFor(() => expect(screen.queryByTestId("mobile-app-window")).not.toBeInTheDocument());
+    expect(depth()).toBe(1);
   });
 
   it("opens an app and is closed behind it", async () => {

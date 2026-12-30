@@ -3548,10 +3548,12 @@ function ChromeDesktopInner() {
   // for the chat closes the overview itself too.
   useEffect(() => { if (chatOpen) setRecentsOpen(false); }, [chatOpen]);
   const visibleWindowCount = openWindows.filter(w => !w.minimized).length;
+  // One whose app is gone draws nothing (`phoneWindow`): Back still counts it, but it covers no folder.
+  const windowDrawn = openWindows.some(w => !w.minimized && allApps.some(a => a.id === w.appId));
   // The open folder, one level too: over the home screen and nothing else, so
   // whatever covers that — an app, the chat — closes it, and so does the folder
   // going away (its apps moved out, the phone turned to a side that draws one).
-  const openFolder = folderOpen && !(launcherOpen || trayOpen || chatOpen || recentsOpen || visibleWindowCount)
+  const openFolder = folderOpen && !(launcherOpen || trayOpen || chatOpen || recentsOpen || windowDrawn)
     ? phoneHome?.drawn.find((folder) => folder.id === folderOpen.id) ?? null
     : null;
   if (folderOpen && !openFolder) setFolderOpen(null);
