@@ -190,7 +190,9 @@ const clawboxLocalLeanPlugin = {
     try {
       api.on("message_received", (event, ctx) => {
         const key = ctx?.sessionKey ?? event?.sessionKey;
-        if (key) ownLevel[OWN_LEVEL.test(event?.content ?? "") ? "add" : "delete"](key);
+        if (!key) return;
+        if (OWN_LEVEL.test(event?.content ?? "")) ownLevel.add(key);
+        else ownLevel.delete(key);
       });
     } catch {
       // A core without the hook: such a message then shows the conversation's level.
