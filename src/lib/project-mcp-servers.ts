@@ -196,7 +196,6 @@ function translate(name: string, harness: McpHarness, raw: unknown): ServerRead 
   const include = isPlainObject(filter) ? toolList(filter.include) : undefined;
   const exclude = isPlainObject(filter) ? toolList(filter.exclude) : undefined;
   if (include === null || exclude === null) return unusable(name, harness, transport, "toolFilter", "its tool filter uses a pattern a run cannot reproduce");
-  const secrets: Array<{ name: string; value: string }> = [];
   let config: RunMcpServerConfig;
   if (transport === "stdio") {
     const rawArgs = raw.args === undefined ? [] : raw.args;
@@ -214,7 +213,6 @@ function translate(name: string, harness: McpHarness, raw: unknown): ServerRead 
       return unusable(name, harness, transport, "shortSecret", "one of its credentials is too short to be hidden from a run's output");
     }
     config = { command: command!, args: args as string[], ...(env && Object.keys(env).length > 0 ? { env } : {}) };
-    for (const [key, value] of Object.entries(env ?? {})) secrets.push({ name: `${name}.${key}`, value });
   } else {
     if (url!.includes("${")) return unusable(name, harness, transport, "placeholder", "it uses a ${…} placeholder only the harness can fill in");
     const headers = stringMap(raw.headers);
@@ -226,16 +224,8 @@ function translate(name: string, harness: McpHarness, raw: unknown): ServerRead 
     });
     if (shortHeader) return unusable(name, harness, transport, "shortSecret", "one of its credentials is too short to be hidden from a run's output");
     config = { type: transport, url: url!, ...(headers && Object.keys(headers).length > 0 ? { headers } : {}) };
-    for (const [key, value] of Object.entries(headers ?? {})) {
-      secrets.push({ name: `${name}.${key}`, value });
-      // `Bearer <token>`: a run that prints the token alone is caught too.
-      const credential = value.trim().split(/\s+/).at(-1);
-      if (credential && credential !== value) secrets.push({ name: `${name}.${key}`, value: credential });
-    }
-    // A credential in the URL itself — userinfo, or a token in the query.
-    if (/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*@/i.test(url!) || url!.includes("?")) secrets.push({ name: `${name}.url`, value: url! });
   }
-  return { name, harness, transport, usable: true, config, include: include ?? null, exclude: exclude ?? [], secrets };
+  return { name, harness, transport, usable: true, config, include: include ?? null, exclude: exclude ?? [], secrets: mcpServerSecrets(name, config) };
 }
 
 function entriesOf(servers: unknown, harness: McpHarness): ServerRead[] {
@@ -436,6 +426,21 @@ export async function deleteProjectMcpAllowlist(project: string): Promise<void> 
 }
 
 // ── what a run gets ─────────────────────────────────────────────────────────
+
+/** Every value of a server's entry a run's redaction table holds: its env, its headers, a credential in its URL. */
+export function mcpServerSecrets(name: string, config: RunMcpServerConfig): Array<{ name: string; value: string }> {
+  if ("command" in config) return Object.entries(config.env ?? {}).map(([key, value]) => ({ name: `${name}.${key}`, value }));
+  const secrets: Array<{ name: string; value: string }> = [];
+  for (const [key, value] of Object.entries(config.headers ?? {})) {
+    secrets.push({ name: `${name}.${key}`, value });
+    // `Bearer <token>`: a run that prints the token alone is caught too.
+    const credential = value.trim().split(/\s+/).at(-1);
+    if (credential && credential !== value) secrets.push({ name: `${name}.${key}`, value: credential });
+  }
+  // A credential in the URL itself — userinfo, or a token in the query.
+  if (/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*@/i.test(config.url) || config.url.includes("?")) secrets.push({ name: `${name}.url`, value: config.url });
+  return secrets;
+}
 
 /**
  * What a run in this project starts with beyond today's tools. Null for an

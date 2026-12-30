@@ -1182,6 +1182,33 @@ export async function readDeviceSecret(input: { scope: unknown; name: unknown })
   }
 }
 
+/** True when that row is there and was not saved again after `since`: what it holds now is what it held then. Read only. */
+export async function deviceSecretUnchangedSince(input: { scope: unknown; name: unknown; since: number }): Promise<boolean> {
+  const scope = requireDeviceScope(input.scope);
+  const name = requireDeviceName(input.name);
+  const entries = await readStore();
+  const at = indexOf(entries, name, scope);
+  return at >= 0 && entries[at].updatedAt <= input.since;
+}
+
+/** The label a caller's own sealed text is bound under: no scope of the store, so neither opens as the other. */
+const SEALED_TEXT_SCOPE = "@sealed-text";
+
+/** `text` sealed under the store's key, for a caller that keeps it in a file of its own; only `openText` with the same `label` opens it. */
+export async function sealText(label: string, text: string): Promise<string> {
+  return JSON.stringify(seal(text, label, SEALED_TEXT_SCOPE, await storeKey()));
+}
+
+/** What `sealText` sealed under `label`, or null when this box cannot open it. */
+export async function openText(label: string, sealed: string): Promise<string | null> {
+  const k = await storeKey();
+  try {
+    return open({ ...(JSON.parse(sealed) as StoredSecret), name: label, scope: SEALED_TEXT_SCOPE }, k);
+  } catch {
+    return null;
+  }
+}
+
 /** Forget one device credential. Answers whether there was one. */
 export async function deleteDeviceSecret(input: { scope: unknown; name: unknown }): Promise<boolean> {
   const scope = requireDeviceScope(input.scope);
