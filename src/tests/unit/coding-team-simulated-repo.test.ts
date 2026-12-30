@@ -608,8 +608,12 @@ describe("a team picked back up after a restart, and its worker's uncommitted wo
     expect(team.claimOrphanedTeams()).toEqual([id]);
     expect(await team.resumeOrphanedTeams()).toBe(1);
   }
+  // The log cuts a long message, inside the folder's name when that is long.
   const keptAlerts = (board: { log: Array<{ type: string; message: string }> }, folder: string) =>
-    board.log.filter((e) => e.type === "alert" && e.message.includes(`its worktree is kept at ${folder}: `) && /index\.lock/.test(e.message));
+    board.log.filter((e) => {
+      const at = e.message.split("its worktree is kept at ")[1]?.replace(/…$/, "");
+      return e.type === "alert" && !!at && (at.startsWith(`${folder}: `) || `${folder}: `.startsWith(at));
+    });
   const onBranch = (branch: string) => git(repo, "ls-tree", "--name-only", branch).split("\n");
 
   it.each([

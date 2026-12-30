@@ -1653,6 +1653,23 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
   };
   /** The last server's process need not be waited out: what it left is taken. */
   const letGo = () => fs.writeFileSync(path.join(base, "release-builder-1"), "");
+  async function pauseNow(id: string, turn = 1): Promise<void> {
+    lib.pauseRun(id);
+    fs.writeFileSync(path.join(base, `release-builder-${turn}`), "");
+    await vi.waitFor(() => expect(lib.getRun(id)?.status).toBe("paused"), { timeout: 20_000, interval: 20 });
+    expect(await lib.waitForRunSettled(id, 20_000)).toBe(true);
+  }
+  /** The web server restarts over the paused run; `files`: which of what the last one left beside the logs is there. */
+  async function restartPausedRun(id: string, files = (left: Record<string, string>) => left): Promise<void> {
+    const left = { ...(await leftOnDisk(id, (r) => r.status === "paused")), files: files(streamFiles()) };
+    await lib._resetCodingAgentStateForTests();
+    fs.rmSync(streamDir(), { recursive: true, force: true });
+    fs.writeFileSync(runsFile(), JSON.stringify(left.runs));
+    putBackStreamFiles(left.files);
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    expect(await lib.reconcileAfterRestart()).toBe(0);
+  }
   const quotes = [init("sess-builder"), said(`the environment held ${OLD} and ${NEW}`), result(`Done with ${OLD}, then ${NEW}.`)];
   /** Neither value in the record, its log or its report, each masked where it stood. */
   async function expectMasked(id: string, masked: string): Promise<void> {
@@ -1688,18 +1705,9 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
 
     it(`masks ${what} replaced in a pause in what the run prints when it is resumed after a restart: the old value and the new one`, async () => {
       const { id, held } = await holding(what);
-      lib.pauseRun(id);
-      letGo();
-      await vi.waitFor(() => expect(lib.getRun(id)?.status).toBe("paused"), { timeout: 20_000, interval: 20 });
-      expect(await lib.waitForRunSettled(id, 20_000)).toBe(true);
+      await pauseNow(id);
       await held.replace();
-      const left = { ...(await leftOnDisk(id, (r) => r.status === "paused")), files: streamFiles() };
-      await lib._resetCodingAgentStateForTests();
-      fs.writeFileSync(runsFile(), JSON.stringify(left.runs));
-      putBackStreamFiles(left.files);
-      vi.resetModules();
-      lib = await import("@/lib/coding-agent");
-      expect(await lib.reconcileAfterRestart()).toBe(0);
+      await restartPausedRun(id);
       fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream(quotes));
       await lib.resumeRun(id);
       await settled(id);
@@ -1764,6 +1772,95 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
     await printsThenEnds(id, quotes);
     expect((await settled(id)).outputUnread).toBe(true);
     expect(await kept(id)).not.toContain(OLD);
+  });
+
+  /** Resumed, it would quote both values: refused, nothing is started and it stays paused. */
+  async function expectRefused(id: string, of: string, turnsBefore = 1): Promise<void> {
+    fs.writeFileSync(path.join(base, `builder-${turnsBefore + 1}.jsonl`), stream(quotes));
+    const refused = await lib.resumeRun(id).then(() => null, (err: unknown) => err);
+    if (refused === null) await settled(id);
+    expect(await kept(id)).not.toContain(OLD);
+    expect(String(refused)).toMatch(/Not resumed: .*It stays paused; Stop ends the run/);
+    expect(String(refused)).toContain(of);
+    expect([lib.getRun(id)?.status, turns("builder")]).toEqual(["paused", turnsBefore]);
+  }
+  /** What the disk answers for a run's sealed copy, until the answer is let go. */
+  function copyFails(on: { write: string; remove?: string }): () => void {
+    const [write, remove] = [fs.writeFileSync, fs.rmSync];
+    const fails = (file: unknown, code?: string) => {
+      if (code && String(file).endsWith(".credentials")) throw Object.assign(new Error(code), { code });
+    };
+    const spies = [
+      vi.spyOn(fs, "writeFileSync").mockImplementation((...args) => { fails(args[0], on.write); write(...args); }),
+      vi.spyOn(fs, "rmSync").mockImplementation((...args) => { fails(args[0], on.remove); remove(...args); }),
+    ];
+    return () => spies.forEach((spy) => spy.mockRestore());
+  }
+
+  describe.each([
+    ["an account's key", "(its anthropic account)"],
+    ["an MCP server's value", "(its MCP servers)"],
+    ["a coding machine's token", "(its ClawBox AI token)"],
+  ])("%s replaced in a pause, with no copy kept of what the run held", (what, of) => {
+    it("refuses the resume after a restart when an earlier version paused the run", async () => {
+      const { id, held } = await holding(what);
+      await pauseNow(id);
+      await held.replace();
+      await restartPausedRun(id, () => ({}));
+      await expectRefused(id, of);
+    });
+
+    it("refuses the resume after a restart when the copy could not be written", async () => {
+      const spaceAgain = copyFails({ write: "ENOSPC" });
+      const { id, held } = await holding(what).finally(spaceAgain);
+      await pauseNow(id);
+      await held.replace();
+      await restartPausedRun(id);
+      await expectRefused(id, of);
+    });
+  });
+
+  it("starts a run all the same when its copy can be neither written nor removed", async () => {
+    const diskAgain = copyFails({ write: "ENOSPC", remove: "EIO" });
+    const { id } = await holding("an account's key").finally(diskAgain);
+    expect(lib.getRun(id)?.status).toBe("running");
+    await pauseNow(id);
+  });
+
+  it("refuses the resume of a run with no copy kept whose key was replaced between two earlier turns", async () => {
+    const { id, held } = await holding("an account's key");
+    await pauseNow(id);
+    await held.replace();
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-builder")]));
+    hold("builder", 2);
+    await lib.resumeRun(id);
+    await leftOnDisk(id, (r) => r.status === "running" && turns("builder") === 2);
+    await pauseNow(id, 2);
+    await restartPausedRun(id, () => ({}));
+    await expectRefused(id, "(its anthropic account)", 2);
+  });
+
+  it("resumes a paused run with no copy kept when the store has not had its account's key saved again: what it prints is masked", async () => {
+    const { id, held } = await holding("an account's key");
+    await pauseNow(id);
+    await restartPausedRun(id, () => ({}));
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-builder"), said(`the environment held ${OLD}`), result(`Done with ${OLD}.`)]));
+    await lib.resumeRun(id);
+    expect((await settled(id)).summary).toBe(`Done with ${held.masked}.`);
+    expect(await kept(id)).not.toContain(OLD);
+  });
+
+  it.each([["with no copy kept", () => ({})], ["with the copy that says so", (left: Record<string, string>) => left]])("resumes a paused run that held no such credential, %s", async (_how, files) => {
+    holdAfterInit();
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), "");
+    fs.writeFileSync(secretsFile(), "[]");
+    const { id } = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    await leftOnDisk(id, (r) => r.status === "running" && r.sessionId === "sess-builder" && turns("builder") === 1);
+    await pauseNow(id);
+    await restartPausedRun(id, files);
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-builder"), result("Done.")]));
+    await lib.resumeRun(id);
+    expect(await settled(id)).toMatchObject({ status: "completed", summary: "Done." });
   });
 });
 

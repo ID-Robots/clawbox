@@ -7492,7 +7492,9 @@ async function restoreSecretsAfterRestart(run: CodingRun, mcpFile: RunSecret[] |
  *
  * With no copy — a run an earlier version started, or whose copy could not be
  * written or opened — what it holds is what the store says has not been saved
- * again since its start; a value that cannot be said of is `missing`. Never throws.
+ * again since its start; a value that cannot be said of is `missing`, and so is
+ * one only its feed still tells of: an account it was on before, an MCP server
+ * whose config file is gone. Never throws.
  */
 async function credentialsAfterRestart(run: CodingRun, mcpFile: RunSecret[] | null | undefined): Promise<{ values: RunSecret[]; missing: string[] }> {
   const sealed = await readRunCredentials(run.id);
@@ -7501,19 +7503,23 @@ async function credentialsAfterRestart(run: CodingRun, mcpFile: RunSecret[] | nu
   const unsure = (what: string) => {
     if (!sealed) missing.push(`(${what})`);
   };
-  const since = run.secretsResolvedAt ?? run.startedAt;
-  if (mcpFile === null) unsure("its MCP servers");
+  // Its first line: a resume moves the other two on, and what it held before that one is still in its session.
+  const since = Math.min(run.progressAt[0] ?? run.startedAt, run.secretsResolvedAt ?? run.startedAt);
+  const harnessServers = run.progress.some((l) => l.startsWith(RUNNER_STEP.mcpServers([])) && l !== RUNNER_STEP.mcpServers([mcpEntryLabel(CLAWBOX_READ_ONLY_ENTRY)]));
+  if (mcpFile === null || (mcpFile === undefined && harnessServers)) unsure("its MCP servers");
   try {
     if (run.provider === "anthropic" && run.anthropicAccount) {
       const now = await readHeldCredential(run.anthropicAccount, since);
       if (now.secret) values.push({ name: "ANTHROPIC_ACCOUNT", value: now.secret });
       if (!now.unchanged) unsure("its anthropic account");
+      if (run.accountSwitches.length > 0 || run.progress.filter((l) => l.startsWith(RUNNER_STEP.anthropicAccount("").slice(0, -1))).length > 1) unsure("an anthropic account it was on before");
     }
     if (runsOnCodex(run.provider)) {
-      // No key now is a run on the ChatGPT sign-in, which holds none.
+      // No key now is a run on the ChatGPT sign-in, which holds none — unless the store cannot be read (it throws) or there is no sign-in.
+      const unchanged = await openAIKeyUnchangedSince(since);
       const key = await readOpenAIKey();
       if (key) values.push({ name: "OPENAI_API_KEY", value: key });
-      if (key && !(await openAIKeyUnchangedSince(since))) unsure("its OpenAI key");
+      if (key ? !unchanged : !(await getOpenAIConnection()).connected) unsure("its OpenAI key");
     }
     if (run.machine && run.provider === "clawbox-ai") {
       const token = await configGet("clawai_token");
@@ -9687,7 +9693,12 @@ async function prepareRunSecrets(run: CodingRun): Promise<ResolvedRunSecrets> {
   // Before anything is armed: a resume that cannot keep what the run or its
   // builder held out of its record is refused, the run left paused as it was —
   // what this resolve claimed goes back, as for a resume the lock refuses.
-  const lost = await keepSecretsAfterRestart(run, resolved);
+  // The credentials beside them the same: a run paused by an earlier server, of
+  // which this one holds none (keepRunCredentials), has them back or is refused.
+  const credentials = run.status === "paused" && !runCredentialScrub.has(run.id)
+    ? await credentialsAfterRestart(run, undefined)
+    : { values: (await readRunCredentials(run.id)) ?? [], missing: [] };
+  const lost = credentials.missing.length > 0 ? credentials.missing : await keepSecretsAfterRestart(run, resolved);
   if (lost.length > 0) {
     trackSettleWork(releaseRunSecretNames(run.id, resolved.claimed));
     throw new CodingAgentError("invalid", `Not resumed: the box no longer keeps what hides the secret values this run or its builder held (${lost.join(", ")}), as after a web server restart, and they cannot be read back for certain (a one-run secret, or one changed or removed since), so what it prints could reach its record in plain text.${run.status === "paused" ? ` It stays paused; Stop ends ${typeof run.acceptanceOf === "string" ? "the check" : "the run"}.` : ""}`);
@@ -9713,7 +9724,7 @@ async function prepareRunSecrets(run: CodingRun): Promise<ResolvedRunSecrets> {
   await prepareRemoteSpawn(run);
   // …and what its earlier stretches were handed: resumed, it may quote a
   // credential that was renewed or replaced while it was paused.
-  await keepRunCredentials(run.id, (await readRunCredentials(run.id)) ?? []);
+  await keepRunCredentials(run.id, credentials.values);
   registerRunRedaction(run.id, run.acceptanceOf);
   run.secretNames = resolved.names;
   run.secretsResolvedAt = resolvedAt;
@@ -9966,6 +9977,7 @@ const runCredentialsPath = (runId: string): string => path.join(STREAM_DIR, `${r
 /**
  * Keep what the next spawn of a run is handed, and `more`, with what it was
  * handed before: in memory, and in its sealed file. Awaited before that spawn.
+ * A run that holds none has a copy that says so: no copy is not knowing.
  * Never throws: a copy that cannot be written is no copy, never an older one.
  */
 async function keepRunCredentials(runId: string, more: readonly RunSecret[]): Promise<void> {
@@ -9973,14 +9985,15 @@ async function keepRunCredentials(runId: string, more: readonly RunSecret[]): Pr
   for (const { name, value } of [...credentialsOf(runId), ...more, ...(runCredentialScrub.get(runId) ?? [])]) {
     if (value.length >= MIN_REDACT_CHARS && !byValue.has(value)) byValue.set(value, { name, value });
   }
-  if (byValue.size === 0) return;
   runCredentialScrub.set(runId, [...byValue.values()]);
   try {
     const sealed = await sealText(runId, JSON.stringify([...byValue.values()]));
     fs.mkdirSync(STREAM_DIR, { recursive: true, mode: 0o700 });
     fs.writeFileSync(runCredentialsPath(runId), sealed, { mode: 0o600 });
   } catch (err) {
-    fs.rmSync(runCredentialsPath(runId), { force: true });
+    try {
+      fs.rmSync(runCredentialsPath(runId), { force: true });
+    } catch { /* said below */ }
     console.error(`[coding-agent] ${runId}: no copy of its credentials could be kept for a restart:`, err instanceof Error ? err.message : err);
   }
 }
