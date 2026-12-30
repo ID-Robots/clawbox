@@ -131,12 +131,6 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
   const setWorking = (on: boolean) => { working = on; show(); };
   const fail = (code: CallErrorCode, detail?: string) => emit({ t: "error", code, ...(detail ? { detail } : {}) });
 
-  const say = (role: unknown, text: unknown) => {
-    const line = words(text);
-    if ((role !== "user" && role !== "assistant") || !line) return;
-    emit({ t: "transcript", role, text: line, final: true });
-  };
-
   const closedByProvider = () => {
     if (closed) return;
     closed = true;
@@ -150,7 +144,7 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
   };
 
   /** The gateway hears nothing of this call unless the page files it. */
-  const file = (role: "user" | "assistant", text: string, onFail = () => fail("network", "transcript")) => {
+  const file = (role: "user" | "assistant", text: string, timestamp: number, onFail = () => fail("network", "transcript")) => {
     if (!call) return;
     const params = {
       sessionKey: call.sessionKey,
@@ -158,7 +152,7 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
       entryId: `e${++entry}`,
       role,
       text,
-      timestamp: Date.now(),
+      timestamp,
     };
     writes = writes.then(async () => {
       try {
@@ -175,12 +169,20 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     let event: Record<string, unknown>;
     try { event = record(JSON.parse(String(raw))); } catch { return; }
     switch (event.type) {
+      // As it speaks, a word or two at a time. `turn.done` has the whole of it, and after an interruption only what was said.
+      case "output_transcript.added": {
+        const { text } = record(event.item);
+        const startMs = event.start_ms;
+        if (typeof text === "string" && text) emit({ t: "transcript", role: "assistant", text, final: false, ...(typeof startMs === "number" ? { startMs } : {}) });
+        return;
+      }
       case "turn.done": {
         const turn = record(event.turn);
         const text = words(turn.transcript);
-        if ((turn.role !== "user" && turn.role !== "assistant") || !text) return;
-        say(turn.role, text);
-        file(turn.role, text);
+        if ((turn.role !== "user" && turn.role !== "assistant") || (!text && turn.role === "user")) return;
+        const at = Date.now();
+        emit({ t: "transcript", role: turn.role, text, final: true, at });
+        if (text) file(turn.role, text, at);
         return;
       }
       case "delegation.created":
@@ -364,7 +366,7 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     await opened;
     assertRunning();
     // The voice cannot open with it, but the agent behind it reads this conversation, which may not be the one that rang.
-    if (call.opening && !call.openingInChat) file("assistant", call.opening, () => { /* the owner reads it on the screen: no reason to end the call */ });
+    if (call.opening && !call.openingInChat) file("assistant", call.opening, Date.now(), () => { /* the owner reads it on the screen: no reason to end the call */ });
     watchLevel(pc);
   };
 

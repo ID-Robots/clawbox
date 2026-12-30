@@ -18,19 +18,25 @@ const FIRST = 6;
 
 const Create = ({ app }: { app: App }) => { const { t } = useT(); return app.ask ? <Button kind="main" icon="add" onClick={() => app.ask?.()} testId="coding-agent-new">{t("codingAgent.createNewProject")}</Button> : null; };
 
-/** The first page's name, the way to what the assistant solved, and its gear. Also over a page that is not read yet, or cannot be: the settings are always in reach. */
+/** The name of the first page's open tab, the way to what the assistant solved, and its gear. Also over a page that is not read yet, or cannot be: the settings are always in reach. */
 export function Head({ app }: { app: App }) {
   const { t } = useT();
-  const gear = t("codingAgent.openSettings"), solved = t("codingAgent.app.solved");
+  const gear = t("codingAgent.openSettings"), solved = t("codingAgent.app.solved"), now = app.p.first === "now";
   return (
     <PageHeader
-      title={t("codingAgent.app.projects")} about={app.c.status && t("codingAgent.app.projectsAbout")}
-      action={<Buttons>{app.c.projects.length > 0 && <Create app={app} />}<Button only kind="quiet" icon="fact_check" onClick={() => app.p.go("solved")} aria-label={solved} title={solved} testId="coding-agent-solved-open" /><Button only kind="quiet" icon="settings" onClick={() => app.p.showSettings(null)} aria-label={gear} title={gear} testId="coding-agent-settings-open" /></Buttons>}
+      title={t(now ? "codingAgent.app.now" : "codingAgent.app.projects")} about={!now && app.c.status && t("codingAgent.app.projectsAbout")}
+      action={<Buttons>{(now ? app.c.projectsDir : app.c.projects.length > 0) && <Create app={app} />}<Button only kind="quiet" icon="fact_check" onClick={() => app.p.go("solved")} aria-label={solved} title={solved} testId="coding-agent-solved-open" /><Button only kind="quiet" icon="settings" onClick={() => app.p.showSettings(null)} aria-label={gear} title={gear} testId="coding-agent-settings-open" /></Buttons>}
     />
   );
 }
 
-/** The first page: the projects, each a line that says what waits in it and opens its conversation; under them what belongs to none, and everything that is finished. */
+/** The questions could not be read: nobody can say that none waits. */
+export function QuestionsUnread({ app: { c } }: { app: App }) {
+  const { t } = useT();
+  return c.decisionsRead === "failed" && <Note tone="bad" title={t("codingAgent.decisions.readFailed")} testId="coding-decision-read-failed" action={<Button small onClick={() => { void c.readDecisions(); }} testId="coding-decision-retry">{t("codingAgent.decisions.retry")}</Button>} />;
+}
+
+/** The first page's second tab: the projects, each a line that says what waits in it and opens its conversation; under them what belongs to none, and everything that is finished. */
 export default function Projects({ app, work, removed, onSeen, finished, onFinished }: { app: App; work: Work; /** Where the last removed project went: kept here, because that path is the undo. */ removed: { folder: string; trashPath: string } | null; onSeen: () => void; /** The fold at the end, open or shut. */ finished: boolean; onFinished: (open: boolean) => void }) {
   const { t } = useT();
   const { c, p, standalone } = app;
@@ -56,7 +62,7 @@ export default function Projects({ app, work, removed, onSeen, finished, onFinis
           <span className="k-mono">{removed.trashPath}</span>
         </Note>
       )}
-      {c.decisionsRead === "failed" && <Note tone="bad" title={t("codingAgent.decisions.readFailed")} testId="coding-decision-read-failed" action={<Button small onClick={() => { void c.readDecisions(); }} testId="coding-decision-retry">{t("codingAgent.decisions.retry")}</Button>} />}
+      <QuestionsUnread app={app} />
       {waits > 0 && <Section><Row icon="inbox" label={t("codingAgent.app.waits", { n: waits })} onPress={() => p.go("solved")} testId="coding-waits" /></Section>}
       {c.projects.length === 0 ? (
         <State icon="folder_open" title={t(c.projectsDir ? "codingAgent.app.noProjects" : "codingAgent.app.noFolder")} testId="coding-agent-projects-empty-panel" action={c.projectsDir ? <Create app={app} /> : <Button kind="main" onClick={() => p.showSettings(null, "folder")}>{t("codingAgent.app.chooseFolder")}</Button>}>

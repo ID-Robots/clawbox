@@ -39,6 +39,8 @@ export interface Run {
   ci?: RunCiView | null;
   startedAt: number;
   completedAt: number | null;
+  /** It reads finished, and what follows of itself (its review, its checker) is still on its way. Absent: over, or an older server. */
+  chainOpen?: boolean;
   summary: string | null;
   error: string | null;
   /** Set when the run died because the DEVICE's harness could not get a model
@@ -221,6 +223,8 @@ export function installedAppId(folder: string): string {
 }
 
 export const POLL_MS = 5_000;
+/** With nothing at work, how often "Running now" looks whether something began: a page of its own hears no word of a start. */
+export const IDLE_POLL_MS = 10_000;
 /**
  * How long a timed status read (a tick of `load`) may stay out before it is
  * given up. While one is out no tick starts another, so one the box never

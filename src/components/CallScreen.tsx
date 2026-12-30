@@ -65,6 +65,9 @@ const BAR: React.CSSProperties = {
   border: "1px solid rgba(255,255,255,0.14)", boxShadow: "0 8px 28px rgba(0,0,0,0.45)", color: "#fff",
 };
 
+/** What a conversation leaves free above its first line while the bar hangs there. */
+export const CALL_BAR_SPACE = 50;
+
 /** A call on a phone: the whole screen, or a bar over the chat while minimised. */
 export default function CallScreen({ call, name }: CallViewProps) {
   const tr = useTr();

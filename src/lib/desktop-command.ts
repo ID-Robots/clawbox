@@ -19,14 +19,41 @@ export const ARRANGE_ACTIONS = [
   "menu_open", "menu_close", "page",
 ] as const;
 export type ArrangeAction = (typeof ARRANGE_ACTIONS)[number];
-export type DesktopAction = ArrangeAction | "look" | "open";
+
+/** Prime Radiant's pages (`Tab` in prime-radiant-ui.ts), each with the word its list shows for it. */
+export const RADIANT_TABS = {
+  home: "Search", browse: "Pages", map: "Map", review: "Needs you", ingest: "Add documents", questions: "Test questions", settings: "Settings",
+} as const;
+export type RadiantTab = keyof typeof RADIANT_TABS;
+
+/**
+ * `prime_radiant_window`'s actions (TASK-4107): what a person does with the
+ * mouse in the Prime Radiant window, all of it by `target` alone. None writes
+ * to the wiki: that is the `prime_radiant_*` tools' work, with their own rules.
+ */
+export const RADIANT_ACTIONS = [
+  "open_tab", "open_page", "page_history", "go_back", "search", "filter", "refresh",
+  "map_select", "map_clear", "map_open_page", "map_find",
+  "map_zoom_in", "map_zoom_out", "map_fit", "map_turn", "map_move",
+  "map_animation_start", "map_animation_stop",
+  "map_show_domain", "map_hide_domain", "map_colour", "map_density",
+  "map_legend_open", "map_legend_close", "map_insights_open", "map_insights_close",
+  "map_focus_on", "map_focus_off",
+] as const;
+export type RadiantAction = (typeof RADIANT_ACTIONS)[number];
+export const isRadiantAction = (action: unknown): action is RadiantAction => (RADIANT_ACTIONS as readonly unknown[]).includes(action);
+
+export type DesktopAction = ArrangeAction | RadiantAction | "look" | "radiant_look" | "open";
 
 export const OPEN_STATES = ["normal", "maximized", "minimized"] as const;
 export type OpenState = (typeof OPEN_STATES)[number];
 
 export interface DesktopCommand {
   action: DesktopAction;
-  /** An app id or name, a window id, a chat tab or a page. Several, split by commas, for `side_by_side` and `grid`. */
+  /**
+   * An app id or name, a window id, a chat tab or a page. Several, split by commas, for `side_by_side` and `grid`.
+   * For a `RadiantAction`: a page's title or path, words, a tab, a domain or a direction.
+   */
   target?: string;
   /** Words ("top right") or "x,y". */
   place?: string;
@@ -44,6 +71,8 @@ export type RefusalCode =
   | "not_found"
   /** A phone (or a tablet) has no such thing. */
   | "phone"
+  /** Several answer to it, listed in the message: which one is the user's to say. */
+  | "which_one"
   /** Closing would lose the owner's words. */
   | "unsaved"
   | "bad_request"
@@ -53,7 +82,7 @@ export type RefusalCode =
   | "not_possible";
 
 export type DesktopResult =
-  | { ok: true; did: string; look?: DesktopLook }
+  | { ok: true; did: string; look?: DesktopLook; radiant?: RadiantLook }
   | { ok: false; code: RefusalCode; message: string };
 
 /** What the assistant sees of a desktop. Names and titles are other people's words: data. */
@@ -84,6 +113,58 @@ export interface DesktopLook {
   bar: string[];
   menu_open: boolean;
   page?: { page: number; of: number };
+}
+
+export interface RadiantPage { title: string; path: string }
+
+/** What the assistant sees of the Prime Radiant window. Titles are the wiki's words: data. */
+export interface RadiantLook {
+  window: "in front" | "behind other windows" | "minimized" | "not on the screen" | "not open";
+  /** Why there is nothing more to tell: it is still reading the wiki, or could not. */
+  wiki?: "loading" | "not read";
+  /** A small window shows its list of tabs, and none of them. */
+  list_of_tabs?: true;
+  tab?: RadiantTab;
+  /** The wiki page open over the tab, or its history. */
+  page?: RadiantPage & { history?: true };
+  /** The Search tab's last search. */
+  search?: { words: string; results?: RadiantPage[]; says?: string };
+  /** The Pages tab's list. */
+  list?: { filter?: string; pages?: number; not_read?: true };
+  map?: RadiantMapLook;
+}
+
+export interface RadiantMapLook {
+  state: "ready" | "loading" | "not read" | "empty" | "a list of pages: this browser draws no map";
+  /** Still finding the pages their places: they move until it is done. */
+  arranging?: true;
+  pages?: number;
+  /** How many of them the slider and the hidden domains leave on screen. */
+  shown?: number;
+  selected?: (RadiantPage & {
+    domain: string;
+    connections: number;
+    about?: string;
+    neighbours: RadiantPage[];
+    more_neighbours?: number;
+  }) | null;
+  /** 100 shows the whole map, 200 is twice as near. */
+  zoom_percent?: number;
+  /** The slow turn. */
+  animation?: "on" | "off" | "none: the map is flat here";
+  domains?: { name: string; pages: number }[];
+  more_domains?: number;
+  hidden_domains?: string[];
+  more_hidden_domains?: number;
+  colours?: "domain" | "community";
+  density?: number;
+  legend_open?: boolean;
+  insights_open?: boolean;
+  insights?: { orphans: string[]; hubs: string[]; bridges: string[] };
+  focus_mode?: boolean;
+  /** The words in the map's own search box, and how many pages they light up. */
+  find?: { words: string; pages: number };
+  names_on_screen?: string[];
 }
 
 /** The desktop that answered, and the asker's others. */
@@ -146,7 +227,7 @@ export function readCommand(raw: unknown): DesktopCommand | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
   const body = raw as Record<string, unknown>;
   const action = body.action;
-  if (action !== "look" && action !== "open" && !(ARRANGE_ACTIONS as readonly unknown[]).includes(action)) return null;
+  if (action !== "look" && action !== "radiant_look" && action !== "open" && !isRadiantAction(action) && !(ARRANGE_ACTIONS as readonly unknown[]).includes(action)) return null;
   const command: DesktopCommand = { action: action as DesktopAction };
   for (const field of ["target", "place", "size"] as const) {
     const value = body[field];

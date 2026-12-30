@@ -12,7 +12,8 @@
  * clock stops; on the way back it is set at once, without waiting for a read.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@/tests/helpers/test-utils";
+import { act, fireEvent, screen } from "@/tests/helpers/test-utils";
+import { renderOnProjects as render } from "@/tests/helpers/coding-app";
 import { translations } from "@/lib/translations";
 import CodingAgentApp, { NOW_IDLE_TICK_MS, NOW_LIVE_TICK_MS } from "@/components/CodingAgentApp";
 

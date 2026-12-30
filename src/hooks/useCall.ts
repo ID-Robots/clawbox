@@ -32,6 +32,7 @@ import { createClawboxAiLiveEngine } from "@/lib/call/engine-clawbox-ai-live";
 import { createOpenclawLiveEngine, liveMayRecover } from "@/lib/call/engine-openclaw-live";
 import { createSimpleCallEngine } from "@/lib/call/engine-simple";
 import { asksToEndCall, saysOnlyGoodbye, speaksOfEndingCall } from "@/lib/call/end-request";
+import { createLiveWords, type LiveWords } from "@/lib/call/live-words";
 import { createCallTones, type CallTones } from "@/lib/call/tones";
 import type { EndedCall } from "@/lib/call/ended-call";
 import type { CallLiveMissing } from "@/lib/call/pick";
@@ -94,6 +95,8 @@ export interface CallHost {
   holdLine?(call: { callId: string; sessionKey: string }, onEndAsked: () => boolean): () => void;
   /** Whether it is the owner's main conversation, where the box itself puts what the assistant rang about. */
   isMain?(sessionKey: string): boolean;
+  /** The call begins, or its caller begins to speak in it: from now on what is asked for in `sessionKey` is asked for on this page's desktop. */
+  spokenHere?(sessionKey: string): void;
   /** A turn the call sent has settled in `sessionKey`. */
   onTurnSettled?(sessionKey: string): void;
   onEnded(call: EndedCall): void;
@@ -135,6 +138,8 @@ export interface CallControls {
   failure: { code: CallErrorCode; detail?: string } | null;
   /** What the assistant rang about, while the call it was answered with is up. */
   about: string | null;
+  /** What the assistant says, as it says it. */
+  words: LiveWords;
   dismissFailure(): void;
   /** `about`: the owner has answered a call of the assistant's, which was about this. */
   start(about?: string): void;
@@ -242,6 +247,7 @@ export function useCall(options: UseCallOptions): CallControls {
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   const [failure, setFailure] = useState<CallControls["failure"]>(null);
   const [about, setAbout] = useState<string | null>(null);
+  const [words] = useState(createLiveWords);
   const callRef = useRef<LiveCall | null>(null);
   /** How often each conversation was cleared or closed on this page: a call that is over can still have something to send. */
   const clearedRef = useRef(new Map<string, number>());
@@ -268,6 +274,7 @@ export function useCall(options: UseCallOptions): CallControls {
     call.output.srcObject = null;
     call.output.remove();
     call.line.release();
+    words.end();
     const at = Date.now();
     setSayHello(false);
     if (failed) {
@@ -288,7 +295,7 @@ export function useCall(options: UseCallOptions): CallControls {
     }
     // Last: the microphone is closed, and nothing waits for it.
     call.tones.end();
-  }, []);
+  }, [words]);
 
   /** The owner asked in words for the end: a short goodbye, and then the one way out. */
   const leave = useCallback(() => {
@@ -349,6 +356,7 @@ export function useCall(options: UseCallOptions): CallControls {
       cleanups: [],
     };
     callRef.current = call;
+    words.begin({ sessionKey: call.sessionKey, level: () => call.engine?.outputLevel() ?? 0, endsInSilence: () => call.engine?.heard !== undefined });
     setEngine(engineId);
     setSayHello(false);
     setSecondsLeft(null);
@@ -370,16 +378,25 @@ export function useCall(options: UseCallOptions): CallControls {
       window.removeEventListener("pagehide", onPageHide);
     });
 
+    host.spokenHere?.(call.sessionKey);
+    let speaking = false;
     const on = (event: CallEvent) => {
       if (!mine()) return;
       switch (event.t) {
         case "state":
           if (event.s !== "listening") setSayHello(false);
+          words.voice(event.s === "speaking");
           dispatch({ type: "engine", state: event.s });
           return;
         case "transcript":
           setSayHello(false);
-          if (event.final) call.lines.push({ role: event.role, text: event.text, at: Date.now() });
+          if (event.role === "user") {
+            words.owner(event.startMs);
+            if (event.final || !speaking) host.spokenHere?.(call.sessionKey);
+            speaking = !event.final;
+          } else if (event.final) words.finish(event.text, event.at);
+          else words.hear(event.text, event.startMs);
+          if (event.final && event.text) call.lines.push({ role: event.role, text: event.text, at: Date.now() });
           // Here, and not only through the assistant's tool: an agent's turn takes far longer than the voice's "closing it now".
           if (event.final && event.role === "user" && asksToEndCall(event.text)) leave();
           return;
@@ -561,7 +578,7 @@ export function useCall(options: UseCallOptions): CallControls {
     })();
     // The microphone is already asked for: the sound holds nothing up.
     if (mine()) call.tones.dial();
-  }, [finish, leave, refuse]);
+  }, [finish, leave, refuse, words]);
 
   const hangUp = useCallback(() => finish({ reason: "hangup" }), [finish]);
   const hangUpIn = useCallback((sessionKey: string) => {
@@ -622,9 +639,9 @@ export function useCall(options: UseCallOptions): CallControls {
 
   return useMemo(
     () => ({
-      state, engine, fullDuplex, sayHello, secondsLeft, failure, about,
+      state, engine, fullDuplex, sayHello, secondsLeft, failure, about, words,
       dismissFailure, start, hangUp, hangUpIn, toggleMute, setMinimised, interrupt, outputLevel, output,
     }),
-    [state, engine, fullDuplex, sayHello, secondsLeft, failure, about, dismissFailure, start, hangUp, hangUpIn, toggleMute, setMinimised, interrupt, outputLevel, output],
+    [state, engine, fullDuplex, sayHello, secondsLeft, failure, about, words, dismissFailure, start, hangUp, hangUpIn, toggleMute, setMinimised, interrupt, outputLevel, output],
   );
 }

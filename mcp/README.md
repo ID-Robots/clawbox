@@ -440,7 +440,7 @@ the same way the shelf shield publishes no verdict for one.
 with no `DISPLAY`, and the desktop is the VNC Xvfb, not `:0`.
 
 ### Desktop, apps and building
-`ui_open_app` · `ui_desktop_state` · `ui_desktop_arrange` · `ui_list_apps` · `ui_notify` · `call_end` · `call_ring` ·
+`ui_open_app` · `ui_desktop_state` · `ui_desktop_arrange` · `prime_radiant_window` · `prime_radiant_window_look` · `ui_list_apps` · `ui_notify` · `call_end` · `call_ring` ·
 `call_state` · `ui_mascot_move` · `app_search`* · `app_install`* ·
 `app_uninstall` · `webapp_create` · `webapp_update` · `code_project_init` ·
 `code_project_list` · `code_project_build` · `code_project_delete` (needs
@@ -448,7 +448,7 @@ with no `DISPLAY`, and the desktop is the VNC Xvfb, not `:0`.
 
 `ui_open_app` takes, for the `coding` app only, one of `run_id`, `team_id` or
 `project_id`: the desktop opens the Coding Agent ON that run's page, that
-team, or that project's page. "Show me the run" is one call. For any app it
+team, or that project's page. "Show me the run" is one call. For `prime-radiant` it takes the `tab` to show. For any app it
 takes how the window should stand: `state` (normal, maximized, minimized),
 `side` and `monitor`; `clawdle_open` takes the same three.
 
@@ -456,11 +456,15 @@ takes how the window should stand: `state` (normal, maximized, minimized),
 monitors, with places and sizes) and `ui_desktop_arrange` moves it: one tool with an
 `action`, because every tool's text rides in every turn of the local model. These
 and `ui_open_app` go through `askDesktop` (`mcp/lib/desktop.ts`,
-`POST /setup-api/desktop/act`): they reach the one desktop their user touched
-last, and return what that page says it did, or a refusal (`NOT_FOUND` no desktop
+`POST /setup-api/desktop/act`): they reach the one desktop the chat or call that asks
+is on (closed or in a background tab: refused, never another one), the one their user touched
+last only when that is not known (a channel, a schedule), and return what that page says it did, or a refusal (`NOT_FOUND` no desktop
 open or no such target, `CONFLICT` a window with unsaved text or a desktop in a
 background tab, `NOT_SUPPORTED_HERE` a phone, `TIMEOUT` no word from the page).
-How it works: docs/agents/desktop.md, "The assistant's hands". `ui_notify`,
+`prime_radiant_window` (one tool with an `action` and a `target`) works the Prime
+Radiant window the same way, tabs, pages, search and Map, and `prime_radiant_window_look`
+reads what it shows; `CONFLICT` there also means a name that fits several pages, listed in
+the answer. How it works: docs/agents/desktop.md, "The assistant's hands". `ui_notify`,
 `ui_open_card` and the web-app builders still push on the owner-notice ring, which
 every open desktop reads and none answers.
 

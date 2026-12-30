@@ -31,6 +31,7 @@ import {
   type TurnResult,
 } from "./transport";
 import { spokenTurnFacts } from "@/lib/call/engine";
+import { saySpokenHere } from "@/lib/this-desktop";
 import { isOfficeDocumentName, isSpreadsheetName, officeTextPath } from "@/lib/office-documents";
 
 /**
@@ -543,6 +544,12 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     return this.link.onStatus(cb);
   }
 
+  /** Turns that wait for the box to have heard which desktop they are sent from: the gateway has no run of them to stop yet. */
+  private readonly unsent = new Set<{ sessionKey: string; turnId: string; stopped: boolean }>();
+  private stopUnsent(sessionKey: string, turnId?: string): void {
+    for (const turn of this.unsent) if (turn.sessionKey === sessionKey && (!turnId || turn.turnId === turnId)) turn.stopped = true;
+  }
+
   /**
    * The gateway ACKNOWLEDGES a turn and answers it on the event stream, so
    * this resolves with no text. `acknowledgedOnly` says so out loud rather
@@ -563,10 +570,16 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     // which is exactly how it would have stayed until the first caller that
     // does, and then a Stop would have looked like a hung send.
     if (req.signal?.aborted) throw new HarnessError("aborted", "Stopped.");
+    const sessionKey = req.sessionKey ?? this.link.sessionKey();
+    const turn = { sessionKey, turnId: req.idempotencyKey, stopped: false };
+    this.unsent.add(turn);
+    await saySpokenHere(sessionKey);
+    this.unsent.delete(turn);
+    if (turn.stopped || req.signal?.aborted) throw new HarnessError("aborted", "Stopped.");
     let ack: unknown;
     try {
       ack = await this.link.request("chat.send", {
-        sessionKey: req.sessionKey ?? this.link.sessionKey(),
+        sessionKey,
         message: messageText || "(file attached)",
         deliver: false,
         idempotencyKey: req.idempotencyKey,
@@ -588,6 +601,7 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
    * tell the customer nothing they can act on.
    */
   async abortTurn(turn?: { sessionKey: string; turnId: string }): Promise<void> {
+    this.stopUnsent(turn?.sessionKey ?? this.link.sessionKey(), turn?.turnId);
     if (turn) {
       await this.link.request("chat.abort", { sessionKey: turn.sessionKey, runId: turn.turnId });
       return;
@@ -605,6 +619,7 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
    * the agent still holds the thread but the user believes it is gone.
    */
   async resetSession(): Promise<void> {
+    this.stopUnsent(this.link.sessionKey());
     try {
       await this.link.request("sessions.reset", {
         key: this.link.sessionKey(),
@@ -710,6 +725,7 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
    * the gateway answers an abort with nothing to stop just as well.
    */
   async deleteSession(key: string): Promise<void> {
+    this.stopUnsent(key);
     // The transcript behind this key is going away; a cursor pointing into it
     // would graft a deleted conversation onto whatever takes its place.
     if (this.historyDelta?.sessionKey === key) this.historyDelta = null;

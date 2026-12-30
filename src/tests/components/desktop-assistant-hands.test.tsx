@@ -5,12 +5,13 @@ import { resetHarnessCache } from "@/lib/client-harness";
 import { ARRANGE_ACTIONS, type DesktopAction, type DesktopCommand, type DesktopLook } from "@/lib/desktop-command";
 import { runDesktopCommand, type DeskControls } from "@/lib/desktop-hands";
 import { ANSWER_WAIT_MS, askDesktop, holdLine, resetDesktopLines, type LineHello } from "@/lib/desktop-line";
-import { setDeskScreens } from "@/lib/desktop-screens";
+import { setDeskScreens, setMonitorSessionWindow } from "@/lib/desktop-screens";
 import * as kv from "@/lib/client-kv";
 import { snapshotDesktop, type DesktopState } from "@/lib/desktop-state";
 import { resetMobileBackForTests } from "@/lib/mobile-back";
 import { FRAME_WORDS_REQUEST, FRAME_WORDS_RESULT } from "@/lib/screenshot/frame-capture";
 import { _resetSessionUserForTest } from "@/lib/use-session-user";
+import { stubLocation } from "@/tests/helpers/session-switch";
 import { OWNER_KEY, createSessionRegistry, handleConnection } from "../../../scripts/terminal-sessions.mjs";
 
 // TASK-4062: what the assistant asks of a desktop, end to end on the page. The
@@ -182,6 +183,44 @@ const box = (el: HTMLElement | null) => {
   if (!el) throw new Error("not on the desktop");
   return { x: parseFloat(el.style.left), y: parseFloat(el.style.top), width: parseFloat(el.style.width), height: parseFloat(el.style.height) };
 };
+
+describe("what a desktop calls itself", () => {
+  // TASK-4107: a laptop's kiosk that shows this box's desktop over two monitors was called the ClawBox's own screen.
+  it.each([
+    ["localhost", "the ClawBox's own screen"], ["clawbox.local", "a computer's browser"],
+  ])("a window over a monitor session, loaded from %s, is %s", async (host, name) => {
+    const location = stubLocation("/", `http://${host}`);
+    setMonitorSessionWindow(true);
+    try {
+      await desktop();
+      expect(lines.at(-1)!.name).toBe(`${name} (${W}x${H})`);
+    } finally {
+      setMonitorSessionWindow(false);
+      location.restore();
+    }
+  });
+});
+
+describe("Prime Radiant, from the assistant", () => {
+  it("opens on the tab asked for, where it was asked to, and is worked from behind another window", async () => {
+    const box = fetch;
+    const status = {
+      initialised: true, starterPagesDone: true, git: { branch: "main", head: null, commits: 1 }, plugin: { state: "wired", vault: "/tmp/vault" }, lint: { errors: 0, warnings: 0, ok: true },
+      vault: { path: "/tmp/vault", pages: 0, invalidPages: 0, verifiedPages: 0, claims: 0, domains: [], truncated: false },
+    };
+    vi.stubGlobal("fetch", (input: unknown, init?: RequestInit) => (String(input).endsWith("/prime-radiant/status") ? Promise.resolve(answer(status)) : box(input as string, init)));
+    await desktop();
+    const seen = async () => { const result = await ask({ action: "radiant_look" }); return result.ok ? result.radiant : result; };
+    expect(await seen()).toEqual({ window: "not open" });
+    expect(await did({ action: "open", target: "prime-radiant", place: "left", inside: { tab: "ingest" } }))
+      .toMatch(/^Prime Radiant is open\. Prime Radiant fills the left, .*\. Prime Radiant shows the Add documents tab\.$/);
+    await did({ action: "open", target: "files" });
+    expect(await seen()).toEqual({ window: "behind other windows", tab: "ingest" });
+    expect(await did({ action: "open_tab", target: "questions" })).toBe("Prime Radiant shows the Test questions tab.");
+    expect(await seen()).toEqual({ window: "in front", tab: "questions" });
+    expect((await look()).windows.filter((one) => one.app === "prime-radiant")).toHaveLength(1);
+  });
+});
 
 describe("the chat, from the assistant", () => {
   it("opens, pins left and right, resizes, floats in the middle and a corner, and closes", async () => {

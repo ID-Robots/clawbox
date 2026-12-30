@@ -218,6 +218,9 @@
   .chat-live > div:last-child::after, .chat-live > div:last-child > div:last-child > span:last-child::after, .chat-live > :is(h2, h3):last-child::after { animation: chat-caret 1.1s ease-in-out infinite; }
 }
 @keyframes chat-caret { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+/* What the assistant says in a call, as it says it (CallWords.tsx). */
+.chat-said-now { color: inherit; background: var(--chat-accent-edge); border-radius: 4px; box-shadow: 0 0 0 2px var(--chat-accent-edge); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.chat-not-said { color: var(--chat-ink-3); }
 .chat-served { margin-top: 8px; font-size: 11.5px; line-height: 1.35; color: var(--chat-ink-3); word-break: break-all; }
 
 /* Markdown inside an answer. */

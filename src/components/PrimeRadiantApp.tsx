@@ -1,10 +1,11 @@
 "use client";
 
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { useTr } from "@/lib/i18n-floor";
+import { useRadiantWindow } from "@/lib/radiant-window";
 import { AppFrame, Button, Loading, Note } from "./kit";
-import { PRODUCT_NAME, TAB_ICONS, pageLabel, type Tab } from "./prime-radiant-ui";
+import { API, PRODUCT_NAME, TAB_ICONS, pageLabel, prJson, type PageListEntry, type Tab } from "./prime-radiant-ui";
 import PrimeRadiantBrowse from "./PrimeRadiantBrowse";
 import PrimeRadiantHistory from "./PrimeRadiantHistory";
 import PrimeRadiantIcon from "./PrimeRadiantIcon";
@@ -18,6 +19,7 @@ import type { Draft } from "./prime-radiant/settings-draft";
 import { useNeeds } from "./prime-radiant/use-needs";
 import { usePages } from "./prime-radiant/use-pages";
 import { rememberRepairNotice, useVault } from "./prime-radiant/use-vault";
+import type { MapHands } from "./prime-radiant-map/use-map";
 import "./prime-radiant/prime-radiant.css";
 
 /** The Map (WebGL, a layout worker) is fetched only when its page is first drawn. */
@@ -45,10 +47,21 @@ const PrimeRadiantMap = lazy(() => import("./PrimeRadiantMap"));
  * The app shows no money anywhere.
  */
 
-/** The wiki page on screen: the way here, the last one shown; or that page's history. */
-interface Open { trail: string[]; history: boolean }
+/** The wiki page on screen: the way here, the last one shown; or that page's history, or the one of `of`, chosen in it. */
+interface Open { trail: string[]; history: boolean; of?: string }
 
-export default function PrimeRadiantApp() {
+/** Every page whose title or path holds the words: the route gives them in parts. */
+const findPages = async (words: string, signal: AbortSignal) => {
+  const found: PageListEntry[] = [];
+  for (;;) {
+    const { total, pages } = await prJson<{ total: number; pages: PageListEntry[] }>(`${API}/pages?${new URLSearchParams({ q: words, limit: "500", offset: String(found.length) })}`, { signal });
+    found.push(...pages);
+    if (pages.length === 0 || found.length >= total) return found.map(({ path, title }) => ({ path, title: title || pageLabel(path) }));
+  }
+};
+
+/** `windowId` is the desktop window it stands in: the assistant works it by that (radiant-window.ts). */
+export default function PrimeRadiantApp({ windowId }: { windowId?: string } = {}) {
   const { t } = useT();
   /** For what shows before the dictionaries load (the window can be the first thing on screen): English, never a key. */
   const tr = useTr();
@@ -65,6 +78,8 @@ export default function PrimeRadiantApp() {
   const [asked, setAsked] = useState<Asked>({ text: "", searched: null });
   /** The Map's focus mode: the list steps aside for the graph (the Map's button or Escape brings it back). */
   const [mapFocus, setMapFocus] = useState(false);
+  /** A small window shows the list or the page: which one. */
+  const atList = useState(false);
   /** Settings the owner changed and did not save: kept while the window is open, so another page does not lose them. */
   const [draft, setDraft] = useState<Draft | null>(null);
 
@@ -88,6 +103,18 @@ export default function PrimeRadiantApp() {
     else if (open.trail.length > 1) setOpen({ trail: open.trail.slice(0, -1), history: false });
     else { setLeft(open.trail[0]); setOpen(null); }
   };
+  const showHistory = () => setOpen((was) => was && { ...was, history: true });
+  const path = open?.trail.at(-1) ?? null;
+
+  const mapHands = useRef<MapHands | null>(null);
+  useRadiantWindow(windowId, {
+    state: ready ? "ready" : phase === "failed" ? "failed" : "loading",
+    leaveList: () => atList[1](false), tab, showTab, openPage, showHistory, back,
+    page: path === null ? null : { path: open!.of ?? path, title: nameOf(open!.of ?? path), history: open!.history },
+    find: findPages, asked, ask: setAsked,
+    total: status?.vault?.pages ?? 0, domains: status?.vault?.domains ?? [], pages, refresh: changed,
+    mapFocus, setMapFocus, map: () => mapHands.current,
+  });
 
   if (!ready || !status) {
     return (
@@ -116,7 +143,6 @@ export default function PrimeRadiantApp() {
 
   const waiting = (needs?.open ?? 0) + (needs?.held ?? 0);
   const item = (id: Tab) => ({ id, label: t(`primeRadiant.tab.${id}`), icon: TAB_ICONS[id], ...(id === "review" && waiting > 0 ? { note: t("primeRadiant.home.waiting", { n: waiting }), tone: "warn" as const } : {}) });
-  const path = open?.trail.at(-1) ?? null;
   const focused = tab === "map" && !open && mapFocus;
   const wiring = status.plugin.state === "conflict" && (
     <Note tone="warn" live={false} title={t("primeRadiant.wiringTitle")} testId="prime-radiant-wiring-conflict">
@@ -127,7 +153,7 @@ export default function PrimeRadiantApp() {
   return (
     <div className="pr" data-map={tab === "map" && !open ? "" : undefined} data-focus={focused ? "" : undefined}>
       <AppFrame
-        label={PRODUCT_NAME} testId="prime-radiant-app" page={tab} onPage={showTab} wide={tab === "map" && !open}
+        label={PRODUCT_NAME} testId="prime-radiant-app" page={tab} onPage={showTab} atList={atList} wide={tab === "map" && !open}
         groups={[
           { id: "wiki", items: (["home", "browse", "map"] as const).map(item) },
           { id: "you", items: (["review", "ingest", "questions"] as const).map(item) },
@@ -137,8 +163,8 @@ export default function PrimeRadiantApp() {
       >
         {path !== null ? (
           open!.history
-            ? <PrimeRadiantHistory key={path} initialPage={path} revision={revision} onChanged={changed} onOpenPage={openPage} />
-            : <PageView key={path} path={path} revision={revision} onOpen={openPage} onTitle={named} onHistory={() => setOpen({ trail: open!.trail, history: true })} />
+            ? <PrimeRadiantHistory key={path} initialPage={path} revision={revision} onChanged={changed} onOpenPage={openPage} onPage={(of, title) => { named(of, title); setOpen((was) => was && { ...was, of }); }} />
+            : <PageView key={path} path={path} revision={revision} onOpen={openPage} onTitle={named} onHistory={showHistory} />
         ) : tab === "home" ? (
           <Start status={status} needs={needs} revision={revision} asked={asked} onAsked={setAsked} onTab={showTab} onOpenPage={openPage} onRefresh={changed}>
             {vault.repaired && (
@@ -150,7 +176,7 @@ export default function PrimeRadiantApp() {
           </Start>
         ) : tab === "map" ? (
           <Suspense fallback={<Loading label={tr("primeRadiant.map.loading", "Drawing the map…")} rows={4} />}>
-            <PrimeRadiantMap revision={revision} onOpenPage={openPage} onIngest={() => showTab("ingest")} focusMode={focused} onFocusModeChange={setMapFocus} />
+            <PrimeRadiantMap revision={revision} onOpenPage={openPage} onIngest={() => showTab("ingest")} focusMode={focused} onFocusModeChange={setMapFocus} handsRef={mapHands} />
           </Suspense>
         ) : tab === "browse" ? (
           <>

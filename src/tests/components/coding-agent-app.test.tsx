@@ -9,7 +9,8 @@
  * app only links there.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { act, fireEvent, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { renderOnProjects as render } from "@/tests/helpers/coding-app";
 import { openAdvanced, openFolds } from "@/tests/helpers/open-folds";
 import { translations } from "@/lib/translations";
 import CodingAgentApp, { installedAppId } from "@/components/CodingAgentApp";

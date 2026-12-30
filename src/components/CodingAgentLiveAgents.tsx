@@ -25,7 +25,7 @@ import CodingAgentDiagram, { AgentsMark, type DiagramRun } from "./CodingAgentDi
 import { describeStep } from "./CodingRunTimeline";
 import { isTeamActive, type TeamView } from "./CodingTeamPage";
 import { Section, Status, Tag } from "./kit";
-import { isBoxOwn, Job, ModelName, RunStatus, shapeName, statusKey, TeamStatus, teamModelIds, workName } from "./coding/parts";
+import { checksWord, isBoxOwn, Job, ModelName, RunStatus, shapeName, statusKey, TeamStatus, teamModelIds, workName } from "./coding/parts";
 import { aboutLeft, spell } from "./coding/model";
 
 /** A run as home reads it: the diagram's run and its place in the queue. */
@@ -75,7 +75,7 @@ export function RunAgentsDiagram({ run, runs = [], listed, onOpenRun, onChanged,
   );
 }
 
-export default function CodingAgentLiveAgents({ runs, all = runs, teams, starts = [], now, title, onOpenRun, onOpenTeam, runDo, teamDo, runTitle, whereRun, whereTeam }: {
+export default function CodingAgentLiveAgents({ runs, all = runs, teams, starts = [], now, title, onOpenRun, onOpenTeam, runDo, teamDo, runTitle, whereRun, whereTeam, whereStart, detail }: {
   runs: LiveRun[];
   /** Every run on record, where `runs` is only the ones to list: whoever came after a run is among them. */
   all?: readonly LiveRun[];
@@ -97,6 +97,9 @@ export default function CodingAgentLiveAgents({ runs, all = runs, teams, starts 
   /** The project each works in, on a page of more than one. */
   whereRun?: (run: LiveRun) => string | null | undefined;
   whereTeam?: (team: TeamView) => string | null | undefined;
+  whereStart?: (start: CodingStartView) => string | null | undefined;
+  /** A line more on each: where it works, for how long, its checks, and what a team is at. */
+  detail?: boolean;
 }) {
   const { t, locale } = useT();
   const runOf = (id: string) => all.find((r) => r.id === id);
@@ -134,19 +137,25 @@ export default function CodingAgentLiveAgents({ runs, all = runs, teams, starts 
   const stepLine = (testId: string, step: string, id: string, since: number | null) => (
     <span data-testid={testId} data-id={id}>{step}{since !== null && now !== undefined && <span aria-hidden="true"> · {spell(now - since, locale)}</span>}</span>
   );
+  /** Where, for how long, and what else is told first (`detail`). */
+  const lead = (...facts: (string | null | undefined | false)[]) => detail && facts.some(Boolean) && <span className="co-lead">{facts.filter(Boolean).join(" · ")}</span>;
+  const since = (from: number) => now !== undefined && spell(now - from, locale);
   /** It has not started: it does by itself, when there is room. */
   const next = <Tag>{t("codingAgent.app.nextTag")}</Tag>;
 
   const teamLine = (team: TeamView) => {
-    const p = taskProgress(team), active = isTeamActive(team.status), step = teamStartStep(team), where = whereTeam?.(team);
+    const p = taskProgress(team), active = isTeamActive(team.status), step = teamStartStep(team), at = whereTeam?.(team), where = !detail && at;
+    const doing = detail && active ? team.tasks.filter((x) => x.status === "in_progress").map((x) => workName(t, { task: x.task_description }, 60)) : [];
     return (
       <Job
         key={team.id} mark={<AgentsMark source={{ kind: "team", team }} runOf={runOf} />} title={workName(t, team)} sub={team.subtitle} testId={`coding-agent-live-team-${team.id}`} openId={`coding-agent-live-open-team-${team.id}`}
         data={{ "data-item": team.id, "data-kind": "team", "data-queued": team.status === "queued" ? "true" : undefined }}
-        tag={team.status === "queued" && next}
+        tag={!detail && team.status === "queued" && next}
         status={<TeamStatus team={team} testId={`coding-agent-live-status-${team.id}`} />}
-        says={step ? <>{stepLine(`coding-agent-live-team-step-${team.id}`, teamStepWord[step], team.id, team.createdAt)}{p.total > 0 && <> · {t("codingAgent.app.parts", { done: p.accepted, total: p.total })}</>}</> : (
+        says={step ? <>{lead(at)}{stepLine(`coding-agent-live-team-step-${team.id}`, teamStepWord[step], team.id, team.createdAt)}{p.total > 0 && <> · {t("codingAgent.app.parts", { done: p.accepted, total: p.total })}</>}</> : (
           <>
+            {lead(at, active && since(team.createdAt))}
+            {doing.length > 0 && <span data-testid={`coding-agent-live-now-${team.id}`}>{t("codingAgent.rowNow", { step: doing.slice(0, 2).join(", ") })}{doing.length > 2 && ` +${doing.length - 2}`} · </span>}
             {where && <>{where} · </>}<span data-testid={`coding-agent-live-shape-${team.id}`}>{shapeName(t, { kind: "team", team }) ?? t("codingAgent.app.team")}</span>{p.total > 0 && <> · {t("codingAgent.app.parts", { done: p.accepted, total: p.total })}</>}
             {teamModelIds(team, runOf).length > 0 && <> · <ModelName ids={teamModelIds(team, runOf)} testId={`coding-agent-live-model-${team.id}`} /></>}
           </>
@@ -157,7 +166,7 @@ export default function CodingAgentLiveAgents({ runs, all = runs, teams, starts 
   };
   const runLine = (run: LiveRun) => {
     const steps = run.progress ?? [], last = run.status === "running" && steps.length > 0 ? steps[steps.length - 1] : null;
-    const startStep = runRecordStartStep(run), where = whereRun?.(run);
+    const startStep = runRecordStartStep(run), at = whereRun?.(run), where = !detail && at;
     // What it will run on is read when it starts, and may have changed by then.
     const started = run.status !== "queued" && run.status !== "draft", model = started ? runModelId(run) : null;
     const source = { kind: "run", run, runs: all } as const, shape = shapeName(t, source);
@@ -166,10 +175,11 @@ export default function CodingAgentLiveAgents({ runs, all = runs, teams, starts 
       <Job
         key={run.id} mark={<AgentsMark source={source} />} title={runTitle?.(run) ?? workName(t, run)} sub={isBoxOwn(run as Parameters<typeof isBoxOwn>[0]) ? undefined : run.subtitle} testId={`coding-agent-live-run-${run.id}`} openId={`coding-agent-live-open-run-${run.id}`}
         data={{ "data-item": run.id, "data-kind": "run", "data-queued": run.status === "queued" ? "true" : undefined }}
-        tag={run.status === "queued" && next}
+        tag={!detail && run.status === "queued" && next}
         status={<RunStatus run={run as Parameters<typeof RunStatus>[0]["run"]} testId={`coding-agent-live-status-${run.id}`} />}
-        says={startStep ? stepLine(`coding-agent-live-run-step-${run.id}`, runStepWord[startStep], run.id, run.startedAt) : (
+        says={startStep ? <>{lead(at)}{stepLine(`coding-agent-live-run-step-${run.id}`, runStepWord[startStep], run.id, run.startedAt)}</> : (
           <span data-testid={`coding-agent-live-meta-${run.id}`}>
+            {lead(at, isLive(run.status) && since(run.startedAt), checksWord(t, run as Parameters<typeof checksWord>[1]))}
             {last ? <span data-testid={`coding-agent-live-now-${run.id}`}>{t("codingAgent.rowNow", { step: describeStep(t, last).label })}</span> : null}
             {where && <>{last && " · "}{where}</>}
             {shape && <span data-testid={`coding-agent-live-shape-${run.id}`}>{(last || where) && " · "}{shape}</span>}
@@ -191,7 +201,7 @@ export default function CodingAgentLiveAgents({ runs, all = runs, teams, starts 
         key={`start-${start.id}`} icon={start.kind === "team" ? "groups" : "smart_toy"} title={workName(t, start)} sub={start.subtitle} testId={`coding-agent-live-start-${start.id}`}
         data={{ "data-kind": start.kind, "data-step": failed ? "failed" : start.step }}
         status={<Status tone={failed ? "bad" : "busy"}>{t(failed ? "codingAgent.start.failed" : "codingAgent.start.starting")}</Status>}
-        says={failed ? <span className="co-bad" data-testid={`coding-agent-live-start-error-${start.id}`}>{start.error}</span> : stepLine(`coding-agent-live-start-step-${start.id}`, runStepWord[start.step], start.id, start.requestedAt)}
+        says={<>{lead(whereStart?.(start))}{failed ? <span className="co-bad" data-testid={`coding-agent-live-start-error-${start.id}`}>{start.error}</span> : stepLine(`coding-agent-live-start-step-${start.id}`, runStepWord[start.step], start.id, start.requestedAt)}</>}
       />
     );
   };

@@ -13,11 +13,11 @@ import { ALICE, connectionsBox, SECRET, type Asked, type ConnectionsBox } from "
 
 vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
 
-const h = vi.hoisted(() => ({ harness: "openclaw", talking: [] as string[], extract: async (_input: string, _out: string): Promise<boolean> => false }));
+const h = vi.hoisted(() => ({ harness: "openclaw", talking: [] as string[], desktopTool: [] as string[], extract: async (_input: string, _out: string): Promise<boolean> => false }));
 // The box's pdftotext and LibreOffice, which a test machine may not have.
 vi.mock("@/lib/memory-extract", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/memory-extract")>()), extractOne: (input: string, out: string) => h.extract(input, out) }));
 vi.mock("@/lib/harness", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/harness")>()), getActiveHarness: async () => h.harness }));
-vi.mock("@/lib/harness/hermes-live-turn", () => ({ liveTurnKeys: () => h.talking.map((sessionKey) => ({ sessionKey })), stoppedTurnKeys: () => [] }));
+vi.mock("@/lib/harness/hermes-live-turn", () => ({ liveTurnKeys: () => h.talking.map((sessionKey) => ({ sessionKey })), stoppedTurnKeys: () => [], turnsCalling: () => h.desktopTool }));
 vi.mock("@/lib/openclaw-gateway-ws", () => ({ gatewayWsActiveSessions: async () => ({ mainSessionKey: "agent:main:main", sessionKeys: h.talking }), gatewayWsStoppedSessions: async () => [] }));
 
 const LOGIN = "/common/oauth2/v2.0";
@@ -42,6 +42,7 @@ const use = (action: string, more: Record<string, unknown> = {}, conversation = 
 async function open(clientId = "test-client") {
   h.harness = "openclaw";
   h.talking = [];
+  h.desktopTool = [];
   box = await connectionsBox({ CLAWBOX_MICROSOFT_CLIENT_ID: clientId }, "CLAWBOX_MICROSOFT_API_ORIGIN");
   ({ GET: status } = await import("@/app/setup-api/microsoft/connect/route"));
   ({ POST: start } = await import("@/app/setup-api/microsoft/connect/start/route"));
@@ -323,6 +324,9 @@ describe("only the owner", () => {
     h.talking = [alice];
     expect(await use("mail_search", {}, "")).toMatchObject({ status: 403, body: { code: "owner_only" } });
     h.talking = [alice, "desktop"];
+    expect((await use("mail_search", {}, "")).status).toBe(403);
+    // The owner's turn has a window opened just then: that says nothing of who searches the mail.
+    h.desktopTool = ["desktop"];
     expect((await use("mail_search", {}, "")).status).toBe(403);
     h.talking = ["desktop"];
     expect((await use("mail_search", {}, "")).status).toBe(200);

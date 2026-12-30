@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type Dispatch, type SetStateAction } from "react";
 import { isLive } from "@/lib/coding-agent-status";
 import { useT } from "@/lib/i18n";
 import { Button, Check, Note, Section, State } from "../kit";
@@ -15,13 +15,13 @@ import { isBoxOwn, RunLine, runTitle, TeamLine, type App } from "./parts";
  * until asked for: each is told on its own run's or team's page. Past the last
  * of them, the older runs "Keep everything" kept, a page at a time.
  */
-export default function History({ app, runs, teams, project, find }: { app: App; runs: readonly Run[]; teams: readonly TeamView[]; /** One folder's list; null is every project's. */ project: string | null; /** With a search over it. */ find?: boolean }) {
+export default function History({ app, runs, teams, project, find, place }: { app: App; runs: readonly Run[]; teams: readonly TeamView[]; /** One folder's list; null is every project's. */ project: string | null; /** With a search over it. */ find?: boolean; /** On the first tab: how many are shown, kept by the app so that Back finds the list as it was, and each line brief. */ place?: [number, Dispatch<SetStateAction<number>>] }) {
   const { t } = useT();
   const { c, older } = app;
   const [word, setWord] = useState("");
   const [own, setOwn] = useState(false);
   // What was asked for already stays asked for: the first page of an empty project moves its list into the Done fold.
-  const [shown, setShown] = useState(() => LIST_PAGE + (older.paged[project ?? ""]?.loaded ?? 0));
+  const kept = useState(() => LIST_PAGE + (older.paged[project ?? ""]?.loaded ?? 0)), [shown, setShown] = place ?? kept;
   const all = [...c.runs, ...older.older.filter((o) => !c.runs.some((r) => r.id === o.id))];
   const inTeam = new Set(c.teams.flatMap((team) => (team.runs ?? []).map((r) => r.id)));
   const side = (r: Run) => (isBoxOwn(r) || Boolean(r.team) || inTeam.has(r.id)) && !isLive(r.status);
@@ -30,11 +30,11 @@ export default function History({ app, runs, teams, project, find }: { app: App;
   const every = own || (sides === runs.length && teams.length === 0);
   const rows = [
     ...runs.filter((r) => every || !side(r)).map((run) => ({
-      id: run.id, live: isLive(run.status), at: run.completedAt ?? run.startedAt, line: <RunLine key={run.id} app={app} run={run} project={project === null} />,
+      id: run.id, live: isLive(run.status), at: run.completedAt ?? run.startedAt, line: <RunLine key={run.id} app={app} run={run} project={project === null} brief={!!place} />,
       words: `${runTitle(t, run, all, 400)} ${run.subtitle ?? ""} ${run.task} ${c.projects.find((x) => runBelongsTo(run, x))?.name ?? ""} ${run.id}`,
     })),
     ...teams.map((team) => ({
-      id: team.id, live: isTeamActive(team.status), at: team.updatedAt ?? team.createdAt, line: <TeamLine key={team.id} app={app} team={team} project={project === null} />,
+      id: team.id, live: isTeamActive(team.status), at: team.updatedAt ?? team.createdAt, line: <TeamLine key={team.id} app={app} team={team} project={project === null} brief={!!place} />,
       words: `${team.title ?? ""} ${team.subtitle ?? ""} ${team.goal} ${c.projects.find((x) => teamBelongsTo(team, x))?.name ?? ""} ${team.id}`,
     })),
   ].sort((a, b) => Number(b.live) - Number(a.live) || b.at - a.at);

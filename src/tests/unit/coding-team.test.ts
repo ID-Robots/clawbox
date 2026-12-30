@@ -4622,6 +4622,10 @@ describe("a second team: queued, not refused", () => {
   it("queues any number behind the one at work, and the list still shows that one (TASK-4006)", async () => {
     let release: () => void = () => {};
     runner.waitForRun.mockImplementationOnce(() => new Promise((r) => { release = () => r(runs.get("run-00000001")); }));
+    const board = await import("@/lib/coding-team-board");
+    const over = board.createBoard({ goal: "Finished", projectId: null, directory: site, source: "owner" }, { kind: "owner" });
+    board.setTeamStatus(over, { kind: "system" }, "done", "Done");
+    board.saveBoard(over);
     const first = await team.startTeam({ goal: "g", source: "owner" });
     const waiting: string[] = [];
     for (let i = 1; i <= 25; i++) {
@@ -4632,6 +4636,8 @@ describe("a second team: queued, not refused", () => {
     const listed = team.listTeams();
     expect(listed.find((t) => t.id === first.id)).toMatchObject({ status: expect.stringMatching(/^(planning|working|reviewing)$/) });
     expect(listed.filter((t) => t.status === "queued").map((t) => t.id).sort()).toEqual([...waiting].sort());
+    // Nor does the queue push a finished one out (TASK-4111).
+    expect(listed.map((t) => t.id)).toContain(over.id);
     for (const id of waiting) team.cancelQueuedTeam(id);
     Object.assign(runs.get("run-00000001")!, { status: "completed", summary: "nope" });
     outcomes = [{ summary: "nope" }];

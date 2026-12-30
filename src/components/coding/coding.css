@@ -455,4 +455,12 @@
 .co-tell .co-plain > li { align-items: flex-start; padding-block: 5px; }
 .co-tell .co-plain .co-grow { overflow-wrap: anywhere; white-space: pre-wrap; }
 .co-loose { padding-top: 6px; }
+/* The first page's tabs, and what goes on now: four groups under each other. */
+.co-tabs > .k-seg { max-width: 360px; }
+.co-lead { display: block; }
+.co-thin { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+.co-thin h3 { font-size: 14px; font-weight: 620; line-height: 1.35; }
+.co-thin p, .co-idle { color: var(--k-ink-2); font-size: 13.5px; }
+.co-job[data-waits] { background: var(--k-warn-wash); box-shadow: inset 3px 0 var(--k-warn-deep); }
+.co-jobs:has(> .co-job[data-waits]) { overflow: hidden; border-radius: var(--k-r-plate); }
 @media (pointer: coarse) { .k-app.k-app .co-strip > li > .k-btn { width: 30px; min-height: 30px; } .k-app.k-app .co-say-under > .k-select { min-height: 44px; } }

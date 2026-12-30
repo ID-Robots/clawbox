@@ -238,6 +238,18 @@ describe("keep everything", () => {
   });
 });
 
+describe("the runs the app asks for (TASK-4111)", () => {
+  it("hold every one that is still being checked, however old, and the one a held checker looks at; the queue pushes none out", () => {
+    const pr = { phase: "waiting", startedAt: 1, number: 7, url: "https://github.com/acme/site/pull/7", branch: "b", base: "main", detail: null, checks: { passed: 0, failed: 0, pending: 1 } };
+    const acceptance = { state: "checking", minFiles: 3, given: true, checks: [{ id: "c1", text: "It works", evidence: "test", origin: "owner" }], results: [], rounds: 1, fixRounds: 0, drafts: 0, outside: [], checkerRunId: null, checkedAt: null, note: null, chain: null, checkout: null };
+    const queued = { status: "queued", completedAt: null, queued: { at: 1, start: { kind: "run", task: "x" } } };
+    // Newest first: two in the queue, the newest two that ended, and what is older than these.
+    const more: Record<number, Record<string, unknown>> = { 0: queued, 1: queued, 5: { acceptance }, 6: { pr }, 7: { status: "paused", reviewLoopOf: idOf(8) } };
+    fs.writeFileSync(runsFile(), JSON.stringify([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => runRecord(n, more[n]))));
+    expect(lib.listRuns(2).map((r) => r.id)).toEqual([0, 1, 2, 3, 5, 6, 7, 8].map(idOf));
+  });
+});
+
 /**
  * A run that gave up holds a session its card can resume, so the trim kept
  * every one of them and they filled the live list (TASK-4084). Where a leaving

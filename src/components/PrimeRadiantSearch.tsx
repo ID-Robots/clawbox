@@ -105,7 +105,7 @@ export default function PrimeRadiantSearch({ request, onOpenPage, onClose, onBus
     <Section title={t("primeRadiant.search.insideTitle")} testId="prime-radiant-search" bare={!looking && !(results && results.length > 0)}
       action={<Button kind="quiet" small only icon="close" onClick={onClose} aria-label={t("primeRadiant.search.close")} title={t("primeRadiant.search.close")} testId="prime-radiant-search-close" />}>
       {looking && <Loading label={t("primeRadiant.search.searching")} rows={2} />}
-      {error && <Note tone="bad">{error}</Note>}
+      {error && <Note tone="bad" testId="prime-radiant-search-error">{error}</Note>}
       {notice && (
         <div data-testid="prime-radiant-search-notice" data-notice={notice}>
           <Note tone={notice === "shardOff" ? "warn" : undefined} icon={notice === "noResults" ? "search_off" : notice === "indexing" ? "hourglass_top" : undefined}
