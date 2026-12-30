@@ -45,6 +45,29 @@ describe("the light", () => {
     expect(lit()).toBe("two");
   });
 
+  it("sets the clock anew with a voice that paused before the row, and keeps it with one that did not", () => {
+    loud();
+    after(2_000);
+    words.hear("One.", 5_000);
+    after(50);
+    words.finish("One.");
+    // Went on without a pause: it did not begin with this row.
+    words.hear("Two ", 7_100);
+    words.hear("three.", 8_000);
+    after(50);
+    expect(lit()).toBe("Two");
+    words.finish("Two three.");
+    words.voice(false);
+    after(1_000);
+    words.hear("Four ", 12_000);
+    words.hear("five.", 12_500);
+    loud();
+    after(100);
+    expect(lit()).toBe("Four");
+    after(500);
+    expect(lit()).toBe("five.");
+  });
+
   it("lights whole words where a piece begins or ends inside one", () => {
     words.hear("Поздрав", 0);
     words.hear("ления", 400);

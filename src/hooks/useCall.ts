@@ -583,8 +583,7 @@ export function useCall(options: UseCallOptions): CallControls {
   const hangUpIn = useCallback((sessionKey: string) => {
     clearedRef.current.set(sessionKey, (clearedRef.current.get(sessionKey) ?? 0) + 1);
     if (callRef.current?.sessionKey === sessionKey) finish({ reason: "hangup", cleared: true });
-    words.drop((row) => row.sessionKey === sessionKey);
-  }, [finish, words]);
+  }, [finish]);
 
   const toggleMute = useCallback(() => {
     const call = callRef.current;

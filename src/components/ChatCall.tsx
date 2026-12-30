@@ -381,18 +381,21 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     return () => clearTimeout(timer);
   }, [requestedAt, decided, startCall, dropRequest]);
 
+  const { words } = call;
   const endIn = useCallback((key: string, keepCards = false) => {
     hangUpIn(key);
     // Closed or started anew: a wake phrase that still waits was not said to what comes next.
     if (optionsRef.current.sessionKey() === key) dropRequest();
-    if (!keepCards) setEnded((prev) => prev.filter((one) => one.sessionKey !== key));
+    if (!keepCards) {
+      setEnded((prev) => prev.filter((one) => one.sessionKey !== key));
+      words.drop((row) => row.sessionKey === key);
+    }
     return calledIn.current.has(key);
-  }, [hangUpIn, dropRequest]);
+  }, [hangUpIn, dropRequest, words]);
   const places = useMemo(
     () => placeEndedCalls(messages, ended.filter((one) => one.sessionKey === activeKey)),
     [messages, ended, activeKey],
   );
-  const { words } = call;
   const said = useSyncExternalStore(words.subscribe, words.list, words.list);
   const wordPlaces = useMemo(() => {
     const at = new Map<number, number[]>();
@@ -400,11 +403,11 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
       if (row.sessionKey !== activeKey || isInChat(row, messages)) continue;
       // At the end while it is said, and on its way into the history; one that stays the page's own keeps its place.
       const { endedAt } = row;
-      const index = endedAt === null || row.filedAt !== undefined ? messages.length - 1 : messages.findLastIndex((message) => message.timestamp <= endedAt);
+      const index = endedAt === null || (row.filedAt !== undefined && isCallLive(phase)) ? messages.length - 1 : messages.findLastIndex((message) => message.timestamp <= endedAt);
       at.set(index, [...(at.get(index) ?? []), row.id]);
     }
     return at;
-  }, [said, activeKey, messages]);
+  }, [said, activeKey, messages, phase]);
   // For good: the message may leave the page of the history that is read, and the row must not come back then.
   useEffect(() => { words.drop((row) => row.sessionKey === activeKey && isInChat(row, messages)); }, [words, activeKey, messages, said]);
   const label = tr("call.start", "Call {name}", { name });

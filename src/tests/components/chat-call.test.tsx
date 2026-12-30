@@ -1,9 +1,10 @@
+import { useEffect } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CallCard from "@/components/CallCard";
 import CallSettings from "@/components/CallSettings";
 import accessLog from "../../../scripts/access-log.js";
-import { CallButton, mayCallFrom, placeEndedCalls, useChatCall, type ChatCallOptions } from "@/components/ChatCall";
+import { CallButton, mayCallFrom, placeEndedCalls, useChatCall, type ChatCall, type ChatCallOptions } from "@/components/ChatCall";
 import type { CallControls } from "@/hooks/useCall";
 import { IDLE_CALL } from "@/lib/call/call-state";
 import type { CallReadiness } from "@/lib/call/pick";
@@ -77,6 +78,7 @@ function insecurePage() {
 
 /** A chat reduced to what it gives the call: a button, a view and a conversation. */
 function mountChat(overrides: Partial<ChatCallOptions> = {}, messages: ChatMessage[] = []) {
+  let hangUpIn: ChatCall["hangUpIn"] = () => false;
   const socket = new FakeGatewaySocket();
   const gateway = fakeTalkGateway();
   const chat = { active: KEY, history: [] as unknown[] };
@@ -86,6 +88,7 @@ function mountChat(overrides: Partial<ChatCallOptions> = {}, messages: ChatMessa
       mayCall: true, isOwner: true, ready: true, activeKey, messages, adapter: {} as HarnessAdapter,
       sessionKey: () => chat.active, socket: () => socket as unknown as WebSocket, request, reload: () => {}, scrollToBottom: () => {}, ...overrides,
     });
+    useEffect(() => { hangUpIn = call.hangUpIn; });
     return (
       <>
         <CallButton call={call} />
@@ -100,6 +103,8 @@ function mountChat(overrides: Partial<ChatCallOptions> = {}, messages: ChatMessa
   const view = render(<Chat activeKey={KEY} />);
   return {
     socket, gateway, chat,
+    /** The conversation is cleared: with the cards kept while it may still fail. */
+    clear: (keepCards?: boolean) => act(() => { hangUpIn(KEY, keepCards); }),
     /** The history is read again. */
     reads: (next: ChatMessage[]) => { messages = next; view.rerender(<Chat activeKey={chat.active} />); },
     openTab: (key: string) => { chat.active = key; view.rerender(<Chat activeKey={key} />); },
@@ -403,6 +408,21 @@ describe.each([["phone", true], ["desktop", false]])("what the assistant says, w
     expect(rows()).toEqual(["It is ten past six."]);
     expect(document.querySelector("mark")).toBeNull();
     expect(screen.queryByTestId("call-words-ahead")).toBeNull();
+  });
+
+  it("keeps its place where the line could not be stored, and goes only with a conversation that is really cleared", async () => {
+    const chat = mountChat({}, [HELLO]);
+    await chat.call();
+    piece("One moment.", 0);
+    chat.gateway.request.mockRejectedValue(new Error("down"));
+    chat.hear("assistant", "One moment.");
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    chat.reads([HELLO, { role: "user", text: "Later.", timestamp: Date.now() + 5_000 }]);
+    expect(screen.getByTestId("log").textContent).toMatch(/One moment\..*Later\./);
+    chat.clear(true);
+    expect(rows()).toEqual(["One moment."]);
+    chat.clear();
+    expect(rows()).toEqual([]);
   });
 
   it("is in the call's own conversation, and goes with it", async () => {

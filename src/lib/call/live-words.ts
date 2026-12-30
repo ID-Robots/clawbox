@@ -44,8 +44,6 @@ const OVER_MS = 1_000;
 const NEVER_HEARD_MS = 3_000;
 /** How far the two clocks may be out: a piece this close to where the voice stopped was still said. */
 const CLOCK_SLACK_MS = 400;
-/** The voice began this near to where a row was expected: it began with that row. */
-const SAME_START_MS = 600;
 
 export type LiveWords = ReturnType<typeof createLiveWords>;
 
@@ -65,6 +63,8 @@ export function createLiveWords() {
   let lag: number | null = null;
   let placed = false;
   let voiceSince: number | null = null;
+  /** When the voice had begun that was still heard as the row before ended. */
+  let voiceBefore: number | null = null;
   let soundAt = 0;
 
   const open = () => (rows.at(-1)?.endedAt === null ? rows.at(-1)! : null);
@@ -78,6 +78,7 @@ export function createLiveWords() {
 
   const close = (row: SpokenRow, text: string, filedAt?: number) => {
     rest();
+    voiceBefore = voiceSince;
     if (!text) publish(rows.filter((one) => one !== row), true);
     else put({ ...row, text, said: text.length, now: null, endedAt: Date.now(), filedAt }, true);
   };
@@ -97,7 +98,7 @@ export function createLiveWords() {
       placed = true;
       const first = pieces[0].startMs;
       // A voice that never paused since the row before began with that one: its clock still holds.
-      if (first !== undefined && (lag === null || Math.abs(voiceSince - first - lag) < SAME_START_MS)) lag = voiceSince - first;
+      if (first !== undefined && (lag === null || voiceSince !== voiceBefore)) lag = voiceSince - first;
     }
     if (voiceSince !== null && now - soundAt < SILENT_MS) {
       const at = pieces.findLastIndex(({ startMs }) => startMs === undefined || (lag !== null && startMs + lag <= now));
@@ -123,6 +124,7 @@ export function createLiveWords() {
       call = next;
       lag = null;
       voiceSince = null;
+      voiceBefore = null;
       soundAt = 0;
       publish([], true);
     },
