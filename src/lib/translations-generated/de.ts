@@ -7487,7 +7487,7 @@ const table: Record<string, string> = {
   "whatsNew.callSummary": "Drücken Sie im Chat die Anruftaste und sprechen Sie. Der Assistent antwortet laut und kann dabei arbeiten.",
   "whatsNew.callTitle": "Rufen Sie Ihren Assistenten an",
   "whatsNew.checkedBody": "Nach einem größeren Coding-Lauf geht ein eigener Prüfer durch, was Sie verlangt haben, und schickt zurück, was nicht stimmt. Der Coding-Agent öffnet mit dem, was gerade läuft, ein Projekt ist ein Gespräch mit Übersicht, und wenn ein Lauf festhängt, hilft zuerst der Assistent und fragt Sie zuletzt.",
-  "whatsNew.checkedSummary": "Ein eigener Prüfer geht durch, was Sie verlangt haben, und bei einem festen Lauf hilft zuerst der Assistent.",
+  "whatsNew.checkedSummary": "Ein eigener Prüfer geht durch, was Sie verlangt haben, und bei einem festgefahrenen Lauf hilft zuerst der Assistent.",
   "whatsNew.checkedTitle": "Coding-Läufe, die ihre Arbeit prüfen",
   "whatsNew.closeFullscreen": "Vollbild schließen",
   "whatsNew.dismiss": "„Neu in 4.6“ schließen",

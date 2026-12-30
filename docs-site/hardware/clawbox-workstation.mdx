@@ -52,7 +52,7 @@ Spark is up and how busy the engine is. It is for the owner of the box, on both 
 ### Before you start
 
 - You need the **owner** account. Other users do not get this page.
-- The box must know which other Sparks to read. Until it does, there is no Cluster tab.
+- The box must know which other Sparks to read. Until it does, there is no **Sparks** page.
   Listing them is a one-time technical step, described under [Details](#details) at the
   end of this page.
 - The **Engine** card needs an AI engine set up on the box. See
@@ -61,15 +61,14 @@ Spark is up and how busy the engine is. It is for the owner of the box, on both 
 ### Open the Cluster view
 
 <Steps>
-  <Step title="Open System">
-    Open **Settings** and click **System** in the list on the left. Tabs appear at the top:
-    **Device**, **Users** and **Cluster**.
+  <Step title="Open Advanced">
+    Open **Settings** and click **Advanced** in the list on the left. Its pages open below it.
   </Step>
-  <Step title="Click Cluster">
-    Click **Cluster**. You see one card for each Spark and, under them, the **Engine** card.
+  <Step title="Click Sparks">
+    Click **Sparks**. You see one card for each Spark and, under them, the **Engine** card.
     The page reads the figures again by itself every few seconds.
     <Frame caption="Settings → Advanced → Sparks on a test setup: this Spark online, spark-b offline, and the engine's load">
-      <img src="/images/4.4/workstation-cluster.webp" alt="The Cluster tab in Settings, System: a red banner saying 1 Spark is unreachable: spark-b, the Updated time with a round refresh arrow, a card for spark-a marked This Spark and Online with CPU, Memory (unified), GPU n/a, Temperature and Disk, a card for spark-b marked Offline saying it did not answer in time, and the Engine card showing the model, the inference gate online, active and queued requests and tokens per second" />
+      <img src="/images/4.4/workstation-cluster.webp" alt="The Sparks page, in the look before 4.6: a red banner saying 1 Spark is unreachable: spark-b, the Updated time with a round refresh arrow, a card for spark-a marked This Spark and Online with CPU, Memory (unified), GPU n/a, Temperature and Disk, a card for spark-b marked Offline saying it did not answer in time, and the Engine card showing the model, the inference gate online, active and queued requests and tokens per second" />
     </Frame>
   </Step>
   <Step title="Refresh now, if you want to">
@@ -106,7 +105,7 @@ Spark is up and how busy the engine is. It is for the owner of the box, on both 
   page can read, so its load shows n/a.* The engine itself works, and so does the chat; the
   engine just does not report its load in a way this page can read.
 - **The Engine card says** *No AI engine is set up.* Set one up under **Settings → AI → AI on this box → AI on another computer of yours** ([how](/guides/local-ai#external-engine)).
-- **There is no Cluster tab**, only **Device** and **Users**. The box does not know of any
+- **There is no Sparks page** under **Advanced**. The box does not know of any
   other Spark yet, or you are not signed in as the owner. List the other Sparks as
   described under [Details](#details).
 

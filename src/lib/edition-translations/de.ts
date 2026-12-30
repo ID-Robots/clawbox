@@ -1955,7 +1955,7 @@ export const de: Record<string, string> = {
   "whatsNew.pairSummary": "Scannen Sie einen Code unter Einstellungen → Von überall, und ClawBox öffnet sich auf Ihrem Telefon.",
   "whatsNew.checkedTitle": "Coding-Läufe, die ihre Arbeit prüfen",
   "whatsNew.checkedBody": "Nach einem größeren Coding-Lauf geht ein eigener Prüfer durch, was Sie verlangt haben, und schickt zurück, was nicht stimmt. Der Coding-Agent öffnet mit dem, was gerade läuft, ein Projekt ist ein Gespräch mit Übersicht, und wenn ein Lauf festhängt, hilft zuerst der Assistent und fragt Sie zuletzt.",
-  "whatsNew.checkedSummary": "Ein eigener Prüfer geht durch, was Sie verlangt haben, und bei einem festen Lauf hilft zuerst der Assistent.",
+  "whatsNew.checkedSummary": "Ein eigener Prüfer geht durch, was Sie verlangt haben, und bei einem festgefahrenen Lauf hilft zuerst der Assistent.",
   "whatsNew.screenshotTitle": "Bildschirmfotos, direkt eingebaut",
   "whatsNew.screenshotBody": "Die neue App „Bildschirmfoto“ nimmt den ganzen Bildschirm, einen Bereich oder ein einzelnes Fenster auf, und Sie können das Bild beschriften, bevor es im Ordner Screenshots in Dateien gespeichert wird. Die Druck-Taste, Ctrl+Shift+S oder die Bildschirmfoto-Schaltfläche neben der Uhr erledigt das in einem Schritt.",
   "whatsNew.sharedBrowserTitle": "Ein Browser für Sie und Ihren Assistenten",

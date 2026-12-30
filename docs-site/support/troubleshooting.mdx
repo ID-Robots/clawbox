@@ -411,7 +411,7 @@ cat /etc/clawbox/edition.env        # CLAWBOX_EDITION=openclaw | hermes | dual
     allowance), or upgrade the plan — all from the usage card in **Settings → AI**. See
     [Subscriptions](/guides/subscriptions#usage-allowances-and-credits).
   </Accordion>
-  <Accordion title="Claude: 'hit your limit', or an account marked 'Needs re-authentication'">
+  <Accordion title="Claude: 'hit your limit', or an account marked 'Sign in again'">
     With several Anthropic accounts the box moves to the next one by itself; with one, work waits
     until the reset. An account marked **Sign in again** was refused by Anthropic —
     press **Sign in again** on its row. See [Multiple Anthropic Accounts](/guides/anthropic-accounts).
@@ -499,7 +499,7 @@ Remote access is **Settings → From anywhere**. It needs the box signed in to C
     cat /home/clawbox/clawbox/data/cloudflared/tunnel.mode     # named or quick
     ```
 
-    A box with a **Its address** (`<name>.clawbox.tech`) keeps it across restarts; when its
+    A box with a permanent address (`<name>.clawbox.tech`), shown under **Its address**, keeps it across restarts; when its
     credential is refused, the box falls back to a temporary quick-tunnel address, and
     `tunnel.mode` says so. **Get a new address** gets a new temporary address.
   </Accordion>
