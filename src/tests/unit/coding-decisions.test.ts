@@ -444,7 +444,7 @@ describe("what an answer does to a single run", () => {
       engine.resumeRun.mockResolvedValue({ id: RUN });
       const entry = store.openDecision(state.runQuestionDecision({ runId: RUN, projectId: null, text: `Which port, ${status}?` }))!;
       await store.answerDecision(entry.id, { choiceId: "reply", text: "8080" }, { by: "assistant", via: "assistant" });
-      expect(engine.queueRunMessage).toHaveBeenCalledWith(RUN, "Answer to your question, from the owner, through the assistant:\n\n8080", { answersDecision: true, fromAssistant: false });
+      expect(engine.queueRunMessage).toHaveBeenCalledWith(RUN, "Answer to your question, from the owner, through the assistant:\n\n8080", { answersDecision: true, fromAssistant: true });
       expect(engine.resumeRun).toHaveBeenCalledWith(RUN, { answerer: "the owner" });
     }
   });
@@ -455,7 +455,7 @@ describe("what an answer does to a single run", () => {
       engine.getRun.mockReturnValue({ id: RUN, status, resumable: true, sessionId: "s", source: "owner" });
       const entry = store.openDecision(state.runQuestionDecision({ runId: RUN, projectId: null, text: `Which port, ${status}?` }))!;
       const { entry: done } = await store.answerDecision(entry.id, { choiceId: "reply", text: "8080" }, { by: "assistant", via: "assistant" });
-      expect(engine.queueRunMessage).toHaveBeenCalledWith(RUN, "Answer to your question, from the owner, through the assistant:\n\n8080", { answersDecision: true, fromAssistant: false });
+      expect(engine.queueRunMessage).toHaveBeenCalledWith(RUN, "Answer to your question, from the owner, through the assistant:\n\n8080", { answersDecision: true, fromAssistant: true });
       expect(engine.resumeRun).not.toHaveBeenCalled();
       expect(done.outcome).toMatchObject({ ok: true, detail: `Queued for run ${RUN}; it reads it when the owner resumes it.` });
     }

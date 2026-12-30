@@ -105,19 +105,23 @@ async function codingToolsOffered() {
   return offered;
 }
 
+/** The conversations whose latest message carries a thinking level of its own ("/think:low do this"), which holds for that message alone. */
+const ownLevel = new Set();
+const OWN_LEVEL = /(?:^|\s)\/(?:thinking|think|t)(?=$|\s|:)/i;
+
 /**
  * How hard an attempt thinks (TASK-4135). No hook says it, so it is read as the
  * core settles it: the conversation's own level, else the default configured
  * for its agent and model. Undefined wherever that could be another than the
  * one in force: a level the model does not have (the core takes one near it),
  * a default of "off" (also the core's word for a model it knows nothing of),
- * a schedule and a live call, which may set their own. Never rejects.
+ * a schedule, a live call and a message with a level of its own. Never rejects.
  */
 async function attemptThinking(api, ctx, cfg) {
   try {
     const agent = api.runtime.agent;
     const { agentId, sessionKey, modelProviderId: provider, modelId: model } = ctx;
-    if (!sessionKey || !provider || !model || ctx.trigger === "cron" || String(ctx.runId).startsWith("talk-")) return undefined;
+    if (!sessionKey || !provider || !model || ctx.trigger === "cron" || String(ctx.runId).startsWith("talk-") || ownLevel.has(sessionKey)) return undefined;
     const own = agent.normalizeThinkingLevel((await agent.session.getSessionEntryAsync({ agentId, sessionKey }))?.thinkingLevel);
     const level = own ?? agent.resolveThinkingDefault({ cfg, agentId, provider, model });
     if (!own && level === "off") return undefined;
@@ -183,6 +187,14 @@ const clawboxLocalLeanPlugin = {
         return undefined;
       }
     });
+    try {
+      api.on("message_received", (event, ctx) => {
+        const key = ctx?.sessionKey ?? event?.sessionKey;
+        if (key) ownLevel[OWN_LEVEL.test(event?.content ?? "") ? "add" : "delete"](key);
+      });
+    } catch {
+      // A core without the hook: such a message then shows the conversation's level.
+    }
     // The note of which model calls the Coding Agent's run tool (TASK-3660 P2) or tells a run something, bound to the call: the
     // hook's `params` rewrite (docs/plugins/hooks/tool-policy.md) sets the note's id in the call's
     // `turn_note` over anything the model wrote there. A core without the hook costs the note, never

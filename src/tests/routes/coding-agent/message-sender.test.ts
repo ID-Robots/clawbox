@@ -47,8 +47,8 @@ const send = async (as: "assistant" | "person", body: Record<string, unknown> = 
   return onDisk;
 };
 
-/** The parameters of the assistant's call as OpenClaw hands them on, on a turn of this model in a conversation of this level. */
-async function called(params: Record<string, unknown>, thinkingLevel = "xhigh") {
+/** The parameters of the assistant's call as OpenClaw hands them on, on a turn of this model in a conversation of this level, after these messages. */
+async function called(params: Record<string, unknown>, thinkingLevel = "xhigh", said: string[] = []) {
   const on: Record<string, (event: unknown, ctx: unknown) => Promise<{ params: Record<string, unknown> } | undefined>> = {};
   plugin.register({
     on: (name: string, fn: (typeof on)[string]) => { on[name] = fn; },
@@ -59,6 +59,7 @@ async function called(params: Record<string, unknown>, thinkingLevel = "xhigh") 
     } },
   });
   const ctx = { runId: "r1", agentId: "main", sessionKey: "agent:main:main", modelProviderId: "anthropic", modelId: "claude-opus-5-6" };
+  for (const content of said) await on.message_received({ content }, ctx);
   await on.before_prompt_build({ prompt: "hi" }, ctx);
   return (await on.before_tool_call({ toolName: "clawbox__coding_run_message", params }, ctx))!.params;
 }
@@ -95,5 +96,10 @@ describe("the sender of a message to a run", () => {
     const kept = await send("assistant", { turnNote });
     expect(kept).toMatchObject({ from: "assistant", model: "claude-opus-5-6" });
     expect(kept).not.toHaveProperty("effort");
+    // A message may carry a level of its own; the next one is back at the conversation's.
+    const one = await called({ run_id: RUN_ID, text: TEXT }, "xhigh", ["/think:medium tell it"]);
+    expect(await send("assistant", { turnNote: one.turn_note })).not.toHaveProperty("effort");
+    const next = await called({ run_id: RUN_ID, text: TEXT }, "xhigh", ["/think:medium tell it", "see /tmp/think"]);
+    expect(await send("assistant", { turnNote: next.turn_note })).toMatchObject({ effort: "xhigh" });
   });
 });
