@@ -14,7 +14,7 @@
  *  - `older-value`: one value of one fact at two times (validity.ts). The older
  *    claim becomes `historical: true`.
  *  - `own-source`: a claim's own source gives another value, the one the other
- *    claim has. That claim becomes `status: contested`.
+ *    claim has, and both cannot hold. That claim becomes `status: contested`.
  *  - `same-fact`: the same fact in other words. The item closes.
  *
  * THE PROOF is a claim's evidence: `{ kind: source, path, note }`, where `note`
@@ -256,6 +256,8 @@ const DURATIONS = set("warranty guarantee lease term period");
 /** What stands until it is changed, so a later value replaces an earlier one: a price, which is money or a percentage, and a rule. "5 faults since 2024" is a count that both dates can have. */
 const PRICES = set("rent fee deposit price discount fare allowance salary наем такса депозит цена отстъпка");
 const RULES = set("warranty guarantee lease term limit capacity");
+/** With those, what a thing has one of at a time. A room may have two codes and a day two opening times, a set of three cables includes two, and who holds 400 holds 40. */
+const MEASURES = set("cost period weight length height width depth deadline");
 /** Words that may belong to either noun: "the old office rent" is the rent of the old office, or the office's old rent. */
 const QUALIFIERS = set(
   "old new last first second third previous next former current total average net gross base full half extra basic standard minimum maximum main annual monthly weekly daily late early final initial original future past " +
@@ -270,6 +272,8 @@ const RATE_NOUNS: Readonly<Record<string, string>> = {
 const RATE_WORDS: Readonly<Record<string, string>> = {
   hourly: "hour", daily: "day", weekly: "week", monthly: "month", quarterly: "quarter", yearly: "year", annually: "year", дневно: "day", седмично: "week", месечно: "month", годишно: "year",
 };
+/** As {@link Said} marks them. */
+const RATE_MARKS: ReadonlySet<string> = new Set(Object.values(RATE_NOUNS).map((rate) => `~${rate}`));
 const RATE_ADJECTIVES: Readonly<Record<string, string>> = { hourly: "hour", daily: "day", weekly: "week", monthly: "month", quarterly: "quarter", yearly: "year", annual: "year", месечен: "month", месечна: "month", годишен: "year", годишна: "year" };
 
 /** The wordings that say WHEN a claim holds. "On" and "in" are not among them: they may date the thing itself, a meeting or a bill. */
@@ -471,7 +475,6 @@ function sameTokens(a: readonly string[], b: readonly string[], quoted: boolean)
 }
 
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
-const without = (a: readonly string[], b: readonly string[]) => a.filter((x) => !b.includes(x));
 
 /** The same values in the same order. */
 const sameValues = (a: Said, b: Said) => sameList(a.values.map((v) => `${v.unit}=${v.value}`), b.values.map((v) => `${v.unit}=${v.value}`));
@@ -483,12 +486,18 @@ function sureValue({ unit, value }: Value): string | null {
 }
 
 const isMoney = ({ unit }: Value) => unit === "%" || CURRENCIES.has(unit);
-/** Marks that belong to the figure behind them: "is at least 40 EUR". A "#" does not: it makes a name of it. */
-const LIMITS = set("~min ~max ~over ~above ~under ~approx ~minus ~plus");
+/** Behind a figure these make a limit or a guess of it: "300 EUR at most", "300 EUR or less", "300 EUR+". Before it, it is no longer right behind its verb. */
+const LIMITS = set(
+  "~min ~max ~over ~above ~under ~approx ~minus ~plus most least less more fewer max min maximum minimum up upward upwards tops or so approx approximately roughly about around circa ca almost nearly ? ± " +
+    "повече по-малко най-много най-малко поне максимум минимум или около приблизително горе-долу",
+);
 
 /**
  * What a statement says OF its subject: `at` is the value right behind its only
- * verb or colon, `head` the noun that has it. Every other number says what the
+ * verb or colon, `head` the noun that has it, `is` whether the verb gives that
+ * noun the value itself ("is", "costs", "weighs", the day it "ends") and not
+ * something it has, covers or includes. "At least 40 EUR" states no value: at
+ * least 60 is that too. Every other number says what the
  * statement is ABOUT ("the rent of flat 2", "300 EUR for warehouse 4", "10% for
  * members over 65"), and beside one of those only the one sum of money or
  * percentage of a price is surely the value: "5 kg, 20 EUR" is the price of
@@ -496,10 +505,10 @@ const LIMITS = set("~min ~max ~over ~above ~under ~approx ~minus ~plus");
  * crew, 24 months" says who has it. A year or a code before a noun is
  * a name: "the 2019 van", "3rd floor", "the 40 kg scale".
  */
-function statedValue({ values, words }: Said): { at: number; head: string } | null {
+function statedValue({ values, words }: Said): { at: number; head: string; is: boolean } | null {
   const verbs = words.flatMap((w, i) => (w !== ":?" && (w.startsWith(":") || EDGES.has(w) || VERBS.has(w)) ? [i] : []));
-  const spotAt = words.findIndex((w, i) => i > verbs[0] && !LIMITS.has(w));
-  if (verbs.length !== 1 || !words[spotAt]?.startsWith("#")) return null;
+  const spotAt = verbs[0] + 1;
+  if (verbs.length !== 1 || !words[spotAt]?.startsWith("#") || words.slice(spotAt + 1).some((w) => LIMITS.has(w.toLowerCase()))) return null;
   const at = words.slice(0, spotAt).filter((w) => w.startsWith("#")).length;
   const { unit, value } = values[at];
   const names = unit === "code" ? /^[^~]/.test(words[spotAt + 1] ?? "~") : unit.startsWith('"') ? unit !== '"_"' : false;
@@ -507,8 +516,10 @@ function statedValue({ values, words }: Said): { at: number; head: string } | nu
   const subject = words.slice(0, verbs[0]).filter((w) => w !== ":?");
   const link = subject.findIndex((w) => LINKS.has(w));
   const head = bare(subject[link > 0 ? link - 1 : subject.length - 1] ?? "");
-  const price = PRICES.has(head) || words[verbs[0]].endsWith("costs");
-  return values.length === 1 || (price && isMoney(values[at]) && values.filter(isMoney).length === 1) ? { at, head } : null;
+  const verb = words[verbs[0]];
+  const price = PRICES.has(head) || verb.endsWith("costs");
+  const is = [":", "is", "е", "costs", "weighs"].includes(verb.replace(/^:(?=.)/, "")) || (["starts", "ends"].includes(verb) && unit === "day");
+  return values.length === 1 || (price && isMoney(values[at]) && values.filter(isMoney).length === 1) ? { at, head, is } : null;
 }
 
 /** The value two statements of one wording give one thing, when they surely differ in it and in no other number; else null. */
@@ -517,9 +528,27 @@ function onlyDifference(a: Said, b: Said): { a: Value; b: Value } | null {
   if (a.values.length !== b.values.length || found.length !== 1 || found[0].a.unit !== found[0].b.unit) return null;
   if ([a, b].some((s) => statedValue(s)?.at !== found[0].at)) return null;
   const [x, y] = [sureValue(found[0].a), sureValue(found[0].b)];
-  // "1,200" beside "1.2" is one figure to the reader whose comma is the decimals'.
-  const thousand = Math.abs(Math.abs(Math.log10(Number(x) / Number(y))) - 3) < 1e-6;
-  return x !== null && y !== null && x !== y && !thousand ? found[0] : null;
+  // "1,200" beside "1.2" is one figure to the reader whose comma is the decimals', and 3,600 a year is 300 a month.
+  const times = Math.max(Number(x) / Number(y), Number(y) / Number(x));
+  const rated = !isMoney(found[0].a) || a.words.some((w) => RATE_MARKS.has(w));
+  const oneFigure = [1000, ...(rated ? [] : [12])].some((n) => Math.abs(times / n - 1) < 1e-6);
+  return x !== null && y !== null && x !== y && !oneFigure ? found[0] : null;
+}
+
+/**
+ * Whether the two values cannot both hold, so a source that gives the one says
+ * the other is wrong: both are what a thing has one of ({@link MEASURES}), and
+ * neither is the other rounded ("2 kg" and "2.4 kg") or the day beside it.
+ */
+function excludes(said: Said, { a, b }: { a: Value; b: Value }): boolean {
+  const stated = statedValue(said);
+  if (!stated?.is || !(said.words.some((w) => w.endsWith("costs") || w === "weighs") || [PRICES, RULES, MEASURES].some((known) => known.has(stated.head)))) return false;
+  if (a.unit === "day") return Math.abs(Date.parse(a.value) - Date.parse(b.value)) > 86_400_000;
+  const [x, y] = [Number(a.value), Number(b.value)];
+  if (Number.isNaN(x) || Number.isNaN(y)) return false;
+  /** What the last figure that is no nought counts: 10 of "340", 0.1 of "2.4". */
+  const step = Math.max(...[a.value, b.value].map((v) => 10 ** (v.includes(".") ? v.indexOf(".") - v.length + 1 : /0*$/.exec(v)![0].length)));
+  return Math.abs(x - y) >= (step > 1 ? step / 2 : step);
 }
 
 /** Whether two claims say the same of the same thing, their values aside. */
@@ -531,31 +560,95 @@ const PAGE_WORDS = set(
     "бележки списък регистър обобщение справка",
 );
 
+/** Of those, the ones that only say what is known of it is collected there. "Guest list" and "guest handbook" are two things, and a manual may have a price of its own. */
+const PLAIN_PAGE_WORDS = set("overview summary note info information detail бележки обобщение");
+
 /** Words that point at a thing without naming it: "the other rent", "the new price". */
-const VAGUE = set("a an this that such same other another first second third last previous next old new current total monthly annual yearly weekly daily");
+const VAGUE = set(
+  "a an this that such same other another first second third last previous next old new current total monthly annual yearly weekly daily net gross base full basic standard average minimum maximum actual agreed unit vat including excluding ддс",
+);
+/** Words that say which one only on their own page. */
+const RELATIVE = set("this that these those other another same such former latter here there our your my his her its their този тази това друг друга друго друг същия същата същото наш наша нашия нашата");
+/** What a lease, a list or a room IS, not which one: with the words above, a title of nothing else names nothing. */
+const NAMELESS = [LINKS, EDGES, VERBS, ATTRIBUTES, PRICES, RULES, MEASURES, VAGUE, NOT_NAMES];
+/** The words of a list that name something. */
+const namesIn = (words: readonly string[], ...more: ReadonlyArray<ReadonlySet<string>>) =>
+  words.filter((w) => /^\p{L}[^=]*$/u.test(w) && ![...NAMELESS, ...more].some((known) => known.has(w.toLowerCase()) || known.has(normWord(w))));
+
+/** A text's words and figures, each in its place: "zone 1 to zone 3" is not "zone 3 to zone 1". */
+function inOrder(words: readonly string[], values: readonly Value[]): string[] {
+  let at = 0;
+  return words
+    .filter((w) => w !== ":?")
+    .map((w) => {
+      if (w.startsWith("#")) return `${values[at].unit}=${values[at++].value}`;
+      return /^\p{Lu}{2,}$/u.test(w) ? w : bare(w).replace(/^:(?=\p{L})/u, "").replace(/'s$/, "");
+    });
+}
+
+/** What a title names: all of it, in its order, but for the words before and behind it that name a kind of page ("Register: flat 2", "North office overview"). */
+function titleName(title: string, kinds: ReadonlySet<string> = PAGE_WORDS): string[] {
+  const said = readSaid(title);
+  const words = inOrder(said.words, said.values);
+  const mark = (w: string | undefined) => /^[:,;|\u2010-\u2015-]$/u.test(w ?? "");
+  while (words.length > 0 && kinds.has(normWord(words[words.length - 1]))) {
+    words.pop();
+    while (mark(words[words.length - 1])) words.pop();
+  }
+  if (words.length > 1 && kinds.has(normWord(words[0]))) {
+    // "Deposit for Dana" may be paid to them, or by them.
+    if (mark(words[1]) || ["of", "на"].includes(words[1])) words.splice(0, 2);
+    else if (words[1].includes("=")) words.shift();
+  }
+  return words;
+}
+
+/** Whether a claim says which one it means where its page's title names several: "the north office" under "Globex offices", never "the office" there or under "North and south office". */
+function saysWhich(name: readonly string[], text: string): boolean {
+  const nouns = name.map(normWord);
+  const [last, written] = [nouns[nouns.length - 1], name[name.length - 1] ?? ""];
+  const said = readSaid(text);
+  const words = inOrder(said.words, said.values).flatMap((w) => (/^\p{L}[^=]*$/u.test(w) ? [normWord(w)] : []));
+  if (name.some((w) => ["and", "or", "vs", "&", "/", ",", ";", "~plus", "и", "или"].includes(w))) return nouns.slice(0, -1).some((w) => words.includes(w) && namesIn([w]).length > 0);
+  const plural = /^\p{L}[^=]*$/u.test(written) && (last !== written.toLowerCase() || /\p{Script=Cyrillic}(?:и|ове)$/u.test(last));
+  return !plural || (words.includes(last) && namesIn(words).some((w) => !nouns.includes(w)));
+}
 
 /**
- * Whether two claims are about one thing by what THEY say. A page's title often
- * carries the half its claims leave out ("The rent is 300 EUR" on "North
- * office" and on "South office"), so whatever one title says and the other does
- * not must stand in its own claim's text. A claim that opens with "They" or
- * "These" is about no one in particular, and one that names nothing itself
- * ("The rent is 300 EUR", "The other deposit is …") is about what both titles
- * name, so they must name something.
+ * Whether two claims are about one thing. A page's title often carries the half
+ * its claims leave out ("The rent is 300 EUR" on "North office" and on "South
+ * office"), so the two titles must be one name, word for word and in one order
+ * ("Fare from North to South" is not "Fare from South to North"), or both
+ * claims must say all that each of them says, in its order. A claim that opens
+ * with "They" or "These", or says "the other one" on another page, is about no
+ * one in particular, and one that names nothing itself ("The rent is 300 EUR")
+ * is about what both titles name, so they must name one thing.
  */
 function sameThing(pair: readonly ContradictionSide[]): boolean {
-  if (pair.some((s) => !s.title || claimOpener(s.text).kind === "other")) return false;
-  if (pair[0].candidate.page === pair[1].candidate.page) return true;
-  const all = (text: string) => {
-    const said = readSaid(text);
-    const words = said.words.filter((w) => !/^[#:.,;()|"'\u2010-\u2015-]/u.test(w) && !LINKS.has(w)).map((w) => w.replace(/'s$/, ""));
-    return [...words.map((w) => (/^\p{Lu}{2,}$/u.test(w) ? w : bare(w))), ...said.values.map((v) => `${v.unit}=${v.value}`)];
-  };
-  const titles = pair.map((s) => all(s.title ?? ""));
-  const namesNothing = (s: ContradictionSide) =>
-    readSaid(s.text).words.every((w) => !/^\^?\p{L}/u.test(w) || [LINKS, EDGES, VERBS, ATTRIBUTES, PRICES, RULES, VAGUE].some((known) => known.has(bare(w))));
-  if (pair.some(namesNothing) && !titles[0].some((w) => !w.includes("=") && !PAGE_WORDS.has(normWord(w)) && titles[1].includes(w))) return false;
-  return pair.every((s, i) => without(titles[i], titles[1 - i]).every((w) => PAGE_WORDS.has(normWord(w)) || all(s.text).includes(w)));
+  const openers = pair.map((s) => claimOpener(s.text).kind);
+  if (pair.some((s) => !s.title) || openers.includes("other")) return false;
+  const texts = pair.map((s) => {
+    const said = readSaid(s.text);
+    return forms(said).map((words) => inOrder(words, said.values));
+  });
+  if (pair[0].candidate.page !== pair[1].candidate.page && texts.some(([words]) => words.some((w) => RELATIVE.has(w)))) return false;
+  const names = pair.map((s) => titleName(s.title!));
+  if (!pair.every((s, i) => saysWhich(names[i], s.text))) return false;
+  // "North office rent" is the north office too, for what both claims say of its rent.
+  const told = texts[0][0].filter((w) => [ATTRIBUTES, PRICES, RULES].some((known) => known.has(w)) && texts[1][0].includes(w));
+  const [x, y] = pair.map((s) => titleName(s.title!, new Set([...PLAIN_PAGE_WORDS, ...told])));
+  const isWord = (w: string) => /^\p{L}[^=]*$/u.test(w);
+  const named = (words: readonly string[], ...more: ReadonlyArray<ReadonlySet<string>>) => namesIn(words, ...more).length > 0 || words.some((w, i) => w.includes("=") && LET.has(words[i - 1]));
+  const unnamed = texts.map(([words]) => !named(words, LET));
+  // "The office" is the one its page is about, and one of several on a page about a company or about nothing. "Office 2" is one.
+  if (unnamed.some((no, i) => no && texts[i][0].some((w) => LET.has(w) && !names[i].includes(w)))) return false;
+  if (unnamed.includes(true) || openers.includes("page")) return sameList(x, y) && named(x, PAGE_WORDS, KIND_WORDS, LET);
+  // "Overview 7" and "Register 7" name nothing themselves.
+  if (sameList(x, y) || (sameList(names[0], names[1]) && !names[0].some(isWord))) return true;
+  // "Red widget manual" is about the red widget; "Guest list" and "Register: guest" are not about the guest.
+  const whole = names.map((name, i) => (name.length === 1 && namesIn(name).length > 0 ? titleName(pair[i].title!, PLAIN_PAGE_WORDS) : name));
+  const holds = (words: readonly string[], name: readonly string[]) => name.length === 0 || words.some((_, i) => sameList(words.slice(i, i + name.length), name));
+  return whole.every((name) => texts.every((said) => said.some((words) => holds(words, name))));
 }
 
 const DRAFT_WORDS = set("draft чернова");
@@ -688,14 +781,14 @@ function provenPeriod(side: ContradictionSide, quotes: readonly SourceQuote[]): 
   return proven && said.values.length > 0 && !inside ? { period, said } : null;
 }
 
-const samePeriod = (a: Validity, b: Validity) => (["from", "until"] as const).every((k) => a[k]?.slice(0, 10) === b[k]?.slice(0, 10));
+const samePeriod = (a: Validity | null | undefined, b: Validity | null | undefined) => (["from", "until"] as const).every((k) => a?.[k]?.slice(0, 10) === b?.[k]?.slice(0, 10));
 
 /** Whether a later value of what a claim states takes the place of this one: the claim says "as of" a day, or it is a price or a rule. The totals of two quarters both stay true. */
 function givesWay(text: string, said: Said): boolean {
   const stated = statedValue(said);
   if (!stated) return false;
-  if (PRICES.has(stated.head)) return isMoney(said.values[stated.at]);
-  return RULES.has(stated.head) || /(?<!\p{L})(?:as (?:of|at)|към|costs)(?!\p{L})/iu.test(text);
+  if (PRICES.has(stated.head)) return stated.is && isMoney(said.values[stated.at]);
+  return (stated.is && RULES.has(stated.head)) || /(?<!\p{L})(?:as (?:of|at)|към|costs)(?!\p{L})/iu.test(text);
 }
 
 /** Whether a value was set for a time with an end, a season or an offer: what held before may hold again after it. "As of June 2026" is a look at one moment. */
@@ -758,10 +851,15 @@ export function settleProof(item: Pick<ReviewItem, "kind" | "candidates" | "crea
 
   if (why?.code === "same-document") {
     // A copy that gives another figure is a question; only a draft gives way, to its final, and only on the same thing.
-    const alike = sameValues(said[0], said[1]) || (draftAndFinal(pair) && onlyDifference(said[0], said[1]) !== null);
-    return alike && oneName(pair) && claimOpener(a.text).kind !== "other" && sameWording(said[0], said[1]) && bothSaid() ? { reason: "same-document", target: null, mark, ask: false } : null;
+    const which = () => pair.every((s) => saysWhich(titleName(versionName(s.title ?? "").name), s.text));
+    // The draft of 2024 and the final of 2026 are two contracts.
+    const [years, others] = quotes.map((list) => list.flatMap((q) => q.path.match(/(?<!\d)(?:19|20)\d{2}(?!\d)/g) ?? []));
+    const oneYear = years.length === 0 || others.length === 0 || years.some((y) => others.includes(y));
+    const alike = sameValues(said[0], said[1]) || (draftAndFinal(pair) && onlyDifference(said[0], said[1]) !== null && oneYear && which());
+    if (alike && oneName(pair) && claimOpener(a.text).kind !== "other" && sameWording(said[0], said[1]) && bothSaid()) return { reason: "same-document", target: null, mark, ask: false };
   }
-  if ((why && why.code !== "superseded-period") || !sameThing(pair)) return null;
+  // Two copies that give two values may still give each its day, or one of them misread its source.
+  if ((why && why.code !== "superseded-period" && why.code !== "same-document") || !sameThing(pair)) return null;
 
   if (first && second) {
     const older = olderSide(first.period, second.period, ctx.now);
@@ -771,7 +869,7 @@ export function settleProof(item: Pick<ReviewItem, "kind" | "candidates" | "crea
       return writable[older] ? { reason: "older-value", target: older, mark: [older], ask: false } : null;
     }
   }
-  if (why) return null;
+  if (why && why.code !== "same-document") return null;
 
   if (!sameWording(said[0], said[1])) return null;
   if (sameValues(said[0], said[1])) {
@@ -780,8 +878,9 @@ export function settleProof(item: Pick<ReviewItem, "kind" | "candidates" | "crea
     return oneSource ? { reason: "same-document", target: null, mark, ask: false } : { reason: "same-fact", target: null, mark, ask: true };
   }
 
+  // Of two times both values may be right, and the source may only give the other one's.
   const differ = onlyDifference(said[0], said[1]);
-  if (!differ) return null;
+  if (!differ || !excludes(said[0], differ) || !excludes(said[1], differ) || !samePeriod(a.validity, b.validity)) return null;
   for (const x of [0, 1] as const) {
     const y = x === 0 ? 1 : 0;
     const mine = x === 0 ? differ.a : differ.b;
