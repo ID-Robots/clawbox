@@ -95,8 +95,8 @@ export const POST = runLifecycleRoute({
     }
     const text = (body as { text?: unknown } | null)?.text;
     try {
-      const fromAssistant = !(await hasPersonSession(request));
-      const assistant = fromAssistant && verifyAssistantMcpBearer(request.headers.get("authorization"));
+      const person = await hasPersonSession(request);
+      const assistant = !person && verifyAssistantMcpBearer(request.headers.get("authorization"));
       const note = assistant && typeof text === "string" ? await takeTurnNote(text, (body as { turnNote?: unknown }).turnNote) : null;
       const followUp = assistant ? await answerEndedRun(id, text) : null;
       if (followUp) {
@@ -104,7 +104,7 @@ export const POST = runLifecycleRoute({
           ? NextResponse.json({ queued: true, delivered: false, delivery: "follow_up", detail: followUp.detail, run: getRun(id) })
           : NextResponse.json({ error: followUp.detail, code: "answer_refused" }, { status: 409 });
       }
-      const queued = queueRunMessage(id, text, { fromAssistant, turn: note && note !== "untrusted" ? note : undefined });
+      const queued = queueRunMessage(id, text, { fromAssistant: !person, byRun: (!person && !assistant) || undefined, turn: note && note !== "untrusted" ? note : undefined });
       let { run, delivery } = queued;
       if (delivery === "after_tool_call") {
         const taken = await awaitRunMessageDelivery(id, queued.messageId, DELIVERY_WAIT_MS);

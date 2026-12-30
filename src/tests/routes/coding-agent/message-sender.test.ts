@@ -21,6 +21,7 @@ let session: SessionFixture;
 let restore: () => void;
 let POST: (req: Request) => Promise<Response>;
 let lib: typeof import("@/lib/coding-agent");
+let ensureMcpRunTokenFile: () => string;
 
 beforeEach(async () => {
   restore = saveEnv("CLAWBOX_MCP_TOKEN");
@@ -33,12 +34,13 @@ beforeEach(async () => {
   }]));
   vi.resetModules();
   lib = await import("@/lib/coding-agent");
+  ({ ensureMcpRunTokenFile } = await import("@/lib/mcp-token"));
   POST = (await import("@/app/setup-api/coding-agent/message/route")).POST;
 });
 afterEach(() => { session.cleanup(); restore(); });
 
-const send = async (as: "assistant" | "person", body: Record<string, unknown> = {}) => {
-  const headers: Record<string, string> = { "Content-Type": "application/json", host: "localhost", ...(as === "person" ? { Cookie: session.cookie } : { Authorization: `Bearer ${TOKEN}` }) };
+const send = async (as: "assistant" | "person" | "run", body: Record<string, unknown> = {}) => {
+  const headers: Record<string, string> = { "Content-Type": "application/json", host: "localhost", ...(as === "person" ? { Cookie: session.cookie } : { Authorization: `Bearer ${as === "run" ? fs.readFileSync(ensureMcpRunTokenFile(), "utf8") : TOKEN}` }) };
   const res = await POST(new Request("http://localhost/setup-api/coding-agent/message", { method: "POST", headers, body: JSON.stringify({ runId: RUN_ID, text: TEXT, ...body }) }));
   expect(res.status).toBe(200);
   const kept = JSON.parse(fs.readFileSync(path.join(session.root, "data", "coding-agent-runs.json"), "utf-8"));
@@ -76,6 +78,10 @@ describe("the sender of a message to a run", () => {
     expect(kept.from).toBe("person");
     expect(kept).not.toHaveProperty("model");
     expect(kept).not.toHaveProperty("effort");
+  });
+
+  it("is not the assistant for a coding run's own token", async () => {
+    expect(await send("run")).not.toHaveProperty("from");
   });
 
   it("ignores a model or effort the assistant wrote into the call", async () => {
