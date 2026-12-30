@@ -49,6 +49,8 @@
  *                `main` with a proof from the sources' own words, within the
  *                settings' count and cost limits (auto-settle.ts); a claim or
  *                page a person verified is never touched, its item stays open;
+ *                an item that is no contradiction at all is closed after them,
+ *                when the model says so twice, and nothing is written;
  *   7c. assistant  a small batch of what is still open, the most important
  *                first, put to the box's own assistant in one turn
  *                (assistant-batch.ts); what a person verified is for people;

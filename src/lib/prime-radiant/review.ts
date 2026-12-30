@@ -14,6 +14,9 @@
  *             dismissed so is not raised again while its two texts stay as
  *             they were (review-store.ts `keepDismissed`).
  * Any of them may carry the settler's `reason`, kept as `resolution.note`.
+ *   reopen  — a person's only: an item the night closed as no contradiction
+ *             (auto-settle.ts `both-hold`) is open again, and theirs. What the
+ *             night settled with a commit is undone in History instead.
  *
  * THE ASSISTANT'S OWN ANSWER (`person: false`: the MCP bearer with no
  * `confirm`) is taken only for an item the night put to it
@@ -44,6 +47,7 @@ import {
   closeItemsForRetired,
   getReviewItem,
   noteAssistantAnswer,
+  reopenBothHold,
   RAISED_REVIEW_KINDS,
   settleReviewItem,
   type RaisedReviewKind,
@@ -61,6 +65,7 @@ export type ResolveAction = (
   | { action: "later" }
   | { action: "dismiss" }
   | { action: "cannot" }
+  | { action: "reopen" }
 ) & {
   /** Why, in the settler's words: kept on the item (`resolution.note`). */
   reason?: string;
@@ -112,8 +117,10 @@ function readAction(b: Record<string, unknown>): ResolveAction {
       return { action: "dismiss" };
     case "cannot":
       return { action: "cannot" };
+    case "reopen":
+      return { action: "reopen" };
     default:
-      throw new ReviewError("invalid", "action must be pick, new, later or dismiss.", 400);
+      throw new ReviewError("invalid", "action must be pick, new, later, dismiss or reopen.", 400);
   }
 }
 
@@ -145,8 +152,16 @@ export async function resolveReviewItem(
   return lockStore.lock(async () => {
     const item = getReviewItem(vault, id);
     if (!item) throw new ReviewError("not_found", "No such review item.", 404);
-    if (item.status === "resolved") throw new ReviewError("already_resolved", "That item was already resolved.", 409);
     const at = (options.now ?? new Date()).toISOString();
+    if (action.action === "reopen") {
+      if (options.person === false) throw new ReviewError("invalid", "Only a person opens a question again.", 403);
+      // Open already: a second tab, and nothing to do.
+      if (item.status !== "open" && !reopenBothHold(vault, id, { by: options.by, ...(options.via ? { via: options.via } : {}) }, at)) {
+        throw new ReviewError("invalid", "Only a question the night closed as no contradiction can be opened again.", 409);
+      }
+      return { item: getReviewItem(vault, id) ?? item, commit: null, retired: [] };
+    }
+    if (item.status === "resolved") throw new ReviewError("already_resolved", "That item was already resolved.", 409);
     const own = options.person === false;
     if (own) assistantMayAnswer(item, action);
     // The page an answer of its own words names is a side too: it may be where the fact lands.

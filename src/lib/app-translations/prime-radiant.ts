@@ -101,6 +101,10 @@ export const primeRadiantWords = words({
   "primeRadiant.review.done.new": ["Your answer is written on the page.", "Отговорът ви е записан на страницата."],
   "primeRadiant.review.done.later": ["Set aside. You will find it under “Later”.", "Оставено настрана. Ще го намерите при „За по-късно“."],
   "primeRadiant.review.done.dismiss": ["Dismissed. Nothing was changed.", "Отхвърлено. Нищо не е променено."],
+  "primeRadiant.review.done.reopen": ["Open again. From now on it is yours to answer.", "Отново е отворен. Оттук нататък отговорът е ваш."],
+  "primeRadiant.review.bothHold": ["No contradiction: both can be true. The box closed this question by itself and changed no page.", "Няма противоречие: и двете може да са верни. Кутията сама затвори въпроса и не промени нито една страница."],
+  "primeRadiant.review.reopen": ["Open it again", "Отвори го отново"],
+  "primeRadiant.evidence.kind.settleUndone": ["Opened again", "Отворен отново"],
   "primeRadiant.lint.about": ["The box reads its own pages again and says what is missing or too long.", "Кутията препрочита страниците си и казва какво липсва или е твърде дълго."],
   "primeRadiant.lint.checkedN": ["Pages checked: {n}", "Проверени страници: {n}"],
   "primeRadiant.lint.open": ["Pages to look at: {n}", "Страници за преглед: {n}"],
@@ -183,6 +187,7 @@ export const primeRadiantWords = words({
   "primeRadiant.nightly.count.merged": ["Merged: {n}", "Приети: {n}"],
   "primeRadiant.nightly.count.putBack": ["Put back: {n}", "Върнати: {n}"],
   "primeRadiant.nightly.count.settled": ["Settled alone: {n}", "Решени без човек: {n}"],
+  "primeRadiant.nightly.count.bothHold": ["Of these, no contradiction: {n}", "От тях без противоречие: {n}"],
   "primeRadiant.nightly.count.assistant": ["Sent to the assistant: {n}", "Дадени на асистента: {n}"],
   "primeRadiant.nightly.count.people": ["Waiting for people: {n}", "Чакат човек: {n}"],
 }, {

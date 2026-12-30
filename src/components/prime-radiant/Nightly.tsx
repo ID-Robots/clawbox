@@ -14,13 +14,14 @@ interface NightlyAnswer {
 
 const TONE: Record<string, Tone | undefined> = { merged: "good", held: "warn", failed: "bad", interrupted: "warn", running: "busy" };
 
-/** What a night came to, in five numbers; null for a night from before they were counted, or one that stopped before it could. */
+/** What a night came to, in five numbers, and a sixth when some of the settled were no contradiction at all; null for a night from before they were counted, or one that stopped before it could. */
 function countsOf(run: RunRecord): Array<[name: string, n: number]> | null {
-  const s = run.summary as { mergedPages?: unknown; putBack?: unknown; settled?: { settled?: unknown }; assistant?: { sent?: unknown }; people?: { waiting?: unknown } | null } | null;
+  const s = run.summary as { mergedPages?: unknown; putBack?: unknown; settled?: { settled?: unknown; byReason?: Record<string, unknown> }; assistant?: { sent?: unknown }; people?: { waiting?: unknown } | null } | null;
   const counts: Array<[string, unknown]> = [
     ["merged", s?.mergedPages],
     ["putBack", Array.isArray(s?.putBack) ? s.putBack.length : undefined],
     ["settled", s?.settled?.settled],
+    ...(s?.settled?.byReason?.["both-hold"] ? [["bothHold", s.settled.byReason["both-hold"]] as [string, unknown]] : []),
     ["assistant", s?.assistant?.sent],
     ["people", s?.people?.waiting],
   ];

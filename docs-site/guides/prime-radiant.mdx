@@ -232,13 +232,33 @@ and unit of a fact must stand in the line of the document it was taken from: a l
 only when the two documents use the same sentence, word for word, apart from the value and
 its date. A fact must say itself which thing it is about, by a number, a direction or a
 colour ("flat 2", "the north office", "the red scanner"). A page's title never fills in
-what a line does not say. When ClawBox AI is asked, its answer alone settles nothing. What
-stays open waits in **Review** for you.
+what a line does not say. When ClawBox AI is asked about one of these, its answer alone
+settles nothing.
+
+Many open questions are no disagreement at all: two orders, two documents or two days, and
+both facts are true. The pass closes those too, when nothing speaks against it. It shows
+ClawBox AI the two facts with their pages' titles and the lines they come from, twice, the
+second time the other way round. Only when it says both times that both facts can be true
+is the question closed. No page and no fact is changed. A question is never closed this way
+when:
+
+- you or someone else has verified one of the facts or its page, or has answered the
+  question before;
+- both sides name the same invoice, order, waybill, declaration or receipt number, however
+  it is written;
+- both facts are on one page, or on two versions of one document;
+- a fact has no line of a document behind it;
+- the two facts are one sentence with two values, and neither names a document or a day.
+
+If you see it otherwise, open **Review**, choose **Settled** and press **Open it again**.
+The question is yours from then on, and the system does not close it again. What stays
+open waits in **Review** for you.
 
 No fact is deleted: an older one is marked as no longer current, a wrong one as disputed,
 and each is marked **Checked by the system**.
 Facts and pages you have confirmed are never touched, and a question about one of them
-stays yours. A night settles at most 200 questions; the rest wait for the next one. **Undo** in
+stays yours. A night settles at most 200 questions, those that are no disagreement
+included; the rest wait for the next one. **Undo** in
 **History** takes such a change back and opens its questions again, and the system then
 leaves them to you.
 
@@ -259,7 +279,8 @@ it is always you. A question for anyone else stays in the app.
 
 Each night in the nightly card says in five numbers what it came to: pages merged, pages
 put back, questions settled alone, questions sent to the assistant, and questions waiting
-for people.
+for people. When some of the questions settled alone were no disagreement at all, it says
+how many.
 
 Without an internet connection the pass still runs its checks and skips the steps that
 need ClawBox AI.

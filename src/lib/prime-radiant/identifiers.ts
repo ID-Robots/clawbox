@@ -385,6 +385,134 @@ function disjoint(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   return true;
 }
 
+// ── document numbers ──────────────────────────────────────────────────────
+
+const inflected = (stems: string, endings: string) => `(?:${stems})(?:${endings})?`;
+/** The words a document's or a record's number stands behind, in English and Bulgarian, and an invoice's in the languages a supplier may write. */
+const NUMBERED_DOCUMENT = new RegExp(
+  `^(?:${[
+    inflected("invoice|proforma|order|waybill|airwaybill|declaration|receipt|note|memo|voucher|contract|agreement|shipment|parcel|consignment|tracking|transfer|transaction|statement|offer|quote|quotation|ticket|protocol|certificate|document|record|bill|payment|booking|entry|ref|reference", "s"),
+    "inv|po|awb|cmr|mrn|entries|faktura(?:ta)?|fakturi(?:te)?|factura|facture|fattura|factuur|rechnung|por[au]chka(?:ta)?|tovaritelnitsa(?:ta)?",
+    inflected("фактур|проформ|поръчк|товарителниц|разписк|бележк|пратк|оферт", "а|и|ата|ите"),
+    inflected("деклараци", "я|и|ята|ите"),
+    inflected("протокол|договор|превод|документ|сертификат|запис", "а|ът|и|ите"),
+    inflected("извести|нареждани|плащани|извлечени", "е|я|ето|ята"),
+  ].join("|")})$`,
+  "iu",
+);
+/** What may stand between such a word and its number, and names a number by itself: "invoice no. 417", "№ 417". */
+const NUMBER_WORD = /^(?:no|nr|num|number|номер(?:а|ът)?|id|code|код)$/iu;
+/** A company's own numbers: two documents of one company both carry them. */
+const COMPANY_NUMBER = /^(?:vat|tin|eik|еик|bulstat|булстат|uic|ддс|iban|tax|company)$/iu;
+/** The fewest digits of a company's number: "VAT 20" is a rate. */
+const MIN_COMPANY_DIGITS = 7;
+const MONEY = /(?:€|\$|£|(?<!\p{L})(?:EUR|USD|BGN|GBP|лв\.?))\s?\d[\d.,]*|\d[\d.,]*\s?(?:€|\$|£|%|(?:EUR|USD|BGN|GBP|лв|лева|евро)(?![\p{L}\p{N}]))/giu;
+
+interface DocumentNumbers {
+  /** Numbers behind a document's word, of any length. */
+  named: Set<string>;
+  /** Numbers that look like a document's wherever they stand. */
+  codes: Set<string>;
+  /** Parts of either ("417" of "417/2026"): one is another's whole number, or says nothing. */
+  parts: Set<string>;
+  /** What a company's own word stands before. */
+  company: Set<string>;
+}
+
+/** The numbers of the documents a text names, as digits alone: letters, spacing, dashes and leading zeros are only how one is written. */
+function documentNumbers(texts: readonly string[]): DocumentNumbers {
+  const out: DocumentNumbers = { named: new Set(), codes: new Set(), parts: new Set(), company: new Set() };
+  const plain = (digits: string) => digits.replace(/^0+(?=\d)/, "");
+  const wordsOf = (text: string) =>
+    text.normalize("NFKC").replace(/[\u00ad\u200b-\u200d\u2060\ufeff]/g, "").replace(/#/g, " no ").replace(/(?<=\S)[\p{Pd}\u2212/_]+(?=\S)/gu, "-").match(/[\p{L}\p{N}]+(?:[-.][\p{L}\p{N}]+)*/gu) ?? [];
+  /** The digits of a word, part by part: "INV-2026-0012" is 2026 and 0012. */
+  const groupsOf = (word: string) => word.split(/[-.]/).map((part) => part.replace(/\D/g, "")).filter((digits) => digits !== "");
+  /** What a word says of the number behind it, or in it: "INV" does in "Globex-INV-417". */
+  const kindOf = (word: string) => {
+    const names = /^\D*/.exec(word)![0].split(/[-.]/);
+    return names.some((x) => COMPANY_NUMBER.test(x)) ? "company" : names.some((x) => NUMBERED_DOCUMENT.test(x)) ? "document" : names.some((x) => NUMBER_WORD.test(x)) ? "number" : null;
+  };
+  /** A run of numbers, one or more words long: whole at each word's end, for what follows may be an amount ("invoice 417 300 EUR"). */
+  const add = (run: readonly string[], whole: Set<string>, fewest: number) => {
+    const groups: string[] = [];
+    for (const word of run) {
+      groups.push(...groupsOf(word));
+      const digits = groups.join("");
+      if (digits.length >= fewest && !(run.length > 1 && groups.length === 1 && year(digits))) whole.add(plain(digits));
+      // "orders 12 13": the second may be an order too, and only another side's "order 13" says so.
+      if (run.length > 1 && !year(word)) out.parts.add(plain(groupsOf(word).join("")));
+      for (let i = 0; i < groups.length; i++) {
+        for (let j = i + 1; j <= groups.length; j++) {
+          const part = plain(groups.slice(i, j).join(""));
+          if (j - i < groups.length && part.length >= 3 && !year(part)) out.parts.add(part);
+        }
+      }
+    }
+  };
+  /** `fewest`: a number whose digits a day may have eaten ("INV-2026-05") is read in the text with its days, but only when it is no short count beside one. */
+  const readNamed = (text: string, fewest: number) => {
+    const words = wordsOf(text);
+    for (let i = 0; i < words.length; ) {
+      const [at, kind] = [i, kindOf(words[i])];
+      if (!kind) {
+        i += 1;
+        continue;
+      }
+      // "The invoice number is 417", "the number of the invoice is 417": without its own word there, "the order is 417" may be an amount.
+      const numbered = () => words.slice(Math.max(0, at - 3), i + 2).some((w) => NUMBER_WORD.test(w));
+      const passes = (word = "") => NUMBER_WORD.test(word) || (/^(?:is|was|е|with|с)$/iu.test(word) && numbered()) || (kind === "company" && /^(?:reg|registration|[A-Z]{2})$/i.test(word));
+      if (!/\d/.test(words[i])) do i += 1; while (passes(words[i]));
+      const run: string[] = [];
+      let list = false;
+      for (; i < words.length; i++) {
+        const joins = run.length > 0 && /^(?:and|и)$/i.test(words[i]) && /^\d/.test(words[i + 1] ?? "");
+        if (!joins && (!/\d/.test(words[i]) || (i > at && ["company", "document"].includes(kindOf(words[i]) ?? "")))) break;
+        if (joins) list = true;
+        else run.push(words[i]);
+      }
+      if (run.length === 0) continue;
+      // "Orders 2026" are a year's.
+      if (run.length === 1 && year(run[0]) && /(?:s|и|ите)$/iu.test(words[at])) continue;
+      if (kind === "company") add(run, out.company, MIN_COMPANY_DIGITS);
+      // "Invoices 417, 418 and 419": each of them is one.
+      else for (const one of [run, ...(list ? run.map((word) => [word]) : [])]) add(one, out.named, kind === "number" ? Math.max(3, fewest) : fewest);
+    }
+  };
+  for (const text of texts) {
+    const undated = withoutDates(text);
+    readNamed(undated, 1);
+    readNamed(text, 5);
+    const words = wordsOf(undated.replace(MONEY, " ; "));
+    for (let i = 0; i < words.length; i++) {
+      const digits = words[i].replace(/\D/g, "").length;
+      if (digits >= 5 ? !/^\d+\.\d{1,2}$/.test(words[i]) : digits >= 3 && /\p{L}/u.test(words[i]) && !/^\d+\p{L}+$/u.test(words[i])) add([words[i]], out.codes, 3);
+      // "417 000 318", with no word for what it is.
+      for (let j = i + 2; j <= words.length && words.slice(i, j).every((w) => /^\d+$/.test(w)); j++) if (words.slice(i, j).join("").length >= MIN_REF_DIGITS) out.codes.add(plain(words.slice(i, j).join("")));
+    }
+  }
+  return out;
+}
+
+/** Whether these texts of one side name a document by its number; "payment 660 EUR" is an amount. */
+export function namesDocument(texts: readonly string[]): boolean {
+  return documentNumbers(texts.map((text) => text.replace(MONEY, " ; "))).named.size > 0;
+}
+
+/**
+ * Whether two sides name one document or record by its number, however each
+ * writes it: "INV-2026-000417", "invoice 2026 000417" and "фактура № 417/2026"
+ * may be one, and so may "order 12" twice. Broader than {@link sharedReference}
+ * on purpose, for a doubt means "the same one" here. A company's own number
+ * (VAT, EIK) that both carry is no document's.
+ */
+export function sharesDocumentNumber(a: readonly string[], b: readonly string[]): boolean {
+  const [x, y] = [documentNumbers(a), documentNumbers(b)];
+  const own = new Set([...x.company, ...y.company]);
+  const without = (set: ReadonlySet<string>) => [...set].filter((n) => !own.has(n));
+  const [p, q] = [x, y].map((n) => new Set([...n.named, ...without(n.codes)]));
+  return sharedRef(p, q) || without(x.parts).some((n) => q.has(n)) || without(y.parts).some((n) => p.has(n));
+}
+
 /** The reason {@link differentSubjects} gives two record pages that share no reference. */
 export const DIFFERENT_RECORDS = "different records (no shared reference)";
 

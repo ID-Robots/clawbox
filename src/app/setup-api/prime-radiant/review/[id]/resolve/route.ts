@@ -6,7 +6,9 @@
  * retired, one commit), `{ action: "new", text, page? }` (the owner's own
  * answer, verified the same way), `{ action: "later" }` or
  * `{ action: "dismiss" }`; any of them may carry `reason` (text, kept on the
- * item as `resolution.note`). → `{ item, commit, retired }`.
+ * item as `resolution.note`). `{ action: "reopen" }` opens an item the night
+ * closed as no contradiction (`both-hold`) again: a person's only.
+ * → `{ item, commit, retired }`.
  *
  * The owner (cookie AND same origin), or the assistant through the MCP bearer
  * — never another site. A verification is someone's word, so it says whose:

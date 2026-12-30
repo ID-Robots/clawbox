@@ -58,7 +58,9 @@ function stub(pairs: readonly SetPair[], asked: Ask[] = []): FlashClient {
     async complete(request) {
       const judged = readJudgeItems(request.user);
       if (judged) return { text: JSON.stringify(judged.map((p) => ({ i: p.i, verdict: "contradiction", why: "they differ" }))), model: this.model, usage };
-      const asks = asksIn(request.user) ?? [];
+      const asks = asksIn(request.user);
+      // Whether both facts hold is prime-radiant-both-hold.test.ts's question: no answer to it here, and no cost.
+      if (!asks) return { text: "[]", model: this.model, usage: { promptTokens: 0, completionTokens: 0, cacheHitTokens: 0 } };
       asked.push(...asks);
       const answers = asks.flatMap((x) => {
         const pair = pairs.find((p) => [p.a.text, p.b.text].includes(x.a) && [p.a.text, p.b.text].includes(x.b));

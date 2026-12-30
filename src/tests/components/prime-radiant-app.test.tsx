@@ -935,6 +935,24 @@ describe("PrimeRadiantApp", () => {
     expect(screen.getByTestId("prime-radiant-review-empty")).toBeInTheDocument();
   });
 
+  it("opens again a question the night closed as no contradiction, and offers that for no other settled one", async () => {
+    const closed = { ...REVIEW_ITEM, status: "resolved", resolvedAt: "2026-01-05T03:00:00.000Z" };
+    reviewItems = [
+      { ...closed, resolution: { action: "dismiss", by: "auto", settled: "both-hold" } },
+      { ...closed, id: "rev-0123456789ac", resolution: { action: "dismiss", by: "auto", settled: "same-fact", commit: "0123456789ab" } },
+      { ...closed, id: "rev-0123456789ad", resolution: { action: "dismiss", by: "owner" } },
+    ];
+    await mount();
+    await openTab("review");
+    fireEvent.click(screen.getByTestId("prime-radiant-review-status-resolved"));
+    const items = await screen.findAllByTestId("prime-radiant-review-item");
+    expect(items.map((x) => within(x).queryByTestId("prime-radiant-review-reopen") !== null)).toEqual([true, false, false]);
+    expect(items[0]).toHaveTextContent("No contradiction: both can be true.");
+    fireEvent.click(within(items[0]).getByTestId("prime-radiant-review-reopen"));
+    await waitFor(() => expect(calls.find((c) => c.url.includes("/review/rev-0123456789ab/resolve"))?.body).toEqual({ action: "reopen" }));
+    expect(await screen.findByTestId("prime-radiant-review-said")).toHaveTextContent("Open again.");
+  });
+
   it("writes a new answer, and sets an item aside for later", async () => {
     await mount();
     await openTab("review");
@@ -1215,6 +1233,17 @@ describe("PrimeRadiantApp", () => {
       "Merged: 12", "Put back: 1", "Settled alone: 3", "Sent to the assistant: 10", "Waiting for people: 2",
     ]);
     for (const old of rows.slice(1)) expect(within(old).queryByTestId("prime-radiant-nightly-counts")).toBeNull();
+  });
+
+  it("counts apart what was no contradiction at all", async () => {
+    nightlyRuns = [{
+      id: "run-0123456789ab", kind: "nightly", branch: null, status: "merged", trigger: "schedule", startedAt: "2026-01-05T03:00:00.000Z", finishedAt: "2026-01-05T03:10:00.000Z", usdEstimate: 0,
+      summary: { mergedPages: 1, putBack: [], settled: { settled: 9, byReason: { "same-fact": 2, "both-hold": 7 } }, assistant: { sent: 0 }, people: { waiting: 0 } },
+    }];
+    await mount();
+    await openTab("settings");
+    const counts = await screen.findByTestId("prime-radiant-nightly-counts");
+    expect(within(counts).getAllByRole("listitem", { hidden: true }).map((li) => li.textContent).slice(2, 4)).toEqual(["Settled alone: 9", "Of these, no contradiction: 7"]);
   });
 
   it("says a started nightly pass has started only while it runs, and no longer once it has ended (B9)", async () => {

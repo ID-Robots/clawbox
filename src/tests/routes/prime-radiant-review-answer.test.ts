@@ -21,7 +21,7 @@ import { POST as resolvePOST } from "@/app/setup-api/prime-radiant/review/[id]/r
 import { headCommit } from "@/lib/prime-radiant/git";
 import { pageHistory } from "@/lib/prime-radiant/history";
 import { vaultDir } from "@/lib/prime-radiant/paths";
-import { addReviewItem, getReviewItem, itemsForPeople, markSentToAssistant } from "@/lib/prime-radiant/review-store";
+import { addReviewItem, getReviewItem, itemsForPeople, markSentToAssistant, settleReviewItem } from "@/lib/prime-radiant/review-store";
 import { ownerVerified, type Claim } from "@/lib/prime-radiant/schema";
 import { getPage, getStatus, listPages } from "@/lib/prime-radiant/service";
 import { pageIndexUnits } from "@/lib/prime-radiant/shard-index";
@@ -264,6 +264,19 @@ describe("with confirm: true, as before", () => {
     const done = await answer(id, { action: "dismiss", reason: "Both are fine.", confirm: true });
     expect(done.body.item).toMatchObject({ status: "resolved", resolution: { action: "dismiss", by: "owner", via: "assistant", note: "Both are fine." }, assistant: null });
     expect((await answer(id, { action: "dismiss", confirm: true })).body.code).toBe("already_resolved");
+  });
+
+  it("opens again what the night closed as no contradiction, for a person alone", async () => {
+    await seed();
+    const id = raise();
+    const night = { action: "dismiss", by: "auto", settled: "both-hold" } as const;
+    settleReviewItem(vaultDir(), id, "resolved", night);
+    expect(await answer(id, { action: "reopen", ...WHY })).toMatchObject({ status: 403, body: { code: "invalid" } });
+    expect(getReviewItem(vaultDir(), id)).toMatchObject({ status: "resolved", resolution: night });
+    expect(await answer(id, { action: "reopen", confirm: true })).toMatchObject({ status: 200, body: { item: { status: "open", resolution: { by: "owner", via: "assistant" } } } });
+    settleReviewItem(vaultDir(), id, "resolved", night);
+    owner.person = true;
+    expect(await answer(id, { action: "reopen" })).toMatchObject({ status: 200, body: { item: { status: "open", resolution: { by: "owner" } }, commit: null } });
   });
 
   it("a person in the app answers any item, sent or not, with no reason", async () => {

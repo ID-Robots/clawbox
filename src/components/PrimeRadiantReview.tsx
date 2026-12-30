@@ -134,6 +134,8 @@ function ReviewCard({ item, onSettled, onOpenPage }: {
   const [answer, setAnswer] = useState("");
   const open = item.status !== "resolved";
   const canVerify = open && !!item.claimId;
+  // Closed by the night as no contradiction (auto-settle.ts): nothing was written, so it opens again here and not in History.
+  const bothHold = !open && item.resolution?.settled === "both-hold";
   // What the page says now (the server's join); an older server's item: the text it was raised about.
   const claimText = item.claimId
     ? (item.claimText ?? item.candidates.find((c) => c.claimId === item.claimId)?.text ?? null)
@@ -196,9 +198,17 @@ function ReviewCard({ item, onSettled, onOpenPage }: {
         </form>
       )}
 
-      {(open || error) && (
+      {(open || error || bothHold) && (
         <div className="k-pad">
           {error && <Note tone="bad">{error}</Note>}
+          {bothHold && (
+            <>
+              <p className="k-small pr-note">{t("primeRadiant.review.bothHold")}</p>
+              <div className="k-btns">
+                <Button kind="quiet" icon="undo" busy={busy === "reopen"} onClick={() => void resolve({ action: "reopen" }, "reopen")} disabled={busy !== null} testId="prime-radiant-review-reopen">{t("primeRadiant.review.reopen")}</Button>
+              </div>
+            </>
+          )}
           {open && (
             <div className="k-btns">
               {canVerify && !writing && <Button icon="edit" onClick={() => setWriting(true)} disabled={busy !== null} testId="prime-radiant-review-add-new">{t("primeRadiant.review.addNew")}</Button>}

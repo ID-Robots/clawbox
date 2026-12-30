@@ -95,6 +95,9 @@ export interface ReviewResolution {
 /** The evidence line of an item whose settling a person undid: the night never settles it by itself again. */
 export const SETTLE_UNDONE = "settle-undone";
 
+/** The night's reason (`settled`) for closing an item that is no contradiction (auto-settle.ts): nothing was written, so it has no `commit` to undo. */
+export const BOTH_HOLD = "both-hold";
+
 /** What the assistant answered to an item the night put to it. */
 export interface AssistantAnswer {
   answer: "settled" | "cannot";
@@ -571,6 +574,24 @@ export function reopenSettled(vault: string, commit: string, page: string | null
       }
       return opened;
     });
+  });
+}
+
+/**
+ * Open again one item the night closed as {@link BOTH_HOLD}, as
+ * {@link reopenSettled} does for those with a commit to undo: it is that
+ * person's from now on. Answers whether it opened.
+ */
+export function reopenBothHold(vault: string, id: string, resolution: Pick<ReviewResolution, "by" | "via">, at: string = new Date().toISOString()): boolean {
+  return withStateDb(vault, (db) => {
+    const row = db.prepare(`SELECT ${COLUMNS} FROM review_items WHERE id = ? AND status = 'resolved'`).get(id) as Row | undefined;
+    const item = row ? fromRow(row) : null;
+    if (!item || !systemSettled(item) || item.resolution?.settled !== BOTH_HOLD) return false;
+    const evidence = [{ kind: SETTLE_UNDONE }, ...item.evidence].slice(0, MAX_EVIDENCE_ITEMS);
+    const r = db
+      .prepare("UPDATE review_items SET status = 'open', resolved_at = NULL, resolution = ?, evidence = ? WHERE id = ? AND status = 'resolved'")
+      .run(JSON.stringify({ action: "later", ...resolution, note: `opened again ${at.slice(0, 10)}: the system's own answer was taken back` } satisfies ReviewResolution), JSON.stringify(evidence), id);
+    return Number(r.changes) > 0;
   });
 }
 
