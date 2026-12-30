@@ -31,11 +31,21 @@ const text = (value) => (typeof value === "string" && value.length <= MAX_CHARS 
 /** The prepared model of the config it was made from: preparing holds resources until the gateway stops, so it is done once. */
 let prepared = null;
 
+/** Fails when the signal ends: at the deadline, or when the caller hung up. */
+const ended = (signal) => new Promise((_, fail) => {
+  const stop = () => fail(new Error("ended while preparing the model"));
+  if (signal.aborted) stop();
+  else signal.addEventListener("abort", stop, { once: true });
+});
+
 async function completeOnDeepSeek({ cfg, agentId, instructions, input, signal }) {
   const sdk = await import("openclaw/plugin-sdk/simple-completion-runtime");
   if (prepared?.cfg !== cfg) prepared = { cfg, model: sdk.prepareSimpleCompletionModelForAgent({ cfg, agentId }) };
+  const mine = prepared;
+  let ready = false;
   try {
-    const { model, auth, error } = await prepared.model;
+    const { model, auth, error } = await Promise.race([mine.model, ended(signal)]);
+    ready = true;
     if (error) throw new Error(error);
     const answer = await sdk.completeWithPreparedSimpleCompletionModel({
       model,
@@ -48,7 +58,8 @@ async function completeOnDeepSeek({ cfg, agentId, instructions, input, signal })
     const said = answer.content.filter((part) => part.type === "text").map((part) => part.text).join("");
     return { text: said, provider: answer.provider, model: answer.model, usage: answer.usage };
   } catch (err) {
-    if (!signal.aborted) prepared = null;
+    // One that was never ready may never be: the next call makes its own.
+    if ((!signal.aborted || !ready) && prepared === mine) prepared = null;
     throw err;
   }
 }

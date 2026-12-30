@@ -18,7 +18,7 @@ vi.mock("openclaw/plugin-sdk/agent-runtime", () => ({
   resolveDefaultModelForAgent: () => ({ provider: sdk.provider, model: "m" }),
 }));
 vi.mock("openclaw/plugin-sdk/simple-completion-runtime", () => ({
-  prepareSimpleCompletionModelForAgent: async (o: unknown) => { sdk.prepare(o); return { model: { id: "m" }, auth: {} }; },
+  prepareSimpleCompletionModelForAgent: async (o: unknown) => { await sdk.prepare(o); return { model: { id: "m" }, auth: {} }; },
   completeWithPreparedSimpleCompletionModel: async ({ options }: { options: { maxTokens: number; signal: AbortSignal; onPayload: (body: Body) => void } }) => {
     sdk.signal = options.signal;
     const body: Body = { max_completion_tokens: options.maxTokens };
@@ -95,6 +95,19 @@ describe("clawbox-reply-suggestions", () => {
     expect(sdk.signal?.aborted).toBe(false);
     caller.abort();
     expect(sdk.signal?.aborted).toBe(true);
+  });
+
+  it.each(["the deadline", "its caller"])("ends with %s while the model is still being prepared, and the next call prepares its own", async (by) => {
+    sdk.provider = "deepseek";
+    sdk.prepare.mockReturnValueOnce(new Promise(() => {}));
+    const ask = load(coreOnClawboxAi);
+    const caller = new AbortController();
+    if (by === "its caller") setTimeout(() => caller.abort(), 20);
+    expect(await ask({ ...params, timeoutMs: 1_000 }, { connectionSignal: caller.signal })).toEqual([false, undefined, { code: "UNAVAILABLE", message: "LLM_COMPLETION_FAILED" }]);
+    expect(service).not.toHaveBeenCalled();
+    expect((await ask(params))[0]).toBe(true);
+    expect((await ask(params))[0]).toBe(true);
+    expect(sdk.prepare).toHaveBeenCalledTimes(2);
   });
 
   it("does not ask ClawBox AI again when the call failed", async () => {
