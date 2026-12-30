@@ -39,7 +39,8 @@ export async function hermesCalling(tool: RegExp): Promise<string[]> {
   // With more turns running, one that is out already need not be the one that asks.
   if (now.length > 0 && liveTurnKeys().length === 1) return now;
   await new Promise((resolve) => setTimeout(resolve, SAID_LATE_MS));
-  return turnsCalling(tool);
+  // One that ended meanwhile may be the one that asked.
+  return [...new Set([...now, ...turnsCalling(tool)])];
 }
 
 /**
