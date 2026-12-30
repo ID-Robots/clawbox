@@ -103,7 +103,7 @@ import { AskUserPrompt } from '@/lib/chat-ask-user'
 import { ChatNextReplies } from '@/components/ChatReplySuggestions'
 import { useReplySuggestions, type FinishedTurn, type ReplySuggestion, type ReplySuggestionSource } from '@/lib/chat-reply-suggestions'
 import { useDraftWaiting } from '@/lib/chat-email-draft'
-import { ChatRequestBell, scrollToRequest } from '@/components/ChatRequestBell'
+import { ChatRequestBell, useScrollToRequest } from '@/components/ChatRequestBell'
 import { answerHeldClarify, dropHeldClarifies, holdClarify, leaveChatHandoff, useChatApprovals, useChatRequests, type OwnRequest } from '@/lib/chat-requests'
 import { ClarifyPrompt, expireClarifyCard, upsertClarifyCard, type ClarifyCardState } from '@/lib/chat-clarify'
 import {
@@ -832,6 +832,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   useEffect(() => { bellRef.current = bell }, [bell])
   const ownKeys = useMemo(() => requestMainKey ? [requestMainKey, ...boxTabKeys] : [], [requestMainKey, boxTabKeys])
   useChatApprovals({ connected: status === 'connected' && caps.hasLiveConnection, sessionKeys: ownKeys, request: wsRequest, replayed: approvalsReplayed })
+  const scrollToRequest = useScrollToRequest()
   const openRequest = useCallback((request: OwnRequest) => {
     if (request.chatKey === requestMainKey && request.kind !== 'approval') {
       scrollToRequest(request)
@@ -839,7 +840,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     }
     leaveChatHandoff(request)
     window.location.assign('/')
-  }, [requestMainKey])
+  }, [requestMainKey, scrollToRequest])
   const renderBell = (size: number) => (
     <ChatRequestBell
       requests={bell.requests}

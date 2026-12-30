@@ -98,8 +98,13 @@ const menuOf = async (id: string) => {
 
 async function home() {
   render(<ChromeDesktop />);
-  await waitFor(() => expect(icon("desktop-terminal")).toBeTruthy());
   await waitFor(() => expect(screen.getByTestId("phone-dock")).toBeInTheDocument());
+  // The folders are the signed-in user's own, and the installed apps are read after
+  // that: until both are there, the pages hold neither.
+  await waitFor(() => {
+    for (const id of Object.keys(stored()?.folders ?? {})) expect(icon(id), id).toBeTruthy();
+    expect(document.querySelector('[data-desktop-icon-id="todo"], [data-folder-preview="todo"]')).toBeTruthy();
+  });
 }
 const START = { notes: { row: 0, col: 0 }, todo: { row: 0, col: 1 }, "desktop-terminal": { row: 0, col: 2 }, "desktop-store": { row: 0, col: 3 } };
 const FOLDER: Partial<PhoneIconCells> = { cells: { [F1]: { row: 1, col: 1 }, "desktop-store": { row: 0, col: 3 } }, folders: { [F1]: { name: "Work", apps: ["notes", "todo", "desktop-terminal"] } } };

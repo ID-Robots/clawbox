@@ -33,7 +33,7 @@ import {
 } from '@/lib/chat-gateway-starting'
 import { ClarifyPrompt, expireClarifyCard, upsertClarifyCard, type ClarifyCardState } from '@/lib/chat-clarify'
 import { ApprovalPrompt } from '@/lib/chat-approvals'
-import { ChatRequestBell, scrollToRequest } from '@/components/ChatRequestBell'
+import { ChatRequestBell, useScrollToRequest } from '@/components/ChatRequestBell'
 import { answerHeldClarify, dropHeldClarifies, heldClarifiesOf, holdClarify, takeChatHandoff, useChatApprovals, useChatRequests, type OwnRequest } from '@/lib/chat-requests'
 import { PROGRESS_CARD_CHANGED_EVENT, useGatewayProgressCard } from '@/lib/chat-progress-card'
 import { ChatConnectionLine } from '@/components/ChatConnectionLine'
@@ -5435,10 +5435,11 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     request: wsRequest,
     replayed: approvalsReplayed,
   })
+  const scrollToRequest = useScrollToRequest()
   /** A row of the bell's list: its chat, at its card. */
   const openRequest = useCallback((request: Pick<OwnRequest, 'id' | 'kind' | 'chatKey'>) => {
     scrollToRequest(request, request.chatKey === sessionKeyRef.current ? undefined : switchSession(request.chatKey))
-  }, [switchSession])
+  }, [scrollToRequest, switchSession])
   // One chosen in the full-page chat, which shows the main conversation alone:
   // it left the request here and came to this page.
   const handedRequestRef = useRef<ReturnType<typeof takeChatHandoff>>(null)

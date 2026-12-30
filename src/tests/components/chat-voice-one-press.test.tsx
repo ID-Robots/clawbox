@@ -267,7 +267,8 @@ describe("the shelf's voice button", () => {
     fireEvent.click(button);
 
     expect(await screen.findByTestId("chat-composer")).toBeInTheDocument();
-    expect(screen.getByTestId("voice-status")).toHaveTextContent("Opening the chat");
+    // The texts may still be loading: this is the file's first look at them.
+    await waitFor(() => expect(screen.getByTestId("voice-status")).toHaveTextContent("Opening the chat"));
     expect(streams).toBe(0);
     await waitFor(() => expect(FakeGatewayWs.last).not.toBeNull());
     FakeGatewayWs.last!.challenge();
