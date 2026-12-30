@@ -873,7 +873,7 @@ const dropHandoff = (key: string) => {
   releaseOwnPreviews(previewsOf(stash), null)
 }
 /** The chats on the page, for a file that lands after its tab has moved. */
-interface ComposerHost { session: () => string; add: (file: ChatAttachment) => void; say: (text: string) => boolean; stash: (key: string) => TabStash | undefined }
+interface ComposerHost { session: () => string; add: (file: ChatAttachment) => void; draft: (text: string) => void; say: (text: string) => boolean; stash: (key: string) => TabStash | undefined }
 const composerHosts = new Set<ComposerHost>()
 /** An uploaded file goes to the tab it was added in, wherever that tab is now; a tab that is gone takes none. */
 function deliverAttachment(key: string, file: ChatAttachment): void {
@@ -5548,9 +5548,12 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     if (sessionKeyRef.current === key) {
       setInput(prev => prev.trim() ? prev : firstTask)
     } else {
-      // Words the owner already left in that tab stay; an empty composer gets the task.
+      // Words the owner already left in that tab stay; an empty composer gets the task:
+      // the one that shows the chat, when the split or a window has it.
+      const shown = [...composerHosts].find(h => h.session() === key)
       const stash = tabStashRef.current.get(key)
-      if (!stash?.input.trim()) {
+      if (shown) shown.draft(firstTask)
+      else if (!stash?.input.trim()) {
         tabStashRef.current.set(key, { ...(stash ?? { queuedSends: [], attachments: [], runId: null, voiceTurnKey: null, askedTurnKey: null }), input: firstTask })
       }
       await switchSession(key)
@@ -9331,6 +9334,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     const host: ComposerHost = {
       session: () => windowSession ?? sessionKeyRef.current,
       add: file => setAttachments(prev => [...prev, file]),
+      draft: text => setInput(prev => prev.trim() ? prev : text),
       say: text => {
         if (queuedSendsRef.current.length >= MAX_QUEUED_SENDS) return false
         sendVoiceTranscriptRef.current(text)

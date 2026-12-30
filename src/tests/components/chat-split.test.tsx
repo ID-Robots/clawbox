@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers
 import ChatPopup, { CHAT_PANEL_GAP } from "@/components/ChatPopup";
 import { tabDropOutcome, type TabDragZones } from "@/components/ChatSplitParts";
 import { resetHarnessCache } from "@/lib/client-harness";
+import { OPEN_AGENT_ROLE_CHAT_EVENT } from "@/lib/agent-roles";
 import { translations } from "@/lib/translations";
 import { dispatchChatMessage, NEW_APP_EVENT } from "@/lib/ui-events";
 import { edgeGap, maximizedRect } from "@/lib/window-snap";
@@ -1472,6 +1473,37 @@ describe("two chats in the docked panel", () => {
       pointer("pointermove", window, 1000, 300);
       expect(screen.queryByTestId("chat-tab-drag")).toBeNull();
       pointer("pointerup", window, 1000, 300);
+    });
+
+    it.each([["the split", "abcdefabcdef"], ["a window", "fedcbafedcba"]])("a role's first task goes to the composer that shows its chat in %s, and words already there stay", async (where, tab) => {
+      const RESEARCH = `agent:clawbox-role-research:clawbox-${tab}`;
+      histories[RESEARCH] = [assistantMessage("Research reply", 800)];
+      window.localStorage.setItem(TABS_KEY, JSON.stringify({ ...JSON.parse(STRIP), tabs: [{ key: RESEARCH, label: "Research", createdAt: 3, autoLabel: false }] }));
+      const ask = () => act(async () => {
+        window.dispatchEvent(new CustomEvent(OPEN_AGENT_ROLE_CHAT_EVENT, { detail: { agentId: "clawbox-role-research", roleId: "research", name: "Research", firstTask: "Find three reviews." } }));
+      });
+      if (where === "the split") {
+        putSplit(RESEARCH, "below");
+        mount();
+      } else {
+        render(<>
+          <ChatPopup isOpen onClose={() => {}} initialPanelWidth={480} onOpenInWindow={vi.fn()} windowedSessions={[RESEARCH]} />
+          <ChatPopup isOpen onClose={() => {}} windowSession={RESEARCH} windowTitle="Research" />
+        </>);
+      }
+      await screen.findByText("Research reply");
+      await screen.findByText(MAIN_TEXT);
+      await back();
+
+      await ask();
+      await waitFor(() => expect(composer(paneRoot()!).value).toBe("Find three reviews."));
+      expect(composer(mainRoot()).value).toBe("");
+      fireEvent.change(composer(paneRoot()!), { target: { value: "my own words" } });
+      await ask();
+      await settle();
+      expect(composer(paneRoot()!).value).toBe("my own words");
+      expect(popups()).toHaveLength(2);
+      expect(frames("chat.send")).toHaveLength(0);
     });
 
     it("the mark goes with the window, in the same render", async () => {
