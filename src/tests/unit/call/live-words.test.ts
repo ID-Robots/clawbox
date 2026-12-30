@@ -45,6 +45,24 @@ describe("the light", () => {
     expect(lit()).toBe("two");
   });
 
+  it.each([["with the words there", 0], ["before the words", 80]])("does not set the clock by a crackle on the line before the voice, %s", (_when, wordsAfter) => {
+    level = 0.015;
+    words.voice(true);
+    after(wordsAfter);
+    words.hear("One ", 5_000);
+    words.hear("two", 5_600);
+    after(100 - wordsAfter);
+    level = 0;
+    after(350);
+    loud();
+    after(100);
+    expect(lit()).toBe("One");
+    after(400);
+    expect(lit()).toBe("One");
+    after(200);
+    expect(lit()).toBe("two");
+  });
+
   it("sets the clock anew with a voice that paused before the row, and keeps it with one that did not", () => {
     loud();
     after(2_000);

@@ -46,6 +46,8 @@ const SILENT_MS = 100;
 const OVER_MS = 1_000;
 /** The same where no sound was measured at all: the words may be ahead of it. */
 const NEVER_HEARD_MS = 3_000;
+/** A voice and not a crackle on the line, which is over the limit for sound too: the clock is set by it. */
+const VOICE_LEVEL = 3 * LIVE_SPEAKING_LEVEL;
 /** A level this far below the loudest of the moment before is the meter's own fall, and no voice. */
 const FALLING = 0.4;
 const FALLING_OVER_MS = 160;
@@ -75,6 +77,8 @@ export function createLiveWords() {
   /** When the voice had begun that was still heard as the row before ended. */
   let voiceBefore: number | null = null;
   let soundAt = 0;
+  /** When the sound began that is heard now. */
+  let soundSince = 0;
   /** When the voice itself was last heard: the meter reads on after it. */
   let voiceAt = 0;
   let levels: { at: number; level: number }[] = [];
@@ -113,14 +117,17 @@ export function createLiveWords() {
     const level = call.level();
     levels = [...levels.filter(({ at }) => now - at <= FALLING_OVER_MS), { at: now, level }];
     if (level > LIVE_SPEAKING_LEVEL) {
+      if (now - soundAt >= SILENT_MS) soundSince = now;
       soundAt = now;
       if (level >= FALLING * Math.max(...levels.map((one) => one.level))) voiceAt = now;
     }
-    if (voiceSince !== null && !placed) {
+    if (voiceSince !== null && !placed && level > VOICE_LEVEL) {
       placed = true;
       const first = pieces[0].startMs;
+      // The voice was there before its words, or its beginning was heard here.
+      const began = voiceSince < row.startedAt && soundSince - row.startedAt <= SILENT_MS ? voiceSince : soundSince;
       // A voice that never paused since the row before began with that one: its clock still holds.
-      if (first !== undefined && (lag === null || voiceSince !== voiceBefore)) lag = voiceSince - first;
+      if (first !== undefined && (lag === null || voiceSince !== voiceBefore)) lag = began - first;
     }
     if (voiceSince !== null && now - soundAt < SILENT_MS) {
       const at = pieces.findLastIndex(({ startMs }) => startMs === undefined || (lag !== null && startMs + lag <= now));
