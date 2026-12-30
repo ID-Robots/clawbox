@@ -9656,9 +9656,15 @@ install_clawbox_hook_plugin() {
   # `plugins.entries.<id>.hooks.allowModelRequest: true`, the core's opt-in for
   # `before_model_request`, which is off for every plugin until it is set
   # (docs/plugins/hooks/prompt-and-session.md, "Final model request policy").
+  #
+  # CLAWBOX_HOOK_PLUGIN_AGENT_ID=1 also writes
+  # `plugins.entries.<id>.llm.allowAgentIdOverride: true`, without which
+  # `api.runtime.llm.complete` refuses a call that names its agent
+  # (docs/gateway/config-extensions.md).
   if ! CLAWBOX_HOOK_PLUGIN_ID="$plugin_id" CLAWBOX_HOOK_PLUGIN_WANT="${CLAWBOX_HOOK_PLUGIN_WANT:-on}" \
     CLAWBOX_HOOK_PLUGIN_CONVERSATION_ACCESS="${CLAWBOX_HOOK_PLUGIN_CONVERSATION_ACCESS:-0}" \
-    CLAWBOX_HOOK_PLUGIN_MODEL_REQUEST="${CLAWBOX_HOOK_PLUGIN_MODEL_REQUEST:-0}" python3 - "$OPENCLAW_CONFIG" <<'PY'
+    CLAWBOX_HOOK_PLUGIN_MODEL_REQUEST="${CLAWBOX_HOOK_PLUGIN_MODEL_REQUEST:-0}" \
+    CLAWBOX_HOOK_PLUGIN_AGENT_ID="${CLAWBOX_HOOK_PLUGIN_AGENT_ID:-0}" python3 - "$OPENCLAW_CONFIG" <<'PY'
 import json, os, sys, tempfile
 
 cfg_path = sys.argv[1]
@@ -9666,6 +9672,7 @@ plugin_id = os.environ["CLAWBOX_HOOK_PLUGIN_ID"]
 want = os.environ.get("CLAWBOX_HOOK_PLUGIN_WANT", "on")
 conversation_access = os.environ.get("CLAWBOX_HOOK_PLUGIN_CONVERSATION_ACCESS") == "1"
 model_request = os.environ.get("CLAWBOX_HOOK_PLUGIN_MODEL_REQUEST") == "1"
+agent_id = os.environ.get("CLAWBOX_HOOK_PLUGIN_AGENT_ID") == "1"
 try:
     with open(cfg_path) as f:
         cfg = json.load(f)
@@ -9719,6 +9726,14 @@ if model_request:
     if hooks.get("allowModelRequest") is not True:
         hooks["allowModelRequest"] = True
         changed.append("hooks.allowModelRequest")
+if agent_id:
+    llm = entry.get("llm")
+    if not isinstance(llm, dict):
+        llm = {}
+        entry["llm"] = llm
+    if llm.get("allowAgentIdOverride") is not True:
+        llm["allowAgentIdOverride"] = True
+        changed.append("llm.allowAgentIdOverride")
 
 if not changed:
     print(f"  {plugin_id} already {'enabled' if desired else 'disabled by the owner'}, skipping write")
@@ -10970,10 +10985,12 @@ fi
 # ── The model call behind the chat's suggested replies ────────────────────
 #
 # scripts/openclaw-plugins/clawbox-reply-suggestions (TASK-3847): one gateway
-# method, no hook and no grant. Without it the chat has no suggestions.
+# method and no hook. Its one grant lets the box name the agent whose model is
+# asked: with a role installed the core has several and chooses none. Without
+# the plugin the chat has no suggestions.
 CLAWBOX_REPLY_SUGGESTIONS_ID="clawbox-reply-suggestions"
 CLAWBOX_REPLY_SUGGESTIONS_SRC="$CLAWBOX_ROOT/scripts/openclaw-plugins/$CLAWBOX_REPLY_SUGGESTIONS_ID"
-install_clawbox_hook_plugin "$CLAWBOX_REPLY_SUGGESTIONS_ID" "$OPENCLAW_HOME_DIR/extensions/$CLAWBOX_REPLY_SUGGESTIONS_ID" \
+CLAWBOX_HOOK_PLUGIN_AGENT_ID=1 install_clawbox_hook_plugin "$CLAWBOX_REPLY_SUGGESTIONS_ID" "$OPENCLAW_HOME_DIR/extensions/$CLAWBOX_REPLY_SUGGESTIONS_ID" \
   "the chat shows no suggested replies" \
   "$CLAWBOX_REPLY_SUGGESTIONS_SRC/openclaw.plugin.json" \
   "$CLAWBOX_REPLY_SUGGESTIONS_SRC/package.json" \

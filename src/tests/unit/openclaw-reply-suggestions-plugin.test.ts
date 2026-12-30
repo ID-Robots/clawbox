@@ -1,5 +1,10 @@
 /** The gateway method behind the chat's suggested replies (TASK-3847), as the core would load it. */
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { testEnv } from "@/tests/helpers/env";
 import plugin from "../../../scripts/openclaw-plugins/clawbox-reply-suggestions/index.mjs";
 import manifest from "../../../scripts/openclaw-plugins/clawbox-reply-suggestions/openclaw.plugin.json";
 import { SUGGESTION_INSTRUCTIONS } from "@/lib/reply-suggestions";
@@ -14,7 +19,7 @@ const service = vi.fn((body: Body) => {
 });
 const sdk = vi.hoisted(() => ({ provider: "openai", prepare: vi.fn(), fail: false, signal: undefined as AbortSignal | undefined }));
 vi.mock("openclaw/plugin-sdk/agent-runtime", () => ({
-  resolveDefaultAgentId: () => "main",
+  resolveDefaultAgentId: () => { throw Object.assign(new Error("several agents"), { code: "AGENT_SELECTION_REQUIRED" }); },
   resolveDefaultModelForAgent: () => ({ provider: sdk.provider, model: "m" }),
 }));
 vi.mock("openclaw/plugin-sdk/simple-completion-runtime", () => ({
@@ -47,7 +52,7 @@ function load(complete: (request: Record<string, unknown>) => Promise<unknown>) 
     return respond.mock.calls[0];
   };
 }
-const params = { instructions: SUGGESTION_INSTRUCTIONS, input: "[]", timeoutMs: 8_000, get provider() { return sdk.provider; } };
+const params = { instructions: SUGGESTION_INSTRUCTIONS, input: "[]", agentId: "main", timeoutMs: 8_000, get provider() { return sdk.provider; } };
 
 describe("clawbox-reply-suggestions", () => {
   it("answers the box's own connection only: an ordinary operator does not pass its switch, lock and cap by", () => {
@@ -62,7 +67,7 @@ describe("clawbox-reply-suggestions", () => {
     const signal = new AbortController().signal;
     expect((await load(complete)(params, { connectionSignal: signal }))[0]).toBe(true);
     expect(complete).toHaveBeenCalledTimes(1);
-    expect(complete.mock.calls[0][0]).toMatchObject({ systemPrompt: SUGGESTION_INSTRUCTIONS, messages: [{ role: "user", content: "[]" }], signal, execution: { mode: "isolated-agent-runtime", timeoutMs: 8_000 } });
+    expect(complete.mock.calls[0][0]).toMatchObject({ systemPrompt: SUGGESTION_INSTRUCTIONS, messages: [{ role: "user", content: "[]" }], agentId: "main", signal, execution: { mode: "isolated-agent-runtime", timeoutMs: 8_000 } });
   });
 
   it("asks again without the thinking level only when the model refused it", async () => {
@@ -83,6 +88,7 @@ describe("clawbox-reply-suggestions", () => {
     expect((await ask(params))[0]).toBe(true);
     expect(service.mock.calls).toEqual(Array(2).fill([{ max_completion_tokens: 1_000, thinking: { type: "disabled" } }]));
     expect(sdk.prepare).toHaveBeenCalledTimes(1);
+    expect(sdk.prepare).toHaveBeenCalledWith({ cfg, agentId: "main" });
     cfg = {};
     await ask(params);
     expect(sdk.prepare).toHaveBeenCalledTimes(2);
@@ -129,7 +135,24 @@ describe("clawbox-reply-suggestions", () => {
 
   it("refuses an empty or oversized request without a call", async () => {
     const complete = vi.fn();
-    for (const bad of [undefined, {}, { ...params, input: "" }, { ...params, input: "x".repeat(24_001) }]) expect((await load(complete)(bad))[0]).toBe(false);
+    for (const bad of [undefined, {}, { ...params, input: "" }, { ...params, agentId: "" }, { ...params, input: "x".repeat(24_001) }]) expect((await load(complete)(bad))[0]).toBe(false);
     expect(complete).not.toHaveBeenCalled();
   });
+
+  it("is installed with the core's grant to name the agent, which it needs with a role beside it", () => {
+    const src = readFileSync("scripts/gateway-pre-start.sh", "utf-8");
+    const section = (from: string, to: string) => src.slice(src.indexOf(from), src.indexOf(to, src.indexOf(from)));
+    const home = mkdtempSync(path.join(tmpdir(), "clawbox-suggestions-"));
+    try {
+      writeFileSync(path.join(home, "openclaw.json"), "{}");
+      const program = ["set -euo pipefail", `CLAWBOX_ROOT=${JSON.stringify(process.cwd())}`, `OPENCLAW_HOME_DIR=${JSON.stringify(home)}`, 'OPENCLAW_CONFIG="$OPENCLAW_HOME_DIR/openclaw.json"',
+        section("# ── Installing a ClawBox hook plugin into ~/.openclaw/extensions ", "# ── The protected-path deny hook "),
+        section("# ── The model call behind the chat's suggested replies ", "# ── What a backup can leave out ")].join("\n");
+      const boot = spawnSync("bash", ["-c", program], { encoding: "utf-8", env: testEnv({ PATH: process.env.PATH ?? "/usr/bin:/bin" }), timeout: 60_000 });
+      expect([boot.status, boot.stderr]).toEqual([0, ""]);
+      expect(JSON.parse(readFileSync(path.join(home, "openclaw.json"), "utf-8")).plugins.entries).toEqual({ [plugin.id]: { enabled: true, llm: { allowAgentIdOverride: true } } });
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

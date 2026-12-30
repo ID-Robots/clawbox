@@ -72,15 +72,17 @@ const plugin = {
     api.registerGatewayMethod("clawbox.replySuggestions", async ({ params, respond, client }) => {
       const instructions = text(params?.instructions);
       const input = text(params?.input);
+      const agentId = text(params?.agentId);
       const timeoutMs = Math.min(Math.max(Math.trunc(Number(params?.timeoutMs)) || 0, 1_000), 30_000);
-      if (!instructions || !input) {
-        respond(false, undefined, { code: "INVALID_REQUEST", message: "instructions and input are required" });
+      if (!instructions || !input || !agentId) {
+        respond(false, undefined, { code: "INVALID_REQUEST", message: "instructions, input and agentId are required" });
         return;
       }
       const ask = (reasoning) => api.runtime.llm.complete({
         systemPrompt: instructions,
         messages: [{ role: "user", content: input }],
         purpose: PLUGIN_ID,
+        agentId,
         maxTokens: MAX_TOKENS,
         ...reasoning,
         // The box hangs up when the owner sends first: that stops the model too.
@@ -88,9 +90,8 @@ const plugin = {
         execution: { mode: "isolated-agent-runtime", timeoutMs },
       });
       try {
-        const { resolveDefaultAgentId, resolveDefaultModelForAgent } = await import("openclaw/plugin-sdk/agent-runtime");
+        const { resolveDefaultModelForAgent } = await import("openclaw/plugin-sdk/agent-runtime");
         const cfg = api.runtime.config.current();
-        const agentId = resolveDefaultAgentId(cfg);
         const { provider } = resolveDefaultModelForAgent({ cfg, agentId });
         if (provider !== String(params?.provider).trim().toLowerCase()) throw Object.assign(new Error(), { code: "PROVIDER_NOT_APPROVED" });
         const deadline = AbortSignal.timeout(timeoutMs);

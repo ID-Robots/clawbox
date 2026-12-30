@@ -215,7 +215,8 @@ async function askModel(harness: Harness, input: string, signal: AbortSignal): P
   const answer = await gatewayWsCall(
     "clawbox.replySuggestions",
     // The gateway finds the model by itself: it refuses when that is on another provider than the cap was asked about.
-    { instructions: SUGGESTION_INSTRUCTIONS, input, provider, timeoutMs: SUGGESTION_TIMEOUT_MS },
+    // The agent is named: with a role installed there are several, and the gateway picks none of them by itself.
+    { instructions: SUGGESTION_INSTRUCTIONS, input, provider, agentId: await openclawDefaultAgentId(), timeoutMs: SUGGESTION_TIMEOUT_MS },
     { timeoutMs: SUGGESTION_TIMEOUT_MS + 1_000, signal },
   );
   return typeof answer.text === "string" ? answer.text : null;
