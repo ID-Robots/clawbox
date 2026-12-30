@@ -244,4 +244,19 @@ describe("the card", () => {
     ));
     expect(result.current.offer).toBeNull();
   });
+
+  it("keeps that nobody wrote a held message, until a message of the owner's joins it", async () => {
+    const adapter = adapterWith(100460);
+    const { result, base } = setup(adapter);
+    await waitFor(() => expect(result.current.offer?.kind).toBe("fit"));
+    act(() => { result.current.admitTurn(KEY, { text: "first", attachments: [], background: true }); });
+    act(() => { result.current.admitTurn(KEY, { text: "second", attachments: [], background: true }); });
+    expect(result.current.offer?.pending).toMatchObject({ text: "first\n\nsecond", background: true });
+    act(() => { result.current.admitTurn(KEY, { text: "third", attachments: [], asked: true }); });
+    expect(result.current.offer?.pending?.background).toBeFalsy();
+    act(() => { result.current.admitTurn(KEY, { text: "fourth", attachments: [], background: true }); });
+    act(() => { result.current.startNewChat(); });
+    await waitFor(() => expect(base.queueSend).toHaveBeenCalled());
+    expect(vi.mocked(base.queueSend).mock.calls[0][1].background).toBeFalsy();
+  });
 });

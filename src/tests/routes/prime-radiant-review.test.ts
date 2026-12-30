@@ -47,6 +47,7 @@ import { stateDbPath } from "@/lib/prime-radiant/paths";
 import { addReviewItem } from "@/lib/prime-radiant/review-store";
 import { syncActiveClaims, withStateDb } from "@/lib/prime-radiant/state-db";
 import { ensureVault, vaultOperation } from "@/lib/prime-radiant/vault";
+import { translations } from "@/lib/translations";
 import { setFlashClientOverride } from "@/lib/prime-radiant/flash-client";
 import { claim, pageText } from "../helpers/prime-radiant-fixtures";
 
@@ -219,6 +220,15 @@ describe("review", () => {
     expect((await resolvePOST(req("POST", "/x", { action: "pick", candidate: 1 }), idCtx("../etc"))).status).toBe(404);
     expect((await resolvePOST(req("POST", "/x", { action: "pick" }), idCtx(item.id))).status).toBe(400);
     expect((await resolvePOST(req("POST", "/x", { action: "pick", candidate: 7 }), idCtx(item.id))).status).toBe(400);
+
+    const says = (text: string) => vaultOperation("edit: catalogue", (tx) => tx.write("concepts/catalogue.md", pageText({ title: "Catalogue", claims: [{ ...B, text }] })));
+    await says(`${B.text} Or so.`);
+    const refused = await resolvePOST(req("POST", "/x", { action: "pick", candidate: 0 }), idCtx(item.id));
+    expect(refused.status).toBe(409);
+    // The app has its own words for it, in the person's language.
+    expect(await refused.json()).toMatchObject({ code: "reworded", error: expect.stringMatching(/verify/) });
+    expect(translations.en["primeRadiant.error.reworded"]).toMatch(/changed on its page.*write the right answer yourself/);
+    await says(B.text);
 
     const res = await resolvePOST(req("POST", "/x", { action: "pick", candidate: 0 }), idCtx(item.id));
     expect(res.status).toBe(200);

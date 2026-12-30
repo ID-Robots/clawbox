@@ -4323,6 +4323,7 @@ const table: Record<string, string> = {
   "primeRadiant.error.openItems": "请先处理这一晚的待审核条目。",
   "primeRadiant.error.ownerOnly": "只有设备所有者才能在已登录的浏览器中执行此操作。",
   "primeRadiant.error.previewFailed": "无法统计这些文件夹。",
+  "primeRadiant.error.reworded": "这个问题提出之后，其中一个答案在其页面上被改过。请先阅读这些页面，再自己写下正确答案。",
   "primeRadiant.error.searchFailed": "暂时无法搜索 wiki。",
   "primeRadiant.error.tooLarge": "该文档超过 9 MB。请改为通过其所在文件夹添加。",
   "primeRadiant.error.tooMany": "维基最多保存 500 个黄金问题。请先删除一个。",

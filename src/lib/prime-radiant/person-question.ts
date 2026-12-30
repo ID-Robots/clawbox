@@ -39,8 +39,8 @@
  * box owner's. A question whose owner matches nobody stays in the app. Which of
  * an item's pages it is about: question-owner.ts.
  *
- * What the page says is quoted short, as data; the answer comes back through
- * the existing tools with `confirm: true`, as any word of a person's does.
+ * What the page says is quoted as data, its title short and the fact whole; the
+ * answer comes back through the existing tools with `confirm: true`, as any word of a person's does.
  *
  * SERVER ONLY.
  */
@@ -181,7 +181,8 @@ interface Asked {
   answers: Array<{ number: number; text: string }>;
 }
 
-const flat = (s: string) => quote(s.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim());
+/** A text in one line, whole: a yes to a fact confirms every word of it. One that can be asked about is no longer than an answer may be (question-owner.ts). */
+const whole = (s: string) => s.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
 
 interface AskContext {
   settings: PrimeRadiantSettings;
@@ -223,10 +224,10 @@ async function questionFor(item: ReviewItem, person: ChatPerson, ctx: AskContext
   const owner = pageOwner(fm, ctx.settings.domains);
   const set = owner ? ctx.settings.verification.languages.find((l) => sameOwner(l.owner, owner))?.language : undefined;
   const words = DAILY_WORDING[set ?? ctx.own];
-  const title = flat(fm.title);
-  const question = side.candidate === null ? fill(words.keep, { title }) : fill(words.claim, { text: flat(item.candidates[side.candidate].text), title });
+  const title = quote(whole(fm.title));
+  const question = side.candidate === null ? fill(words.keep, { title }) : fill(words.claim, { text: whole(item.candidates[side.candidate].text), title });
   const said = side.candidate === null ? [] : side.said.slice(0, MAX_DAILY_OPTIONS);
-  return { item, page: side.page, title, candidate: side.candidate, filing: side.filing, question, answers: said.map((i) => ({ number: i + 1, text: flat(item.candidates[i].text) })) };
+  return { item, page: side.page, title, candidate: side.candidate, filing: side.filing, question, answers: said.map((i) => ({ number: i + 1, text: whole(item.candidates[i].text) })) };
 }
 
 /** How the answer goes back: the existing tools, on the person's own word. */
@@ -282,12 +283,12 @@ function followUpText(row: QuestionRow, item: ReviewItem, side: QuestionSide): s
   ].join("\n");
 }
 
-/** The same, once what it asked does not stand as it was asked: an answer to it would settle something else. */
-function withdrawnText(item: ReviewItem): string {
+/** The same, once what it asked does not stand as it was asked: an answer to it would settle something else. The newest first. */
+function withdrawnText([item, ...older]: ReviewItem[]): string {
   return [
     "## The question from earlier in this conversation no longer stands (from ClawBox, not from the person)",
     "",
-    `An earlier turn was given one yes/no question about the box's knowledge wiki for this person (review item ${item.id}). The wiki has changed since: the question does not fit it any more, or is no longer this person's to answer. Do not ask it again. If they answer it now, settle and change nothing with that answer, leave the item as it is, and tell them the page has changed since.`,
+    `An earlier turn was given one yes/no question about the box's knowledge wiki for this person (review item ${item.id}${older.length > 0 ? `; the same goes for the one about ${older.map((o) => o.id).join(", ")}` : ""}). The wiki has changed since: the question does not fit it any more, or is no longer this person's to answer. Do not ask it again. If they answer it now, settle and change nothing with that answer, leave the item as it is, and tell them the page has changed since.`,
   ].join("\n");
 }
 
@@ -340,23 +341,33 @@ export async function personQuestion(
       const item = openStill(row);
       return item && questionFor(item, person, ctx, row);
     };
+    // Every look at a page may take a moment: the asker may have stopped waiting by then, or the owner turned this off.
+    const wanted = () => !input.signal?.aborted && (options.settings ?? readSettings()).verification.outbound;
+    /** Each question of this chat's that no longer stands, and the newest that does. */
     const later = async (except?: string) => {
+      const gone: ReviewItem[] = [];
+      let open: string | null = null;
       for (const row of rows) {
         const item = row.chat === chat && row.state !== "lost" && row.item_id !== except ? openStill(row) : null;
         if (!item) continue;
         const side = await stillAsked(row, item, ctx);
-        if (!side) return withdrawnText(item);
-        return input.followUp ? followUpText(row, item, side) : null;
+        if (!side) gone.push(item);
+        else if (input.followUp) open ??= followUpText(row, item, side);
       }
-      return null;
+      return wanted() ? [gone.length > 0 ? withdrawnText(gone) : null, open].filter(Boolean).join("\n\n") || null : null;
     };
-    const withLater = async (asked: Asked, before = false) => [askText(asked, before), await later(asked.item.id)].filter(Boolean).join("\n\n");
+    /** The question, once `take` has it for this turn. All that is awaited comes first, so a switch turned off meanwhile leaves the day and its row as they are. */
+    const handOut = async (asked: Asked, take: (asked: Asked) => boolean, before = false) => {
+      const more = await later(asked.item.id);
+      if (!wanted()) return null;
+      return take(asked) ? [askText(asked, before), more].filter(Boolean).join("\n\n") : later();
+    };
 
     // The same turn, built again: the same question, also when midnight fell in between.
     const same = rows.find((r) => r.chat === chat && r.turn === turn);
     if (same) {
       const asked = await again(same);
-      if (!asked) return null;
+      if (!asked || !wanted()) return null;
       return same.state !== "lost" || takeAgain(vault, same, asked, taking) ? askText(asked) : later();
     }
     // Sent by the box, not by the person: it carries on what their own turn had, and starts nothing.
@@ -367,7 +378,7 @@ export async function personQuestion(
       // Its turn failed; or it is the very message the box sends again, and the word of the failure has not come.
       const free = resent ? here && today.state !== "asked" : today.state === "lost";
       const asked = free ? await again(today) : null;
-      return asked && takeAgain(vault, today, asked, taking) ? withLater(asked, here) : later();
+      return asked ? handOut(asked, (a) => takeAgain(vault, today, a, taking), here) : later();
     }
     if (resent) return later();
 
@@ -382,10 +393,7 @@ export async function personQuestion(
       if (!(err instanceof LookOver)) throw err;
     }
     look.limit(null);
-    if (!found) return later();
-    // The look took a moment: the asker may have stopped waiting by now, or the owner turned this off.
-    if (input.signal?.aborted || !(options.settings ?? readSettings()).verification.outbound) return null;
-    return claimQuestion(vault, person.username, found, taking) ? withLater(found) : later();
+    return found ? handOut(found, (asked) => claimQuestion(vault, person.username, asked, taking)) : later();
   } catch (err) {
     console.warn("[prime-radiant] no question for this chat:", err instanceof Error ? err.message : err);
     return null;

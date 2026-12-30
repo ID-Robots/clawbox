@@ -2892,7 +2892,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       // Without `previewUrl`: this turn's thumbnails were released when it
       // first went out, so its chip shows the image icon instead.
       const attachments = pending.attachments.map(a => ({ ...a, previewUrl: undefined }))
-      const item: QueuedSend = { id: uuid(), text: pending.text, attachments, voice: pending.voice, asked: pending.asked }
+      const item: QueuedSend = { id: uuid(), text: pending.text, attachments, voice: pending.voice, asked: pending.asked, background: pending.background }
       if (sessionKeyRef.current === key) {
         setQueuedSends(prev => [...prev, item])
         return
@@ -7362,7 +7362,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     // On Local AI, a conversation too long for the local window holds the
     // message on its card for the owner's choice instead of starting a
     // minutes-long compaction on the box (TASK-2127).
-    if (longChatRef.current.admitTurn(sessionKeyRef.current, { text, attachments: sendAttachments, voice: origin.voice, asked: origin.asked })) return
+    if (longChatRef.current.admitTurn(sessionKeyRef.current, { text, attachments: sendAttachments, voice: origin.voice, asked: origin.asked, background: origin.background })) return
     // The owner chose where to be by speaking here: an arrival still waiting on
     // the box must not move this turn — queued until the gateway answers — or
     // the owner into another conversation afterwards (TASK-1364).

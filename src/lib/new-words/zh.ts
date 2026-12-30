@@ -666,6 +666,7 @@ export const zh: Record<string, string> = {
   "primeRadiant.review.done.reopen": "已重新打开。从现在起由你来回答。",
   "primeRadiant.review.bothHold": "并无矛盾：两者可以同时成立。设备已自行关闭此问题，没有更改任何页面。",
   "primeRadiant.review.reopen": "重新打开",
+  "primeRadiant.error.reworded": "这个问题提出之后，其中一个答案在其页面上被改过。请先阅读这些页面，再自己写下正确答案。",
   "primeRadiant.lint.about": "设备会重新读取自己的页面，并指出缺少什么或哪里太长。",
   "primeRadiant.lint.checkedN": "已检查的页面：{n}",
   "primeRadiant.lint.open": "需要查看的页面：{n}",

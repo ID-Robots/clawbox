@@ -204,6 +204,7 @@ const NEXT: Record<string, { code: ToolErrorCode; next: string }> = {
   no_claim: { code: "CONFLICT", next: "That item is about no single claim: dismiss it once it has been dealt with." },
   not_sent: { code: "CONFLICT", next: "Leave it: only a person answers it. When the user tells you how to settle it, use prime_radiant_review_resolve." },
   person_verified: { code: "CONFLICT", next: "Leave it: a person's verification stands until a person changes it." },
+  reworded: { code: "CONFLICT", next: "Do not pick again. With the user: tell them what the pages say now (prime_radiant_page), verify the fact they confirm with prime_radiant_claim_verify, then dismiss the item with prime_radiant_review_resolve. On your own: answer cannot." },
   verify_failed: { code: "CONFLICT", next: "Tell the user why, and ask which page the answer belongs on." },
   nothing_to_retry: { code: "CONFLICT", next: "Nothing is left to retry; prime_radiant_ingest_status shows the job." },
   not_running: { code: "CONFLICT", next: "It already ended; prime_radiant_ingest_status shows how." },

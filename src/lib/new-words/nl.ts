@@ -666,6 +666,7 @@ export const nl: Record<string, string> = {
   "primeRadiant.review.done.reopen": "Weer open. Vanaf nu beslis je er zelf over.",
   "primeRadiant.review.bothHold": "Geen tegenspraak: beide kunnen waar zijn. De box heeft deze vraag zelf gesloten en geen pagina veranderd.",
   "primeRadiant.review.reopen": "Weer openen",
+  "primeRadiant.error.reworded": "Een van deze antwoorden is op zijn pagina gewijzigd nadat de vraag opkwam. Lees de pagina's en schrijf zelf het juiste antwoord.",
   "primeRadiant.lint.about": "De box leest zijn eigen pagina's opnieuw en zegt wat ontbreekt of te lang is.",
   "primeRadiant.lint.checkedN": "Pagina's gecontroleerd: {n}",
   "primeRadiant.lint.open": "Pagina's om te bekijken: {n}",

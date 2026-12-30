@@ -56,14 +56,14 @@
 
 import crypto from "crypto";
 import fs from "fs";
-import { claimTextKey } from "./claims";
 import { git } from "./git";
 import type { PageFrontmatter } from "./schema";
 import { isKnowledgePage, pageAbsPath, safePagePath } from "./paths";
+import { redactText } from "./redact";
 import type { ReviewItem } from "./review-store";
 import { ownerVerified } from "./schema";
 import { readClaimPages, runInTransaction, withStateDb } from "./state-db";
-import { readPage, type VaultPage } from "./vault";
+import { readPage, type VaultPage, type VaultSnapshot } from "./vault";
 import { cleanVerifiedText } from "./verify";
 
 /** What the rule needs to know of a page. */
@@ -76,8 +76,12 @@ export interface PageFacts extends Pick<PageFrontmatter, "domain" | "owner"> {
   claims: Array<{ id: string; said: string; verified: boolean }>;
 }
 
-/** A fact's words, short enough to keep for every page: the same for a claim's text and for a candidate raised from it, unless the item cut it. */
-const printOf = (text: string) => crypto.createHash("sha256").update(claimTextKey(text.replace(/[\u0000-\u001f\u007f]+/g, " "))).digest("hex").slice(0, 16);
+/**
+ * A fact's words, short enough to keep for every page: the same for a claim's
+ * text and for a candidate raised from it, unless the item cut it. Only the
+ * spacing is let go: "100 MB" is not "100 Mb", nor "10⁵" "105".
+ */
+const printOf = (text: string) => crypto.createHash("sha256").update(text.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim()).digest("hex").slice(0, 16);
 
 /** The claim ids an item's facts are filed under. */
 const factIds = (item: ReviewItem) => [...new Set([item.claimId, ...item.candidates.map((c) => c.claimId)].filter((id): id is string => !!id))];
@@ -106,7 +110,7 @@ export interface PageLook {
 /** The file a page's facts were read from: any change to it changes this. Null when there is none. The number in front is the form of the facts kept. */
 function stampOf(vault: string, rel: string): string | null {
   const st = fs.lstatSync(pageAbsPath(vault, rel), { throwIfNoEntry: false });
-  return st?.isFile() ? `3:${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}` : null;
+  return st?.isFile() ? `4:${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}` : null;
 }
 
 const UNREAD: PageFacts = { domain: "", owner: "", live: false, unread: true, claims: [] };
@@ -196,6 +200,36 @@ export function openPageLook(vault: string): PageLook {
   };
 }
 
+/** The candidates claim `id` on `page` can have been raised as: those it names under that id there, else any under it (one without an id goes by the item's). */
+function raisedAs(item: ReviewItem, page: string, id: string): ReviewItem["candidates"] {
+  const its = item.candidates.filter((c) => (c.claimId ?? item.claimId) === id);
+  const here = its.filter((c) => c.page === page);
+  return here.some((c) => c.claimId) ? here.filter((c) => c.claimId) : here.length > 0 ? here : its;
+}
+
+/** Evidence of a candidate that was proposed for a fact, and stood on no page. */
+const PROPOSED: ReadonlySet<string> = new Set(["nightly-proposal", "golden-expected", "opus"]);
+/** As far as the night reads a claim it raises an item about (contradictions.ts). */
+const MAX_RAISED_CHARS = 500;
+
+/**
+ * Whether a pick of `item`'s would write over or retire a fact that no longer
+ * reads as it was raised: words the person who picks was never shown. A fact
+ * the item has with an address taken out is held against the page's the same
+ * way, and what no page had when it was raised can have no other words.
+ */
+export function pickRewords(item: ReviewItem, snapshot: Pick<VaultSnapshot, "pages">): boolean {
+  const quoted = { ...item, candidates: item.candidates.filter((c) => (c.claimId || c.page) && !c.evidence.some((e) => PROPOSED.has(e.kind))) };
+  const ids = factIds(item);
+  return snapshot.pages.some(({ path, parsed }) =>
+    (parsed.ok ? parsed.frontmatter.claims : []).some(({ id, text }) => {
+      if (!ids.includes(id)) return false;
+      const was = raisedAs(quoted, path, id).map((c) => printOf(c.text));
+      return was.length > 0 && !was.includes(printOf(text)) && !was.includes(printOf(redactText(text.slice(0, MAX_RAISED_CHARS)).text));
+    }),
+  );
+}
+
 /** How a yes to a side goes back: a `pick` of the item's candidate, or `verify` for its own claim alone. */
 export type Filing = "pick" | "verify";
 
@@ -242,12 +276,10 @@ async function itemNow(item: ReviewItem, look: PageLook): Promise<ItemNow> {
   const standing = pages.filter(({ facts }) => facts.live);
   const having = standing.filter(({ facts }) => facts.claims.some((f) => ids.includes(f.id)));
   const prints = item.candidates.map((c) => printOf(c.text));
-  /** A fact is as it was raised: the one candidate it can have been on this page says it (one without an id goes by the item's). */
+  /** A fact is as it was raised: the one candidate it can have been on this page says it. */
   const asRaised = (page: string, { id, said }: PageFacts["claims"][number]) => {
-    const its = item.candidates.flatMap((c, i) => ((c.claimId ?? item.claimId) === id ? [{ ...c, said: prints[i] }] : []));
-    const here = its.filter((c) => c.page === page);
-    const [was, ...more] = here.some((c) => c.claimId) ? here.filter((c) => c.claimId) : here.length > 0 ? here : its;
-    return more.length === 0 && was?.said === said;
+    const [was, ...more] = raisedAs(item, page, id);
+    return more.length === 0 && !!was && printOf(was.text) === said;
   };
   const held = pages.flatMap(({ page, facts }) => facts.claims.map((claim) => ({ page, facts, claim, reworded: ids.includes(claim.id) && !asRaised(page, claim) })));
   const reworded = held.some((f) => f.reworded) || pages.some(({ facts }) => facts.unread);

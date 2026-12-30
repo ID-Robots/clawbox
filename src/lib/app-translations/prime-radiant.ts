@@ -104,6 +104,7 @@ export const primeRadiantWords = words({
   "primeRadiant.review.done.reopen": ["Open again. From now on it is yours to answer.", "Отново е отворен. Оттук нататък отговорът е ваш."],
   "primeRadiant.review.bothHold": ["No contradiction: both can be true. The box closed this question by itself and changed no page.", "Няма противоречие: и двете може да са верни. Кутията сама затвори въпроса и не промени нито една страница."],
   "primeRadiant.review.reopen": ["Open it again", "Отвори го отново"],
+  "primeRadiant.error.reworded": ["One of these answers was changed on its page after this question came up. Read the pages, then write the right answer yourself.", "Един от тези отговори е променен на страницата си, след като въпросът се появи. Прочетете страниците и напишете верния отговор сами."],
   "primeRadiant.evidence.kind.settleUndone": ["Opened again", "Отворен отново"],
   "primeRadiant.lint.about": ["The box reads its own pages again and says what is missing or too long.", "Кутията препрочита страниците си и казва какво липсва или е твърде дълго."],
   "primeRadiant.lint.checkedN": ["Pages checked: {n}", "Проверени страници: {n}"],

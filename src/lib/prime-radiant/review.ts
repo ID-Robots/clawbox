@@ -3,7 +3,11 @@
  *
  *   pick    — candidate `n` is the true answer: verified under the item's
  *             claim id; every OTHER candidate's claim id is retired (see
- *             verify.ts). One commit, `verify: <claimId>`.
+ *             verify.ts). One commit, `verify: <claimId>`. Refused
+ *             (`reworded`) when a fact it would write over or retire no
+ *             longer reads as it was raised: whoever picks never saw those
+ *             words. The right fact is verified on its page instead, and the
+ *             item dismissed.
  *   new     — none of them: the owner's own text is verified, every
  *             candidate's id retired.
  *
@@ -39,6 +43,7 @@ import { onlyForPeople } from "./assistant-batch";
 import { isClaimId } from "./claims";
 import type { VaultAuthor } from "./git";
 import { safePagePath, vaultDir } from "./paths";
+import { pickRewords } from "./question-owner";
 import { notifyVaultChanged } from "./reindex-hook";
 import { verifiedIndex } from "./rejudge";
 import {
@@ -79,7 +84,7 @@ export const MAX_RESOLVE_SOURCE = 300;
 
 export class ReviewError extends Error {
   constructor(
-    readonly code: "invalid" | "not_found" | "already_resolved" | "no_claim" | "verify_failed" | "not_sent" | "person_verified",
+    readonly code: "invalid" | "not_found" | "already_resolved" | "no_claim" | "verify_failed" | "not_sent" | "person_verified" | "reworded",
     message: string,
     readonly status: number,
   ) {
@@ -140,6 +145,13 @@ function assistantMayAnswer(item: ReviewItem, action: ResolveAction): void {
   if (!action.reason) throw new ReviewError("invalid", "Say why: an answer of your own needs a reason.", 400);
   if (action.action !== "cannot" && !action.source) throw new ReviewError("invalid", "Name the source that proves it: an answer of your own needs one.", 400);
 }
+
+const reworded = () =>
+  new ReviewError(
+    "reworded",
+    "A fact this answer would replace was put in other words since the item was raised, and nobody was asked about those. Settle it with verify: verify the right fact on its own page, then dismiss this item.",
+    409,
+  );
 
 const personsOwn = () => new ReviewError("person_verified", "A person verified a side of this item: only a person can answer it.", 409);
 
@@ -227,7 +239,11 @@ export async function resolveReviewItem(
         note: `verified by ${options.via ? `${options.by} via ${options.via}` : options.by} from review ${item.id}${own ? `, source: ${action.source}` : ""}`,
         author: options.author,
         person: options.person,
-        ...(own ? { allowed } : {}),
+        // Under the lock of the write: what is looked at is what it would change.
+        allowed: (snapshot) => {
+          if (own) allowed(snapshot);
+          if (action.action === "pick" && pickRewords(item, snapshot)) throw reworded();
+        },
         vault,
         now: options.now,
       });

@@ -4323,6 +4323,7 @@ const table: Record<string, string> = {
   "primeRadiant.error.openItems": "Traitez d’abord les éléments à valider de cette nuit.",
   "primeRadiant.error.ownerOnly": "Seul le propriétaire du boîtier peut le faire, depuis un navigateur connecté.",
   "primeRadiant.error.previewFailed": "Ces dossiers n’ont pas pu être comptés.",
+  "primeRadiant.error.reworded": "L'une de ces réponses a changé sur sa page depuis que la question est apparue. Lisez les pages, puis écrivez vous-même la bonne réponse.",
   "primeRadiant.error.searchFailed": "Impossible de rechercher dans le wiki pour le moment.",
   "primeRadiant.error.tooLarge": "Ce document dépasse 9 Mo. Ajoutez-le plutôt depuis son dossier.",
   "primeRadiant.error.tooMany": "Le wiki contient au plus 500 questions de référence. Supprimez-en une d’abord.",

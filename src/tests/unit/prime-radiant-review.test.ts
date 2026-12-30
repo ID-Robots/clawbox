@@ -10,6 +10,7 @@ import { git, headCommit, logForPath, showFileAt } from "@/lib/prime-radiant/git
 import { gateIgnores, judgeTouch, verifiedTouches } from "@/lib/prime-radiant/gate";
 import { HistoryError, pageHistory, revertCommit, safeCommitId, vaultDiff } from "@/lib/prime-radiant/history";
 import { stateDbPath, vaultDir } from "@/lib/prime-radiant/paths";
+import { redactText } from "@/lib/prime-radiant/redact";
 import { setVaultReindexHook } from "@/lib/prime-radiant/reindex-hook";
 import { readResolveAction, resolveReviewItem, createReviewItem, ReviewError } from "@/lib/prime-radiant/review";
 import {
@@ -342,6 +343,76 @@ describe("resolving review items", () => {
     expect(getReviewItem(vault, otherItem.id)?.status).toBe("resolved");
     expect(hook).toHaveBeenCalledWith(["concepts/pricing.md", "concepts/shipping.md"]);
     await expect(resolveReviewItem(item.id, { action: "dismiss" }, { by: "owner" })).rejects.toMatchObject({ code: "already_resolved" });
+  });
+
+  /** What a page says of its claims, and what is retired: all a pick may change. */
+  const facts = async () => ({
+    head: (await headCommit(vault))?.sha,
+    retired: readRetiredLedger(vault),
+    pages: await Promise.all(["concepts/pricing.md", "concepts/shipping.md"].map(async (p) => (await readPage(p))?.text)),
+  });
+
+  it.each([
+    ["the losing one, which it would retire", "concepts/shipping.md", { title: "Catalogue", claims: [{ ...PRICE_B, text: "A blue widget costs 12 EUR without VAT." }] }, 0],
+    ["the losing one, by its unit alone", "concepts/shipping.md", { title: "Catalogue", claims: [{ ...PRICE_B, text: "A blue widget costs 12 Eur." }] }, 0],
+    ["the disputed one, which the other's words would replace", "concepts/pricing.md", { claims: [{ ...PRICE_A, text: "A blue widget costs 10 EUR until May." }] }, 1],
+    ["the very one picked", "concepts/pricing.md", { claims: [{ ...PRICE_A, text: "A blue widget costs 10 EUR until May." }] }, 0],
+  ])("pick: refused, and nothing changed, once a side was reworded: %s", async (_which, page, to, candidate) => {
+    const item = await disputed();
+    await seed({ [page]: pageText(to) }, "edit: reworded");
+    const before = await facts();
+    for (const who of [{ by: "owner" }, { by: "owner", via: "assistant" }]) {
+      await expect(resolveReviewItem(item.id, { action: "pick", candidate }, who)).rejects.toMatchObject({ code: "reworded", status: 409, message: expect.stringMatching(/Settle it with verify/) });
+    }
+    expect(await facts()).toEqual(before);
+    expect(getReviewItem(vault, item.id)?.status).toBe("open");
+    // What a person writes themselves still settles it.
+    expect((await resolveReviewItem(item.id, { action: "new", text: "A blue widget costs 11 EUR." }, { by: "owner" })).item.status).toBe("resolved");
+  });
+
+  it("pick: refused also when the rewording was only being written as it came", async () => {
+    const item = await disputed();
+    const reword = seed({ "concepts/shipping.md": pageText({ title: "Catalogue", claims: [{ ...PRICE_B, text: "A blue widget costs 14 EUR." }] }) }, "edit: reworded");
+    await expect(resolveReviewItem(item.id, { action: "pick", candidate: 0 }, { by: "owner" })).rejects.toMatchObject({ code: "reworded" });
+    await reword;
+    expect(readRetiredLedger(vault)).toEqual([]);
+    expect(getReviewItem(vault, item.id)?.status).toBe("open");
+  });
+
+  it("pick: settles as ever when nothing was reworded: new spaces, an address the item has not, a side that is gone, an answer no page had", async () => {
+    const said = { page: "concepts/pricing.md", claimId: PRICE_A.id };
+    const shipping = (text: string) => ({ "concepts/shipping.md": pageText({ title: "Catalogue", claims: [{ ...PRICE_B, text }] }) });
+    const settles = async (id: string, candidate: number, text: string) => {
+      const { item } = await resolveReviewItem(id, { action: "pick", candidate }, { by: "owner" });
+      expect(item).toMatchObject({ status: "resolved", resolution: { action: "pick", text } });
+    };
+    const spaced = await disputed();
+    await seed(shipping("A blue  widget costs 12 EUR."));
+    await settles(spaced.id, 0, PRICE_A.text);
+
+    // A golden question's own answer stands on no page; what the wiki answered does.
+    const golden = addReviewItem(vault, {
+      kind: "lint",
+      claimId: PRICE_A.id,
+      pages: ["concepts/pricing.md"],
+      candidates: [{ text: "A blue widget costs 11 EUR.", ...said, evidence: [{ kind: "golden-expected" }] }],
+    }).item;
+    await settles(golden.id, 0, "A blue widget costs 11 EUR.");
+    // Nor does an answer someone only proposed.
+    const raised = addReviewItem(vault, { kind: "contradiction", claimId: PRICE_A.id, candidates: [{ text: "A blue widget costs 15 EUR.", page: null, evidence: [] }, { text: "A blue widget costs 16 EUR.", page: null, evidence: [] }] }).item;
+    await settles(raised.id, 1, "A blue widget costs 16 EUR.");
+
+    const mail = "acme-sales/widget-catalogue/orders";
+    await seed({ "concepts/shipping.md": pageText({ title: "Catalogue", claims: [claim(mail, "Orders go to help@example.com.")] }) });
+    const cut = redactText("Orders go to help@example.com.").text;
+    expect(cut).not.toContain("help@");
+    const redacted = addReviewItem(vault, {
+      kind: "contradiction",
+      claimId: PRICE_A.id,
+      candidates: [{ text: "A blue widget costs 16 EUR.", ...said, evidence: [] }, { text: cut, page: "concepts/shipping.md", claimId: mail, evidence: [] }],
+    }).item;
+    await settles(redacted.id, 0, "A blue widget costs 16 EUR.");
+    expect(readRetiredLedger(vault)).toEqual([PRICE_B.id, mail].sort());
   });
 
   it("new: the owner's text wins and every candidate id is retired", async () => {

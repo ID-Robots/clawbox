@@ -36,6 +36,8 @@ export interface LongChatPending {
   attachments: ChatAttachment[];
   voice?: boolean;
   asked?: boolean;
+  /** Nobody wrote it (ChatPopup `QueuedSend`). */
+  background?: boolean;
 }
 
 export interface LongChatOffer {
@@ -138,6 +140,8 @@ function joinPending(prev: LongChatPending | null, next: LongChatPending): LongC
     attachments: [...prev.attachments, ...next.attachments],
     voice: prev.voice || next.voice,
     asked: prev.asked || next.asked,
+    // One word of the owner's in it makes the whole message theirs.
+    background: prev.background && next.background,
   };
 }
 

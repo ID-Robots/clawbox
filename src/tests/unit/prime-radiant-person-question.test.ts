@@ -365,10 +365,56 @@ describe("a fact its page no longer says", () => {
     for (const chat of [MAIN, BOB]) expect(await ask(chat)).toBeNull();
   });
 
-  it("is on its page still when only capitals, spaces or the full stop changed", async () => {
+  it("is on its page still when only its spaces changed", async () => {
     cannot(await item("lamp", "maria"));
-    await rewrite("lamp", false, { owner: "maria", claims: [claim("acme-sales/lamp/a", "The Lamp  needs two keys")] });
+    await rewrite("lamp", false, { owner: "maria", claims: [claim("acme-sales/lamp/a", "The  lamp needs two keys.")] });
     expect(await ask(MAIN)).toContain("action pick, candidate 1, confirm true");
+  });
+
+  it.each([
+    ["The stick holds 100 MB.", "The stick holds 100 Mb."],
+    ["The tank holds 10⁵ litres.", "The tank holds 105 litres."],
+    ["The part is a No. 5.", "The part is a no. 5."],
+    ["The plan costs 5 EUR.", "The plan costs 5 EUR"],
+  ])("is in other words once it was reworded in case or symbols alone: %s is not %s", async (was, now) => {
+    const [a, b] = [claim("acme-sales/lamp/a", was), claim("acme-sales/lamp/b", "Something else.")];
+    const id = await item("lamp", "maria", 5, { claims: [a] });
+    await rewrite("lamp", true, { owner: "unassigned", claims: [b] });
+    withStateDb(vaultDir(), (db) => db.prepare("UPDATE review_items SET candidates = ? WHERE id = ?").run(JSON.stringify([
+      { text: was, page: "concepts/lamp.md", claimId: a.id, evidence: [] },
+      { text: b.text, page: "concepts/lamp-notes.md", claimId: b.id, evidence: [] },
+    ]), id));
+    cannot(id);
+    expect(await ask(MAIN, { turn: "t", followUp: true })).toContain("action pick, candidate 1, confirm true");
+    ended(MAIN, "t", true);
+    await rewrite("lamp", false, { owner: "maria", claims: [{ ...a, text: now }] });
+    // What the box kept of the page counted the two as one: it is read again, not believed.
+    const file = path.join(vaultDir(), "concepts/lamp.md");
+    const st = fs.lstatSync(file);
+    withStateDb(vaultDir(), (db) => db.prepare("UPDATE page_facts SET stamp = ? WHERE page = 'concepts/lamp.md'").run(`3:${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}`));
+    const later = await ask(MAIN, { followUp: true });
+    expect(later).toMatch(/no longer stands/);
+    expect(later).not.toMatch(/action pick/);
+    const week = await ask(MAIN, { now: at(8 * DAY) });
+    expect(week).toContain(id);
+    expect(week).not.toMatch(/action pick/);
+  });
+
+  it("is quoted whole, its condition at the end too, in the question and among the answers", async () => {
+    const long = (n: string) => `The lamp needs ${n} keys, one for the shop and one for the store room behind it, which the night guard keeps in the grey box beside the back door of the building, but only when the front door was locked before six.`;
+    const id = await item("lamp", "maria", 5, { title: `The lamp ${"x".repeat(200)}`, claims: [claim("acme-sales/lamp/a", long("two"))] });
+    await rewrite("lamp", true, { owner: "unassigned", claims: [claim("acme-sales/lamp/b", long("three"))] });
+    expect(long("two").length).toBeGreaterThan(200);
+    withStateDb(vaultDir(), (db) => db.prepare("UPDATE review_items SET candidates = ? WHERE id = ?").run(JSON.stringify([
+      { text: long("two"), page: "concepts/lamp.md", claimId: "acme-sales/lamp/a", evidence: [] },
+      { text: long("three"), page: "concepts/lamp-notes.md", claimId: "acme-sales/lamp/b", evidence: [] },
+    ]), id));
+    cannot(id);
+    const text = (await ask(MAIN)) as string;
+    expect(JSON.parse(/^Question: (.*)$/m.exec(text)?.[1] ?? '""')).toContain(`“${long("two")}”`);
+    expect(pageOf(text).answers).toEqual([{ number: 1, text: long("two") }, { number: 2, text: long("three") }]);
+    // A title is only a name: it may be cut.
+    expect(pageOf(text).title).toHaveLength(160);
   });
 
   it.each([
@@ -1240,6 +1286,27 @@ describe("only with the owner's switch on", () => {
     expect(await ask(MAIN, { signal: AbortSignal.abort() })).toBeNull();
     expect(await ask(TAB)).toContain(id);
   });
+
+  it.each([
+    ["the same turn, built again", "given", { turn: "one" }],
+    ["the same turn, after it failed", "lost", { turn: "one" }],
+    ["the day's next turn, after a failed one", "lost", { turn: "two" }],
+    ["a later turn of the chat it was asked in", "asked", { turn: "two", followUp: true }],
+  ] as const)("hands nothing out when it is turned off while pages are read, and leaves the row as it was: %s", async (_which, state, again) => {
+    const id = await item("lamp", "maria");
+    cannot(id);
+    await ask(MAIN, { turn: "one" });
+    if (state !== "given") ended(MAIN, "one", state === "asked");
+    const row = () => withStateDb(vaultDir(), (db) => db.prepare("SELECT * FROM person_questions").all());
+    const before = row();
+    expect(before).toMatchObject([{ state, turn: "one" }]);
+    writeSettings({ verification: { outbound: true } });
+    const off = { get aborted() { writeSettings({ verification: { outbound: false } }); return false; } } as AbortSignal;
+    expect(await personQuestion({ sessionKey: MAIN, signal: off, ...again }, { now: NOON })).toBeNull();
+    expect(await ask(MAIN, { ...again, signal: AbortSignal.abort() })).toBeNull();
+    expect(row()).toEqual(before);
+    expect(await ask(MAIN, again)).toContain(id);
+  });
 });
 
 describe("a question that was given and not asked", () => {
@@ -1420,6 +1487,30 @@ describe("later turns of the chat it was asked in", () => {
     expect(await ask(MAIN, { followUp: true, now: at(DAY) })).toMatch(/Do not ask it again/);
     settleReviewItem(vaultDir(), id, "resolved", { action: "pick", by: "owner", via: "assistant" });
     expect(await ask(MAIN, { followUp: true, now: at(DAY) })).toBeNull();
+  });
+
+  it("hear of every older question that no longer stands, also behind a newer one that does", async () => {
+    const slugs = ["lamp", "stove", "bench"];
+    const ids: string[] = [];
+    for (const [i, slug] of slugs.entries()) {
+      ids.push(await item(slug, "maria", 9 - i));
+      cannot(ids[i]);
+    }
+    for (const [i, slug] of slugs.entries()) {
+      expect(await ask(MAIN, { turn: slug, now: at(i * DAY) })).toContain(ids[i]);
+      ended(MAIN, slug, true);
+    }
+    const now = at(2 * DAY + HOUR);
+    expect(await ask(MAIN, { now })).toBeNull();
+    for (const slug of ["lamp", "stove"]) await rewrite(slug, false, { owner: "maria", claims: [claim(`acme-sales/${slug}/a`, `The ${slug} opens with one key.`)] });
+    // Hermes keeps the first note in the conversation: only what no longer stands is news to it.
+    const kept = await ask(MAIN, { now });
+    expect(kept).toMatch(/no longer stands/);
+    for (const id of ids.slice(0, 2)) expect(kept).toContain(id);
+    expect(kept).not.toContain(ids[2]);
+    const told = await ask(MAIN, { now, followUp: true });
+    expect(told).toContain(kept);
+    expect(told).toContain(`"${ids[2]}", action pick, candidate 1, confirm true`);
   });
 });
 

@@ -4323,6 +4323,7 @@ const table: Record<string, string> = {
   "primeRadiant.error.openItems": "Erledigen Sie zuerst die Prüfeinträge dieser Nacht.",
   "primeRadiant.error.ownerOnly": "Das kann nur die Besitzerin oder der Besitzer der Box, aus einem angemeldeten Browser.",
   "primeRadiant.error.previewFailed": "Diese Ordner konnten nicht gezählt werden.",
+  "primeRadiant.error.reworded": "Eine dieser Antworten wurde auf ihrer Seite geändert, nachdem die Frage aufkam. Lesen Sie die Seiten und schreiben Sie die richtige Antwort selbst.",
   "primeRadiant.error.searchFailed": "Das Wiki kann gerade nicht durchsucht werden.",
   "primeRadiant.error.tooLarge": "Dieses Dokument ist größer als 9 MB. Fügen Sie es stattdessen über seinen Ordner hinzu.",
   "primeRadiant.error.tooMany": "Das Wiki fasst höchstens 500 Goldfragen. Löschen Sie zuerst eine.",

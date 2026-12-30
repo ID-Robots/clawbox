@@ -4323,6 +4323,7 @@ const table: Record<string, string> = {
   "primeRadiant.error.openItems": "Lös först nattens poster.",
   "primeRadiant.error.ownerOnly": "Bara boxens ägare kan göra detta, från en inloggad webbläsare.",
   "primeRadiant.error.previewFailed": "De här mapparna kunde inte räknas.",
+  "primeRadiant.error.reworded": "Ett av de här svaren har ändrats på sin sida efter att frågan kom upp. Läs sidorna och skriv det rätta svaret själv.",
   "primeRadiant.error.searchFailed": "Det går inte att söka i wikin just nu.",
   "primeRadiant.error.tooLarge": "Dokumentet är större än 9 MB. Lägg till det via dess mapp i stället.",
   "primeRadiant.error.tooMany": "Wikin rymmer högst 500 guldfrågor. Ta bort en först.",

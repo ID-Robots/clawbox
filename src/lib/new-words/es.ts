@@ -666,6 +666,7 @@ export const es: Record<string, string> = {
   "primeRadiant.review.done.reopen": "Abierta de nuevo. A partir de ahora la decides tú.",
   "primeRadiant.review.bothHold": "No hay contradicción: ambas cosas pueden ser ciertas. La caja cerró esta pregunta por sí sola y no cambió ninguna página.",
   "primeRadiant.review.reopen": "Abrirla de nuevo",
+  "primeRadiant.error.reworded": "Una de estas respuestas cambió en su página después de surgir la pregunta. Lee las páginas y escribe tú la respuesta correcta.",
   "primeRadiant.lint.about": "La caja vuelve a leer sus propias páginas y dice qué falta o qué es demasiado largo.",
   "primeRadiant.lint.checkedN": "Páginas revisadas: {n}",
   "primeRadiant.lint.open": "Páginas por mirar: {n}",

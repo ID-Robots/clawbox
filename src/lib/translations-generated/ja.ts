@@ -4323,6 +4323,7 @@ const table: Record<string, string> = {
   "primeRadiant.error.openItems": "先にこの夜の確認待ち項目を解決してください。",
   "primeRadiant.error.ownerOnly": "この操作はボックスの所有者だけが、サインインしたブラウザーから行えます。",
   "primeRadiant.error.previewFailed": "これらのフォルダーを数えられませんでした。",
+  "primeRadiant.error.reworded": "この質問が出たあとで、回答の一つがページ上で書き換えられました。ページを確認して、正しい回答をご自分で書いてください。",
   "primeRadiant.error.searchFailed": "現在 wiki を検索できません。",
   "primeRadiant.error.tooLarge": "その文書は 9 MB を超えています。代わりにフォルダーから追加してください。",
   "primeRadiant.error.tooMany": "ゴールデン質問は最大 500 件です。先に 1 件削除してください。",

@@ -24,7 +24,8 @@
  * answer `{ action: "cannot", reason }`: the item stays open, for people.
  *
  * 404 `not_found`, 409 `already_resolved` / `no_claim` / `verify_failed` /
- * `lint_blocked` / `not_sent` / `person_verified`, 400 `invalid`.
+ * `lint_blocked` / `not_sent` / `person_verified` / `reworded` (a pick would
+ * replace words nobody was asked about), 400 `invalid`.
  */
 import { safeReviewId } from "@/lib/prime-radiant/review-store";
 import { readResolveAction, resolveReviewItem, ReviewError } from "@/lib/prime-radiant/review";
