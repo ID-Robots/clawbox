@@ -48,10 +48,11 @@
  * two orders, two documents, two days. It closes the ITEM and writes nothing
  * else, so it needs no proof of a fact, only that nothing is lost by not
  * asking. Code first ({@link bothHoldSides}): what a person had a hand in, two
- * versions of one document, one document's number on both sides, or one
- * sentence with two values where neither side names a document or a day of
- * its own is never asked about. Then the model, twice, with
- * the sides swapped: both answers must be `both_hold`. It makes no commit, so
+ * versions of one document, a number both sides carry that may be one
+ * document's, or two different values where a side has neither a day of its
+ * source nor a document's number is never asked about. Then the model, twice,
+ * with the sides swapped: both answers must be `both_hold`, and a call with no
+ * answer is not made again that night. It makes no commit, so
  * the owner opens such an item again in Review (review-store.ts
  * `reopenBothHold`), and it is never settled here again either.
  *
@@ -67,7 +68,7 @@ import { claimTextKey } from "./claims";
 import { judgeMaxTokens, JUDGE_BATCH_PAIRS, JUDGE_MAX_TOKENS } from "./contradictions";
 import { estimateUsd, type CostRates } from "./cost-rates";
 import { allowanceStopOf, completeWithRetry, flashClient, FlashCallError, itemsThatFit, type AllowanceStop, type FlashClient } from "./flash-client";
-import { namesDocument, sharesDocumentNumber, textDates, titleIdentifiers } from "./identifiers";
+import { namesDocument, sharesDocumentNumber, textDates, titleIdentifiers, withoutDates } from "./identifiers";
 import { recordCost } from "./ingest-store";
 import { jsonObjectsIn, readIndex, verdictObjects } from "./judge";
 import { worstCaseCallUsd } from "./node-summary-run";
@@ -255,34 +256,49 @@ const daysOf = (text: string) => {
 /** Words that change no sentence's meaning by where they stand: "the rent of the office is" is "the office rent is". */
 const LINKS = new Set("the a an of is are on на е са".split(" "));
 
+interface BothHoldFact {
+  text: string;
+  /** The page's title, then the source's words. */
+  about: readonly string[];
+  day?: string;
+  /** The day is the source file's own, by its name. */
+  dayInFile: boolean;
+}
+
+/** A web address, with or without its protocol. */
+const LINK = /(?:https?:\/\/)?(?:www\.)?((?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:[/?#][^\s<>()"'|]*)?)/giu;
+
+/** The links a fact gives, and its figures: its days, and every other number. */
+function valuesOf(text: string): { links: string[]; figures: string[] } {
+  const links = [...text.matchAll(LINK)].map((m) => m[1].replace(/[/.,;:!?]+$/, "").toLowerCase());
+  const rest = text.replace(LINK, " ");
+  return { links, figures: [...daysOf(rest), ...(withoutDates(rest).match(/\d(?:[\d.,]*\d)?/g) ?? []).map((n) => String(Number(n.replace(/,(?=\d{3}(?!\d))/g, "").replace(",", ".")) || n))] };
+}
+
+/** Whether two facts begin alike and end in a few other words: "the manager is Dana", "the manager is Lee". */
+function otherEnding(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((text) => readSaid(text).words.map((w) => w.toLowerCase()));
+  const same = x.findIndex((w, i) => w !== y[i]);
+  return x.slice(0, Math.max(0, same)).some((w) => !LINKS.has(w)) && [x, y].every((w) => w.length > same && w.length <= same + 3);
+}
+
 /**
- * Whether two facts are the same words but for a value (a figure, a day, or
- * what the sentence ends with: "the manager is Dana"), and nothing says whose
- * each value is: no document's number and no day of its own. "Since 2024" and
- * "since 2026" are none: they make it an older value and a newer one.
+ * Whether two facts give different values and nothing says whose each is: a
+ * figure, a link or a last few words the other has not, and a side with no day
+ * of its source and no document named by its number. A day in the fact itself
+ * is its value. One day on both sides tells them apart no more than none, and
+ * a link belongs to a day alone.
  */
-function onlyValuesDiffer(a: { text: string; about: readonly string[] }, b: { text: string; about: readonly string[] }): boolean {
-  if ([a, b].some((s) => namesDocument([s.text, ...s.about]) || titleIdentifiers(s.about[0]).ref.size > 0)) return false;
-  const [x, y] = [a, b].map(({ text }) => {
-    const { words, when } = readSaid(text);
-    return [...words, ...(when ? [`${when.kind === "since" ? "=since" : "=day"} ${when.day}`] : [])].map((w) => w.toLowerCase());
-  });
-  const isValue = (w: string) => /\d/.test(w);
-  const plainWords = (list: readonly string[]) => list.filter((w) => !isValue(w) && !LINKS.has(w)).sort();
-  const inPlace = x.length === y.length && x.every((w, i) => w === y[i] || (isValue(w) && isValue(y[i])));
-  let values = [x.filter((w, i) => isValue(w) && (inPlace ? w !== y[i] : !y.includes(w))), y.filter((w, i) => isValue(w) && (inPlace ? w !== x[i] : !x.includes(w)))];
-  if (!sameList(plainWords(x), plainWords(y))) {
-    const same = x.findIndex((w, i) => w !== y[i]);
-    values = [x.slice(same), y.slice(same)];
-    if (same < 3 || values.some((v) => v.length === 0 || v.length > 3)) return false;
-  }
-  const kinds = values.map((v) => ({ day: v.some((w) => w.startsWith("=day ")), since: v.some((w) => w.startsWith("=since ")), other: v.some((w) => !/^=(?:day|since) /.test(w)) }));
-  const [day, other] = [kinds.some((k) => k.day), kinds.some((k) => k.other)];
-  // Two days alone are the two values themselves; beside another value they say which day each is of.
-  if (other ? day : !day && !kinds.every((k) => k.since)) return false;
-  const known = [a, b].flatMap((s) => [...daysOf(s.text), ...s.about.map((t) => readSaid(t).when).flatMap((w) => (w?.kind === "since" ? daysOf(w.day) : []))]);
-  const [days, daysB] = [a, b].map((s) => daysOf(s.about.join(" ; ")).filter((d) => !known.includes(d)));
-  return days.every((d) => daysB.includes(d)) && daysB.every((d) => days.includes(d));
+function valuesClash(a: BothHoldFact, b: BothHoldFact): boolean {
+  const [x, y] = [valuesOf(a.text), valuesOf(b.text)];
+  const differ = (p: readonly string[], q: readonly string[]) => p.some((v) => !q.includes(v)) && q.some((v) => !p.includes(v));
+  const link = differ(x.links, y.links);
+  if (!link && !differ(x.figures, y.figures) && !otherEnding(a.text, b.text)) return false;
+  const day = (s: BothHoldFact) => (s.day && (s.dayInFile || ![...daysOf(s.text), readSaid(s.text).when?.day ?? ""].some((d) => d !== "" && s.day!.startsWith(d))) ? s.day.slice(0, 10) : null);
+  const [dayA, dayB] = [day(a), day(b)];
+  if (link) return !dayA || !dayB || dayA === dayB;
+  const [named, namedB] = [a, b].map((s) => namesDocument([s.text, ...s.about]) || titleIdentifiers(s.about[0]).ref.size > 0);
+  return !(named || dayA) || !(namedB || dayB) || (!named && !namedB && dayA === dayB);
 }
 
 /**
@@ -304,8 +320,8 @@ export function bothHoldSides(item: Pick<ReviewItem, "kind" | "claimId" | "pages
     const quotes = sourceQuotes(claim);
     if (quotes.length === 0) return null;
     const files = namedSources(claim);
-    const day = files.flatMap((f) => daysOf(fileName(f)))[0] ?? claim.as_of ?? claim.valid_from;
-    return { text: claim.text, about: [page.title, ...quotes.map((q) => q.quote)], files, day };
+    const fileDay = files.flatMap((f) => daysOf(fileName(f)))[0];
+    return { text: claim.text, about: [page.title, ...quotes.map((q) => q.quote)], files, day: fileDay ?? claim.as_of ?? claim.valid_from, dayInFile: fileDay !== undefined };
   });
   const [x, y] = sides;
   if (!x || !y) return null;
@@ -317,7 +333,7 @@ export function bothHoldSides(item: Pick<ReviewItem, "kind" | "claimId" | "pages
   };
   if (x.files.some((p) => y.files.some((q) => versions(p, q)))) return null;
   const [names, namesB] = [x, y].map((s) => [s.text, ...s.about, ...s.files.map(fileName)]);
-  if (sharesDocumentNumber(names, namesB) || onlyValuesDiffer(x, y)) return null;
+  if (sharesDocumentNumber(names, namesB) || valuesClash(x, y)) return null;
   const asked = (s: typeof x): BothHoldSide => ({
     fact: clean(s.text),
     title: clean(s.about[0]),
@@ -326,7 +342,10 @@ export function bothHoldSides(item: Pick<ReviewItem, "kind" | "claimId" | "pages
   });
   // In the order of their texts, so the two questions are the same ones whichever side the item names first.
   const [one, two] = [asked(x), asked(y)];
-  return JSON.stringify(two) < JSON.stringify(one) ? [two, one] : [one, two];
+  const [first, second] = [one, two].map((s) => JSON.stringify(s));
+  // Two sides that read the same are one question, and two answers are the rule.
+  if (first === second) return null;
+  return second < first ? [two, one] : [one, two];
 }
 
 // ── the model's word ──────────────────────────────────────────────────────
@@ -421,6 +440,8 @@ interface AskForm<A> {
   maxTokens: (pairs: number) => number;
   /** Whether to go on past a call that came back with nothing to read; without it that ends the asking, as every other failure does. */
   goOn?: () => boolean;
+  /** Which failed calls are made again at once; without it every one that may pass. */
+  retryOn?: (err: FlashCallError) => boolean;
 }
 
 const PROOF_FORM: AskForm<SettleAsk> = { questionOf: ({ item, proof }, ctx) => askOf(item, proof, ctx), build: buildSettlePrompt, verdicts: SETTLE_VERDICTS, pairs: JUDGE_BATCH_PAIRS, maxTokens: judgeMaxTokens };
@@ -560,6 +581,8 @@ async function settleBothHold(vault: string, items: readonly ReviewItem[], room:
     // Titles and source words make the model think longer: all the room a judge call may have.
     maxTokens: () => JUDGE_MAX_TOKENS,
     goOn: () => ++unreadable <= MAX_UNREADABLE,
+    // No answer is an answer here: the item stays open tonight.
+    retryOn: (err) => err.kind !== "bad_response",
   });
   const agreed: Plan[] = [];
   for (let i = 0; i < left.length; i += BOTH_HOLD_BATCH_PAIRS) {
@@ -627,7 +650,7 @@ async function askModel<A>(
     if (result.costUsd + worstCaseCallUsd(client.model, request, request.maxTokens, options.rates) > capUsd) break;
     let answers: Map<number, Verdict>;
     try {
-      const { response } = await completeWithRetry(client, request);
+      const { response } = await completeWithRetry(client, request, { retryOn: form.retryOn });
       const usd = estimateUsd(response.model, response.usage, options.rates);
       result.calls += 1;
       result.costUsd = Math.round((result.costUsd + usd) * 1e6) / 1e6;

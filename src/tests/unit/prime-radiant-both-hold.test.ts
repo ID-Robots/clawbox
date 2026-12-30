@@ -47,10 +47,10 @@ interface Pair {
   b: SetSide;
 }
 const side = (text: string, title: string, quote: string | null = text, extra: Partial<SetSide> = {}): SetSide => ({ text, title, quote, ...extra });
-/** Two documents about two things: net in the one, with tax in the other. `i` tells one such pair from the next. */
+/** Two documents, each named by its number: net in the one, with tax in the other. `i` tells one such pair from the next. */
 const twoDocuments = (i = 0): Pair => ({
-  a: side(`The office chairs of floor ${i} cost 900 EUR net.`, `Quince floor ${i} overview`, `chairs for floor ${i}, 900 EUR net`),
-  b: side(`The office chairs of floor ${i} cost 1,080 EUR with tax included.`, `Quince floor ${i} notes`, `paid 1,080 EUR for the chairs of floor ${i}, tax included`),
+  a: side(`The office chairs of floor ${i} cost 900 EUR net.`, `Quince floor ${i} overview`, `order ${4100 + i}: chairs for floor ${i}, 900 EUR net`),
+  b: side(`The office chairs of floor ${i} cost 1,080 EUR with tax included.`, `Quince floor ${i} notes`, `invoice ${7100 + i}: paid 1,080 EUR for the chairs of floor ${i}, tax included`),
 });
 
 const pageOf = (i: number, s: "a" | "b", x: SetSide) => pageText({ title: x.title, claims: [sideClaim(i, s, x)], ...x.page }, "A made-up page.\n");
@@ -156,6 +156,17 @@ describe("two different documents, both true", () => {
     expect(calls[0][0]).toMatchObject({ a: { fact: twoDocuments().b.text, title: twoDocuments().b.title, source_words: twoDocuments().b.quote } });
   });
 
+  it.each(["VAT BG 123 456 789", "EIK 123 456 789", "VAT BG123456789"])("closes two invoices of one company, with %s on both", async (company) => {
+    const bill = (no: number, what: string) => side(`Globex, ${company}, paid invoice ${no} for ${what}.`, `Globex ${what}`);
+    const [x] = await seed([{ a: bill(417, "repairs in Varna"), b: bill(418, "paint in Burgas") }]);
+    const before = await files();
+    const calls: Asked[][] = [];
+    await night(always(calls));
+    expect(calls).toHaveLength(2);
+    expect(item(x)).toMatchObject({ status: "resolved", resolution: { settled: "both-hold" } });
+    expect(await files()).toEqual(before);
+  });
+
   it("is not raised again on the next night, though the judge still calls it a contradiction", async () => {
     await seed([twoDocuments()]);
     await night(always());
@@ -186,6 +197,8 @@ describe("the item stays open", () => {
     ["an answer is no word of the list", (_, call) => (call === 1 ? "both_hold" : "both"), 2],
     ["the first call fails", (_, call) => (call === 1 ? new FlashCallError("auth", "refused") : "both_hold"), 1],
     ["the second call fails", (_, call) => (call === 1 ? "both_hold" : new FlashCallError("auth", "refused")), 2],
+    ["the first call comes back empty", (_, call) => (call === 1 ? new FlashCallError("bad_response", "empty") : "both_hold"), 1],
+    ["the second call comes back empty, though a third would agree", (_, call) => (call === 2 ? new FlashCallError("bad_response", "empty") : "both_hold"), 2],
     ["the allowance is spent", () => new FlashCallError("allowance", "spent", 429, null, { kind: "weekly", resetAt: null, message: "weekly allowance spent" }), 1],
   ];
   it.each(cases)("when %s", async (_, answer, made) => {
@@ -197,6 +210,25 @@ describe("the item stays open", () => {
     expect(item(x)).toMatchObject({ status: "open", resolution: null });
     expect(summary.settled).toMatchObject({ settled: 0, open: 1, byReason: {} });
     expect(await files()).toEqual(before);
+  });
+
+  it("unasked when both sides read the same: one question is no two answers", async () => {
+    const same = side("The river depot opens early.", "River depot", "opens early");
+    const [x] = await seed([{ a: same, b: same }]);
+    const calls: Asked[][] = [];
+    await night(always(calls));
+    expect(calls).toEqual([]);
+    expect(status(x)).toBe("open");
+  });
+
+  it("tonight after an empty answer, and a later night asks again", async () => {
+    const [x] = await seed([twoDocuments()]);
+    await night(stub((_, call) => (call === 2 ? new FlashCallError("bad_response", "empty") : "both_hold")));
+    expect(status(x)).toBe("open");
+    const calls: Asked[][] = [];
+    await night(always(calls));
+    expect(calls).toHaveLength(1);
+    expect(status(x)).toBe("resolved");
   });
 
   it("and a refusal is remembered, while a call that failed is asked again: only what is missing", async () => {
@@ -222,6 +254,9 @@ describe("never sent to the model", () => {
     ["the same invoice number with other spacing", invoice("INV-2026-000417", "INV 2026 000417")],
     ["the same invoice number with other dashes and no letters", invoice("INV-2026-000417", "2026–000417")],
     ["a short invoice number", invoice("no. 417", "№ 0000000417")],
+    ["a number with a space for its dash", invoice("AB-417", "AB 417")],
+    ["a number with a spaced dash", invoice("AB-417", "AB - 417")],
+    ["a two-digit number written three ways", invoice("SO12", "SO 12")],
     ["the number in one title and the other's source words", { a: { ...plain.a, title: "Invoice 417 overview" }, b: { ...plain.b, quote: `Order for floor 0, invoice No.417: ${plain.b.quote}` } }],
     ["a claim a person verified", { ...plain, a: { ...plain.a, claim: { status: "verified", verified: stamp } } }],
     ["a page a person verified", { ...plain, b: { ...plain.b, page: { verified: stamp } } }],
@@ -255,25 +290,60 @@ describe("never sent to the model", () => {
     expect(sidesOf({ ...plain, a: { ...plain.a, claim: { status: "contested" } } })).toBeNull();
   });
 
-  it("one sentence with two values is asked about once a side names a document or a day of its own", () => {
-    const rent = (title: string, titleB: string, since = ["", ""]) => sidesOf({ a: side(`The monthly total is 660 EUR${since[0]}.`, title), b: side(`The monthly total is 620 EUR${since[1]}.`, titleB) });
-    expect(rent("Peach overview", "Peach notes")).toBeNull();
-    // An old value and a new one of one thing are no two things.
-    expect(rent("Peach overview", "Peach notes", [" since 2024", " since 1 May 2026"])).toBeNull();
-    expect(rent("Peach overview", "Peach notes", ["", " since 2026"])).toBeNull();
-    const paid = (sum: string, title: string) => side(`Peach got the payment ${sum} EUR.`, title);
-    expect(sidesOf({ a: paid("660", "Peach overview"), b: paid("620", "Peach notes") })).toBeNull();
-    expect(rent("Peach order 4411", "Peach order 4412")).not.toBeNull();
-    expect(rent("Peach on 3 April 2026", "Peach on 4 April 2026")).not.toBeNull();
-    expect(rent("Peach overview", "Peach notes", [" as of 3 April 2026", " as of 4 April 2026"])).not.toBeNull();
-    const day = (title: string, titleB: string) => sidesOf({ a: side("The parcel was delivered on 5 May 2026.", title), b: side("The parcel was delivered on 7 May 2026.", titleB) });
-    expect(day("Peach overview", "Peach notes")).toBeNull();
-    expect(day("Parcel 4411", "Parcel 4412")).not.toBeNull();
+  const day = (d: string) => ({ source: `docs/count ${d}.pdf` });
+  const values: Array<[asked: boolean, a: string, b: string, a?: Partial<SetSide>, b?: Partial<SetSide>]> = [
+    [false, "The lamp draws about 15 watts.", "The lamp draws just 20W."],
+    [false, "The lamp costs 749 EUR one-time.", "The lamp is pitched as 399 EUR one-time."],
+    [false, "The shop launched on 9 February 2026 and had 117 orders.", "The shop went live on 8 Feb 2026."],
+    [false, "The refund rate is treated as 14%.", "The refund rate was 9.7%."],
+    [false, "The rent is 660 EUR since 2024.", "The rent is 620 EUR since 1 May 2026."],
+    [false, "Peach got the payment 660 EUR.", "Peach got the payment 620 EUR."],
+    // One side alone says whose it is, or both say the same day.
+    [false, "The dashboard shows 344 orders.", "The dashboard shows 182 orders.", day("2026-09-26")],
+    [false, "The dashboard shows 344 orders.", "The dashboard shows 182 orders.", day("2026-09-26"), day("2026-09-26")],
+    [false, "Invoice 417 is 300 EUR.", "The repair is 200 EUR."],
+    // A day the fact itself gives is its value.
+    [false, "The shop opened on 9 February 2026.", "The shop opened on 8 February 2026.", { claim: { valid_from: "2026-02-09" } }, { claim: { valid_from: "2026-02-08" } }],
+    [false, "The invite is https://x.example/a", "The current invite is x.example/b"],
+    [false, "The invite is https://x.example/a", "The current invite is x.example/b", day("2026-04-03")],
+    [false, "The invite of order 4411 is https://x.example/a", "The invite of order 4412 is x.example/b"],
+    [false, "Director is Dana.", "Director is Lee."],
+    [false, "The manager is Dana.", "The manager is Lee."],
+    [true, "Invoice 417 is 300 EUR.", "Invoice 418 is 200 EUR."],
+    [true, "Invoice 417 is 300 EUR.", "The dashboard shows 182 orders.", {}, day("2026-06-04")],
+    [true, "The dashboard shows 344 orders.", "The dashboard shows 182 orders.", day("2026-09-26"), day("2026-06-04")],
+    [true, "Invoice 417 is 300 EUR.", "The dashboard shows 182 orders.", day("2026-06-04"), day("2026-06-04")],
+    [true, "The invite is https://x.example/a", "The current invite is x.example/b", day("2026-04-03"), day("2026-05-04")],
+    [true, "The invite is https://x.example/a", "Guests join at www.x.example/a/ by phone."],
+    [true, "Globex sells paint in Varna.", "The river depot opens early."],
+    [true, "The river depot opens early.", "The river depot has a new roof made of green glass."],
+  ];
+  it("two different values, unless each side has a source day or a document of its own", () => {
+    const wrong = values.filter(([asked, a, b, x, y]) => (sidesOf({ a: side(a, "Peach overview", a, x), b: side(b, "Peach notes", b, y) }) !== null) !== asked);
+    expect(wrong).toEqual([]);
+    expect(sidesOf({ a: side("The total is 660 EUR.", "Peach order 4411"), b: side("The total is 620 EUR.", "Peach order 4412") })).not.toBeNull();
+  });
+
+  it.each([
+    ...values.filter(([asked]) => !asked).slice(0, 4),
+    ...values.filter(([asked]) => asked).slice(0, 3),
+    values.at(-1)!,
+  ])("asked: %s, for \"%s\" and \"%s\"", async (asked, a, b, x, y) => {
+    const [z] = await seed([{ a: side(a, "Peach overview", a, x), b: side(b, "Peach notes", b, y) }]);
+    const calls: Asked[][] = [];
+    await night(always(calls));
+    expect(calls).toHaveLength(asked ? 2 : 0);
+    expect(status(z)).toBe(asked ? "resolved" : "open");
   });
 });
 
 describe("one document's number, however it is written", () => {
   const shared: Array<[string, string]> = [
+    ["AB-417", "AB 417"], ["AB-417 is 300 EUR", "AB - 417 is 200 EUR"], ["Invoice AB-417 is 100 EUR", "Invoice AB 417 is 200 EUR"], ["Invoice AB-417", "AB 417 paid"], ["ACME-0417 total 5 EUR", "Acme 0417 total 6 EUR"],
+    ["Order SO12", "SO 12 shipped"], ["SO-12", "SO12"], ["RMA-88 closed", "RMA 88 open"], ["фактура № 417", "ф-ра 417"], ["invoice 417 EUR 300", "invoice 417"], ["invoice number is 12", "Invoice 12"], ["order 4/2026", "Order 04/2026"],
+    ["invoice 417, VAT BG 123 456 789", "Invoice no. 417, VAT BG123456789"], ["VAT BG 123 456 789 000417", "ref. 000417"],
+    // In doubt they are one: a count, a year's number, an airline's prefix.
+    ["The order holds 120 boxes", "The receipt lists 120 boxes"], ["invoice 2026-0012", "invoice 2025-0012"], ["AWB 123-45678901", "AWB 123-45678902"],
     ["invoice 417", "Invoice No. 417"], ["invoice 417", "INV-417"], ["Invoice #417", "фактура № 0000000417"], ["Фактурата 1042", "invoice 1042"],
     ["order 12", "Order no 12"], ["orders 12 and 13", "order 13"], ["invoices 417, 418 and 419", "invoice 418"], ["поръчка 88", "Order 88"],
     ["INV-2026-0012", "INV 2026 0012"], ["INV-2026-0012", "INV_2026/0012"], ["INV‑2026‑0012", "INV – 2026 – 0012"], ["INV-2026-0012", "invoice 20260012"],
@@ -284,9 +354,11 @@ describe("one document's number, however it is written", () => {
     ["VAT invoice-417", "Tax invoice 417"], ["faktura 1042", "invoice 1042"], ["The invoice number is 417", "invoice 417"], ["Номерът на фактурата е 417", "фактура с номер 417"], ["The number of the invoice is 417", "INV 417"],
   ];
   const apart: Array<[string, string]> = [
-    ["invoice 417", "invoice 418"], ["INV-2026-0012", "INV-2026-0013"], ["invoice 2026-0012", "invoice 2025-0012"], ["AWB 123-45678901", "AWB 123-45678902"],
+    ["invoice 417", "invoice 418"], ["INV-2026-0012", "INV-2026-0013"], ["AB-417", "AB-418"], ["AB 417", "AB - 418"], ["in May 2026 5 pcs", "in June 2026 5 pcs"], ["invoice 417 for 12 lamps", "invoice 418 for 12 lamps"],
     ["Acme OOD, VAT BG123456789, invoice 417", "Acme OOD, VAT BG123456789, invoice 418"], ["ЕИК 123456789, фактура 417", "EIK: 123456789, invoice 418"], ["VAT No. BG 123 456 789, order 7", "BG123456789, order 8"],
-    ["The order holds 120 boxes", "The receipt lists 120 boxes"], ["paid 12500.00 EUR", "sold for 12500.00 EUR"], ["signed on 2026-05-01", "sent on 01.05.2026"], ["Orders 2026", "Invoices 2026"], ["order 4 June 2026", "order 4 July 2026"],
+    ["invoice 417, VAT BG 123 456 789", "invoice 418, VAT BG 123 456 789"], ["invoice 417, EIK 123 456 789", "invoice 418, EIK 123 456 789"], ["invoice 417, VAT BG-123-456-789", "invoice 418 (BG123456789)"],
+    ["invoice 417, IBAN BG80 BNBG 9661 1020 3456 78", "invoice 418, IBAN BG80BNBG96611020345678"], ["order 7, VAT FR 40 303 265 045", "order 8, VAT FR40303265045"],
+    ["paid 12500.00 EUR", "sold for 12500.00 EUR"], ["signed on 2026-05-01", "sent on 01.05.2026"], ["Orders 2026", "Invoices 2026"], ["order 4 June 2026", "order 4 July 2026"],
   ];
   it("is one number for code, and a company's own number is none", () => {
     const both = (list: typeof shared) => list.flatMap(([a, b]) => [[a, b], [b, a]]);
