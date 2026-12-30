@@ -66,7 +66,7 @@ vi.mock("child_process", async (importOriginal) => {
 import { POST } from "@/app/setup-api/hermes/chat/route";
 import { createSessionCookie } from "@/lib/auth";
 import { DESKTOP_OWN_TURN } from "@/lib/chat-scope";
-import { deletePage, fileYes, MORNING, setOutbound, twoOpenQuestions, TWO_DAYS_LATER } from "../helpers/prime-radiant-person-story";
+import { deletePage, fileAsSaid, fileYes, MORNING, pageSays, rewordSide, setOutbound, twoOpenQuestions, TWO_DAYS_LATER } from "../helpers/prime-radiant-person-story";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
@@ -158,6 +158,42 @@ describe("what the assistant could not settle, on Hermes", () => {
     expect(bobs).toContain(`"${lamp}", action pick, candidate 2, confirm true`);
     expect((await fileYes(lamp, 2)).item).toMatchObject({ status: "resolved", resolution: { by: "owner", via: "assistant" } });
     expect(await turn()).toBeUndefined();
+    expect(await turn({ who: "bob" })).toBeUndefined();
+  });
+
+  it("is asked about the side that still stands once the other was reworded, with a yes that leaves the new words alone, and is not taken back on later turns", async () => {
+    const { lamp } = await twoOpenQuestions("maria", "Bob");
+    setOutbound(true);
+    await rewordSide("lamp", false, "maria", "The lamp opens with one key.");
+    expect(await turn()).toBeUndefined();
+    // Its first turn fails; the next one asks the same.
+    hermes.run = async () => { throw new Error("429 the model is busy"); };
+    const bobs = [await turn({ who: "bob" })];
+    hermes.run = null;
+    bobs.push(await turn({ who: "bob" }));
+    for (const told of bobs) {
+      expect(told).toContain("Stimmt das noch? „The lamp needs three keys.“ (Notes on the lamp)");
+      expect(told).toContain('"answers":[{"number":2,"text":"The lamp needs three keys."}]');
+      expect(told).toContain(`- Yes: prime_radiant_claim_verify with id "acme-sales/lamp/b", page "concepts/lamp-notes.md", confirm true, then prime_radiant_review_resolve with id "${lamp}", action dismiss, confirm true.`);
+      expect(told).not.toMatch(/two keys|one key|action pick|own_answer/);
+    }
+    // The note is in the conversation still, and nothing says it is void.
+    expect(await turn({ who: "bob" })).toBeUndefined();
+    expect(await fileAsSaid(bobs[1], "Yes")).toEqual(["claim_verify", "action dismiss"]);
+    expect(pageSays("lamp")).toContain("The lamp opens with one key.");
+    expect(pageSays("lamp")).not.toContain("status: verified");
+    expect(pageSays("lamp-notes")).toContain("status: verified");
+    for (const who of ["maria", "bob"] as const) expect(await turn({ who })).toBeUndefined();
+  });
+
+  it("is withdrawn when the other side was reworded after it was asked: its yes was to be a pick", async () => {
+    const { lamp } = await twoOpenQuestions("maria", "Bob");
+    setOutbound(true);
+    expect(await turn()).toContain(`"${lamp}", action pick, candidate 1, confirm true`);
+    await rewordSide("lamp", true, "Bob", "The lamp opens with one key.");
+    const later = await turn();
+    expect(later).toContain(`(review item ${lamp}). The wiki has changed since`);
+    expect(later).not.toMatch(/claim_verify|action (?:pick|dismiss)|confirm true/);
     expect(await turn({ who: "bob" })).toBeUndefined();
   });
 

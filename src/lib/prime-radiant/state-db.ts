@@ -301,6 +301,16 @@ CREATE TABLE IF NOT EXISTS page_facts (
 `;
 
 /**
+ * v12: how the chat was told to file a yes to a person's question
+ * (question-owner.ts `Filing`): `pick`, or `verify` for one given after another
+ * side was reworded. Null in a row about a page, and in one from before this,
+ * which was a `pick`.
+ */
+const SCHEMA_V12 = `
+ALTER TABLE person_questions ADD COLUMN filing TEXT;
+`;
+
+/**
  * Run `fn` in one transaction. A failed ROLLBACK (SQLite may already have
  * ended the transaction after an I/O or disk-full error) is logged and never
  * replaces the error that caused it.
@@ -342,6 +352,7 @@ export function openStateDb(vault: string): DatabaseSync {
       [9, SCHEMA_V9],
       [10, SCHEMA_V10],
       [11, SCHEMA_V11],
+      [12, SCHEMA_V12],
     ];
     for (const [target, sql] of steps) {
       if (version >= target) continue;

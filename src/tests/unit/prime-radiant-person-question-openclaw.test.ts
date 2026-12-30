@@ -19,7 +19,7 @@ const box = vi.hoisted(() => {
 import plugin from "../../../scripts/openclaw-plugins/clawbox-prime-radiant-question/index.mjs";
 import { POST } from "@/app/setup-api/prime-radiant/person-question/route";
 import { openclawUserMainKey } from "@/lib/chat-scope";
-import { deletePage, fileYes, MORNING, setOutbound, twoOpenQuestions, TWO_DAYS_LATER } from "../helpers/prime-radiant-person-story";
+import { deletePage, fileAsSaid, fileYes, MORNING, pageSays, rewordSide, setOutbound, twoOpenQuestions, TWO_DAYS_LATER } from "../helpers/prime-radiant-person-story";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
@@ -110,6 +110,41 @@ describe("what the assistant could not settle, on OpenClaw", () => {
     expect(bobs).toContain(`"${items.lamp}", action pick, candidate 2, confirm true`);
     expect((await fileYes(items.lamp, 2)).item).toMatchObject({ status: "resolved", resolution: { by: "owner", via: "assistant" } });
     for (const chat of [MAIN, BOB]) expect(await turn(chat)).toBeUndefined();
+  });
+
+  it("is asked about the side that still stands once the other was reworded, with a yes that leaves the new words alone, on every later turn", async () => {
+    items = await twoOpenQuestions("maria", "Bob");
+    setOutbound(true);
+    await rewordSide("lamp", false, "maria", "The lamp opens with one key.");
+    expect(await turn(MAIN)).toBeUndefined();
+    const yes = `- Yes: prime_radiant_claim_verify with id "acme-sales/lamp/b", page "concepts/lamp-notes.md", confirm true, then prime_radiant_review_resolve with id "${items.lamp}", action dismiss, confirm true.`;
+    // Its first turn fails; the next one asks the same, and the one after knows it is open still.
+    const bobs = [await turn(BOB, { end: { messages: [{ role: "assistant", stopReason: "error", content: [] }] } }), await turn(BOB)];
+    for (const told of bobs) {
+      expect(told).toContain("Stimmt das noch? „The lamp needs three keys.“ (Notes on the lamp)");
+      expect(told).toContain('"answers":[{"number":2,"text":"The lamp needs three keys."}]');
+      expect(told).toContain(yes);
+      expect(told).not.toMatch(/two keys|one key|action pick|own_answer/);
+    }
+    const later = await turn(BOB);
+    expect(later).toMatch(/^## The question you asked earlier/);
+    expect(later).toContain(yes);
+    expect(await fileAsSaid(later, "Yes")).toEqual(["claim_verify", "action dismiss"]);
+    expect(pageSays("lamp")).toContain("The lamp opens with one key.");
+    expect(pageSays("lamp")).not.toContain("status: verified");
+    expect(pageSays("lamp-notes")).toContain("status: verified");
+    for (const chat of [MAIN, BOB]) expect(await turn(chat)).toBeUndefined();
+  });
+
+  it("is withdrawn when the other side was reworded after it was asked: its yes was to be a pick", async () => {
+    items = await twoOpenQuestions("maria", "Bob");
+    setOutbound(true);
+    expect(await turn(MAIN)).toContain(`"${items.lamp}", action pick, candidate 1, confirm true`);
+    await rewordSide("lamp", true, "Bob", "The lamp opens with one key.");
+    const later = await turn(MAIN);
+    expect(later).toContain(`(review item ${items.lamp}). The wiki has changed since`);
+    expect(later).not.toMatch(/claim_verify|action (?:pick|dismiss)|confirm true/);
+    expect(await turn(BOB)).toBeUndefined();
   });
 
   it("is not lost with a turn whose model failed: the box's own re-send of the message asks it", async () => {
