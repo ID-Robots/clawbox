@@ -63,6 +63,26 @@ describe("the four of one chat", () => {
     vi.stubGlobal("window", { get localStorage(): Storage { throw new Error("off"); } });
     expect(suggestionsFor("b", owner)).toHaveLength(4);
   });
+
+  it("do not repeat in a browser that refuses to store them, until it stores again", () => {
+    const full = { getItem: (k: string) => kept.get(k) ?? null, setItem: () => { throw new Error("QuotaExceededError"); } };
+    vi.stubGlobal("window", { localStorage: full });
+    const who = { user: "full", owner: true, hermes: false };
+    const seen: string[] = [];
+    const next = () => { seen.push(...ids(suggestionsFor("a", who))); endSuggestions("a"); };
+    for (let chat = 0; chat < 4; chat++) next();
+    vi.stubGlobal("window", { localStorage: { ...full, setItem: (k: string, v: string) => { kept.set(k, v); } } });
+    next();
+    expect(new Set(seen).size).toBe(20);
+    expect(JSON.parse(kept.get("clawbox-chat-suggestions-shown:user:full")!).sort()).toEqual([...seen].sort());
+  });
+
+  it("leave the marks of what is not on offer now", () => {
+    const key = "clawbox-chat-suggestions-shown:user:both";
+    kept.set(key, JSON.stringify(["installApps", "mail"]));
+    suggestionsFor("a", { user: "both", owner: true, hermes: true });
+    expect(JSON.parse(kept.get(key)!)).toEqual(expect.arrayContaining(["installApps", "mail"]));
+  });
 });
 
 describe("a suggestion that cannot go out", () => {

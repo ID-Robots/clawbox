@@ -2532,6 +2532,12 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // A press on an idea of the empty chat: a message of its own, as a suggested
   // reply is. The words and files in the composer stay there (TASK-4116).
   const sendSuggestion = (text: string, keyboard: boolean) => {
+    // Over an open question it takes the way of a message handed over: the question back first, then this.
+    if (openQuestion && !openQuestion.busy && !withdrawing && !input.trim()) {
+      handoffPendingRef.current = true
+      setInput(text)
+      return
+    }
     if (sending || openQuestion || withdrawing) {
       setInput(prev => draftWithSuggestion(prev, text))
       inputRef.current?.focus()
@@ -2697,9 +2703,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           <ChatEmptyState
             hermes={harnessId === 'hermes'}
             chat={MAIN_CHAT_ORIGIN}
-            user={chatUser}
-            owner={chatUser === null}
-            onSuggest={sendSuggestion}
+            user={chatUser ?? (viewer && !viewer.isOwner ? viewer.username : null)}
+            owner={viewer?.isOwner === true && chatUser === null}
+            onSuggest={viewer === undefined ? undefined : sendSuggestion}
           >
             {offerAllowed && !clawboxLogin.loading && !clawboxLogin.loggedIn && !welcomeDismissed && (
               <div className="chat-notice" style={{ maxWidth: 460, marginTop: 6, textAlign: 'left' }}>

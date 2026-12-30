@@ -85,13 +85,16 @@ export function ChatEmptyState({ chat, user, hermes, owner, onSuggest, children 
   /** Whose chat it is; null is the owner's. */
   user: string | null
   hermes: boolean
+  /** The box said the owner is signed in; anything less gets what everyone may ask. */
   owner: boolean
+  /** None while it is not known who is signed in: nothing is offered. */
   onSuggest?: (text: string, keyboard: boolean) => void
   children?: React.ReactNode
 }) {
   const { t } = useT()
   const tr = useTr()
-  const offered = useMemo(() => suggestionsFor(chat, { user, owner, hermes }), [chat, user, owner, hermes])
+  const offers = onSuggest !== undefined
+  const offered = useMemo(() => (offers ? suggestionsFor(chat, { user, owner, hermes }) : []), [offers, chat, user, owner, hermes])
   return (
     <div className="chat-state">
       <img src={hermes ? '/hermes-agent.png' : '/clawbox-crab.png'} alt="" style={{ width: 52, height: 52, objectFit: 'contain' }} />

@@ -76,6 +76,9 @@ export function pickSuggestions(
 /** What each empty chat of this page shows, so a reconnect or a look at another tab does not change it. */
 const held = new Map<string, { who: string; picked: ChatSuggestion[] }>();
 
+/** What was shown, per user, while the browser refuses to store it: then for this page alone. */
+const unstored = new Map<string, string[]>();
+
 /** The four of the empty conversation `chat`; what was shown is kept in this browser, per user. */
 export function suggestionsFor(chat: string, { user, owner, hermes }: { user: string | null; owner: boolean; hermes: boolean }): ChatSuggestion[] {
   const who = JSON.stringify([user, owner, hermes]);
@@ -83,13 +86,21 @@ export function suggestionsFor(chat: string, { user, owner, hermes }: { user: st
   if (now?.who === who) return now.picked;
   // The owner's key is the bare one, as for the chat's tabs (tabsStorageKeyFor).
   const storageKey = user ? `${SHOWN_STORAGE_KEY}:user:${user}` : SHOWN_STORAGE_KEY;
-  let shown: string[] = [];
+  let shown = unstored.get(storageKey) ?? [];
+  if (!unstored.has(storageKey)) {
+    try {
+      const stored: unknown = JSON.parse(window.localStorage.getItem(storageKey) ?? "[]");
+      if (Array.isArray(stored)) shown = stored.filter((id) => typeof id === "string");
+    } catch { /* private mode, or not ours: start over */ }
+  }
+  const may = (s: ChatSuggestion) => (owner || !s.owner) && !(hermes && s.openclaw);
+  const next = pickSuggestions(CHAT_SUGGESTIONS.filter(may), shown);
+  // What is not on offer now (the other runtime's) keeps its mark for when it is.
+  const keep = [...CHAT_SUGGESTIONS.filter((s) => !may(s) && shown.includes(s.id)).map((s) => s.id), ...next.shown];
   try {
-    const stored: unknown = JSON.parse(window.localStorage.getItem(storageKey) ?? "[]");
-    if (Array.isArray(stored)) shown = stored.filter((id) => typeof id === "string");
-  } catch { /* private mode, or not ours: start over */ }
-  const next = pickSuggestions(CHAT_SUGGESTIONS.filter((s) => (owner || !s.owner) && !(hermes && s.openclaw)), shown);
-  try { window.localStorage.setItem(storageKey, JSON.stringify(next.shown)); } catch { /* this page only */ }
+    window.localStorage.setItem(storageKey, JSON.stringify(keep));
+    unstored.delete(storageKey);
+  } catch { unstored.set(storageKey, keep); }
   held.set(chat, { who, picked: next.picked });
   return next.picked;
 }
