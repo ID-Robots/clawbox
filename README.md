@@ -132,7 +132,7 @@ sudo bash install-x64.sh --preflight   # only checks the machine, changes nothin
 sudo bash install-x64.sh
 ```
 
-Then open **`http://localhost:3005`** on that machine. To update, run the last command again. If you set any of the variables below, set them again: the installer does not remember them.
+Then open **`http://localhost:3005`** on that machine. To update a PC, run the last command again, with the same variables if you set any of those below: the installer does not remember them. On a DGX Spark, update in **Settings → Updates**, which only offers versions tested on that hardware.
 
 <details>
 <summary>Other ports, and machines that already run something</summary>
