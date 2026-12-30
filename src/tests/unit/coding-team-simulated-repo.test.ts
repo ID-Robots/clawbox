@@ -130,7 +130,7 @@ const testScriptSays = () => execFileSync("sh", [path.join(repo, "test.sh")], { 
  * `ownBranchFrom` when given) before it writes, and `backAfter` checks its
  * given branch out again once it has committed there.
  */
-type Outcome = Partial<{ status: string; summary: string; error: string; writes: Record<string, string>; permissionDenials: number; deniedActions: string[]; when: () => boolean; ownBranch: string; ownBranchFrom: string; backAfter: boolean }>;
+type Outcome = Partial<{ status: string; summary: string; error: string; commitError: string; writes: Record<string, string>; permissionDenials: number; deniedActions: string[]; when: () => boolean; ownBranch: string; ownBranchFrom: string; backAfter: boolean }>;
 let script: Record<string, Outcome>;
 let runs: Map<string, Record<string, unknown>>;
 let starts: Array<Record<string, unknown> & { key: string }>;
@@ -577,5 +577,86 @@ describe("D5: a worker that commits on a branch of its own", () => {
     expect(done.error ?? null).toBeNull();
     expect(done.tasks.map((t) => [t.task_id, t.status, t.attempts, t.review?.verdict])).toEqual([["t1", "complete", 1, "accepted"], ["t2", "complete", 2, "accepted"]]);
     expect(fs.readFileSync(path.join(repo, "src", "keyboard.js"), "utf8")).toBe("export const up = 1;\n");
+  });
+});
+
+describe("a team picked back up after a restart, and its worker's uncommitted work (TASK-4067)", () => {
+  /** What a restart leaves mid-task: t1's worker (run-00000001) out in a real worktree, `draft.js` written there and not committed. */
+  async function workerOut(opts: { committed?: boolean; locked?: boolean }) {
+    const { createBoard, postTask, saveBoard } = await import("@/lib/coding-team-board");
+    const { addWorkerWorktree, ensureTeamBranch } = await import("@/lib/coding-team-worktree");
+    const board = createBoard({ goal: "Fix the keyboard", projectId: null, directory: repo, source: "agent" }, { kind: "owner" });
+    const t1 = postTask(board, { kind: "planner" }, { task_description: "Write draft.js", files_hint: ["draft.js"] });
+    const home = await ensureTeamBranch(repo, board.id, () => null);
+    const made = await addWorkerWorktree(repo, board.id, "t1", 1);
+    if (!home.ok || !made.ok) throw new Error("the fixture's worktree could not be made");
+    const run = fakeRun({ task: "Write draft.js", directory: made.path, source: "agent", team: { id: board.id, role: "worker", taskId: "t1" } });
+    Object.assign(board, { status: "working", branch: home.branch, base: home.base });
+    Object.assign(t1, { worktree: made.path, branch: made.branch, attempts: 1, assigned_to: run.id, status: "in_progress" });
+    board.runs.push({ id: String(run.id), role: "worker", taskId: "t1" });
+    saveBoard(board);
+    fs.writeFileSync(path.join(made.path, "draft.js"), "export const draft = 1;\n");
+    if (opts.committed) {
+      git(made.path, "add", "-A");
+      git(made.path, "commit", "-q", "-m", "Coding agent: draft");
+    }
+    // Git's own refusal: every commit in this worktree fails while its lock is there.
+    if (opts.locked) fs.writeFileSync(path.resolve(made.path, git(made.path, "rev-parse", "--git-path", "index.lock")), "");
+    return { id: board.id, worktree: made.path, branch: made.branch };
+  }
+  async function pickUp(id: string): Promise<void> {
+    expect(team.claimOrphanedTeams()).toEqual([id]);
+    expect(await team.resumeOrphanedTeams()).toBe(1);
+  }
+  const keptAlerts = (board: { log: Array<{ type: string; message: string }> }, folder: string) =>
+    board.log.filter((e) => e.type === "alert" && e.message.includes(`its worktree is kept at ${folder}: `) && /index\.lock/.test(e.message));
+  const onBranch = (branch: string) => git(repo, "ls-tree", "--name-only", branch).split("\n");
+
+  it.each([
+    ["finished, its commit failed", { status: "completed", summary: "draft written", commitError: "fatal: Unable to create index.lock" }, "done"],
+    ["failed", { status: "failed", error: "Stopped at the cost ceiling" }, "failed"],
+  ] as const)("keeps the folder and its files at the end of the task when they cannot be committed, and names it in an alert: a worker that %s", async (_what, ended, teamEnds) => {
+    const out = await workerOut({ locked: true });
+    script = { "t1#1": { ...ended }, "t1#2": { summary: "draft written again", writes: { "draft.js": "export const draft = 2;\n" } } };
+    await pickUp(out.id);
+    const done = await finished(out.id);
+    expect(fs.readFileSync(path.join(out.worktree, "draft.js"), "utf8")).toBe("export const draft = 1;\n");
+    expect(keptAlerts(done, out.worktree)).toHaveLength(1);
+    expect(done.status).toBe(teamEnds);
+    // A failed commit is offered once more, in a folder of its own, which goes once its work is home.
+    expect(fs.existsSync(path.join(path.dirname(out.worktree), "t1-2"))).toBe(false);
+  });
+
+  it("keeps the folder and its files on Stop when they cannot be committed, and names it in an alert", async () => {
+    const out = await workerOut({ locked: true });
+    script = { "t1#1": { when: () => false } };
+    await pickUp(out.id);
+    team.stopTeam(out.id);
+    const done = await finished(out.id);
+    await vi.waitFor(() => expect(keptAlerts(team.getTeam(out.id)!, out.worktree)).toHaveLength(1), { timeout: 20_000 });
+    expect(done.status).toBe("stopped");
+    expect(fs.readFileSync(path.join(out.worktree, "draft.js"), "utf8")).toBe("export const draft = 1;\n");
+  });
+
+  it("puts what a stopped worker left uncommitted on its branch, and then removes its folder", async () => {
+    const out = await workerOut({});
+    script = { "t1#1": { when: () => false } };
+    await pickUp(out.id);
+    team.stopTeam(out.id);
+    await vi.waitFor(() => expect(fs.existsSync(out.worktree)).toBe(false), { timeout: 20_000 });
+    expect(onBranch(out.branch)).toContain("draft.js");
+    expect((await finished(out.id)).alerts).toBe(0);
+  });
+
+  it.each(["at the end of the task", "on Stop"])("still removes the folder of a worker whose work is committed: %s", async (when) => {
+    const out = await workerOut({ committed: true });
+    const stop = when === "on Stop";
+    script = { "t1#1": stop ? { when: () => false } : { summary: "draft written" } };
+    await pickUp(out.id);
+    if (stop) team.stopTeam(out.id);
+    const done = await finished(out.id);
+    await vi.waitFor(() => expect(fs.existsSync(out.worktree)).toBe(false), { timeout: 20_000 });
+    expect(onBranch(out.branch)).toContain("draft.js");
+    expect([done.status, done.alerts]).toEqual([stop ? "stopped" : "done", 0]);
   });
 });
