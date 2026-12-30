@@ -36,6 +36,21 @@ it("shows the whole message when it says more than its label, and not twice when
   expect(saysMoreThanLabel({ label: "Yes, please", send: "Yes, please." })).toBe(false);
   expect(saysMoreThanLabel({ label: "Yes, please", send: "Yes, please, and order it." })).toBe(true);
   expect(saysMoreThanLabel({ label: "Да, готово", send: "Да, готово!" })).toBe(false);
+  expect(saysMoreThanLabel({ label: "好的", send: "好的。" })).toBe(false);
+  expect(saysMoreThanLabel({ label: "yes,  PLEASE", send: "Yes, please" })).toBe(false);
+});
+
+it.each([
+  ["Set temperature to +10", "Set temperature to -10"],
+  ["Set temperature to 10", "Set temperature to -10"],
+  ["Raise it by 5", "Raise it by 5%"],
+  ["Pay $20", "Pay €20"],
+  ["Use C", "Use C#"],
+  ["Order 15 of them", "Order 1.5 of them"],
+  ["👍", "👎"],
+  ["?", "!"],
+])("shows the whole message when only a sign or a symbol tells it from its label: %s / %s", (label, send) => {
+  expect(saysMoreThanLabel({ label, send })).toBe(true);
 });
 
 describe("the answer they belong to", () => {

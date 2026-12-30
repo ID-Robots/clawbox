@@ -83,9 +83,13 @@ export function newestAnswer(messages: readonly Line[]): string | null {
   return `${messages[asked]?.text ?? ""}\u0000${answer.text}`;
 }
 
-/** Does the message say more than its label? Then the owner is shown all of it before it is theirs. */
+/**
+ * Does the message say more than its label? Then the owner is shown all of it
+ * before it is theirs. Case, spaces and how it ends say nothing; any other sign
+ * may turn the meaning round ("+10", "-10").
+ */
 export function saysMoreThanLabel({ label, send }: ReplySuggestion): boolean {
-  const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? text;
+  const words = (text: string) => text.toLowerCase().replace(/\s+/g, " ").replace(/[\s.!?…。！？]+$/, "").trim() || text;
   return words(label) !== words(send);
 }
 
