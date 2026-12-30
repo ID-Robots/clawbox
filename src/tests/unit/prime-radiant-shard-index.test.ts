@@ -289,23 +289,96 @@ describe("the rating's lift", () => {
     expect(await found()).toEqual(["acme-sales/c/f", "acme-sales/a/f", "acme-sales/b/f"]);
   });
 
-  it("never counts a second source, so two versions of one document lift a claim no more than one does", async () => {
-    const RENT = "The north office rent is 300 EUR.";
-    const at = new Date().toISOString();
-    const quoted = (path: string) => ({ kind: "source", path, note: "north office rent is 300 EUR" });
-    const page = (slug: string, title: string, sources: string[], extra = {}) => pageText({ title, sources, claims: [claim(`acme/${slug}/rent`, RENT, { updatedAt: at, evidence: sources.map(quoted) })], ...extra }, "Nothing else.\n");
+  // One fact, quoted in full. No text holds a marker word, so the stub finds them all equally close and only the lift orders them.
+  const AT = new Date().toISOString();
+  const fact = (slug: string, title: string, source: string, extra: { text?: string; page?: object; claim?: object } = {}) => {
+    const text = extra.text ?? "The north office rent is 300 EUR.";
+    return pageText({ title, sources: [source], claims: [claim(`acme/${slug}`, text, { updatedAt: AT, evidence: [{ kind: "source", path: source, note: text }], ...extra.claim })], ...extra.page }, "Nothing else.\n");
+  };
+  const SURVEY = "concepts/survey.md";
+  const PERMIT = "concepts/permit.md";
+  const survey = fact("survey", "North office", "docs/survey.pdf");
+  const permit = (page = {}, source = "mail/permit.txt") => fact("permit", "North office notes", source, { page });
+  const silent = (title: string, source: string, extra = {}) => pageText({ title, sources: [source], ...extra }, "Nothing else.\n");
+  const claimHits = async (limit = 20) => (await searchPrimeRadiant("widget", limit)).filter((h) => h.kind === "claim");
+  /** The claims with a second source, by their pages; search lifts every claim by the very rating its page shows. */
+  const seconded = async () => {
+    const found = await claimHits();
+    const shown = await Promise.all(found.map(async (h) => (await getPage(h.path))!.ratings[h.id]));
+    found.forEach((h, i) => expect(Math.abs(h.score - h.similarity - (h.verified ? VERIFIED_BOOST : RATING_BOOST * shown[i].score)), h.id).toBeLessThan(0.002));
+    return found.filter((_, i) => shown[i].reasons.includes("second")).map((h) => h.id).sort();
+  };
+  const BOTH = ["acme/permit", "acme/survey"];
+
+  it("counts a second, independent source: under a person's word, above a claim with one source", async () => {
     await commit({
-      "concepts/both.md": page("both", "North office", ["docs/survey.pdf", "mail/permit.txt"]),
-      "concepts/survey.md": page("survey", "North office notes", ["docs/survey.pdf"]),
-      "concepts/permit.md": page("permit", "North office details", ["mail/permit.txt"], { version_of: "concepts/survey.md" }),
+      [SURVEY]: survey,
+      [PERMIT]: permit(),
+      "concepts/alone.md": fact("alone", "South office", "docs/list.pdf", { text: "The south office rent is 300 EUR." }),
+      "concepts/copy.md": fact("copy", "East office", "docs/plan.pdf", { text: "The east office rent is 300 EUR." }),
+      "concepts/copy-2.md": fact("copy-2", "East office notes", "docs/plan - Copy (2).pdf", { text: "The east office rent is 300 EUR." }),
+      "concepts/person.md": fact("person", "West office", "docs/west.pdf", { text: "The west office rent is 300 EUR.", claim: { updatedAt: "2019-01-01T00:00:00.000Z", verified: VERIFIED, status: "verified" } }),
     });
     await reindexPrimeRadiantVault();
-    const db = openSqlite(vaultIndexPathFor(vaultDir()), false);
-    const stored = db.prepare("SELECT rating FROM chunks WHERE kind = 'claim'").all().map((r) => JSON.parse(String((r as { rating: unknown }).rating)) as RatingFacts);
-    db.close();
-    expect(stored).toEqual(Array.from({ length: 3 }, () => ({ source: "quoted", at, until: null, state: "current", second: false })));
-    // The page view says the same of each.
-    for (const slug of ["both", "survey", "permit"]) expect(Object.values((await getPage(`concepts/${slug}.md`))!.ratings)).toEqual([rateClaim(stored[0], new Date())]);
+    expect(await seconded()).toEqual(BOTH);
+    expect((await claimHits()).map((h) => h.id)).toEqual(["acme/person", ...BOTH, "acme/alone", "acme/copy", "acme/copy-2"]);
+    // The candidates are cut by the same lift as they are ranked by.
+    expect((await searchPrimeRadiant("widget", 3)).map((h) => h.id)).toEqual(["acme/person", ...BOTH]);
+    expect(pageIndexUnits(SURVEY, survey, new Set(["acme/survey"]))!.units.map((u) => u.rating?.second)).toEqual([undefined, true]);
+    expect(pageIndexUnits(SURVEY, survey)!.units.map((u) => u.rating?.second)).toEqual([undefined, false]);
+  });
+
+  it("gives and takes a second source as other pages come, change and go, and embeds only what changed", async () => {
+    const step = async (pages: Record<string, string | null>, embedded: number): Promise<string[]> => {
+      embed.texts = [];
+      await commit(pages);
+      await reindexPrimeRadiantPaths(Object.keys(pages));
+      expect(embed.texts).toHaveLength(embedded);
+      expect(await vaultIndexStatus()).toMatchObject({ migrationPending: false, needsFullScan: false });
+      const now = await seconded();
+      // Built anew, the index says the same.
+      const lifts = (await claimHits()).map((h) => [h.id, h.score]);
+      fs.rmSync(vaultIndexPathFor(vaultDir()));
+      _resetVaultIndexCacheForTests();
+      await reindexPrimeRadiantVault();
+      expect((await claimHits()).map((h) => [h.id, h.score])).toEqual(lifts);
+      return now;
+    };
+    expect(await step({ [SURVEY]: survey }, 2)).toEqual([]);
+    expect(await step({ [PERMIT]: permit() }, 2)).toEqual(BOTH);
+    // A page that does not say the fact ties the two files: a revision with the one file of a page with the other.
+    expect(await step({ "concepts/plan.md": silent("Plan", "mail/permit.txt", { version_of: SURVEY }) }, 1)).toEqual([]);
+    expect(await step({ "concepts/plan.md": null }, 0)).toEqual(BOTH);
+    // The page itself becomes a version of the other: nothing that is embedded moved.
+    expect(await step({ [PERMIT]: permit({ version_of: SURVEY }) }, 0)).toEqual([]);
+    expect(await step({ [PERMIT]: permit() }, 0)).toEqual(BOTH);
+    expect(await step({ [PERMIT]: permit({}, "docs/survey version 002.pdf") }, 0)).toEqual([]);
+    expect(await step({ [PERMIT]: null, "concepts/letter.md": fact("letter", "North office details", "mail/letter.txt") }, 2)).toEqual(["acme/letter", "acme/survey"]);
+    expect(await step({ "concepts/letter.md": null }, 0)).toEqual([]);
+  });
+
+  it("takes a second source away also when the embedder is down", async () => {
+    await commit({ [SURVEY]: survey, [PERMIT]: permit() });
+    await reindexPrimeRadiantVault();
+    expect(await seconded()).toEqual(BOTH);
+    await commit({ "concepts/plan.md": silent("Plan", "mail/permit.txt", { version_of: SURVEY }) });
+    embed.fail = true;
+    await expect(reindexPrimeRadiantPaths(["concepts/plan.md"])).rejects.toThrow("502");
+    embed.fail = false;
+    expect(await seconded()).toEqual([]);
+  });
+
+  it("asks `main` for the second source, never a file that is ahead of it", async () => {
+    const write = (rel: string, text: string) => fs.writeFileSync(path.join(vaultDir(), rel), text);
+    const stored = async () => (await claimHits()).map((h) => [h.id, h.score > h.similarity + RATING_BOOST * 0.9]);
+    await commit({ [SURVEY]: survey });
+    write(PERMIT, permit());
+    await reindexPrimeRadiantVault();
+    expect(await stored()).toEqual([["acme/survey", false]]);
+    await commit({ [PERMIT]: permit() });
+    write(PERMIT, permit({ version_of: SURVEY }));
+    await reindexPrimeRadiantPaths([PERMIT]);
+    expect(await stored()).toEqual(BOTH.map((id) => [id, true]));
   });
 
   it("an index from before ratings answers as it is, and gets them at the next run without a new vector", async () => {
