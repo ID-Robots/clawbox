@@ -29,7 +29,7 @@ import CodingProjectDeleteDialog from "./CodingProjectDeleteDialog";
 import CodingTeamPage from "./CodingTeamPage";
 import { Button, Loading, Note, PageHeader, State, tabPanel, Tabs, useNarrow, type NavGroup } from "./kit";
 import { AppFrame } from "./kit/app";
-import { itemOfDecision, projectOfRun, projectOfTeam, type Work } from "./coding/groups";
+import { asksOf, projectOfRun, projectOfTeam, type Work } from "./coding/groups";
 import type { Project } from "./coding/model";
 import Now, { LAST_FEW } from "./coding/Now";
 import { Questions } from "./coding/Overview";
@@ -123,7 +123,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
       />
     ),
   } : null;
-  const asks = opened ? c.decisions.filter((d) => d.runId === opened.id || itemOfDecision(d, work)?.id === opened.id) : [];
+  const asks = opened ? asksOf(opened.id, work) : [];
   /** The first page, on either of its tabs. */
   const atFirst = at === "projects" && !fresh && !project && !opened;
   // Back on the first tab: the list where it stood, and the keyboard on the line that was pressed.

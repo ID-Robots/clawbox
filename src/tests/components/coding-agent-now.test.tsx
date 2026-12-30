@@ -218,6 +218,22 @@ describe("what goes on now", () => {
   });
 });
 
+describe("a question of what checks a run", () => {
+  it("stands on that run's line, and on the page the line opens, in its project and without one", async () => {
+    for (const about of [CHECKED, { ...CHECKED, projectId: null, directory: "/srv/elsewhere" }]) {
+      stubBox({ runs: [about, CHECKER], decisions: [{ ...DECISION, runId: CHECKER.id }] });
+      const app = render(<CodingAgentApp />);
+      await page();
+      await waitFor(() => expect(group("review").getByTestId(`coding-agent-run-row-${about.id}`)).toHaveTextContent("Waits for you"));
+      expect(items("review")).toEqual([about.id]);
+      fireEvent.click(screen.getByTestId(`coding-agent-details-${about.id}`));
+      await screen.findByTestId("coding-agent-run-page");
+      expect(screen.getByTestId("coding-decision-entry")).toHaveTextContent("Should the prices include tax?");
+      app.unmount();
+    }
+  });
+});
+
 describe("Back from what was opened there", () => {
   const scroller = () => document.querySelector<HTMLElement>(".k-main")!;
 

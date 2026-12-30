@@ -138,33 +138,43 @@ const resumesItself = (run: Run) => run.status === "paused" && run.pauseReason?.
 /** Nobody but the owner sets it going. */
 const isHeldBack = (run: Run) => run.status === "draft" || (run.status === "paused" && !resumesItself(run));
 
+/** What stands for a run: its team, the run it checks, or the run itself. Null: what it checks is on no list. */
+function lineOf(run: Run, work: Pick<Work, "runs" | "teams">, from: readonly string[] = []): Item | null {
+  const team = teamOfRun(run, work.teams), of = run.reviewOf ?? run.acceptanceOf ?? run.reviewLoopOf;
+  if (team) return { kind: "team", id: team.id, team };
+  if (!of) return { kind: "run", id: run.id, run };
+  const about = from.includes(of) ? undefined : work.runs.find((r) => r.id === of);
+  return about ? lineOf(about, work, [...from, run.id]) : null;
+}
+/** Whose line a question stands on: its team's, its run's, or that of the run which the one that asks checks. */
+function lineOfDecision(d: DecisionEntry, work: Pick<Work, "runs" | "teams">): Item | null {
+  const about = itemOfDecision(d, work);
+  return about?.kind === "run" ? lineOf(about.run, work) : about;
+}
+/** The questions that the page of a run or a team shows: its own, and every one its line stands for. */
+export const asksOf = (id: string, work: Pick<Work, "runs" | "teams" | "decisions">) => work.decisions.filter((d) => d.runId === id || lineOfDecision(d, work)?.id === id);
+
 export function groupNow(work: Work, now: number): Now {
   const { runs, teams } = work;
-  /** What stands for a run: its team, the run it checks, or the run itself. Null: what it checks is on no list. */
-  const lineOf = (run: Run, from: readonly string[] = []): Item | null => {
-    const team = teamOfRun(run, teams), of = run.reviewOf ?? run.acceptanceOf ?? run.reviewLoopOf;
-    if (team) return { kind: "team", id: team.id, team };
-    if (!of) return { kind: "run", id: run.id, run };
-    const about = from.includes(of) ? undefined : runs.find((r) => r.id === of);
-    return about ? lineOf(about, [...from, run.id]) : null;
-  };
   const out: Now = { running: { runs: [], teams: [], starts: [] }, queued: { runs: [], teams: [], starts: [] }, review: [], done: { runs: [], teams: [], starts: [] } };
   const asks = new Map<string, DecisionEntry[]>();
   for (const d of work.decisions.filter((x) => x.status === "open")) {
-    const about = itemOfDecision(d, work), line = about?.kind === "run" ? lineOf(about.run) ?? about : about;
+    const line = lineOfDecision(d, work);
     if (line) asks.set(line.id, [...(asks.get(line.id) ?? []), d]); else out.review.push({ item: null, waits: true, asks: [d] });
   }
-  // A checker at work, or one that waits for the owner, is told on the line of what it checks.
+  // A checker at work, or one that waits for the owner, is told on the line of what it checks (the box lists the two together), and has none of its own.
   const checked = new Set<string>(), stuck = new Set<string>();
-  for (const run of runs) if (isBoxOwn(run) && !isSettled(run.status)) (isHeldBack(run) ? stuck : checked).add((lineOf(run) ?? run).id);
+  for (const run of runs) {
+    const about = isBoxOwn(run) && !isSettled(run.status) && lineOf(run, work);
+    if (about) (isHeldBack(run) ? stuck : checked).add(about.id);
+  }
   const look = (item: Item, waits: boolean) => out.review.push({ item, waits, asks: asks.get(item.id) ?? [] });
   for (const run of runs) {
-    const line = lineOf(run), item: Item = { kind: "run", id: run.id, run };
-    if (line && line.id !== run.id) continue;
-    // What it checks, or its team, is off the lists: a line of its own only while it works or asks.
-    if ((!line || run.team) && isSettled(run.status) && !asks.has(run.id)) continue;
+    const item: Item = { kind: "run", id: run.id, run };
+    if (lineOf(run, work)?.id !== run.id) continue;
+    // Its team is off the list: a line of its own only while it works or asks.
+    if (run.team && isSettled(run.status) && !asks.has(run.id)) continue;
     if (asks.has(run.id) || isHeldBack(run)) look(item, true);
-    else if (!line) look(item, false);
     else if (run.status === "queued" || resumesItself(run)) out.queued.runs.push(run);
     else if (isLive(run.status)) out.running.runs.push(run);
     else if (stuck.has(run.id)) look(item, true);

@@ -55,12 +55,12 @@ export default function Now({ app, work, few }: { app: App; work: Work; /** How 
   const looked = ({ item, waits, asks }: Reviewed) => {
     const [d] = asks, look = { waits, ask: d && asked(d) };
     if (item) return item.kind === "run" ? <RunLine key={item.id} app={app} run={item.run} project brief look={look} /> : <TeamLine key={item.id} app={app} team={item.team} project brief look={look} />;
-    // Its run or its team is older than the lists: the question is all there is of it here.
-    const about = d.teamId ?? d.runId, name = called(about);
+    // Its run or its team is older than the lists, or what its checker looks at was cleared: the question is all there is of it here.
+    const about = d.teamId ?? d.runId, name = work.runs.some((r) => r.id === about) ? null : called(about);
     return (
       <Job
         key={d.id} icon="inbox" title={name || look.ask!} sub={name ? look.ask : undefined} says={projectOfDecision(d, work)?.name} status={<Tag tone="warn">{t("codingAgent.app.waitsForYou")}</Tag>} testId={`coding-now-ask-${d.id}`}
-        data={{ "data-item": about ?? d.id, "data-waits": "" }} onOpen={() => (d.teamId ? p.showTeam(d.teamId) : d.runId ? p.showRun(d.runId) : p.go("solved"))}
+        data={{ "data-item": name ? about : d.id, "data-waits": "" }} onOpen={() => (d.teamId ? p.showTeam(d.teamId) : d.runId ? p.showRun(d.runId) : p.go("solved"))}
       />
     );
   };

@@ -3246,13 +3246,21 @@ describe("runChainOpen — the runs route's chainOpen", () => {
     holdChecker(1);
     checkerAnswers(1, { c1: "pass", c2: "pass" });
     const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
-    await vi.waitFor(() => expect(lib.getRun(started.id)?.acceptance?.checkerRunId).toBeTruthy(), { timeout: 30_000, interval: 20 });
+    // However short the list asked for, it is on it from its end to its checker's answer (TASK-4111).
+    const listed = () => lib.listRuns(0).some((r) => r.id === started.id), missed: string[] = [];
+    await vi.waitFor(() => {
+      if (!listed()) missed.push(lib.getRun(started.id)!.status);
+      expect(lib.getRun(started.id)?.acceptance?.checkerRunId).toBeTruthy();
+    }, { timeout: 30_000, interval: 5 });
+    expect(missed).toEqual([]);
     expect(lib.getRun(started.id)?.status).toBe("completed");
     expect(lib.runChainOpen(started.id)).toBe(true);
+    expect(listed()).toBe(true);
     releaseChecker(1);
     const run = await settledForGood(started.id);
     expect(run.acceptance?.state).toBe("passed");
     expect(lib.runChainOpen(started.id)).toBe(false);
+    expect(listed()).toBe(false);
   });
 
   it("stays true while the checker is paused, and is false once the owner stopped it", async () => {

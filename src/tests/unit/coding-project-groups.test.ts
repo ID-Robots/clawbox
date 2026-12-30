@@ -319,10 +319,13 @@ describe("groupNow: all projects at once, each run and team in one of four", () 
     // Sent back to be fixed, it is at work again. A look at a look is the first one's too.
     expect(where({ runs: [run("run-a", { status: "running" }), run("run-b", { status: "running", acceptanceOf: "run-a" })] })).toEqual({ "run-a": "running" });
     expect(where({ runs: [run("run-a"), run("run-b", { reviewOf: "run-a" }), run("run-c", { status: "running", acceptanceOf: "run-b" })] })).toEqual({ "run-a": "review" });
-    // What it checks is off the lists: shown while it works, or nothing would say so.
-    expect(where({ runs: [run("run-b", { status: "running", reviewLoopOf: "run-old" })] })).toEqual({ "run-b": "review" });
-    expect(where({ runs: [run("run-b", { reviewLoopOf: "run-old" })] })).toEqual({});
-    expect(where({ runs: [run("run-b", { status: "running", reviewOf: "run-b" })] })).toEqual({ "run-b": "review" });
+    // What it checks was cleared, or names itself: still none.
+    for (const status of ["running", "queued", "paused", "completed"] as const) {
+      expect(where({ runs: [run("run-b", { status, reviewLoopOf: "run-old" })] }), status).toEqual({});
+      expect(where({ runs: [run("run-b", { status, reviewOf: "run-b" })] }), status).toEqual({});
+    }
+    // What such a one asks is not lost with it: the question stands for itself.
+    expect(where({ runs: [run("run-b", { status: "running", reviewOf: "run-old" })], decisions: [asked("dec-a", { runId: "run-b" })] })).toEqual({ "dec-a": "review!" });
   });
 
   it("makes a team one line, with nobody in it a line beside it", () => {

@@ -7601,16 +7601,22 @@ export async function givenSince(runId: string | null, now: readonly { name: str
 }
 
 /**
- * The newest `limit` runs, and every held one (live, paused, drafted, queued)
- * past them: any number may wait in the queue, and the runs at work are older
- * than the ones waiting behind them (TASK-4006). No limit: the whole list.
+ * The newest `limit` runs, and past them every held one (live, paused, drafted,
+ * queued) and every one that is still being checked: any number may wait in the
+ * queue, and the runs at work are older than the ones waiting behind them
+ * (TASK-4006). The queued ones are not counted, so they push nothing out. A
+ * checker never comes without the run it checks: it is told on that run's line
+ * (TASK-4111). No limit: the whole list.
  */
 export function listRuns(limit = Infinity): CodingRun[] {
-  const newest = Math.max(0, limit);
+  const list = loadRuns();
   // One queue order for the whole listing, not one per queued run cloned.
   const positions = new Map(queuedRuns().map((run, index) => [run.id, index + 1]));
-  const resumed = resumedByQueue(loadRuns());
-  return loadRuns().filter((run, index) => index < newest || isHeld(run.status) || resumed.has(run.id)).map((run) => cloneRun(run, positions));
+  const resumed = resumedByQueue(list);
+  const looked = new Set(list.map((run) => (isSettled(run.status) ? null : run.reviewOf ?? run.acceptanceOf ?? run.reviewLoopOf)));
+  let room = Math.max(0, limit);
+  return list.filter((run) => (run.status !== "queued" && room-- > 0) || isHeld(run.status) || resumed.has(run.id) || looked.has(run.id)
+    || isPrPending(run.pr) || isReviewPending(run.review) || runChainOpen(run.id)).map((run) => cloneRun(run, positions));
 }
 
 /** An older run's record off its own file, normalised like the runs file's, or null. */
