@@ -21,7 +21,8 @@ export const dynamic = "force-dynamic";
  * Every run carries `summaryLine` — the first sentence of its result, at
  * most 160 characters — beside the record, for the chat's settled card.
  * A run read by `?id=` carries `chainOpen` too: true while its settle chain
- * (review pass, acceptance checker, a fix round) is still going.
+ * (review pass, acceptance checker, a fix round) is still going. In the list
+ * it is on such a run alone.
  *
  * Beside `runs`, `starting`: the starts on their way (a run from its
  * request until its record is written) and the runs and teams the box
@@ -142,7 +143,7 @@ export async function GET(request: Request) {
     const limitRaw = Number(url.searchParams.get("limit") ?? String(DEFAULT_LIMIT));
     const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(Math.floor(limitRaw), MAX_LIMIT)) : DEFAULT_LIMIT;
     return NextResponse.json({
-      runs: listRuns(limit).map((run) => view(withDerived(slim ? slimRun(run) : run, withArtifacts, withArtifacts && !slim))),
+      runs: listRuns(limit).map((run) => ({ ...view(withDerived(slim ? slimRun(run) : run, withArtifacts, withArtifacts && !slim)), ...(runChainOpen(run.id) ? { chainOpen: true } : {}) })),
       // The starts on their way and the ones refused, beside the records and
       // never among them (src/lib/coding-run-starts.ts): what the cards draw
       // as "Starting…" — or the reason — before a record exists.

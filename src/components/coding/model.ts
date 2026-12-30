@@ -39,6 +39,8 @@ export interface Run {
   ci?: RunCiView | null;
   startedAt: number;
   completedAt: number | null;
+  /** It reads finished, and what follows of itself (its review, its checker) is still on its way. Absent: over, or an older server. */
+  chainOpen?: boolean;
   summary: string | null;
   error: string | null;
   /** Set when the run died because the DEVICE's harness could not get a model

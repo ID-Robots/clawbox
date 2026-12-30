@@ -314,6 +314,8 @@ describe("groupNow: all projects at once, each run and team in one of four", () 
       const is = where({ runs: [run("run-a"), run("run-b", { status, [of]: "run-a" })] });
       expect(is, `${of} ${status}`).toEqual({ "run-a": status === "running" || status === "queued" ? "review" : "done" });
     }
+    // Between its end and its checker's start.
+    expect(where({ runs: [run("run-a", { chainOpen: true })] })).toEqual({ "run-a": "review" });
     // Sent back to be fixed, it is at work again. A look at a look is the first one's too.
     expect(where({ runs: [run("run-a", { status: "running" }), run("run-b", { status: "running", acceptanceOf: "run-a" })] })).toEqual({ "run-a": "running" });
     expect(where({ runs: [run("run-a"), run("run-b", { reviewOf: "run-a" }), run("run-c", { status: "running", acceptanceOf: "run-b" })] })).toEqual({ "run-a": "review" });

@@ -168,7 +168,7 @@ export function groupNow(work: Work, now: number): Now {
     else if (run.status === "queued" || resumesItself(run)) out.queued.runs.push(run);
     else if (isLive(run.status)) out.running.runs.push(run);
     else if (stuck.has(run.id)) look(item, true);
-    else if (isFinishing(run.status) || checked.has(run.id) || (run.status === "completed" && (isReviewPending(run.review) || isPrPending(run.pr) || run.acceptance?.state === "checking" || run.acceptance?.state === "fixing"))) look(item, false);
+    else if (isFinishing(run.status) || checked.has(run.id) || (run.status === "completed" && (run.chainOpen || isReviewPending(run.review) || isPrPending(run.pr) || run.acceptance?.state === "checking" || run.acceptance?.state === "fixing"))) look(item, false);
     // Finished, and its work is not in the project: merging it is the owner's.
     else if (runReady(run, now) && (run.pr?.number || run.worktree?.result?.kind === "unmerged")) look(item, true);
     else out.done.runs.push(run);
