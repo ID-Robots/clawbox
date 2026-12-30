@@ -1,0 +1,21 @@
+/* The Terminal's tabs in the desktop's colours (TASK-3907). The tab in front stands on the shell's own ground, in its own ink. */
+.tt { display: flex; align-items: flex-end; flex: none; gap: 2px; height: 34px; padding: 0 4px 0 6px; user-select: none; background: var(--k-side); box-shadow: inset 0 -1px 0 var(--k-line); }
+.tt[data-away] { background: var(--k-solid); }
+.tt .tt-do { display: flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 28px; margin-bottom: 3px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--k-ink-2); cursor: pointer; }
+.tt .tt-do:hover:not(:disabled) { background: var(--k-over); color: var(--k-ink); }
+.tt .tt-do:disabled { opacity: 0.4; cursor: default; }
+.tt .tt-tab { position: relative; display: flex; align-items: center; height: 30px; border-radius: var(--k-r-in) var(--k-r-in) 0 0; color: var(--k-ink-2); }
+.tt .tt-tab:not([data-front]):hover { background: var(--k-over); color: var(--k-ink); }
+.tt .tt-tab[data-front] { box-shadow: inset 0 1px 0 var(--k-line), inset 1px 0 0 var(--k-line), inset -1px 0 0 var(--k-line); }
+.tt-line { position: absolute; inset: 0 8px auto; height: 2px; border-radius: 0 0 var(--k-r-in) var(--k-r-in); background: var(--k-ring); }
+.tt [role="tab"]:focus-visible { outline: 2px solid var(--k-ring); outline-offset: -3px; }
+.tt .tt-tab .terminal-tab-close { color: inherit; }
+.tt .tt-tab .terminal-tab-close:hover { background: color-mix(in srgb, currentColor 16%, transparent); }
+.tt .tt-ring { color: var(--k-warn); }
+/* Under a finger: a strip one can hit. */
+@media (pointer: coarse) {
+  .tt { height: 48px; }
+  .tt .tt-tab { height: 44px; }
+  .tt .tt-do { width: 44px; height: 44px; margin-bottom: 2px; }
+  .tt .tt-tab .terminal-tab-close { width: 36px; height: 44px; margin: 0; opacity: 1; }
+}

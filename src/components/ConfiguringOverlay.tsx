@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import AIProviderIcon from "./AIProviderIcon";
+import { Bar, Button, Icon, Row, Status, useInKit } from "./kit";
 import { useBackgroundTask } from "./BackgroundTaskProgress";
 
 /**
@@ -109,6 +110,28 @@ export function ConfiguringOverlay({
     const id = setInterval(() => setDots((d) => (d.length >= 3 ? "" : d + ".")), 500);
     return () => clearInterval(id);
   }, []);
+
+  const inKit = useInKit();
+  if (inKit) {
+    return (
+      <div className="k-plate" ref={overlayRef} tabIndex={-1} role="status" aria-live="polite" style={{ outline: "none" }}>
+        <Row mark={<AIProviderIcon provider={provider} size={34} />} label={<span className="k-say">{completed ? t("connected") : t("ai.settingUp", { provider: providerName })}</span>} help={completed ? detail || t("ai.configured") : detail || t("ai.configuringAssistant")}>
+          {completed && <Icon name="check_circle" />}
+        </Row>
+        <div className="k-pad">
+          <ul className="set-went">
+            {steps.map((step, i) => {
+              const state = completed || i < shownPhase ? "done" : i === shownPhase ? "active" : "pending";
+              return <li key={i} data-step-state={state}><Status tone={state === "done" ? "good" : state === "active" ? "busy" : undefined}>{step}</Status></li>;
+            })}
+          </ul>
+          {progressPercent !== null && !completed && <Bar percent={progressPercent} label={providerName} />}
+          {!completed && shownPhase >= 1 && <p className="k-small">{t(provider === "llamacpp" || provider === "ollama" ? "ai.pleaseDontCloseLocal" : "ai.pleaseDontClose")}</p>}
+          {onCancel && cancelLabel && <Button kind="quiet" onClick={onCancel}>{cancelLabel}</Button>}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div ref={overlayRef} tabIndex={-1} className="flex flex-col items-center gap-6 px-2 pt-2 pb-6 outline-none"

@@ -2,14 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import ChatApp from "@/components/ChatApp";
 import ChatPopup from "@/components/ChatPopup";
-import { DemoBox, installDemoBox } from "@/lib/chat-demo/backend";
+import { DemoBox, installDemoBox } from "@/tests/helpers/chat-box";
 import { useBoxReplySuggestions } from "@/lib/box-reply-suggestions";
 import { newestAnswer, readReplySuggestions, saysMoreThanLabel, type ReplySuggestion } from "@/lib/chat-reply-suggestions";
 import { resetHarnessCache } from "@/lib/client-harness";
 
 /**
- * Suggested replies (TASK-3847), in both real chats against the demo's
- * scripted box, which speaks the gateway's and Hermes' own shapes.
+ * Suggested replies (TASK-3847), in both real chats against a scripted
+ * box, which speaks the gateway's and Hermes' own shapes.
  */
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
@@ -60,12 +60,9 @@ let restore: (() => void)[];
 beforeEach(() => {
   kept = own.map((name) => [name, Object.getOwnPropertyDescriptor(window, name)]);
   const play = HTMLMediaElement.prototype.play;
-  const setAttribute = Element.prototype.setAttribute;
-  const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
   const media = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
   restore = [
-    () => { HTMLMediaElement.prototype.play = play; Element.prototype.setAttribute = setAttribute; },
-    () => { if (src) Object.defineProperty(HTMLImageElement.prototype, "src", src); },
+    () => { HTMLMediaElement.prototype.play = play; },
     () => { if (media) Object.defineProperty(navigator, "mediaDevices", media); else delete (navigator as unknown as Record<string, unknown>).mediaDevices; },
   ];
   resetHarnessCache();

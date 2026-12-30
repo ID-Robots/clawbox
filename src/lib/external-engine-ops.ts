@@ -11,6 +11,7 @@ import { readGatewayConfigBaseline, restartGatewayAnsweringEarly, settleConfigWr
 import { isOllamaRunning, standDownChatRuntimesForExternalEngine, startOllamaService, stopLocalAiProvider } from "@/lib/local-ai-runtime";
 import { patchHermesConfig, resolveHermesConfigValue } from "@/lib/hermes-config-yaml";
 import { applyLocalAiToHermes, HermesLocalRemovalError, removeLocalAiFromHermes } from "@/lib/hermes-local-ai";
+import { replaceAutoFallbacks } from "@/lib/hermes-auto-fallbacks";
 import { invalidateModelOptions } from "@/lib/hermes-model-options";
 import { withProviderMcpRefresh } from "@/lib/provider-mcp-refresh";
 import { forgetProviderVerified } from "@/lib/provider-verified";
@@ -342,6 +343,7 @@ async function applyToHermes(
     } finally {
       invalidateModelOptions();
     }
+    await replaceAutoFallbacks([{ provider: EXTERNAL_ENGINE_PROVIDER, model: settings.modelId }]);
     await forgetProviderVerified(EXTERNAL_ENGINE_PROVIDER).catch(() => {});
     return snapshot;
   });
@@ -403,11 +405,15 @@ async function removeFromHermes(record: ExternalEngineRecord): Promise<string | 
       invalidateModelOptions();
     }
     await forgetProviderVerified(EXTERNAL_ENGINE_PROVIDER).catch(() => {});
-    if (!reRegisterLocal) return undefined;
+    // The re-registration below names the on-device model in ClawBox's own list itself.
+    if (!reRegisterLocal) {
+      await replaceAutoFallbacks();
+      return undefined;
+    }
     const back = await reRegisterOnDevice(record.previous, previous?.provider === "clawlocal" && selection === EXTERNAL_ENGINE_PROVIDER);
     return back
       ? undefined
-      : "The engine was removed, but the on-device model could not be registered with Hermes again. Turn it on in Settings → Local AI.";
+      : "The engine was removed, but the on-device model could not be registered with Hermes again. Turn it on in Settings → AI → AI on this box.";
   });
 }
 
@@ -571,7 +577,7 @@ export async function selectExternalEngine(): Promise<{ modelRef: string; harnes
     if (record.contextWindow < HERMES_MIN_CONTEXT_WINDOW) {
       throw new ExternalEngineRefusal(
         "context_too_small_for_hermes",
-        `Hermes needs a model with a context window of at least ${HERMES_MIN_CONTEXT_WINDOW.toLocaleString("en-US")} tokens; edit the engine in Settings → Local AI.`,
+        `Hermes needs a model with a context window of at least ${HERMES_MIN_CONTEXT_WINDOW.toLocaleString("en-US")} tokens; edit the engine in Settings → AI → AI on this box.`,
         409,
       );
     }

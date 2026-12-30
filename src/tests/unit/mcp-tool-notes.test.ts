@@ -265,8 +265,9 @@ describe("the tool notes", () => {
       expect(openclaw).not.toContain(`\`${tool}\``);
     }
     const hermes = await servedNotes(server({ label: "hermes", edition: "hermes", capable: true, coding: false, run: false }));
-    for (const tool of ["grep", "browser_type", "bash"]) expect(hermes).not.toContain(`\`${tool}\``);
+    for (const tool of ["grep", "bash"]) expect(hermes).not.toContain(`\`${tool}\``);
     expect(hermes).toContain("- `skill_install` — ");
+    expect(hermes).toContain("- `browser_type` — ");
   });
 
   it("carry what the trimmed descriptions used to say", () => {

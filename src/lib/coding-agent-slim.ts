@@ -209,6 +209,13 @@ export interface TeamCardAgent {
   state: "active" | "done";
   /** The model it runs on, from the cast list (`TeamRunRef.model`); absent when the board names none. */
   model?: string;
+  /**
+   * Where it runs (src/lib/coding-machines-placement.ts), from the cast list:
+   * the coding machine's name, or the note on why it is on the box although
+   * another place was asked for. Both absent for a run on the box by choice.
+   */
+  machine?: string;
+  placementNote?: string;
 }
 
 /** What the chat's team card and Home's Now section draw without the board. */
@@ -244,7 +251,7 @@ type CardableTask = {
 type CardableTeam = {
   status: string;
   tasks: readonly CardableTask[];
-  runs?: readonly { id: string; role: TeamCardAgent["role"]; taskId: string | null; model?: string | null }[];
+  runs?: readonly { id: string; role: TeamCardAgent["role"]; taskId: string | null; model?: string | null; machine?: string | null; placementNote?: string | null }[];
   pr?: { number: number } | null;
   finalReview?: { verdict: "accepted" | "rejected"; notes: string } | null;
   error?: string | null;
@@ -272,6 +279,8 @@ export function teamCard(team: CardableTeam): TeamCard {
     const settled = team.status === "done" || team.status === "failed" || team.status === "stopped";
     const agent: TeamCardAgent = { role: run.role, runId: run.id, state: active && !settled ? "active" : "done" };
     if (typeof run.model === "string" && run.model) agent.model = run.model;
+    if (typeof run.machine === "string" && run.machine) agent.machine = run.machine;
+    else if (typeof run.placementNote === "string" && run.placementNote) agent.placementNote = run.placementNote;
     return agent;
   });
   return {

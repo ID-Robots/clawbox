@@ -561,7 +561,7 @@ describe("the update gives the engine the unit it lacked", () => {
     expect(fs.existsSync(path.join(sysDir(), UNIT))).toBe(false);
     expect(fs.existsSync(whisperUnit())).toBe(false);
     expect(fs.existsSync(stampPath())).toBe(false);
-    expect(r.out).toContain("Settings → Local AI");
+    expect(r.out).toContain("Settings → AI → AI on this box");
   });
 
   it("does not bring back an engine the owner uninstalled", () => {

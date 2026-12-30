@@ -1,6 +1,6 @@
 /**
- * The agent chart (src/components/CodingAgentDiagram.tsx) and the home's
- * live charts (CodingAgentLiveAgents.tsx): nodes from a board and from a run,
+ * The agent chart (src/components/CodingAgentDiagram.tsx) and a project's
+ * Working group (CodingAgentLiveAgents.tsx): nodes from a board and from a run,
  * each a button with its full name; the arrow keys between them; a click,
  * Enter or Space opening what the agent does NOW — for a worker, a reviewer,
  * the planner, a helper and a task nobody has taken — and the open panel
@@ -10,10 +10,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import { translations } from "@/lib/translations";
 import { CODING_PROVIDER_NAME_KEY } from "@/lib/coding-provider";
-import CodingAgentDiagram, { DiagramDetails, SHEET_BELOW, type DiagramRun } from "@/components/CodingAgentDiagram";
+import CodingAgentDiagram, { AgentsMark, DiagramDetails, SHEET_BELOW, type DiagramRun } from "@/components/CodingAgentDiagram";
 import CodingAgentLiveAgents, { RunAgentsDiagram } from "@/components/CodingAgentLiveAgents";
 import type { TeamView } from "@/components/CodingTeamPage";
+import { TeamLine, type App } from "@/components/coding/parts";
 import { OPEN_CHAT_EVENT } from "@/lib/ui-events";
+import { MACHINE_LINE } from "@/lib/coding-agent-graph";
 
 const t = (key: string, params?: Record<string, string | number>) => {
   let str = translations.en[key] ?? key;
@@ -122,7 +124,7 @@ function renderTeam(props: Partial<Parameters<typeof CodingAgentDiagram>[0]> = {
 }
 
 describe("the chart of a team", () => {
-  it("draws one node per agent on the cast list and a placeholder for the task nobody has taken", () => {
+  it("draws one node per agent on the cast list, and a placeholder for each one still to come", () => {
     renderTeam();
     const nodes = screen.getAllByTestId("coding-agent-node");
     expect(nodes.map((n) => [n.getAttribute("data-key"), n.getAttribute("data-role"), n.getAttribute("data-state")])).toEqual([
@@ -130,16 +132,19 @@ describe("the chart of a team", () => {
       ["run-work0001", "worker", "rejected"],
       ["run-revw0001", "reviewer", "rejected"],
       ["run-work0002", "worker", "working"],
+      ["task:t2:review", "reviewer", "queued"],
       ["task:t3", "worker", "queued"],
+      ["task:t3:review", "reviewer", "queued"],
     ]);
-    expect(node("task:t3")).toHaveAttribute("data-placeholder", "true");
+    expect(nodes.filter((n) => n.hasAttribute("data-placeholder")).map((n) => n.getAttribute("data-key"))).toEqual(["task:t2:review", "task:t3", "task:t3:review"]);
   });
 
   it("is a labelled group of buttons, never hidden from assistive tech, each named in full with its state", () => {
     renderTeam();
     const group = screen.getByRole("group", { name: t("codingAgent.diagram.label", { name: "Build the invoice app" }) });
     expect(group).not.toHaveAttribute("aria-hidden");
-    expect(group).toHaveAccessibleDescription(t("codingAgent.diagram.hint"));
+    // The shape and why, then how to move.
+    expect(group).toHaveAccessibleDescription(`${t("codingAgent.shape.lineEach")} ${t("codingAgent.shapeWhy.lineEach")} ${t("codingAgent.diagram.hint")}`);
     const worker = screen.getByRole("button", { name: new RegExp(`${t("codingAgent.team.roleWorker", { task: "t2" })}.*${t("codingAgent.diagram.state.working")}`) });
     expect(worker).toBe(node("run-work0002"));
     expect(screen.getByRole("button", { name: new RegExp(t("codingAgent.team.roleReviewer", { task: "t1" })) })).toBe(node("run-revw0001"));
@@ -186,11 +191,14 @@ describe("the chart of a team", () => {
     expect(document.activeElement).toBe(node("run-revw0001"));
     expect(node("run-revw0001").tabIndex).toBe(0);
     expect(node("run-plan0001").tabIndex).toBe(-1);
+    // Straight down: the next task's reviewer, who is still to come, and back along the row to its worker.
     fireEvent.keyDown(node("run-revw0001"), { key: "ArrowDown" });
+    expect(document.activeElement).toBe(node("task:t2:review"));
+    fireEvent.keyDown(node("task:t2:review"), { key: "ArrowLeft" });
     expect(document.activeElement).toBe(node("run-work0002"));
     fireEvent.keyDown(node("run-work0002"), { key: "End" });
-    expect(document.activeElement).toBe(node("task:t3"));
-    fireEvent.keyDown(node("task:t3"), { key: "Home" });
+    expect(document.activeElement).toBe(node("task:t3:review"));
+    fireEvent.keyDown(node("task:t3:review"), { key: "Home" });
     expect(document.activeElement).toBe(node("run-plan0001"));
     // No panel opened on the way: moving is not choosing.
     expect(screen.queryByTestId("coding-agent-node-panel")).toBeNull();
@@ -238,6 +246,23 @@ describe("the panel: what an agent is doing now", () => {
     }
   });
 
+  it("offers a message and Stop to one that works or waits only where the box still lists it", () => {
+    const asks = () => ["message", "stop"].map((what) => screen.queryByTestId(`coding-agent-node-panel-${what}`) !== null);
+    const paused: Record<string, DiagramRun> = { ...RUNS, "run-work0002": { ...RUNS["run-work0002"], status: "paused" } };
+    const { unmount } = renderTeam({ runOf: (id) => paused[id], listed: [{ id: "run-work0002" }] });
+    fireEvent.click(node("run-work0002"));
+    expect(asks()).toEqual([true, true]);
+    unmount();
+    const older = renderTeam({ runOf: (id) => paused[id], listed: [{ id: "run-work0001" }] });
+    fireEvent.click(node("run-work0002"));
+    expect(asks()).toEqual([false, false]);
+    older.unmount();
+    // One at work is never an older one: the list has only not been read again since it started.
+    renderTeam({ listed: [] });
+    fireEvent.click(node("run-work0002"));
+    expect(asks()).toEqual([true, true]);
+  });
+
   it("opens a reviewer on Enter with its verdict and notes, and a worker's result on Space", () => {
     renderTeam();
     node("run-revw0001").focus();
@@ -278,6 +303,12 @@ describe("the panel: what an agent is doing now", () => {
     expect(within(panel).queryByTestId("coding-agent-node-panel-open")).toBeNull();
   });
 
+  it("opens a waiting task of an older record that does not say what it waits for", () => {
+    renderTeam({ source: { kind: "team", team: { ...TEAM, tasks: TEAM.tasks.map(({ depends_on, ...task }) => (task.task_id === "t3" ? task : { ...task, depends_on })) as TeamView["tasks"] } } });
+    fireEvent.click(node("task:t3"));
+    expect(screen.getByTestId("coding-agent-node-panel")).toHaveTextContent("Export to PDF");
+  });
+
   it("follows the arrow keys while open, closes on Escape and hands focus back", () => {
     renderTeam();
     fireEvent.click(node("run-work0001"));
@@ -301,14 +332,15 @@ describe("the panel: what an agent is doing now", () => {
       <CodingAgentDiagram source={{ kind: "team", team: TEAM }} runOf={(id) => (id === "run-work0002" ? later : RUNS[id])} onOpenRun={vi.fn()} />,
     );
     expect(screen.getByTestId("coding-agent-node-panel-now")).toHaveTextContent("npm test");
-    // It settles and its task goes to review: the node and the panel say so.
+    // It settles and its task goes to review: it is done, and its reviewer is the one still to come.
     const done = { ...later, status: "completed" as const, completedAt: NOW };
     const reviewed = { ...TEAM, tasks: TEAM.tasks.map((x) => (x.task_id === "t2" ? { ...x, status: "complete" as const } : x)) };
     view.rerender(
       <CodingAgentDiagram source={{ kind: "team", team: reviewed }} runOf={(id) => (id === "run-work0002" ? done : RUNS[id])} onOpenRun={vi.fn()} />,
     );
-    expect(node("run-work0002")).toHaveAttribute("data-state", "reviewing");
-    expect(screen.getByTestId("coding-agent-node-panel")).toHaveAttribute("data-state", "reviewing");
+    expect(node("run-work0002")).toHaveAttribute("data-state", "done");
+    expect(node("task:t2:review")).toHaveAttribute("data-placeholder", "true");
+    expect(screen.getByTestId("coding-agent-node-panel")).toHaveAttribute("data-state", "done");
     expect(screen.queryByTestId("coding-agent-node-panel-stop")).toBeNull();
   });
 
@@ -453,16 +485,34 @@ describe("the chart of one run", () => {
     expect(screen.queryByTestId("coding-agent-run-helpers")).toBeNull();
   });
 
-  it("draws no chart at all for a solo run without helpers", () => {
-    const { container } = render(<RunAgentsDiagram run={RUNS["run-work0001"]} onOpenRun={vi.fn()} />);
-    // The owner's "the space in the run diagram is almost all empty": a
-    // one-node chart is nothing the status block does not say.
-    expect(screen.queryByTestId("coding-agent-run-diagram")).toBeNull();
-    expect(screen.queryByTestId("coding-agent-run-helpers")).toBeNull();
-    expect(container).toBeEmptyDOMElement();
+  it("draws a solo run without helpers too, and says it works alone", () => {
+    render(<RunAgentsDiagram run={RUNS["run-work0001"]} onOpenRun={vi.fn()} />);
+    expect(screen.getAllByTestId("coding-agent-node")).toHaveLength(1);
+    expect(screen.getByTestId("coding-agent-run-diagram-shape")).toHaveTextContent(`${t("codingAgent.shape.one")} ${t("codingAgent.shapeWhy.one")}`);
+    // One agent has no lines, so there is no key to them.
+    expect(screen.queryByTestId("coding-agent-run-diagram-lines")).toBeNull();
   });
 
-  it("draws a solo run that sent helpers out as a Helpers block — no figure chips, no legend — and says nothing of a model the board never kept", () => {
+  it("draws whoever looked at its work, and on the checker's own page the same chart with the checker marked", () => {
+    const main = run("run-main0001", { task: "Fix the login form", acceptance: { state: "checking", rounds: 1, checkerRunId: "run-chck0001" } });
+    const checker = run("run-chck0001", { status: "running", completedAt: null, acceptanceOf: "run-main0001", task: "You check the work of another agent." });
+    const view = render(<RunAgentsDiagram run={main} runs={[checker, main]} onOpenRun={vi.fn()} />);
+    expect(screen.getByTestId("coding-agent-run-diagram-shape")).toHaveAttribute("data-shape-id", "checker");
+    expect(node("run-chck0001")).toHaveAttribute("data-state", "reviewing");
+    // Named after the task it checks, never by the words the box gave it; and whom it checks is said, not only drawn.
+    expect(node("run-chck0001")).toHaveAccessibleName(new RegExp(t("codingAgent.app.checking", { task: "Fix the login form" })));
+    expect(node("run-chck0001")).toHaveAccessibleDescription(t("codingAgent.diagram.rel.checks", { name: t("codingAgent.diagram.name.run", { task: "Fix the login form" }) }));
+    view.rerender(<RunAgentsDiagram run={checker} runs={[checker, main]} onOpenRun={vi.fn()} />);
+    expect(screen.getAllByTestId("coding-agent-node").map((n) => [n.getAttribute("data-key"), n.getAttribute("data-current")])).toEqual([["run-main0001", null], ["run-chck0001", "true"]]);
+  });
+
+  it("draws a fix of failed checks, and the fix after it, on the chart of the run they are about", () => {
+    const main = run("run-main0001", { task: "Fix the login form" }), one = run("run-fixa0001", { ciFixOf: { runId: main.id }, startedAt: NOW - 50 }), two = run("run-fixb0001", { ciFixOf: { runId: one.id }, startedAt: NOW - 40 });
+    render(<RunAgentsDiagram run={two} runs={[two, one, main]} onOpenRun={vi.fn()} />);
+    expect(screen.getAllByTestId("coding-agent-node").map((n) => [n.getAttribute("data-key"), n.getAttribute("data-current")])).toEqual([[main.id, null], [one.id, null], [two.id, "true"]]);
+  });
+
+  it("draws a solo run that sent helpers out — no figure chips, no legend — and says nothing of a model the board never kept", () => {
     const withHelpers = { ...RUNS["run-work0001"], subagents: [{ type: "Explore", description: "Map the folder", startedAt: NOW - 90_000, endedAt: NOW - 60_000, refused: false }] };
     render(<RunAgentsDiagram run={withHelpers} onOpenRun={vi.fn()} />);
     expect(screen.getByTestId("coding-agent-run-helpers")).toHaveAttribute("data-kind", "run");
@@ -475,73 +525,66 @@ describe("the chart of one run", () => {
   });
 });
 
-describe("home: the agents first", () => {
+describe("a project's Working group: who works, one line each", () => {
   const SOLO_LIVE = run("run-solo0002", { status: "running", completedAt: null, task: "Fix the login form", progress: ["$ bun test"] });
 
-  it("draws a team at work as a card with the real chart, compact, and a solo run without helpers as a plain row; a team's runs only inside its card", () => {
+  it("draws a team and a solo run at work as one row each, its agents small on it and no chart under it; a team's runs only in its team", () => {
     const teamRun = { ...RUNS["run-work0002"], team: { id: TEAM.id, role: "worker" as const, taskId: "t2" } };
     const onOpenTeam = vi.fn();
     render(<CodingAgentLiveAgents runs={[SOLO_LIVE, teamRun]} teams={[TEAM]} onOpenRun={vi.fn()} onOpenTeam={onOpenTeam} />);
     const section = screen.getByTestId("coding-agent-live-agents");
     expect(section).toHaveAttribute("data-live", "2");
     const card = screen.getByTestId(`coding-agent-live-team-${TEAM.id}`);
-    expect(card).toHaveAttribute("data-shape", "team");
-    // ONE rendering of the chart on the card, the compact geometry, no legend
-    // and no figure chips (the heading says the tasks).
-    const chart = within(card).getByTestId(`coding-agent-live-chart-${TEAM.id}`);
-    expect(chart).toHaveAttribute("data-compact", "true");
-    expect(within(card).getAllByTestId("coding-agent-node").length).toBeGreaterThan(3);
-    expect(within(card).queryByTestId(`coding-agent-live-chart-${TEAM.id}-legend`)).toBeNull();
+    // The one large chart is on the page the row opens (CodingTeamPage), so no
+    // node, no legend and no figure chips here.
+    expect(within(card).queryAllByTestId("coding-agent-node")).toHaveLength(0);
     expect(within(card).queryByTestId("coding-agent-diagram-figures")).toBeNull();
     expect(within(card).getByTestId(`coding-agent-live-open-team-${TEAM.id}`)).toHaveTextContent("Build the invoice app");
-    // The solo run is a row — one node is no chart — with its Now line.
+    // The solo run is a row, its one agent small on it, with its Now line.
     const row = screen.getByTestId("coding-agent-live-run-run-solo0002");
-    expect(row).toHaveAttribute("data-plain", "true");
-    expect(row).not.toHaveAttribute("data-shape");
+    expect(within(row).queryAllByTestId("coding-agent-node")).toHaveLength(0);
+    expect(within(row).getByTestId("coding-agent-mark")).toHaveAttribute("data-agents", "1");
+    expect(within(row).getByTestId("coding-agent-live-shape-run-solo0002")).toHaveTextContent(t("codingAgent.shape.one"));
+    // The team's has the whole plan: hidden from assistive tech, as its name beside it says it.
+    expect(within(card).getByTestId("coding-agent-mark")).toHaveAttribute("data-agents", "7");
+    expect(within(card).getByTestId("coding-agent-mark")).toHaveAttribute("aria-hidden", "true");
+    expect(within(card).getByTestId(`coding-agent-live-shape-${TEAM.id}`)).toHaveTextContent(t("codingAgent.shape.lineEach"));
     expect(within(row).getByTestId("coding-agent-live-now-run-solo0002")).toBeInTheDocument();
     expect(screen.queryByTestId("coding-agent-live-run-run-work0002")).toBeNull();
-    // The whole card is the way to the Team page.
+    // Its name is the way to the Team page; the stylesheet stretches that one button over the whole line.
     fireEvent.click(within(card).getByTestId(`coding-agent-live-open-team-${TEAM.id}`));
     expect(onOpenTeam).toHaveBeenCalledWith(TEAM);
-    fireEvent.click(card);
-    expect(onOpenTeam).toHaveBeenCalledTimes(2);
+    expect(onOpenTeam).toHaveBeenCalledTimes(1);
   });
 
-  it("draws a solo run that sent helpers out as a compact chart card, and queued teams and runs as rows with their place in line", () => {
+  it("draws a solo run with the helpers it sent out small on its row, and queued teams and runs under it, marked Next, with their place in line", () => {
     const withHelpers = run("run-help0001", { status: "running", completedAt: null, activeSubagents: [{ type: "Explore", description: "Map the folder", startedAt: NOW - 30_000 }] });
     const queuedRun = { ...run("run-wait0001", { status: "queued", completedAt: null, task: "Waiting run" }), queued: { position: 2 } };
     const queuedTeam = { ...TEAM, id: "team-wait0001", status: "queued" as const, queuePosition: 1, tasks: [], runs: [] };
     render(<CodingAgentLiveAgents runs={[withHelpers, queuedRun]} teams={[queuedTeam]} onOpenRun={vi.fn()} onOpenTeam={vi.fn()} />);
-    expect(screen.getByTestId("coding-agent-live-run-run-help0001")).toHaveAttribute("data-shape", "run");
-    expect(screen.getByTestId("coding-agent-live-chart-run-help0001")).toHaveAttribute("data-compact", "true");
-    expect(screen.getByTestId("coding-agent-live-team-team-wait0001")).toHaveAttribute("data-queued", "true");
-    expect(screen.getByTestId("coding-agent-live-team-team-wait0001")).toHaveTextContent(t("codingAgent.team.queuePosition", { n: 1 }));
-    expect(screen.getByTestId("coding-agent-live-run-run-wait0001")).toHaveAttribute("data-queued", "true");
-    expect(screen.getByTestId("coding-agent-live-run-run-wait0001")).toHaveTextContent(t("codingAgent.team.queuePosition", { n: 2 }));
-    expect(screen.queryByTestId("coding-agent-live-queued")).toBeNull();
+    const helped = screen.getByTestId("coding-agent-live-run-run-help0001");
+    expect(within(helped).getByTestId("coding-agent-mark")).toHaveAttribute("data-agents", "2");
+    expect(helped).not.toHaveTextContent(t("codingAgent.app.nextTag"));
+    const team = screen.getByTestId("coding-agent-live-team-team-wait0001"), waiting = screen.getByTestId("coding-agent-live-run-run-wait0001");
+    expect(team).toHaveAttribute("data-queued", "true");
+    expect(team).toHaveTextContent(t("codingAgent.team.queuePosition", { n: 1 }));
+    expect(team).toHaveTextContent(t("codingAgent.app.nextTag"));
+    expect(waiting).toHaveAttribute("data-queued", "true");
+    expect(waiting).toHaveTextContent(t("codingAgent.team.queuePosition", { n: 2 }));
+    expect(waiting).toHaveTextContent(t("codingAgent.app.nextTag"));
     expect(screen.getByTestId("coding-agent-live-agents")).toHaveAttribute("data-queued", "2");
+    // Queued work stands under Working, after what works.
+    expect([...document.querySelectorAll("[data-item]")].map((x) => x.getAttribute("data-item"))).toEqual(["run-help0001", "team-wait0001", "run-wait0001"]);
   });
 
-  it("shows the newest that was as one row when nothing is at work, and one sentence with the way to the chat when there was nothing", () => {
+  it("says nothing when nothing is at work: what is over stands under Done, and an empty project is the conversation's to say", () => {
     const old = run("run-old00001", { task: "An older run", completedAt: NOW - 5_000_000 });
     const settledTeam = { ...TEAM, status: "done" as const, updatedAt: NOW - 1_000 };
-    const onAsk = vi.fn();
-    const view = render(<CodingAgentLiveAgents runs={[old]} teams={[settledTeam]} onOpenRun={vi.fn()} onOpenTeam={vi.fn()} onAsk={onAsk} />);
-    expect(screen.getByTestId("coding-agent-live-agents")).toHaveAttribute("data-live", "0");
-    const row = screen.getByTestId(`coding-agent-live-team-${TEAM.id}`);
-    expect(row).toHaveAttribute("data-plain", "true");
-    expect(within(row).queryByTestId(`coding-agent-live-chart-${TEAM.id}`)).toBeNull();
+    const view = render(<CodingAgentLiveAgents runs={[old]} teams={[settledTeam]} onOpenRun={vi.fn()} onOpenTeam={vi.fn()} />);
+    expect(screen.queryByTestId("coding-agent-live-agents")).toBeNull();
     expect(screen.queryByTestId("coding-agent-live-run-run-old00001")).toBeNull();
-    view.rerender(<CodingAgentLiveAgents runs={[]} teams={[]} onOpenRun={vi.fn()} onOpenTeam={vi.fn()} onAsk={onAsk} />);
-    const empty = screen.getByTestId("coding-agent-live-empty");
-    expect(empty).toHaveTextContent(t("codingAgent.nothingRunYet"));
-    // No drawing: the delegation art went with the fake team chart.
-    expect(empty.querySelector("svg")).toBeNull();
-    fireEvent.click(within(empty).getByTestId("coding-agent-live-ask"));
-    expect(onAsk).toHaveBeenCalledTimes(1);
-    // On the standalone page there is no chat to hand to: the sentence alone.
     view.rerender(<CodingAgentLiveAgents runs={[]} teams={[]} onOpenRun={vi.fn()} onOpenTeam={vi.fn()} />);
-    expect(screen.queryByTestId("coding-agent-live-ask")).toBeNull();
+    expect(screen.queryByTestId("coding-agent-live-agents")).toBeNull();
   });
 
   it("opens a live run's page from its row", () => {
@@ -549,6 +592,93 @@ describe("home: the agents first", () => {
     render(<CodingAgentLiveAgents runs={[SOLO_LIVE]} teams={[]} onOpenRun={onOpenRun} onOpenTeam={vi.fn()} />);
     fireEvent.click(screen.getByTestId("coding-agent-live-open-run-run-solo0002"));
     expect(onOpenRun).toHaveBeenCalledWith("run-solo0002");
+  });
+});
+
+describe("the shape: its name, why, and who is still to come", () => {
+  const PLAN: TeamView = {
+    ...TEAM, status: "working", runs: TEAM.runs!.slice(0, 1), shape: { parallelism: 2, review: "final", rationale: "Two pages that share nothing." },
+    tasks: TEAM.tasks.map((x) => ({ ...x, status: "pending" as const, assigned_to: null, review: null, reviewRunId: null, result: null, depends_on: [], attempts: 0 })),
+  };
+
+  it("names a plan before any work starts, with the planner's own reason, its agents dashed and none of them at work", () => {
+    const { container } = renderTeam({ source: { kind: "team", team: PLAN } });
+    const said = screen.getByTestId("coding-agent-diagram-shape");
+    expect(said).toHaveAttribute("data-shape-id", "sideFinal");
+    expect(said).toHaveAttribute("data-planned", "true");
+    expect(said).toHaveTextContent(`${t("codingAgent.shape.sideFinal")} ${t("codingAgent.diagram.state.planned")} Two pages that share nothing.`);
+    const nodes = screen.getAllByTestId("coding-agent-node");
+    expect(nodes.filter((n) => n.hasAttribute("data-placeholder"))).toHaveLength(4);
+    for (const n of nodes.slice(1)) expect(n).toHaveAccessibleName(new RegExp(t("codingAgent.diagram.state.planned")));
+    // Nobody works yet, so nothing moves.
+    expect(container.querySelector(".ct-art-live, .ct-art-flow")).toBeNull();
+    expect(within(screen.getByTestId("coding-agent-diagram-legend")).getByText(t("codingAgent.diagram.state.planned")).parentElement).toHaveTextContent("4");
+  });
+
+  it("marks a planned agent and a working one apart by form, word and icon, not by colour alone", () => {
+    renderTeam();
+    const working = node("run-work0002"), planned = node("task:t3");
+    expect([working.hasAttribute("data-placeholder"), working.hasAttribute("data-active")]).toEqual([false, true]);
+    expect([planned.hasAttribute("data-placeholder"), planned.hasAttribute("data-active")]).toEqual([true, false]);
+    expect(within(working).getByTestId("coding-agent-node-state").textContent).not.toBe(within(planned).getByTestId("coding-agent-node-state").textContent);
+    expect(working).toHaveAccessibleName(new RegExp(t("codingAgent.diagram.state.working")));
+    expect(planned).toHaveAccessibleName(new RegExp(t("codingAgent.diagram.state.planned")));
+    // The plan is under way: its name no longer says "Planned".
+    expect(screen.getByTestId("coding-agent-diagram-shape")).not.toHaveAttribute("data-planned");
+    fireEvent.click(node("task:t3:review"));
+    expect(screen.getByTestId("coding-agent-node-panel-state")).toHaveTextContent(t("codingAgent.diagram.state.planned"));
+    expect(screen.getByTestId("coding-agent-node-panel-now")).toHaveTextContent(t("codingAgent.diagram.plannedNow"));
+  });
+
+  it("draws the same agents small for a row, each state with a form of its own, and hides them from assistive tech", () => {
+    const failed: TeamView = { ...TEAM, tasks: [...TEAM.tasks, { ...TEAM.tasks[2], task_id: "t4", status: "failed", assigned_to: "run-work0004", depends_on: [], attempts: 1 }] };
+    render(<AgentsMark source={{ kind: "team", team: failed }} runOf={(id) => RUNS[id]} />);
+    const mark = screen.getByTestId("coding-agent-mark");
+    expect(mark).toHaveAttribute("aria-hidden", "true");
+    const forms = (state: string) => [...mark.querySelectorAll(`g[data-state="${state}"]`)].map((g) => [...g.children].map((c) => c.tagName).join("+") + (g.hasAttribute("data-planned") ? " planned" : ""));
+    expect({ working: forms("working"), done: forms("done"), rejected: forms("rejected"), failed: forms("failed"), queued: forms("queued") }).toEqual({
+      working: ["circle+circle"], done: ["circle"], rejected: ["rect", "rect"], failed: ["path"], queued: ["circle planned", "circle planned", "circle planned"],
+    });
+    // The one ring that breathes is the one at work.
+    expect(mark.querySelectorAll(".ct-art-live")).toHaveLength(1);
+    // A reviewer at work is not a worker at work, without colour too.
+    const reviewing = { ...failed, tasks: failed.tasks.map((x) => (x.task_id === "t1" ? { ...x, review: null } : x)) };
+    render(<AgentsMark source={{ kind: "team", team: reviewing }} runOf={(id) => (id === "run-revw0001" ? { ...RUNS[id], status: "running", completedAt: null } : RUNS[id])} />);
+    expect(screen.getAllByTestId("coding-agent-mark")[1].querySelectorAll('g[data-state="reviewing"] .co-agents-eye')).toHaveLength(1);
+  });
+
+  it("says what its lines mean, only the kinds that are drawn", () => {
+    renderTeam();
+    const lines = () => within(screen.getByTestId("coding-agent-diagram-lines")).getAllByRole("listitem").map((li) => li.getAttribute("data-line"));
+    expect(lines()).toEqual(["work", "check", "wait"]);
+  });
+
+  it("tells every kind of line from every other by its dashes or its end, not by colour alone", () => {
+    const { container } = renderTeam({ source: { kind: "team", team: { ...TEAM, runs: [...TEAM.runs!.slice(0, 3), { id: "run-lead0001", role: "lead", taskId: "t1" }, { id: "run-work0009", role: "worker", taskId: "t1" }, TEAM.runs![3]] } }, runOf: (id) => (id === "run-lead0001" || id === "run-work0009" ? run(id, { status: "running", completedAt: null }) : RUNS[id]) });
+    const lines = [...container.querySelectorAll('[data-testid="coding-agent-diagram-lines"] li')];
+    expect(lines.map((li) => li.getAttribute("data-line"))).toEqual(["work", "check", "wait", "again", "lead", "message"]);
+    const looks = lines.map((li) => { const path = li.querySelector("path")!; return `${path.getAttribute("stroke-dasharray")} ${path.getAttribute("marker-end")}`; });
+    expect(new Set(looks).size).toBe(looks.length);
+    // At work a line keeps the dashes of its kind, and they fit the 22 the flow moves them by.
+    const dashes = (kind: string) => [...new Set([...container.querySelectorAll(`path[data-kind="${kind}"]`)].map((path) => path.getAttribute("stroke-dasharray")))];
+    expect(container.querySelector('path[data-active="true"][data-kind="retry"], path[data-active="true"][data-kind="lead"]')).not.toBeNull();
+    for (const [kind, line] of [["lead", "lead"], ["retry", "again"]]) expect(dashes(kind)).toEqual([lines.find((li) => li.getAttribute("data-line") === line)!.querySelector("path")!.getAttribute("stroke-dasharray")]);
+    for (const path of container.querySelectorAll('path[data-active="true"]')) expect(22 % path.getAttribute("stroke-dasharray")!.split(" ").reduce((sum, n) => sum + Number(n), 0)).toBe(0);
+  });
+
+  it("opens the planner of a board that has no list of tasks", () => {
+    const bare = { ...TEAM, status: "planning", tasks: undefined } as unknown as TeamView;
+    renderTeam({ source: { kind: "team", team: bare } });
+    fireEvent.click(node("run-plan0001"));
+    expect(screen.getByTestId("coding-agent-node-panel")).toHaveTextContent("Build the invoice app");
+  });
+
+  it("draws who may write to whom as a line of its own, and says it", () => {
+    const both = { ...TEAM, tasks: TEAM.tasks.map((x) => (x.task_id === "t3" ? { ...x, status: "in_progress" as const, assigned_to: "run-work0003", depends_on: [] } : x)), runs: [...TEAM.runs!, { id: "run-work0003", role: "worker" as const, taskId: "t3" }] };
+    const { container } = renderTeam({ source: { kind: "team", team: both }, runOf: (id) => (id === "run-work0003" ? run(id, { status: "running", completedAt: null }) : RUNS[id]) });
+    const line = container.querySelector('path[data-kind="message"]')!;
+    expect(line).not.toHaveClass("ct-art-flow");
+    expect(node("run-work0003")).toHaveAccessibleDescription(new RegExp(t("codingAgent.diagram.rel.message", { names: t("codingAgent.team.roleWorker", { task: "t2" }) })));
   });
 });
 
@@ -584,6 +714,22 @@ describe("the model each agent runs on (the owner, 2026-11-01)", () => {
     expect([box.style.width, box.style.height]).toEqual(geometryBefore);
   });
 
+  it("says how hard an agent thinks only where its record does, on its node, in its name and in its panel", () => {
+    const effort = (key: string) => node(key).querySelector('[data-testid="coding-agent-node-effort"]');
+    renderTeam({ runOf: (id) => (id === "run-work0002" ? { ...RUNS[id], effort: "high" } : RUNS[id]) });
+    expect(effort("run-work0002")).toHaveTextContent(t("codingAgent.effort.high"));
+    expect(node("run-work0002")).toHaveAccessibleName(new RegExp(`${t("codingAgent.effortLabel")}: ${t("codingAgent.effort.high")}`));
+    fireEvent.click(node("run-work0002"));
+    expect(screen.getByTestId("coding-agent-node-panel-effort")).toHaveTextContent(t("codingAgent.effort.high"));
+    // A record that does not say, and an agent that is not there yet: nothing, never a guess.
+    for (const key of ["run-plan0001", "run-work0001", "run-revw0001", "task:t2:review", "task:t3"]) {
+      expect(effort(key), key).toBeNull();
+      expect(node(key), key).not.toHaveAccessibleName(new RegExp(t("codingAgent.effortLabel")));
+    }
+    fireEvent.click(node("run-work0001"));
+    expect(screen.queryByTestId("coding-agent-node-panel-effort")).toBeNull();
+  });
+
   it("names a solo run's model on its node, short, with the full id as the tooltip, and none on its helpers", () => {
     const solo = run("run-solo0003", {
       status: "running",
@@ -600,10 +746,11 @@ describe("the model each agent runs on (the owner, 2026-11-01)", () => {
     expect(helper.querySelector('[data-testid="coding-agent-node-model"]')).toBeNull();
   });
 
-  it("names the model on home's plain rows: a run's, and a team's distinct ones", () => {
+  it("names the model on a run's row", () => {
     const solo = run("run-solo0004", { status: "running", completedAt: null, task: "Fix the login form", requestedModel: "gpt-6-astra" });
     render(<CodingAgentLiveAgents runs={[solo]} teams={[]} onOpenRun={vi.fn()} onOpenTeam={vi.fn()} />);
     expect(screen.getByTestId("coding-agent-live-model-run-solo0004")).toHaveTextContent("GPT 6 Astra");
+    expect(screen.queryByTestId("coding-agent-live-model-run-solo0004-effort")).toBeNull();
   });
 
   it("names a settled team's models on its row, the workers' first", () => {
@@ -612,21 +759,84 @@ describe("the model each agent runs on (the owner, 2026-11-01)", () => {
       { id: "run-work0001", role: "worker", taskId: "t1", model: "claude-sonnet-5" },
       { id: "run-work0002", role: "worker", taskId: "t2", model: "claude-sonnet-5" },
     ] };
-    render(<CodingAgentLiveAgents runs={[]} teams={[settled]} onOpenRun={vi.fn()} onOpenTeam={vi.fn()} />);
-    expect(screen.getByTestId(`coding-agent-live-model-${TEAM.id}`)).toHaveTextContent("Sonnet 5 · Opus 5.5");
+    // Its row stands under Ready or Done; one at work names them the same way.
+    render(<TeamLine app={{ c: { runs: [], projects: [] }, a: {}, p: {} } as unknown as App} team={settled} />);
+    expect(screen.getByTestId(`coding-team-row-model-${TEAM.id}`)).toHaveTextContent("Sonnet 5, Opus 5.5");
+    render(<CodingAgentLiveAgents runs={[]} teams={[{ ...settled, status: "working" }]} onOpenRun={vi.fn()} onOpenTeam={vi.fn()} />);
+    expect(screen.getByTestId(`coding-agent-live-model-${TEAM.id}`)).toHaveTextContent("Sonnet 5, Opus 5.5");
+  });
+});
+
+describe("the machine a team member was placed on (TASK-3655)", () => {
+  const model = (key: string) => node(key).querySelector('[data-testid="coding-agent-node-model"]');
+  const machine = (key: string) => node(key).querySelector('[data-testid="coding-agent-node-machine"]');
+  const PLACED: TeamView = {
+    ...TEAM,
+    runs: TEAM.runs!.map((r) => (r.id === "run-work0002" ? { ...r, machine: "build-1" } : r.id === "run-revw0001" ? { ...r, machine: "build-2" } : r)),
+  };
+  // run-work0001 names a model and no machine: the node it draws is today's.
+  const runOf = (id: string) => (id === "run-work0001" ? { ...RUNS[id], model: "gpt-5.6-sol" } : RUNS[id]);
+  const sizeOf = () => {
+    const box = screen.getByTestId("coding-agent-diagram-graph");
+    return [parseFloat(box.style.width), parseFloat(box.style.height)];
+  };
+
+  it("names the machine on its own line under the model, and in the node's name; a node with no machine is drawn as before", () => {
+    const { unmount } = renderTeam({ runOf });
+    // The id its relations are read by is new at every drawing.
+    const drawn = () => node("run-work0001").innerHTML.replace(/coding-agent-node-rel-[^"]*/g, "rel");
+    const plain = drawn();
+    const plainName = node("run-work0001").getAttribute("aria-label");
+    expect(document.querySelector('[data-testid="coding-agent-node-machine"]')).toBeNull();
+    unmount();
+
+    renderTeam({ source: { kind: "team", team: PLACED }, runOf });
+    expect(model("run-work0002")).toHaveTextContent(/^Sonnet 5$/);
+    expect(model("run-work0002")).toHaveAttribute("title", "claude-sonnet-5");
+    expect(machine("run-work0002")).toHaveTextContent("build-1");
+    expect(machine("run-work0002")).toHaveAttribute("title", "build-1");
+    expect(node("run-work0002")).toHaveAccessibleName(new RegExp(`Sonnet 5 — ${t("codingAgent.diagram.onMachine", { machine: "build-1" })}`));
+    // A member with a machine and no model known: the machine alone.
+    expect(model("run-revw0001")).toBeNull();
+    expect(machine("run-revw0001")).toHaveTextContent("build-2");
+    // No machine: byte for byte what it was.
+    expect(drawn()).toBe(plain);
+    expect(node("run-work0001").getAttribute("aria-label")).toBe(plainName);
+    expect(machine("run-plan0001")).toBeNull();
+    expect(machine("task:t3")).toBeNull();
+  });
+
+  it("keeps a team with no machine at today's size, and gives each row of a team with one the machine line", () => {
+    const { unmount } = renderTeam({ runOf });
+    const [w0, h0] = sizeOf();
+    unmount();
+    renderTeam({ source: { kind: "team", team: PLACED }, runOf });
+    const [w1, h1] = sizeOf();
+    expect(w1).toBe(w0);
+    // The root row and three lanes, each MACHINE_LINE taller.
+    expect(h1).toBe(h0 + 4 * MACHINE_LINE);
+  });
+
+  it("names the machine on the open panel, beside the model line — and nothing there for a member on this box", () => {
+    renderTeam({ source: { kind: "team", team: PLACED }, runOf });
+    fireEvent.click(node("run-work0002"));
+    const figures = within(screen.getByTestId("coding-agent-node-panel")).getByTestId("coding-agent-node-panel-figures");
+    expect(within(figures).getByTestId("coding-agent-node-panel-model")).toHaveTextContent(t("codingAgent.memberModel", { model: "Sonnet 5", provider: t(CODING_PROVIDER_NAME_KEY.anthropic) }));
+    expect(within(figures).getByTestId("coding-agent-node-panel-machine")).toHaveTextContent(t("codingAgent.diagram.onMachine", { machine: "build-1" }));
+    fireEvent.click(node("run-work0001"));
+    expect(within(screen.getByTestId("coding-agent-node-panel")).queryByTestId("coding-agent-node-panel-machine")).toBeNull();
   });
 });
 
 describe("Details", () => {
-  it("folds the words under the chart, closed until asked", async () => {
+  it("folds the words under the chart, closed until asked", () => {
     render(<DiagramDetails><p>The board</p></DiagramDetails>);
-    const details = screen.getByTestId("coding-agent-diagram-details");
-    expect(details).not.toHaveAttribute("open");
-    expect(screen.getByTestId("coding-agent-diagram-details-toggle")).toHaveTextContent(t("codingAgent.diagram.details"));
-    await act(async () => {
-      (details as HTMLDetailsElement).open = true;
-      details.dispatchEvent(new Event("toggle"));
-    });
-    expect(details).toHaveAttribute("open");
+    const toggle = screen.getByTestId("coding-agent-diagram-details-toggle");
+    expect(toggle).toHaveTextContent(t("codingAgent.diagram.details"));
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("The board")).not.toBeVisible();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(within(screen.getByTestId("coding-agent-diagram-details")).getByText("The board")).toBeVisible();
   });
 });

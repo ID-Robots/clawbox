@@ -1,7 +1,7 @@
 export const dynamic = "force-dynamic";
 
 import { NextResponse } from "next/server";
-import { setMany } from "@/lib/config-store";
+import { getKnownMany, setMany } from "@/lib/config-store";
 import { getSessionSigningSecret, createSessionCookie, getSessionGeneration, getSystemUsername } from "@/lib/auth";
 import { cookieClaims } from "@/lib/owner-session";
 import { requireSession, sessionIdentity } from "@/lib/route-auth";
@@ -9,6 +9,7 @@ import { pairedCookieSeconds } from "@/lib/session-identity";
 import { applyDeferredLanguagePersona, retireOnboardingRitual } from "@/lib/language-persona";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import { runBrowserDefaultJob } from "@/lib/browser-default";
+import { BIRTHDAY_NOTICE_KEY, clockIsSet } from "@/lib/system-birthday";
 
 export async function POST(request: Request) {
   if (!isSameOriginRequest(request)) {
@@ -30,11 +31,20 @@ export async function POST(request: Request) {
   const unauthorized = await requireSession(request, { ownerOnly: true });
   if (unauthorized) return unauthorized;
 
+  // The FIRST setup's date is kept: Settings > About counts this ClawBox's
+  // age from it (TASK-3940). A box set up without a date stays without one,
+  // and so does one whose clock is not set yet: a wrong date is worse. A store
+  // that cannot be read now may hold one, so nothing is written over it.
+  const { values, known } = await getKnownMany(["setup_complete", "setup_completed_at"]);
+  if (!known) return NextResponse.json({ error: "Failed to complete setup" }, { status: 500 });
+  const completedAt = values.setup_completed_at;
   try {
-    const timestamp = new Date().toISOString();
+    const first = completedAt ?? (values.setup_complete === true || (await clockIsSet()) === false ? undefined : new Date().toISOString());
     await setMany({
       setup_complete: true,
-      setup_completed_at: timestamp,
+      setup_completed_at: first,
+      // Years counted from another date (a claim that landed during a factory reset) say nothing about this one.
+      ...(completedAt ? {} : { [BIRTHDAY_NOTICE_KEY]: undefined }),
       setup_progress_step: undefined,
     });
 
@@ -93,8 +103,8 @@ export async function POST(request: Request) {
   } catch (err) {
     // Rollback on partial failure
     await setMany({
-      setup_complete: undefined,
-      setup_completed_at: undefined,
+      setup_complete: values.setup_complete,
+      setup_completed_at: completedAt,
     }).catch(() => {});
     return NextResponse.json(
       {

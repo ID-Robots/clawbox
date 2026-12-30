@@ -197,7 +197,7 @@ describe("MemoryShardWizard", () => {
     await leaveIntro();
     fireEvent.click(screen.getByTestId("memory-shard-next-schedule"));
     fireEvent.click(screen.getByTestId("memory-shard-next-provision"));
-    await waitFor(() => expect(screen.getByTestId("memory-shard-source-cloud")).toHaveAttribute("aria-checked", "true"));
+    await waitFor(() => expect(screen.getByTestId("memory-shard-source-cloud")).toBeChecked());
     expect(screen.getByTestId("memory-shard-provision-body")).toHaveTextContent("clawkeep.memory.setup.provisionBodyCloud");
     fireEvent.click(screen.getByTestId("memory-shard-index-now"));
 
@@ -215,9 +215,9 @@ describe("MemoryShardWizard", () => {
     await leaveIntro();
     fireEvent.click(screen.getByTestId("memory-shard-next-schedule"));
     fireEvent.click(screen.getByTestId("memory-shard-next-provision"));
-    await waitFor(() => expect(screen.getByTestId("memory-shard-source-cloud")).toHaveAttribute("aria-checked", "true"));
+    await waitFor(() => expect(screen.getByTestId("memory-shard-source-cloud")).toBeChecked());
     fireEvent.click(screen.getByTestId("memory-shard-source-local"));
-    expect(screen.getByTestId("memory-shard-source-local")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("memory-shard-source-local")).toBeChecked();
     fireEvent.click(screen.getByTestId("memory-shard-index-now"));
 
     await waitFor(() => expect(done).toHaveBeenCalled());
@@ -233,7 +233,7 @@ describe("MemoryShardWizard", () => {
     fireEvent.click(screen.getByTestId("memory-shard-next-schedule"));
     fireEvent.click(screen.getByTestId("memory-shard-next-provision"));
     expect(await screen.findByTestId("memory-shard-source-cloud")).toBeDisabled();
-    expect(screen.getByTestId("memory-shard-source-local")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("memory-shard-source-local")).toBeChecked();
     expect(screen.getByTestId("memory-shard-source-cloud-unavailable")).toBeInTheDocument();
   });
 
@@ -256,7 +256,7 @@ describe("MemoryShardWizard", () => {
     // settings card has never allowed that (its own `blocked` exempts a box
     // already on the cloud) and Index now here would post the move.
     const done = await atProvisionStep({ source: "cloud", recorded: true, cloudSupported: true, cloudAvailable: false, localInstalled: false });
-    expect(screen.getByTestId("memory-shard-source-cloud")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("memory-shard-source-cloud")).toBeChecked();
     expect(screen.getByTestId("memory-shard-source-cloud")).not.toBeDisabled();
     expect(screen.queryByTestId("memory-shard-source-cloud-unavailable")).toBeNull();
 
@@ -336,7 +336,7 @@ describe("MemoryShardWizard", () => {
     expect(screen.getByTestId("memory-shard-index-now")).toBeDisabled();
     release();
     await waitFor(() => expect(screen.getByTestId("memory-shard-index-now")).not.toBeDisabled());
-    expect(screen.getByTestId("memory-shard-source-cloud")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("memory-shard-source-cloud")).toBeChecked();
   });
 
   it("draws no choice on the edition that indexes on the box itself", async () => {
@@ -493,7 +493,7 @@ describe("MemoryShardWizard on a cloud VM (TASK-3413)", () => {
     // No plan: the cloud cannot be picked, so the wizard is on the local path.
     const done = await atProvision(false, { source: "local", cloudSupported: true, cloudAvailable: false, cloudReason: "plan", localInstalled: false, localModels: vmRows });
     expect(screen.queryByTestId("memory-shard-source-local")).toBeNull();
-    expect(screen.getByTestId("memory-shard-source-hint")).toHaveTextContent(CLOUD_VM);
+    expect(screen.getByTestId("memory-shard-source-local-not-offered")).toHaveTextContent(CLOUD_VM);
     fireEvent.click(screen.getByTestId("memory-shard-index-now"));
     expect(await screen.findByText(CLOUD_VM)).toBeInTheDocument();
     expect(posts.find((p) => p.url === "/setup-api/embed/install")).toBeUndefined();
@@ -508,7 +508,7 @@ describe("MemoryShardWizard on a cloud VM (TASK-3413)", () => {
     await atProvision(false, { source: "local", cloudSupported: true, cloudAvailable: false, cloudReason: "plan", localInstalled: false, localModels: vmRows });
     expect(screen.getByTestId("memory-shard-provision-body").textContent).toBe(BODY_UNAVAILABLE);
     // The hint under it keeps its own line, so the screen never says it twice.
-    expect(screen.getByTestId("memory-shard-source-hint")).toHaveTextContent(CLOUD_VM);
+    expect(screen.getByTestId("memory-shard-source-local-not-offered")).toHaveTextContent(CLOUD_VM);
     for (const table of Object.values(clawkeepTranslations) as Record<string, string>[]) {
       expect(table[BODY_UNAVAILABLE]).toBeTruthy();
       expect(table[BODY_UNAVAILABLE]).not.toBe(table[CLOUD_VM]);
@@ -531,7 +531,7 @@ describe("MemoryShardWizard on a cloud VM (TASK-3413)", () => {
     // The cloud answers now.
     Object.assign(provider, { source: "local", cloudAvailable: true, cloudReason: undefined });
     fireEvent.click(screen.getByTestId("memory-shard-source-retry"));
-    await waitFor(() => expect(screen.getByTestId("memory-shard-source-cloud")).toHaveAttribute("aria-checked", "true"));
+    await waitFor(() => expect(screen.getByTestId("memory-shard-source-cloud")).toBeChecked());
     expect(screen.getByTestId("memory-shard-source-cloud")).not.toBeDisabled();
     expect(screen.queryByTestId("memory-shard-source-cloud-unavailable")).toBeNull();
     expect(screen.queryByTestId("memory-shard-source-retry")).toBeNull();
@@ -551,7 +551,7 @@ describe("MemoryShardWizard on a cloud VM (TASK-3413)", () => {
 
   it("runs on the ClawBox AI cloud there, with the line beside it and no download", async () => {
     const done = await atProvision(false, { source: "local", cloudSupported: true, cloudAvailable: true, localInstalled: false, localModels: vmRows });
-    expect(screen.getByTestId("memory-shard-source-cloud")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("memory-shard-source-cloud")).toBeChecked();
     expect(screen.queryByTestId("memory-shard-source-local")).toBeNull();
     expect(screen.getByTestId("memory-shard-source-local-not-offered")).toHaveTextContent(CLOUD_VM);
     fireEvent.click(screen.getByTestId("memory-shard-index-now"));

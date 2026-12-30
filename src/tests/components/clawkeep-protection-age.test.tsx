@@ -13,11 +13,11 @@ import { I18nProvider } from "@/lib/i18n";
  * or stamp state" — and a daemon that is gone (exec failure, 127) never runs
  * a line. In both cases `lastHeartbeatStatus` keeps the last run's "ok" and
  * `lastBackupAtMs` simply stops moving, so a shield that only asks
- * `lastBackupAtMs > 0` reads "You're Protected" for as long as the box lives.
+ * `lastBackupAtMs > 0` reads "You're protected" for as long as the box lives.
  *
  * So: green only for a backup that is younger than the window the schedule
  * implies, amber once it ages past it, and — the false-failure side — a box
- * that has legitimately never run one still reads "Not Protected", never
+ * that has legitimately never run one still reads "Not protected yet", never
  * "lapsed".
  */
 
@@ -69,10 +69,11 @@ async function shieldHeadline(): Promise<string> {
   render(<I18nProvider><ClawKeepApp /></I18nProvider>);
   const heading = await screen.findByRole(
     "heading",
-    { level: 2, name: /You're Protected|Protection Lapsed|Not Protected/ },
+    { level: 2, name: /You're protected|Protection lapsed|Not protected yet/ },
     { timeout: 5000 },
   );
-  return heading.textContent ?? "";
+  // Without the mark of its tone, which is drawn, not read.
+  return (heading.textContent ?? "").trim();
 }
 
 describe("the ClawKeep shield's age term", () => {
@@ -95,7 +96,7 @@ describe("the ClawKeep shield's age term", () => {
       lastHeartbeatAtMs: Date.now() - 40 * HOUR,
       lastHeartbeatStatus: "ok",
     };
-    expect(await shieldHeadline()).toBe("Protection Lapsed");
+    expect(await shieldHeadline()).toBe("Protection lapsed");
   });
 
   it("says when the last good backup was and that nothing has run since", async () => {
@@ -106,8 +107,8 @@ describe("the ClawKeep shield's age term", () => {
       lastHeartbeatStatus: "ok",
     };
     await shieldHeadline();
-    expect(screen.getByText(/last completed backup was 3d ago/i)).toBeTruthy();
-    expect(screen.getByText(/nothing has backed up this box since/i)).toBeTruthy();
+    expect(screen.getByText(/last backup was 3d ago/i)).toBeTruthy();
+    expect(screen.getByText(/nothing newer was made since/i)).toBeTruthy();
   });
 
   it("stays green while the last backup is inside the window", async () => {
@@ -117,8 +118,8 @@ describe("the ClawKeep shield's age term", () => {
       lastHeartbeatAtMs: Date.now() - 30 * HOUR,
       lastHeartbeatStatus: "ok",
     };
-    expect(await shieldHeadline()).toBe("You're Protected");
-    expect(screen.getByText(/safe in the ClawBox cloud/i)).toBeTruthy();
+    expect(await shieldHeadline()).toBe("You're protected");
+    expect(screen.getByText(/safe in your private space/i)).toBeTruthy();
   });
 
   it("keeps a weekly schedule green at three days old", async () => {
@@ -129,7 +130,7 @@ describe("the ClawKeep shield's age term", () => {
       lastHeartbeatAtMs: Date.now() - 3 * 24 * HOUR,
       lastHeartbeatStatus: "ok",
     };
-    expect(await shieldHeadline()).toBe("You're Protected");
+    expect(await shieldHeadline()).toBe("You're protected");
   });
 
   it("ages a Hermes box out on the same terms — ClawKeep is shared", async () => {
@@ -141,12 +142,12 @@ describe("the ClawKeep shield's age term", () => {
       lastHeartbeatAtMs: Date.now() - 40 * HOUR,
       lastHeartbeatStatus: "ok",
     };
-    expect(await shieldHeadline()).toBe("Protection Lapsed");
+    expect(await shieldHeadline()).toBe("Protection lapsed");
   });
 
-  it("reads 'Not Protected' on a fresh install that has never run one, never 'lapsed'", async () => {
+  it("reads 'Not protected yet' on a fresh install that has never run one, never 'lapsed'", async () => {
     status = { ...BASE_STATUS, lastBackupAtMs: 0, lastHeartbeatStatus: "" };
-    expect(await shieldHeadline()).toBe("Not Protected");
+    expect(await shieldHeadline()).toBe("Not protected yet");
   });
 
   it("does not lapse a box for a schedule it was given a minute ago", async () => {
@@ -160,7 +161,7 @@ describe("the ClawKeep shield's age term", () => {
       lastHeartbeatStatus: "ok",
       scheduleArmedAtMs: Date.now() - 60_000,
     };
-    expect(await shieldHeadline()).toBe("You're Protected");
+    expect(await shieldHeadline()).toBe("You're protected");
   });
 
   it("says auto-backup is off rather than 'safe, the works', when the switch is what turned it green", async () => {
@@ -169,7 +170,7 @@ describe("the ClawKeep shield's age term", () => {
     // green on that one click. The verdict is beta's — a box its owner took off
     // auto-backup is judged as a manual one, and judging it against the cadence
     // it abandoned would cry wolf at every manual box — but the card must not
-    // answer it with "safe in the ClawBox cloud" when nothing is going to make
+    // answer it with "safe in your private space" when nothing is going to make
     // a newer backup.
     status = {
       ...BASE_STATUS,
@@ -178,10 +179,10 @@ describe("the ClawKeep shield's age term", () => {
       lastHeartbeatAtMs: Date.now() - 5 * 24 * HOUR,
       lastHeartbeatStatus: "ok",
     };
-    expect(await shieldHeadline()).toBe("You're Protected");
-    expect(screen.getByText(/last completed backup was 5d ago/i)).toBeTruthy();
-    expect(screen.getByText(/auto-backup is off/i)).toBeTruthy();
-    expect(screen.queryByText(/safe in the ClawBox cloud/i)).toBeNull();
+    expect(await shieldHeadline()).toBe("You're protected");
+    expect(screen.getByText(/last backup was 5d ago/i)).toBeTruthy();
+    expect(screen.getByText(/no longer runs by itself/i)).toBeTruthy();
+    expect(screen.queryByText(/safe in your private space/i)).toBeNull();
   });
 
   it("says a refused run is refused, instead of waiting out the window", async () => {
@@ -194,8 +195,8 @@ describe("the ClawKeep shield's age term", () => {
       lastHeartbeatAtMs: Date.now() - 30 * 60 * 1000,
       lastHeartbeatStatus: "needs-passphrase",
     };
-    expect(await shieldHeadline()).toBe("Protection Lapsed");
-    expect(screen.getByText(/refusing to run until this box has an encryption passphrase/i)).toBeTruthy();
+    expect(await shieldHeadline()).toBe("Protection lapsed");
+    expect(screen.getByText(/No new one is made until this box has a backup password/i)).toBeTruthy();
   });
 
   it("still reports an error heartbeat as lapsed", async () => {
@@ -205,6 +206,6 @@ describe("the ClawKeep shield's age term", () => {
       lastHeartbeatAtMs: Date.now() - 30 * 60 * 1000,
       lastHeartbeatStatus: "error",
     };
-    expect(await shieldHeadline()).toBe("Protection Lapsed");
+    expect(await shieldHeadline()).toBe("Protection lapsed");
   });
 });

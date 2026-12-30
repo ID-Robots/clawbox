@@ -502,7 +502,7 @@ async function main() {
     // update. Updating a Hermes box is done from Settings -> System Update.
     if (installEdition() === "hermes") {
       console.error("This is a Hermes-edition ClawBox: `clawbox update` would re-run the OpenClaw installer and break the edition lock.");
-      console.error("Update it from Settings -> System Update on the desktop instead.");
+      console.error("Update it from Settings -> Updates on the desktop instead.");
       process.exit(1);
     }
     // ClawBox system update: re-run the full installer in place. It git-syncs

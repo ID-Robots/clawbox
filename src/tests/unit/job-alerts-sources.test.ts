@@ -195,6 +195,14 @@ describe("readHermesJobs", () => {
     expect(source.jobs.map((j) => j.id)).toEqual(["daily-brief", "coder/daily-brief"]);
   });
 
+  it("profiles that cannot be listed make the answer unreachable, not 'no jobs'", async () => {
+    fs.mkdirSync(path.join(home, "profiles"), { recursive: true });
+    fs.chmodSync(path.join(home, "profiles"), 0);
+    const { reachable } = await readHermesJobs(NOW, home);
+    fs.chmodSync(path.join(home, "profiles"), 0o755);
+    expect(reachable).toBe(false);
+  });
+
   it("a store that is there but not JSON makes the answer unreachable, not 'no jobs'", async () => {
     fs.mkdirSync(path.join(home, "cron"), { recursive: true });
     fs.writeFileSync(path.join(home, "cron", "jobs.json"), "{\"jobs\": [");

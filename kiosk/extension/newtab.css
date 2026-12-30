@@ -2,17 +2,17 @@
    (src/app/globals.css). The ClawBox bar (bar.js) sits on top; the page is
    padded down by its height, the same 40 px content.css gives web pages. */
 :root {
-  --bg-deep: #111827;
-  --bg-surface: #172030;
-  --bg-elevated: #1e2939;
-  --ground: #0a0f1a;
+  --bg-deep: #0d1117;
+  --bg-surface: #181c20;
+  --bg-elevated: #1e2227;
+  --ground: #0d1117;
   --coral-bright: #f97316;
   --coral-mid: #ea580c;
   --cyan-bright: #00e5cc;
   --text-primary: #f9fafb;
   --text-secondary: #9ca3af;
   --text-muted: #6b7280;
-  --border-subtle: rgba(54, 65, 83, 0.6);
+  --border-subtle: rgba(255, 255, 255, 0.12);
   --coral-ring: rgba(249, 115, 22, 0.6);
   --font-display: "Clash Display", system-ui, sans-serif;
   --font-body: "Satoshi", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;

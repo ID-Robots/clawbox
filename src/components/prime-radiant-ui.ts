@@ -338,10 +338,10 @@ export function formatCount(n: number, locale: string): string {
   return n.toLocaleString(locale);
 }
 
-/** The page path without its folder and `.md`, for a compact link label. */
+/** A page's name for a reader where only its path is known: `decisions/keep-the-tiles.md` is "Keep the tiles". A date keeps its dashes. */
 export function pageLabel(path: string): string {
-  const leaf = path.split("/").pop() ?? path;
-  return leaf.replace(/\.md$/, "");
+  const leaf = (path.split("/").pop() ?? path).replace(/\.md$/, "").replace(/[-_]+(?=\D)|(?<=\D)[-_]+/g, " ").trim();
+  return leaf.charAt(0).toUpperCase() + leaf.slice(1);
 }
 
 /** Per-segment encoding, so a page path keeps its slashes in the route. */
@@ -350,21 +350,20 @@ export function pageUrl(base: string, path: string): string {
 }
 
 /**
- * Tabs the app has, in order: Map (the start page of a vault with pages),
- * Pages (`browse`: the list, its search and each page with its history),
- * Review (open questions and failed checks), Questions (the golden questions
- * with the wiki's % correct, and each owner's daily questions), Add
- * (`ingest`) and Settings (with the token usage). The ids are stable; only
- * the words changed.
+ * The app's pages: the start (search, what waits, what is new), Pages
+ * (`browse`), the Map, what needs the owner (`review`: open questions and
+ * failed checks), Add (`ingest`), the test questions (with the wiki's
+ * % correct and each owner's daily questions) and Settings (with the token
+ * usage). The ids are stable; only the words changed.
  */
-export const TABS = ["map", "browse", "review", "questions", "ingest", "settings"] as const;
-export type Tab = (typeof TABS)[number];
+export type Tab = "home" | "browse" | "map" | "review" | "ingest" | "questions" | "settings";
 
 export const TAB_ICONS: Record<Tab, string> = {
-  map: "hub",
+  home: "search",
   browse: "description",
-  review: "inbox",
+  map: "hub",
+  review: "how_to_reg",
+  ingest: "note_add",
   questions: "quiz",
-  ingest: "add_circle",
-  settings: "tune",
+  settings: "settings",
 };

@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useT } from "@/lib/i18n";
-import { useModalDialog } from "@/hooks/useModalDialog";
 import { PORTAL_DASHBOARD_URL, PORTAL_SUBSCRIBE_URL } from "@/lib/max-subscription";
+import { useInClawBoxApp } from "@/lib/use-in-clawbox-app";
 import { shellScanEn } from "@/lib/edition-translations/en-shell-scan";
+import { Button, ButtonLink, Dialog, Note, Pad, Row, Section, Status, Tag } from "./kit";
 
 interface HarnessEntry {
   id: string;
@@ -374,81 +375,29 @@ function HarnessTiles({
 }) {
   const { t } = useT();
   return (
-    // Two columns by the width the tiles are drawn in (the `@container`
-    // around them), not the screen's: `sm:` gave a narrow Settings window on
-    // a wide desktop two tiles too thin for the chip and the button. Two
-    // columns need 36rem: below it the longest shipped chip (sv) or
-    // "Switch to …" (nl) no longer fits a tile. Settings' max-w-xl page
-    // leaves the tiles about 534px, so there they always stack.
-    <div className="grid grid-cols-1 @xl:grid-cols-2 gap-3">
+    <>
       {(Object.keys(HARNESS_FACE) as SwapHarness[]).map((id) => {
         const face = HARNESS_FACE[id];
         const isActive = id === active;
         return (
-          <div
-            key={id}
-            data-testid={`harness-tile-${id}`}
-            data-active={isActive ? "true" : undefined}
-            className={`flex flex-col gap-3 rounded-xl border p-4 ${
-              isActive ? "border-[var(--coral-bright)] bg-orange-500/10" : "border-[var(--border-subtle)]"
-            }`}
-          >
-            <div className="flex items-start gap-3">
-              {/* eslint-disable-next-line @next/next/no-img-element -- a static
-                  asset the desktop already draws; next/image gains nothing on
-                  a box that serves its own files. */}
-              <img
-                src={face.logo}
-                alt=""
-                width={48}
-                height={48}
-                className="shrink-0 rounded-lg object-contain select-none pointer-events-none"
-              />
-              <div className="min-w-0 flex-1">
-                {/* Wraps: a tile narrower than this row puts the chip under
-                    the name, whole, rather than across the tile's edge. */}
-                <div className="flex flex-wrap items-center gap-2">
-                  {isActive && (
-                    // Same dot convention as the switcher: the status route's
-                    // health, never a fixed green, because on a locked box this
-                    // is the only health signal the owner gets.
-                    <span
-                      data-testid="harness-tile-dot"
-                      title={!activeHealthy ? t("settings.harnessNotRunning", { name: face.name }) : undefined}
-                      className={`w-2 h-2 rounded-full shrink-0 ${activeHealthy ? "bg-emerald-400" : "bg-white/25"}`}
-                    />
-                  )}
-                  <span className="text-sm font-semibold text-[var(--text-primary)]">{face.name}</span>
-                  {isActive && (
-                    <span
-                      data-testid="harness-this-box"
-                      className="ml-auto inline-flex items-center rounded-md border border-[var(--coral-bright)]/50 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[var(--coral-bright)] whitespace-nowrap"
-                    >
-                      {t("settings.harnessThisBox")}
-                    </span>
-                  )}
-                </div>
-                <p className="m-0 mt-1 text-xs text-[var(--text-muted)] leading-snug">{t(face.taglineKey)}</p>
-              </div>
-            </div>
-            {!isActive && swap.target === id && !swap.inProgress && (
-              <button
-                type="button"
-                onClick={onSwap}
-                data-testid="harness-swap-button"
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl btn-gradient text-sm font-medium text-white cursor-pointer"
-              >
-                <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 18 }}>
-                  swap_horiz
-                </span>
-                {t("settings.harnessSwapTo", { name: face.name })}
-              </button>
-            )}
-          </div>
+          <Row key={id} wrap testId={`harness-tile-${id}`} data={{ "data-active": isActive ? "true" : undefined }}
+            // eslint-disable-next-line @next/next/no-img-element -- a static asset the desktop already draws
+            mark={<img src={face.logo} alt="" width={40} height={40} className="set-logo" />}
+            label={<span className="set-account-name">{face.name}{isActive && <span data-testid="harness-this-box"><Tag>{t("settings.harnessThisBox")}</Tag></span>}</span>}
+            help={t(face.taglineKey)}>
+            {/* The status route's health, never a fixed green: on a locked box this is the only health signal the owner gets. */}
+            {isActive && <HarnessHealth healthy={activeHealthy} name={face.name} testId="harness-tile-dot" />}
+            {!isActive && swap.target === id && !swap.inProgress && <Button icon="swap_horiz" onClick={onSwap} testId="harness-swap-button">{t("settings.harnessSwapTo", { name: face.name })}</Button>}
+          </Row>
         );
       })}
-    </div>
+    </>
   );
+}
+
+function HarnessHealth({ healthy, name, testId }: { healthy: boolean; name: string; testId?: string }) {
+  const { t } = useT();
+  return <Status tone={healthy ? "good" : "warn"} testId={testId}>{healthy ? t("settings.harnessActive") : t("settings.harnessNotRunning", { name })}</Status>;
 }
 
 type SwapStage = "confirm" | "running" | "done" | "failed";
@@ -489,7 +438,6 @@ function SwapDialog({
     if (stage === "running" || stage === "done") return;
     onClose(stage === "failed");
   };
-  const panelRef = useModalDialog<HTMLDivElement>({ onClose: dismiss });
   // Focus lands on the primary control, as ConfirmDialog's does; the hook
   // puts it on the first control, which here is the callout's own link. Two
   // refs because the primary is Continue on the Max plan and the portal CTA on
@@ -505,15 +453,16 @@ function SwapDialog({
   // The control that had focus unmounts with the question, and the trap only
   // pulls focus back on the NEXT Tab — so between Continue and that keystroke
   // the focus sat on <body>, outside a panel that had made everything else
-  // inert. Put it on the stage's one control, or on the panel itself (the
-  // hook's own convention for a control-less panel) while there is none.
+  // inert. Put it on the stage's one control, or on what the box says
+  // while there is none.
   const closeRef = useRef<HTMLButtonElement>(null);
   const reloadRef = useRef<HTMLButtonElement>(null);
+  const logRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (stage === "confirm") return;
     const control = stage === "failed" ? closeRef.current : stage === "done" ? reloadRef.current : null;
-    (control ?? panelRef.current)?.focus();
-  }, [stage, panelRef]);
+    (control ?? logRef.current)?.focus();
+  }, [stage]);
 
   // The clock for the wait: a Hermes install is minutes of pip with long
   // silences, and the follow forwards only the journal's LAST line per poll,
@@ -570,241 +519,58 @@ function SwapDialog({
   }, [t, target]);
 
   const gate = swapGateFace(swap);
+  // Inside the Android app the callout says what the switch needs, and nothing says where to get it.
+  const inApp = useInClawBoxApp();
   const calloutBody =
     gate === "allowed"
       ? t("settings.harnessSwapMaxIncluded", { plan })
       : gate === "upgrade"
         ? t("settings.harnessSwapMaxRequired", { plan })
-        : t("settings.harnessSwapMaxSubscribe");
+        : t(inApp ? "settings.harnessSwapRefusedPlan" : "settings.harnessSwapMaxSubscribe");
   const cta = gate === "allowed" ? null : GATE_CTA[gate];
   const currentIndex = SWAP_PHASES.indexOf(phase);
 
   return (
-    <div
-      // No backdrop blur under the dim. This panel stays up for the minutes a swap
-      // takes, while the box is busy installing, and a full-screen blur is redone
-      // over the whole desktop on every frame anything beneath it moves — the
-      // mascot always does. At 70% black the blur was a small part of what showed
-      // through; one step darker keeps the look.
-      className="main-screen-scrim fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75"
-      onClick={dismiss}
-    >
-      {/* The role sits on the PANEL, where the trap is attached: on the
-          backdrop the accessible dialog would be the whole viewport. */}
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="harness-swap-title"
-        data-testid="harness-swap-dialog"
-        data-stage={stage}
-        // Always focusable, so the stage effect above has somewhere to put the
-        // focus while a stage has no control; negative, so the trap never
-        // counts the panel as one of its Tab boundaries.
-        tabIndex={-1}
-        className="w-full max-w-lg rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-deep)] shadow-2xl overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center gap-3 px-5 pt-5">
-          {/* eslint-disable-next-line @next/next/no-img-element -- same static asset as the tile's */}
-          <img src={face.logo} alt="" width={32} height={32} className="shrink-0 rounded-md object-contain" />
-          {/* The heading is the dialog's accessible name, so it says the
-              stage: "Switching to Hermes…" over a red "the swap failed" was
-              announced as exactly that contradiction. */}
-          <h2 id="harness-swap-title" className="text-base font-semibold text-gray-100 break-words m-0">
-            {stage === "running"
-              ? t("settings.harnessSwapWorking", { name: face.name })
-              : stage === "done"
-                ? t("settings.harnessSwapDoneTitle", { name: face.name })
-                : t("settings.harnessSwapTitle", { name: face.name })}
-          </h2>
-        </div>
-
-        {stage === "confirm" ? (
-          <>
-            <div className="px-5 pt-4 flex flex-col gap-4">
-              {/* The Max-plan callout, in the upgrade banner's own dress: the
-                  plan the owner is on, and — while the gate is closed — the
-                  way out of it. On Max there is nothing to sell, so the link
-                  is not drawn at all. */}
-              <div
-                data-testid="harness-swap-callout"
-                className="rounded-2xl px-4 py-3 flex items-center justify-between gap-3 bg-gradient-to-r from-fuchsia-500/15 to-pink-500/15 border border-fuchsia-400/30"
-              >
-                <div className="flex items-center gap-3 text-left">
-                  <span aria-hidden="true" className="material-symbols-rounded text-fuchsia-300" style={{ fontSize: 22 }}>
-                    redeem
-                  </span>
-                  <div>
-                    <div className="text-sm font-semibold text-[var(--text-primary)]">{t("settings.harnessSwapMaxTitle")}</div>
-                    <div className="text-xs text-[var(--text-muted)]">{calloutBody}</div>
-                  </div>
-                </div>
-                {cta && (
-                  <a
-                    href={cta.href}
-                    target="_blank"
-                    rel="noreferrer"
-                    data-testid={`${cta.testId}-link`}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider bg-gradient-to-r from-fuchsia-500 to-pink-500 text-white shadow-[0_4px_12px_rgba(217,70,239,0.3)] whitespace-nowrap no-underline"
-                  >
-                    {t(cta.labelKey)}
-                    <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 12 }}>open_in_new</span>
-                  </a>
-                )}
-              </div>
-              <div>
-                <h3 className="text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)] m-0 mb-2">
-                  {t("settings.harnessSwapWhatHappens")}
-                </h3>
-                <ul
-                  data-testid="harness-swap-steps"
-                  className="m-0 pl-4 list-disc flex flex-col gap-1 text-sm leading-relaxed text-[var(--text-secondary)]"
-                >
-                  {swapStepKeys(target).map((key) => (
-                    <li key={key}>{t(key, { name: face.name })}</li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-            <div className="flex justify-end gap-2 px-5 pb-5 pt-4 mt-4 border-t border-[var(--border-subtle)]">
-              <button
-                type="button"
-                onClick={() => onClose(false)}
-                data-testid="harness-swap-cancel"
-                className="px-4 py-2 rounded-lg text-sm font-medium border border-[var(--border-subtle)] text-gray-200 hover:bg-white/5 cursor-pointer"
-              >
-                {t("cancel")}
-              </button>
-              {/* The switch itself, DISABLED rather than taken away while the
-                  plan is in the way: hidden, the dialog said what the swap
-                  does and then offered nothing to do it with, and the owner
-                  had to infer that the missing button was the point. */}
-              <button
-                ref={continueRef}
-                type="button"
-                onClick={() => void start()}
-                disabled={!swap.allowed}
-                title={swap.allowed ? undefined : t("settings.harnessSwapRefusedPlan")}
-                data-testid="harness-swap-continue"
-                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg btn-gradient text-sm font-semibold text-white ${
-                  swap.allowed ? "cursor-pointer" : "opacity-40 cursor-not-allowed"
-                }`}
-              >
-                <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 18 }}>swap_horiz</span>
-                {t("settings.harnessSwapContinue", { plan })}
-              </button>
-              {cta && (
-                // The way forward on this plan, and the only live primary: the
-                // portal — to subscribe on a box with no ClawBox AI account,
-                // or to move an existing one up to Max.
-                <a
-                  ref={upgradeRef}
-                  href={cta.href}
-                  target="_blank"
-                  rel="noreferrer"
-                  data-testid={cta.testId}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold text-white bg-gradient-to-r from-fuchsia-500 to-pink-500 no-underline cursor-pointer"
-                >
-                  <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 18 }}>open_in_new</span>
-                  {t(cta.labelKey)}
-                </a>
-              )}
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="px-5 pt-4 flex flex-col gap-3">
-              <ol data-testid="harness-swap-phases" className="m-0 p-0 list-none flex flex-wrap gap-2">
-                {SWAP_PHASES.map((p, i) => {
-                  const state = stage === "done" || i < currentIndex ? "done" : i === currentIndex && stage === "running" ? "current" : "pending";
-                  return (
-                    <li
-                      key={p}
-                      data-testid={`harness-swap-phase-${p}`}
-                      data-state={state}
-                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${
-                        state === "current"
-                          ? "motion-safe:animate-pulse border-[var(--coral-bright)] text-[var(--text-primary)]"
-                          : state === "done"
-                            ? "border-emerald-400/40 text-emerald-300"
-                            : "border-[var(--border-subtle)] text-[var(--text-muted)]"
-                      }`}
-                    >
-                      <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 13 }}>
-                        {state === "done" ? "check" : state === "current" ? "progress_activity" : "radio_button_unchecked"}
-                      </span>
-                      {t(PHASE_KEYS[p])}
-                    </li>
-                  );
-                })}
-              </ol>
-              <div
-                role="log"
-                data-testid="harness-swap-log"
-                className="rounded-xl border border-[var(--border-subtle)] bg-black/30 p-3 font-mono text-[11px] leading-relaxed text-[var(--text-secondary)] min-h-[4.5rem] max-h-40 overflow-y-auto break-words"
-              >
-                {lines.map((line, i) => (
-                  <div key={`${i}-${line}`}>{line}</div>
-                ))}
-              </div>
-              {stage === "running" && (
-                <p className="m-0 flex items-center justify-between gap-3 text-xs text-[var(--text-muted)]">
-                  <span>{t("settings.harnessSwapNoCancel")}</span>
-                  <span data-testid="harness-swap-elapsed" className="tabular-nums whitespace-nowrap">
-                    {t("settings.harnessSwapElapsed", { time: formatElapsed(elapsed) })}
-                  </span>
-                </p>
-              )}
-              {stage === "done" && (
-                <div data-testid="harness-swap-done" role="status" className="text-sm text-emerald-300">
-                  <p className="m-0 font-medium">
-                    {notes.length > 0 ? t("settings.harnessSwapDoneRead") : t("settings.harnessSwapReloading")}
-                  </p>
-                  {notes.length > 0 && (
-                    <ul className="m-0 mt-1 pl-4 list-disc text-xs text-[var(--text-secondary)]">
-                      {notes.map((note) => (
-                        <li key={note}>{note}</li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
-              {stage === "failed" && (
-                <p data-testid="harness-swap-error" role="alert" className="m-0 text-sm text-red-300">
-                  {message}
-                </p>
-              )}
-            </div>
-            <div className="flex justify-end gap-2 px-5 pb-5 pt-4 mt-4 border-t border-[var(--border-subtle)]">
-              {stage === "done" && notes.length > 0 && (
-                <button
-                  ref={reloadRef}
-                  type="button"
-                  onClick={() => window.location.reload()}
-                  data-testid="harness-swap-reload"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg btn-gradient text-sm font-semibold text-white cursor-pointer"
-                >
-                  <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 18 }}>refresh</span>
-                  {t("settings.harnessSwapReloadNow")}
-                </button>
-              )}
-              {stage === "failed" && (
-                <button
-                  ref={closeRef}
-                  type="button"
-                  onClick={() => onClose(true)}
-                  data-testid="harness-swap-close"
-                  className="px-4 py-2 rounded-lg text-sm font-medium border border-[var(--border-subtle)] text-gray-200 hover:bg-white/5 cursor-pointer"
-                >
-                  {t("settings.harnessSwapClose")}
-                </button>
-              )}
-            </div>
-          </>
-        )}
-      </div>
-    </div>
+    <Dialog open onClose={dismiss} locked={stage === "running" || stage === "done"} testId="harness-swap-dialog" titleId="harness-swap-title" data={{ "data-stage": stage }}
+      // The heading is the dialog's name, so it says the stage: "Switching to Hermes…" over a red "the swap failed" was announced as exactly that contradiction.
+      title={t(stage === "running" ? "settings.harnessSwapWorking" : stage === "done" ? "settings.harnessSwapDoneTitle" : "settings.harnessSwapTitle", { name: face.name })}
+      actions={stage === "confirm" ? (
+        <>
+          <Button onClick={() => onClose(false)} testId="harness-swap-cancel">{t("cancel")}</Button>
+          {/* Off rather than gone while the plan is in the way: gone, the dialog said what the switch does and offered nothing to do it with. */}
+          <Button ref={continueRef} kind={cta ? "key" : "main"} icon="swap_horiz" disabled={!swap.allowed} title={swap.allowed ? undefined : t("settings.harnessSwapRefusedPlan")} onClick={() => void start()} testId="harness-swap-continue">{t("settings.harnessSwapContinue", { plan })}</Button>
+          {/* The way forward on this plan: to subscribe, or to move an account up to Max. */}
+          {cta && !inApp && <ButtonLink ref={upgradeRef} kind="main" icon="open_in_new" href={cta.href} testId={cta.testId}>{t(cta.labelKey)}</ButtonLink>}
+        </>
+      ) : stage === "done" && notes.length > 0 ? <Button ref={reloadRef} kind="main" icon="refresh" onClick={() => window.location.reload()} testId="harness-swap-reload">{t("settings.harnessSwapReloadNow")}</Button>
+        : stage === "failed" ? <Button ref={closeRef} onClick={() => onClose(true)} testId="harness-swap-close">{t("settings.harnessSwapClose")}</Button> : undefined}>
+      {stage === "confirm" ? (
+        <>
+          <Note tone={cta ? "warn" : "good"} live={false} testId="harness-swap-callout" title={t("settings.harnessSwapMaxTitle")}>{calloutBody}</Note>
+          <h4 className="k-row-label">{t("settings.harnessSwapWhatHappens")}</h4>
+          <ul className="set-dots" data-testid="harness-swap-steps">{swapStepKeys(target).map((key) => <li key={key}>{t(key, { name: face.name })}</li>)}</ul>
+        </>
+      ) : (
+        <>
+          <ol className="set-went" data-testid="harness-swap-phases">
+            {SWAP_PHASES.map((p, i) => {
+              const state = stage === "done" || i < currentIndex ? "done" : i === currentIndex && stage === "running" ? "current" : "pending";
+              return <li key={p} data-testid={`harness-swap-phase-${p}`} data-state={state} data-step-state={state}><Status tone={state === "done" ? "good" : state === "current" ? "busy" : undefined}>{t(PHASE_KEYS[p])}</Status></li>;
+            })}
+          </ol>
+          <div ref={logRef} role="log" tabIndex={0} aria-label={t("settings.harnessSwapWorking", { name: face.name })} className="k-log" data-testid="harness-swap-log">{lines.map((line, i) => <div key={`${i}-${line}`}>{line}</div>)}</div>
+          {stage === "running" && (
+            <p className="k-small set-ends"><span>{t("settings.harnessSwapNoCancel")}</span><span data-testid="harness-swap-elapsed" style={{ whiteSpace: "nowrap" }}>{t("settings.harnessSwapElapsed", { time: formatElapsed(elapsed) })}</span></p>
+          )}
+          {stage === "done" && (
+            <Note tone="good" testId="harness-swap-done" title={t(notes.length > 0 ? "settings.harnessSwapDoneRead" : "settings.harnessSwapReloading")}>
+              {notes.length > 0 && <ul className="set-dots">{notes.map((note) => <li key={note}>{note}</li>)}</ul>}
+            </Note>
+          )}
+          {stage === "failed" && <Note tone="bad" testId="harness-swap-error">{message}</Note>}
+        </>
+      )}
+    </Dialog>
   );
 }
 
@@ -917,126 +683,41 @@ export default function HarnessPicker() {
   const inProgressName = tiles ? HARNESS_FACE[tiles.swap.inProgressTarget ?? tiles.target].name : "";
 
   return (
-    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5">
-      <div className="flex items-center gap-2 mb-3">
-        <span className="material-symbols-rounded text-[var(--coral-bright)]" style={{ fontSize: 18 }}>
-          hub
-        </span>
-        <h3 className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest m-0">
-          {t("settings.harnessTitle")}
-        </h3>
-      </div>
-      <p className="text-xs text-[var(--text-muted)] mb-3">
-        {t("settings.harnessHint")}
-      </p>
+    <>
+    <Section title={t("settings.harnessTitle")} about={t("settings.harnessHint")}>
       {tiles ? (
         <>
-          {/* The query container the tiles' columns follow. Its own div, so
-              the swap dialog's fixed scrim below stays out of it. */}
-          <div className="@container">
-            <HarnessTiles
-              active={tiles.active}
-              activeHealthy={activeEntry?.healthy ?? false}
-              swap={tiles.swap}
-              onSwap={() => setSwapOpen(true)}
-            />
-          </div>
-          {tiles.swap.inProgress && (
-            <div
-              data-testid="harness-swap-in-progress"
-              role="status"
-              className="mt-3 flex items-center gap-2 rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-xs text-[var(--text-primary)]"
-            >
-              <span className="material-symbols-rounded text-amber-400 motion-safe:animate-spin shrink-0" style={{ fontSize: 16 }} aria-hidden="true">
-                progress_activity
-              </span>
-              {t("settings.harnessSwapInProgress", { name: inProgressName })}
+          <HarnessTiles active={tiles.active} activeHealthy={activeEntry?.healthy ?? false} swap={tiles.swap} onSwap={() => setSwapOpen(true)} />
+          <Pad>
+            {tiles.swap.inProgress && <p role="status" data-testid="harness-swap-in-progress"><Status tone="busy">{t("settings.harnessSwapInProgress", { name: inProgressName })}</Status></p>}
+            <div className="k-small" data-testid="harness-swap-plan">
+              <p>{t("settings.harnessSwapPlan", { plan: t(tiles.swap.planNameKey) })}</p>
+              {/* Which plan the swap needs, and, for a box already on the other harness, that nothing is being taken away from it. */}
+              {tiles.swap.maxPlanRequired && !tiles.swap.allowed && <><p>{t("settings.harnessSwapRefusedPlan")}</p><p>{t("settings.harnessSwapKeepsHarness")}</p></>}
             </div>
-          )}
-          <div data-testid="harness-swap-plan" className="mt-3 text-xs text-[var(--text-muted)]">
-            <p className="m-0 text-[var(--text-secondary)]">{t("settings.harnessSwapPlan", { plan: t(tiles.swap.planNameKey) })}</p>
-            {/* Which plan the swap needs, and — for a box already running the
-                other harness — that nothing is being taken away from it. The
-                second line is the one an owner on Hermes without Max needs:
-                the box keeps the harness it has; only swapping again waits. */}
-            {tiles.swap.maxPlanRequired && !tiles.swap.allowed && (
-              <>
-                <p className="m-0 mt-0.5">{t("settings.harnessSwapRefusedPlan")}</p>
-                <p className="m-0 mt-0.5">{t("settings.harnessSwapKeepsHarness")}</p>
-              </>
-            )}
-          </div>
-          {swapOpen && <SwapDialog target={tiles.target} swap={tiles.swap} onClose={closeSwap} />}
+          </Pad>
         </>
       ) : status?.locked ? (
-        // Single-harness edition with nothing to swap to (a dual box without
-        // its licence, an edition nothing on the box named): no switcher,
-        // just a read-only badge for the one agent this device runs.
-        <div className="flex items-center justify-between rounded-xl border border-[var(--coral-bright)] bg-orange-500/10 p-3">
-          <span className="flex items-center gap-2">
-            {/* Same dot convention as the switcher below. A fixed green read
-                "online" even when the status route had just reported the one
-                harness this edition has as down — and here the badge is the
-                only health signal the user gets. */}
-            <span
-              data-testid="harness-locked-dot"
-              title={activeEntry && !activeEntry.healthy ? t("settings.harnessNotRunning", { name: activeEntry.label }) : undefined}
-              className={`w-2 h-2 rounded-full ${activeEntry?.healthy ? "bg-emerald-400" : "bg-white/25"}`}
-            />
-            <span className="text-sm text-[var(--text-primary)] font-medium">
-              {activeEntry?.label ?? status.active}
-            </span>
-          </span>
-          <span className="flex items-center gap-1 text-[10px] uppercase tracking-wide text-[var(--text-muted)]">
-            <span className="material-symbols-rounded" style={{ fontSize: 13 }}>lock</span>
-            {t("settings.harnessThisEdition")}
-          </span>
-        </div>
-      ) : (
-      <div className="grid grid-cols-2 gap-3">
-        {(status?.harnesses ?? []).map((h) => {
-          const active = status?.active === h.id;
-          const busy = switching === h.id;
-          return (
-            <button
-              key={h.id}
-              onClick={() => select(h.id)}
-              disabled={!!switching || active || !h.healthy}
-              title={!h.healthy ? t("settings.harnessUnavailable", { name: h.label }) : undefined}
-              className={`flex items-center justify-between rounded-xl border p-3 text-left transition-colors ${
-                active
-                  ? "border-[var(--coral-bright)] bg-orange-500/10"
-                  : "border-[var(--border-subtle)] hover:border-[var(--coral-bright)]/50"
-              }`}
-            >
-              <span className="flex items-center gap-2">
-                <span className={`w-2 h-2 rounded-full ${h.healthy ? "bg-emerald-400" : "bg-white/25"}`} />
-                <span className="text-sm text-[var(--text-primary)] font-medium">{h.label}</span>
-              </span>
-              <span className="text-[10px] uppercase tracking-wide text-[var(--text-muted)]">
-                {busy ? "…" : active ? t("settings.harnessActive") : h.healthy ? t("settings.harnessSwitch") : t("settings.harnessOffline")}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      )}
-      {warning && (
-        <div
-          data-testid="shell-scan-warning"
-          role={warning.severe ? "alert" : "status"}
-          className="mt-3 flex items-start gap-2 rounded-xl border border-amber-400/40 bg-amber-400/10 p-3"
-        >
-          <span className="material-symbols-rounded text-amber-400 shrink-0" style={{ fontSize: 16 }} aria-hidden="true">
-            warning
-          </span>
-          <div className="text-xs text-[var(--text-secondary)]">
-            <h4 className="text-xs font-medium text-[var(--text-primary)] m-0">{warning.title}</h4>
-            <p className="m-0 mt-0.5">{warning.detail}</p>
-          </div>
-        </div>
-      )}
-      {error && <p className="text-xs text-red-400 mt-3">{error}</p>}
-    </div>
+        // Nothing to swap to (a dual box without its licence, an edition nothing on the box named): only what this box runs.
+        <Row label={activeEntry?.label ?? status.active} help={t("settings.harnessThisEdition")}>
+          {/* No health in the answer is not "working". */}
+          <HarnessHealth healthy={activeEntry?.healthy ?? false} name={activeEntry?.label ?? status.active} testId="harness-locked-dot" />
+        </Row>
+      ) : (status?.harnesses ?? []).map((h) => {
+        const active = status?.active === h.id;
+        return (
+          <Row key={h.id} label={h.label} help={!h.healthy ? t("settings.harnessUnavailable", { name: h.label }) : undefined}>
+            {active || !h.healthy
+              ? <Status tone={h.healthy ? "good" : "warn"}>{t(active ? "settings.harnessActive" : "settings.harnessOffline")}</Status>
+              : <Button small busy={switching === h.id} disabled={!!switching} aria-label={`${h.label}. ${t("settings.harnessSwitch")}`} onClick={() => void select(h.id)}>{t("settings.harnessSwitch")}</Button>}
+          </Row>
+        );
+      })}
+      {!status && !error && <Pad><Status tone="busy">{t("loading")}</Status></Pad>}
+      {error && <Pad><Note tone="bad">{error}</Note></Pad>}
+    </Section>
+    {warning && <Note tone={warning.severe ? "bad" : "warn"} testId="shell-scan-warning" title={warning.title}>{warning.detail}</Note>}
+    {tiles && swapOpen && <SwapDialog target={tiles.target} swap={tiles.swap} onClose={closeSwap} />}
+    </>
   );
 }

@@ -339,8 +339,8 @@ for (const locale of ["bg", "de"]) {
             const pills = [...el.querySelectorAll(".header-dropdown-trigger")].map(node => node.getBoundingClientRect().y);
             const micEl = el.querySelector('[data-testid="voice-record"], [data-testid="voice-stop"]');
             const mic = micEl ? (r => ({ width: r.width, height: r.height }))(micEl.getBoundingClientRect()) : null;
-            // The frame around the rows is `display: contents` on a phone: its children are the rows.
-            const rows = [...el.children].flatMap(node => getComputedStyle(node).display === "contents" ? [...node.children] : [node]).length;
+            // The input row, and the picker row under it once it is unfolded.
+            const rows = el.querySelectorAll(".chat-composer-primary, .chat-composer-row").length;
             return {
               buttons, pills, primaryBottom: primary.bottom, scrollWidth: el.scrollWidth, width: el.clientWidth,
               voiceRow, primaryOrder, mic, rows, composerCentre: composerBox.left + composerBox.width / 2,
@@ -722,10 +722,8 @@ for (const { locale, viewport } of [
       expect(Math.abs(stopBox.width - sendBox.width)).toBeLessThan(1);
       const fieldBox = (await field.boundingBox())!;
       expect(stopBox.y).toBeGreaterThanOrEqual(fieldBox.y + fieldBox.height - 0.5);
-      // In ink with a dark glyph, not Send's accent (docs/design/chat.md, "The composer").
-      await expect(stop).toHaveCSS("background-color", "rgb(237, 241, 247)");
-      await expect(stop).toHaveCSS("background-image", "none");
-      await expect(stop).toHaveCSS("color", "rgb(12, 17, 25)");
+      // A light disc with a dark square, the one filled button in the row.
+      await expect(stop).toHaveCSS("background-color", "rgb(249, 250, 251)");
 
       // The microphone rides the same row (TASK-1003), right before Stop — so
       // the row reads … → microphone → Stop, and there is no row of its own

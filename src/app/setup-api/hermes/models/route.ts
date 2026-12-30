@@ -3,6 +3,9 @@ export const dynamic = "force-dynamic";
 import { withProviderChangeLock } from "@/lib/provider-change-lock";
 import { cloudAiLockedResponse, isCloudAiLocked, LOCAL_AI_PROVIDER_IDS } from "@/lib/ai-cloud-lock";
 import { NextResponse } from "next/server";
+import fsp from "fs/promises";
+import yaml from "js-yaml";
+import { hermesConfigPath } from "@/lib/hermes-config-yaml";
 import { runHermesCli } from "@/lib/hermes-cli";
 import { safeHermesFailureMessage } from "@/lib/hermes-cli-message";
 import { recordExplicitModelPick } from "@/lib/explicit-model-pick";
@@ -26,8 +29,11 @@ import {
   type ModelOptionsPayload,
   type ScopedModelsReply,
 } from "@/lib/hermes-model-options";
+import { get } from "@/lib/config-store";
 import { readProviderVerified } from "@/lib/provider-verified";
 import { readCloudProvidersHidden } from "@/lib/cloud-providers-server";
+import { getDisabledProviders } from "@/lib/provider-enablement";
+import { replaceAutoFallbacks, writeAutoFallbacks } from "@/lib/hermes-auto-fallbacks";
 
 /** Why a cloud provider is refused under the local-only AI lock (TASK-2501). */
 const HERMES_MODELS_LOCKED_MESSAGE = "Local-only AI is on: Hermes can only use a model on this box or your External engine.";
@@ -106,7 +112,9 @@ export async function GET(request: Request) {
   // Hermes provider), which is exactly why the guard belongs at the call site
   // rather than in two modules that each assume their own edition.
   if ((await getActiveHarness()) === "hermes") {
-    await reconcileLocalAiWithHermes();
+    // Under the lock below too: with Local-only mode on it writes that mode's
+    // layer, and one written behind a switch-off would outlive the mode.
+    await withLocalAiTransitionLock(() => reconcileLocalAiWithHermes());
     await reconcileClawaiModelsWithHermes();
     // A dual box that switched here after the external engine was saved on
     // OpenClaw (TASK-2376): register the provider, leave the selection alone.
@@ -482,5 +490,50 @@ async function postHermesModels(request: Request) {
     });
   }
 
+  await backUpHermesPick(payload, targetProvider, targetModel);
+
   return NextResponse.json({ ok: true, model: targetModel, provider: targetProvider });
+}
+
+/**
+ * Fill Hermes' `fallback_providers` when it names nothing beside the pick: an
+ * empty list ends a turn on a spent limit beside a provider that could answer
+ * it (TASK-2522). Every connected cloud provider goes in, ClawBox AI first and
+ * the pick included — Hermes skips whichever just failed, and the chat's pills
+ * change the model without a save. A provider the owner switched off never goes
+ * in, and a list the owner made is left alone. A box with Local AI is backed up
+ * by that model alone, as on OpenClaw: Hermes would send a conversation on the
+ * box's own model to a cloud entry as well. Best effort: the pick has landed.
+ */
+async function backUpHermesPick(payload: ModelOptionsPayload, provider: string, model: string): Promise<void> {
+  const connected = payload.providers.filter((row) => row.authenticated === true && row.models.length > 0);
+  if (LOCAL_AI_PROVIDER_IDS.includes(provider)) return replaceAutoFallbacks([{ provider, model }]);
+  try {
+    const disabled = await getDisabledProviders();
+    const on = connected.filter((row) => row.id === provider || !disabled.has(row.id));
+    const local = on.filter((row) => LOCAL_AI_PROVIDER_IDS.includes(row.id));
+    // Turned off while the box ran OpenClaw, Hermes still lists it: nothing answers
+    // there, and a cloud list would still stand when it is turned on again.
+    if (local.length > 0 && (await get("local_ai_configured")) === false) return await replaceAutoFallbacks();
+    const rows = local.length > 0 ? local : on;
+    if (local.length > 0) {
+      await replaceAutoFallbacks(await Promise.all(
+        rows.map(async (row) => ({ provider: row.id, model: (await scopeFromPayload(payload, row.id)).defaultModel })),
+      ));
+    }
+    if (payload.stale || !rows.some((row) => row.id !== provider)) return;
+    if (await readCloudProvidersHidden()) return;
+    const config = yaml.load(await fsp.readFile(hermesConfigPath(), "utf-8")) as Record<string, unknown> | null;
+    const listed = [config?.fallback_providers, config?.fallback_model].flat() as ({ provider?: unknown } | null | undefined)[];
+    if (listed.some((entry) => entry?.provider && entry.provider !== provider)) return;
+    const chain = await Promise.all(
+      [...rows.filter((row) => row.id === "clawai"), ...rows.filter((row) => row.id !== "clawai")].map(async (row) => ({
+        provider: row.id,
+        model: row.id === provider ? model : (await scopeFromPayload(payload, row.id)).defaultModel,
+      })),
+    );
+    await writeAutoFallbacks(chain);
+  } catch (err) {
+    console.warn("[hermes models] could not back the pick up:", err instanceof Error ? err.message : err);
+  }
 }

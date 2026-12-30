@@ -68,9 +68,8 @@ async function chooseAnthropic(onConfigured = vi.fn()) {
     <AIModelsStep embedded providerIds={["clawai", "openai", "anthropic"]} defaultProviderId="clawai" onConfigured={onConfigured} />,
   );
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/setup-api/ai-models/oauth/providers"));
-  const more = utils.queryByRole("button", { name: /ai\.showMore/i });
-  if (more) fireEvent.click(more);
-  fireEvent.click(utils.getByRole("radio", { name: /Anthropic/i }));
+  fireEvent.click(utils.getByRole("button", { name: "set.connect.other" }));
+  fireEvent.click(utils.getByRole("button", { name: /Anthropic/i }));
   return utils;
 }
 

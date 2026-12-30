@@ -52,8 +52,8 @@ export const agentSpendEn: Record<string, string> = {
   // What the server words in the box's language: the owner's 80% desktop
   // notice and the sentence the agent's chat shows when a call is refused.
   // The notice names no agent and no amount: other users' desktops see it too.
-  "agentSpend.noticeDay": "An agent has used 80% or more of its daily spending cap. Settings → AI Providers → Spend per agent shows which one and how much.",
-  "agentSpend.noticeMonth": "An agent has used 80% or more of its monthly spending cap. Settings → AI Providers → Spend per agent shows which one and how much.",
-  "agentSpend.refusedDay": "This agent has reached its daily spending cap ({used} of {cap}), so the model was not asked. The box owner can raise the cap in Settings → AI Providers → Spend per agent.",
-  "agentSpend.refusedMonth": "This agent has reached its monthly spending cap ({used} of {cap}), so the model was not asked. The box owner can raise the cap in Settings → AI Providers → Spend per agent.",
+  "agentSpend.noticeDay": "An agent has used 80% or more of its daily spending cap. Settings → AI → What it costs shows which one and how much.",
+  "agentSpend.noticeMonth": "An agent has used 80% or more of its monthly spending cap. Settings → AI → What it costs shows which one and how much.",
+  "agentSpend.refusedDay": "This agent has reached its daily spending cap ({used} of {cap}), so the model was not asked. The box owner can raise the cap in Settings → AI → What it costs.",
+  "agentSpend.refusedMonth": "This agent has reached its monthly spending cap ({used} of {cap}), so the model was not asked. The box owner can raise the cap in Settings → AI → What it costs.",
 };

@@ -196,7 +196,7 @@ describe("AiProviderList — what a sign-out looks like while it runs", () => {
     // running is, to assistive tech, in the status region.
     expect(screen.queryByTestId("ai-provider-signed-out")).not.toBeInTheDocument();
     expect(screen.getByTestId("ai-provider-sign-out-note")).toHaveTextContent("Signing out…");
-    expect(screen.getByTestId("ai-provider-sign-out-progress")).toHaveClass("sr-only");
+    expect(screen.getByTestId("ai-provider-sign-out-progress")).toHaveClass("k-sr");
 
     answer.release();
     await waitFor(() => expect(screen.getByTestId("ai-provider-signed-out")).toHaveTextContent("Signed out of OpenAI GPT."));
@@ -313,7 +313,7 @@ describe("AiProviderList — what a sign-out looks like while it runs", () => {
     await signOut("OpenAI GPT");
     await waitFor(() => expect(screen.getByTestId("ai-provider-signed-out")).toHaveTextContent("Signed out of OpenAI GPT."));
     // The list says it is the last known state...
-    expect(screen.getByRole("alert")).toHaveTextContent("The provider list could not be read from the box.");
+    expect(screen.getByTestId("ai-provider-read-failed")).toBeInTheDocument();
     // ...which still shows the row signed in — and that older list does not
     // take back what the sign-out did.
     const row = screen.getByTestId("ai-provider-openai");

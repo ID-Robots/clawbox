@@ -26,7 +26,7 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
  * gates on `_clawai_speech_entitled` and has the `elif` that takes its own entry
  * back). `register-mcp.sh` is this repo's Hermes counterpart of that pre-start —
  * `production-server.js` fire-and-forgets it on every web-server boot on
- * hermes|dual — and it already holds `${HERMES_CONFIG}.lock` while it
+ * hermes|dual — and it already holds `${HERMES_CONFIG}.clawbox.lock` while it
  * read-modify-writes the same file, which is why the pair belongs here rather
  * than in a second, unlocked writer.
  *
@@ -1214,6 +1214,17 @@ d("register-mcp.sh — the voice under the local-only AI lock", () => {
     expect(at("tts.provider")).toBe("elevenlabs");
     expect(fs.existsSync(lockMarker())).toBe(false);
     expect(r.stdout).toContain("local-only AI is off");
+  });
+
+  it("leaves the owner's voice alone while Local-only mode's own layer holds Hermes to the box's (TASK-3993)", () => {
+    writeStore({ ai_cloud_lock: true });
+    writeYaml(`${BASE_CONFIG}${LOCAL_DEF}  provider: elevenlabs\n`);
+    fs.mkdirSync(path.join(root, "data", "hermes-managed"), { recursive: true });
+    fs.writeFileSync(path.join(root, "data", "hermes-managed", "config.yaml"), "{}");
+    const r = run();
+    expect(configCalls()).toEqual([]);
+    expect(fs.existsSync(lockMarker())).toBe(false);
+    expect(r.stdout).toContain("Local-only mode already holds Hermes");
   });
 
   it("reads a device store it cannot parse as locked", () => {

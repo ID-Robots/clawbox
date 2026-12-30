@@ -44,7 +44,7 @@ d("the production build's type-check", () => {
       maxBuffer: 32 * 1024 * 1024,
       // HEAP HEADROOM. Checking the WHOLE program is what makes this gate worth
       // having (see above) and it is also what makes it expensive: tsc peaks
-      // around 2.2 GB of old space on this tree. V8's default ceiling sits
+      // around 4.5 GB on this tree (2026-12; 2.2 GB when this was written). V8's default ceiling sits
       // under that, so tsc died on "Ineffective mark-compacts near heap limit"
       // — SIGABRT, `status` null, no error lines to read — after 42 s, on a box
       // with 19 GB free. The gate went red without having reported on a single
@@ -53,7 +53,7 @@ d("the production build's type-check", () => {
       // Raised rather than removed, so a genuine runaway still stops.
       env: {
         ...process.env,
-        NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --max-old-space-size=4096`.trim(),
+        NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --max-old-space-size=6144`.trim(),
       },
     });
     const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;

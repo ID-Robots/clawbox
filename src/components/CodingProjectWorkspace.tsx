@@ -1,9 +1,9 @@
 "use client";
 
 /**
- * The project page's workspace: what happened here (Activity), the folder as
- * a tree (Files) and what changed as a diff (Changes) — three tabs, no
- * inputs. The chat composes; this shows (the 2026-10-30 redesign).
+ * A project's folder as a tree (Files) and what changed in it as a diff
+ * (Changes): two tabs, no inputs. A page of the project's Context
+ * (coding/ProjectPage.tsx).
  *
  * Files reads the project through `/setup-api/coding-agent/tree`, which is
  * rooted at the PROJECT (a project can live anywhere the owner pointed the
@@ -23,24 +23,25 @@
  * replaced was an input), and a file in the list opens its unified diff,
  * coloured line by line.
  *
- * On a phone (under `@3xl`, the WINDOW's width) each tab shows ONE pane at a
- * time: the tree, then the file it opened with a way back; the list, then
- * the diff. From `@3xl` the two sit side by side.
+ * In a narrow window each tab shows ONE pane at a time: the tree, then the
+ * file it opened with a way back; the list, then the diff. In a wide one the
+ * two sit side by side (coding.css, `.co-panes`).
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useT } from "@/lib/i18n";
 import type { ChangedFile, ChangeStatus, CommitSummary, FileDiff, GitChanges } from "@/lib/coding-git";
 import type { TreeEntry, TreeFile, TreeListing } from "@/lib/coding-project-tree";
-import { fileIcon, formatSize, Icon } from "./file-icons";
+import { fileIcon, Icon } from "./file-icons";
+import { useSizes } from "./files/size";
 import CodeEditor from "./CodeEditor";
 import { languageForFile } from "@/lib/code-language";
 import { dispatchOpenApp } from "@/lib/ui-events";
-import { BTN_QUIET, CARD_SURFACE, SEGMENT_OFF, SEGMENT_ON, SEGMENTED_TRACK } from "./coding-agent-ui";
+import { Button, Loading, Note, tabPanel, Tabs } from "./kit";
 import { setVisibleInterval } from "@/lib/visible-interval";
+import { saidBy } from "@/lib/failure-words";
 
-/** Three tabs. The Team tab went with the redesign's step 5: a team is a row in Activity and a page of its own (CodingTeamPage). */
-export type WorkspaceTab = "activity" | "files" | "changes";
+export type WorkspaceTab = "files" | "changes";
 
 interface Props {
   /** `projectId=<id>` for a code project, `directory=<abs>` for a folder —
@@ -51,111 +52,68 @@ interface Props {
   /** The commit to open the Changes tab on — a settled run's own. */
   initialRef?: string | null;
   initialTab?: WorkspaceTab;
-  /** Take the height of the column this sits in instead of a fixed cap. */
-  fill?: boolean;
   /** The project's folder, as text in the Files header (the home row and the title block carry no path). */
   directory?: string;
   /** The project's folder as the Files app can be pointed at it; absent, no "Open in Files". */
   filesDirectory?: string;
-  /** What happened here — the project's teams and runs as one list — as the
-   *  first tab. The page hands the rows in, so they stay the one list it
-   *  draws. Absent: no tab (a run's own page). */
-  activity?: ReactNode;
-  /** Something in it is at work: the tab carries a live dot. */
-  activityLive?: boolean;
 }
 
 /** How often the change list is re-read while a run is writing. */
 const LIVE_POLL_MS = 5000;
 
-const STATUS_GLYPH: Record<ChangeStatus, { letter: string; className: string }> = {
-  modified: { letter: "M", className: "text-amber-300" },
-  added: { letter: "A", className: "text-emerald-300" },
-  untracked: { letter: "A", className: "text-emerald-300" },
-  deleted: { letter: "D", className: "text-red-300" },
-  conflict: { letter: "!", className: "text-red-400" },
+/** What happened to a file, as one letter and one colour; the word is its name for a screen reader. */
+const STATUS_GLYPH: Record<ChangeStatus, { letter: string; tone: "good" | "warn" | "bad" }> = {
+  modified: { letter: "M", tone: "warn" },
+  added: { letter: "A", tone: "good" },
+  untracked: { letter: "A", tone: "good" },
+  deleted: { letter: "D", tone: "bad" },
+  conflict: { letter: "!", tone: "bad" },
 };
 
-/** A pane header's glyph button — the way back to the other pane on a phone, Open in Files. */
-const PANE_BUTTON = `${BTN_QUIET} min-h-[36px] @md:min-h-[28px] px-2 text-[11px]`;
-
-export default function CodingProjectWorkspace({ query, live, initialRef = null, initialTab, fill = false, directory, filesDirectory, activity, activityLive = false }: Props) {
+export default function CodingProjectWorkspace({ query, live, initialRef = null, initialTab, directory, filesDirectory }: Props) {
   const { t } = useT();
-  // The project page opens on its ACTIVITY — what happened and what is
-  // happening here, teams and runs in one list — then the files and the
-  // changes one tab away; a host that hands no activity (a run's own page)
-  // opens on the files.
-  const [tab, setTab] = useState<WorkspaceTab>(initialTab ?? (activity ? "activity" : "files"));
+  const [tab, setTab] = useState<WorkspaceTab>(initialTab ?? "files");
   // A host may ask for a tab after mount too — a run's **See the diff**
   // opening Changes on its commit — through the same prop, one shot at a time.
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (initialTab) setTab(initialTab);
   }, [initialTab]);
-  const tabClass = (id: WorkspaceTab) => (tab === id ? SEGMENT_ON : SEGMENT_OFF);
-  const panelClass = fill ? "flex-1 min-h-0 flex flex-col" : undefined;
-  // The pane's height: a fixed cap inside a scrolling page, or the column's
-  // own height when the page hands it one — the files are what the tab is
-  // for, and a 28rem strip under a 60rem window was the complaint.
-  const paneClass = fill ? "flex-1 min-h-[22rem] @3xl:min-h-0" : "max-h-[28rem]";
-  const tabButton = (id: WorkspaceTab, glyph: string, label: string, testId: string, extra?: ReactNode) => (
-    <button
-      type="button"
-      role="tab"
-      id={`coding-agent-workspace-tab-${id}`}
-      aria-selected={tab === id}
-      aria-controls={`coding-agent-workspace-pane-${id}`}
-      onClick={() => setTab(id)}
-      data-testid={testId}
-      className={tabClass(id)}
-    >
-      <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">{glyph}</span>
-      {label}
-      {extra}
-    </button>
-  );
+  const base = "coding-agent-workspace";
+  const panel = (id: WorkspaceTab, children: ReactNode) => <div {...tabPanel(base, id)} hidden={tab !== id}>{children}</div>;
   return (
-    <div className={`mt-3 ${fill ? "flex-1 min-h-0 flex flex-col" : ""}`} data-testid="coding-agent-workspace" data-fill={fill || undefined}>
-      <div className={`${SEGMENTED_TRACK} ${activity ? "max-w-xl" : "max-w-xs"}`} role="tablist" aria-label={t("codingAgent.workspaceTitle")}>
-        {/* Activity first and by default: the teams and the runs of this
-            project, live first. The id is the Runs tab's old one, since the
-            list it holds is the same list. */}
-        {activity && tabButton(
-          "activity",
-          "history",
-          t("codingAgent.activityTab"),
-          "coding-agent-workspace-runs",
-          activityLive && <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" aria-hidden="true" data-testid="coding-agent-workspace-runs-live" />,
-        )}
-        {tabButton("files", "folder_open", t("codingAgent.filesTab"), "coding-agent-workspace-files")}
-        {tabButton("changes", "difference", t("codingAgent.changesTab"), "coding-agent-workspace-changes")}
-      </div>
-      {/* The panes stay mounted: a tree that was opened three folders deep
-          would otherwise fold every time the owner glanced at the diff. */}
-      {activity && (
-        <div role="tabpanel" id="coding-agent-workspace-pane-activity" aria-labelledby="coding-agent-workspace-tab-activity" hidden={tab !== "activity"} className={fill ? "flex-1 min-h-0 overflow-y-auto" : undefined}>
-          {activity}
-        </div>
-      )}
-      <div role="tabpanel" id="coding-agent-workspace-pane-files" aria-labelledby="coding-agent-workspace-tab-files" hidden={tab !== "files"} className={panelClass}>
-        <FilesPane query={query} directory={directory} filesDirectory={filesDirectory} paneClass={paneClass} fill={fill} />
-      </div>
-      <div role="tabpanel" id="coding-agent-workspace-pane-changes" aria-labelledby="coding-agent-workspace-tab-changes" hidden={tab !== "changes"} className={panelClass}>
-        <ChangesPane query={query} live={live} initialRef={initialRef} active={tab === "changes"} paneClass={paneClass} fill={fill} />
-      </div>
+    <div className="co-work" data-testid="coding-agent-workspace">
+      <Tabs
+        label={t("codingAgent.workspaceTitle")} base={base} value={tab} onPick={setTab}
+        tabs={[
+          { id: "files", label: t("codingAgent.filesTab"), testId: `${base}-files` },
+          { id: "changes", label: t("codingAgent.changesTab"), testId: `${base}-changes` },
+        ]}
+      />
+      {/* The panes stay mounted: a tree that was opened three folders deep would otherwise fold every time the owner glanced at the diff. */}
+      {panel("files", <FilesPane query={query} directory={directory} filesDirectory={filesDirectory} />)}
+      {panel("changes", <ChangesPane query={query} live={live} initialRef={initialRef} active={tab === "changes"} />)}
     </div>
   );
+}
+
+/** What could not be read, and the way to ask again. */
+function Unread({ says, again }: { says: string; again: () => void }) {
+  const { t } = useT();
+  return <div className="co-in"><Note tone="bad" title={says} testId="coding-agent-workspace-error" action={<Button small onClick={again}>{t("codingAgent.app.again")}</Button>} /></div>;
 }
 
 // ─── Files ──────────────────────────────────────────────────────────────────
 
 type Node = { path: string; entry: TreeEntry; depth: number };
 
-function FilesPane({ query, directory, filesDirectory, paneClass, fill }: { query: string; directory?: string; filesDirectory?: string; paneClass: string; fill: boolean }) {
+function FilesPane({ query, directory, filesDirectory }: { query: string; directory?: string; filesDirectory?: string }) {
   const { t } = useT();
+  const formatSize = useSizes();
   const [listings, setListings] = useState<Record<string, TreeListing>>({});
   const [open, setOpen] = useState<Set<string>>(() => new Set([""]));
-  const [failed, setFailed] = useState<string | null>(null);
+  /** What did not work, and what it was, for the way to try it again. */
+  const [failed, setFailed] = useState<{ says: string; was: "folder" | "file" | "openInFiles"; path?: string } | null>(null);
   const [file, setFile] = useState<TreeFile | null>(null);
   const [fileBusy, setFileBusy] = useState<string | null>(null);
   const [filesBusy, setFilesBusy] = useState(false);
@@ -171,11 +129,11 @@ function FilesPane({ query, directory, filesDirectory, paneClass, fill }: { quer
       setListings((prev) => ({ ...prev, [rel]: data.listing! }));
       setFailed(null);
     } catch (err) {
-      setFailed(err instanceof Error ? err.message : t("codingAgent.workspaceError"));
+      setFailed({ says: saidBy(err, t("codingAgent.workspaceError")), was: "folder", path: rel });
     }
   }, [query, t]);
 
-  useEffect(() => { void load(""); }, [load]);
+  useEffect(() => { void (async () => { await load(""); })(); }, [load]);
 
   const toggle = (rel: string) => {
     // The updater stays pure — React may run it twice — and the read
@@ -202,7 +160,7 @@ function FilesPane({ query, directory, filesDirectory, paneClass, fill }: { quer
       setFailed(null);
     } catch (err) {
       if (opening.current !== mine) return;
-      setFailed(err instanceof Error ? err.message : t("codingAgent.workspaceError"));
+      setFailed({ says: saidBy(err, t("codingAgent.workspaceError")), was: "file", path: rel });
     } finally {
       if (opening.current === mine) setFileBusy(null);
     }
@@ -223,13 +181,15 @@ function FilesPane({ query, directory, filesDirectory, paneClass, fill }: { quer
       });
       const data = await res.json().catch(() => null) as { relPath?: string; error?: string } | null;
       if (!res.ok || typeof data?.relPath !== "string") throw new Error(t("codingAgent.openInFilesFailed"));
+      setFailed((prev) => (prev?.was === "openInFiles" ? null : prev));
       dispatchOpenApp("files", { forceNew: true, meta: { path: data.relPath } });
     } catch (err) {
-      setFailed(err instanceof Error ? err.message : t("codingAgent.openInFilesFailed"));
+      setFailed({ says: saidBy(err, t("codingAgent.openInFilesFailed")), was: "openInFiles" });
     } finally {
       setFilesBusy(false);
     }
   };
+  const again = () => void (failed?.was === "openInFiles" ? openInFiles() : failed?.was === "file" ? openFile(failed.path ?? "") : load(failed?.path ?? ""));
 
   // The tree, flattened in render order: a folder's children follow it while
   // it is open. Depth draws the indent.
@@ -250,110 +210,69 @@ function FilesPane({ query, directory, filesDirectory, paneClass, fill }: { quer
 
   const root = listings[""];
   return (
-    <div className={`mt-2 ${CARD_SURFACE} overflow-hidden flex flex-col ${fill ? "flex-1 min-h-0" : ""}`} data-testid="coding-agent-files" data-pane={file ? "file" : "tree"}>
+    <div className="k-plate co-files" data-testid="coding-agent-files" data-pane={file ? "file" : "tree"}>
       {/* The folder, as text, and the one way to edit it. */}
       {(directory || filesDirectory) && (
-        <div className="flex items-center gap-2 px-3 py-1 border-b border-white/[0.06] text-[11px] min-h-[36px]">
-          <span className="material-symbols-rounded text-[var(--text-muted)] shrink-0" style={{ fontSize: 14 }} aria-hidden="true">folder</span>
-          {directory && (
-            <span className="font-mono text-[var(--text-muted)] truncate" title={directory} data-testid="coding-agent-project-path">{directory}</span>
-          )}
-          {filesDirectory && (
-            <button
-              type="button"
-              onClick={() => void openInFiles()}
-              disabled={filesBusy}
-              data-testid="coding-agent-open-in-files"
-              className={`${PANE_BUTTON} ml-auto`}
-              title={t("codingAgent.openInFiles")}
-            >
-              <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">open_in_new</span>
-              {t("codingAgent.openInFiles")}
-            </button>
-          )}
+        <div className="co-bar">
+          <span className="k-i material-symbols-rounded" aria-hidden="true">folder</span>
+          {directory && <span className="k-mono co-cut" title={directory} data-testid="coding-agent-project-path">{directory}</span>}
+          {filesDirectory && <Button small kind="quiet" icon="open_in_new" busy={filesBusy} onClick={() => void openInFiles()} testId="coding-agent-open-in-files">{t("codingAgent.openInFiles")}</Button>}
         </div>
       )}
-      <div className={`@3xl:grid @3xl:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)] ${fill ? "flex-1 min-h-0" : ""}`}>
-        {/* One pane at a time under @3xl: the tree gives way to the file it
-            opened, and the file's header leads back. */}
-        <div className={`${paneClass} overflow-y-auto @3xl:border-r border-white/[0.06] ${file ? "hidden @3xl:block" : ""}`} data-testid="coding-agent-file-tree">
-          {failed && !root && <p className="px-3 py-2 text-[11px] text-red-300">{failed}</p>}
-          {root && root.entries.length === 0 && <p className="px-3 py-2 text-[11px] text-[var(--text-muted)]">{t("codingAgent.emptyFolder")}</p>}
-          <ul role="tree" className="py-1">
-            {rows.map(({ path, entry, depth }) => {
-              const isDir = entry.type === "directory";
-              const expanded = isDir && open.has(path);
-              const icon = fileIcon(entry.name, entry.type);
-              const current = file?.path === path;
-              return (
-                <li key={path} role="presentation">
-                  <button
-                    type="button"
-                    role="treeitem"
-                    aria-level={depth + 1}
-                    aria-expanded={isDir ? expanded : undefined}
-                    aria-selected={current || undefined}
-                    onClick={() => (isDir ? toggle(path) : void openFile(path))}
-                    data-testid={`coding-agent-tree-${path}`}
-                    title={path}
-                    className={`w-full flex items-center gap-1.5 min-h-[40px] @md:min-h-0 py-1 pr-2 text-left text-[12px] hover:bg-white/[0.05] ${current ? "bg-white/[0.08] text-[var(--text-primary)]" : "text-[var(--text-secondary)]"}`}
-                    style={{ paddingLeft: `${0.5 + depth * 0.9}rem` }}
-                  >
-                    {isDir ? (
-                      <span className="material-symbols-rounded text-[var(--text-muted)] shrink-0" style={{ fontSize: 14 }} aria-hidden="true">
-                        {expanded ? "expand_more" : "chevron_right"}
-                      </span>
-                    ) : (
-                      <span className="w-[14px] shrink-0" aria-hidden="true" />
-                    )}
-                    <Icon name={expanded ? "folder_open" : icon.icon} size={16} color={icon.color} />
-                    <span className="truncate">{entry.name}</span>
-                    {fileBusy === path && <span className="ml-auto material-symbols-rounded animate-spin text-[var(--text-muted)]" style={{ fontSize: 12 }} aria-hidden="true">progress_activity</span>}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          {root?.truncated && <p className="px-3 py-1.5 text-[11px] text-[var(--text-muted)]">{t("codingAgent.listTruncated")}</p>}
+      {failed && (!root || !file) && <Unread says={failed.says} again={again} />}
+      {!root && !failed && <Loading label={t("codingAgent.app.readingFiles")} rows={3} />}
+      {root && (
+        <div className="co-panes" data-second={file ? "" : undefined}>
+          {/* One pane at a time where it is narrow: the tree gives way to the file it opened, and the file's header leads back. */}
+          <div className="co-list" data-testid="coding-agent-file-tree">
+            {root.entries.length === 0 && <p className="co-in k-small">{t("codingAgent.emptyFolder")}</p>}
+            <ul role="tree" aria-label={t("codingAgent.filesTab")}>
+              {rows.map(({ path, entry, depth }) => {
+                const isDir = entry.type === "directory";
+                const expanded = isDir && open.has(path);
+                const icon = fileIcon(entry.name, entry.type);
+                return (
+                  <li key={path} role="presentation">
+                    <button
+                      type="button" role="treeitem" className="co-leaf" aria-level={depth + 1} aria-expanded={isDir ? expanded : undefined} aria-selected={file?.path === path || undefined}
+                      onClick={() => (isDir ? toggle(path) : void openFile(path))} data-testid={`coding-agent-tree-${path}`} title={path} style={{ paddingLeft: `${10 + depth * 15}px` }}
+                    >
+                      <span className="k-i material-symbols-rounded" aria-hidden="true">{fileBusy === path ? "hourglass_top" : isDir ? (expanded ? "expand_more" : "chevron_right") : ""}</span>
+                      <Icon name={expanded ? "folder_open" : icon.icon} size={17} color={icon.color} />
+                      <span className="co-cut">{entry.name}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            {root.truncated && <p className="co-in k-small">{t("codingAgent.listTruncated")}</p>}
+          </div>
+          <div className="co-view" data-testid="coding-agent-file-view">
+            {failed && file && <Unread says={failed.says} again={again} />}
+            {!file ? <p className="co-in k-small">{t("codingAgent.pickFile")}</p> : (
+              <>
+                <div className="co-bar">
+                  <span className="co-to-list"><Button small only kind="quiet" icon="arrow_back" aria-label={t("codingAgent.filesBack")} onClick={() => setFile(null)} testId="coding-agent-file-back" /></span>
+                  <span className="k-mono co-cut" title={file.path}>{file.path}</span>
+                  <span className="k-small">{formatSize(file.size)}</span>
+                  {file.truncated && <span className="k-small co-warn">{t("codingAgent.fileTruncated")}</span>}
+                </div>
+                {file.binary
+                  ? <p className="co-in k-small">{t("codingAgent.binaryFile")}</p>
+                  // Read-only: no `onChange`, so the editor draws no textarea.
+                  : <CodeEditor value={file.content} language={languageForFile(file.path)} testId="coding-agent-file-editor" className="flex-1" />}
+              </>
+            )}
+          </div>
         </div>
-        <div className={`min-w-0 min-h-[8rem] ${paneClass} overflow-auto flex-col ${file ? "flex" : "hidden @3xl:flex"}`} data-testid="coding-agent-file-view">
-          {failed && root && <p className="px-3 py-2 text-[11px] text-red-300">{failed}</p>}
-          {!file ? (
-            <p className="px-3 py-3 text-[11px] text-[var(--text-muted)]">{t("codingAgent.pickFile")}</p>
-          ) : (
-            <>
-              <div className="sticky top-0 left-0 z-10 flex items-center gap-2 px-3 py-1 border-b border-white/[0.06] bg-[var(--win-ground)] text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => setFile(null)}
-                  aria-label={t("codingAgent.filesBack")}
-                  title={t("codingAgent.filesBack")}
-                  data-testid="coding-agent-file-back"
-                  className={`${PANE_BUTTON} -ml-2 @3xl:hidden`}
-                >
-                  <span className="material-symbols-rounded" style={{ fontSize: 18 }} aria-hidden="true">arrow_back</span>
-                </button>
-                <span className="font-mono text-[var(--text-primary)] truncate">{file.path}</span>
-                <span className="text-[var(--text-muted)] shrink-0">{formatSize(file.size)}</span>
-                {file.truncated && <span className="text-amber-300 shrink-0">{t("codingAgent.fileTruncated")}</span>}
-              </div>
-              {file.binary ? (
-                <p className="px-3 py-3 text-[11px] text-[var(--text-muted)]">{t("codingAgent.binaryFile")}</p>
-              ) : (
-                // Read-only: no `onChange`, so the editor draws no textarea.
-                <CodeEditor value={file.content} language={languageForFile(file.path)} testId="coding-agent-file-editor" className="flex-1" />
-              )}
-            </>
-          )}
-        </div>
-      </div>
+      )}
     </div>
   );
 }
 
 // ─── Changes ────────────────────────────────────────────────────────────────
 
-function ChangesPane({ query, live, initialRef, active, paneClass, fill }: { query: string; live: boolean; initialRef: string | null; active: boolean; paneClass: string; fill: boolean }) {
+function ChangesPane({ query, live, initialRef, active }: { query: string; live: boolean; initialRef: string | null; active: boolean }) {
   const { t } = useT();
   // "" is the working tree; otherwise a commit's sha.
   const [ref, setRef] = useState<string>(initialRef ?? "");
@@ -387,14 +306,14 @@ function ChangesPane({ query, live, initialRef, active, paneClass, fill }: { que
       }
     } catch (err) {
       if (mine !== generation.current) return;
-      setFailed(err instanceof Error ? err.message : t("codingAgent.workspaceError"));
+      setFailed(saidBy(err, t("codingAgent.workspaceError")));
     }
   }, [query, ref, live, initialRef, t]);
 
   // Read only once the tab is open: the page's git block is read on every
   // project page, and a second git read for a pane nobody is looking at is
   // three more spawns on a Jetson.
-  useEffect(() => { if (active) void load(); }, [active, load]);
+  useEffect(() => { if (active) void (async () => { await load(); })(); }, [active, load]);
 
   // A run in flight writes as it goes; the list follows while it is on screen
   // — and not while nobody can see the page (visible-interval.ts).
@@ -405,25 +324,33 @@ function ChangesPane({ query, live, initialRef, active, paneClass, fill }: { que
 
   // A settled run's commit arrives after the page opened on the working tree.
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- The commit is the host's news; the owner may have picked another since.
     if (initialRef) { setRef(initialRef); setSelected(null); setDiff(null); }
   }, [initialRef]);
 
-  const show = (next: string) => { setRef(next); setSelected(null); setDiff(null); };
+  /** Which file's difference is wanted: an answer that comes after another file was picked is dropped. */
+  const wanted = useRef(0);
+  const shut = () => { wanted.current += 1; setSelected(null); setDiff(null); setDiffBusy(false); };
+  const show = (next: string) => { setRef(next); shut(); };
 
   const openDiff = useCallback(async (file: string) => {
+    const mine = ++wanted.current;
     setSelected(file);
+    setDiff(null);
     setDiffBusy(true);
     try {
       const res = await fetch(`/setup-api/coding-agent/git?${query}&diff=${encodeURIComponent(file)}${ref ? `&ref=${encodeURIComponent(ref)}` : ""}`, { cache: "no-store" });
       const data = await res.json().catch(() => null) as { diff?: FileDiff; error?: string } | null;
       if (!res.ok || !data?.diff) throw new Error(data?.error ?? t("codingAgent.workspaceError"));
+      if (mine !== wanted.current) return;
       setDiff(data.diff);
       setFailed(null);
     } catch (err) {
+      if (mine !== wanted.current) return;
       setDiff(null);
-      setFailed(err instanceof Error ? err.message : t("codingAgent.workspaceError"));
+      setFailed(saidBy(err, t("codingAgent.workspaceError")));
     } finally {
-      setDiffBusy(false);
+      if (mine === wanted.current) setDiffBusy(false);
     }
   }, [query, ref, t]);
 
@@ -438,108 +365,65 @@ function ChangesPane({ query, live, initialRef, active, paneClass, fill }: { que
 
   const files = changes?.files ?? [];
   return (
-    <div className={`mt-2 ${CARD_SURFACE} overflow-hidden flex flex-col ${fill ? "flex-1 min-h-0" : ""}`} data-testid="coding-agent-changes" data-pane={selected ? "diff" : "list"}>
-      <div className="flex items-center gap-2 px-3 py-1 border-b border-white/[0.06] text-[11px] flex-wrap min-h-[36px]">
-        <span className="material-symbols-rounded text-[var(--text-muted)] shrink-0" style={{ fontSize: 14 }} aria-hidden="true">commit</span>
-        <span className="min-w-0 flex-1 truncate text-[var(--text-primary)]" title={label} data-testid="coding-agent-change-label">{label}</span>
-        <span className="text-[var(--text-muted)] shrink-0" data-testid="coding-agent-change-totals">
-          {changes?.available && files.length > 0 && (
-            <>
-              {t("codingAgent.filesChanged", { n: files.length })}
-              <span className="text-emerald-300"> +{changes.additions}</span>
-              <span className="text-red-300"> −{changes.deletions}</span>
-            </>
-          )}
+    <div className="k-plate co-files" data-testid="coding-agent-changes" data-pane={selected ? "diff" : "list"}>
+      <div className="co-bar">
+        <span className="k-i material-symbols-rounded" aria-hidden="true">commit</span>
+        <span className="co-cut" title={label} data-testid="coding-agent-change-label">{label}</span>
+        <span className="k-small" data-testid="coding-agent-change-totals">
+          {changes?.available && files.length > 0 && <>{t("codingAgent.filesChanged", { n: files.length })} <Lines more={changes.additions} less={changes.deletions} /></>}
         </span>
-        {/* Newer / Older: the last twenty commits and the working tree, one
-            step at a time. Quiet, and off at either end. */}
+        {/* Newer / Older: the last twenty commits and the working tree, one step at a time. Off at either end. */}
         {(log.length > 0 || ref !== "") && (
-          <span className="flex items-center gap-1 basis-full @md:basis-auto justify-end" data-testid="coding-agent-change-steps">
-            <button type="button" onClick={() => newer !== null && show(newer)} disabled={newer === null} data-testid="coding-agent-change-newer" className={PANE_BUTTON}>
-              <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">chevron_left</span>
-              {t("codingAgent.changeNewer")}
-            </button>
-            <button type="button" onClick={() => older !== null && show(older)} disabled={older === null} data-testid="coding-agent-change-older" className={PANE_BUTTON}>
-              {t("codingAgent.changeOlder")}
-              <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">chevron_right</span>
-            </button>
+          <span className="co-steps" data-testid="coding-agent-change-steps">
+            <Button small kind="quiet" icon="chevron_left" onClick={() => newer !== null && show(newer)} disabled={newer === null} testId="coding-agent-change-newer">{t("codingAgent.changeNewer")}</Button>
+            <Button small kind="quiet" onClick={() => older !== null && show(older)} disabled={older === null} testId="coding-agent-change-older">{t("codingAgent.changeOlder")}<span className="k-i material-symbols-rounded" aria-hidden="true">chevron_right</span></Button>
           </span>
         )}
       </div>
-      <div className={`@3xl:grid @3xl:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)] ${fill ? "flex-1 min-h-0" : ""}`}>
-        <div className={`${paneClass} overflow-y-auto @3xl:border-r border-white/[0.06] ${selected ? "hidden @3xl:block" : ""}`} data-testid="coding-agent-change-list">
-          {failed && !changes && <p className="px-3 py-2 text-[11px] text-red-300">{failed}</p>}
-          {changes && !changes.available && <p className="px-3 py-3 text-[11px] text-[var(--text-muted)]">{t("codingAgent.noGitHistory")}</p>}
-          {changes?.available && files.length === 0 && <p className="px-3 py-3 text-[11px] text-[var(--text-muted)]">{t("codingAgent.noChanges")}</p>}
-          <ul className="py-1">
-            {files.map((f) => <ChangeRow key={f.path} file={f} selected={selected === f.path} onOpen={() => void openDiff(f.path)} />)}
-          </ul>
-          {changes?.truncated && <p className="px-3 py-1.5 text-[11px] text-[var(--text-muted)]">{t("codingAgent.listTruncated")}</p>}
+      {failed && (!changes || !selected) && <Unread says={failed} again={() => void load()} />}
+      {!changes && !failed && <Loading label={t("codingAgent.app.readingChanges")} rows={3} />}
+      {changes && !changes.available && <p className="co-in k-small">{t("codingAgent.noGitHistory")}</p>}
+      {changes?.available && files.length === 0 && <p className="co-in k-small">{t("codingAgent.noChanges")}</p>}
+      {files.length > 0 && (
+        <div className="co-panes" data-second={selected ? "" : undefined}>
+          <div className="co-list" data-testid="coding-agent-change-list">
+            <ul>{files.map((f) => <ChangeRow key={f.path} file={f} selected={selected === f.path} onOpen={() => void openDiff(f.path)} />)}</ul>
+            {changes?.truncated && <p className="co-in k-small">{t("codingAgent.listTruncated")}</p>}
+          </div>
+          <div className="co-view" data-testid="coding-agent-diff-view">
+            {!selected ? <p className="co-in k-small">{t("codingAgent.pickDiff")}</p> : (
+              <>
+                <div className="co-bar">
+                  <span className="co-to-list"><Button small only kind="quiet" icon="arrow_back" aria-label={t("codingAgent.diffBack")} onClick={shut} testId="coding-agent-diff-back" /></span>
+                  <span className="k-mono co-cut" title={diff?.path ?? selected}>{diff?.path ?? selected}</span>
+                  {diff?.truncated && <span className="k-small co-warn">{t("codingAgent.diffTruncated")}</span>}
+                </div>
+                {failed && <Unread says={failed} again={() => void openDiff(selected)} />}
+                {diffBusy && !diff ? <Loading label={t("codingAgent.app.readingChanges")} rows={3} />
+                  : diff && (diff.binary ? <p className="co-in k-small">{t("codingAgent.binaryFile")}</p> : diff.diff ? <DiffView text={diff.diff} /> : <p className="co-in k-small">{t("codingAgent.noChanges")}</p>)}
+              </>
+            )}
+          </div>
         </div>
-        <div className={`min-w-0 min-h-[8rem] ${paneClass} overflow-auto ${selected ? "" : "hidden @3xl:block"}`} data-testid="coding-agent-diff-view">
-          {failed && changes && <p className="px-3 py-2 text-[11px] text-red-300">{failed}</p>}
-          {!selected ? (
-            <p className="px-3 py-3 text-[11px] text-[var(--text-muted)]">{files.length > 0 ? t("codingAgent.pickDiff") : ""}</p>
-          ) : (
-            <>
-              <div className="sticky top-0 flex items-center gap-2 px-3 py-1 border-b border-white/[0.06] bg-[var(--win-ground)] text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => { setSelected(null); setDiff(null); }}
-                  aria-label={t("codingAgent.diffBack")}
-                  title={t("codingAgent.diffBack")}
-                  data-testid="coding-agent-diff-back"
-                  className={`${PANE_BUTTON} -ml-2 @3xl:hidden`}
-                >
-                  <span className="material-symbols-rounded" style={{ fontSize: 18 }} aria-hidden="true">arrow_back</span>
-                </button>
-                <span className="font-mono text-[var(--text-primary)] truncate">{diff?.path ?? selected}</span>
-                {diff?.truncated && <span className="text-amber-300 shrink-0">{t("codingAgent.diffTruncated")}</span>}
-              </div>
-              {diffBusy && !diff ? (
-                <p className="px-3 py-3 text-[11px] text-[var(--text-muted)]">…</p>
-              ) : diff ? (
-                diff.binary ? (
-                  <p className="px-3 py-3 text-[11px] text-[var(--text-muted)]">{t("codingAgent.binaryFile")}</p>
-                ) : diff.diff ? (
-                  <DiffView text={diff.diff} />
-                ) : (
-                  <p className="px-3 py-3 text-[11px] text-[var(--text-muted)]">{t("codingAgent.noChanges")}</p>
-                )
-              ) : null}
-            </>
-          )}
-        </div>
-      </div>
+      )}
     </div>
   );
+}
+
+function Lines({ more, less }: { more: number | null; less: number | null }) {
+  return <span className="k-mono co-lines">{more !== null && <i data-tone="good">+{more}</i>}{less !== null && less > 0 && <i data-tone="bad"> −{less}</i>}</span>;
 }
 
 function ChangeRow({ file, selected, onOpen }: { file: ChangedFile; selected: boolean; onOpen: () => void }) {
   const { t } = useT();
   const glyph = STATUS_GLYPH[file.status];
   const dir = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/") + 1) : "";
-  const name = file.path.slice(dir.length);
   return (
     <li>
-      <button
-        type="button"
-        onClick={onOpen}
-        data-testid={`coding-agent-change-${file.path}`}
-        title={file.path}
-        className={`w-full flex items-center gap-2 px-3 min-h-[40px] @md:min-h-0 py-1 text-left text-[12px] hover:bg-white/[0.05] ${selected ? "bg-white/[0.08] text-[var(--text-primary)]" : "text-[var(--text-secondary)]"}`}
-      >
-        <span className={`w-3 shrink-0 font-mono font-semibold text-[11px] ${glyph.className}`} title={t(`codingAgent.change.${file.status}`)} aria-label={t(`codingAgent.change.${file.status}`)}>
-          {glyph.letter}
-        </span>
-        <span className="truncate min-w-0">
-          {dir && <span className="text-[var(--text-muted)]">{dir}</span>}
-          {name}
-        </span>
-        <span className="ml-auto shrink-0 font-mono text-[10.5px]">
-          {file.additions !== null && <span className="text-emerald-300">+{file.additions}</span>}
-          {file.deletions !== null && file.deletions > 0 && <span className="text-red-300"> −{file.deletions}</span>}
-        </span>
+      <button type="button" className="co-leaf" onClick={onOpen} data-testid={`coding-agent-change-${file.path}`} title={file.path} aria-current={selected || undefined}>
+        <span className="k-mono co-letter" data-tone={glyph.tone} title={t(`codingAgent.change.${file.status}`)} aria-label={t(`codingAgent.change.${file.status}`)} role="img">{glyph.letter}</span>
+        <span className="co-cut">{dir && <span className="co-dim">{dir}</span>}{file.path.slice(dir.length)}</span>
+        <Lines more={file.additions} less={file.deletions} />
       </button>
     </li>
   );
@@ -553,24 +437,11 @@ function ChangeRow({ file, selected, onOpen }: { file: ChangedFile; selected: bo
 export function DiffView({ text }: { text: string }) {
   const lines = text.split("\n");
   return (
-    <pre className="text-[11.5px] leading-[1.45] font-mono py-1" data-testid="coding-agent-diff">
+    <pre className="co-diff" data-testid="coding-agent-diff">
       {lines.map((line, i) => {
-        if (line.startsWith("diff --git") || line.startsWith("index ") || line.startsWith("--- ") || line.startsWith("+++ ") || line.startsWith("new file mode") || line.startsWith("deleted file mode") || line.startsWith("similarity") || line.startsWith("rename ")) {
-          return null;
-        }
+        if (/^(diff --git|index |--- |\+\+\+ |new file mode|deleted file mode|similarity index|rename from|rename to)/.test(line)) return null;
         const kind = line.startsWith("@@") ? "hunk" : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "ctx";
-        const cls = kind === "add"
-          ? "bg-emerald-500/[0.12] text-emerald-200"
-          : kind === "del"
-            ? "bg-red-500/[0.12] text-red-200"
-            : kind === "hunk"
-              ? "text-sky-300/80 bg-white/[0.03]"
-              : "text-[var(--text-secondary)]";
-        return (
-          <div key={i} className={`px-3 whitespace-pre-wrap break-all ${cls}`} data-diff-line={kind}>
-            {line === "" ? " " : line}
-          </div>
-        );
+        return <div key={i} data-diff-line={kind}>{line === "" ? " " : line}</div>;
       })}
     </pre>
   );

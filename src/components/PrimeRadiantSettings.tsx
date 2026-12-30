@@ -1,128 +1,55 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import { useT } from "@/lib/i18n";
-import { BTN_PRIMARY, BTN_QUIET, BTN_SECONDARY, CARD_SURFACE, FIELD, INSET_SURFACE, SECTION_LABEL } from "./coding-agent-ui";
+import { Button, Choices, Field, Fold, Loading, Note, PageHeader, Row, Section, Select, State, Switch } from "./kit";
 import PrimeRadiantFolderPicker from "./PrimeRadiantFolderPicker";
-import { useTokensByRun } from "./PrimeRadiantUsage";
-import {
-  API,
-  errorText,
-  formatTokens,
-  formatWhen,
-  jsonInit,
-  prJson,
-  shortSha,
-  type PrimeRadiantSettings as Settings,
-  type RunRecord,
-  useStableT,
-} from "./prime-radiant-ui";
-
-interface SettingsAnswer {
-  settings: Settings;
-  defaults: Settings;
-  limits: {
-    ingestParallel: { min: number; max: number };
-    ingestFolders: number;
-    domains: number;
-    /** Absent on a server from before the setting. */
-    searchIndexLimitMb?: { min: number; max: number };
-    /** Absent on a server from before the structure pass. */
-    structureCompany?: number;
-    /** The Claude models the Anthropic choice offers; absent on a server from before it. */
-    claudeModels?: readonly string[];
-  };
-  nightly: { nextRunAt: number | null };
-  /** Whether an Anthropic API key is saved among the coding agent's accounts; absent on a server from before the Anthropic choice. */
-  anthropic?: { keySaved: boolean };
-  /** What each `inMemory` switch holds now, bytes. Absent on a server from before the switches. */
-  memory?: Record<InMemoryKey, number>;
-}
-
-type InMemoryKey = keyof Settings["inMemory"];
-
-interface NightlyAnswer {
-  running: string | null;
-  nextRunAt: number | null;
-  runs: RunRecord[];
-}
-
-/** One form's worth of edits; the exclude list is kept as typed text until it is saved. */
-interface Draft {
-  nightlyEnabled: boolean;
-  time: string;
-  contradictions: boolean;
-  parallel: string;
-  searchIndexLimitMb: string;
-  exclude: string;
-  skipCodeProjects: boolean;
-  folders: string[];
-  domains: Array<{ name: string; owner: string }>;
-  structure: boolean;
-  company: string;
-  modelProvider: string;
-  claudeModel: string;
-  /** Null on a server from before the switches. */
-  inMemory: Settings["inMemory"] | null;
-}
-
-function draftOf(s: Settings): Draft {
-  return {
-    nightlyEnabled: s.nightly.enabled,
-    time: s.nightly.time,
-    contradictions: s.contradictions.enabled,
-    parallel: String(s.ingest.parallel),
-    searchIndexLimitMb: String(s.search?.indexLimitMb ?? ""),
-    exclude: s.ingest.exclude.join("\n"),
-    skipCodeProjects: s.ingest.skipCodeProjects,
-    folders: [...s.ingest.folders],
-    domains: s.domains.map((d) => ({ ...d })),
-    // Absent on a server from before the structure pass.
-    structure: s.structure?.enabled ?? true,
-    company: s.structure?.company ?? "",
-    modelProvider: s.model?.provider ?? "auto",
-    claudeModel: s.model?.anthropicModel ?? "",
-    inMemory: s.inMemory ? { ...s.inMemory } : null,
-  };
-}
-
-const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+import PrimeRadiantUsage from "./PrimeRadiantUsage";
+import { API, errorText, formatWhen, jsonInit, prJson, useStableT } from "./prime-radiant-ui";
+import Nightly from "./prime-radiant/Nightly";
+import { TIME_RE, draftOf, type Draft, type SettingsAnswer } from "./prime-radiant/settings-draft";
 
 /**
- * Settings: the nightly pass (on/off, its time, the folders it re-reads), the
- * contradiction pass, the domains and their owners,
- * the ingest exclude list, how many model calls run at once and how big the
- * search index may grow, what is kept in memory (each switch with what it
- * holds now) — and the
- * nightly pass itself: Run now, the last nights with the tokens each used, and
- * a Merge button for a night that was held for review once its items are
- * settled.
+ * Settings: the nightly pass (on/off, its time, the folders it re-reads, do it
+ * now, the nights that wait), the domains and their owners, who writes the
+ * pages, what is never read, and folded for the few who need it: how many
+ * model calls run at once, how big the search index may grow and what is kept
+ * in memory (each switch with what it holds now). Under them what the model
+ * used.
+ *
+ * The page is one form: nothing is written until Save, and the bar that says
+ * so stays in sight. The changes live in the window (`draft`), so a look at
+ * another page does not lose them.
  *
  * No money is shown.
  */
-export default function PrimeRadiantSettings({ revision = 0, onChanged }: { revision?: number; onChanged: () => void }) {
+export default function PrimeRadiantSettings({ revision = 0, onChanged, draft: changedDraft, onDraft }: { revision?: number; onChanged: () => void; draft: Draft | null; onDraft: Dispatch<SetStateAction<Draft | null>> }) {
   const { t, locale } = useT();
   const stableT = useStableT();
   const [answer, setAnswer] = useState<SettingsAnswer | null>(null);
-  const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [again, setAgain] = useState(0);
 
   useEffect(() => {
     const ctl = new AbortController();
     prJson<SettingsAnswer>(`${API}/settings`, { signal: ctl.signal })
-      .then((a) => { setAnswer(a); setDraft(draftOf(a.settings)); })
+      .then((a) => setAnswer(a))
       .catch((err) => {
         if ((err as Error)?.name === "AbortError") return;
         setError(errorText(err, stableT));
       });
     return () => ctl.abort();
-  }, [stableT]);
+  }, [stableT, again]);
 
+  const kept = answer && draftOf(answer.settings);
+  // What is on screen: the owner's unsaved changes, else what the box holds.
+  const draft = kept && (changedDraft ?? kept);
+  const dirty = !!kept && !!changedDraft && JSON.stringify(changedDraft) !== JSON.stringify(kept);
   const set = (patch: Partial<Draft>) => {
     setSaved(false);
-    setDraft((d) => (d ? { ...d, ...patch } : d));
+    if (draft) onDraft({ ...draft, ...patch });
   };
 
   const save = async () => {
@@ -157,7 +84,8 @@ export default function PrimeRadiantSettings({ revision = 0, onChanged }: { revi
         domains,
       }));
       setAnswer(next);
-      setDraft(draftOf(next.settings));
+      // Only what this save carried: a change made while it ran is still unsaved.
+      onDraft((now) => (now === changedDraft ? null : now));
       setSaved(true);
       onChanged();
     } catch (err) {
@@ -167,343 +95,137 @@ export default function PrimeRadiantSettings({ revision = 0, onChanged }: { revi
     }
   };
 
+  const inMemory = draft?.inMemory;
   return (
-    <div className="space-y-4" data-testid="prime-radiant-settings">
-      <PrimeRadiantNightly revision={revision} onChanged={onChanged} />
+    <div className="k-stack" data-testid="prime-radiant-settings">
+      <PageHeader title={t("primeRadiant.tab.settings")} about={t("primeRadiant.settings.about")} />
+      {!draft && !error && <Section><Loading label={t("primeRadiant.loading")} rows={6} /></Section>}
+      {!draft && error && <State icon="cloud_off" alert title={t("primeRadiant.settings.unread")} action={<Button icon="refresh" onClick={() => { setError(null); setAgain((n) => n + 1); }}>{t("primeRadiant.retry")}</Button>}>{error}</State>}
 
-      {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
-      {!draft && !error && <p role="status" className="text-xs text-[var(--text-muted)]">{t("primeRadiant.loading")}</p>}
+      {/* The nights are read apart from the settings: they are there also when those are not. */}
+      <Section title={t("primeRadiant.settings.scheduleTitle")} about={t("primeRadiant.settings.scheduleHelp")}>
+        {draft && answer && (
+          <>
+            <Row label={t("primeRadiant.settings.nightlyOn")} help={!!answer.nightly.nextRunAt && draft.nightlyEnabled ? t("primeRadiant.settings.nextRun", { at: formatWhen(answer.nightly.nextRunAt, locale) }) : undefined}>
+              <Switch on={draft.nightlyEnabled} label={t("primeRadiant.settings.nightlyOn")} onChange={(v) => set({ nightlyEnabled: v })} testId="prime-radiant-nightly-enabled" />
+            </Row>
+            <Row label={t("primeRadiant.settings.time")}>
+              <span className="k-box pr-time"><input type="time" aria-label={t("primeRadiant.settings.time")} value={draft.time} onChange={(e) => set({ time: e.target.value })} disabled={!draft.nightlyEnabled} data-testid="prime-radiant-nightly-time" /></span>
+            </Row>
+            <Row label={t("primeRadiant.settings.contradictions")}><Switch on={draft.contradictions} label={t("primeRadiant.settings.contradictions")} onChange={(v) => set({ contradictions: v })} testId="prime-radiant-contradictions" /></Row>
+            {answer.settings.structure && (
+              <Row label={t("primeRadiant.settings.structure")}><Switch on={draft.structure} label={t("primeRadiant.settings.structure")} onChange={(v) => set({ structure: v })} testId="prime-radiant-structure" /></Row>
+            )}
+          </>
+        )}
+        <Nightly revision={revision} onChanged={onChanged} />
+      </Section>
 
       {draft && answer && (
         <>
-          <section className={`${CARD_SURFACE} p-4 space-y-3`}>
-            <h3 className={SECTION_LABEL}>{t("primeRadiant.settings.scheduleTitle")}</h3>
-            <Toggle label={t("primeRadiant.settings.nightlyOn")} checked={draft.nightlyEnabled} onChange={(v) => set({ nightlyEnabled: v })} testId="prime-radiant-nightly-enabled" />
-            <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-              {t("primeRadiant.settings.time")}
-              <input type="time" className={`${FIELD} text-xs`} value={draft.time} onChange={(e) => set({ time: e.target.value })} disabled={!draft.nightlyEnabled} data-testid="prime-radiant-nightly-time" />
-            </label>
-            {!!answer.nightly.nextRunAt && draft.nightlyEnabled && (
-              <p className="text-[11px] text-[var(--text-muted)]">{t("primeRadiant.settings.nextRun", { at: formatWhen(answer.nightly.nextRunAt, locale) })}</p>
-            )}
-            <Toggle label={t("primeRadiant.settings.contradictions")} checked={draft.contradictions} onChange={(v) => set({ contradictions: v })} testId="prime-radiant-contradictions" />
-            {answer.settings.structure && (
-              <Toggle label={t("primeRadiant.settings.structure")} checked={draft.structure} onChange={(v) => set({ structure: v })} testId="prime-radiant-structure" />
-            )}
-            <div>
-              <p className="text-xs text-[var(--text-secondary)]">{t("primeRadiant.settings.nightlyFolders")}</p>
-              <p className="text-[11px] text-[var(--text-muted)]">{t("primeRadiant.settings.nightlyFoldersBody")}</p>
-              <div className="mt-2">
-                <PrimeRadiantFolderPicker folders={draft.folders} onChange={(folders) => set({ folders })} max={answer.limits.ingestFolders} testId="prime-radiant-nightly-folders" />
-              </div>
-            </div>
-          </section>
+          <Section title={t("primeRadiant.settings.nightlyFolders")} about={t("primeRadiant.settings.nightlyFoldersBody")}>
+            <PrimeRadiantFolderPicker folders={draft.folders} onChange={(folders) => set({ folders })} max={answer.limits.ingestFolders} testId="prime-radiant-nightly-folders" />
+          </Section>
 
-          <section className={`${CARD_SURFACE} p-4 space-y-3`}>
-            <h3 className={SECTION_LABEL}>{t("primeRadiant.settings.domainsTitle")}</h3>
+          <Section title={t("primeRadiant.settings.domainsTitle")} about={t("primeRadiant.settings.domainsBody")}>
             {answer.settings.structure && (
-              <label className="block space-y-1">
-                <span className="text-xs text-[var(--text-secondary)]">{t("primeRadiant.settings.company")}</span>
-                <input
-                  className={`${FIELD} text-xs w-full`}
-                  value={draft.company}
-                  maxLength={answer.limits.structureCompany ?? 80}
-                  onChange={(e) => set({ company: e.target.value })}
-                  data-testid="prime-radiant-company"
-                />
-                <span className="block text-[11px] text-[var(--text-muted)]">{t("primeRadiant.settings.companyBody")}</span>
-              </label>
+              <div className="k-pad"><Field label={t("primeRadiant.settings.company")} help={t("primeRadiant.settings.companyBody")} value={draft.company} maxLength={answer.limits.structureCompany ?? 80} onChange={(e) => set({ company: e.target.value })} testId="prime-radiant-company" /></div>
             )}
-            <p className="text-[11px] text-[var(--text-muted)]">{t("primeRadiant.settings.domainsBody")}</p>
-            <ul className="space-y-1.5" data-testid="prime-radiant-domains">
+            <ul className="pr-domains" data-testid="prime-radiant-domains">
               {draft.domains.map((d, i) => (
-                <li key={i} className="flex gap-2">
-                  <input
-                    className={`${FIELD} text-xs flex-1`}
-                    value={d.name}
-                    placeholder={t("primeRadiant.settings.domainName")}
-                    aria-label={t("primeRadiant.settings.domainName")}
-                    onChange={(e) => set({ domains: draft.domains.map((x, j) => (j === i ? { ...x, name: e.target.value.toLowerCase() } : x)) })}
-                  />
-                  <input
-                    className={`${FIELD} text-xs flex-1`}
-                    value={d.owner}
-                    placeholder={t("primeRadiant.settings.domainOwner")}
-                    aria-label={t("primeRadiant.settings.domainOwner")}
-                    onChange={(e) => set({ domains: draft.domains.map((x, j) => (j === i ? { ...x, owner: e.target.value } : x)) })}
-                  />
-                  <button type="button" className={BTN_QUIET} onClick={() => set({ domains: draft.domains.filter((_, j) => j !== i) })} aria-label={t("primeRadiant.settings.removeDomain")}>
-                    <span className="material-symbols-rounded" style={{ fontSize: 15 }} aria-hidden="true">close</span>
-                  </button>
+                <li key={i}>
+                  <span className="k-box"><input value={d.name} placeholder={t("primeRadiant.settings.domainName")} aria-label={t("primeRadiant.settings.domainName")} onChange={(e) => set({ domains: draft.domains.map((x, j) => (j === i ? { ...x, name: e.target.value.toLowerCase() } : x)) })} /></span>
+                  <span className="k-box"><input value={d.owner} placeholder={t("primeRadiant.settings.domainOwner")} aria-label={t("primeRadiant.settings.domainOwner")} onChange={(e) => set({ domains: draft.domains.map((x, j) => (j === i ? { ...x, owner: e.target.value } : x)) })} /></span>
+                  <Button kind="quiet" small only icon="close" onClick={() => set({ domains: draft.domains.filter((_, j) => j !== i) })} aria-label={t("primeRadiant.settings.removeDomain")} title={t("primeRadiant.settings.removeDomain")} />
                 </li>
               ))}
             </ul>
-            <button
-              type="button"
-              className={BTN_SECONDARY}
-              disabled={draft.domains.length >= answer.limits.domains}
-              onClick={() => set({ domains: [...draft.domains, { name: "", owner: "" }] })}
-              data-testid="prime-radiant-add-domain"
-            >
-              <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">add</span>
-              {t("primeRadiant.settings.addDomain")}
-            </button>
-          </section>
-
-          <section className={`${CARD_SURFACE} p-4 space-y-3`}>
-            <h3 className={SECTION_LABEL}>{t("primeRadiant.settings.ingestTitle")}</h3>
-            <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-              {t("primeRadiant.settings.parallel")}
-              <input
-                type="number"
-                min={answer.limits.ingestParallel.min}
-                max={answer.limits.ingestParallel.max}
-                className={`${FIELD} text-xs w-24`}
-                value={draft.parallel}
-                onChange={(e) => set({ parallel: e.target.value })}
-                data-testid="prime-radiant-parallel"
-              />
-            </label>
-            <p className="text-[11px] text-[var(--text-muted)]">{t("primeRadiant.settings.parallelBody", { n: answer.defaults.ingest.parallel })}</p>
-            <Toggle label={t("primeRadiant.settings.skipCodeProjects")} checked={draft.skipCodeProjects} onChange={(v) => set({ skipCodeProjects: v })} testId="prime-radiant-skip-code-projects" />
-            <p className="text-[11px] text-[var(--text-muted)]">{t("primeRadiant.settings.skipCodeProjectsBody")}</p>
-            <label className="block text-xs text-[var(--text-secondary)]" htmlFor="pr-exclude">{t("primeRadiant.settings.exclude")}</label>
-            <p className="text-[11px] text-[var(--text-muted)]">{t("primeRadiant.settings.excludeBody")}</p>
-            <textarea
-              id="pr-exclude"
-              className={`${FIELD} w-full h-32 font-mono text-[11px]`}
-              value={draft.exclude}
-              onChange={(e) => set({ exclude: e.target.value })}
-              data-testid="prime-radiant-exclude"
-            />
-            <button type="button" className={BTN_QUIET} onClick={() => set({ exclude: answer.defaults.ingest.exclude.join("\n") })}>
-              {t("primeRadiant.settings.excludeDefaults")}
-            </button>
-          </section>
+            <div className="k-pad k-btns"><Button icon="add" disabled={draft.domains.length >= answer.limits.domains} onClick={() => set({ domains: [...draft.domains, { name: "", owner: "" }] })} testId="prime-radiant-add-domain">{t("primeRadiant.settings.addDomain")}</Button></div>
+          </Section>
 
           {answer.limits.claudeModels && (
-            <section className={`${CARD_SURFACE} p-4 space-y-3`}>
-              <h3 className={SECTION_LABEL}>{t("primeRadiant.settings.modelTitle")}</h3>
-              <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-                {t("primeRadiant.settings.modelProvider")}
-                <select className={`${FIELD} text-xs`} value={draft.modelProvider} onChange={(e) => set({ modelProvider: e.target.value })} data-testid="prime-radiant-model-provider">
-                  <option value="auto">{t("primeRadiant.settings.modelProviderAuto")}</option>
-                  <option value="anthropic">{t("primeRadiant.settings.modelProviderAnthropic")}</option>
-                </select>
-              </label>
+            <Section title={t("primeRadiant.settings.modelTitle")}>
+              <div data-testid="prime-radiant-model-provider">
+                <Choices label={t("primeRadiant.settings.modelProvider")} name="prime-radiant-model" value={draft.modelProvider} onPick={(modelProvider) => set({ modelProvider })}
+                  options={[
+                    { id: "auto", label: t("primeRadiant.settings.modelProviderAuto"), help: t("primeRadiant.settings.modelAutoHelp"), testId: "prime-radiant-model-auto" },
+                    { id: "anthropic", label: t("primeRadiant.settings.modelProviderAnthropic"), help: t("primeRadiant.settings.modelAnthropicHelp"), testId: "prime-radiant-model-anthropic" },
+                  ]} />
+              </div>
               {draft.modelProvider === "anthropic" && (
                 <>
-                  <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-                    {t("primeRadiant.settings.claudeModel")}
-                    <select className={`${FIELD} text-xs`} value={draft.claudeModel} onChange={(e) => set({ claudeModel: e.target.value })} data-testid="prime-radiant-claude-model">
+                  <Row label={t("primeRadiant.settings.claudeModel")} stack>
+                    <Select value={draft.claudeModel} aria-label={t("primeRadiant.settings.claudeModel")} onChange={(e) => set({ claudeModel: e.target.value })} testId="prime-radiant-claude-model">
                       {answer.limits.claudeModels.map((m) => <option key={m} value={m}>{m}</option>)}
-                    </select>
-                  </label>
-                  {answer.anthropic?.keySaved === false && (
-                    <p role="status" className="text-[11px] text-amber-200" data-testid="prime-radiant-model-no-key">{t("primeRadiant.settings.modelNoKey")}</p>
-                  )}
+                    </Select>
+                  </Row>
+                  {answer.anthropic?.keySaved === false && <div className="k-pad"><Note tone="warn" testId="prime-radiant-model-no-key">{t("primeRadiant.settings.modelNoKey")}</Note></div>}
                 </>
               )}
-              <p className="text-[11px] text-[var(--text-muted)]">{t("primeRadiant.settings.modelBody")}</p>
-            </section>
+              <Fold plain title={t("primeRadiant.settings.modelMore")}><div className="k-pad k-small">{t("primeRadiant.settings.modelBody")}</div></Fold>
+            </Section>
           )}
 
-          {answer.limits.searchIndexLimitMb && (
-            <section className={`${CARD_SURFACE} p-4 space-y-3`}>
-              <h3 className={SECTION_LABEL}>{t("primeRadiant.settings.searchTitle")}</h3>
-              <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-                {t("primeRadiant.settings.searchIndexLimit")}
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min={answer.limits.searchIndexLimitMb.min}
-                  max={answer.limits.searchIndexLimitMb.max}
-                  step={1}
-                  className={`${FIELD} text-xs w-24`}
-                  value={draft.searchIndexLimitMb}
-                  onChange={(e) => set({ searchIndexLimitMb: e.target.value })}
-                  data-testid="prime-radiant-search-index-limit"
-                />
-                <span className="text-[var(--text-muted)]">MB</span>
-              </label>
-              <p className="text-[11px] text-[var(--text-muted)]">
-                {t("primeRadiant.settings.searchIndexLimitBody", { n: answer.defaults.search.indexLimitMb })}
-              </p>
-            </section>
-          )}
+          <Section title={t("primeRadiant.settings.ingestTitle")}>
+            <Row label={t("primeRadiant.settings.skipCodeProjects")} help={t("primeRadiant.settings.skipCodeProjectsBody")}>
+              <Switch on={draft.skipCodeProjects} label={t("primeRadiant.settings.skipCodeProjects")} onChange={(v) => set({ skipCodeProjects: v })} testId="prime-radiant-skip-code-projects" />
+            </Row>
+            <Fold plain title={t("primeRadiant.settings.exclude")} about={t("primeRadiant.settings.excludeN", { n: draft.exclude.split("\n").filter((l) => l.trim()).length })} buttonTestId="prime-radiant-exclude-open">
+              <div className="k-pad k-form">
+                <p className="k-small" id="pr-exclude-help">{t("primeRadiant.settings.excludeBody")}</p>
+                <span className="k-box pr-exclude"><textarea aria-label={t("primeRadiant.settings.exclude")} aria-describedby="pr-exclude-help" spellCheck={false} value={draft.exclude} onChange={(e) => set({ exclude: e.target.value })} data-testid="prime-radiant-exclude" /></span>
+                <Button kind="quiet" small icon="restart_alt" onClick={() => set({ exclude: answer.defaults.ingest.exclude.join("\n") })}>{t("primeRadiant.settings.excludeDefaults")}</Button>
+              </div>
+            </Fold>
+          </Section>
 
-          {draft.inMemory && (
-            <section className={`${CARD_SURFACE} p-4 space-y-3`} data-testid="prime-radiant-memory">
-              <h3 className={SECTION_LABEL}>{t("primeRadiant.settings.memoryTitle")}</h3>
-              <p className="text-[11px] text-[var(--text-muted)]">{t("primeRadiant.settings.memoryBody")}</p>
-              {([
-                ["pages", t("primeRadiant.settings.memoryPages")],
-                ["pageBodies", t("primeRadiant.settings.memoryPageBodies")],
-                ["searchVectors", t("primeRadiant.settings.memorySearchVectors")],
-              ] as const).map(([key, label]) => {
-                const held = answer.memory?.[key] ?? 0;
-                return (
-                  <div key={key} className="space-y-0.5">
-                    <Toggle label={label} checked={draft.inMemory![key]} onChange={(v) => set({ inMemory: { ...draft.inMemory!, [key]: v } })} testId={`prime-radiant-memory-${key}`} />
-                    {answer.settings.inMemory?.[key] && answer.memory && (
-                      <p className="pl-6 text-[11px] text-[var(--text-muted)]" data-testid={`prime-radiant-memory-${key}-held`}>
-                        {held > 0
-                          ? t("primeRadiant.settings.memoryHeld", { mb: new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(held / 1_048_576) })
-                          : t("primeRadiant.settings.memoryNotYet")}
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
-            </section>
-          )}
-
-          <div className="flex items-center gap-3">
-            <button type="button" className={BTN_PRIMARY} onClick={() => void save()} disabled={saving} data-testid="prime-radiant-settings-save">
-              {saving ? t("primeRadiant.settings.saving") : t("primeRadiant.settings.save")}
-            </button>
-            {saved && <span role="status" className="text-xs text-emerald-300">{t("primeRadiant.settings.saved")}</span>}
-          </div>
+          <Fold title={t("primeRadiant.settings.advanced")} about={t("primeRadiant.settings.advancedHelp")} icon="tune" buttonTestId="prime-radiant-advanced">
+            <Row label={t("primeRadiant.settings.parallel")} help={t("primeRadiant.settings.parallelBody", { n: answer.defaults.ingest.parallel })}>
+              <span className="k-box pr-number"><input type="number" inputMode="numeric" min={answer.limits.ingestParallel.min} max={answer.limits.ingestParallel.max} aria-label={t("primeRadiant.settings.parallel")} value={draft.parallel} onChange={(e) => set({ parallel: e.target.value })} data-testid="prime-radiant-parallel" /></span>
+            </Row>
+            {answer.limits.searchIndexLimitMb && (
+              <Row label={t("primeRadiant.settings.searchIndexLimit")} help={t("primeRadiant.settings.searchIndexLimitBody", { n: answer.defaults.search.indexLimitMb })}>
+                <span className="k-box pr-number"><input type="number" inputMode="numeric" min={answer.limits.searchIndexLimitMb.min} max={answer.limits.searchIndexLimitMb.max} step={1} aria-label={t("primeRadiant.settings.searchIndexLimit")} value={draft.searchIndexLimitMb} onChange={(e) => set({ searchIndexLimitMb: e.target.value })} data-testid="prime-radiant-search-index-limit" /><span className="k-box-tail">MB</span></span>
+              </Row>
+            )}
+            {inMemory && (
+              <div data-testid="prime-radiant-memory">
+                <div className="k-pad k-small">{t("primeRadiant.settings.memoryBody")}</div>
+                {([
+                  ["pages", t("primeRadiant.settings.memoryPages")],
+                  ["pageBodies", t("primeRadiant.settings.memoryPageBodies")],
+                  ["searchVectors", t("primeRadiant.settings.memorySearchVectors")],
+                ] as const).map(([key, label]) => {
+                  const held = answer.memory?.[key] ?? 0;
+                  return (
+                    <Row key={key} label={label} help={answer.settings.inMemory?.[key] && answer.memory && (
+                      <span data-testid={`prime-radiant-memory-${key}-held`}>
+                        {held > 0 ? t("primeRadiant.settings.memoryHeld", { mb: new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(held / 1_048_576) }) : t("primeRadiant.settings.memoryNotYet")}
+                      </span>
+                    )}>
+                      <Switch on={inMemory[key]} label={label} onChange={(v) => set({ inMemory: { ...inMemory, [key]: v } })} testId={`prime-radiant-memory-${key}`} />
+                    </Row>
+                  );
+                })}
+              </div>
+            )}
+          </Fold>
         </>
       )}
+
+      <PrimeRadiantUsage revision={revision} />
+
+      {draft && (dirty || saving || saved || error) && (
+        <div className="pr-save" role="group" aria-label={t("primeRadiant.settings.save")}>
+          <span className="pr-save-says" role={error ? "alert" : "status"} data-bad={error ? "" : undefined}>{error ?? (saved && !dirty ? t("primeRadiant.settings.saved") : t("primeRadiant.settings.unsaved"))}</span>
+          {(dirty || saving) && (
+            <span className="k-btns">
+              <Button kind="quiet" disabled={saving} onClick={() => { setError(null); onDraft(null); }} testId="prime-radiant-settings-undo">{t("primeRadiant.settings.putBack")}</Button>
+              <Button kind="main" busy={saving} disabled={saving} onClick={() => void save()} testId="prime-radiant-settings-save">{saving ? t("primeRadiant.settings.saving") : t("primeRadiant.settings.save")}</Button>
+            </span>
+          )}
+        </div>
+      )}
     </div>
-  );
-}
-
-function Toggle({ label, checked, onChange, testId }: { label: string; checked: boolean; onChange: (v: boolean) => void; testId: string }) {
-  return (
-    <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
-      <input type="checkbox" className="accent-[var(--coral-bright)]" checked={checked} onChange={(e) => onChange(e.target.checked)} data-testid={testId} />
-      {label}
-    </label>
-  );
-}
-
-/** The nightly pass: Run now, recent nights, and Merge for a held one. */
-function PrimeRadiantNightly({ revision, onChanged }: { revision: number; onChanged: () => void }) {
-  const { t, locale } = useT();
-  const stableT = useStableT();
-  const [state, setState] = useState<NightlyAnswer | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [note, setNote] = useState<string | null>(null);
-  // The pass Run now started: "has started" is said only while it is still the one running.
-  const [started, setStarted] = useState<string | null>(null);
-
-  const load = useCallback(
-    () => prJson<NightlyAnswer>(`${API}/nightly`).then(setState).catch((err) => setError(errorText(err, stableT))),
-    [stableT],
-  );
-
-  // Again on the window's Refresh, so a pass that ended meanwhile is shown as ended.
-  useEffect(() => { void load(); }, [load, revision]);
-
-  // While a pass runs, look again every few seconds; nothing is polled otherwise.
-  useEffect(() => {
-    if (!state?.running) return;
-    const timer = setInterval(() => { void load(); }, 5000);
-    return () => clearInterval(timer);
-  }, [state?.running, load]);
-
-  const runNow = async () => {
-    setBusy("run");
-    setError(null);
-    setNote(null);
-    setStarted(null);
-    try {
-      const r = await prJson<{ run?: { id?: unknown } }>(`${API}/nightly/run`, jsonInit("POST", {}));
-      setStarted(typeof r?.run?.id === "string" ? r.run.id : null);
-      await load();
-    } catch (err) {
-      setError(errorText(err, t));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const merge = async (branch: string) => {
-    setBusy(branch);
-    setError(null);
-    setNote(null);
-    setStarted(null);
-    try {
-      const r = await prJson<{ commit: string }>(`${API}/nightly/run`, jsonInit("POST", { merge: branch }));
-      setNote(t("primeRadiant.nightly.merged", { branch, sha: shortSha(r.commit) }));
-      await load();
-      onChanged();
-    } catch (err) {
-      setError(errorText(err, t));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const runs = state?.runs ?? [];
-  // A night's own calls, and those of the import it ran for the nightly folders.
-  const tokensByRun = useTokensByRun(state);
-  const tokensOf = (run: RunRecord) => {
-    const job = (run.summary as { ingest?: { jobId?: unknown } } | null)?.ingest?.jobId;
-    return (tokensByRun?.get(run.id) ?? 0) + (typeof job === "string" ? (tokensByRun?.get(job) ?? 0) : 0);
-  };
-  return (
-    <section className={`${CARD_SURFACE} p-4 space-y-3`} data-testid="prime-radiant-nightly">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className={SECTION_LABEL}>{t("primeRadiant.nightly.title")}</h3>
-        <button type="button" className={BTN_SECONDARY} onClick={() => void runNow()} disabled={busy !== null || !!state?.running} data-testid="prime-radiant-nightly-run">
-          <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">play_arrow</span>
-          {state?.running ? t("primeRadiant.nightly.running") : t("primeRadiant.nightly.runNow")}
-        </button>
-      </div>
-      {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
-      {note && <p role="status" className="text-xs text-emerald-300">{note}</p>}
-      {!note && started !== null && state?.running === started && (
-        <p role="status" className="text-xs text-emerald-300" data-testid="prime-radiant-nightly-started">{t("primeRadiant.nightly.started")}</p>
-      )}
-      {runs.length === 0 && <p className="text-xs text-[var(--text-muted)]">{t("primeRadiant.nightly.none")}</p>}
-      <ul className="space-y-1.5">
-        {runs.slice(0, 10).map((run) => {
-          const held = run.status === "held" && run.branch;
-          const reasons = Array.isArray((run.summary as { held?: unknown } | null)?.held)
-            ? ((run.summary as { held: string[] }).held)
-            : [];
-          return (
-            <li key={run.id} className={`${INSET_SURFACE} px-3 py-2`} data-testid="prime-radiant-nightly-run-row" data-status={run.status}>
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className={held ? "text-amber-200" : run.status === "failed" ? "text-red-300" : "text-[var(--text-primary)]"}>
-                  {t(`primeRadiant.nightly.status.${run.status}`)}
-                </span>
-                <span className="text-[var(--text-muted)]">{formatWhen(run.startedAt, locale)}</span>
-                {tokensOf(run) > 0 && (
-                  <span className="text-[var(--text-muted)] tabular-nums" data-testid="prime-radiant-nightly-tokens">
-                    {t("primeRadiant.tokens", { n: formatTokens(tokensOf(run), locale) })}
-                  </span>
-                )}
-                {run.branch && <span className="font-mono text-[11px] text-[var(--text-muted)]">{run.branch}</span>}
-                {held && (
-                  <button
-                    type="button"
-                    className={`${BTN_PRIMARY} ml-auto`}
-                    disabled={busy !== null}
-                    onClick={() => void merge(run.branch as string)}
-                    data-testid="prime-radiant-nightly-merge"
-                  >
-                    <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">call_merge</span>
-                    {busy === run.branch ? t("primeRadiant.nightly.merging") : t("primeRadiant.nightly.merge")}
-                  </button>
-                )}
-              </div>
-              {held && reasons.length > 0 && (
-                <p className="mt-0.5 text-[11px] text-amber-200/80">
-                  {reasons.map((r) => t(`primeRadiant.nightly.heldReason.${r}`)).join(" · ")}
-                </p>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {runs.some((r) => r.status === "held" && r.branch) && (
-        <p className="text-[11px] text-[var(--text-muted)]">{t("primeRadiant.nightly.heldHelp")}</p>
-      )}
-    </section>
   );
 }

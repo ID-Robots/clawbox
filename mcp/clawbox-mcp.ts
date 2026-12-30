@@ -89,6 +89,8 @@ import { registerBrowserTools } from "./tools/browser";
 import { registerClawdleTools } from "./tools/clawdle";
 import { registerCodingTools } from "./tools/coding";
 import { registerAppPublishTools, registerCodingAgentTools, registerCodingTeamTools, registerSoloRunTools, registerTeamRunTools } from "./tools/coding-agent";
+import { registerCodingMachineTools } from "./tools/coding-machines";
+import { registerConnectionTools, watchConnections } from "./tools/connections";
 import { registerDesktopTools } from "./tools/desktop";
 import { registerDocsTools } from "./tools/docs";
 import {
@@ -278,8 +280,9 @@ export async function buildServer(
 
   // Order matters only for readability. Registration is complete before the
   // transport connects, and the list then holds for the process lifetime with
-  // ONE exception: the mailbox read tools follow Settings → Email afterwards
-  // (see `watchEmailReadability` in main()). Nothing else here is re-asked.
+  // TWO exceptions: the mailbox read tools follow Settings → Email afterwards
+  // (`watchEmailReadability`), and the tools of a connected service Settings →
+  // Connections (`watchConnections`), both armed in main(). Nothing else here is re-asked.
   registerOrientationTools(reg, ctx);
   // The manual on the box: the docs shipped with THIS install, searched and
   // read offline (TASK-2177). Beside orientation because that is when they are
@@ -308,9 +311,12 @@ export async function buildServer(
   registerVaultTools(reg);
   registerMediaTools(reg);
   registerEmailTools(reg, ctx);
+  registerConnectionTools(reg, ctx.connections);
   registerCodingTools(reg);
   registerCodingAgentTools(reg, ctx);
   registerCodingTeamTools(reg, ctx);
+  // Where a team's workers and reviewers may run (TASK-3655): the same gate.
+  registerCodingMachineTools(reg, ctx);
   registerAppPublishTools(reg, ctx);
   // Inside a coding team's run only (the run context says so), like the media
   // tools; everywhere else it is simply not there.
@@ -366,6 +372,17 @@ export function armMailboxWatch(
 ): void {
   if (!hasMailboxSurface(reg)) return;
   const watch = watchEmailReadability(reg, emailCanRead, options);
+  const previous = server.server.onclose;
+  server.server.onclose = () => {
+    watch.stop();
+    previous?.();
+  };
+}
+
+/** The same for Settings → Connections: follow what the owner connects while this server runs. The full profile alone has these tools. */
+export function armConnectionWatch(server: McpServer, reg: Registrar, ctx: Pick<McpContext, "profile" | "connections">, options?: Parameters<typeof watchConnections>[2]): void {
+  if (ctx.profile !== "full") return;
+  const watch = watchConnections(reg, ctx.connections, options);
   const previous = server.server.onclose;
   server.server.onclose = () => {
     watch.stop();
@@ -679,10 +696,11 @@ async function main(): Promise<void> {
   const { server, reg, ctx } = await buildServer(edition, profile, appHarness);
   const transport = new StdioServerTransport();
   await server.connect(transport);
-  // Both of these chain `server.server.onclose` and must stay the LAST things
-  // main() does; the idle watch goes after the mailbox one so its wrapper is
-  // the outer of the two and the mailbox poll still stops on close.
+  // All of these chain `server.server.onclose` and must stay the LAST things
+  // main() does; the idle watch goes after the two polls so its wrapper is
+  // the outer one and the polls still stop on close.
   armMailboxWatch(server, reg, ctx.emailCanRead);
+  armConnectionWatch(server, reg, ctx);
   const idle = armIdleExit(server, transport, { harness: edition });
   // The model is named because "why do I only have 16 tools?" is the first
   // question a slimmed device raises, and this line is the answer.

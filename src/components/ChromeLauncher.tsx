@@ -9,7 +9,9 @@ import { useDeskScreens } from "@/lib/use-desk-screens";
 import { useKioskBarInset } from "@/lib/kiosk-bar-inset";
 import { useTrialBannerInset } from "@/lib/trial-banner";
 import { openInKiosk } from "@/lib/kiosk-tabs-client";
+import { documentFolder, parentFolder } from "@/lib/document-folder";
 import { dispatchOpenApp } from "@/lib/ui-events";
+import DeskGlyph, { useDeskMenu } from "@/components/DeskGlyph";
 
 // The Files and Documents groups ask the box, so they wait for the typing to
 // pause, and a query that has changed since drops the request it made.
@@ -42,8 +44,6 @@ interface SearchResults {
 }
 
 const NO_RESULTS: SearchResults = { query: "" };
-
-const parentFolder = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
 
 function isFileHit(v: unknown): v is FileHit {
   const f = v as Partial<FileHit> | null;
@@ -94,43 +94,6 @@ async function searchDocuments(query: string, signal: AbortSignal): Promise<Docu
       });
     }
     return hits;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The Files folder a document sits in, or null. The index names a document by
- * its indexed folder's name and the path inside it — a name, not a place: a
- * different folder in Files can carry it. So the name is bound to the ONE
- * indexed folder Memory Shard lists under it (none, or two of the same name,
- * is null); `resolve` fences that path but does not promise it exists, so the
- * folder is listed before it is used.
- */
-async function documentFolder(display: string): Promise<string | null> {
-  const slash = display.indexOf("/");
-  if (slash <= 0) return null;
-  const label = display.slice(0, slash);
-  try {
-    const sources = await fetch("/setup-api/clawkeep/memory/sources");
-    const indexed = (await sources.json().catch(() => null)) as { paths?: unknown } | null;
-    if (!sources.ok || !Array.isArray(indexed?.paths)) return null;
-    const roots = [...new Set(indexed.paths
-      .filter((p): p is string => typeof p === "string")
-      .map((p) => p.replace(/\/+$/, ""))
-      .filter((p) => p.slice(p.lastIndexOf("/") + 1) === label))];
-    if (roots.length !== 1) return null;
-    const inner = parentFolder(display.slice(slash + 1));
-    const folder = inner ? `${roots[0]}/${inner}` : roots[0];
-    const res = await fetch("/setup-api/files?dir=", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "resolve", filePath: folder }),
-    });
-    const data = (await res.json().catch(() => null)) as { relPath?: unknown } | null;
-    if (!res.ok || typeof data?.relPath !== "string") return null;
-    const listed = await fetch(`/setup-api/files?dir=${encodeURIComponent(data.relPath)}`);
-    return listed.ok ? data.relPath : null;
   } catch {
     return null;
   }
@@ -204,6 +167,7 @@ function ChromeLauncher({
   const [currentPage, setCurrentPage] = useState(0);
   const [animationState, setAnimationState] = useState<"closed" | "opening" | "open" | "closing">("closed");
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; app: LauncherApp } | null>(null);
+  const ctxMenuRef = useDeskMenu(ctxMenu);
   const searchRef = useRef<HTMLInputElement>(null);
   const prevOpenRef = useRef(isOpen);
   const ctxOpenedAt = useRef(0);
@@ -445,6 +409,7 @@ function ChromeLauncher({
             focus scrolls to) instead of pushing the bar off the top. */}
         <div
           ref={boxRef}
+          data-desk-part="launcher"
           className="rounded-t-2xl overflow-y-auto overflow-x-hidden overscroll-contain scroll-pt-[72px]"
           style={{
             maxHeight: `calc(100dvh - ${56 + barInset + (onMain ? onMain.ins.bottom + onMain.ins.top : 0)}px)`,
@@ -462,7 +427,7 @@ function ChromeLauncher({
           {/* Search bar — it stays in view while the panel scrolls. */}
           <div className="p-4 pb-3 sticky top-0 z-10" style={{ background: "rgb(17, 24, 39)" }}>
             <div className="relative">
-              <span className="material-symbols-rounded absolute left-3 top-1/2 -translate-y-1/2 text-white/40" style={{ fontSize: 20 }}>search</span>
+              <DeskGlyph><span className="material-symbols-rounded absolute left-3 top-1/2 -translate-y-1/2 text-white/40" style={{ fontSize: 20 }}>search</span></DeskGlyph>
               <input
                 ref={searchRef}
                 type="text"
@@ -527,6 +492,7 @@ function ChromeLauncher({
                 >
                   {/* App icon */}
                   <div
+                    data-desk-part="tile"
                     className="w-12 h-12 rounded-full flex items-center justify-center shadow-lg group-hover:scale-105 transition-transform"
                     style={{ backgroundColor: app.color }}
                   >
@@ -578,9 +544,9 @@ function ChromeLauncher({
                     const folder = parentFolder(hit.path);
                     return (
                       <button key={hit.path} type="button" title={hit.path} onClick={() => openFileHit(hit)} className={RESULT_ROW}>
-                        <span aria-hidden="true" className="material-symbols-rounded text-white/50" style={{ fontSize: 20 }}>
+                        <DeskGlyph><span aria-hidden="true" className="material-symbols-rounded text-white/50" style={{ fontSize: 20 }}>
                           {hit.type === "directory" ? "folder" : "description"}
-                        </span>
+                        </span></DeskGlyph>
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm text-white/90">{hit.name}</span>
                           {folder && <span className="block truncate text-xs text-white/40">{folder}</span>}
@@ -595,7 +561,7 @@ function ChromeLauncher({
                   <div aria-hidden="true" className={GROUP_HEADING}>{t("launcher.groupDocuments")}</div>
                   {documentHits.map((hit) => (
                     <button key={`${hit.source ?? ""}:${hit.path}`} type="button" title={hit.path} onClick={() => openDocumentHit(hit)} className={RESULT_ROW}>
-                      <span aria-hidden="true" className="material-symbols-rounded text-white/50" style={{ fontSize: 20 }}>article</span>
+                      <DeskGlyph><span aria-hidden="true" className="material-symbols-rounded text-white/50" style={{ fontSize: 20 }}>article</span></DeskGlyph>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm text-white/90">{hit.title ?? hit.path}</span>
                         {hit.snippet && <span className="block truncate text-xs text-white/40">{hit.snippet}</span>}
@@ -613,6 +579,8 @@ function ChromeLauncher({
           blur could not be seen — it only cost a pass over what lay beneath. */}
       {ctxMenu && (
         <div
+          ref={ctxMenuRef}
+          data-desk-part="menu"
           className="fixed min-w-[180px] py-1 bg-[#2d2d2d] rounded-lg shadow-2xl border border-white/10 text-sm text-white/90"
           style={{
             left: Math.min(ctxMenu.x, window.innerWidth - 200),
@@ -630,7 +598,7 @@ function ChromeLauncher({
             onClick={() => handleAppClick(ctxMenu.app.id)}
             className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3"
           >
-            <span className="text-base">▶️</span> {t("launcher.open")}
+            <DeskGlyph name="play_arrow"><span className="text-base">▶️</span></DeskGlyph> {t("launcher.open")}
           </button>
 
           {ctxMenu.app.isPinned ? (
@@ -638,14 +606,14 @@ function ChromeLauncher({
               onClick={() => { if (onUnpinApp) onUnpinApp(ctxMenu.app.id); }}
               className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3"
             >
-              <span className="text-base">📌</span> {t("launcher.unpinFromShelf")}
+              <DeskGlyph name="keep"><span className="text-base">📌</span></DeskGlyph> {t("launcher.unpinFromShelf")}
             </button>
           ) : (
             <button
               onClick={() => { if (onPinApp) onPinApp(ctxMenu.app.id); }}
               className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3"
             >
-              <span className="text-base">📌</span> {t("launcher.pinToShelf")}
+              <DeskGlyph name="keep"><span className="text-base">📌</span></DeskGlyph> {t("launcher.pinToShelf")}
             </button>
           )}
 
@@ -657,7 +625,7 @@ function ChromeLauncher({
               onClick={() => { onAddToDesktop(ctxMenu.app.id); handleClose(); }}
               className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3"
             >
-              <span className="text-base">🖥️</span> {t("launcher.addToDesktop")}
+              <DeskGlyph name="desktop_windows"><span className="text-base">🖥️</span></DeskGlyph> {t("launcher.addToDesktop")}
             </button>
           )}
         </div>

@@ -272,14 +272,10 @@ test("chat popup opens Local AI settings when local AI is not configured", async
   const settingsWindow = page.getByTestId("chrome-window-settings");
   await expect(settingsWindow).toBeVisible();
 
-  // Settings opens straight on Local AI — not on Providers, where the window
-  // opens by default. The sidebar row carries the reason the chat sent us here
-  // as its sr-only subtitle, and the pane is the on-device inventory, in
-  // which the model the chat could not switch to reads as absent.
-  const localAiNav = settingsWindow.getByRole("navigation").getByRole("button", { name: /Local AI/ });
-  await expect(localAiNav).toContainText("Not configured");
+  // Settings opens straight on what runs in the box — not on Home, where the
+  // window opens by default — and the model the chat could not switch to reads as absent.
+  await expect(settingsWindow.getByTestId("settings-ai-tab-box")).toHaveAttribute("aria-selected", "true");
   const localAi = settingsWindow.getByTestId("local-ai-panel");
-  await expect(localAi).toContainText("AI that runs on this box, and what each part is doing right now.");
   await expect(localAi.getByTestId("local-model-llamacpp").getByText("Not installed", { exact: true })).toBeVisible();
   await expect(settingsWindow.getByTestId("ai-provider-list")).toHaveCount(0);
 });

@@ -110,7 +110,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error:
-            "Email is not set up on this device. The owner has to add an email account in Settings → Email first.",
+            "Email is not set up on this device. The owner has to add an email account in Settings → Chat apps and email → Email first.",
           kind: "unconfigured",
         },
         { status: 409 },
@@ -196,7 +196,7 @@ export async function POST(request: Request) {
         // opens Settings on the Email section rather than leaving the owner to
         // find it. Allowlisted, never a free-form target — see notify-action.ts.
         await notifyOwner(
-          `The assistant wants to send an email. Open Settings → Email to approve or delete it.`,
+          `The assistant wants to send an email. Open Settings → Chat apps and email → Email to approve or delete it.`,
           OPEN_EMAIL_SETTINGS,
         ).catch(() => undefined);
       }

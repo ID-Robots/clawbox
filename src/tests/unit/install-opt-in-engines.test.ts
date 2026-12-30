@@ -136,7 +136,7 @@ describe("neither an install nor an update installs a voice engine", () => {
     // And the step never records it.
     const absentArm = TTS_STEP.slice(TTS_STEP.indexOf('if [ "$KOKORO_ABSENT" = true ] && [ "$VOICE_RC" -eq 0 ]; then'), TTS_STEP.indexOf("elif", TTS_STEP.indexOf('if [ "$KOKORO_ABSENT" = true ] && [ "$VOICE_RC" -eq 0 ]; then')));
     expect(absentArm).not.toContain("record_provision_failure");
-    expect(absentArm).toContain("install it from Settings → Local AI");
+    expect(absentArm).toContain("install it from Settings → AI → AI on this box");
   });
 });
 
@@ -162,7 +162,7 @@ describe("neither an install nor an update downloads the memory-search embedder"
   it("the main flow announces the model step and defers it on every edition", () => {
     expect(MAIN_FLOW).not.toMatch(/\bstep_embed_model\b/);
     expect(MAIN_FLOW).toMatch(/^log "Memory-search model/m);
-    expect(MAIN_FLOW).toMatch(/^echo "  Deferred: Settings → Local AI/m);
+    expect(MAIN_FLOW).toMatch(/^echo "  Deferred: Settings → AI → AI on this box/m);
   });
 
   it("ensure_local_embeddings wires an embedder that is on disk and fetches none", () => {

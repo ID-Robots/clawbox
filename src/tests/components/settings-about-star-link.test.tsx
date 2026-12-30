@@ -62,7 +62,7 @@ describe("Settings → About: Star ClawBox on GitHub", () => {
   it("links to the repository in a new tab", async () => {
     render(<SettingsApp ui={ui} />);
     await screen.findByRole("navigation");
-    fireEvent.click(screen.getByRole("button", { name: new RegExp(translations.en["settings.about"]) }));
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(translations.en["set.about"]) }));
 
     const link = await screen.findByRole("link", { name: new RegExp(translations.en["settings.starOnGitHub"]) });
     expect(link).toHaveAttribute("href", "https://github.com/ID-Robots/clawbox");

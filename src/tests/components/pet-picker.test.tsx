@@ -3,7 +3,7 @@
 // moment someone ran `hermes pets select` in the terminal.
 
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { render, waitFor, cleanup, fireEvent } from "@/tests/helpers/test-utils";
+import { act, render, waitFor, cleanup, fireEvent } from "@/tests/helpers/test-utils";
 import PetPicker from "@/components/PetPicker";
 
 // Keys pass through as themselves, except the one that carries a placeholder —
@@ -145,7 +145,7 @@ describe("PetPicker", () => {
     stubFetch(galleryPayload());
     const { container } = render(<PetPicker />);
     await waitFor(() => expect(container.querySelectorAll("button").length).toBe(3));
-    const selected = container.querySelectorAll(".ring-orange-400");
+    const selected = container.querySelectorAll('[aria-pressed="true"]');
     expect(selected.length).toBe(1);
     expect((selected[0] as HTMLElement).textContent).toContain("Nukey");
   });
@@ -232,7 +232,7 @@ describe("PetPicker", () => {
     stubFetch(crabPayload());
     const { container } = render(<PetPicker />);
     await waitFor(() => expect(container.querySelectorAll("button").length).toBe(3));
-    const selected = container.querySelectorAll(".ring-orange-400");
+    const selected = container.querySelectorAll('[aria-pressed="true"]');
     expect(selected.length).toBe(1);
     expect(selected[0]).toBe(container.querySelectorAll("button")[0]);
   });
@@ -241,7 +241,7 @@ describe("PetPicker", () => {
     stubFetch(crabPayload({ enabled: true, activeSlug: "vibrant-clawd" }));
     const { container } = render(<PetPicker />);
     await waitFor(() => expect(container.querySelectorAll("button").length).toBe(3));
-    const selected = container.querySelectorAll(".ring-orange-400");
+    const selected = container.querySelectorAll('[aria-pressed="true"]');
     expect(selected.length).toBe(1);
     expect(selected[0]).toBe(container.querySelectorAll("button")[0]);
   });
@@ -338,5 +338,57 @@ describe("PetPicker — more pets on Petdex", () => {
 
     const link = await waitFor(() => getByTestId("pet-more-on-petdex"));
     expect(link).toHaveAttribute("href", "https://petdex.dev");
+  });
+
+  // TASK-4052, point 9.
+  describe("only the first row", () => {
+    const many = [...CURATED, ...["maki", "tofu", "pixel", "bento"].map((slug) => ({ slug, displayName: slug, kind: "creature", submittedBy: "", curated: true, installed: false }))];
+    let columns = "120px 120px 120px";
+    let resized: () => void = () => {};
+    const open = async (over: Record<string, unknown> = {}) => {
+      vi.stubGlobal("fetch", vi.fn(async () => Response.json(galleryPayload({ pets: many, activeSlug: "boba", ...over }))));
+      const real = window.getComputedStyle.bind(window);
+      vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) =>
+        el.classList.contains("set-pets") ? ({ gridTemplateColumns: columns } as CSSStyleDeclaration) : real(el, pseudo));
+      vi.stubGlobal("ResizeObserver", class { constructor(run: () => void) { resized = run; } observe() {} disconnect() {} });
+      const view = render(<PetPicker />);
+      await waitFor(() => expect(view.getByTestId("pet-more")).toBeTruthy());
+      return { ...view, tiles: () => view.container.querySelectorAll(".set-pet").length };
+    };
+    beforeEach(() => { columns = "120px 120px 120px"; });
+    afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+    it("shows what fits the width, and the triangle opens and shuts the rest", async () => {
+      const view = await open();
+      const more = view.getByTestId("pet-more");
+      expect(more.tagName).toBe("BUTTON");
+      expect(more).toHaveAttribute("aria-expanded", "false");
+      expect(document.getElementById(more.getAttribute("aria-controls")!)).toHaveClass("set-pets");
+      expect(view.tiles()).toBe(3);
+      fireEvent.click(more);
+      expect(more).toHaveAttribute("aria-expanded", "true");
+      expect(view.tiles()).toBe(7);
+      fireEvent.click(more);
+      expect(view.tiles()).toBe(3);
+    });
+
+    it("follows the width: a phone's two, and no triangle where all fit", async () => {
+      const view = await open();
+      columns = "110px 110px";
+      act(() => resized());
+      expect(view.tiles()).toBe(2);
+      columns = Array(9).fill("104px").join(" ");
+      act(() => resized());
+      expect(view.tiles()).toBe(7);
+      expect(view.queryByTestId("pet-more")).toBeNull();
+    });
+
+    it("names a chosen one that is folded away, and only then", async () => {
+      const view = await open({ activeSlug: "bento" });
+      expect(view.getByTestId("pet-chosen-below")).toHaveTextContent("bento");
+      fireEvent.click(view.getByTestId("pet-more"));
+      expect(view.queryByTestId("pet-chosen-below")).toBeNull();
+      expect(view.container.querySelectorAll('.set-pet[aria-pressed="true"]')).toHaveLength(1);
+    });
   });
 });

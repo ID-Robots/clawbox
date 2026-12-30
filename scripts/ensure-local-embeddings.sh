@@ -318,7 +318,7 @@ if [ ! -f "$MODEL_PATH" ]; then
   # Before the backoff is even read: nothing is attempted, so nothing is
   # recorded, and a later run by hand starts with a clean slate.
   if [ "$NO_DOWNLOAD" = "1" ]; then
-    log "$EMBED_HF_FILE is not on this box and this run may not fetch it — install it from Settings → Local AI (Memory search); memory search stays as it is"
+    log "$EMBED_HF_FILE is not on this box and this run may not fetch it — install it from Settings → AI → AI on this box (Memory search); memory search stays as it is"
     exit 0
   fi
   NOW="$(date +%s)"

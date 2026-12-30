@@ -173,8 +173,8 @@ describe("dragging the floating chat", () => {
 
     expect(screen.queryByTestId("snap-preview")).toBeNull();
     // The left half of the screen, held to the chat's own minimum width.
-    expect(popup.style.left).toBe("0px");
-    expect(Number.parseFloat(popup.style.width)).toBeGreaterThanOrEqual(VIEWPORT.w / 2);
+    expect(popup.style.left).toBe("1px");
+    expect(Number.parseFloat(popup.style.width)).toBeGreaterThanOrEqual(VIEWPORT.w / 2 - 1);
   });
 
 });

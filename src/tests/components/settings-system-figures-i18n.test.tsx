@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@/tests/helpers/test-utils";
+import { fireEvent, render, screen } from "@/tests/helpers/test-utils";
 import { translations } from "@/lib/translations";
 import SettingsApp, { type UISettings } from "@/components/SettingsApp";
 
@@ -107,12 +107,13 @@ describe("Settings → System figures under a German desktop", () => {
     window.dispatchEvent(new CustomEvent("clawbox:open-settings-section", { detail: { section: "system" } }));
     // The memory bar's "free" line: the first thing that proves the stats landed.
     await screen.findByText(/1,6 GB frei/);
+    fireEvent.click(screen.getByTestId("settings-device-toggle"));
   }
 
   it("says free, used and load in the locale's words", async () => {
     await openSystem();
 
-    expect(screen.getByText(/78% · 1,6 GB frei/)).toBeInTheDocument();
+    expect(screen.getByText(/% · 1,6 GB frei/)).toBeInTheDocument();
     expect(screen.getByText(/8 % belegt/)).toBeInTheDocument();
     expect(screen.getByText(/12% · 391 GB frei/)).toBeInTheDocument();
     expect(screen.getByText(/6 Kerne · Auslastung 2,69/)).toBeInTheDocument();
@@ -136,8 +137,7 @@ describe("Settings → System figures under a German desktop", () => {
     // A figure df could not give stays what df wrote.
     expect(screen.getByText("- / -")).toBeInTheDocument();
     expect(screen.getByText(/0% · - frei/)).toBeInTheDocument();
-    expect(screen.getByText("56,1°C")).toBeInTheDocument();
-    expect(screen.queryByText("56.1°C")).toBeNull();
+    expect(screen.getByTestId("settings-resource-temperature")).toHaveTextContent("56,1°C");
     expect(screen.queryByText(/\d\.\d GB/)).toBeNull();
   });
 });

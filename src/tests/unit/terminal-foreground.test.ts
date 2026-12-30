@@ -28,6 +28,8 @@ interface Proc {
   /** The foreground group of the terminal, as every process on it reports it. */
   tpgid: number;
   comm?: string;
+  /** The session it belongs to; the PTY's own unless said. */
+  session?: number;
 }
 
 function put(p: Proc) {
@@ -35,7 +37,7 @@ function put(p: Proc) {
   fs.mkdirSync(path.join(dir, "fd"), { recursive: true });
   const comm = p.comm ?? path.basename(p.argv[0] ?? "x");
   // pid (comm) state ppid pgrp session tty_nr tpgid …
-  fs.writeFileSync(path.join(dir, "stat"), `${p.pid} (${comm}) ${p.state ?? "S"} 1 ${p.pgrp} ${SHELL} 34823 ${p.tpgid} 4194304 0 0\n`);
+  fs.writeFileSync(path.join(dir, "stat"), `${p.pid} (${comm}) ${p.state ?? "S"} 1 ${p.pgrp} ${p.session ?? SHELL} 34823 ${p.tpgid} 4194304 0 0\n`);
   fs.writeFileSync(path.join(dir, "cmdline"), p.argv.map((a) => `${a}\0`).join(""));
   const stdin = p.stdin === undefined ? TTY : p.stdin;
   if (stdin !== null) fs.symlinkSync(stdin, path.join(dir, "fd", "0"));
@@ -55,7 +57,7 @@ beforeEach(() => {
   fs.writeFileSync(path.join(proc, "uptime"), "1 1\n");
   fs.mkdirSync(path.join(proc, "self"));
   // A process on another terminal, in a group of its own.
-  put({ pid: 900, argv: ["vim", "notes.txt"], pgrp: 900, tpgid: 900, stdin: "/dev/pts/3" });
+  put({ pid: 900, argv: ["vim", "notes.txt"], pgrp: 900, tpgid: 900, stdin: "/dev/pts/3", session: 900 });
 });
 
 afterAll(() => fs.rmSync(proc, { recursive: true, force: true }));
@@ -165,6 +167,25 @@ describe("Ctrl+V stays the program's own key in", () => {
   });
 });
 
+describe("a prompt with a job of the shell's out of sight says so", () => {
+  it.each([
+    ["in the background (npm run dev &)", "S"],
+    ["suspended (Ctrl+Z in vim)", "T"],
+  ])("%s", (_how, state) => {
+    shell(SHELL);
+    put({ pid: 300, argv: ["vim", "notes.txt"], pgrp: 300, tpgid: SHELL, state });
+    expect(ask()).toEqual({ taker: "shell", name: "bash", jobs: true });
+  });
+
+  it("not one that has ended, nor one in a session of its own, nor the shell a second one was started from", () => {
+    shell(200);
+    put({ pid: 200, argv: ["bash"], pgrp: 200, tpgid: 200 });
+    put({ pid: 300, argv: ["true"], pgrp: 300, tpgid: 200, state: "Z" });
+    put({ pid: 301, argv: ["gpg-agent", "--daemon"], pgrp: 301, tpgid: -1, session: 301 });
+    expect(ask()).toEqual({ taker: "shell", name: "bash" });
+  });
+});
+
 describe("what cannot be read is a no", () => {
   it("a program in front that belongs to another account", () => {
     // `sudo -u other bash`, a non-owner's shell behind the helper: its files
@@ -202,8 +223,8 @@ describe("what cannot be read is a no", () => {
 
 describe("parseProcStat", () => {
   it("reads past a command name that holds spaces and parentheses", () => {
-    expect(parseProcStat("77 (tmux: server (1)) S 1 77 77 34823 4321 0 0")).toEqual({ state: "S", pgrp: 77, tpgid: 4321 });
-    expect(parseProcStat("78 (a) b) c) R 1 5 5 0 -1 0")).toEqual({ state: "R", pgrp: 5, tpgid: -1 });
+    expect(parseProcStat("77 (tmux: server (1)) S 1 77 77 34823 4321 0 0")).toEqual({ state: "S", pgrp: 77, session: 77, tpgid: 4321 });
+    expect(parseProcStat("78 (a) b) c) R 1 5 5 0 -1 0")).toEqual({ state: "R", pgrp: 5, session: 5, tpgid: -1 });
   });
 
   it.each(["", "12 bash S 1 2", "12 (bash) S 1 x 2 3 y"])("answers nothing for %j", (text) => {

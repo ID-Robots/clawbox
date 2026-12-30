@@ -7,7 +7,8 @@
  * untouched, and so are they, beyond the status payload they stub.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { openAdvanced, openFolds } from "@/tests/helpers/open-folds";
 import { translations } from "@/lib/translations";
 import CodingAgentSettingsPanel from "@/components/CodingAgentSettingsPanel";
 
@@ -128,6 +129,14 @@ function stubDevice(opts: {
 beforeEach(() => { posts = []; deletes = []; });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
+/** The settings, with the account's own card pressed open. */
+async function openCard() {
+  render(<CodingAgentSettingsPanel />);
+  await openAdvanced("accounts");
+  await screen.findByTestId("coding-agent-anthropic-card");
+  await openFolds(screen.getByTestId("coding-agent-providers"));
+}
+
 describe("the Anthropic card", () => {
   it("does not call an account 'not connected' when the read FAILED", async () => {
     // `state === null` is also what the card holds before the first read, so
@@ -135,6 +144,7 @@ describe("the Anthropic card", () => {
     // over a request that had simply fallen over.
     stubDevice({ providers: ["clawbox-ai", "anthropic"], anthropicReadFails: true });
     render(<CodingAgentSettingsPanel />);
+    await openAdvanced("accounts");
     await screen.findByTestId("coding-agent-anthropic-state");
     // The card says "checking…" from its first frame, so the claim is only
     // tested once the read has been made and has failed — read at once, this
@@ -151,6 +161,7 @@ describe("the Anthropic card", () => {
   it("reports an unconnected account and offers no Remove", async () => {
     stubDevice({ providers: ["clawbox-ai", "anthropic"] });
     render(<CodingAgentSettingsPanel />);
+    await openAdvanced("accounts");
     await screen.findByTestId("coding-agent-anthropic-card");
     // Every state of the badge carries the one test id, and the card mounts
     // saying "checking…" until its first read lands — so the badge is found
@@ -166,7 +177,7 @@ describe("the Anthropic card", () => {
 
   it("saves a key, then holds nothing back in the field", async () => {
     stubDevice({ providers: ["clawbox-ai", "anthropic"] });
-    render(<CodingAgentSettingsPanel />);
+    await openCard();
     const field = await screen.findByTestId("coding-agent-anthropic-key") as HTMLInputElement;
     // A password field: the key is not on screen while it is typed either.
     expect(field.type).toBe("password");
@@ -186,7 +197,7 @@ describe("the Anthropic card", () => {
       providers: ["clawbox-ai", "anthropic"],
       saveAnswer: { body: { ...VIA_KEY, verified: false }, status: 200 },
     });
-    render(<CodingAgentSettingsPanel />);
+    await openCard();
     const field = await screen.findByTestId("coding-agent-anthropic-key");
     fireEvent.change(field, { target: { value: "sk-ant-api03-abcdefghijklmnopqrstuvwxyz" } });
     fireEvent.click(screen.getByTestId("coding-agent-anthropic-save"));
@@ -198,21 +209,25 @@ describe("the Anthropic card", () => {
       providers: ["clawbox-ai", "anthropic"],
       saveAnswer: { body: { error: "Anthropic did not accept that API key.", kind: "rejected" }, status: 400 },
     });
-    render(<CodingAgentSettingsPanel />);
+    await openCard();
     const field = await screen.findByTestId("coding-agent-anthropic-key");
     fireEvent.change(field, { target: { value: "sk-ant-api03-wrongwrongwrongwrong" } });
     fireEvent.click(screen.getByTestId("coding-agent-anthropic-save"));
     expect(await screen.findByText("Anthropic did not accept that API key.")).toBeTruthy();
   });
 
-  it("removes a key only on the second tap", async () => {
+  it("asks before it removes a key, and removes nothing on a no", async () => {
     stubDevice({ providers: ["clawbox-ai", "anthropic"], anthropic: VIA_KEY });
-    render(<CodingAgentSettingsPanel />);
+    await openCard();
     const remove = await screen.findByTestId("coding-agent-anthropic-remove");
     fireEvent.click(remove);
+    const ask = screen.getByRole("alertdialog");
+    expect(ask).toHaveAccessibleName(t("codingAgent.app.removeKeyAsk", { name: "Anthropic" }));
+    fireEvent.click(within(ask).getByText(t("cancel")));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(deletes).toEqual([]);
-    expect(remove.textContent).toBe(t("codingAgent.anthropicRemoveConfirm"));
-    fireEvent.click(screen.getByTestId("coding-agent-anthropic-remove"));
+    fireEvent.click(remove);
+    fireEvent.click(screen.getByTestId("coding-agent-anthropic-remove-yes"));
     await waitFor(() => expect(deletes.length).toBe(1));
   });
 
@@ -220,7 +235,7 @@ describe("the Anthropic card", () => {
     // And offers no Remove for it: that credential is the owner's, made
     // outside this app, and a button here must not end their session.
     stubDevice({ providers: ["clawbox-ai", "anthropic"], anthropic: VIA_LOGIN });
-    render(<CodingAgentSettingsPanel />);
+    await openCard();
     // waitFor, not findBy: the element exists from the first paint (saying
     // "not connected" until the read lands), so findBy would resolve on the
     // placeholder.
@@ -256,7 +271,7 @@ describe("the Anthropic card", () => {
       return json({ error: "unexpected" }, 404);
     }));
 
-    render(<CodingAgentSettingsPanel />);
+    await openCard();
     const field = await screen.findByTestId("coding-agent-anthropic-key") as HTMLInputElement;
     await waitFor(() => expect(releaseRead).not.toBeNull());
 
@@ -275,7 +290,7 @@ describe("the Anthropic card", () => {
 
   it("will not save an empty field", async () => {
     stubDevice({ providers: ["clawbox-ai", "anthropic"] });
-    render(<CodingAgentSettingsPanel />);
+    await openCard();
     const save = await screen.findByTestId("coding-agent-anthropic-save");
     expect(save.hasAttribute("disabled")).toBe(true);
     fireEvent.click(save);

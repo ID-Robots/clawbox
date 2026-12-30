@@ -7,18 +7,26 @@ import { describe, expect, it } from "vitest";
 import {
   GEOMETRY,
   GEOMETRY_COMPACT,
+  GEOMETRY_COMPACT_MACHINE,
+  GEOMETRY_MACHINE,
+  GEOMETRY_NAMED,
+  GEOMETRY_NAMED_COMPACT,
   HELPERS_PER_ROW,
+  MACHINE_LINE,
   directionOfKey,
   isActiveState,
   layoutGraph,
   neighbourOf,
+  relationsOf,
   runGraph,
   stateOfRunStatus,
   taskProgress,
   teamGraph,
+  teamHasMachines,
   tokensByRole,
   type AgentGraph,
   type GraphLayout,
+  type GraphRun,
   type GraphRunInfo,
   type GraphTeam,
 } from "@/lib/coding-agent-graph";
@@ -85,7 +93,7 @@ describe("stateOfRunStatus", () => {
   it("reads a run's own status as a node's state", () => {
     expect(stateOfRunStatus("running")).toBe("working");
     for (const s of ["queued", "draft", "paused"] as const) expect(stateOfRunStatus(s)).toBe("queued");
-    expect(stateOfRunStatus("completed")).toBe("done");
+    for (const s of ["completed", "finishing"] as const) expect(stateOfRunStatus(s)).toBe("done");
     for (const s of ["failed", "stopped", "gave_up"] as const) expect(stateOfRunStatus(s)).toBe("failed");
   });
 
@@ -286,7 +294,8 @@ function boxes(layout: GraphLayout) {
 }
 
 describe("layoutGraph — nothing overlaps, however many tasks and attempts", () => {
-  for (const [name, geometry] of [["wide", GEOMETRY], ["compact", GEOMETRY_COMPACT]] as const) {
+  // The machine variants (TASK-3655) keep a second line under the model: the same checks hold.
+  for (const [name, geometry] of [["wide", GEOMETRY], ["compact", GEOMETRY_COMPACT], ["wide, machine line", GEOMETRY_MACHINE], ["compact, machine line", GEOMETRY_COMPACT_MACHINE]] as const) {
     it(`places eight tasks with their attempts without overlap (${name})`, () => {
       const layout = layoutGraph(teamGraph(EIGHT, runOf), geometry);
       const b = boxes(layout);
@@ -307,6 +316,19 @@ describe("layoutGraph — nothing overlaps, however many tasks and attempts", ()
     });
   }
 
+  it("keeps the machine line only where a run was placed on a machine, and leaves the rest of the outline as it was", () => {
+    expect(teamHasMachines(EIGHT)).toBe(false);
+    expect(teamHasMachines({ runs: [{ id: "run-w1000001", role: "worker", taskId: "t1", machine: "build-1" }] })).toBe(true);
+    expect(teamHasMachines({ runs: [{ id: "run-w1000001", role: "worker", taskId: "t1", machine: null }] })).toBe(false);
+    for (const [plain, placed] of [[GEOMETRY_NAMED, GEOMETRY_MACHINE], [GEOMETRY_NAMED_COMPACT, GEOMETRY_COMPACT_MACHINE]] as const) {
+      expect(placed).toEqual({ ...plain, modelLine: plain.modelLine + MACHINE_LINE, row: plain.row + MACHINE_LINE });
+      const a = layoutGraph(teamGraph(EIGHT, runOf), plain);
+      const b = layoutGraph(teamGraph(EIGHT, runOf), placed);
+      expect(b.width).toBe(a.width);
+      for (const [key, p] of Object.entries(a.nodes)) expect(b.nodes[key].x).toBe(p.x);
+    }
+  });
+
   it("is narrower and shorter compact, so a phone holds it", () => {
     const wide = layoutGraph(teamGraph(EIGHT, runOf), GEOMETRY);
     const compact = layoutGraph(teamGraph(EIGHT, runOf), GEOMETRY_COMPACT);
@@ -324,6 +346,146 @@ describe("layoutGraph — nothing overlaps, however many tasks and attempts", ()
     expect(active).toEqual(["run-r3000001", "run-w2b00001", "run-w3000001"]);
     // The extra dependency is an arc, not a straight branch.
     expect(layout.edges.find((e) => e.extra)?.d).toContain(" C");
+  });
+});
+
+describe("planned: who is still to come, beside who is there", () => {
+  const of = (g: AgentGraph) => g.nodes.map((n) => [n.key, n.role, n.state, n.placeholder]);
+  const plan: GraphTeam = {
+    id: "team-plan0001", status: "working", plannerRunId: "run-p", runs: [{ id: "run-p", role: "planner", taskId: null }, { id: "run-w1", role: "worker", taskId: "t1" }],
+    tasks: [task("t1", "in_progress", { assigned_to: "run-w1", attempts: 1 }), task("t2", "pending", { depends_on: ["t1"] })], shape: { review: "each", parallelism: 1 }, finalReview: null,
+  };
+  const working = (id: string): GraphRunInfo => ({ id, status: id === "run-w1" ? "running" : "completed" });
+
+  it("draws a team's plan whole: each task's next worker and its reviewer", () => {
+    expect(of(teamGraph(plan, working, { planned: true }))).toEqual([
+      ["run-p", "planner", "done", false],
+      ["run-w1", "worker", "working", false],
+      ["task:t1:review", "reviewer", "queued", true],
+      ["task:t2", "worker", "queued", true],
+      ["task:t2:review", "reviewer", "queued", true],
+    ]);
+  });
+
+  it("draws the one final check, and no reviewer where none is asked for", () => {
+    const final = teamGraph({ ...plan, shape: { review: "final", parallelism: 1 } }, working, { planned: true });
+    expect(of(final).slice(-1)).toEqual([["final:next", "reviewer", "queued", true]]);
+    expect(final.nodes.filter((n) => n.role === "reviewer")).toHaveLength(1);
+    expect(teamGraph({ ...plan, shape: { review: "none", parallelism: 1 } }, working, { planned: true }).nodes.some((n) => n.role === "reviewer")).toBe(false);
+  });
+
+  it("draws nobody to come once the team is over: a task nobody took keeps its lane alone", () => {
+    const over = teamGraph({ ...plan, status: "stopped" }, () => undefined, { planned: true });
+    expect(over.nodes.some((n) => n.placeholder)).toBe(false);
+    // Nor anybody at work, whatever the task still says.
+    expect(over.nodes.some((n) => isActiveState(n.state))).toBe(false);
+    expect(over.lanes.map((l) => l.taskId)).toEqual(["t1", "t2"]);
+  });
+
+  it("says no more of a worker the board does not name than the board does", () => {
+    const old = (over: Partial<Task>) => teamGraph({ ...plan, status: "stopped", runs: [], tasks: [task("t1", "pending", { attempts: 1, ...over })] }, () => undefined, { planned: true }).nodes.at(-1);
+    // Offered again after a rejection, or set aside to wait for another task: neither is a failure.
+    expect(old({})).toMatchObject({ role: "worker", state: "rejected", placeholder: false });
+    expect(old({ holds: 1 })).toMatchObject({ state: "done", placeholder: false });
+    expect(old({ status: "failed" })).toMatchObject({ state: "failed" });
+    // Nobody was ever on it: nobody is drawn.
+    expect(old({ attempts: 0 })).toMatchObject({ role: "planner" });
+  });
+
+  it("is off unless asked for: a chart drawn without it is the chart it was", () => {
+    expect(of(teamGraph(plan, working))).toEqual([["run-p", "planner", "done", false], ["run-w1", "worker", "working", false], ["task:t2", "worker", "queued", true]]);
+  });
+
+  it("joins who may write to whom: workers at work together, and whoever did", () => {
+    const at: GraphTeam = {
+      ...plan,
+      runs: [{ id: "run-p", role: "planner", taskId: null }, { id: "run-w1", role: "worker", taskId: "t1" }, { id: "run-w2", role: "worker", taskId: "t2" }, { id: "run-w3", role: "worker", taskId: "t3" }, { id: "run-l", role: "lead", taskId: "t2" }],
+      tasks: [task("t1", "in_progress", { assigned_to: "run-w1" }), task("t2", "in_progress", { assigned_to: "run-w2" }), task("t3", "complete", { assigned_to: "run-w3" })],
+      log: [
+        { type: "message", payload: { from: "run-w3", to: "sibling", toRunId: "run-w1" } },
+        { type: "message", payload: { from: "run-w1", to: "sibling", toRunId: "run-w3" } },
+        { type: "message", payload: { from: "run-w3", to: "sibling", toRunId: "run-w2", delivered: false } },
+        { type: "message", payload: { from: "run-w1", to: "lead" } },
+        { type: "message", payload: { from: "run-w1", to: "owner_agent" } },
+        { type: "note" },
+      ],
+    };
+    const graph = teamGraph(at, (id) => ({ id, status: id === "run-w1" || id === "run-w2" ? "running" : "completed" }), { planned: true });
+    expect(graph.edges.filter((e) => e.kind === "message").map((e) => [e.from, e.to]).sort()).toEqual([["run-w1", "run-l"], ["run-w1", "run-w2"], ["run-w1", "run-w3"]]);
+    // Each of three at work may write to both others, not only to the next.
+    const three = teamGraph({ ...at, log: [], tasks: at.tasks.map((x) => ({ ...x, status: "in_progress" as const })) }, (id) => ({ id, status: /-w/.test(id) ? "running" : "completed" }), { planned: true });
+    expect(three.edges.filter((e) => e.kind === "message")).toHaveLength(3);
+    // A line of its own, that never flows: a message is not work.
+    expect(layoutGraph(graph, GEOMETRY_NAMED).edges.filter((e) => e.kind === "message").every((e) => !e.active)).toBe(true);
+    expect(relationsOf(graph, "run-w2")).toEqual({ from: "run-p", kind: "assign", messages: ["run-w1"] });
+    expect(relationsOf(graph, "run-p")).toEqual({ from: null, kind: null, messages: [] });
+  });
+
+  const main: GraphRun = { id: "run-m", status: "completed", startedAt: 1 };
+  const next = (id: string, startedAt: number, over: Partial<GraphRun>): GraphRun => ({ id, status: "completed", startedAt, ...over });
+  const parts = (g: AgentGraph) => g.nodes.slice(1).map((n) => [n.key, n.part, n.attempt, n.state, n.placeholder]);
+
+  it("draws whoever looked at a run's work after it, a row for each kind, oldest first", () => {
+    const graph = runGraph({ ...main, acceptance: { state: "passed", rounds: 2, fixRounds: 1, checkerRunId: "run-c2" } }, {
+      planned: true, runs: [
+        next("run-f2", 9, { ciFixOf: { runId: "run-f1" } }), next("run-c2", 5, { acceptanceOf: "run-m" }), next("run-c1", 3, { acceptanceOf: "run-m" }),
+        next("run-l1", 2, { reviewOf: "run-m" }), next("run-f1", 7, { reviewLoopOf: "run-m", reviewRound: 1, status: "failed" }), next("run-x", 4, { reviewOf: "run-other" }),
+      ],
+    });
+    expect(parts(graph)).toEqual([
+      ["run-l1", "look", 1, "done", false],
+      ["run-c1", "check", 1, "rejected", false],
+      ["run-c2", "check", 2, "accepted", false],
+      ["run-f1", "round", 1, "failed", false],
+      ["run-f2", "round", 2, "done", false],
+    ]);
+    expect(graph.edges.map((e) => [e.from, e.to, e.kind])).toEqual([
+      ["run-m", "run-l1", "review"], ["run-m", "run-c1", "review"], ["run-c1", "run-c2", "retry"], ["run-m", "run-f1", "retry"], ["run-f1", "run-f2", "retry"],
+    ]);
+  });
+
+  it("draws the checker to come, the one at work, and one whose record was cleared", () => {
+    const plus = (status: GraphRun["status"], acceptance: GraphRun["acceptance"], runs: GraphRun[] = []) => parts(runGraph({ ...main, status, acceptance }, { planned: true, runs }));
+    expect(plus("running", { state: "ready" })).toEqual([["next:check:run-m", "check", 1, "queued", true]]);
+    expect(plus("completed", { state: "ready" })).toEqual([]);
+    // A list the owner or the assistant gave is checked right after the run, or after its second look; past that nobody comes.
+    expect(plus("completed", { state: "ready", given: true })).toEqual([]);
+    expect(plus("completed", { state: "ready", given: true }, [next("run-l1", 2, { reviewOf: "run-m", status: "running" })])).toEqual([["run-l1", "look", 1, "reviewing", false], ["next:check:run-m", "check", 1, "queued", true]]);
+    expect(plus("completed", { state: "ready", given: true }, [next("run-l1", 2, { reviewOf: "run-m" })])).toEqual([["run-l1", "look", 1, "done", false]]);
+    // A team's worker: its task is reviewed, it has no checker of its own.
+    for (const status of ["running", "completed"] as const) expect(parts(runGraph({ ...main, status, team: { id: "team-x" }, acceptance: { state: "ready", given: true } }, { planned: true }))).toEqual([]);
+    // The run was accepted as it is: its checker still reads as the one that said no.
+    expect(plus("completed", { state: "accepted", rounds: 1, checkerRunId: "run-c1" }, [next("run-c1", 2, { acceptanceOf: "run-m" })])).toEqual([["run-c1", "check", 1, "rejected", false]]);
+    expect(plus("completed", { state: "checking", rounds: 1, checkerRunId: "run-c1" }, [next("run-c1", 2, { acceptanceOf: "run-m", status: "running" })])).toEqual([["run-c1", "check", 1, "reviewing", false]]);
+    // Waiting its turn or paused it is still that one: no second is to come.
+    for (const status of ["queued", "paused"] as const) expect(plus("completed", { state: "checking", rounds: 1, checkerRunId: "run-c1" }, [next("run-c1", 2, { acceptanceOf: "run-m", status })])).toEqual([["run-c1", "check", 1, "queued", false]]);
+    expect(plus("completed", { state: "failed", rounds: 3, checkerRunId: "run-c3" })).toEqual([["run-c3", "check", 3, "rejected", false]]);
+  });
+
+  it("draws a run that waits its turn as planned", () => {
+    expect(runGraph({ ...main, status: "queued" }, { planned: true }).nodes[0]).toMatchObject({ state: "queued", placeholder: true });
+    expect(runGraph({ ...main, status: "queued" }).nodes[0].placeholder).toBe(false);
+  });
+
+  /** Every box a node's circle and its two or three lines of words take, and what crosses them. */
+  it.each([["a phone", GEOMETRY_NAMED_COMPACT, 326], ["a wide page", GEOMETRY_NAMED, 900]] as const)("goes on underneath where the row is full, and nothing overlaps (%s)", (_name, g, room) => {
+    const helpers = Array.from({ length: 9 }, (_, i) => ({ type: "explorer", description: "", startedAt: i }));
+    const many = Array.from({ length: 5 }, (_, i) => next(`run-c${i}`, i + 2, { acceptanceOf: "run-m" }));
+    for (const graph of [teamGraph(EIGHT, runOf, { planned: true }), runGraph({ ...main, subagents: helpers, acceptance: { state: "passed", fixRounds: 4, rounds: 5 } }, { planned: true, perRow: Infinity, runs: many })]) {
+      const layout = layoutGraph(graph, g, room);
+      expect(layout.width).toBeLessThanOrEqual(room);
+      const boxes = Object.entries(layout.nodes).map(([key, p]) => ({ key, left: p.x - g.labelWidth / 2, right: p.x + g.labelWidth / 2, top: p.y - g.radius, bottom: p.y + g.radius + 18 + g.modelLine }));
+      for (const a of boxes) {
+        for (const b of boxes) if (a.key < b.key) expect(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top, `${a.key} on ${b.key}`).toBe(true);
+        expect(a.left >= 0 && a.right <= layout.width && a.bottom <= layout.height).toBe(true);
+      }
+      // Down from any node to the next row, and the arrows reach all of them.
+      expect(new Set(Object.values(layout.nodes).map((p) => `${p.row}:${p.x}`)).size).toBe(graph.nodes.length);
+      let at: string | null = neighbourOf(layout, graph.nodes[0].key, "last");
+      for (let i = 0; at && at !== graph.nodes[0].key && i < 60; i++) at = neighbourOf(layout, at, "up");
+      expect(at).toBe(graph.nodes[0].key);
+      expect(layout.nodes[graph.nodes[0].key].row).toBe(0);
+    }
   });
 });
 

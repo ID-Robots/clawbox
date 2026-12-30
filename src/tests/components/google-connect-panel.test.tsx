@@ -9,8 +9,8 @@ vi.mock("@/lib/i18n", () => ({
 }));
 
 /**
- * "Connect Google" in Settings → Channels (TASK-1731). Pinned: hidden until the
- * box has ClawBox's Google client; one click opens Google's consent in a tab
+ * "Connect Google" in Settings → Connections (TASK-1731, TASK-3709). Pinned: not
+ * available, with no button, until the box has ClawBox's Google client; one click opens Google's consent in a tab
  * opened inside the click (or offers the link when the browser blocks it);
  * the card polls while the sign-in is out and then shows the account, its
  * scopes and Disconnect.
@@ -54,23 +54,32 @@ afterEach(() => {
 });
 
 describe("GoogleConnectPanel", () => {
-  it("draws nothing until the box has ClawBox's Google client", async () => {
+  it("says that it is not available, with no button, until the box has ClawBox's Google client", async () => {
     stubRoutes({ "/setup-api/google/connect": () => json({ ...DISCONNECTED, configured: false }) });
-    const { container } = render(<GoogleConnectPanel />);
+    render(<GoogleConnectPanel />);
+    expect(screen.getByTestId("google-connect-state").textContent).toBe("set.home.checking");
     await settle();
-    expect(container.innerHTML).toBe("");
+    expect(screen.getByTestId("google-connect-state").textContent).toBe("set.connections.unavailable");
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("draws nothing for a refusal or a body that is not the status", async () => {
+  it("keeps an account connected here on screen, and its Disconnect, when the client is gone", async () => {
+    stubRoutes({ "/setup-api/google/connect": () => json({ ...CONNECTED, configured: false }) });
+    render(<GoogleConnectPanel />);
+    expect(await screen.findByTestId("google-connect-disconnect")).toBeTruthy();
+  });
+
+  it("says that the box did not answer for a refusal or a body that is not the status", async () => {
     stubRoutes({});
     const first = render(<GoogleConnectPanel />);
     await settle();
-    expect(first.container.innerHTML).toBe("");
+    expect(screen.getByTestId("google-connect-state").textContent).toBe("set.noAnswer");
+    expect(screen.queryByRole("button")).toBeNull();
     first.unmount();
     stubRoutes({ "/setup-api/google/connect": () => json({ connected: "yes" }) });
-    const second = render(<GoogleConnectPanel />);
+    render(<GoogleConnectPanel />);
     await settle();
-    expect(second.container.innerHTML).toBe("");
+    expect(screen.getByTestId("google-connect-state").textContent).toBe("set.noAnswer");
   });
 
   it("opens Google's consent in a tab opened inside the click", async () => {
@@ -126,7 +135,7 @@ describe("GoogleConnectPanel", () => {
     await screen.findByTestId("google-connect-waiting");
     await act(async () => { await vi.advanceTimersByTimeAsync(7000); });
     expect((await screen.findByTestId("google-connect-state")).textContent).toContain("owner@example.com");
-    expect(screen.getByTestId("google-connect-scopes").children).toHaveLength(3);
+    expect(screen.getByTestId("google-connect-scopes").textContent?.split(" · ")).toHaveLength(3);
     expect(screen.getByTestId("google-connect-disconnect")).toBeTruthy();
     expect(screen.queryByTestId("google-connect-connect")).toBeNull();
   });
@@ -143,7 +152,7 @@ describe("GoogleConnectPanel", () => {
     // The warning is the dialog's accessible description, announced with the focused Disconnect.
     expect(screen.getByRole("dialog", { description: "settings.googleConnect.disconnectWarning" })).toBeTruthy();
     expect(posted()).toBe(false);
-    fireEvent.click(within(screen.getByRole("dialog")).getByText("clawkeep.cancel"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByText("cancel"));
     expect(screen.queryByTestId("google-connect-disconnect-warning")).toBeNull();
     expect(posted()).toBe(false);
     fireEvent.click(screen.getByTestId("google-connect-disconnect"));

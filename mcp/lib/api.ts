@@ -107,6 +107,8 @@ export interface ApiOptions {
    * so the next route does not have to wrap its own call to say it.
    */
   onTimeout?: { message: string; next: string };
+  /** The same for an answer that could not be read, or a connection that broke before one came: the call may have done its work. */
+  onUnreadable?: { message: string; next: string };
 }
 
 function buildUrl(path: string, query?: ApiOptions["query"]): string {
@@ -131,8 +133,8 @@ export async function api<T = unknown>(path: string, options: ApiOptions = {}): 
   } catch {
     throw new ToolError(
       "ENDPOINT_DOWN",
-      "The ClawBox service returned a response this tool could not read.",
-      "Call clawbox_health, then retry once.",
+      options.onUnreadable?.message ?? "The ClawBox service returned a response this tool could not read.",
+      options.onUnreadable?.next ?? "Call clawbox_health, then retry once.",
     );
   }
 }
@@ -216,7 +218,7 @@ async function send(
   payload: string | Uint8Array<ArrayBuffer> | undefined,
   options: Omit<ApiOptions, "body">,
 ): Promise<Response> {
-  const { method = "GET", query, timeoutMs = DEFAULT_TIMEOUT_MS, rules, onTimeout } = options;
+  const { method = "GET", query, timeoutMs = DEFAULT_TIMEOUT_MS, rules, onTimeout, onUnreadable } = options;
   const auth = authHeader();
   if (auth) headers.authorization = auth;
 
@@ -242,8 +244,8 @@ async function send(
     }
     throw new ToolError(
       "ENDPOINT_DOWN",
-      "The ClawBox service is not answering.",
-      "Call clawbox_health to see what is down, then tell the user.",
+      onUnreadable?.message ?? "The ClawBox service is not answering.",
+      onUnreadable?.next ?? "Call clawbox_health to see what is down, then tell the user.",
     );
   }
 

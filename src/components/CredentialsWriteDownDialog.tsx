@@ -40,8 +40,8 @@ const DANGER_FADE = "rgba(255, 95, 82, 0.04)";
 const DANGER_EDGE = "rgba(255, 95, 82, 0.28)";
 const DANGER_BADGE_FILL = "rgba(255, 95, 82, 0.18)";
 const DANGER_BADGE_EDGE = "rgba(255, 95, 82, 0.30)";
-const DANGER_INK = "#ffd9d5";
-const DANGER_INK_2 = "rgba(255, 180, 172, 0.85)";
+const DANGER_INK = "var(--q-danger, #ffd9d5)";
+const DANGER_INK_2 = "var(--q-danger, rgba(255, 180, 172, 0.85))";
 
 /**
  * The last thing between a customer and a password they can never be shown
@@ -331,7 +331,7 @@ function CredentialCard({
       onMouseEnter={() => setHot(true)}
       onMouseLeave={() => setHot(false)}
       style={{
-        background: "rgba(0, 0, 0, 0.35)",
+        background: "var(--q-well, rgba(0, 0, 0, 0.35))",
         border: `1px solid ${hot ? accent.edge : "var(--border-subtle)"}`,
         borderRadius: "10px",
         padding: "0.8rem",

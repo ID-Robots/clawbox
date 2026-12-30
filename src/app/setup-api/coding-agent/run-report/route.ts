@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getRun, noteTeamMessageSent, runMessageRevision } from "@/lib/coding-agent";
+import { askOwnerUndelivered, getRun, noteAssistantAsked, noteAssistantTold, noteTeamMessageSent, runMessageRevision } from "@/lib/coding-agent";
 import { deliverRunReport } from "@/lib/coding-agent-notify";
 import { openDecision } from "@/lib/coding-decisions";
 import { reportToAssistant } from "@/lib/coding-run-report";
@@ -30,7 +30,7 @@ const STATUS_FOR: Record<TeamMessageRefusal, number> = {
 /**
  * POST { runId, kind: "question" | "blocker" | "milestone", text }
  *   → { sent: true, delivered: "origin" | "main" | "queued" | "inbox", left }
- *   ("inbox": no chat to tell, so a question or a blocker went to the decision inbox alone)
+ *   ("inbox": the assistant could not be reached, so a question or a blocker went to the owner's decision inbox)
  *
  * A single coding run telling the assistant that started it something mid-run
  * (src/lib/coding-run-report.ts). Its caller is the run's own clawbox MCP
@@ -58,7 +58,7 @@ export async function POST(request: Request) {
   try {
     const sent = await reportToAssistant(
       { runId: body.runId, kind: body.kind, text: body.text },
-      { getRun, note: noteTeamMessageSent, deliver: deliverRunReport, openDecision, messageRevision: runMessageRevision },
+      { getRun, note: noteTeamMessageSent, deliver: deliverRunReport, openDecision, asked: noteAssistantAsked, told: noteAssistantTold, askOwner: askOwnerUndelivered, messageRevision: runMessageRevision },
     );
     return NextResponse.json(sent);
   } catch (err) {

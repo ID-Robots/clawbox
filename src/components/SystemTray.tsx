@@ -14,6 +14,7 @@ import { desktopOverlayMounted, quickCaptureRequest, requestCapture, subscribeOv
 import { useCanRequestFullscreen, useIsFullscreen } from "@/lib/use-is-fullscreen";
 import BatteryIndicator from "./BatteryIndicator";
 import { clawkeepShield, type ClawkeepShieldState } from "./ChromeShelf";
+import DeskGlyph from "@/components/DeskGlyph";
 
 const BRAND_ORANGE = "#fe6e00";
 
@@ -80,7 +81,7 @@ function PhoneControls({ phone, onClose }: { phone: PhonePanel; onClose: () => v
           className="w-full px-4 py-3 border-b border-white/10 flex items-center gap-3 text-left hover:bg-white/5 cursor-pointer"
           data-testid="tray-clawkeep"
         >
-          <span aria-hidden="true" className={`material-symbols-rounded shrink-0 w-8 text-center ${shield.icon}`} style={{ fontSize: 24 }}>shield</span>
+          <span aria-hidden="true" className="flex w-8 shrink-0 justify-center"><DeskGlyph><span className={`material-symbols-rounded ${shield.icon}`} style={{ fontSize: 24 }}>shield</span></DeskGlyph></span>
           <span className="min-w-0 flex flex-col">
             <span className="text-sm text-white/90 font-medium">ClawKeep</span>
             <span className="text-xs text-white/60">
@@ -95,13 +96,13 @@ function PhoneControls({ phone, onClose }: { phone: PhonePanel; onClose: () => v
         <div className="px-4 pt-4 flex gap-2">
           {canFullscreen && !isFullscreen && (
             <button type="button" className={tile} data-testid="tray-fullscreen" onClick={() => { onClose(); document.documentElement.requestFullscreen?.()?.catch(() => {}); }}>
-              <span aria-hidden="true" className="material-symbols-rounded text-white/70 shrink-0" style={{ fontSize: 18 }}>fullscreen</span>
+              <DeskGlyph><span aria-hidden="true" className="material-symbols-rounded text-white/70 shrink-0" style={{ fontSize: 18 }}>fullscreen</span></DeskGlyph>
               <span className="text-sm text-white/80">{t("shelf.fullscreen")}</span>
             </button>
           )}
           {canCapture && (
             <button type="button" className={tile} data-testid="tray-screenshot" onClick={() => { onClose(); requestCapture(quickCaptureRequest("region")); }}>
-              <span aria-hidden="true" className="material-symbols-rounded text-white/70 shrink-0" style={{ fontSize: 18 }}>screenshot_monitor</span>
+              <DeskGlyph><span aria-hidden="true" className="material-symbols-rounded text-white/70 shrink-0" style={{ fontSize: 18 }}>screenshot_monitor</span></DeskGlyph>
               <span className="text-sm text-white/80">{t("app.screenshot")}</span>
             </button>
           )}
@@ -285,11 +286,11 @@ function SystemTray({
           {/* Icon */}
           {rebootState.phase === "restoring" ? (
             <div className="w-16 h-16 rounded-full flex items-center justify-center" style={{ backgroundColor: BRAND_ORANGE }}>
-              <span className="material-symbols-rounded text-white" style={{ fontSize: 32 }}>check</span>
+              <DeskGlyph><span className="material-symbols-rounded text-white" style={{ fontSize: 32 }}>check</span></DeskGlyph>
             </div>
           ) : rebootState.phase === "shutdown" ? (
             <div className="w-16 h-16 rounded-full flex items-center justify-center bg-white/10">
-              <span className="material-symbols-rounded text-white/60" style={{ fontSize: 32 }}>power_settings_new</span>
+              <DeskGlyph><span className="material-symbols-rounded text-white/60" style={{ fontSize: 32 }}>power_settings_new</span></DeskGlyph>
             </div>
           ) : (
             /* The device's own wait mark, and the crab in it is an INLINE data
@@ -387,6 +388,7 @@ function SystemTray({
           : { transformOrigin: "bottom right", ...(mainIns ? { right: 8 + mainIns.right, bottom: 64 + mainIns.bottom } : {}) }}
       >
         <div
+          data-desk-part="tray"
           className={phone ? "relative rounded-xl overflow-x-hidden overflow-y-auto" : "rounded-xl overflow-hidden"}
           style={{
             ...(phone ? { maxHeight: `calc(100dvh - ${phone.top + 16}px - env(safe-area-inset-top) - env(safe-area-inset-bottom))` } : {}),
@@ -410,7 +412,7 @@ function SystemTray({
                 aria-label={t("shelf.close")}
                 data-testid="tray-close"
               >
-                <span aria-hidden="true" className="material-symbols-rounded text-white/60" style={{ fontSize: 20 }}>close</span>
+                <DeskGlyph><span aria-hidden="true" className="material-symbols-rounded text-white/60" style={{ fontSize: 20 }}>close</span></DeskGlyph>
               </button>
             </div>
           )}
@@ -433,7 +435,7 @@ function SystemTray({
               <span
                 aria-hidden="true"
                 className="w-8 h-8 rounded-full flex items-center justify-center text-sm font-semibold text-white shrink-0"
-                style={{ backgroundColor: isOwner ? BRAND_ORANGE : "#6366f1" }}
+                style={{ backgroundColor: isOwner ? `var(--q-person, ${BRAND_ORANGE})` : "var(--q-person, #6366f1)" }}
               >
                 {sessionUser.username.charAt(0).toUpperCase()}
               </span>
@@ -461,7 +463,7 @@ function SystemTray({
                   confirmAction === "restart" ? "bg-yellow-500/30 hover:bg-yellow-500/40" : "bg-white/10 hover:bg-white/15"
                 }`}
               >
-                <span className="material-symbols-rounded text-white/70 shrink-0" style={{ fontSize: 16 }}>restart_alt</span>
+                <DeskGlyph><span className="material-symbols-rounded text-white/70 shrink-0" style={{ fontSize: 16 }}>restart_alt</span></DeskGlyph>
                 <span className="text-sm text-white/80 whitespace-nowrap">{confirmAction === "restart" ? t("tray.confirm") : t("tray.restart")}</span>
               </button>
               <button
@@ -470,7 +472,7 @@ function SystemTray({
                   confirmAction === "shutdown" ? "bg-red-500/30 hover:bg-red-500/40" : "bg-white/10 hover:bg-white/15"
                 }`}
               >
-                <span className="material-symbols-rounded text-white/70 shrink-0" style={{ fontSize: 16 }}>power_settings_new</span>
+                <DeskGlyph><span className="material-symbols-rounded text-white/70 shrink-0" style={{ fontSize: 16 }}>power_settings_new</span></DeskGlyph>
                 <span className="text-sm text-white/80 whitespace-nowrap">{confirmAction === "shutdown" ? t("tray.confirm") : t("tray.shutDown")}</span>
               </button>
             </div>
@@ -487,7 +489,7 @@ function SystemTray({
               }}
               className="flex items-center justify-center gap-2 h-10 rounded-lg transition-colors cursor-pointer bg-white/10 hover:bg-white/15 w-full"
             >
-              <span className="material-symbols-rounded text-white/70 shrink-0" style={{ fontSize: 16 }}>{showUser ? "switch_account" : "lock"}</span>
+              <DeskGlyph><span className="material-symbols-rounded text-white/70 shrink-0" style={{ fontSize: 16 }}>{showUser ? "switch_account" : "lock"}</span></DeskGlyph>
               <span className="text-sm text-white/80">{showUser ? t("tray.switchUser") : t("tray.lock")}</span>
             </button>
           </div>

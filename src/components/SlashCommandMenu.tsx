@@ -140,7 +140,7 @@ export default function SlashCommandMenu({
     // Capture: the transcript scrolls inside the chat, not on the window.
     window.addEventListener('scroll', apply, true)
     // The keyboard moves the composer without either of the two: after the
-    // chat has taken its new place in this frame (useVisibleArea).
+    // chat has taken its new place in this frame.
     const view = window.visualViewport
     let frame = 0
     const afterView = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(apply) }

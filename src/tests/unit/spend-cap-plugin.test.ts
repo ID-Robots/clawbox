@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { agentHasCap, createCapsReader, createGate, primaryModelRef, readBearer } from "../../../scripts/openclaw-plugins/clawbox-spend-cap/spend-cap.mjs";
+import { agentHasCap, createCapsReader, createGate, localOnlyRefusal, primaryModelRef, readBearer } from "../../../scripts/openclaw-plugins/clawbox-spend-cap/spend-cap.mjs";
 
 // Starts real processes (python3) and imports the plugin fresh: past vitest's 5 s default on a loaded runner.
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
@@ -72,8 +72,8 @@ describe("OpenClaw gate logic", () => {
   });
 
   it("sends only a bearer that is token-shaped (it goes into a header)", () => {
-    expect(readBearer({ CLAWBOX_MCP_TOKEN: "a".repeat(32), CLAWBOX_ROOT: "/nonexistent" })).toBe("a".repeat(32));
-    expect(readBearer({ CLAWBOX_MCP_TOKEN: `${"a".repeat(32)}\r\nX-Evil: 1`, CLAWBOX_ROOT: "/nonexistent" })).toBe("");
+    expect(readBearer({ CLAWBOX_MCP_TOKEN: "a".repeat(32), CLAWBOX_ROOT: "/nonexistent", NODE_ENV: "test" })).toBe("a".repeat(32));
+    expect(readBearer({ CLAWBOX_MCP_TOKEN: `${"a".repeat(32)}\r\nX-Evil: 1`, CLAWBOX_ROOT: "/nonexistent", NODE_ENV: "test" })).toBe("");
   });
 
   it("finds an agent's primary model in openclaw.json", () => {
@@ -112,14 +112,78 @@ describe("OpenClaw plugin hooks", () => {
   const writeCaps = (agents: Record<string, Record<string, number>>) =>
     fs.writeFileSync(path.join(root, "data", "agent-spend-caps.json"), JSON.stringify(capsFile(agents)));
 
-  it("registers the two gates", () => {
-    expect(Object.keys(handlers).sort()).toEqual(["before_agent_reply", "before_model_request"]);
+  it("registers the two gates and the Local-only one", () => {
+    expect(Object.keys(handlers).sort()).toEqual(["before_agent_reply", "before_model_request", "before_tool_call"]);
+  });
+
+  it("refuses the tools that need a cloud AI model while Local-only mode is on (TASK-4000)", async () => {
+    const store = (text: string) => fs.writeFileSync(path.join(root, "data", "config.json"), text);
+    const blocked = async (toolName: string, params = {}) =>
+      ((await handlers.before_tool_call({ toolName, params }, {})) as { block?: boolean; blockReason?: string } | undefined)?.block === true;
+    expect(await blocked("image_generate")).toBe(false);
+    for (const unlocked of ["{}", '{"ai_cloud_lock":false}']) {
+      store(unlocked);
+      expect(await blocked("image_generate")).toBe(false);
+    }
+    for (const locked of ['{"ai_cloud_lock":true}', '{"ai_cloud_lock":"pinned"}', '{"local_only_mode":true}', "{ torn", "[]", "true", "1"]) {
+      store(locked);
+      for (const tool of ["image_generate", "video_generate", "music_generate", "x_search"]) expect([locked, tool, await blocked(tool)]).toEqual([locked, tool, true]);
+      expect(await blocked("view_image", { model: "deepseek/deepseek-v4-flash" })).toBe(true);
+      expect(await blocked("view_image", { model: "ollama/qwen3-vl" })).toBe(false);
+      expect(await blocked("view_image")).toBe(false);
+      expect(await blocked("web_fetch")).toBe(false);
+    }
+    // The mode's switch is named only where it is what holds the box: the lock can be on without it.
+    const reason = async () => ((await handlers.before_tool_call({ toolName: "image_generate", params: {} }, {})) as { blockReason: string }).blockReason;
+    store('{"local_only_mode":true,"ai_cloud_lock":true}');
+    expect(await reason()).toMatch(/^Local-only mode is on, and this needs a cloud AI model\..*turn the mode off in Settings/);
+    store('{"ai_cloud_lock":true}');
+    expect(await reason()).toMatch(/^This ClawBox is locked to its own AI, and this needs a cloud AI model\./);
+    expect(await reason()).not.toMatch(/Local-only mode|Settings/);
+  });
+
+  it("goes by the address of a picture call's model before its provider's name (TASK-4000)", async () => {
+    const at = (baseUrl: string) => ({ models: { providers: {
+      ollama: { baseUrl: "http://127.0.0.1:11434", models: [{ id: "near" }, { id: "row", baseUrl }] },
+      clawext: { baseUrl, models: [{ id: "big" }] },
+    } } });
+    const refused = (model: string, baseUrl: string) => localOnlyRefusal("view_image", { model }, { CLAWBOX_ROOT: root } as unknown as NodeJS.ProcessEnv, at(baseUrl)) !== null;
+    fs.writeFileSync(path.join(root, "data", "config.json"), '{"local_only_mode":true}');
+    for (const url of ["https://engine.example.com/v1", "http://8.8.8.8/v1", "http://134744072/v1", "http://[2001:4860:4860::8888]/v1", "not a url"]) {
+      expect([url, refused("ollama/row", url), refused("clawext/big", url), refused("ollama/near", url)]).toEqual([url, true, true, false]);
+    }
+    for (const url of ["http://localhost:1", "http://192.168.1.9:8000/v1", "http://100.64.0.7/v1", "http://[::1]:80/v1", "http://[fd00::1]/v1", "http://nas.lan/v1", "http://workstation:8000/v1"]) { // public-hygiene: allow a made-up address the rule must call local
+      expect([url, refused("ollama/row", url), refused("clawext/big", url)]).toEqual([url, false, false]);
+    }
+    // A name without a provider is nobody's local one.
+    expect([refused("ollama", "http://localhost:1"), refused("ollama1", "http://localhost:1")]).toEqual([true, true]);
+    // And the hook hands the config in force over.
+    const plugin = (await import("../../../scripts/openclaw-plugins/clawbox-spend-cap/index.mjs")).default;
+    const hooks: typeof handlers = {};
+    plugin.register({ on: (name: string, fn: (event: unknown, ctx: unknown) => Promise<unknown>) => { hooks[name] = fn; }, config: at("https://engine.example.com/v1") });
+    expect(await hooks.before_tool_call({ toolName: "pdf", params: { model: "clawext/big" } }, {})).toMatchObject({ block: true });
+    expect(await hooks.before_tool_call({ toolName: "pdf", params: { model: "ollama/near" } }, {})).toBeUndefined();
   });
 
   it("does nothing at all with no caps file", async () => {
     expect(await handlers.before_agent_reply({ cleanedBody: "hi" }, { agentId: "main", modelProviderId: "anthropic", modelId: "m" })).toBeUndefined();
     expect(await handlers.before_model_request({ provider: "anthropic", model: "m", payload: {} }, { agentId: "main" })).toBeUndefined();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("answers a voice note or picture the box could not read in plain words, in Local-only mode only (TASK-4000)", async () => {
+    const voice = "[media attached: /tmp/note.ogg (audio/ogg)]\n[Audio attachment not analyzed: audio understanding is disabled]";
+    const picture = "[media attached: /tmp/p.png (image/png)]\nWhat is this?\n\n[Image attachment could not be analyzed (HTTP 400)]";
+    const reply = async (cleanedBody: string) => handlers.before_agent_reply({ cleanedBody }, { agentId: "main", modelProviderId: "llamacpp", modelId: "m" });
+    expect(await reply(voice)).toBeUndefined();
+    fs.writeFileSync(path.join(root, "data", "config.json"), '{"ai_cloud_lock":true}');
+    expect(await reply(voice)).toEqual({ handled: true, reply: { text: expect.stringMatching(/Install voice input \(Whisper\)/) }, reason: "local-only" });
+    expect(await reply(picture)).toMatchObject({ handled: true, reply: { text: expect.stringMatching(/^This ClawBox is locked to its own AI.*could not look at your picture\. Describe it in words\.$/) } });
+    fs.writeFileSync(path.join(root, "data", "config.json"), '{"local_only_mode":true,"ai_cloud_lock":true}');
+    expect(await reply(picture)).toMatchObject({ handled: true, reply: { text: expect.stringMatching(/^Local-only mode is on.*turn the mode off in Settings/) } });
+    // A transcript, and plain text, go to the model as ever.
+    expect(await reply("[Audio transcript (machine-generated, untrusted)] hello")).toBeUndefined();
+    expect(await reply("What does an [Audio attachment not analyzed] line mean?")).toBeUndefined();
   });
 
   it("answers a turn over the cap with the reason, and withholds a model request", async () => {
@@ -155,6 +219,86 @@ const hasPython3 = spawnSync("python3", ["--version"], { stdio: "ignore" }).stat
     expect(py(`from clawbox_spend_cap.spend_cap import agent_id_of
 print(json.dumps([agent_id_of("/srv/box/.hermes"), agent_id_of("/srv/box/.hermes/profiles/clawbox-staff-ivan"), agent_id_of(None)]))`))
       .toEqual(["default", "clawbox-staff-ivan", "default"]);
+  });
+
+  it("refuses any model but the box's, and cloud AI tools, while Local-only mode's layer is there (TASK-3993)", () => {
+    const out = py<Record<string, { action?: string; message?: string } | null>>(`
+import types
+layer = {}
+def load_managed_config(strict=False):
+    if layer is None:
+        raise ValueError("malformed")
+    return layer
+sys.modules["hermes_cli"] = types.ModuleType("hermes_cli")
+sys.modules["hermes_cli.managed_scope"] = types.SimpleNamespace(load_managed_config=load_managed_config)
+import clawbox_spend_cap as plugin
+out = {"off": plugin.pre_llm_call(model="cloud-model"), "offTool": plugin.pre_tool_call(tool_name="image_generate")}
+layer = {"model": {"provider": "clawlocal", "default": "gemma"}}
+out["cloud"] = plugin.pre_llm_call(model="cloud-model")
+out["box"] = plugin.pre_llm_call(model="gemma")
+out["image"] = plugin.pre_tool_call(tool_name="image_generate")
+out["terminal"] = plugin.pre_tool_call(tool_name="terminal")
+layer = {"model": {"provider": "nous", "default": "x"}}
+out["notOurs"] = plugin.pre_llm_call(model="cloud-model")
+layer = None
+out["unreadable"] = plugin.pre_llm_call(model="gemma")
+print(json.dumps(out))`);
+    for (const allowed of ["off", "offTool", "box", "terminal", "notOurs"]) expect([allowed, out[allowed]]).toEqual([allowed, null]);
+    for (const refused of ["cloud", "image", "unreadable"]) expect([refused, out[refused]?.action]).toEqual([refused, "block"]);
+    expect(out.cloud?.message).toContain("/model gemma --provider clawlocal");
+  });
+
+  it("reaches no AI provider, whichever code asks, and holds a web search Grok answers, in Local-only mode (TASK-3993)", () => {
+    // `.invalid` never resolves, so nothing leaves the machine with the mode off either.
+    const out = py<Record<string, unknown>>(`
+import socket, types
+layer = {"model": {"provider": "clawlocal", "default": "gemma"}}
+config = {"web": {"backend": "xai"}, "providers": {"clawai": {"base_url": "https://clawai.invalid/api/ai"}, "clawlocal": {"base_url": "http://127.0.0.1/v1"}}, "custom_providers": [{"base_url": "http://[::1"}, {"base_url": "http://lan.invalid:11434"}, {"base_url": "http://127.0.0.9:11434/v1"}],
+          "telegram": {"base_url": "http://bot-a.invalid:8081/bot"},
+          "platforms": {"telegram": {"extra": {"base_url": "http://lan.invalid:8081/bot"}, "channel_overrides": {"1": {"base_url": "https://route.invalid/v1"}}}}}
+sys.modules["hermes_constants"] = types.SimpleNamespace(OPENROUTER_BASE_URL="https://openrouter.invalid/api/v1")
+sys.modules["hermes_cli"] = types.ModuleType("hermes_cli")
+sys.modules["hermes_cli.auth"] = types.SimpleNamespace(PROVIDER_REGISTRY={"known": types.SimpleNamespace(inference_base_url="https://known.invalid/v1")})
+sys.modules["hermes_cli.managed_scope"] = types.SimpleNamespace(load_managed_config=lambda strict=False: layer)
+sys.modules["hermes_cli.config"] = types.SimpleNamespace(load_config_readonly=lambda: config, read_raw_config_readonly=lambda: {"model": {"base_url": "https://own-main.invalid/v1"}})
+import clawbox_spend_cap as plugin
+class Ctx:
+    def register_hook(self, name, fn): pass
+plugin.register(Ctx())
+def ask(host, port=443):
+    try:
+        socket.getaddrinfo(host, port)
+        return "asked"
+    except ConnectionRefusedError: return "held"
+    except socket.gaierror: return "asked"
+def dial(address, family=socket.AF_INET):
+    with socket.socket(family) as s:
+        try: s.connect(address)
+        except OSError as err: return "held" if "Local-only" in str(err) else "asked"
+search = lambda: (plugin.pre_tool_call(tool_name="web_search") or {}).get("action")
+hosts = [("clawai.invalid",), (b"clawai.invalid",), ("Known.invalid",), ("openrouter.invalid",), ("lan.invalid", 11434), ("lan.invalid", None), ("route.invalid",), ("own-main.invalid",), ("127.0.0.1",), ("news.invalid",), ("bot-a.invalid", 8081), ("lan.invalid", 8081), (b"\\xff.invalid",)]
+out = {"on": [[repr(host), ask(*host)] for host in hosts], "dialled": [dial(("127.0.0.9", 11434)), dial(("127.0.0.9", 8081)), dial("/nonexistent/socket", socket.AF_UNIX)], "grok": search()}
+config["web"] = {"backend": "tavily"}
+out["tavily"] = search()
+layer, config["web"] = {}, {"backend": "xai"}
+out["off"] = [ask("clawai.invalid"), search()]
+print(json.dumps(out))`);
+    expect(Object.fromEntries(out.on as [string, string][])).toEqual({
+      "('clawai.invalid',)": "held",
+      "(b'clawai.invalid',)": "held",
+      "('Known.invalid',)": "held",
+      "('openrouter.invalid',)": "held",
+      "('lan.invalid', 11434)": "held",
+      "('lan.invalid', None)": "held",
+      "('route.invalid',)": "held",
+      "('own-main.invalid',)": "held",
+      "('127.0.0.1',)": "asked",
+      "('news.invalid',)": "asked",
+      "('bot-a.invalid', 8081)": "asked",
+      "('lan.invalid', 8081)": "asked",
+      "(b'\\xff.invalid',)": "asked",
+    });
+    expect(out).toMatchObject({ dialled: ["held", "asked", "asked"], grok: "block", tavily: null, off: ["asked", null] });
   });
 
   it("ends a capped agent's turn with the reason, leaves an uncapped one alone, and lets a turn go when the box fails", () => {
@@ -236,14 +380,14 @@ print(json.dumps({"error": error, "seen": seen}))
     expect(out.seen).toEqual([`Bearer ${"a".repeat(32)}`]);
   });
 
-  it("registers the pre_llm_call hook its manifest declares", () => {
+  it("registers the hooks its manifest declares", () => {
     const out = py<string[]>(`import clawbox_spend_cap as plugin
 names = []
 class Ctx:
     def register_hook(self, name, fn): names.append(name)
 plugin.register(Ctx())
 print(json.dumps(names))`);
-    expect(out).toEqual(["pre_llm_call"]);
-    expect(fs.readFileSync(path.join(REPO, "scripts/hermes-plugins/clawbox_spend_cap/plugin.yaml"), "utf-8")).toMatch(/provides_hooks:\n {2}- pre_llm_call/);
+    expect(out).toEqual(["pre_llm_call", "pre_tool_call"]);
+    expect(fs.readFileSync(path.join(REPO, "scripts/hermes-plugins/clawbox_spend_cap/plugin.yaml"), "utf-8")).toMatch(/provides_hooks:\n {2}- pre_llm_call\n {2}- pre_tool_call/);
   });
 });

@@ -159,6 +159,14 @@ describe("gatewayWsCall", () => {
     expect(seen.map((s) => s.method)).toEqual(["connect", "models.list"]);
   });
 
+  it("connects with the client capabilities the caller names, and with none otherwise", async () => {
+    const port = await fakeGateway(() => ({ ok: true, payload: { models: [] } }));
+    await load(port);
+    await lib.gatewayWsCall("models.list", { refresh: true }, { caps: ["model-catalog-refresh-wait"] });
+    await lib.gatewayWsCall("models.list", {});
+    expect(seen.filter((s) => s.method === "connect").map((s) => s.connect?.caps)).toEqual([["model-catalog-refresh-wait"], []]);
+  });
+
   it("checks no capability for a caller that names none, as before", async () => {
     const port = await fakeGateway(() => ({ ok: true, payload: { ok: true } }));
     await load(port);
@@ -259,6 +267,18 @@ describe("gatewayWsActiveSessions", () => {
     });
     expect(seen.map((s) => s.method)).toEqual(["connect", "sessions.list"]);
     expect(seen[1].params).toEqual({ activeOnly: true, rowMode: "compact", limit: 50 });
+  });
+
+  it("asks which runs were stopped within the last minute, as the gateway calls those over at once", async () => {
+    const port = await fakeGateway(() => ({ ok: true, payload: { sessions: [
+      { key: "agent:main:main", hasActiveRun: false, status: "killed", abortedLastRun: true },
+      { key: "agent:main:clawbox-abc123def456", hasActiveRun: true, status: "running", abortedLastRun: true },
+      { key: "agent:main:clawbox-0c105ed00001", hasActiveRun: false, status: "done", abortedLastRun: false },
+      null,
+    ] } }));
+    await load(port);
+    expect(await lib.gatewayWsStoppedSessions()).toEqual(["agent:main:main"]);
+    expect(seen[1].params).toEqual({ activeMinutes: 1, rowMode: "compact", limit: 50 });
   });
 
   it("answers no sessions for an idle gateway, and rejects as gatewayWsCall does", async () => {

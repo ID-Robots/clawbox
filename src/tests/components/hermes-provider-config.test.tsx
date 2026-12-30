@@ -161,6 +161,7 @@ describe("HermesProviderConfig auto-advance", () => {
 
     render(<HermesProviderConfig embedded onNext={onNext} testId="hermes-ai" />);
 
+    fireEvent.click(await screen.findByRole("button", { name: /^OpenRouter/ }));
     fireEvent.click(await saveButton());
 
     await waitFor(() => {

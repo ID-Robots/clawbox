@@ -109,8 +109,8 @@ afterEach(() => {
 function openNetwork(container: HTMLElement) {
   const nav = container.querySelector("nav");
   if (!nav) throw new Error("desktop sidebar nav did not render");
-  const network = [...nav.querySelectorAll(":scope > button")]
-    .find((button) => (button.textContent ?? "").includes("settings.network"));
+  const network = [...nav.querySelectorAll("button")]
+    .find((button) => (button.textContent ?? "").includes("set.wifi"));
   if (!network) throw new Error("Network nav entry did not render");
   fireEvent.click(network);
 }

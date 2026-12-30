@@ -96,9 +96,10 @@ async function saveAnthropicKey(embedded: boolean, onConfigured = vi.fn(), onNex
   await waitFor(() => {
     expect(fetch).toHaveBeenCalledWith("/setup-api/ai-models/oauth/providers");
   });
-  const more = utils.queryByRole("button", { name: /Show more providers/i });
+  // Settings has a list of buttons, the first set-up a group of radios.
+  const more = utils.queryByRole("button", { name: /Show more providers|Choose another|set\.connect\.other/i });
   if (more) fireEvent.click(more);
-  fireEvent.click(utils.getByRole("radio", { name: /Anthropic Claude/i }));
+  fireEvent.click(utils.queryByRole("radio", { name: /Anthropic Claude/i }) ?? utils.getByRole("button", { name: /Anthropic Claude/i }));
   const keyInput = utils.container.querySelector("input[type=password], input[type=text]");
   expect(keyInput).not.toBeNull();
   fireEvent.change(keyInput as HTMLInputElement, { target: { value: "sk-ant-test" } });
@@ -140,6 +141,7 @@ describe("AIModelsStep — a save answered while the gateway restarts", () => {
 
     await waitFor(() => expect(onConfigured).toHaveBeenCalledTimes(1), { timeout: 4000 });
     expect(await utils.findByText(RESTARTING_NOTICE)).toBeInTheDocument();
+    expect(onConfigured).toHaveBeenCalledWith({ type: "info", message: RESTARTING_NOTICE });
   });
 
   it("does not wait at all for a save the gateway applied live", async () => {

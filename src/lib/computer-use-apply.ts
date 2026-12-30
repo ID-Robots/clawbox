@@ -40,7 +40,7 @@ export interface ComputerUseApplyResult {
 
 /**
  * Make the saved switch true now, through the SAME code the boot runs:
- * register-mcp.sh, which takes `${HERMES_CONFIG}.lock`, reads the key just
+ * register-mcp.sh, which takes the config lock, reads the key just
  * saved and runs Hermes' own `hermes tools enable|disable computer_use`. One
  * path for both, so what a toggle does and what the next boot repeats cannot
  * drift apart.

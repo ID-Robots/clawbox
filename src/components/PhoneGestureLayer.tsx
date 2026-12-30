@@ -163,7 +163,7 @@ export default function PhoneGestureLayer({ onBack }: { onBack: () => void }) {
             width: INDICATOR_PX,
             height: INDICATOR_PX,
             zIndex: EDGE_LAYER + 1,
-            background: swipe.armed ? "rgba(255, 255, 255, 0.95)" : "rgba(17, 24, 39, 0.9)",
+            background: swipe.armed ? "rgba(255, 255, 255, 0.95)" : "var(--q-dim, rgba(17, 24, 39, 0.9))",
             color: swipe.armed ? "#111827" : "rgba(255, 255, 255, 0.85)",
             border: "1px solid rgba(255, 255, 255, 0.2)",
             transform: `scale(${0.75 + 0.25 * swipe.progress})`,
@@ -334,7 +334,7 @@ export function PhoneNavHandle({ dock, onVoice, onPanel, compact = false, recent
   if (dock) {
     // Out of sight until the keyboard is on them; a screen reader always finds them.
     const cellWidth = `${100 / Math.max(1, dock.cols, dock.apps.length + (onVoice ? 1 : 0))}%`;
-    const spare = "sr-only focus-visible:not-sr-only focus-visible:rounded-full focus-visible:bg-[#1e2939] focus-visible:px-4 focus-visible:py-2 text-sm text-white";
+    const spare = "sr-only focus-visible:not-sr-only focus-visible:rounded-full focus-visible:bg-[var(--dk-plate,#1e2939)] focus-visible:px-4 focus-visible:py-2 text-sm text-white";
     return (
       <div
         ref={zoneRef}
@@ -358,7 +358,7 @@ export function PhoneNavHandle({ dock, onVoice, onPanel, compact = false, recent
           if (id) dock.onMenu(id, e.clientX, e.clientY);
         }}
       >
-        <div aria-hidden="true" className="pointer-events-none absolute inset-x-2 top-0 h-[72px] rounded-[28px] bg-white/15" />
+        <div aria-hidden="true" data-dock-plate="" className="pointer-events-none absolute inset-x-2 top-0 h-[72px] rounded-[28px] bg-white/15" />
         {dock.apps.map((app, i) => (
           // As wide as a column of the grid above; narrower only where the
           // screen has fewer columns than the dock has buttons.

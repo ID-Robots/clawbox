@@ -18,7 +18,7 @@ const plans = [
     summary: "A simple way to get ClawBox AI running right away.",
     features: FREE_PLAN_FEATURES,
     buttonLabel: "Start with Free",
-    cardClassName: "border-white/10 bg-[linear-gradient(180deg,rgba(17,24,39,0.94),rgba(17,24,39,0.84))]",
+    cardClassName: "border-white/10 bg-[var(--surface-card)]",
     priceClassName: "text-white/85",
     iconClassName: "bg-white/10 text-white/80",
     buttonClassName: "border border-white/10 bg-white/5 text-white hover:bg-white/10",
@@ -32,7 +32,7 @@ const plans = [
     summary: "More usage and faster processing for everyday ClawBox work.",
     features: PRO_PLAN_FEATURES,
     buttonLabel: "See Pro in portal",
-    cardClassName: "border-orange-500/25 bg-[linear-gradient(180deg,rgba(249,115,22,0.12),rgba(17,24,39,0.9))]",
+    cardClassName: "border-orange-500/25 bg-[linear-gradient(180deg,rgba(249,115,22,0.12),var(--surface-card))]",
     priceClassName: "text-orange-300",
     iconClassName: "bg-orange-500/20 text-orange-200",
     buttonClassName: "border border-orange-400/30 bg-orange-500/10 text-orange-100 hover:bg-orange-500/20",
@@ -46,7 +46,7 @@ const plans = [
     summary: "Maximum usage, top priority, and direct support for the full ClawBox experience.",
     features: MAX_PLAN_FEATURES,
     buttonLabel: "Choose Max in portal",
-    cardClassName: "border-fuchsia-400/30 bg-[linear-gradient(180deg,rgba(217,70,239,0.18),rgba(17,24,39,0.9))] shadow-[0_24px_80px_rgba(192,38,211,0.14)]",
+    cardClassName: "border-fuchsia-400/30 bg-[linear-gradient(180deg,rgba(217,70,239,0.18),var(--surface-card))] shadow-[0_24px_80px_rgba(192,38,211,0.14)]",
     priceClassName: "text-fuchsia-200",
     iconClassName: "bg-fuchsia-400/20 text-fuchsia-100",
     buttonClassName: "bg-[linear-gradient(135deg,#a855f7,#ec4899)] text-white hover:opacity-90",
@@ -61,7 +61,7 @@ const claimSteps = [
 
 export default function PortalSubscribePage() {
   return (
-    <main className="min-h-screen overflow-y-auto bg-[radial-gradient(circle_at_top,rgba(236,72,153,0.16),transparent_30%),radial-gradient(circle_at_20%_20%,rgba(249,115,22,0.12),transparent_24%),var(--bg-deep)] text-[var(--text-primary)]">
+    <main className="look-plain min-h-screen overflow-y-auto bg-[radial-gradient(circle_at_top,rgba(236,72,153,0.16),transparent_30%),radial-gradient(circle_at_20%_20%,rgba(249,115,22,0.12),transparent_24%),var(--bg-deep)] text-[var(--text-primary)]">
       <div className="mx-auto flex min-h-screen max-w-7xl flex-col px-4 py-6 sm:px-6 lg:px-8">
         <header className="flex flex-wrap items-center justify-between gap-4">
           <a
@@ -145,7 +145,7 @@ export default function PortalSubscribePage() {
             </div>
           </div>
 
-          <aside className="rounded-[28px] border border-white/10 bg-black/20 p-6 backdrop-blur">
+          <aside className="rounded-[28px] border border-white/10 bg-[var(--surface-card)] p-6">
             <div className="text-sm font-semibold uppercase tracking-[0.18em] text-fuchsia-200">
               How to claim the bonus
             </div>

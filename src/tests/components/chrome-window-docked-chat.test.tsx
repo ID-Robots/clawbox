@@ -11,17 +11,20 @@ vi.mock("@/lib/i18n", () => ({
 /**
  * A docked chat narrows the desktop, nothing more: every window keeps its own
  * size and place, can still be dragged, resized and maximized — and the one
- * that IS maximized fills the strip beside the chat edge to edge, ending where
- * the desktop's reserve begins: the panel's width, plus DESKTOP_GAP while the
- * chat is split in two (TASK-4007). (For a while every window was
+ * that IS maximized fills the strip beside the chat, ending where the desktop's
+ * reserve begins (the panel's width plus the hair it keeps from the screen's
+ * edge, or DESKTOP_GAP while the chat is split in two, TASK-4007): nothing
+ * stands between the two, and both keep the same hair from the
+ * work area's edges (TASK-4052). (For a while every window was
  * forced to fill the pane beside the chat; the owner asked for the windows
- * back. Until 2026-09-30 a maximized window kept DESKTOP_GAP on every side;
- * the owner asked for those paddings to go.)
+ * back. Until 2026-09-30 a maximized window kept DESKTOP_GAP on every side.)
  */
 
-// What page.tsx hands over beside a split chat: the panel's width plus the one gap.
+/** `edgeGap()` at devicePixelRatio 1. */
+const EDGE = 1;
+// What page.tsx hands over: the docked panel's width plus that hair.
 const PANEL_WIDTH = 400;
-const INSET = PANEL_WIDTH + DESKTOP_GAP;
+const INSET = PANEL_WIDTH + EDGE;
 
 // A desktop the default 800px window fits beside a 400px panel: jsdom's 1024
 // would leave a 618px strip, and a window OPENED there is now fitted to it.
@@ -58,22 +61,19 @@ describe("a window beside a docked chat", () => {
     expect(screen.getByRole("button", { name: "window.maximize" })).toBeInTheDocument();
   });
 
-  it("fills the desktop edge to edge when maximized, ending at the chat's edge", () => {
-    // No margin on any side (the owner's ask, 2026-09-30): it used to keep
-    // DESKTOP_GAP on every side with its corners. The one margin left on screen
-    // beside a split chat is the chat's own, on the chat's side of `rightInset`.
+  it("fills the desktop when maximized, a hair from its edges, ending at the chat's edge", () => {
     win(INSET);
     fireEvent.click(screen.getByRole("button", { name: "window.maximize" }));
     const el = screen.getByTestId("chrome-window-terminal");
-    expect(el.style.left).toBe("0px");
-    expect(el.style.top).toBe("0px");
-    expect(el.style.width).toBe(`calc(100% - ${INSET}px)`);
-    // The viewport less the shelf and the safe-area inset, and nothing else.
+    expect(el.style.left).toBe(`${EDGE}px`);
+    expect(el.style.top).toBe(`${EDGE}px`);
+    // The same hair at the far left, and none at the chat.
+    expect(el.style.width).toBe(`calc(100% - ${EDGE + INSET}px)`);
+    // The viewport less the shelf, the hair at both ends and the safe-area inset.
     // Asserted in pieces because jsdom's CSS serializer regroups a `calc()`
     // and reorders the arguments of an `env()` nested in it.
-    expect(el.style.height).toContain("100vh - 56px");
+    expect(el.style.height).toContain(`100vh - ${56 + 2 * EDGE}px`);
     expect(el.style.height).toContain("safe-area-inset-bottom");
-    expect(el.style.height).not.toContain(`- ${DESKTOP_GAP * 2}px`);
     // Square corners, like a snapped window's.
     expect(el.style.borderRadius).toBe("0px");
   });
@@ -195,7 +195,7 @@ describe("a window beside a docked chat", () => {
   it("fills the whole width when no chat is docked", () => {
     win(0);
     fireEvent.click(screen.getByRole("button", { name: "window.maximize" }));
-    expect(screen.getByTestId("chrome-window-terminal").style.width).toBe("100%");
+    expect(screen.getByTestId("chrome-window-terminal").style.width).toBe(`calc(100% - ${2 * EDGE}px)`);
   });
 
   it("maximizes when the desktop asks, once per request", () => {
@@ -211,8 +211,8 @@ describe("a window beside a docked chat", () => {
         <div>body</div>
       </ChromeWindow>,
     );
-    expect(el.style.left).toBe("0px");
-    expect(el.style.width).toBe("100%");
+    expect(el.style.left).toBe(`${EDGE}px`);
+    expect(el.style.width).toBe(`calc(100% - ${2 * EDGE}px)`);
     // The owner restores it by hand; the same signal value does not re-maximize.
     fireEvent.click(screen.getByRole("button", { name: "window.restore" }));
     expect(el.style.width).toBe("800px");
@@ -229,7 +229,7 @@ describe("a window beside a chat docked to the LEFT (TASK-3648)", () => {
     fireEvent.click(screen.getByRole("button", { name: "window.maximize" }));
     const el = screen.getByTestId("chrome-window-terminal");
     expect(el.style.left).toBe(`${INSET}px`);
-    expect(el.style.width).toBe(`calc(100% - ${INSET}px)`);
+    expect(el.style.width).toBe(`calc(100% - ${INSET + EDGE}px)`);
   });
 
   it("is opened in the strip beside the chat, fitted to it, never under the panel", () => {

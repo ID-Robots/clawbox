@@ -15,7 +15,7 @@ export interface AppDef {
   id: string;
   name: string;
   color: string;
-  type: "settings" | "placeholder" | "external" | "store" | "hermes_skills" | "installed" | "terminal" | "coding" | "files" | "browser" | "vnc" | "webapp" | "setup" | "clawkeep" | "memory_shard" | "prime_radiant" | "system_update" | "chat" | "screenshot" | "chrome" | "vault" | "live_activity" | "clawdle";
+  type: "settings" | "placeholder" | "external" | "store" | "hermes_skills" | "installed" | "terminal" | "coding" | "files" | "browser" | "vnc" | "webapp" | "setup" | "clawkeep" | "memory_shard" | "prime_radiant" | "system_update" | "chat" | "screenshot" | "chrome" | "vault" | "live_activity" | "clawdle" | "approvals";
   url?: string;
   // Webapps only: how the desktop opens it (InstalledMeta.launch).
   launch?: "window";
@@ -28,8 +28,11 @@ export interface AppDef {
   kioskOnly?: boolean;
 }
 
+/** The longest description "Change icon" takes: the dialog's field and its route hold the same limit. */
+export const MAX_ICON_PROMPT_CHARS = 300;
+
 export const apps: AppDef[] = [
-  { id: "settings", name: "app.settings", color: "#6b7280", type: "settings", pinned: true, defaultWidth: 800, defaultHeight: 600 },
+  { id: "settings", name: "app.settings", color: "#6b7280", type: "settings", pinned: true, defaultWidth: 980, defaultHeight: 720 },
   { id: "clawbox", name: "app.chat", color: "#0a0f1a", type: "chat", pinned: true },
   { id: "openclaw", name: "app.openclaw", color: "#0a0f1a", type: "external", url: "/chat", pinned: true },
   // Hermes dashboard — only shown on the Hermes edition. Opened via the
@@ -47,7 +50,7 @@ export const apps: AppDef[] = [
   // used to open an interactive terminal running the harness; that is still a
   // `claude-ds` away in the Terminal app.)
   { id: "coding", name: "app.codingAgent", color: "#14304d", type: "coding" as const, pinned: true, defaultWidth: 960, defaultHeight: 640 },
-  { id: "files", name: "app.files", color: "#f97316", type: "files", pinned: true },
+  { id: "files", name: "app.files", color: "#f97316", type: "files", pinned: true, defaultWidth: 980, defaultHeight: 680 },
   { id: "clawkeep", name: "ClawKeep", color: "#14532d", type: "clawkeep", pinned: true, defaultWidth: 980, defaultHeight: 720 },
   // The memory index — health, "Index now", the schedule — as its own window.
   // It used to be a card inside ClawKeep and borrowed its green; it has its own
@@ -98,6 +101,12 @@ export const apps: AppDef[] = [
   // (TASK-2881): Screenshot's Edit and Files' Annotate open their picture
   // here. Last and off the shelf, like Screenshot before it.
   { id: "clawdle", name: "app.clawdle", color: "#4338ca", type: "clawdle", pinned: false, defaultWidth: 1100, defaultHeight: 720 },
+  // Every action an agent waits on the owner for, in one list (TASK-3701):
+  // the Coding Agent's decision inbox and the other agents' exec and e-mail
+  // approvals, with Approve and Reject, and a count on the icon. The owner's
+  // alone (OWNER_ONLY_APP_IDS): its rows carry commands and mail. Last, so a
+  // desktop that already has its icons arranged gains one at the end.
+  { id: "approvals", name: "app.approvals", color: "#92400e", type: "approvals", pinned: false, defaultWidth: 760, defaultHeight: 640 },
 ];
 
 /**
@@ -128,6 +137,8 @@ export const APP_GLYPHS: Readonly<Record<string, string>> = Object.freeze({
   camera: "photo_camera",
   screenshot: "screenshot_monitor",
   "live-activity": "monitor_heart",
+  // A stamp: something waits on the owner's say-so.
+  approvals: "approval",
   // A pen drawing a squiggle: a scratchpad, not a picture editor.
   clawdle: "draw_abstract",
   store: "storefront",

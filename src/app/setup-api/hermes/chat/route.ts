@@ -5,6 +5,8 @@ import { spawn } from "child_process";
 import fsp from "fs/promises";
 import path from "@/lib/runtime-path";
 import { StringDecoder } from "string_decoder";
+import { spokenTurnNote } from "@/lib/call/engine";
+import { RING_REASON_MAX } from "@/lib/call/ring-rules";
 import { HERMES_BIN } from "@/lib/harness";
 import {
   HERMES_AUTO_PROVIDER,
@@ -24,6 +26,7 @@ import {
   type HermesLocalBackend,
 } from "@/lib/hermes-reasoning";
 import { getConfiguredLocalAiBackend } from "@/lib/local-ai-backend";
+import { readHermesConfigValue } from "@/lib/hermes-config-yaml";
 import {
   isSmallLocalModel,
   slimLocalProfileEnabled,
@@ -41,12 +44,17 @@ import {
   readCurrentFromCli,
   type ModelOptionsPayload,
 } from "@/lib/hermes-model-options";
-import { appendTranscript, clearTranscript } from "@/lib/harness/transcript-store";
+import { appendTranscript, clearTranscript, noteTranscriptReset, readTranscript, transcriptClears, transcriptHasTurn } from "@/lib/harness/transcript-store";
 import {
   beginLiveTurn,
+  claimTurn,
+  hasLiveTurn,
   liveTurnResponse,
   liveTurnResponseFor,
+  holdEarlyStop,
+  noteTaken,
   stopLiveTurns,
+  wasTaken,
   type LiveTurn,
   type LiveTurnFrame,
   type LiveTurnListenerOptions,
@@ -54,20 +62,26 @@ import {
 import { FRESH_SESSION_NOTICE, isSlashCommandMessage, typedResetCommand } from "@/lib/chat-slash-commands";
 import { runHermesSlashCommand, withSessionModelNote } from "@/lib/hermes-slash-exec";
 import { hermesSessionFor, noteHermesSession, transcriptKeyFor } from "@/lib/chat-scope-server";
+import { processStore } from "@/lib/process-store";
+import type { ChatRunFailureContext } from "@/lib/chat-error-text";
 import { chatKeyUser } from "@/lib/chat-scope";
 import { isMediaOwnedBy, recordMediaOwner } from "@/lib/chat-media-owners";
 import { orgMemberStrictOf, readOrgMode } from "@/lib/org-mode-server";
 import { staffCommandRefusal, staffMessageVerdict } from "@/lib/org-staff-policy";
 import { ensureStaffHermesProfile, staffGuardLoaded, staffHermesProfilePaths, type StaffHermesProfile } from "@/lib/hermes-staff-profile";
+import { roleIdFromAgentId } from "@/lib/agent-roles";
+import { admitRoleOnHermes, type RoleHermesProfile } from "@/lib/agent-roles-hermes";
+import { releaseAfterTimedOutCommand } from "@/lib/agent-roles-server";
 import { recordMemberReplyMedia } from "@/lib/chat-reply-media";
 import { personSession } from "@/lib/owner-session";
 import { sessionExpiredHeaders } from "@/lib/session-expiry";
 import { chatMediaRoot, resolveInMediaRoot } from "@/lib/harness/media-root";
 import { hermesDocumentPrompt } from "@/lib/harness/hermes-document-prompt";
-import { boundedFiles, mediaUrl, splitAssistantMedia, splitMediaDirectives } from "@/lib/chat-media";
+import { boundedFiles, isAudioMedia, mediaUrl, ownAudio, splitAssistantMedia, splitMediaDirectives } from "@/lib/chat-media";
 import { splitEmailRefs } from "@/lib/chat-email-refs";
 import { extractReasoningPanels, stripAgentStatusFrames } from "@/lib/hermes-reasoning-panel";
 import {
+  hermesSessionStored,
   readHermesBillingProvider,
   readHermesTurn,
   withHermesStateHome,
@@ -83,9 +97,11 @@ import { capabilitiesFor, UNKNOWN_FACTS } from "@/lib/harness/capabilities";
 import { speakHermesReply } from "@/lib/harness/hermes-spoken-reply";
 import { hermesSpeaksReplies } from "@/lib/hermes-tts";
 import { isTrialBox } from "@/lib/trial";
+import { isTrialAiCapRefusal, TRIAL_AI_CAP_CODE, TRIAL_AI_CAP_TEXT } from "@/lib/clawai-allowance";
 import { getVoiceAutoReply } from "@/lib/voice-reply";
 import {
   DASHBOARD_PROVIDER_KIND,
+  forgetFallbackPick,
   isQuietStreamError,
   openDashboardTurn,
   type DashboardOpenFailure,
@@ -151,7 +167,7 @@ const MAX_OUTPUT_BYTES = 2_000_000;
  * sentence made of it.
  */
 class HermesExitError extends Error {
-  constructor(message: string, readonly stderr: string) {
+  constructor(message: string, readonly stderr: string, readonly output = stderr) {
     super(message);
   }
 }
@@ -256,7 +272,7 @@ function runHermes(args: string[], signal?: AbortSignal): Promise<{ out: string;
       out += outDecoder.end();
       err += errDecoder.end();
       if (code === 0) resolve({ out: out.trim(), err });
-      else reject(new HermesExitError(hermesExitMessage(code, out, err), err));
+      else reject(new HermesExitError(hermesExitMessage(code, out, err), err, `${out}\n${err}`));
     });
   });
 }
@@ -378,6 +394,8 @@ interface TurnPayload {
    */
   model?: string;
   provider?: string;
+  /** Set when Hermes' own fallback answered instead of the pick (TASK-2522). */
+  fallback?: ChatRunFailureContext;
 }
 
 /** A page's turn id: its own uuid, and nothing that could be a path or a flag. */
@@ -466,9 +484,11 @@ async function settleTurn(
   sessionKey: string,
   consoleText: string,
   streamedReasoning: string,
-  served: { model?: string; provider?: string } = {},
-  /** When this turn began (`LiveTurn.startedAt`): the files its reply names are a member's only if written since. */
-  turnStartedAt: number | null = null,
+  served: { model?: string; provider?: string; fallback?: ChatRunFailureContext } = {},
+  /** The turn itself: the files its reply names are a member's only if written since `startedAt`. */
+  live: Pick<LiveTurn, "startedAt" | "callerSpeaks">,
+  /** An agent role's profile home (TASK-3711): the pictures it draws are in that profile's image cache. */
+  roleHome?: string,
 ): Promise<TurnPayload> {
   // Which person's conversation this Hermes session now carries, so only
   // they may resume it (src/lib/chat-scope-server.ts).
@@ -501,7 +521,7 @@ async function settleTurn(
     // The SAME root the caption was judged against, so the two halves cannot
     // disagree about which tree is already servable.
     servableRoot,
-    { cacheOnly: memberTurn },
+    { cacheOnly: memberTurn, profileHome: roleHome },
   );
   // A picture the AGENT drew, said the way every other picture in this chat is
   // said. Hermes has no `MEDIA:` convention of its own — the backend saves the
@@ -574,7 +594,10 @@ async function settleTurn(
   // and this route cannot tell a typed question from a spoken one. So it makes
   // no clip at all, and the chat asks `/setup-api/tts/speak` for a SPOKEN
   // question's reply itself, exactly as it does on OpenClaw.
-  const spokenClip = (await getVoiceAutoReply()) && !(await isTrialBox()) && (await hermesSpeaksReplies())
+  //
+  // Nor for a turn of a voice call: the call speaks the answer itself, sentence
+  // by sentence, and would sit in silence until this clip was finished.
+  const spokenClip = !live.callerSpeaks && (await getVoiceAutoReply()) && !(await isTrialBox()) && (await hermesSpeaksReplies())
     ? await speakHermesReply(splitEmailRefs(caption).text)
     : null;
   // What this turn wrote into the media tree for a ClawBox user other than the
@@ -600,7 +623,7 @@ async function settleTurn(
       username: chatUser,
       text: spoken,
       ownFolder,
-      since: turnStartedAt,
+      since: live.startedAt,
     });
     if (recorded.length > 0 || refused.length > 0) {
       console.log(`[hermes chat] a member's reply named files: ${recorded.length} recorded as theirs, ${refused.length} not (${[...new Set(refused.map((r) => r.reason))].join(", ") || "-"})`);
@@ -688,6 +711,7 @@ async function settleTurn(
     ...(threaded ? { sessionId: threaded } : {}),
     ...(served.model ? { model: served.model } : {}),
     ...(served.provider ? { provider: served.provider } : {}),
+    ...(served.fallback ? { fallback: served.fallback } : {}),
   };
 }
 
@@ -889,11 +913,12 @@ function streamTurn(
   requestNamedProvider: boolean,
   live: LiveTurn,
   listening: LiveTurnListenerOptions,
+  roleHome?: string,
 ): Response {
   // Attach BEFORE the run starts, so the response hears the first frame live
   // rather than out of the replay. Either would be correct; this is cheaper.
   const response = liveTurnResponse((listener) => live.attach(listener), listening);
-  runStreamedTurn(turn, fallbackSessionId, sessionKey, requestNamedProvider, live).catch((err) => {
+  runStreamedTurn(turn, fallbackSessionId, sessionKey, requestNamedProvider, live, roleHome).catch((err) => {
     // Nobody awaits the turn any more, so nothing above may escape as an
     // unhandled rejection — a transcript write failing on the error path is
     // the one way left to get here. The turn has ended either way.
@@ -919,13 +944,14 @@ async function settledTurnResponse(
   requestNamedProvider: boolean,
   live: LiveTurn,
   listening: LiveTurnListenerOptions,
+  roleHome?: string,
 ): Promise<Response> {
   const ending: { frame: LiveTurnFrame | null } = { frame: null };
   const detach = live.attach((frame) => {
     if (frame && (frame.event === "done" || frame.event === "error" || frame.event === "stopped")) ending.frame = frame;
   });
   try {
-    await runStreamedTurn(turn, fallbackSessionId, sessionKey, requestNamedProvider, live);
+    await runStreamedTurn(turn, fallbackSessionId, sessionKey, requestNamedProvider, live, roleHome);
   } catch (err) {
     // The same last resort `streamTurn` has: a transcript write failing on the
     // error path. The turn has ended either way.
@@ -953,6 +979,7 @@ async function runStreamedTurn(
   sessionKey: string,
   requestNamedProvider: boolean,
   live: LiveTurn,
+  roleHome?: string,
 ): Promise<void> {
   const send = (event: string, data: unknown) => live.emit(event, data);
   const threaded = turn.sessionId || fallbackSessionId;
@@ -1041,14 +1068,16 @@ async function runStreamedTurn(
       // route already uses: the diagnosis is not lost, it just stops being
       // published.
       if (final.error) console.error("[hermes chat] dashboard turn failed", final.error);
-      const detail = withoutErrorPrefix(safeHermesFailureMessage("", final.error || "")) || "Hermes chat failed";
+      const detail = await turnFailureDetail(final.error || "");
       await appendTranscript({
         role: "system",
-        text: `Error: ${detail}`,
+        text: await failureRowText(detail),
         timestamp: Date.now(),
         variant: "error",
+        model: final.model,
+        provider: final.provider,
       }, sessionKey);
-      send("error", { error: detail });
+      send("error", { error: detail, model: final.model, provider: final.provider });
     } else {
       send(
         "done",
@@ -1057,8 +1086,13 @@ async function runStreamedTurn(
           sessionKey,
           final.text,
           final.reasoning,
-          await servedPair(final, turn, threaded, usageBefore),
-          live.startedAt,
+          {
+            ...(await servedPair(final, turn, threaded, usageBefore)),
+            // The provider's own words, held to the rule the error branch above holds them to.
+            fallback: final.fallback && { ...final.fallback, detail: withoutErrorPrefix(safeHermesFailureMessage("", final.fallback.detail ?? "")) || undefined },
+          },
+          live,
+          roleHome,
         ),
       );
     }
@@ -1073,7 +1107,7 @@ async function runStreamedTurn(
     // Not for an abort: the socket died because the customer pressed Stop,
     // and a journal line per cancelled turn is noise, not diagnosis.
     if (raw && !isAbort(err)) console.error("[hermes chat] dashboard stream failed", raw);
-    const detail = withoutErrorPrefix(safeHermesFailureMessage("", raw)) || "Hermes chat failed";
+    const detail = await turnFailureDetail(raw);
     // ── Silence is not failure: ask the agent before saying so ─────────
     //
     // A quiet stream means this socket stopped hearing. It does NOT mean
@@ -1120,7 +1154,8 @@ async function runStreamedTurn(
             recovered.text,
             "",
             await servedPair(null, turn, threaded, usageBefore),
-            live.startedAt,
+            live,
+            roleHome,
           ),
         );
         return;
@@ -1132,7 +1167,7 @@ async function runStreamedTurn(
     if (!isAbort(err)) {
       await appendTranscript({
         role: "system",
-        text: `Error: ${detail}`,
+        text: await failureRowText(detail),
         timestamp: Date.now(),
         variant: "error",
       }, sessionKey);
@@ -1152,6 +1187,28 @@ async function runStreamedTurn(
     turn.close();
     live.end();
   }
+}
+
+const TRIAL_AI_CAP_DETAIL = `HTTP 403: ${TRIAL_AI_CAP_CODE}`;
+
+/**
+ * A trial ClawBox's spent AI allowance, as its code (TASK-4016). Asked of the
+ * raw text, ahead of `safeHermesFailureMessage`: Hermes keeps only the proxy's
+ * sentence, and the two addresses in it would have the whole line dropped. The
+ * code is what the chat words; no other failure is let past that rule.
+ */
+async function trialAiCapDetail(raw: string): Promise<string | null> {
+  return isTrialAiCapRefusal(raw) && (await isTrialBox()) ? TRIAL_AI_CAP_DETAIL : null;
+}
+
+/** What a failed dashboard turn may tell the chat: `raw` is Python-authored text off a socket. */
+async function turnFailureDetail(raw: string): Promise<string> {
+  return (await trialAiCapDetail(raw)) ?? (withoutErrorPrefix(safeHermesFailureMessage("", raw)) || "Hermes chat failed");
+}
+
+/** The transcript's row for a failed turn. Shown as it stands on a reload, so the trial's spent allowance is written out. */
+async function failureRowText(detail: string): Promise<string> {
+  return detail === TRIAL_AI_CAP_DETAIL && (await isTrialBox()) ? TRIAL_AI_CAP_TEXT : `Error: ${detail}`;
 }
 
 function isAbort(err: unknown): boolean {
@@ -1221,15 +1278,23 @@ async function cliServedPair(
   model: string,
   provider: string,
   resuming: boolean,
+  /** An agent role's profile home (TASK-3711): its run took what argv did not name from THAT config.yaml (`--profile`). */
+  profileHome?: string,
 ): Promise<{ model?: string; provider?: string }> {
   const complete = Boolean(model && provider);
-  const current = complete || resuming ? null : await readCurrentFromCli();
+  const current = complete || resuming ? null : profileHome ? await profileModelPair(profileHome) : await readCurrentFromCli();
   const servedModel = model || current?.model || "";
   const servedProvider = provider || current?.provider || "";
   return {
     ...(servedModel ? { model: servedModel } : {}),
     ...(servedProvider ? { provider: servedProvider } : {}),
   };
+}
+
+/** A Hermes profile's own pairing from its config.yaml, under the guards `readCurrentFromCli` applies. */
+async function profileModelPair(home: string): Promise<{ model: string; provider: string }> {
+  const [model, provider] = await Promise.all([readHermesConfigValue("model.default", home), readHermesConfigValue("model.provider", home)]);
+  return { model: model && isSafeHermesModelId(model) ? model : "", provider: provider && isPlausibleHermesProviderId(provider) ? provider : "" };
 }
 
 // GET /setup-api/hermes/chat?sessionKey=… → the turn still running for that
@@ -1267,13 +1332,14 @@ async function listenerSession(request: Request): Promise<LiveTurnListenerOption
   return { stillSignedIn: async () => (await personSession(request)) !== null };
 }
 
-// DELETE /setup-api/hermes/chat?sessionKey=…[&turnId=…] → { stopped }
+// DELETE /setup-api/hermes/chat?sessionKey=…[&turnId=…[&only=1]] → { stopped }
 //
 // The owner's Stop. The ONLY thing that ends a running turn early: a request
 // going away (a reload, a closed window) no longer does. Answers once the
 // stopped turn has written down what was streamed and the "Stopped." marker,
 // within `STOP_SETTLE_TIMEOUT_MS`, so a caller that deletes the conversation
-// next cannot have that write land after it.
+// next cannot have that write land after it. Every turn under the key is
+// stopped; with `only=1` (Live activity, whose row shows one turn) the named one.
 export async function DELETE(request: Request) {
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
@@ -1285,11 +1351,117 @@ export async function DELETE(request: Request) {
   }
   const rawTurnId = params.get("turnId") || "";
   const turnId = TURN_ID_RE.test(rawTurnId) ? rawTurnId : undefined;
-  const stopped = await stopLiveTurns(which.key, { turnId });
-  return NextResponse.json({ stopped });
+  // An agent role's tab names its agent and the install it was opened on
+  // (TASK-3711): the key it stops turns under is shared by every install of the
+  // role, so a Stop from a page older than the install is refused, not guessed
+  // at. One that names the turn running now is that turn's own page: an older
+  // tab may still send to the replacement, and has to be able to stop it.
+  // The install is held while the turns settle, as a reset holds it.
+  let release = () => {};
+  // Said with a Stop that was taken: the chat under this key is a newer install's,
+  // not this tab's, so the turn it names is the only one it may stop.
+  let roleChanged = false;
+  const agent = params.get("agent");
+  if (agent) {
+    const admitted = await admitRoleRequest(request, agent, params.get("install"), () => !turnId || !hasLiveTurn(which.key, turnId));
+    if ("refusal" in admitted) {
+      // Its own turn may still be on its way here (an older tab's message runs on
+      // the install there is): the Stop waits for that one and touches no other.
+      if (turnId && admitted.refusal.status === 409) holdEarlyStop(which.key, turnId);
+      return admitted.refusal;
+    }
+    release = admitted.release;
+    roleChanged = namedInstall(params.get("install")) !== admitted.install;
+  }
+  try {
+    const stopped = await stopLiveTurns(which.key, { turnId, onlyNamed: roleChanged || params.get("only") === "1" });
+    return NextResponse.json({ stopped, ...(roleChanged ? { roleChanged } : {}) });
+  } finally {
+    release();
+  }
+}
+
+/**
+ * The role install each session a slash command answered on belongs to, newest
+ * last (TASK-3711): one a command alone opened is in no store to be found in.
+ * In memory: after a restart such a session starts anew.
+ */
+const roleSessionInstalls = processStore("hermes-chat.role-sessions", () => new Map<string, number>());
+
+function noteRoleSession(sessionId: string, install: number): void {
+  roleSessionInstalls.delete(sessionId);
+  roleSessionInstalls.set(sessionId, install);
+  if (roleSessionInstalls.size > 500) roleSessionInstalls.delete(roleSessionInstalls.keys().next().value!);
+}
+
+/** The install a role tab's request names (`install`, a number in the body, text in a query), or null. */
+function namedInstall(raw: unknown): number | null {
+  const named = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : raw;
+  return typeof named === "number" && Number.isSafeInteger(named) && named >= 0 ? named : null;
+}
+
+/**
+ * Admit one request of an agent role's tab (TASK-3711): the owner's alone, for
+ * a role installed on Hermes, whose install is then HELD (`admitRoleOnHermes`).
+ * A typed reset or a Stop also names the install the tab was opened on
+ * (`mustNameInstall`, asked once the install is held: the turn it looks at can
+ * end, and the role be installed again, until then), and is refused 409
+ * `role_changed` — before anything is stopped or cleared — when that is not the
+ * install now recorded.
+ */
+async function admitRoleRequest(
+  request: Request,
+  agent: unknown,
+  install: unknown,
+  mustNameInstall: () => boolean,
+): Promise<{ role: RoleHermesProfile; install: number; release: () => void } | { refusal: NextResponse }> {
+  const roleId = roleIdFromAgentId(agent);
+  if (!roleId) {
+    return { refusal: NextResponse.json({ error: "That is not an agent role.", code: "invalid_agent" }, { status: 400 }) };
+  }
+  if (!(await personSession(request))?.isOwner) {
+    return { refusal: NextResponse.json({ error: "Only the owner of this ClawBox can chat with an agent role.", code: "owner_only" }, { status: 403 }) };
+  }
+  const admitted = await admitRoleOnHermes(roleId);
+  if (!admitted) {
+    return { refusal: NextResponse.json({ error: "That agent role is not installed on this ClawBox.", code: "role_not_installed" }, { status: 404 }) };
+  }
+  if (mustNameInstall() && namedInstall(install) !== admitted.install) {
+    admitted.release();
+    return {
+      refusal: NextResponse.json(
+        { error: "This agent role was installed again after this chat was opened, so nothing was stopped or cleared. Reload the page and try again.", code: "role_changed" },
+        { status: 409 },
+      ),
+    };
+  }
+  return { role: admitted, install: admitted.install, release: admitted.release };
+}
+
+/**
+ * An agent role's turn holds the role's install from its admission until the
+ * turn ends (TASK-3711, `holdRoleTurn`). Given back here on every way out
+ * before the live turn begins — a refusal, a throw, a typed reset — and by
+ * the live turn's end after that.
+ */
+interface RoleTurnHold {
+  release: () => void;
+  byLiveTurn: boolean;
 }
 
 export async function POST(request: Request) {
+  const roleTurn: RoleTurnHold = { release: () => {}, byLiveTurn: false };
+  // The message's id, held until its turn runs — see `claimTurn`.
+  const claim = { release: () => {} };
+  try {
+    return await chatTurn(request, roleTurn, claim);
+  } finally {
+    claim.release();
+    if (!roleTurn.byLiveTurn) roleTurn.release();
+  }
+}
+
+async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { release: () => void }) {
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
   }
@@ -1328,6 +1500,19 @@ export async function POST(request: Request) {
      * Stop reaches the box before the turn does (see `stopLiveTurns`).
      */
     turnId?: string;
+    /** `true` for a turn of a voice call, whose page speaks the answer: no clip is made of it. */
+    callerSpeaks?: unknown;
+    /** With it: the assistant rang for this call, and this is what about. */
+    rangAbout?: unknown;
+    /** How often the conversation had been cleared when that call was placed (`transcriptClears`). */
+    clears?: unknown;
+    /**
+     * An installed agent role's agent, `clawbox-role-<id>` (TASK-3711,
+     * src/lib/agent-roles.ts): the owner's turn runs on that role's profile.
+     */
+    agent?: unknown;
+    /** The install of that role the tab was opened on (TASK-3711): a typed reset must name the one now recorded. */
+    install?: unknown;
   };
   try {
     body = await request.json();
@@ -1340,6 +1525,26 @@ export async function POST(request: Request) {
   // A photo may go out without a word: Hermes takes a picture with no question.
   if (!message && !namesFile) {
     return NextResponse.json({ error: "message is required" }, { status: 400 });
+  }
+
+  // ── An agent role's chat (TASK-3711) ──────────────────────────────────────
+  //
+  // The owner talks to an installed role: the turn runs on the role's own
+  // profile (src/lib/agent-roles-hermes.ts) — created AND resumed there, so
+  // the dashboard's profile check (src/lib/hermes-dashboard-turn.ts) holds —
+  // with the owner's tools, model and approvals. Only the owner's own browser
+  // may name one; a role that is not installed is refused before anything is
+  // recorded or run.
+  let role: RoleHermesProfile | null = null;
+  let roleInstall = 0;
+  if (body.agent !== undefined && body.agent !== null && body.agent !== "") {
+    // Read, proven and held in one section of the role lock, so no install or
+    // uninstall falls between them; held until this turn ends (see POST), so
+    // none runs while it does: they answer 409 role_busy. A typed /new or
+    // /reset must name the install its tab was opened on.
+    const admitted = await admitRoleRequest(request, body.agent, body.install, () => typedResetCommand(message) !== null);
+    if ("refusal" in admitted) return admitted.refusal;
+    ({ role, install: roleInstall, release: roleTurn.release } = admitted);
   }
 
   // ── A member of staff on an organisation box (TASK-2444, TASK-2445) ──────
@@ -1376,8 +1581,14 @@ export async function POST(request: Request) {
     }
   }
 
-  const rawModel = staff ? "" : typeof body.model === "string" ? body.model.trim() : "";
-  const rawProvider = staff ? "" : typeof body.provider === "string" ? body.provider.trim() : "";
+  // Local-only mode (TASK-3993): every turn, staff's and a role's too, names the
+  // box's model, so a conversation opened on a cloud model is moved off it.
+  // Loaded only then: the module brings the box's whole local-model code along.
+  const localOnly = (await getStored("local_only_mode"))
+    ? await (await import("@/lib/hermes-local-only")).hermesLocalOnlyModel()
+    : null;
+  const rawModel = localOnly ?? (staff ? "" : typeof body.model === "string" ? body.model.trim() : "");
+  const rawProvider = localOnly ? HERMES_LOCAL_REASONING_PROVIDER : staff ? "" : typeof body.provider === "string" ? body.provider.trim() : "";
   let rawReasoning = typeof body.reasoning === "string" ? body.reasoning.trim() : "";
   const requestedSessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
   if (requestedSessionId && !SESSION_ID_RE.test(requestedSessionId)) {
@@ -1397,8 +1608,29 @@ export async function POST(request: Request) {
   // typed /new or /reset that names no file is answered below without a turn
   // of the model's (the words after it come back as a turn of their own,
   // which is counted then), so it is the one message never counted. One that
-  // names a file — even an empty entry — is a turn, and counts.
-  const resetOnly = !namesFile && typedResetCommand(message) !== null;
+  // names a file — even an empty entry — is a turn, and counts; so are words
+  // said in a call, which are never read as a command.
+  const resetOnly = !namesFile && body.callerSpeaks !== true && typedResetCommand(message) !== null;
+  // The same message again, under the id it was sent with: the page lost its
+  // connection and could not know whether the message arrived (TASK-3965). One
+  // that did is followed, or left to the transcript that holds it — never run,
+  // recorded or counted a second time. A typed reset of it is done already.
+  const turnId = typeof body.turnId === "string" && TURN_ID_RE.test(body.turnId) ? body.turnId : undefined;
+  if (turnId) {
+    claim.release = await claimTurn(sessionKey, turnId);
+    const running = hasLiveTurn(sessionKey, turnId);
+    if (running || wasTaken(sessionKey, resetOnly ? `reset:${turnId}` : turnId) || await transcriptHasTurn(turnId, sessionKey, resetOnly)) {
+      if (resetOnly) {
+        // With the session the conversation has been on since, if any: the page may still hold the one from before.
+        const { sessionId } = (await readTranscript(200, sessionKey)).findLast((record) => record.sessionId) ?? {};
+        return NextResponse.json({ text: FRESH_SESSION_NOTICE, harness: "hermes", freshSession: true, ...(sessionId ? { sessionId } : {}) } satisfies TurnPayload);
+      }
+      const followed = running && wantsStream(request)
+        ? liveTurnResponseFor(sessionKey, await listenerSession(request), turnId)
+        : null;
+      return followed ?? NextResponse.json({ text: "", harness: "hermes", alreadyTaken: true });
+    }
+  }
   if (!which.principal.isOwner && !resetOnly) {
     const verdict = admitChatRequest(which.principal.username, await readUserLimits());
     if (!verdict.ok) {
@@ -1410,7 +1642,14 @@ export async function POST(request: Request) {
   }
   // A Hermes session another person's chat opened is not resumed: the turn
   // starts a fresh one instead.
-  const rawSessionId = hermesSessionFor(which.principal, requestedSessionId);
+  let rawSessionId = hermesSessionFor(which.principal, requestedSessionId);
+  // Nor one a role's removed install left in its tab and transcript: the
+  // profile installed since never held it, and Hermes would refuse the turn. One
+  // noted under this install is its own, also while it is not stored: a slash
+  // command alone opens a session Hermes keeps in memory, with what it set there.
+  if (role && rawSessionId && roleSessionInstalls.get(rawSessionId) !== roleInstall && (await withHermesStateHome(role.home, () => hermesSessionStored(rawSessionId))) === false) {
+    rawSessionId = "";
+  }
 
   // Every value below reaches argv. No shell is involved (spawn takes an array)
   // but a value starting with "-" would still be parsed by hermes as a flag, so
@@ -1462,7 +1701,8 @@ export async function POST(request: Request) {
 
   // Canonical slug OR a user-defined provider the live dashboard reports.
   if (wantsProvider) {
-    const known = payload ? isAllowedProvider(payload, rawProvider) : isHermesCliProvider(rawProvider);
+    // The box's own pick needs no catalogue, which is empty while the switch restarts the dashboard.
+    const known = localOnly !== null || (payload ? isAllowedProvider(payload, rawProvider) : isHermesCliProvider(rawProvider));
     if (!known) {
       return NextResponse.json({ error: "Unknown provider" }, { status: 400 });
     }
@@ -1472,8 +1712,11 @@ export async function POST(request: Request) {
     // The provider this turn will ACTUALLY run on: the override when one is
     // given, otherwise config.yaml's model.provider — because that is exactly
     // what hermes falls back to. `current` comes from `hermes config get`, so
-    // it is accurate even when the model lists themselves are stale.
-    const effectiveProvider = wantsProvider ? rawProvider : payload.current.provider;
+    // it is accurate even when the model lists themselves are stale. An agent
+    // role's turn falls back to ITS profile's config.yaml (TASK-3711), a copy
+    // of the owner's taken at install that the main model can since have left.
+    const current = role ? await profileModelPair(role.home) : payload.current;
+    const effectiveProvider = wantsProvider ? rawProvider : current.provider;
     // Which runtime hosts the on-device model, when that is what this turn runs
     // on. It decides WHICH pair the two-state switch has: llama.cpp's off is
     // `minimal`, Ollama's is `none`, and Ollama answers `minimal` with HTTP 400
@@ -1535,7 +1778,7 @@ export async function POST(request: Request) {
       !staff
       && effectiveProvider === HERMES_LOCAL_REASONING_PROVIDER
       && slimLocalProfileEnabled()
-      && isSmallLocalModel({ modelId: rawModel || payload.current.model })
+      && isSmallLocalModel({ modelId: rawModel || current.model })
     ) {
       // `-t` bypasses the platform selection `hermes tools disable` wrote, so
       // an operator's CLAWBOX_SMALL_MODEL_TOOLSETS naming computer_use must not
@@ -1571,8 +1814,8 @@ export async function POST(request: Request) {
     if (
       wantsProvider
       && !rawModel
-      && payload.current.provider
-      && payload.current.provider !== rawProvider
+      && current.provider
+      && current.provider !== rawProvider
     ) {
       return NextResponse.json(
         { error: `No model is available for provider "${rawProvider}"` },
@@ -1603,7 +1846,9 @@ export async function POST(request: Request) {
   // is read off one below either.
   const carriesFile = (Array.isArray(body.imagePaths) && body.imagePaths.length > 0)
     || (Array.isArray(body.documentPaths) && body.documentPaths.length > 0);
-  const fresh = carriesFile ? null : typedResetCommand(message);
+  // Nor is one read off words said in a call: nobody typed them, and a clear
+  // would end the call they were said in.
+  const fresh = carriesFile || body.callerSpeaks === true ? null : typedResetCommand(message);
   // Read before the turn opens: nothing between the hand-off and the stream
   // may be left to fail with a turn already running (see `listenerSession`).
   const listening = await listenerSession(request);
@@ -1615,15 +1860,18 @@ export async function POST(request: Request) {
     }
     await stopLiveTurns(sessionKey);
     try {
-      await clearTranscript(sessionKey);
+      await clearTranscript(sessionKey, { keepResets: true });
     } catch (err) {
       return NextResponse.json(
         { error: err instanceof Error ? err.message : "Could not start a new session" },
         { status: 500 },
       );
     }
+    // The words after the command come as a turn of their own, under the same id.
+    if (turnId) noteTaken(sessionKey, `reset:${turnId}`);
+    if (turnId) await noteTranscriptReset(turnId, sessionKey);
     if (!fresh.tail) {
-      await appendTranscript({ role: "user", text: message, timestamp: Date.now() }, sessionKey);
+      await appendTranscript({ role: "user", text: message, timestamp: Date.now(), ...(turnId ? { turnId } : {}) }, sessionKey);
       await appendTranscript({ role: "assistant", text: FRESH_SESSION_NOTICE, timestamp: Date.now() }, sessionKey);
     }
     return NextResponse.json({ text: FRESH_SESSION_NOTICE, harness: "hermes", freshSession: true } satisfies TurnPayload);
@@ -1704,6 +1952,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "message is required" }, { status: 400 });
   }
 
+  const spokenNote = body.callerSpeaks === true ? spokenTurnNote(typeof body.rangAbout === "string" ? body.rangAbout.slice(0, RING_REASON_MAX) : undefined) : "";
   const promptWithImages = [
     documentLines,
     extraImages.length ? `${safeMessage}\n\n${extraImages.join("\n")}` : safeMessage,
@@ -1718,24 +1967,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Authentication required" }, { status: 401, headers: sessionExpiredHeaders() });
   }
 
-  // ── The transcript ──────────────────────────────────────────────────────
-  //
-  // The QUESTION is recorded before the child is spawned, so a turn whose
-  // process dies mid-run leaves a question with no answer — visibly incomplete
-  // — rather than vanishing or, worse, leaving an answer to nothing. It is also
-  // why this is written here and not in the browser: a customer who closes the
-  // tab on a 600-second turn still gets the exchange back on their next visit.
-  const shownText = typeof body.displayText === "string" && body.displayText.trim()
-    ? body.displayText.trim()
-    : message;
-  await appendTranscript({
-    role: "user",
-    // A document is shown as the composer labels it (`📎 name`), the way the
-    // OpenClaw history relabels its `[Attached file: …]` lines.
-    text: [...documentPaths.map((p) => `📎 ${path.basename(p)}`), shownText].join("\n"),
-    timestamp: Date.now(),
-    ...(imagePaths.length ? { media: imagePaths.map((p) => mediaUrl(p)) } : {}),
-  }, sessionKey);
+  // Said in a call placed before the conversation was cleared or deleted, here
+  // or on another device: it must neither land in the fresh one nor bring the
+  // deleted one back. Nothing may be awaited between this and `beginLiveTurn`: a
+  // clear counts first and then stops what is registered (`clearTranscript`).
+  if (typeof body.clears === "number" && body.clears !== transcriptClears(sessionKey)) {
+    return NextResponse.json({ error: "This conversation was cleared.", code: "conversation_cleared" }, { status: 409 });
+  }
 
   // ── The turn belongs to the box, not to this request ────────────────────
   //
@@ -1750,10 +1988,41 @@ export async function POST(request: Request) {
   // Ended on every way out of this handler but the streamed one, whose turn
   // ends itself when it settles: a live turn that never ended would leave every
   // later page load waiting on an answer that is not coming.
-  const turnId = typeof body.turnId === "string" && TURN_ID_RE.test(body.turnId) ? body.turnId : undefined;
-  const live = beginLiveTurn(sessionKey, { turnId });
+  const live = beginLiveTurn(sessionKey, { turnId, callerSpeaks: body.callerSpeaks === true });
+  if (turnId) noteTaken(sessionKey, turnId);
+  claim.release();
+  // An agent role's hold is the live turn's from here: given back when the turn
+  // ends, which for a streamed or settled turn is after this handler returns.
+  if (role) {
+    roleTurn.byLiveTurn = true;
+    live.attach((frame) => {
+      if (frame === null) roleTurn.release();
+    });
+  }
   let handedOff = false;
   try {
+    // ── The transcript ──────────────────────────────────────────────────────
+    //
+    // The QUESTION is recorded before the child is spawned, so a turn whose
+    // process dies mid-run leaves a question with no answer — visibly incomplete
+    // — rather than vanishing or, worse, leaving an answer to nothing. It is also
+    // why this is written here and not in the browser: a customer who closes the
+    // tab on a 600-second turn still gets the exchange back on their next visit.
+    const shownText = typeof body.displayText === "string" && body.displayText.trim()
+      ? body.displayText.trim()
+      : message;
+    await appendTranscript({
+      role: "user",
+      // A document is shown as the composer labels it (`📎 name`), the way the
+      // OpenClaw history relabels its `[Attached file: …]` lines; a sound file
+      // is played (`audio`).
+      text: [...documentPaths.filter((p) => !isAudioMedia(p)).map((p) => `📎 ${path.basename(p)}`), shownText].join("\n"),
+      timestamp: Date.now(),
+      ...(turnId ? { turnId } : {}),
+      ...(imagePaths.length ? { media: imagePaths.map((p) => mediaUrl(p)) } : {}),
+      ...(documentPaths.some(isAudioMedia) ? { audio: ownAudio(documentPaths) } : {}),
+    }, sessionKey);
+
     // ── A slash command ─────────────────────────────────────────────────────
     //
     // `/status` is not a prompt. Down the ordinary paths — `prompt.submit`, or
@@ -1789,13 +2058,18 @@ export async function POST(request: Request) {
     if (slashCommand) {
       const ran = await runHermesSlashCommand({
         command: message.trim(),
-        ...(staff ? { profile: staff.profile } : {}),
+        ...(staff ? { profile: staff.profile } : role ? { profile: role.profile } : {}),
         ...(rawSessionId ? { sessionId: rawSessionId } : {}),
         ...(rawModel ? { model: rawModel } : {}),
         ...(wantsProvider ? { provider: rawProvider } : {}),
         signal: live.signal,
       });
       if (ran) {
+        // A command ClawBox stopped waiting for may still be running in the
+        // role's profile: its install stays held a while after this turn ends
+        // (TASK-3711), so an Update or Uninstall does not take the profile
+        // apart under it.
+        if (role && ran.stillRunning) roleTurn.release = releaseAfterTimedOutCommand(roleTurn.release);
         // A command that changed THIS CONVERSATION's model is a change this
         // surface cannot keep, and the owner is told so rather than left to find
         // out: the next ordinary turn re-points a resumed session at the model
@@ -1817,6 +2091,8 @@ export async function POST(request: Request) {
         // would be the same false success one reload later.
         const text = withSessionModelNote(ran, rawModel);
         noteHermesSession(ran.sessionId, sessionKey);
+        if (/^\/model\s/i.test(message.trim())) forgetFallbackPick(ran.sessionId);
+        if (role && ran.sessionId) noteRoleSession(ran.sessionId, roleInstall);
         await appendTranscript(
           { role: "assistant", text, timestamp: Date.now(), ...(ran.sessionId ? { sessionId: ran.sessionId } : {}) },
           sessionKey,
@@ -1896,12 +2172,15 @@ export async function POST(request: Request) {
       try {
         return await openDashboardTurn({
           text: promptWithImages,
+          ...(spokenNote ? { note: spokenNote } : {}),
           ...(rawModel ? { model: rawModel } : {}),
           ...(wantsProvider ? { provider: rawProvider } : {}),
           ...(reportedUserDefined === undefined ? {} : { providerIsUserDefined: reportedUserDefined }),
+          // Only lent: the conversation has its own model again once the mode is off.
+          ...(localOnly ? { modelForThisTurnOnly: true } : {}),
           ...(rawReasoning ? { reasoning: rawReasoning } : {}),
           ...(rawSessionId ? { sessionId: rawSessionId } : {}),
-          ...(staff ? { profile: staff.profile, cwd: staff.folder, denyApprovals: true } : {}),
+          ...(staff ? { profile: staff.profile, cwd: staff.folder, denyApprovals: true } : role ? { profile: role.profile } : {}),
           signal: live.signal,
           onOpenFailure: (failure) => {
             lastOpen.failure = failure;
@@ -1927,10 +2206,10 @@ export async function POST(request: Request) {
           + `its own model ${turn.model || "(unnamed)"} answers`);
       }
       // A member's session, record and billing rows are in their own
-      // profile's state.db: every read the turn makes opens that one.
-      return withHermesStateHome(staff?.home, () => (streamed
-        ? streamTurn(turn, rawSessionId, sessionKey, wantsProvider, live, listening)
-        : settledTurnResponse(turn, rawSessionId, sessionKey, wantsProvider, live, listening)));
+      // profile's state.db (a role's in the role's): every read the turn makes opens that one.
+      return withHermesStateHome(staff?.home ?? role?.home, () => (streamed
+        ? streamTurn(turn, rawSessionId, sessionKey, wantsProvider, live, listening, role?.home)
+        : settledTurnResponse(turn, rawSessionId, sessionKey, wantsProvider, live, listening, role?.home)));
     };
     // ── The one retry ───────────────────────────────────────────────────────
     //
@@ -1975,11 +2254,12 @@ export async function POST(request: Request) {
 
     // The CLI's argv is built here, beside its one use, rather than before the
     // dashboard is tried: only the fallback reads it.
-    const args = ["chat", "-q", promptWithImages, "-Q"];
+    const args = ["chat", "-q", spokenNote ? `${spokenNote}\n\n${promptWithImages}` : promptWithImages, "-Q"];
     // A member of staff's turn runs on their own profile here too: the CLI's
     // global `--profile`, ahead of the subcommand, where Hermes reads it before
     // anything else (hermes_cli/main.py).
     if (staff) args.unshift(`--profile=${staff.profile}`);
+    else if (role) args.unshift(`--profile=${role.profile}`);
     if (firstImage) args.push("--image", firstImage);
     // The creation flags below go on a NEW conversation only. From Hermes v0.22.4
     // `hermes chat` runs through the gateway, and a resume keeps the session's
@@ -2022,6 +2302,7 @@ export async function POST(request: Request) {
       creating ? rawModel : "",
       creating && wantsProvider ? rawProvider : "",
       !creating,
+      role?.home,
     );
 
     try {
@@ -2041,7 +2322,7 @@ export async function POST(request: Request) {
       // config.yaml's pairing, which is the same read the validation above makes
       // when it has a reason to: recorded too, because a blank under a reply the
       // box knows the model of is a false unknown, not modesty.
-      const answered = await withHermesStateHome(staff?.home, () => settleTurn(threaded, sessionKey, text, "", cliServed, live.startedAt));
+      const answered = await withHermesStateHome(staff?.home ?? role?.home, () => settleTurn(threaded, sessionKey, text, "", cliServed, live, role?.home));
       live.emit("done", answered);
       // The one-shot answer is held to the same rule as the stream: a session
       // that ran out while the CLI was answering is signed out rather than
@@ -2054,12 +2335,13 @@ export async function POST(request: Request) {
       const stopped = async () => {
         // The owner hit Stop; the child was already killed. The CLI answers
         // whole, so there is no fragment to keep — only the marker, so the
-        // question does not read as a reply that got lost.
+        // question does not read as a reply that got lost. Awaited by its
+        // callers: the turn may only end, below, once this is written.
         await recordStoppedTurn(sessionKey, "");
         live.emit("stopped", {});
         return new NextResponse(null, { status: 499 });
       };
-      if (err instanceof DOMException && err.name === "AbortError") return stopped();
+      if (err instanceof DOMException && err.name === "AbortError") return await stopped();
       // ── The CLI was refused this conversation: the retry, if it is unspent ──
       //
       // The first message after Hermes restarts (TASK-2152): the dashboard
@@ -2072,21 +2354,22 @@ export async function POST(request: Request) {
       if (refused && dashboardCarries && !reopened) {
         const turn = await retryOnDashboard("the CLI was refused this conversation (it belongs to the dashboard)");
         if (turn) return serve(turn);
-        if (live.signal.aborted) return stopped();
+        if (live.signal.aborted) return await stopped();
       }
       if (refused) console.log("[hermes chat] the turn fails: nothing left that may continue this conversation");
       // A TEXT turn is never told it was a picture: the picture sentence is for
       // the one turn the dashboard cannot carry, a turn with a picture on it.
       const detail = refused
         ? dashboardCarries ? SESSION_REFUSED_MESSAGE : SESSION_REFUSED_PICTURE_MESSAGE
-        : withoutErrorPrefix(err instanceof Error ? err.message : "") || "Hermes chat failed";
+        : (err instanceof HermesExitError ? await trialAiCapDetail(err.output) : null)
+          ?? (withoutErrorPrefix(err instanceof Error ? err.message : "") || "Hermes chat failed");
       // A failure is recorded too. Without this a refresh shows a question with
       // nothing under it and no hint that the box tried and failed — the same
       // screen a still-running turn produces, which is the worse of the two to
       // be wrong about.
       await appendTranscript({
         role: "system",
-        text: `Error: ${detail}`,
+        text: await failureRowText(detail),
         timestamp: Date.now(),
         variant: "error",
       }, sessionKey);

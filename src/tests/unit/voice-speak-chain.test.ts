@@ -88,6 +88,21 @@ describe("the speech queue", () => {
     expect((await sixth).status).toBe(200);
   });
 
+  it("does not speak for a caller who hung up while waiting, and finishes the one being spoken", async () => {
+    const first = gate();
+    const gone = new AbortController();
+    const speaking = withSpeechQueue(first.work, gone.signal);
+    const work = vi.fn(async () => new Response("late"));
+    const waiting = withSpeechQueue(work, gone.signal);
+    await Promise.resolve();
+    gone.abort();
+    first.open();
+    expect((await speaking).status).toBe(200);
+    expect((await (await waiting).json()).code).toBe("stopped");
+    expect(work).not.toHaveBeenCalled();
+    expect((await withSpeechQueue(async () => new Response("next"))).status).toBe(200);
+  });
+
   it("refuses an audition while anything is admitted", async () => {
     const g = gate();
     const reply = withSpeechQueue(g.work);

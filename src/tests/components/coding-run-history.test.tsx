@@ -66,9 +66,9 @@ describe("CodingRunHistoryCard", () => {
     const select = screen.getByTestId("coding-agent-history-mode") as HTMLSelectElement;
     expect(select.value).toBe("standard");
     // Two modes: Extended and Archive went in SCA2 C1.
-    expect(Array.from(select.options).map((o) => o.textContent)).toEqual(["Standard", "Keep everything"]);
-    expect(screen.getByTestId("coding-agent-history-mode-hint").textContent).toContain("The newest 30 runs");
-    await waitFor(() => expect(screen.getByTestId("coding-agent-history-usage").textContent).toContain("Run history uses 5.0 MB on this box."));
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual(["The newest ones", "All of them"]);
+    expect(screen.getByTestId("coding-agent-history-mode-hint").textContent).toContain("The newest 30, with what they made");
+    await waitFor(() => expect(screen.getByTestId("coding-agent-history-usage").textContent).toContain("It takes 5.0 MB on this box."));
     expect(screen.getByTestId("coding-agent-history-usage").textContent).toContain("20.0 GB free");
     expect(screen.queryByTestId("coding-agent-history-limit")).toBeNull();
     expect(screen.queryByTestId("coding-agent-history-low-disk")).toBeNull();
@@ -88,8 +88,8 @@ describe("CodingRunHistoryCard", () => {
     stubFetch(() => json(summary({ mode: "standard", counts: { live: 30, older: 120 } })));
     const onSave = vi.fn(async () => ({}));
     render(<CodingRunHistoryCard mode="standard" liveKept={30} saving={false} onSave={onSave} error={null} />);
-    await waitFor(() => expect(screen.getByTestId("coding-agent-history-pending").textContent).toBe(
-      "120 older runs are past this setting and will be deleted when the next run starts. Switch back to keep them.",
+    await waitFor(() => expect(screen.getByTestId("coding-agent-history-pending")).toHaveTextContent(
+      "120 older ones will be deleted when the next task starts. Choose “All of them” to keep them.",
     ));
     expect(screen.getByTestId("coding-agent-history-usage").textContent).toContain("30 in the list · 120 older");
     expect(onSave).not.toHaveBeenCalled();
@@ -117,7 +117,8 @@ describe("CodingRunHistoryCard", () => {
     await waitFor(() => expect(screen.getByTestId("coding-agent-history-transcripts").textContent).toContain("Claude Code keeps its transcripts (~/.claude-ds/settings.json)."));
     expect(screen.getByTestId("coding-agent-history-transcripts").textContent).toContain("~/.claude/settings.json is not a settings file the box can read");
     const alert = screen.getByTestId("coding-agent-history-low-disk");
-    expect(alert.getAttribute("role")).toBe("alert");
+    // It stands on the page from the start: said, and not shouted over what is being read.
+    expect(alert.getAttribute("role")).toBe("status");
     expect(alert.textContent).toContain("Less than 2.0 GB is free on this box.");
   });
 

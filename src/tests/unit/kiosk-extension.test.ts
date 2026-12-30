@@ -112,6 +112,9 @@ const RELEASES: readonly { version: string; files: string }[] = [
   { version: "1.7.1", files: "f74920a9b3c8761a3e215e4a6741905dbb6c732c2ee77f4066beb82de1da27ca" },
   // A linked box's page is laid out by this kiosk's monitors (second experiment): the worker hands it the geometry, the kiosk's desktop reads it.
   { version: "1.8.0", files: "03b81586d20de9309f725bed41173c8d5b2fb1bfac2ace25ab877e437cc969dd" },
+  // The empty switcher names the page by its new place in Settings.
+  { version: "1.8.1", files: "0a2f0291f8d96158977bd682685741beb34ffefb5b2e5fee252a158561efed34" },
+  { version: "1.8.2", files: "6008f5b61b3bc2497c659381dffc79b5452858b587b7bcb3b9a9981c02f501e9" },
 ];
 
 /**
@@ -418,7 +421,7 @@ describe("kiosk extension", () => {
     expect(shelfBar).toContain("background: isMobile ? PHONE_BAR_FILL : SHELF_FILL,");
     const tint = /const SHELF_FILL = "(rgba\([^)]*\))";/.exec(shelf)?.[1];
     const hairline = /borderTop: "([^"]*)"/.exec(shelfBar!)?.[1];
-    expect(tint).toBe("rgba(17, 24, 39, 0.8)");
+    expect(tint).toBe("rgba(10, 14, 18, 0.8)");
     expect(hairline).toBe("1px solid rgba(255, 255, 255, 0.1)");
     const desktopRule = /\.bar\.desktop \{ background:[^}]*\}/.exec(bar)?.[0];
     expect(desktopRule).toBe(`.bar.desktop { background: ${tint};\n      border-bottom: ${hairline}; }`);
@@ -468,9 +471,6 @@ describe("kiosk extension", () => {
     // The extension cannot import globals.css; the values are copied. Keep
     // them equal to the desktop's.
     for (const [name, value] of [
-      ["--ground", "#0a0f1a"],
-      ["--bg-surface", "#172030"],
-      ["--bg-elevated", "#1e2939"],
       ["--coral-bright", "#f97316"],
       ["--coral-mid", "#ea580c"],
       ["--cyan-bright", "#00e5cc"],
@@ -481,6 +481,13 @@ describe("kiosk extension", () => {
       expect(tokens, `${name} in globals.css`).toContain(`${name}: ${value};`);
       expect(bar, `${name} in bar.js`).toContain(`${name}: ${value};`);
       expect(read("newtab.css"), `${name} in newtab.css`).toContain(`${name}: ${value};`);
+    }
+    // The surfaces are the dark theme's (desk/colours.css).
+    const surfaces = fs.readFileSync(nodePath.resolve(__dirname, "../../components/desk/colours.css"), "utf-8");
+    for (const [name, own] of [["--dark-ground", "--ground"], ["--dark-raised", "--bg-surface"], ["--dark-raised-2", "--bg-elevated"]]) {
+      const value = new RegExp(`${name}: (#[0-9a-f]{6});`).exec(surfaces)![1];
+      expect(bar, `${own} in bar.js`).toContain(`${own}: ${value};`);
+      expect(read("newtab.css"), `${own} in newtab.css`).toContain(`${own}: ${value};`);
     }
     expect(bar).toContain("background: var(--ground); border-bottom: 1px solid var(--border-subtle);");
     expect(bar).toMatch(/font: 500 13px\/1 "Satoshi", system-ui/);

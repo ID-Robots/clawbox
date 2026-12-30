@@ -2,12 +2,13 @@
 
 import { memo, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, ReactNode } from "react";
 import { useT } from "@/lib/i18n";
-import { WINDOW_CHROME, WindowChromeContext, type WindowChrome, type WindowTone } from "@/lib/window-chrome";
+import { WindowChromeContext, chromeFor, type WindowChrome, type WindowTone } from "@/lib/window-chrome";
 import { createPortal } from "react-dom";
 import * as kv from "@/lib/client-kv";
 import SnapPreviewOverlay from "@/components/SnapPreviewOverlay";
 import {
   DESKTOP_GAP,
+  edgeGap,
   MIN_WINDOW_HEIGHT,
   MIN_WINDOW_WIDTH,
   clampWindowPosition,
@@ -27,6 +28,7 @@ import { useKioskBarInset } from "@/lib/kiosk-bar-inset";
 import { useTrialBannerInset } from "@/lib/trial-banner";
 import { followLayout, mainScreen, rejoinLayout, screenAt, screenIdOf } from "@/lib/desktop-screens";
 import { useDeskScreens } from "@/lib/use-desk-screens";
+import DeskGlyph from "@/components/DeskGlyph";
 
 /** Flat fallback for the CSS `calc()` that maximizes a window. */
 const SHELF_HEIGHT = 56;
@@ -51,8 +53,12 @@ interface ChromeWindowProps {
   rightInset?: number;
   /** The strip a chat docked to the LEFT takes, as `rightInset` is the right-hand one's. */
   leftInset?: number;
+  /** Keeps the window centred in the free desktop, at the size it opened with, until the owner moves or resizes it (PopoutWindow). */
+  centred?: boolean;
   /** Bumped by the desktop when something asks for this window maximized; each new value maximizes. */
   maximizeSignal?: number;
+  /** Where the assistant asked for this window (TASK-4062); each new `n` is done once. */
+  ask?: WindowAsk;
   /**
    * How a restored window stood when it was saved (TASK-1306): maximized, or
    * snapped to a zone (laid out again for THIS desktop), and the rect either
@@ -72,6 +78,17 @@ interface ChromeWindowProps {
 }
 
 export interface WindowRect { x: number; y: number; width: number; height: number }
+
+/** A window put somewhere from outside, ending as the mouse would leave it. */
+export interface WindowAsk {
+  n: number;
+  /** Maximized, set free again, snapped to a zone, or free at a rect. */
+  to: "maximized" | "restored" | Exclude<SnapZone, null> | WindowRect;
+  /** A point on the monitor meant; without one, the monitor the window is on. */
+  at?: { x: number; y: number };
+  /** The size was asked for, not only what an arrangement came to: remembered for the app, as one dragged is. */
+  sized?: boolean;
+}
 
 export interface WindowMode {
   maximized: boolean;
@@ -94,18 +111,22 @@ function getInitialPosition(width: number, height: number, rInset = 0, lInset = 
   if (typeof window === "undefined") return { x: 100, y: 50 };
   // Centred on the MAIN monitor's work area — the viewport with one screen:
   // the strip between the kiosk bar (0 without one) and the shelf.
-  const area = workArea(mainScreen(), rInset, lInset);
+  const screen = mainScreen();
+  const area = workArea(screen, rInset, lInset);
   const maxWidth = area.width;
   const top = area.y;
   const maxHeight = area.height;
   const centredX = Math.max(20, (maxWidth - width) / 2);
+  // Beside a docked chat the 20px floor alone could still put the right end
+  // of a strip-wide window — where its controls live — under the panel, so
+  // the window ends DESKTOP_GAP before the chat's edge, the margin the
+  // desktop's floating surfaces keep from each other.
+  const x = area.x + (rInset > 0 || lInset > 0 ? Math.min(centredX, Math.max(DESKTOP_GAP, maxWidth - DESKTOP_GAP - width)) : centredX);
   return {
-    // Beside a docked chat the 20px floor alone could still put the right end
-    // of a strip-wide window — where its controls live — under the panel, so
-    // the window ends DESKTOP_GAP before the chat's edge, the margin the
-    // desktop's floating surfaces keep from each other.
-    x: devicePx(area.x + (rInset > 0 || lInset > 0 ? Math.min(centredX, Math.max(DESKTOP_GAP, maxWidth - DESKTOP_GAP - width)) : centredX)),
-    y: devicePx(top + Math.max(20, (maxHeight - height) / 2)),
+    // Never past the screen: a window as wide as the free part, or wider than
+    // what a very wide chat leaves, gives up its margin first.
+    x: devicePx(Math.max(screen.x, Math.min(x, screen.x + screen.width - width))),
+    y: devicePx(top + Math.min(Math.max(20, (maxHeight - height) / 2), Math.max(0, maxHeight - height))),
   };
 }
 
@@ -141,7 +162,9 @@ function ChromeWindow({
   minimized = false,
   rightInset = 0,
   leftInset = 0,
+  centred = false,
   maximizeSignal,
+  ask,
   initialMaximized = false,
   initialSnapped = null,
   initialRestore,
@@ -192,7 +215,7 @@ function ChromeWindow({
   const [actionsEl, setActionsEl] = useState<HTMLDivElement | null>(null);
   const [tone, setTone] = useState<WindowTone>("dark");
   const chrome = useMemo<WindowChrome>(() => ({ actions: actionsEl, active: isActive, tone, setTone }), [actionsEl, isActive, tone]);
-  const palette = WINDOW_CHROME[tone];
+  const palette = chromeFor(tone);
   const windowRef = useRef<HTMLDivElement>(null);
   // `moved`: the window has left the place the press found it — the moment it
   // takes a compositor layer of its own (see handleMove).
@@ -230,6 +253,10 @@ function ChromeWindow({
   const prevMinimizedRef = useRef(minimized);
   const rightInsetRef = useRef(rightInset);
   const leftInsetRef = useRef(leftInset);
+  // The size a `centred` window opened with, fitted again each time the free
+  // desktop changes; null from the owner's first move or resize of it on.
+  const [openedWith] = useState(() => (centred ? initialSize || getSavedSize(appId, defaultWidth, defaultHeight) : null));
+  const centredSizeRef = useRef(openedWith);
   // Read through refs by the pointer listeners, so a desktop that hands a
   // fresh callback on every render does not tear down and re-add the four
   // window listeners each time (they are installed once per window).
@@ -453,6 +480,9 @@ function ChromeWindow({
           newY = Math.max(devicePx(desktopTop(), true), r.startPosY + dh);
         }
 
+        // Like a drag: a press or a shake that moved no edge leaves it centred.
+        if (newW !== r.startW || newH !== r.startH || newX !== r.startPosX || newY !== r.startPosY) centredSizeRef.current = null;
+
         // Direct DOM update — no React re-render during resize
         if (el) {
           el.style.left = newX + "px";
@@ -507,6 +537,7 @@ function ChromeWindow({
       if (el && (drag.moved || offsetX !== 0 || offsetY !== 0)) {
         if (!drag.moved) {
           drag.moved = true;
+          centredSizeRef.current = null;
           el.style.willChange = "transform";
         }
         el.style.translate = `${offsetX}px ${offsetY}px`;
@@ -719,6 +750,51 @@ function ChromeWindow({
     const timer = setTimeout(() => { savedSnapAnchorRef.current = null; }, SAVED_SNAP_ANCHOR_MS);
     return () => clearTimeout(timer);
   }, []);
+  // Put somewhere by the assistant (`ask`), through the same rects, state and
+  // report a drag, a snap or the title bar's own buttons end in.
+  const lastAsk = useRef(0);
+  useEffect(() => {
+    if (!ask || ask.n === lastAsk.current) return;
+    lastAsk.current = ask.n;
+    const here = { ...currentPosRef.current, ...currentSizeRef.current };
+    let free = maximized || snapped ? prevSizeRef.current : here;
+    const onAsked = (r: WindowRect) => !ask.at || screenAt(ask.at.x, ask.at.y).id === screenAt(anchorOf(r).x, anchorOf(r).y).id;
+    // Filling a part of another monitor, it goes back to its own size there.
+    if (ask.at && !onAsked(free)) free = { ...free, ...clampWindowPosition({ ...free, x: ask.at.x - free.width / 2, y: ask.at.y - free.height / 2 }) };
+    let next: WindowRect = here;
+    let zone: SnapZone = null;
+    if (ask.to === "restored") {
+      next = free;
+    } else if (ask.to === "maximized") {
+      // A maximized window fills the monitor its own rect is on.
+      if (!onAsked(here)) next = free;
+    } else if (typeof ask.to === "string") {
+      const rect = getSnapRect(ask.to, rightInset, ask.at ?? anchorOf(here), leftInset);
+      if (!rect) return;
+      zone = ask.to;
+      next = rect;
+    } else {
+      const fitted = fitPlacedWindow(ask.to);
+      next = { ...fitted, ...clampWindowPosition({ ...ask.to, ...fitted }) };
+      if (ask.sized && appId && (fitted.width !== free.width || fitted.height !== free.height)) kv.setJSON(`clawbox-winsize-${appId}`, fitted);
+    }
+    const full = ask.to === "maximized";
+    if (full || zone) prevSizeRef.current = free;
+    savedSnapAnchorRef.current = null;
+    currentPosRef.current = { x: next.x, y: next.y };
+    currentSizeRef.current = { width: next.width, height: next.height };
+    // A request from outside is external state the window synchronises to.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setPosition(currentPosRef.current);
+    setSize(currentSizeRef.current);
+    setSnapped(zone);
+    setMaximized(full);
+    // A change of mode reports itself (the effect on `maximized` and `snapped`).
+    if (full === maximized && zone === snapped) {
+      reportedRef.current = next;
+      onModeChangeRef.current?.({ maximized: full, snapped: zone, restore: full || zone ? { ...prevSizeRef.current } : null, geometry: next });
+    }
+  }, [ask, maximized, snapped, rightInset, leftInset, appId]);
   useEffect(() => {
     const prev = prevScreensRef.current;
     prevScreensRef.current = deskScreens;
@@ -752,6 +828,13 @@ function ChromeWindow({
         // The desktop's shape is external state this window synchronises to.
         setPosition((p) => (p.x === rect.x && p.y === rect.y ? p : { x: rect.x, y: rect.y }));
         setSize((s) => (s.width === rect.width && s.height === rect.height ? s : { width: rect.width, height: rect.height }));
+        return;
+      }
+      if (centredSizeRef.current) {
+        const fitted = fitWindowSize(centredSizeRef.current, rightInset, undefined, leftInset);
+        const at = getInitialPosition(fitted.width, fitted.height, rightInset, leftInset);
+        setSize((s) => (s.width === fitted.width && s.height === fitted.height ? s : fitted));
+        setPosition((p) => (p.x === at.x && p.y === at.y ? p : at));
         return;
       }
       // FIT, then place. `clampWindowPosition` keeps whatever dimensions it is
@@ -816,27 +899,26 @@ function ChromeWindow({
 
   if (minimized && !restoring) return null;
 
-  // Maximized: edge to edge, flush with the screen and the shelf, square
-  // corners — exactly what a snapped window is (the owner's ask, 2026-09-30:
-  // no small paddings around the windows; it used to keep DESKTOP_GAP on every
-  // side, with its corners). Beside a docked chat it ends where `rightInset`
-  // ends, the chat's left edge, so the one margin left on screen is the chat's
-  // own, on the chat's side of that line. On the laptop's kiosk it starts
+  // Maximized: `edgeGap` from the screen and the shelf, square corners — exactly
+  // what a snapped window is. Beside a docked chat it ends where `rightInset`
+  // ends, the chat's left edge, with nothing between. On the laptop's kiosk it starts
   // under the kiosk bar while that bar is up (`barInset`, 0 everywhere else).
   //
   // Over a row of monitors (`deskScreens`) it fills the monitor its free rect
   // is on — the main one stops above the shelf and short of a docked chat,
   // another is filled whole.
   const maxRect = maximized && deskScreens ? maximizedRect(rightInset, anchorOf({ ...position, ...size }), leftInset) : null;
+  const gap = edgeGap();
+  const maxLeft = leftInset || gap, maxRight = rightInset || gap;
   const windowStyle = maxRect
     ? { left: maxRect.x, top: maxRect.y, width: maxRect.width, height: maxRect.height }
     : maximized
     ? {
       // Beside a chat docked to the left it starts at the chat's right edge.
-      left: leftInset,
-      top: barInset,
-      width: rightInset + leftInset > 0 ? `calc(100% - ${rightInset + leftInset}px)` : "100%",
-      height: `calc(100vh - ${SHELF_HEIGHT + barInset}px - env(safe-area-inset-bottom, 0px))`,
+      left: maxLeft,
+      top: barInset + gap,
+      width: `calc(100% - ${maxLeft + maxRight}px)`,
+      height: `calc(100vh - ${SHELF_HEIGHT + barInset + gap * 2}px - env(safe-area-inset-bottom, 0px))`,
     }
       : { left: position.x, top: position.y, width: size.width, height: size.height };
   // A flush window has no corners to round: snapped to an edge, or maximized.
@@ -846,6 +928,7 @@ function ChromeWindow({
     <div
       ref={windowRef}
       data-testid={appId ? `chrome-window-${appId}` : undefined}
+      data-desk-part="window"
       data-window-id={windowId}
       data-active={isActive ? "true" : "false"}
       data-maximized={maximized ? "true" : undefined}
@@ -873,6 +956,7 @@ function ChromeWindow({
     >
       {/* Title bar — ChromeOS style */}
       <div
+        data-desk-part="titlebar"
         className="flex items-center h-9 px-2 cursor-default select-none shrink-0"
         style={{
           background: isActive ? palette.titleBar : palette.titleBarInactive,
@@ -904,7 +988,7 @@ function ChromeWindow({
               title={t("window.minimize")}
               aria-label={t("window.minimize")}
             >
-              <span className={`material-symbols-rounded ${palette.controlClass}`} style={{ fontSize: 16 }}>minimize</span>
+              <DeskGlyph><span className={`material-symbols-rounded ${palette.controlClass}`} style={{ fontSize: 16 }}>minimize</span></DeskGlyph>
             </button>
           )}
 
@@ -915,7 +999,7 @@ function ChromeWindow({
             title={maximized ? t("window.restore") : t("window.maximize")}
             aria-label={maximized ? t("window.restore") : t("window.maximize")}
           >
-            <span className={`material-symbols-rounded ${palette.controlClass}`} style={{ fontSize: 16 }}>{maximized ? "filter_none" : "crop_square"}</span>
+            <DeskGlyph><span className={`material-symbols-rounded ${palette.controlClass}`} style={{ fontSize: 16 }}>{maximized ? "filter_none" : "crop_square"}</span></DeskGlyph>
           </button>
 
           {/* Close */}
@@ -925,7 +1009,7 @@ function ChromeWindow({
             title={t("window.close")}
             aria-label={t("window.close")}
           >
-            <span className={`material-symbols-rounded ${palette.controlClass} group-hover:text-white`} style={{ fontSize: 16 }}>close</span>
+            <DeskGlyph><span className={`material-symbols-rounded ${palette.controlClass} group-hover:text-white`} style={{ fontSize: 16 }}>close</span></DeskGlyph>
           </button>
         </div>
       </div>

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { useT } from "@/lib/i18n";
+import { Note, Pad, Row, Section, Status, Switch } from "./kit";
 
 // The route's shape, declared here rather than imported, like OpenClawSharingCard:
 // a client component stays a fetch away from the server graph behind it.
@@ -76,42 +77,14 @@ export default function OrgModeCard({ onChange }: { onChange?: (orgMode: boolean
   if (!status || !status.canChange) return null;
 
   return (
-    <div className="rounded-xl border border-white/10 p-4" data-testid="org-mode">
-      <div className="flex items-start gap-3">
-        <span className="flex-1 min-w-0">
-          <h4 className="text-sm font-semibold text-white">{t("users.orgMode.title")}</h4>
-          <p className="text-xs text-white/60 mt-1 leading-relaxed">{t("users.orgMode.hint")}</p>
-          <span
-            className={`block text-xs font-medium mt-2 ${status.orgMode ? "text-[var(--amber-ink)]" : "text-white/70"}`}
-            data-testid="org-mode-state"
-          >
-            {t(status.orgMode ? "users.orgMode.on" : "users.orgMode.off")}
-          </span>
-          <span className="block text-[11px] text-white/45 mt-1 leading-relaxed">{t("users.orgMode.applies")}</span>
-          {failed !== null && (
-            <span className="block text-[11px] text-[var(--amber-ink)] mt-1" role="alert" data-testid="org-mode-failed">
-              {t("users.orgMode.failed")}
-              {failed ? ` ${failed}` : ""}
-            </span>
-          )}
-        </span>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={status.orgMode}
-          aria-label={t("users.orgMode.title")}
-          aria-busy={busy}
-          disabled={busy}
-          data-testid="org-mode-switch"
-          onClick={() => void toggle(!status.orgMode)}
-          className={`relative shrink-0 w-11 h-6 rounded-full transition-colors disabled:opacity-50 ${status.orgMode ? "bg-[var(--coral-bright)]" : "bg-white/15"}`}
-        >
-          <span
-            className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-all ${status.orgMode ? "left-[22px]" : "left-0.5"}`}
-            aria-hidden="true"
-          />
-        </button>
-      </div>
-    </div>
+    <Section testId="org-mode">
+      <Row label={t("users.orgMode.title")} help={<>{t("users.orgMode.hint")} {t("users.orgMode.applies")}</>}>
+        <Switch on={status.orgMode} label={t("users.orgMode.title")} busy={busy} testId="org-mode-switch" onChange={(on) => void toggle(on)} />
+      </Row>
+      <Pad>
+        <Status tone={status.orgMode ? "good" : undefined} testId="org-mode-state">{t(status.orgMode ? "users.orgMode.on" : "users.orgMode.off")}</Status>
+        {failed !== null && <Note tone="bad" testId="org-mode-failed">{t("users.orgMode.failed")}{failed ? ` ${failed}` : ""}</Note>}
+      </Pad>
+    </Section>
   );
 }

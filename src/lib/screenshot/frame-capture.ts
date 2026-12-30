@@ -18,6 +18,14 @@
 export const FRAME_CAPTURE_REQUEST = "clawboxCapture";
 /** The frame → host message key. */
 export const FRAME_CAPTURE_RESULT = "clawboxCaptureResult";
+/**
+ * The same bridge's second question (TASK-4062, asked by unsaved-work.ts before
+ * the assistant closes a window): `{ clawboxHoldsWords: { id } }` is answered
+ * with `{ clawboxHoldsWordsResult: { id, held } }`, whether a field typed in
+ * still holds words. A yes or a no, never the words.
+ */
+export const FRAME_WORDS_REQUEST = "clawboxHoldsWords";
+export const FRAME_WORDS_RESULT = "clawboxHoldsWordsResult";
 /** How long the desktop waits for a frame to draw itself before asking the box. */
 export const FRAME_BRIDGE_TIMEOUT_MS = 3_000;
 /**

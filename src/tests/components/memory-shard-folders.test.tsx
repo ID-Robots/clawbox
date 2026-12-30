@@ -14,7 +14,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import MemoryShardFolders from "@/components/MemoryShardFolders";
-import MemoryShardSettingsPanel from "@/components/MemoryShardSettingsPanel";
+import MemoryShardApp from "@/components/MemoryShardApp";
 import { clawkeepTranslations } from "@/lib/clawkeep-translations";
 
 const ADDING = "clawkeep.memory.folders.adding";
@@ -70,6 +70,7 @@ function installFetch() {
         : sources.filter((p) => p !== body.path);
       return json({ paths: sources });
     }
+    if (url === "/setup-api/clawkeep/memory") return json(STATUS);
     if (url.startsWith("/setup-api/coding-agent/browse")) {
       return json({ root: "/home/clawbox", path: PICKED, parent: "/home/clawbox", entries: [{ name: "Notes", path: `${PICKED}/Notes` }] });
     }
@@ -87,6 +88,12 @@ beforeEach(() => {
   installFetch();
 });
 afterEach(() => vi.unstubAllGlobals());
+
+const STATUS = {
+  available: true, provider: "ollama", model: "qwen3-embedding:0.6b", location: "local", health: "healthy", indexIdentity: "valid", fingerprint: "a1b2c3d4e5f6",
+  sourceCount: 2, files: 41, chunks: 318, vectors: 318, pendingFiles: 0, failedItems: 0, indexBytes: 4_194_304, error: "", errorCode: "", enabled: true, setupComplete: true, nextRunAtMs: 0,
+  run: { status: "idle", mode: "", trigger: "", startedAtMs: 0, finishedAtMs: 0, durationMs: 0, error: "" }, schedule: { enabled: false, frequency: "daily", timeOfDay: "03:00", weekday: 0 },
+};
 
 /** Every Remove button, in row order. */
 const removeButtons = () => screen.getAllByTestId("memory-shard-folder-remove") as HTMLButtonElement[];
@@ -113,7 +120,7 @@ describe("MemoryShardFolders", () => {
 
     // The pressed button says what it is doing; the other row's button
     // keeps its own word but is disabled, and so is Add a folder.
-    await waitFor(() => expect(removeButtons()[0].textContent).toBe(REMOVING));
+    await waitFor(() => expect(removeButtons()[0].textContent).toContain(REMOVING));
     expect(removeButtons()[0]).toBeDisabled();
     expect(removeButtons()[1].textContent).toBe(REMOVE);
     expect(removeButtons()[1]).toBeDisabled();
@@ -137,7 +144,7 @@ describe("MemoryShardFolders", () => {
 
     fireEvent.click(screen.getByTestId("memory-shard-pick"));
 
-    await waitFor(() => expect(screen.getByTestId("memory-shard-pick").textContent).toBe(ADDING));
+    await waitFor(() => expect(screen.getByTestId("memory-shard-pick").textContent).toContain(ADDING));
     expect(screen.getByTestId("memory-shard-pick")).toBeDisabled();
     for (const button of removeButtons()) expect(button).toBeDisabled();
     // The picker's own navigation and its Close are folder controls too.
@@ -174,6 +181,26 @@ describe("MemoryShardFolders", () => {
     expect(list).toContain(B);
   });
 
+  it("does not call the list unknown over a first read that failed after a folder was added", async () => {
+    const real = globalThis.fetch;
+    const late = deferred();
+    let first = true;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (!first || init?.method || !String(url).endsWith("/memory/sources")) return real(url, init);
+      first = false;
+      await late.promise;
+      return new Response(null, { status: 503 });
+    }));
+    render(<MemoryShardFolders />);
+    await openPicker();
+    fireEvent.click(screen.getByTestId("memory-shard-pick"));
+    await waitFor(() => expect(screen.getByTestId("memory-shard-sources").textContent).toContain(PICKED));
+    const shown = screen.getByTestId("memory-shard-sources").textContent;
+    await act(async () => { late.release(); await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(screen.getByTestId("memory-shard-sources").textContent).toBe(shown);
+    expect(screen.queryByTestId("memory-shard-folders-unread")).toBeNull();
+  });
+
   it("tells its host when a write starts and when it is answered, so a control the host owns can wait too", async () => {
     const onBusyChange = vi.fn();
     render(<MemoryShardFolders onBusyChange={onBusyChange} />);
@@ -189,7 +216,7 @@ describe("MemoryShardFolders", () => {
     await waitFor(() => expect(onBusyChange).toHaveBeenLastCalledWith(false));
   });
 
-  it("keeps the picker open and shows the route's own sentence when the add is refused", async () => {
+  it("keeps the picker open and says why, in the owner's language, when the add is refused", async () => {
     render(<MemoryShardFolders />);
     await waitFor(() => expect(removeButtons()).toHaveLength(2));
     await openPicker();
@@ -197,7 +224,7 @@ describe("MemoryShardFolders", () => {
 
     fireEvent.click(screen.getByTestId("memory-shard-pick"));
 
-    expect(await screen.findByText("That is not a folder.")).toBeInTheDocument();
+    expect(await screen.findByText("mem.folders.notFound")).toBeInTheDocument();
     expect(screen.getByTestId("memory-shard-picker")).toBeInTheDocument();
     expect(screen.getByTestId("memory-shard-pick").textContent).toBe(USE_FOLDER);
     expect(screen.getByTestId("memory-shard-pick")).not.toBeDisabled();
@@ -206,16 +233,16 @@ describe("MemoryShardFolders", () => {
     // The same click, once the box accepts it, closes the picker.
     fireEvent.click(screen.getByTestId("memory-shard-pick"));
     await waitFor(() => expect(screen.queryByTestId("memory-shard-picker")).not.toBeInTheDocument());
-    expect(screen.queryByText("That is not a folder.")).not.toBeInTheDocument();
+    expect(screen.queryByText("mem.folders.notFound")).not.toBeInTheDocument();
   });
 
-  it("says so when a remove is refused — the route's words, or its own when there are none (F-G)", async () => {
+  it("says so when a remove is refused — the reason the route names, or that it did not work (F-G)", async () => {
     render(<MemoryShardFolders />);
     await waitFor(() => expect(removeButtons()).toHaveLength(2));
 
     refuse = { status: 500, body: { error: "The folder list could not be saved. Try again.", kind: "write_failed" } };
     fireEvent.click(removeButtons()[0]);
-    expect(await screen.findByText("The folder list could not be saved. Try again.")).toBeInTheDocument();
+    expect(await screen.findByText("mem.folders.writeFailed")).toBeInTheDocument();
     // Nothing was removed, and the row is back to its own word.
     expect(removeButtons()).toHaveLength(2);
     expect(removeButtons()[0].textContent).toBe(REMOVE);
@@ -225,6 +252,27 @@ describe("MemoryShardFolders", () => {
     fireEvent.click(removeButtons()[1]);
     expect(await screen.findByText(REMOVE_FAILED)).toBeInTheDocument();
     expect(removeButtons()).toHaveLength(2);
+  });
+
+  it("keeps the route's own sentence for a refusal it has no words for", async () => {
+    render(<MemoryShardFolders />);
+    await waitFor(() => expect(removeButtons()).toHaveLength(2));
+    refuse = { status: 403, body: { error: "Only the owner can do that.", kind: "owner_only" } };
+    fireEvent.click(removeButtons()[0]);
+    expect(await screen.findByText("Only the owner can do that.")).toBeInTheDocument();
+  });
+
+  it("does not call a list it could not read an empty one, and reads it again when asked", async () => {
+    const box = vi.mocked(fetch).getMockImplementation()!;
+    let broken = true;
+    vi.mocked(fetch).mockImplementation(async (input, init) => (broken && String(input).endsWith("/memory/sources") ? Response.json({ error: "no" }, { status: 500 }) : box(input, init)));
+    render(<MemoryShardFolders />);
+    const note = await screen.findByTestId("memory-shard-folders-unread");
+    expect(screen.queryByText("mem.folders.none")).not.toBeInTheDocument();
+    broken = false;
+    fireEvent.click(within(note).getByRole("button"));
+    await waitFor(() => expect(removeButtons()).toHaveLength(2));
+    expect(screen.queryByTestId("memory-shard-folders-unread")).not.toBeInTheDocument();
   });
 
   it("has words behind every new key, in all ten locales", () => {
@@ -246,48 +294,36 @@ describe("MemoryShardFolders", () => {
   });
 });
 
-describe("the settings page's Folders card (F-D)", () => {
-  const renderPanel = () => render(
-    <MemoryShardSettingsPanel
-      state={{ enabled: true, setupComplete: true }}
-      onChanged={() => {}}
-      onReset={() => {}}
-    />,
-  );
+describe("the folders on the app's own page (F-D)", () => {
+  // They were a card in the settings; what the box reads now stands beside how much it knows.
+  const renderApp = async () => {
+    render(<MemoryShardApp />);
+    const card = await screen.findByTestId("memory-shard-folders-card");
+    await waitFor(() => expect(within(card).getAllByTestId("memory-shard-folder-remove")).toHaveLength(2));
+    return card;
+  };
 
-  it("lists the indexed folders above Start over, with the title and the hint", async () => {
-    renderPanel();
-    const card = screen.getByTestId("memory-shard-folders-card");
+  it("lists the folders with the title and the hint, and what is always read beside them", async () => {
+    const card = await renderApp();
     expect(card.textContent).toContain("clawkeep.memory.folders.title");
     expect(card.textContent).toContain("clawkeep.memory.folders.hint");
-    await waitFor(() => expect(within(card).getAllByTestId("memory-shard-folder-remove")).toHaveLength(2));
     expect(within(card).getByTestId("memory-shard-sources").textContent).toContain(A);
-    // The consent about which documents are read sits beside the switch, and
-    // before the tool that throws the setup away.
-    const reset = screen.getByTestId("memory-shard-reset-card");
-    expect(card.compareDocumentPosition(reset) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(card.textContent).toContain("mem.folders.own");
   });
 
-  it("removes a folder from the card, through the same route the wizard uses", async () => {
-    renderPanel();
-    const card = screen.getByTestId("memory-shard-folders-card");
-    await waitFor(() => expect(within(card).getAllByTestId("memory-shard-folder-remove")).toHaveLength(2));
-
+  it("removes a folder, through the same route the wizard uses, and says from when that counts", async () => {
+    const card = await renderApp();
     fireEvent.click(within(card).getAllByTestId("memory-shard-folder-remove")[1]);
-
     await waitFor(() => expect(within(card).getAllByTestId("memory-shard-folder-remove")).toHaveLength(1));
     expect(writes).toEqual([{ method: "DELETE", path: B }]);
     expect(within(card).getByTestId("memory-shard-sources").textContent).not.toContain(B);
+    expect(await screen.findByTestId("memory-shard-folders-changed")).toBeInTheDocument();
   });
 
-  it("adds a folder from the card through the same picker the wizard has", async () => {
-    renderPanel();
-    const card = screen.getByTestId("memory-shard-folders-card");
-    await waitFor(() => expect(within(card).getAllByTestId("memory-shard-folder-remove")).toHaveLength(2));
-
+  it("adds a folder through the same picker the wizard has", async () => {
+    const card = await renderApp();
     fireEvent.click(within(card).getByTestId("memory-shard-browse"));
-    fireEvent.click(await within(card).findByTestId("memory-shard-pick"));
-
+    fireEvent.click(await screen.findByTestId("memory-shard-pick"));
     await waitFor(() => expect(within(card).getByTestId("memory-shard-sources").textContent).toContain(PICKED));
     expect(writes).toEqual([{ method: "POST", path: PICKED }]);
   });

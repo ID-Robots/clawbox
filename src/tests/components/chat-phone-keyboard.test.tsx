@@ -1,7 +1,7 @@
 /**
- * The full-screen phone chat and the keyboard (src/lib/use-visible-area.ts):
- * the keyboard covers the page instead of shrinking it, so the chat has to
- * take the part that is left by itself.
+ * The full-screen phone chat and the keyboard: the keyboard covers the page
+ * instead of shrinking it, so the chat keeps its composer above it (`keyboardPx`)
+ * and its header where the visible part begins (src/lib/use-visible-area.ts).
  */
 import { useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -65,7 +65,7 @@ describe("useVisibleArea", () => {
     renders++;
     return <div ref={ref} data-testid="surface"><div data-testid="bar">x</div><div data-testid="list" style={{ overflowY: "auto" }}><p data-testid="line">y</p></div></div>;
   }
-  const props = () => ["--view-top", "--view-bottom", "--view-safe-bottom"].map((name) => screen.getByTestId("surface").style.getPropertyValue(name));
+  const top = () => screen.getByTestId("surface").style.getPropertyValue("--view-top");
   const drag = (testId: string) => {
     const el = screen.getByTestId(testId);
     fireEvent.touchStart(el, { touches: [{ clientX: 100, clientY: 400 }] });
@@ -77,7 +77,7 @@ describe("useVisibleArea", () => {
     vi.stubGlobal("cancelAnimationFrame", () => { frames = []; });
   });
 
-  it("writes the visible part once a frame, without a render, and takes it back", () => {
+  it("writes where the visible part begins once a frame, without a render, and takes it back", () => {
     render(<Surface />);
     const write = vi.spyOn(CSSStyleDeclaration.prototype, "setProperty");
     to({ height: 700, offsetTop: 10 }, 5);
@@ -85,10 +85,10 @@ describe("useVisibleArea", () => {
     expect(frames).toHaveLength(1);
     expect(write).not.toHaveBeenCalled();
     paint();
-    expect(props()).toEqual(["40px", "548px", "0px"]);
+    expect(top()).toBe("40px");
     to({ height: PAGE, offsetTop: 0 });
     paint();
-    expect(props()).toEqual(["", "", ""]);
+    expect(top()).toBe("");
     expect(renders).toBe(1);
   });
 
@@ -123,7 +123,7 @@ describe("useVisibleArea", () => {
     to({ height: 508 });
     paint();
     rerender(<Surface on={false} />);
-    expect(props()).toEqual(["", "", ""]);
+    expect(top()).toBe("");
     expect(drag("bar")).toBe(false);
     to({ height: 400 });
     expect(frames).toEqual([]);
@@ -149,15 +149,13 @@ describe("the phone chat", () => {
     const { rerender } = render(<ChatPopup isOpen onClose={() => {}} mobile />);
     const popup = await screen.findByTestId("chat-popup");
     to({ height: 508, offsetTop: 40 });
-    await vi.waitFor(() => expect(popup.style.getPropertyValue("--view-bottom")).toBe("548px"));
+    await vi.waitFor(() => expect(popup.style.getPropertyValue("--view-top")).toBe("40px"));
     expect(popup.style.top).toContain("--view-top");
-    expect(popup.style.height).toContain("--view-bottom");
-    expect(popup.style.paddingBottom).toContain("--view-safe-bottom");
-    // The strip under it, for a keyboard on its way down.
-    expect(popup.style.boxShadow).toContain("--view-below");
-    expect(popup.style.getPropertyValue("--view-below")).toContain("0 508px 0 0 var(--chat-ground)");
+    // The whole page to its bottom, less what the keyboard covers of it.
+    expect(popup.style.bottom).toBe("0px");
+    await vi.waitFor(() => expect(popup.style.paddingBottom).toBe("296px"));
     rerender(<ChatPopup isOpen onClose={() => {}} />);
-    expect(screen.getByTestId("chat-popup").style.getPropertyValue("--view-bottom")).toBe("");
+    expect(screen.getByTestId("chat-popup").style.getPropertyValue("--view-top")).toBe("");
     expect(screen.getByTestId("chat-popup").style.top).not.toContain("--view-top");
   });
 

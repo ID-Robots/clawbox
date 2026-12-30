@@ -23,6 +23,7 @@ import {
 import { apps } from "@/lib/desktop-apps";
 import { I18nProvider, useT } from "@/lib/i18n";
 import { handoffCodingDecision, handoffCodingRun, handoffCodingTeam, handoffSettingsSection, STANDALONE_SETTINGS_SECTION_PARAM } from "@/lib/ui-events";
+import { UPDATES_APP_ID, UPDATES_SECTION } from "@/lib/updates-in-settings";
 import { DECISION_ID_RE } from "@/lib/coding-decision-state";
 import { RUN_ID_RE, TEAM_ID_SHAPE } from "@/lib/coding-team-messages";
 import { attachWebappKvBridge } from "@/lib/webapp-kv-bridge";
@@ -31,13 +32,14 @@ import type { InstalledMeta } from "@/lib/store-categories";
 import { HARNESS_ONLY_APP_IDS, hiddenAppIdsForHarness } from "@/lib/desktop-app-editions";
 import type { StoreApp } from "@/components/AppStore";
 import InstalledAppIcon from "@/components/InstalledAppIcon";
+import { loadCustomIcons, useCustomIcon, useLoadCustomIcons } from "@/lib/custom-icon-client";
+import { isOrgMember } from "@/lib/org-mode";
 import CrabWaitMark from "@/components/CrabWaitMark";
 import WebappFrame from "@/components/WebappFrame";
 
 const TerminalTabs = dynamic(() => import("@/components/TerminalTabs"), { ssr: false });
 const ChatApp = dynamic(() => import("@/components/ChatApp"), { ssr: false });
 const ClawKeepApp = dynamic(() => import("@/components/ClawKeepApp"), { ssr: false });
-const SystemUpdateApp = dynamic(() => import("@/components/SystemUpdateApp"), { ssr: false });
 const VaultApp = dynamic(() => import("@/components/VaultApp"), { ssr: false });
 const SetupWizard = dynamic(() => import("@/components/SetupWizard"), { ssr: false });
 const InstalledAppSettings = dynamic(() => import("@/components/InstalledAppSettings"), { ssr: false });
@@ -53,6 +55,7 @@ const PrimeRadiantApp = dynamic(() => import("@/components/PrimeRadiantApp"), { 
 const ScreenshotApp = dynamic(() => import("@/components/ScreenshotApp"), { ssr: false });
 const ClawdleApp = dynamic(() => import("@/components/ClawdleApp"), { ssr: false });
 const LiveActivityApp = dynamic(() => import("@/components/LiveActivityApp"), { ssr: false });
+const ApprovalsApp = dynamic(() => import("@/components/ApprovalsApp"), { ssr: false });
 
 
 // This window is the same app the desktop shows, so its title comes from the
@@ -365,7 +368,7 @@ function AppNotFound({ id }: { id: string }) {
   const hit = t("app.notFound");
   const text = hit === "app.notFound" ? `App not found: ${id}` : hit.replaceAll("{id}", id);
   return (
-    <div className="h-full flex items-center justify-center text-white/50 text-sm">
+    <div className="look-plain h-full flex items-center justify-center text-white/50 text-sm">
       {text}
     </div>
   );
@@ -378,7 +381,7 @@ function WallpaperRefusedNotice() {
     <div
       role="alert"
       data-testid="standalone-wallpaper-refused"
-      className="fixed bottom-4 left-1/2 -translate-x-1/2 max-w-[90vw] rounded-lg bg-[var(--bg-elevated)] border border-white/10 px-4 py-2 text-sm text-white shadow-lg"
+      className="look-plain fixed bottom-4 left-1/2 -translate-x-1/2 max-w-[90vw] rounded-lg bg-[var(--bg-elevated)] border border-white/10 px-4 py-2 text-sm text-white shadow-lg"
     >
       {t("settings.wallpaperNotImage")}
     </div>
@@ -409,7 +412,7 @@ export default function StandaloneAppPage() {
   // which is not the same question as the app gate's `harness` above. See the
   // desktop's copy of this pair.
   const [wallpaperHarness, setWallpaperHarness] = useState<string | null>(null);
-  const appearance = useAppearance(id === "settings", wallpaperHarness);
+  const appearance = useAppearance(id === "settings" || id === UPDATES_APP_ID, wallpaperHarness);
   // The chat's fullscreen mode on a phone folds this page's title bar away
   // too; the chat then carries the link back to the desktop (TASK-1157).
   const [chatChromeHidden, setChatChromeHidden] = useState(false);
@@ -417,6 +420,10 @@ export default function StandaloneAppPage() {
   // once /users/me has said whose.
   const chatUserState = useSettledSessionUser();
   const replySuggestions = useBoxReplySuggestions(id === "clawbox" && chatUserState !== undefined);
+  // The picture the owner chose for this app ("Change icon") stands in the title bar.
+  useLoadCustomIcons(chatUserState !== undefined && !isOrgMember(chatUserState));
+  const customIcon = useCustomIcon(id);
+  const [failedIcon, setFailedIcon] = useState<string>();
 
   useEffect(() => {
     const probe = new AbortController();
@@ -459,11 +466,16 @@ export default function StandaloneAppPage() {
   // Coding Agent's "Settings") lands — and is handed over the same two ways
   // the desktop uses, so it reaches Settings whether it has mounted yet or
   // not: the dynamic import usually resolves after this effect, and reads the
-  // pending value; if it beat us, it hears the event.
+  // pending value; if it beat us, it hears the event. A `#block` in the
+  // address goes along: an old link to one that moved lands on its new page.
   useEffect(() => {
+    if (id === UPDATES_APP_ID) {
+      handoffSettingsSection(UPDATES_SECTION);
+      return;
+    }
     if (id !== "settings") return;
     const section = new URLSearchParams(window.location.search).get(STANDALONE_SETTINGS_SECTION_PARAM);
-    if (section) handoffSettingsSection(section);
+    if (section) handoffSettingsSection(section, window.location.hash.slice(1) || undefined);
   }, [id]);
 
   // `/app/coding?decision=…` (or `?run=…`, `?team=…`) opens the Coding Agent
@@ -538,7 +550,7 @@ export default function StandaloneAppPage() {
   // ReconnectStage owns the FULL-SCREEN waits and portals to document.body,
   // which would black out everything behind this page.
   const loading = (
-    <div className="h-full flex flex-col items-center justify-center gap-4">
+    <div className="look-plain h-full flex flex-col items-center justify-center gap-4">
       <CrabWaitMark size={88} />
       <span className="text-white/40 text-sm">Loading…</span>
     </div>
@@ -602,8 +614,6 @@ export default function StandaloneAppPage() {
           : <ChatApp chatUser={chatUserState && !chatUserState.isOwner ? chatUserState.username : null} onPhoneChromeHiddenChange={setChatChromeHidden} replySuggestions={replySuggestions} />;
       case "clawkeep":
         return <ClawKeepApp />;
-      case "system_update":
-        return <SystemUpdateApp />;
       case "vault":
         return <VaultApp />;
       case "setup":
@@ -628,8 +638,12 @@ export default function StandaloneAppPage() {
         return <ScreenshotApp />;
       case "live-activity":
         return <LiveActivityApp />;
+      case "approvals":
+        return <ApprovalsApp />;
       case "clawdle":
         return <ClawdleApp />;
+      // System Update is a page of Settings: the old address opens it there.
+      case "system_update":
       case "settings":
         return (
           <div className="h-full overflow-y-auto">
@@ -688,9 +702,12 @@ export default function StandaloneAppPage() {
         {/* Minimal title bar */}
         <div
           data-testid="standalone-title-bar"
-          className={`${id === "clawbox" && chatChromeHidden ? "hidden" : "flex"} items-center gap-2 px-3 py-1.5 bg-[#111827] border-b border-white/10 shrink-0`}
+          className={`${id === "clawbox" && chatChromeHidden ? "hidden" : "flex"} look-plain items-center gap-2 px-3 py-1.5 bg-[var(--q-surface,#111827)] border-b border-white/10 shrink-0`}
         >
-          <Image src="/clawbox-logo.png" alt="" width={20} height={20} className="w-5 h-5 rounded" />
+          {customIcon && customIcon !== failedIcon
+            // eslint-disable-next-line @next/next/no-img-element
+            ? <img src={customIcon} alt="" className="w-5 h-5 rounded object-cover" onError={() => { setFailedIcon(customIcon); void loadCustomIcons(); }} />
+            : <Image src="/clawbox-logo.png" alt="" width={20} height={20} className="w-5 h-5 rounded" />}
           <StandaloneTitle nameKey={titleKey} literal={titleLiteral} />
           <Link href="/" className="ml-auto text-xs text-white/30 hover:text-white/60 no-underline">
             <BackToDesktopLabel />

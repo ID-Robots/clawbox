@@ -176,11 +176,11 @@ else
   SIGNIN=$(printf "%s\n" "$APP" | sed -n "s/^SIGNIN //p")
   CANCEL=$(printf "%s\n" "$APP" | sed -n "s/^CANCEL //p")
   ERR=$(printf "%s\n" "$APP" | sed -n "s/^APP error //p")
-  [ -n "$ERR" ] && say "not ok - Settings → Coding Agent could not be read: $ERR"
+  [ -n "$ERR" ] && say "not ok - the Coding Agent app → Settings could not be read: $ERR"
   case "$ROW" in
-    *"connected=true"*) say "ok - Settings → Coding Agent lists OpenAI, connected ($ROW)" ;;
-    *"connected=false"*"connect=enabled"*|*"connected=false"*"connect=disabled"*"not-set-up=\""*) say "ok - Settings → Coding Agent lists OpenAI with its Connect button ($ROW)" ;;
-    *) say "not ok - Settings → Coding Agent shows no usable OpenAI row: ${ROW:-<none>}" ;;
+    *"connected=true"*) say "ok - the Coding Agent app → Settings lists OpenAI, connected ($ROW)" ;;
+    *"connected=false"*"connect=enabled"*|*"connected=false"*"connect=disabled"*"not-set-up=\""*) say "ok - the Coding Agent app → Settings lists OpenAI with its Connect button ($ROW)" ;;
+    *) say "not ok - the Coding Agent app → Settings shows no usable OpenAI row: ${ROW:-<none>}" ;;
   esac
   case "$CARD" in
     *"status=connected"*|*"status=disconnected"*|*"status=limited"*) say "ok - the OpenAI card shows its status ($CARD)" ;;
@@ -218,7 +218,7 @@ printf '%s\n' "$results" | grep -q '^not ok - ' && NANO_TEST_FAILED=1
 
 # 5. A run on OpenAI, when the board can make one.
 if [ "$(printf '%s\n' "$out" | sed -n 's/^CONNECTED //p')" != true ]; then
-  skip "no OpenAI credential for coding runs on this board: a run on openai needs an API key or a ChatGPT sign-in in Settings → Coding Agent"
+  skip "no OpenAI credential for coding runs on this board: a run on openai needs an API key or a ChatGPT sign-in in the Coding Agent app → Settings"
   finish
 fi
 API_BODY=$STATUS_BODY

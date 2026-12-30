@@ -104,6 +104,7 @@ describe("HermesProviderConfig in Settings — the box connects the provider", (
     window.addEventListener(PROVIDERS_CHANGED_EVENT, changed);
     try {
       render(<HermesProviderConfig embedded testId="hermes-ai" />);
+      fireEvent.click(await screen.findByRole("button", { name: /^OpenRouter/ }));
       fireEvent.click(await screen.findByRole("button", { name: /Save model & provider/i }));
       await waitFor(() => expect(box.posts).toHaveLength(1));
       expect(box.posts[0]).toEqual({ provider: "openrouter", model: "vendor/model-a", background: true });
@@ -133,6 +134,7 @@ describe("HermesProviderConfig in Settings — the box connects the provider", (
         return real!(input, init);
       });
       render(<HermesProviderConfig embedded testId="hermes-ai" />);
+      fireEvent.click(await screen.findByRole("button", { name: /^OpenRouter/ }));
       fireEvent.click(await screen.findByRole("button", { name: /Save model & provider/i }));
       await waitFor(() => expect(answer).not.toBeNull());
       const states = () => screen.getAllByRole("listitem")
@@ -155,7 +157,8 @@ describe("HermesProviderConfig in Settings — the box connects the provider", (
   it("says the box's reason when the task fails", async () => {
     const box = stubBox();
     render(<HermesProviderConfig embedded testId="hermes-ai" />);
-    fireEvent.click(await screen.findByRole("button", { name: /Save model & provider/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^OpenRouter/ }));
+      fireEvent.click(await screen.findByRole("button", { name: /Save model & provider/i }));
     await waitFor(() => expect(box.task?.state).toBe("running"));
     box.task = finished("failed", { error: "Hermes refused that key.", result: { error: "Hermes refused that key.", httpStatus: 400 } });
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Hermes refused that key."), { timeout: 5_000 });

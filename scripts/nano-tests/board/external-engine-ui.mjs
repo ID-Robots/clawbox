@@ -117,7 +117,7 @@ async function run() {
     await page.send("Page.navigate", { url: `${BASE}/app/settings?section=localAi` });
     try {
       const text = await waitFor(
-        "the External engine card's summary",
+        "the summary of the card AI on another computer of yours",
         () => page.evaluate(`document.querySelector('[data-testid="local-ai-external-summary"]')?.innerText ?? null`),
         120_000,
         1000,
@@ -126,14 +126,14 @@ async function run() {
         `(() => { const s = document.querySelector('[data-testid="local-ai-external-status"]')?.innerText ?? ""; return s && !/Checking/.test(s) ? s : null; })()`,
       ), 30_000, 1000).catch(() => null);
       await shot(page, "settings-local-ai-external");
-      if (text.includes(NAME)) say(`ok - Settings → Local AI shows the external engine answering with ${NAME}`);
-      else say(`not ok - Settings → Local AI's External engine card does not name ${NAME}: ${json(text.slice(0, 200))}`);
+      if (text.includes(NAME)) say(`ok - Settings → AI → AI on this box shows the external engine answering with ${NAME}`);
+      else say(`not ok - Settings → AI → AI on this box → AI on another computer of yours does not name ${NAME}: ${json(text.slice(0, 200))}`);
       const status = await page.evaluate(`document.querySelector('[data-testid="local-ai-external-status"]')?.innerText ?? ""`);
       note(`Settings status line: ${status}`);
     } catch (err) {
       await shot(page, "settings-local-ai-external-missing");
       const where = await page.evaluate("location.pathname + location.search").catch(() => "?");
-      say(`not ok - Settings → Local AI drew no External engine summary (${err instanceof Error ? err.message : err}; page ${where})`);
+      say(`not ok - Settings → AI → AI on this box drew no summary for AI on another computer of yours (${err instanceof Error ? err.message : err}; page ${where})`);
     }
 
     // 2. The desktop's chat window, where the model pickers live (the

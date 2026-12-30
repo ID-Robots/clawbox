@@ -21,11 +21,12 @@ vi.mock("@/components/ChatPopup", () => ({
     windowSession?: string;
     windowTitle?: string;
     windowAt?: { x: number; y: number } | null;
+    windowInstall?: unknown;
     floatingZIndex?: number;
     isOpen?: boolean;
     onClose: () => void;
     onFocus?: () => void;
-    onOpenInWindow?: (session: string, title: string, at: { x: number; y: number } | null) => void;
+    onOpenInWindow?: (session: string, title: string, at: { x: number; y: number } | null, install?: number) => void;
     onTabGone?: (session: string) => void;
     onBackToMain?: (session: string) => void;
     windowedSessions?: readonly string[];
@@ -36,6 +37,7 @@ vi.mock("@/components/ChatPopup", () => ({
       data-session={props.windowSession}
       data-title={props.windowTitle}
       data-at={JSON.stringify(props.windowAt)}
+      data-install={JSON.stringify(props.windowInstall)}
       data-z={props.floatingZIndex}
     >
       <button onClick={() => props.onFocus?.()}>focus</button>
@@ -51,7 +53,7 @@ vi.mock("@/components/ChatPopup", () => ({
     >
       {props.onOpenInWindow && (
         <>
-          <button onClick={() => props.onOpenInWindow?.(LISBON, "Lisbon trip", { x: 40, y: 60 })}>open lisbon</button>
+          <button onClick={() => props.onOpenInWindow?.(LISBON, "Lisbon trip", { x: 40, y: 60 }, 1_700_000_000_000)}>open lisbon</button>
           <button onClick={() => props.onOpenInWindow?.(SINTRA, "Sintra", null)}>open sintra</button>
           <button onClick={() => props.onOpenInWindow?.(PORTO, "Porto", { x: 40, y: 60 })}>open porto</button>
           <button onClick={() => props.onTabGone?.(LISBON)}>close lisbon tab</button>
@@ -114,6 +116,8 @@ describe("chat tabs in windows of their own, on the desktop", () => {
     await waitFor(() => expect(chatWindows()).toHaveLength(1));
     expect(windowFor(LISBON).getAttribute("data-title")).toBe("Lisbon trip");
     expect(JSON.parse(windowFor(LISBON).getAttribute("data-at")!)).toEqual({ x: 40, y: 60 });
+    // The install a role's tab was opened on goes with it (TASK-3935).
+    expect(windowFor(LISBON).getAttribute("data-install")).toBe("1700000000000");
 
     fireEvent.click(within(main).getByText("open sintra"));
     await waitFor(() => expect(chatWindows()).toHaveLength(2));

@@ -7,6 +7,7 @@
  * drags an icon out of here the way it drags one on a page.
  */
 import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
+import DeskGlyph from "@/components/DeskGlyph";
 import { useConsumedTouchMoves } from "@/components/PhoneGestureLayer";
 import { PublicLinkBadge } from "@/components/PublicAppLink";
 import { useModalDialog } from "@/hooks/useModalDialog";
@@ -27,7 +28,7 @@ export interface PhoneFolderApp {
 /** The folder's picture: its first four apps' tiles, small. */
 export function PhoneFolderTile({ apps }: { apps: PhoneFolderApp[] }) {
   return (
-    <span aria-hidden="true" className="grid h-14 w-14 grid-cols-2 content-start gap-1 rounded-2xl bg-white/25 p-1.5 shadow-lg ring-1 ring-black/20">
+    <span aria-hidden="true" data-desk-part="tile" className="grid h-14 w-14 grid-cols-2 content-start gap-1 rounded-2xl bg-white/25 p-1.5 shadow-lg ring-1 ring-black/20">
       {apps.slice(0, 4).map((app) => (
         <span key={app.id} data-folder-preview={app.id} className="h-5 w-5 overflow-hidden rounded-md">
           <span className="block h-14 w-14 origin-top-left" style={{ transform: `scale(${20 / 56})` }}>{app.tile}</span>
@@ -94,13 +95,13 @@ export default function PhoneFolderView({ name, apps, panelRef, dragged, out, li
         aria-modal="true"
         aria-label={label}
         data-testid="phone-folder-panel"
-        className="relative flex flex-col rounded-3xl border border-white/10 bg-[#1e2939] p-3 shadow-2xl"
+        className="relative flex flex-col rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 shadow-2xl"
         style={{ width: "min(calc(100% - 24px), max(344px, 62%))", maxHeight: "calc(100% - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom))" }}
       >
         <div className="flex shrink-0 items-center gap-2 pb-2">
           {/* First, so the folder opens with no keyboard over it. */}
           <button type="button" onClick={onClose} aria-label={t("shelf.close")} data-testid="phone-folder-close" className="order-last flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-white/70 hover:bg-white/10 active:bg-white/15">
-            <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 20 }}>close</span>
+            <DeskGlyph><span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 20 }}>close</span></DeskGlyph>
           </button>
           <input
             ref={nameRef}

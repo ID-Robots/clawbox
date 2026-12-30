@@ -15,6 +15,10 @@
 export const modelAvailabilityEn: Record<string, string> = {
   "chat.modelUnavailableNoQuota":
     "That message did not go through — {model} is not available on this {provider} account: its rate limit is 0, so there is no API credit or quota for it yet. Pick another model in the header, or add credit at {console}, then send it again.",
+  "chat.modelUnavailablePlanLimitWeekly": "That message did not go through — {model} has reached its weekly limit with {provider}.",
+  "chat.modelUnavailablePlanLimitFiveHour": "That message did not go through — {model} has reached its 5-hour limit with {provider}.",
+  "chat.modelUnavailablePlanLimitUsage": "That message did not go through — {model} has reached its usage limit with {provider}.",
+  "chat.modelUnavailablePlanLimitSwitch": "To carry on now, pick another model in the chat header, or another provider in Settings, under AI.",
   "chat.modelUnavailableZeroQuota":
     "{model} is not available on this {provider} account — its rate limit is 0 (no API credit or quota for it yet).",
   "chat.modelUnavailableNotFound": "{provider} no longer offers {model} to this account.",
@@ -25,9 +29,9 @@ export const modelAvailabilityEn: Record<string, string> = {
   "chat.modelUnavailableNone": "No other {provider} model is available on this account — pick another provider in the chat header.",
   "chat.modelUnavailableAddCredit": "To use {model}, add credit at {console}.",
   "chat.modelUnavailableAccountNoQuota": "Your {provider} account has no API quota right now ({provider} sets it by your spend). Add credit at {console}, or switch provider.",
-  "chat.modelUnavailableOpenProviders": "Settings → Providers",
+  "chat.modelUnavailableOpenProviders": "Settings → AI",
   "chat.modelUnavailableClawaiSignIn": "Sign in to ClawBox AI again",
   "chat.modelUnavailableSwitchTo": "Switch to {provider}",
   "chat.modelUnavailableSwitchedTo": "Switched the chat to {provider} — send your message again.",
-  "chat.modelUnavailableSwitchFailed": "Could not switch the chat to {provider} — try again, or pick it in Settings → Providers.",
+  "chat.modelUnavailableSwitchFailed": "Could not switch the chat to {provider} — try again, or pick it in Settings → AI.",
 };

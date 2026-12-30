@@ -209,9 +209,9 @@ export async function POST(req: Request) {
 
     unit === null
 
-      ? `Could not tell whether the swap to ${name} is still running on this box. Settings → Harness shows it as in progress while it is; the desktop reloads onto ${name} once it has ended.`
+      ? `Could not tell whether the swap to ${name} is still running on this box. Settings → Advanced → Engine and permissions shows it as in progress while it is; the desktop reloads onto ${name} once it has ended.`
 
-      : `The swap to ${name} is still running on this box. Settings → Harness shows it as in progress until it ends; the desktop reloads onto ${name} once it has.`;
+      : `The swap to ${name} is still running on this box. Settings → Advanced → Engine and permissions shows it as in progress until it ends; the desktop reloads onto ${name} once it has.`;
   let previous: Harness;
   try {
     const refusal = await preflightSwap(target);

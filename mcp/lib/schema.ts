@@ -52,6 +52,11 @@ export function zOptText(max: number, description: string) {
   return z.string().min(1).max(max).optional().describe(description);
 }
 
+/** An optional line that is cut at `max`, never refused over its length: no `maxLength` in the schema for a harness to refuse it on either. */
+export function zCutText(max: number, description: string) {
+  return z.string().overwrite((text) => text.slice(0, max)).optional().describe(description);
+}
+
 /** A lowercase id: app ids, project ids, webapp ids. */
 /**
  * An `installed-<id>` the caller invented, gated on SHAPE only — membership is

@@ -132,8 +132,9 @@ describe("AIModelsStep — the plan card follows the account, not local storage"
     mockStatus({ clawaiConfigured: false, tierSource: "picker", clawaiAccountTier: null });
     const { findByText, getByRole } = renderPanel();
 
-    fireEvent.click(await findByText(NEUTRAL));
-    expect(getByRole("radio", { name: /Max tier/i })).toHaveAttribute("aria-checked", "true");
+    expect(await findByText(NEUTRAL)).toBeInTheDocument();
+    fireEvent.click(getByRole("button", { name: /^Plan/ }));
+    expect(getByRole("radio", { name: /Max tier/i })).toBeChecked();
   });
 
   it("survives a status route that fails outright", async () => {
@@ -179,7 +180,8 @@ describe("AIModelsStep — the plan card follows the account, not local storage"
     const { getByRole, findByText, queryByText } = renderPanel();
     // Open the picker and choose Max before the box has answered. Nothing is
     // known yet, so the summary is the neutral line rather than a plan name.
-    fireEvent.click(await findByText(NEUTRAL));
+    expect(await findByText(NEUTRAL)).toBeInTheDocument();
+    fireEvent.click(getByRole("button", { name: /^Plan/ }));
     fireEvent.click(getByRole("radio", { name: /Max tier/i }));
     await waitFor(() => expect(window.localStorage.getItem(CLAWAI_TIER_STORAGE_KEY)).toBe("pro"));
 
@@ -197,6 +199,6 @@ describe("AIModelsStep — the plan card follows the account, not local storage"
 
     // The account says flash; the user just said Max. The user wins.
     expect(window.localStorage.getItem(CLAWAI_TIER_STORAGE_KEY)).toBe("pro");
-    expect(queryByText("Pro plan · €9/month")).not.toBeInTheDocument();
+    expect(getByRole("radio", { name: /Max tier/i })).toBeChecked();
   });
 });

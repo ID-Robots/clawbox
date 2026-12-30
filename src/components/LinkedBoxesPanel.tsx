@@ -1,9 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import StatusMessage from "./StatusMessage";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Button, Buttons, CopyButton, Field, Fold, Loading, Menu, Note, Pad, Row, Section, Tag } from "./kit";
 import { useT } from "@/lib/i18n";
-import { copyToClipboard } from "@/lib/clipboard";
 import { LINKED_BOXES_CHANGED_EVENT, LINKED_BOXES_URL } from "@/lib/box-switcher";
 import {
   MAX_BOX_NAME_LENGTH,
@@ -93,7 +92,6 @@ export default function LinkedBoxesPanel() {
   const [error, setError] = useState<ErrorKey | null>(null);
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
-  const [copied, setCopied] = useState<string | null>(null);
   const ownAddresses = useOwnAddresses();
   const hereOrigin = typeof window !== "undefined" ? window.location.origin : "";
 
@@ -204,198 +202,70 @@ export default function LinkedBoxesPanel() {
     void save(boxes.filter((_, i) => i !== index));
   };
 
-  const copy = async (address: string) => {
-    if (await copyToClipboard(address)) {
-      setCopied(address);
-      setTimeout(() => setCopied((c) => (c === address ? null : c)), 1500);
-    }
-  };
-
-  const slotBadge = (slot: number, self = false) => (
-    <span
-      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold tabular-nums ${
-        self ? "bg-[var(--coral-bright)] text-white" : "bg-white/10 text-white/80"
-      }`}
-      aria-hidden="true"
-    >
-      {slot}
-    </span>
-  );
-
-  const shortcutChip = (slot: number) => (
-    <kbd className="hidden sm:inline-block shrink-0 rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
-      {shortcutLabel(slot)}
-    </kbd>
-  );
-
-  const iconButton = (icon: string, label: string, onClick: () => void, disabled: boolean, testId: string) => (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      aria-label={label}
-      title={label}
-      data-testid={testId}
-      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-white/[0.06] hover:text-[var(--text-primary)] disabled:opacity-25 disabled:hover:bg-transparent cursor-pointer disabled:cursor-default border-none bg-transparent"
-    >
-      <span className="material-symbols-rounded" style={{ fontSize: 18 }} aria-hidden="true">{icon}</span>
-    </button>
+  /** One box: its number in the switcher, its name, its address, and the keys that jump to it. */
+  const row = (slot: number, name: string, address: string, more: ReactNode) => (
+    <li key={address || slot} className="set-box" data-testid={`linked-boxes-row-${slot}`}>
+      <span className="set-order-at" data-on={slot === 1 ? "" : undefined} aria-hidden="true">{slot}</span>
+      <div>
+        <span className="k-row-label">{name}</span>
+        <span className="k-row-help">{address}</span>
+      </div>
+      <kbd className="set-keys">{shortcutLabel(slot)}</kbd>
+      {more}
+    </li>
   );
 
   return (
-    <div className="max-w-2xl space-y-5" data-testid="linked-boxes-panel">
-      <div>
-        <h3 className="text-lg font-semibold text-[var(--text-primary)] mb-1">{t("settings.linkedBoxes.title")}</h3>
-        <p className="text-sm text-[var(--text-muted)]">{t("settings.linkedBoxes.intro")}</p>
-      </div>
-
-      {loadFailed && (
-        <div className="flex items-center gap-3">
-          <StatusMessage type="error" message={t("settings.linkedBoxes.error.loadFailed")} />
-          <button type="button" onClick={() => { setLoadFailed(false); void load(); }} disabled={saving} data-testid="linked-boxes-retry" className="text-sm text-[var(--coral-bright)] cursor-pointer bg-transparent border-none disabled:opacity-40 disabled:cursor-default">
-            {t("settings.linkedBoxes.retry")}
-          </button>
-        </div>
-      )}
-
-      {!list && !loadFailed && (
-        <p className="text-sm text-[var(--text-muted)]">{t("settings.linkedBoxes.loading")}</p>
-      )}
+    <div className="set-stack" data-testid="linked-boxes-panel">
+      {loadFailed && <Note tone="bad" action={<Button small disabled={saving} onClick={() => { setLoadFailed(false); void load(); }} testId="linked-boxes-retry">{t("settings.linkedBoxes.retry")}</Button>}>{t("settings.linkedBoxes.error.loadFailed")}</Note>}
+      {!list && !loadFailed && <Loading label={t("settings.linkedBoxes.loading")} rows={2} />}
 
       {list && (
-        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-2" data-testid="linked-boxes-list">
-          <ol className="m-0 list-none p-0">
-            <li className="flex items-center gap-3 rounded-xl px-3 py-2.5" data-testid="linked-boxes-row-1">
-              {slotBadge(1, true)}
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <span className="truncate text-sm font-medium text-[var(--text-primary)]">{list.selfName}</span>
-                  <span className="shrink-0 rounded-full bg-[var(--coral-bright)]/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--coral-bright)]">
-                    {t("settings.linkedBoxes.thisBox")}
-                  </span>
-                </div>
-                <div className="truncate text-xs text-[var(--text-muted)]">{hereOrigin ? `${hereOrigin}/` : ""}</div>
-              </div>
-              {shortcutChip(1)}
-              {/* As wide as the three buttons of the other rows, so the shortcuts line up. */}
-              <span className="w-24 shrink-0" aria-hidden="true" />
-            </li>
+        <Section testId="linked-boxes-list" title={t("set.linkedBoxes.list")}>
+          <ol className="set-rows">
+            {row(1, list.selfName, hereOrigin ? `${hereOrigin}/` : "", <Tag>{t("settings.linkedBoxes.thisBox")}</Tag>)}
             {boxes.map((box, i) => {
               const slot = i + 2;
-              return (
-                <li key={box.url} className="flex items-center gap-3 rounded-xl px-3 py-2.5 hover:bg-white/[0.03]" data-testid={`linked-boxes-row-${slot}`}>
-                  {slotBadge(slot)}
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-medium text-[var(--text-primary)]">{box.name}</div>
-                    <div className="truncate text-xs text-[var(--text-muted)]">{box.url}</div>
-                  </div>
-                  {shortcutChip(slot)}
-                  <div className="flex shrink-0 items-center">
-                    {iconButton("arrow_upward", t("settings.linkedBoxes.moveUp", { name: box.name }), () => move(i, -1), saving || i === 0, `linked-boxes-up-${slot}`)}
-                    {iconButton("arrow_downward", t("settings.linkedBoxes.moveDown", { name: box.name }), () => move(i, 1), saving || i === boxes.length - 1, `linked-boxes-down-${slot}`)}
-                    {iconButton("delete", t("settings.linkedBoxes.remove", { name: box.name }), () => remove(i), saving, `linked-boxes-remove-${slot}`)}
-                  </div>
-                </li>
-              );
+              return row(slot, box.name, box.url, (
+                <Menu label={t("set.moreFor", { name: box.name })} disabled={saving} testId={`linked-boxes-menu-${slot}`} items={[
+                  ...(i > 0 ? [{ id: "up", icon: "arrow_upward", label: t("settings.linkedBoxes.moveUp", { name: box.name }), testId: `linked-boxes-up-${slot}`, onPick: () => move(i, -1) }] : []),
+                  ...(i < boxes.length - 1 ? [{ id: "down", icon: "arrow_downward", label: t("settings.linkedBoxes.moveDown", { name: box.name }), testId: `linked-boxes-down-${slot}`, onPick: () => move(i, 1) }] : []),
+                  { id: "remove", icon: "delete", tone: "bad", label: t("settings.linkedBoxes.remove", { name: box.name }), testId: `linked-boxes-remove-${slot}`, onPick: () => remove(i) },
+                ]} />
+              ));
             })}
           </ol>
-          {boxes.length === 0 && (
-            <p className="px-3 pb-2 pt-1 text-xs text-[var(--text-muted)]" data-testid="linked-boxes-empty">{t("settings.linkedBoxes.empty")}</p>
-          )}
-        </div>
+          {boxes.length === 0 && <Pad testId="linked-boxes-empty"><p className="k-small">{t("settings.linkedBoxes.empty")}</p></Pad>}
+        </Section>
       )}
 
       {list && (
-        <form onSubmit={add} className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 space-y-3" data-testid="linked-boxes-add-form">
-          <div className="flex items-center gap-2">
-            <span className="material-symbols-rounded text-[var(--coral-bright)]" style={{ fontSize: 18 }} aria-hidden="true">add_link</span>
-            <h4 className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest">{t("settings.linkedBoxes.addTitle")}</h4>
-          </div>
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <label className="flex flex-col gap-1 sm:w-44">
-              <span className="text-[11px] text-[var(--text-muted)]">{t("settings.linkedBoxes.name")}</span>
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => { setName(e.target.value); setError(null); }}
-                maxLength={MAX_BOX_NAME_LENGTH}
-                placeholder={t("settings.linkedBoxes.namePlaceholder")}
-                disabled={full || saving}
-                data-testid="linked-boxes-name-input"
-                className="px-3.5 py-2.5 bg-white/[0.04] border border-white/[0.08] rounded-xl text-sm text-[var(--text-primary)] outline-none placeholder-white/20 focus:border-orange-400/60 disabled:opacity-40"
-              />
-            </label>
-            <label className="flex min-w-0 flex-1 flex-col gap-1">
-              <span className="text-[11px] text-[var(--text-muted)]">{t("settings.linkedBoxes.url")}</span>
-              <input
-                type="text"
-                inputMode="url"
-                autoCapitalize="off"
-                autoCorrect="off"
-                spellCheck={false}
-                value={url}
-                onChange={(e) => { setUrl(e.target.value); setError(null); }}
-                maxLength={MAX_BOX_URL_LENGTH}
-                placeholder="https://laptop.example.com"
-                disabled={full || saving}
-                data-testid="linked-boxes-url-input"
-                className="px-3.5 py-2.5 bg-white/[0.04] border border-white/[0.08] rounded-xl text-sm text-[var(--text-primary)] outline-none placeholder-white/20 focus:border-orange-400/60 disabled:opacity-40"
-              />
-            </label>
-            <button
-              type="submit"
-              disabled={saving || full || !name.trim() || !url.trim()}
-              data-testid="linked-boxes-add"
-              className="self-end px-4 py-2.5 bg-[#fe6e00] hover:bg-[#ff8b1a] disabled:opacity-30 text-white rounded-xl text-sm font-semibold cursor-pointer border-none transition-all"
-            >
-              {saving ? t("settings.linkedBoxes.saving") : t("settings.linkedBoxes.add")}
-            </button>
-          </div>
-          {full && <p className="text-xs text-[var(--text-muted)]">{t("settings.linkedBoxes.full")}</p>}
-          {error && (
-            <div data-testid="linked-boxes-error">
-              <StatusMessage type="error" message={t(`settings.linkedBoxes.error.${error}`)} />
-            </div>
-          )}
+        <form onSubmit={add} data-testid="linked-boxes-add-form">
+          <Section title={t("settings.linkedBoxes.addTitle")}>
+            <Pad>
+              <Field label={t("settings.linkedBoxes.name")} type="text" value={name} maxLength={MAX_BOX_NAME_LENGTH} placeholder={t("settings.linkedBoxes.namePlaceholder")} disabled={full || saving} testId="linked-boxes-name-input" onChange={(e) => { setName(e.target.value); setError(null); }} />
+              <Field label={t("settings.linkedBoxes.url")} type="text" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false} value={url} maxLength={MAX_BOX_URL_LENGTH} placeholder="https://laptop.example.com" disabled={full || saving} testId="linked-boxes-url-input" onChange={(e) => { setUrl(e.target.value); setError(null); }} />
+              {full && <p className="k-small">{t("settings.linkedBoxes.full")}</p>}
+              {error && <Note tone="bad" testId="linked-boxes-error">{t(`settings.linkedBoxes.error.${error}`)}</Note>}
+              <Buttons><Button kind="main" type="submit" busy={saving} disabled={full || !name.trim() || !url.trim()} testId="linked-boxes-add">{t(saving ? "settings.linkedBoxes.saving" : "settings.linkedBoxes.add")}</Button></Buttons>
+            </Pad>
+          </Section>
         </form>
       )}
 
       {ownAddresses.length > 0 && (
-        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5" data-testid="linked-boxes-own-addresses">
-          <div className="flex items-center gap-2 mb-2">
-            <span className="material-symbols-rounded text-[var(--coral-bright)]" style={{ fontSize: 18 }} aria-hidden="true">link</span>
-            <h4 className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest">{t("settings.linkedBoxes.ownAddressTitle")}</h4>
-          </div>
-          <p className="text-[11px] text-[var(--text-muted)] mb-3 leading-relaxed">{t("settings.linkedBoxes.ownAddressHint")}</p>
-          <ul className="m-0 list-none space-y-1.5 p-0">
-            {ownAddresses.map((address, i) => (
-              <li key={address} className="flex items-center gap-2 rounded-xl bg-white/[0.03] px-3 py-2">
-                <span className="min-w-0 flex-1 truncate font-mono text-xs text-[var(--text-primary)]" data-testid={`linked-boxes-own-address-${i}`}>{address}</span>
-                <button
-                  type="button"
-                  onClick={() => void copy(address)}
-                  className="shrink-0 text-xs text-[var(--coral-bright)] cursor-pointer bg-transparent border-none"
-                >
-                  {copied === address ? t("settings.linkedBoxes.copied") : t("settings.linkedBoxes.copy")}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
+        <Section testId="linked-boxes-own-addresses" title={t("settings.linkedBoxes.ownAddressTitle")} about={t("settings.linkedBoxes.ownAddressHint")}>
+          {ownAddresses.map((address, i) => (
+            <Row key={address} label={<span className="k-mono" data-testid={`linked-boxes-own-address-${i}`}>{address}</span>}><CopyButton text={address} label={t("settings.linkedBoxes.copy")} done={t("settings.linkedBoxes.copied")} /></Row>
+          ))}
+        </Section>
       )}
 
-      <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5" data-testid="linked-boxes-help">
-        <div className="flex items-center gap-2 mb-3">
-          <span className="material-symbols-rounded text-[var(--coral-bright)]" style={{ fontSize: 18 }} aria-hidden="true">keyboard</span>
-          <h4 className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest">{t("settings.linkedBoxes.howTitle")}</h4>
+      <Fold icon="keyboard" title={t("settings.linkedBoxes.howTitle")} testId="linked-boxes-help" keep>
+        <div className="k-pad">
+          {["howBrowser", "howReturn", "howKiosk", "howFrames"].map((key) => <p key={key}>{t(`settings.linkedBoxes.${key}`)}</p>)}
         </div>
-        <ul className="m-0 list-disc space-y-2 pl-5 text-xs leading-relaxed text-[var(--text-muted)]">
-          <li>{t("settings.linkedBoxes.howBrowser")}</li>
-          <li>{t("settings.linkedBoxes.howReturn")}</li>
-          <li>{t("settings.linkedBoxes.howKiosk")}</li>
-          <li>{t("settings.linkedBoxes.howFrames")}</li>
-        </ul>
-      </div>
+      </Fold>
     </div>
   );
 }

@@ -11,11 +11,10 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 // A voice note that arrives over a chat channel is transcribed through
 // OpenClaw's media-understanding surface, which is not a models[] row and
-// never reads one: it takes its endpoint from `tools.media.audio.baseUrl` and
-// its bearer from `models.providers.openai.apiKey`. ClawBox writes that key
-// and, before TASK-502, no audio config at all — so every Telegram voice note
-// sent the claw_ subscription token to api.openai.com and came back 401.
-// Reproduced on both loop boxes on beta 02249c1.
+// never reads one: it has its own ordered list of engines. ClawBox AI is a CLI
+// row there. It used to be an `openai` provider row naming the
+// `deepseek:default` profile, which the pinned core refuses on every voice note
+// (TASK-3997), so that row is replaced wherever a box still carries it.
 //
 // Like the image migration next door, these run the block out of the shipped
 // .sh rather than a copy, so the test fails if the real script drifts.
@@ -25,18 +24,19 @@ const hasPython3 = spawnSync("python3", ["--version"], { stdio: "ignore" }).stat
 
 const PROXY = "https://clawbox.com/api/ai";
 const TRANSCRIBE_MODEL = "gpt-4o-mini-transcribe";
-// The row's OWN bearer. Its provider is `openai` — the only bundled
-// media-understanding provider that speaks the proxy's transcription API — and
-// its credential used to be the ClawBox AI token the image migration wrote onto
-// `models.providers.openai.apiKey`. That key is gone (an apiKey there pins the
-// whole provider to API-key auth on the pinned core and hides a ChatGPT
-// sign-in), so the row names the auth profile ClawBox already writes for the
-// ClawBox AI subscription instead.
+/** The profile a ClawBox AI sign-in records, and what the old row named as its bearer. */
 const TRANSCRIBE_AUTH_PROFILE = "deepseek:default";
 /** What every ClawBox AI sign-in records for that profile in openclaw.json. */
 const CLAWAI_PROFILE = { provider: "deepseek", mode: "api_key" };
-const CLOUD ={ provider: "openai", model: TRANSCRIBE_MODEL, profile: TRANSCRIBE_AUTH_PROFILE };
-/** The same row as every box in the field still carries it, before the profile. */
+const CLOUD = {
+  type: "cli",
+  command: "/usr/bin/python3",
+  args: ["/home/clawbox/clawbox/scripts/stt-cloud-client.py", "{{MediaPath}}"],
+  timeoutSeconds: 120,
+};
+/** The row as earlier releases wrote it, and as boxes in the field still carry it. */
+const OLD_CLOUD = { provider: "openai", model: TRANSCRIBE_MODEL, profile: TRANSCRIBE_AUTH_PROFILE };
+/** The same, from before the profile. */
 const LEGACY_CLOUD = { provider: "openai", model: TRANSCRIBE_MODEL };
 const OURS = [CLOUD];
 /** The on-box row Settings adds (src/lib/stt-preference.ts builds it). */
@@ -118,7 +118,7 @@ function migrate(
     POLICY,
     "print(json.dumps({'cfg': cfg, 'changed': changed, 'lockApplied': globals().get('_clawbox_lock_applied', False), 'markToRemove': globals().get('_clawbox_audio_mark_to_remove')}))",
   ].join("\n");
-  const env: NodeJS.ProcessEnv = { ...process.env, HOME: opts.whisperHome?.home ?? dir };
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: opts.whisperHome?.home ?? dir, CLAWBOX_ROOT: "/home/clawbox/clawbox" };
   if (opts.whisperHome) env.PYTHONPATH = opts.whisperHome.pythonPath;
   else delete env.PYTHONPATH;
   const lines = execFileSync("python3", ["-c", program, file], { encoding: "utf-8", env }).trim().split("\n");
@@ -161,14 +161,11 @@ function audio(cfg: Config): AudioConfig | undefined {
 }
 
 describe.skipIf(!hasPython3)("gateway-pre-start.sh ClawBox AI speech-to-text migration", () => {
-  it("points channel audio at the proxy and pins the model production serves", () => {
+  it("puts the ClawBox AI client in the list, with no endpoint beside it", () => {
     const { cfg, changed } = migrate({});
 
     expect(changed).toBe(true);
-    // Both halves are load-bearing against the live proxy: the baseUrl alone
-    // gets 400 (OpenClaw's default openai audio model is gpt-4o-transcribe,
-    // which the proxy does not serve) and the pin alone still goes to OpenAI.
-    expect(audio(cfg)).toEqual({ baseUrl: PROXY, models: OURS });
+    expect(audio(cfg)).toEqual({ models: OURS });
   });
 
   it("keeps whatever else already sits under tools.media", () => {
@@ -186,7 +183,6 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh ClawBox AI speech-to-text mig
       enabled: true,
       language: "bg",
       maxBytes: 1024,
-      baseUrl: PROXY,
       models: OURS,
     });
     const tools = cfg.tools as { media: Record<string, unknown>; other: unknown };
@@ -240,13 +236,13 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh ClawBox AI speech-to-text mig
     expect(audio(cfg)).toEqual(owner);
   });
 
-  it("normalizes one harmless trailing slash on our managed endpoint", () => {
+  it("reads one harmless trailing slash as our own endpoint, and takes it back", () => {
     const { cfg, changed } = migrate({
-      tools: { media: { audio: { baseUrl: `${PROXY}/`, models: OURS } } },
+      tools: { media: { audio: { baseUrl: `${PROXY}/`, models: [OLD_CLOUD] } } },
     });
 
     expect(changed).toBe(true);
-    expect(audio(cfg)).toEqual({ baseUrl: PROXY, models: OURS });
+    expect(audio(cfg)).toEqual({ models: OURS });
   });
 
   it("leaves repeated trailing slashes alone as a distinct owner route", () => {
@@ -277,27 +273,31 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh ClawBox AI speech-to-text mig
   });
 
   it("repairs a half-written config from an interrupted boot", () => {
-    // Our own baseUrl to the character, our pin missing: the transcription would resolve to
-    // gpt-4o-transcribe and 400 on every voice note.
+    // Our own baseUrl to the character and no list: an earlier release's write.
     const { cfg, changed } = migrate({ tools: { media: { audio: { baseUrl: PROXY } } } });
 
     expect(changed).toBe(true);
-    expect(audio(cfg)).toEqual({ baseUrl: PROXY, models: OURS });
+    expect(audio(cfg)).toEqual({ models: OURS });
   });
 
   it("replaces a non-dict at tools.media.audio rather than booting broken", () => {
     const { cfg, changed } = migrate({ tools: { media: { audio: "yes" } } });
 
     expect(changed).toBe(true);
-    expect(audio(cfg)).toEqual({ baseUrl: PROXY, models: OURS });
+    expect(audio(cfg)).toEqual({ models: OURS });
+    // Under OpenClaw 2 the list is elsewhere, and the bad value still goes.
+    expect(audio(migrate({ tools: { media: { audio: "yes" } } }, true, true).cfg)).toEqual({});
   });
 
-  it("follows a staging box to its own proxy", () => {
-    // The proxy base url is taken from the deepseek entry upstream, so a box
-    // provisioned against staging keeps talking to staging for audio too.
+  it("takes a staging box's own proxy for ours too", () => {
+    // The proxy base url is taken from the deepseek entry upstream; the client
+    // reads it there as well, for each voice note.
     const file = path.join(dir, "config.json");
-    writeFileSync(file, JSON.stringify({ auth: { profiles: { [TRANSCRIBE_AUTH_PROFILE]: CLAWAI_PROFILE } } }));
     const staging = "https://staging.clawbox.com/api/ai";
+    writeFileSync(file, JSON.stringify({
+      auth: { profiles: { [TRANSCRIBE_AUTH_PROFILE]: CLAWAI_PROFILE } },
+      tools: { media: { audio: { baseUrl: staging, models: [OLD_CLOUD] } } },
+    }));
     const program = [
       "import json, sys",
       "cfg = json.load(open(sys.argv[1]))",
@@ -307,17 +307,18 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh ClawBox AI speech-to-text mig
       POLICY,
       "print(json.dumps({'cfg': cfg, 'changed': changed}))",
     ].join("\n");
-    const out = execFileSync("python3", ["-c", program, file], { encoding: "utf-8", env: { ...process.env, HOME: dir } })
+    const out = execFileSync("python3", ["-c", program, file], { encoding: "utf-8", env: { ...process.env, HOME: dir, CLAWBOX_ROOT: "/home/clawbox/clawbox" } })
       .trim()
       .split("\n");
     const { cfg } = JSON.parse(out[out.length - 1]) as { cfg: Config };
 
-    expect(audio(cfg)).toEqual({ baseUrl: staging, models: OURS });
+    expect(audio(cfg)).toEqual({ models: OURS });
   });
 
   it("pins the model the transcribe route uses, so both paths bill the same thing", () => {
-    // The constant moved next to the audio-config builder so the chat mic and
-    // the gateway read one definition; the shell copy has to match it.
+    // The channel client cannot import the constant, and the shell copy is what
+    // recognises an earlier release's row; both have to match it.
+    const client = readFileSync(path.resolve(process.cwd(), "scripts/stt-cloud-client.py"), "utf-8");
     const preference = readFileSync(
       path.resolve(process.cwd(), "src/lib/stt-preference.ts"),
       "utf-8",
@@ -325,6 +326,7 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh ClawBox AI speech-to-text mig
 
     expect(preference).toContain(`"${TRANSCRIBE_MODEL}"`);
     expect(POLICY).toContain(`CLAWBOX_TRANSCRIBE_MODEL_ID = "${TRANSCRIBE_MODEL}"`);
+    expect(client).toContain(`or "${TRANSCRIBE_MODEL}"`);
   });
 
   describe("an engine order saved from Settings", () => {
@@ -335,7 +337,7 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh ClawBox AI speech-to-text mig
     // saved from Settings was ours, and a boot must not undo it.
 
     it("leaves [cloud, on-box] alone", () => {
-      const saved = { baseUrl: PROXY, models: [CLOUD, LOCAL_CLI] };
+      const saved = { models: [CLOUD, LOCAL_CLI] };
       const { cfg, changed, log } = migrate({ tools: { media: { audio: { ...saved } } } });
 
       expect(changed).toBe(false);
@@ -344,27 +346,18 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh ClawBox AI speech-to-text mig
     });
 
     it("leaves [on-box, cloud] alone — the order IS the preference", () => {
-      const saved = { baseUrl: PROXY, models: [LOCAL_CLI, CLOUD] };
+      const saved = { models: [LOCAL_CLI, CLOUD] };
       const { cfg, changed } = migrate({ tools: { media: { audio: { ...saved } } } });
 
       expect(changed).toBe(false);
       expect(audio(cfg)).toEqual(saved);
     });
 
-    it("repairs the endpoint's trailing slash without touching a saved order", () => {
-      const { cfg, changed } = migrate({
-        tools: { media: { audio: { baseUrl: `${PROXY}/`, models: [LOCAL_CLI, CLOUD] } } },
-      });
-
-      expect(changed).toBe(true);
-      expect(audio(cfg)).toEqual({ baseUrl: PROXY, models: [LOCAL_CLI, CLOUD] });
-    });
-
     it("recognises the on-box row wherever the workspace lives", () => {
       // Matched on the script's name, not its full path: HOME is the script's
       // to resolve, and a moved workspace is still ours.
       const moved = { ...LOCAL_CLI, args: ["/srv/openclaw/workspace/scripts/stt-client.py", "{{MediaPath}}"] };
-      const { changed } = migrate({ tools: { media: { audio: { baseUrl: PROXY, models: [CLOUD, moved] } } } });
+      const { changed } = migrate({ tools: { media: { audio: { models: [CLOUD, moved] } } } });
 
       expect(changed).toBe(false);
     });
@@ -399,7 +392,7 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh ClawBox AI speech-to-text mig
         { ...whisper.row, capabilities: ["audio"] },
         { ...CLOUD, capabilities: ["audio"] },
       ]);
-      expect(media.audio).toEqual({ baseUrl: PROXY });
+      expect(media.audio).toBeUndefined();
       expect(log).toContain("try the Whisper engine installed on this box first");
       // …and the web server's own pass, which builds the same rows, has nothing to add.
       expect(migrate(cfg, true, true, { whisperHome: whisper }).changed).toBe(false);
@@ -426,14 +419,11 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh ClawBox AI speech-to-text mig
     });
   });
 
-  describe("the bearer the row carries", () => {
-    // The seed only ever runs where there is NO list, so every box paired
-    // before this change carries a cloud row with no `profile` — and that row
-    // lost its credential the moment the image migration stopped writing
-    // `models.providers.openai.apiKey`. Without the repair below, channel voice
-    // notes on every existing box are refused before upload.
+  describe("the provider row an earlier release wrote", () => {
+    // The seed only ever runs where there is NO list, so every box linked
+    // before TASK-3997 carries a row the pinned core refuses.
 
-    it("pins the profile to the one the transcribe route names", () => {
+    it("reads the profile the TS side reads", () => {
       const preference = readFileSync(
         path.resolve(process.cwd(), "src/lib/stt-preference.ts"),
         "utf-8",
@@ -443,32 +433,50 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh ClawBox AI speech-to-text mig
       expect(POLICY).toContain(`CLAWBOX_TRANSCRIBE_AUTH_PROFILE = "${TRANSCRIBE_AUTH_PROFILE}"`);
     });
 
-    it("gives the row a box already carries its own profile", () => {
+    it("writes the row buildAudioModels writes, field for field, and names the same script", async () => {
+      const { buildAudioModels } = await import("@/lib/stt-preference");
+      const { cfg } = migrate({}, true, true);
+      const [row] = (cfg.tools as { media: { models: Record<string, unknown>[] } }).media.models;
+      const [ts] = buildAudioModels(["cloud"], false, true);
+
+      // The app's folder is each side's own to resolve.
+      const relative = ({ args, ...rest }: Record<string, unknown>) =>
+        ({ ...rest, args: (args as string[]).map((arg) => arg.replace(/^.*(?=\/scripts\/)/, "")) });
+      expect(relative(row)).toEqual(relative(ts));
+      expect(relative(row).args).toEqual(["/scripts/stt-cloud-client.py", "{{MediaPath}}"]);
+      expect(existsSync(path.resolve(process.cwd(), "scripts/stt-cloud-client.py"))).toBe(true);
+    });
+
+    it.each([["with the profile", OLD_CLOUD], ["without it", LEGACY_CLOUD]])("is replaced and our endpoint removed, %s", (_name, old) => {
       const { cfg, changed, log } = migrate({
-        tools: { media: { audio: { baseUrl: PROXY, models: [LEGACY_CLOUD] } } },
+        tools: { media: { audio: { baseUrl: PROXY, models: [old] } } },
       });
 
       expect(changed).toBe(true);
-      expect(audio(cfg)!.models).toEqual([CLOUD]);
-      expect(log).toContain("its own auth profile");
+      expect(audio(cfg)).toEqual({ models: [CLOUD] });
+      expect(log).toContain("through scripts/stt-cloud-client.py");
+      expect(migrate(cfg).changed).toBe(false);
     });
 
-    it("repairs the row without disturbing a saved engine order", () => {
+    it("is replaced in its place, so a saved engine order stands", () => {
       const { cfg, changed } = migrate({
-        tools: { media: { audio: { baseUrl: PROXY, models: [LOCAL_CLI, LEGACY_CLOUD] } } },
+        tools: { media: { audio: { baseUrl: PROXY, models: [LOCAL_CLI, OLD_CLOUD] } } },
       });
 
       expect(changed).toBe(true);
       expect(audio(cfg)!.models).toEqual([LOCAL_CLI, CLOUD]);
     });
 
-    it("is idempotent — a row that already names it is left alone", () => {
-      const { changed, log } = migrate({
-        tools: { media: { audio: { baseUrl: PROXY, models: [CLOUD] } } },
+    it("is replaced in the shared list of OpenClaw 2 as well, tag and all", () => {
+      const { cfg } = migrate(
+        { tools: { media: { audio: { baseUrl: PROXY, language: "bg" }, models: [{ ...OLD_CLOUD, capabilities: ["audio"] }, LOCAL_CLI] } } },
+        true,
+        true,
+      );
+      expect((cfg.tools as { media: unknown }).media).toEqual({
+        audio: { language: "bg" },
+        models: [{ ...CLOUD, capabilities: ["audio"] }, LOCAL_CLI],
       });
-
-      expect(changed).toBe(false);
-      expect(log).not.toContain("its own auth profile");
     });
 
     it("never touches a list this migration does not recognise", () => {
@@ -507,14 +515,14 @@ describe.skipIf(!hasPython3)("the same migration on OpenClaw 2 homes", () => {
     const { cfg, changed } = migrate({}, true, true);
     expect(changed).toBe(true);
     const media = (cfg.tools as { media?: { models?: unknown; audio?: AudioConfig } } | undefined)?.media;
-    expect(media?.audio).toEqual({ baseUrl: PROXY });
+    expect(media?.audio).toBeUndefined();
     expect(media?.models).toEqual([{ ...CLOUD, capabilities: ["audio"] }]);
   });
 
   it("leaves a Settings-written order in the shared list untouched — capabilities and all", () => {
     const existing = [LOCAL_CLI, { ...CLOUD, capabilities: ["audio"] }];
     const { cfg, changed } = migrate(
-      { tools: { media: { audio: { baseUrl: PROXY }, models: existing } } },
+      { tools: { media: { models: existing } } },
       true,
       true,
     );
@@ -549,21 +557,14 @@ describe.skipIf(!hasPython3)("the same migration on OpenClaw 2 homes", () => {
     expect(media?.models).toBeUndefined();
     // The legacy key is left exactly as it was — this block is not the migrator.
     expect((media?.audio as { models?: unknown } | undefined)?.models).toBeNull();
-    // `baseUrl` lives at the same address in both generations and is still
-    // written, which is what the in-flight comment says.
-    expect((media?.audio as { baseUrl?: unknown } | undefined)?.baseUrl).toBe(PROXY);
   });
 });
 
 /**
- * A box whose owner signed in with ChatGPT. The cloud row is `openai` with our
- * proxy as its endpoint, and the pinned core refuses that pair for an OAuth
- * credential ("Custom endpoints and request overrides require an API-key
- * profile", OpenClaw 2026.10.7 docs/nodes/audio.md). On the box this was found
- * on, every Telegram voice note came back "OpenAI OAuth audio transcription
- * requires the official endpoint without custom request overrides" — and this
- * migration re-stamped the row at every start. src/lib/stt-channel.ts withholds
- * the row on the same rule; the two must agree or each undoes the other.
+ * A box whose owner signed in with ChatGPT. The old row was `openai` with our
+ * proxy as its endpoint, a pair the core refuses for an OAuth credential, so this
+ * migration used to withdraw it. The client sends the box's own token and asks the
+ * core for nothing, so the sign-in no longer has a say (TASK-3997).
  */
 describe.skipIf(!hasPython3)("a box whose openai credential is a ChatGPT sign-in", () => {
   const CHATGPT = { auth: { profiles: { "openai:chatgpt": { provider: "openai", mode: "oauth" } } } };
@@ -571,64 +572,15 @@ describe.skipIf(!hasPython3)("a box whose openai credential is a ChatGPT sign-in
   type Media = { models?: unknown; audio?: AudioConfig };
   const media = (cfg: Config): Media | undefined => (cfg.tools as { media?: Media } | undefined)?.media;
 
-  it("seeds neither the cloud row nor our endpoint on a fresh box", () => {
-    const { cfg, changed } = migrate({ ...CHATGPT }, true, true);
-    expect(changed).toBe(false);
-    expect(cfg.tools).toBeUndefined();
+  it("gets the ClawBox AI row like any other box", () => {
+    expect(media(migrate({ ...CHATGPT }, true, true).cfg)).toEqual({ models: [V2_CLOUD] });
   });
 
-  it("withdraws the cloud row and our endpoint, keeping the on-box row in its place", () => {
-    const { cfg, changed, log } = migrate(
-      { ...CHATGPT, tools: { media: { audio: { baseUrl: PROXY, language: "bg" }, models: [V2_CLOUD, LOCAL_CLI] } } },
-      true,
-      true,
-    );
-    expect(changed).toBe(true);
-    expect(media(cfg)?.models).toEqual([LOCAL_CLI]);
-    expect(media(cfg)?.audio).toEqual({ language: "bg" });
-    expect(log).toContain("Withdrew the ClawBox AI transcription row");
-  });
-
-  it("withdraws the row a box in the field carries without a profile too", () => {
-    const { cfg } = migrate(
-      { ...CHATGPT, tools: { media: { audio: { baseUrl: PROXY }, models: [{ ...LEGACY_CLOUD, capabilities: ["audio"] }] } } },
-      true,
-      true,
-    );
-    expect(media(cfg)?.models).toEqual([]);
-    expect(media(cfg)?.audio).toEqual({});
-  });
-
-  it("is idempotent — the next start writes nothing", () => {
-    const once = migrate(
-      { ...CHATGPT, tools: { media: { audio: { baseUrl: PROXY }, models: [LOCAL_CLI, V2_CLOUD] } } },
-      true,
-      true,
-    );
-    const twice = migrate(once.cfg, true, true);
-    expect(twice.changed).toBe(false);
-    expect(twice.cfg).toEqual(once.cfg);
-  });
-
-  it("recognises the sign-in by its id when the profile names no provider", () => {
-    const { changed, cfg } = migrate(
-      { auth: { profiles: { "openai:chatgpt": { mode: "oauth" } } }, tools: { media: { audio: { baseUrl: PROXY }, models: [V2_CLOUD] } } },
-      true,
-      true,
-    );
-    expect(changed).toBe(true);
-    expect(media(cfg)?.models).toEqual([]);
-  });
-
-  it("keeps the row for an owner's own OpenAI API key, which is not a sign-in", () => {
-    const existing = { tools: { media: { audio: { baseUrl: PROXY }, models: [V2_CLOUD, LOCAL_CLI] } } };
-    const { cfg, changed } = migrate(
-      { auth: { profiles: { "openai:default": { provider: "openai", mode: "api_key" } } }, ...existing },
-      true,
-      true,
-    );
-    expect(changed).toBe(false);
-    expect(media(cfg)?.models).toEqual([V2_CLOUD, LOCAL_CLI]);
+  it("gets it in place of the old row, and the next start writes nothing", () => {
+    const old = { ...CHATGPT, tools: { media: { audio: { baseUrl: PROXY }, models: [{ ...OLD_CLOUD, capabilities: ["audio"] }, LOCAL_CLI] } } };
+    const once = migrate(old, true, true);
+    expect(media(once.cfg)).toEqual({ audio: {}, models: [V2_CLOUD, LOCAL_CLI] });
+    expect(migrate(once.cfg, true, true).changed).toBe(false);
   });
 
   it("never touches an owner's own transcription route", () => {
@@ -641,10 +593,7 @@ describe.skipIf(!hasPython3)("a box whose openai credential is a ChatGPT sign-in
 
 /**
  * Settings writes the on-box row alone when no ClawBox AI credential backs the
- * cloud row (src/lib/stt-channel.ts) and takes our endpoint away with it. This
- * migration used to put the endpoint straight back at the next start, and the
- * web server's own pass then took it away again: one config write per boot for
- * a field nothing reads.
+ * cloud row (src/lib/stt-channel.ts). This migration puts nothing back.
  */
 describe.skipIf(!hasPython3)("a list Settings wrote without the cloud row", () => {
   it("is left without our endpoint", () => {
@@ -652,22 +601,12 @@ describe.skipIf(!hasPython3)("a list Settings wrote without the cloud row", () =
     expect(changed).toBe(false);
     expect((cfg.tools as { media: Record<string, unknown> }).media).toEqual({ models: [LOCAL_CLI] });
   });
-
-  it("still gets our endpoint back beside a cloud row that lost it", () => {
-    const { cfg, changed } = migrate({ tools: { media: { models: [LOCAL_CLI, { ...CLOUD, capabilities: ["audio"] }] } } }, true, true);
-    expect(changed).toBe(true);
-    expect((cfg.tools as { media: { audio?: AudioConfig } }).media.audio).toEqual({ baseUrl: PROXY });
-  });
 });
 
 /**
  * A box whose ClawBox AI sign-in left `deepseek:default` recorded as OAuth — a
- * release that signed in by subscription wrote `mode: "oauth"` there. The cloud
- * row names that profile as its bearer, the core took it for an OAuth
- * credential, and every Telegram voice note came back "OpenAI OAuth audio
- * transcription requires the official endpoint without custom request
- * overrides" while the repair re-stamped the profile at every start.
- * src/lib/stt-channel.ts leaves the row out on the same rule
+ * release that signed in by subscription wrote `mode: "oauth"` there: a sign-in
+ * that is out of date, for the microphone too. src/lib/stt-channel.ts leaves the row out on the same rule
  * (`transcribeProfileProblem`), so this block must never put it back.
  */
 describe.skipIf(!hasPython3)("a box whose ClawBox AI profile is not recorded as a key", () => {
@@ -703,15 +642,14 @@ describe.skipIf(!hasPython3)("a box whose ClawBox AI profile is not recorded as 
     expect(log).toContain("not an API key");
   });
 
-  it("does not re-stamp the profile onto the row a box in the field carries — it withdraws it", () => {
-    const { cfg, log } = migrate(
-      { tools: { media: { audio: { baseUrl: PROXY }, models: [{ ...LEGACY_CLOUD, capabilities: ["audio"] }, LOCAL_CLI] } } },
+  it.each([OLD_CLOUD, LEGACY_CLOUD])("withdraws the row of an earlier release rather than replacing it (%o)", (old) => {
+    const { cfg } = migrate(
+      { tools: { media: { audio: { baseUrl: PROXY }, models: [{ ...old, capabilities: ["audio"] }, LOCAL_CLI] } } },
       true,
       true,
       { clawaiProfile: STALE },
     );
     expect(media(cfg)?.models).toEqual([LOCAL_CLI]);
-    expect(log).not.toContain("Gave the ClawBox AI transcription row its own auth profile");
   });
 
   it("leaves a list Settings wrote without the cloud row exactly as it is", () => {
@@ -760,7 +698,7 @@ describe.skipIf(!hasPython3)("a box whose ClawBox AI profile is not recorded as 
     for (const record of records) {
       const tsKeeps = transcribeProfileProblem(record ? { [TRANSCRIBE_AUTH_PROFILE]: record } : {}) === null;
       const { cfg } = migrate(
-        { tools: { media: { audio: { baseUrl: PROXY }, models: [V2_CLOUD] } } },
+        { tools: { media: { audio: { baseUrl: PROXY }, models: [{ ...OLD_CLOUD, capabilities: ["audio"] }] } } },
         true,
         true,
         { clawaiProfile: record },
@@ -796,9 +734,9 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh speech-to-text under the loca
     });
   });
 
-  it("takes back the cloud row and our endpoint, and keeps the box's own engine", () => {
+  it.each([CLOUD, OLD_CLOUD])("takes back the cloud row and our endpoint, and keeps the box's own engine (%o)", (cloud) => {
     withStore({ ai_cloud_lock: "pinned" }, () => {
-      const { cfg, changed, log } = migrate({ tools: { media: { audio: { baseUrl: PROXY, models: [LOCAL_CLI, CLOUD] } } } });
+      const { cfg, changed, log } = migrate({ tools: { media: { audio: { baseUrl: PROXY, models: [LOCAL_CLI, cloud] } } } });
       expect(changed).toBe(true);
       expect(audio(cfg)).toEqual({ models: [LOCAL_CLI] });
       expect(log).toMatch(/local-only AI is on/);
@@ -898,7 +836,7 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh speech-to-text under the loca
 
   it("leaves a box that is not locked exactly as before", () => {
     withStore({ ai_cloud_lock: false }, () => {
-      expect(audio(migrate({}).cfg)).toEqual({ baseUrl: PROXY, models: OURS });
+      expect(audio(migrate({}).cfg)).toEqual({ models: OURS });
     });
   });
 

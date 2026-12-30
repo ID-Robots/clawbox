@@ -6,13 +6,15 @@
  * stands in front of the app windows and the chat; the one pressed last is in
  * front; Escape closes the FRONT one only — when focus is in it or nowhere —
  * stops there so the chat's own Escape never sees it, hands focus back, and
- * leaves a key the content already handled alone.
+ * leaves a key the content already handled alone; and beside a docked chat it
+ * stands centred in the free part of the desktop until the owner moves it.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
-import PopoutWindow from "@/components/PopoutWindow";
-import { DESKTOP_LAYERS } from "@/lib/window-snap";
+import CodingTaskDialog from "@/components/CodingTaskDialog";
+import PopoutWindow, { DockedChatInsets } from "@/components/PopoutWindow";
+import { DESKTOP_GAP, DESKTOP_LAYERS } from "@/lib/window-snap";
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -155,5 +157,108 @@ describe("PopoutWindow", () => {
     expect(document.activeElement).toBe(opener);
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(closed).toHaveBeenCalledTimes(1);
+  });
+});
+
+// TASK-4058: every pop-out used to be centred on the whole screen, half under the chat.
+describe("PopoutWindow — beside a docked chat", () => {
+  const W = 1600;
+  const was = { width: window.innerWidth, height: window.innerHeight };
+  const resizeTo = (width: number, height: number) => {
+    Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
+    Object.defineProperty(window, "innerHeight", { value: height, configurable: true });
+  };
+  beforeEach(() => { window.localStorage.clear(); resizeTo(W, 900); });
+  afterEach(() => { resizeTo(was.width, was.height); });
+
+  const desk = (left: number, right: number) => (
+    <DockedChatInsets value={{ left, right }}>
+      <PopoutWindow title="Create app" appId="planner" defaultWidth={760} defaultHeight={560} onClose={() => {}}><p>body</p></PopoutWindow>
+    </DockedChatInsets>
+  );
+  const box = (appId = "planner") => {
+    const { left, top, width, height } = screen.getByTestId(`chrome-window-${appId}`).style;
+    return { left: parseFloat(left), top: parseFloat(top), width: parseFloat(width), height: parseFloat(height) };
+  };
+  const drag = (from: HTMLElement, dx: number, dy: number) => {
+    fireEvent.mouseDown(from, { clientX: 700, clientY: 200 });
+    fireEvent.mouseMove(window, { clientX: 700 + dx, clientY: 200 + dy });
+    fireEvent.mouseUp(window, { clientX: 700 + dx, clientY: 200 + dy });
+  };
+
+  it.each([
+    ["to the right", 0, 500, (W - 500 - 760) / 2],
+    ["to the left", 500, 0, 500 + (W - 500 - 760) / 2],
+    ["nowhere (closed)", 0, 0, (W - 760) / 2],
+  ])("opens centred in the free space with the chat docked %s", (_, left, right, x) => {
+    render(desk(left, right));
+    expect(box()).toMatchObject({ left: x, width: 760 });
+  });
+
+  it("opens narrower when the free space is, and takes its own size back once the chat is gone", () => {
+    const { rerender } = render(desk(0, 1000));
+    expect(box()).toMatchObject({ left: DESKTOP_GAP, width: 600 - 2 * DESKTOP_GAP });
+    rerender(desk(0, 0));
+    expect(box()).toMatchObject({ left: (W - 760) / 2, width: 760 });
+  });
+
+  it("keeps its controls on the screen beside a chat wider than leaves room for it", () => {
+    resizeTo(1024, 768);
+    render(desk(771, 0));
+    expect(box()).toMatchObject({ left: 1024 - 300, width: 300 });
+  });
+
+  it("stays inside a desktop that became smaller than it is", () => {
+    render(desk(0, 0));
+    resizeTo(700, 400);
+    fireEvent(window, new Event("resize"));
+    const { left, top, width, height } = box();
+    expect({ left, width }).toEqual({ left: 0, width: 700 });
+    expect(top).toBe(0);
+    expect(height).toBeLessThan(400);
+  });
+
+  it("follows the chat as it docks, changes sides and closes, while nobody moved it", () => {
+    const { rerender } = render(desk(0, 0));
+    rerender(desk(0, 500));
+    expect(box().left).toBe((W - 500 - 760) / 2);
+    rerender(desk(500, 0));
+    expect(box().left).toBe(500 + (W - 500 - 760) / 2);
+    // A click on the title bar moves nothing, so it still follows.
+    drag(screen.getByText("Create app"), 0, 0);
+    rerender(desk(0, 0));
+    expect(box().left).toBe((W - 760) / 2);
+  });
+
+  it("is never moved again once the owner moved or resized it", () => {
+    const { rerender } = render(desk(0, 0));
+    drag(screen.getByText("Create app"), -60, 30);
+    const moved = box();
+    expect(moved.left).toBe((W - 760) / 2 - 60);
+    rerender(desk(0, 500));
+    rerender(desk(500, 0));
+    expect(box()).toEqual(moved);
+  });
+
+  it("still follows the chat after a press on an edge that resized nothing", () => {
+    const { rerender } = render(desk(0, 0));
+    drag(screen.getByTestId("chrome-window-planner").querySelector<HTMLElement>(".cursor-se-resize")!, 0, 0);
+    rerender(desk(0, 500));
+    expect(box()).toMatchObject({ left: (W - 500 - 760) / 2, width: 760 });
+  });
+
+  it("leaves a window the owner resized as it is", () => {
+    const { rerender } = render(desk(0, 0));
+    const corner = screen.getByTestId("chrome-window-planner").querySelector<HTMLElement>(".cursor-se-resize");
+    drag(corner!, -40, -20);
+    const sized = box();
+    expect(sized.width).not.toBe(760);
+    rerender(desk(0, 500));
+    expect(box()).toEqual(sized);
+  });
+
+  it("is the same for a run's whole goal", () => {
+    render(<DockedChatInsets value={{ left: 0, right: 500 }}><CodingTaskDialog title="Fix it" task="Goal" runId="run-1" onClose={() => {}} /></DockedChatInsets>);
+    expect(box("coding-task").left).toBe((W - 500 - 760) / 2);
   });
 });

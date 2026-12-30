@@ -91,6 +91,8 @@ interface BrowserScript {
   status?: (url: string) => number;
   /** Navigation number (1-based) that never answers. */
   hangOnVisit?: number;
+  /** Where a page's own script takes the tab. */
+  leadsTo?: (url: string) => string;
   launchFails?: boolean;
   launchDelayMs?: number;
 }
@@ -101,6 +103,7 @@ function fakeBrowser(script: BrowserScript = {}) {
     close: vi.fn(async () => undefined),
     newContext: vi.fn(async (options: { viewport: { width: number; height: number }; isMobile?: boolean }) => ({
       newPage: async () => ({
+        url: () => script.leadsTo?.(visits[visits.length - 1].url) ?? visits[visits.length - 1].url,
         goto: vi.fn((url: string) => {
           visits.push({ url, ...options.viewport, isMobile: Boolean(options.isMobile) });
           if (script.hangOnVisit === visits.length) return new Promise(() => undefined);
@@ -405,6 +408,23 @@ describe("captureProofScreens", () => {
 
     expect(result.shots.map((s) => s.name)).toEqual(["proof-screen-1-desktop.png", "proof-screen-1-phone.png"]);
     expect(result.reason).toBe("2 of 4 screenshots taken; missing: /about answered HTTP 404.");
+  });
+
+  it("lets the browser reach the preview's own address alone, and keeps no picture of a page that led away from it (TASK-3883)", async () => {
+    preview([URL_LINE]);
+    fs.mkdirSync(path.join(project, "app", "away"), { recursive: true });
+    fs.writeFileSync(path.join(project, "app", "away", "page.tsx"), "export default function Page() { return null; }\n");
+    fs.writeFileSync(path.join(project, "package.json"), JSON.stringify({ dependencies: { next: "16.0.0" } }));
+    fakeBrowser({ leadsTo: (url) => (url.endsWith("/away") ? "chrome-error://chromewebdata/" : url) });
+    const result = await lib.captureProofScreens(input({ changedFiles: ["app/away/page.tsx"] }));
+    // Everything but the preview's own host and port — other loopback services included — goes to a proxy nobody runs.
+    expect(h.launch).toHaveBeenCalledWith(expect.objectContaining({
+      proxy: { server: "http://127.0.0.1:9", bypass: "<-loopback>,127.0.0.1:43210" },
+      // The headless shell honours the first alone, full Chrome the second.
+      args: ["--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--webrtc-ip-handling-policy=disable_non_proxied_udp"],
+    }));
+    expect(result.shots.map((s) => s.page)).toEqual(["/", "/"]);
+    expect(result.reason).toContain("/away led away from the project's own pages");
   });
 
   it("with no URL by the deadline, gives a reason and ends the preview", async () => {

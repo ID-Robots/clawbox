@@ -115,6 +115,18 @@ describe("/setup-api/chat/tabs", () => {
     expect(fs.statSync(inventoryFile()).mode & 0o777).toBe(0o600);
   });
 
+  it("keeps a Hermes role tab's agent on disk for every device (TASK-3711)", async () => {
+    const route = await load();
+    const role = { key: HERMES_TAB, label: "Research", createdAt: 1_000, agent: "clawbox-role-research" };
+    expect(await tabsOf(await route.POST(post({ upsert: [role] })))).toEqual([role]);
+    // Another browser, and the file itself.
+    expect(await tabsOf(await (await load()).GET(get()))).toEqual([role]);
+    expect(JSON.parse(fs.readFileSync(inventoryFile(), "utf8")).tabs).toEqual([role]);
+    // A transcript found on the box beside it does not take the agent away.
+    writeTranscript(HERMES_TAB, [{ role: "user", text: "Find three reviews", timestamp: 900 }]);
+    expect(await tabsOf(await (await load()).GET(get()))).toEqual([role]);
+  });
+
   it("merges two devices' strips instead of letting the later one overwrite the earlier", async () => {
     const route = await load();
     await route.POST(post({ upsert: [tab(PHONE_TAB, { createdAt: 2_000 })] }));

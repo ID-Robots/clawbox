@@ -53,11 +53,10 @@ describe("a window restored maximized", () => {
     const el = screen.getByTestId("chrome-window-files");
     expect(el).toHaveAttribute("data-maximized", "true");
     expect(el).toHaveAttribute("data-window-id", "files-1");
-    // Edge to edge with square corners, the maximize every device has had
-    // since 2026-09-30.
-    expect(el.style.left).toBe("0px");
-    expect(el.style.top).toBe("0px");
-    expect(el.style.width).toBe("100%");
+    // A hair from the edges (`edgeGap`), with square corners.
+    expect(el.style.left).toBe("1px");
+    expect(el.style.top).toBe("1px");
+    expect(el.style.width).toBe("calc(100% - 2px)");
     expect(el.style.borderRadius).toBe("0px");
     // Mounting reports nothing: the desktop already knows how it started.
     expect(onModeChange).not.toHaveBeenCalled();
@@ -101,8 +100,8 @@ describe("a window restored snapped", () => {
     const el = screen.getByTestId("chrome-window-files");
     expect(el).toHaveAttribute("data-snapped", "right");
     expect(el.style.left).toBe(`${W / 2}px`);
-    expect(el.style.width).toBe(`${W / 2}px`);
-    expect(el.style.height).toBe(`${H - SHELF}px`);
+    expect(el.style.width).toBe(`${W / 2 - 1}px`);
+    expect(el.style.height).toBe(`${H - SHELF - 2}px`);
 
     // Maximize, then Restore: back to the free rect it had before it was snapped.
     fireEvent.click(screen.getByRole("button", { name: "window.maximize" }));

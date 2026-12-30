@@ -176,7 +176,7 @@ describe("UpdateWhatsNewShowcase", () => {
     fireEvent.click(within(showcase).getByRole("tab", { name: CHIPS[6] }));
     expect(showcase).toHaveAttribute("data-index", "6");
     expect(showcase).toHaveAttribute("data-feature", "wiki");
-    expect(within(showcase).getByTestId("update-whats-new-image")).toHaveAttribute("src", WHATS_NEW_HIGHLIGHTS[6].fullImage);
+    expect(within(showcase).getByTestId("update-whats-new-image")).toHaveAttribute("src", (WHATS_NEW_HIGHLIGHTS as readonly { fullImage: string }[])[6].fullImage);
     advance(SHOWCASE_ADVANCE_MS - 1);
     expect(showcase).toHaveAttribute("data-index", "6");
     advance(1);
@@ -311,7 +311,7 @@ describe("UpdateWhatsNewShowcase", () => {
     fireEvent.click(within(showcase).getByRole("tab", { name: CHIPS[10] }));
     expect(stage()).toHaveAttribute("data-feature", "alert");
     expect(stage()).toHaveTextContent("Scheduled job “Weekly report” failed 2 times in a row.");
-    expect(stage()).toHaveTextContent("Open Settings → Harness");
+    expect(stage()).toHaveTextContent("Open Settings → What it does by itself");
   });
 
   it("with reduced motion: no typing and no caret, every demo already at its end, and it still turns", () => {

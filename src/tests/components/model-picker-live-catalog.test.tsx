@@ -175,9 +175,9 @@ async function renderStep() {
 
 /** Expand the collapsed "Model — <name> — Change" summary, then open the list. */
 async function openModelList() {
-  const summary = await screen.findByRole("button", { name: /^Model/ });
+  const summary = await screen.findByRole("button", { name: /^Model.*Change$/ });
   fireEvent.click(summary);
-  const trigger = await screen.findByRole("button", { name: /^Model:/ });
+  const trigger = await screen.findByRole("button", { name: /^Model:(?!.*Change$)/ });
   fireEvent.click(trigger);
   return screen.getByRole("listbox", { name: "Model" });
 }

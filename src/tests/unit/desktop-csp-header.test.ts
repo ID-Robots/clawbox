@@ -162,6 +162,24 @@ describe("the webapp document Content-Security-Policy", () => {
   });
 });
 
+describe("the wake phrase's worker (TASK-4066)", () => {
+  const WORKER_SOURCE = "/_next/static/chunks/turbopack-worker-:hash.js";
+
+  it("may compile WebAssembly, and is the only thing that may", async () => {
+    const groups = (await nextConfig.headers!()) as HeaderGroup[];
+    const allowed = groups.filter((g) => g.headers.some((h) => h.value.includes("wasm-unsafe-eval")));
+    expect(allowed.map((g) => g.source)).toEqual([WORKER_SOURCE]);
+    expect(covers(WORKER_SOURCE, "/_next/static/chunks/turbopack-worker-1hrsqshz0gfey.js")).toBe(true);
+    for (const page of ["/", "/setup", "/app/clawbox", "/_next/static/chunks/39_j1bdzreq0m.js", "/setup-api/webapps"]) expect(covers(WORKER_SOURCE, page)).toBe(false);
+  });
+
+  it("keeps every other word of the desktop's policy", async () => {
+    const desktop = new Map(await directives());
+    desktop.set("script-src", `${desktop.get("script-src")} 'wasm-unsafe-eval'`);
+    expect(await directivesOf(WORKER_SOURCE)).toEqual(desktop);
+  });
+});
+
 describe("the ClawBox app styles' tree (TASK-3482)", () => {
   // A webapp runs with an opaque origin, so its font loads are CORS requests
   // with `Origin: null`; without this header Chrome drops every font of the

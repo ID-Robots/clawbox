@@ -54,12 +54,14 @@ function say(unit: string, message: string, at = now): void {
   entries.push({ unit: `clawbox-root-update@${unit}.service`, at, message, cursor: `c${entries.length + 1}` });
 }
 
-function fakeChild(output: string, code = 0) {
-  const child = new EventEmitter() as EventEmitter & { stdout: EventEmitter; kill: () => boolean };
+function fakeChild(output: string, code = 0, complaint = "") {
+  const child = new EventEmitter() as EventEmitter & { stdout: EventEmitter; stderr: EventEmitter; kill: () => boolean };
   child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
   child.kill = () => true;
   setImmediate(() => {
     if (output) child.stdout.emit("data", Buffer.from(output, "utf8"));
+    if (complaint) child.stderr.emit("data", Buffer.from(complaint, "utf8"));
     child.emit("close", code);
   });
   return child;
@@ -73,7 +75,7 @@ function fakeSpawn(command: string, args: readonly string[]) {
   journalCalls.push([...args]);
   const unit = args[args.indexOf("-u") + 1];
   const after = args.includes("--after-cursor") ? args[args.indexOf("--after-cursor") + 1] : null;
-  if (after && cursorRefused) return fakeChild("Failed to seek to cursor: Invalid argument\n", 1);
+  if (after && cursorRefused) return fakeChild("", 1, "Failed to seek to cursor: Invalid argument\n");
   if (args.includes("-n") && args[args.indexOf("-n") + 1] === "1") {
     const last = entries.filter((e) => e.unit === unit).at(-1);
     return fakeChild(last ? `${last.message}\n-- cursor: ${last.cursor}\n` : "");
@@ -82,7 +84,8 @@ function fakeSpawn(command: string, args: readonly string[]) {
   let mine = entries.filter((e) => e.unit === unit);
   if (after) mine = mine.slice(mine.findIndex((e) => e.cursor === after) + 1);
   else mine = mine.filter((e) => e.at >= since);
-  if (mine.length === 0) return fakeChild("");
+  // As systemd 249 answers: a window with no entry exits 1 and says nothing.
+  if (mine.length === 0) return fakeChild("", after ? 0 : 1);
   return fakeChild(mine.map((e) => `${e.message}\n`).join("") + `-- cursor: ${mine[mine.length - 1].cursor}\n`);
 }
 
@@ -171,6 +174,16 @@ describe("capture", () => {
     const since = journalCalls.filter((args) => !args.includes("--after-cursor"));
     expect(since.every((args) => args.includes(`@${(dispatched / 1000).toFixed(3)}`))).toBe(true);
     expect(journalCalls.filter((args) => args.includes("--after-cursor")).length).toBeGreaterThan(0);
+  });
+
+  it("writes a step's lines while it runs when the unit had written nothing at the first read", async () => {
+    const id = await openUpdateLog({ fresh: true, flow: "ubuntu", title: "Ubuntu package updates" });
+    const follow = followUpdateUnit("os_updates_apply", now);
+    await advance(1_000);
+    say("os_updates_apply", "Unpacking tzdata");
+    await advance(1_000);
+    expect(logText(id!)).toContain("Unpacking tzdata\n");
+    await follow.finish();
   });
 
   it("reads each entry once however often it polls, and only this dispatch's", async () => {

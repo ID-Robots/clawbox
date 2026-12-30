@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { formatTokens, formatUsd, type AgentSpend, type SpendReport, type SpendRow, type SpendRuntime, type SpendTotals } from "@/lib/agent-spend";
+import { Button, Icon, Note } from "./kit";
 import { CAP_FIELDS, NO_CAPS, formatCapAmount, type AgentCaps, type CapCheck, type CapField } from "@/lib/agent-spend-caps";
 
 /**
@@ -21,8 +22,6 @@ import { CAP_FIELDS, NO_CAPS, formatCapAmount, type AgentCaps, type CapCheck, ty
  */
 
 const POLL_MS = 60_000;
-
-const CARD_CLASS = "rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5";
 
 type SpendResponse = { available: true; report: SpendReport } | { available: false; reason: string };
 
@@ -57,35 +56,24 @@ function rowFigure(row: SpendRow, t: Translate): string {
 }
 
 function RowCell({ row, t }: { row: SpendRow | undefined; t: Translate }) {
-  if (!row) return <span className="text-[var(--text-muted)]">{t("agentSpend.noCalls")}</span>;
+  if (!row) return <span className="k-small">{t("agentSpend.noCalls")}</span>;
   const tokens = row.input + row.output + row.cacheRead + row.cacheWrite;
   const measured = !(row.kind === "unknown" || (row.kind === "own-key" && row.usd === null) || (row.kind === "clawai" && row.credits === null));
   return (
-    <span className="flex flex-col items-end">
-      <span className={measured ? "text-[var(--text-primary)] font-medium" : "text-[var(--text-muted)] italic"} data-kind={row.kind}>
-        {rowFigure(row, t)}
-      </span>
-      <span className="text-[10px] text-[var(--text-muted)]">
-        {t("agentSpend.tokens", { tokens: formatTokens(tokens), calls: row.calls })}
-      </span>
-      {row.unmeasured > 0 && (
-        <span className="text-[10px] text-amber-400">{t("agentSpend.unmeasured", { count: row.unmeasured })}</span>
-      )}
-    </span>
+    <>
+      <span className={measured ? "k-row-label" : "k-small"} data-kind={row.kind}>{rowFigure(row, t)}</span>
+      <span className="k-row-help">{t("agentSpend.tokens", { tokens: formatTokens(tokens), calls: row.calls })}</span>
+      {row.unmeasured > 0 && <span className="k-row-help" style={{ color: "var(--k-warn)" }}>{t("agentSpend.unmeasured", { count: row.unmeasured })}</span>}
+    </>
   );
 }
 
 function TotalCell({ totals, hasClawai, t }: { totals: SpendTotals; hasClawai: boolean; t: Translate }) {
   return (
-    <span className="flex flex-col items-end">
-      <span className="text-[var(--text-primary)] font-semibold">
-        {formatUsd(totals.usd)}
-        {!totals.usdComplete && <span className="ml-1 text-[10px] font-normal italic text-[var(--text-muted)]">{t("agentSpend.plusNotMeasured")}</span>}
-      </span>
-      {hasClawai && !totals.creditsComplete && (
-        <span className="text-[10px] italic text-[var(--text-muted)]">{t("agentSpend.creditsNotMeasured")}</span>
-      )}
-    </span>
+    <>
+      <span className="k-row-label"><b>{formatUsd(totals.usd)}</b>{!totals.usdComplete && <span className="k-small"> {t("agentSpend.plusNotMeasured")}</span>}</span>
+      {hasClawai && !totals.creditsComplete && <span className="k-row-help">{t("agentSpend.creditsNotMeasured")}</span>}
+    </>
   );
 }
 
@@ -96,19 +84,12 @@ const draftsOf = (caps: AgentCaps | undefined): Drafts =>
 
 /** What one set cap stands at now. */
 function CapState({ check, t }: { check: CapCheck; t: Translate }) {
-  if (!check.complete && check.used === 0) {
-    return <span className="text-[10px] italic text-[var(--text-muted)]">{t("agentSpend.notMeasured")}</span>;
-  }
-  const tone = check.reached ? "text-red-400" : check.warn ? "text-amber-400" : "text-[var(--text-muted)]";
+  if (!check.complete && check.used === 0) return <span className="k-help">{t("agentSpend.notMeasured")}</span>;
   return (
-    <span className={`text-[10px] ${tone}`} data-testid={`agent-spend-cap-state-${check.field}`}>
-      {t("agentSpend.capUsed", {
-        used: formatCapAmount(check.unit, check.used, t),
-        cap: formatCapAmount(check.unit, check.cap, t),
-        percent: check.percent,
-      })}
+    <span className="k-help" style={check.reached ? { color: "var(--k-bad)" } : check.warn ? { color: "var(--k-warn)" } : undefined} data-tone={check.reached ? "bad" : check.warn ? "warn" : undefined} data-testid={`agent-spend-cap-state-${check.field}`}>
+      {t("agentSpend.capUsed", { used: formatCapAmount(check.unit, check.used, t), cap: formatCapAmount(check.unit, check.cap, t), percent: check.percent })}
       {check.reached && ` · ${t("agentSpend.capReached")}`}
-      {!check.complete && <span className="block italic text-[var(--text-muted)]">{t("agentSpend.capPartly")}</span>}
+      {!check.complete && <span style={{ display: "block" }}>{t("agentSpend.capPartly")}</span>}
     </span>
   );
 }
@@ -153,6 +134,8 @@ function CapsEditor({ agentId, runtime, caps, checks, onSaved, t }: {
       next[f] = n;
     }
     setStatus({ kind: "saving" });
+    // What did not work is said in here: opened again when it was put away meanwhile.
+    const fail = (text: string) => { setStatus({ kind: "error", text }); setOpen(true); };
     const sent = ++savesSent;
     try {
       const res = await fetch("/setup-api/ai-models/spend-caps", {
@@ -162,66 +145,46 @@ function CapsEditor({ agentId, runtime, caps, checks, onSaved, t }: {
       });
       const body = (await res.json().catch(() => ({}))) as Partial<CapsResponse> & { error?: string };
       if (!res.ok || !body.caps || !body.runtime) {
-        setStatus({ kind: "error", text: t("agentSpend.saveFailed", { error: body.error ?? String(res.status) }) });
+        fail(t("agentSpend.saveFailed", { error: body.error ?? String(res.status) }));
         return;
       }
       // The card checks it against the runtime shown when the save started AND
       // the one it shows now: the runtime may have changed while it ran.
       if (!onSaved(agentId, { runtime: body.runtime, caps: body.caps, checks: body.checks ?? {} }, runtime, mounted.current, sent)) {
-        setStatus({ kind: "error", text: t("agentSpend.runtimeMismatch", { saved: RUNTIME_LABEL[body.runtime] ?? body.runtime, shown: RUNTIME_LABEL[runtime] }) });
+        fail(t("agentSpend.runtimeMismatch", { saved: RUNTIME_LABEL[body.runtime] ?? body.runtime, shown: RUNTIME_LABEL[runtime] }));
         return;
       }
       setStatus({ kind: "saved", text: t("agentSpend.saved") });
     } catch (err) {
-      setStatus({ kind: "error", text: t("agentSpend.saveFailed", { error: err instanceof Error ? err.message : String(err) }) });
+      fail(t("agentSpend.saveFailed", { error: err instanceof Error ? err.message : String(err) }));
     }
   };
 
+  const [open, setOpen] = useState(() => CAP_FIELDS.some((f) => caps?.[f] != null));
   return (
-    <div className="mt-3 rounded-xl border border-[var(--border-subtle)] p-3" data-testid={`agent-spend-caps-${agentId}`}>
-      <p className="text-[11px] font-semibold text-[var(--text-primary)]">{t("agentSpend.capsTitle")}</p>
-      <div className="mt-2 grid grid-cols-2 gap-2">
-        {CAP_FIELDS.map((f) => {
-          const check = checks.find((c) => c.field === f);
-          return (
-            <label key={f} className="flex flex-col gap-1 text-[11px] text-[var(--text-secondary)]">
-              {t(CAP_LABEL_KEY[f])}
-              <input
-                type="number"
-                inputMode="decimal"
-                min="0"
-                step="any"
-                name={`${agentId}-${f}`}
-                data-testid={`agent-spend-cap-${f}`}
-                value={drafts[f]}
-                disabled={status.kind === "saving"}
-                onChange={(e) => {
-                  const value = e.target.value;
-                  setDrafts((d) => ({ ...d, [f]: value }));
-                  setStatus({ kind: "idle" });
-                }}
-                className="rounded-lg border border-[var(--border-subtle)] bg-transparent px-2 py-1 text-xs text-[var(--text-primary)] disabled:opacity-60"
-              />
-              {check && <CapState check={check} t={t} />}
-            </label>
-          );
-        })}
-      </div>
-      <p className="mt-2 text-[10px] leading-relaxed text-[var(--text-muted)]">{t("agentSpend.capsHelper")}</p>
-      <p className="mt-1 text-[10px] leading-relaxed text-[var(--text-muted)]">{t("agentSpend.capsCreditsUnmeasured")}</p>
-      <div className="mt-2 flex items-center gap-3">
-        <button
-          type="button"
-          onClick={() => void save()}
-          disabled={status.kind === "saving"}
-          data-testid={`agent-spend-caps-save-${agentId}`}
-          className="rounded-xl bg-orange-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-orange-400 disabled:opacity-60 cursor-pointer"
-        >
-          {status.kind === "saving" ? t("agentSpend.saving") : t("agentSpend.save")}
-        </button>
-        {status.text && (
-          <span className={`text-[11px] ${status.kind === "error" ? "text-red-400" : "text-[var(--text-muted)]"}`} role="status">{status.text}</span>
-        )}
+    <div data-testid={`agent-spend-caps-${agentId}`}>
+      <button type="button" className="k-btn" data-kind="quiet" data-small="" style={{ marginInlineStart: -10 }} aria-expanded={open} onClick={() => setOpen(!open)}>{t("agentSpend.capsTitle")}<Icon name={open ? "expand_less" : "expand_more"} /></button>
+      <div className="set-stack" hidden={!open}>
+        <p className="k-small">{t("agentSpend.capsHelper")} {t("agentSpend.capsCreditsUnmeasured")}</p>
+        <div className="set-caps">
+          {CAP_FIELDS.map((f) => {
+            const check = checks.find((c) => c.field === f);
+            return (
+              <label key={f} className="k-field">
+                <span className="k-field-label">{t(CAP_LABEL_KEY[f])}</span>
+                <span className="k-box">
+                  <input type="number" inputMode="decimal" min="0" step="any" name={`${agentId}-${f}`} data-testid={`agent-spend-cap-${f}`} value={drafts[f]} disabled={status.kind === "saving"}
+                    onChange={(e) => { const value = e.target.value; setDrafts((d) => ({ ...d, [f]: value })); setStatus({ kind: "idle" }); }} />
+                </span>
+                {check && <CapState check={check} t={t} />}
+              </label>
+            );
+          })}
+        </div>
+        <div className="k-btns">
+          <Button small busy={status.kind === "saving"} onClick={() => void save()} testId={`agent-spend-caps-save-${agentId}`}>{t(status.kind === "saving" ? "agentSpend.saving" : "agentSpend.save")}</Button>
+          {status.text && <span className="k-small" style={status.kind === "error" ? { color: "var(--k-bad)" } : undefined} role="status">{status.text}</span>}
+        </div>
       </div>
     </div>
   );
@@ -253,34 +216,19 @@ function AgentBlock({ agent, runtime, caps, onCapsSaved, t }: {
   }
   const hasClawai = [...agent.month.rows, ...agent.today.rows].some((r) => r.kind === "clawai" || r.kind === "unknown");
   return (
-    <section className="mt-4" data-testid={`agent-spend-${agent.agentId}`}>
-      <div className="flex items-center gap-2">
-        <span className="material-symbols-rounded text-[var(--text-secondary)]" aria-hidden="true" style={{ fontSize: 16 }}>smart_toy</span>
-        <h4 className="text-xs font-semibold text-[var(--text-primary)]">{agent.agentId}</h4>
-      </div>
-      {ids.length === 0 ? (
-        <p className="mt-1 text-xs text-[var(--text-muted)]">{t("agentSpend.empty")}</p>
-      ) : (
-        <table className="mt-2 w-full text-xs">
-          <thead>
-            <tr className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-              <th className="text-left font-medium pb-1">{t("agentSpend.colModel")}</th>
-              <th className="text-right font-medium pb-1">{t("agentSpend.colToday")}</th>
-              <th className="text-right font-medium pb-1">{t("agentSpend.colMonth")}</th>
-            </tr>
-          </thead>
+    <section className="k-pad" data-testid={`agent-spend-${agent.agentId}`}>
+      <h4 className="k-sec-title">{agent.agentId}</h4>
+      {ids.length === 0 ? <p className="k-small">{t("agentSpend.empty")}</p> : (
+        <table className="set-table set-spend">
+          <thead><tr><th>{t("agentSpend.colModel")}</th><th>{t("agentSpend.colToday")}</th><th>{t("agentSpend.colMonth")}</th></tr></thead>
           <tbody>
             {ids.map((id) => (
-              <tr key={id} className="border-t border-[var(--border-subtle)] align-top" data-testid="agent-spend-row">
-                <td className="py-1.5 pr-2 text-[var(--text-secondary)] break-all">{labels.get(id)}</td>
-                <td className="py-1.5 text-right"><RowCell row={today.get(id)} t={t} /></td>
-                <td className="py-1.5 pl-2 text-right"><RowCell row={month.get(id)} t={t} /></td>
-              </tr>
+              <tr key={id} data-testid="agent-spend-row"><td>{labels.get(id)}</td><td><RowCell row={today.get(id)} t={t} /></td><td><RowCell row={month.get(id)} t={t} /></td></tr>
             ))}
-            <tr className="border-t border-[var(--border-subtle)] align-top" data-testid="agent-spend-total">
-              <td className="py-1.5 pr-2 font-semibold text-[var(--text-primary)]">{t("agentSpend.total")}</td>
-              <td className="py-1.5 text-right"><TotalCell totals={agent.today.totals} hasClawai={hasClawai} t={t} /></td>
-              <td className="py-1.5 pl-2 text-right"><TotalCell totals={agent.month.totals} hasClawai={hasClawai} t={t} /></td>
+            <tr data-testid="agent-spend-total">
+              <td><b>{t("agentSpend.total")}</b></td>
+              <td><TotalCell totals={agent.today.totals} hasClawai={hasClawai} t={t} /></td>
+              <td><TotalCell totals={agent.month.totals} hasClawai={hasClawai} t={t} /></td>
             </tr>
           </tbody>
         </table>
@@ -393,39 +341,29 @@ export default function AgentSpendCard() {
   }, [reportRuntime]);
   const anyClawai = !!report?.agents.some((a) => a.month.rows.some((r) => r.kind === "clawai"));
   return (
-    <div className={CARD_CLASS} data-testid="agent-spend-card" aria-busy={response ? undefined : "true"}>
-      <div className="flex items-center gap-2">
-        <span className="material-symbols-rounded text-orange-400" aria-hidden="true" style={{ fontSize: 18 }}>payments</span>
-        <h3 className="text-sm font-semibold text-[var(--text-primary)]">{t("agentSpend.title")}</h3>
-      </div>
-      {!response && <p className="mt-3 text-xs text-[var(--text-muted)]">{t("agentSpend.loading")}</p>}
-      {response && !response.available && (
-        <p className="mt-3 text-xs text-[var(--text-muted)]" data-testid="agent-spend-unavailable">{t("agentSpend.unreadable")}</p>
+    <div className="set-rows" data-testid="agent-spend-card" aria-busy={response ? undefined : "true"}>
+      {!response && <p className="k-pad k-small">{t("agentSpend.loading")}</p>}
+      {response && !response.available && <p className="k-pad" data-testid="agent-spend-unavailable">{t("agentSpend.unreadable")}</p>}
+      {report && savedAfterSwitch?.shown === report.runtime && (
+        <div className="k-pad">
+          <Note tone="warn" testId="agent-spend-saved-after-switch">
+            {t("agentSpend.savedAfterSwitch", {
+              agent: savedAfterSwitch.agentId,
+              edited: RUNTIME_LABEL[savedAfterSwitch.edited] ?? savedAfterSwitch.edited,
+              saved: RUNTIME_LABEL[savedAfterSwitch.saved] ?? savedAfterSwitch.saved,
+              shown: RUNTIME_LABEL[savedAfterSwitch.shown] ?? savedAfterSwitch.shown,
+            })}
+          </Note>
+        </div>
       )}
+      {report && !report.complete && <div className="k-pad"><Note tone="warn" live={false} testId="agent-spend-partial">{t("agentSpend.partial")}</Note></div>}
+      {/* The figures first; how they are counted is said under them. */}
+      {report?.agents.map((agent) => <AgentBlock key={agent.agentId} agent={agent} runtime={report.runtime} caps={caps} onCapsSaved={onCapsSaved} t={t} />)}
       {report && (
-        <>
-          <p className="mt-2 text-xs text-[var(--text-muted)] leading-relaxed">
-            {t("agentSpend.helper", { zone: report.timeZone })}
-          </p>
-          <p className="mt-1 text-xs text-[var(--text-muted)]" data-testid="agent-spend-runtime" data-runtime={report.runtime}>
-            {t("agentSpend.runtime", { runtime: RUNTIME_LABEL[report.runtime] ?? report.runtime })}
-          </p>
-          {savedAfterSwitch?.shown === report.runtime && (
-            <p className="mt-2 text-[11px] text-amber-400 leading-relaxed" role="status" data-testid="agent-spend-saved-after-switch">
-              {t("agentSpend.savedAfterSwitch", {
-                agent: savedAfterSwitch.agentId,
-                edited: RUNTIME_LABEL[savedAfterSwitch.edited] ?? savedAfterSwitch.edited,
-                saved: RUNTIME_LABEL[savedAfterSwitch.saved] ?? savedAfterSwitch.saved,
-                shown: RUNTIME_LABEL[savedAfterSwitch.shown] ?? savedAfterSwitch.shown,
-              })}
-            </p>
-          )}
-          {report.agents.map((agent) => <AgentBlock key={agent.agentId} agent={agent} runtime={report.runtime} caps={caps} onCapsSaved={onCapsSaved} t={t} />)}
-          {anyClawai && <p className="mt-3 text-[11px] text-[var(--text-muted)] leading-relaxed">{t("agentSpend.clawaiNote")}</p>}
-          {!report.complete && (
-            <p className="mt-2 text-[11px] text-amber-400 leading-relaxed" data-testid="agent-spend-partial">{t("agentSpend.partial")}</p>
-          )}
-        </>
+        <div className="k-pad">
+          <p className="k-small">{t("agentSpend.helper", { zone: report.timeZone })}{anyClawai && <> {t("agentSpend.clawaiNote")}</>}</p>
+          <p className="k-small" data-testid="agent-spend-runtime" data-runtime={report.runtime}>{t("agentSpend.runtime", { runtime: RUNTIME_LABEL[report.runtime] ?? report.runtime })}</p>
+        </div>
       )}
     </div>
   );

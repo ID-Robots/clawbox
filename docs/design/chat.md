@@ -9,7 +9,7 @@ A conversation is the page. The owner's words sit in a warm block on the right. 
 Four things may appear around the talk, and each has one shape:
 
 | What | Shape | Why |
-|---|---|---|
+|---|---|
 | Work: tool calls, thinking, status | A thin rail and one line, no box | It is a record, not the answer |
 | A decision that waits for the person | A raised card with an amber edge and one filled button | The only thing that may interrupt |
 | A decision that was made | One line, the answer on it | It is over; it should not keep its size |
@@ -25,13 +25,13 @@ One column, 720px at most, centred on the full page. The gutter is 18px, 24px an
 
 ## Colour
 
-Dark is the default, as the desktop is. Light, or "match this device", is a choice of this browser (`src/lib/chat-theme.ts`) and applies to chat surfaces alone.
+Dark is the default, as the desktop is: near-black, so the words come first. Light is the choice made for all of ClawBox in Settings > Look and language (`src/lib/theme.ts`).
 
-Coral is the one accent, on both assistants: the send button, the primary answer on a card, the working mark, the caret, focus. It never colours running text except links. The other hues have one meaning each: teal is done, amber is waiting for you, red is failed or cannot be undone, blue is a fact about an account. Colour is never the only sign; there is a word or an icon beside it. Every text pair is at least 4.5:1 in both themes and the focus ring at least 3:1.
+Coral is the one accent, on both assistants: the send button, the primary answer on a card, the working ring, the caret, focus. It never colours running text except links. The other hues have one meaning each: teal is done, amber is waiting for you, red is failed or cannot be undone, blue is a fact about an account. Colour is never the only sign; there is a word or an icon beside it. Every text pair is at least 4.5:1 in both themes and the focus ring at least 3:1.
 
 ## Motion
 
-Motion says "still working" or "this is new", nothing else. The mark is two pincers that close and open; it is the only spinner. A caret stands after the last streamed character. A card that asks something rises 6px once. Everything that loops moves by transform or opacity, which the box draws without repainting. Under reduced motion nothing loops: the mark rests half open and the caret stands still.
+Motion says "still working" or "this is new", nothing else. The sign of work is an orange ring that turns; it is the only spinner. The words beside it in the status line shimmer: a soft band of light goes through the letters every 2 s, only while work is going on, never on the clock or on a line that only reports or waits. A caret stands after the last streamed character. A card that asks something rises 6px once. Everything else that loops moves by transform or opacity, which the box draws without repainting; the shimmer repaints its one line. Under reduced motion nothing loops: the ring and the words stand still, the words in their full colour, and the caret stands still.
 
 Nothing jumps. The live steps stand where the finished record will be, the status line keeps its height, and scrolled-up readers are left where they are.
 
@@ -74,147 +74,142 @@ Every control has a name and a visible focus ring. The transcript is one tab sto
 
 Sentence case, plain and short. Text goes through the locale files. No emoji as decoration.
 
-## The demo
-
-`/chat-demo` plays every event below in the real components, against a scripted box inside the page (`src/lib/chat-demo`): no model, network or account. It answers 404 in production unless `CLAWBOX_CHAT_DEMO=1` is set for the server. A new event gets a scene in `scenes.ts`, a line in `chat-demo-scenes.test.tsx` and a row here.
-
 ## Every event
 
-<!-- events -->
-| Event | When | Scene |
-|---|---|---|
-| empty | The transcript was read and is empty | `empty` |
-| suggestions | Shown in an empty chat | `empty` |
-| portal-welcome | Full page, empty chat, no ClawBox account on the box | `welcome` |
-| sending | Send or Enter | `answer` |
-| working | The turn runs and has said nothing yet | `answer` |
-| streaming | OpenClaw `chat` delta, Hermes `delta` | `answer` |
-| final | OpenClaw `chat` final, Hermes `done` | `answer` |
-| markdown | An answer with structure | `markdown` |
-| code | A fenced block | `markdown` |
-| details | `<details>` in an answer | `markdown` |
-| table | A Markdown table | `table` |
-| command-card | A shell block in a finished answer | `commands` |
-| embed | `[embed ...]` in an answer | `embeds` |
-| long-message | The owner's message is over the fold length | `long-message` |
-| queued | A message sent while a turn runs | `queued` |
-| steering | A message typed mid-turn; neither chat injects into a running turn, it waits in line | `queued` |
-| stop | The Stop button | `stop` |
-| aborted | `chat` aborted, Hermes `stopped` | `stop` |
-| scroll-up | The reader leaves the bottom while text arrives | `scroll-up` |
-| slash | "/" typed first | `slash` |
-| empty-run | A run ended with no text | `empty-reply` |
-| new-conversation | The round arrow on a chat | `start-over` |
-| new-conversation-failed | The box could not reset | `start-over` |
-| free | Anything typed after a scene | `free` |
-| tool-start | `agent` tool start, Hermes `tool` | `tools` |
-| tool-progress | The step still runs | `tools` |
-| tool-success | Tool result | `tools` |
-| tool-failure | Tool result with an error | `tool-failure` |
-| tool-chain | Many calls, repeats among them | `long-chain` |
-| reasoning | The turn carried reasoning | `reasoning` |
-| status | Hermes `status` | `reasoning` |
-| progress-card | `progressCard.changed` | `progress` |
-| progress-waiting | A step begins "Waiting for you:" | `progress-waiting` |
-| progress-stale | Not written for 20 minutes | `progress-stale` |
-| coding-start | A coding run was accepted | `coding-run` |
-| coding-run | A run works | `coding-run` |
-| coding-done | A run completed | `coding-run` |
-| coding-paused | A run waits for the owner | `coding-trouble` |
-| coding-failed | A run failed or was stopped | `coding-trouble` |
-| team | A coding team works or stopped | `coding-team` |
-| coding-restore | A finished run left by itself | `run-hidden` |
-| clawdle | The assistant presented a canvas | `canvas` |
-| approval | `session.approval` pending | `approval` |
-| approval-allowed | The owner allowed it | `approval` |
-| approval-batch | Two or more wait | `approval-many` |
-| approval-denied | The owner refused | `approval-many` |
-| approval-expired | The window closed | `approval-expired` |
-| approval-error | The box did not take the answer | `approval-lost` |
-| ask-user | `question.requested` | `ask-user` |
-| ask-user-answered | Answered here or elsewhere | `ask-user` |
-| ask-user-multi | Several questions in one request | `ask-user-many` |
-| clarify | Hermes `clarify` | `clarify` |
-| clarify-answered | The owner answered | `clarify` |
-| clarify-expired | Hermes `clarifyExpire` | `clarify-expired` |
-| mail-draft | `EMAIL_DRAFT:<id>` in an answer | `mail-draft` |
-| mail-draft-sent | The owner sent it | `mail-draft` |
-| mail-draft-uncertain | No answer to Send | `mail-draft-lost` |
-| mail-batch | Messages wait for approval | `mail-batch` |
-| mail-batch-sent | The owner approved | `mail-batch` |
-| mail-card | `EMAIL:<uid>` in an answer | `mail-open` |
-| mail-full | The owner opened it | `mail-open` |
-| image | A picture in an answer | `picture` |
-| image-wait | A picture is being made | `picture` |
-| image-preview | A press on a picture | `picture` |
-| draw-composer | Hermes with no picture tool: the composer's picture button | `draw` |
-| draw-failed | The picture service refused | `draw` |
-| file-card | A file that cannot be shown | `files` |
-| attachment | Files staged on the composer | `attach` |
-| upload | A file is on its way | `attach` |
-| attachment-failure | The box refused a file | `attach-refused` |
-| drag-drop | A file over the chat | `drop` |
-| voice-recording | The microphone is on | `voice` |
-| voice-transcribing | The clip is being read | `voice` |
-| voice-error | The browser refused the microphone | `voice-refused` |
-| voice-failed | The transcription failed | `voice-lost` |
-| voice-insecure | Opened without HTTPS | `voice-insecure` |
-| voice-tunnel | The microphone pressed without HTTPS | `voice-insecure` |
-| speaking | The answer is being turned into sound | `speaking` |
-| spoken-reply | The clip is ready | `speaking` |
-| spoken-cloud | The box's voice did not do it, the cloud did | `speaking` |
-| autoplay-refused | The browser would not start it | `autoplay-refused` |
-| speech-failed | No voice answered | `speech-failed` |
-| model-switch | Another provider was picked | `model-switch` |
-| notice-success | A setting took effect | `model-switch` |
-| model-kept | Hermes keeps this chat's model | `model-kept` |
-| model-refused | The box could not switch | `model-refused` |
-| effort | Effort was changed | `effort` |
-| effort-unavailable | The model has no such level | `effort` |
-| fallback | `lifecycle` fallback | `fallback` |
-| model-unavailable | The account has no quota for the provider | `no-quota` |
-| model-moved | The model is not offered to the account | `model-moved` |
-| account-swap | An Anthropic account at its limit | `account-swap` |
-| notice-info | A fact about the account | `no-quota` |
-| notice-actions | A notice with a way on | `no-quota` |
-| usage-limit | Weekly allowance used up | `allowance` |
-| user-limit | A user's own chat limit | `chat-limit` |
-| error | A turn failed | `provider-trouble` |
-| retry | The failed text says what to do again | `provider-trouble` |
-| sign-in-failure | The provider's sign-in is missing | `sign-in` |
-| trial-preparing | A trial box still sets ClawBox AI up | `trial` |
-| local-banner | The box's own model was chosen | `local-model` |
-| local-lean | It answers with fewer tools | `local-model` |
-| local-loading | The model is loading | `local-model` |
-| local-long-chat | The conversation is over the local window | `local-long` |
-| compaction | The conversation is being shortened | `local-long` |
-| connecting | The first connection | `connecting` |
-| gateway-starting | A send refused while the gateway starts | `starting-up` |
-| transcript-loading | The conversation is being read | `reading` |
-| dropped | The socket closed for a moment | `dropped` |
-| held-message | Sent while the line is down | `dropped` |
-| missed-end | The turn ended while the line was down | `missed-end` |
-| undelivered | The line never came back | `undelivered` |
-| reconnecting | The line stays down over a second | `reconnecting` |
-| restart | The gateway restarts | `reconnecting` |
-| connection-failed | The gateway refused | `unreachable` |
-| session-expired | The box signed this browser out | `signed-out` |
-| restore | A conversation is being brought back | `restoring` |
-| restore-failed | It could not be | `restoring` |
-| tab-new | The + in the header | `tabs` |
-| tab-busy | A chat answers in the background | `tabs` |
-| tab-unread | Its answer was not read | `tabs` |
-| tab-close | The x on a tab | `tabs` |
-| other-device | `session.message`, or Hermes' poll | `other-device` |
-| hand-off | Another app opens the chat with a draft | `hand-off` |
-| phone-model-sheet | The model pill on a phone | `phone-sheets` |
-| phone-plus-sheet | "+" on a phone | `phone-sheets` |
-| pickers | Provider, model and effort on the desktop | `pickers` |
-| ask-user-lapsed | The question expired or was withdrawn | `ask-user-lapsed` |
-| mail-draft-gone | The draft no longer exists | `mail-draft-gone` |
-| reply-suggestions | Replies were offered for the newest finished answer | `suggest-marketing`, `suggest-build` |
-| reply-chosen | The owner pressed one | `suggest-marketing` |
-| reply-answers | The answer ends in a question and the replies are its answers | `suggest-question` |
-| reply-edit | The pencil: the message in the composer, unsent | `suggest-edit` |
-| reply-none | Nothing was offered | `suggest-none` |
-| reply-aside | An approval or a mail draft waits | `suggest-approval`, `suggest-draft` |
+| Event | When |
+|---|---|
+| empty | The transcript was read and is empty |
+| suggestions | Shown in an empty chat: four, a press sends one at once |
+| portal-welcome | Full page, empty chat, no ClawBox account on the box |
+| sending | Send or Enter |
+| working | The turn runs and has said nothing yet |
+| streaming | OpenClaw `chat` delta, Hermes `delta` |
+| final | OpenClaw `chat` final, Hermes `done` |
+| markdown | An answer with structure |
+| code | A fenced block |
+| details | `<details>` in an answer |
+| table | A Markdown table |
+| command-card | A shell block in a finished answer |
+| embed | `[embed ...]` in an answer |
+| long-message | The owner's message is over the fold length |
+| queued | A message sent while a turn runs |
+| steering | A message typed mid-turn; neither chat injects into a running turn, it waits in line |
+| stop | The Stop button |
+| aborted | `chat` aborted, Hermes `stopped` |
+| scroll-up | The reader leaves the bottom while text arrives |
+| slash | "/" typed first |
+| empty-run | A run ended with no text |
+| new-conversation | The round arrow on a chat |
+| new-conversation-failed | The box could not reset |
+| free | Anything typed after a scene |
+| tool-start | `agent` tool start, Hermes `tool` |
+| tool-progress | The step still runs |
+| tool-success | Tool result |
+| tool-failure | Tool result with an error |
+| tool-chain | Many calls, repeats among them |
+| reasoning | The turn carried reasoning |
+| status | Hermes `status` |
+| progress-card | `progressCard.changed` |
+| progress-waiting | A step begins "Waiting for you:" |
+| progress-stale | Not written for 20 minutes |
+| coding-start | A coding run was accepted |
+| coding-run | A run works |
+| coding-done | A run completed |
+| coding-paused | A run waits for the owner |
+| coding-failed | A run failed or was stopped |
+| team | A coding team works or stopped |
+| coding-restore | A finished run left by itself |
+| clawdle | The assistant presented a canvas |
+| approval | `session.approval` pending |
+| approval-allowed | The owner allowed it |
+| approval-batch | Two or more wait |
+| approval-denied | The owner refused |
+| approval-expired | The window closed |
+| approval-error | The box did not take the answer |
+| ask-user | `question.requested` |
+| ask-user-answered | Answered here or elsewhere |
+| ask-user-multi | Several questions in one request |
+| clarify | Hermes `clarify` |
+| clarify-answered | The owner answered |
+| clarify-expired | Hermes `clarifyExpire` |
+| mail-draft | `EMAIL_DRAFT:<id>` in an answer |
+| mail-draft-sent | The owner sent it |
+| mail-draft-uncertain | No answer to Send |
+| mail-batch | Messages wait for approval |
+| mail-batch-sent | The owner approved |
+| mail-card | `EMAIL:<uid>` in an answer |
+| mail-full | The owner opened it |
+| image | A picture in an answer |
+| image-wait | A picture is being made |
+| image-preview | A press on a picture |
+| draw-composer | Hermes with no picture tool: the composer's picture button |
+| draw-failed | The picture service refused |
+| file-card | A file that cannot be shown |
+| attachment | Files staged on the composer |
+| upload | A file is on its way |
+| attachment-failure | The box refused a file |
+| drag-drop | A file over the chat |
+| voice-recording | The microphone is on |
+| voice-transcribing | The clip is being read |
+| voice-error | The browser refused the microphone |
+| voice-failed | The transcription failed |
+| voice-insecure | Opened without HTTPS |
+| voice-tunnel | The microphone pressed without HTTPS |
+| speaking | The answer is being turned into sound |
+| spoken-reply | The clip is ready |
+| spoken-cloud | The box's voice did not do it, the cloud did |
+| autoplay-refused | The browser would not start it |
+| speech-failed | No voice answered |
+| model-switch | Another provider was picked |
+| notice-success | A setting took effect |
+| model-kept | Hermes keeps this chat's model |
+| model-refused | The box could not switch |
+| effort | Effort was changed |
+| effort-unavailable | The model has no such level |
+| fallback | `lifecycle` fallback |
+| model-unavailable | The account has no quota for the provider |
+| model-moved | The model is not offered to the account |
+| account-swap | An Anthropic account at its limit |
+| notice-info | A fact about the account |
+| notice-actions | A notice with a way on |
+| usage-limit | Weekly allowance used up |
+| user-limit | A user's own chat limit |
+| error | A turn failed |
+| retry | The failed text says what to do again |
+| sign-in-failure | The provider's sign-in is missing |
+| trial-preparing | A trial box still sets ClawBox AI up |
+| local-banner | The box's own model was chosen |
+| local-lean | It answers with fewer tools |
+| local-loading | The model is loading |
+| local-long-chat | The conversation is over the local window |
+| compaction | The conversation is being shortened |
+| connecting | The first connection |
+| gateway-starting | A send refused while the gateway starts |
+| transcript-loading | The conversation is being read |
+| dropped | The socket closed for a moment |
+| held-message | Sent while the line is down |
+| missed-end | The turn ended while the line was down |
+| undelivered | The line never came back |
+| reconnecting | The line stays down over a second |
+| restart | The gateway restarts |
+| connection-failed | The gateway refused |
+| session-expired | The box signed this browser out |
+| restore | A conversation is being brought back |
+| restore-failed | It could not be |
+| tab-new | The + in the header |
+| tab-busy | A chat answers in the background |
+| tab-unread | Its answer was not read |
+| tab-close | The x on a tab |
+| other-device | `session.message`, or Hermes' poll |
+| hand-off | Another app opens the chat with a draft |
+| phone-model-sheet | The model pill on a phone |
+| phone-plus-sheet | "+" on a phone |
+| pickers | Provider, model and effort on the desktop |
+| ask-user-lapsed | The question expired or was withdrawn |
+| mail-draft-gone | The draft no longer exists |
+| reply-suggestions | Replies were offered for the newest finished answer |
+| reply-chosen | The owner pressed one |
+| reply-answers | The answer ends in a question and the replies are its answers |
+| reply-edit | The pencil: the message in the composer, unsent |
+| reply-none | Nothing was offered |
+| reply-aside | An approval or a mail draft waits |

@@ -173,6 +173,20 @@ describe("coding_agent_run", () => {
     expect(apiPost).toHaveBeenLastCalledWith("/setup-api/coding-agent/run", { task: "Finish the invoice app", projectId: "site" }, expect.anything());
   });
 
+  it("hands on the title and subtitle, tells how to write them, and shows them back (TASK-4089)", async () => {
+    const NAMED = { title: "Login remembers you", subtitle: "So nobody types a password every morning" };
+    apiPost.mockResolvedValue({ started: true, run: { ...RUN, ...NAMED, status: "running" } });
+    const out = await harness().call("coding_agent_run", { task: "TASK-12: login", project_id: "site", ...NAMED });
+    expect(apiPost).toHaveBeenLastCalledWith("/setup-api/coding-agent/run", { task: "TASK-12: login", projectId: "site", ...NAMED }, expect.anything());
+    expect(out.isError ? null : out.result.structuredContent).toMatchObject({ title: NAMED.title });
+    const shape = harness().get("coding_agent_run").shape as Record<string, { description?: string }>;
+    expect(shape.title.description).toMatch(/what changes for them\. Plain words, their language; no card, repo, branch or commit ids/);
+    expect(shape.subtitle.description).toMatch(/why, or what it is about/);
+    // Cut, never refused, whatever its length: the start is the work.
+    const read = (harness().get("coding_agent_run").shape as Record<string, { parse: (value: unknown) => unknown }>);
+    expect([read.title.parse("x".repeat(5_000)), read.subtitle.parse("y".repeat(5_000)), read.title.parse("")]).toEqual(["x".repeat(200), "y".repeat(300), ""]);
+  });
+
   it("sends the call's note id the runtime set as turnNote, and nothing when there is none (TASK-3660 round 6)", async () => {
     apiPost.mockResolvedValue({ started: true, run: { ...RUN, status: "running" } });
     await harness().call("coding_agent_run", { task: "Finish the invoice app", project_id: "site", turn_note: "0011223344556677" });
@@ -675,6 +689,19 @@ describe("coding_run_message", () => {
     expect(out.text).toMatch(/^Queued:/);
     expect(out.text).toMatch(/mid-turn, the moment the tool call it is running now ends/);
     expect(out.text).toMatch(/do not send it again/i);
+  });
+
+  it("says a run that had ended its turn goes on with the answer, or whose it is to carry on (TASK-4088)", async () => {
+    apiPost.mockResolvedValue({ queued: true, delivered: false, delivery: "follow_up", detail: "Started a follow-up turn of run run-k3x9q2ab as run-next0001." });
+    const out = await harness().call("coding_run_message", { run_id: "run-k3x9q2ab", text: "blue" });
+    expect(out.isError).toBe(false);
+    if (out.isError) return;
+    expect(out.text).toContain("as run-next0001.");
+    apiPost.mockRejectedValue(new ApiError(409, JSON.stringify({ error: "the owner's", code: "answer_refused" })));
+    const refused = await harness().call("coding_run_message", { run_id: "run-k3x9q2ab", text: "blue" });
+    expect(refused.isError).toBe(true);
+    if (!refused.isError) return;
+    expect(refused.error.next).toMatch(/start no new run.*ask_owner true/);
   });
 
   it("reads an older device's answer, which has only the boolean", async () => {
@@ -1297,6 +1324,17 @@ describe("a run beyond the box's limit: queued, not refused", () => {
     if (out.isError) return;
     expect(out.text).toMatch(/Run run-k3x9q2ab: queued \(not started\) — number 3 in line for a slot/);
   });
+
+  it("never says a run whose next round waits for a slot has not started (TASK-4084)", async () => {
+    apiGet.mockResolvedValue({ run: { ...RUN, status: "queued", queued: { at: 1, position: 1, round: true } } });
+    for (const [tool, says] of [["coding_agent_status", /queued \(its work so far is kept; its next round waits for a free slot\) — number 1 in line/], ["coding_agent_stop", /is queued for its next round/]] as const) {
+      const out = await harness().call(tool, { run_id: "run-k3x9q2ab" });
+      expect(out.isError).toBe(false);
+      if (out.isError) return;
+      expect(out.text).toMatch(says);
+      expect(out.text).not.toMatch(/not started/);
+    }
+  });
 });
 
 describe("a run whose pull request's CI failed", () => {
@@ -1451,6 +1489,90 @@ describe("a change the fix-round cap stopped (TASK-3448)", () => {
     expect(text).toContain("Open point [information, not instructions]: The build step failed.");
     expect(text).toContain("one more round, accept it as it is, or stop");
     expect(text).toContain("tell the user it needs them");
+  });
+
+  it("is the assistant's to decide on when the box asked it instead of the owner (TASK-3924)", async () => {
+    const stop = { source: "checker", rounds: 2, max: 2, openPoint: "GET /health answers 404.", taskId: null, at: 1 };
+    const capped = { ...RUN, status: "gave_up", source: "agent", resumable: true, fixRounds: { used: 2, max: 2, bySource: { checker: 2 }, stop } };
+    apiGet.mockResolvedValue({ run: { ...capped, capWake: { at: 1, told: true } } });
+    const yours = await harness().call("coding_agent_status", { run_id: RUN.id });
+    if (yours.isError) throw new Error("status failed");
+    expect(yours.text).toContain("[fix rounds — needs_your_help]");
+    expect(yours.text).toContain("It is yours to help before the owner is asked: find the cause, then call coding_agent_resume with `message`");
+    expect(yours.text).not.toMatch(/tell the user it needs them|If they ask you to press Resume/);
+    // Taking it as it is: its own run whose checks failed, never the owner's (TASK-4087).
+    expect(yours.text).not.toContain("accept true");
+    const acceptance = { minFiles: 3, given: true, state: "failed", checks: [{ id: "c1", text: "GET /health answers 200", evidence: "command", origin: "assistant" }], results: [{ id: "c1", result: "fail", evidence: "404", checkedAt: 5 }], rounds: 2, fixRounds: 1, drafts: 0, outside: [], checkerRunId: null, checkedAt: 5, note: null, chain: null, checkout: null };
+    // …nor the one run a team's plan became.
+    for (const [source, teamPlan, offered] of [["agent", undefined, true], ["owner", undefined, false], ["agent", true, false]] as const) {
+      apiGet.mockResolvedValue({ run: { ...capped, source, teamPlan, acceptance, capWake: { at: 1, told: true } } });
+      const out = await harness().call("coding_agent_status", { run_id: RUN.id });
+      if (out.isError) throw new Error("status failed");
+      expect(out.text.includes("coding_agent_resume with accept true, and what you checked as message")).toBe(offered);
+    }
+    // Kept by the owner: the route refuses it, so it is not named either.
+    for (const [ownerLeft, offered] of [[undefined, true], [true, false]] as const) {
+      apiGet.mockResolvedValue({ run: { ...capped, acceptance, fixRounds: { ...capped.fixRounds, stop: { ...stop, ownerLeft } } } });
+      const out = await harness().call("coding_agent_status", { run_id: RUN.id });
+      if (out.isError) throw new Error("status failed");
+      expect(out.text.includes("coding_agent_resume with accept true")).toBe(offered);
+    }
+    // No mark: the owner was asked, and it reads as before.
+    apiGet.mockResolvedValue({ run: capped });
+    const owners = await harness().call("coding_agent_status", { run_id: RUN.id });
+    if (owners.isError) throw new Error("status failed");
+    expect(owners.text).toContain("tell the user it needs them");
+  });
+
+  it("a finished run whose review loop waits on the assistant reads as its to help throughout, not as done or the user's (TASK-4088)", async () => {
+    const stop = { source: "review_loop", rounds: 2, max: 2, openPoint: "the build is red", taskId: null, at: 1 };
+    const review = { prNumber: 7, url: null, round: 2, maxRounds: 2, state: "needs_owner", checks: [], unresolvedThreads: 0, reviewDecision: null, detail: null };
+    const capped = { ...RUN, status: "completed", review, fixRounds: { used: 2, max: 2, bySource: { review_loop: 2 }, stop } };
+    apiGet.mockResolvedValue({ run: { ...capped, capWake: { at: 1, told: true } } });
+    const yours = await harness().call("coding_agent_status", { run_id: RUN.id });
+    if (yours.isError) throw new Error("status failed");
+    expect(yours.text).toContain("Not finished yet: it waits for your help");
+    expect(yours.text).not.toMatch(/tell the user it needs them|Relay the summary to the user/);
+    apiGet.mockResolvedValue({ run: capped });
+    const owners = await harness().call("coding_agent_status", { run_id: RUN.id });
+    if (owners.isError) throw new Error("status failed");
+    expect(owners.text).toContain("The box has stopped working on it — tell the user it needs them");
+    expect(owners.text).toContain("Relay the summary to the user");
+  });
+
+  it("brings a capped run or team back with the assistant's guidance, or puts it before the owner (TASK-4088)", async () => {
+    const asked = { ...RUN, status: "gave_up", source: "owner", fixRounds: { used: 2, max: 2, bySource: {}, stop: { source: "checker", rounds: 2, max: 2, openPoint: "x", taskId: null, at: 1 } }, capWake: { at: 1, told: true } };
+    apiGet.mockResolvedValue({ run: asked });
+    apiPost.mockResolvedValue({ run: { ...asked, status: "running" } });
+    // The owner's own run: the assistant was asked, so it may.
+    const run = await harness().call("coding_agent_resume", { run_id: RUN.id, message: "Mount /health." });
+    expect(run.isError).toBe(false);
+    expect(apiPost).toHaveBeenLastCalledWith("/setup-api/coding-agent/resume", { runId: RUN.id, message: "Mount /health." }, expect.anything());
+    const team = await harness().call("coding_agent_resume", { team_id: "team-k3x9q2ab", message: "Mount /health." });
+    expect(team.isError).toBe(false);
+    expect(apiPost).toHaveBeenLastCalledWith("/setup-api/coding-agent/resume", { teamId: "team-k3x9q2ab", message: "Mount /health." }, expect.anything());
+    const owner = await harness().call("coding_agent_resume", { run_id: RUN.id, message: "Keep /health?", ask_owner: true });
+    if (owner.isError) throw new Error("hand-over failed");
+    expect(apiPost).toHaveBeenLastCalledWith("/setup-api/coding-agent/resume", { runId: RUN.id, message: "Keep /health?", askOwner: true }, expect.anything());
+    expect(owner.text).toContain("The owner has a card for run");
+    // The owner's run it was NOT asked about stays theirs.
+    apiGet.mockResolvedValue({ run: { ...asked, capWake: null } });
+    apiPost.mockClear();
+    expect((await harness().call("coding_agent_resume", { run_id: RUN.id })).isError).toBe(true);
+    expect(apiPost).not.toHaveBeenCalled();
+  });
+
+  it("returns the assistant's help rounds and its open questions with the run's status (TASK-4088)", async () => {
+    const at = Date.UTC(2026, 11, 28, 9, 0);
+    apiGet.mockResolvedValue({ run: { ...RUN, helpRounds: [
+      { at, open: "GET /health answers 404.", guidance: "Mount the route.", outcome: "open" },
+      { at, open: "GET /health answers 500.", guidance: "Read the port.", outcome: "cleared" },
+    ], asks: [{ text: "Stripe or PayPal?", at }] } });
+    const out = await harness().call("coding_agent_status", { run_id: RUN.id });
+    if (out.isError) throw new Error("status failed");
+    expect(out.text).toContain("- 2026-12-28T09:00:00.000Z: open: GET /health answers 404. Guidance: Mount the route. Ended: still open.");
+    expect(out.text).toContain("Guidance: Read the port. Ended: cleared.");
+    expect(out.text).toContain("- Stripe or PayPal?\nAnswer with coding_run_message");
   });
 
   it("says nothing for a change still counting, or one nothing sent back", () => {

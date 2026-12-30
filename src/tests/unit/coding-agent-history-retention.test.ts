@@ -96,6 +96,21 @@ function seedOlder(from: number, to: number): string[] {
   return ids;
 }
 
+function readyDevice(): void {
+  const bin = path.join(home, ".local", "bin");
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, "claude"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
+  const init = '{"type":"system","subtype":"init","session_id":"sess-live","model":"deepseek-v4-flash","permissionMode":"acceptEdits"}';
+  const result = '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"done","session_id":"sess-live"}';
+  fs.writeFileSync(path.join(bin, "claude-ds"), ["#!/usr/bin/env bash", readFirstTurn(), `echo '${init}'`, `echo '${result}'`, "exit 0"].join("\n"), { mode: 0o755 });
+}
+
+function lowDisk() {
+  return vi.spyOn(fs, "statfsSync").mockImplementation((() => ({
+    type: 0, bsize: 4096, blocks: 1_000_000, bfree: 10, bavail: 10, files: 0, ffree: 0,
+  })) as unknown as typeof fs.statfsSync);
+}
+
 const draft = () => lib.createDraftRun({ task: "a new run", projectId: "site", source: "owner" });
 
 beforeEach(async () => {
@@ -186,26 +201,26 @@ describe("standard — the default", () => {
 describe("keep everything", () => {
   it("keeps the run leaving the live thirty as an older run, evidence and inputs in place", async () => {
     writeConfig({ coding_agent_history_retention: "everything" });
-    const ids = seedLive(0, 29);
+    const ids = seedLive(0, 30);
     await draft();
-    // The runs file is still thirty records: the older run is in a file of its own.
-    expect(onDisk()).toHaveLength(30);
-    expect(onDisk().map((r) => r.id)).not.toContain(ids[29]);
-    expect(fs.existsSync(olderFile(ids[29]))).toBe(true);
-    expect(fs.statSync(olderFile(ids[29])).mode & 0o777).toBe(0o600);
-    expect(fs.existsSync(evidenceOf(ids[29]))).toBe(true);
-    expect(fs.existsSync(inputsOf(ids[29]))).toBe(true);
+    // The runs file is still thirty settled records, beside the draft: the older run is in a file of its own.
+    expect(onDisk()).toHaveLength(31);
+    expect(onDisk().map((r) => r.id)).not.toContain(ids[30]);
+    expect(fs.existsSync(olderFile(ids[30]))).toBe(true);
+    expect(fs.statSync(olderFile(ids[30])).mode & 0o777).toBe(0o600);
+    expect(fs.existsSync(evidenceOf(ids[30]))).toBe(true);
+    expect(fs.existsSync(inputsOf(ids[30]))).toBe(true);
     // It opens like any other run.
-    expect(lib.getRun(ids[29])).toMatchObject({ id: ids[29], status: "completed", task: "Task number 29" });
-    expect(lib.listOlderRuns()).toMatchObject({ total: 1, runs: [{ id: ids[29] }] });
+    expect(lib.getRun(ids[30])).toMatchObject({ id: ids[30], status: "completed", task: "Task number 30" });
+    expect(lib.listOlderRuns()).toMatchObject({ total: 1, runs: [{ id: ids[30] }] });
   });
 
   it("never deletes a run", async () => {
     writeConfig({ coding_agent_history_retention: "everything" });
-    seedLive(0, 29);
-    seedOlder(30, 200);
+    seedLive(0, 30);
+    seedOlder(31, 200);
     await draft();
-    expect(history.olderRunIndex()).toHaveLength(172);
+    expect(history.olderRunIndex()).toHaveLength(171);
     expect(fs.existsSync(evidenceOf(idOf(200)))).toBe(true);
   });
 
@@ -223,6 +238,276 @@ describe("keep everything", () => {
   });
 });
 
+describe("the runs the app asks for (TASK-4111)", () => {
+  it("hold every one that is still being checked, however old, and the one a held checker looks at; the queue pushes none out", () => {
+    const pr = { phase: "waiting", startedAt: 1, number: 7, url: "https://github.com/acme/site/pull/7", branch: "b", base: "main", detail: null, checks: { passed: 0, failed: 0, pending: 1 } };
+    const acceptance = { state: "checking", minFiles: 3, given: true, checks: [{ id: "c1", text: "It works", evidence: "test", origin: "owner" }], results: [], rounds: 1, fixRounds: 0, drafts: 0, outside: [], checkerRunId: null, checkedAt: null, note: null, chain: null, checkout: null };
+    const queued = { status: "queued", completedAt: null, queued: { at: 1, start: { kind: "run", task: "x" } } };
+    // Newest first: two in the queue, the newest two that ended, and what is older than these.
+    const more: Record<number, Record<string, unknown>> = { 0: queued, 1: queued, 5: { acceptance }, 6: { pr }, 7: { status: "paused", reviewLoopOf: idOf(8) } };
+    fs.writeFileSync(runsFile(), JSON.stringify([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => runRecord(n, more[n]))));
+    expect(lib.listRuns(2).map((r) => r.id)).toEqual([0, 1, 2, 3, 5, 6, 7, 8].map(idOf));
+  });
+});
+
+/**
+ * A run that gave up holds a session its card can resume, so the trim kept
+ * every one of them and they filled the live list (TASK-4084). Where a leaving
+ * run is MOVED, not deleted, it leaves like any finished run, and a resume
+ * takes it back.
+ */
+describe("runs that gave up (TASK-4084)", () => {
+  const everything = { coding_agent_history_retention: "everything" };
+  const ready = { clawai_token: "claw_test_token", clawai_tier: "flash", coding_agent_enabled: true };
+  const copyOf = (n: number) => path.join(project, ".clawbox", "worktrees", idOf(n));
+  /** Runs that gave up, each in a copy of its own with unfinished work in it. */
+  function seedGaveUp(from: number, to: number, over: (n: number) => Record<string, unknown> = () => ({})): string[] {
+    const records = [];
+    for (let n = from; n <= to; n += 1) {
+      fs.mkdirSync(copyOf(n), { recursive: true });
+      fs.writeFileSync(path.join(copyOf(n), "work.txt"), `work ${n}`);
+      records.push(runRecord(n, {
+        status: "gave_up", resumable: true, error: "gave up", directory: copyOf(n),
+        worktree: { path: copyOf(n), branch: `clawbox/${idOf(n)}`, base: "main", project },
+        ...over(n),
+      }));
+    }
+    fs.writeFileSync(runsFile(), JSON.stringify(records));
+    return records.map((r) => r.id);
+  }
+  const listed = () => onDisk().map((r) => r.id);
+
+  it("move to the older history past the newest thirty settled runs, whatever these ended as, nothing of theirs deleted", async () => {
+    writeConfig(everything);
+    const ids = seedGaveUp(0, 34, (n) => (n % 3 === 0 ? { status: "completed", error: null } : {}));
+    const made = await draft();
+    // The newest thirty settled runs, and the draft beside them.
+    expect(listed()).toEqual([made.id, ...ids.slice(0, 30)]);
+    for (let n = 30; n <= 34; n += 1) {
+      const id = ids[n];
+      expect(fs.existsSync(olderFile(id)), id).toBe(true);
+      expect(lib.getRun(id)).toMatchObject({ id, task: `Task number ${n}`, status: n % 3 === 0 ? "completed" : "gave_up", sessionId: `sess-${n}`, worktree: { path: copyOf(n), branch: `clawbox/${id}` } });
+      expect(fs.readFileSync(path.join(evidenceOf(id), "shot.png"), "utf-8")).toBe(`png ${n}`);
+      expect(fs.readFileSync(path.join(inputsOf(id), "in.txt"), "utf-8")).toBe(`input ${n}`);
+      expect(fs.readFileSync(path.join(copyOf(n), "work.txt"), "utf-8")).toBe(`work ${n}`);
+      expect(fs.existsSync(transcriptOf(n))).toBe(true);
+    }
+    expect(lib.listOlderRuns().runs.map((r) => r.id)).toEqual(ids.slice(30));
+  });
+
+  it("a list hundreds had filled is thirty again at the next run, its index written once", async () => {
+    writeConfig(everything);
+    const ids = seedGaveUp(0, 281);
+    const renames = vi.spyOn(fs, "renameSync");
+    const made = await draft();
+    const indexWrites = renames.mock.calls.filter(([, to]) => path.basename(String(to)) === "index.json").length;
+    renames.mockRestore();
+    expect(listed()).toEqual([made.id, ...ids.slice(0, 30)]);
+    expect(history.olderRunIndex().map((e) => e.id)).toEqual(ids.slice(30));
+    expect(indexWrites).toBe(1);
+    for (const id of ids) expect(fs.existsSync(evidenceOf(id)), id).toBe(true);
+  });
+
+  it("stay listed while something still waits on them: a pull request, a question to the owner, a notice to the assistant, a process left running", async () => {
+    writeConfig(everything);
+    const ids = seedGaveUp(0, 39, (n) => (
+      n === 39 ? { pr: { phase: "waiting", startedAt: 1, number: 7, url: "https://github.com/acme/site/pull/7", branch: "b", base: "main", detail: null, checks: { passed: 0, failed: 0, pending: 1 } } }
+        : n === 38 ? { capWake: { at: 5, told: false } }
+          : n === 37 ? { leftover: true }
+            : {}));
+    const { openDecision } = await import("@/lib/coding-decisions");
+    expect(openDecision({ key: `deliverable:${ids[36]}`, kind: "capped", reason: "deliverableMissing", runId: ids[36], ask: "Try again?", unblocks: "the run", choices: [{ id: "tryAgain", label: "Try again" }], effect: "resumeRun" } as Parameters<typeof openDecision>[0])).toMatchObject({ runId: ids[36], status: "open" });
+    const made = await draft();
+    expect(listed()).toEqual([made.id, ...ids.slice(0, 30), ...ids.slice(36)]);
+    expect(history.olderRunIndex().map((e) => e.id)).toEqual(ids.slice(30, 36));
+  });
+
+  it("stay listed while they wait on the assistant alone, so the owner is still asked when nothing comes (TASK-4088)", async () => {
+    writeConfig(everything);
+    const at = Date.now();
+    const fixRounds = { used: 1, max: 1, bySource: { checker: 1 }, stop: { source: "checker", rounds: 1, max: 1, openPoint: "c1", taskId: null, at } };
+    const ids = seedGaveUp(0, 34, (n) => (
+      n === 34 ? { capWake: { at, told: true }, fixRounds }
+        : n === 33 ? { asks: [{ text: "Which branch?", at, told: true }] }
+          // The owner has their card already: nothing waits on the assistant alone.
+          : n === 32 ? { capWake: { at, told: true, owner: true }, fixRounds }
+            // Its folder is gone: there is nothing left to help with.
+            : n === 31 ? { capWake: { at, told: true }, fixRounds, directory: path.join(base, "gone"), worktree: null }
+              : {}));
+    const made = await draft();
+    expect(listed()).toEqual([made.id, ...ids.slice(0, 30), ids[33], ids[34]]);
+    expect(history.olderRunIndex().map((e) => e.id)).toEqual(ids.slice(30, 33));
+  });
+
+  it.each(["everything", "standard"])("a completed one that waits on the assistant stays listed too: at its review loop's cap, or with a question (%s, TASK-4088)", async (mode) => {
+    if (mode === "everything") writeConfig(everything);
+    const at = Date.now();
+    const atLoopCap = {
+      review: { state: "needs_owner", round: 2, maxRounds: 2, prNumber: 7, base: "main", checks: [] },
+      fixRounds: { used: 2, max: 2, bySource: { review_loop: 2 }, stop: { source: "review_loop", rounds: 2, max: 2, openPoint: "the build is red", taskId: null, at } },
+      capWake: { at, told: true },
+    };
+    const ids = seedGaveUp(0, 34, (n) => ({
+      status: "completed", error: null,
+      ...(n === 34 ? atLoopCap : n === 33 ? { asks: [{ text: "Which branch?", at, told: true }] } : n === 32 ? { ...atLoopCap, capWake: { at, told: true, owner: true } } : {}),
+    }));
+    const made = await draft();
+    const now = listed();
+    expect(now[0]).toBe(made.id);
+    expect(now).toEqual(expect.arrayContaining([ids[33], ids[34]]));
+    expect(now).not.toContain(ids[32]);
+    expect(lib.getRun(ids[34])).toMatchObject({ capWake: { told: true }, review: { state: "needs_owner" } });
+  });
+
+  it("the assistant's help reaches a moved one that stopped at its cap: fresh fix rounds, as on the live list (TASK-4088)", async () => {
+    readyDevice();
+    writeConfig({ ...ready, ...everything, coding_agent_review_rounds: 2 });
+    const stop = { source: "checker", rounds: 2, max: 2, openPoint: "GET /health answers 200", at: 5 };
+    const ids = seedLive(0, 34, { status: "gave_up", resumable: true, fixRounds: { used: 2, max: 2, bySource: { checker: 2 }, stop } });
+    await draft();
+    expect(fs.existsSync(olderFile(ids[34]))).toBe(true);
+    const helped = await lib.helpCappedRun(ids[34], "Mount /health.");
+    expect(helped).toMatchObject({ id: ids[34], status: "running", fixRounds: { used: 1, max: 2, stop: null } });
+    expect(helped.helpRounds).toMatchObject([{ guidance: "Mount /health.", open: "GET /health answers 200." }]);
+    await lib.waitForRun(ids[34], 15_000);
+  });
+
+  it("one that could not be written to the older history stays listed, with everything it has", async () => {
+    writeConfig(everything);
+    const ids = seedGaveUp(0, 31);
+    fs.mkdirSync(`${olderFile(ids[31])}.tmp`, { recursive: true });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const made = await draft();
+    expect(listed()).toEqual([made.id, ...ids.slice(0, 30), ids[31]]);
+    expect(fs.existsSync(evidenceOf(ids[31]))).toBe(true);
+    expect(fs.existsSync(olderFile(ids[30]))).toBe(true);
+  });
+
+  it("Resume carries a moved one on in place: the same run, back on the live list with its evidence", async () => {
+    readyDevice();
+    writeConfig({ ...ready, ...everything });
+    const ids = seedLive(0, 34, { status: "gave_up", resumable: true });
+    await draft();
+    expect(fs.existsSync(olderFile(ids[34]))).toBe(true);
+    const resumed = await lib.resumeRun(ids[34]);
+    expect(resumed).toMatchObject({ id: ids[34], status: "running", sessionId: "sess-34" });
+    // On the live list alone, never in both.
+    expect(listed().filter((id) => id === ids[34])).toHaveLength(1);
+    expect(fs.existsSync(olderFile(ids[34]))).toBe(false);
+    expect(lib.listOlderRuns().runs.map((r) => r.id)).not.toContain(ids[34]);
+    expect((await lib.waitForRun(ids[34], 15_000))?.status).toBe("completed");
+    expect(fs.existsSync(path.join(evidenceOf(ids[34]), "shot.png"))).toBe(true);
+  });
+
+  it("accepting a moved one as it is ends it completed, back on the live list; one that cannot be accepted stays where it was (TASK-4087)", async () => {
+    writeConfig(everything);
+    const acceptance = {
+      minFiles: 3, given: true, checks: [{ id: "c1", text: "npm test passes", evidence: "test", origin: "owner" }], state: "failed",
+      results: [{ id: "c1", result: "fail", evidence: "1 failing", checkedAt: 5 }], rounds: 2, fixRounds: 1, drafts: 0, outside: [], checkerRunId: null, checkedAt: 5, note: null, chain: null, checkout: null,
+    };
+    const ids = seedGaveUp(0, 34, (n) => (n === 33 ? {} : { acceptance }));
+    await draft();
+    const [none, id] = [ids[33], ids[34]];
+    expect(fs.existsSync(olderFile(id))).toBe(true);
+    // It gave up on something else than its checks: nothing to accept.
+    expect(() => lib.acceptRun(none, "owner", null)).toThrow(expect.objectContaining({ code: "not_acceptable" }));
+    expect(fs.existsSync(olderFile(none))).toBe(true);
+    expect(listed()).not.toContain(none);
+
+    expect(lib.acceptRun(id, "owner", null)).toMatchObject({ id, status: "completed", acceptance: { state: "accepted", accepted: { by: "owner", reason: null } } });
+    expect(onDisk().find((r) => r.id === id)).toMatchObject({ status: "completed", acceptance: { state: "accepted", results: acceptance.results } });
+    expect(fs.existsSync(olderFile(id))).toBe(false);
+    expect(fs.readFileSync(path.join(copyOf(34), "work.txt"), "utf-8")).toBe("work 34");
+    expect(announce).not.toHaveBeenCalled();
+    // History like any finished run from here: moved again at the next run, as accepted.
+    await draft();
+    expect(lib.getRun(id)).toMatchObject({ status: "completed", acceptance: { state: "accepted", accepted: { by: "owner" } } });
+  });
+
+  it("a new run can still continue a moved one (resumeRunId), started or queued", async () => {
+    readyDevice();
+    // The harness holds its turn until the test lets it end.
+    const gate = path.join(base, "go");
+    const harness = path.join(home, ".local", "bin", "claude-ds");
+    fs.writeFileSync(harness, fs.readFileSync(harness, "utf-8").replace(`echo '{"type":"result"`, `for i in $(seq 1 600); do [ -f '${gate}' ] && break; sleep 0.05; done\n$&`));
+    writeConfig({ ...ready, ...everything, coding_agent_max_parallel_runs: 1 });
+    const ids = seedLive(0, 34, { status: "gave_up", resumable: true, originSessionKey: "main" });
+    await draft();
+    try {
+      const first = await lib.startOrQueueRun({ task: "carry on", resumeRunId: ids[34], source: "agent" });
+      expect(first).toMatchObject({ queued: false, run: { resumedFrom: ids[34], directory: project, originSessionKey: "main" } });
+      const second = await lib.startOrQueueRun({ task: "carry on too", resumeRunId: ids[33], source: "agent" });
+      expect(second).toMatchObject({ queued: true, run: { resumedFrom: ids[33], originSessionKey: "main" } });
+      expect(listed()).toEqual(expect.arrayContaining([ids[33], ids[34]]));
+      fs.writeFileSync(gate, "");
+      expect((await lib.waitForRun(first.run.id, 15_000))?.status).toBe("completed");
+      await vi.waitFor(() => expect(lib.getRun(second.run.id)?.status).toBe("completed"), { timeout: 15_000, interval: 50 });
+      for (const n of [33, 34]) {
+        expect(lib.getRun(ids[n])).toMatchObject({ status: "gave_up", sessionId: `sess-${n}` });
+        expect(fs.existsSync(evidenceOf(ids[n]))).toBe(true);
+      }
+    } finally {
+      fs.writeFileSync(gate, "");
+    }
+  });
+
+  it("a moved one can still be told something before it is resumed, and its copy removed", async () => {
+    writeConfig(everything);
+    const ids = seedGaveUp(0, 34);
+    // Its folder is gone already; the owner's button records it.
+    fs.rmSync(copyOf(33), { recursive: true });
+    await draft();
+    expect(fs.existsSync(olderFile(ids[33]))).toBe(true);
+    expect(lib.queueRunMessage(ids[34], "mind the header").delivery).toBe("next_start");
+    expect(lib.getRun(ids[34])?.messages.map((m) => m.text)).toEqual(["mind the header"]);
+    expect(listed()).toContain(ids[34]);
+    const after = await lib.removeRunWorktreeFor(ids[33]);
+    expect(after.worktree?.removed).toBe(true);
+    expect(lib.getRun(ids[33])?.worktree?.removed).toBe(true);
+  });
+
+  it("only one that gave up is taken back: an older run that is over still cannot be resumed", async () => {
+    writeConfig(everything);
+    seedLive(0, 29);
+    const [over] = seedOlder(30, 30);
+    await expect(lib.resumeRun(over)).rejects.toThrow(/no coding run with that id/);
+    expect(fs.existsSync(olderFile(over))).toBe(true);
+  });
+
+  it("are kept in the live list as before under standard, and while the disk is low: leaving means deletion there", async () => {
+    for (const low of [false, true]) {
+      writeConfig(low ? everything : {});
+      await lib._resetCodingAgentStateForTests();
+      const ids = seedGaveUp(0, 39);
+      const spy = low ? lowDisk() : null;
+      await draft();
+      spy?.mockRestore();
+      expect(listed(), String(low)).toHaveLength(41);
+      for (const id of ids) {
+        expect(fs.existsSync(evidenceOf(id)), id).toBe(true);
+        expect(fs.existsSync(olderFile(id)), id).toBe(false);
+      }
+    }
+  });
+
+  it("a moved one outlives a change to standard and the owner's Clear while its folder is there, as a listed one does", async () => {
+    writeConfig(everything);
+    const ids = seedGaveUp(0, 34, (n) => (n === 32 ? { directory: path.join(data, "gone"), worktree: null } : {}));
+    const finished = seedOlder(35, 36);
+    await draft();
+    await lib.setHistoryRetention("standard");
+    await draft();
+    // Standard takes what is over, and the one nothing can resume.
+    for (const id of [...finished, ids[32]]) expect(fs.existsSync(evidenceOf(id)), id).toBe(false);
+    const kept = [30, 31, 33, 34].map((n) => ids[n]);
+    expect(history.olderRunIndex().map((e) => e.id)).toEqual(kept);
+    for (const id of kept) expect(fs.existsSync(evidenceOf(id)), id).toBe(true);
+    // The Clear leaves the listed ones alone, and these with them.
+    expect(lib.clearFinishedRuns()).toBe(0);
+    expect(history.olderRunIndex().map((e) => e.id)).toEqual(kept);
+  });
+});
+
 describe("a retired mode (SCA2 C1)", () => {
   const config = () => JSON.parse(fs.readFileSync(path.join(data, "config.json"), "utf-8"));
 
@@ -233,9 +518,9 @@ describe("a retired mode (SCA2 C1)", () => {
       expect((await lib.getHistoryPolicy()).mode, retired).toBe("everything");
       expect(config(), retired).toEqual({ coding_agent_history_retention: "everything" });
       // And behaves as everything: the leaving run is kept, not deleted.
-      const ids = seedLive(0, 29);
+      const ids = seedLive(0, 30);
       await draft();
-      expect(fs.existsSync(olderFile(ids[29])), retired).toBe(true);
+      expect(fs.existsSync(olderFile(ids[30])), retired).toBe(true);
     }
   });
 
@@ -273,12 +558,6 @@ describe("leaving a mode that kept more", () => {
 });
 
 describe("the disk guard", () => {
-  function lowDisk() {
-    return vi.spyOn(fs, "statfsSync").mockImplementation((() => ({
-      type: 0, bsize: 4096, blocks: 1_000_000, bfree: 10, bavail: 10, files: 0, ffree: 0,
-    })) as unknown as typeof fs.statfsSync);
-  }
-
   it("deletes the leaving run as standard would, instead of keeping it", async () => {
     writeConfig({ coding_agent_history_retention: "everything" });
     const ids = seedLive(0, 29);
@@ -373,15 +652,6 @@ describe("the setting's door", () => {
 });
 
 describe("the settle", () => {
-  function readyDevice(): void {
-    const bin = path.join(home, ".local", "bin");
-    fs.mkdirSync(bin, { recursive: true });
-    fs.writeFileSync(path.join(bin, "claude"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
-    const init = '{"type":"system","subtype":"init","session_id":"sess-live","model":"deepseek-v4-flash","permissionMode":"acceptEdits"}';
-    const result = '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"done","session_id":"sess-live"}';
-    fs.writeFileSync(path.join(bin, "claude-ds"), ["#!/usr/bin/env bash", readFirstTurn(), `echo '${init}'`, `echo '${result}'`, "exit 0"].join("\n"), { mode: 0o755 });
-  }
-
   it("removes a settled run's stream log in every mode — the archive that kept it is gone", async () => {
     for (const mode of ["everything", "standard"]) {
       readyDevice();

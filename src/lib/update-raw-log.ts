@@ -117,7 +117,7 @@ export interface FollowRecord {
 export interface UpdateLogMeta {
   id: string;
   startedAt: string;
-  /** What the run is: "update" (the full one) or "openclaw" (the core-only flow). */
+  /** What the run is: "update" (the full one), "openclaw" (the core-only flow) or "ubuntu" (os-updates.ts). */
   flow: string;
   /**
    * 1 for the first run this box logged, one more for each after: the order
@@ -137,6 +137,8 @@ export interface UpdateLogInfo {
   finished: boolean;
   outcome?: "completed" | "failed";
   startedAt: string;
+  /** What the run is ({@link UpdateLogMeta.flow}). */
+  flow?: string;
 }
 
 type SpawnLike = (
@@ -145,6 +147,7 @@ type SpawnLike = (
   options: { stdio: ["ignore", "pipe", "pipe"] },
 ) => {
   stdout?: NodeJS.ReadableStream | null;
+  stderr?: NodeJS.ReadableStream | null;
   on: (event: "close" | "error", listener: (arg?: unknown) => void) => unknown;
   kill?: (signal?: NodeJS.Signals) => boolean;
 } | undefined;
@@ -302,8 +305,16 @@ function runJournalctl(args: readonly string[]): Promise<{ text: string; cursor:
       if (bytes < deps.journalMaxBytes) chunks.push(buf.subarray(0, deps.journalMaxBytes - bytes));
       bytes += buf.length;
     });
+    let complained = false;
+    child.stderr?.on("data", () => { complained = true; });
     child.on("error", () => done(null));
     child.on("close", (code) => {
+      // The boxes' journalctl exits 1 with nothing said when the window holds no
+      // entry yet: a read made before the unit's first line, not a failed one.
+      if (code === 1 && bytes === 0 && !complained) {
+        done({ text: "", cursor: null });
+        return;
+      }
       if (code !== 0 && code !== null && code !== undefined) {
         done(null);
         return;
@@ -1082,6 +1093,7 @@ export async function updateLogInfo(id: string): Promise<UpdateLogInfo | null> {
     finished: meta ? meta.finished : true,
     ...(meta?.outcome ? { outcome: meta.outcome } : {}),
     startedAt: meta?.startedAt ?? "",
+    ...(meta?.flow ? { flow: meta.flow } : {}),
   };
 }
 

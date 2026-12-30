@@ -19,6 +19,7 @@
  */
 import type { ReviewDecisionReason } from "@/lib/coding-decision-state";
 import { DEFAULT_FIX_ROUNDS, fixCapDetail, MAX_FIX_ROUNDS, MIN_FIX_ROUNDS } from "./coding-fix-rounds";
+import { NOTHING_TO_FIX_ASK } from "./coding-help-rounds";
 
 /** How often a waiting review round re-reads GitHub, when nothing overrides it. */
 export const DEFAULT_REVIEW_POLL_MS = 180_000;
@@ -173,6 +174,10 @@ export interface ReviewLoop {
    * read on, as the inbox's Merge now is. Absent on a loop nobody answered.
    */
   rearmedByAnswer?: boolean;
+  /** The picked user whose One more round (TASK-3892) the next fix round is; gone once that round is out. */
+  anotherRoundBy?: string | null;
+  /** Set while a `working` loop ends over unread output (settleUnreadReview): a restart finds it even after the owner's Clear removed the round's record. */
+  outputUnread?: boolean;
 }
 
 /** True while the box is still watching this pull request. */
@@ -1116,12 +1121,16 @@ export function buildReviewFeedback(input: {
   fresh?: boolean;
   /** The owner's review-bot list; absent reads as DEFAULT_REVIEW_BOTS. */
   reviewBots?: readonly string[];
+  /** The user who gave this round in the decision inbox, when it was not the owner. */
+  givenBy?: string | null;
+  /** What the assistant said as it gave the round past the fix-round cap (TASK-4088). */
+  guidance?: string | null;
 }): string {
   const lines: string[] = [];
   lines.push(
     `${input.fresh ? "The" : "Your"} pull request #${input.prNumber}${input.url ? ` (${input.url})` : ""} is open`
     + `${input.base ? ` against ${input.base}` : ""}${input.branch ? ` from ${input.branch}` : ""},`
-    + ` and it is not ready to merge. This is review round ${input.round} of ${input.maxRounds}.`,
+    + ` and it is not ready to merge. This is review round ${input.round} of ${input.maxRounds}.${input.givenBy ? ` ${input.givenBy}, whom the owner lets answer, gave it this round.` : ""}`,
   );
   // The base spelled as a ref, or null when it is not a name this device will
   // paste into a command — see isQuotableRef.
@@ -1149,6 +1158,10 @@ export function buildReviewFeedback(input: {
     // re-armed it itself would merge over the findings it was handed.
     + " Leave its auto-merge alone too (no `gh pr merge --auto`): the device turns it back on once nothing is outstanding.",
   );
+
+  if (input.guidance) {
+    lines.push("", "## What your assistant says about it", input.guidance, "", NOTHING_TO_FIX_ASK);
+  }
 
   if (input.conflicting) {
     lines.push(
@@ -1288,6 +1301,8 @@ export function parseReviewLoop(raw: unknown): ReviewLoop | null {
     readyAt: typeof value.readyAt === "number" && Number.isFinite(value.readyAt) ? value.readyAt : null,
     codeRabbitAskedFor: str(value.codeRabbitAskedFor).slice(0, 64) || null,
     ...(value.rearmedByAnswer === true ? { rearmedByAnswer: true } : {}),
+    ...(value.outputUnread === true ? { outputUnread: true } : {}),
+    ...(str(value.anotherRoundBy) ? { anotherRoundBy: str(value.anotherRoundBy).slice(0, 64) } : {}),
   };
 }
 

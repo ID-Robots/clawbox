@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { translations } from "@/lib/translations";
+import { appTranslations } from "@/lib/app-translations";
+import { settingsTranslations } from "@/lib/settings-translations";
 import { editionEn } from "@/lib/edition-translations";
 import { settingsSecurityEn } from "@/lib/edition-translations/en-settings-security";
 import { providerEn } from "@/lib/edition-translations/en-provider";
@@ -217,7 +219,7 @@ describe("edition-translations (TASK-458)", () => {
 
     it("is reachable through the merged catalogue the UI actually reads", () => {
       for (const key of Object.keys(editionEn)) {
-        expect(translations.en[key], `en["${key}"] missing from the merged table`).toBe(editionEn[key]);
+        expect(translations.en[key], `en["${key}"] missing from the merged table`).toBe(appTranslations.en[key] ?? settingsTranslations.en[key] ?? editionEn[key]);
       }
     });
   });

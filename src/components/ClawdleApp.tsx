@@ -4,10 +4,12 @@ import { useCallback, useEffect, useState } from "react";
 import ClawdleCanvasView from "@/components/clawdle/ClawdleCanvasView";
 import ClawdleEditor from "@/components/clawdle/ClawdleEditor";
 import { ToolButton } from "@/components/clawdle/toolbar";
+import { Select } from "@/components/kit";
 import { useT } from "@/lib/i18n";
 import { CLAWDLE_APP_ID, safeCanvasId } from "@/lib/clawdle/model";
 import { CLAWDLE_API } from "@/lib/clawdle/use-clawdle-canvas";
 import { stageCanvasForChat } from "@/lib/clawdle/use-clawdle-chat-cards";
+import "@/components/clawdle/clawdle.css";
 import { STANDALONE_CANVAS_PARAM, dispatchChatAttachment, dispatchOpenApp, onStandaloneAppPage, openNewAppCard } from "@/lib/ui-events";
 
 /**
@@ -39,7 +41,7 @@ interface CanvasList {
 
 /** The canvas switcher and the New canvas button, at the toolbar's far end. */
 function CanvasSwitcher({ canvasId, onPick }: { canvasId: string; onPick: (id: string) => void }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const [list, setList] = useState<CanvasList | null>(null);
   const [failed, setFailed] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -84,37 +86,23 @@ function CanvasSwitcher({ canvasId, onPick }: { canvasId: string; onPick: (id: s
   const name = (c: CanvasSummary) => {
     if ((titles.get(c.title) ?? 0) < 2) return c.title;
     try {
-      return `${c.title} · ${new Date(c.updatedAt).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}`;
+      return `${c.title} · ${new Date(c.updatedAt).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" })}`;
     } catch {
       return c.title;
     }
   };
 
   return (
-    <div className="flex shrink-0 items-center gap-1">
-      {failed && (
-        <span className="max-w-48 truncate text-xs text-red-300" role="alert" title={t("clawdle.createFailed")}>
-          {t("clawdle.createFailed")}
-        </span>
-      )}
-      <select
-        value={selected}
-        onChange={(e) => onPick(e.target.value)}
-        onFocus={() => void load()}
-        aria-label={t("clawdle.switcher")}
-        title={t("clawdle.switcher")}
-        className="h-9 max-w-52 cursor-pointer rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-deep)] px-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--coral-bright)]"
-        data-testid="clawdle-switcher"
-      >
-        {selected && !canvases.some((c) => c.id === selected) && <option value={selected}>{t("clawdle.thisCanvas")}</option>}
-        {canvases.map((c) => (
-          <option key={c.id} value={c.id}>
-            {name(c)}
-          </option>
-        ))}
-      </select>
+    <>
+      <div className="cd-which">
+        <Select value={selected} onChange={(e) => onPick(e.target.value)} onFocus={() => void load()} aria-label={t("clawdle.switcher")} title={t("clawdle.switcher")} testId="clawdle-switcher">
+          {selected && !canvases.some((c) => c.id === selected) && <option value={selected}>{t("clawdle.thisCanvas")}</option>}
+          {canvases.map((c) => <option key={c.id} value={c.id}>{name(c)}</option>)}
+        </Select>
+      </div>
       <ToolButton icon="add" label={t("clawdle.newCanvas")} disabled={creating} onClick={() => void create()} testId="clawdle-new" />
-    </div>
+      {failed && <p className="cd-refused" role="alert">{t("clawdle.createFailed")}</p>}
+    </>
   );
 }
 
@@ -143,15 +131,11 @@ function CanvasHandoffs({ canvasId }: { canvasId: string }) {
     }
   };
   return (
-    <div className="flex shrink-0 items-center gap-1">
-      {failed && (
-        <span className="max-w-48 truncate text-xs text-red-300" role="alert" title={t("clawdle.askFailed")}>
-          {t("clawdle.askFailed")}
-        </span>
-      )}
+    <>
       <ToolButton icon="add_comment" label={t("clawdle.askInChat")} disabled={busy} onClick={() => void ask()} testId="clawdle-ask-chat" />
       <ToolButton icon="lightbulb" label={t("clawdle.useAsIdea")} onClick={() => openNewAppCard({ canvasId })} testId="clawdle-app-idea" />
-    </div>
+      {failed && <p className="cd-refused" role="alert">{t("clawdle.askFailed")}</p>}
+    </>
   );
 }
 
@@ -163,12 +147,10 @@ function ClawdleMini({ canvasId, onClose }: { canvasId: string; onClose?: () => 
     onClose?.();
   };
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[var(--bg-deep)] text-[var(--text-primary)]" data-testid="clawdle-mini">
-      <div className="flex shrink-0 items-center justify-end border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 py-1">
-        <ToolButton icon="open_in_full" label={t("clawdle.expand")} onClick={expand} testId="clawdle-expand" />
-      </div>
-      <ClawdleCanvasView canvasId={canvasId} className="flex-1 p-2" />
-    </div>
+    <div className="k-app"><div className="k cd" data-testid="clawdle-mini">
+      <div className="cd-top"><div className="cd-bar"><div className="cd-end"><ToolButton icon="open_in_full" label={t("clawdle.expand")} onClick={expand} testId="clawdle-expand" /></div></div></div>
+      <ClawdleCanvasView canvasId={canvasId} className="cd-view" />
+    </div></div>
   );
 }
 
@@ -204,11 +186,11 @@ export default function ClawdleApp({ meta, onClose }: ClawdleAppProps) {
       key={canvasId}
       canvasId={canvasId}
       trailing={(shownId) => (
-        <>
+        <div className="cd-end">
           {/* The canvas on screen, not `current`: that may name another one by now. */}
-          <CanvasHandoffs canvasId={shownId ?? canvasId} />
           <CanvasSwitcher canvasId={shownId ?? canvasId} onPick={setCanvasId} />
-        </>
+          <CanvasHandoffs canvasId={shownId ?? canvasId} />
+        </div>
       )}
       onMissing={() => setCanvasId("current")}
     />

@@ -83,6 +83,8 @@ let resolveAnswer: { ok: boolean; payload?: unknown; error?: string } = {
 };
 /** The pending set the subscribe replays. */
 let replay: unknown[] = [];
+/** The conversation as the box gives it back; null is the first line alone. */
+let stored: unknown[] | null = null;
 /** Whether the gateway refuses a subscribe that carries the approval opt-in. */
 let refuseApprovalOptIn = false;
 
@@ -109,7 +111,7 @@ class FakeGatewayWs {
       return;
     }
     if (frame.method === "chat.history") {
-      this.respond(id, { messages: [assistantMessage(SEED_TEXT, 500)] });
+      this.respond(id, { messages: stored ?? [assistantMessage(SEED_TEXT, 500)] });
       return;
     }
     if (frame.method === "sessions.messages.subscribe") {
@@ -258,6 +260,15 @@ describe("a pending operator approval in the ClawBox chat", () => {
     await screen.findByTestId("chat-approval");
   });
 
+  it("keeps the spaces of a command that was approved: they can be the difference between two commands", async () => {
+    replay = [pendingExec()];
+    await mountReady();
+    await screen.findByTestId("chat-approval");
+    fireEvent.click(decisionButton("allow-once"));
+    await screen.findByTestId("chat-approval-result");
+    expect(screen.getByTestId("chat-approval-detail")).toHaveStyle({ whiteSpace: "pre-wrap" });
+  });
+
   it("resolves it exactly once, through the gateway's own resolver", async () => {
     replay = [pendingExec()];
     await mountReady();
@@ -279,6 +290,47 @@ describe("a pending operator approval in the ClawBox chat", () => {
     // A second press cannot spend a second resolve: the card is settled.
     expect(screen.queryAllByTestId("chat-approval-decision")).toHaveLength(0);
     expect(framesFor("approval.resolve")).toHaveLength(1);
+  });
+
+  it("leaves an answered card where it was answered when the talk goes on, and the replies as they are", async () => {
+    replay = [pendingExec()];
+    await mountReady();
+    const say = async (text: string) => {
+      const box = screen.getByRole("textbox");
+      fireEvent.change(box, { target: { value: text } });
+      fireEvent.keyDown(box, { key: "Enter" });
+      await screen.findByText(text);
+    };
+    const reply = async (text: string, runId: string) => {
+      act(() => { socket()?.emit({ type: "event", event: "chat", payload: { state: "final", runId, sessionKey: SESSION, message: assistantMessage(text, Date.now()) } }); });
+      await screen.findByText(text);
+    };
+    const run = () => String((framesFor("chat.send").at(-1)?.params as { idempotencyKey?: string })?.idempotencyKey);
+    await say("Restart it");
+    await waitFor(() => expect(framesFor("chat.send")).toHaveLength(1));
+    fireEvent.click(decisionButton("allow-once"));
+    await waitFor(() => expect(cards()[0].getAttribute("data-approval-status")).toBe("allowed"));
+    await reply("It is back.", run());
+    const order = () => ["Restart it", "It is back."].map((text) => !!(cards()[0].compareDocumentPosition(screen.getByText(text)) & Node.DOCUMENT_POSITION_FOLLOWING));
+    await waitFor(() => expect(order()).toEqual([false, true]));
+    const row = screen.getByText("It is back.");
+    await say("Thanks");
+    await settleFrames();
+    expect(screen.getByText("It is back.")).toBe(row);
+    expect(order()).toEqual([false, true]);
+    await waitFor(() => expect(framesFor("chat.send")).toHaveLength(2));
+    await reply("Any time.", run());
+    await settleFrames();
+    expect(order()).toEqual([false, true]);
+    expect(screen.getByText("It is back.")).toBe(row);
+    // The box gives back its newest messages only: the first line is not among them any more.
+    const at = Date.now();
+    stored = [{ role: "user", content: [{ type: "text", text: "Restart it" }], timestamp: at + 1 }, assistantMessage("It is back.", at + 2), { role: "user", content: [{ type: "text", text: "Thanks" }], timestamp: at + 3 }, assistantMessage("Any time.", at + 4)];
+    try {
+      act(() => { socket()?.emit({ type: "event", event: "session.message", payload: { sessionKey: SESSION, message: assistantMessage("Any time.", at + 4) } }); });
+      await waitFor(() => expect(screen.queryByText(SEED_TEXT)).toBeNull(), { timeout: 5000 });
+      expect(order()).toEqual([false, true]);
+    } finally { stored = null; }
   });
 
   it("shows the answer given in Telegram rather than resolving it again", async () => {

@@ -12,7 +12,8 @@
  * clock stops; on the way back it is set at once, without waiting for a read.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, within } from "@/tests/helpers/test-utils";
+import { act, fireEvent, screen } from "@/tests/helpers/test-utils";
+import { renderOnProjects as render } from "@/tests/helpers/coding-app";
 import { translations } from "@/lib/translations";
 import CodingAgentApp, { NOW_IDLE_TICK_MS, NOW_LIVE_TICK_MS } from "@/components/CodingAgentApp";
 
@@ -63,10 +64,17 @@ function stubBox(runs: unknown[] = []) {
 /** The project row's "ago" label — the lean row (2026-10-28) says when the last commit was and not what it was, so the subject is not on it. */
 const commitLine = (ago: string) => {
   const row = screen.queryByTestId("coding-agent-project-site");
-  return row ? within(row).queryByText(ago) : null;
+  return row?.textContent?.includes(ago) ? row : null;
 };
 const justNow = () => t("clawkeep.justNow");
 const minutesAgo = (count: number) => t("clawkeep.minutesAgo", { count });
+
+/** The app opened on its projects, whose lines say how long ago. */
+const openProjects = async () => {
+  render(<CodingAgentApp />);
+  await advance(50);
+  fireEvent.click(screen.getByTestId("coding-agent-panel-nav-projects"));
+};
 
 let visibility: DocumentVisibilityState = "visible";
 const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
@@ -89,8 +97,7 @@ afterEach(() => {
 describe("the Coding Agent's clock with no run live", () => {
   it("moves the \"ago\" labels once a minute", async () => {
     stubBox();
-    render(<CodingAgentApp />);
-    await advance(50);
+    await openProjects();
     expect(commitLine(justNow())).not.toBeNull();
 
     // Inside the minute nothing is drawn again — and nothing needs to be.
@@ -106,8 +113,7 @@ describe("the Coding Agent's clock with no run live", () => {
 
   it("stops while the page is hidden, and is set at once when it is shown again", async () => {
     stubBox();
-    render(<CodingAgentApp />);
-    await advance(50);
+    await openProjects();
     expect(commitLine(justNow())).not.toBeNull();
 
     setVisibility("hidden");
@@ -137,8 +143,7 @@ describe("the Coding Agent's clock while a run is live", () => {
       numTurns: 1, filesTouched: [], permissionDenials: 0, progress: [],
     };
     stubBox([LIVE]);
-    render(<CodingAgentApp />);
-    await advance(50);
+    await openProjects();
     expect(commitLine(justNow())).not.toBeNull();
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
 

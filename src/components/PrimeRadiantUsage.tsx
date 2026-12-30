@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 import { formatFreesUpAt } from "@/lib/clawai-allowance";
 import { useT } from "@/lib/i18n";
-import { CARD_SURFACE, SECTION_LABEL } from "./coding-agent-ui";
+import { Bar, Fold, Loading, Note, Row, Section } from "./kit";
 import { API, errorText, formatCount, formatTokens, formatWhen, prJson, type CostSummary, useStableT } from "./prime-radiant-ui";
 
 /**
@@ -49,8 +49,6 @@ export function useTokensByRun(key: unknown, everyMs = 0): ReadonlyMap<string, n
 export default function PrimeRadiantUsage({ revision }: { revision: number }) {
   const { t, locale } = useT();
   const stableT = useStableT();
-  /** The "per run" heading names the table (two windows must not share an id). */
-  const byRunId = useId();
   const [summary, setSummary] = useState<CostSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -74,6 +72,8 @@ export default function PrimeRadiantUsage({ revision }: { revision: number }) {
     return () => ctl.abort();
   }, [revision, stableT]);
 
+  /** What the model was asked for, in words; a kind of work this app does not know yet keeps the box's name for it. */
+  const work = (operation: string) => { const key = `primeRadiant.costs.work.${operation.replace(/[.-]([a-z])/g, (_, c: string) => c.toUpperCase())}`; const said = t(key); return said === key ? operation : said; };
   const n = (v: number) => formatCount(v, locale);
   const tok = (v: number) => formatTokens(v, locale);
   const total = summary ? summary.totals.tokensIn + summary.totals.tokensOut : 0;
@@ -85,121 +85,66 @@ export default function PrimeRadiantUsage({ revision }: { revision: number }) {
   const spentAt = spent ? freesUp(spent.resetAt) : null;
   const weeklyAt = account?.available && !spent ? freesUp(account.weekly.resetAt) : null;
 
+  const percent = account?.available ? account.weekly.percentUsed : null;
+  // A spent ClawBox AI allowance stops nothing the box's own engine or the owner's Anthropic account writes.
+  const stopped = !!spent && meter?.engine !== "local" && meter?.engine !== "anthropic";
+
   return (
-    <section className={`${CARD_SURFACE} p-4 space-y-2`} data-testid="prime-radiant-usage">
-      <h3 className={SECTION_LABEL}>{t("primeRadiant.usage.title")}</h3>
-      {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
+    <Section title={t("primeRadiant.usage.title")} about={t("primeRadiant.usage.about")} testId="prime-radiant-usage">
+      {error && <div className="k-pad"><Note tone="bad">{error}</Note></div>}
+      {!summary && !error && <Loading label={t("primeRadiant.loading")} rows={2} />}
       {summary && (
         <>
-          <p className="text-xs text-[var(--text-secondary)] tabular-nums" data-testid="prime-radiant-usage-total">
-            {t("primeRadiant.usage.total", { tokens: tok(total), sent: tok(summary.totals.tokensIn), received: tok(summary.totals.tokensOut), calls: n(summary.totals.calls) })}
-          </p>
           {meter && (
-            <div className="space-y-0.5" data-testid="prime-radiant-usage-allowance">
-              {/* On the box's own engine with no ClawBox AI call in the window, the share is no news: the line below says it. */}
+            <div data-testid="prime-radiant-usage-allowance">
+              {account?.available && percent !== null && (
+                <div className="k-pad" data-testid="prime-radiant-usage-allowance-weekly">
+                  <p className="k-split"><span>{t("primeRadiant.usage.allowance.weekly", { percent: n(percent) })}</span>{weeklyAt && <span className="k-small">{t("primeRadiant.usage.allowance.freesUp", { at: weeklyAt })}</span>}</p>
+                  <Bar percent={percent} tone={percent >= 100 ? "bad" : percent >= 80 ? "warn" : undefined} label={t("primeRadiant.usage.allowance.title")} />
+                </div>
+              )}
+              {stopped && (
+                <div className="k-pad"><Note tone="warn" testId="prime-radiant-usage-allowance-spent">{spentAt ? t("primeRadiant.usage.allowance.spentAt", { at: spentAt }) : t("primeRadiant.usage.allowance.spent")}</Note></div>
+              )}
+              {meter.engine === "local" && <div className="k-pad k-small" data-testid="prime-radiant-usage-engine-local">{t("primeRadiant.usage.engineLocal")}</div>}
+              {meter.engine === "anthropic" && <div className="k-pad k-small" data-testid="prime-radiant-usage-engine-anthropic">{t("primeRadiant.usage.engineAnthropic")}</div>}
+              {/* On the box's own engine with no ClawBox AI call in the window, the share is no news: the line above says it. */}
               {!(meter.engine === "local" && meter.primeRadiant.calls === 0) && (
-                <p className="text-[11px] text-[var(--text-secondary)] tabular-nums">
-                  <span className="uppercase tracking-wider text-[var(--text-muted)]">{t("primeRadiant.usage.allowance.title")}</span>{" "}
-                  {t("primeRadiant.usage.allowance.share", {
-                    days: n(meter.windowDays),
-                    tokens: tok(meter.primeRadiant.tokensIn + meter.primeRadiant.tokensOut),
-                    calls: n(meter.primeRadiant.calls),
-                  })}
-                </p>
-              )}
-              {account?.available && (
-                <p className="text-[11px] text-[var(--text-muted)] tabular-nums" data-testid="prime-radiant-usage-allowance-weekly">
-                  {t("primeRadiant.usage.allowance.weekly", { percent: n(account.weekly.percentUsed) })}
-                  {weeklyAt ? ` · ${t("primeRadiant.usage.allowance.freesUp", { at: weeklyAt })}` : ""}
-                </p>
-              )}
-              {/* A spent ClawBox AI allowance stops nothing the box's own engine or the owner's Anthropic account writes. */}
-              {spent && meter.engine !== "local" && meter.engine !== "anthropic" && (
-                <p role="status" className="text-[11px] text-amber-200" data-testid="prime-radiant-usage-allowance-spent">
-                  {spentAt ? t("primeRadiant.usage.allowance.spentAt", { at: spentAt }) : t("primeRadiant.usage.allowance.spent")}
-                </p>
-              )}
-              {meter.engine === "local" && (
-                <p className="text-[11px] text-[var(--text-secondary)]" data-testid="prime-radiant-usage-engine-local">
-                  {t("primeRadiant.usage.engineLocal")}
-                </p>
-              )}
-              {meter.engine === "anthropic" && (
-                <p className="text-[11px] text-[var(--text-secondary)]" data-testid="prime-radiant-usage-engine-anthropic">
-                  {t("primeRadiant.usage.engineAnthropic")}
-                </p>
+                <div className="k-pad k-small">{t("primeRadiant.usage.allowance.share", { days: n(meter.windowDays), tokens: tok(meter.primeRadiant.tokensIn + meter.primeRadiant.tokensOut), calls: n(meter.primeRadiant.calls) })}</div>
               )}
               {/* The window's calls to the box's own engine, whichever engine writes now. */}
               {(meter.local?.calls ?? 0) > 0 && (
-                <p className="text-[11px] text-[var(--text-muted)] tabular-nums" data-testid="prime-radiant-usage-local">
-                  {t("primeRadiant.usage.local", {
-                    days: n(meter.windowDays),
-                    tokens: tok((meter.local?.tokensIn ?? 0) + (meter.local?.tokensOut ?? 0)),
-                    calls: n(meter.local?.calls ?? 0),
-                  })}
-                </p>
+                <div className="k-pad k-small" data-testid="prime-radiant-usage-local">
+                  {t("primeRadiant.usage.local", { days: n(meter.windowDays), tokens: tok((meter.local?.tokensIn ?? 0) + (meter.local?.tokensOut ?? 0)), calls: n(meter.local?.calls ?? 0) })}
+                </div>
               )}
               {account && !account.available && (
-                <p className="text-[11px] text-[var(--text-muted)]" data-testid="prime-radiant-usage-allowance-unread">
-                  {account.reason === "not_connected" ? t("primeRadiant.usage.allowance.notConnected") : t("primeRadiant.usage.allowance.unread")}
-                </p>
+                <div className="k-pad k-small" data-testid="prime-radiant-usage-allowance-unread">{account.reason === "not_connected" ? t("primeRadiant.usage.allowance.notConnected") : t("primeRadiant.usage.allowance.unread")}</div>
               )}
             </div>
           )}
-          {summary.byOperation.length > 0 && (
-            <p className="text-[11px] text-[var(--text-muted)] tabular-nums" data-testid="prime-radiant-usage-by-task">
-              <span className="uppercase tracking-wider">{t("primeRadiant.costs.byOperation")}</span>{" "}
-              {summary.byOperation.map((o) => `${o.operation} ${tok(o.tokensIn + o.tokensOut)}`).join(" · ")}
-            </p>
-          )}
-          {summary.byModel.length > 0 && (
-            <p className="text-[11px] text-[var(--text-muted)] tabular-nums" data-testid="prime-radiant-usage-by-model">
-              <span className="uppercase tracking-wider">{t("primeRadiant.costs.byModel")}</span>{" "}
-              {summary.byModel.map((m) => `${m.model} ${tok(m.tokensIn + m.tokensOut)}`).join(" · ")}
-            </p>
-          )}
-          {summary.notMeasured.length > 0 && (
-            <ul className="text-[11px] text-amber-200" data-testid="prime-radiant-usage-not-measured">
-              {summary.notMeasured.map((m) => (
-                <li key={m.operation}>{t(`primeRadiant.costs.notMeasured.${m.operation}`)}</li>
-              ))}
-            </ul>
-          )}
-          {summary.byRun.length === 0 ? (
-            <p className="text-xs text-[var(--text-muted)]">{t("primeRadiant.costs.none")}</p>
-          ) : (
-            <details className="text-xs">
-              <summary id={byRunId} className="cursor-pointer text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
-                {t("primeRadiant.usage.details")}
-              </summary>
-              <div className="mt-2 overflow-x-auto">
-                <table aria-labelledby={byRunId} className="w-full text-xs" data-testid="prime-radiant-usage-runs">
-                  <thead className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-                    <tr>
-                      <th className="text-left font-medium py-1 pr-2">{t("primeRadiant.costs.run")}</th>
-                      <th className="text-left font-medium py-1 pr-2">{t("primeRadiant.costs.when")}</th>
-                      <th className="text-right font-medium py-1 pr-2">{t("primeRadiant.costs.calls")}</th>
-                      <th className="text-right font-medium py-1 pr-2">{t("primeRadiant.costs.tokensIn")}</th>
-                      <th className="text-right font-medium py-1">{t("primeRadiant.costs.tokensOut")}</th>
-                    </tr>
+          <Fold plain title={t("primeRadiant.usage.details")} buttonTestId="prime-radiant-usage-more">
+            <div className="k-pad" data-testid="prime-radiant-usage-total">{t("primeRadiant.usage.total", { tokens: tok(total), sent: tok(summary.totals.tokensIn), received: tok(summary.totals.tokensOut), calls: n(summary.totals.calls) })}</div>
+            {summary.byOperation.length > 0 && <Row label={t("primeRadiant.costs.byOperation")} help={<span data-testid="prime-radiant-usage-by-task">{summary.byOperation.map((o) => `${work(o.operation)} ${tok(o.tokensIn + o.tokensOut)}`).join(" · ")}</span>} />}
+            {summary.byModel.length > 0 && <Row label={t("primeRadiant.costs.byModel")} help={<span data-testid="prime-radiant-usage-by-model">{summary.byModel.map((m) => `${m.model} ${tok(m.tokensIn + m.tokensOut)}`).join(" · ")}</span>} />}
+            {summary.notMeasured.length > 0 && <div className="k-pad k-small" data-testid="prime-radiant-usage-not-measured">{summary.notMeasured.map((m) => <p key={m.operation}>{t(`primeRadiant.costs.notMeasured.${m.operation}`)}</p>)}</div>}
+            {summary.byRun.length === 0 ? <div className="k-pad k-small">{t("primeRadiant.costs.none")}</div> : (
+              <div className="k-pad pr-runs" tabIndex={0} role="region" aria-label={t("primeRadiant.costs.byRun")}>
+                <table data-testid="prime-radiant-usage-runs">
+                  <thead>
+                    <tr>{(["run", "when", "calls", "tokensIn", "tokensOut"] as const).map((key) => <th key={key} scope="col">{t(`primeRadiant.costs.${key}`)}</th>)}</tr>
                   </thead>
-                  <tbody className="text-[var(--text-secondary)] tabular-nums">
+                  <tbody>
                     {summary.byRun.map((r) => (
-                      <tr key={`${r.kind}:${r.runId ?? "none"}`} className="border-t border-white/[0.06]">
-                        <td className="py-1 pr-2">{t(`primeRadiant.costs.kind.${r.kind}`)}</td>
-                        <td className="py-1 pr-2">{formatWhen(r.firstAt, locale)}</td>
-                        <td className="py-1 pr-2 text-right">{n(r.calls)}</td>
-                        <td className="py-1 pr-2 text-right">{tok(r.tokensIn)}</td>
-                        <td className="py-1 text-right">{tok(r.tokensOut)}</td>
-                      </tr>
+                      <tr key={`${r.kind}:${r.runId ?? "none"}`}><td>{t(`primeRadiant.costs.kind.${r.kind}`)}</td><td>{formatWhen(r.firstAt, locale)}</td><td data-is={t("primeRadiant.costs.calls")}>{n(r.calls)}</td><td data-is={t("primeRadiant.costs.tokensIn")}>{tok(r.tokensIn)}</td><td data-is={t("primeRadiant.costs.tokensOut")}>{tok(r.tokensOut)}</td></tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-            </details>
-          )}
+            )}
+          </Fold>
         </>
       )}
-    </section>
+    </Section>
   );
 }

@@ -222,6 +222,16 @@ describe("nonOwnerVerdict — what stays the owner's", () => {
     }
   });
 
+  it("the gateway's own /plugins — while a user's call may leave its offer at ClawBox's route there, as typed (TASK-4077)", () => {
+    const OFFER = "/plugins/openai/realtime/calls";
+    expect(verdict(OFFER, "POST")).toBe("allow");
+    for (const [method, path] of [
+      ["GET", OFFER], ["PUT", OFFER], ["POST", `${OFFER}/`], ["POST", `${OFFER}/x`], ["POST", "/Plugins/openai/realtime/calls"],
+      ["POST", "/plugins/openai/realtime/call%73"], ["POST", "/plugins/openai/realtime"], ["POST", "/plugins/other/calls"],
+    ]) expect(verdict(path, method), `${method} ${path}`).toBe("deny");
+    expect(nonOwnerVerdict({ pathname: OFFER, method: "POST", searchParams: new URLSearchParams(), intent: "fetch", username: "alice", orgMode: true })).toBe("deny");
+  });
+
   it("the owner's chat media — while a user's own chat reaches the pictures sent to THEM", () => {
     const own = `/api/chat/media/outgoing/${encodeURIComponent("agent:main:clawbox-user-alice")}/1b2c/full`;
     const tab = `/api/chat/media/outgoing/${encodeURIComponent("agent:main:clawbox-utab-0123456789ab-alice")}/1b2c/full`;
@@ -245,7 +255,8 @@ describe("the desktop apps that stay the owner's", () => {
     // System Update: updating the box is the owner's on every box (TASK-2435).
     // ClawBox Vault: the owner's passwords (TASK-2524).
     // Live activity: every run on the box, with Stop (TASK-3702).
-    expect(OWNER_ONLY_APP_IDS).toEqual(["openclaw", "hermes", "system_update", "vault", "live-activity"]);
+    // Approvals: every agent's waiting exec and e-mail, answered as the owner (TASK-3701).
+    expect(OWNER_ONLY_APP_IDS).toEqual(["openclaw", "hermes", "system_update", "vault", "live-activity", "approvals"]);
     const ids = apps.map((a) => a.id);
     for (const id of OWNER_ONLY_APP_IDS) expect(ids, id).toContain(id);
     // Their standalone pages are the owner's too.
@@ -362,7 +373,7 @@ describe("nonOwnerVerdict — the owner shares OpenClaw with every user", () => 
 
   it("hides Hermes (and System Update, and ClawBox Vault) from a non-owner's desktop while OpenClaw is shared", () => {
     expect(ownerOnlyAppIds(false)).toEqual(OWNER_ONLY_APP_IDS);
-    expect(ownerOnlyAppIds(true)).toEqual(["hermes", "system_update", "vault", "live-activity"]);
+    expect(ownerOnlyAppIds(true)).toEqual(["hermes", "system_update", "vault", "live-activity", "approvals"]);
   });
 
   it("shares only on a literal true", () => {

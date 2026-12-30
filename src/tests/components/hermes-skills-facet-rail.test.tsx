@@ -43,9 +43,9 @@ const CATALOGUE = buildCatalogState({
   skills: [
     { name: "Official Alpha", identifier: "official/alpha", source: "official", trust_level: "builtin", tags: [], extra: { category: "Developer Tools" } },
     { name: "Trusted Bravo", identifier: "NVIDIA/bravo", source: "github", trust_level: "trusted", tags: [], extra: { provider: "NVIDIA", category: "developer-tools" } },
-    { name: "Community Charlie", identifier: "clawhub/charlie", source: "clawhub", trust_level: "community", tags: [], extra: {} },
-    { name: "Community Delta", identifier: "clawhub/delta", source: "clawhub", trust_level: "community", tags: [], extra: { category: "finance" } },
-    { name: "Community Echo", identifier: "skills-sh/echo", source: "skills.sh", trust_level: "community", tags: [], extra: {} },
+    { name: "Community Charlie", identifier: "lobehub/charlie", source: "lobehub", trust_level: "community", tags: [], extra: {} },
+    { name: "Community Delta", identifier: "lobehub/delta", source: "lobehub", trust_level: "community", tags: [], extra: { category: "finance" } },
+    { name: "Community Echo", identifier: "browse-sh/echo", source: "browse-sh", trust_level: "community", tags: [], extra: {} },
   ],
 });
 
@@ -120,16 +120,19 @@ function mockServer({ degraded = false }: { degraded?: boolean } = {}) {
 
 async function openStore(tab: "browse" | "installed") {
   render(<HermesSkillsStore />);
-  const button = await screen.findByTestId(`skill-tab-${tab}`);
+  const button = await screen.findByTestId(`hermes-skills-store-nav-${tab}`);
   await act(async () => {
     fireEvent.click(button);
+  });
+  // The filters open with one button, under the search, at every width.
+  await act(async () => {
+    fireEvent.click(await screen.findByTestId("hs-filters-button"));
   });
   await waitFor(() => expect(screen.getAllByRole("group").length).toBeGreaterThan(0));
 }
 
-/** The rail is rendered twice — the column and the drawer's copy. Take the first. */
 function facetBox(group: string, id: string): HTMLInputElement {
-  return screen.getAllByTestId(`hs-facet-${group}-${id}`)[0] as HTMLInputElement;
+  return screen.getByTestId(`hs-facet-${group}-${id}`) as HTMLInputElement;
 }
 
 async function tick(group: string, id: string) {
@@ -151,7 +154,7 @@ describe("Browse: the facet rail filters the grid", () => {
     await openStore("browse");
     expect(facetBox("trust", "official")).toBeTruthy();
     expect(facetBox("trust", "community")).toBeTruthy();
-    expect(facetBox("source", "clawhub")).toBeTruthy();
+    expect(facetBox("source", "lobehub")).toBeTruthy();
     expect(facetBox("category", "developer-tools")).toBeTruthy();
 
     // The count beside a value is what ticking it would reach.
@@ -203,11 +206,11 @@ describe("Browse: the active filters above the grid", () => {
   it("puts a chip up for every ticked value", async () => {
     await openStore("browse");
     await tick("trust", "community");
-    await waitFor(() => expect(facetBox("source", "clawhub")).toBeTruthy());
-    await tick("source", "clawhub");
+    await waitFor(() => expect(facetBox("source", "lobehub")).toBeTruthy());
+    await tick("source", "lobehub");
 
     await waitFor(() => expect(screen.getByTestId("hs-chip-trust-community")).toBeTruthy());
-    expect(screen.getByTestId("hs-chip-source-clawhub")).toBeTruthy();
+    expect(screen.getByTestId("hs-chip-source-lobehub")).toBeTruthy();
   });
 
   it("a chip removes its OWN filter and leaves the rest applied", async () => {
@@ -321,46 +324,35 @@ describe("Installed: the same rail, over the list on disk", () => {
   });
 });
 
-describe("the rail on a narrow store", () => {
-  it("collapses into a button that opens a drawer, rather than squeezing the grid", async () => {
-    await openStore("browse");
-    const button = screen.getByTestId("hs-filters-button");
-    expect(button.getAttribute("aria-haspopup")).toBe("dialog");
-    expect(screen.queryByTestId("hs-filters-drawer")).toBeNull();
-
-    await act(async () => {
-      fireEvent.click(button);
-    });
-
-    const drawer = screen.getByTestId("hs-filters-drawer");
-    expect(drawer.getAttribute("aria-modal")).toBe("true");
-    expect(within(drawer).getByTestId("hs-facet-trust-official")).toBeTruthy();
-    // The drawer titles itself, so the rail inside it must not title itself too.
-    expect(within(drawer).getAllByText("Filters")).toHaveLength(1);
+describe("the filters open and shut with one button", () => {
+  it("is shut until it is asked for, so the skills come first", async () => {
+    render(<HermesSkillsStore />);
+    fireEvent.click(await screen.findByTestId("hermes-skills-store-nav-browse"));
+    const button = await screen.findByTestId("hs-filters-button");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByTestId("hs-filters")).toBeNull();
   });
 
-  it("hides the column and the button at opposite widths, so only one is ever shown", async () => {
-    await openStore("browse");
-    // The container query is the whole mechanism, and jsdom does not evaluate
-    // one — so the classes that carry it are what there is to pin.
-    const column = document.querySelector(".w-56");
-    expect(column?.className).toContain("hidden");
-    expect(column?.className).toContain("@2xl:block");
-    expect(screen.getByTestId("hs-filters-button").parentElement?.className).toContain("@2xl:hidden");
-  });
-
-  it("closes on Escape and gives focus back", async () => {
+  it("says that it is open, names what it opened, and shuts again with what is ticked still applied", async () => {
     await openStore("browse");
     const button = screen.getByTestId("hs-filters-button");
-    button.focus();
-    await act(async () => {
-      fireEvent.click(button);
-    });
-    await act(async () => {
-      fireEvent.keyDown(screen.getByTestId("hs-filters-drawer"), { key: "Escape" });
-    });
-    await waitFor(() => expect(screen.queryByTestId("hs-filters-drawer")).toBeNull());
-    expect(document.activeElement).toBe(button);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(button.getAttribute("aria-controls")).toBe(screen.getByTestId("hs-filters").id);
+    await tick("trust", "official");
+    fireEvent.click(button);
+    expect(screen.queryByTestId("hs-filters")).toBeNull();
+    expect(screen.getByTestId("hs-chip-trust-official")).toBeTruthy();
+    expect(button.textContent).toContain("Filters (1)");
+  });
+
+  it("is as it was left on the way back from a skill", async () => {
+    await openStore("browse");
+    fireEvent.click(await screen.findByText("Official Alpha"));
+    await screen.findByTestId("skill-detail");
+    fireEvent.click(screen.getByTestId("hermes-skills-store-back"));
+    expect(screen.getByTestId("hs-filters")).toBeTruthy();
+    // And the card that was opened has the focus again.
+    expect((document.activeElement as HTMLElement).dataset.skillOpen).toBe("official/alpha");
   });
 });
 
@@ -409,11 +401,64 @@ describe("the rail from the keyboard", () => {
     await waitFor(() => expect(screen.getByText("1 skill matches")).toBeTruthy());
 
     await act(async () => {
-      fireEvent.click(screen.getByTestId("skill-tab-installed"));
+      fireEvent.click(screen.getByTestId("hermes-skills-store-nav-installed"));
     });
     await waitFor(() => expect(screen.getByText("PDF")).toBeTruthy());
     // The other tab's count does not get read out, and the browse one does not
     // stay standing beside a list it no longer describes.
     expect(screen.queryByText(/skills? match/)).toBeNull();
+  });
+});
+
+describe("Back from one skill", () => {
+  it("puts the list back where it stood", async () => {
+    mockServer();
+    await openStore("browse");
+    await screen.findByText("Official Alpha");
+    const list = document.querySelector<HTMLElement>(".k-main")!;
+    list.scrollTop = 420;
+    fireEvent.click(document.querySelector<HTMLElement>("[data-skill-open]")!);
+    const back = await screen.findByTestId("hermes-skills-store-back");
+    expect(list.scrollTop).toBe(0);
+    fireEvent.click(back);
+    await screen.findByText("Official Alpha");
+    expect(list.scrollTop).toBe(420);
+  });
+});
+
+describe("the list that fills itself, and what a card says while it works", () => {
+  it("asks for a page that failed no more by itself: the end of the list still being in view is not a new wish", async () => {
+    const seen: Array<() => void> = [];
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private readonly said: (entries: { isIntersecting: boolean }[]) => void) {}
+      // As a browser does: one word on being told to look, for what is in view already.
+      observe() { seen.push(() => this.said([{ isIntersecting: true }])); queueMicrotask(() => this.said([{ isIntersecting: true }])); }
+      disconnect() {}
+    });
+    let refuse = true;
+    const pages: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+      const url = String(input);
+      if (!url.includes("/skills/browse")) return { ok: true, json: async () => INSTALLED };
+      const page = new URL(url, "http://localhost").searchParams.get("page") ?? "1";
+      pages.push(page);
+      await new Promise((r) => setTimeout(r, 5));
+      if (page !== "1" && refuse) return { ok: false, status: 503, json: async () => ({}) };
+      // The whole catalogue, in two pages of the test's own.
+      const body = browseBody(url.replace(/(?<=[?&]page=)\d+/, "1"));
+      return { ok: true, json: async () => ({ ...body, skills: page === "1" ? body.skills.slice(0, 2) : body.skills.slice(2), hasMore: page === "1" }) };
+    }));
+    render(<HermesSkillsStore />);
+    fireEvent.click(await screen.findByTestId("hermes-skills-store-nav-browse"));
+    await waitFor(() => expect(pages).toContain("2"));
+    await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+    expect(pages.filter((one) => one === "2")).toHaveLength(1);
+    // The button there asks again, and so does coming back to the end.
+    refuse = false;
+    const cards = () => document.querySelectorAll("[data-skill-open]").length;
+    const before = cards();
+    seen.at(-1)!();
+    await waitFor(() => expect(cards()).toBeGreaterThan(before));
+    expect(pages.filter((one) => one === "2")).toHaveLength(2);
   });
 });

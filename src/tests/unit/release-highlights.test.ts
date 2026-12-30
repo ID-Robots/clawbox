@@ -33,6 +33,9 @@ import { WHATS_NEW_HIGHLIGHTS } from "@/lib/whats-new";
 const notes = (version: string) =>
   fs.readFileSync(path.join(process.cwd(), `RELEASE-NOTES-${version}.md`), "utf-8");
 
+/** The card names the Settings page as it is today, the notes as it was when 4.5.0 came out (TASK-3907). */
+const cardBody = (text: string) => text.replace("Settings → AI → Claude accounts", "Settings → Providers → Anthropic accounts");
+
 describe("parseReleaseHighlights on the releases this repo shipped", () => {
   it("reads 4.5.1's own highlight first, then the 4.5.0 ones for a box coming from 4.4.x (TASK-3817)", () => {
     const highlights = parseReleaseHighlights(notes("4.5.1"));
@@ -66,7 +69,7 @@ describe("parseReleaseHighlights on the releases this repo shipped", () => {
     // Three, and nothing past the panel's cap was cut to get there.
     expect(parseReleaseHighlights(notes("4.5.0"), 100)).toEqual(highlights);
     expect(highlights.map((h) => ({ title: h.title, body: h.body }))).toEqual(
-      WHATS_NEW_HIGHLIGHTS.map((item) => ({ title: whatsNewEn[item.title], body: whatsNewEn[item.body] })),
+      WHATS_NEW_HIGHLIGHTS.map((item) => ({ title: whatsNewEn[item.title], body: cardBody(whatsNewEn[item.body]) })),
     );
     // The one-way OpenClaw and Hermes Agent moves are the notes' "Before you
     // update", not highlights.
@@ -198,9 +201,9 @@ describe("parseReleaseHighlights on the releases this repo shipped", () => {
       poster: `https://docs.clawbox.com/whats-new/4.5.0/${slug}.webp`,
       kind: "video",
     });
-    const media = [clip("phone"), { src: "https://docs.clawbox.com/whats-new/4.5.0/one-claude-sign-in.webp", kind: "image" }, clip("make-an-app")];
+    const media: Array<{ src: string; poster?: string; kind: string }> = [clip("phone"), { src: "https://docs.clawbox.com/whats-new/4.5.0/one-claude-sign-in.webp", kind: "image" }, clip("make-an-app")];
     expect(parseReleaseHighlights(notes("4.5.0"), 100)).toEqual(
-      WHATS_NEW_HIGHLIGHTS.map((item, i) => ({ title: whatsNewEn[item.title], body: whatsNewEn[item.body], media: media[i] })),
+      WHATS_NEW_HIGHLIGHTS.map((item, i) => ({ title: whatsNewEn[item.title], body: cardBody(whatsNewEn[item.body]), media: media[i] })),
     );
     // docs.clawbox.com is docs-site/'s static export: each file is in the repo, small.
     for (const url of media.flatMap((m) => (m ? [m.src, m.poster].filter((u): u is string => !!u) : []))) {

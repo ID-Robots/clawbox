@@ -170,7 +170,7 @@ describe("the pick, as the unit and the boot wiring read it", () => {
     // runs one on a Jetson.
     const start = fs.readFileSync(path.join(ROOT, "scripts/start-embed-server.sh"), "utf-8");
     expect(start).toMatch(/nv_tegra_release/);
-    expect(start).toMatch(/is not on this box: download it from Settings → Local AI/);
+    expect(start).toMatch(/is not on this box: download it from Settings → AI → AI on this box/);
   });
 });
 

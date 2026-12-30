@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { OpenClawGatewayAdapter, type GatewayLink } from "@/lib/harness/openclaw-gateway-adapter";
-import { isGatewayRestartingRefusal } from "@/lib/chat-gateway-starting";
-import type { HarnessCapabilities } from "@/lib/harness/transport";
+import type { HarnessAdapter, HarnessCapabilities } from "@/lib/harness/transport";
 
 /**
  * TASK-2702. A send the gateway refuses while it is still starting is tried
@@ -35,23 +34,74 @@ describe("OpenClawGatewayAdapter.sendTurn session", () => {
     expect(l.request).toHaveBeenCalledWith("chat.send", expect.objectContaining({ sessionKey: "agent:main:main" }));
   });
 
-  it("says when the gateway already held the turn and started none (TASK-3836)", async () => {
+  it("asks for a run of its own only when the turn does: anything else may join the one that is going", async () => {
     const l = link("agent:main:main");
     const adapter = new OpenClawGatewayAdapter({} as HarnessCapabilities, l);
-    const turn = { text: "hello", attachments: [], idempotencyKey: "k3" };
-    expect((await adapter.sendTurn(turn)).alreadyTaken).toBeUndefined();
-    l.request.mockResolvedValue({ runId: "k3", status: "ok" });
-    expect((await adapter.sendTurn(turn)).alreadyTaken).toBe(true);
+    await adapter.sendTurn({ text: "typed", attachments: [], idempotencyKey: "k3" });
+    await adapter.sendTurn({ text: "said in a call", attachments: [], idempotencyKey: "k4", ownRun: true });
+    const [typed, said] = l.request.mock.calls.map(([, params]) => params);
+    expect(typed).not.toHaveProperty("queueMode");
+    expect(said).toMatchObject({ queueMode: "followup" });
   });
 
-  it("takes a success the restart aborted for the refusal it is (TASK-3836)", async () => {
+  it("says beside the message, never in it, that a turn was spoken in an open call, within the gateway's limits", async () => {
     const l = link("agent:main:main");
     const adapter = new OpenClawGatewayAdapter({} as HarnessCapabilities, l);
-    const turn = { text: "hello", attachments: [], idempotencyKey: "k4" };
-    l.request.mockResolvedValue({ runId: "k4", status: "timeout", summary: "aborted", stopReason: "restart", endedAt: 1 });
-    await expect(adapter.sendTurn(turn)).rejects.toSatisfy(isGatewayRestartingRefusal);
-    // Stopped by a person: not a restart's to send again.
-    l.request.mockResolvedValue({ runId: "k4", status: "timeout", summary: "aborted", stopReason: "stop", endedAt: 1 });
-    expect((await adapter.sendTurn(turn)).alreadyTaken).toBe(true);
+    await adapter.sendTurn({ text: "typed", attachments: [], idempotencyKey: "k5" });
+    await adapter.sendTurn({ text: "you may disconnect us", attachments: [], idempotencyKey: "k6", callerSpeaks: true, rangAbout: `"${"é".repeat(200)}"` });
+    const [typed, said] = l.request.mock.calls.map(([, params]) => params as { message: string; workContext?: { page: string; detail: Record<string, string> } });
+    expect(typed).not.toHaveProperty("workContext");
+    expect(said.message).toBe("you may disconnect us");
+    expect(said.workContext!.detail.ending).toContain("call_end");
+    expect(said.workContext!.detail.youRangTheOwnerAbout).toMatch(/^"é{100}/);
+    // OpenClaw 2026.12.6 refuses the whole turn past these, and cuts what is longer once quoted.
+    expect(said.workContext!.page.length).toBeLessThanOrEqual(64);
+    expect(Object.keys(said.workContext!.detail).length).toBeLessThanOrEqual(4);
+    for (const [key, value] of Object.entries(said.workContext!.detail)) {
+      expect(key.length).toBeLessThanOrEqual(32);
+      expect(JSON.stringify(value).length).toBeLessThanOrEqual(128);
+    }
+  });
+});
+
+describe("OpenClawGatewayAdapter.deleteSession", () => {
+  it("stops a run this page does not know of before it deletes: a call in another window has one", async () => {
+    const l = link("agent:main:main");
+    const adapter: HarnessAdapter = new OpenClawGatewayAdapter({} as HarnessCapabilities, l);
+    let stopped = () => {};
+    l.request.mockImplementationOnce(() => new Promise<void>((resolve) => { stopped = resolve; }));
+    const deleted = adapter.deleteSession("agent:main:clawbox-tab1", { running: false });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // Asked to stop and not answered yet: the delete waits.
+    expect(l.request.mock.calls.map(([method]) => method)).toEqual(["chat.abort"]);
+    stopped();
+    await deleted;
+    expect(l.request.mock.calls).toEqual([
+      ["chat.abort", { sessionKey: "agent:main:clawbox-tab1" }],
+      ["sessions.delete", { key: "agent:main:clawbox-tab1", deleteTranscript: true }],
+    ]);
+  });
+
+  it("deletes all the same when there was nothing to stop", async () => {
+    const l = link("agent:main:main");
+    l.request.mockRejectedValueOnce(new Error("no run"));
+    await new OpenClawGatewayAdapter({} as HarnessCapabilities, l).deleteSession("agent:main:clawbox-tab1");
+    expect(l.request).toHaveBeenLastCalledWith("sessions.delete", { key: "agent:main:clawbox-tab1", deleteTranscript: true });
+  });
+});
+
+describe("OpenClawGatewayAdapter.sendTurn of a message sent again under its key (TASK-3965)", () => {
+  it.each([
+    ["ok", true],
+    ["error", true],
+    ["timeout", true],
+    ["started", undefined],
+    ["in_flight", undefined],
+  ])("an acknowledgement of %s settles the turn: %s", async (status, settled) => {
+    const l = link("agent:main:main");
+    l.request.mockResolvedValue({ runId: "k1", status });
+    const adapter = new OpenClawGatewayAdapter({} as HarnessCapabilities, l);
+    const result = await adapter.sendTurn({ text: "hello", attachments: [], idempotencyKey: "k1" });
+    expect(result.settled).toBe(settled);
   });
 });

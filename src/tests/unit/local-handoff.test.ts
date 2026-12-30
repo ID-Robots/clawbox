@@ -281,7 +281,7 @@ describe("settleLocalHandoff", () => {
 
   it("gives two hand-offs of the same task at once a folder each", async () => {
     const answers = await Promise.all([1, 2, 3].map(() => settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: undefined, model: undefined })));
-    const dirs = answers.map((a) => (a.ok ? a.directory : null));
+    const dirs = answers.map((a) => (a!.ok ? a!.directory : null));
     expect(new Set(dirs).size).toBe(3);
     expect(fs.readdirSync(coding.base).sort()).toEqual(["build-a-one-page-app", "build-a-one-page-app-2", "build-a-one-page-app-3"]);
   });
@@ -544,6 +544,9 @@ describe("the owner's say before a local turn's files go to a cloud model (TASK-
     const card = approval.pendingPowerApproval()!;
     await approval.resolvePowerApproval(card.id, "coding_handoff", true, "cloud");
     expect(coding.started[0]).toMatchObject({ resumeRunId: "run-ci", fixCi: true, provider: undefined });
+    // What the assistant called it travels with the held request (TASK-4089).
+    await startHeldHandoff({ task: "Fix CI", title: "Login remembers you", subtitle: "So nobody types a password" }, "local");
+    expect(coding.started[1]).toMatchObject({ title: "Login remembers you", subtitle: "So nobody types a password" });
     // The question is gone once answered: the card says why the start failed, never "ask again".
     await expect(startHeldHandoff({ task: "boom", provider: "clawbox-ai" }, "local"))
       .rejects.toMatchObject({ name: expect.any(String), message: "The coding run could not be started: the disk is full" });

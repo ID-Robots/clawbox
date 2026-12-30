@@ -3,23 +3,19 @@
 import { useLayoutEffect, type RefObject } from "react";
 
 /**
- * Keep a full-screen phone surface on the part of the screen that can be seen.
+ * Keep the top of a full-screen phone surface where the visible page begins.
  *
  * The on-screen keyboard does not shrink the page here (`interactiveWidget:
  * "resizes-visual"` in app/layout.tsx, and iOS never did): it covers the lower
- * half, and the browser pans the page to bring the field up. A chat fixed to
- * the page then had its composer under the keyboard, its header off the top,
- * and could be dragged about. So while something covers the page the surface is
- * laid on the visual viewport itself: its top and its bottom go on the element
- * as `--view-top` and `--view-bottom`, at most once a frame and past React.
+ * half, and the browser pans the page to bring the field up. The chat leaves
+ * that half free by itself (`keyboardPx` in ChatPopup), but its header went off
+ * the top and it could be dragged about. So while something covers the page its
+ * top goes on the element as `--view-top`, at most once a frame and past React,
+ * and the page keeps still under a finger.
  *
- * The visible part is taken as it is, never worked out by subtracting a
- * keyboard, so a browser that resizes the page itself changes nothing: the
- * visible part is the whole page there, and the properties are not set at all.
- *
- * `--view-below` is a shadow in the chat's own ground under the surface: a
- * keyboard on its way down uncovers that strip before it says so, and the
- * desktop showed through.
+ * The visible part is taken as it is, so a browser that resizes the page itself
+ * changes nothing: the visible part is the whole page there, and the property
+ * is not set at all.
  */
 
 export interface VisibleArea { top: number; bottom: number }
@@ -82,11 +78,6 @@ export function useVisibleArea(ref: RefObject<HTMLElement | null>, enabled: bool
       if ((next === null) !== (area === null)) guard(next !== null);
       if (next) {
         if (next.top !== area?.top) el.style.setProperty("--view-top", `${next.top}px`);
-        if (next.bottom !== area?.bottom) el.style.setProperty("--view-bottom", `${next.bottom}px`);
-        const height = next.bottom - next.top;
-        if (!area || height !== area.bottom - area.top) el.style.setProperty("--view-below", [1, 2].map((n) => `0 ${n * height}px 0 0 var(--chat-ground)`).join(", "));
-        // The gesture bar's room is under the keyboard now.
-        if (!area) el.style.setProperty("--view-safe-bottom", "0px");
       } else if (area) {
         clear();
         // iOS can leave the page where it panned it to.
@@ -94,7 +85,7 @@ export function useVisibleArea(ref: RefObject<HTMLElement | null>, enabled: bool
       }
       area = next;
     };
-    const clear = () => { for (const name of ["--view-top", "--view-bottom", "--view-below", "--view-safe-bottom"]) el.style.removeProperty(name); };
+    const clear = () => { el.style.removeProperty("--view-top"); };
     const onChange = () => { frame ??= requestAnimationFrame(write); };
 
     write();

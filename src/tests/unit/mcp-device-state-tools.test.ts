@@ -251,7 +251,7 @@ describe("local_ai_status", () => {
     expect(s.voice).toMatchObject({ chosen: "auto", speaking_with: "the ClawBox cloud voice" });
     expect(s.transcription).toMatchObject({ first_choice: "on the box (Whisper)", tried_in_order: ["local", "cloud"] });
     expect(s.guidance).toMatch(/Not installed here: Kokoro/);
-    expect(s.guidance).toMatch(/Settings → Local AI/);
+    expect(s.guidance).toMatch(/Settings → AI → AI on this box/);
   });
 
   it("names the owner's own speech server and the local-only AI lock (TASK-2501)", async () => {
@@ -394,7 +394,7 @@ describe("clawbox_ai_usage", () => {
     const out = await harness("openclaw").call("clawbox_ai_usage", {});
     if (out.isError) throw new Error("expected an answer");
     expect(out.text).toMatch(/not linked to ClawBox AI/);
-    expect(out.text).toMatch(/Settings → Providers/);
+    expect(out.text).toMatch(/Settings → AI/);
   });
 
   it("reads the older portal shape too", async () => {

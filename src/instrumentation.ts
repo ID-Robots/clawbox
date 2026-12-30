@@ -430,6 +430,18 @@ export async function register() {
     console.error('[instrumentation] Could not run the one-shot migrations:', err instanceof Error ? err.message : err)
   }
   try {
+    // A box whose Local-only mode was switched on before the mode set the cloud
+    // AI lock gets it here (TASK-4000). AWAITED: a page this server answers must
+    // not send speech to the cloud first. Hermes' own switch always set it.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { gatewayIsAbsent } = require('./lib/openclaw-config')
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { settleLocalOnlyLock } = require('./lib/ai-cloud-lock')
+    if (!gatewayIsAbsent()) await settleLocalOnlyLock()
+  } catch (err) {
+    console.error('[instrumentation] Could not set the cloud AI lock for Local-only mode:', err instanceof Error ? err.message : err)
+  }
+  try {
     // Can ClawBox AI's model still look at a picture? (TASK-2261) Upstream can
     // take vision away from Flash, so a Hermes box asks at every start and
     // moves `auxiliary.vision` to Flash, the fallback, or nothing. NOT awaited:
@@ -498,6 +510,13 @@ export async function register() {
     console.error('[instrumentation] Could not load ClawKeep scheduler:', err instanceof Error ? err.message : err)
   }
   try {
+    // What the assistant rang about before a restart may still be due in the owner's chat.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require('./lib/call/ring').armRingsLeftBehind()
+  } catch (err) {
+    console.error('[instrumentation] Could not look for calls left behind:', err instanceof Error ? err.message : err)
+  }
+  try {
     // Old chat transcripts. Age is the only thing left to bound here -- the
     // per-conversation caps already decide how big any ONE of them gets, so
     // what accumulates is stale ones. Boot is the right moment because these
@@ -557,6 +576,14 @@ export async function register() {
           codingAgent.resumePullRequestWatches()
         } catch (err) {
           console.error('[instrumentation] Could not resume the pull request watches:', err instanceof Error ? err.message : err)
+        }
+        // Inbox entries nobody can act on any more close now (what the
+        // previous version left open too), and a slow look at pull requests
+        // merged by hand keeps them closing.
+        try {
+          codingAgent.watchStaleDecisions()
+        } catch (err) {
+          console.error('[instrumentation] Could not start the stale inbox entry sweep:', err instanceof Error ? err.message : err)
         }
         // The Anthropic account pool (TASK-902): its first read migrates a
         // legacy key into the secret store and arms the limit-reset wake, and
@@ -904,6 +931,15 @@ export async function register() {
     console.error('[instrumentation] Could not arm the spending-cap notices:', err instanceof Error ? err.message : err)
   }
   try {
+    // One warning per week when a Claude account is close to a weekly limit
+    // (src/lib/anthropic-weekly-warning.ts), from the readings the pool keeps.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const weeklyWarning = require('./lib/anthropic-weekly-warning')
+    weeklyWarning.startWeeklyWarningSweep()
+  } catch (err) {
+    console.error('[instrumentation] Could not arm the weekly limit warnings:', err instanceof Error ? err.message : err)
+  }
+  try {
     // The weekly update check (src/lib/update-notice.ts): Monday ~10:00 on the
     // box's clock, the updater's own check, and ONE notice per new version —
     // Telegram with an Update button, or the desktop when no bot is connected.
@@ -986,6 +1022,31 @@ export async function register() {
     }
   } catch (err) {
     console.error('[instrumentation] Could not load the codex app-server reaper:', err instanceof Error ? err.message : err)
+  }
+  try {
+    // The coding Machines' EC2 instances (src/lib/coding-machines-ec2.ts),
+    // read back from AWS by this box's tag: once shortly after boot, so an
+    // instance the last server left running is stopped, ended at its lifetime
+    // or ended because its machine is gone — then every EC2_SWEEP_MS. After
+    // each, the team goes back for work an instance keeps (coding-team.ts
+    // fetchKeptWork). On a box with no EC2 machine a pass reads the machines
+    // file and the kept list and nothing else; the AWS SDK is never loaded.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { sweepEc2Machines, EC2_SWEEP_MS } = require('./lib/coding-machines-ec2')
+    const pass = () => {
+      void (sweepEc2Machines() as Promise<void>).catch((err: unknown) => {
+        console.error('[instrumentation] Could not sweep the coding EC2 machines:', err instanceof Error ? err.message : err)
+      })
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        .then(() => require('./lib/coding-team').fetchKeptWork())
+        .catch((err: unknown) => {
+          console.error('[instrumentation] Could not go back for kept coding work:', err instanceof Error ? err.message : err)
+        })
+    }
+    setTimeout(pass, 60_000).unref()
+    setInterval(pass, EC2_SWEEP_MS as number).unref()
+  } catch (err) {
+    console.error('[instrumentation] Could not load the coding EC2 sweep:', err instanceof Error ? err.message : err)
   }
   try {
     // The long work Settings started (src/lib/background-tasks.ts) is read at

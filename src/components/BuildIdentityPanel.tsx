@@ -15,6 +15,7 @@
  */
 
 import { useEffect, useState } from "react";
+import { Icon, Row } from "@/components/kit";
 import { useT } from "@/lib/i18n";
 import type { BuildIdentity, DriftCode } from "@/lib/build-identity";
 
@@ -107,32 +108,11 @@ export function BuildIdentityRows({ identity }: { identity: BuildIdentity | null
 
   return (
     <>
-      <div className="flex justify-between text-sm">
-        <span className="text-[var(--text-muted)]">{t("settings.buildCommit")}</span>
-        <span className={`font-mono ${drifted ? "text-amber-300" : "text-[var(--text-primary)]"}`}>
-          {buildCommit}
-        </span>
-      </div>
-      <div className="flex justify-between text-sm">
-        <span className="text-[var(--text-muted)]">{t("settings.buildBranch")}</span>
-        <span className="text-[var(--text-primary)]">
-          {identity.build?.branch ?? identity.checkout.branch ?? unknown}
-        </span>
-      </div>
-      {/* Only worth a row once it disagrees with the build — on a healthy box
-          it is the same commit, and a duplicated line is noise. */}
-      {drifted && (
-        <div className="flex justify-between text-sm">
-          <span className="text-[var(--text-muted)]">{t("settings.checkoutCommit")}</span>
-          <span className="font-mono text-amber-300">{checkoutCommit}</span>
-        </div>
-      )}
-      {builtAt && (
-        <div className="flex justify-between text-sm">
-          <span className="text-[var(--text-muted)]">{t("settings.builtAt")}</span>
-          <span className="text-[var(--text-primary)]">{builtAt}</span>
-        </div>
-      )}
+      <Row label={t("settings.buildCommit")} value={<span className="k-mono">{buildCommit}</span>}>{drifted && <Icon name="error" />}</Row>
+      <Row label={t("settings.buildBranch")} value={identity.build?.branch ?? identity.checkout.branch ?? unknown} />
+      {/* Only worth a row once it disagrees with the build: on a healthy box it is the same commit twice. */}
+      {drifted && <Row label={t("settings.checkoutCommit")} value={<span className="k-mono">{checkoutCommit}</span>} />}
+      {builtAt && <Row label={t("settings.builtAt")} value={builtAt} />}
     </>
   );
 }

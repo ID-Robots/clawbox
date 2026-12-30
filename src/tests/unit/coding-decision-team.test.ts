@@ -43,6 +43,7 @@ const runner = vi.hoisted(() => ({
   getDefaultDirectory: vi.fn(),
   queueRunMessage: vi.fn(),
   noteTeamMessageSent: vi.fn(),
+  noteAssistantAsked: vi.fn(),
   getFixRoundsFor: vi.fn(),
 }));
 vi.mock("@/lib/coding-agent", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-agent")>()), ...runner }));
@@ -89,6 +90,8 @@ const notify = vi.hoisted(() => ({
   announceCodingAgent: vi.fn(async () => undefined),
   announceCodingTeam: vi.fn(async () => undefined),
   announceAnthropicLimit: vi.fn(async () => undefined),
+  // The assistant cannot be reached unless a case says so: the owner's card is what these tests are about.
+  askAssistantInMainChat: vi.fn(async (_notice: { message: string; display: string }, _key: string) => false),
 }));
 vi.mock("@/lib/coding-agent-notify", () => notify);
 // The desktop notice ring the inbox posts to: watched, never written.
@@ -329,8 +332,10 @@ describe("tasks rejected after their two tries", () => {
     const id = await start("Build the site");
     await finished(id, 1);
     const [first] = openEntries();
-    await inbox.answerDecision(first.id, { choiceId: "tryAgain" }, OWNER);
+    // By a user the owner picked: the board names them (TASK-3892).
+    await inbox.answerDecision(first.id, { choiceId: "tryAgain" }, { by: "user", via: "app", name: "alice" });
     const failed = await finished(id, 1);
+    expect(failed.log.map((l) => l.message)).toContain("Task t1 offered once more by alice after its tries");
     expect(failed.status).toBe("failed");
     expect(failed.tasks[0]).toMatchObject({ status: "rejected", attempts: 3, ownerReoffers: 1 });
     expect(workersOf("t1")).toHaveLength(3);
@@ -551,6 +556,82 @@ describe("the team's pull request", () => {
     expect(github.mergePullRequest).toHaveBeenCalledTimes(1);
   });
 
+  it("green: a merge answered by a user the owner picked is recorded under their name, not the owner's (TASK-3892)", async () => {
+    outcomes = [{ summary: PLAN }];
+    github.readPullRequest.mockResolvedValue(GREEN);
+    const id = await start("Build it and open a PR");
+    await finished(id, 1);
+    await inbox.answerDecision(openEntries()[0].id, { choiceId: "mergeNow" }, { by: "user", via: "app", name: "alice" });
+    expect(team.getTeam(id)!.log.at(-1)?.message).toBe("Merged pull request #41 on alice's answer: every check green.");
+  });
+
+  it("green, but merged on GitHub before the answer: the board says so, and credits nobody with the merge (TASK-3892)", async () => {
+    outcomes = [{ summary: PLAN }];
+    github.readPullRequest.mockResolvedValue(GREEN);
+    const id = await start("Build it and open a PR");
+    await finished(id, 1);
+    github.readPullRequest.mockResolvedValue({ ...GREEN, state: "MERGED" });
+    await inbox.answerDecision(openEntries()[0].id, { choiceId: "mergeNow" }, { by: "user", via: "app", name: "alice" });
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+    expect(team.getTeam(id)!.log.at(-1)?.message).toBe("Pull request #41 was already merged on GitHub.");
+  });
+
+  it("green: stays open while its board still shows the wait; closes when the board shows the pull request merged by hand, or the team is gone (TASK-3886)", async () => {
+    outcomes = [{ summary: PLAN }];
+    github.readPullRequest.mockResolvedValue(GREEN);
+    const id = await start("Build it and open a PR");
+    await finished(id, 1);
+    const [entry] = openEntries();
+    expect(entry.reason).toBe("teamPrGreen");
+    expect(team.teamDecisionGone(entry)).toBe(false);
+    // An unreadable board says nothing.
+    const { loadBoard, saveBoard } = await import("@/lib/coding-team-board");
+    const file = path.join(root, "data", "coding-team", `${id}.json`);
+    const raw = fs.readFileSync(file, "utf8");
+    fs.writeFileSync(file, "{ not json");
+    expect(team.teamDecisionGone(entry)).toBe(false);
+    fs.writeFileSync(file, raw);
+    // Merged by hand: the board's own record of the pull request moved on.
+    const board = loadBoard(id)!;
+    saveBoard({ ...board, pr: { ...board.pr!, phase: "merged" } });
+    expect(team.teamDecisionGone(entry)).toBe(true);
+    // The board gone altogether.
+    fs.rmSync(file);
+    expect(team.teamDecisionGone(entry)).toBe(true);
+  });
+
+  it("a team at work whose board file is away keeps its entries: a question to its run can still be answered (TASK-3886)", async () => {
+    outcomes = [{ summary: PLAN }];
+    holdOpen.add("t1");
+    const id = await start("Build the site");
+    await until(() => workersOf("t1").length === 1, "a worker going");
+    fs.rmSync(path.join(root, "data", "coding-team", `${id}.json`));
+    expect(team.teamDecisionGone({ teamId: id, runId: "run-00000001", reason: "teamQuestion", params: {} } as never)).toBe(false);
+    team.stopTeam(id);
+  });
+
+  it.each(["MERGED", "CLOSED"])("green, then %s by hand on GitHub: the slow check closes that team's entry and no other team's (TASK-3886)", async (state) => {
+    outcomes = [{ summary: PLAN }];
+    github.readPullRequest.mockResolvedValue(GREEN);
+    const id = await start("Build it and open a PR");
+    await finished(id, 1);
+    const { loadBoard, saveBoard } = await import("@/lib/coding-team-board");
+    const board = loadBoard(id)!;
+    // A second team waits the same way on another pull request.
+    const other = `team-${state.toLowerCase().padEnd(8, "0")}`;
+    saveBoard({ ...board, id: other, pr: { ...board.pr!, number: 42, url: "https://github.com/o/r/pull/42" } });
+    const [entry] = openEntries();
+    const second = inbox.openDecision({ ...entry, key: `${entry.key}:other`, teamId: other })!;
+    github.readPullRequest.mockClear();
+    github.readPullRequest.mockImplementation(async (_dir: string, number: number) => (number === 41 ? { ...GREEN, state } : GREEN));
+    const { checkDecisionPullRequests } = await import("@/lib/coding-agent");
+    await checkDecisionPullRequests();
+    expect(github.readPullRequest.mock.calls.map((c) => c[1]).sort()).toEqual([41, 42]);
+    expect(loadBoard(id)!.pr!.phase).toBe("green");
+    expect(inbox.getDecision(entry.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+    expect(inbox.getDecision(second.id)!.status).toBe("open");
+  });
+
   it("green but now carrying a hold label: the merge the box refuses stays refused, and the entry is open again", async () => {
     outcomes = [{ summary: PLAN }];
     github.readPullRequest.mockResolvedValue(GREEN);
@@ -721,7 +802,397 @@ describe("the team's pull request", () => {
   });
 });
 
-describe("a question a team's run asks the assistant", () => {
+describe("the assistant helps a team its cap stopped (TASK-4088)", () => {
+  beforeEach(() => {
+    notify.askAssistantInMainChat.mockResolvedValue(true);
+  });
+  afterEach(() => {
+    notify.askAssistantInMainChat.mockResolvedValue(false);
+  });
+  const asks = () => notify.askAssistantInMainChat.mock.calls.length;
+  /** Stopped again, and the assistant asked about it for the nth time. */
+  async function askedAgain(id: string, n: number) {
+    await until(() => settled(id) && asks() >= n && !!team.getTeam(id)?.capWake?.told, `ask ${n} about ${id}`);
+    return team.getTeam(id)!;
+  }
+
+  it.each([
+    { cap: 1, goal: "Build the site", reason: "teamFixRoundsOut" },
+    { cap: 0, goal: "Build the other site", reason: "teamTaskRejected" },
+  ])("$reason: the assistant is asked, no owner card or notice opens, and its help gives fresh rounds with its guidance", async ({ cap, goal }) => {
+    runner.getFixRoundsFor.mockResolvedValue(cap);
+    outcomes = [{ summary: PLAN }];
+    reviews = [REJECT, REJECT];
+    const id = await start(goal);
+    await askedAgain(id, 1);
+    const { message } = notify.askAssistantInMainChat.mock.calls[0][0];
+    expect(message).toContain("t1: No <title>.");
+    expect(message).toContain(`coding_agent_resume (team_id "${id}"`);
+    expect(message).toContain("You are asked first: the owner was not.");
+    expect(openEntries()).toEqual([]);
+    expect(notify.announceCodingTeam).not.toHaveBeenCalled();
+    expect(gateway.gatewayWsChatSendMain).not.toHaveBeenCalled();
+
+    // The owner's setting now: as many fresh rounds as it says, not one.
+    runner.getFixRoundsFor.mockResolvedValue(3);
+    reviews = [REJECT, REJECT];
+    const before = workersOf("t1").length;
+    // Longer than the record keeps: the worker still reads all of it.
+    const more = `${"Look at the head again. ".repeat(60)}Then stop.`;
+    const helped = await team.helpTeam(id, `Put a <title> in the head. ${more}`, false);
+    expect(helped.capWake ?? null).toBeNull();
+    const done = await finished(id);
+    expect(done.status).toBe("done");
+    expect(workersOf("t1")).toHaveLength(before + 3);
+    expect(String(workersOf("t1")[before].task)).toContain(`The assistant's guidance for this round: Put a <title> in the head. ${more}`);
+    expect(done.helpRounds).toEqual([{ at: expect.any(Number), open: "t1: No <title>.", guidance: expect.stringMatching(/^Put a <title> in the head\. .*…$/), outcome: "cleared" }]);
+    // On disk too: no later worker is handed it.
+    const { loadBoard } = await import("@/lib/coding-team-board");
+    expect(loadBoard(id)!.helpRounds?.map((r) => r.outcome)).toEqual(["cleared"]);
+    expect(openEntries()).toEqual([]);
+  });
+
+  it("after 3 help rounds that did not clear it exactly one alert opens, the assistant still helps, and it closes when the work clears", async () => {
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = Array.from({ length: 5 }, () => REJECT);
+    const id = await start("Build the site");
+    for (let round = 1; round <= 3; round++) {
+      await askedAgain(id, round);
+      expect(openEntries()).toEqual([]);
+      await team.helpTeam(id, `Try ${round}.`, false);
+    }
+    await askedAgain(id, 4);
+    await until(() => openEntries().length > 0, "the owner's alert");
+    const [alert] = openEntries();
+    expect(alert).toMatchObject({ reason: "teamFixRoundsOut", params: { help: 3 }, tried: ["Try 1.", "Try 2.", "Try 3."], stillOpen: "t1: No <title>." });
+    expect(alert.ask).toContain("only so you know");
+    expect(team.getTeam(id)!.helpRounds?.map((r) => r.outcome)).toEqual(["open", "open", "owner"]);
+
+    // Only an alert: the assistant sends the team back to work and it stays open meanwhile.
+    holdOpen.add("t1");
+    const helped = await team.helpTeam(id, "Try 4.", false);
+    expect(helped.status).toBe("working");
+    await until(() => workersOf("t1").length === 6, "the worker of the fourth help");
+    expect(openEntries().map((e) => e.id)).toEqual([alert.id]);
+    holdOpen.clear();
+    expect((await finished(id)).status).toBe("done");
+    await until(() => openEntries().length === 0, "the alert to close");
+    expect(inbox.getDecision(alert.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+  });
+
+  it("on Hermes the assistant helps within the turn that asked it: the alert still opens after 3 rounds, and a hand-over stays noted", async () => {
+    // The ask's own promise ends with the assistant's whole turn, so after its help.
+    let endTurn = (): void => undefined;
+    notify.askAssistantInMainChat.mockImplementation(() => new Promise<boolean>((resolve) => { endTurn = () => resolve(true); }));
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = Array.from({ length: 5 }, () => REJECT);
+    const id = await start("Build the site");
+    const waits = (n: number) => until(() => settled(id) && asks() >= n && !!team.getTeam(id)?.capWake, `ask ${n} about ${id}`);
+    for (let round = 1; round <= 3; round++) {
+      await waits(round);
+      expect(openEntries()).toEqual([]);
+      const over = endTurn;
+      await team.helpTeam(id, `Try ${round}.`, false);
+      over();
+    }
+    await waits(4);
+    expect(openEntries()).toEqual([expect.objectContaining({ reason: "teamFixRoundsOut", params: expect.objectContaining({ help: 3 }), tried: ["Try 1.", "Try 2.", "Try 3."] })]);
+    expect(team.getTeam(id)!.capWake).toMatchObject({ told: false, owner: true });
+    expect(notify.askAssistantInMainChat.mock.calls[3][0].message).toContain("Your last 3 rounds of help did not clear it, so the owner is told too.");
+
+    await team.helpTeam(id, "Do you want a <title> at all?", true);
+    endTurn();
+    await until(() => team.getTeam(id)?.capWake?.told === true, "the turn's end");
+    expect(team.getTeam(id)!.capWake).toMatchObject({ told: true, owner: true });
+    expect(openEntries()).toHaveLength(1);
+  });
+
+  it("\"Leave it to me\" that cannot be kept is not lost: its entry opens again with why", async () => {
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = [REJECT, REJECT];
+    const id = await start("Build the site");
+    await askedAgain(id, 1);
+    await team.helpTeam(id, "Do you want a <title> at all?", true);
+    const [card] = openEntries();
+    const boards = await import("@/lib/coding-team-board");
+    const full = vi.spyOn(boards, "saveBoard").mockImplementation(() => { throw new Error("no space left on device"); });
+    await inbox.answerDecision(card.id, { choiceId: "leave" }, OWNER);
+    full.mockRestore();
+    expect(inbox.getDecision(card.id)).toMatchObject({ status: "open", outcome: { ok: false, detail: expect.stringContaining("no space left") } });
+  });
+
+  it("\"Leave it to me\" while the assistant's help is at work: the team's next stop is the owner's", async () => {
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = Array.from({ length: 5 }, () => REJECT);
+    const id = await start("Build the site");
+    for (let round = 1; round <= 3; round++) {
+      await askedAgain(id, round);
+      await team.helpTeam(id, `Try ${round}.`, false);
+    }
+    await askedAgain(id, 4);
+    await until(() => openEntries().length > 0, "the owner's alert");
+    const [alert] = openEntries();
+    reviews = [REJECT, REJECT];
+    holdOpen.add("t1");
+    await team.helpTeam(id, "Try 4.", false);
+    await until(() => workersOf("t1").length === 6, "the worker of the fourth help");
+    await inbox.answerDecision(alert.id, { choiceId: "leave" }, OWNER);
+    holdOpen.clear();
+    await finished(id);
+    expect(asks()).toBe(4);
+    expect(team.getTeam(id)!.capWake ?? null).toBeNull();
+    expect(openEntries()).toEqual([expect.objectContaining({ reason: "teamFixRoundsOut", status: "open" })]);
+    await expect(team.helpTeam(id, "Try 5.", false)).rejects.toThrow(/waits on no help/);
+  });
+
+  it("hands the point to the owner at once when only they can decide, and may help on", async () => {
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = [REJECT, REJECT];
+    const id = await start("Build the site");
+    await askedAgain(id, 1);
+    await team.helpTeam(id, "Do you want a <title> at all?", true);
+    expect(settled(id)).toBe(true);
+    expect(openEntries()).toHaveLength(1);
+    expect(openEntries()[0]).toMatchObject({ params: { handed: 1 }, tried: ["Do you want a <title> at all?"] });
+    await team.helpTeam(id, "Never mind, use the goal's words.", false);
+    expect((await finished(id)).status).toBe("done");
+    expect(openEntries()).toEqual([]);
+  });
+
+  it("a hand-over after a help that did not clear it says what was tried too, and one that cannot be written leaves the card before it open", async () => {
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = Array.from({ length: 5 }, () => REJECT);
+    const id = await start("Build the site");
+    await askedAgain(id, 1);
+    await team.helpTeam(id, "Put a <title> in the head.", false);
+    await askedAgain(id, 2);
+    await team.helpTeam(id, "Do you want a <title> at all?", true);
+    const [card] = openEntries();
+    expect(card).toMatchObject({ params: { handed: 1 }, tried: ["Put a <title> in the head.", "Do you want a <title> at all?"] });
+    const rename = fs.renameSync;
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (String(to).endsWith("coding-decisions.json") && (JSON.parse(fs.readFileSync(from, "utf8")) as { status: string }[]).some((e) => e.status === "open")) throw new Error("ENOSPC: no space left on device");
+      rename(from, to);
+    });
+    try {
+      await expect(team.helpTeam(id, "Or an <h1>?", true)).rejects.toMatchObject({ kind: "not_ready" });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(openEntries().map((e) => e.id)).toEqual([card.id]);
+    await team.helpTeam(id, "Or an <h1>?", true);
+    expect(openEntries()).toEqual([expect.objectContaining({ tried: ["Or an <h1>?"] })]);
+  });
+
+  it("the card recommends the assistant, not another round, when the task said there is nothing to fix", async () => {
+    notify.askAssistantInMainChat.mockResolvedValue(false);
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }, { summary: "done" }, { summary: "Nothing to fix: the title is there." }];
+    reviews = [REJECT, REJECT];
+    const id = await start("Build the site");
+    await finished(id, 1);
+    const [entry] = openEntries();
+    expect(entry.choices.map((c) => [c.id, !!c.recommended])).toEqual([["assistant", true], ["anotherRound", false], ["leave", false]]);
+    expect(entry.unblocks).toContain("nothing to fix");
+    // The owner leaves it to the assistant: asked again, now reachable.
+    notify.askAssistantInMainChat.mockResolvedValue(true);
+    const asked = asks();
+    await inbox.answerDecision(entry.id, { choiceId: "assistant" }, OWNER);
+    await askedAgain(id, asked + 1);
+    expect(openEntries()).toEqual([]);
+  });
+
+  it("helping never merges: a red pull request helped to green, or handed over, is left for the owner", async () => {
+    outcomes = [{ summary: PLAN }];
+    for (let n = 0; n < 4; n++) github.readPullRequest.mockResolvedValueOnce(RED);
+    github.readPullRequest.mockResolvedValue(GREEN);
+    const id = await start("Build it and open a PR");
+    expect((await askedAgain(id, 1)).pr).toMatchObject({ phase: "failed", merge: false });
+    await team.helpTeam(id, "Is the old browser still needed?", true);
+    await team.helpTeam(id, "The import is wrong.", false);
+    await until(() => settled(id) && team.getTeam(id)?.pr?.phase === "green", "the green pull request");
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+    expect(openEntries()).toEqual([expect.objectContaining({ kind: "merge", reason: "teamPrGreen" })]);
+  });
+
+  it("never helps a team the owner stopped or took back", async () => {
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    holdOpen.add("t1");
+    outcomes = [{ summary: PLAN }];
+    const stopped = await start("Build the site");
+    await until(() => workersOf("t1").length === 1, "a worker going");
+    team.stopTeam(stopped);
+    await finished(stopped);
+    await expect(team.helpTeam(stopped, "Go on.", false)).rejects.toThrow(/waits on no help/);
+    expect(asks()).toBe(0);
+
+    holdOpen.clear();
+    workerSeq = 0;
+    reviews = [REJECT, REJECT];
+    const capped = await start("Build the other site");
+    await askedAgain(capped, 1);
+    team.stopTeam(capped);
+    await expect(team.helpTeam(capped, "Go on.", false)).rejects.toThrow(/waits on no help/);
+    expect(team.getTeam(capped)!.status).toBe("stopped");
+  });
+
+  it.each(["stopTeam", "leaveTeamToOwner"] as const)("the owner's %s while a help is being prepared holds: the team stays stopped, no round is kept", async (act) => {
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = [REJECT, REJECT];
+    const id = await start("Build the site");
+    await askedAgain(id, 1);
+    const workers = workersOf("t1").length;
+    let go!: (rounds: number) => void;
+    runner.getFixRoundsFor.mockReturnValueOnce(new Promise<number>((resolve) => { go = resolve; }));
+    const helping = team.helpTeam(id, "Go on.", false);
+    team[act](id);
+    go(1);
+    await expect(helping).rejects.toMatchObject({ kind: "busy", message: expect.stringContaining("The owner kept team") });
+    expect(team.getTeam(id)!.status).toBe("stopped");
+    expect(team.getTeam(id)!.helpRounds ?? []).toEqual([]);
+    expect(workersOf("t1")).toHaveLength(workers);
+  });
+
+  it("an ask a restart cut off, or one not acted on within the hour, goes to the owner", async () => {
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = [REJECT, REJECT];
+    const id = await start("Build the site");
+    await askedAgain(id, 1);
+    team.askOwnerAboutTeams(true);
+    expect(openEntries()).toEqual([]);
+    const { loadBoard, saveBoard } = await import("@/lib/coding-team-board");
+    // Asked an hour ago, and nothing came of it: the card opens once, and the assistant may still help.
+    saveBoard({ ...loadBoard(id)!, capWake: { at: Date.now() - 61 * 60_000, told: true } });
+    team.askOwnerAboutTeams();
+    team.askOwnerAboutTeams();
+    expect(openEntries()).toHaveLength(1);
+    expect(loadBoard(id)!.capWake).toMatchObject({ told: true, owner: true });
+    // Its turn cut off by a restart: nobody was told, so the owner is.
+    inbox.supersedeDecisions({ teamId: id });
+    saveBoard({ ...loadBoard(id)!, capWake: { at: Date.now() - 1_000, told: false } });
+    team.askOwnerAboutTeams(true);
+    expect(openEntries()).toHaveLength(1);
+    expect(loadBoard(id)!.capWake ?? null).toBeNull();
+  });
+
+  it("the assistant was told, but the board could not keep it: the next sweep does, and the owner's hour still runs", async () => {
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = [REJECT, REJECT];
+    const rename = fs.renameSync;
+    let refused = 0;
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (/coding-team\/team-\w+\.json$/.test(String(to)) && JSON.parse(fs.readFileSync(from, "utf8")).capWake?.told) {
+        refused++;
+        throw new Error("ENOSPC: no space left on device");
+      }
+      rename(from, to);
+    });
+    const id = await start("Build the site");
+    try {
+      await until(() => refused > 0, "the refused write");
+    } finally {
+      spy.mockRestore();
+    }
+    const { loadBoard } = await import("@/lib/coding-team-board");
+    expect(loadBoard(id)!.capWake).toMatchObject({ told: false });
+    // Told, so no card yet: only the board is put right.
+    team.askOwnerAboutTeams();
+    expect(loadBoard(id)!.capWake).toMatchObject({ told: true });
+    expect(openEntries()).toEqual([]);
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61 * 60_000);
+    try { team.askOwnerAboutTeams(); } finally { now.mockRestore(); }
+    expect(openEntries()).toEqual([expect.objectContaining({ reason: "teamFixRoundsOut", teamId: id })]);
+  });
+
+  it("a card that could not be written is asked again by the next sweep, not only by a restart", async () => {
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = [REJECT, REJECT];
+    notify.askAssistantInMainChat.mockResolvedValue(false);
+    const file = path.join(root, "data", "coding-decisions.json");
+    fs.mkdirSync(file, { recursive: true });
+    const id = await start("Build the site");
+    await until(() => settled(id) && asks() >= 1, "the ask");
+    team.askOwnerAboutTeams();
+    expect(team.getTeam(id)!.capWake).toMatchObject({ told: false });
+    fs.rmSync(file, { recursive: true });
+    team.askOwnerAboutTeams();
+    expect(openEntries()).toHaveLength(1);
+    expect(team.getTeam(id)!.capWake ?? null).toBeNull();
+  });
+
+  it("the owner's alert that could not be written at the third round is tried again by the next sweep, not after an hour", async () => {
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = Array.from({ length: 5 }, () => REJECT);
+    const file = path.join(root, "data", "coding-decisions.json");
+    const id = await start("Build the site");
+    for (let round = 1; round <= 3; round++) {
+      await askedAgain(id, round);
+      team.askOwnerAboutTeams();
+      expect(openEntries()).toEqual([]);
+      if (round === 3) fs.mkdirSync(file, { recursive: true });
+      await team.helpTeam(id, `Try ${round}.`, false);
+    }
+    expect((await askedAgain(id, 4)).capWake?.owner).toBeUndefined();
+    fs.rmSync(file, { recursive: true });
+    team.askOwnerAboutTeams();
+    team.askOwnerAboutTeams();
+    expect(openEntries()).toEqual([expect.objectContaining({ reason: "teamFixRoundsOut", params: expect.objectContaining({ help: 3 }) })]);
+    expect(team.getTeam(id)!.capWake).toMatchObject({ told: true, owner: true });
+  });
+
+  it("an ask the board could not keep goes to the owner, and the assistant is not told: its help would be refused", async () => {
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }];
+    reviews = [REJECT, REJECT];
+    // The board's file takes every write but the one that says the assistant is asked.
+    const rename = fs.renameSync;
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (/coding-team\/team-\w+\.json$/.test(String(to)) && JSON.parse(fs.readFileSync(from, "utf8")).capWake) throw new Error("ENOSPC: no space left on device");
+      rename(from, to);
+    });
+    const id = await start("Build the site");
+    try {
+      await until(() => openEntries().length > 0, "the owner's card");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(openEntries()).toEqual([expect.objectContaining({ reason: "teamFixRoundsOut", teamId: id })]);
+    expect(notify.announceCodingTeam).toHaveBeenCalledTimes(1);
+    expect(asks()).toBe(0);
+  });
+
+  it("a question of a team's run stays with the assistant: kept on the run, no owner card", async () => {
+    holdOpen.add("t1");
+    outcomes = [{ summary: PLAN }];
+    const id = await start("Build the site");
+    await until(() => workersOf("t1").length === 1, "the worker");
+    const workerId = team.getTeam(id)!.runs.find((r) => r.role === "worker")!.id;
+    expect(await team.sendTeamMessage({ teamId: id, fromRunId: workerId, role: "worker", to: "owner_agent", text: "Stripe or PayPal?" })).toMatchObject({ delivered: true });
+    expect(gateway.gatewayWsChatSendMain).toHaveBeenCalledTimes(1);
+    expect(runner.noteAssistantAsked).toHaveBeenCalledWith(workerId, "Stripe or PayPal?", true);
+    expect(openEntries()).toEqual([]);
+  });
+});
+
+describe("a question a team's run asks, the assistant out of reach", () => {
+  beforeEach(() => {
+    gateway.gatewayWsChatSendMain.mockRejectedValue(new Error("the chat did not take it"));
+  });
+  afterEach(() => {
+    gateway.gatewayWsChatSendMain.mockResolvedValue({ sessionKey: "main" });
+  });
+
   it("a team that stopped while the chat was being reached opens no entry: nobody is left to answer (TASK-3449)", async () => {
     holdOpen.add("t1");
     outcomes = [{ summary: PLAN }];
@@ -730,7 +1201,7 @@ describe("a question a team's run asks the assistant", () => {
     const workerId = team.getTeam(id)!.runs.find((r) => r.role === "worker")!.id;
     gateway.gatewayWsChatSendMain.mockImplementationOnce(async () => {
       team.stopTeam(id);
-      return { sessionKey: "main" };
+      throw new Error("the chat did not take it");
     });
     await team.sendTeamMessage({ teamId: id, fromRunId: workerId, role: "worker", to: "owner_agent", text: "Stripe or PayPal?" }).catch(() => undefined);
     expect(gateway.gatewayWsChatSendMain).toHaveBeenCalledTimes(1);
@@ -745,7 +1216,6 @@ describe("a question a team's run asks the assistant", () => {
     const workerId = team.getTeam(id)!.runs.find((r) => r.role === "worker")!.id;
 
     await team.sendTeamMessage({ teamId: id, fromRunId: workerId, role: "worker", to: "owner_agent", text: "Stripe or PayPal?" });
-    // Today's delivery stays.
     expect(gateway.gatewayWsChatSendMain).toHaveBeenCalledTimes(1);
     expect(openEntries()).toHaveLength(1);
     const [entry] = openEntries();
@@ -902,6 +1372,7 @@ describe("what opens nothing", () => {
     const id = await start("Build the site");
     await until(() => team.getTeam(id)?.tasks.find((t) => t.task_id === "t1")?.status === "rejected", "t1 rejected for good");
     const t2Worker = team.getTeam(id)!.runs.find((r) => r.role === "worker" && r.taskId === "t2")!.id;
+    gateway.gatewayWsChatSendMain.mockRejectedValueOnce(new Error("the chat did not take it"));
     await team.sendTeamMessage({ teamId: id, fromRunId: t2Worker, role: "worker", to: "owner_agent", text: "Dark or light?" });
     const [question] = openEntries();
     expect(question.reason).toBe("teamQuestion");
