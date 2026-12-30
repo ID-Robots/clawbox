@@ -49,7 +49,7 @@ const TEAM = {
 const MEMBER = run("run-memb0001", "The grid of the planner", { status: "running", completedAt: null, team: { id: TEAM.id, role: "worker", taskId: "t1" } });
 
 type Json = Record<string, unknown>;
-function stubBox({ runs = [], older = [], teams = [], decisions = [], decisionsFail = false }: { runs?: Json[]; older?: Json[]; teams?: Json[]; decisions?: Json[]; decisionsFail?: boolean }) {
+function stubBox({ runs = [], older = [], teams = [], decisions = [], decisionsFail = false, listed = teams }: { runs?: Json[]; older?: Json[]; teams?: Json[]; /** The teams the list names, when not all. */ listed?: Json[]; decisions?: Json[]; decisionsFail?: boolean }) {
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
     const url = new URL(input.toString(), "http://box"), path = url.pathname.replace("/setup-api/coding-agent/", ""), id = url.searchParams.get("id");
@@ -57,7 +57,7 @@ function stubBox({ runs = [], older = [], teams = [], decisions = [], decisionsF
     if (path === "runs" && id) { const one = [...runs, ...older].find((r) => r.id === id); return one ? json({ run: one }) : json({ error: "no such run" }, 404); }
     if (path === "runs" && url.searchParams.get("history")) return json({ runs: older, total: older.length, offset: 0 });
     if (path === "runs") return json({ runs });
-    if (path === "team") return json(id ? { team: teams.find((x) => x.id === id) } : { teams });
+    if (path === "team") return json(id ? { team: teams.find((x) => x.id === id) } : { teams: listed });
     if (path === "projects") return json({ directory: "/srv/projects", projects: [SITE, SHOP] });
     if (path === "decisions") return decisionsFail ? json({}, 500) : json({ decisions });
     if (path === "git") return json(url.search ? { git: { branch: "main", commits: 1, remote: null, lastCommit: null } } : { installed: true, connected: false });
@@ -265,6 +265,17 @@ describe("a question of what checks a run", () => {
       expect(screen.getByTestId("coding-decision-entry")).toHaveTextContent("Should the prices include tax?");
       app.unmount();
     }
+  });
+});
+
+describe("a question of a team that is older than the list", () => {
+  it("stands on the page its line opens", async () => {
+    stubBox({ teams: [TEAM], decisions: [{ ...DECISION, runId: null, teamId: TEAM.id }], listed: [] });
+    render(<CodingAgentApp />);
+    await page();
+    fireEvent.click(within(await screen.findByTestId(`coding-now-ask-${DECISION.id}`)).getAllByRole("button")[0]);
+    await screen.findByTestId("coding-agent-team-page");
+    expect(screen.getByTestId("coding-decision-entry")).toHaveTextContent("Should the prices include tax?");
   });
 });
 

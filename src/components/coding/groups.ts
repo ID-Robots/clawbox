@@ -152,7 +152,7 @@ function lineOfDecision(d: DecisionEntry, work: Pick<Work, "runs" | "teams">): I
   return about?.kind === "run" ? lineOf(about.run, work) : about;
 }
 /** The questions that the page of a run or a team shows: its own, and every one its line stands for. */
-export const asksOf = (id: string, work: Pick<Work, "runs" | "teams" | "decisions">) => work.decisions.filter((d) => d.runId === id || lineOfDecision(d, work)?.id === id);
+export const asksOf = (id: string, work: Pick<Work, "runs" | "teams" | "decisions">) => work.decisions.filter((d) => d.runId === id || d.teamId === id || lineOfDecision(d, work)?.id === id);
 
 export function groupNow(work: Work, now: number): Now {
   const { runs, teams } = work;
