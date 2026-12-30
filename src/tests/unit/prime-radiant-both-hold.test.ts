@@ -156,7 +156,7 @@ describe("two different documents, both true", () => {
     expect(calls[0][0]).toMatchObject({ a: { fact: twoDocuments().b.text, title: twoDocuments().b.title, source_words: twoDocuments().b.quote } });
   });
 
-  it.each(["VAT BG 123 456 789", "EIK 123 456 789", "VAT BG123456789"])("closes two invoices of one company, with %s on both", async (company) => {
+  it.each(["VAT BG 123 456 789", "EIK 123 456 789", "VAT BG123456789", "VAT NL123456789B01", "EIK 123456789 0001"])("closes two invoices of one company, with %s on both", async (company) => {
     const bill = (no: number, what: string) => side(`Globex, ${company}, paid invoice ${no} for ${what}.`, `Globex ${what}`);
     const [x] = await seed([{ a: bill(417, "repairs in Varna"), b: bill(418, "paint in Burgas") }]);
     const before = await files();
@@ -256,6 +256,10 @@ describe("never sent to the model", () => {
     ["a short invoice number", invoice("no. 417", "№ 0000000417")],
     ["a number with a space for its dash", invoice("AB-417", "AB 417")],
     ["a number with a spaced dash", invoice("AB-417", "AB - 417")],
+    ["a plain number with a spaced dash", invoice("123456", "123 - 456")],
+    ["a plain number with a space", invoice("123456", "123 456")],
+    ["a plain number with a long dash and more room", invoice("123456", "123  –  456")],
+    ["a number that a currency follows", invoice("417 EUR, total 500,", "417 issued")],
     ["a two-digit number written three ways", invoice("SO12", "SO 12")],
     ["the number in one title and the other's source words", { a: { ...plain.a, title: "Invoice 417 overview" }, b: { ...plain.b, quote: `Order for floor 0, invoice No.417: ${plain.b.quote}` } }],
     ["a claim a person verified", { ...plain, a: { ...plain.a, claim: { status: "verified", verified: stamp } } }],
@@ -302,6 +306,8 @@ describe("never sent to the model", () => {
     [false, "The dashboard shows 344 orders.", "The dashboard shows 182 orders.", day("2026-09-26")],
     [false, "The dashboard shows 344 orders.", "The dashboard shows 182 orders.", day("2026-09-26"), day("2026-09-26")],
     [false, "Invoice 417 is 300 EUR.", "The repair is 200 EUR."],
+    // An amount behind the word names no document.
+    [false, "Invoice 300 EUR for paint.", "Invoice 200 EUR for paint."],
     // A day the fact itself gives is its value.
     [false, "The shop opened on 9 February 2026.", "The shop opened on 8 February 2026.", { claim: { valid_from: "2026-02-09" } }, { claim: { valid_from: "2026-02-08" } }],
     [false, "The invite is https://x.example/a", "The current invite is x.example/b"],
@@ -342,6 +348,8 @@ describe("one document's number, however it is written", () => {
     ["AB-417", "AB 417"], ["AB-417 is 300 EUR", "AB - 417 is 200 EUR"], ["Invoice AB-417 is 100 EUR", "Invoice AB 417 is 200 EUR"], ["Invoice AB-417", "AB 417 paid"], ["ACME-0417 total 5 EUR", "Acme 0417 total 6 EUR"],
     ["Order SO12", "SO 12 shipped"], ["SO-12", "SO12"], ["RMA-88 closed", "RMA 88 open"], ["фактура № 417", "ф-ра 417"], ["invoice 417 EUR 300", "invoice 417"], ["invoice number is 12", "Invoice 12"], ["order 4/2026", "Order 04/2026"],
     ["invoice 417, VAT BG 123 456 789", "Invoice no. 417, VAT BG123456789"], ["VAT BG 123 456 789 000417", "ref. 000417"],
+    ["Invoice 417 EUR, total 500", "Invoice 417 issued"], ["Invoice No. 417 EUR", "INV-417"], ["Invoice AB-417 EUR, total 500", "AB 417 paid"], ["AB 417 EUR", "AB-417"], ["№ 417 €", "Invoice 417"], ["#417 EUR", "Invoice 417"], ["waybill 417 BGN", "AWB 417"],
+    ["Invoice 123 456 EUR", "Invoice 123456"], ["INV-2026-0417 EUR", "Invoice 0417"], ["Invoice 2026.000417 EUR", "Invoice 2026-000417"], ["payment no. 417 EUR", "payment 417"],
     // In doubt they are one: a count, a year's number, an airline's prefix.
     ["The order holds 120 boxes", "The receipt lists 120 boxes"], ["invoice 2026-0012", "invoice 2025-0012"], ["AWB 123-45678901", "AWB 123-45678902"],
     ["invoice 417", "Invoice No. 417"], ["invoice 417", "INV-417"], ["Invoice #417", "фактура № 0000000417"], ["Фактурата 1042", "invoice 1042"],
@@ -358,8 +366,27 @@ describe("one document's number, however it is written", () => {
     ["Acme OOD, VAT BG123456789, invoice 417", "Acme OOD, VAT BG123456789, invoice 418"], ["ЕИК 123456789, фактура 417", "EIK: 123456789, invoice 418"], ["VAT No. BG 123 456 789, order 7", "BG123456789, order 8"],
     ["invoice 417, VAT BG 123 456 789", "invoice 418, VAT BG 123 456 789"], ["invoice 417, EIK 123 456 789", "invoice 418, EIK 123 456 789"], ["invoice 417, VAT BG-123-456-789", "invoice 418 (BG123456789)"],
     ["invoice 417, IBAN BG80 BNBG 9661 1020 3456 78", "invoice 418, IBAN BG80BNBG96611020345678"], ["order 7, VAT FR 40 303 265 045", "order 8, VAT FR40303265045"],
-    ["paid 12500.00 EUR", "sold for 12500.00 EUR"], ["signed on 2026-05-01", "sent on 01.05.2026"], ["Orders 2026", "Invoices 2026"], ["order 4 June 2026", "order 4 July 2026"],
+    ["paid 12500.00 EUR", "sold for 12500.00 EUR"], ["payment 660 EUR", "payment of 660 EUR"], ["payment 660 EUR", "order 660"], ["Total 500 EUR", "Total 500 EUR"], ["it cost 123.500 EUR", "sold for 123.500 EUR"], ["Invoice 417 300 EUR", "Invoice 418 300 EUR"], ["The invoice is 300 EUR", "The order is 300 EUR"], ["Invoice 417: 300 EUR", "Invoice 418: 300 EUR"],
+    ["signed on 2026-05-01", "sent on 01.05.2026"], ["Orders 2026", "Invoices 2026"], ["order 4 June 2026", "order 4 July 2026"],
   ];
+  it("is one number whatever stands between its parts", () => {
+    const spellings = ["", " ", "-", " - ", " – ", "  -  ", " -- ", "   ", "\u00a0", "\n", "/", " / ", ".", "_"];
+    const numbers = [["123", "456"], ["AB", "417"], ["SO", "12"], ["INV", "2026", "0012"], ["2026", "05"], ["12", "34", "56"], ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]];
+    const wrong = numbers.flatMap((parts) => spellings.flatMap((x) => spellings.map((y) => [`invoice ${parts.join(x)}`, `${parts.join(y)} was paid`]))).filter(([a, b]) => !sharesDocumentNumber([a], [b]) || !sharesDocumentNumber([b], [a]));
+    expect(wrong).toEqual([]);
+  });
+
+  it("is never the company's own, in any country's spelling", () => {
+    const numbers = [
+      ["VAT BG123456789", "VAT No. BG 123 456 789", "EIK 123-456-789"], ["VAT NL123456789B01", "VAT NL 1234.56.789.B01", "VAT: NL 123 456 789 B 01"], ["EIK 123456789 0001", "EIK 123 456 789 0001", "ЕИК 1234567890001"],
+      ["VAT ESB12345678", "VAT ES B-12345678"], ["VAT ATU12345678", "VAT ATU 1234 5678"], ["VAT GB123456789001", "VAT GB 123 4567 89 001"], ["VAT IE1234567FA"], ["VAT FR40303265045", "VAT FR 40 303 265 045"],
+    ];
+    const wrong = numbers.flatMap((same) => same.flatMap((x) => same.map((y) => [`${x}, invoice 417`, `invoice 418 (${y})`]))).filter(([a, b]) => sharesDocumentNumber([a], [b]) || !sharesDocumentNumber([a], [b.replace("418", "417")]));
+    expect(wrong).toEqual([]);
+    // On one side alone the last digits may be the other side's invoice.
+    expect(sharesDocumentNumber(["EIK 123456789 0012"], ["invoice 0012"])).toBe(true);
+  });
+
   it("is one number for code, and a company's own number is none", () => {
     const both = (list: typeof shared) => list.flatMap(([a, b]) => [[a, b], [b, a]]);
     expect(both(shared).filter(([a, b]) => !sharesDocumentNumber([a], [b]))).toEqual([]);
