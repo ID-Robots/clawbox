@@ -121,7 +121,7 @@ describe("review store", () => {
 
   it("a person's dismissal under an older key answers once, and is the key's from then on", () => {
     const raise = (key: string, note: string, extra: object = {}) => addReviewItem(vault, { kind: "lint", pages: ["concepts/pricing.md"], evidence: [{ kind: "lint", note }], dedupeKey: key, ...extra });
-    const settle = (key: string, by: "owner" | "auto") => {
+    const settle = (key: string, by: "owner" | "auto" | "assistant") => {
       const { item } = raise(key, key);
       settleReviewItem(vault, item.id, "resolved", { action: "dismiss", by });
       return item.id;
@@ -132,6 +132,11 @@ describe("review store", () => {
     const other = raise("other", "tonight", asked);
     expect(other).toMatchObject({ created: true });
     settleReviewItem(vault, other.item.id, "resolved", { action: "dismiss", by: "auto" });
+    // Nor is the assistant's own a person's: under another key it answers nothing.
+    settle("old:assistant", "assistant");
+    const asks = raise("asks", "tonight", asked);
+    expect(asks).toMatchObject({ created: true });
+    settleReviewItem(vault, asks.item.id, "resolved", { action: "dismiss", by: "auto" });
 
     const olds = [settle("old:1", "owner"), settle("old:2", "owner")];
     const first = raise("k", "tonight", asked);
@@ -141,6 +146,14 @@ describe("review store", () => {
     expect(raise("k", "tonight", asked)).toMatchObject({ dismissed: true, item: { id: first.item.id } });
     // Something it never said: the other old dismissal does not answer for it.
     expect(raise("k", "tomorrow", { ...asked, keepDismissed: () => false })).toMatchObject({ created: true });
+  });
+
+  it("a question the assistant dismissed is not asked again while its texts read the same", () => {
+    const raise = (text: string) => addReviewItem(vault, { kind: "contradiction", dedupeKey: "k", keepDismissed: true, candidates: [{ text, page: null, evidence: [] }, { text: "B", page: null, evidence: [] }] });
+    const { item } = raise("A");
+    settleReviewItem(vault, item.id, "resolved", { action: "dismiss", by: "assistant" });
+    expect(raise("A")).toMatchObject({ created: false, dismissed: true, item: { id: item.id } });
+    expect(raise("A, changed")).toMatchObject({ created: true });
   });
 
   it("reads a hand-raised item strictly", () => {

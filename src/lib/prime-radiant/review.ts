@@ -35,7 +35,7 @@ import { createSerialLock, type SerialLock } from "@/lib/serial-lock";
 import { onlyForPeople } from "./assistant-batch";
 import { isClaimId } from "./claims";
 import type { VaultAuthor } from "./git";
-import { vaultDir } from "./paths";
+import { safePagePath, vaultDir } from "./paths";
 import { notifyVaultChanged } from "./reindex-hook";
 import { verifiedIndex } from "./rejudge";
 import {
@@ -129,6 +129,7 @@ export interface ResolveResult {
 function assistantMayAnswer(item: ReviewItem, action: ResolveAction): void {
   if (action.action === "later") throw new ReviewError("invalid", "Only a person puts an item off. Answer cannot with a reason when you cannot settle it.", 400);
   if (!item.sentAt) throw new ReviewError("not_sent", "This item was not put to you: it needs a person's answer.", 409);
+  if (item.assistant?.answer === "cannot") throw new ReviewError("not_sent", "You answered that you cannot settle this item: it waits for a person's answer.", 409);
   if (!action.reason) throw new ReviewError("invalid", "Say why: an answer of your own needs a reason.", 400);
   if (action.action !== "cannot" && !action.source) throw new ReviewError("invalid", "Name the source that proves it: an answer of your own needs one.", 400);
 }
@@ -148,8 +149,13 @@ export async function resolveReviewItem(
     const at = (options.now ?? new Date()).toISOString();
     const own = options.person === false;
     if (own) assistantMayAnswer(item, action);
-    // An answer that writes the vault is checked under its lock (`allowed` below); these write none.
-    if (own && (action.action === "dismiss" || action.action === "cannot") && onlyForPeople(item, verifiedIndex(await readVaultSnapshot(vault)))) throw personsOwn();
+    // The page an answer of its own words names is a side too: it may be where the fact lands.
+    const named = action.action === "new" ? safePagePath(action.page) : null;
+    const allowed = (snapshot: VaultSnapshot) => {
+      if (onlyForPeople(named ? { ...item, pages: [...item.pages, named] } : item, verifiedIndex(snapshot))) throw personsOwn();
+    };
+    // An answer that writes the vault is checked under its lock; these write none.
+    if (own && (action.action === "dismiss" || action.action === "cannot")) allowed(await readVaultSnapshot(vault));
     const answered = { at, reason: action.reason ?? "", ...(action.source ? { source: action.source } : {}) };
 
     if (action.action === "cannot") {
@@ -202,7 +208,7 @@ export async function resolveReviewItem(
         note: `verified by ${options.via ? `${options.by} via ${options.via}` : options.by} from review ${item.id}${own ? `, source: ${action.source}` : ""}`,
         author: options.author,
         person: options.person,
-        ...(own ? { allowed: (snapshot: VaultSnapshot) => { if (onlyForPeople(item, verifiedIndex(snapshot))) throw personsOwn(); } } : {}),
+        ...(own ? { allowed } : {}),
         vault,
         now: options.now,
       });

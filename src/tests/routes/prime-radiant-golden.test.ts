@@ -3,8 +3,8 @@
  * dir: the reads never create anything; a golden question is the owner's or
  * the assistant's to add, edit and delete (one commit each, the assistant's
  * named as such), never another site's; the daily list is read-only; status
- * carries the accuracy; and whether the assistant may SEND the daily
- * questions is the owner's switch alone. Fixtures are synthetic.
+ * carries the accuracy; and whether people may be asked in the chat is the box
+ * owner's switch alone. Fixtures are synthetic.
  */
 import fs from "fs";
 import os from "os";
@@ -14,7 +14,7 @@ import { NextResponse } from "next/server";
 
 const auth = vi.hoisted(() => ({ requireSession: vi.fn() }));
 vi.mock("@/lib/route-auth", () => auth);
-const owner = vi.hoisted(() => ({ hasPersonSession: vi.fn(async () => true) }));
+const owner = vi.hoisted(() => ({ hasPersonSession: vi.fn(async () => true), hasOwnerSession: vi.fn(async () => true) }));
 vi.mock("@/lib/owner-session", () => owner);
 const bearer = vi.hoisted(() => ({ verifyMcpBearer: vi.fn((h: string | null) => h === "Bearer test-assistant-bearer") }));
 vi.mock("@/lib/mcp-token", () => bearer);
@@ -53,6 +53,7 @@ const QUESTION = { question: "What does the blue widget cost?", expected: "10 EU
 beforeEach(() => {
   auth.requireSession.mockReset().mockResolvedValue(null);
   owner.hasPersonSession.mockReset().mockResolvedValue(true);
+  owner.hasOwnerSession.mockReset().mockResolvedValue(true);
   process.env.PRIME_RADIANT_DIR = path.join(base, `case-${++n}`, "prime-radiant");
 });
 
@@ -140,8 +141,9 @@ describe("daily questions route", () => {
     expect((await dailyGET(req("GET", `/daily?owner=${"x".repeat(81)}`))).status).toBe(400);
   });
 
-  it("lets only the owner turn sending on; the assistant may change the rest", async () => {
+  it("lets only the owner turn asking in chat on; the assistant may change the rest", async () => {
     owner.hasPersonSession.mockResolvedValue(false);
+    owner.hasOwnerSession.mockResolvedValue(false);
     const refused = await settingsPUT(req("PUT", "/settings", { verification: { outbound: true } }, ASSISTANT));
     expect(refused.status).toBe(403);
     expect((await refused.json()).code).toBe("owner_only");
@@ -150,6 +152,7 @@ describe("daily questions route", () => {
     expect(perOwner.status).toBe(200);
     expect((await perOwner.json()).settings).toMatchObject({ verification: { perOwner: 3, outbound: false }, golden: { enabled: true, maxQuestions: 20 } });
     owner.hasPersonSession.mockResolvedValue(true);
+    owner.hasOwnerSession.mockResolvedValue(true);
     const on = await settingsPUT(req("PUT", "/settings", { verification: { outbound: true } }));
     expect((await on.json()).settings.verification.outbound).toBe(true);
     const got = await (await settingsGET(req("GET", "/settings"))).json();

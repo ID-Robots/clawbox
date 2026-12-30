@@ -88,7 +88,7 @@ import { searchIndexLimitBytes } from "./settings";
 import { readInMemorySettings } from "./settings";
 import { stripRecordBlock } from "./structure";
 import { readVaultSnapshot, vaultInitialised, type VaultPage } from "./vault";
-import type { PageFrontmatter } from "./schema";
+import { ownerVerified, type PageFrontmatter } from "./schema";
 import { decodeVectorBlob, dequantizeQ8, dotQ8, encodeQ8Blob, float32FromBlob, q8BlobBytes, vectorBlobDims } from "./vector-q8";
 
 /** Bumped when the tables or what goes into them change: the store is rebuilt. */
@@ -343,7 +343,7 @@ export function pageIndexUnits(rel: string, text: string, seconded: ReadonlySet<
     units.push({
       refId: claim.id,
       kind: "claim",
-      verified: pageVerified || claim.verified != null || claim.status === "verified",
+      verified: pageVerified || ownerVerified(claim),
       text: redacted(`${title}: ${claimText}`),
       rating: ratingFacts(claim, fm, seconded.has(claim.id)),
     });

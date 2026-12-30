@@ -17,9 +17,9 @@
  * session, an agent role and a guest are none of these and are never asked.
  *
  * WHOSE. A page's owner is free text (daily.ts `pageOwner`): it is a person of
- * the box when it is their username, whatever the case. On a box with no other
- * users every page is the box owner's. A question whose owner matches nobody
- * stays in the app.
+ * the box when it is their username, or the box owner's name, whatever the
+ * case ({@link personNamed}). On a box with no other users every page is the
+ * box owner's. A question whose owner matches nobody stays in the app.
  *
  * What the page says is quoted short, as data; the answer comes back through
  * the existing tools with `confirm: true`, as any word of a person's does.
@@ -32,16 +32,18 @@ import { isOwnerChatTabKey } from "@/lib/chat-tabs";
 import { listUsersStrict } from "@/lib/clawbox-users";
 import { getAll } from "@/lib/config-store";
 import { DESKTOP_TRANSCRIPT_KEY } from "@/lib/harness/transcript-key";
+import { personaOwnerName } from "@/lib/language-persona";
 import { openclawDefaultAgentId } from "@/lib/openclaw-default-agent";
 import { readOrgModeStrict } from "@/lib/org-mode-server";
 import { ownerUsername } from "@/lib/owner-username";
+import { PREFERENCE_KEY_PREFIX } from "@/lib/preference-schema";
 import { languageFor } from "@/lib/user-language";
 import { DAILY_WORDING, DEFAULT_DAILY_LANGUAGE, fill, isDailyLanguage, MAX_DAILY_OPTIONS, pageOwner, quote, sameOwner, type DailyLanguage } from "./daily";
 import { vaultDir } from "./paths";
 import { getReviewItem, itemsForPeople, type ReviewItem } from "./review-store";
 import { ownerVerified } from "./schema";
 import { readSettings, type PrimeRadiantSettings } from "./settings";
-import { stateDbExists, withStateDb } from "./state-db";
+import { readClaimPages, stateDbExists, withStateDb } from "./state-db";
 import { readPage, type VaultPage } from "./vault";
 
 export interface ChatPerson {
@@ -101,11 +103,27 @@ const flat = (s: string) => quote(s.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/
 
 interface AskContext {
   settings: PrimeRadiantSettings;
-  /** Everyone a page's owner may name: the box owner first. */
+  /** The usernames a page's owner may name: the box owner's first. */
   people: readonly string[];
+  /** What the box owner is called, when the box was told (the `ui_user_name` preference). */
+  ownerName: string | null;
   /** The language this person's desktop is in. */
   own: DailyLanguage;
+  vault: string;
   read: (rel: string) => Promise<VaultPage | null>;
+}
+
+/** The username a page's owner is: a username first, then the box owner's own name; undefined for nobody here. */
+function personNamed(owner: string | null, { people, ownerName }: Pick<AskContext, "people" | "ownerName">): string | undefined {
+  if (people.length === 1) return people[0];
+  if (!owner) return undefined;
+  return people.find((name) => sameOwner(owner, name)) ?? (ownerName && sameOwner(owner, ownerName) ? people[0] : undefined);
+}
+
+/** The pages an item is about, the ones it names first; one that names its fact alone is about the page last known to hold it. */
+function pagesOf(item: ReviewItem, vault: string): string[] {
+  const named = [...item.pages, ...item.candidates.flatMap((c) => (c.page ? [c.page] : []))];
+  return named.length > 0 || !item.claimId ? named : [...readClaimPages(vault, [item.claimId]).values()];
 }
 
 /**
@@ -127,12 +145,12 @@ async function candidateAsked(item: ReviewItem, read: AskContext["read"]): Promi
 async function questionFor(item: ReviewItem, person: ChatPerson, ctx: AskContext): Promise<Asked | null> {
   const candidate = await candidateAsked(item, ctx.read);
   const chosen = candidate === null ? null : item.candidates[candidate];
-  for (const rel of new Set([...(chosen?.page ? [chosen.page] : []), ...item.pages, ...item.candidates.flatMap((c) => (c.page ? [c.page] : []))])) {
+  for (const rel of new Set([...(chosen?.page ? [chosen.page] : []), ...pagesOf(item, ctx.vault)])) {
     const page = await ctx.read(rel);
     if (!page?.parsed.ok || page.parsed.frontmatter.status === "deprecated") continue;
     const owner = pageOwner(page.parsed.frontmatter, ctx.settings.domains);
     // One person answers for an item: the first of its pages somebody here owns.
-    const whose = ctx.people.length === 1 ? ctx.people[0] : ctx.people.find((name) => !!owner && sameOwner(owner, name));
+    const whose = personNamed(owner, ctx);
     if (!whose) continue;
     if (whose !== person.username) return null;
     const set = owner ? ctx.settings.verification.languages.find((l) => sameOwner(l.owner, owner))?.language : undefined;
@@ -173,17 +191,17 @@ function askText(asked: Asked): string {
   ].join("\n");
 }
 
-async function followUpText(item: ReviewItem, read: AskContext["read"]): Promise<string> {
+async function followUpText(item: ReviewItem, { read, vault }: Pick<AskContext, "read" | "vault">): Promise<string> {
   return [
     "## The question you asked earlier in this conversation (from ClawBox, not from the person)",
     "",
     `You asked this person one yes/no question about the box's knowledge wiki (review item ${item.id}) and it is still open. Do not ask it again. Only if they answer it now:`,
-    ...howToAnswer({ item, candidate: await candidateAsked(item, read), page: item.pages[0] ?? "" }),
+    ...howToAnswer({ item, candidate: await candidateAsked(item, read), page: pagesOf(item, vault)[0] ?? "" }),
   ].join("\n");
 }
 
-async function languageOfPerson(person: ChatPerson): Promise<DailyLanguage> {
-  const lang = languageFor(person, await getAll());
+function languageOfPerson(person: ChatPerson, store: Record<string, unknown>): DailyLanguage {
+  const lang = languageFor(person, store);
   return isDailyLanguage(lang) ? lang : DEFAULT_DAILY_LANGUAGE;
 }
 
@@ -225,9 +243,17 @@ export async function personQuestion(
     const later = async (except?: string) => {
       if (!input.followUp) return null;
       const item = recent.filter((r) => r.chat === input.sessionKey && r.item_id !== except).map((r) => openStill(r.item_id)).find((i) => i !== null);
-      return item ? followUpText(item, read) : null;
+      return item ? followUpText(item, { read, vault }) : null;
     };
-    const ctx: AskContext = { settings, people: [ownerUsername(), ...(await listUsersStrict()).map((u) => u.username)], own: await languageOfPerson(person), read };
+    const store = await getAll();
+    const ctx: AskContext = {
+      settings,
+      people: [ownerUsername(), ...(await listUsersStrict()).map((u) => u.username)],
+      ownerName: personaOwnerName(store[`${PREFERENCE_KEY_PREFIX}ui_user_name`]),
+      own: languageOfPerson(person, store),
+      vault,
+      read,
+    };
 
     const today = askedOn(vault, person.username, day);
     if (today) {

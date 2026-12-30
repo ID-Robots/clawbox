@@ -39,6 +39,7 @@ import { stateDbPath, vaultDir } from "@/lib/prime-radiant/paths";
 import { setVaultReindexHook } from "@/lib/prime-radiant/reindex-hook";
 import { resolveReviewItem } from "@/lib/prime-radiant/review";
 import { addReviewItem, listReviewItems, type ReviewItem } from "@/lib/prime-radiant/review-store";
+import { insertRun } from "@/lib/prime-radiant/runs";
 import { defaultSettings, type PrimeRadiantSettings } from "@/lib/prime-radiant/settings";
 import { readRetiredLedger, recordRetired, withStateDb } from "@/lib/prime-radiant/state-db";
 import { ensureVault, readVaultSnapshot, vaultOperation } from "@/lib/prime-radiant/vault";
@@ -704,8 +705,12 @@ describe("nightly pass", () => {
     for (const item of waiting("lint")) await resolveReviewItem(item.id, { action: "dismiss" }, { by: "owner" });
     await expect(mergeHeldNight("dream/2026-05-20")).rejects.toMatchObject({ code: "not_merged" });
     await vaultOperation("delete: concepts/by-day.md", (tx) => tx.remove("concepts/by-day.md"));
+    // A night that merged earlier the same day had the same branch name.
+    const earlier = { merged: true, mergeCommit: "a".repeat(40), mergedPages: 7 };
+    insertRun(vaultDir(), { id: "run-00000000ea51", kind: "nightly", branch: "dream/2026-05-20", status: "merged", trigger: "schedule", startedAt: "2026-05-19T22:00:00.000Z", finishedAt: "2026-05-19T22:01:00.000Z", usdEstimate: 0, summary: earlier });
     const merged = await mergeHeldNight("dream/2026-05-20");
     expect(merged.changed).toContain("concepts/acme-pricing.md");
+    expect(listNightlyRuns().find((r) => r.id === "run-00000000ea51")!.summary).toEqual(earlier);
     expect(page(LONG)).toBe(long);
     expect(await branches()).toEqual(["main"]);
     expect(listNightlyRuns()[0]).toMatchObject({ status: "merged", summary: { mergedPages: merged.changed.filter((p) => p !== "index.md").length } });

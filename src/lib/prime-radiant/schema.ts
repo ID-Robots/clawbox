@@ -401,7 +401,12 @@ export function claimVerified(claim: Pick<Claim, "verified" | "status">): boolea
   return !!claim.verified || claim.status === "verified";
 }
 
-/** True when the page itself or any claim on it carries a human verification. */
+/** Whether a person verified the page, or any claim on it: what a person is shown as confirmed. The assistant's own stamp is not. */
+export function personVerified(fm: Pick<PageFrontmatter, "verified" | "claims">): boolean {
+  return personsStamp(fm.verified) || fm.claims.some((c) => ownerVerified(c));
+}
+
+/** True when the page itself or any claim on it is verified, by a person or by the assistant: what no pass rewrites. */
 export function hasVerification(fm: Pick<PageFrontmatter, "verified" | "claims">): boolean {
   if (fm.verified) return true;
   return fm.claims.some(claimVerified);

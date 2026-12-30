@@ -15,9 +15,9 @@
  * the whole key ({@link storedDedupeKey}) — it was cut there once, which let
  * two questions whose keys began alike pass for one. A key a caller used
  * before (`legacyKeys`) still finds the item waiting under it. With
- * `keepDismissed`, a question a person dismissed is not asked again while its
+ * `keepDismissed`, a question a person or the assistant dismissed is not asked again while its
  * candidates read as they did then (or while the caller's own test says it is
- * the same one); `dismissedAs` finds one dismissed under an older key. With
+ * the same one); `dismissedAs` finds one a person dismissed under an older key. With
  * `carry`, the item waiting is brought up to date.
  *
  * Reads never create the database (`stateDbExists` first).
@@ -29,6 +29,7 @@ import crypto from "crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { claimTextKey, isClaimId } from "./claims";
 import { safePagePath } from "./paths";
+import { ASSISTANT_VERIFIER } from "./schema";
 import { runInTransaction, stateDbExists, withStateDb } from "./state-db";
 
 /**
@@ -140,7 +141,7 @@ export interface NewReviewItem {
    * by its number means what its reader saw.
    */
   carry?: (line: ReviewEvidence) => boolean;
-  /** Answer, never re-raise, a question a person dismissed under the key while its candidates read the same — or while this says it is the same. */
+  /** Answer, never re-raise, a question a person or the assistant dismissed under the key while its candidates read the same — or while this says it is the same. */
   keepDismissed?: boolean | ((dismissed: ReviewItem) => boolean);
   /**
    * A person's dismissal of this question under some other, older key. It
@@ -302,27 +303,31 @@ function joinEvidence(fresh: readonly ReviewEvidence[], old: readonly ReviewEvid
 const candidateTexts = (list: readonly ReviewCandidate[]) => JSON.stringify(list.map((c) => claimTextKey(c.text)).sort());
 
 /**
- * Whether a person dismissed it: not a pass (`auto`), nor because a claim was
- * retired or removed — the claims of such a question are gone, a new one is new.
+ * Whether it was dismissed by a person or the assistant: not by a pass
+ * (`auto`), nor because a claim was retired or removed — the claims of such a
+ * question are gone, a new one is new.
  */
-function personDismissed({ resolution: r }: ReviewItem): boolean {
+function wasDismissed({ resolution: r }: ReviewItem): boolean {
   return !!r && r.action === "dismiss" && r.by !== "auto" && !r.retired?.length && !r.removed?.length;
 }
+
+/** Whether a PERSON dismissed it: the assistant's own answer is no person's. */
+const personDismissed = (item: ReviewItem): boolean => wasDismissed(item) && item.resolution?.by !== ASSISTANT_VERIFIER;
 
 /** Settled by the night with proof (auto-settle.ts): while its two texts read the same it is no new question either. */
 const systemSettled = ({ resolution: r }: ReviewItem): boolean => r?.by === "auto" && !!r.settled;
 
-/** A person's dismissal of the same question (`same`; by default one with the same candidate texts), or the night's own settling of it. */
+/** A dismissal of the same question (`same`; by default one with the same candidate texts), or the night's own settling of it. */
 function findDismissed(db: DatabaseSync, keys: readonly string[], same: (dismissed: ReviewItem) => boolean): ReviewItem | null {
   const stmt = db.prepare(`SELECT ${COLUMNS} FROM review_items WHERE dedupe_key = ? AND status = 'resolved' ORDER BY resolved_at DESC`);
   for (const key of keys) {
-    const found = (stmt.all(key) as unknown as Row[]).map(fromRow).find((item) => (personDismissed(item) || systemSettled(item)) && same(item));
+    const found = (stmt.all(key) as unknown as Row[]).map(fromRow).find((item) => (wasDismissed(item) || systemSettled(item)) && same(item));
     if (found) return found;
   }
   return null;
 }
 
-/** {@link NewReviewItem.dismissedAs}: the newest such dismissal, unless the key has an item of its own already. */
+/** {@link NewReviewItem.dismissedAs}: the newest such dismissal by a person, unless the key has an item of its own already. */
 function findDismissedAs(db: DatabaseSync, key: string, kind: ReviewKind, same: (dismissed: ReviewItem) => boolean): ReviewItem | null {
   if (db.prepare("SELECT 1 FROM review_items WHERE dedupe_key = ? LIMIT 1").get(key)) return null;
   const rows = db.prepare(`SELECT ${COLUMNS} FROM review_items WHERE kind = ? AND status = 'resolved' ORDER BY resolved_at DESC, id`).all(kind) as unknown as Row[];

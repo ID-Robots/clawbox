@@ -1568,7 +1568,7 @@ which wins nothing). For a review item that own answer is a tool of its own,
 `prime_radiant_review_answer`: only for the items the night put to the assistant
 (`put_to_you` in `prime_radiant_review_list`, whose `ids` reads just those), with
 a reason and the source that proves it, or `cannot` with a reason, which leaves
-the item for a person. The route enforces it (409 `not_sent`, 409
+the item for a person for good. The route enforces it (409 `not_sent`, 409
 `person_verified` for an item with a side a person verified, 400 without a
 reason or a source). Undo is the owner's: the bearer may revert only a commit
 whose author is the assistant (403 `owner_only` otherwise).
@@ -1580,8 +1580,8 @@ document drop (`ingest/upload` — the assistant names files by path,
 bearer may run `connect` only), and the settings' cost rates — what the
 nightly dollar caps (summaries, golden check) are measured in (a rate of 0 and
 a cap never trips). So is
-`verification.outbound`, whether people may be asked in the chat: off by
-default, at most one question a day for a person, inside a chat they already
+`verification.outbound`, whether people may be asked in the chat (the box
+owner's session alone, no other user's): off by default, at most one question a day for a person, inside a chat they already
 have — ClawBox puts it into a turn they started, no tool sends one.
 `prime_radiant_daily_questions` says which way it is set.
 

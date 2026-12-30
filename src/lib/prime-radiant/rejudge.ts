@@ -91,6 +91,8 @@ export interface VerifiedIndex {
   texts: ReadonlyMap<string, ReadonlySet<string>>;
   /** Pages a person verified as a whole. */
   pages: ReadonlySet<string>;
+  /** Per claim id, verified or not, every page that holds it: what an item that names the claim alone is about. */
+  heldOn: ReadonlyMap<string, readonly string[]>;
 }
 
 /** The owner-verified claims (and pages) of a snapshot. Pure. */
@@ -99,11 +101,13 @@ export function verifiedIndex(snapshot: Pick<VaultSnapshot, "pages">): VerifiedI
   const claimPages = new Map<string, Set<string>>();
   const texts = new Map<string, Set<string>>();
   const pages = new Set<string>();
+  const heldOn = new Map<string, string[]>();
   for (const p of snapshot.pages) {
     if (!p.parsed.ok) continue;
     const fm = p.parsed.frontmatter;
     if (fm.verified && ownerVerified({ verified: null, status: "proposed" }, fm)) pages.add(p.path);
     for (const c of fm.claims) {
+      heldOn.set(c.id, [...(heldOn.get(c.id) ?? []), p.path]);
       if (!ownerVerified(c)) continue;
       claims.add(c.id);
       claimPages.set(c.id, (claimPages.get(c.id) ?? new Set<string>()).add(p.path));
@@ -113,7 +117,7 @@ export function verifiedIndex(snapshot: Pick<VaultSnapshot, "pages">): VerifiedI
       texts.set(p.path, onPage);
     }
   }
-  return { claims, claimPages, texts, pages };
+  return { claims, claimPages, texts, pages, heldOn };
 }
 
 /**

@@ -7,8 +7,8 @@
  * exclude list, parallelism and nightly folders; cost-rate overrides; the
  * nightly schedule; the contradiction pass; the search index's size limit;
  * domains and their owners; the golden questions' nightly check; the daily
- * questions — how many an owner gets, each owner's language, and whether the
- * assistant may send them; which model answers — `model.provider` `auto`
+ * questions — how many an owner gets, each owner's language, and whether a
+ * page's owner may be asked one in chat; which model answers — `model.provider` `auto`
  * until the owner picks `anthropic` and one of `limits.claudeModels`), the
  * defaults and the cost rates they price with, and `anthropic.keySaved`
  * (whether an API key is among the coding agent's Anthropic accounts, never
@@ -25,8 +25,10 @@
  * The owner (cookie AND same origin), or the assistant through the MCP bearer
  * — whose tool asks for the owner's word first — except the cost rates, which
  * decide what the nightly spending caps measure, and `verification.outbound`, whether a page's owner may be asked in chat at
- * all (403 `owner_only` for the bearer). Never another site.
+ * all (403 `owner_only` for the bearer; the chat switch is the box owner's
+ * alone, so for any other ClawBox user too). Never another site.
  */
+import { hasOwnerSession } from "@/lib/owner-session";
 import { requireSession } from "@/lib/route-auth";
 import { resolveFolderInsideBrowseRoot } from "@/lib/browse-folder";
 import { DAILY_LANGUAGES, MAX_DAILY_PER_OWNER, MIN_DAILY_PER_OWNER } from "@/lib/prime-radiant/daily";
@@ -144,8 +146,8 @@ export async function PUT(req: Request) {
   if (!gate.writer.person && patch.costRates !== undefined) {
     return fail("owner_only", "Only the owner can change the cost rates: they are what the spending caps measure.", 403);
   }
-  // Whether people are asked in chat is the owner's to say, never the assistant's own.
-  if (!gate.writer.person && (patch.verification === null || (patch.verification && patch.verification.outbound !== undefined))) {
+  // Whether people are asked in chat is the box owner's to say: not the assistant's, and not another user's.
+  if ((patch.verification === null || (patch.verification && patch.verification.outbound !== undefined)) && !(await hasOwnerSession(req))) {
     return fail("owner_only", "Only the owner can let people be asked in chat.", 403);
   }
   const folders = patch.ingest?.folders;
