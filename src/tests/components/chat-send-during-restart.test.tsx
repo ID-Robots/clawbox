@@ -38,6 +38,8 @@ let history: Record<string, Row[]> = {};
 const running = new Set<unknown>();
 const sent: Array<{ method: string; params: Record<string, unknown> }> = [];
 const sockets: FakeGatewayWs[] = [];
+/** While it is a list, a new socket waits in it for its handshake: the chat stays away. */
+let handshakes: Array<() => void> | null = null;
 const live = () => sockets[sockets.length - 1];
 
 class FakeGatewayWs {
@@ -52,9 +54,8 @@ class FakeGatewayWs {
 
   constructor(public url: string) {
     sockets.push(this);
-    setTimeout(() => {
-      this.emit({ type: "event", event: "connect.challenge", payload: { nonce: "n" } });
-    }, 0);
+    const greet = () => { setTimeout(() => this.emit({ type: "event", event: "connect.challenge", payload: { nonce: "n" } }), 0); };
+    if (handshakes) handshakes.push(greet); else greet();
   }
 
   send(raw: string) {
@@ -131,6 +132,7 @@ beforeEach(() => {
   sockets.length = 0;
   sent.length = 0;
   running.clear();
+  handshakes = null;
   onSend = ["take"];
   history = { [MAIN]: [assistant(GREETING, 1_000)] };
   resetHarnessCache();
@@ -361,11 +363,16 @@ describe.each(SURFACES)("a message sent while OpenClaw goes down for a restart, 
     await connected();
     onSend = [DRAINING, "take"];
     if (refused) await say("Water the plants");
+    const held: Array<() => void> = handshakes = [];
     restart();
     if (!refused) await say("Water the plants");
-    const before = sends().length;
+    await waitFor(() => expect(held).toHaveLength(1));
+    const before = refused ? 1 : 0;
+    expect(sends()).toHaveLength(before);
     fireEvent.click(stop());
     await waitFor(() => expect(working()).toBeNull());
+    handshakes = null;
+    held.forEach((greet) => greet());
     await hellos(2);
     await wait(400);
     expect(sends()).toHaveLength(before);
