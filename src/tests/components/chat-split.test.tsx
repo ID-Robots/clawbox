@@ -1553,6 +1553,37 @@ describe("two chats in the docked panel", () => {
       await waitFor(() => expect(sentTo("chat.abort", LISBON)).toHaveLength(1));
     });
 
+    it.each(["the split", "its window"])("an answer that came back running from %s and ended while the line was down is not waited for", async (from) => {
+      const split = from === "the split";
+      if (split) putSplit(LISBON, "below");
+      const view = render(desk(split ? { window: false } : { windowed: [LISBON], onBackToMain: vi.fn() }));
+      await ready();
+      fireEvent.change(composer(windowRoot()), { target: { value: "long question" } });
+      fireEvent.keyDown(composer(windowRoot()), { key: "Enter" });
+      await waitFor(() => expect(within(windowRoot()).getByTestId("chat-stop")).toBeTruthy());
+      await settle();
+      if (split) {
+        fireEvent.click(within(windowRoot()).getByTestId("chat-popup-close"));
+        fireEvent.click(tabEl(LISBON));
+      } else {
+        fireEvent.click(within(windowRoot()).getByTestId("chat-window-back"));
+        view.rerender(desk({ window: false, windowed: [], openTab: { key: LISBON, seq: 1 } }));
+      }
+      await waitFor(() => expect(within(mainRoot()).getByTestId("chat-stop")).toBeTruthy());
+
+      down = true;
+      await act(async () => { for (const ws of [...sockets]) ws.onclose?.(); });
+      histories[LISBON] = [...histories[LISBON], { role: "user", content: [{ type: "text", text: "long question" }], timestamp: 800 }, assistantMessage("the long answer", 900)];
+      running[LISBON] = false;
+      down = false;
+      await within(mainRoot()).findByText("the long answer", {}, { timeout: 15_000 });
+      await waitFor(() => expect(within(mainRoot()).queryByTestId("chat-stop")).toBeNull());
+      // The next message goes out: it does not wait behind an answer that is there.
+      fireEvent.change(composer(mainRoot()), { target: { value: "next question" } });
+      fireEvent.keyDown(composer(mainRoot()), { key: "Enter" });
+      await waitFor(() => expect(sentTo("chat.send", LISBON).map((f) => params(f).message)).toEqual(["long question", "next question"]));
+    });
+
     it("a message the main chat holds for the connection goes to its own conversation, not to the tab handed back meanwhile", async () => {
       const view = render(desk({ windowed: [LISBON], onBackToMain: vi.fn() }));
       await ready();

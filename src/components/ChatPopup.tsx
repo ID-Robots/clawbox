@@ -5401,8 +5401,11 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
   // (`attachTurn`) finds it by itself, and a mark would keep it from doing so.
   const adoptRun = useCallback((key: string) => {
     // A message still to be sent goes out when the tab is opened: its dot says so.
-    if (composerHandoffs.get(key)?.queuedSends.length) setUnreadKeys(prev => new Set(prev).add(key))
-    if (adapter.attachLiveTurn || !composerHandoffs.get(key)?.turn) return
+    const away = composerHandoffs.get(key)
+    if (away?.queuedSends.length) setUnreadKeys(prev => new Set(prev).add(key))
+    if (adapter.attachLiveTurn || !away?.turn) return
+    // The gateway took it there: a drop here is settled as for a run of this chat's own.
+    if (away.runId) ackedRunsRef.current.add(away.runId)
     busyKeysRef.current.add(key)
     setBusyKeys(new Set(busyKeysRef.current))
   }, [adapter])
