@@ -5,6 +5,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testEnv } from "@/tests/helpers/env";
+
+// Starts a real process (bash / python3): see test-timeout-hygiene.test.ts.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 import plugin from "../../../scripts/openclaw-plugins/clawbox-reply-suggestions/index.mjs";
 import manifest from "../../../scripts/openclaw-plugins/clawbox-reply-suggestions/openclaw.plugin.json";
 import { SUGGESTION_INSTRUCTIONS } from "@/lib/reply-suggestions";
@@ -154,5 +157,5 @@ describe("clawbox-reply-suggestions", () => {
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
-  }, 30_000);
+  });
 });
