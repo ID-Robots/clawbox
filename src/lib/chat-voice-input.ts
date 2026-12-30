@@ -227,6 +227,8 @@ const SPEECH_OVER_NOISE = 2.5;
 const MIN_LOUD_RUN = 3;
 /** Speech goes on while the level stays over this much of its usual level: a hum that is left when it ends is softer. */
 const GOES_ON_OVER_USUAL = 0.6;
+/** And over this (about -28 dBFS) in any case: a loud first word does not make the quieter talk after it a hum. */
+const GOES_ON_OVER = 0.04;
 /** The readings of speech it takes to know its usual level (0.75 s), and the most it is judged from (10 s). */
 const USUAL_MIN_READINGS = 15;
 const USUAL_MAX_READINGS = 200;
@@ -266,7 +268,7 @@ export function createSpeechWatch(): (level: number, at: number) => SpeechVerdic
     readings = readings.filter((r) => at - r.at <= LEVEL_WINDOW_MS);
     // Judged over the whole window each time, so a first word spoken before
     // there was any quiet to compare it with still counts once it has ended.
-    const goesOnOver = heard >= USUAL_MIN_READINGS ? usual * GOES_ON_OVER_USUAL : Infinity;
+    const goesOnOver = heard >= USUAL_MIN_READINGS ? Math.min(usual * GOES_ON_OVER_USUAL, GOES_ON_OVER) : Infinity;
     let run = 0;
     let before = Infinity;
     readings.forEach((reading, i) => {
