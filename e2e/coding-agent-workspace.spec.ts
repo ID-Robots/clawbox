@@ -108,7 +108,9 @@ test("a project's page carries its conversation and overview, its files read-onl
   const win = page.getByTestId("chrome-window-coding");
   await expect(win).toBeVisible();
 
-  // The projects are the first page: a lean row, no folder path on it.
+  // The app opens on what is running now, the projects one tab away: a lean row, no folder path on it.
+  await expect(win.getByTestId("coding-tab-now")).toHaveAttribute("aria-selected", "true");
+  await win.getByTestId("coding-tab-projects").click();
   const row = win.getByTestId("coding-agent-project-site");
   await expect(row).toContainText("My Site");
   await expect(row).not.toContainText(PROJECT.directory);

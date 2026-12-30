@@ -10,7 +10,7 @@ import { timeAgo } from "../clawkeep-ui";
 import CodingProjectWorkspace from "../CodingProjectWorkspace";
 import { isTeamActive } from "../CodingTeamPage";
 import { Button, ButtonLink, Buttons, Icon, Row, Section, Status, tabPanel, Tabs, Tag } from "../kit";
-import { groupWork, itemOfDecision, workOf, type Work } from "./groups";
+import { asksOf, groupWork, workOf, type Work } from "./groups";
 import { runBelongsTo, type Project } from "./model";
 import Overview, { Questions } from "./Overview";
 import { ProjectMark, TeamStatus, type App } from "./parts";
@@ -49,7 +49,7 @@ export default function ProjectPage({ app, project, work, opened, back, narrow }
   const opens = project.onDesktop || Boolean(project.app?.port), waits = groups.waiting.length;
   const front = !narrow || p.beside || opened !== null;
   // What is asked about the thing that is open is answered there, and is not on the overview behind it.
-  const asks = opened ? here.decisions.filter((d) => d.runId === opened.id || itemOfDecision(d, work)?.id === opened.id) : [];
+  const asks = opened ? asksOf(opened.id, work) : [];
   // Not read before somebody asks for it, and kept from then on.
   const [contextSeen, setContextSeen] = useState(p.tab === "context");
   if (p.tab === "context" && !contextSeen) setContextSeen(true);

@@ -9,7 +9,8 @@
  * The device is a stub with invented records; the sentences are the real ones.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { act, fireEvent, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { renderOnProjects as render } from "@/tests/helpers/coding-app";
 import { Profiler } from "react";
 import { translations } from "@/lib/translations";
 import CodingAgentApp from "@/components/CodingAgentApp";

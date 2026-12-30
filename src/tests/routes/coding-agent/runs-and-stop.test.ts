@@ -108,6 +108,14 @@ describe("GET runs", () => {
     expect(runChainOpen).toHaveBeenCalledWith(RUN.id);
   });
 
+  it("says so in the list as well, of such a run alone (TASK-4111)", async () => {
+    listRuns.mockReturnValue([RUN, { ...RUN, id: "run-0ther000" }]);
+    runChainOpen.mockReturnValueOnce(true);
+    const { runs } = await (await GET(new Request("http://localhost/setup-api/coding-agent/runs?slim=1"))).json();
+    expect(runs[0].chainOpen).toBe(true);
+    expect(runs[1]).not.toHaveProperty("chainOpen");
+  });
+
   it("blocks on wait, clamped to the ceiling", async () => {
     await GET(new Request("http://localhost/setup-api/coding-agent/runs?id=run-k3x9q2ab&wait=9999"));
     expect(waitForRun).toHaveBeenCalledWith("run-k3x9q2ab", MAX_WAIT_MS);

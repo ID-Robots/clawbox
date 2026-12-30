@@ -255,8 +255,8 @@ export function useCoding() {
   const anyStarting = starts.some((x) => x.failedAt === null)
     || runs.some((r) => runRecordStartStep(r) !== null)
     || teams.some((x) => { const step = teamStartStep(x); return step === "planner_starting" || step === "worker_starting"; });
-  // A run in its finish steps too: its record turns `completed` within minutes.
-  const anyRunning = anyStarting || runs.some((r) => isLive(r.status) || r.status === "finishing" || isPrPending(r.pr)) || teams.some((x) => isTeamActive(x.status));
+  // A run in its finish steps too: its record turns `completed` within minutes. And one whose checker has yet to start.
+  const anyRunning = anyStarting || runs.some((r) => isLive(r.status) || r.status === "finishing" || r.chainOpen || isPrPending(r.pr)) || teams.some((x) => isTeamActive(x.status));
   // Only a LIVE run moves a progress bar or occupies the harness; a PR waiting
   // on Actions does neither, so the clock and the harness gate read this one —
   // a CI wait can last many minutes, and a re-render a second for nothing is
@@ -373,7 +373,7 @@ export function useCoding() {
 
   return {
     status, runs, starts, teams, loading, busy, setBusy, unread, github, projects, setProjects, projectsDir,
-    decisions, setDecisions, decisionNames, decisionsRead, canAnswer, answerRefused, readDecisions, load, loadGithub, now, claudeInstalling,
+    decisions, setDecisions, decisionNames, decisionsRead, canAnswer, answerRefused, readDecisions, load, loadGithub, now, claudeInstalling, anyRunning,
   };
 }
 export type Coding = ReturnType<typeof useCoding>;
