@@ -667,7 +667,7 @@ export const sv: Record<string, string> = {
   "primeRadiant.review.done.reopen": "Öppen igen. Från och med nu avgör du den.",
   "primeRadiant.review.bothHold": "Ingen motsägelse: båda kan stämma. Boxen stängde frågan själv och ändrade ingen sida.",
   "primeRadiant.review.reopen": "Öppna den igen",
-  "primeRadiant.error.reworded": "Ett av de här svaren har ändrats på sin sida efter att frågan kom upp. Läs sidorna och skriv det rätta svaret själv.",
+  "primeRadiant.error.reworded": "Ett av de här svaren är annorlunda på sin sida: det har ändrats efter att frågan kom upp, eller så visas inte hela här. Läs sidorna och skriv det rätta svaret själv.",
   "primeRadiant.lint.about": "Boxen läser sina egna sidor igen och säger vad som saknas eller är för långt.",
   "primeRadiant.lint.checkedN": "Kontrollerade sidor: {n}",
   "primeRadiant.lint.open": "Sidor att titta på: {n}",

@@ -4323,7 +4323,7 @@ const table: Record<string, string> = {
   "primeRadiant.error.openItems": "Handel eerst de items van deze nacht af.",
   "primeRadiant.error.ownerOnly": "Alleen de eigenaar van de box kan dit doen, vanuit een aangemelde browser.",
   "primeRadiant.error.previewFailed": "Deze mappen konden niet worden geteld.",
-  "primeRadiant.error.reworded": "Een van deze antwoorden is op zijn pagina gewijzigd nadat de vraag opkwam. Lees de pagina's en schrijf zelf het juiste antwoord.",
+  "primeRadiant.error.reworded": "Een van deze antwoorden is anders op zijn pagina: het is gewijzigd nadat de vraag opkwam, of het is hier niet helemaal te zien. Lees de pagina's en schrijf zelf het juiste antwoord.",
   "primeRadiant.error.searchFailed": "Er kan nu niet in de wiki worden gezocht.",
   "primeRadiant.error.tooLarge": "Dat document is groter dan 9 MB. Voeg het in plaats daarvan toe via de map.",
   "primeRadiant.error.tooMany": "De wiki bevat hoogstens 500 gouden vragen. Verwijder er eerst een.",

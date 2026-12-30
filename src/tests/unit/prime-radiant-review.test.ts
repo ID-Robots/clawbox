@@ -6,11 +6,11 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { collectClaims } from "@/lib/prime-radiant/contradictions";
 import { git, headCommit, logForPath, showFileAt } from "@/lib/prime-radiant/git";
 import { gateIgnores, judgeTouch, verifiedTouches } from "@/lib/prime-radiant/gate";
 import { HistoryError, pageHistory, revertCommit, safeCommitId, vaultDiff } from "@/lib/prime-radiant/history";
 import { stateDbPath, vaultDir } from "@/lib/prime-radiant/paths";
-import { redactText } from "@/lib/prime-radiant/redact";
 import { setVaultReindexHook } from "@/lib/prime-radiant/reindex-hook";
 import { readResolveAction, resolveReviewItem, createReviewItem, ReviewError } from "@/lib/prime-radiant/review";
 import {
@@ -24,7 +24,7 @@ import {
 } from "@/lib/prime-radiant/review-store";
 import { readRetiredLedger } from "@/lib/prime-radiant/state-db";
 import { cleanVerifiedText, verifyClaim, VerifyError } from "@/lib/prime-radiant/verify";
-import { ensureVault, readPage, vaultOperation, VaultLintBlockedError } from "@/lib/prime-radiant/vault";
+import { ensureVault, readPage, readVaultSnapshot, vaultOperation, VaultLintBlockedError } from "@/lib/prime-radiant/vault";
 import { claim, pageText } from "../helpers/prime-radiant-fixtures";
 
 /** A synthetic token shape, built so no literal credential sits in the file. */
@@ -400,7 +400,38 @@ describe("resolving review items", () => {
     expect(getReviewItem(vault, item.id)?.status).toBe("open");
   });
 
-  it("pick: settles as ever when nothing was reworded: new spaces, an address the item has not, a side that is gone, an answer no page had", async () => {
+  /** The price against what another page says, raised as the night raises it: from what it reads of the claims (contradictions.ts). */
+  const NOTE = "acme-sales/widget-catalogue/orders";
+  const noteSays = (text: string) => seed({ "concepts/pricing.md": pageText({ claims: [PRICE_A] }), "concepts/shipping.md": pageText({ title: "Catalogue", claims: [claim(NOTE, text)] }) });
+  const raisedOn = async (text: string) => {
+    await noteSays(text);
+    const read = collectClaims(await readVaultSnapshot(vault));
+    const candidates = [PRICE_A.id, NOTE].map((id) => read.find((c) => c.id === id)!).map((c) => ({ text: c.text, page: c.page, claimId: c.id, evidence: [] }));
+    return addReviewItem(vault, { kind: "contradiction", claimId: PRICE_A.id, pages: candidates.map((c) => c.page), candidates }).item;
+  };
+  const MAIL = "Orders go to help@example.com.";
+  /** As long as the night reads a claim: the item has all of it, and nothing of what is written after it. */
+  const LONG = `${"The price list names the colour, the size and the cost of a widget. ".repeat(8).slice(0, 499)}.`;
+
+  it.each([
+    ["its address was changed, which the item has masked", MAIL, "Orders go to orders@example.com.", "reworded"],
+    ["words were added after the last one the item can hold", LONG, `${LONG} This price excludes VAT.`, "invalid"],
+    ["it did not change, but the item has its address masked", MAIL, MAIL, "reworded"],
+    ["it did not change, but the item has it cut", `${LONG} This price excludes VAT.`, `${LONG} This price excludes VAT.`, "invalid"],
+  ])("pick: refused, and nothing written, when the item does not have a side as its page has it: %s", async (_which, was, now, itself) => {
+    const item = await raisedOn(was);
+    if (now !== was) await noteSays(now);
+    const before = await facts();
+    expect(before.pages[1]).toContain(now.slice(-20));
+    // The other answer would retire it; its own would write the masked words over the real ones (one that long is no answer at all).
+    await expect(resolveReviewItem(item.id, { action: "pick", candidate: 0 }, { by: "owner" })).rejects.toMatchObject({ code: "reworded", message: expect.stringMatching(/in other words since.*masked or cut short/) });
+    await expect(resolveReviewItem(item.id, { action: "pick", candidate: 1 }, { by: "owner" })).rejects.toMatchObject({ code: itself });
+    expect(await facts()).toEqual(before);
+    expect(before.retired).toEqual([]);
+    expect(getReviewItem(vault, item.id)?.status).toBe("open");
+  });
+
+  it("pick: settles as ever when nothing was reworded: new spaces, a text the item just holds whole, a side that is gone, an answer no page had", async () => {
     const said = { page: "concepts/pricing.md", claimId: PRICE_A.id };
     const shipping = (text: string) => ({ "concepts/shipping.md": pageText({ title: "Catalogue", claims: [{ ...PRICE_B, text }] }) });
     const settles = async (id: string, candidate: number, text: string) => {
@@ -423,17 +454,8 @@ describe("resolving review items", () => {
     const raised = addReviewItem(vault, { kind: "contradiction", claimId: PRICE_A.id, candidates: [{ text: "A blue widget costs 15 EUR.", page: null, evidence: [] }, { text: "A blue widget costs 16 EUR.", page: null, evidence: [] }] }).item;
     await settles(raised.id, 1, "A blue widget costs 16 EUR.");
 
-    const mail = "acme-sales/widget-catalogue/orders";
-    await seed({ "concepts/shipping.md": pageText({ title: "Catalogue", claims: [claim(mail, "Orders go to help@example.com.")] }) });
-    const cut = redactText("Orders go to help@example.com.").text;
-    expect(cut).not.toContain("help@");
-    const redacted = addReviewItem(vault, {
-      kind: "contradiction",
-      claimId: PRICE_A.id,
-      candidates: [{ text: "A blue widget costs 16 EUR.", ...said, evidence: [] }, { text: cut, page: "concepts/shipping.md", claimId: mail, evidence: [] }],
-    }).item;
-    await settles(redacted.id, 0, "A blue widget costs 16 EUR.");
-    expect(readRetiredLedger(vault)).toEqual([PRICE_B.id, mail].sort());
+    await settles((await raisedOn(LONG)).id, 0, PRICE_A.text);
+    expect(readRetiredLedger(vault)).toEqual([PRICE_B.id, NOTE].sort());
   });
 
   it("new: the owner's text wins and every candidate id is retired", async () => {

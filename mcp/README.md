@@ -1574,8 +1574,9 @@ which wins nothing). For a review item that own answer is a tool of its own,
 a reason and the source that proves it, or `cannot` with a reason, which leaves
 the item for a person for good. The route enforces it (409 `not_sent`, 409
 `person_verified` for an item with a side a person verified, 409 `reworded` for a
-pick when one of the item's answers reads otherwise on its page by now, 400
-without a reason or a source). Undo is the owner's: the bearer may revert only a commit
+pick when one of the item's answers does not read on its page as the item has it
+(put in other words since, or masked or cut in the item), 400 without a reason or
+a source). Undo is the owner's: the bearer may revert only a commit
 whose author is the assistant (403 `owner_only` otherwise).
 
 **Stays the owner's, no tool:** `POST init` (it writes openclaw.json), the

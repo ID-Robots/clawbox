@@ -227,7 +227,7 @@ describe("review", () => {
     expect(refused.status).toBe(409);
     // The app has its own words for it, in the person's language.
     expect(await refused.json()).toMatchObject({ code: "reworded", error: expect.stringMatching(/verify/) });
-    expect(translations.en["primeRadiant.error.reworded"]).toMatch(/changed on its page.*write the right answer yourself/);
+    expect(translations.en["primeRadiant.error.reworded"]).toMatch(/changed after this question came up, or not all of it is shown here.*write the right answer yourself/);
     await says(B.text);
 
     const res = await resolvePOST(req("POST", "/x", { action: "pick", candidate: 0 }), idCtx(item.id));

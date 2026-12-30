@@ -4323,7 +4323,7 @@ const table: Record<string, string> = {
   "primeRadiant.error.openItems": "Resuelve primero los elementos de revisión de esta noche.",
   "primeRadiant.error.ownerOnly": "Solo la persona propietaria de la caja puede hacerlo, desde un navegador con la sesión iniciada.",
   "primeRadiant.error.previewFailed": "No se pudieron contar estas carpetas.",
-  "primeRadiant.error.reworded": "Una de estas respuestas cambió en su página después de surgir la pregunta. Lee las páginas y escribe tú la respuesta correcta.",
+  "primeRadiant.error.reworded": "Una de estas respuestas es distinta en su página: cambió después de surgir la pregunta, o aquí no se muestra entera. Lee las páginas y escribe tú la respuesta correcta.",
   "primeRadiant.error.searchFailed": "Ahora mismo no se puede buscar en el wiki.",
   "primeRadiant.error.tooLarge": "Ese documento ocupa más de 9 MB. Añádelo desde su carpeta.",
   "primeRadiant.error.tooMany": "La wiki admite como máximo 500 preguntas clave. Elimina una primero.",
