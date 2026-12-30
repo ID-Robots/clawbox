@@ -36,21 +36,18 @@ interface CallOfWords {
   endsInSilence(): boolean;
 }
 
-/** No sound for this long is no breath between two words: nothing is lit. */
-const SILENT_MS = 100;
 /**
- * The browser's meter does not stop with the voice: it holds the loudest tenth
- * of a second and falls to a quarter of it every 100 ms. An eighth of what was
- * heard this short a while ago is silence already, long before it reads as such.
+ * No sound for this long: nothing is lit. Short, because the browser's meter
+ * reads on for about a third of a second after a voice that stopped, and so
+ * bridges the breath between two words by itself.
  */
-const FADED = 1 / 8;
-const LOUDEST_OF_MS = 250;
+const SILENT_MS = 100;
 /** And this long is the end of a sentence nobody declares over. */
 const OVER_MS = 1_000;
 /** The same where no sound was measured at all: the words may be ahead of it. */
 const NEVER_HEARD_MS = 3_000;
-/** How far the two clocks may be out: a piece this close to where the voice stopped was still said. */
-const CLOCK_SLACK_MS = 400;
+/** How far the two clocks may be out: a piece this close to where the meter went silent was still said. */
+const CLOCK_SLACK_MS = 100;
 
 export type LiveWords = ReturnType<typeof createLiveWords>;
 
@@ -73,7 +70,6 @@ export function createLiveWords() {
   /** When the voice had begun that was still heard as the row before ended. */
   let voiceBefore: number | null = null;
   let soundAt = 0;
-  let levels: { at: number; level: number }[] = [];
 
   const open = () => (rows.at(-1)?.endedAt === null ? rows.at(-1)! : null);
   const publish = (next: readonly SpokenRow[], isListed: boolean) => {
@@ -101,9 +97,7 @@ export function createLiveWords() {
     const row = open();
     if (!row || !call) return;
     const now = Date.now();
-    const level = call.level();
-    levels = [...levels.filter(({ at }) => now - at <= LOUDEST_OF_MS), { at: now, level }];
-    if (level > Math.max(LIVE_SPEAKING_LEVEL, ...levels.map((one) => one.level * FADED))) soundAt = now;
+    if (call.level() > LIVE_SPEAKING_LEVEL) soundAt = now;
     if (voiceSince !== null && !placed) {
       placed = true;
       const first = pieces[0].startMs;
