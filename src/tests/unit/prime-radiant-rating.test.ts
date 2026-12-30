@@ -178,8 +178,21 @@ describe("secondedClaims", () => {
     expect(seconded({}, { text: RENT.replace("EUR", "eur"), quote: SAYS })).toBe("ab");
   });
 
+  it("never counts a day the quote does not give in full, whichever page the lesser quote is on", () => {
+    const from = (words: string, fields: Partial<Claim>): Page => ({ quote: `${SAYS} ${words}`, fact: { evidence: [quote("docs/survey.pdf", `${SAYS} ${words}`)], ...fields } });
+    const onPermit = (p: Page): Page => ({ ...p, fact: { ...p.fact, evidence: [quote("mail/permit.txt", p.quote!)] } });
+    const day: Array<[fields: Partial<Claim>, full: string, less: string[]]> = [
+      [{ valid_from: "2026-01-01" }, "since 1 January 2026", ["since 2026", "since January 2026", "from 2026"]],
+      [{ as_of: "2026-05-01" }, "as of 1 May 2026", ["as of May 2026", "as of 2026"]],
+      [{ valid_from: "2026-05-01", valid_until: "2026-05-01" }, "as of 2026-05-01", ["as of May 2026"]],
+    ];
+    expect(day.map(([f, full]) => seconded(from(full, f), onPermit(from(full, f))))).toEqual(["ab", "ab", "ab"]);
+    expect(day.flatMap(([f, full, less]) => less.filter((x) => seconded(from(x, f), onPermit(from(full, f))) !== "" || seconded(from(full, f), onPermit(from(x, f))) !== ""))).toEqual([]);
+  });
+
   it("never counts a figure that reads two ways, but an amount of money does not", () => {
-    expect(["1.200 kg", "1,200 kg", "1.200", "12,500 GB"].map((x) => seconded(disk(x), disk(x)))).toEqual(["", "", "", ""]);
+    // The last holds a sign only its own font can show.
+    expect(["1.200 kg", "1,200 kg", "1.200", "12,500 GB", "20 \uf0b0"].map((x) => seconded(disk(x), disk(x)))).toEqual(["", "", "", "", ""]);
     expect(["1.250,5 kg", "0.125 mm", "1,200 EUR", "1,200,000 GB"].map((x) => seconded(disk(x), disk(x)))).toEqual(["ab", "ab", "ab", "ab"]);
   });
 

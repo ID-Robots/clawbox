@@ -35,7 +35,7 @@ const WHO_NOTE = /^(?:added|edited|stated) by /i;
 const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 
 /** The documents a claim names, by path and by id, each once. */
-function namedSources(claim: Pick<Claim, "evidence">): string[] {
+export function namedSources(claim: Pick<Claim, "evidence">): string[] {
   return [...new Set(claim.evidence.filter((e) => e.kind === "source").flatMap((e) => [text(e.path), text(e.sourceId)]).filter((p) => p !== ""))];
 }
 
@@ -113,6 +113,9 @@ function ownWords(label: string): string[] {
 export function sameSource(a: string, b: string): boolean {
   return a === b || alike(ownWords(a), ownWords(b));
 }
+
+/** Whether two page titles may be one document's: they differ in numbers, days and copy or version words alone, "Rent register 2023" and "Rent register 2025" too. */
+export const sameTitle = (a: string, b: string) => ownWords(a).join("") === ownWords(b).join("");
 
 function alike(x: readonly string[], y: readonly string[]): boolean {
   const shared = x.filter((w) => y.includes(w)).length;
