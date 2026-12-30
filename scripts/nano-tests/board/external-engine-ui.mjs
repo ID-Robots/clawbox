@@ -122,7 +122,8 @@ async function run() {
       ), 120_000, 1000);
       const text = await waitFor(
         "the summary of the card AI on another computer of yours",
-        () => page.evaluate(`document.querySelector('[data-testid="local-ai-external-summary"]')?.innerText ?? null`),
+        // The model's name is in the card's heading, the rest in its summary.
+        () => page.evaluate(`document.querySelector('[data-testid="local-ai-external-summary"]')?.innerText ? document.querySelector('[data-testid="local-ai-external-card"]').innerText : null`),
         120_000,
         1000,
       );

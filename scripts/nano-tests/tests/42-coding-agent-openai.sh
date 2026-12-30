@@ -129,6 +129,9 @@ const out = (line) => process.stdout.write(line + "\n");
     const page = await context.newPage();
     await page.goto("http://127.0.0.1/app/coding", { waitUntil: "domcontentloaded", timeout: 60000 });
     await page.locator("[data-testid=coding-agent-settings-open], [data-testid=coding-agent-panel-nav-settings]").first().click({ timeout: 60000 });
+    // The accounts are two folds down: Advanced, then Accounts.
+    await page.locator("[data-testid=coding-agent-settings-advanced-open]").first().click({ timeout: 60000 });
+    await page.locator("[data-testid=coding-agent-settings-accounts]").first().click({ timeout: 60000 });
     const row = page.locator("[data-testid=coding-agent-provider-openai]").first();
     await row.waitFor({ timeout: 60000 });
     const connect = page.locator("[data-testid=coding-agent-provider-connect-openai]");
