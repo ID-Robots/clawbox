@@ -869,6 +869,9 @@ jobs:
         if: steps.reserve.outputs.serial != '' && steps.verify.outputs.superseded != 'true'
         timeout-minutes: ${{ fromJSON(steps.reserve.outputs.suite_minutes || '60') }}
         env:
+          # Not the runner's /tmp: that is private to its service, and a runner
+          # that outlives a restart of the service is left with a deleted one.
+          TMPDIR: ${{ runner.temp }}
           SERIAL: ${{ steps.reserve.outputs.serial }}
           NANO_IP: ${{ steps.reserve.outputs.ip }}
           NANO_LAB: ${{ steps.reserve.outputs.lab }}
