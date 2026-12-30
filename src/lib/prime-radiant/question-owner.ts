@@ -59,7 +59,6 @@ import fs from "fs";
 import { git } from "./git";
 import type { PageFrontmatter } from "./schema";
 import { isKnowledgePage, pageAbsPath, safePagePath } from "./paths";
-import { redactText } from "./redact";
 import type { ReviewItem } from "./review-store";
 import { ownerVerified } from "./schema";
 import { readClaimPages, runInTransaction, withStateDb } from "./state-db";
@@ -209,14 +208,13 @@ function raisedAs(item: ReviewItem, page: string, id: string): ReviewItem["candi
 
 /** Evidence of a candidate that was proposed for a fact, and stood on no page. */
 const PROPOSED: ReadonlySet<string> = new Set(["nightly-proposal", "golden-expected", "opus"]);
-/** As far as the night reads a claim it raises an item about (contradictions.ts). */
-const MAX_RAISED_CHARS = 500;
 
 /**
- * Whether a pick of `item`'s would write over or retire a fact that no longer
- * reads as it was raised: words the person who picks was never shown. A fact
- * the item has with an address taken out is held against the page's the same
- * way, and what no page had when it was raised can have no other words.
+ * Whether a pick of `item`'s would write over or retire a fact that does not
+ * read, spacing aside, as the item has it: words the person who picks was never
+ * shown. So also one the item has only in part (an address masked, a text cut),
+ * whether it changed or not: nobody can tell from the item. What no page had
+ * when it was raised can have no other words.
  */
 export function pickRewords(item: ReviewItem, snapshot: Pick<VaultSnapshot, "pages">): boolean {
   const quoted = { ...item, candidates: item.candidates.filter((c) => (c.claimId || c.page) && !c.evidence.some((e) => PROPOSED.has(e.kind))) };
@@ -225,7 +223,7 @@ export function pickRewords(item: ReviewItem, snapshot: Pick<VaultSnapshot, "pag
     (parsed.ok ? parsed.frontmatter.claims : []).some(({ id, text }) => {
       if (!ids.includes(id)) return false;
       const was = raisedAs(quoted, path, id).map((c) => printOf(c.text));
-      return was.length > 0 && !was.includes(printOf(text)) && !was.includes(printOf(redactText(text.slice(0, MAX_RAISED_CHARS)).text));
+      return was.length > 0 && !was.includes(printOf(text));
     }),
   );
 }

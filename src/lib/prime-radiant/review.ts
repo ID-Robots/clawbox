@@ -4,10 +4,11 @@
  *   pick    — candidate `n` is the true answer: verified under the item's
  *             claim id; every OTHER candidate's claim id is retired (see
  *             verify.ts). One commit, `verify: <claimId>`. Refused
- *             (`reworded`) when a fact it would write over or retire no
- *             longer reads as it was raised: whoever picks never saw those
- *             words. The right fact is verified on its page instead, and the
- *             item dismissed.
+ *             (`reworded`) when a fact it would write over or retire does
+ *             not read on its page as the item has it (put in other words
+ *             since, or masked or cut in the item): whoever picks never saw
+ *             those words. The right fact is verified on its page instead,
+ *             and the item dismissed.
  *   new     — none of them: the owner's own text is verified, every
  *             candidate's id retired.
  *
@@ -149,7 +150,7 @@ function assistantMayAnswer(item: ReviewItem, action: ResolveAction): void {
 const reworded = () =>
   new ReviewError(
     "reworded",
-    "A fact this answer would replace was put in other words since the item was raised, and nobody was asked about those. Settle it with verify: verify the right fact on its own page, then dismiss this item.",
+    "A fact this answer would replace does not read on its page as this item has it: it was put in other words since the item was raised, or the item has it masked or cut short. Nobody was asked about the words on the page. Settle it with verify: verify the right fact on its own page, then dismiss this item.",
     409,
   );
 

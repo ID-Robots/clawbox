@@ -667,7 +667,7 @@ export const fr: Record<string, string> = {
   "primeRadiant.review.done.reopen": "Rouverte. À partir de maintenant, c'est à vous d'y répondre.",
   "primeRadiant.review.bothHold": "Pas de contradiction : les deux peuvent être vrais. La box a fermé cette question d'elle-même et n'a modifié aucune page.",
   "primeRadiant.review.reopen": "La rouvrir",
-  "primeRadiant.error.reworded": "L'une de ces réponses a changé sur sa page depuis que la question est apparue. Lisez les pages, puis écrivez vous-même la bonne réponse.",
+  "primeRadiant.error.reworded": "L'une de ces réponses est différente sur sa page : elle a changé depuis que la question est apparue, ou elle n'est pas affichée ici en entier. Lisez les pages, puis écrivez vous-même la bonne réponse.",
   "primeRadiant.lint.about": "La box relit ses propres pages et dit ce qui manque ou ce qui est trop long.",
   "primeRadiant.lint.checkedN": "Pages vérifiées : {n}",
   "primeRadiant.lint.open": "Pages à regarder : {n}",

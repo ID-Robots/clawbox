@@ -4323,7 +4323,7 @@ const table: Record<string, string> = {
   "primeRadiant.error.openItems": "First settle what this night asks you.",
   "primeRadiant.error.ownerOnly": "Only the owner of the box can do this, signed in from a browser.",
   "primeRadiant.error.previewFailed": "These folders could not be counted.",
-  "primeRadiant.error.reworded": "One of these answers was changed on its page after this question came up. Read the pages, then write the right answer yourself.",
+  "primeRadiant.error.reworded": "One of these answers reads differently on its page: it was changed after this question came up, or not all of it is shown here. Read the pages, then write the right answer yourself.",
   "primeRadiant.error.searchFailed": "The wiki could not be searched right now.",
   "primeRadiant.error.tooLarge": "That document is larger than 9 MB. Add the folder it is in instead.",
   "primeRadiant.error.tooMany": "500 test questions is the most. Delete one first.",
