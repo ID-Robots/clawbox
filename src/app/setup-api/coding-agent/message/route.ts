@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { answerEndedRun, awaitRunMessageDelivery, getRun, queueRunMessage } from "@/lib/coding-agent";
 import { runLifecycleRoute } from "@/lib/coding-agent-route";
+import { takeTurnNote } from "@/lib/local-handoff";
 import { verifyAssistantMcpBearer } from "@/lib/mcp-token";
 import { hasPersonSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
@@ -49,6 +50,11 @@ const STATUS_FOR: Record<RunMessageRefusal, number> = {
  * may not be — the owner's run, or work they stopped — it is 409 `code:
  * "answer_refused"`, and the question stays, to hand to the owner.
  *
+ * WHO SENT IT is stored with it (TASK-4135): a person signed in, or the
+ * assistant, by the session alone — nothing in the body says it. The
+ * assistant's model and effort come from its runtime's note for this call
+ * (`turnNote`, as the run route takes it), and are left out without one.
+ *
  * The answer says how the message reaches the run, because the ways mean
  * different things to whoever is waiting (`delivery`, coding-run-messages.ts):
  * `delivered` — the harness has it, mid-turn after a tool call or as its next
@@ -89,14 +95,16 @@ export const POST = runLifecycleRoute({
     }
     const text = (body as { text?: unknown } | null)?.text;
     try {
-      const fromAssistant = !(await hasPersonSession(request));
-      const followUp = fromAssistant && verifyAssistantMcpBearer(request.headers.get("authorization")) ? await answerEndedRun(id, text) : null;
+      const person = await hasPersonSession(request);
+      const assistant = !person && verifyAssistantMcpBearer(request.headers.get("authorization"));
+      const note = assistant && typeof text === "string" ? await takeTurnNote(text, (body as { turnNote?: unknown }).turnNote) : null;
+      const followUp = assistant ? await answerEndedRun(id, text) : null;
       if (followUp) {
         return followUp.ok
           ? NextResponse.json({ queued: true, delivered: false, delivery: "follow_up", detail: followUp.detail, run: getRun(id) })
           : NextResponse.json({ error: followUp.detail, code: "answer_refused" }, { status: 409 });
       }
-      const queued = queueRunMessage(id, text, { fromAssistant });
+      const queued = queueRunMessage(id, text, { fromAssistant: !person, byRun: (!person && !assistant) || undefined, turn: note && note !== "untrusted" ? note : undefined });
       let { run, delivery } = queued;
       if (delivery === "after_tool_call") {
         const taken = await awaitRunMessageDelivery(id, queued.messageId, DELIVERY_WAIT_MS);

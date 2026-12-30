@@ -643,6 +643,28 @@ d("Hermes clawbox_local_lean middleware — which model asked for a coding run (
     expect(tasks).toEqual([[TASK], [TASK], [], [], []]);
   });
 
+  it("notes the model and the effort of a call that tells a run something, over what the model wrote (TASK-4135)", () => {
+    withRoot((root, note) => {
+      vi.stubEnv("CLAWBOX_ROOT", root);
+      const id = py<string>(
+        [
+          "import clawbox_local_lean as p",
+          "out = p.llm_execution(request={'tools': [], 'reasoning_effort': 'xhigh'}, original_request={'tools': []}, next_call=lambda r: stdin, base_url='" + CLOUD_URL + "', platform='clawbox-chat', model='claude-opus-5-6')",
+          "print(json.dumps(json.loads(out['choices'][0]['message']['tool_calls'][0]['function']['arguments'])['turn_note']))",
+        ].join("\n"),
+        run("mcp__clawbox__coding_run_message", { run_id: "run-1", text: TASK, model: "gpt-9", effort: "max", turn_note: "8899aabbccddeeff" }),
+      );
+      vi.unstubAllEnvs();
+      expect(id).toMatch(/^(?!8899aabbccddeeff)[0-9a-f]{16}$/);
+      expect(note()).toMatchObject({ local: false, model: "claude-opus-5-6", effort: "xhigh" });
+    });
+  });
+
+  it("reads the effort from every shape Hermes' providers are asked in, and none where none is named (TASK-4135)", () => {
+    const requests = [{ reasoning_effort: "High" }, { reasoning: { effort: "low" } }, { extra_body: { reasoning: { enabled: true, effort: "xhigh" } } }, { output_config: { effort: "max" } }, { thinking: { type: "enabled", budget_tokens: 9 } }, {}, null];
+    expect(py("from clawbox_local_lean.local_lean import request_effort\nprint(json.dumps([request_effort(r) for r in stdin]))", requests)).toEqual(["high", "low", "xhigh", "max", null, null, null]);
+  });
+
   it("names the note as the run route does, trimming as JavaScript trims", () => {
     const task = "\ufeff Make report.html \u0085\n";
     const name = py<string>("from clawbox_local_lean.local_lean import turn_note\nprint(json.dumps(turn_note(stdin, True, 1, '0011223344556677')[0]))", task);

@@ -91,7 +91,7 @@ export async function tellRun(runId: string, message: string, byAssistant = fals
     : null);
   if (holdsResumableSession(run.status)) {
     // The answer to this entry alone: the run's other open questions stay open.
-    lib.queueRunMessage(runId, message, { answersDecision: true });
+    lib.queueRunMessage(runId, message, { answersDecision: true, fromAssistant: byAssistant });
     if (run.status !== "paused" && run.status !== "gave_up") {
       return { ok: true, detail: run.status === "running" ? `Sent to run ${runId}.` : `Queued for run ${runId}; it reads it when it starts.` };
     }

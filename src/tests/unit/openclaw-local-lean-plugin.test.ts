@@ -220,7 +220,7 @@ describe("the plugin as the gateway loads it", () => {
   it("registers one before_prompt_build hook that answers for local turns only", async () => {
     const handlers = registered();
     // And two that note which model calls the Coding Agent's run tool (TASK-3660 P2).
-    expect(Object.keys(handlers)).toEqual(["before_prompt_build", "before_tool_call"]);
+    expect(Object.keys(handlers)).toEqual(["before_prompt_build", "message_received", "before_tool_call"]);
     const local = await handlers.before_prompt_build({ prompt: "hi" }, { modelProviderId: "llamacpp" }) as { systemPrompt?: string };
     expect(local?.systemPrompt).toBeTruthy();
     await expect(Promise.resolve(handlers.before_prompt_build({ prompt: "hi" }, { modelProviderId: "deepseek" }))).resolves.toBeUndefined();

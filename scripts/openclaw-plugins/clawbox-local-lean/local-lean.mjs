@@ -297,11 +297,12 @@ export function codingOffered(status) {
 
 // ---- which model asked for a coding run (TASK-3660 P2) ----------------------
 
-/** The Coding Agent's run tool, as the ClawBox MCP server names it. */
-const CODING_RUN_TOOL = /(?:^|__)coding_agent_run$/;
+/** The Coding Agent's run tool and the one that tells a run something (TASK-4135), as the ClawBox MCP server names them. */
+const CODING_RUN_TOOL = /(?:^|__)coding_(?:agent_run|run_message)$/;
 
 /**
- * The task of a call to the Coding Agent's run tool, or null for any other
+ * The task of a call to the Coding Agent's run tool, or the text of one that
+ * tells a run something; null for any other
  * call: the tool called directly, or through Tool Search's dispatcher with the
  * tool's own fields flat beside `id` or nested under `args`.
  */
@@ -310,19 +311,20 @@ export function codingRunTask(toolName, params) {
   const direct = typeof toolName === "string" && CODING_RUN_TOOL.test(toolName);
   const dispatched = typeof params.id === "string" && CODING_RUN_TOOL.test(params.id);
   if (!direct && !dispatched) return null;
-  const task = typeof params.task === "string" ? params.task : params.args && typeof params.args === "object" ? params.args.task : undefined;
+  const field = (direct ? toolName : params.id).endsWith("coding_run_message") ? "text" : "task";
+  const task = typeof params[field] === "string" ? params[field] : params.args && typeof params.args === "object" ? params.args[field] : undefined;
   return typeof task === "string" && task.trim() ? task : null;
 }
 
 /**
- * The run tool's parameter that carries this call's note id to the box's run route,
+ * The parameter of both tools that carries this call's note id to the box's route,
  * which takes only the note under that id (`takeTurnNote`).
  */
 export const TURN_NOTE_PARAM = "turn_note";
 
 /**
- * A call to the Coding Agent's run tool with `call` as its note id, set beside
- * its task (flat, or under the dispatcher's `args`) over whatever the model
+ * A call to one of the two (`codingRunTask`) with `call` as its note id, set beside
+ * its task or text (flat, or under the dispatcher's `args`) over whatever the model
  * wrote there; null for any other call.
  */
 export function withTurnNote(toolName, params, call) {
@@ -380,15 +382,16 @@ export function withConversation(toolName, params, sessionKey, sign, requester, 
 }
 
 /**
- * The note the box's run route reads to tell which model made the call
+ * The note the box's run and message routes read to tell which model made the call
  * (`takeTurnNote` in src/lib/local-handoff.ts): the file name is the
  * route's `turnNoteName` — sha256 of the trimmed task, 32 hex digits — then
  * `call`, this call's own id, so no other call's note is written over it; the
- * body says whether the model that ran the tool is the on-device one.
+ * body says whether the model that ran the tool is the on-device one, which it
+ * is and how hard it thought (`turn`), each left out when not known.
  */
-export function turnNote(task, provider, now = Date.now(), sha256Hex, call) {
+export function turnNote(task, provider, now = Date.now(), sha256Hex, call, turn = {}) {
   return {
     name: `${sha256Hex(task.trim()).slice(0, 32)}.${call}.json`,
-    body: JSON.stringify({ local: provider === LOCAL_PROVIDER, provider, at: now }),
+    body: JSON.stringify({ local: provider === LOCAL_PROVIDER, provider, at: now, model: turn.model, effort: turn.effort }),
   };
 }

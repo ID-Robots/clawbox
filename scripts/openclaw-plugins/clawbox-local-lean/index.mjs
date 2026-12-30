@@ -105,26 +105,53 @@ async function codingToolsOffered() {
   return offered;
 }
 
+/** The conversations whose latest message carries a thinking level of its own ("/think:low do this"), which holds for that message alone. */
+const ownLevel = new Set();
+const OWN_LEVEL = /(?:^|\s)\/(?:thinking|think|t)(?=$|\s|:)/i;
+
 /**
- * The provider each run's latest model attempt is on, by run id (else session
- * key), from `before_prompt_build`, which the core calls for every attempt with
+ * How hard an attempt thinks (TASK-4135). No hook says it, so it is read as the
+ * core settles it: the conversation's own level, else the default configured
+ * for its agent and model. Undefined wherever that could be another than the
+ * one in force: a level the model does not have (the core takes one near it),
+ * a default of "off" (also the core's word for a model it knows nothing of),
+ * a schedule, a live call and a message with a level of its own. Never rejects.
+ */
+async function attemptThinking(api, ctx, cfg) {
+  try {
+    const agent = api.runtime.agent;
+    const { agentId, sessionKey, modelProviderId: provider, modelId: model } = ctx;
+    if (!sessionKey || !provider || !model || ctx.trigger === "cron" || String(ctx.runId).startsWith("talk-") || ownLevel.has(sessionKey)) return undefined;
+    const own = agent.normalizeThinkingLevel((await agent.session.getSessionEntryAsync({ agentId, sessionKey }))?.thinkingLevel);
+    const level = own ?? agent.resolveThinkingDefault({ cfg, agentId, provider, model });
+    if (!own && level === "off") return undefined;
+    return agent.resolveThinkingPolicy({ provider, model }).levels.some((one) => one.id === level) ? level : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Each run's latest model attempt, by run id (else session key): its provider,
+ * its model and how hard it thinks (a promise, which holds up no turn), from
+ * `before_prompt_build`, which the core calls for every attempt with
  * that attempt's own provider: a fallback attempt replaces the primary's.
  * Bounded: the oldest go first.
  */
-const attemptProviders = new Map();
+const attempts = new Map();
 const MAX_ATTEMPTS_KEPT = 200;
-function noteAttempt(key, provider) {
+function noteAttempt(key, provider, model, effort) {
   if (typeof key !== "string" || !key || typeof provider !== "string" || !provider.trim()) return;
-  attemptProviders.delete(key);
-  attemptProviders.set(key, provider.trim().toLowerCase());
-  while (attemptProviders.size > MAX_ATTEMPTS_KEPT) attemptProviders.delete(attemptProviders.keys().next().value);
+  attempts.delete(key);
+  attempts.set(key, { provider: provider.trim().toLowerCase(), model, effort });
+  while (attempts.size > MAX_ATTEMPTS_KEPT) attempts.delete(attempts.keys().next().value);
 }
 
 /**
  * Leave the box the note that says which model is calling the Coding Agent's
- * run tool (TASK-3660 P2): the model that answered THIS turn — its attempt's
+ * run tool (TASK-3660 P2), or telling a run something (TASK-4135): the model that answered THIS turn — its attempt's
  * provider, a cloud fallback's or an agent's own — not the box's chat model.
- * The run route reads it (src/lib/local-handoff.ts). Written beside the call,
+ * The tool's route reads it (src/lib/local-handoff.ts). Written beside the call,
  * never through the model: only its id `call` travels, in the call's own
  * `turn_note`, which the hook sets over the model's.
  */
@@ -132,9 +159,10 @@ async function noteCodingRun(event, ctx, cfg, call) {
   const task = codingRunTask(event?.toolName, event?.params);
   if (!task) return;
   const runId = typeof event?.runId === "string" && event.runId ? event.runId : ctx?.runId;
-  const provider = attemptProviders.get(runId) ?? attemptProviders.get(ctx?.sessionKey) ?? turnProvider({ agentId: ctx?.agentId }, cfg);
+  const attempt = attempts.get(runId) ?? attempts.get(ctx?.sessionKey);
+  const provider = attempt?.provider ?? turnProvider({ agentId: ctx?.agentId }, cfg);
   if (!provider) return;
-  const note = turnNote(task, provider, Date.now(), (text) => createHash("sha256").update(text, "utf8").digest("hex"), call);
+  const note = turnNote(task, provider, Date.now(), (text) => createHash("sha256").update(text, "utf8").digest("hex"), call, { model: attempt?.model, effort: await attempt?.effort });
   const dir = join(process.env.CLAWBOX_ROOT || "/home/clawbox/clawbox", "data", "handoff-turns");
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const tmp = join(dir, `.${note.name}.${process.pid}.tmp`);
@@ -152,14 +180,24 @@ const clawboxLocalLeanPlugin = {
     api.on("before_prompt_build", async (event, ctx) => {
       try {
         const cfg = currentConfig(api);
-        noteAttempt(ctx?.runId ?? ctx?.sessionKey, turnProvider(ctx, cfg));
+        noteAttempt(ctx?.runId ?? ctx?.sessionKey, turnProvider(ctx, cfg), ctx?.modelId, attemptThinking(api, ctx, cfg));
         const coding = isLeanTurn(ctx, cfg) ? await codingToolsOffered() : false;
         return promptBuild(event, ctx, cfg, new Date(), coding);
       } catch {
         return undefined;
       }
     });
-    // The note of which model calls the Coding Agent's run tool (TASK-3660 P2), bound to the call: the
+    try {
+      api.on("message_received", (event, ctx) => {
+        const key = ctx?.sessionKey ?? event?.sessionKey;
+        if (!key) return;
+        if (OWN_LEVEL.test(event?.content ?? "")) ownLevel.add(key);
+        else ownLevel.delete(key);
+      });
+    } catch {
+      // A core without the hook: such a message then shows the conversation's level.
+    }
+    // The note of which model calls the Coding Agent's run tool (TASK-3660 P2) or tells a run something, bound to the call: the
     // hook's `params` rewrite (docs/plugins/hooks/tool-policy.md) sets the note's id in the call's
     // `turn_note` over anything the model wrote there. A core without the hook costs the note, never
     // the lean prompt registered above.

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { isLive } from "@/lib/coding-agent-status";
-import { teammateOf } from "@/lib/coding-run-messages";
+import { teammateOf, type RunMessage } from "@/lib/coding-run-messages";
 import { taskTitle, workTitle } from "@/lib/task-title";
 import type { TeamView } from "../CodingTeamPage";
 import { teamOfRun, type Item } from "./groups";
@@ -47,6 +47,7 @@ export const newKey = (kind: string) => `${kind}-${(count += 1)}`;
 
 export type Turn =
   | { key: string; at: number; who: "you"; text: string; /** The job it was said to. */ to?: string; /** Told and not read yet. */ unread?: boolean }
+  | { key: string; at: number; who: "assistant"; text: string; to?: string; unread?: boolean; /** What it ran on when it said so, as far as known. */ by: Pick<RunMessage, "model" | "effort"> }
   | { key: string; at: number; who: "box"; text: string | null; item?: Item; bad?: boolean; asks?: string };
 
 /** The talk, oldest first. `runs`: every run here; the teams' members among them have no line of their own, only what they were told. */
@@ -61,10 +62,11 @@ export function turnsOf(items: readonly Item[], said: readonly Said[], nameOf: (
     const team = item.kind === "team" ? item.team : undefined;
     for (const run of item.kind === "run" ? [item.run] : runs.filter((one) => teamOfRun(one, [item.team]))) {
       for (const m of run.messages ?? []) {
-        // Neither the box's own note nor what one member wrote to another was said by anybody here.
-        if (m.from === "box" || (team && teammateOf(m.text))) continue;
+        // Neither the box's own note nor what one member wrote to another (which names no sender) was said by anybody here.
+        if (m.from === "box" || (team && !m.from && teammateOf(m.text))) continue;
         known.add(m.id);
-        turns.push({ key: m.id, at: m.at, who: "you", text: m.text, to: nameOf(run, team), unread: m.deliveredAt === null });
+        const told = { key: m.id, at: m.at, text: m.text, to: nameOf(run, team), unread: m.deliveredAt === null };
+        turns.push(m.from === "assistant" ? { ...told, who: "assistant", by: m } : { ...told, who: "you" });
       }
     }
   }

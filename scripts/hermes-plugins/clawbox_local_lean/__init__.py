@@ -48,7 +48,7 @@ import secrets
 import time
 from pathlib import Path
 
-from .local_lean import bridge_deferred_calls, coding_runs, is_lean_request, is_local_model, lean_request, turn_note
+from .local_lean import bridge_deferred_calls, coding_runs, is_lean_request, is_local_model, lean_request, request_effort, turn_note
 
 logger = logging.getLogger(__name__)
 
@@ -75,11 +75,12 @@ def llm_request(request=None, base_url=None, platform=None, **kwargs):
     return {"request": lean, "source": "clawbox_local_lean", "reason": "on-device model: lean prompt and tools"}
 
 
-def note_coding_runs(response, base_url) -> int:
-    """Leave the box a note for each call to the Coding Agent's run tool in this
+def note_coding_runs(response, base_url, model=None, effort=None) -> int:
+    """Leave the box a note for each call to the Coding Agent's run tool, or to the
+    one that tells a run something (with ``model`` and ``effort``, TASK-4135), in this
     answer, saying whether the model that made it is the on-device one
     (TASK-3660 P2): the model that answered THIS call — a cloud fallback's, a
-    profile's own — not the box's chat model. The run route reads it
+    profile's own — not the box's chat model. The tool's route reads it
     (src/lib/local-handoff.ts). Written beside the call, never through the
     model: only its id travels, in the call's own ``turn_note``, set in the
     answer over the model's before Hermes reads the calls from it (round 6).
@@ -91,7 +92,7 @@ def note_coding_runs(response, base_url) -> int:
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     local = is_local_model(base_url)
     for task, call in runs:
-        name, body = turn_note(task, local, int(time.time() * 1000), call)
+        name, body = turn_note(task, local, int(time.time() * 1000), call, model, effort)
         tmp = folder / f".{name}.{os.getpid()}.tmp"
         tmp.write_text(body, encoding="utf-8")
         os.chmod(tmp, 0o600)
@@ -99,13 +100,13 @@ def note_coding_runs(response, base_url) -> int:
     return len(runs)
 
 
-def llm_execution(request=None, original_request=None, next_call=None, base_url=None, platform=None, **kwargs):
+def llm_execution(request=None, original_request=None, next_call=None, base_url=None, platform=None, model=None, **kwargs):
     """Run the provider call; on the on-device model, hand a direct call to a
     deferred lean tool to Hermes' Tool Search bridge. On every model, note which
     model asked for a coding run."""
     response = next_call(request)
     try:
-        note_coding_runs(response, base_url)
+        note_coding_runs(response, base_url, model, request_effort(request))
     except Exception:
         logger.warning("clawbox_local_lean: could not note which model asked for a coding run", exc_info=True)
     if is_lean_request(base_url, platform):
