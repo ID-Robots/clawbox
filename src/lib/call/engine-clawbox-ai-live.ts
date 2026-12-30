@@ -172,7 +172,7 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
       last.text += text;
       last.endMs = endMs;
     } else runs.push({ role, text, at: Date.now(), endMs, sent: 0, answers });
-    emit({ t: "transcript", role, text, final: false });
+    emit({ t: "transcript", role, text, final: false, ...(typeof event.start_ms === "number" ? { startMs } : {}) });
     if (role !== "user") return;
     wishTaken = false;
     if (finishedTimer) clearTimeout(finishedTimer);

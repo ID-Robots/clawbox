@@ -32,7 +32,11 @@ export type CallErrorCode =
 
 export type CallEvent =
   | { t: "state"; s: "listening" | "speaking" | "working" }
-  | { t: "transcript"; role: "user" | "assistant"; text: string; final: boolean }
+  /**
+   * `startMs`: when a piece was said, about, on the provider's own clock. `at`:
+   * the time a finished line has in the history, from an engine that files it.
+   */
+  | { t: "transcript"; role: "user" | "assistant"; text: string; final: boolean; startMs?: number; at?: number }
   | { t: "usage"; seconds: number }
   /** How long this call may still go on, by the side that counts its time. */
   | { t: "left"; seconds: number }

@@ -10029,7 +10029,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
           )
         )}
 
-        {(status === 'connected' || away) && !reloadingSkill && messages.length === 0 && !streaming && !sending && !isBootstrappingHistory && !restoreState && (!transcriptRead && caps.canListHistory ? (
+        {(status === 'connected' || away) && !reloadingSkill && messages.length === 0 && !chatCall.hasWords && !streaming && !sending && !isBootstrappingHistory && !restoreState && (!transcriptRead && caps.canListHistory ? (
           // Still being read. Held back for a moment, so a read that answers at
           // once goes straight from nothing to the conversation.
           <ChatReadingState testId="chat-transcript-loading" label={t("chat.connectingPlaceholder")} />

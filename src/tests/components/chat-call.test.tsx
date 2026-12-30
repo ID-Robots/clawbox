@@ -1,9 +1,10 @@
+import { useEffect } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CallCard from "@/components/CallCard";
 import CallSettings from "@/components/CallSettings";
 import accessLog from "../../../scripts/access-log.js";
-import { CallButton, mayCallFrom, placeEndedCalls, useChatCall, type ChatCallOptions } from "@/components/ChatCall";
+import { CallButton, mayCallFrom, placeEndedCalls, useChatCall, type ChatCall, type ChatCallOptions } from "@/components/ChatCall";
 import type { CallControls } from "@/hooks/useCall";
 import { IDLE_CALL } from "@/lib/call/call-state";
 import type { CallReadiness } from "@/lib/call/pick";
@@ -13,6 +14,7 @@ import type { SimpleCallOptions } from "@/lib/call/engine-simple";
 import type { ChatMessage } from "@/lib/chat-history-cache";
 import { HarnessError, type HarnessAdapter } from "@/lib/harness/transport";
 import { CALL_SETTINGS_CHANGED_EVENT } from "@/lib/ui-events";
+import { createLiveWords } from "@/lib/call/live-words";
 import { FakeGatewaySocket, FakeMic, FakePeer, fakeTalkGateway } from "@/tests/helpers/fake-call";
 
 /** The call as a chat mounts it: who gets the button, what the views say, and the card a call leaves behind. */
@@ -36,6 +38,7 @@ const READY: CallReadiness = {
 
 let readiness: Partial<CallReadiness> | null;
 let phone = false;
+let still = false;
 let mics: FakeMic[];
 let peers: FakePeer[];
 const posted: unknown[] = [];
@@ -45,6 +48,7 @@ const getUserMedia = vi.fn();
 beforeEach(() => {
   readiness = {};
   phone = false;
+  still = false;
   mics = [];
   peers = [];
   posted.length = 0;
@@ -53,7 +57,7 @@ beforeEach(() => {
   getUserMedia.mockReset().mockImplementation(async () => { const mic = new FakeMic(); mics.push(mic); return mic; });
   vi.stubGlobal("MediaRecorder", class {});
   vi.stubGlobal("RTCPeerConnection", class extends FakePeer { constructor() { super(); peers.push(this); } });
-  vi.stubGlobal("matchMedia", (query: string) => ({ matches: phone && query.includes("max-width"), media: query, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: (phone && query.includes("max-width")) || (still && query.includes("reduced-motion")), media: query, addEventListener() {}, removeEventListener() {} }));
   doFetch.mockReset().mockImplementation(async (url: URL | string, init?: RequestInit) => {
     const path = String(url);
     if (path.includes("/setup-api/call/readiness")) return readiness ? Response.json({ ...READY, ...readiness }) : new Response("", { status: 503 });
@@ -74,6 +78,7 @@ function insecurePage() {
 
 /** A chat reduced to what it gives the call: a button, a view and a conversation. */
 function mountChat(overrides: Partial<ChatCallOptions> = {}, messages: ChatMessage[] = []) {
+  let hangUpIn: ChatCall["hangUpIn"] = () => false;
   const socket = new FakeGatewaySocket();
   const gateway = fakeTalkGateway();
   const chat = { active: KEY, history: [] as unknown[] };
@@ -83,6 +88,7 @@ function mountChat(overrides: Partial<ChatCallOptions> = {}, messages: ChatMessa
       mayCall: true, isOwner: true, ready: true, activeKey, messages, adapter: {} as HarnessAdapter,
       sessionKey: () => chat.active, socket: () => socket as unknown as WebSocket, request, reload: () => {}, scrollToBottom: () => {}, ...overrides,
     });
+    useEffect(() => { hangUpIn = call.hangUpIn; });
     return (
       <>
         <CallButton call={call} />
@@ -97,6 +103,10 @@ function mountChat(overrides: Partial<ChatCallOptions> = {}, messages: ChatMessa
   const view = render(<Chat activeKey={KEY} />);
   return {
     socket, gateway, chat,
+    /** The conversation is cleared: with the cards kept while it may still fail. */
+    clear: (keepCards?: boolean) => act(() => { hangUpIn(KEY, keepCards); }),
+    /** The history is read again. */
+    reads: (next: ChatMessage[]) => { messages = next; view.rerender(<Chat activeKey={chat.active} />); },
     openTab: (key: string) => { chat.active = key; view.rerender(<Chat activeKey={key} />); },
     call: async () => {
       fireEvent.click(await screen.findByTestId("chat-call"));
@@ -220,7 +230,10 @@ describe.each([["phone", true, "call-screen"], ["desktop", false, "call-card"]])
     const smaller = screen.getByTestId(small ? "call-bar" : "call-pill");
     expect(smaller.textContent).toContain("Nova");
     expect(screen.getByTestId("call-end")).toBeTruthy();
+    // A phone's bar hangs over the chat: the first line of a new conversation starts below it.
+    expect(screen.queryByTestId("call-bar-space") !== null).toBe(small);
     fireEvent.click(screen.getByTestId("call-restore"));
+    expect(screen.queryByTestId("call-bar-space")).toBeNull();
     expect(screen.getByTestId(testId)).toBeTruthy();
     expect(mics[0].tracks[0].readyState).toBe("live");
   });
@@ -305,6 +318,21 @@ describe.each([["phone", true], ["desktop", false]])("a live call through ClawBo
     expect(accessLog.sanitizePath(state)).not.toContain("lc_1");
   });
 
+  it("cuts what it was not let to say: the owner's own words tell that from a pause", async () => {
+    const chat = mountChat();
+    await chat.call();
+    const delta = (who: "input" | "output", text: string, start_ms: number) => act(() => { peers[0].event({ type: `session.${who}_transcript.delta`, delta: text, start_ms }); });
+    const texts = () => screen.queryAllByTestId("call-words").map((one) => one.textContent);
+    delta("output", "One ", 0);
+    delta("output", "two", 5_000);
+    peers[0].level = 0.1;
+    await waitFor(() => expect(document.querySelector("mark")?.textContent).toBe("One"));
+    peers[0].level = 0;
+    delta("input", "Stop.", 4_800);
+    delta("output", "Fine.", 7_000);
+    expect(texts()).toEqual(["One", "Fine."]);
+  });
+
   it("says so in the last minute", async () => {
     secondsLeft = 59;
     const chat = mountChat();
@@ -328,6 +356,103 @@ describe.each([["phone", true], ["desktop", false]])("a live call through ClawBo
     // No price and nothing to buy: the words are the same inside every app.
     expect(text).not.toMatch(/€|\$|EUR|upgrade|plan|buy/i);
     expect(mics.flatMap((mic) => mic.tracks).every((track) => track.readyState === "ended")).toBe(true);
+  });
+});
+
+describe.each([["phone", true], ["desktop", false]])("what the assistant says, while it says it (TASK-4109), on a %s", (_where, small) => {
+  beforeEach(() => { phone = small; });
+  const HELLO: ChatMessage = { role: "user", text: "Колко е часът?", timestamp: 1 };
+  const rows = () => screen.queryAllByTestId("call-words").map((row) => row.textContent);
+  const lit = () => screen.queryByTestId("call-words-now")?.textContent ?? null;
+  const times = (text: string) => screen.getByTestId("log").textContent!.split(text).length - 1;
+  /** As GPT-Live sends it on the ChatGPT route: the piece, and its time on the session's clock. */
+  const piece = (text: string, start_ms: number) => act(() => peers.at(-1)!.event({ type: "output_transcript.added", start_ms, end_ms: start_ms + 200, item: { id: `out_${start_ms}`, type: "output_transcript", text } }));
+  const voice = async (level: number) => { peers.at(-1)!.level = level; await act(async () => {}); };
+
+  it("grows in one row, lit where the voice is, and is the filed message in the end: once, also when the history is read again", async () => {
+    const chat = mountChat({}, [HELLO]);
+    await chat.call();
+    piece("Часът ", 4_000);
+    expect(rows()).toEqual(["Часът "]);
+    await voice(0.1);
+    piece("е десет", 4_300);
+    piece(" и пет.", 60_000);
+    expect(rows()).toEqual(["Часът е десет и пет."]);
+    await waitFor(() => expect(lit()).toBe("Часът"));
+    await waitFor(() => expect(lit()).toBe("е десет"));
+    expect(screen.getByTestId("call-words-ahead").textContent).toBe(" и пет.");
+
+    chat.hear("assistant", "Часът е десет и пет.");
+    expect(lit()).toBeNull();
+    expect(rows()).toEqual(["Часът е десет и пет."]);
+    // Read before the line was stored, and after.
+    chat.reads([HELLO, { role: "assistant", text: "Друго.", timestamp: 2 }]);
+    expect(times("Часът е десет и пет.")).toBe(1);
+    await waitFor(() => expect(chat.gateway.of("talk.client.transcript")).toHaveLength(1));
+    const [filed] = chat.gateway.of("talk.client.transcript");
+    const stored: ChatMessage = { role: "assistant", text: String(filed.text), timestamp: Number(filed.timestamp) };
+    chat.reads([HELLO, stored]);
+    expect(rows()).toEqual([]);
+    expect(times("Часът е десет и пет.")).toBe(1);
+    fireEvent.click(screen.getByTestId("call-end"));
+    chat.reads([HELLO, stored]);
+    expect(rows()).toEqual([]);
+  });
+
+  it("is interrupted: the light goes out with the voice, and only what was said stays", async () => {
+    const chat = mountChat({}, [HELLO]);
+    await chat.call();
+    piece("Утре ще ", 1_000);
+    piece("вали дъжд", 60_000);
+    await voice(0.1);
+    await waitFor(() => expect(lit()).toBe("Утре ще"));
+    await voice(0);
+    await waitFor(() => expect(lit()).toBeNull());
+    expect(screen.getByTestId("call-words-ahead").textContent).toBe(" вали дъжд");
+    chat.hear("assistant", "Утре ще");
+    expect(rows()).toEqual(["Утре ще"]);
+    await waitFor(() => expect(chat.gateway.of("talk.client.transcript").map(({ text }) => text)).toEqual(["Утре ще"]));
+  });
+
+  it("has no moving light with reduced motion", async () => {
+    still = true;
+    const chat = mountChat({}, [HELLO]);
+    await chat.call();
+    await voice(0.1);
+    await waitFor(() => expect(screen.getByTestId("call-status").textContent).toBe("Speaking"));
+    piece("It is ten ", 0);
+    piece("past six.", 200);
+    await act(() => new Promise((resolve) => { setTimeout(resolve, 300); }));
+    expect(rows()).toEqual(["It is ten past six."]);
+    expect(document.querySelector("mark")).toBeNull();
+    expect(screen.queryByTestId("call-words-ahead")).toBeNull();
+  });
+
+  it("keeps its place where the line could not be stored, and goes only with a conversation that is really cleared", async () => {
+    const chat = mountChat({}, [HELLO]);
+    await chat.call();
+    piece("One moment.", 0);
+    chat.gateway.request.mockRejectedValue(new Error("down"));
+    chat.hear("assistant", "One moment.");
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    chat.reads([HELLO, { role: "user", text: "Later.", timestamp: Date.now() + 5_000 }]);
+    expect(screen.getByTestId("log").textContent).toMatch(/One moment\..*Later\./);
+    chat.clear(true);
+    expect(rows()).toEqual(["One moment."]);
+    chat.clear();
+    expect(rows()).toEqual([]);
+  });
+
+  it("is in the call's own conversation, and goes with it", async () => {
+    const chat = mountChat({}, [HELLO]);
+    await chat.call();
+    piece("One moment.", 0);
+    chat.openTab("agent:main:other");
+    expect(rows()).toEqual([]);
+    chat.openTab(KEY);
+    expect(rows()).toEqual(["One moment."]);
+    fireEvent.click(screen.getByTestId("call-end"));
+    expect(rows()).toEqual([]);
   });
 });
 
@@ -429,7 +554,7 @@ it("the desktop card stays in the window when the line with the minutes makes it
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(300);
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) { return this.querySelector('[data-testid="call-time-left"]') ? 220 : 200; });
   const call: CallControls = {
-    state: { ...IDLE_CALL, phase: "listening" }, engine: "clawbox-ai-live", fullDuplex: true, sayHello: false, about: null, secondsLeft: null, failure: null,
+    state: { ...IDLE_CALL, phase: "listening" }, engine: "clawbox-ai-live", fullDuplex: true, sayHello: false, about: null, secondsLeft: null, failure: null, words: createLiveWords(),
     dismissFailure() {}, start() {}, hangUp() {}, hangUpIn() {}, toggleMute() {}, setMinimised() {}, interrupt() {}, outputLevel: () => 0, output: () => null,
   };
   const { rerender } = render(<CallCard call={call} name="Nova" />);
