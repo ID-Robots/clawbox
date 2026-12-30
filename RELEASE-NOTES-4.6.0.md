@@ -1,6 +1,6 @@
 # ClawBox 4.6.0
 
-Previous release: v4.5.1, 16 December 2026. 2029 commits.
+Previous release: v4.5.1, 16 December 2026. 2050 commits.
 
 4.6.0 gives ClawBox a new look, dark or light, and Settings in a new order
 with a search. You can call your assistant from the chat and talk, install a
@@ -153,6 +153,8 @@ card.
   solved** shows where work got stuck and what helped.
 - Every run and team has a plain title, and each finished run keeps its proof:
   what was checked, what changed, and screenshots where there is a page.
+- A message your assistant sends to a run stands under the assistant's name, with
+  its model and effort when they are known. Before, it looked like yours.
 - When every slot is busy, new runs and teams wait in line, without a limit.
 - On OpenClaw, runs on OpenAI can use the ChatGPT sign-in from Settings → AI.
 - Each run that opens a web page has its own clean browser, without your

@@ -407,6 +407,15 @@
 .co-you { display: grid; justify-items: end; gap: 4px; }
 .co-you > p { width: fit-content; max-width: min(520px, 88%); padding: 9px 14px; border-radius: 16px 16px 5px 16px; background: var(--k-blue-wash); box-shadow: inset 0 0 0 1px var(--k-line); overflow-wrap: anywhere; white-space: pre-wrap; }
 .co-you > .k-small { max-width: 88%; text-align: end; overflow-wrap: anywhere; }
+/* What the assistant told a run: on the other side, under its face and name. */
+.co-its { display: flex; gap: 10px; }
+.co-its > div { flex: 1; display: grid; justify-items: start; gap: 4px; min-width: 0; }
+.co-its p { max-width: min(520px, 100%); padding: 9px 14px; border-radius: 5px 16px 16px 16px; background: var(--k-plate); box-shadow: inset 0 0 0 1px var(--k-line); overflow-wrap: anywhere; white-space: pre-wrap; }
+.co-its .k-small { max-width: 100%; overflow-wrap: anywhere; }
+.co-by > strong { color: var(--k-ink); font-weight: 600; }
+.co-crab { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--k-plate); box-shadow: inset 0 0 0 1px var(--k-edge); }
+.co-crab > img { width: 22px; height: 22px; object-fit: contain; }
+.co-tell .co-crab { width: 24px; height: 24px; margin-inline: -3px; } .co-tell .co-crab > img { width: 17px; height: 17px; }
 .co-boxsaid { display: grid; gap: 8px; }
 .co-boxsaid > p { color: var(--k-ink-2); overflow-wrap: anywhere; }
 .co-boxsaid > .co-jobs { overflow: hidden; }

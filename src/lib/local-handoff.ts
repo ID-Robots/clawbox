@@ -41,6 +41,7 @@ import { checkReadiness, ensureProjectFolder, getCodingProvider, getRun, listRun
 import { isHeld } from "@/lib/coding-agent-status";
 import { cloudAiLockOn } from "@/lib/feature-engine";
 import { readInputPaths } from "@/lib/coding-run-inputs";
+import { turnFacts, type RunMessage } from "@/lib/coding-run-messages";
 import type { RunChatOrigin } from "@/lib/coding-agent-notify";
 import { resolveRunProvider, type CodingProvider } from "@/lib/coding-provider";
 
@@ -55,13 +56,14 @@ export const LOCAL_RESUME_TEXT =
   "That coding run ran on this ClawBox's own engine, so it cannot be continued from this chat on a cloud model. Resume it with provider \"local\", start it as a new task, or continue it in the Coding Agent app.";
 
 /**
- * Where the chat runtimes' lean plugins leave, for each `coding_agent_run` call
- * a model makes, which model made it (TASK-3660 P2): one small file per call,
+ * Where the chat runtimes' lean plugins leave, for each `coding_agent_run` and
+ * `coding_run_message` call a model makes, which model made it (TASK-3660 P2)
+ * and how hard it thought, where the runtime says (TASK-4135): one small file per call,
  * its own (`<turnNoteName(task)>.<call>.json`) — the OpenClaw plugin from the attempt that runs
  * the tool (scripts/openclaw-plugins/clawbox-local-lean), the Hermes one from
  * the provider call whose answer holds it (scripts/hermes-plugins/clawbox_local_lean).
  * Written by the runtime, never by the model; only its `<call>` id travels, in
- * the run tool's `turn_note`, which the same plugin sets over the model's.
+ * the tool's `turn_note`, which the same plugin sets over the model's.
  */
 export function turnNotesDir(): string {
   return path.join(resolveConfigRoot(), "data", "handoff-turns");
@@ -90,7 +92,7 @@ const TURN_NOTE_CALL = /^[0-9a-f]{16}$/;
  * one the model made up, a note never written — is "untrusted", and the
  * owner's guard then runs (fails closed).
  */
-export async function takeTurnNote(task: string, call: unknown, now = Date.now()): Promise<{ local: boolean } | "untrusted" | null> {
+export async function takeTurnNote(task: string, call: unknown, now = Date.now()): Promise<({ local: boolean } & Pick<RunMessage, "model" | "effort">) | "untrusted" | null> {
   const dir = turnNotesDir();
   let names: string[] = [];
   try {
@@ -114,8 +116,8 @@ export async function takeTurnNote(task: string, call: unknown, now = Date.now()
     return "untrusted";
   }
   try {
-    const parsed = JSON.parse(await fs.promises.readFile(/* turbopackIgnore: true */ taken, "utf8")) as { local?: unknown; at?: unknown };
-    return typeof parsed.local === "boolean" && typeof parsed.at === "number" && Math.abs(now - parsed.at) <= TURN_NOTE_TTL_MS ? { local: parsed.local } : "untrusted";
+    const parsed = JSON.parse(await fs.promises.readFile(/* turbopackIgnore: true */ taken, "utf8")) as { local?: unknown; at?: unknown; model?: unknown; effort?: unknown };
+    return typeof parsed.local === "boolean" && typeof parsed.at === "number" && Math.abs(now - parsed.at) <= TURN_NOTE_TTL_MS ? { local: parsed.local, ...turnFacts(parsed) } : "untrusted";
   } catch {
     return "untrusted";
   } finally {

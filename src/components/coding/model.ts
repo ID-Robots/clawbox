@@ -171,11 +171,11 @@ export interface Run {
 
 /**
  * The status payload as this app reads it: the shared wire type plus the
- * task ceiling, which only the New wizard needs — it is the bound the run
+ * assistant's name (absent from an older server) and the task ceiling, which only the New wizard needs — it is the bound the run
  * route will hold the assistant's task to, so the description is held to it
  * here, before the handoff.
  */
-export type AppStatus = AgentStatus & { maxTaskChars?: number };
+export type AppStatus = AgentStatus & { maxTaskChars?: number; assistantName?: string };
 
 /** One project, as GET /setup-api/coding-agent/projects describes it. */
 export interface Project {

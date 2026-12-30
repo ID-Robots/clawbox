@@ -478,6 +478,54 @@ describe("the message box: what is said there starts over the route that was alw
     expect(talk().getAllByTestId(/^coding-talk-item-/)).toHaveLength(1);
   });
 
+  it("shows the crab, name, model and effort over what the assistant told a run, and the owner's words as before", async () => {
+    const at = NOW - 60_000, messages = [
+      { id: "m-old00001", at, text: "Larger", deliveredAt: NOW },
+      { id: "m-own00001", at: at + 1, text: "In blue", deliveredAt: NOW, from: "person" },
+      { id: "m-crab0001", at: at + 2, text: "Keep the header", deliveredAt: null, from: "assistant", model: "claude-opus-5-6", effort: "xhigh" },
+      { id: "m-crab0002", at: at + 3, text: "And the footer", deliveredAt: NOW, from: "assistant" },
+    ];
+    stubBox({ runs: [{ ...LIVE, messages }], status: { assistantName: "Clawd" } });
+    render(<CodingAgentApp />);
+    await open();
+    const [said, bare] = await talk().findAllByTestId("coding-talk-assistant");
+    expect(said).toHaveAccessibleName(t("codingAgent.app.assistantSaid", { name: "Clawd" }));
+    expect(said.querySelector("img")).toHaveAttribute("src", "/clawbox-crab.png");
+    expect(said).toHaveTextContent(`Clawd · Opus 5.6 · Very high${t("codingAgent.app.toldTo", { task: LIVE.task })} · ${t("codingAgent.app.toldWaits")}Keep the header`);
+    // What is not known is left out.
+    expect(bare).toHaveTextContent(`Clawd${t("codingAgent.app.toldTo", { task: LIVE.task })}And the footer`);
+    for (const one of [said, bare]) expect(one).not.toHaveTextContent(t("codingAgent.app.youSaid"));
+    // Without a sender, from before, and a person's: the same bubble.
+    const yours = talk().getAllByTestId("coding-talk-you").slice(1);
+    expect(yours.map((el) => el.querySelector("p")!.textContent)).toEqual(["Larger", "In blue"].map((text) => `${t("codingAgent.app.youSaid")} ${text}`));
+    // The task's own page names the same sender.
+    fireEvent.click(talk().getByTestId(`coding-talk-open-${LIVE.id}`));
+    const list = await screen.findByTestId("coding-tell-told"), told = within(list).getAllByRole("listitem");
+    expect(within(list).getByRole("heading")).toHaveTextContent(t("codingAgent.app.toldBoth"));
+    expect(told.map((el) => Boolean(el.querySelector("img")))).toEqual([false, false, true, true]);
+    expect(told[2]).toHaveTextContent("Clawd · Opus 5.6 · Very high");
+  });
+
+  it("keeps what the assistant or a person told a team, also where it begins as a member's message does", async () => {
+    const text = "[from reviewer run-abcd1234] The grid is off by one.";
+    const WORKER = {
+      ...LIVE, id: "run-work0001", task: "The grid of the planner", source: "agent", directory: `${SITE.directory}/.clawbox/worktrees/t1-1`, team: { id: TEAM.id, role: "worker", taskId: "t1" },
+      messages: [
+        { id: "msg-mate", at: NOW - 40_000, text, deliveredAt: NOW },
+        { id: "msg-crab", at: NOW - 30_000, text, deliveredAt: NOW, from: "assistant", model: "claude-opus-5-6", effort: "xhigh" },
+        { id: "msg-own", at: NOW - 20_000, text, deliveredAt: NOW, from: "person" },
+      ],
+    };
+    stubBox({ runs: [WORKER], teams: [{ ...TEAM, tasks: [{ ...TEAM.tasks[0], assigned_to: WORKER.id }], runs: [{ id: WORKER.id, role: "worker", taskId: "t1" }] }] });
+    render(<CodingAgentApp />);
+    await open();
+    expect(await talk().findByTestId("coding-talk-assistant")).toHaveTextContent(text);
+    expect(talk().getAllByTestId("coding-talk-you").slice(1).map((el) => el.querySelector("p")!.lastChild!.textContent)).toEqual([text]);
+    fireEvent.click(talk().getByTestId(`coding-talk-open-${TEAM.id}`));
+    const told = within(await screen.findByTestId("coding-tell-told")).getAllByRole("listitem");
+    expect(told.map((el) => Boolean(el.querySelector("img")))).toEqual([true, false]);
+  });
+
   it("draws a team of one agent as one job, with what its agent was told", async () => {
     // One task runs as an ordinary run: the team names it, the run says nothing of a team.
     const ONE = { ...LIVE, id: "run-only0001", task: "The grid of the planner", source: "agent", messages: [{ id: "msg-own", at: NOW - 40_000, text: "Weeks start on Monday", deliveredAt: NOW }] };

@@ -671,6 +671,12 @@ describe("coding_run_message", () => {
     expect(out.text).toMatch(/do not poll/i);
   });
 
+  it("sends the note id the runtime set as turnNote, and no model or effort of the caller's own", async () => {
+    apiPost.mockResolvedValue({ queued: true, delivered: true });
+    await harness().call("coding_run_message", { run_id: "run-k3x9q2ab", text: "use tabs", model: "gpt-9", effort: "max", turn_note: "0011223344556677" });
+    expect(apiPost).toHaveBeenLastCalledWith("/setup-api/coding-agent/message", { runId: "run-k3x9q2ab", text: "use tabs", turnNote: "0011223344556677" }, expect.anything());
+  });
+
   it("says it is only QUEUED when the run cannot take it before its next start", async () => {
     apiPost.mockResolvedValue({ queued: true, delivered: false, delivery: "next_start" });
     const out = await harness().call("coding_run_message", { run_id: "run-k3x9q2ab", text: "use tabs" });

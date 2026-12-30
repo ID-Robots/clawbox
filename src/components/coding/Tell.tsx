@@ -9,7 +9,7 @@ import type { TeamView } from "../CodingTeamPage";
 import { Button, Icon, Section, Select } from "../kit";
 import { changeDesk, useDesk } from "./desk";
 import { runBelongsTo, type Run } from "./model";
-import { isBoxOwn, workName, type App } from "./parts";
+import { Crab, isBoxOwn, SaidBy, workName, type App } from "./parts";
 import { targetOf, type Trouble } from "./use-actions";
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
@@ -81,7 +81,7 @@ export default function Tell({ app, run, team }: { app: App; run?: Run; /** A te
   };
   const label = t(tells ? "codingAgent.app.tellIt" : older ? "codingAgent.app.talkEmpty" : "codingAgent.app.askChange");
   // What one member wrote to another was not said here (`turnsOf`).
-  const told = (to.messages ?? []).filter((m) => m.from !== "box" && !teammateOf(m.text)).slice(-5);
+  const told = (to.messages ?? []).filter((m) => m.from !== "box" && (m.from || !teammateOf(m.text))).slice(-5);
   return (
     <div className="co-tell" data-testid="coding-tell">
       <form onSubmit={(e) => { e.preventDefault(); void send(); }}>
@@ -103,8 +103,8 @@ export default function Tell({ app, run, team }: { app: App; run?: Run; /** A te
         </p>
       </form>
       {told.length > 0 && (
-        <Section title={t("codingAgent.app.told")} testId="coding-tell-told">
-          <ul className="co-plain co-in">{told.map((m) => <li key={m.id}><Icon name="chat" /><span className="co-grow">{m.text}</span><span className="k-small">{t(m.deliveredAt === null ? "codingAgent.app.toldWaits" : "codingAgent.app.toldHasIt")}</span></li>)}</ul>
+        <Section title={t(told.some((m) => m.from === "assistant") ? "codingAgent.app.toldBoth" : "codingAgent.app.told")} testId="coding-tell-told">
+          <ul className="co-plain co-in">{told.map((m) => <li key={m.id}>{m.from === "assistant" ? <Crab /> : <Icon name="chat" />}<span className="co-grow">{m.from === "assistant" && <><SaidBy app={app} by={m} />{"\n"}</>}{m.text}</span><span className="k-small">{t(m.deliveredAt === null ? "codingAgent.app.toldWaits" : "codingAgent.app.toldHasIt")}</span></li>)}</ul>
         </Section>
       )}
     </div>
