@@ -30,7 +30,8 @@
  *  - one identifying title twice ("31.12.2025" and "31.12.2025", the second
  *    ingested as "-2") is one document.
  * A page may name its group itself: `version_of: <path>` in its frontmatter
- * links it to that page whatever the titles say.
+ * links it to that page whatever the titles say, and to every other page that
+ * names the same one, also when that page is gone or no longer valid.
  *
  * In a group the WINNER is the final one: a title that says final or signed,
  * or a format a document is sent in (pdf), beats a draft, a preview or an
@@ -157,6 +158,9 @@ function refKey(ref: string): string {
   return digits.length >= 6 ? `d:${digits.slice(-6)}` : `r:${ref}`;
 }
 
+/** A page's path as `version_of` may write it: "./concepts/a.md" and "concepts/a" are one. */
+const pathKey = (path: string): string => path.trim().replace(/^(?:\.?\/)+/, "").replace(/\.md$/i, "");
+
 /**
  * The groups of pages that are versions of one document, two pages or more
  * each, the winner first. Pages are compared only within a bucket (a shared
@@ -193,10 +197,14 @@ export function versionGroups(pages: readonly VersionPage[]): VersionGroup[] {
       }
     }
   }
-  const at = new Map(pages.map((p, i) => [p.path, i]));
+  const at = new Map(pages.map((p, i) => [pathKey(p.path), i]));
   pages.forEach((p, i) => {
-    const j = p.versionOf ? at.get(p.versionOf) : undefined;
-    if (j !== undefined && j !== i) union(i, j);
+    if (!p.versionOf) return;
+    const original = pathKey(p.versionOf);
+    const j = at.get(original);
+    // No such page: the first that names it stands for it.
+    if (j === undefined) at.set(original, i);
+    else if (j !== i) union(i, j);
   });
   const groups = new Map<number, number[]>();
   pages.forEach((_, i) => {

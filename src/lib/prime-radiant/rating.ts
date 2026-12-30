@@ -9,11 +9,13 @@
  * under a person's word (shard-index.ts `RATING_BOOST`).
  */
 
-import { claimTextKey } from "./claims";
+import { claimFactKey, claimTextKey } from "./claims";
 import { MONTH_NAMES } from "./identifiers";
 import { ownerVerified, type Claim, type PageFrontmatter } from "./schema";
 import { FORMAT_WORDS, normWord, VERSION_WORDS } from "./subject";
 import { isValidityDate, validityRange } from "./validity";
+import type { VaultSnapshot } from "./vault";
+import { versionGroups, versionIndex, versionPages } from "./versions";
 
 export interface SourceQuote {
   path: string;
@@ -38,6 +40,12 @@ function namedSources(claim: Pick<Claim, "evidence">): string[] {
 export function sourceQuotes(claim: Pick<Claim, "evidence">): SourceQuote[] {
   if (claim.evidence.some((e) => e.kind !== "source" || WHO_NOTE.test(text(e.note)))) return [];
   return claim.evidence.flatMap((e) => (text(e.path) !== "" && text(e.note) !== "" ? [{ path: text(e.path), quote: text(e.note) }] : []));
+}
+
+/** The documents whose quoted words say a claim: one whose words lack a figure of it may say another. */
+function sayingSources(claim: Pick<Claim, "text" | "evidence">): string[] {
+  const figures = (t: string): string[] => t.match(/\d+/g) ?? [];
+  return sourceQuotes(claim).flatMap((q) => (figures(claim.text).every((f) => figures(q.quote).includes(f)) ? [q.path] : []));
 }
 
 /**
@@ -110,19 +118,65 @@ export function sameSource(a: string, b: string): boolean {
 }
 
 /**
- * What the rating reads of a claim. `others` are the documents behind the same
- * fact on other pages ({@link otherSources}); without them only the claim's
- * own evidence can name a second one.
+ * Whether two source labels are one document as the whole vault knows it. By
+ * their names ({@link sameSource}); or because they stand behind two pages that
+ * are versions of one document (versions.ts), or whose titles differ in numbers,
+ * days and version words alone; or because one fact names both: a merge joined
+ * them there (edit.ts), of two versions as well as of two papers, and nothing on
+ * the page says which. EVERY page is asked, whatever it says: two revisions may
+ * be tied by an original that does not hold their fact. A page of the wiki is no
+ * document of its own, so it counts as any other's copy.
  */
-export function ratingFacts(claim: Claim, page?: Pick<PageFrontmatter, "verified">, others: readonly string[] = []): RatingFacts {
-  const own = namedSources(claim);
-  const all = [...own, ...others];
+export function documentLinks(snapshot: Pick<VaultSnapshot, "pages">): (a: string, b: string) => boolean {
+  const key = (label: string) => ownWords(label).join("") || label;
+  /** The document's key → each group that ties documents → what it stands behind there: a page, or for a fact itself. */
+  const read = () => {
+    const versions = versionIndex(versionGroups(versionPages(snapshot)));
+    const behind = new Map<string, Map<string, Set<string>>>();
+    const put = (doc: string, group: string, member: string) => {
+      const groups = behind.get(doc) ?? new Map<string, Set<string>>();
+      behind.set(doc, groups.set(group, (groups.get(group) ?? new Set()).add(member)));
+    };
+    for (const { path, parsed } of snapshot.pages) {
+      if (!parsed.ok) continue;
+      const { title, sources, claims } = parsed.frontmatter;
+      const named = claims.map(namedSources);
+      const groups = [`title:${ownWords(title).join("")}`, `version:${versions.get(path) ?? path}`];
+      for (const doc of new Set([...new Set([...sources, ...named.flat()])].map(key))) for (const g of groups) put(doc, g, path);
+      named.forEach((docs, i) => docs.length > 1 && docs.map(key).forEach((doc) => put(doc, `fact:${path}:${i}`, doc)));
+    }
+    return { behind, wiki: new Set(snapshot.pages.map((p) => p.path)) };
+  };
+  // Read when two names first differ: most facts stand on one page alone.
+  let vault: ReturnType<typeof read> | undefined;
+  return (a, b) => {
+    if (sameSource(a, b)) return true;
+    const { behind, wiki } = (vault ??= read());
+    if (wiki.has(a) || wiki.has(b)) return true;
+    const [x, y] = [a, b].map((label) => behind.get(key(label)));
+    // Behind two pages of one group, or two of one fact's: other documents of a single page are not tied by it.
+    return [...(x ?? [])].some(([group, pages]) => {
+      const others = y?.get(group);
+      return others !== undefined && new Set([...pages, ...others]).size > 1;
+    });
+  };
+}
+
+/**
+ * What the rating reads of a claim. `others` are the documents behind the same
+ * fact on other pages ({@link otherSources}) and `oneDocument` tells whether two
+ * are one ({@link documentLinks}); without them only the claim's own evidence
+ * can name a second one, told apart by its file's name.
+ */
+export function ratingFacts(claim: Claim, page?: Pick<PageFrontmatter, "verified">, others: readonly string[] = [], oneDocument: (a: string, b: string) => boolean = sameSource): RatingFacts {
+  const own = sayingSources(claim);
   return {
     source: sourceKind(claim, page),
     at: isValidityDate(claim.as_of) ? claim.as_of : (claim.updatedAt ?? null),
     until: isValidityDate(claim.valid_until) ? claim.valid_until : null,
     state: claim.status === "contested" ? "disputed" : claim.historical === true ? "past" : "current",
-    second: own.length > 0 && all.some((p) => !sameSource(own[0], p)),
+    // Both must say it in their own words: a document that is only named is no first source for another to second.
+    second: own.length > 0 && [...own, ...others].some((p) => !oneDocument(own[0], p)),
   };
 }
 
@@ -172,23 +226,19 @@ export function rateClaim(facts: RatingFacts, now: Date): ClaimRating {
 
 /**
  * The documents behind each claim of `page` on the OTHER pages of the vault
- * that state the same fact in the same words, by claim id. A page that is a
- * version of this one (`versions`, versions.ts) says nothing new.
+ * that quote the same fact, in the same words and for the same dates, by claim
+ * id. Which of them are this page's own document again is `oneDocument`'s to
+ * say ({@link ratingFacts}).
  */
-export function otherSources(
-  page: { path: string; claims: readonly Claim[] },
-  pages: Iterable<{ path: string; claims: readonly Claim[] }>,
-  versions: ReadonlyMap<string, string> = new Map(),
-): Map<string, string[]> {
-  const ids = new Map<string, string>();
-  for (const c of page.claims) ids.set(claimTextKey(c.text), c.id);
+export function otherSources(page: { path: string; claims: readonly Claim[] }, pages: Iterable<{ path: string; claims: readonly Claim[] }>): Map<string, string[]> {
+  const own = new Map<string, Claim[]>();
+  for (const c of page.claims) own.set(claimTextKey(c.text), [...(own.get(claimTextKey(c.text)) ?? []), c]);
   const out = new Map<string, string[]>();
-  const version = versions.get(page.path);
   for (const other of pages) {
-    if (other.path === page.path || (version !== undefined && versions.get(other.path) === version)) continue;
+    if (other.path === page.path) continue;
     for (const c of other.claims) {
-      const id = ids.get(claimTextKey(c.text));
-      if (id && c.status !== "contested") out.set(id, [...(out.get(id) ?? []), ...namedSources(c)]);
+      const id = own.get(claimTextKey(c.text))?.find((mine) => claimFactKey(mine) === claimFactKey(c))?.id;
+      if (id && c.status !== "contested") out.set(id, [...(out.get(id) ?? []), ...sayingSources(c)]);
     }
   }
   return out;

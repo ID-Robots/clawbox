@@ -39,6 +39,7 @@ import { GET as searchGET } from "@/app/setup-api/prime-radiant/search/route";
 import { MEMORY_WIKI_PLUGIN_ID } from "@/lib/prime-radiant/plugin-wiring";
 import { vaultOperation } from "@/lib/prime-radiant/vault";
 import { STARTER_COMMIT_MESSAGE, STARTER_PAGE_PATHS } from "@/lib/prime-radiant/starter-pages";
+import type { Claim, PageFrontmatter } from "@/lib/prime-radiant/schema";
 import { claim, pageText } from "../helpers/prime-radiant-fixtures";
 
 // Real git processes, in series: give them room on a loaded CI runner.
@@ -317,6 +318,76 @@ describe("GET /pages/<path>", () => {
     expect((await summary(["concepts", "facts.md"])).body).toEqual({ path: "concepts/facts.md", summary: null });
     // Missing and unsafe pages answer 404, as without it.
     for (const segments of [["concepts", "nope.md"], ["..", "prime-radiant.sqlite"], ["index.md"]]) expect((await summary(segments)).status).toBe(404);
+  });
+});
+
+describe("GET /pages/<path>: a fact's second source", () => {
+  const TOWER = "The tower has 9 floors.";
+  const at = new Date().toISOString();
+  const quoted = (path: string, note = "tower has 9 floors") => ({ kind: "source", path, note });
+  /** A page from one document that says the fact. */
+  const says = (slug: string, source: string, page: Partial<PageFrontmatter> = {}, fact: Partial<Claim> = {}) =>
+    pageText({ title: `${slug} page`, sources: [source], claims: [claim(`acme/${slug}/floors`, TOWER, { updatedAt: at, evidence: [quoted(source)], ...fact })], ...page }, "A made-up page.\n");
+  /** A page from one document that does not say it. */
+  const silent = (slug: string, source: string, page: Partial<PageFrontmatter> = {}) => pageText({ title: `${slug} page`, sources: [source], ...page }, "A made-up page.\n");
+  const revisionOf = (original: string) => ({ version_of: original });
+
+  async function ratings(pages: Record<string, string>): Promise<Record<string, { score: number; level: string; reasons: string[] }>> {
+    await vaultOperation("ingest: the tower", async (tx) => {
+      for (const [slug, text] of Object.entries(pages)) await tx.write(`concepts/${slug}.md`, text);
+    });
+    const out: Awaited<ReturnType<typeof ratings>> = {};
+    for (const [slug, text] of Object.entries(pages)) {
+      if (!text.includes(TOWER)) continue;
+      const body = await (await pageReq(["concepts", `${slug}.md`])).json();
+      out[slug] = body.ratings[`acme/${slug}/floors`];
+    }
+    return out;
+  }
+  const SINGLE = { score: 0.75, level: "fair", reasons: ["quoted", "recent", "single"] };
+  const SECOND = { score: 1, level: "strong", reasons: ["quoted", "recent", "second"] };
+
+  it("counts another document on another page, also beside versions of something else", async () => {
+    expect(
+      await ratings({
+        survey: says("survey", "docs/survey.pdf"),
+        permit: says("permit", "mail/permit.txt"),
+        lease: silent("lease", "docs/lease.pdf"),
+        towers: silent("towers", "docs/survey.pdf", { sources: ["docs/survey.pdf", "mail/permit.txt", "docs/lease.pdf"] }),
+        "lease-as-signed": silent("lease-as-signed", "docs/contract.pdf", revisionOf("concepts/lease.md")),
+      }),
+    ).toEqual({ survey: SECOND, permit: SECOND });
+  });
+
+  const TWO = { survey: says("survey", "docs/survey.pdf", revisionOf("concepts/original.md")), permit: says("permit", "mail/permit.txt", revisionOf("concepts/original.md")) };
+  const cases: Array<[why: string, pages: Record<string, string>]> = [
+    ["two revisions of one original that does not say it itself", { ...TWO, original: silent("original", "docs/plan.pdf") }],
+    ["two revisions of an original that is no longer there", TWO],
+    ["two revisions that write the original's path two ways", { ...TWO, permit: says("permit", "mail/permit.txt", revisionOf("./concepts/original")) }],
+    ["a revision and its original", { survey: says("survey", "docs/survey.pdf"), permit: says("permit", "mail/permit.txt", revisionOf("concepts/survey.md")) }],
+    ["a revision of a revision that does not say it", { survey: says("survey", "docs/survey.pdf"), between: silent("between", "docs/between.pdf", revisionOf("concepts/survey.md")), permit: says("permit", "mail/permit.txt", revisionOf("concepts/between.md")) }],
+    ["a page that quotes the other version's file", { survey: says("survey", "docs/survey.pdf"), revision: silent("revision", "mail/permit.txt", revisionOf("concepts/survey.md")), overview: says("overview", "mail/permit.txt") }],
+    ["one fact that quotes the files of two versions", { survey: silent("survey", "docs/survey.pdf"), revision: silent("revision", "mail/permit.txt", revisionOf("concepts/survey.md")), overview: says("overview", "docs/survey.pdf", {}, { evidence: [quoted("docs/survey.pdf"), quoted("mail/permit.txt")] }) }],
+    ["one fact a merge left with two documents, on its page or on another", { merged: says("merged", "docs/survey.pdf", { sources: ["docs/survey.pdf", "mail/permit.txt"] }, { evidence: [quoted("docs/survey.pdf"), quoted("mail/permit.txt")] }), overview: says("overview", "mail/permit.txt") }],
+    ["a draft and a final by their titles", { survey: says("survey", "docs/survey.pdf", { title: "Blue tower lease draft" }), permit: says("permit", "mail/permit.txt", { title: "Blue tower lease final" }) }],
+    ["two titles that differ in a number", { survey: says("survey", "docs/survey.pdf", { title: "Blue tower version 001" }), permit: says("permit", "mail/permit.txt", { title: "Blue tower version 002" }) }],
+    ["a document that is named, not quoted", { survey: says("survey", "docs/survey.pdf"), other: silent("other", "mail/permit.txt", { claims: [claim("acme/other/x", TOWER.toLowerCase(), { evidence: [{ kind: "source", path: "mail/permit.txt" }] })] }) }],
+    ["a fact someone changed by hand since its document was read", { survey: says("survey", "docs/survey.pdf"), other: silent("other", "mail/permit.txt", { claims: [claim("acme/other/x", TOWER.toLowerCase(), { evidence: [quoted("mail/permit.txt"), { kind: "edit", note: "edited by owner" }] })] }) }],
+    ["a document whose own words give another figure", { survey: says("survey", "docs/survey.pdf"), other: silent("other", "mail/permit.txt", { claims: [claim("acme/other/x", TOWER.toLowerCase(), { evidence: [quoted("mail/permit.txt", "tower has 8 floors")] })] }) }],
+    ["a document beside a first one whose own words give another figure", { survey: says("survey", "docs/survey.pdf", {}, { evidence: [quoted("docs/survey.pdf", "tower has 8 floors")] }), permit: says("permit", "mail/permit.txt") }],
+    ["the same words about another day", { survey: says("survey", "docs/survey.pdf"), other: silent("other", "mail/permit.txt", { claims: [claim("acme/other/x", TOWER.toLowerCase(), { evidence: [quoted("mail/permit.txt")], as_of: "2019-01-01" })] }) }],
+    ["a page of the wiki", { survey: says("survey", "docs/survey.pdf"), other: silent("other", "docs/survey.pdf", { claims: [claim("acme/other/x", TOWER.toLowerCase(), { evidence: [quoted("concepts/index-of-towers.md")] })] }), "index-of-towers": silent("index-of-towers", "docs/survey.pdf") }],
+  ];
+  it.each(cases)("never counts %s", async (_, pages) => {
+    const found = await ratings(pages);
+    expect(Object.keys(found).length).toBeGreaterThan(0);
+    expect(found).toEqual(Object.fromEntries(Object.keys(found).map((slug) => [slug, SINGLE])));
+  });
+
+  it("never counts two revisions of an original whose page cannot be read", async () => {
+    await ratings({ original: silent("original", "docs/plan.pdf") });
+    fs.writeFileSync(path.join(process.env.PRIME_RADIANT_DIR!, "vault", "concepts", "original.md"), "---\ntype: nothing\n---\nBroken by hand.\n");
+    expect(await ratings(TWO)).toEqual({ survey: SINGLE, permit: SINGLE });
   });
 });
 

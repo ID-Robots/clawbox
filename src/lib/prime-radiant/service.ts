@@ -18,8 +18,7 @@ import { pageSummary } from "./frontmatter";
 import { pageBlurb } from "./page-blurb";
 import { generatedSummary } from "./summary-meta";
 import { isPluginFormatFrontmatter } from "./plugin-files";
-import { claimTextKey } from "./claims";
-import { otherSources, rateClaim, ratingFacts, type ClaimRating } from "./rating";
+import { documentLinks, otherSources, rateClaim, ratingFacts, type ClaimRating } from "./rating";
 import { hasVerification, ownerVerified, systemCheck, type PageFrontmatter, type SchemaError } from "./schema";
 import { currentBranch, commitCount, headCommit, type CommitInfo } from "./git";
 import { adoptPluginPages, repairPluginWritesOnce, type PluginRepairResult } from "./plugin-repair";
@@ -28,7 +27,6 @@ import { vaultDir, safePagePath, isKnowledgePage } from "./paths";
 import { readSettings } from "./settings";
 import { readRetiredLedger } from "./state-db";
 import { readStaleClaims, type StaleClaimNote } from "./verify";
-import { versionGroups, versionIndex, versionPages } from "./versions";
 import { seedStarterPagesOnce, starterPagesDone } from "./starter-pages";
 import {
   ensureVault,
@@ -251,14 +249,12 @@ function claimNotes(snapshot: VaultSnapshot, rel: string, fm: PageFrontmatter | 
   const ratings: PageDetail["ratings"] = {};
   const systemChecks: PageDetail["systemChecks"] = {};
   if (!fm || fm.claims.length === 0) return { ratings, systemChecks };
-  const texts = new Set(fm.claims.map((c) => claimTextKey(c.text)));
-  // Only the pages that say one of its facts too: which of them are versions of this one is asked of those alone.
-  const saying = snapshot.pages.filter((p) => p.path === rel || (p.parsed.ok && p.parsed.frontmatter.claims.some((c) => texts.has(claimTextKey(c.text)))));
-  const pages = saying.map((p) => ({ path: p.path, claims: p.parsed.ok ? p.parsed.frontmatter.claims : [] }));
-  const others = otherSources({ path: rel, claims: fm.claims }, pages, versionIndex(versionGroups(versionPages({ pages: saying }))));
+  const others = otherSources({ path: rel, claims: fm.claims }, snapshot.pages.flatMap((p) => (p.parsed.ok ? [{ path: p.path, claims: p.parsed.frontmatter.claims }] : [])));
+  // Of the whole vault, not of the pages that say the same: two versions may be tied by an original that does not.
+  const oneDocument = documentLinks(snapshot);
   const now = new Date();
   for (const c of fm.claims) {
-    ratings[c.id] = rateClaim(ratingFacts(c, fm, others.get(c.id)), now);
+    ratings[c.id] = rateClaim(ratingFacts(c, fm, others.get(c.id), oneDocument), now);
     const check = ownerVerified(c, fm) ? null : systemCheck(c);
     if (check) systemChecks[c.id] = { at: check.at, why: check.why };
   }
