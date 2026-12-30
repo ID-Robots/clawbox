@@ -345,7 +345,7 @@ export function pageIndexUnits(rel: string, text: string, seconded: ReadonlySet<
     units.push({
       refId: claim.id,
       kind: "claim",
-      verified: pageVerified || ownerVerified(claim),
+      verified: ownerVerified(claim, fm),
       text: redacted(`${title}: ${claimText}`),
       rating: ratingFacts(claim, fm, seconded.has(claim.id)),
     });
@@ -590,7 +590,7 @@ function readRatingCell(cell: unknown): RatingFacts | null {
 }
 
 /** The rules a store's claims were rated and marked verified by, before the `main` it was for: another one has every store gone over once more. */
-const RATED_BY = "2:";
+const RATED_BY = "3:";
 
 /**
  * The stored claims' ratings follow `main` whenever it moved, on every page: one
@@ -609,7 +609,7 @@ async function rateStored(db: DatabaseSync, main: MainPages, tree: string, signa
     if (!parsed.ok) continue;
     const seconded = main.seconded(rel);
     const fm = parsed.frontmatter;
-    for (const c of fm.claims) facts.set(`${rel}\n${c.id}`, { cell: ratingCell(ratingFacts(c, fm, seconded.has(c.id))), verified: fm.verified != null || ownerVerified(c) });
+    for (const c of fm.claims) facts.set(`${rel}\n${c.id}`, { cell: ratingCell(ratingFacts(c, fm, seconded.has(c.id))), verified: ownerVerified(c, fm) });
   }
   const moved: Array<[id: number, cell: string, verified: 0 | 1]> = [];
   for (const raw of db.prepare("SELECT id, path, ref_id, rating, verified FROM chunks WHERE kind = 'claim'").iterate()) {

@@ -412,10 +412,17 @@ describe("the rating's lift", () => {
 });
 
 describe("an index from before only a person's word was a verification", () => {
-  it("stops lifting what the assistant alone verified, though `main` did not move, and embeds nothing", async () => {
+  const BY_ASSISTANT = { ...VERIFIED, by: "assistant" };
+
+  // Its claims by the first rule, or by the one that took any stamp on the page for a person's.
+  it.each([["", "from before"], ["2:", "gone over once, by the page's stamp whoever's it was"]])("stops lifting what the assistant alone verified, though `main` did not move, and embeds nothing (%j: %s)", async (ratedBy) => {
     const said = (slug: string, claimExtra: object, page: object = {}) => pageText({ title: `Note ${slug}`, claims: [claim(`acme/${slug}`, "The widget warranty is two years.", claimExtra)], ...page }, "Nothing else.\n");
     await commit({
-      "concepts/assistant.md": said("assistant", { status: "verified", verified: { ...VERIFIED, by: "assistant" } }),
+      "concepts/assistant.md": said("assistant", { status: "verified", verified: BY_ASSISTANT }),
+      // The page is stamped too: by the assistant alone, over its claim and over one nobody stamped, or by a person over the assistant's.
+      "concepts/both.md": said("both", { status: "verified", verified: BY_ASSISTANT }, { verified: BY_ASSISTANT }),
+      "concepts/under.md": said("under", {}, { verified: BY_ASSISTANT }),
+      "concepts/over.md": said("over", { status: "verified", verified: BY_ASSISTANT }, { verified: VERIFIED }),
       "concepts/owner.md": said("owner", { status: "verified", verified: VERIFIED }),
       "concepts/through.md": said("through", { status: "verified", verified: { ...VERIFIED, via: "assistant" } }),
       "concepts/hand.md": said("hand", { status: "verified" }),
@@ -426,21 +433,24 @@ describe("an index from before only a person's word was a verification", () => {
     // The same store as it was written then: its claims by the old rule, under the old name of the very same `main`.
     const tree = execFileSync("git", ["-C", vaultDir(), "ls-tree", "-r", "main", "--", "concepts"], { encoding: "utf8" }).trim().split("\n").map((l) => l.split(/\s+/));
     const db = openSqlite(vaultIndexPathFor(vaultDir()), false);
-    db.exec("UPDATE chunks SET verified = 1 WHERE kind = 'claim' AND ref_id = 'acme/assistant'");
-    db.prepare("UPDATE meta SET value = ? WHERE key = 'ratings'").run(createHash("sha256").update(tree.map(([, , blob, rel]) => `${blob} ${rel}\n`).join("")).digest("hex"));
+    const flags = () => Object.fromEntries((db.prepare("SELECT ref_id, verified FROM chunks WHERE kind = 'claim' ORDER BY ref_id").all() as Array<{ ref_id: string; verified: number }>).map((r) => [r.ref_id, r.verified]));
+    const now = { "acme/assistant": 0, "acme/both": 0, "acme/hand": 1, "acme/nobody": 0, "acme/over": 0, "acme/owner": 1, "acme/page": 1, "acme/through": 1, "acme/under": 0 };
+    // A page embedded today is marked by the same rule.
+    expect(flags()).toEqual(now);
+    db.exec("UPDATE chunks SET verified = 1 WHERE kind = 'claim' AND ref_id IN ('acme/assistant', 'acme/both', 'acme/over', 'acme/under')");
+    db.prepare("UPDATE meta SET value = ? WHERE key = 'ratings'").run(ratedBy + createHash("sha256").update(tree.map(([, , blob, rel]) => `${blob} ${rel}\n`).join("")).digest("hex"));
     const vectors = () => db.prepare("SELECT ref_id, kind, text, hex(vec) AS vec FROM chunks ORDER BY id").all();
     const before = vectors();
     _resetVaultIndexCacheForTests();
     const lifted = async () => (await searchPrimeRadiant("widget warranty", 20)).filter((h) => h.kind === "claim" && h.verified).map((h) => h.id).sort();
-    expect(await lifted()).toEqual(["acme/assistant", "acme/hand", "acme/owner", "acme/page", "acme/through"]);
+    expect(await lifted()).toEqual(["acme/assistant", "acme/both", "acme/hand", "acme/over", "acme/owner", "acme/page", "acme/through", "acme/under"]);
     // It says a run is owed, so the next search starts one.
     expect(await vaultIndexStatus()).toMatchObject({ identity: "valid", needsFullScan: true });
 
     embed.texts = [];
-    expect(await reindexPrimeRadiantVault()).toMatchObject({ indexed: 0, unchanged: 6 });
+    expect(await reindexPrimeRadiantVault()).toMatchObject({ indexed: 0, unchanged: 9 });
     expect(embed.texts).toEqual([]);
-    const flags = db.prepare("SELECT ref_id, verified FROM chunks WHERE kind = 'claim' ORDER BY ref_id").all() as Array<{ ref_id: string; verified: number }>;
-    expect(flags.map((r) => [r.ref_id, r.verified])).toEqual([["acme/assistant", 0], ["acme/hand", 1], ["acme/nobody", 0], ["acme/owner", 1], ["acme/page", 1], ["acme/through", 1]]);
+    expect(flags()).toEqual(now);
     expect(vectors()).toEqual(before);
     db.close();
     expect(await lifted()).toEqual(["acme/hand", "acme/owner", "acme/page", "acme/through"]);
