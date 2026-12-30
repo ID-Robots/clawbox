@@ -175,7 +175,11 @@ export function openPageLook(vault: string): PageLook {
       const args = ["grep", "-l", "-z", "-F", "--untracked", "--no-exclude-standard", ...ids.flatMap((id) => ["-e", id]), "--", "*.md"];
       const { code, stdout } = await git(vault, args, { allowFail: true });
       // 1 is git's "nowhere"; anything else is no answer.
-      if (code !== 0 && code !== 1) return false;
+      if (code !== 0 && code !== 1) {
+        // The next question's search would fail as well: one that looks for a new question stops here.
+        if (until !== null) throw new LookOver();
+        return false;
+      }
       found.set(item.id, stdout.split("\0").filter(Boolean));
       return true;
     },

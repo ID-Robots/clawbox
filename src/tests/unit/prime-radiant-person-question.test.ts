@@ -12,6 +12,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const users = vi.hoisted(() => ({ names: [] as string[], org: false as boolean | null, store: {} as Record<string, unknown> }));
+vi.mock("@/lib/child-run", async (importOriginal) => { const real = await importOriginal<typeof import("@/lib/child-run")>(); return { ...real, runChild: vi.fn(real.runChild) }; });
 vi.mock("@/lib/clawbox-users", () => ({ listUsersStrict: async () => users.names.map((username) => ({ username })) }));
 vi.mock("@/lib/org-mode-server", () => ({ readOrgModeStrict: async () => users.org }));
 vi.mock("@/lib/owner-username", () => ({ ownerUsername: () => "Maria" }));
@@ -23,6 +24,7 @@ vi.mock("@/lib/mcp-token", () => ({
   verifyAssistantMcpBearer: (h: string | null) => h === "Bearer assistant",
 }));
 
+import { runChild } from "@/lib/child-run";
 import { POST as questionPOST } from "@/app/setup-api/prime-radiant/person-question/route";
 import { DESKTOP_OWN_TURN, openclawUserMainKey, userTabKeyFor } from "@/lib/chat-scope";
 import { createHashEmbedder, runContradictionPass } from "@/lib/prime-radiant/contradictions";
@@ -832,12 +834,16 @@ describe("a fact a yes would reach, though nobody recorded where it is, or what 
 
   it("the vault cannot be searched for it: no new question that turn, and a pick given before is withdrawn", async () => {
     cannot(await item("lamp", "maria"));
+    cannot(await item("shed", "maria", 4));
     expect(await ask(MAIN, { turn: "t" })).toContain("action pick, candidate 1, confirm true");
     ended(MAIN, "t", true);
     fs.renameSync(path.join(vaultDir(), ".git"), path.join(vaultDir(), ".git-away"));
     expect(await ask(MAIN)).toMatch(/no longer stands/);
     withStateDb(vaultDir(), (db) => db.exec("DELETE FROM person_questions"));
+    vi.mocked(runChild).mockClear();
     expect(await ask(MAIN)).toBeNull();
+    // One failed search is enough: not one for every question that waits.
+    expect(vi.mocked(runChild).mock.calls.filter(([, args]) => args.includes("grep"))).toHaveLength(1);
     fs.renameSync(path.join(vaultDir(), ".git-away"), path.join(vaultDir(), ".git"));
     expect(await ask(MAIN)).toContain("action pick, candidate 1, confirm true");
   });
