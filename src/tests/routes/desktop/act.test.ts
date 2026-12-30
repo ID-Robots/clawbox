@@ -293,6 +293,10 @@ describe("whose desktop moves", () => {
     h.turns = ["desktop", "desktop-two"];
     h.calling = [["desktop", "desktop-two"]];
     expect(await (await asks({ action: "menu_open" })).json()).toMatchObject({ ok: false, code: "whose_desktop", message: expect.stringContaining("nothing was moved") });
+    // The laptop's is out already, and the word on the monitor's comes a moment after its call.
+    h.calling = [["desktop"]];
+    setTimeout(() => { h.calling = [["desktop", "desktop-two"]]; }, 100);
+    expect(await (await asks({ action: "menu_open" })).json()).toMatchObject({ ok: false, code: "whose_desktop" });
     await settle();
     expect([laptop.moved, monitor.moved]).toEqual([1, 0]);
   });

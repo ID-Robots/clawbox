@@ -36,7 +36,8 @@ export function personOf(key: string): string | null | undefined {
 /** The conversations on Hermes whose turn has a tool named like `tool` out right now (`turnsCalling`), with its word a moment late waited for. */
 export async function hermesCalling(tool: RegExp): Promise<string[]> {
   const now = turnsCalling(tool);
-  if (now.length > 0) return now;
+  // With more turns running, one that is out already need not be the one that asks.
+  if (now.length > 0 && liveTurnKeys().length === 1) return now;
   await new Promise((resolve) => setTimeout(resolve, SAID_LATE_MS));
   return turnsCalling(tool);
 }
