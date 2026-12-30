@@ -150,6 +150,53 @@ describe("the end of a row", () => {
     expect(row()).toMatchObject({ text: "One two" });
   });
 
+  // Interrupted after "One", with more of the text there already; the next answer comes before a second of silence is over.
+  it.each([
+    ["two ", 1_000, "three.", 2_000, 700],
+    ["two ", 1_000, "three.", 2_000, 900],
+    ["two", 900, ".", 1_000, 700],
+  ])("takes the next answer for a new row, however soon it comes (%s%i, %s%i, after %i ms)", (second, secondAt, third, thirdAt, gap) => {
+    begin(true);
+    words.hear("One ", 0);
+    words.hear(second, secondAt);
+    words.hear(third, thirdAt);
+    loud();
+    after(600);
+    level = 0;
+    after(400);
+    words.voice(false);
+    after(gap - 400);
+    words.hear("Fine.", 600 + gap);
+    loud();
+    after(500);
+    level = 0;
+    after(400);
+    words.voice(false);
+    after(3_500);
+    expect(words.list().map(({ id }) => words.row(id)!.text)).toEqual(["One", "Fine."]);
+  });
+
+  it("goes on with the same row after a breath, also where the text is ahead of the voice", () => {
+    begin(true);
+    words.hear("One, ", 0);
+    words.hear("two ", 1_300);
+    loud();
+    after(500);
+    level = 0;
+    after(400);
+    words.voice(false);
+    after(200);
+    words.hear("three.", 1_700);
+    after(200);
+    loud();
+    after(900);
+    level = 0;
+    after(400);
+    words.voice(false);
+    after(3_500);
+    expect(words.list().map(({ id }) => words.row(id)!.text)).toEqual(["One, two three."]);
+  });
+
   it("keeps the words where no sound can be measured", () => {
     begin(true);
     words.hear("Hello.", 0);

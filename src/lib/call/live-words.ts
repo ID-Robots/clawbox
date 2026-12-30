@@ -48,6 +48,8 @@ const OVER_MS = 1_000;
 const NEVER_HEARD_MS = 3_000;
 /** How far the two clocks may be out: a piece this close to where the meter went silent was still said. */
 const CLOCK_SLACK_MS = 100;
+/** A piece whose time came this long ago while the voice was silent will not be said any more. */
+const PASSED_MS = 250;
 
 export type LiveWords = ReturnType<typeof createLiveWords>;
 
@@ -87,10 +89,15 @@ export function createLiveWords() {
     else put({ ...row, text, said: text.length, now: null, endedAt: Date.now(), filedAt }, true);
   };
 
-  /** Without the pieces the voice had not come to when it stopped. */
-  const spokenPart = (text: string) => {
-    const unsaid = pieces.find(({ startMs }) => startMs !== undefined && lag !== null && startMs + lag > soundAt + CLOCK_SLACK_MS);
-    return (unsaid ? text.slice(0, unsaid.from) : text).trim();
+  /** The first piece the voice had not come to when it stopped. */
+  const unsaid = () => pieces.find(({ startMs }) => startMs !== undefined && lag !== null && startMs + lag > soundAt + CLOCK_SLACK_MS);
+  const spokenPart = (text: string) => text.slice(0, unsaid()?.from).trim();
+
+  /** The open row was broken off, and what comes now is the next answer: its time is before a piece that is here, or the voice let one pass. */
+  const brokenOff = (row: SpokenRow, startMs = Infinity) => {
+    if (startMs < (pieces.at(-1)?.startMs ?? 0)) return true;
+    const next = unsaid();
+    return voiceSince === null && soundAt >= row.startedAt && next !== undefined && next.startMs! + lag! < Date.now() - PASSED_MS;
   };
 
   const look = () => {
@@ -137,6 +144,10 @@ export function createLiveWords() {
       if (!call) return;
       const now = Date.now();
       let row = open();
+      if (row && call.endsInSilence() && brokenOff(row, startMs)) {
+        close(row, spokenPart(row.text));
+        row = null;
+      }
       const text = row ? piece : piece.trimStart();
       if (!text) return;
       if (!row) {
