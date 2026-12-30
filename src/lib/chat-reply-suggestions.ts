@@ -89,7 +89,7 @@ export function newestAnswer(messages: readonly Line[]): string | null {
  * may turn the meaning round ("+10", "-10").
  */
 export function saysMoreThanLabel({ label, send }: ReplySuggestion): boolean {
-  const words = (text: string) => text.toLowerCase().replace(/\s+/g, " ").replace(/[\s.!?…。！？]+$/, "").trim() || text;
+  const words = (text: string) => text.toLowerCase().replace(/\s+/g, "").replace(/[\p{Terminal_Punctuation}…]+$/u, "") || text;
   return words(label) !== words(send);
 }
 

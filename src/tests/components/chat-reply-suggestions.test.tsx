@@ -38,6 +38,8 @@ it("shows the whole message when it says more than its label, and not twice when
   expect(saysMoreThanLabel({ label: "Да, готово", send: "Да, готово!" })).toBe(false);
   expect(saysMoreThanLabel({ label: "好的", send: "好的。" })).toBe(false);
   expect(saysMoreThanLabel({ label: "yes,  PLEASE", send: "Yes, please" })).toBe(false);
+  expect(saysMoreThanLabel({ label: "Pay $20", send: "Pay $ 20." })).toBe(false);
+  expect(saysMoreThanLabel({ label: "Show the following", send: "Show the following:" })).toBe(false);
 });
 
 it.each([
