@@ -346,6 +346,7 @@ export class DemoBox {
         await wait(450);
         const question = this.questions.find((q) => q.id === params.id);
         if (!question) return no({ code: "NOT_FOUND", message: "This question is no longer open." });
+        if (params.cancel) { question.status = "cancelled"; return ok({ id: question.id, status: "cancelled" }); }
         question.status = "answered";
         question.answers = params.answers;
         return ok({ id: question.id, status: "answered", answers: params.answers });

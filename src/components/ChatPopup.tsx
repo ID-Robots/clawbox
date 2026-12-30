@@ -103,6 +103,7 @@ import { isSentinel, isInterSessionEnvelope } from '@/lib/chat-sentinels'
 import { useHarnessAdapter } from '@/lib/harness/use-harness-adapter'
 import { useSlashCommands } from '@/lib/use-slash-commands'
 import { isSlashCommandMessage } from '@/lib/chat-slash-commands'
+import { draftWithSuggestion, endSuggestions } from '@/lib/chat-suggestions'
 import SlashCommandMenu from '@/components/SlashCommandMenu'
 import { shouldPatchSessionDefaults } from '@/lib/harness/capabilities'
 // `extractText` stays with the gateway adapter: it strips that gateway's own
@@ -111,7 +112,6 @@ import { shouldPatchSessionDefaults } from '@/lib/harness/capabilities'
 import { extractText, type GatewayLink } from '@/lib/harness/openclaw-gateway-adapter'
 import { advanceChatStream, createChatStreamCursor } from '@/lib/chat-stream-message'
 import { chatKeyUser, defaultTranscriptKeyFor } from '@/lib/chat-scope'
-import { useSessionUser } from '@/lib/use-session-user'
 import { CallButton, mayCallFrom, useChatCall } from '@/components/ChatCall'
 import { isCallLineTaken, watchCallLine } from '@/lib/call/call-state'
 import { CHAT_TABS_ROUTE, chatOriginKey, cleanTabLabel, conversationToFollow, isChatTabKey, nextTabSeq, parseActiveRecord, parseTabList, sortTabs, tabLabelFromText, tabRoleAgentId, type ChatActiveRecord, type ChatTabRecord } from '@/lib/chat-tabs'
@@ -7925,7 +7925,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
   // the model is the whole box's, and another user's first desktop load moving
   // it moved the owner's chat with it (the server refuses them as well —
   // src/lib/non-owner-scope.ts). An answer that could not be had is not one.
-  const viewer = useSessionUser()
+  const viewer = useSettledSessionUser()
   const ownerConfirmed = viewer?.isOwner === true
   // "Call your assistant" (ChatCall.tsx): the button, the call's own view and
   // the cards calls leave behind. The call reads the socket by itself, before
@@ -8795,6 +8795,27 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     el?.focus()
     requestAnimationFrame(() => el?.setSelectionRange(reply.send.length, reply.send.length))
   }
+
+  // A press on an idea of the empty chat: a message of its own, as a suggested
+  // reply is. The words and files in the composer stay there (TASK-4116).
+  const suggestionPressedRef = useRef(false)
+  // Until a press has been drawn, the queue it may have joined does not show it.
+  useEffect(() => { suggestionPressedRef.current = false })
+  const sendSuggestion = (text: string, keyboard: boolean) => {
+    // The second press of a double one: the first is on its way.
+    if (suggestionPressedRef.current || sendingRef.current || queuedSendsRef.current.some(q => q.text === text)) return
+    if (roleGoneRef.current) {
+      setInput(prev => draftWithSuggestion(prev, text))
+      inputRef.current?.focus()
+      return
+    }
+    stopSpokenReply()
+    suggestionPressedRef.current = true
+    enqueueRun(text, { asked: true })
+    if (keyboard) inputRef.current?.focus()
+  }
+  const conversationBegun = messages.length > 0
+  useEffect(() => { if (conversationBegun) endSuggestions(chatOriginKey(activeTabKey)) }, [conversationBegun, activeTabKey])
 
   // The Create planner is a window of its own (PopoutWindow, portalled to the
   // body), so it stays up with the conversation closed: the desktop's `+`
@@ -10015,8 +10036,10 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
         ) : (
           <ChatEmptyState
             hermes={harnessId === 'hermes'}
-            owner={chatUser === null && !orgMember}
-            onSuggest={(text) => { setInput(text); inputRef.current?.focus() }}
+            chat={chatOriginKey(activeTabKey)}
+            user={chatUser ?? (viewer && !viewer.isOwner ? viewer.username : null)}
+            owner={ownerConfirmed && chatUser === null && !orgMember}
+            onSuggest={viewer === undefined ? undefined : sendSuggestion}
           />
         ))}
 

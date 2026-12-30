@@ -79,7 +79,7 @@ Sentence case, plain and short. Text goes through the locale files. No emoji as 
 | Event | When |
 |---|---|
 | empty | The transcript was read and is empty |
-| suggestions | Shown in an empty chat |
+| suggestions | Shown in an empty chat: four, a press sends one at once |
 | portal-welcome | Full page, empty chat, no ClawBox account on the box |
 | sending | Send or Enter |
 | working | The turn runs and has said nothing yet |
