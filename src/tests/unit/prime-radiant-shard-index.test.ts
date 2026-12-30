@@ -92,7 +92,8 @@ import { vaultDir } from "@/lib/prime-radiant/paths";
 import { writeSettings } from "@/lib/prime-radiant/settings";
 import { encodeQ8Blob, q8BlobBytes } from "@/lib/prime-radiant/vector-q8";
 import { openSqlite } from "@/lib/openclaw-session-store";
-import type { RatingFacts } from "@/lib/prime-radiant/rating";
+import { rateClaim, type RatingFacts } from "@/lib/prime-radiant/rating";
+import { getPage } from "@/lib/prime-radiant/service";
 import { claim, pageText } from "../helpers/prime-radiant-fixtures";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
@@ -286,6 +287,25 @@ describe("the rating's lift", () => {
     await reindexPrimeRadiantPaths(["concepts/a.md", "concepts/b.md"]);
     expect(embed.texts).toEqual([]);
     expect(await found()).toEqual(["acme-sales/c/f", "acme-sales/a/f", "acme-sales/b/f"]);
+  });
+
+  it("never counts a second source, so two versions of one document lift a claim no more than one does", async () => {
+    const RENT = "The north office rent is 300 EUR.";
+    const at = new Date().toISOString();
+    const quoted = (path: string) => ({ kind: "source", path, note: "north office rent is 300 EUR" });
+    const page = (slug: string, title: string, sources: string[], extra = {}) => pageText({ title, sources, claims: [claim(`acme/${slug}/rent`, RENT, { updatedAt: at, evidence: sources.map(quoted) })], ...extra }, "Nothing else.\n");
+    await commit({
+      "concepts/both.md": page("both", "North office", ["docs/survey.pdf", "mail/permit.txt"]),
+      "concepts/survey.md": page("survey", "North office notes", ["docs/survey.pdf"]),
+      "concepts/permit.md": page("permit", "North office details", ["mail/permit.txt"], { version_of: "concepts/survey.md" }),
+    });
+    await reindexPrimeRadiantVault();
+    const db = openSqlite(vaultIndexPathFor(vaultDir()), false);
+    const stored = db.prepare("SELECT rating FROM chunks WHERE kind = 'claim'").all().map((r) => JSON.parse(String((r as { rating: unknown }).rating)) as RatingFacts);
+    db.close();
+    expect(stored).toEqual(Array.from({ length: 3 }, () => ({ source: "quoted", at, until: null, state: "current", second: false })));
+    // The page view says the same of each.
+    for (const slug of ["both", "survey", "permit"]) expect(Object.values((await getPage(`concepts/${slug}.md`))!.ratings)).toEqual([rateClaim(stored[0], new Date())]);
   });
 
   it("an index from before ratings answers as it is, and gets them at the next run without a new vector", async () => {

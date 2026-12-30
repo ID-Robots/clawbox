@@ -18,7 +18,7 @@ import { pageSummary } from "./frontmatter";
 import { pageBlurb } from "./page-blurb";
 import { generatedSummary } from "./summary-meta";
 import { isPluginFormatFrontmatter } from "./plugin-files";
-import { documentLinks, otherSources, rateClaim, ratingFacts, type ClaimRating } from "./rating";
+import { rateClaim, ratingFacts, secondedClaims, type ClaimRating } from "./rating";
 import { hasVerification, ownerVerified, systemCheck, type PageFrontmatter, type SchemaError } from "./schema";
 import { currentBranch, commitCount, headCommit, type CommitInfo } from "./git";
 import { adoptPluginPages, repairPluginWritesOnce, type PluginRepairResult } from "./plugin-repair";
@@ -249,12 +249,10 @@ function claimNotes(snapshot: VaultSnapshot, rel: string, fm: PageFrontmatter | 
   const ratings: PageDetail["ratings"] = {};
   const systemChecks: PageDetail["systemChecks"] = {};
   if (!fm || fm.claims.length === 0) return { ratings, systemChecks };
-  const others = otherSources({ path: rel, claims: fm.claims }, snapshot.pages.flatMap((p) => (p.parsed.ok ? [{ path: p.path, claims: p.parsed.frontmatter.claims }] : [])));
-  // Of the whole vault, not of the pages that say the same: two versions may be tied by an original that does not.
-  const oneDocument = documentLinks(snapshot);
+  const seconded = secondedClaims(snapshot, rel);
   const now = new Date();
   for (const c of fm.claims) {
-    ratings[c.id] = rateClaim(ratingFacts(c, fm, others.get(c.id), oneDocument), now);
+    ratings[c.id] = rateClaim(ratingFacts(c, fm, seconded.has(c.id)), now);
     const check = ownerVerified(c, fm) ? null : systemCheck(c);
     if (check) systemChecks[c.id] = { at: check.at, why: check.why };
   }

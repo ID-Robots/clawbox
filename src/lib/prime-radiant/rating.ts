@@ -2,6 +2,11 @@
  * How well a claim is backed, as a rating a reader can check: how strong its
  * source is, how old it is, and whether a second, independent source says it.
  *
+ * A SECOND SOURCE is counted only when nothing speaks against it
+ * ({@link secondedClaims}), for a missed one costs a claim a little of its
+ * rating and a false one misleads. Two documents are taken for one in doubt,
+ * and a document says a fact only by the rule the night settles by (said.ts).
+ *
  * Pure: no model, no I/O, and the clock is the caller's (`now`). It is worked
  * out when a page is read (service.ts) or the search vectors are loaded
  * (shard-index.ts), never written into a page: it changes as the claim ages.
@@ -9,13 +14,14 @@
  * under a person's word (shard-index.ts `RATING_BOOST`).
  */
 
-import { claimFactKey, claimTextKey } from "./claims";
+import { claimFactKey } from "./claims";
 import { MONTH_NAMES } from "./identifiers";
+import { named, plain, readSaid, supports, titlesAgree, unsureDay, whenOf } from "./said";
 import { ownerVerified, type Claim, type PageFrontmatter } from "./schema";
 import { FORMAT_WORDS, normWord, VERSION_WORDS } from "./subject";
 import { isValidityDate, validityRange } from "./validity";
 import type { VaultSnapshot } from "./vault";
-import { versionGroups, versionIndex, versionPages } from "./versions";
+import { pathKey, versionGroups, versionIndex, versionPages } from "./versions";
 
 export interface SourceQuote {
   path: string;
@@ -27,9 +33,9 @@ const WHO_NOTE = /^(?:added|edited|stated) by /i;
 
 const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 
-/** The documents a claim names, each once. */
+/** The documents a claim names, by path and by id, each once. */
 function namedSources(claim: Pick<Claim, "evidence">): string[] {
-  return [...new Set(claim.evidence.filter((e) => e.kind === "source").map((e) => text(e.path)).filter((p) => p !== ""))];
+  return [...new Set(claim.evidence.filter((e) => e.kind === "source").flatMap((e) => [text(e.path), text(e.sourceId)]).filter((p) => p !== ""))];
 }
 
 /**
@@ -40,12 +46,6 @@ function namedSources(claim: Pick<Claim, "evidence">): string[] {
 export function sourceQuotes(claim: Pick<Claim, "evidence">): SourceQuote[] {
   if (claim.evidence.some((e) => e.kind !== "source" || WHO_NOTE.test(text(e.note)))) return [];
   return claim.evidence.flatMap((e) => (text(e.path) !== "" && text(e.note) !== "" ? [{ path: text(e.path), quote: text(e.note) }] : []));
-}
-
-/** The documents whose quoted words say a claim: one whose words lack a figure of it may say another. */
-function sayingSources(claim: Pick<Claim, "text" | "evidence">): string[] {
-  const figures = (t: string): string[] => t.match(/\d+/g) ?? [];
-  return sourceQuotes(claim).flatMap((q) => (figures(claim.text).every((f) => figures(q.quote).includes(f)) ? [q.path] : []));
 }
 
 /**
@@ -110,73 +110,136 @@ function ownWords(label: string): string[] {
  * tower for Dana" and "Blue tower for Lee".
  */
 export function sameSource(a: string, b: string): boolean {
-  const [x, y] = [ownWords(a), ownWords(b)];
+  return a === b || alike(ownWords(a), ownWords(b));
+}
+
+function alike(x: readonly string[], y: readonly string[]): boolean {
   const shared = x.filter((w) => y.includes(w)).length;
   // "bluetowercopy" is "Blue tower copy"; a name with nothing left is within any other.
   const [short, long] = [x.join(""), y.join("")].sort((p, q) => p.length - q.length);
-  return a === b || shared * 2 > Math.min(x.length, y.length) || long.includes(short);
+  return shared * 2 > Math.min(x.length, y.length) || long.includes(short);
 }
 
 /**
- * Whether two source labels are one document as the whole vault knows it. By
- * their names ({@link sameSource}); or because they stand behind two pages that
- * are versions of one document (versions.ts), or whose titles differ in numbers,
- * days and version words alone; or because one fact names both: a merge joined
- * them there (edit.ts), of two versions as well as of two papers, and nothing on
- * the page says which. EVERY page is asked, whatever it says: two revisions may
- * be tied by an original that does not hold their fact. A page of the wiki is no
- * document of its own, so it counts as any other's copy.
+ * Whether two source labels are one document as the whole vault knows it: by
+ * their names ({@link sameSource}), or because they are tied. What stands
+ * behind two pages is tied when the pages are versions of one document
+ * (versions.ts) or their titles differ in numbers, days and version words
+ * alone, and what one fact names together is tied, for a merge joined it there
+ * (edit.ts), two versions as well as two papers. Ties add up, over any number
+ * of pages, whatever those say: two revisions may be tied by an original that
+ * does not hold their fact. A file named like a tied one is tied with it. A
+ * page of the wiki is no document of its own: it counts as any other's copy.
  */
 export function documentLinks(snapshot: Pick<VaultSnapshot, "pages">): (a: string, b: string) => boolean {
-  const key = (label: string) => ownWords(label).join("") || label;
-  /** The document's key → each group that ties documents → what it stands behind there: a page, or for a fact itself. */
   const read = () => {
-    const versions = versionIndex(versionGroups(versionPages(snapshot)));
-    const behind = new Map<string, Map<string, Set<string>>>();
-    const put = (doc: string, group: string, member: string) => {
-      const groups = behind.get(doc) ?? new Map<string, Set<string>>();
-      behind.set(doc, groups.set(group, (groups.get(group) ?? new Set()).add(member)));
+    const up = new Map<string, string>();
+    const root = (x: string): string => {
+      let top = x;
+      for (let next = up.get(top); next !== undefined; next = up.get(top)) top = next;
+      if (top !== x) up.set(x, top);
+      return top;
     };
-    for (const { path, parsed } of snapshot.pages) {
-      if (!parsed.ok) continue;
-      const { title, sources, claims } = parsed.frontmatter;
-      const named = claims.map(namedSources);
-      const groups = [`title:${ownWords(title).join("")}`, `version:${versions.get(path) ?? path}`];
-      for (const doc of new Set([...new Set([...sources, ...named.flat()])].map(key))) for (const g of groups) put(doc, g, path);
-      named.forEach((docs, i) => docs.length > 1 && docs.map(key).forEach((doc) => put(doc, `fact:${path}:${i}`, doc)));
+    const tie = (x: string, y: string) => {
+      if (root(x) !== root(y)) up.set(root(x), root(y));
+    };
+    /** Each document by its name, any copy of it: its own words. */
+    const docs = new Map<string, string[]>();
+    const node = (label: string) => {
+      const words = ownWords(label);
+      const key = `doc:${words.join("") || label}`;
+      docs.set(key, words);
+      return key;
+    };
+    const versions = versionIndex(versionGroups(versionPages(snapshot)));
+    const pages = snapshot.pages.flatMap(({ path, parsed }) => (parsed.ok ? [{ path, fm: parsed.frontmatter }] : []));
+    for (const { path, fm } of pages) {
+      tie(`page:${path}`, `title:${ownWords(fm.title).join("")}`);
+      tie(`page:${path}`, `page:${versions.get(path) ?? path}`);
     }
-    return { behind, wiki: new Set(snapshot.pages.map((p) => p.path)) };
+    const groups = pages.map(({ path }) => root(`page:${path}`));
+    const size = new Map<string, number>();
+    for (const g of groups) size.set(g, (size.get(g) ?? 0) + 1);
+    pages.forEach(({ fm }, i) => {
+      const named = fm.claims.map((c) => namedSources(c).map(node));
+      // The documents of a page alone are not tied by it: an overview has many.
+      if (size.get(groups[i])! > 1) for (const doc of [...fm.sources.map(node), ...named.flat()]) tie(doc, groups[i]);
+      for (const [first, ...rest] of named) for (const doc of rest) tie(first, doc);
+    });
+    return { docs, node, root, wiki: new Set(snapshot.pages.map((p) => pathKey(p.path))) };
   };
   // Read when two names first differ: most facts stand on one page alone.
   let vault: ReturnType<typeof read> | undefined;
   return (a, b) => {
     if (sameSource(a, b)) return true;
-    const { behind, wiki } = (vault ??= read());
-    if (wiki.has(a) || wiki.has(b)) return true;
-    const [x, y] = [a, b].map((label) => behind.get(key(label)));
-    // Behind two pages of one group, or two of one fact's: other documents of a single page are not tied by it.
-    return [...(x ?? [])].some(([group, pages]) => {
-      const others = y?.get(group);
-      return others !== undefined && new Set([...pages, ...others]).size > 1;
+    const { docs, node, root, wiki } = (vault ??= read());
+    if (wiki.has(pathKey(a)) || wiki.has(pathKey(b))) return true;
+    const near = [a, b].map((label) => {
+      const words = ownWords(label);
+      return [node(label), ...[...docs].filter(([, other]) => other.length > 0 && alike(words, other)).map(([key]) => key)];
     });
+    return near[0].some((x) => near[1].some((y) => x !== y && root(x) === root(y)));
   };
 }
 
 /**
- * What the rating reads of a claim. `others` are the documents behind the same
- * fact on other pages ({@link otherSources}) and `oneDocument` tells whether two
- * are one ({@link documentLinks}); without them only the claim's own evidence
- * can name a second one, told apart by its file's name.
+ * The documents behind a claim that another page's may second: every one it
+ * names, once each is quoted and says all of it and nothing else (said.ts), and
+ * the claim says itself which one thing it is about. A quote that says less,
+ * more or otherwise leaves none.
  */
-export function ratingFacts(claim: Claim, page?: Pick<PageFrontmatter, "verified">, others: readonly string[] = [], oneDocument: (a: string, b: string) => boolean = sameSource): RatingFacts {
-  const own = sayingSources(claim);
+function backing(claim: Claim, page: Pick<PageFrontmatter, "status">): string[] {
+  if (claim.status === "contested" || page.status === "deprecated" || unsureDay(claim.text)) return [];
+  const said = readSaid(claim.text);
+  const when = whenOf(claim, said);
+  const quotes = sourceQuotes(claim);
+  if (!named(plain(said.words)) || when === undefined || quotes.length !== claim.evidence.length) return [];
+  return quotes.every((q) => !unsureDay(q.quote) && supports(readSaid(q.quote), said.words, when)) ? namedSources(claim) : [];
+}
+
+/**
+ * The claims of one page that a second, independent document says too, by id:
+ * another page has the same fact, in the same words and for the same dates,
+ * about the same thing as far as the two titles tell, each fact is
+ * {@link backing backed} by its own quotes, and no document of the one is a
+ * document of the other ({@link documentLinks}). Two documents behind one claim
+ * are never counted as two.
+ */
+export function secondedClaims(snapshot: Pick<VaultSnapshot, "pages">, path: string): Set<string> {
+  const seconded = new Set<string>();
+  const page = snapshot.pages.find((p) => p.path === path);
+  if (!page?.parsed.ok) return seconded;
+  const { title, claims } = page.parsed.frontmatter;
+  const mine = new Map<string, Array<{ claim: Claim; docs: string[] }>>();
+  for (const claim of claims) {
+    const docs = backing(claim, page.parsed.frontmatter);
+    if (docs.length > 0) mine.set(claimFactKey(claim), [...(mine.get(claimFactKey(claim)) ?? []), { claim, docs }]);
+  }
+  if (mine.size === 0) return seconded;
+  const oneDocument = documentLinks(snapshot);
+  const figures = (t: string) => String(t.match(/\d+/g));
+  for (const other of snapshot.pages) {
+    if (other.path === path || !other.parsed.ok) continue;
+    const fm = other.parsed.frontmatter;
+    for (const theirs of fm.claims) {
+      const same = mine.get(claimFactKey(theirs));
+      if (!same || figures(title) !== figures(fm.title) || !titlesAgree([title, fm.title], plain(readSaid(theirs.text).words))) continue;
+      const docs = backing(theirs, fm);
+      if (docs.length === 0) continue;
+      for (const m of same) if (!m.docs.some((a) => docs.some((b) => oneDocument(a, b)))) seconded.add(m.claim.id);
+    }
+  }
+  return seconded;
+}
+
+/** What the rating reads of a claim. `second`: whether another document says it too ({@link secondedClaims}); without a vault to ask, none does. */
+export function ratingFacts(claim: Claim, page?: Pick<PageFrontmatter, "verified">, second = false): RatingFacts {
   return {
     source: sourceKind(claim, page),
     at: isValidityDate(claim.as_of) ? claim.as_of : (claim.updatedAt ?? null),
     until: isValidityDate(claim.valid_until) ? claim.valid_until : null,
     state: claim.status === "contested" ? "disputed" : claim.historical === true ? "past" : "current",
-    // Both must say it in their own words: a document that is only named is no first source for another to second.
-    second: own.length > 0 && [...own, ...others].some((p) => !oneDocument(own[0], p)),
+    second,
   };
 }
 
@@ -222,24 +285,4 @@ export function rateClaim(facts: RatingFacts, now: Date): ClaimRating {
       ...(facts.source === "quoted" || facts.source === "named" ? [facts.second ? ("second" as const) : ("single" as const)] : []),
     ],
   };
-}
-
-/**
- * The documents behind each claim of `page` on the OTHER pages of the vault
- * that quote the same fact, in the same words and for the same dates, by claim
- * id. Which of them are this page's own document again is `oneDocument`'s to
- * say ({@link ratingFacts}).
- */
-export function otherSources(page: { path: string; claims: readonly Claim[] }, pages: Iterable<{ path: string; claims: readonly Claim[] }>): Map<string, string[]> {
-  const own = new Map<string, Claim[]>();
-  for (const c of page.claims) own.set(claimTextKey(c.text), [...(own.get(claimTextKey(c.text)) ?? []), c]);
-  const out = new Map<string, string[]>();
-  for (const other of pages) {
-    if (other.path === page.path) continue;
-    for (const c of other.claims) {
-      const id = own.get(claimTextKey(c.text))?.find((mine) => claimFactKey(mine) === claimFactKey(c))?.id;
-      if (id && c.status !== "contested") out.set(id, [...(out.get(id) ?? []), ...sayingSources(c)]);
-    }
-  }
-  return out;
 }

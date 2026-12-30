@@ -176,10 +176,12 @@ const MAX_INDEXED_PAGE_BYTES = 1024 * 1024;
 export const VERIFIED_BOOST = 0.1;
 
 /**
- * How far the best-backed claim is lifted (rating.ts: its source, its age, a
- * second source), the others by their share of it. Far under
- * {@link VERIFIED_BOOST}, and only for a claim nobody verified: at an equal
- * match a verified claim always comes first.
+ * How far a claim rated 1 is lifted (rating.ts), the others by their share of
+ * it. Far under {@link VERIFIED_BOOST}, and only for a claim nobody verified:
+ * at an equal match a verified claim always comes first. Search rates by source
+ * and age alone and never counts a second source: only the whole vault tells
+ * whether two files are versions of one document, and an incremental run reads
+ * just the pages that changed.
  */
 export const RATING_BOOST = 0.03;
 
@@ -217,7 +219,7 @@ export interface VaultIndexUnit {
   verified: boolean;
   /** Redacted text: what is embedded and what a hit shows. */
   text: string;
-  /** What a claim's rating is worked out from (rating.ts); kept beside its vector, so it ages without a new index. Its own sources only. */
+  /** What a claim's rating is worked out from (rating.ts); kept beside its vector, so it ages without a new index. Without a second source ({@link RATING_BOOST}). */
   rating?: RatingFacts;
 }
 
