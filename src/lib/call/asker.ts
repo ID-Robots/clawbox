@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { chatKeyUser } from "@/lib/chat-scope";
 import { getActiveHarness } from "@/lib/harness";
-import { liveTurnKeys } from "@/lib/harness/hermes-live-turn";
+import { liveTurnKeys, turnsCalling } from "@/lib/harness/hermes-live-turn";
 import { gatewayWsActiveSessions } from "@/lib/openclaw-gateway-ws";
 import { hasOpenCall } from "./open-calls";
 
@@ -9,6 +9,8 @@ import { hasOpenCall } from "./open-calls";
 
 /** The gateway answers in well under a second; the tool waits for this route. */
 const ACTIVE_SESSIONS_MS = 2_500;
+/** Hermes says a tool begins before it calls it, on another connection: long enough for that word to be read. */
+const SAID_LATE_MS = 250;
 
 /**
  * The conversation OpenClaw's plugin named (`signedConversation` in
@@ -26,9 +28,19 @@ export function provenConversation(named: unknown, authorization: string): strin
 /** A conversation of the owner's on OpenClaw: the main one, a tab, or a channel's. */
 const OWNER_CONVERSATION = /^agent:[^:]+:(?:[^:]+|[^:]+:(?:[^:]+:)?(?:direct|group|channel):.+)(?::thread:.+)?$/i;
 
-/** Whose conversation it is; undefined for a run nobody talks in (a sub-agent, a schedule), whose name does not say who started it. */
-function personOf(key: string): string | null | undefined {
+/** Whose conversation it is, null for the owner's; undefined for a run nobody talks in (a sub-agent, a schedule), whose name does not say who started it. */
+export function personOf(key: string): string | null | undefined {
   return chatKeyUser(key) ?? (/^agent:/i.test(key) && !OWNER_CONVERSATION.test(key) ? undefined : null);
+}
+
+/** The conversations on Hermes whose turn has a tool named like `tool` out right now (`turnsCalling`), with its word a moment late waited for. */
+export async function hermesCalling(tool: RegExp): Promise<string[]> {
+  const now = turnsCalling(tool);
+  // With more turns running, one that is out already need not be the one that asks.
+  if (now.length > 0 && liveTurnKeys().length === 1) return now;
+  await new Promise((resolve) => setTimeout(resolve, SAID_LATE_MS));
+  // One that ended meanwhile may be the one that asked.
+  return [...new Set([...now, ...turnsCalling(tool)])];
 }
 
 /**

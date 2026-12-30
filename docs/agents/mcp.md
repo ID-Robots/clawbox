@@ -34,7 +34,9 @@ of them kept failing.
     `preferences_get`, `preferences_set`, `ui_open_app` (with `run_id` /
     `team_id` / `project_id` for the `coding` app, and `state` / `side` /
     `monitor` for any), `ui_desktop_state` and `ui_desktop_arrange` (the user's desktop seen and
-    moved: chat, windows, icons, bar; desktop.md, "The assistant's hands"), `ui_open_card` (`new_app`: the chat's Create card, an
+    moved: chat, windows, icons, bar; desktop.md, "The assistant's hands"),
+    `prime_radiant_window` and `prime_radiant_window_look` (the open Prime Radiant window worked and
+    seen, the Map too; same page; `ui_open_app` takes its `tab`), `ui_open_card` (`new_app`: the chat's Create card, an
     `open_card` ring action `page.tsx` opens the chat for), `ui_list_apps`,
     `ui_notify`, `call_end` (ends the asker's own voice call), `call_ring` (rings the
     owner, for the owner only) and `call_state` (how the asker's own call stands),

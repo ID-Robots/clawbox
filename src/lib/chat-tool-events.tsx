@@ -145,6 +145,7 @@ export const TOOL_STEP_APPS: Readonly<Record<ToolBrand, ToolStepApp>> = Object.f
       prime_radiant_undo: "undo", prime_radiant_ingest_preview: "import", prime_radiant_ingest_start: "import",
       prime_radiant_ingest_stop: "stop", prime_radiant_ingest_retry: "import", prime_radiant_nightly_run: "run",
       prime_radiant_nightly_merge: "update", prime_radiant_connect_run: "run", prime_radiant_settings_update: "settings",
+      prime_radiant_window: "open", prime_radiant_window_look: "status",
     },
     cli: {
       "openclaw wiki": {

@@ -165,7 +165,7 @@ const clawboxLocalLeanPlugin = {
     // the lean prompt registered above.
     try {
       api.on("before_tool_call", async (event, ctx) => {
-        const ending = withConversation(event?.toolName, event?.params, ctx?.sessionKey, signedConversation, requesterOf(ctx), ctx?.channelId);
+        const ending = withConversation(event?.toolName, event?.params, ctx?.sessionKey, signedConversation, requesterOf(ctx), ctx?.channelId, ctx?.runId);
         if (ending) return { params: ending };
         let params = null;
         const call = randomBytes(8).toString("hex");

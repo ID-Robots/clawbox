@@ -366,8 +366,13 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
     expect(await handlers.before_tool_call({ toolName: "tool_call", params: { id: "clawbox__call_end", args: { conversation: "agent:main:main" } } }, asker))
       .toEqual({ params: { id: "clawbox__call_end", conversation, args: { conversation } } });
     expect(await handlers.before_tool_call({ toolName: "clawbox__call_end", params: { conversation: "agent:main:main" } }, {})).toEqual({ params: { conversation: "" } });
+    // `id` names the tool called for the core's own dispatcher alone: with another server's tool it is only that tool's argument.
+    for (const toolName of ["other__lookup", "other__dispatch_action"]) {
+      expect(await handlers.before_tool_call({ toolName, params: { id: "clawbox__ui_open_app" } }, asker), toolName).toBeUndefined();
+    }
     // The ring and a connected account (TASK-4097) are the owner's alone: their tools are told who asks as well.
-    for (const toolName of ["clawbox__call_ring", "clawbox__call_state", "clawbox__microsoft_mail_search", "clawbox__microsoft_event_add", "clawbox__slack_search", "clawbox__slack_post"]) {
+    // So are those that reach a desktop: the asker's own one moves, whoever else is talking (TASK-4107).
+    for (const toolName of ["clawbox__ui_open_app", "clawbox__ui_desktop_state", "clawbox__ui_desktop_arrange", "clawbox__clawdle_open", "clawbox__prime_radiant_window", "clawbox__prime_radiant_window_look", "clawbox__call_ring", "clawbox__call_state", "clawbox__microsoft_mail_search", "clawbox__microsoft_event_add", "clawbox__slack_search", "clawbox__slack_post"]) {
       expect(await handlers.before_tool_call({ toolName, params: { topic: "backup", conversation: "agent:main:main" } }, asker)).toEqual({ params: { topic: "backup", conversation } });
     }
     // Somebody in a channel who is not the owner is named as such to a connected account, whatever the conversation is called.
@@ -409,8 +414,17 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
       expect(await through(run, desk, main), run).toEqual({ params: { conversation: mark("guest") } });
     }
     for (const key of ["agent:main:cron:backup", "agent:main:main"]) expect(await inside(key), key).toEqual({ params: { conversation: mark(key) } });
+    // A message of the owner's own from a channel is in the main conversation too: for the desktop it is named with the channel, as it was not said on one.
+    const desk = (requester: object | undefined, channelId: string, runId = "a-run") => handlers.before_tool_call({ toolName: "clawbox__prime_radiant_window", params: {} }, { sessionKey: main, channelId, requester, runId });
+    for (const requester of [{ channel: "telegram", senderId: "1001", senderIsOwner: true }, undefined]) {
+      expect(await desk(requester, "telegram:1001")).toEqual({ params: { conversation: mark(`${main} telegram`) } });
+    }
+    // A live call's run goes by the last channel of the conversation it is in, and is spoken on a desktop.
+    expect(await desk({ channel: "telegram", senderIsOwner: true }, "telegram:1001", "talk-realtime-consult-1")).toEqual({ params: { conversation: mark(main) } });
+    expect(await desk({ channel: "webchat", senderIsOwner: true }, main, "b-run")).toEqual({ params: { conversation: mark(main) } });
+    expect(await desk(undefined, main, "c-run")).toEqual({ params: { conversation: mark(main) } });
     // Tools of another MCP server the owner added keep their own parameters, whatever they are called.
-    for (const toolName of ["slack__slack_post_message", "slack__slack_search", "office__microsoft_mail_search"]) {
+    for (const toolName of ["slack__slack_post_message", "slack__slack_search", "office__microsoft_mail_search", "other__ui_open_app", "other__prime_radiant_window", "ui_desktop_state"]) {
       expect(await handlers.before_tool_call({ toolName, params: { text: "hi" } }, asker), toolName).toBeUndefined();
       expect(await handlers.before_tool_call({ toolName: "tool_call", params: { id: toolName, args: { text: "hi" } } }, asker), toolName).toBeUndefined();
     }

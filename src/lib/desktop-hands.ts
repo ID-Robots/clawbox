@@ -15,7 +15,7 @@
 import type { ChatControl } from "@/components/ChatPopup";
 import type { WindowAsk } from "@/components/ChromeWindow";
 import { deskScreens, screenAt, screenForRect, type DeskRect, type DeskScreen } from "@/lib/desktop-screens";
-import { parsePlace, parseSize, type Box, type DesktopCommand, type DesktopLook, type DesktopResult, type Place, type RefusalCode } from "@/lib/desktop-command";
+import { isRadiantAction, parsePlace, parseSize, type Box, type DesktopCommand, type DesktopLook, type DesktopResult, type Place, type RadiantLook, type RefusalCode } from "@/lib/desktop-command";
 import { endIdleTerminalSessions, forgetIdleSessions } from "@/lib/terminal-sessions";
 import { unsavedIn } from "@/lib/unsaved-work";
 import { edgeGap, getSnapRect, MIN_DOCKED_CHAT_WIDTH, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, workArea, type SnapZone } from "@/lib/window-snap";
@@ -103,13 +103,16 @@ const PHONE_ACTIONS: ReadonlySet<string> = new Set([
 ]);
 const PHONE_CANNOT = "This is a phone: one app fills the screen, so nothing can be pinned, moved, resized, put side by side or pinned to the bar here. A phone can open, show and close apps and the chat, switch chat tabs and change the home page.";
 
-class Refusal extends Error {
+/** Prime Radiant's id as an app and as a window's. */
+const RADIANT = "prime-radiant";
+
+export class Refusal extends Error {
   constructor(readonly code: RefusalCode, message: string) { super(message); }
 }
 
 const pause = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
-async function until(check: () => boolean, ms = SETTLE_MS): Promise<boolean> {
+export async function until(check: () => boolean, ms = SETTLE_MS): Promise<boolean> {
   const end = Date.now() + ms;
   while (!check()) {
     if (Date.now() >= end) return false;
@@ -122,10 +125,10 @@ const px = (value: number) => Math.round(value);
 const near = (a: number, b: number) => Math.abs(a - b) <= 2;
 const shown = (r: DeskRect) => `${px(r.width)}x${px(r.height)} at ${px(r.x)},${px(r.y)}`;
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+export const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
 /** A window's element: a phone draws its own, and a card of the same id in Recents. */
-function windowElement(id: string): HTMLElement | null {
+export function windowElement(id: string): HTMLElement | null {
   const all = [...document.querySelectorAll<HTMLElement>("[data-phone-window], [data-window-id]")];
   return all.find((el) => el.dataset.phoneWindow === id) ?? all.find((el) => el.dataset.windowId === id) ?? null;
 }
@@ -137,7 +140,8 @@ const CHAT_WORDS = /^(the )?(main )?(chat|assistant|clawbox)( window)?$/i;
 export async function runDesktopCommand(command: DesktopCommand, read: () => DeskControls): Promise<DesktopResult> {
   try {
     if (command.action === "look") return { ok: true, did: "", look: await look(read()) };
-    if (read().layout === "phone" && !PHONE_ACTIONS.has(command.action)) throw new Refusal("phone", PHONE_CANNOT);
+    if (command.action === "radiant_look") return { ok: true, did: "", radiant: await radiantLook(read()) };
+    if (read().layout === "phone" && !PHONE_ACTIONS.has(command.action) && !isRadiantAction(command.action)) throw new Refusal("phone", PHONE_CANNOT);
     readWords(command);
     return { ok: true, did: await act(command, read) };
   } catch (err) {
@@ -185,14 +189,15 @@ function act(command: DesktopCommand, read: () => DeskControls): Promise<string>
     case "bar_pin": case "bar_unpin": return pin(command, read);
     case "menu_open": case "menu_close": return menu(command.action === "menu_open", read);
     case "page": return page(command, read);
-    default: throw new Refusal("bad_request", "That is not something the desktop does.");
+    default:
+      if (isRadiantAction(command.action)) return inRadiant(command, read); throw new Refusal("bad_request", "That is not something the desktop does.");
   }
 }
 
 // ── Seeing ─────────────────────────────────────────────────────────────────
 
 /** Titles are other people's words: one line, bounded. */
-const title = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 80);
+export const title = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 80);
 
 function monitorOf(rect: DeskRect): number {
   const at = screenForRect(rect);
@@ -674,6 +679,22 @@ async function launch(app: DeskControls["apps"][number], read: () => DeskControl
 }
 
 async function open(command: DesktopCommand, read: () => DeskControls): Promise<string> {
+  const tab = matchApp(read(), command.target ?? "")?.id === RADIANT ? command.inside?.tab : undefined;
+  if (tab === undefined) return openApp(command, read);
+  if (command.state === "minimized") throw new Refusal("bad_request", "A minimized window shows no tab. Leave out the state or the tab.");
+  const radiant = await import("@/lib/radiant-hands");
+  // Read before the window opens: a tab there is none of opens nothing.
+  const wanted = radiant.tabNamed(tab);
+  let said = "";
+  // Opened from there: the time it takes to come up counts.
+  const shows = await radiant.actInRadiant({ action: "open_tab", target: wanted }, async () => {
+    said = await openApp({ ...command, inside: undefined }, read);
+    return matchWindow(read(), RADIANT)?.id ?? "";
+  });
+  return `${said} ${shows}`;
+}
+
+async function openApp(command: DesktopCommand, read: () => DeskControls): Promise<string> {
   const target = command.target;
   if (target === undefined) throw new Refusal("bad_request", "Say which app to open, by its id.");
   // An app made a moment ago is on its way to this page.
@@ -698,6 +719,35 @@ async function open(command: DesktopCommand, read: () => DeskControls): Promise<
   }
   if (command.place || monitor) return `${win.title} is open. ${await placeWindow(win, command, read)}`;
   return `${win.title} is open and in front.`;
+}
+
+// ── Prime Radiant ──────────────────────────────────────────────────────────
+
+/** Its window in front, opened when there is none: what is asked of it is asked to be seen. */
+async function showRadiant(read: () => DeskControls): Promise<string> {
+  const desk = read();
+  const win = matchWindow(desk, RADIANT);
+  if (!win) return (await launch(findApp(desk, RADIANT), read))?.id ?? "";
+  // A chat over it on a computer is where the asker writes; on a phone it hides the whole window.
+  if (front(desk)[0]?.id !== win.id || (desk.layout === "phone" && desk.chat.open)) await frontWindow(win, read);
+  return win.id;
+}
+
+/** What goes on inside it is that window's own (radiant-hands.ts), fetched when it is first asked for. */
+async function inRadiant(command: DesktopCommand, read: () => DeskControls): Promise<string> {
+  const { actInRadiant } = await import("@/lib/radiant-hands");
+  return actInRadiant(command, () => showRadiant(read));
+}
+
+/** Looks, and opens nothing. */
+async function radiantLook(desk: DeskControls): Promise<RadiantLook> {
+  const win = matchWindow(desk, RADIANT);
+  if (!win) return { window: "not open" };
+  if (win.minimized) return { window: "minimized" };
+  const { lookInRadiant } = await import("@/lib/radiant-hands");
+  const first = front(desk)[0]?.id === win.id;
+  const seen = desk.layout !== "phone" ? (first ? "in front" : "behind other windows") : first && !desk.chat.open ? "in front" : "not on the screen";
+  return { window: seen, ...lookInRadiant(win.id) };
 }
 
 async function another(command: DesktopCommand, read: () => DeskControls): Promise<string> {

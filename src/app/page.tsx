@@ -674,7 +674,7 @@ const WindowContent = memo(function WindowContent({ app, meta, windowId, termina
     case "memory_shard":
       return <MemoryShardApp />;
     case "prime_radiant":
-      return <PrimeRadiantApp />;
+      return <PrimeRadiantApp windowId={windowId} />;
     case "vault":
       return <VaultApp />;
     case "browser":
@@ -4437,7 +4437,9 @@ function ChromeDesktopInner() {
     // Once it stands as it was left, and never a member of staff's: their assistant has no tools for it.
     on: ownerApis && viewerKnown && !orgMember && setupChecked && !setupRequired && prefsRead && desktopRestored,
     describe: () => ({
-      name: `${isBoxOwnScreen() ? "the ClawBox's own screen" : isMobile ? "a phone" : isTablet ? "a tablet" : "a computer's browser"} (${window.innerWidth}x${window.innerHeight})`,
+      // The box's own screen loads the box by its loopback name. `isBoxOwnScreen()` alone is true
+      // too for the kiosk of ANOTHER ClawBox that shows this desktop (Ctrl+Shift+2 there).
+      name: `${onBoxScreen() && isBoxOwnScreen() ? "the ClawBox's own screen" : isMobile ? "a phone" : isTablet ? "a tablet" : "a computer's browser"} (${window.innerWidth}x${window.innerHeight})`,
       phone: isMobile,
     }),
     run: (command) => runDesktopCommand(command, () => deskControlsRef.current()),

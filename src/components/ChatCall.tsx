@@ -13,6 +13,7 @@ import { callLinesFromHistory, type CallLine, type EndedCall } from "@/lib/call/
 import { CALL_LIVE_AGAIN_EVERY_MS, CALL_LIVE_AGAIN_MS, isCallLive } from "@/lib/call/call-state";
 import { DEFAULT_CALL_VOICE, type CallEngineId } from "@/lib/call/engine";
 import { holdCallLine } from "@/lib/call/hold-line";
+import { saySpokenHere } from "@/lib/this-desktop";
 import { liveMayReturn, type CallReadiness } from "@/lib/call/pick";
 import { readCaptureAvailability } from "@/lib/chat-voice-input";
 import type { ChatMessage } from "@/lib/chat-history-cache";
@@ -233,6 +234,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
       return history ? `${history.sessionId ?? ""} ${history.sessionInfo?.lifecycleRevision ?? ""}` : null;
     },
     holdLine: holdCallLine,
+    spokenHere: saySpokenHere,
     // Only the conversation on screen is read again; another one is read when it is opened.
     onTurnSettled: (key) => { if (optionsRef.current.sessionKey() === key) optionsRef.current.reload(); },
     onEnded: (call) => {

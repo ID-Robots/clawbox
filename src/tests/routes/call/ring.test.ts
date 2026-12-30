@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** The assistant rings the owner (TASK-4064): /setup-api/call/ring, its reply and settings, and /setup-api/call/state. */
 
-const { store, owner, harness, hermesTurns, inject, append, readiness, Unavailable } = vi.hoisted(() => ({
-  store: new Map<string, unknown>(), owner: vi.fn(), harness: vi.fn(), hermesTurns: vi.fn(), inject: vi.fn(), append: vi.fn(), readiness: vi.fn(),
+const { store, owner, harness, hermesTurns, hermesCalling, inject, append, readiness, Unavailable } = vi.hoisted(() => ({
+  store: new Map<string, unknown>(), owner: vi.fn(), harness: vi.fn(), hermesTurns: vi.fn(), hermesCalling: vi.fn(), inject: vi.fn(), append: vi.fn(), readiness: vi.fn(),
   Unavailable: class extends Error { constructor(message: string, readonly requestSent = false) { super(message); } },
 }));
 vi.mock("@/lib/config-store", () => ({
@@ -16,7 +16,7 @@ vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: owner }));
 vi.mock("@/lib/mcp-token", () => ({ verifyAssistantMcpBearer: (header: string | null) => header === "Bearer assistant" }));
 vi.mock("@/lib/harness", () => ({ getActiveHarness: harness }));
 vi.mock("@/lib/harness/transcript-store", () => ({ appendTranscript: append }));
-vi.mock("@/lib/harness/hermes-live-turn", () => ({ liveTurnKeys: () => hermesTurns().map((sessionKey: string) => ({ sessionKey, startedAt: 1, turnId: "t" })) }));
+vi.mock("@/lib/harness/hermes-live-turn", () => ({ liveTurnKeys: () => hermesTurns().map((sessionKey: string) => ({ sessionKey, startedAt: 1, turnId: "t" })), turnsCalling: (tool: RegExp) => hermesCalling(tool) }));
 vi.mock("@/lib/openclaw-gateway-ws", () => ({ gatewayWsActiveSessions: async () => ({ mainSessionKey: "agent:main:main", sessionKeys: [] }), gatewayWsSessionCall: inject, GatewayWsUnavailableError: Unavailable }));
 vi.mock("@/lib/call/readiness", () => ({ readCallReadiness: readiness }));
 
@@ -57,6 +57,7 @@ beforeEach(() => {
   owner.mockReset().mockResolvedValue(true);
   harness.mockReset().mockResolvedValue("openclaw");
   hermesTurns.mockReset().mockReturnValue([]);
+  hermesCalling.mockReset().mockReturnValue([]);
   inject.mockReset().mockResolvedValue({ ok: true });
   append.mockReset().mockResolvedValue(true);
   readiness.mockReset().mockResolvedValue({ engine: "simple", reason: null, assistantName: "Crabby" });
@@ -356,6 +357,17 @@ describe("whose it is", () => {
     void holdCall("call-alice-1", "agent:main:clawbox-user-alice", "alice", new AbortController().signal);
     expect(await state(alice)).toEqual({ state: "running" });
     expect(await state()).toEqual({ state: "ringing", about: BACKUP.about });
+  });
+
+  it("on Hermes, with two people talking, tells nobody the state, whosever tool Hermes says is out (TASK-4107)", async () => {
+    allow();
+    harness.mockResolvedValue("hermes");
+    hermesTurns.mockReturnValue(["desktop", "desktop-user-alice"]);
+    void holdCall("call-alice-1", "desktop-user-alice", "alice", new AbortController().signal);
+    for (const calling of [["desktop-user-alice"], ["desktop"], []]) {
+      hermesCalling.mockReturnValue(calling);
+      expect(await state(""), calling.join(" ")).toEqual({ state: "asker_unknown" });
+    }
   });
 
   it("on Hermes, which names no conversation, goes by whose turn is running (TASK-4077)", async () => {
