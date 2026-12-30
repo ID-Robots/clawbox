@@ -209,13 +209,13 @@ const whoseIn = (ctx: AskContext) => (page: Pick<PageFacts, "domain" | "owner">)
 async function stillAsked(row: QuestionRow, item: ReviewItem, ctx: AskContext): Promise<QuestionSide | null> {
   if (row.page !== null) return sideAsked(item, { person: row.person, page: row.page, candidate: row.candidate, filing: row.filing }, ctx.look, whoseIn(ctx));
   // A row from before these were kept: which side it was about nobody knows, only which page an item without one is about.
-  const side = await questionSide(item, ctx.look, whoseIn(ctx));
+  const side = await questionSide(item, ctx.look, whoseIn(ctx), row.person);
   return side?.person === row.person && side.candidate === null ? side : null;
 }
 
 /** The question `item` is for this person, `asked` before or not yet; null when it is somebody else's, or nobody's on this box. */
 async function questionFor(item: ReviewItem, person: ChatPerson, ctx: AskContext, asked?: QuestionRow): Promise<Asked | null> {
-  const side = asked ? await stillAsked(asked, item, ctx) : await questionSide(item, ctx.look, whoseIn(ctx));
+  const side = asked ? await stillAsked(asked, item, ctx) : await questionSide(item, ctx.look, whoseIn(ctx), person.username);
   if (side?.person !== person.username) return null;
   const file = await readPage(side.page, ctx.vault).catch(() => null);
   if (!file?.parsed.ok) return null;
@@ -239,12 +239,12 @@ function howToAnswer({ item, candidate, filing, page }: Pick<Asked, "item" | "ca
     ];
   }
   if (filing === "verify") {
-    // Another side was reworded: only this fact's own claim is the person's to settle (question-owner.ts).
+    // Another side was reworded, or may have been: only this fact's own claim is the person's to settle (question-owner.ts).
     const verify = `prime_radiant_claim_verify with id "${item.candidates[candidate].claimId}", page "${page}"`;
     return [
       `- Yes: ${verify}, confirm true, then ${resolve}, action dismiss, confirm true.`,
       `- No: ask what is right, then ${verify}, text their words, confirm true, then ${resolve}, action dismiss, confirm true.`,
-      "- Settle the item in no other way: another side of it was put in other words since it was raised, and nobody was asked about those.",
+      "- Settle the item in no other way: another side of it was put in other words since it was raised, or may have been, and nobody was asked about those.",
     ];
   }
   return [

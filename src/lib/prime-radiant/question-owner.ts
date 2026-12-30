@@ -10,13 +10,21 @@
  * belong together, and a fact that was removed from its page, or is in other
  * words there by now, is never quoted, nor listed as an answer.
  *
- * HOW A YES IS FILED ({@link Filing}). As a pick of the item's candidate, which
- * writes over the item's claim and retires every other side. Once a page has one
- * of the item's facts in other words that would take away words nobody was asked
- * about, so a side that stands beside a reworded one is `verify`: its own claim
- * is verified, and the item dismissed. An item that has a fact only in part (an
- * address taken out before a model saw it, a text cut at its most) reads as
- * reworded too.
+ * HOW A YES IS FILED ({@link Filing}). A yes may change only what the person was
+ * asked about, and facts that read as they did when the item was raised. A pick
+ * of the item's candidate writes over the item's claim and retires every other
+ * side, on every page that has one. So it is a pick only while it is certain that
+ * each of those facts is as it was raised, and any doubt counts as reworded:
+ * - a page a candidate names must have that candidate's own words under its id,
+ *   not another's, though the item lists those too;
+ * - on any other page (a rename, a merge, a copy) the id must be one candidate's
+ *   alone: when two share it nobody can tell whose words those were;
+ * - pages nobody recorded count as well: the vault is searched for the item's
+ *   ids ({@link PageLook.search}) before a yes that changes anything is told;
+ * - so does a page that cannot be read, and a fact the item has only in part (an
+ *   address taken out before a model saw it, a text cut at its most).
+ * Beside a reworded side, one that stands is `verify`: its own claim is verified,
+ * and the item dismissed.
  *
  * ABOUT THE PAGE. The question is about a page of the item as it is now, and a
  * yes only closes the item, when there is no side to ask about:
@@ -24,8 +32,8 @@
  *   is a person's here;
  * - a yes could not be filed: the fact is longer than an answer may be, or it
  *   stands beside a reworded one with no claim id of its own, or under one that
- *   a page has in other words (a verified claim is on one page: it would be
- *   taken off that one);
+ *   another candidate has too, or a page in other words (a verified claim is on
+ *   one page: it would be taken off that one);
  * - the item is about no fact.
  *
  * ONCE ASKED ({@link sideAsked}). A person's yes is about what they were asked,
@@ -49,9 +57,10 @@
 import crypto from "crypto";
 import fs from "fs";
 import { claimTextKey } from "./claims";
+import { git } from "./git";
 import type { PageFrontmatter } from "./schema";
 import { isKnowledgePage, pageAbsPath, safePagePath } from "./paths";
-import { candidateText, type ReviewItem } from "./review-store";
+import type { ReviewItem } from "./review-store";
 import { ownerVerified } from "./schema";
 import { readClaimPages, runInTransaction, withStateDb } from "./state-db";
 import { readPage, type VaultPage } from "./vault";
@@ -61,12 +70,17 @@ import { cleanVerifiedText } from "./verify";
 export interface PageFacts extends Pick<PageFrontmatter, "domain" | "owner"> {
   /** It can be read and is not deprecated: a question may be about it. */
   live: boolean;
+  /** It is there and cannot be read: nobody can tell which facts it has. */
+  unread?: boolean;
   /** The facts on it: each one's id, the {@link printOf} its words, and whether a person verified it. */
   claims: Array<{ id: string; said: string; verified: boolean }>;
 }
 
-/** A fact's words, short enough to keep for every page: the same for a claim's text and for a candidate raised from it. */
-const printOf = (text: string) => crypto.createHash("sha256").update(claimTextKey(candidateText(text))).digest("hex").slice(0, 16);
+/** A fact's words, short enough to keep for every page: the same for a claim's text and for a candidate raised from it, unless the item cut it. */
+const printOf = (text: string) => crypto.createHash("sha256").update(claimTextKey(text.replace(/[\u0000-\u001f\u007f]+/g, " "))).digest("hex").slice(0, 16);
+
+/** The claim ids an item's facts are filed under. */
+const factIds = (item: ReviewItem) => [...new Set([item.claimId, ...item.candidates.map((c) => c.claimId)].filter((id): id is string => !!id))];
 
 /** The look's time is over: what it read is kept, the next one goes on from there. */
 export class LookOver extends Error {}
@@ -79,8 +93,10 @@ export interface PageLook {
   facts: (rel: string) => Promise<PageFacts | null>;
   /** Learn, in one go, where the facts these items name were last recorded. */
   about: (items: readonly ReviewItem[]) => void;
-  /** The page a fact was last recorded on, for an item `about` was told of. */
-  lastOn: (claimId: string) => string | undefined;
+  /** Find every page that has a fact of this item, also one nobody recorded: a yes reaches those too. False when the vault could not be searched. */
+  search: (item: ReviewItem) => Promise<boolean>;
+  /** The pages this item's facts were last recorded on (`about`), then those a `search` found. */
+  holding: (item: ReviewItem) => string[];
   /** Read no more pages after this (`performance.now()` time), past the first {@link MIN_PAGES_READ}; null: no limit. */
   limit: (until: number | null) => void;
   /** Keep what was read for the next look. */
@@ -90,11 +106,13 @@ export interface PageLook {
 /** The file a page's facts were read from: any change to it changes this. Null when there is none. The number in front is the form of the facts kept. */
 function stampOf(vault: string, rel: string): string | null {
   const st = fs.lstatSync(pageAbsPath(vault, rel), { throwIfNoEntry: false });
-  return st?.isFile() ? `2:${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}` : null;
+  return st?.isFile() ? `3:${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}` : null;
 }
 
+const UNREAD: PageFacts = { domain: "", owner: "", live: false, unread: true, claims: [] };
+
 function factsOf({ parsed }: VaultPage): PageFacts {
-  if (!parsed.ok) return { domain: "", owner: "", live: false, claims: [] };
+  if (!parsed.ok) return UNREAD;
   const fm = parsed.frontmatter;
   return {
     domain: fm.domain,
@@ -113,6 +131,7 @@ export function openPageLook(vault: string): PageLook {
   const fresh = new Map<string, { stamp: string; facts: PageFacts }>();
   const gone: string[] = [];
   const last = new Map<string, string>();
+  const found = new Map<string, string[]>();
   let until: number | null = null;
   let read = 0;
 
@@ -128,7 +147,7 @@ export function openPageLook(vault: string): PageLook {
     if (until !== null && read >= MIN_PAGES_READ && performance.now() > until) throw new LookOver();
     read += 1;
     const file = await readPage(page, vault).catch(() => null);
-    if (!file) return null;
+    if (!file) return UNREAD;
     const facts = factsOf(file);
     fresh.set(page, { stamp, facts });
     return facts;
@@ -145,9 +164,19 @@ export function openPageLook(vault: string): PageLook {
       return facts;
     },
     about(items) {
-      for (const [id, page] of readClaimPages(vault, items.flatMap((i) => [i.claimId, ...i.candidates.map((c) => c.claimId)]).filter((id): id is string => !!id))) last.set(id, page);
+      for (const [id, page] of readClaimPages(vault, items.flatMap(factIds))) last.set(id, page);
     },
-    lastOn: (id) => last.get(id),
+    async search(item) {
+      const ids = factIds(item);
+      if (ids.length === 0 || found.has(item.id)) return true;
+      const args = ["grep", "-l", "-z", "-F", "--untracked", "--no-exclude-standard", ...ids.flatMap((id) => ["-e", id]), "--", "*.md"];
+      const { code, stdout } = await git(vault, args, { allowFail: true });
+      // 1 is git's "nowhere"; anything else is no answer.
+      if (code !== 0 && code !== 1) return false;
+      found.set(item.id, stdout.split("\0").filter(Boolean));
+      return true;
+    },
+    holding: (item) => [...factIds(item).flatMap((id) => last.get(id) ?? []), ...(found.get(item.id) ?? [])],
     limit(at) {
       until = at;
     },
@@ -193,47 +222,57 @@ interface StandingPage {
 
 /** What the pages of an item say now. */
 interface ItemNow {
-  /** The pages of it that stand: those it names, and where its facts were last recorded (a rename, a merge). */
+  /** The pages of it that stand: those it names, and where its facts are by now (a rename, a merge). */
   standing: StandingPage[];
   /** Those of them that have one of its facts, in whatever words. */
   having: StandingPage[];
-  /** The candidates a page that stands says word for word, each with those pages, the one it names first. `alone`: it has a claim id of its own, which no page has in other words. */
+  /** The candidates a page that stands says word for word, each with those pages, the one it names first. `alone`: it has a claim id no other candidate has, nor any page in other words. */
   sides: Array<{ candidate: number; on: StandingPage[]; verified: boolean; alone: boolean }>;
-  /** A page has a fact of the item in other words by now, whether that page stands or not. */
+  /** A page has a fact of the item in other words by now, or may have, whether that page stands or not. */
   reworded: boolean;
 }
 
 async function itemNow(item: ReviewItem, look: PageLook): Promise<ItemNow> {
-  const ids = new Set([item.claimId, ...item.candidates.map((c) => c.claimId)].filter((id): id is string => !!id));
-  const named = [...item.pages, ...item.candidates.map((c) => c.page), ...[...ids].map((id) => look.lastOn(id))];
+  const ids = factIds(item);
   const pages: StandingPage[] = [];
-  for (const page of new Set(named)) {
+  for (const page of new Set([...item.pages, ...item.candidates.map((c) => c.page), ...look.holding(item)])) {
     const facts = page ? await look.facts(page) : null;
     if (page && facts) pages.push({ page, facts });
   }
   const standing = pages.filter(({ facts }) => facts.live);
-  const having = standing.filter(({ facts }) => facts.claims.some((f) => ids.has(f.id)));
+  const having = standing.filter(({ facts }) => facts.claims.some((f) => ids.includes(f.id)));
   const prints = item.candidates.map((c) => printOf(c.text));
-  // What each fact said when the item was raised; an answer without an id of its own is one to the item's.
-  const asRaised = (id: string, said: string) => item.candidates.some((c, i) => prints[i] === said && (c.claimId ?? item.claimId) === id);
-  const reworded = new Set(pages.flatMap(({ facts }) => facts.claims.filter((f) => ids.has(f.id) && !asRaised(f.id, f.said)).map((f) => f.id)));
+  /** A fact is as it was raised: the one candidate it can have been on this page says it (one without an id goes by the item's). */
+  const asRaised = (page: string, { id, said }: PageFacts["claims"][number]) => {
+    const its = item.candidates.flatMap((c, i) => ((c.claimId ?? item.claimId) === id ? [{ ...c, said: prints[i] }] : []));
+    const here = its.filter((c) => c.page === page);
+    const [was, ...more] = here.some((c) => c.claimId) ? here.filter((c) => c.claimId) : here.length > 0 ? here : its;
+    return more.length === 0 && was?.said === said;
+  };
+  const held = pages.flatMap(({ page, facts }) => facts.claims.map((claim) => ({ page, facts, claim, reworded: ids.includes(claim.id) && !asRaised(page, claim) })));
+  const reworded = held.some((f) => f.reworded) || pages.some(({ facts }) => facts.unread);
   // An answer is filed under the item's claim: with none, the question is about the page.
-  if (!item.claimId) return { standing, having, sides: [], reworded: reworded.size > 0 };
+  if (!item.claimId) return { standing, having, sides: [], reworded };
   const sides = item.candidates.flatMap((c, candidate) => {
     if (!cleanVerifiedText(c.text)) return [];
     const id = c.claimId ?? (c.page ? null : item.claimId);
-    const saying = standing.map((p) => ({ ...p, claim: p.facts.claims.find((f) => f.said === prints[candidate] && (id === null || f.id === id)) })).filter((p) => p.claim);
-    const on = [...saying.filter((p) => p.page === c.page), ...saying.filter((p) => p.page !== c.page)];
-    return on.length > 0 ? [{ candidate, on, verified: on.some((p) => p.claim?.verified), alone: !!c.claimId && !reworded.has(c.claimId) }] : [];
+    const saying = held.filter((f) => f.facts.live && !f.reworded && f.claim.said === prints[candidate] && (id === null || f.claim.id === id));
+    const on = [...saying.filter((f) => f.page === c.page), ...saying.filter((f) => f.page !== c.page)];
+    if (on.length === 0) return [];
+    const alone =
+      !!c.claimId &&
+      item.candidates.every((o, i) => i === candidate || o.claimId !== c.claimId) &&
+      held.every((f) => f.claim.id !== c.claimId || (!f.reworded && f.claim.said === prints[candidate]));
+    return [{ candidate, on, verified: on.some((f) => f.claim.verified), alone }];
   });
-  return { standing, having, sides, reworded: reworded.size > 0 };
+  return { standing, having, sides, reworded };
 }
 
 /** The sides a yes can be filed for, that way. */
 const fileable = ({ sides, reworded }: ItemNow, filing: Filing) => (filing === "verify" ? sides.filter((s) => s.alone) : reworded ? [] : sides);
 
-/** Whose question `item` is and about what; null when no page of it is a person's here. */
-export async function questionSide(item: ReviewItem, look: PageLook, whose: Whose): Promise<QuestionSide | null> {
+/** Whose question `item` is and about what, by the pages the look knows; null when no page of it is a person's here. */
+async function sideNow(item: ReviewItem, look: PageLook, whose: Whose): Promise<QuestionSide | null> {
   const now = await itemNow(item, look);
   const { standing, having, sides } = now;
   const filing: Filing = now.reworded ? "verify" : "pick";
@@ -252,10 +291,23 @@ export async function questionSide(item: ReviewItem, look: PageLook, whose: Whos
 }
 
 /**
+ * Whose question `item` is and about what. When it is `person`'s and their yes
+ * would change a page, every page that yes reaches is looked at first: the
+ * question stays theirs, about a side or a page of theirs that is safe to file.
+ * Null when those pages cannot be told: it waits for a turn that can.
+ */
+export async function questionSide(item: ReviewItem, look: PageLook, whose: Whose, person: string): Promise<QuestionSide | null> {
+  const side = await sideNow(item, look, whose);
+  if (side?.person !== person || side.candidate === null) return side;
+  if (!(await look.search(item))) return null;
+  return sideNow(item, look, (page) => (whose(page) === person ? person : undefined));
+}
+
+/**
  * The side `asked` was about, as it is now: the same candidate, on a page of
  * that person's that says it (the one it was asked about, or the one the fact
  * moved to), while a yes can be filed the way the chat was told; or the same
- * page, still theirs. Null when that is no more.
+ * page, still theirs. Null when that is no more, or cannot be told.
  */
 export async function sideAsked(item: ReviewItem, asked: Pick<QuestionSide, "person" | "page" | "candidate" | "filing">, look: PageLook, whose: Whose): Promise<QuestionSide | null> {
   const { person, candidate } = asked;
@@ -264,6 +316,7 @@ export async function sideAsked(item: ReviewItem, asked: Pick<QuestionSide, "per
     return facts?.live && whose(facts) === person ? { person, page: asked.page, candidate, filing: null, said: [] } : null;
   }
   const filing = asked.filing ?? "pick";
+  if (!(await look.search(item))) return null;
   const now = await itemNow(item, look);
   const theirs = fileable(now, filing).find((s) => s.candidate === candidate)?.on.filter(({ facts }) => whose(facts) === person) ?? [];
   const page = (theirs.find((p) => p.page === asked.page) ?? theirs[0])?.page;
