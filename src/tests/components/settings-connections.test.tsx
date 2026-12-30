@@ -124,6 +124,21 @@ describe("Settings → Connections", () => {
     fireEvent.click(screen.getByTestId("google-connect-disconnect"));
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Disconnect" }));
     await waitFor(() => expect(screen.queryByTestId("google-connect-panel")).toBeNull());
+
+    // A new search does not go by the answer of the last one, not even until the box has answered.
+    fireEvent.change(screen.getByTestId("settings-search"), { target: { value: "calendar" } });
+    expect(screen.getByTestId("settings-found-microsoft")).toBeInTheDocument();
+    expect(screen.queryByTestId("settings-found-google")).toBeNull();
+  });
+
+  it("asks again when the box gives no answer, so an account connected keeps Disconnect", async () => {
+    answers["/setup-api/google/connect"] = { error: "The box is starting." };
+    await openPage();
+    await noGoogle();
+    answers["/setup-api/google/connect"] = { ...GOOGLE_OFF, connected: true, email: "owner@example.com" };
+    await screen.findByTestId("google-connect-panel", undefined, { timeout: 5000 });
+    await says("google", "Connected as owner@example.com");
+    expect(buttons("google")).toEqual(["Disconnect"]);
   });
 
   it("is where the old link to the Google card lands, from a closed Settings and from an open one", async () => {
