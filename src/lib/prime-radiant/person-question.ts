@@ -18,12 +18,14 @@
  * the box's own re-send of the failed message. Never another one that day. A
  * question whose turn never said how it ended counts as asked.
  *
- * WHAT THEY WERE ASKED STAYS WHAT IT WAS. The row keeps the page and the
- * candidate, and every later word about it (the question again, how an answer
- * goes back) is about that candidate while a page of this person's says it
- * (question-owner.ts `sideAsked`). Once none does — its page was deleted or got
- * another owner, or a side was removed or reworded — the chat is told to settle
- * nothing with an answer to it, and the item goes to whoever it is for now.
+ * WHAT THEY WERE ASKED STAYS WHAT IT WAS. The row keeps the page, the
+ * candidate and how a yes was to be filed, and every later word about it (the
+ * question again, how an answer goes back) is about that candidate, filed that
+ * way, while a page of this person's says it (question-owner.ts `sideAsked`).
+ * Once that is no more — its page was deleted or got another owner, its fact was
+ * removed or reworded, or another side was reworded after the chat was told to
+ * `pick` — the chat is told to settle nothing with an answer to it, and the item
+ * goes to whoever it is for now.
  *
  * WHO. Only a chat whose person is certain: the owner's own conversation and
  * tabs, and a ClawBox user's own ({@link personOfChat}). On an organisation
@@ -56,7 +58,7 @@ import { PREFERENCE_KEY_PREFIX } from "@/lib/preference-schema";
 import { languageFor } from "@/lib/user-language";
 import { DAILY_WORDING, DEFAULT_DAILY_LANGUAGE, fill, isDailyLanguage, MAX_DAILY_OPTIONS, pageOwner, quote, sameOwner, type DailyLanguage } from "./daily";
 import { vaultDir } from "./paths";
-import { LookOver, openPageLook, questionSide, sideAsked, type PageFacts, type PageLook, type QuestionSide } from "./question-owner";
+import { LookOver, openPageLook, questionSide, sideAsked, type Filing, type PageFacts, type PageLook, type QuestionSide } from "./question-owner";
 import { getReviewItem, itemsForPeople, type ReviewItem } from "./review-store";
 import { readSettings, type PrimeRadiantSettings } from "./settings";
 import { stateDbExists, withStateDb } from "./state-db";
@@ -101,11 +103,13 @@ interface QuestionRow {
   /** What it was about; null in a row from before these were kept. */
   page: string | null;
   candidate: number | null;
+  /** How a yes was to be filed; null when it was about the page, and in a row from before this was kept: a `pick`. */
+  filing: Filing | null;
 }
 
 /** What was put to this person since `since`, the newest first. */
 const rowsSince = (vault: string, person: string, since: string) =>
-  withStateDb(vault, (db) => db.prepare("SELECT person, day, item_id, chat, turn, asked_at, state, page, candidate FROM person_questions WHERE person = ? AND asked_at > ? ORDER BY day DESC").all(person, since) as unknown as QuestionRow[]);
+  withStateDb(vault, (db) => db.prepare("SELECT person, day, item_id, chat, turn, asked_at, state, page, candidate, filing FROM person_questions WHERE person = ? AND asked_at > ? ORDER BY day DESC").all(person, since) as unknown as QuestionRow[]);
 
 interface Taking {
   day: string;
@@ -115,27 +119,27 @@ interface Taking {
 }
 
 /** The day's one question for this person, taken: false when some other turn took it first. */
-function claimQuestion(vault: string, person: string, { item, page, candidate }: Asked, { day, chat, turn, at }: Taking): boolean {
+function claimQuestion(vault: string, person: string, { item, page, candidate, filing }: Asked, { day, chat, turn, at }: Taking): boolean {
   return withStateDb(
     vault,
     (db) =>
       Number(
         db
-          .prepare("INSERT OR IGNORE INTO person_questions (person, day, item_id, chat, turn, asked_at, state, page, candidate) VALUES (?, ?, ?, ?, ?, ?, 'given', ?, ?)")
-          .run(person, day, item.id, chat, turn, at, page, candidate).changes,
+          .prepare("INSERT OR IGNORE INTO person_questions (person, day, item_id, chat, turn, asked_at, state, page, candidate, filing) VALUES (?, ?, ?, ?, ?, ?, 'given', ?, ?, ?)")
+          .run(person, day, item.id, chat, turn, at, page, candidate, filing).changes,
       ) === 1,
   );
 }
 
 /** A question that was not asked, taken by another turn: false when one took it first, or the day has a question already. */
-function takeAgain(vault: string, row: QuestionRow, { page, candidate }: Asked, { day, chat, turn, at }: Taking): boolean {
+function takeAgain(vault: string, row: QuestionRow, { page, candidate, filing }: Asked, { day, chat, turn, at }: Taking): boolean {
   return withStateDb(
     vault,
     (db) =>
       Number(
         db
-          .prepare("UPDATE OR IGNORE person_questions SET day = ?, chat = ?, turn = ?, asked_at = ?, state = 'given', page = ?, candidate = ? WHERE person = ? AND day = ? AND chat = ? AND turn = ? AND state = ?")
-          .run(day, chat, turn, at, page, candidate, row.person, row.day, row.chat, row.turn, row.state).changes,
+          .prepare("UPDATE OR IGNORE person_questions SET day = ?, chat = ?, turn = ?, asked_at = ?, state = 'given', page = ?, candidate = ?, filing = ? WHERE person = ? AND day = ? AND chat = ? AND turn = ? AND state = ?")
+          .run(day, chat, turn, at, page, candidate, filing, row.person, row.day, row.chat, row.turn, row.state).changes,
       ) === 1,
   );
 }
@@ -170,6 +174,8 @@ interface Asked {
   title: string;
   /** The candidate it quotes, which `page` says; null: it is about the page. */
   candidate: number | null;
+  /** How a yes goes back; null: it is about the page. */
+  filing: Filing | null;
   question: string;
   /** The answers to choose from: the candidates some page still says. */
   answers: Array<{ number: number; text: string }>;
@@ -201,7 +207,7 @@ const whoseIn = (ctx: AskContext) => (page: Pick<PageFacts, "domain" | "owner">)
 
 /** What `row` asked, as it is now; null when no page of that person's says it any more. */
 async function stillAsked(row: QuestionRow, item: ReviewItem, ctx: AskContext): Promise<QuestionSide | null> {
-  if (row.page !== null) return sideAsked(item, { person: row.person, page: row.page, candidate: row.candidate }, ctx.look, whoseIn(ctx));
+  if (row.page !== null) return sideAsked(item, { person: row.person, page: row.page, candidate: row.candidate, filing: row.filing }, ctx.look, whoseIn(ctx));
   // A row from before these were kept: which side it was about nobody knows, only which page an item without one is about.
   const side = await questionSide(item, ctx.look, whoseIn(ctx));
   return side?.person === row.person && side.candidate === null ? side : null;
@@ -220,21 +226,31 @@ async function questionFor(item: ReviewItem, person: ChatPerson, ctx: AskContext
   const title = flat(fm.title);
   const question = side.candidate === null ? fill(words.keep, { title }) : fill(words.claim, { text: flat(item.candidates[side.candidate].text), title });
   const said = side.candidate === null ? [] : side.said.slice(0, MAX_DAILY_OPTIONS);
-  return { item, page: side.page, title, candidate: side.candidate, question, answers: said.map((i) => ({ number: i + 1, text: flat(item.candidates[i].text) })) };
+  return { item, page: side.page, title, candidate: side.candidate, filing: side.filing, question, answers: said.map((i) => ({ number: i + 1, text: flat(item.candidates[i].text) })) };
 }
 
 /** How the answer goes back: the existing tools, on the person's own word. */
-function howToAnswer({ item, candidate, page }: Pick<Asked, "item" | "candidate" | "page">): string[] {
+function howToAnswer({ item, candidate, filing, page }: Pick<Asked, "item" | "candidate" | "filing" | "page">): string[] {
   const resolve = `prime_radiant_review_resolve with id "${item.id}"`;
-  return candidate === null
-    ? [
-        `- Yes: ${resolve}, action dismiss, confirm true.`,
-        `- No: ask what should change, put the page right with prime_radiant_page_edit (path "${page}"), then ${resolve}, action dismiss, confirm true.`,
-      ]
-    : [
-        `- Yes: ${resolve}, action pick, candidate ${candidate + 1}, confirm true.`,
-        `- No: ask what is right, then ${resolve}, action pick with the number of the answer they choose, or own_answer with their words, confirm true.`,
-      ];
+  if (candidate === null) {
+    return [
+      `- Yes: ${resolve}, action dismiss, confirm true.`,
+      `- No: ask what should change, put the page right with prime_radiant_page_edit (path "${page}"), then ${resolve}, action dismiss, confirm true.`,
+    ];
+  }
+  if (filing === "verify") {
+    // Another side was reworded: only this fact's own claim is the person's to settle (question-owner.ts).
+    const verify = `prime_radiant_claim_verify with id "${item.candidates[candidate].claimId}", page "${page}"`;
+    return [
+      `- Yes: ${verify}, confirm true, then ${resolve}, action dismiss, confirm true.`,
+      `- No: ask what is right, then ${verify}, text their words, confirm true, then ${resolve}, action dismiss, confirm true.`,
+      "- Settle the item in no other way: another side of it was put in other words since it was raised, and nobody was asked about those.",
+    ];
+  }
+  return [
+    `- Yes: ${resolve}, action pick, candidate ${candidate + 1}, confirm true.`,
+    `- No: ask what is right, then ${resolve}, action pick with the number of the answer they choose, or own_answer with their words, confirm true.`,
+  ];
 }
 
 /** `again`: a turn of this conversation had it before, and is not known to have asked it. */
@@ -262,7 +278,7 @@ function followUpText(row: QuestionRow, item: ReviewItem, side: QuestionSide): s
     row.state === "asked"
       ? `You asked this person one yes/no question about the box's knowledge wiki (review item ${item.id}) and it is still open. Do not ask it again. Only if they answer it now:`
       : `An earlier turn was given one yes/no question about the box's knowledge wiki for this person (review item ${item.id}), and it is still open. If you asked it: Do not ask it again. If you did not, leave it. Only if they answer it now:`,
-    ...howToAnswer({ item, candidate: side.candidate, page: side.page }),
+    ...howToAnswer({ item, candidate: side.candidate, filing: side.filing, page: side.page }),
   ].join("\n");
 }
 

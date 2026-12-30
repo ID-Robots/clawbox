@@ -32,11 +32,13 @@ import { vaultDir } from "@/lib/prime-radiant/paths";
 import { noteQuestionTurn, personQuestion } from "@/lib/prime-radiant/person-question";
 import { MIN_PAGES_READ } from "@/lib/prime-radiant/question-owner";
 import { resolveReviewItem } from "@/lib/prime-radiant/review";
-import { addReviewItem, followMovedClaims, markForPeople, markSentToAssistant, noteAssistantAnswer, PEOPLE_AFTER_MS, settleReviewItem } from "@/lib/prime-radiant/review-store";
+import { addReviewItem, followMovedClaims, getReviewItem, markForPeople, markSentToAssistant, noteAssistantAnswer, PEOPLE_AFTER_MS, settleReviewItem } from "@/lib/prime-radiant/review-store";
 import { defaultSettings, writeSettings, type PrimeRadiantSettings } from "@/lib/prime-radiant/settings";
-import { syncActiveClaims, withStateDb } from "@/lib/prime-radiant/state-db";
-import { ensureVault, readVaultSnapshot, vaultOperation } from "@/lib/prime-radiant/vault";
+import { readRetiredLedger, syncActiveClaims, withStateDb } from "@/lib/prime-radiant/state-db";
+import { readStaleClaims } from "@/lib/prime-radiant/verify";
+import { ensureVault, readPage, readVaultSnapshot, vaultOperation } from "@/lib/prime-radiant/vault";
 import { claim, pageText } from "../helpers/prime-radiant-fixtures";
+import { fileAsSaid } from "../helpers/prime-radiant-person-story";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 });
 
@@ -371,18 +373,27 @@ describe("a fact its page no longer says", () => {
   it.each([
     ["the disputed fact", false, "acme-sales/lamp/a"],
     ["the other side", true, "acme-sales/lamp/b"],
-  ])("is no dispute any more once %s was reworded: the question is about the page as it is now, and a yes only closes the item", async (_which, notes, claimId) => {
+  ])("is no dispute any more once %s was reworded: the side that stands is asked about, of its page's owner, and a yes is that fact's alone", async (_which, notes, claimId) => {
     users.names = ["bob"];
     const id = await twoOwners("lamp", { owner: "maria" }, { owner: "bob" });
     await rewrite("lamp", notes, { owner: notes ? "bob" : "maria", claims: [claim(claimId, "The lamp opens with one key.")] });
-    expect(await ask(BOB)).toBeNull();
-    const text = await ask(MAIN, { turn: "t", followUp: true });
-    expect(text).toContain(`Question: ${JSON.stringify("Is “The lamp” right as it is now?")}`);
-    expect(text).toContain(`Yes: prime_radiant_review_resolve with id "${id}", action dismiss, confirm true.`);
-    expect(text).not.toContain("action pick");
-    expect(pageOf(text)).toEqual({ item: id, page: "concepts/lamp.md", title: "The lamp" });
-    ended(MAIN, "t", true);
-    expect(await ask(MAIN, { followUp: true })).toContain('prime_radiant_page_edit (path "concepts/lamp.md")');
+    const [asked, other] = notes ? [MAIN, BOB] : [BOB, MAIN];
+    const stands = notes
+      ? { number: 1, text: "The lamp needs two keys.", claimId: "acme-sales/lamp/a", page: "concepts/lamp.md", title: "The lamp" }
+      : { number: 2, text: "The lamp needs three keys.", claimId: "acme-sales/lamp/b", page: "concepts/lamp-notes.md", title: "Notes on the lamp" };
+    expect(await ask(other)).toBeNull();
+    const text = await ask(asked, { turn: "t", followUp: true });
+    const verify = `prime_radiant_claim_verify with id "${stands.claimId}", page "${stands.page}"`;
+    const dismiss = `then prime_radiant_review_resolve with id "${id}", action dismiss, confirm true.`;
+    expect(text).toContain(`Question: ${JSON.stringify(`Still true? “${stands.text}” (${stands.title})`)}`);
+    expect(text).toContain(`- Yes: ${verify}, confirm true, ${dismiss}`);
+    expect(text).toContain(`- No: ask what is right, then ${verify}, text their words, confirm true, ${dismiss}`);
+    expect(text).not.toMatch(/action pick|own_answer/);
+    expect(text).not.toContain(notes ? "three keys" : "two keys");
+    expect(text).not.toContain("one key");
+    expect(pageOf(text)).toEqual({ item: id, page: stands.page, title: stands.title, answers: [{ number: stands.number, text: stands.text }] });
+    ended(asked, "t", true);
+    expect(await ask(asked, { followUp: true })).toContain(`- Yes: ${verify}, confirm true, ${dismiss}`);
   });
 
   it("leaves the question about any of the item's pages once no page has one of its facts", async () => {
@@ -451,6 +462,209 @@ describe("a fact its page no longer says", () => {
   });
 });
 
+/** The facts on a page of the vault as they stand, by claim id. */
+const claimsOn = async (page: string) => {
+  const parsed = (await readPage(page))?.parsed;
+  return Object.fromEntries((parsed?.ok ? parsed.frontmatter.claims : []).map((c) => [c.id, c]));
+};
+/** A person's word on a fact, given through the assistant. */
+const BY_THEM = { status: "verified", verified: { by: "owner", via: "assistant" } };
+
+describe("each side unchanged, reworded or removed since the item was raised", () => {
+  type Side = "a" | "b";
+  type State = "unchanged" | "reworded" | "removed";
+  interface On { page: string; title: string; owner: "maria" | "bob" }
+  const SAYS = { a: "The lamp needs two keys.", b: "The lamp needs three keys." };
+  const SAYS_NOW = { a: "The lamp opens with one key.", b: "The lamp has no lock." };
+  /** What tells each text from the others. */
+  const MARK = { a: "two keys", b: "three keys", aNow: "one key", bNow: "no lock" };
+  const LAMP: On = { page: "concepts/lamp.md", title: "The lamp", owner: "maria" };
+  const LAYOUTS: Record<string, Record<Side, On>> = {
+    "two pages of two owners": { a: LAMP, b: { page: "concepts/lamp-notes.md", title: "Notes on the lamp", owner: "bob" } },
+    "two pages of one owner": { a: LAMP, b: { page: "concepts/lamp-notes.md", title: "Notes on the lamp", owner: "maria" } },
+    "one page": { a: LAMP, b: LAMP },
+  };
+  /** By what each side is now: the side whose fact is asked about (`page of`: the page itself), the answers listed, how a yes goes back. */
+  const ASKED: Array<[State, State, Side | "page of a" | "page of b", number[], string[]]> = [
+    ["unchanged", "unchanged", "a", [1, 2], ["action pick"]],
+    ["unchanged", "reworded", "a", [1], ["claim_verify", "action dismiss"]],
+    ["unchanged", "removed", "a", [1], ["action pick"]],
+    ["reworded", "unchanged", "b", [2], ["claim_verify", "action dismiss"]],
+    ["reworded", "reworded", "page of a", [], ["action dismiss"]],
+    ["reworded", "removed", "page of a", [], ["action dismiss"]],
+    ["removed", "unchanged", "b", [2], ["action pick"]],
+    ["removed", "reworded", "page of b", [], ["action dismiss"]],
+    ["removed", "removed", "page of a", [], ["action dismiss"]],
+  ];
+  const ROWS = Object.keys(LAYOUTS).flatMap((layout) => ASKED.map((row) => [layout, ...row] as const));
+
+  it.each(ROWS)("%s, a %s and b %s: the question is about %s", async (layout, a, b, about, numbers, filed) => {
+    users.names = ["bob"];
+    const on = LAYOUTS[layout];
+    const states = { a, b };
+    const write = (says: (side: Side) => string | null) =>
+      vaultOperation("seed: pages", async (tx) => {
+        for (const at of new Set([on.a, on.b])) {
+          const claims = (["a", "b"] as const).filter((s) => on[s] === at && says(s)).map((s) => claim(`acme-sales/lamp/${s}`, says(s) ?? ""));
+          await tx.write(at.page, pageText({ title: at.title, owner: at.owner, claims }));
+        }
+      });
+    await write((s) => SAYS[s]);
+    const id = addReviewItem(vaultDir(), {
+      kind: "contradiction",
+      claimId: "acme-sales/lamp/a",
+      pages: [...new Set([on.a.page, on.b.page])],
+      candidates: (["a", "b"] as const).map((s) => ({ text: SAYS[s], page: on[s].page, claimId: `acme-sales/lamp/${s}`, evidence: [] })),
+    }, LONG_AGO).item.id;
+    cannot(id);
+    await write((s) => (states[s] === "removed" ? null : states[s] === "reworded" ? SAYS_NOW[s] : SAYS[s]));
+
+    const side = about.at(-1) as Side;
+    const whole = about.startsWith("page");
+    const [asked, other] = on[side].owner === "maria" ? [MAIN, BOB] : [BOB, MAIN];
+    expect(await ask(other)).toBeNull();
+    const text = (await ask(asked)) ?? "";
+    const question = whole ? `Is “${on[side].title}” right as it is now?` : `Still true? “${SAYS[side]}” (${on[side].title})`;
+    expect(/^Question: .*$/m.exec(text)?.[0]).toBe(`Question: ${JSON.stringify(question)}`);
+    const answers = numbers.map((number) => ({ number, text: number === 1 ? SAYS.a : SAYS.b }));
+    expect(pageOf(text)).toEqual({ item: id, page: on[side].page, title: on[side].title, ...(answers.length > 0 ? { answers } : {}) });
+    for (const s of ["a", "b"] as const) {
+      if (states[s] !== "unchanged") expect(text).not.toContain(MARK[s]);
+      expect(text).not.toContain(MARK[`${s}Now`]);
+    }
+
+    // Their yes, filed as the text says: the fact they were asked about is theirs, and no page's other words change.
+    const before = { a: (await claimsOn(on.a.page))["acme-sales/lamp/a"], b: (await claimsOn(on.b.page))["acme-sales/lamp/b"] };
+    expect(await fileAsSaid(text, "Yes")).toEqual(filed);
+    expect(getReviewItem(vaultDir(), id)).toMatchObject({ status: "resolved", resolution: { by: "owner", via: "assistant" } });
+    for (const s of ["a", "b"] as const) {
+      if (states[s] !== "reworded") continue;
+      expect((await claimsOn(on[s].page))[`acme-sales/lamp/${s}`]).toEqual(before[s]);
+      expect(before[s]).toMatchObject({ text: SAYS_NOW[s], status: "supported" });
+      expect(readRetiredLedger(vaultDir())).not.toContain(`acme-sales/lamp/${s}`);
+    }
+    if (!whole) expect(Object.values(await claimsOn(on[side].page))).toContainEqual(expect.objectContaining({ text: SAYS[side], ...BY_THEM, verified: expect.objectContaining(BY_THEM.verified) }));
+  });
+});
+
+describe("an item of three sides of which one was reworded", () => {
+  const TEXTS = { a: "The lamp needs two keys.", b: "The lamp needs three keys.", c: "The lamp needs four keys." };
+  type Side = keyof typeof TEXTS;
+  const page = (s: Side) => `concepts/lamp-${s}.md`;
+  const write = (s: Side, owner: string, text = TEXTS[s]) =>
+    vaultOperation("seed: page", (tx) => tx.write(page(s), pageText({ title: `Lamp ${s}`, owner, claims: [claim(`acme-sales/lamp/${s}`, text)] })));
+  async function three(owners: Record<Side, string>): Promise<string> {
+    users.names = ["bob", "carol"];
+    const all = ["a", "b", "c"] as const;
+    for (const s of all) await write(s, owners[s]);
+    const id = addReviewItem(vaultDir(), { kind: "contradiction", claimId: "acme-sales/lamp/a", pages: all.map(page), candidates: all.map((s) => ({ text: TEXTS[s], page: page(s), claimId: `acme-sales/lamp/${s}`, evidence: [] })) }, LONG_AGO).item.id;
+    cannot(id);
+    return id;
+  }
+  const CAROL = openclawUserMainKey(MAIN, "carol");
+
+  it.each([
+    ["the disputed fact", "a", BOB, "b", [2, 3]],
+    ["the second", "b", MAIN, "a", [1, 3]],
+    ["the third", "c", MAIN, "a", [1, 2]],
+  ] as const)("%s: asks about the first that stands, lists the two that stand, and its yes leaves both others alone", async (_which, changed, chat, side, numbers) => {
+    const owners = { a: "maria", b: "bob", c: "carol" };
+    const id = await three(owners);
+    await write(changed, owners[changed], "The lamp opens with one key.");
+    for (const other of [MAIN, BOB, CAROL]) if (other !== chat) expect(await ask(other)).toBeNull();
+    const text = await ask(chat);
+    expect(text).toContain(`Question: ${JSON.stringify(`Still true? “${TEXTS[side]}” (Lamp ${side})`)}`);
+    expect(pageOf(text).answers).toEqual(numbers.map((number) => ({ number, text: Object.values(TEXTS)[number - 1] })));
+    expect(text).not.toContain(TEXTS[changed]);
+    expect(text).not.toContain("one key");
+    expect(await fileAsSaid(text, "Yes")).toEqual(["claim_verify", "action dismiss"]);
+    expect(getReviewItem(vaultDir(), id)?.status).toBe("resolved");
+    for (const s of ["a", "b", "c"] as const) {
+      const fact = (await claimsOn(page(s)))[`acme-sales/lamp/${s}`];
+      if (s === side) expect(fact).toMatchObject({ text: TEXTS[s], ...BY_THEM });
+      else expect(fact).toMatchObject({ text: s === changed ? "The lamp opens with one key." : TEXTS[s], status: "supported" });
+    }
+    expect(readRetiredLedger(vaultDir())).toEqual([]);
+  });
+
+  it("asks about the next one when the first that stands is nobody's here, and about the page when all that stand are", async () => {
+    await three({ a: "maria", b: "Sales team", c: "carol" });
+    await write("a", "maria", "The lamp opens with one key.");
+    for (const other of [MAIN, BOB]) expect(await ask(other)).toBeNull();
+    expect(await ask(CAROL)).toContain("Still true? “The lamp needs four keys.” (Lamp c)");
+
+    await vaultReset();
+    await three({ a: "maria", b: "Sales team", c: "Sales team" });
+    await write("a", "maria", "The lamp opens with one key.");
+    for (const other of [BOB, CAROL]) expect(await ask(other)).toBeNull();
+    const text = await ask(MAIN);
+    expect(text).toContain(`Question: ${JSON.stringify("Is “Lamp a” right as it is now?")}`);
+    expect(text).not.toMatch(/keys|one key/);
+  });
+});
+
+describe("a side that stands beside a reworded one, and whose yes could not be filed for it alone", () => {
+  beforeEach(() => {
+    users.names = ["bob"];
+  });
+  /** An item of these two sides, both as their pages say them; then the disputed one is reworded. */
+  const raise = async (candidates: Array<{ text: string; page: string; claimId?: string }>) => {
+    const id = addReviewItem(vaultDir(), { kind: "contradiction", claimId: "acme-sales/lamp/a", pages: ["concepts/lamp.md", "concepts/lamp-notes.md"], candidates: candidates.map((c) => ({ ...c, evidence: [] })) }).item.id;
+    cannot(id);
+    return id;
+  };
+  const A = { text: "The lamp needs two keys.", page: "concepts/lamp.md", claimId: "acme-sales/lamp/a" };
+  const B = { text: "The lamp needs three keys.", page: "concepts/lamp-notes.md" };
+  const expectPage = async (id: string) => {
+    expect(await ask(BOB)).toBeNull();
+    const text = await ask(MAIN);
+    expect(text).toContain(`Question: ${JSON.stringify("Is “The lamp” right as it is now?")}`);
+    expect(pageOf(text)).toEqual({ item: id, page: "concepts/lamp.md", title: "The lamp" });
+    expect(text).not.toMatch(/action pick|claim_verify|keys|one key/);
+  };
+
+  it("has no claim id of its own: the page is asked about", async () => {
+    await item("lamp", "maria");
+    await rewrite("lamp", true, { owner: "bob" });
+    const id = await raise([A, B]);
+    expect(await ask(MAIN, { now: at(-DAY) })).toContain("action pick, candidate 1, confirm true");
+    await rewrite("lamp", false, { owner: "maria", claims: [claim("acme-sales/lamp/a", "The lamp opens with one key.")] });
+    withStateDb(vaultDir(), (db) => db.exec("DELETE FROM person_questions"));
+    await expectPage(id);
+  });
+
+  it("shares its id with the reworded one, on another page: the page is asked about, as a yes would take it off there", async () => {
+    await item("lamp", "maria");
+    // By hand: the vault's own way of writing keeps an id to one page.
+    fs.writeFileSync(path.join(vaultDir(), B.page), pageText({ title: "Notes on the lamp", owner: "bob", claims: [claim("acme-sales/lamp/a", B.text)] }));
+    const id = await raise([A, { ...B, claimId: "acme-sales/lamp/a" }]);
+    fs.writeFileSync(path.join(vaultDir(), A.page), pageText({ title: "The lamp", owner: "maria", claims: [claim("acme-sales/lamp/a", "The lamp opens with one key.")] }));
+    await expectPage(id);
+  });
+
+  it("is asked about still when the reworded one's page is deprecated, and a yes leaves that page alone too", async () => {
+    const id = await twoOwners("lamp", { owner: "maria" }, { owner: "bob" });
+    await rewrite("lamp", false, { owner: "maria", status: "deprecated", claims: [claim("acme-sales/lamp/a", "The lamp opens with one key.")] });
+    expect(await ask(MAIN)).toBeNull();
+    const text = await ask(BOB);
+    expect(text).toContain("Still true? “The lamp needs three keys.” (Notes on the lamp)");
+    expect(await fileAsSaid(text, "Yes")).toEqual(["claim_verify", "action dismiss"]);
+    expect(await claimsOn("concepts/lamp.md")).toMatchObject({ "acme-sales/lamp/a": { text: "The lamp opens with one key.", status: "supported" } });
+    expect(getReviewItem(vaultDir(), id)?.status).toBe("resolved");
+  });
+
+  it("is asked about still when the other one now says the very same: a yes is that side's alone", async () => {
+    await twoOwners("lamp", { owner: "maria" }, { owner: "bob" });
+    await rewrite("lamp", false, { owner: "maria", claims: [claim("acme-sales/lamp/a", B.text)] });
+    expect(await ask(MAIN)).toBeNull();
+    const text = await ask(BOB);
+    expect(pageOf(text).answers).toEqual([{ number: 2, text: B.text }]);
+    await fileAsSaid(text, "Yes");
+    expect(await claimsOn("concepts/lamp.md")).toMatchObject({ "acme-sales/lamp/a": { text: B.text, status: "supported" } });
+    expect(await claimsOn(B.page)).toMatchObject({ "acme-sales/lamp/b": BY_THEM });
+  });
+});
+
 describe("a question whose page changed after it was given", () => {
   const FILING = /action (?:pick|dismiss)|own_answer|confirm true/;
   beforeEach(() => {
@@ -464,7 +678,7 @@ describe("a question whose page changed after it was given", () => {
     ["is deprecated", () => rewrite("lamp", false, { owner: "maria", status: "deprecated" })],
     ["has the fact no more", () => rewrite("lamp", false, { owner: "maria", claims: [] })],
   ];
-  /** And what may happen to either side's words: then the item is Maria's still, about her page. */
+  /** And what may happen to either side's words: then the item is about the side that stands, whosever it is. */
   const REWORDED: Array<[string, () => unknown]> = [
     ["says it otherwise", () => rewrite("lamp", false, { owner: "maria", claims: [claim("acme-sales/lamp/a", "The lamp opens with one key.")] })],
     ["stands beside another side", () => rewrite("lamp", true, { owner: "bob", claims: [claim("acme-sales/lamp/b", "The lamp opens with one key.")] })],
@@ -484,8 +698,9 @@ describe("a question whose page changed after it was given", () => {
       expect(later).not.toMatch(FILING);
     }
     expect(await ask(TAB, { followUp: true })).toBeNull();
-    // It is whose it is now, about a fact of a page of theirs.
-    if (CHANGES.some(([w]) => w === what)) expect(await ask(BOB)).toContain(id);
+    // It is whose it is now, about a fact of a page of theirs: Bob's, unless Maria's side is the one that stands.
+    if (what !== "stands beside another side") expect(await ask(BOB)).toContain(id);
+    else expect(await ask(BOB)).toBeNull();
   });
 
   it.each([...CHANGES, ...REWORDED])("%s: a turn built again, or the next one after a failed turn, asks nothing else that day", async (what, change) => {
@@ -497,10 +712,10 @@ describe("a question whose page changed after it was given", () => {
     ended(MAIN, "one", false);
     for (const turn of ["one", "two", "clawbox-swap-0123456789abcdef:user"]) expect(await ask(MAIN, { turn, followUp: true })).toBeNull();
     expect(await ask(TAB)).toBeNull();
-    // The next day has its own question: the next item, or this one about the page while it is hers.
+    // The next day has its own question: the next item, or this one while hers is the side that stands.
     const next = await ask(TAB, { now: at(DAY) });
-    if (CHANGES.some(([w]) => w === what)) expect(next).toContain("The stove needs two keys.");
-    else expect(pageOf(next)).toEqual({ item: lamp, page: "concepts/lamp.md", title: "The lamp" });
+    if (what !== "stands beside another side") expect(next).toContain("The stove needs two keys.");
+    else expect(pageOf(next)).toEqual({ item: lamp, page: "concepts/lamp.md", title: "The lamp", answers: [{ number: 1, text: "The lamp needs two keys." }] });
   });
 
   it("stays about its own side when both are one person's, and the other side is asked no sooner than a week later", async () => {
@@ -547,6 +762,100 @@ describe("a question whose page changed after it was given", () => {
   });
 });
 
+describe("a question given after a side was reworded", () => {
+  const VERIFY = 'prime_radiant_claim_verify with id "acme-sales/lamp/b", page "concepts/lamp-notes.md"';
+  const QUESTION = `Question: ${JSON.stringify("Still true? “The lamp needs three keys.” (Notes on the lamp)")}`;
+  const reword = (text = "The lamp opens with one key.") => rewrite("lamp", false, { owner: "maria", claims: [claim("acme-sales/lamp/a", text)] });
+  /** Maria's side in other words, Bob asked about his. */
+  const given = async () => {
+    users.names = ["bob"];
+    const id = await twoOwners("lamp", { owner: "maria" }, { owner: "bob" });
+    await reword();
+    const text = await ask(BOB, { turn: "t" });
+    expect(text).toContain(QUESTION);
+    expect(text).toContain(`- Yes: ${VERIFY}, confirm true, then prime_radiant_review_resolve with id "${id}", action dismiss, confirm true.`);
+    return { id, text };
+  };
+
+  it("is not withdrawn on the next turn: it is still open, about the same side, with the same way to file it", async () => {
+    const { id } = await given();
+    ended(BOB, "t", true);
+    const later = await ask(BOB, { followUp: true });
+    expect(later).toMatch(/^## The question you asked earlier/);
+    expect(later).toContain(`- Yes: ${VERIFY}, confirm true, then prime_radiant_review_resolve with id "${id}", action dismiss, confirm true.`);
+    expect(later).toContain(`- No: ask what is right, then ${VERIFY}, text their words, confirm true, then`);
+    expect(later).not.toMatch(/no longer stands|action pick|own_answer/);
+    // Hermes keeps the first note in the conversation: nothing takes it back there.
+    expect(await ask(BOB)).toBeNull();
+  });
+
+  it("is the same in a turn built again, and in the next one after a failed turn, whichever chat", async () => {
+    const { text } = await given();
+    expect(await ask(BOB, { turn: "t" })).toBe(text);
+    ended(BOB, "t", false);
+    const next = await ask(BOB, { turn: "u" });
+    expect(next?.startsWith(text ?? "-")).toBe(true);
+    ended(BOB, "u", false);
+    expect(await ask(BOB, { turn: "clawbox-swap-0123456789abcdef:user" })).toBe(next);
+    ended(BOB, "clawbox-swap-0123456789abcdef:user", false);
+    expect(await ask(userTabKeyFor(BOB, "0123456789ab") as string, { turn: "v" })).toBe(text);
+  });
+
+  it.each([
+    ["is reworded once more", () => reword("The lamp has no lock.")],
+    ["is as it was again", () => reword("The lamp needs two keys.")],
+    ["was removed", () => rewrite("lamp", false, { owner: "maria", claims: [] })],
+    ["was deleted with its page", () => remove("concepts/lamp.md")],
+  ])("stays as it was given when the other side %s", async (_what, change) => {
+    const { id, text } = await given();
+    await change();
+    expect((await ask(BOB, { turn: "t" }))?.split("\n").filter((l) => /^(Question|- Yes|- No)/.test(l))).toEqual(text?.split("\n").filter((l) => /^(Question|- Yes|- No)/.test(l)));
+    ended(BOB, "t", true);
+    expect(await ask(BOB)).toBeNull();
+    const later = await ask(BOB, { followUp: true });
+    expect(await fileAsSaid(later, "Yes")).toEqual(["claim_verify", "action dismiss"]);
+    expect(getReviewItem(vaultDir(), id)?.status).toBe("resolved");
+    expect(await claimsOn("concepts/lamp-notes.md")).toMatchObject({ "acme-sales/lamp/b": BY_THEM });
+  });
+
+  it.each([
+    ["is in other words", () => rewrite("lamp", true, { owner: "bob", claims: [claim("acme-sales/lamp/b", "The lamp has no lock.")] })],
+    ["was removed", () => rewrite("lamp", true, { owner: "bob", claims: [] })],
+    ["is Maria's now", () => rewrite("lamp", true, { owner: "maria" })],
+  ])("is withdrawn once its own side %s", async (_what, change) => {
+    await given();
+    ended(BOB, "t", true);
+    await change();
+    for (const followUp of [true, false]) {
+      const later = await ask(BOB, { followUp });
+      expect(later).toMatch(/no longer stands/);
+      expect(later).not.toMatch(/claim_verify|action (?:pick|dismiss)|confirm true/);
+    }
+  });
+
+  it("one given before it stays withdrawn, also when the box kept no word of how it was to be filed", async () => {
+    users.names = ["bob"];
+    await twoOwners("lamp", { owner: "maria" }, { owner: "bob" });
+    expect(await ask(MAIN, { turn: "t" })).toContain("action pick, candidate 1, confirm true");
+    ended(MAIN, "t", true);
+    // As this branch's database was before it kept that: at version 11, with the question in it.
+    withStateDb(vaultDir(), (db) => db.exec("ALTER TABLE person_questions DROP COLUMN filing; PRAGMA user_version = 11"));
+    expect(await ask(MAIN, { followUp: true })).toContain("action pick, candidate 1, confirm true");
+    await rewrite("lamp", true, { owner: "bob", claims: [claim("acme-sales/lamp/b", "The lamp opens with one key.")] });
+    for (const followUp of [true, false]) {
+      const later = await ask(MAIN, { followUp });
+      expect(later).toMatch(/no longer stands/);
+      expect(later).not.toMatch(/claim_verify|action (?:pick|dismiss)|confirm true/);
+    }
+    // A week later it is asked anew, about the same side, the way that is safe now; and that one stands.
+    const anew = await ask(MAIN, { turn: "u", now: at(8 * DAY) });
+    expect(anew).toContain('prime_radiant_claim_verify with id "acme-sales/lamp/a", page "concepts/lamp.md", confirm true');
+    ended(MAIN, "u", true);
+    expect(await ask(MAIN, { now: at(8 * DAY + HOUR) })).toBeNull();
+    expect(await ask(MAIN, { followUp: true, now: at(8 * DAY + HOUR) })).toContain('prime_radiant_claim_verify with id "acme-sales/lamp/a"');
+  });
+});
+
 describe("the person's yes, filed the way the question says", () => {
   const yes = (id: string, candidate: number) => resolveReviewItem(id, { action: "pick", candidate }, { by: "owner", via: "assistant" });
   const onPage = (rel: string) => fs.readFileSync(path.join(vaultDir(), rel), "utf8");
@@ -564,6 +873,62 @@ describe("the person's yes, filed the way the question says", () => {
     expect(done.item).toMatchObject({ status: "resolved", resolution: { by: "owner", via: "assistant", text: "The lamp needs three keys." } });
     expect(onPage("concepts/lamp-notes.md")).toContain("The lamp needs three keys.");
     if (fs.existsSync(path.join(vaultDir(), "concepts/lamp.md"))) expect(onPage("concepts/lamp.md")).not.toContain("three keys");
+  });
+
+  /** Two prices the night found to disagree, and the pages it found them on. */
+  const PRICES = { a: "The blue widget costs 10 EUR per unit.", b: "The blue widget costs 12 EUR per unit." };
+  const price = (which: "a" | "b", text: string) =>
+    vaultOperation("seed: price", (tx) =>
+      tx.write(`concepts/price-${which}.md`, pageText({ title: which === "a" ? "Pricing" : "Catalogue", owner: which === "a" ? "maria" : "bob", claims: [claim(`acme-sales/price-${which}/blue-widget`, text)] })));
+  const judge: FlashClient = {
+    model: "stub",
+    complete: async ({ user }) => ({ text: JSON.stringify((readJudgeItems(user) ?? []).map((it) => ({ i: it.i, verdict: "contradiction", why: "figures differ" }))), model: "stub", usage: { promptTokens: 1, completionTokens: 1, cacheHitTokens: 0 } }),
+  };
+  const night = async () => runContradictionPass(await readVaultSnapshot(), { stateVault: vaultDir(), scope: null, client: judge, embedder: createHashEmbedder() });
+  /** The night's own item on the two, answered `cannot`; then Maria's price is reworded and Bob is asked about his. */
+  const askedOfBob = async () => {
+    users.names = ["bob"];
+    await price("a", PRICES.a);
+    await price("b", PRICES.b);
+    const [raised] = (await night()).reviewItems;
+    cannot(raised.id);
+    await price("a", "The blue widget costs 15 EUR per unit.");
+    const text = await ask(BOB);
+    expect(text).toContain(`Question: ${JSON.stringify(`Still true? “${PRICES.b}” (Catalogue)`)}`);
+    return { id: raised.id, text };
+  };
+
+  it("beside a reworded side: a no with their own words is that fact's alone too", async () => {
+    const { id, text } = await askedOfBob();
+    const before = onPage("concepts/price-a.md");
+    expect(await fileAsSaid(text, "No", "The blue widget costs 13 EUR per unit.")).toEqual(["claim_verify", "action dismiss"]);
+    expect(onPage("concepts/price-a.md")).toBe(before);
+    expect(await claimsOn("concepts/price-b.md")).toMatchObject({ "acme-sales/price-b/blue-widget": { text: "The blue widget costs 13 EUR per unit.", ...BY_THEM } });
+    expect(getReviewItem(vaultDir(), id)).toMatchObject({ status: "resolved", resolution: { action: "dismiss", by: "owner", via: "assistant" } });
+  });
+
+  it("beside a reworded side: the night still sets the new words against the fact that stands, which is a person's now", async () => {
+    const { text } = await askedOfBob();
+    const before = onPage("concepts/price-a.md");
+    await fileAsSaid(text, "Yes");
+    expect(onPage("concepts/price-a.md")).toBe(before);
+    const pass = await night();
+    // A person's word wins, so the new words are noted as against it on their page; that is how the night raises it.
+    expect(pass).toMatchObject({ staleNotes: 1, reviewItems: [] });
+    expect(readStaleClaims(vaultDir())).toMatchObject([{ claimId: "acme-sales/price-a/blue-widget", page: "concepts/price-a.md", verifiedClaimId: "acme-sales/price-b/blue-widget" }]);
+  });
+
+  it("beside a reworded side: the dismissal alone keeps the night from the old pair, never from the new words", async () => {
+    const { id } = await askedOfBob();
+    await resolveReviewItem(id, { action: "dismiss" }, { by: "owner", via: "assistant" });
+    const [anew, ...more] = (await night()).reviewItems;
+    expect(more).toEqual([]);
+    expect(anew.id).not.toBe(id);
+    expect(anew.candidates.map((c) => c.text).sort()).toEqual([PRICES.b, "The blue widget costs 15 EUR per unit."]);
+    // The words it was dismissed about, back again: that pair was answered.
+    settleReviewItem(vaultDir(), anew.id, "resolved", { action: "dismiss", by: "owner" });
+    await price("a", PRICES.a);
+    expect((await night()).reviewItems).toEqual([]);
   });
 });
 
@@ -876,7 +1241,7 @@ describe("a box that asked people before how a turn ended was kept", () => {
     markForPeople(vaultDir(), [id], LONG_AGO);
     withStateDb(vaultDir(), (db) => {
       db.exec("DROP TABLE page_facts");
-      for (const column of ["state", "page", "candidate"]) db.exec(`ALTER TABLE person_questions DROP COLUMN ${column}`);
+      for (const column of ["state", "page", "candidate", "filing"]) db.exec(`ALTER TABLE person_questions DROP COLUMN ${column}`);
       db.exec("PRAGMA user_version = 10");
       db.prepare("INSERT INTO person_questions (person, day, item_id, chat, turn, asked_at) VALUES ('bob', '2026-05-20', ?, ?, 'old', ?)").run(id, BOB, at(-HOUR).toISOString());
     });

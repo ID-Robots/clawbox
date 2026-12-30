@@ -10,9 +10,11 @@ import fs from "fs";
 import path from "path";
 import { expect } from "vitest";
 import { sendAssistantBatch } from "@/lib/prime-radiant/assistant-batch";
+import { readVerifyRequest, verifyClaimAs } from "@/lib/prime-radiant/edit";
 import { vaultDir } from "@/lib/prime-radiant/paths";
-import { resolveReviewItem } from "@/lib/prime-radiant/review";
+import { readResolveAction, resolveReviewItem } from "@/lib/prime-radiant/review";
 import { addReviewItem } from "@/lib/prime-radiant/review-store";
+import { ASSISTANT_WRITER, verifierOf } from "@/lib/prime-radiant/route-helpers";
 import { writeSettings } from "@/lib/prime-radiant/settings";
 import { ensureVault, readVaultSnapshot, vaultOperation } from "@/lib/prime-radiant/vault";
 import { claim, pageText } from "./prime-radiant-fixtures";
@@ -29,6 +31,38 @@ export const deletePage = (slug: string) => fs.rmSync(path.join(vaultDir(), `con
 
 /** The answer of the person's the assistant files: yes to `candidate`, counted as the question counts them. */
 export const fileYes = (id: string, candidate: number) => resolveReviewItem(id, { action: "pick", candidate: candidate - 1 }, { by: "owner", via: "assistant" });
+
+/** A page's file as it stands. */
+export const pageSays = (slug: string) => fs.readFileSync(path.join(vaultDir(), `concepts/${slug}.md`), "utf8");
+
+/** One side of an item, put in other words on its page (`notes`: the other side's page) by hand. */
+export async function rewordSide(slug: string, notes: boolean, owner: string, text: string): Promise<void> {
+  const [page, title, id] = notes ? [`${slug}-notes`, `Notes on the ${slug}`, "b"] : [slug, `The ${slug}`, "a"];
+  await vaultOperation("seed: reworded", (tx) => tx.write(`concepts/${page}.md`, pageText({ title, owner, claims: [claim(`acme-sales/${slug}/${id}`, text)] })));
+}
+
+/**
+ * A person's answer, filed the way the text `told` says: every tool call its
+ * `Yes` or `No` line names, in that order, read as the tool's route reads it
+ * and carried out by what is behind that route, the assistant's `confirm: true`
+ * and all. `words`: what the person said is right. Answers the calls made.
+ */
+export async function fileAsSaid(told: string | null | undefined, answer: "Yes" | "No", words?: string): Promise<string[]> {
+  const line = (told ?? "").split("\n").find((l) => l.startsWith(`- ${answer}: `)) ?? "";
+  const calls = [...line.matchAll(/prime_radiant_(claim_verify|review_resolve) with id "([^"]+)", (.*?confirm true)/g)];
+  for (const [, tool, id, args] of calls) {
+    const confirm = true;
+    const who = verifierOf(ASSISTANT_WRITER, confirm);
+    if (tool === "claim_verify") {
+      const page = /page "([^"]+)"/.exec(args)?.[1];
+      await verifyClaimAs(readVerifyRequest({ id, confirm, ...(page ? { page } : {}), ...(args.includes("text their words") ? { text: words } : {}) }), who);
+    } else {
+      const candidate = /candidate (\d+)/.exec(args)?.[1];
+      await resolveReviewItem(id, readResolveAction({ action: /action (\w+)/.exec(args)?.[1], ...(candidate ? { candidate: Number(candidate) - 1 } : {}) }), who);
+    }
+  }
+  return calls.map(([, tool, , args]) => (tool === "claim_verify" ? tool : (/action \w+/.exec(args)?.[0] ?? tool)));
+}
 
 /** The ids of the two items: `lamp` was answered `cannot`, `stove` was left. The disputed facts' pages are `owner`'s, the other sides' `other`'s. */
 export async function twoOpenQuestions(owner: string, other = "unassigned"): Promise<{ lamp: string; stove: string }> {
