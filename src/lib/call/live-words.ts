@@ -62,6 +62,8 @@ const CLOCK_SLACK_MS = 150;
 const NEXT_ANSWER_MS = 900;
 /** The words of an answer run on for about this long after the owner's first word over it. */
 const OWNER_NEAR_MS = 1_000;
+/** And after the owner's word, text this long overdue in a silence will not be said any more. */
+const MISSED_MS = 500;
 
 export type LiveWords = ReturnType<typeof createLiveWords>;
 
@@ -119,7 +121,10 @@ export function createLiveWords() {
   const brokenOff = (startMs?: number) => {
     const last = pieces.at(-1)?.startMs;
     if (last === undefined || startMs === undefined) return false;
-    return startMs < last || (ownerAt !== null && ownerAt > last - OWNER_NEAR_MS && startMs - last >= NEXT_ANSWER_MS);
+    if (startMs < last) return true;
+    if (ownerAt === null || ownerAt <= last - OWNER_NEAR_MS) return false;
+    const missed = unsaid();
+    return startMs - last >= NEXT_ANSWER_MS || (missed !== undefined && missed.startMs! + lag! <= Date.now() - MISSED_MS);
   };
 
   const look = () => {

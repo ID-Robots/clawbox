@@ -244,6 +244,15 @@ describe("the end of a row", () => {
     }
   });
 
+  it("cuts what is long overdue after the owner's word, also where the next answer's time is close to it", () => {
+    const { rows } = play([
+      ...["One ", "two ", "three ", "four "].map((text, i) => piece(text, i * 200, 450)),
+      ...[1_000, 1_200, 1_400].map((at) => piece("unsaid ", at, 450)), owner(200), owner(800),
+      piece("Okay, ", 2_200, 450), piece("stopping.", 2_400, 450),
+    ], [[0, 800], [2_200, 2_900]]);
+    expect(rows).toEqual(["One two three four", "Okay, stopping."]);
+  });
+
   it("goes on with the same row after a breath, also where the text is ahead of the voice", () => {
     begin(true);
     words.hear("One, ", 0);
