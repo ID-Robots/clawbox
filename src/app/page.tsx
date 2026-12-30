@@ -109,6 +109,7 @@ import BoxSwitcherIndicator from "@/components/BoxSwitcherIndicator";
 import TrialBanner from "@/components/TrialBanner";
 import { useBoxSwitcher, useLinkedBoxesFlag } from "@/lib/use-box-switcher";
 import {
+  keepWithheldIcons,
   layoutIcons,
   layoutsEqual,
   moveIcon,
@@ -1219,6 +1220,8 @@ function ChromeDesktopInner() {
     [desktopApps, harnessHiddenAppIds],
   );
   const [hiddenInstalledApps, setHiddenInstalledApps] = useState<string[]>([]);
+  // `icon_grid` as the box had it, for the icons this person is not shown.
+  const [loadedIconGrid, setLoadedIconGrid] = useState<IconLayout>({});
   // The installed apps this person's desktop may show at all. An organisation
   // box's are the owner's: none for a member of staff. The older installed
   // Vault is the owner's everywhere.
@@ -1406,6 +1409,7 @@ function ChromeDesktopInner() {
           // would otherwise put the empty slot straight back.
           for (const id of shedNeeded.current ?? []) delete grid[`desktop-${id}`];
           setIconPositions(grid);
+          setLoadedIconGrid(grid);
         }
         // Open windows are not a preference any more: they are the user's
         // own desktop state, restored by the effect below (TASK-1306). The
@@ -2135,7 +2139,6 @@ function ChromeDesktopInner() {
   }, [desktopApps, listWriteTick, savePreferences]);
   useEffect(() => { savePreferences({ hidden_installed: hiddenInstalledApps }); }, [hiddenInstalledApps, savePreferences]);
   useEffect(() => { savePreferences({ pinned_apps: pinnedOverrides }); }, [pinnedOverrides, savePreferences]);
-  useEffect(() => { savePreferences({ icon_grid: iconPositions }); }, [iconPositions, savePreferences]);
   useEffect(() => { savePreferences({ ui_mascot_hidden: mascotHidden ? 1 : 0 }); }, [mascotHidden, savePreferences]);
   // The dock width the desktop restores is the last one the chat had while it
   // was OPEN. ChatPopup leaves panel mode whenever it closes — the X, Escape, a
@@ -2463,6 +2466,20 @@ function ChromeDesktopInner() {
     // Only the order it was made from: an icon moved since keeps its new place.
     setIconPositions((prev) => (prev !== iconPositions || layoutsEqual(prev, storedIconLayout) ? prev : storedIconLayout));
   }, [storedIconLayout, iconPositions, allIconIds.length]);
+
+  // `icon_grid` is the box's, shared with the owner: another person's desktop
+  // saves the owner-only icons it does not draw back where they were.
+  const savedIconGrid = useMemo(
+    () => (isOwner ? iconPositions : keepWithheldIcons(
+      iconPositions,
+      loadedIconGrid,
+      [INSTALLED_VAULT_APP_ID, ...ownerOnlyAppIds(openclawShared).map((id) => `desktop-${id}`)],
+      iconGeometry,
+      iconCanonicalOrder,
+    )),
+    [isOwner, iconPositions, loadedIconGrid, openclawShared, iconGeometry, iconCanonicalOrder],
+  );
+  useEffect(() => { savePreferences({ icon_grid: savedIconGrid }); }, [savedIconGrid, savePreferences]);
 
   // The "+" tile after the last icon (create an app): the owner's desktop
   // only — the Create planner composes a message for the owner's assistant.

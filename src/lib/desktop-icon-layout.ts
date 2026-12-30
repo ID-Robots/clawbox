@@ -184,6 +184,27 @@ export function layoutIcons(
   return assignSlots(readSequence(ids, saved, canonical), geometry);
 }
 
+/**
+ * The layout to SAVE when this desktop does not draw every icon of the shared
+ * `icon_grid`: a person who is not the owner is not shown the owner-only ones.
+ * Each `withheld` icon `saved` places gets its place in the order back, so
+ * their desktop does not take it off the owner's.
+ */
+export function keepWithheldIcons(
+  layout: IconLayout,
+  saved: IconLayout,
+  withheld: readonly string[],
+  geometry: LayoutGeometry,
+  canonical: readonly string[],
+): IconLayout {
+  const kept = withheld.filter((id) => !layout[id] && isUsableSlot(saved[id]));
+  if (kept.length === 0) return layout;
+  const sequence = readSequence(Object.keys(layout), layout, canonical);
+  const before = readSequence([...sequence.filter((id) => isUsableSlot(saved[id])), ...kept], saved, canonical);
+  before.forEach((id, i) => { if (kept.includes(id)) sequence.splice(i, 0, id); });
+  return assignSlots(sequence, storageGeometry(geometry));
+}
+
 /** Structural equality, so an unchanged layout never triggers a state write. */
 export function layoutsEqual(a: IconLayout, b: IconLayout): boolean {
   const ka = Object.keys(a);

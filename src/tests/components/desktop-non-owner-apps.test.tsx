@@ -4,6 +4,7 @@ import ChromeDesktop from "@/app/page";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { _resetSessionUserForTest } from "@/lib/use-session-user";
 import { nonOwnerVerdict } from "@/lib/non-owner-scope";
+import { readSequence, type IconLayout } from "@/lib/desktop-icon-layout";
 import { UPDATE_LOCK_HEADER, UPDATING_PAGE } from "@/lib/update-constants";
 import { SESSION_EXPIRED_EVENT, sessionExpiredHeaders } from "@/lib/session-expiry";
 
@@ -31,6 +32,8 @@ const OLD_VAULT_NAME = "Old Vault";
 const OWNER = { username: "clawbox", isOwner: true, multiUser: true };
 const ALICE = { username: "alice", isOwner: false, multiUser: true };
 let me: unknown = {};
+/** The box's shared `icon_grid`; undefined is a box that never saved one. */
+let iconGrid: Record<string, { row: number; col: number }> | undefined;
 let updateLocked = false;
 let signedOut = false;
 let filesAnswer: "ok" | "session-gate" | "wrong-password" = "ok";
@@ -76,6 +79,7 @@ function installFetch() {
     if (url.includes("/setup-api/harness/active")) return answer({ active: "openclaw", edition: "openclaw", activeKnown: true });
     if (url.includes("/setup-api/preferences?all=1")) {
       return answer({
+        ...(iconGrid ? { icon_grid: iconGrid } : {}),
         installed_apps: ["weather", "clawbox-vault"],
         installed_meta: {
           weather: { name: APP_NAME, color: "#0ea5e9", webappUrl: "/setup-api/webapps?app=weather" },
@@ -134,6 +138,7 @@ beforeEach(() => {
   mounted.chat = 0;
   mounted.mascot = 0;
   mounted.timezone = 0;
+  iconGrid = undefined;
   updateLocked = false;
   signedOut = false;
   filesAnswer = "ok";
@@ -206,6 +211,29 @@ describe("the desktop's installed apps — every signed-in person's", () => {
     expect(screen.queryAllByText(OLD_VAULT_NAME)).toEqual([]);
     expect(await searchLauncher(OLD_VAULT_NAME)).not.toContain(OLD_VAULT_NAME);
     await drainOwnerWrites();
+  });
+
+  // `icon_grid` is shared: a desktop that does not draw the owner's icons must
+  // not take their places away.
+  it.each([["the owner", OWNER], ["a second ClawBox user", ALICE]])("saves the owner's Vault icons back where they were from the desktop of %s", async (_who, viewer) => {
+    me = viewer;
+    iconGrid = {
+      "clawbox-vault": { row: 0, col: 0 },
+      "desktop-settings": { row: 1, col: 0 },
+      "desktop-vault": { row: 2, col: 0 },
+      weather: { row: 3, col: 0 },
+    };
+    render(<ChromeDesktop />);
+    expect(await screen.findByTestId("shelf-user-badge")).toBeInTheDocument();
+    // Past the preference writer's 500 ms debounce.
+    await wait(900);
+    const saved = fetchStub.mock.calls
+      .filter(([input, init]) => String(input).includes("/setup-api/preferences") && init?.method === "POST")
+      .map(([, init]) => JSON.parse(String(init?.body)).icon_grid as IconLayout | undefined)
+      .filter((grid) => grid !== undefined);
+    expect(saved.length).toBeGreaterThan(0);
+    const last = saved[saved.length - 1];
+    expect(readSequence(Object.keys(last), last, []).slice(0, 4)).toEqual(["clawbox-vault", "desktop-settings", "desktop-vault", "weather"]);
   });
 
   it("offers a second ClawBox user OpenClaw too while the owner shares it with every user", async () => {
