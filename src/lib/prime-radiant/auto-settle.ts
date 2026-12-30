@@ -486,6 +486,11 @@ function sureValue({ unit, value }: Value): string | null {
 }
 
 const isMoney = ({ unit }: Value) => unit === "%" || CURRENCIES.has(unit);
+/** Behind a figure these make a limit or a guess of it: "300 EUR at most", "300 EUR or less", "300 EUR+". Before it, it is no longer right behind its verb. */
+const LIMITS = set(
+  "~min ~max ~over ~above ~under ~approx ~minus ~plus most least less more fewer max min maximum minimum up upward upwards tops or so approx approximately roughly about around circa ca almost nearly ? ± " +
+    "повече по-малко най-много най-малко поне максимум минимум или около приблизително горе-долу",
+);
 
 /**
  * What a statement says OF its subject: `at` is the value right behind its only
@@ -503,7 +508,7 @@ const isMoney = ({ unit }: Value) => unit === "%" || CURRENCIES.has(unit);
 function statedValue({ values, words }: Said): { at: number; head: string; is: boolean } | null {
   const verbs = words.flatMap((w, i) => (w !== ":?" && (w.startsWith(":") || EDGES.has(w) || VERBS.has(w)) ? [i] : []));
   const spotAt = verbs[0] + 1;
-  if (verbs.length !== 1 || !words[spotAt]?.startsWith("#")) return null;
+  if (verbs.length !== 1 || !words[spotAt]?.startsWith("#") || words.slice(spotAt + 1).some((w) => LIMITS.has(w.toLowerCase()))) return null;
   const at = words.slice(0, spotAt).filter((w) => w.startsWith("#")).length;
   const { unit, value } = values[at];
   const names = unit === "code" ? /^[^~]/.test(words[spotAt + 1] ?? "~") : unit.startsWith('"') ? unit !== '"_"' : false;
@@ -632,11 +637,18 @@ function sameThing(pair: readonly ContradictionSide[]): boolean {
   // "North office rent" is the north office too, for what both claims say of its rent.
   const told = texts[0][0].filter((w) => [ATTRIBUTES, PRICES, RULES].some((known) => known.has(w)) && texts[1][0].includes(w));
   const [x, y] = pair.map((s) => titleName(s.title!, new Set([...PLAIN_PAGE_WORDS, ...told])));
-  if (pair.some((_, i) => openers[i] === "page" || namesIn(texts[i][0]).length === 0)) return sameList(x, y) && namesIn(x, PAGE_WORDS, KIND_WORDS, LET).length > 0;
-  // "Overview 7" and "Register 7" name nothing, "Guest list" and "Guest" two things.
-  if (sameList(x, y) || (sameList(names[0], names[1]) && !names[0].some((w) => /^\p{L}[^=]*$/u.test(w)))) return true;
+  const isWord = (w: string) => /^\p{L}[^=]*$/u.test(w);
+  const named = (words: readonly string[], ...more: ReadonlyArray<ReadonlySet<string>>) => namesIn(words, ...more).length > 0 || words.some((w, i) => w.includes("=") && LET.has(words[i - 1]));
+  const unnamed = texts.map(([words]) => !named(words, LET));
+  // "The office" is the one its page is about, and one of several on a page about a company or about nothing. "Office 2" is one.
+  if (unnamed.some((no, i) => no && texts[i][0].some((w) => LET.has(w) && !names[i].includes(w)))) return false;
+  if (unnamed.includes(true) || openers.includes("page")) return sameList(x, y) && named(x, PAGE_WORDS, KIND_WORDS, LET);
+  // "Overview 7" and "Register 7" name nothing themselves.
+  if (sameList(x, y) || (sameList(names[0], names[1]) && !names[0].some(isWord))) return true;
+  // "Red widget manual" is about the red widget; "Guest list" and "Register: guest" are not about the guest.
+  const whole = names.map((name, i) => (name.length === 1 && namesIn(name).length > 0 ? titleName(pair[i].title!, PLAIN_PAGE_WORDS) : name));
   const holds = (words: readonly string[], name: readonly string[]) => name.length === 0 || words.some((_, i) => sameList(words.slice(i, i + name.length), name));
-  return names.every((name) => texts.every((said) => said.some((words) => holds(words, name))));
+  return whole.every((name) => texts.every((said) => said.some((words) => holds(words, name))));
 }
 
 const DRAFT_WORDS = set("draft чернова");
