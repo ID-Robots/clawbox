@@ -75,6 +75,7 @@ export const primeRadiantWords = words({
   "primeRadiant.history.show": ["What changed", "Какво се промени"],
   "primeRadiant.history.hide": ["Hide", "Скрий"],
   "primeRadiant.history.id": ["Change {sha}", "Промяна {sha}"],
+  "primeRadiant.history.reopenPending": ["Undone, but the questions this change had settled did not open again. The next night tries once more, or you can undo it again now.", "Отменено, но въпросите, които тази промяна беше решила, не се отвориха отново. Следващата нощ ще опита пак, или я отменете още веднъж сега."],
 
   "primeRadiant.change.read": ["Read from your documents", "Прочетено от документите ви"],
   "primeRadiant.change.readFrom": ["Read from {what}", "Прочетено от {what}"],

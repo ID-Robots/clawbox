@@ -487,6 +487,33 @@ describe("nightly pass", () => {
     expect((run!.summary as unknown as NightlySummary).reviewItems.raised).toBe(2);
   });
 
+  it("a question about a left-out page's fact stays open when main says that very fact by then", async () => {
+    await ensureVault();
+    fs.writeFileSync(path.join(filesRoot, "Documents", "big.md"), "The big document.");
+    const s = importOnly();
+    let written = false;
+    // While the night runs, a person writes the page's price on a page of main's own.
+    const night: FlashClient = {
+      ...withBig,
+      async complete(request) {
+        if (!written && readJudgeItems(request.user)) {
+          written = true;
+          const big = (await readVaultSnapshot(worktreePath(vaultDir()))).pages.find((p) => p.path === "entities/big.md");
+          const price = big?.parsed.ok && big.parsed.frontmatter.claims.find((c) => c.text === BIG_FACTS[0]);
+          if (!price) throw new Error("expected the big page's price");
+          await vaultOperation("edit: by hand", (tx) => tx.write("concepts/blue.md", pageText({ title: "Blue", claims: [price] }, "Acme blue.\n")));
+        }
+        return withBig.complete(request);
+      },
+    };
+    const run = await runNightly("manual", deps({ client: night, settings: { ...s, contradictions: { ...s.contradictions, enabled: true } } }));
+    expect(run).toMatchObject({ status: "merged", summary: { putBack: [{ path: "entities/big.md" }] } });
+    const about = (status: "open" | "resolved") => listReviewItems(vaultDir(), { kind: "contradiction", status }).items.filter((i) => i.pages.includes("entities/big.md"));
+    expect(about("open").length).toBeGreaterThan(0);
+    for (const i of about("open")) expect(i.candidates.map((c) => c.text)).toContain(BIG_FACTS[0]);
+    expect(about("resolved")).toEqual([]);
+  });
+
   /** The import, with `during` run once while the model is asked: what else happens to the vault that night. */
   const meanwhile = (during: () => Promise<unknown>): FlashClient => {
     let ran = false;
@@ -514,6 +541,26 @@ describe("nightly pass", () => {
     expect(item).toMatchObject({ claimId: fact.id, candidates: [{ text: fact.text }, { text: "Acme Widgets Ltd pays suppliers within 45 days." }] });
     await resolveReviewItem(item.id, { action: "pick", candidate: 1 }, { by: "owner" });
     expect(page("concepts/terms.md")).toMatch(/within 45 days/);
+  });
+
+  it("a later night's other answer joins the item that waits as its last one; those before it keep their numbers", async () => {
+    await ensureVault();
+    const fact = claim("acme-sales/terms/net", "Acme Widgets Ltd pays suppliers within 30 days.", { status: "verified", verified: { at: "2026-05-01T00:00:00.000Z", by: "owner" } });
+    const says = (days: string) => `Acme Widgets Ltd pays suppliers within ${days} days.`;
+    const terms = (text: string) => pageText({ title: "Terms", claims: [{ ...fact, text }] }, "Acme terms.\n");
+    await vaultOperation("seed: terms", (tx) => tx.write("concepts/terms.md", terms(fact.text)));
+    const seen: string[][] = [];
+    for (const [i, days] of ["45", "60", "45"].entries()) {
+      // A new document each night, so that the model is asked.
+      fs.writeFileSync(path.join(filesRoot, "Documents", `note-${i}.md`), `The office number ${i} has a green door.`);
+      const night = meanwhile(() => vaultOperation("night: terms", (tx) => tx.write("concepts/terms.md", terms(says(days))), { vault: worktreePath(vaultDir()) }));
+      expect(await runNightly("manual", deps({ client: night, settings: importOnly(), now: () => new Date(2026, 4, 20 + i, 3, 0) }))).toMatchObject({ summary: { putBack: [{ path: "concepts/terms.md", reason: "verified" }], reviewItems: { raised: i === 0 ? 1 : 0 } } });
+      expect(waiting("verified-touch")).toHaveLength(1);
+      seen.push(waiting("verified-touch")[0].candidates.map((c) => c.text));
+    }
+    expect(seen).toEqual([[fact.text, says("45")], [fact.text, says("45"), says("60")], [fact.text, says("45"), says("60")]]);
+    await resolveReviewItem(waiting("verified-touch")[0].id, { action: "pick", candidate: 2 }, { by: "owner" });
+    expect(page("concepts/terms.md")).toMatch(/within 60 days/);
   });
 
   // `status: verified` with no stamp is a person's hand edit: as much theirs as a stamped fact.

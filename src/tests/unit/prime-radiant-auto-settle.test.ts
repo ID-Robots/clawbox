@@ -15,7 +15,7 @@ import { contradictionKey, createHashEmbedder, JUDGE_BATCH_PAIRS } from "@/lib/p
 import type { CostRates } from "@/lib/prime-radiant/cost-rates";
 import { FlashCallError, type FlashClient } from "@/lib/prime-radiant/flash-client";
 import { git } from "@/lib/prime-radiant/git";
-import { revertCommit } from "@/lib/prime-radiant/history";
+import { reopenUndone, revertCommit } from "@/lib/prime-radiant/history";
 import { readJudgeItems } from "@/lib/prime-radiant/judge";
 import { runNightly, type NightlySummary } from "@/lib/prime-radiant/nightly";
 import { vaultDir } from "@/lib/prime-radiant/paths";
@@ -23,6 +23,7 @@ import { addReviewItem, getReviewItem, listReviewItems, type ReviewItem } from "
 import { readCostSummary } from "@/lib/prime-radiant/runs";
 import type { Claim } from "@/lib/prime-radiant/schema";
 import { defaultSettings, type SettleSettings } from "@/lib/prime-radiant/settings";
+import { withStateDb } from "@/lib/prime-radiant/state-db";
 import { ensureVault, readVaultSnapshot, vaultOperation } from "@/lib/prime-radiant/vault";
 import { pageText, vaultPage } from "../helpers/prime-radiant-fixtures";
 import { CLEAR, LEFT_OPEN, LOOKALIKES, NEAR_NOTATION, NOT_AGREED, OTHER_SUBJECTS, SAME_NOTATION, SEVERAL_THINGS, sideClaim, sidePath, UNCLEAR, type SetPair, type SetSide } from "../helpers/prime-radiant-settle-set";
@@ -277,6 +278,51 @@ describe("marks and the undo", () => {
     expect(items.map(status)).toEqual(["resolved", "open", "resolved", "resolved"]);
   });
 
+  /** While it is stuck no question's row can be written, as on a full disk. */
+  const stuck = (on: boolean) =>
+    withStateDb(vaultDir(), (db) => db.exec(on ? "CREATE TRIGGER stuck BEFORE UPDATE ON review_items BEGIN SELECT RAISE(ABORT, 'disk full'); END" : "DROP TRIGGER stuck"));
+  const head = async () => (await git(vaultDir(), ["rev-parse", "HEAD"])).stdout.trim();
+
+  it.each(["the same undo again", "the next night"])("an undo that could not open its items says so, and %s opens them without the patch", async (retry) => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const items = await seed(pairs);
+    const before = files();
+    const sha = (await night(stub(pairs))).summary.settled.commits[0];
+    stuck(true);
+    const undone = await revertCommit({ sha }, vaultDir());
+    expect(undone).toMatchObject({ reverted: sha, commit: await head(), reopened: 0, reopenPending: true });
+    expect(files()).toEqual(before);
+    expect(items.map(status)).toEqual(["resolved", "resolved", "resolved", "resolved"]);
+    const again = { reverted: sha, commit: undone.commit, changed: [], findings: [] };
+    expect(await revertCommit({ sha }, vaultDir())).toEqual({ ...again, reopened: 0, reopenPending: true });
+
+    stuck(false);
+    if (retry === "the next night") {
+      const { summary } = await night(stub(pairs));
+      expect(summary.notes).toContain("4 contradiction(s) of a change that was undone opened again.");
+      expect(summary.settled).toMatchObject({ checked: 4, settled: 0, open: 4, commits: [] });
+    } else expect(await revertCommit({ sha }, vaultDir())).toEqual({ ...again, reopened: 4 });
+    expect(items.map((x) => [status(x), getReviewItem(vaultDir(), x.id)!.resolution?.by])).toEqual(pairs.map(() => ["open", "owner"]));
+    expect(files()).toEqual(before);
+    expect(await head()).toBe(undone.commit);
+    // With nothing left to open it is an undo like any other: that change is not there any more.
+    await expect(revertCommit({ sha }, vaultDir())).rejects.toMatchObject({ code: "conflict" });
+  });
+
+  it("opens later only what an undo still stands on: the items of its one page, and none when it was undone itself", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const items = await seed(pairs);
+    const sha = (await night(stub(pairs))).summary.settled.commits[0];
+    expect(await reopenUndone(vaultDir())).toBe(0);
+    stuck(true);
+    expect(await revertCommit({ sha, path: sidePath(1, "b") }, vaultDir())).toMatchObject({ reopenPending: true });
+    const other = await revertCommit({ sha, path: sidePath(0, "a") }, vaultDir());
+    stuck(false);
+    await revertCommit({ sha: other.commit! }, vaultDir());
+    expect(await reopenUndone(vaultDir())).toBe(1);
+    expect(items.map(status)).toEqual(["resolved", "open", "resolved", "resolved"]);
+  });
+
   it("three wordings of one fact are three items and all settle; a later pair of marked claims still gets a commit of its own", async () => {
     const third = { ...pairs[0].b, text: "The rent of the north office is 300 EUR per month.", quote: "rent of the north office 300 EUR per month", title: "Quince office 0 summary", source: "docs/summary.md" };
     const trio: SetPair[] = [pairs[0], { ...pairs[0], name: "third", a: third, b: { ...third, text: "The north office rent is €300 monthly.", quote: "north office rent €300 monthly", title: "Quince office 0 details" } }];
@@ -352,6 +398,34 @@ describe("the night around it", () => {
     await night(stub(NOT_AGREED, asked));
     await night(stub(NOT_AGREED, asked));
     expect(asked).toHaveLength(1);
+  });
+
+  it.each([
+    ["its text", (pair: SetPair) => [pair.b.text, "The north office rent is EUR 300 monthly"]],
+    ["its source's words", (pair: SetPair) => [pair.b.quote!, "the north office rent is 300 EUR a month"]],
+  ] as const)("a claim edited between the model's answer and the write leaves its item open, though the code would prove it still: %s", async (_, edit) => {
+    const pair = pairOf("rent, reworded");
+    const [from, to] = edit(pair);
+    const [item] = await seed([pair]);
+    const proof = settleProof(item, settleContext(await readVaultSnapshot(vaultDir()), NOW));
+    const asked: Ask[] = [];
+    const inner = stub([pair], asked);
+    const edited = read(sidePath(0, "b")).replace(from, to);
+    expect(edited).not.toBe(read(sidePath(0, "b")));
+    const client: FlashClient = {
+      ...inner,
+      complete: async (r) => {
+        const answer = await inner.complete(r);
+        if (asksIn(r.user)) await vaultOperation("edit: by hand", (tx) => tx.write(sidePath(0, "b"), edited));
+        return answer;
+      },
+    };
+    const { summary } = await night(client);
+    expect(asked).toHaveLength(1);
+    expect(settleProof(item, settleContext(await readVaultSnapshot(vaultDir()), NOW))).toEqual(proof);
+    expect(summary.settled).toMatchObject({ checked: 1, settled: 0, open: 1, commits: [] });
+    expect(status(item)).toBe("open");
+    expect(read(sidePath(0, "b"))).toBe(edited);
   });
 
   it("offline settles only what needs no model; a failed call and a spent allowance leave the rest open", async () => {
@@ -659,6 +733,8 @@ describe("the proof", () => {
   it("reads one verdict a pair from a closed list; a pair answered twice differently has none", () => {
     expect([...parseSettleResponse('```json\n[{"i":0,"verdict":"same"},{"i":1,"verdict":"SURE"},{"i":2,"verdict":"unsure"},{"i":2,"verdict":"same"},{"i":9,"verdict":"same"}]\n```', 3)]).toEqual([[0, "same"]]);
     expect(parseSettleResponse("they are the same", 2).size).toBe(0);
+    // Any other word said of a pair is a second answer to it, before the good one or after it.
+    expect([...parseSettleResponse('[{"i":0,"verdict":"same"},{"i":0,"verdict":"SURE"},{"i":1,"verdict":"maybe"},{"i":1,"verdict":"same"},{"i":2,"verdict":"same"},{"i":2},{"i":3,"verdict":"same"}]', 4)]).toEqual([[3, "same"]]);
   });
 
   it("reads a text as its words in their places, a value with its unit, and the day it ends with apart", () => {

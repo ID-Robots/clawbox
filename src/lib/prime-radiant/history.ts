@@ -13,7 +13,10 @@
  * commit it authored itself (`onlyAuthoredBy`).
  *
  * Undoing a `settle:` commit (auto-settle.ts) opens its contradictions again,
- * and the night never settles those by itself again.
+ * and the night never settles those by itself again. When they do not open
+ * once the undo is committed, the answer says so (`reopenPending`): the history
+ * says what was undone and the items that they are settled still, so the next
+ * night, or the same undo asked for once more, opens them without the patch.
  *
  * A VERIFICATION is never undone — not whole, not one page of it, not by the
  * owner and not by the assistant (`lint_blocked`, finding
@@ -40,7 +43,7 @@ import { restorePluginOnlyEdits } from "./plugin-repair";
 import { lintSecretsInText, lintVault, type LintFinding } from "./lint";
 import { isKnowledgePage, safePagePath, vaultDir } from "./paths";
 import { notifyVaultChanged } from "./reindex-hook";
-import { reopenSettled } from "./review-store";
+import { reopenSettled, settledCommits } from "./review-store";
 import { OWNER_VERIFIER } from "./schema";
 import { readRetiredLedger, recordRetired } from "./state-db";
 import { INDEX_FILE, readPage, readVaultSnapshot, vaultInitialised } from "./vault";
@@ -291,6 +294,8 @@ export interface RevertResult {
   findings: LintFinding[];
   /** Contradictions the night had settled in that commit (auto-settle.ts), open again. */
   reopened: number;
+  /** The change is undone, but the contradictions it had settled did not open: {@link reopenUndone} tries again. */
+  reopenPending?: true;
 }
 
 export interface RevertOptions {
@@ -301,6 +306,50 @@ export interface RevertOptions {
    * assistant may take back its own change, never the owner's or a pass's.
    */
   onlyAuthoredBy?: VaultAuthor;
+}
+
+/**
+ * Where each commit is undone: by its first 12 characters, the pages its undo
+ * (`revert: <id> …`) stands on, each with the commit that undid it. Read newest
+ * first, so an undo that was itself undone stands on none.
+ */
+async function undoneOn(vault: string): Promise<Map<string, Map<string, string>>> {
+  const log = await git(vault, ["log", "--no-renames", "--name-only", "--grep=^revert: ", "--format=%x00%H%x1f%s"], { timeoutMs: 60_000 });
+  const undone = new Map<string, Map<string, string>>();
+  for (const entry of log.stdout.split("\0")) {
+    const [head, ...files] = entry.split("\n").filter((line) => line !== "");
+    const [sha, subject = ""] = (head ?? "").split("\x1f");
+    const target = /^revert: ([0-9a-f]{12}) /.exec(subject)?.[1];
+    if (!target) continue;
+    const pages = undone.get(target) ?? new Map<string, string>();
+    for (const file of files) if (!undone.get(sha.slice(0, 12))?.has(file)) pages.set(file, sha);
+    undone.set(target, pages);
+  }
+  return undone;
+}
+
+/** What the night settled with `sha` is a question again, and a person's now. A failure is answered, not thrown: the undo itself stands. */
+function reopen(vault: string, sha: string, page: string | null): Pick<RevertResult, "reopened" | "reopenPending"> {
+  try {
+    return { reopened: reopenSettled(vault, sha, page, OWNER_VERIFIER) };
+  } catch (err) {
+    console.warn("[prime-radiant] the undone contradictions could not be opened again:", err instanceof Error ? err.message : err);
+    return { reopened: 0, reopenPending: true };
+  }
+}
+
+/** Open again what an undone commit had settled and its undo could not open. Answers how many opened. */
+export async function reopenUndone(vault: string = vaultDir()): Promise<number> {
+  return withVaultLock(vault, async () => {
+    const commits = settledCommits(vault);
+    if (commits.length === 0) return 0;
+    const undone = await undoneOn(vault);
+    let opened = 0;
+    for (const sha of commits) {
+      for (const page of undone.get(sha.slice(0, 12))?.keys() ?? []) opened += reopenSettled(vault, sha, page, OWNER_VERIFIER);
+    }
+    return opened;
+  });
 }
 
 /**
@@ -333,6 +382,16 @@ export async function revertCommit(
     if (options.onlyAuthoredBy && (await commitAuthorEmail(vault, sha)) !== options.onlyAuthoredBy.email) {
       throw new HistoryError("owner_only", "Only the owner can undo a change the assistant did not make.", 403);
     }
+    const subject = (await git(vault, ["log", "-1", "--format=%s", sha])).stdout.trim().slice(0, 120);
+    const settled = subject.startsWith("settle:");
+    if (settled) {
+      // Undone already, with its contradictions still settled: they are all that is left to open.
+      const undone = (await undoneOn(vault)).get(sha.slice(0, 12));
+      const files = page ? [page] : (await git(vault, ["diff", "--name-only", "-z", "--no-renames", parent, sha])).stdout.split("\0").filter((p) => p !== "");
+      const commit = undone && files.every((p) => undone.has(p)) ? undone.get(files[0]) : undefined;
+      const left = commit ? reopen(vault, sha, page) : null;
+      if (commit && left && (left.reopened > 0 || left.reopenPending)) return { reverted: sha, commit, changed: [], findings: [], ...left };
+    }
     // A block memory-wiki wrote into a page since is no change of the owner's to protect.
     await restorePluginOnlyEdits(vault);
     const status = await git(vault, ["status", "--porcelain", "--untracked-files=no"]);
@@ -362,7 +421,6 @@ export async function revertCommit(
       await git(vault, ["reset", "--quiet", "--hard", "HEAD"], { allowFail: true });
       throw new HistoryError("lint_blocked", "Undoing that commit would break the vault's rules.", 409, blocking);
     }
-    const subject = (await git(vault, ["log", "-1", "--format=%s", sha])).stdout.trim().slice(0, 120);
     let commit: string | null;
     try {
       commit = await commitPaths(vault, `revert: ${sha.slice(0, 12)} ${subject}`, staged, options.author);
@@ -387,14 +445,7 @@ export async function revertCommit(
     } catch {
       /* the pages carry them */
     }
-    // What the night settled with that commit is a question again, and a person's now.
-    let reopened = 0;
-    try {
-      reopened = reopenSettled(vault, sha, page, OWNER_VERIFIER);
-    } catch (err) {
-      console.warn("[prime-radiant] the undone contradictions could not be opened again:", err instanceof Error ? err.message : err);
-    }
-    return { reverted: sha, commit, changed: staged, findings: report.findings, reopened };
+    return { reverted: sha, commit, changed: staged, findings: report.findings, ...(settled ? reopen(vault, sha, page) : { reopened: 0 }) };
   });
   await notifyVaultChanged(result.changed);
   return result;

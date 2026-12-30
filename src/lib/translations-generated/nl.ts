@@ -4395,6 +4395,7 @@ const table: Record<string, string> = {
   "primeRadiant.history.none": "Voor deze pagina zijn geen wijzigingen vastgelegd.",
   "primeRadiant.history.openPage": "Pagina openen",
   "primeRadiant.history.page": "Pagina",
+  "primeRadiant.history.reopenPending": "Ongedaan gemaakt, maar de vragen die deze wijziging had opgelost, zijn niet weer geopend. De volgende nacht wordt het nog eens geprobeerd, of je maakt de wijziging nu opnieuw ongedaan.",
   "primeRadiant.history.reverted": "Ongedaan gemaakt als wijziging {sha}.",
   "primeRadiant.history.show": "Wat er is veranderd",
   "primeRadiant.history.truncated": "De wijziging is langer dan hier getoond.",

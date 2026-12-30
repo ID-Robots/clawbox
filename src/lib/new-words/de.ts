@@ -640,6 +640,7 @@ export const de: Record<string, string> = {
   "primeRadiant.history.show": "Was sich geändert hat",
   "primeRadiant.history.hide": "Ausblenden",
   "primeRadiant.history.id": "Änderung {sha}",
+  "primeRadiant.history.reopenPending": "Rückgängig gemacht, aber die Fragen, die diese Änderung geklärt hatte, wurden nicht wieder geöffnet. In der nächsten Nacht wird es noch einmal versucht, oder Sie machen die Änderung jetzt erneut rückgängig.",
   "primeRadiant.change.read": "Aus Ihren Dokumenten gelesen",
   "primeRadiant.change.readFrom": "Aus {what} gelesen",
   "primeRadiant.change.confirmed": "Ein Fakt wurde bestätigt",

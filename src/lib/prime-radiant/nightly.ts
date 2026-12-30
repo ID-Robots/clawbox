@@ -89,6 +89,7 @@ import { factChanges, verifiedTouches, type VerifiedTouch } from "./gate";
 import { changedPaths, commitPaths, git, showFileAt, VAULT_MAIN_BRANCH, withVaultLock } from "./git";
 import { runGoldenScore, type GoldenScoreResult } from "./golden-score";
 import type { GoldenHit } from "./golden";
+import { reopenUndone } from "./history";
 import { getIngestJob, ingestFinished, IngestBusyError, startIngest } from "./ingest";
 import { isOwnOutput } from "./ingest-sources";
 import { readFiles } from "./ingest-store";
@@ -538,9 +539,9 @@ function touchItems(ctx: AskContext, page: string, t: VerifiedTouch, night: stri
           { text: c.before, page, claimId: c.claimId, evidence: [{ kind: "verified-claim", page }] },
           ...(c.after ? [{ text: c.after, page, evidence: [{ kind: "nightly-proposal" }] }] : []),
         ],
-        // Its candidates stay as an earlier night raised them, so tonight's answer is said here too.
+        // An item that waits takes tonight's answer as its last candidate while it has room, so it is said here too.
         evidence: [
-          ...gate(`${c.after ? "changed" : "removed"} this verified fact`, c.after ? "To take it, keep the night's answer." : "To take it, remove the fact from its page."),
+          ...gate(`${c.after ? "changed" : "removed"} this verified fact`, c.after ? "To take it, keep the night's answer, or write it as your own when it is not among the answers." : "To take it, remove the fact from its page."),
           ...(c.after ? [{ kind: "nightly-proposal", note: c.after }] : []),
         ],
         dedupeKey: `touch:${c.claimId}`,
@@ -553,8 +554,8 @@ function touchItems(ctx: AskContext, page: string, t: VerifiedTouch, night: stri
 /** The most items one night raises about errors `main` had before it; the Checks list them all. */
 const MAX_OLD_ERROR_ITEMS = 20;
 
-/** Raise what the put-back leaves to a person, and close what it makes void. Answers how many new items wait. */
-function settlePutBack(ctx: AskContext & { runId: string }, plan: PutBackPlan, night: string, commit: string, documents: ReadonlyMap<string, string[]>, notes: string[]): number {
+/** Raise what the put-back leaves to a person, and close what it makes void. `main` is every page main has now. Answers how many new items wait. */
+function settlePutBack(ctx: AskContext & { runId: string }, plan: PutBackPlan, main: readonly VaultPage[], night: string, commit: string, documents: ReadonlyMap<string, string[]>, notes: string[]): number {
   let raised = 0;
   const { vault, runId, at } = ctx;
   const leftBy = new Map<string, LintFinding[]>();
@@ -593,7 +594,8 @@ function settlePutBack(ctx: AskContext & { runId: string }, plan: PutBackPlan, n
     const key = (id: string, text: string) => `${id}\n${claimTextKey(text)}`;
     const wrote = collectClaims({ pages: plan.pages.flatMap((p) => (p.night ? [p.night] : [])) });
     const ids = new Set(wrote.map((c) => c.id));
-    const stands = new Set(collectClaims({ pages: plan.result.filter((p) => p.parsed.ok && p.parsed.frontmatter.claims.some((c) => ids.has(c.id))) }).map((c) => key(c.id, c.text)));
+    // Main may say it by now though the night's branch does not: what a person wrote while it ran is a question still.
+    const stands = new Set(collectClaims({ pages: [...plan.result, ...main].filter((p) => p.parsed.ok && p.parsed.frontmatter.claims.some((c) => ids.has(c.id))) }).map((c) => key(c.id, c.text)));
     const gone = new Set(wrote.map((c) => key(c.id, c.text)).filter((k) => !stands.has(k)));
     raised -= closeRunContradictions(vault, runId, (side) => !!side.claimId && gone.has(key(side.claimId, side.text)), "auto: the page that said this went back to what it was before the night", at);
   } catch (err) {
@@ -744,6 +746,14 @@ async function runSteps(run: RunRecord, summary: NightlySummary, deps: NightlyDe
     if (adopt.adopted.length > 0) notes.push(`${adopt.adopted.length} page(s) memory-wiki wrote in its own format were made Prime Radiant pages.`);
   } catch (err) {
     notes.push(`The pages memory-wiki wrote in its own format could not be converted: ${err instanceof Error ? err.message.slice(0, 160) : "error"}.`);
+  }
+
+  // An undo whose questions did not open again then.
+  try {
+    const opened = await reopenUndone(vault);
+    if (opened > 0) notes.push(`${opened} contradiction(s) of a change that was undone opened again.`);
+  } catch (err) {
+    notes.push(`The contradictions of an undone change could not be opened again: ${err instanceof Error ? err.message.slice(0, 160) : "error"}.`);
   }
 
   let ledgerBefore: ReadonlySet<string> | null = null;
@@ -950,7 +960,8 @@ async function runSteps(run: RunRecord, summary: NightlySummary, deps: NightlyDe
     const nights = (await git(vault, ["for-each-ref", "--format=%(refname:short)", `refs/heads/${DREAM_BRANCH_PREFIX}`])).stdout.split("\n");
     const ctx = { vault, runId: run.id, at: now().toISOString(), held: new Set(nights.filter((name) => name !== "" && name !== branch)) };
     const documents = plan.pages.length > 0 ? ingestDocuments(vault, summary.ingest) : new Map<string, string[]>();
-    summary.reviewItems.raised += settlePutBack(ctx, plan, localDate(now()), commit, documents, notes);
+    const main = plan.pages.length > 0 ? (await readVaultSnapshot(vault)).pages : [];
+    summary.reviewItems.raised += settlePutBack(ctx, plan, main, localDate(now()), commit, documents, notes);
 
     changed = await changedPaths(vault, VAULT_MAIN_BRANCH, branch);
     summary.changedCount = changed.length;

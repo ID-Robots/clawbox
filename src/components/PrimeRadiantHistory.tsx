@@ -56,7 +56,8 @@ export default function PrimeRadiantHistory({ initialPage, revision, onChanged, 
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<CommitInfo | null>(null);
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<string | null>(null);
+  /** The undo went through; `pending`: the questions the change had settled did not open again. */
+  const [done, setDone] = useState<{ text: string; pending: boolean } | null>(null);
   /**
    * Held from the first Confirm until the revert answers. A ref, not `busy`:
    * a double click fires both handlers before React re-renders, and each
@@ -110,8 +111,8 @@ export default function PrimeRadiantHistory({ initialPage, revision, onChanged, 
     setError(null);
     setDone(null);
     try {
-      const r = await prJson<{ commit: string | null }>(`${API}/revert`, jsonInit("POST", { commit: commit.sha, path }));
-      setDone(t("primeRadiant.history.reverted", { sha: shortSha(r.commit) }));
+      const r = await prJson<{ commit: string | null; reopenPending?: boolean }>(`${API}/revert`, jsonInit("POST", { commit: commit.sha, path }));
+      setDone({ text: r.reopenPending ? t("primeRadiant.history.reopenPending") : t("primeRadiant.history.reverted", { sha: shortSha(r.commit) }), pending: !!r.reopenPending });
       setSelected(null);
       setDiff(null);
       onChanged();
@@ -145,7 +146,7 @@ export default function PrimeRadiantHistory({ initialPage, revision, onChanged, 
         </Row>
       </Section>
       {error && <Note tone="bad">{error}</Note>}
-      {done && <Note tone="good">{done}</Note>}
+      {done && <Note tone={done.pending ? "warn" : "good"}>{done.text}</Note>}
       {!path && <p className="k-small">{t("primeRadiant.history.hint")}</p>}
       {path && !commits && !error && <Section><Loading label={t("primeRadiant.loading")} rows={3} /></Section>}
 

@@ -398,16 +398,16 @@ export function buildBothHoldPrompt(items: ReadonlyArray<readonly [BothHoldSide,
 
 type Verdict = SettleVerdict | BothHoldVerdict;
 
-/** One word of the closed list per pair; a pair answered twice differently, or with any other word, has no answer. */
+/** One word of the closed list per pair; a pair answered twice differently, or once with any other word, has no answer. */
 export function parseSettleResponse(text: string, count: number, verdicts: readonly Verdict[] = SETTLE_VERDICTS): Map<number, Verdict> {
   const out = new Map<number, Verdict>();
   const conflicted = new Set<number>();
   for (const r of verdictObjects(jsonObjectsIn(text))) {
     const i = readIndex(r);
     const verdict = typeof r.verdict === "string" ? r.verdict.trim().toLowerCase() : "";
-    if (i === null || i < 0 || i >= count || !(verdicts as readonly string[]).includes(verdict)) continue;
+    if (i === null || i < 0 || i >= count) continue;
     const prior = out.get(i);
-    if (prior && prior !== verdict) conflicted.add(i);
+    if (!(verdicts as readonly string[]).includes(verdict) || (prior && prior !== verdict)) conflicted.add(i);
     out.set(i, verdict as Verdict);
   }
   for (const i of conflicted) out.delete(i);
@@ -532,7 +532,7 @@ export async function settleContradictions(vault: string, snapshot: Pick<VaultSn
     let batch = ready.slice(i, i + SETTLE_COMMIT_BATCH);
     while (batch.length > 0) {
       try {
-        await settleBatch(vault, batch, result, now);
+        await settleBatch(vault, batch, ctx, result, now);
         break;
       } catch (err) {
         // A page the rules refuse keeps its question; the lint names them all at once, so this ends.
@@ -548,7 +548,14 @@ export async function settleContradictions(vault: string, snapshot: Pick<VaultSn
     }
   }
   // A spent allowance or a refused call above would only be refused again.
-  if (!result.allowance && result.notes.length === 0) await settleBothHold(vault, unproven, maxItems - ready.length, capUsd, ctx, options, result, now);
+  if (!result.allowance && result.notes.length === 0) {
+    try {
+      await settleBothHold(vault, unproven, maxItems - ready.length, capUsd, ctx, options, result, now);
+    } catch (err) {
+      // What was settled before it, its commits and its cost stand.
+      result.notes.push(`Contradictions that may be none could not be checked: ${err instanceof Error ? err.message.slice(0, 160) : "error"}.`);
+    }
+  }
   result.open = result.checked - result.settled;
   if (result.waiting > 0) result.notes.push(`${result.waiting} contradiction(s) the night could settle wait for the next one.`);
   return result;
@@ -693,8 +700,8 @@ async function askModel<A>(
   return agreed;
 }
 
-/** One commit: each item proven again on the vault as it is under the lock, its claims marked, then the items closed. */
-async function settleBatch(vault: string, batch: readonly Plan[], result: SettleResult, now: () => Date): Promise<void> {
+/** One commit: each item proven again on the vault as it is under the lock, its claims marked, then the items closed. `judged` is the vault the model was asked about. */
+async function settleBatch(vault: string, batch: readonly Plan[], judged: SettleContext, result: SettleResult, now: () => Date): Promise<void> {
   const at = now();
   const done = await vaultOperation(
     (items: Plan[]) => `settle: ${items.length} contradiction${items.length === 1 ? "" : "s"} with the answer in the sources`,
@@ -708,6 +715,8 @@ async function settleBatch(vault: string, batch: readonly Plan[], result: Settle
         const item = getReviewItem(vault, plan.item.id);
         const proof = item?.status === "open" ? settleProof(item, ctx) : null;
         if (!item || !proof || JSON.stringify(proof) !== JSON.stringify(plan.proof)) continue;
+        // What the model was asked about is what the pages still say.
+        if (proof.ask && askOf(item, proof, ctx)?.hash !== askOf(plan.item, plan.proof, judged)?.hash) continue;
         const pair = sidesOf(item, ctx.pages, ctx.versions)!;
         const targets = proof.mark.map((i) => ({ page: pair[i].candidate.page!, claim: pair[i].claim! }));
         // A mark an earlier commit made stands. When every one of them does, one is dated again, so this commit can undo this item.

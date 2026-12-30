@@ -4395,6 +4395,7 @@ const table: Record<string, string> = {
   "primeRadiant.history.none": "Nothing has changed on this page yet.",
   "primeRadiant.history.openPage": "Open page",
   "primeRadiant.history.page": "Page",
+  "primeRadiant.history.reopenPending": "Undone, but the questions this change had settled did not open again. The next night tries once more, or you can undo it again now.",
   "primeRadiant.history.reverted": "Undone. The history shows it as change {sha}.",
   "primeRadiant.history.show": "What changed",
   "primeRadiant.history.truncated": "The change is longer than what is shown here.",

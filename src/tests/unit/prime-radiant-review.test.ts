@@ -120,6 +120,27 @@ describe("review store", () => {
     expect(full.at(-1)!.note).toMatch(/^2 older lines are not listed here/);
   });
 
+  it("adds the night's own new answer to a waiting item at the end, letter for letter another one, while there is room", () => {
+    const raise = (text: string) =>
+      addReviewItem(vault, {
+        kind: "verified-touch",
+        candidates: [{ text: "The stick holds 10 MB.", page: "concepts/stick.md", evidence: [{ kind: "verified-claim" }] }, { text, page: "concepts/stick.md", evidence: [{ kind: "nightly-proposal" }] }],
+        evidence: [{ kind: "gate", note: text }],
+        dedupeKey: "k",
+        carry: () => false,
+      }).item;
+    const first = raise("The stick holds 100 MB.");
+    raise("The stick holds 100 Mb.");
+    expect(raise("The stick holds 100 MB.")).toEqual(getReviewItem(vault, first.id));
+    const kept = getReviewItem(vault, first.id)!.candidates;
+    expect(kept.map((c) => c.text)).toEqual(["The stick holds 10 MB.", "The stick holds 100 MB.", "The stick holds 100 Mb."]);
+    expect(kept.slice(0, 2)).toEqual(first.candidates);
+    for (let i = 1; i <= 7; i++) raise(`The stick holds ${i} GB.`);
+    const full = getReviewItem(vault, first.id)!;
+    expect(full.candidates.map((c) => c.text)).toEqual([...kept.map((c) => c.text), ...[1, 2, 3, 4, 5].map((i) => `The stick holds ${i} GB.`)]);
+    expect(full.evidence).toEqual([{ kind: "gate", note: "The stick holds 7 GB." }]);
+  });
+
   it("a person's dismissal under an older key answers once, and is the key's from then on", () => {
     const raise = (key: string, note: string, extra: object = {}) => addReviewItem(vault, { kind: "lint", pages: ["concepts/pricing.md"], evidence: [{ kind: "lint", note }], dedupeKey: key, ...extra });
     const settle = (key: string, by: "owner" | "auto" | "assistant") => {

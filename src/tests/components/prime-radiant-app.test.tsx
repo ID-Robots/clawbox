@@ -1116,6 +1116,19 @@ describe("PrimeRadiantApp", () => {
     expect(within(screen.getByTestId("prime-radiant-history")).queryByText(/The history shows it as change/)).toBeNull();
   });
 
+  it("says so when a change was undone but the questions it had settled did not open again", async () => {
+    revertRefusal = { status: 200, body: { reverted: "a".repeat(40), commit: "b".repeat(40), changed: [], reopened: 0, reopenPending: true } };
+    await mount();
+    await openTab("browse");
+    fireEvent.click(await screen.findByTestId("prime-radiant-page-row"));
+    fireEvent.click(await screen.findByTestId("prime-radiant-page-history"));
+    fireEvent.click(within(await screen.findByTestId("prime-radiant-commit")).getByTestId("prime-radiant-revert"));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getAllByRole("button").at(-1) as HTMLElement);
+    const note = await screen.findByText(/the questions this change had settled did not open again/);
+    expect(note.closest("[data-tone]")).toHaveAttribute("data-tone", "warn");
+    expect(within(screen.getByTestId("prime-radiant-history")).queryByText(/The history shows it as change/)).toBeNull();
+  });
+
   it("sends one undo however fast Confirm is pressed twice", async () => {
     await mount();
     await openTab("browse");

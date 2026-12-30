@@ -4395,6 +4395,7 @@ const table: Record<string, string> = {
   "primeRadiant.history.none": "此页面没有更改记录。",
   "primeRadiant.history.openPage": "打开页面",
   "primeRadiant.history.page": "页面",
+  "primeRadiant.history.reopenPending": "已撤销，但这次更改曾解决的问题没有重新打开。下一个夜晚会再试一次，你也可以现在再撤销一次。",
   "primeRadiant.history.reverted": "已通过更改 {sha} 撤销。",
   "primeRadiant.history.show": "更改内容",
   "primeRadiant.history.truncated": "这次更改比此处显示的更长。",

@@ -4395,6 +4395,7 @@ const table: Record<string, string> = {
   "primeRadiant.history.none": "Für diese Seite sind keine Änderungen verzeichnet.",
   "primeRadiant.history.openPage": "Seite öffnen",
   "primeRadiant.history.page": "Seite",
+  "primeRadiant.history.reopenPending": "Rückgängig gemacht, aber die Fragen, die diese Änderung geklärt hatte, wurden nicht wieder geöffnet. In der nächsten Nacht wird es noch einmal versucht, oder Sie machen die Änderung jetzt erneut rückgängig.",
   "primeRadiant.history.reverted": "Rückgängig gemacht als Änderung {sha}.",
   "primeRadiant.history.show": "Was sich geändert hat",
   "primeRadiant.history.truncated": "Die Änderung ist länger als hier gezeigt.",

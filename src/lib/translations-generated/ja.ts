@@ -4395,6 +4395,7 @@ const table: Record<string, string> = {
   "primeRadiant.history.none": "このページの変更記録はありません。",
   "primeRadiant.history.openPage": "ページを開く",
   "primeRadiant.history.page": "ページ",
+  "primeRadiant.history.reopenPending": "元に戻しましたが、この変更で解決していた質問は開き直されませんでした。次の夜にもう一度試します。今すぐもう一度元に戻すこともできます。",
   "primeRadiant.history.reverted": "変更 {sha} として元に戻しました。",
   "primeRadiant.history.show": "変更内容",
   "primeRadiant.history.truncated": "変更はここに表示されている部分より長くなっています。",

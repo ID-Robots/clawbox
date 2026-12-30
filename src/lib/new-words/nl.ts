@@ -640,6 +640,7 @@ export const nl: Record<string, string> = {
   "primeRadiant.history.show": "Wat er is veranderd",
   "primeRadiant.history.hide": "Verbergen",
   "primeRadiant.history.id": "Wijziging {sha}",
+  "primeRadiant.history.reopenPending": "Ongedaan gemaakt, maar de vragen die deze wijziging had opgelost, zijn niet weer geopend. De volgende nacht wordt het nog eens geprobeerd, of je maakt de wijziging nu opnieuw ongedaan.",
   "primeRadiant.change.read": "Gelezen uit je documenten",
   "primeRadiant.change.readFrom": "Gelezen uit {what}",
   "primeRadiant.change.confirmed": "Een feit is bevestigd",

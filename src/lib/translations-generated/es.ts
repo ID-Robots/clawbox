@@ -4395,6 +4395,7 @@ const table: Record<string, string> = {
   "primeRadiant.history.none": "No hay cambios registrados para esta página.",
   "primeRadiant.history.openPage": "Abrir página",
   "primeRadiant.history.page": "Página",
+  "primeRadiant.history.reopenPending": "Deshecho, pero las preguntas que este cambio había resuelto no se volvieron a abrir. La próxima noche se intentará de nuevo, o puedes deshacerlo otra vez ahora.",
   "primeRadiant.history.reverted": "Deshecho como el cambio {sha}.",
   "primeRadiant.history.show": "Qué cambió",
   "primeRadiant.history.truncated": "El cambio es más largo de lo que se muestra aquí.",

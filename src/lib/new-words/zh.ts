@@ -640,6 +640,7 @@ export const zh: Record<string, string> = {
   "primeRadiant.history.show": "更改内容",
   "primeRadiant.history.hide": "隐藏",
   "primeRadiant.history.id": "更改 {sha}",
+  "primeRadiant.history.reopenPending": "已撤销，但这次更改曾解决的问题没有重新打开。下一个夜晚会再试一次，你也可以现在再撤销一次。",
   "primeRadiant.change.read": "从你的文档中读取",
   "primeRadiant.change.readFrom": "从 {what} 中读取",
   "primeRadiant.change.confirmed": "确认了一条事实",

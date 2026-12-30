@@ -140,8 +140,9 @@ export interface NewReviewItem {
   waitingAs?: (item: ReviewItem) => boolean;
   /**
    * Bring the item waiting up to date: its evidence becomes this one's, then
-   * its own lines that pass. Its candidates stay as they are: an answer picked
-   * by its number means what its reader saw.
+   * its own lines that pass. Its candidates keep their text and place, for an
+   * answer picked by its number means what its reader saw; an answer of the
+   * night's it does not have joins them at the end, while there is room.
    */
   carry?: (line: ReviewEvidence) => boolean;
   /** Answer, never re-raise, a question a person or the assistant dismissed under the key while its candidates read the same — or while this says it is the same. */
@@ -360,8 +361,11 @@ export function addReviewItem(
       const existing = findOpenByKey(db, keys) ?? (input.waitingAs ? findWaiting(db, input.kind, input.waitingAs) : null);
       if (existing && input.carry) {
         existing.evidence = joinEvidence(cleanEvidence(input.evidence), existing.evidence.filter(input.carry));
+        const has = new Set(existing.candidates.map((c) => c.text));
+        const more = cleanCandidates(input.candidates).filter((c) => c.evidence.some((e) => e.kind === "nightly-proposal") && !has.has(c.text));
+        existing.candidates = [...existing.candidates, ...more].slice(0, Math.max(MAX_CANDIDATES, existing.candidates.length));
         // Under this key from now on: what made it match (an older night's line) may be gone from it.
-        db.prepare("UPDATE review_items SET evidence = ?, dedupe_key = ? WHERE id = ?").run(JSON.stringify(existing.evidence), key, existing.id);
+        db.prepare("UPDATE review_items SET candidates = ?, evidence = ?, dedupe_key = ? WHERE id = ?").run(JSON.stringify(existing.candidates), JSON.stringify(existing.evidence), key, existing.id);
       }
       if (existing) return { item: existing, created: false };
       if (input.keepDismissed) {
@@ -551,6 +555,15 @@ export function settleReviewItem(
   });
 }
 
+const SETTLED_ROWS = "FROM review_items WHERE kind = 'contradiction' AND status = 'resolved' AND resolution LIKE '%\"settled\"%'";
+
+/** The commits of the items the night settled and nobody opened again: what {@link reopenSettled} can still open. */
+export function settledCommits(vault: string): string[] {
+  if (!stateDbExists(vault)) return [];
+  const rows = withStateDb(vault, (db) => db.prepare(`SELECT ${COLUMNS} ${SETTLED_ROWS}`).all() as unknown as Row[]);
+  return [...new Set(rows.map(fromRow).flatMap((item) => (systemSettled(item) && item.resolution?.commit ? [item.resolution.commit] : [])))];
+}
+
 /**
  * Open again the items the night settled in `commit`, which a person undid
  * (with `page`: only those with a side on it). Each keeps a
@@ -560,7 +573,7 @@ export function settleReviewItem(
 export function reopenSettled(vault: string, commit: string, page: string | null, by: string, at: string = new Date().toISOString()): number {
   if (!stateDbExists(vault)) return 0;
   return withStateDb(vault, (db) => {
-    const rows = db.prepare(`SELECT ${COLUMNS} FROM review_items WHERE kind = 'contradiction' AND status = 'resolved' AND resolution LIKE '%"settled"%'`).all() as unknown as Row[];
+    const rows = db.prepare(`SELECT ${COLUMNS} ${SETTLED_ROWS}`).all() as unknown as Row[];
     const update = db.prepare("UPDATE review_items SET status = 'open', resolved_at = NULL, resolution = ?, evidence = ? WHERE id = ?");
     return runInTransaction(db, () => {
       let opened = 0;

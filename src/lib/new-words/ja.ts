@@ -640,6 +640,7 @@ export const ja: Record<string, string> = {
   "primeRadiant.history.show": "変更内容",
   "primeRadiant.history.hide": "隠す",
   "primeRadiant.history.id": "変更{sha}",
+  "primeRadiant.history.reopenPending": "元に戻しましたが、この変更で解決していた質問は開き直されませんでした。次の夜にもう一度試します。今すぐもう一度元に戻すこともできます。",
   "primeRadiant.change.read": "あなたの文書から読み込み",
   "primeRadiant.change.readFrom": "{what}から読み込み",
   "primeRadiant.change.confirmed": "事実が確認されました",

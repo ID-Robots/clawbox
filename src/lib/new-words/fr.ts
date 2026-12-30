@@ -640,6 +640,7 @@ export const fr: Record<string, string> = {
   "primeRadiant.history.show": "Ce qui a changé",
   "primeRadiant.history.hide": "Masquer",
   "primeRadiant.history.id": "Modification {sha}",
+  "primeRadiant.history.reopenPending": "Annulée, mais les questions que cette modification avait réglées ne se sont pas rouvertes. Un nouvel essai aura lieu la nuit prochaine, ou annulez-la encore une fois maintenant.",
   "primeRadiant.change.read": "Lu dans vos documents",
   "primeRadiant.change.readFrom": "Lu dans {what}",
   "primeRadiant.change.confirmed": "Un fait a été confirmé",

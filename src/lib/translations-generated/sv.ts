@@ -4395,6 +4395,7 @@ const table: Record<string, string> = {
   "primeRadiant.history.none": "Inga ändringar registrerade för den här sidan.",
   "primeRadiant.history.openPage": "Öppna sidan",
   "primeRadiant.history.page": "Sida",
+  "primeRadiant.history.reopenPending": "Ångrad, men frågorna som den här ändringen hade löst öppnades inte igen. Nästa natt görs ett nytt försök, eller så kan du ångra den en gång till nu.",
   "primeRadiant.history.reverted": "Ångrad som ändring {sha}.",
   "primeRadiant.history.show": "Vad som ändrades",
   "primeRadiant.history.truncated": "Ändringen är längre än vad som visas här.",

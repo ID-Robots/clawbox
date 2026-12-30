@@ -4395,6 +4395,7 @@ const table: Record<string, string> = {
   "primeRadiant.history.none": "По тази страница още нищо не е променяно.",
   "primeRadiant.history.openPage": "Отвори страницата",
   "primeRadiant.history.page": "Страница",
+  "primeRadiant.history.reopenPending": "Отменено, но въпросите, които тази промяна беше решила, не се отвориха отново. Следващата нощ ще опита пак, или я отменете още веднъж сега.",
   "primeRadiant.history.reverted": "Отменено. В историята е промяна {sha}.",
   "primeRadiant.history.show": "Какво се промени",
   "primeRadiant.history.truncated": "Промяната е по-дълга от показаното тук.",

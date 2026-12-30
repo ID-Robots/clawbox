@@ -640,6 +640,7 @@ export const sv: Record<string, string> = {
   "primeRadiant.history.show": "Vad som ändrades",
   "primeRadiant.history.hide": "Dölj",
   "primeRadiant.history.id": "Ändring {sha}",
+  "primeRadiant.history.reopenPending": "Ångrad, men frågorna som den här ändringen hade löst öppnades inte igen. Nästa natt görs ett nytt försök, eller så kan du ångra den en gång till nu.",
   "primeRadiant.change.read": "Läst från dina dokument",
   "primeRadiant.change.readFrom": "Läst från {what}",
   "primeRadiant.change.confirmed": "En uppgift bekräftades",

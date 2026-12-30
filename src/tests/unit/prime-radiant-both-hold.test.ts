@@ -22,6 +22,7 @@ import { readResolveAction, resolveReviewItem } from "@/lib/prime-radiant/review
 import { addReviewItem, getReviewItem, listReviewItems, settleReviewItem, type ReviewItem } from "@/lib/prime-radiant/review-store";
 import { readCostSummary } from "@/lib/prime-radiant/runs";
 import { defaultSettings, type SettleSettings } from "@/lib/prime-radiant/settings";
+import { withStateDb } from "@/lib/prime-radiant/state-db";
 import { ensureVault, vaultOperation } from "@/lib/prime-radiant/vault";
 import { pageText, vaultPage } from "../helpers/prime-radiant-fixtures";
 import { CLEAR, sideClaim, sidePath, type SetSide } from "../helpers/prime-radiant-settle-set";
@@ -242,6 +243,21 @@ describe("the item stays open", () => {
     expect(second).toHaveLength(1);
     expect(second[0]).toHaveLength(1);
     expect([status(x), status(y)]).toEqual(["open", "resolved"]);
+  });
+});
+
+describe("a failure while the items are closed", () => {
+  it("is a note: what was settled before it stands, with its commit and the cost", async () => {
+    const free = CLEAR.find((p) => !p.model)!;
+    const [x, y, z] = await seed([twoDocuments(0), twoDocuments(1), { a: { title: "Quince office 9 overview", ...free.a }, b: { title: "Quince office 9 notes", ...free.b } }]);
+    withStateDb(vaultDir(), (db) => db.exec(`CREATE TRIGGER stuck BEFORE UPDATE ON review_items WHEN NEW.id = '${y.id}' BEGIN SELECT RAISE(ABORT, 'disk full'); END`));
+    const { run, summary } = await night(always());
+    expect([x, y, z].map(status)).toEqual(["resolved", "open", "resolved"]);
+    expect(summary.settled).toMatchObject({ checked: 3, settled: 2, open: 1, byReason: { [free.label!]: 1, "both-hold": 1 }, commits: [expect.any(String)] });
+    expect(summary.settled.skipped).toBeUndefined();
+    expect(summary.settled.costUsd).toBeGreaterThan(0);
+    expect(run.usdEstimate).toBe(summary.settled.costUsd);
+    expect(summary.notes.join(" ")).toMatch(/could not be checked: .*disk full/);
   });
 });
 
