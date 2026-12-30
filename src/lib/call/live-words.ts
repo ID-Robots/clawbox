@@ -54,16 +54,16 @@ const FALLING_OVER_MS = 160;
 /** How far the two clocks may be out: a piece this close to where the voice stopped was still said. */
 const CLOCK_SLACK_MS = 150;
 /**
- * On the session's clock, from the last piece of an answer that was talked over
- * to the first of the next: 1 s and more in real calls, and at most 0.8 s where
- * the answer went on. The words are here less than half a second before their
- * sound, so what is older than this was heard, and a wrong cut loses none.
+ * On the session's clock, from the last word of an answer that was talked over
+ * to the first of the next: 1.6 s and more in eleven real calls, and at most
+ * 0.8 s where the answer went on. Only words count: at an interruption the
+ * provider sends a last blank or a full stop, late. The words are here less than
+ * half a second before their sound, so a wrong cut loses none.
  */
-const NEXT_ANSWER_MS = 900;
+const NEXT_ANSWER_MS = 1_200;
 /** The words of an answer run on for about this long after the owner's first word over it. */
 const OWNER_NEAR_MS = 1_000;
-/** And after the owner's word, text this long overdue in a silence will not be said any more. */
-const MISSED_MS = 500;
+const WORD = /[\p{L}\p{N}]/u;
 
 export type LiveWords = ReturnType<typeof createLiveWords>;
 
@@ -83,6 +83,8 @@ export function createLiveWords() {
   let lag: number | null = null;
   /** The owner's latest word, on the session's clock. */
   let ownerAt: number | null = null;
+  /** The time of the open row's last piece with a word in it. */
+  let wordAt: number | null = null;
   let placed = false;
   let voiceSince: number | null = null;
   /** When the voice had begun that was still heard as the row before ended. */
@@ -118,13 +120,11 @@ export function createLiveWords() {
    * The owner talked over the open row, and what comes now is the next answer.
    * Only their own words tell that from a pause: without them nothing is cut.
    */
-  const brokenOff = (startMs?: number) => {
+  const brokenOff = (piece: string, startMs?: number) => {
     const last = pieces.at(-1)?.startMs;
     if (last === undefined || startMs === undefined) return false;
     if (startMs < last) return true;
-    if (ownerAt === null || ownerAt <= last - OWNER_NEAR_MS) return false;
-    const missed = unsaid();
-    return startMs - last >= NEXT_ANSWER_MS || (missed !== undefined && missed.startMs! + lag! <= Date.now() - MISSED_MS);
+    return WORD.test(piece) && wordAt !== null && ownerAt !== null && ownerAt > wordAt - OWNER_NEAR_MS && startMs - wordAt >= NEXT_ANSWER_MS;
   };
 
   const look = () => {
@@ -181,7 +181,7 @@ export function createLiveWords() {
       if (!call) return;
       const now = Date.now();
       let row = open();
-      if (row && call.endsInSilence() && brokenOff(startMs)) {
+      if (row && call.endsInSilence() && brokenOff(piece, startMs)) {
         close(row, spokenPart(row.text));
         row = null;
       }
@@ -190,11 +190,13 @@ export function createLiveWords() {
       if (!row) {
         row = { id: ++ids, sessionKey: call.sessionKey, text: "", said: 0, now: null, startedAt: now, endedAt: null };
         pieces = [];
+        wordAt = null;
         placed = false;
         publish([...rows, row], true);
         timer ??= setInterval(look, LIVE_LEVEL_POLL_MS);
       }
       pieces.push({ from: row.text.length, startMs });
+      if (WORD.test(piece)) wordAt = startMs ?? wordAt;
       pieceAt = now;
       put({ ...row, text: row.text + text });
     },

@@ -231,7 +231,7 @@ describe("the end of a row", () => {
     }
   });
 
-  it.each([1_000, 1_800, 2_400])("cuts what was not said when the owner talks over it, and takes the next answer, %i ms on, for a new row", (jump) => {
+  it.each([1_200, 1_600, 2_400])("cuts what was not said when the owner talks over it, and takes the next answer, %i ms on, for a new row", (jump) => {
     for (const lead of [250, 350, 450]) for (const ahead of [200, 400, 600]) for (const late of [-100, 0, 200, 400]) {
       const last = 800 + ahead;
       const said = ["One ", "two ", "three ", "four "].map((text, i) => piece(text, i * 200, lead));
@@ -244,13 +244,19 @@ describe("the end of a row", () => {
     }
   });
 
-  it("cuts what is long overdue after the owner's word, also where the next answer's time is close to it", () => {
+  it.each([" ", "."])("counts from the last word, and not from a late %j the provider sends when it is talked over", (late) => {
     const { rows } = play([
-      ...["One ", "two ", "three ", "four "].map((text, i) => piece(text, i * 200, 450)),
-      ...[1_000, 1_200, 1_400].map((at) => piece("unsaid ", at, 450)), owner(200), owner(800),
-      piece("Okay, ", 2_200, 450), piece("stopping.", 2_400, 450),
-    ], [[0, 800], [2_200, 2_900]]);
-    expect(rows).toEqual(["One two three four", "Okay, stopping."]);
+      ...["One ", "two ", "three ", "four"].map((text, i) => piece(text, i * 200, 360)),
+      owner(1_200), piece(late, 1_400, 360), piece("Okay.", 2_400, 360),
+    ], [[0, 900], [2_400, 2_900]]);
+    expect(rows).toEqual(["One two three four", "Okay."]);
+  });
+
+  it("does not cut the first words of an answer, whatever the clock of the one before says", () => {
+    const { rows } = play([
+      piece("Four.", 0, 360), owner(17_000), piece("The sea ", 17_100, 1_200), piece("whispers.", 17_300, 450),
+    ], [[0, 400], [17_900, 18_600]]);
+    expect(rows).toEqual(["Four.", "The sea whispers."]);
   });
 
   it("goes on with the same row after a breath, also where the text is ahead of the voice", () => {
