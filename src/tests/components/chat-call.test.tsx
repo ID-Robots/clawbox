@@ -318,6 +318,21 @@ describe.each([["phone", true], ["desktop", false]])("a live call through ClawBo
     expect(accessLog.sanitizePath(state)).not.toContain("lc_1");
   });
 
+  it("cuts what it was not let to say: the owner's own words tell that from a pause", async () => {
+    const chat = mountChat();
+    await chat.call();
+    const delta = (who: "input" | "output", text: string, start_ms: number) => act(() => { peers[0].event({ type: `session.${who}_transcript.delta`, delta: text, start_ms }); });
+    const texts = () => screen.queryAllByTestId("call-words").map((one) => one.textContent);
+    delta("output", "One ", 0);
+    delta("output", "two", 5_000);
+    peers[0].level = 0.1;
+    await waitFor(() => expect(document.querySelector("mark")?.textContent).toBe("One"));
+    peers[0].level = 0;
+    delta("input", "Stop.", 4_800);
+    delta("output", "Fine.", 7_000);
+    expect(texts()).toEqual(["One", "Fine."]);
+  });
+
   it("says so in the last minute", async () => {
     secondsLeft = 59;
     const chat = mountChat();

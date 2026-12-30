@@ -391,6 +391,7 @@ export function useCall(options: UseCallOptions): CallControls {
         case "transcript":
           setSayHello(false);
           if (event.role === "user") {
+            words.owner(event.startMs);
             if (event.final || !speaking) host.spokenHere?.(call.sessionKey);
             speaking = !event.final;
           } else if (event.final) words.finish(event.text, event.at);

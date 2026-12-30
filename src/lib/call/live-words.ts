@@ -53,12 +53,14 @@ const FALLING = 0.4;
 const FALLING_OVER_MS = 160;
 /** How far the two clocks may be out: a piece this close to where the voice stopped was still said. */
 const CLOCK_SLACK_MS = 150;
-/** A piece whose time came this long ago while the voice was silent will not be said any more. */
-const PASSED_MS = 250;
-/** The provider's pieces are 200 ms apart: two times this close are one moment. */
-const SAME_MOMENT_MS = 100;
-/** The words of a sound come at most about this long before it, or after it. */
-const WORDS_NEAR_MS = 500;
+/**
+ * On the session's clock, from the last piece of an answer that was talked over
+ * to the first of the next: 1.8 s and more in real calls, and never over 1 s
+ * inside an answer.
+ */
+const NEXT_ANSWER_MS = 1_100;
+/** The words of an answer run on for about this long after the owner's first word over it. */
+const OWNER_NEAR_MS = 1_000;
 
 export type LiveWords = ReturnType<typeof createLiveWords>;
 
@@ -71,11 +73,13 @@ export function createLiveWords() {
   const watchers = new Set<() => void>();
   let timer: ReturnType<typeof setInterval> | null = null;
 
-  /** The pieces of the open row: where each begins in its text, when on the session's clock, and when it came here. */
-  let pieces: { from: number; startMs?: number; cameAt: number }[] = [];
+  /** The pieces of the open row: where each begins in its text, and when on the session's clock. */
+  let pieces: { from: number; startMs?: number }[] = [];
   let pieceAt = 0;
   /** This page's clock minus the session's, for what is heard. The same for a whole call, near enough. */
   let lag: number | null = null;
+  /** The owner's latest word, on the session's clock. */
+  let ownerAt: number | null = null;
   let placed = false;
   let voiceSince: number | null = null;
   /** When the voice had begun that was still heard as the row before ended. */
@@ -86,12 +90,6 @@ export function createLiveWords() {
   /** When the voice itself was last heard: the meter reads on after it. */
   let voiceAt = 0;
   let levels: { at: number; level: number }[] = [];
-  /**
-   * The voice came back with old text still unsaid, and only the next piece can
-   * tell whether it goes on with that text or is the next answer: where the text
-   * begins, when the voice was back, and how long after the text was due that is.
-   */
-  let back: { from: number; at: number; late: number } | null = null;
 
   const open = () => (rows.at(-1)?.endedAt === null ? rows.at(-1)! : null);
   const publish = (next: readonly SpokenRow[], isListed: boolean) => {
@@ -104,70 +102,23 @@ export function createLiveWords() {
 
   const close = (row: SpokenRow, text: string, filedAt?: number) => {
     rest();
-    back = null;
     voiceBefore = voiceSince;
     if (!text) publish(rows.filter((one) => one !== row), true);
     else put({ ...row, text, said: text.length, now: null, endedAt: Date.now(), filedAt }, true);
   };
 
-  /** Up to when the voice has been heard, by the page's clock. */
-  const heardTo = () => voiceAt + CLOCK_SLACK_MS;
   /** The first piece the voice had not come to when it stopped. */
-  const unsaid = () => pieces.find(({ startMs }) => startMs !== undefined && lag !== null && startMs + lag > heardTo());
-  /** Where the unsaid part begins. A sound that came long after it was due, or was too short for a word, has not said it. */
-  const unsaidFrom = () => (back && (back.late > PASSED_MS || voiceAt - back.at < SILENT_MS) ? back.from : unsaid()?.from);
+  const unsaid = () => pieces.find(({ startMs }) => startMs !== undefined && lag !== null && startMs + lag > voiceAt + CLOCK_SLACK_MS);
+  const spokenPart = (text: string) => text.slice(0, unsaid()?.from).trim();
 
-  const said = (row: SpokenRow, to = unsaidFrom()) => row.text.slice(0, to).trim();
-
-  /** Whether a piece this far from when the voice was back is what it came back with, and not more of the text it was in. */
-  const isNext = (off: number) => back !== null && off <= Math.max(Math.abs(back.late), SAME_MOMENT_MS);
-  /** Nothing is lit before it is known: an answer that never comes to its old text must not light it. */
-  const undecided = (now: number) => back !== null && (back.late > PASSED_MS || now - back.at < WORDS_NEAR_MS);
-
-  /** The voice is heard again after a pause. True when it brought the next answer, whose words were here before it. */
-  const resumed = (row: SpokenRow, now: number) => {
-    if (undecided(now)) return false;
-    back = null;
-    const old = unsaid();
-    if (!old || old.cameAt >= voiceAt + SILENT_MS) return false;
-    back = { from: old.from, at: now, late: now - old.startMs! - lag! };
-    // The words that came since the voice stopped, but not those whose time went by in the silence.
-    const fresh = pieces.flatMap(({ from, startMs = Infinity, cameAt }, i) => {
-      const due = startMs + lag!;
-      return from > old.from && cameAt > voiceAt + LIVE_LEVEL_POLL_MS && due >= now - PASSED_MS ? [{ i, off: Math.abs(due - now), near: now - cameAt <= WORDS_NEAR_MS }] : [];
-    });
-    if (!fresh.length) return false;
-    if (!isNext(Math.min(...fresh.map(({ off }) => off)))) { back = null; return false; }
-    const first = (fresh.find(({ near }) => near) ?? fresh[0]).i;
-    const next = pieces.slice(first).map(({ from, startMs }, i) => ({ text: row.text.slice(from, pieces[first + i + 1]?.from), startMs }));
-    close(row, said(row, old.from));
-    for (const { text, startMs } of next) hear(text, startMs);
-    return true;
-  };
-
-  /** The next piece of what is being said. */
-  const hear = (piece: string, startMs?: number) => {
-    if (!call) return;
-    const now = Date.now();
-    let row = open();
-    if (row && call.endsInSilence() && startMs !== undefined) {
-      const next = back !== null && isNext(Math.abs(startMs + lag! - back.at));
-      // A time before that of a piece that is here: another answer, too.
-      if (next || startMs < (pieces.at(-1)?.startMs ?? 0)) { close(row, said(row, next ? back!.from : undefined)); row = null; }
-    }
-    back = null;
-    const text = row ? piece : piece.trimStart();
-    if (!text) return;
-    if (!row) {
-      row = { id: ++ids, sessionKey: call.sessionKey, text: "", said: 0, now: null, startedAt: now, endedAt: null };
-      pieces = [];
-      placed = false;
-      publish([...rows, row], true);
-      timer ??= setInterval(look, LIVE_LEVEL_POLL_MS);
-    }
-    pieces.push({ from: row.text.length, startMs, cameAt: now });
-    pieceAt = now;
-    put({ ...row, text: row.text + text });
+  /**
+   * The owner talked over the open row, and what comes now is the next answer.
+   * Only their own words tell that from a pause: without them nothing is cut.
+   */
+  const brokenOff = (startMs?: number) => {
+    const last = pieces.at(-1)?.startMs;
+    if (last === undefined || startMs === undefined) return false;
+    return startMs < last || (ownerAt !== null && ownerAt > last - OWNER_NEAR_MS && startMs - last >= NEXT_ANSWER_MS);
   };
 
   const look = () => {
@@ -177,12 +128,8 @@ export function createLiveWords() {
     const level = call.level();
     levels = [...levels.filter(({ at }) => now - at <= FALLING_OVER_MS), { at: now, level }];
     if (level > VOICE_LEVEL) {
-      const paused = now - soundAt >= SILENT_MS;
+      if (now - soundAt >= SILENT_MS) soundSince = now;
       soundAt = now;
-      if (paused) {
-        soundSince = now;
-        if (placed && call.endsInSilence() && resumed(row, now)) return;
-      }
       if (level >= FALLING * Math.max(...levels.map((one) => one.level))) voiceAt = now;
     }
     if (voiceSince !== null && !placed && soundAt === now) {
@@ -193,8 +140,8 @@ export function createLiveWords() {
       // A voice that never paused since the row before began with that one: its clock still holds.
       if (first !== undefined && (lag === null || voiceSince !== voiceBefore)) lag = began - first;
     }
-    if (voiceSince !== null && now - soundAt < SILENT_MS && !undecided(now)) {
-      const at = pieces.findLastIndex(({ startMs }) => startMs === undefined || (lag !== null && startMs + lag <= Math.min(now, heardTo())));
+    if (voiceSince !== null && now - soundAt < SILENT_MS) {
+      const at = pieces.findLastIndex(({ startMs }) => startMs === undefined || (lag !== null && startMs + lag <= now));
       const lit = at < 0 ? null : wholeWords(row.text, pieces[at].from, pieces[at + 1]?.from ?? row.text.length);
       if (lit && (lit[0] !== row.now?.[0] || lit[1] !== row.now[1])) put({ ...row, now: lit, said: Math.max(row.said, lit[1]) });
       return;
@@ -202,7 +149,7 @@ export function createLiveWords() {
     if (row.now) put({ ...row, now: null });
     const heard = soundAt >= row.startedAt;
     if (voiceSince === null && call.endsInSilence() && now - Math.max(soundAt, pieceAt) >= (heard ? OVER_MS : NEVER_HEARD_MS)) {
-      close(row, heard ? said(row) : row.text.trim());
+      close(row, heard ? spokenPart(row.text) : row.text.trim());
     }
   };
 
@@ -216,13 +163,37 @@ export function createLiveWords() {
     begin(next: CallOfWords) {
       call = next;
       lag = null;
+      ownerAt = null;
       voiceSince = null;
       voiceBefore = null;
       soundAt = 0;
       voiceAt = 0;
       publish([], true);
     },
-    hear,
+    /** The next piece of what is being said. */
+    hear(piece: string, startMs?: number) {
+      if (!call) return;
+      const now = Date.now();
+      let row = open();
+      if (row && call.endsInSilence() && brokenOff(startMs)) {
+        close(row, spokenPart(row.text));
+        row = null;
+      }
+      const text = row ? piece : piece.trimStart();
+      if (!text) return;
+      if (!row) {
+        row = { id: ++ids, sessionKey: call.sessionKey, text: "", said: 0, now: null, startedAt: now, endedAt: null };
+        pieces = [];
+        placed = false;
+        publish([...rows, row], true);
+        timer ??= setInterval(look, LIVE_LEVEL_POLL_MS);
+      }
+      pieces.push({ from: row.text.length, startMs });
+      pieceAt = now;
+      put({ ...row, text: row.text + text });
+    },
+    /** The owner said a word, at this time on the session's clock. */
+    owner(startMs?: number) { ownerAt = startMs ?? ownerAt; },
     /** The voice begins, or has fallen silent. */
     voice(on: boolean) { voiceSince = on ? voiceSince ?? Date.now() : null; },
     /** The sentence is over, and this is what was said of it. */
