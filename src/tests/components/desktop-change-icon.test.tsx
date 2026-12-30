@@ -191,7 +191,8 @@ describe("the dialog", () => {
   it("closes on the phone's Back, before anything under it", async () => {
     vi.stubGlobal("innerWidth", 390);
     render(<ChromeDesktop />);
-    await openDialog("desktop-settings");
+    // Settings is in the phone's dock, which is no icon of the page.
+    await openDialog("desktop-terminal");
     await waitFor(() => expect(mobileBackDepth()).toBe(1));
     act(() => { expect(runMobileBack()).toBe(true); });
     expect(screen.queryByTestId("change-icon-dialog")).toBeNull();

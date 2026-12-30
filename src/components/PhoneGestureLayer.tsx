@@ -358,7 +358,7 @@ export function PhoneNavHandle({ dock, onVoice, onPanel, compact = false, recent
           if (id) dock.onMenu(id, e.clientX, e.clientY);
         }}
       >
-        <div aria-hidden="true" data-dock-plate="" className="pointer-events-none absolute inset-x-2 top-0 h-[72px] rounded-[28px] bg-white/15" />
+        <div aria-hidden="true" data-dock-plate="" className="pointer-events-none absolute inset-x-1 top-0 h-[72px] rounded-[28px] bg-white/15" />
         {dock.apps.map((app, i) => (
           // As wide as a column of the grid above; narrower only where the
           // screen has fewer columns than the dock has buttons.

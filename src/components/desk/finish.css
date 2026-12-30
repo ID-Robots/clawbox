@@ -18,6 +18,8 @@ html[data-desk="classic"]:root {
   /* Names: a touch lighter and tighter, one clean shadow in place of three. */
   :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"]) button { gap: 9px; padding: 12px; border-radius: 16px; }
   :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"]) button > span:last-child { font-size: 12.5px; font-weight: 600; letter-spacing: -0.005em; line-height: 1.28; color: #ffffff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95), 0 0 8px rgba(0, 0, 0, 0.75) !important; }
+  /* In an open folder (TASK-3950) the names stand on the panel, not on the wallpaper. */
+  [data-testid="phone-folder-panel"] [data-desktop-icon-id] button > span:last-child { color: var(--dk-ink); text-shadow: none !important; }
   [data-desktop-icon-id] button.ring-2 { background: color-mix(in srgb, var(--dk-accent) 16%, transparent); --tw-ring-color: color-mix(in srgb, var(--dk-accent) 70%, transparent); }
 
   /* ── Menus ── */
