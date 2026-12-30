@@ -373,7 +373,7 @@ export function useCoding() {
 
   return {
     status, runs, starts, teams, loading, busy, setBusy, unread, github, projects, setProjects, projectsDir,
-    decisions, setDecisions, decisionNames, decisionsRead, canAnswer, answerRefused, readDecisions, load, loadGithub, now, claudeInstalling,
+    decisions, setDecisions, decisionNames, decisionsRead, canAnswer, answerRefused, readDecisions, load, loadGithub, now, claudeInstalling, anyRunning,
   };
 }
 export type Coding = ReturnType<typeof useCoding>;

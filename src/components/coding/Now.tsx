@@ -1,6 +1,6 @@
 "use client";
 
-import type { Dispatch, SetStateAction } from "react";
+import { useEffect, type Dispatch, type SetStateAction } from "react";
 import type { DecisionEntry } from "@/lib/coding-decision-state";
 import { useT } from "@/lib/i18n";
 import CodingAgentLiveAgents from "../CodingAgentLiveAgents";
@@ -8,7 +8,7 @@ import { decisionAskText } from "../CodingDecisionInbox";
 import { Section, Tag } from "../kit";
 import { groupNow, projectOfDecision, projectOfRun, projectOfStart, projectOfTeam, type Now as Four, type Reviewed, type Work } from "./groups";
 import History from "./History";
-import type { Run } from "./model";
+import { IDLE_POLL_MS, type Run } from "./model";
 import { Counted } from "./Overview";
 import { Job, RunDo, RunLine, runTitle, TeamDo, TeamLine, workName, type App } from "./parts";
 import { QuestionsUnread } from "./Projects";
@@ -30,6 +30,13 @@ function Thin({ id, name, children }: { id: string; name: string; children?: str
 export default function Now({ app, work, few }: { app: App; work: Work; /** How many of the finished are shown: kept by the app, so that Back finds the list as it was. */ few: [number, Dispatch<SetStateAction<number>>] }) {
   const { t } = useT();
   const { c, a, p } = app;
+  // The app reads by the clock only while something is at work, and hears of a start through the desktop alone: idle, this page looks by itself. A hidden one waits for its visible edge.
+  const { anyRunning, load } = c;
+  useEffect(() => {
+    if (anyRunning) return;
+    const id = setInterval(() => { if (document.visibilityState !== "hidden") void load({ tick: true }); }, IDLE_POLL_MS);
+    return () => clearInterval(id);
+  }, [anyRunning, load]);
   const { running, queued, review, done } = groupNow(work, c.now);
   const count = (of: Four["running"]) => of.runs.length + of.teams.length + of.starts.length;
   const n = { running: count(running), queued: count(queued), review: review.length, done: count(done) };
@@ -60,7 +67,7 @@ export default function Now({ app, work, few }: { app: App; work: Work; /** How 
     return (
       <Job
         key={d.id} icon="inbox" title={name || look.ask!} sub={name ? look.ask : undefined} says={projectOfDecision(d, work)?.name} status={<Tag tone="warn">{t("codingAgent.app.waitsForYou")}</Tag>} testId={`coding-now-ask-${d.id}`}
-        data={{ "data-item": name ? about : d.id, "data-waits": "" }} onOpen={() => (d.teamId ? p.showTeam(d.teamId) : d.runId ? p.showRun(d.runId) : p.go("solved"))}
+        data={{ "data-item": (name && about) || d.id, "data-waits": "" }} onOpen={() => (d.teamId ? p.showTeam(d.teamId) : d.runId ? p.showRun(d.runId) : p.go("solved"))}
       />
     );
   };

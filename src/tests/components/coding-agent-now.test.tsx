@@ -5,10 +5,11 @@
  * here it is what the page draws, and that Back leads to it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import { translations } from "@/lib/translations";
 import CodingAgentApp from "@/components/CodingAgentApp";
 import { clearDesks } from "@/components/coding/desk";
+import { IDLE_POLL_MS } from "@/components/coding/model";
 import { OPEN_CODING_RUN_EVENT } from "@/lib/ui-events";
 
 const t = (key: string, params?: Record<string, string | number>) => {
@@ -215,6 +216,39 @@ describe("what goes on now", () => {
     render(<CodingAgentApp />);
     await page();
     expect(await screen.findByTestId("coding-decision-read-failed")).toBeInTheDocument();
+  });
+});
+
+describe("nothing at work, on a page of its own", () => {
+  afterEach(() => { vi.useRealTimers(); delete (document as unknown as Record<string, unknown>).visibilityState; });
+
+  it("looks by itself whether something began, while it can be seen and is the page that is open", async () => {
+    vi.useFakeTimers();
+    let visibility: DocumentVisibilityState = "visible";
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
+    const pass = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+    const reads = () => vi.mocked(fetch).mock.calls.filter(([input]) => String(input).startsWith("/setup-api/coding-agent/runs?limit")).length;
+    const runs: Json[] = [DONE];
+    stubBox({ runs });
+    render(<CodingAgentApp />);
+    await pass(50);
+    expect(screen.getByTestId("coding-now-idle")).toBeInTheDocument();
+
+    // Started over the API: nothing tells this page. Out of sight, or on the other tab, it reads nothing either.
+    runs.unshift(LIVE, QUEUED);
+    const before = reads();
+    visibility = "hidden";
+    await pass(3 * IDLE_POLL_MS);
+    visibility = "visible";
+    fireEvent.click(screen.getByTestId("coding-tab-projects"));
+    await pass(3 * IDLE_POLL_MS);
+    expect(reads()).toBe(before);
+
+    fireEvent.click(screen.getByTestId("coding-tab-now"));
+    await pass(IDLE_POLL_MS);
+    expect(reads()).toBe(before + 1);
+    expect(items("running")).toEqual([LIVE.id]);
+    expect(items("queued")).toEqual([QUEUED.id]);
   });
 });
 
