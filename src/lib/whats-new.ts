@@ -1,5 +1,5 @@
 /**
- * The "What's new in 4.5" card (TASK-1059, re-keyed for each minor release
+ * The "What's new in 4.6" card (TASK-1059, re-keyed for each minor release
  * since TASK-1195) — the pure half.
  *
  * Client-safe on purpose: the desktop card, its hook and the route all read
@@ -8,10 +8,10 @@
  * disk or the plan on record is in `@/lib/whats-new-server`.
  *
  * WHEN THE CARD SHOWS. A box whose running version is on the release line the
- * card announces (4.5.0, 4.5.3), until the owner dismisses it. The dismissal is
+ * card announces (4.6.0, 4.6.3), until the owner dismisses it. The dismissal is
  * stored in the box's config store, not the browser, so a card dismissed on the
  * laptop does not come back on the phone. It is keyed by
- * {@link WHATS_NEW_RELEASE}, so a box that dismissed the 4.4 card (or an older
+ * {@link WHATS_NEW_RELEASE}, so a box that dismissed the 4.5 card (or an older
  * one) is shown this one, and a later "What's new" card is a new constant here
  * and shows again on every box.
  */
@@ -23,21 +23,20 @@ import { PORTAL_PLANS_URL } from "@/lib/clawai-usage";
  * `major.minor` of package.json's version; release-identity.test.ts holds the
  * two together, so a minor bump without a new card fails there.
  */
-export const WHATS_NEW_RELEASE = "4.5";
+export const WHATS_NEW_RELEASE = "4.6";
 
 /**
  * The picture a highlight shows until it has a screenshot of its own: the
  * ClawBox wallpaper already in `public/`, which pictures no feature at all.
- * One Claude sign-in has no screenshot (showing it needs a Claude account
- * signed in on a box), so its slide shows an illustration instead; the card
- * and the showcase have no slide without a picture.
+ * The new look, agent roles and phone pairing wait for theirs; the card and
+ * the showcase have no slide without a picture.
  */
 export const WHATS_NEW_GENERIC_IMAGE = "/clawbox-wallpaper.jpeg";
 
 /**
  * The highlights of the release {@link WHATS_NEW_RELEASE} names, in the order
  * its release notes list them — catalogue keys, so they read in the owner's
- * language. The copy is taken from RELEASE-NOTES-4.5.0.md, so this list should
+ * language. The copy is taken from RELEASE-NOTES-4.6.0.md, so this list should
  * only change when the release notes do. Every icon is a glyph the bundled
  * Material Symbols subset carries; a name it lacks renders as its literal text.
  *
@@ -52,34 +51,50 @@ export const WHATS_NEW_GENERIC_IMAGE = "/clawbox-wallpaper.jpeg";
  */
 export const WHATS_NEW_HIGHLIGHTS = [
   {
-    icon: "swipe",
-    title: "whatsNew.phoneTitle",
-    body: "whatsNew.phoneBody",
-    summary: "whatsNew.phoneSummary",
-    image: "/whats-new/4.5/phone.webp",
-    fullImage: "/whats-new/4.5/phone-full.webp",
+    icon: "palette",
+    title: "whatsNew.lookTitle",
+    body: "whatsNew.lookBody",
+    summary: "whatsNew.lookSummary",
+    image: WHATS_NEW_GENERIC_IMAGE,
+    fullImage: WHATS_NEW_GENERIC_IMAGE,
   },
   {
-    icon: "key",
-    title: "whatsNew.oneClaudeSignInTitle",
-    body: "whatsNew.oneClaudeSignInBody",
-    summary: "whatsNew.oneClaudeSignInSummary",
-    image: "/whats-new/4.5/one-claude-sign-in.webp",
-    fullImage: "/whats-new/4.5/one-claude-sign-in-full.webp",
+    icon: "record_voice_over",
+    title: "whatsNew.callTitle",
+    body: "whatsNew.callBody",
+    summary: "whatsNew.callSummary",
+    image: "/whats-new/4.6/call.webp",
+    fullImage: "/whats-new/4.6/call-full.webp",
   },
   {
-    icon: "widgets",
-    title: "whatsNew.makeAnAppTitle",
-    body: "whatsNew.makeAnAppBody",
-    summary: "whatsNew.makeAnAppSummary",
-    image: "/whats-new/4.5/make-an-app.webp",
-    fullImage: "/whats-new/4.5/make-an-app-full.webp",
+    icon: "groups",
+    title: "whatsNew.rolesTitle",
+    body: "whatsNew.rolesBody",
+    summary: "whatsNew.rolesSummary",
+    image: WHATS_NEW_GENERIC_IMAGE,
+    fullImage: WHATS_NEW_GENERIC_IMAGE,
+  },
+  {
+    icon: "qr_code_2",
+    title: "whatsNew.pairTitle",
+    body: "whatsNew.pairBody",
+    summary: "whatsNew.pairSummary",
+    image: WHATS_NEW_GENERIC_IMAGE,
+    fullImage: WHATS_NEW_GENERIC_IMAGE,
+  },
+  {
+    icon: "fact_check",
+    title: "whatsNew.checkedTitle",
+    body: "whatsNew.checkedBody",
+    summary: "whatsNew.checkedSummary",
+    image: "/whats-new/4.6/coding-agent.webp",
+    fullImage: "/whats-new/4.6/coding-agent-full.webp",
   },
 ] as const;
 
 /**
  * The docs page the card links to: `docs-site/whats-new.mdx`, whose newest
- * section is "ClawBox 4.5". ONE constant, so a page that moves is one edit.
+ * section is "ClawBox 4.6". ONE constant, so a page that moves is one edit.
  */
 export const WHATS_NEW_DOCS_URL = "https://docs.clawbox.com/whats-new";
 
@@ -122,10 +137,10 @@ export function releaseLineOf(version: string | null | undefined): readonly [maj
 
 /**
  * Is this the running version the card is about? Only the release line it
- * announces: 4.5.0 and 4.5.3, not 4.4.x and not 4.6.0.
+ * announces: 4.6.0 and 4.6.3, not 4.5.x and not 4.7.0.
  *
  * Not "anything on 4.x", which it was while the card announced 4.0. The card
- * says "What's new in 4.5" above "This box now runs ClawBox {version}", so on
+ * says "What's new in 4.6" above "This box now runs ClawBox {version}", so on
  * any other line those two lines would name different releases. A later release
  * shows no card until it has one of its own.
  */

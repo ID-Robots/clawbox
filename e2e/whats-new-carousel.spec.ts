@@ -1,9 +1,10 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./helpers/coverage";
 import { installClawboxMocks } from "./helpers/clawbox";
+import { WHATS_NEW_HIGHLIGHTS } from "../src/lib/whats-new";
 
 /**
- * "What's new in 4.5", in a real browser: a dialog of one slide per highlight
+ * "What's new in 4.6", in a real browser: a dialog of one slide per highlight
  * that fits the screen whole — the common laptop sizes and a phone — and the
  * "Free backup with ClawBox AI" offer held back until it is closed. Then the
  * update screen's own "What's new" (TASK-2121): the release's showcase, one
@@ -16,9 +17,9 @@ import { installClawboxMocks } from "./helpers/clawbox";
  * its highlights scrolled inside a 320 px column and the offer was pushed off
  * the bottom of the screen beneath it.
  *
- * No 4.5 highlight has a live demo: each shows its picture, still, on the card
- * and in the showcase. The phone and the app highlights have a screenshot; One
- * Claude sign-in shows an illustration.
+ * No 4.6 highlight has a live demo: each shows its picture, still, on the card
+ * and in the showcase. The call and the coding highlights have a screenshot; the
+ * others show the generic picture (WHATS_NEW_GENERIC_IMAGE).
  * The 4.3 demos stay covered by the showcase's component tests.
  */
 
@@ -34,8 +35,8 @@ const SETUP = {
 
 const WHATS_NEW = {
   show: true,
-  release: "4.5",
-  version: "4.5.0",
+  release: "4.6",
+  version: "4.6.0",
   edition: "openclaw",
   cta: { paidFeatures: true, editionSwitch: "hermes" },
   freeMonthCode: null,
@@ -63,7 +64,7 @@ async function openDesktop(page: Page) {
 /** The dialog is inside the viewport, and the page itself does not scroll. */
 async function expectFits(page: Page) {
   const viewport = page.viewportSize()!;
-  const box = await page.getByRole("dialog", { name: "What's new in 4.5" }).boundingBox();
+  const box = await page.getByRole("dialog", { name: "What's new in 4.6" }).boundingBox();
   expect(box).not.toBeNull();
   expect(box!.x).toBeGreaterThanOrEqual(0);
   expect(box!.y).toBeGreaterThanOrEqual(0);
@@ -88,13 +89,13 @@ for (const size of [
   test(`fits ${size.width}x${size.height} on every slide, and the backup offer waits until it is closed`, async ({ page }) => {
     await page.setViewportSize(size);
     const dismissals = await openDesktop(page);
-    const dialog = page.getByRole("dialog", { name: "What's new in 4.5" });
+    const dialog = page.getByRole("dialog", { name: "What's new in 4.6" });
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByText("This box now runs ClawBox 4.5.0.")).toBeVisible();
+    await expect(dialog.getByText("This box now runs ClawBox 4.6.0.")).toBeVisible();
 
     const dots = dialog.getByTestId("whats-new-dot");
     const total = await dots.count();
-    expect(total).toBe(3);
+    expect(total).toBe(5);
     for (let i = 0; i < total; i++) {
       const slide = dialog.getByTestId("whats-new-slide");
       await expect(slide).toHaveAttribute("data-slide", String(i));
@@ -111,7 +112,7 @@ for (const size of [
     await expect(dialog.getByRole("link", { name: /See plans/ })).toBeVisible();
     await dialog.getByRole("button", { name: "Got it" }).click();
     await expect(dialog).toHaveCount(0);
-    expect(dismissals).toEqual([{ release: "4.5" }]);
+    expect(dismissals).toEqual([{ release: "4.6" }]);
 
     // Now the offer comes up, whole and on screen.
     const offer = page.getByText(OFFER);
@@ -123,7 +124,7 @@ for (const size of [
 test("the arrow keys turn the slides and Escape closes it", async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   const dismissals = await openDesktop(page);
-  const dialog = page.getByRole("dialog", { name: "What's new in 4.5" });
+  const dialog = page.getByRole("dialog", { name: "What's new in 4.6" });
   const slide = dialog.getByTestId("whats-new-slide");
   await expect(slide).toHaveAttribute("data-slide", "0");
   await page.keyboard.press("ArrowRight");
@@ -133,7 +134,7 @@ test("the arrow keys turn the slides and Escape closes it", async ({ page }) => 
   await expect(slide).toHaveAttribute("data-slide", "1");
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
-  expect(dismissals).toEqual([{ release: "4.5" }]);
+  expect(dismissals).toEqual([{ release: "4.6" }]);
   await expect(page.getByText(OFFER)).toBeVisible();
 });
 
@@ -146,7 +147,7 @@ for (const size of [
 
     test("opens at full resolution, fits the screen, turns with the arrows, and closes without closing the card", async ({ page }) => {
       const dismissals = await openDesktop(page);
-      const card = page.getByRole("dialog", { name: "What's new in 4.5" });
+      const card = page.getByRole("dialog", { name: "What's new in 4.6" });
       await expect(card).toBeVisible();
 
       await card.getByRole("button", { name: "View screenshot full screen" }).click();
@@ -199,30 +200,32 @@ const RUN_STEPS = [
   "Updating ClawBox and restarting", "Applying system fixups", "Verifying gateway health",
 ].map((label, index) => ({ id: `step_${index}`, label, status: index < 2 ? "completed" : index === 2 ? "running" : "pending" }));
 
-/** The 4.5 highlights, in the notes' order. With no demo of its own, a highlight's chip is its title. */
+/** The 4.6 highlights, in the notes' order. With no demo of its own, a highlight's chip is its title. */
 const SHOWCASE_CHIPS = [
-  "ClawBox on your phone",
-  "One Claude sign-in for the whole box",
-  "Make me an app",
+  "A new look, dark or light",
+  "Call your assistant",
+  "Ready assistants, one click to install",
+  "Your phone, paired with a scan",
+  "Coding runs that check their own work",
 ];
 /** Their titles: the chips' own words, since none of them has a demo and a chip of its own. */
 const SHOWCASE_TITLES = SHOWCASE_CHIPS;
-const FULL_IMAGES = ["/whats-new/4.5/phone-full.webp", "/whats-new/4.5/one-claude-sign-in-full.webp", "/whats-new/4.5/make-an-app-full.webp"];
+const FULL_IMAGES = WHATS_NEW_HIGHLIGHTS.map((item) => item.fullImage);
 
-/** A box running an update to 4.5.0, as every route the update screens ask answers it. */
+/** A box running an update to 4.6.0, as every route the update screens ask answers it. */
 async function mockRun(page: Page) {
   await installClawboxMocks(page, { initialSetup: SETUP, timeoutCapMs: 300_000, chatFacts: { onboardingArmed: false } });
   await page.route("**/setup-api/update/status", (route) => route.fulfill({ json: { phase: "running", currentStepIndex: 2, steps: RUN_STEPS } }));
   await page.route("**/setup-api/update/versions", (route) => route.fulfill({
     json: {
-      clawbox: { current: "4.4.2", target: "4.5.0", updateAvailable: true },
-      openclaw: { current: "2026.12.2", target: "2026.12.6", updateAvailable: true },
+      clawbox: { current: "4.5.1", target: "4.6.0", updateAvailable: true },
+      openclaw: { current: "2026.12.6", target: "2026.12.22", updateAvailable: true },
       edition: "openclaw",
       remote: { reachable: true },
     },
   }));
   await page.route("**/setup-api/update/whats-new", (route) => route.fulfill({
-    json: { version: "4.5.0", channel: "beta", source: "none", highlights: [], releaseUrl: "https://github.com/ID-Robots/clawbox/releases/tag/v4.5.0" },
+    json: { version: "4.6.0", channel: "beta", source: "none", highlights: [], releaseUrl: "https://github.com/ID-Robots/clawbox/releases/tag/v4.6.0" },
   }));
 }
 
@@ -253,10 +256,10 @@ test.describe("the update screen's What's new showcase", () => {
 
   test("shows one feature at a time, picked by a chip or ←/→, and turns by itself", async ({ page }) => {
     const showcase = await openUpdateWindow(page);
-    const region = page.getByRole("region", { name: "What's new in ClawBox 4.5.0" });
+    const region = page.getByRole("region", { name: "What's new in ClawBox 4.6.0" });
     await expect(region).toHaveAttribute("data-variant", "grid");
     await expect(showcase).toHaveAttribute("data-index", "0");
-    await expect(showcase.getByTestId("whats-new-showcase-count")).toHaveText(`01 / ${String(SHOWCASE_CHIPS.length).padStart(2, "0")} · New in 4.5`);
+    await expect(showcase.getByTestId("whats-new-showcase-count")).toHaveText(`01 / ${String(SHOWCASE_CHIPS.length).padStart(2, "0")} · New in 4.6`);
     await expect(showcase.getByRole("heading", { name: SHOWCASE_TITLES[0] })).toBeAttached();
     await expectStageImage(page, FULL_IMAGES[0]);
     await expect(showcase.getByRole("tab")).toHaveText(SHOWCASE_CHIPS);
