@@ -506,6 +506,26 @@ describe("the message box: what is said there starts over the route that was alw
     expect(told[2]).toHaveTextContent("Clawd · Opus 5.6 · Very high");
   });
 
+  it("keeps what the assistant or a person told a team, also where it begins as a member's message does", async () => {
+    const text = "[from reviewer run-abcd1234] The grid is off by one.";
+    const WORKER = {
+      ...LIVE, id: "run-work0001", task: "The grid of the planner", source: "agent", directory: `${SITE.directory}/.clawbox/worktrees/t1-1`, team: { id: TEAM.id, role: "worker", taskId: "t1" },
+      messages: [
+        { id: "msg-mate", at: NOW - 40_000, text, deliveredAt: NOW },
+        { id: "msg-crab", at: NOW - 30_000, text, deliveredAt: NOW, from: "assistant", model: "claude-opus-5-6", effort: "xhigh" },
+        { id: "msg-own", at: NOW - 20_000, text, deliveredAt: NOW, from: "person" },
+      ],
+    };
+    stubBox({ runs: [WORKER], teams: [{ ...TEAM, tasks: [{ ...TEAM.tasks[0], assigned_to: WORKER.id }], runs: [{ id: WORKER.id, role: "worker", taskId: "t1" }] }] });
+    render(<CodingAgentApp />);
+    await open();
+    expect(await talk().findByTestId("coding-talk-assistant")).toHaveTextContent(text);
+    expect(talk().getAllByTestId("coding-talk-you").slice(1).map((el) => el.querySelector("p")!.lastChild!.textContent)).toEqual([text]);
+    fireEvent.click(talk().getByTestId(`coding-talk-open-${TEAM.id}`));
+    const told = within(await screen.findByTestId("coding-tell-told")).getAllByRole("listitem");
+    expect(told.map((el) => Boolean(el.querySelector("img")))).toEqual([true, false]);
+  });
+
   it("draws a team of one agent as one job, with what its agent was told", async () => {
     // One task runs as an ordinary run: the team names it, the run says nothing of a team.
     const ONE = { ...LIVE, id: "run-only0001", task: "The grid of the planner", source: "agent", messages: [{ id: "msg-own", at: NOW - 40_000, text: "Weeks start on Monday", deliveredAt: NOW }] };

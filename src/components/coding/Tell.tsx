@@ -81,7 +81,7 @@ export default function Tell({ app, run, team }: { app: App; run?: Run; /** A te
   };
   const label = t(tells ? "codingAgent.app.tellIt" : older ? "codingAgent.app.talkEmpty" : "codingAgent.app.askChange");
   // What one member wrote to another was not said here (`turnsOf`).
-  const told = (to.messages ?? []).filter((m) => m.from !== "box" && !teammateOf(m.text)).slice(-5);
+  const told = (to.messages ?? []).filter((m) => m.from !== "box" && (m.from || !teammateOf(m.text))).slice(-5);
   return (
     <div className="co-tell" data-testid="coding-tell">
       <form onSubmit={(e) => { e.preventDefault(); void send(); }}>

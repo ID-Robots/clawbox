@@ -62,8 +62,8 @@ export function turnsOf(items: readonly Item[], said: readonly Said[], nameOf: (
     const team = item.kind === "team" ? item.team : undefined;
     for (const run of item.kind === "run" ? [item.run] : runs.filter((one) => teamOfRun(one, [item.team]))) {
       for (const m of run.messages ?? []) {
-        // Neither the box's own note nor what one member wrote to another was said by anybody here.
-        if (m.from === "box" || (team && teammateOf(m.text))) continue;
+        // Neither the box's own note nor what one member wrote to another (which names no sender) was said by anybody here.
+        if (m.from === "box" || (team && !m.from && teammateOf(m.text))) continue;
         known.add(m.id);
         const told = { key: m.id, at: m.at, text: m.text, to: nameOf(run, team), unread: m.deliveredAt === null };
         turns.push(m.from === "assistant" ? { ...told, who: "assistant", by: m } : { ...told, who: "you" });
