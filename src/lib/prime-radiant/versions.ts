@@ -159,7 +159,7 @@ function refKey(ref: string): string {
 }
 
 /** A page's path as `version_of` may write it: "./concepts/a.md" and "concepts/a" are one. */
-const pathKey = (path: string): string => path.trim().replace(/^(?:\.?\/)+/, "").replace(/\.md$/i, "");
+export const pathKey = (path: string): string => path.trim().replace(/^(?:\.?\/)+/, "").replace(/\.md$/i, "");
 
 /**
  * The groups of pages that are versions of one document, two pages or more

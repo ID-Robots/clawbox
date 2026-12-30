@@ -9,7 +9,8 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { parseSettleResponse, readSaid, SETTLE_PAIRS_MARKER, SETTLE_VERDICTS, settleContext, settleProof } from "@/lib/prime-radiant/auto-settle";
+import { parseSettleResponse, SETTLE_PAIRS_MARKER, SETTLE_VERDICTS, settleContext, settleProof } from "@/lib/prime-radiant/auto-settle";
+import { readSaid } from "@/lib/prime-radiant/said";
 import { contradictionKey, createHashEmbedder, JUDGE_BATCH_PAIRS } from "@/lib/prime-radiant/contradictions";
 import type { CostRates } from "@/lib/prime-radiant/cost-rates";
 import { FlashCallError, type FlashClient } from "@/lib/prime-radiant/flash-client";
@@ -411,10 +412,10 @@ describe("the proof", () => {
     return { ...page, parsed: { ...page.parsed, frontmatter: { ...page.parsed.frontmatter, claims: [sideClaim(0, side, x)] } } };
   };
   /** The proof for a pair of the set, on pages with these titles when they are given. */
-  const proofFor = (pair: Pick<SetPair, "a" | "b">, titles?: Pages) => {
+  const proofFor = (pair: Pick<SetPair, "a" | "b">, titles?: Pages, others: ReturnType<typeof vaultPage>[] = []) => {
     const pages = (["a", "b"] as const).map((side, i) => pageWith(side, titles?.[i] ?? pair[side].title ?? TWO_PAGES[i], pair[side]));
     const candidates = (["a", "b"] as const).map((side) => ({ text: pair[side].text, page: sidePath(0, side), claimId: sideClaim(0, side, pair[side]).id, evidence: [] }));
-    return settleProof({ kind: "contradiction", candidates, createdAt: "2026-05-01T00:00:00.000Z", evidence: [], resolution: null }, settleContext({ pages }, NOW));
+    return settleProof({ kind: "contradiction", candidates, createdAt: "2026-05-01T00:00:00.000Z", evidence: [], resolution: null }, settleContext({ pages: [...pages, ...others] }, NOW));
   };
   /** The proof for two texts, their own quotes unless given. */
   const proofOf = (a: string, b: string, titles: Pages, quotes: Pages = [a, b]) => proofFor({ a: { text: a, quote: quotes[0] }, b: { text: b, quote: quotes[1] } }, titles);
@@ -522,6 +523,15 @@ describe("the proof", () => {
     expect(files.flatMap((paths) => pairs.filter((p) => proofFor(from(p, paths))).map((p) => p.name))).toEqual([]);
     const revision = { version_of: "concepts/no-longer-there.md" };
     expect(pairs.filter((p) => proofFor(withSide(withSide(p, "a", { page: { ...p.a.page, ...revision } }), "b", { page: { ...p.b.page, ...revision } }))).map((p) => p.name)).toEqual([]);
+    // By a third page alone, which has the second file as a version of the first page or of a fourth.
+    const file = (path: string, source: string, extra = {}) => vaultPage(path, pageText({ title: path.slice(9, -3), sources: [source], ...extra }, "A made-up page.\n"));
+    const ties = [
+      [file("concepts/permit.md", "mail/permit.txt", { version_of: sidePath(0, "a") })],
+      [file("concepts/survey.md", "docs/survey.pdf"), file("concepts/permit.md", "mail/permit.txt", { version_of: "concepts/survey.md" })],
+    ];
+    const two = (p: SetPair) => from(p, ["docs/survey.pdf", "mail/permit.txt"]);
+    expect(pairs.filter((p) => !proofFor(two(p))).map((p) => p.name)).toEqual([]);
+    expect(ties.flatMap((others) => pairs.filter((p) => proofFor(two(p), undefined, others)).map((p) => p.name))).toEqual([]);
   });
 
   it("two versions that say the same are one document said twice, when the model agrees", () => {
