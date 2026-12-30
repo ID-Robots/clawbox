@@ -77,7 +77,7 @@ import { useDeskScreens } from "@/lib/use-desk-screens";
 import { DESKTOP_CHROME_APP_ID, onBoxScreen, openDesktopChrome, useDesktopChrome } from "@/lib/desktop-chrome-client";
 import { useMonitorLayoutSync } from "@/lib/use-monitor-layout";
 import MonitorIdentifyOverlay from "@/components/MonitorIdentifyOverlay";
-import { OWNER_ONLY_NOTICE, ownerOnlyAppIds } from "@/lib/non-owner-scope";
+import { INSTALLED_VAULT_APP_ID, OWNER_ONLY_NOTICE, ownerOnlyAppIds } from "@/lib/non-owner-scope";
 import { desktopNoticePolicy, isOrgMember, orgHiddenAppIds } from "@/lib/org-mode";
 import { customWallpaperId, customWallpaperIndex, wallpaperIdAfterDelete } from "@/lib/custom-wallpapers";
 import { isShowableCustomWallpaper, readWallpaperFile, useUndecodableImage } from "@/lib/wallpaper-image";
@@ -109,6 +109,7 @@ import BoxSwitcherIndicator from "@/components/BoxSwitcherIndicator";
 import TrialBanner from "@/components/TrialBanner";
 import { useBoxSwitcher, useLinkedBoxesFlag } from "@/lib/use-box-switcher";
 import {
+  keepWithheldIcons,
   layoutIcons,
   layoutsEqual,
   moveIcon,
@@ -1219,16 +1220,24 @@ function ChromeDesktopInner() {
     [desktopApps, harnessHiddenAppIds],
   );
   const [hiddenInstalledApps, setHiddenInstalledApps] = useState<string[]>([]);
+  // `icon_grid` as the box had it, for the icons this person is not shown.
+  const [loadedIconGrid, setLoadedIconGrid] = useState<IconLayout>({});
+  // The installed apps this person's desktop may show at all. An organisation
+  // box's are the owner's: none for a member of staff. The older installed
+  // Vault is the owner's everywhere.
+  const permittedInstalledApps = useMemo(
+    () => (orgMember ? [] : isOwner ? installedApps : installedApps.filter((id) => id !== INSTALLED_VAULT_APP_ID)),
+    [orgMember, isOwner, installedApps],
+  );
   // Store-installed apps that should actually be drawn. Computed ONCE here
   // because four different layout paths need the same answer — when they
   // diverge, a hidden app keeps its grid slot and leaves a gap.
   const visibleInstalledAppIds = useMemo(
     () =>
-      // An organisation box's installed apps are the owner's: none for a member of staff.
-      orgMember ? [] : installedApps.filter(
+      permittedInstalledApps.filter(
         (id) => !hiddenInstalledApps.includes(id) && isInstalledAppVisible(installedMeta[id], activeHarness),
       ),
-    [orgMember, installedApps, hiddenInstalledApps, installedMeta, activeHarness],
+    [permittedInstalledApps, hiddenInstalledApps, installedMeta, activeHarness],
   );
   const handleAddToDesktop = useCallback((appId: string) => {
     // The launcher hands over its own ids, which for an installed app carry
@@ -1400,6 +1409,7 @@ function ChromeDesktopInner() {
           // would otherwise put the empty slot straight back.
           for (const id of shedNeeded.current ?? []) delete grid[`desktop-${id}`];
           setIconPositions(grid);
+          setLoadedIconGrid(grid);
         }
         // Open windows are not a preference any more: they are the user's
         // own desktop state, restored by the effect below (TASK-1306). The
@@ -2129,7 +2139,6 @@ function ChromeDesktopInner() {
   }, [desktopApps, listWriteTick, savePreferences]);
   useEffect(() => { savePreferences({ hidden_installed: hiddenInstalledApps }); }, [hiddenInstalledApps, savePreferences]);
   useEffect(() => { savePreferences({ pinned_apps: pinnedOverrides }); }, [pinnedOverrides, savePreferences]);
-  useEffect(() => { savePreferences({ icon_grid: iconPositions }); }, [iconPositions, savePreferences]);
   useEffect(() => { savePreferences({ ui_mascot_hidden: mascotHidden ? 1 : 0 }); }, [mascotHidden, savePreferences]);
   // The dock width the desktop restores is the last one the chat had while it
   // was OPEN. ChatPopup leaves panel mode whenever it closes — the X, Escape, a
@@ -2408,9 +2417,9 @@ function ChromeDesktopInner() {
   const phoneHomeInstalledIds = useMemo(
     () => (!phonePortrait ? visibleInstalledAppIds : [
       ...visibleInstalledAppIds,
-      ...(orgMember ? [] : installedApps.filter((id) => !visibleInstalledAppIds.includes(id) && isInstalledAppVisible(installedMeta[id], activeHarness))),
+      ...permittedInstalledApps.filter((id) => !visibleInstalledAppIds.includes(id) && isInstalledAppVisible(installedMeta[id], activeHarness)),
     ]),
-    [phonePortrait, visibleInstalledAppIds, orgMember, installedApps, installedMeta, activeHarness],
+    [phonePortrait, visibleInstalledAppIds, permittedInstalledApps, installedMeta, activeHarness],
   );
   const phoneHomeBuiltinIds = useMemo(
     () => (!phonePortrait ? visibleDesktopApps : [
@@ -2457,6 +2466,21 @@ function ChromeDesktopInner() {
     // Only the order it was made from: an icon moved since keeps its new place.
     setIconPositions((prev) => (prev !== iconPositions || layoutsEqual(prev, storedIconLayout) ? prev : storedIconLayout));
   }, [storedIconLayout, iconPositions, allIconIds.length]);
+
+  // `icon_grid` is the box's, shared with the owner: another person's desktop
+  // saves the owner-only icons it does not draw back where they were. On an
+  // organisation box each person saves their own.
+  const savedIconGrid = useMemo(
+    () => (isOwner || orgMember ? iconPositions : keepWithheldIcons(
+      iconPositions,
+      loadedIconGrid,
+      [INSTALLED_VAULT_APP_ID, ...ownerOnlyAppIds(openclawShared).map((id) => `desktop-${id}`)],
+      iconGeometry,
+      iconCanonicalOrder,
+    )),
+    [isOwner, orgMember, iconPositions, loadedIconGrid, openclawShared, iconGeometry, iconCanonicalOrder],
+  );
+  useEffect(() => { savePreferences({ icon_grid: savedIconGrid }); }, [savedIconGrid, savePreferences]);
 
   // The "+" tile after the last icon (create an app): the owner's desktop
   // only — the Create planner composes a message for the owner's assistant.
@@ -3173,9 +3197,8 @@ function ChromeDesktopInner() {
   const getAllApps = useCallback((): AppDef[] => {
     const installedAppDefs: AppDef[] = [];
     // Installed apps reach the launcher, the shelf and openApp for every
-    // signed-in person, by the same rule as the icon grid — none on an
-    // organisation box for a member of staff, whose apps are three.
-    for (const appId of orgMember ? [] : installedApps) {
+    // signed-in person, by the same rule as the icon grid.
+    for (const appId of permittedInstalledApps) {
       const meta = installedMeta[appId];
       // Store-installed OpenClaw skills are unusable on Hermes (see
       // isInstalledAppVisible) — they must not reach the launcher, the shelf,
@@ -3214,7 +3237,7 @@ function ChromeDesktopInner() {
         defaultHeight: 760,
       },
     ];
-  }, [orgMember, installedApps, installedMeta, activeHarness, harnessHiddenAppIds]);
+  }, [permittedInstalledApps, installedMeta, activeHarness, harnessHiddenAppIds]);
   // The same list as one value per change of what it is built from: an
   // installed app's AppDef is built fresh by every call, and a window handed a
   // new one re-renders with its app (see DesktopWindow).
