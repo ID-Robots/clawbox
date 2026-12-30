@@ -12,6 +12,13 @@ const row = () => words.list().map(({ id }) => words.row(id)!).at(-1)!;
 const lit = () => { const { now, text } = row(); return now && text.slice(...now); };
 const ahead = () => row().text.slice(row().said);
 const after = (ms: number) => vi.advanceTimersByTime(ms);
+const texts = () => words.list().map(({ id }) => words.row(id)!.text);
+/** What happens at which moment, from now on. */
+const play = (steps: [number, () => void][]) => {
+  let at = 0;
+  for (const [when, step] of steps.sort(([a], [b]) => a - b)) { after(when - at); at = when; step(); }
+};
+const quiet = () => { level = 0; };
 
 beforeEach(() => { vi.useFakeTimers({ now: 1_000_000 }); level = 0; words = createLiveWords(); begin(); });
 afterEach(() => vi.useRealTimers());
@@ -188,12 +195,12 @@ describe("the end of a row", () => {
   it("does not take the meter that reads on for the voice", () => {
     begin(true);
     words.hear("One two ", 0);
-    words.hear("three", 750);
+    words.hear("three", 700);
     loud();
     level = 0.4;
     after(500);
     // As Chrome reads after a voice that stopped: a quarter of it is left every 100 ms.
-    for (const next of [0.1, 0.025, 0.006, 0]) { level = next; after(100); }
+    for (const next of [0.1, 0.04, 0.006, 0]) { level = next; after(100); expect(lit()).not.toBe("three"); }
     words.voice(false);
     after(1_200);
     expect(row()).toMatchObject({ text: "One two" });
@@ -222,7 +229,92 @@ describe("the end of a row", () => {
     after(400);
     words.voice(false);
     after(3_500);
-    expect(words.list().map(({ id }) => words.row(id)!.text)).toEqual(["One", "Fine."]);
+    expect(texts()).toEqual(["One", "Fine."]);
+  });
+
+  // Cut at 600 ms. The next answer's sound is `gap` later, its text `lead` after that sound or before it.
+  const cutOff: [string, number][][] = [[["One ", 0], ["two", 900], [".", 1_000]], [["One ", 0], ["two ", 1_000], ["three.", 2_000]]];
+  it.each(cutOff.flatMap((old) => [-250, 0, 100, 400].flatMap((lead) => [450, 550, 700, 900, 1_500].map((gap) => ({ next: old[1][1], lead, gap, old })))))(
+    "neither lights nor keeps what was not said: due at $next, heard again after $gap ms, its text $lead ms after that", ({ old, lead, gap }) => {
+      begin(true);
+      const said = new Set<string>();
+      words.subscribe(() => { for (const { id } of words.list()) said.add(words.row(id)!.text.slice(0, words.row(id)!.said)); });
+      for (const [piece, startMs] of old) words.hear(piece, startMs);
+      loud();
+      play([
+        [600, quiet], [1_000, () => words.voice(false)],
+        [600 + gap, loud], [600 + gap + lead, () => words.hear("Fine.", 600 + gap)],
+        [1_600 + gap, quiet], [2_000 + gap, () => words.voice(false)], [5_000 + gap, () => {}],
+      ]);
+      expect(texts()).toEqual(["One", "Fine."]);
+      expect([...said].join("|")).not.toMatch(/two|three/);
+    });
+
+  // As the real service sends them: every word 400 ms before its sound.
+  it.each([500, 600, 700, 800, 900, 1_200])("keeps the first words of the next answer, which came before the old text was overdue (after %i ms)", (gap) => {
+    begin(true);
+    play([
+      [0, () => words.hear("One ", 0)], [400, () => { loud(); words.hear("two ", 400); }], [800, () => words.hear("three", 800)],
+      [900, quiet], [1_300, () => words.voice(false)],
+      [500 + gap, () => words.hear(" Okay,", 500 + gap)], [700 + gap, () => words.hear(" stopping.", 700 + gap)], [900 + gap, loud],
+      [1_500 + gap, quiet], [1_900 + gap, () => words.voice(false)], [5_000 + gap, () => {}],
+    ]);
+    expect(texts()).toEqual(["One two", "Okay, stopping."]);
+  });
+
+  // The same sentence goes on: the voice is back when its text is due, give or take the clocks.
+  it.each([
+    ["before the pause", 0, 900], ["in the pause", 850, 900], ["after the sound", 1_100, 1_000], ["after a sound that is late", 1_150, 1_050], ["after a sound that is early", 1_000, 850],
+  ])("keeps a sentence with a pause in it in one row, its last words read %s", (_when, readAt, soundAt) => {
+    begin(true);
+    words.hear("One, ", 0);
+    words.hear("two ", 950);
+    loud();
+    play([
+      [500, quiet], [soundAt, loud], [readAt, () => words.hear("three.", 1_500)],
+      [1_500, () => expect(lit()).toBe("two")], [1_700, () => expect(lit()).toBe("three.")],
+      [1_750, quiet], [2_150, () => words.voice(false)], [3_500, () => {}],
+    ]);
+    expect(texts()).toEqual(["One, two three."]);
+  });
+
+  it("keeps the last words after a breath in the words before them", () => {
+    begin(true);
+    words.hear("One two ", 0);
+    words.hear("three.", 1_600);
+    loud();
+    after(500);
+    level = 0;
+    after(500);
+    loud();
+    after(300);
+    expect(lit()).toBeNull();
+    after(250);
+    expect(lit()).toBe("One two");
+    after(300);
+    expect(lit()).toBe("three.");
+    level = 0;
+    after(400);
+    words.voice(false);
+    after(1_500);
+    expect(texts()).toEqual(["One two three."]);
+  });
+
+  it("does not take a sound without words after an interruption for the old text", () => {
+    begin(true);
+    words.hear("One ", 0);
+    words.hear("two", 900);
+    loud();
+    after(600);
+    level = 0;
+    after(300);
+    level = 0.1;
+    after(100);
+    level = 0;
+    after(400);
+    words.voice(false);
+    after(1_500);
+    expect(texts()).toEqual(["One"]);
   });
 
   it("goes on with the same row after a breath, also where the text is ahead of the voice", () => {
@@ -243,7 +335,7 @@ describe("the end of a row", () => {
     after(400);
     words.voice(false);
     after(3_500);
-    expect(words.list().map(({ id }) => words.row(id)!.text)).toEqual(["One, two three."]);
+    expect(texts()).toEqual(["One, two three."]);
   });
 
   it("keeps the words where no sound can be measured", () => {
