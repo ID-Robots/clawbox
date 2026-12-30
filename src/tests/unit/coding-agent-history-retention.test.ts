@@ -238,6 +238,18 @@ describe("keep everything", () => {
   });
 });
 
+describe("the runs the app asks for (TASK-4111)", () => {
+  it("hold every one that is still being checked, however old, and the one a held checker looks at; the queue pushes none out", () => {
+    const pr = { phase: "waiting", startedAt: 1, number: 7, url: "https://github.com/acme/site/pull/7", branch: "b", base: "main", detail: null, checks: { passed: 0, failed: 0, pending: 1 } };
+    const acceptance = { state: "checking", minFiles: 3, given: true, checks: [{ id: "c1", text: "It works", evidence: "test", origin: "owner" }], results: [], rounds: 1, fixRounds: 0, drafts: 0, outside: [], checkerRunId: null, checkedAt: null, note: null, chain: null, checkout: null };
+    const queued = { status: "queued", completedAt: null, queued: { at: 1, start: { kind: "run", task: "x" } } };
+    // Newest first: two in the queue, the newest two that ended, and what is older than these.
+    const more: Record<number, Record<string, unknown>> = { 0: queued, 1: queued, 5: { acceptance }, 6: { pr }, 7: { status: "paused", reviewLoopOf: idOf(8) } };
+    fs.writeFileSync(runsFile(), JSON.stringify([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => runRecord(n, more[n]))));
+    expect(lib.listRuns(2).map((r) => r.id)).toEqual([0, 1, 2, 3, 5, 6, 7, 8].map(idOf));
+  });
+});
+
 /**
  * A run that gave up holds a session its card can resume, so the trim kept
  * every one of them and they filled the live list (TASK-4084). Where a leaving
@@ -310,6 +322,56 @@ describe("runs that gave up (TASK-4084)", () => {
     expect(history.olderRunIndex().map((e) => e.id)).toEqual(ids.slice(30, 36));
   });
 
+  it("stay listed while they wait on the assistant alone, so the owner is still asked when nothing comes (TASK-4088)", async () => {
+    writeConfig(everything);
+    const at = Date.now();
+    const fixRounds = { used: 1, max: 1, bySource: { checker: 1 }, stop: { source: "checker", rounds: 1, max: 1, openPoint: "c1", taskId: null, at } };
+    const ids = seedGaveUp(0, 34, (n) => (
+      n === 34 ? { capWake: { at, told: true }, fixRounds }
+        : n === 33 ? { asks: [{ text: "Which branch?", at, told: true }] }
+          // The owner has their card already: nothing waits on the assistant alone.
+          : n === 32 ? { capWake: { at, told: true, owner: true }, fixRounds }
+            // Its folder is gone: there is nothing left to help with.
+            : n === 31 ? { capWake: { at, told: true }, fixRounds, directory: path.join(base, "gone"), worktree: null }
+              : {}));
+    const made = await draft();
+    expect(listed()).toEqual([made.id, ...ids.slice(0, 30), ids[33], ids[34]]);
+    expect(history.olderRunIndex().map((e) => e.id)).toEqual(ids.slice(30, 33));
+  });
+
+  it.each(["everything", "standard"])("a completed one that waits on the assistant stays listed too: at its review loop's cap, or with a question (%s, TASK-4088)", async (mode) => {
+    if (mode === "everything") writeConfig(everything);
+    const at = Date.now();
+    const atLoopCap = {
+      review: { state: "needs_owner", round: 2, maxRounds: 2, prNumber: 7, base: "main", checks: [] },
+      fixRounds: { used: 2, max: 2, bySource: { review_loop: 2 }, stop: { source: "review_loop", rounds: 2, max: 2, openPoint: "the build is red", taskId: null, at } },
+      capWake: { at, told: true },
+    };
+    const ids = seedGaveUp(0, 34, (n) => ({
+      status: "completed", error: null,
+      ...(n === 34 ? atLoopCap : n === 33 ? { asks: [{ text: "Which branch?", at, told: true }] } : n === 32 ? { ...atLoopCap, capWake: { at, told: true, owner: true } } : {}),
+    }));
+    const made = await draft();
+    const now = listed();
+    expect(now[0]).toBe(made.id);
+    expect(now).toEqual(expect.arrayContaining([ids[33], ids[34]]));
+    expect(now).not.toContain(ids[32]);
+    expect(lib.getRun(ids[34])).toMatchObject({ capWake: { told: true }, review: { state: "needs_owner" } });
+  });
+
+  it("the assistant's help reaches a moved one that stopped at its cap: fresh fix rounds, as on the live list (TASK-4088)", async () => {
+    readyDevice();
+    writeConfig({ ...ready, ...everything, coding_agent_review_rounds: 2 });
+    const stop = { source: "checker", rounds: 2, max: 2, openPoint: "GET /health answers 200", at: 5 };
+    const ids = seedLive(0, 34, { status: "gave_up", resumable: true, fixRounds: { used: 2, max: 2, bySource: { checker: 2 }, stop } });
+    await draft();
+    expect(fs.existsSync(olderFile(ids[34]))).toBe(true);
+    const helped = await lib.helpCappedRun(ids[34], "Mount /health.");
+    expect(helped).toMatchObject({ id: ids[34], status: "running", fixRounds: { used: 1, max: 2, stop: null } });
+    expect(helped.helpRounds).toMatchObject([{ guidance: "Mount /health.", open: "GET /health answers 200." }]);
+    await lib.waitForRun(ids[34], 15_000);
+  });
+
   it("one that could not be written to the older history stays listed, with everything it has", async () => {
     writeConfig(everything);
     const ids = seedGaveUp(0, 31);
@@ -335,6 +397,31 @@ describe("runs that gave up (TASK-4084)", () => {
     expect(lib.listOlderRuns().runs.map((r) => r.id)).not.toContain(ids[34]);
     expect((await lib.waitForRun(ids[34], 15_000))?.status).toBe("completed");
     expect(fs.existsSync(path.join(evidenceOf(ids[34]), "shot.png"))).toBe(true);
+  });
+
+  it("accepting a moved one as it is ends it completed, back on the live list; one that cannot be accepted stays where it was (TASK-4087)", async () => {
+    writeConfig(everything);
+    const acceptance = {
+      minFiles: 3, given: true, checks: [{ id: "c1", text: "npm test passes", evidence: "test", origin: "owner" }], state: "failed",
+      results: [{ id: "c1", result: "fail", evidence: "1 failing", checkedAt: 5 }], rounds: 2, fixRounds: 1, drafts: 0, outside: [], checkerRunId: null, checkedAt: 5, note: null, chain: null, checkout: null,
+    };
+    const ids = seedGaveUp(0, 34, (n) => (n === 33 ? {} : { acceptance }));
+    await draft();
+    const [none, id] = [ids[33], ids[34]];
+    expect(fs.existsSync(olderFile(id))).toBe(true);
+    // It gave up on something else than its checks: nothing to accept.
+    expect(() => lib.acceptRun(none, "owner", null)).toThrow(expect.objectContaining({ code: "not_acceptable" }));
+    expect(fs.existsSync(olderFile(none))).toBe(true);
+    expect(listed()).not.toContain(none);
+
+    expect(lib.acceptRun(id, "owner", null)).toMatchObject({ id, status: "completed", acceptance: { state: "accepted", accepted: { by: "owner", reason: null } } });
+    expect(onDisk().find((r) => r.id === id)).toMatchObject({ status: "completed", acceptance: { state: "accepted", results: acceptance.results } });
+    expect(fs.existsSync(olderFile(id))).toBe(false);
+    expect(fs.readFileSync(path.join(copyOf(34), "work.txt"), "utf-8")).toBe("work 34");
+    expect(announce).not.toHaveBeenCalled();
+    // History like any finished run from here: moved again at the next run, as accepted.
+    await draft();
+    expect(lib.getRun(id)).toMatchObject({ status: "completed", acceptance: { state: "accepted", accepted: { by: "owner" } } });
   });
 
   it("a new run can still continue a moved one (resumeRunId), started or queued", async () => {

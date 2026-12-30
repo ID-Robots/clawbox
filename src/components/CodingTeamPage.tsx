@@ -20,18 +20,19 @@
  * sent slim (its log and its tasks' text), once.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useT } from "@/lib/i18n";
 import { isLive } from "@/lib/coding-agent-status";
 import { renderText } from "@/lib/chat-markdown";
 import { MAX_TEAM_CI_ROUNDS } from "@/lib/coding-ci-limits";
 import { FIX_CAP_REASON_KEYS, type FixCapStop } from "@/lib/coding-fix-rounds";
+import type { AssistantWake, HelpRound } from "@/lib/coding-help-rounds";
 import { taskProgress, teamGraph } from "@/lib/coding-agent-graph";
 import type { CodingProvider } from "@/lib/coding-provider";
 import type { ModelRole } from "@/lib/coding-role-models";
 import { Bar, Button, ButtonLink, Buttons, Dialog, Fold, Icon, Loading, Note, Pad, Row, Section, State, Status, Tag, type Tone } from "./kit";
-import { ModelName, TeamStatus, teamModelIds } from "./coding/parts";
-import { taskTitle } from "@/lib/task-title";
+import { ModelName, TeamStatus, teamModelIds, workName } from "./coding/parts";
+import { workTitle } from "@/lib/task-title";
 import "./coding/coding.css";
 import CodingAgentDiagram, { DiagramDetails, type DiagramRun } from "./CodingAgentDiagram";
 import CodingTaskDialog from "./CodingTaskDialog";
@@ -204,8 +205,13 @@ export interface TeamLogEntryView {
 export interface TeamView {
   id: string;
   goal: string;
+  /** What it is called, and one line about it, as a run's. */
+  title?: string;
+  subtitle?: string;
   projectId: string | null;
   directory: string;
+  /** Who asked for it. Absent from an older server. */
+  source?: "agent" | "owner";
   /** The project folder, on a team that works in a copy of its own (`directory`). */
   copyOf?: string;
   status: "queued" | "planning" | "working" | "reviewing" | "done" | "failed" | "stopped";
@@ -232,6 +238,9 @@ export interface TeamView {
   /** The cap on each task's fix rounds, frozen when the team was made (0 = off), and where it stopped the team for the owner (TASK-3448). Absent from an older server. */
   fixRoundCap?: number;
   fixCap?: FixCapStop | null;
+  /** Each time the assistant helped the team, oldest first, and whether it is asked now (TASK-4088). Absent on a team it never helped, and from an older server. */
+  helpRounds?: HelpRound[];
+  capWake?: AssistantWake | null;
   /** The pull request the goal asked for, once the orchestrator opened it (coding-team-board.ts TeamPr). Absent from an older server. */
   pr?: {
     number: number;
@@ -430,9 +439,11 @@ interface Props {
   refreshKey?: unknown;
   /** What a run is called, where the host knows it: the log names its speakers. */
   runName?: (id: string) => string | null;
+  /** The way to say something to whoever works in it, under its Stop. */
+  tell?: ReactNode;
 }
 
-export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, onChanged, refreshKey, runName }: Props) {
+export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, onChanged, refreshKey, runName, tell }: Props) {
   const { t, locale } = useT();
   const { team, gone, unread, again } = useTeamRead(teamId, known, refreshKey);
   const placed = useMemo(() => (team ? placedRuns(team) : []), [team]);
@@ -499,8 +510,8 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
   const progress = taskProgress(team);
   const done = team.tasks.filter((x) => x.status !== "retired" && x.status === "complete" && (!x.review || x.review.verdict === "accepted")).length;
   const pct = progress.total > 0 ? Math.round((done / progress.total) * 100) : 0;
-  const title = taskTitle(team.goal, GOAL_SHOWN);
-  const more = goalHasMore(team.goal);
+  const title = workName(t, team, GOAL_SHOWN);
+  const more = goalHasMore(team.goal) || title !== team.goal.trim();
   const meta = [
     t("codingAgent.team.startedAgo", { when: timeAgo(team.createdAt, t) }),
     team.agents?.total ? t("codingAgent.chatAgents", { n: team.agents.total }) : null,
@@ -538,6 +549,7 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
           {team.pr && <a className="k-link" href={team.pr.url} target="_blank" rel="noreferrer" data-testid="coding-team-pr-chip"><Tag>{t("codingAgent.viewPr", { n: team.pr.number })}</Tag></a>}
         </div>
         <h2 className="k-title co-clamp" data-testid="coding-team-goal">{title}</h2>
+        {team.subtitle && <p className="co-about" data-testid="coding-team-subtitle">{team.subtitle}</p>}
         <p className="k-small" data-testid="coding-team-meta">{meta.join(" · ")}{models.length > 0 && <> · <ModelName ids={models} testId="coding-team-model" /></>}</p>
         {more && <div className="co-refs"><Button small kind="quiet" icon="open_in_full" onClick={() => setGoalOpen(true)} testId="coding-team-goal-open">{t("codingAgent.team.showWholeGoal")}</Button></div>}
       </header>
@@ -571,6 +583,7 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
           <Buttons><Button icon={queued ? "close" : "stop_circle"} busy={busy} onClick={() => setAsking(true)} testId={queued ? "coding-team-cancel" : "coding-team-stop"}>{t(queued ? "codingAgent.team.cancel" : "codingAgent.team.stop")}</Button></Buttons>
         </div>
       )}
+      {active && tell}
 
       {/* What came of it, once something did: the review of the whole, then the pull request the goal asked for. */}
       {team.finalReview && (
@@ -602,7 +615,7 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
 
       {/* Every agent that worked here, in the state it is in; one of them pressed says what it is doing now. */}
       <Section title={t("codingAgent.app.whoDoesWhat")}>
-        <div className="co-chart"><CodingAgentDiagram source={{ kind: "team", team }} runOf={runOf} onOpenRun={onOpenRun} onChanged={onChanged} refreshKey={refreshKey ?? team.updatedAt} testId="coding-team-diagram" /></div>
+        <div className="co-chart"><CodingAgentDiagram source={{ kind: "team", team }} runOf={runOf} listed={runs} onOpenRun={onOpenRun} onChanged={onChanged} refreshKey={refreshKey ?? team.updatedAt} testId="coding-team-diagram" /></div>
       </Section>
 
       {/* The tasks in the chart's own order, a dependency's depth as an indent. "Waits for t2" is words, never arrows. */}
@@ -615,7 +628,7 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
               const reviewer = reviewerState(task);
               const look = TASK_LOOK[task.status] ?? TASK_LOOK.pending;
               // The model its worker runs on: the current attempt's.
-              const model = task.assigned_to ? runModelId(memberModelFields(team.runs?.find((r) => r.id === task.assigned_to), runOf(task.assigned_to))) : null;
+              const model = task.assigned_to ? runModelId(memberModelFields(team.runs?.find((r) => r.id === task.assigned_to), runOf(task.assigned_to))) : null, worker = task.assigned_to ? runOf(task.assigned_to) : undefined;
               const second = [
                 t("codingAgent.team.taskWorker", { state: workerState(task) }),
                 reviewer ? t("codingAgent.team.taskReviewer", { state: reviewer }) : null,
@@ -623,7 +636,7 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
                 task.hold ? t("codingAgent.team.held", { task: task.hold.dependency }) : null,
                 task.origin === "lead" ? t("codingAgent.team.addedByLead") : null,
               ].filter((x): x is string => Boolean(x)).join(" · ");
-              const name = task.task_description ? taskTitle(task.task_description, 120) : task.task_id;
+              const name = workTitle({ task: task.task_description }, 120) || task.task_id;
               return (
                 <li key={task.task_id} className="co-job" data-testid={`coding-team-task-${task.task_id}`} data-status={task.status} data-depth={depth} data-run={target ?? undefined} style={{ paddingLeft: Math.min(depth, 4) * 18 }}>
                   <div className="co-line">
@@ -633,7 +646,7 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
                         {target ? <button type="button" className="co-open" onClick={() => onOpenRun(target)} data-testid={`coding-team-task-open-${task.task_id}`}>{name}</button> : <span className="co-open">{name}</span>}
                         <span className="k-small k-mono">{task.task_id}</span>
                       </span>
-                      <span className="co-about"><span data-testid={`coding-team-task-state-${task.task_id}`}>{second}</span>{model && <> · <ModelName ids={[model]} testId={`coding-team-task-model-${task.task_id}`} /></>}</span>
+                      <span className="co-about"><span data-testid={`coding-team-task-state-${task.task_id}`}>{second}</span>{(model || worker?.effort) && <> · <ModelName ids={model ? [model] : []} run={worker} testId={`coding-team-task-model-${task.task_id}`} /></>}</span>
                       {task.review?.notes && task.review.verdict === "rejected" && <span className="co-about co-bad">{task.review.notes}</span>}
                       <TeamTaskAcceptance acceptance={task.acceptance} taskId={task.task_id} />
                     </div>

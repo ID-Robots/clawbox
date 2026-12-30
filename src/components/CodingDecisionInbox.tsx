@@ -8,6 +8,8 @@ import {
   MAX_DECISION_ANSWER_CHARS,
   cleanDecisionChoices,
   cleanDecisionParams,
+  decisionAbout,
+  decisionWordKeys,
   isApprovalSource,
   isDecisionReason,
   parseApprovalRow,
@@ -23,11 +25,12 @@ import {
 } from "@/lib/coding-decision-state";
 import { timeAgo } from "./clawkeep-ui";
 import { Button, Buttons, Fold, Icon, Note, Section, Tag } from "./kit";
+import { readWorkName, type WorkName } from "@/lib/task-title";
 
 /**
  * The decision inbox (src/lib/coding-decisions.ts) — everything a Coding
- * Agent run or team waits on a person for — on the Coding Agent app's
- * first page, and the desktop's top-right card for one entry (`CodingDecisionNotice`).
+ * Agent run or team waits on a person for — as the first group of a project's
+ * overview, and the desktop's top-right card for one entry (`CodingDecisionNotice`).
  *
  * WORDS. An entry the box wrote is worded here, in the owner's language, from
  * its `reason` and `params` (codingAgent.decisions.reason.<reason>, the
@@ -71,16 +74,17 @@ function worded(t: Translate, key: string, params: Record<string, string | numbe
 /** The slots a sentence may use: the entry's numbers and ids, and its run, team and task when it has them. */
 function slots(e: Wordable): Record<string, string | number> {
   // The entry's own values last: a run or a team the app knows by name is called by it, not by its id.
-  return { ...(e.runId ? { run: e.runId } : {}), ...(e.teamId ? { team: e.teamId } : {}), ...(e.taskId ? { task: e.taskId } : {}), ...e.params };
+  const all = { ...(e.runId ? { run: e.runId } : {}), ...(e.teamId ? { team: e.teamId } : {}), ...(e.taskId ? { task: e.taskId } : {}), ...e.params } as Record<string, string | number>;
+  return { what: all.team ?? all.run ?? "", ...all };
 }
 
 /** What a box-authored entry asks, in the owner's language. */
 export function decisionAskText(t: Translate, e: Wordable, english: string): string {
-  return isDecisionReason(e.reason) ? worded(t, `codingAgent.decisions.reason.${e.reason}`, slots(e), english) : english;
+  return isDecisionReason(e.reason) ? worded(t, `codingAgent.decisions.${decisionWordKeys(e).ask}`, slots(e), english) : english;
 }
 
 function unblocksText(t: Translate, e: DecisionEntry): string {
-  return worded(t, `codingAgent.decisions.unblocks.${e.reason}`, slots(e), e.unblocks);
+  return worded(t, `codingAgent.decisions.${decisionWordKeys(e).unblocks}`, slots(e), e.unblocks);
 }
 
 export function decisionChoiceLabel(t: Translate, choice: Pick<DecisionChoice, "id" | "label">): string {
@@ -120,6 +124,10 @@ export async function postDecisionAnswer(
     return { ok: false };
   }
 }
+
+/** What the route says each entry's run and team are called, by id; one with no word of its own has no title. */
+export const readDecisionNames = (raw: unknown): Record<string, WorkName | undefined> =>
+  Object.fromEntries(Object.entries(raw ?? {}).map(([id, name]) => [id, readWorkName(name)]));
 
 /** The route's list, read defensively: a damaged entry is dropped rather than drawn half. */
 export function readDecisionList(raw: unknown): DecisionEntry[] {
@@ -268,9 +276,11 @@ export interface CodingDecisionInboxProps {
   /** A row was answered — here, or elsewhere first (`already`): the caller re-reads. */
   onApprovalAnswered?: (row: ApprovalRow, result: { choice: ApprovalChoice; already: boolean }) => void;
   /** What a run, a team and a project are called, where the app still has them: a person is asked about a name, not an id. */
-  names?: { run?: (id: string) => string | null | undefined; team?: (id: string) => string | null | undefined; project?: (id: string) => string | null | undefined };
+  names?: { run?: (id: string) => string | null | undefined; team?: (id: string) => string | null | undefined; project?: (id: string) => string | null | undefined; /** The subtitle of the run or team an entry is about. */ about?: (id: string) => string | undefined };
   /** On a page of its own things: nothing is drawn while nothing waits and nothing was asked. */
   quiet?: boolean;
+  /** The open questions' heading, where the page has a name of its own for them. */
+  title?: ReactNode;
   /** What stands between the open questions and the ones already answered. */
   children?: ReactNode;
 }
@@ -293,7 +303,7 @@ interface ApprovalDone {
   left: boolean;
 }
 
-export default function CodingDecisionInbox({ decisions, readState = "ok", canAnswer = true, onRefused, onRetry, focusId = null, onAnswered, onOpenRun, onOpenTeam, onOpenProject, approvals, approvalsFailed, approvalsReadAt = 0, onApprovalAnswered, names, quiet, children }: CodingDecisionInboxProps) {
+export default function CodingDecisionInbox({ decisions, readState = "ok", canAnswer = true, onRefused, onRetry, focusId = null, onAnswered, onOpenRun, onOpenTeam, onOpenProject, approvals, approvalsFailed, approvalsReadAt = 0, onApprovalAnswered, names, quiet, title, children }: CodingDecisionInboxProps) {
   const { t } = useT();
   const [approvalBusy, setApprovalBusy] = useState<Record<string, ApprovalChoice>>({});
   const [approvalFailed, setApprovalFailed] = useState<Record<string, { error: string | null; code: string | null }>>({});
@@ -393,26 +403,32 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", canAn
     const run = entry.runId && names?.run?.(entry.runId), team = entry.teamId && names?.team?.(entry.teamId);
     return !run && !team ? entry : { ...entry, params: { ...entry.params, ...(run ? { run: t("codingAgent.app.quoted", { name: run }) } : {}), ...(team ? { team: t("codingAgent.app.quoted", { name: team }) } : {}) } };
   };
-  /** What it is about: the run's, the team's and the project's own pages. */
+  /** What it is about: the run's, the team's and the project's own pages, but for the one this stands on. */
   const refs = (entry: DecisionEntry) => {
     const go = [
-      entry.runId && { id: "run", icon: "smart_toy", to: () => onOpenRun?.(entry.runId!), says: names?.run?.(entry.runId) ? t("codingAgent.app.openTask") : t("codingAgent.decisions.openRun", { id: entry.runId }) },
-      entry.teamId && { id: "team", icon: "groups", to: () => onOpenTeam?.(entry.teamId!), says: names?.team?.(entry.teamId) ? t("codingAgent.app.openTeam") : t("codingAgent.decisions.openTeam", { id: entry.teamId }) },
-      entry.projectId && { id: "project", icon: "folder", to: () => onOpenProject?.(entry.projectId!), says: names?.project?.(entry.projectId) ?? t("codingAgent.decisions.openProject", { id: entry.projectId }) },
+      entry.runId && onOpenRun && { id: "run", icon: "smart_toy", to: () => onOpenRun(entry.runId!), says: names?.run?.(entry.runId) ? t("codingAgent.app.openTask") : t("codingAgent.decisions.openRun", { id: entry.runId }) },
+      entry.teamId && onOpenTeam && { id: "team", icon: "groups", to: () => onOpenTeam(entry.teamId!), says: names?.team?.(entry.teamId) ? t("codingAgent.app.openTeam") : t("codingAgent.decisions.openTeam", { id: entry.teamId }) },
+      entry.projectId && onOpenProject && { id: "project", icon: "folder", to: () => onOpenProject(entry.projectId!), says: names?.project?.(entry.projectId) ?? t("codingAgent.decisions.openProject", { id: entry.projectId }) },
     ].filter((x) => !!x);
     return go.length > 0 && <div className="co-refs">{go.map((x) => <Button key={x.id} kind="quiet" small icon={x.icon} onClick={x.to} testId={`coding-decision-open-${x.id}`}>{x.says}</Button>)}</div>;
   };
 
   /** What is asked: the box's sentence, or the run's own words marked as such. */
+  const about = (entry: DecisionEntry) => { const id = decisionAbout(entry)?.id, says = id && names?.about?.(id); return says && <span className="co-about co-gist" data-testid="coding-decision-about">{says}</span>; };
+  const asks = (entry: DecisionEntry) => {
+    const of = decisionAbout(entry), name = of && names?.[of.kind]?.(of.id);
+    return name ? t("codingAgent.app.taskAsks", { task: t("codingAgent.app.quoted", { name }) }) : of ? t("codingAgent.decisions.agentAsksRun", { run: of.id }) : t("codingAgent.decisions.agentAsks");
+  };
   const asked = (entry: DecisionEntry) => entry.askedBy === "agent" ? (
     <>
-      <strong>{entry.runId ? names?.run?.(entry.runId) ? t("codingAgent.app.taskAsks", { task: names.run(entry.runId)! }) : t("codingAgent.decisions.agentAsksRun", { run: entry.runId }) : t("codingAgent.decisions.agentAsks")}</strong>
+      <strong>{asks(entry)}</strong>
+      {about(entry)}
       <blockquote className="co-words" data-testid="coding-decision-agent-words">
         <span className="k-small">{t("codingAgent.decisions.agentWords")}</span>
         <span>{entry.ask}</span>
       </blockquote>
     </>
-  ) : <strong data-testid="coding-decision-ask">{decisionAskText(t, named(entry), entry.ask)}</strong>;
+  ) : <><strong data-testid="coding-decision-ask">{decisionAskText(t, named(entry), entry.ask)}</strong>{about(entry)}</>;
 
   const whoAnswered = (entry: DecisionEntry) => {
     const a = entry.answer;
@@ -425,7 +441,7 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", canAn
   const card = (entry: DecisionEntry, inside: ReactNode) => (
     <li
       key={entry.id} ref={entry.id === focusId ? focusRef : undefined} className="co-ask" data-testid="coding-decision-entry"
-      data-decision-id={entry.id} data-status={entry.status} data-focused={entry.id === focusId ? "true" : undefined}
+      data-decision-id={entry.id} data-item={[entry.teamId, entry.runId].filter(Boolean).join(" ") || undefined} data-status={entry.status} data-focused={entry.id === focusId ? "true" : undefined}
     >
       <Icon name={KIND_GLYPH[entry.kind]} />
       <div>{inside}</div>
@@ -441,6 +457,15 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", canAn
     return card(entry, (
       <>
         {asked(entry)}
+        {/* The assistant's help so far, and what is open: a model's words, quoted. */}
+        {(entry.tried?.length || entry.stillOpen) && (
+          <blockquote className="co-words" data-testid="coding-decision-help">
+            {!!entry.tried?.length && <span className="k-small">{t("codingAgent.decisions.assistantTried")}</span>}
+            {entry.tried?.map((said, n) => <span key={n}>{said}</span>)}
+            {entry.stillOpen && <span className="k-small">{t("codingAgent.decisions.stillOpen")}</span>}
+            {entry.stillOpen && <span>{entry.stillOpen}</span>}
+          </blockquote>
+        )}
         {entry.unblocks && <p className="k-help" data-testid="coding-decision-unblocks">{unblocksText(t, named(entry))}</p>}
         <p className="k-small">{t("codingAgent.decisions.askedAgo", { when: timeAgo(entry.createdAt, t) })}</p>
         {refs(entry)}
@@ -561,7 +586,7 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", canAn
   return (
     <div className="co-stack" data-testid="coding-decision-inbox">
       {(!quiet || something) && (
-        <Section title={t("codingAgent.decisions.openHeading")} testId="coding-decision-open">
+        <Section title={title ?? t("codingAgent.decisions.openHeading")} testId="coding-decision-open">
           {readState === "failed" && (
             <div className="co-in"><Note tone="bad" title={t("codingAgent.decisions.readFailed")} testId="coding-decision-read-failed" action={<Button small onClick={() => onRetry?.()} testId="coding-decision-retry">{t("codingAgent.decisions.retry")}</Button>} /></div>
           )}
@@ -596,6 +621,8 @@ export interface DecisionNoticeView {
   runId: string | null;
   teamId: string | null;
   projectId: string | null;
+  /** The run's or team's own title, where it has one. */
+  title?: string;
   askedBy: "box" | "agent";
   choices: DecisionChoice[];
   /** The box's own English line, for a reason this catalogue cannot word. */
@@ -614,6 +641,7 @@ export function readDecisionNotice(action: Record<string, unknown>): DecisionNot
     runId: ref(action.runId),
     teamId: ref(action.teamId),
     projectId: ref(action.projectId),
+    title: readWorkName(action).title,
     askedBy: action.askedBy === "agent" ? "agent" : "box",
     choices: cleanDecisionChoices(action.choices),
     message: typeof action.message === "string" ? action.message.slice(0, 600) : "",
@@ -658,9 +686,11 @@ export function CodingDecisionNotice({ notice, onAnswered, onOpen, onDismiss, ca
   const inFlight = useRef(false);
   const agent = notice.askedBy === "agent";
   const choices = agent || !canAnswer ? [] : notice.choices.filter((c) => c.id !== "reply");
+  // Called by its title, in quotes, where it has one; its id stays under the line.
+  const about = decisionAbout(notice), name = notice.title && t("codingAgent.app.quoted", { name: notice.title });
   const line = agent
-    ? (notice.runId ? t("codingAgent.decisions.noticeAgentRun", { run: notice.runId }) : t("codingAgent.decisions.noticeAgent"))
-    : decisionAskText(t, notice, notice.message);
+    ? (about ? t("codingAgent.decisions.noticeAgentRun", { run: name || about.id }) : t("codingAgent.decisions.noticeAgent"))
+    : decisionAskText(t, name ? { ...notice, params: { ...notice.params, [about?.kind ?? "run"]: name } } : notice, notice.message);
 
   const choose = async (choice: DecisionChoice) => {
     if (inFlight.current) return;
@@ -707,8 +737,8 @@ export function CodingDecisionNotice({ notice, onAnswered, onOpen, onDismiss, ca
         <div className="flex-1 min-w-0">
           <div className="text-sm font-semibold text-white">{t("codingAgent.decisions.noticeTitle")}</div>
           <div className="text-xs text-white/70 mt-0.5 break-words" data-testid="coding-decision-notice-line">{line}</div>
-          {(notice.runId || notice.teamId) && (
-            <div className="text-[11px] text-white/40 font-mono mt-0.5 truncate">{notice.runId ?? notice.teamId}</div>
+          {about && (
+            <div className="text-[11px] text-white/40 font-mono mt-0.5 truncate">{about?.id}</div>
           )}
         </div>
         <button

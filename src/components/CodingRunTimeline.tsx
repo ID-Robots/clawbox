@@ -115,6 +115,8 @@ const STEP_KEY: Record<ProgressLabelKey, string> = {
   acceptanceUnchecked: "codingAgent.stepAcceptanceUnchecked",
   acceptanceBelowSize: "codingAgent.stepAcceptanceBelowSize",
   acceptanceDraftRound: "codingAgent.stepAcceptanceDraftRound",
+  acceptedByOwner: "codingAgent.stepAcceptedByOwner",
+  acceptedByAssistant: "codingAgent.stepAcceptedByAssistant",
   finishStepsWaiting: "codingAgent.stepFinishStepsWaiting",
   finishStepsStarted: "codingAgent.stepFinishStepsStarted",
   finishStepPassed: "codingAgent.stepFinishStepPassed",

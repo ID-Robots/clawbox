@@ -30,10 +30,11 @@ const BACKGROUND_TASK_OPENING = /^\s*A background task (?:completed|failed)\b/i;
  * stored as `role: "user"`, that wakes the assistant to tell the owner how the
  * run went. The assistant's answer is the owner's to read; the turn itself is
  * an instruction, and the chat used to show it with its tag cut off
- * (TASK-3511). Matched on the tag that opens it AND the tool it names, so a
+ * (TASK-3511). So is the ask to help a team its cap stopped (`askAssistantAboutTeam`
+ * in `coding-team.ts`). Matched on the tag that opens it AND the tool it names, so a
  * person who types the tag alone is still shown.
  */
-const CODING_RUN_NOTICE = /^\s*\[Coding run run-[a-z0-9]+\] [^\n]*\bcoding_agent_status for run-[a-z0-9]+\b/;
+const CODING_RUN_NOTICE = /^\s*\[Coding (?:run run|team team)-[a-z0-9]+\] [^\n]*\b(?:coding_agent_status for run|coding_team_status for team)-[a-z0-9]+\b/;
 
 /**
  * True if this message is OpenClaw talking to itself rather than a person

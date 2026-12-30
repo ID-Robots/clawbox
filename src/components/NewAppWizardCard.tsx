@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { useT } from "@/lib/i18n";
-import { taskTitle } from "@/lib/task-title";
+import { workTitle } from "@/lib/task-title";
 import { mediaUrl } from "@/lib/chat-media";
 import { CHAT_ATTACHMENT_MAX_BYTES, createPreviewUrl, revokePreviews } from "@/lib/chat-attachments";
 import { imageToken, insertPictures, namedPictures, placePictures, settlePictures, toggleBullets } from "@/lib/plan-editor";
@@ -159,18 +159,6 @@ const COUNT_FROM = 0.9;
 const SELECT = "k-select overflow-hidden text-ellipsis whitespace-nowrap";
 
 /**
- * The first line of the last run's task, for the "Last run:" note.
- *
- * Cut with an ellipsis rather than in silence: the hard 120-character slice
- * ended "…and quote the", which reads as a rendering fault rather than as a
- * summary. Exported for its test.
- */
-export function lastRunSummary(task: string, max = 120): string {
-  const line = taskTitle(task, Number.MAX_SAFE_INTEGER);
-  return line.length > max ? `${line.slice(0, max).trimEnd()}…` : line;
-}
-
-/**
  * What the "Last run:" line says about a run.
  *
  * An automatic review pass has no task of its own — its `task` IS the
@@ -181,10 +169,10 @@ export function lastRunSummary(task: string, max = 120): string {
  * run-xyz". Same rule as theirs, from the same key.
  */
 export function lastRunLabel(
-  run: { task: string; reviewOf?: string | null },
+  run: { task: string; title?: string; reviewOf?: string | null },
   t: (key: string, params?: Record<string, string | number>) => string,
 ): string {
-  return run.reviewOf ? t("codingAgent.reviewPassTitle", { id: run.reviewOf }) : lastRunSummary(run.task);
+  return run.reviewOf ? t("codingAgent.reviewPassTitle", { id: run.reviewOf }) : workTitle(run, 120) || t("codingAgent.untitled");
 }
 
 /** One row of GET /setup-api/coding-agent/projects, as the planner reads it. */
@@ -193,7 +181,7 @@ interface ProjectRow {
   directory: string;
   kind: "folder" | "codeProject";
   name: string;
-  latestRun: { id: string; status: string; task: string; reviewOf?: string | null } | null;
+  latestRun: { id: string; status: string; task: string; title?: string; reviewOf?: string | null } | null;
 }
 
 function isProjectRow(value: unknown): value is ProjectRow {
@@ -216,7 +204,7 @@ type WizardMode = "new" | "existing";
  * generic "image.png"; it is stamped so a burst of pastes in one millisecond
  * cannot collide on disk (the chat composer's rule).
  */
-function stagedNames(files: File[]): string[] {
+export function stagedNames(files: File[]): string[] {
   const stamp = Date.now();
   return files.map((file, idx) => {
     const generic = !file.name || /^image\.(png|jpe?g|gif|webp)$/i.test(file.name);

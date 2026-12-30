@@ -17,6 +17,9 @@
  * numbers and ids only, for the app to word the entry in the owner's language.
  */
 
+import { HELP_ROUNDS_BEFORE_OWNER } from "./coding-help-rounds";
+import { redactCredentialShapes } from "./incident-sanitize";
+
 export const DECISION_KINDS = ["merge", "capped", "question", "approval"] as const;
 export type DecisionKind = (typeof DECISION_KINDS)[number];
 
@@ -64,8 +67,8 @@ export type KnownDecisionReason = (typeof DECISION_REASONS)[number];
 /** The single-run review endings a review loop decides (decideReviewRound) and settleReview records. */
 export type ReviewDecisionReason = "reviewClean" | "reviewRoundsOut" | "reviewStalled" | "reviewHeld" | "reviewUnvouched";
 
-/** What a person can answer. `leave` is everywhere and does nothing but close the entry. */
-export const DECISION_CHOICE_IDS = ["mergeNow", "anotherRound", "checkAgain", "tryAgain", "reply", "leave"] as const;
+/** What a person can answer. `leave` is everywhere and does nothing but close the entry; `assistant` hands a capped change back to the assistant (withHelp). */
+export const DECISION_CHOICE_IDS = ["mergeNow", "anotherRound", "checkAgain", "tryAgain", "assistant", "reply", "leave"] as const;
 export type DecisionChoiceId = (typeof DECISION_CHOICE_IDS)[number];
 
 /**
@@ -143,6 +146,10 @@ export interface DecisionEntry {
   answer: DecisionAnswer | null;
   outcome: DecisionOutcome | null;
   effect: DecisionEffect;
+  /** A capped change the assistant helped with (withHelp): what it told the run, the newest last. A model's words, shown as quoted. */
+  tried?: string[];
+  /** …and what is still open, in one sentence: a checker's words, shown as quoted. */
+  stillOpen?: string;
   /**
    * The SHA-256 (hex) of the secret its chat buttons carry
    * (coding-decision-notify.ts): a tap answers only with that secret. Absent
@@ -167,6 +174,8 @@ export interface OpenDecisionInput {
   choices: DecisionChoice[];
   freeText?: boolean;
   effect?: DecisionEffect;
+  tried?: string[];
+  stillOpen?: string;
 }
 
 export const DECISION_ID_RE = /^dec-[a-z0-9]{8}$/;
@@ -181,6 +190,9 @@ export const MAX_DECISION_LABEL_CHARS = 80;
 /** A typed answer: room for the frame the box puts around it inside a run message (MAX_RUN_MESSAGE_CHARS). */
 export const MAX_DECISION_ANSWER_CHARS = 3_500;
 const MAX_PARAMS = 12;
+/** What was tried and what is open, as a card quotes them. */
+const MAX_TRIED = 3;
+const MAX_TRIED_CHARS = 300;
 
 function isOneOf<T extends string>(list: readonly T[], v: unknown): v is T {
   return typeof v === "string" && (list as readonly string[]).includes(v);
@@ -200,6 +212,12 @@ export function isDecisionReason(v: unknown): v is string {
 function oneLine(v: unknown, max: number): string {
   if (typeof v !== "string") return "";
   return v.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+/** One line of a card's quote; what does not fit ends in an ellipsis, never mid-word as if it were all. */
+function quoted(v: unknown): string {
+  const line = oneLine(v, MAX_TRIED_CHARS + 1);
+  return line.length > MAX_TRIED_CHARS ? `${line.slice(0, MAX_TRIED_CHARS - 1).trimEnd()}…` : line;
 }
 
 /** A run's words keep their line breaks; nothing else that is not plain text. */
@@ -261,6 +279,8 @@ export function normalizeOpenDecision(input: OpenDecisionInput): Omit<DecisionEn
   const choices = cleanDecisionChoices(input.choices);
   if (!ask || choices.length === 0) return null;
   const freeText = input.freeText === true;
+  const tried = Array.isArray(input.tried) ? input.tried.map(quoted).filter(Boolean).slice(-MAX_TRIED) : [];
+  const stillOpen = quoted(input.stillOpen);
   return {
     key,
     kind: input.kind,
@@ -281,6 +301,8 @@ export function normalizeOpenDecision(input: OpenDecisionInput): Omit<DecisionEn
     answer: null,
     outcome: null,
     effect: isDecisionEffect(input.effect) ? input.effect : "none",
+    ...(tried.length ? { tried } : {}),
+    ...(stillOpen ? { stillOpen } : {}),
   };
 }
 
@@ -635,6 +657,54 @@ export function fixRoundsOutDecision(f: { runId: string; projectId: string | nul
   };
 }
 
+/** What a capped change's card says of the assistant's help (withHelp). */
+export interface CappedHelpFacts {
+  /** The help rounds that did not clear it, since the owner was last told. */
+  rounds: readonly { guidance: string }[];
+  stillOpen: string;
+  /** The assistant handed it over: only the owner can decide. */
+  handedOver?: boolean;
+  /** The run said itself that there is nothing to fix, or that a check cannot be met. */
+  nothingToFix?: boolean;
+}
+
+/**
+ * A capped change's card with the assistant's help on it (TASK-4088): how
+ * often it helped, what it said and what is open. An alert, not a hold: the
+ * assistant is still asked. Where the run said itself that another round
+ * cannot help, that is not what the card recommends: the assistant is.
+ */
+export function withHelp(input: OpenDecisionInput, f: CappedHelpFacts): OpenDecisionInput {
+  const subject = input.teamId ? `coding team ${input.teamId}` : `run ${input.runId}`;
+  const help = f.rounds.length;
+  const told: { params: DecisionParams; ask: string } | null = f.handedOver
+    ? { params: { handed: 1 }, ask: `Your assistant asks you to decide about ${subject}: its checks still fail, and only you can say what to do.` }
+    : help >= HELP_ROUNDS_BEFORE_OWNER
+      ? { params: { help }, ask: `Your assistant helped ${subject} ${plural(help, "time", "times")} and it is still not cleared. It keeps trying; this is only so you know.` }
+      : null;
+  return {
+    ...input,
+    ...(told ? { ask: told.ask } : {}),
+    params: { ...input.params, ...told?.params, ...(f.nothingToFix ? { nothingToFix: 1 } : {}) },
+    ...(f.nothingToFix
+      ? {
+        unblocks: "The run itself says there is nothing to fix or that a check cannot be met, so another try would not help.",
+        choices: [{ id: "assistant" as const, label: "Leave it to the assistant", recommended: true }, ...input.choices.map(({ id, label }) => ({ id, label }))],
+      }
+      : {}),
+    tried: f.rounds.map((r) => r.guidance),
+    stillOpen: redactCredentialShapes(f.stillOpen),
+  };
+}
+
+/** The catalogue keys (under `codingAgent.decisions.`) of an entry's two sentences, by what withHelp put on it. */
+export function decisionWordKeys(e: Pick<DecisionEntry, "reason" | "params">): { ask: string; unblocks: string } {
+  return {
+    ask: `reason.${e.params.handed ? "assistantHandedOver" : e.params.help ? "assistantHelped" : e.reason}`,
+    unblocks: `unblocks.${e.params.nothingToFix ? "nothingToFix" : e.reason}`,
+  };
+}
+
 /** A question or blocker a single run sent the assistant (coding-run-report.ts). `text` is the run's own. */
 export function runQuestionDecision(f: { runId: string; projectId: string | null; text: string }): OpenDecisionInput {
   return {
@@ -658,6 +728,11 @@ export function runQuestionDecision(f: { runId: string; projectId: string | null
 // Opened when a team settles (coding-team.ts), one per waiting point, and
 // answered there too (effect "team"). A team waits on one thing at a time: its
 // pull request, its rejected tasks, or work that did not land.
+
+/** What an entry is about: its team, also where it carries one of the team's runs (their work is the team's, and they have no title of their own), else its run. */
+export function decisionAbout(entry: Pick<DecisionEntry, "runId" | "teamId">): { kind: "run" | "team"; id: string } | null {
+  return entry.teamId ? { kind: "team", id: entry.teamId } : entry.runId ? { kind: "run", id: entry.runId } : null;
+}
 
 export type TeamDecisionWait = "pr" | "tasks" | "unlanded" | "fixcap";
 

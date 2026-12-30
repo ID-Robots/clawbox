@@ -107,6 +107,21 @@ describe("registration", () => {
 });
 
 describe("coding_team_run", () => {
+  it("hands on the title and subtitle and shows them back beside the goal (TASK-4089)", async () => {
+    const NAMED = { title: "People can order online", subtitle: "Until now they had to call" };
+    apiPost.mockResolvedValue({ started: true, team: { ...TEAM, ...NAMED } });
+    const out = await harness().call("coding_team_run", { goal: "TASK-12: shop", directory: "invoice", ...NAMED });
+    expect(apiPost).toHaveBeenLastCalledWith("/setup-api/coding-agent/team", { goal: "TASK-12: shop", directory: "invoice", ...NAMED }, expect.anything());
+    expect(out.isError ? null : out.result.structuredContent).toMatchObject({ title: NAMED.title });
+    apiGet.mockResolvedValue({ team: { ...TEAM, ...NAMED } });
+    expect(await ok("coding_team_status", { team_id: TEAM.id })).toContain('Title: "People can order online" ("Until now they had to call")');
+    const shape = harness().get("coding_team_run").shape as Record<string, { description?: string }>;
+    expect(shape.title.description).toMatch(/no card, repo, branch or commit ids/);
+    // Cut, never refused, whatever its length: the start is the work.
+    const read = (harness().get("coding_team_run").shape as Record<string, { parse: (value: unknown) => unknown }>);
+    expect([read.title.parse("x".repeat(5_000)), read.subtitle.parse("y".repeat(5_000)), read.title.parse("")]).toEqual(["x".repeat(200), "y".repeat(300), ""]);
+  });
+
   it("posts the goal and the folder, and tells the assistant to stop and check later", async () => {
     apiPost.mockResolvedValue({ started: true, team: { ...TEAM, status: "planning", tasks: [] } });
     const text = await ok("coding_team_run", { goal: "Build the invoice app", directory: "invoice" });
@@ -173,6 +188,24 @@ describe("coding_team_status", () => {
     expect(text).not.toContain("The owner stopped this team");
     apiGet.mockResolvedValueOnce({ teams: [capped] });
     expect(JSON.parse(await ok("coding_team_status", { log: 0 }))[0].stopped_by).toMatch(/^the fix-round cap/);
+  });
+
+  it("asks the assistant to help a team its cap stopped, and returns its help rounds (TASK-4088)", async () => {
+    const capped = {
+      ...TEAM,
+      status: "stopped",
+      fixCap: { source: "team_review", rounds: 1, max: 1, openPoint: "No <title>.", taskId: "t1", at: 1 },
+      capWake: { at: 1, told: true },
+      helpRounds: [{ at: Date.UTC(2026, 11, 28, 9, 0), open: "t1: No <title>.", guidance: "Put it in the head.", outcome: "open" }],
+    };
+    apiGet.mockResolvedValueOnce({ team: capped });
+    const text = await ok("coding_team_status", { team_id: TEAM.id, log: 0, wait_seconds: 0 });
+    expect(text).toContain("[fix rounds — needs_your_help]");
+    expect(text).toContain("- 2026-12-28T09:00:00.000Z: open: t1: No <title>. Guidance: Put it in the head. Ended: still open.");
+    expect(text).toContain(`(coding_agent_resume takes team_id "${TEAM.id}".)`);
+    expect(text).not.toContain("tell the user it needs them");
+    apiGet.mockResolvedValueOnce({ teams: [capped] });
+    expect(JSON.parse(await ok("coding_team_status", { log: 0 }))[0].stopped_by).toContain("coding_agent_resume");
   });
 
   it("lists recent teams without an id, and says so when there are none", async () => {

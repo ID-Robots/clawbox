@@ -183,6 +183,13 @@ describe("the text", () => {
     }
   });
 
+  it("carries the run's own title, in quotes beside the id, and nothing of the brief where it has none (TASK-4089)", () => {
+    for (const status of ["completed", "failed", "stopped"] as const) {
+      expect(buildAnnouncement(run({ status, title: 'Login "remembers" you' }))).toContain(`"Login 'remembers' you" (run-k3x9q2ab)`);
+      expect(buildAnnouncement(run({ status }))).not.toContain('" (run-');
+    }
+  });
+
   it("mentions denied actions so a quietly incomplete run is not read as a clean one", () => {
     expect(buildAnnouncement(run({ permissionDenials: 3 }))).toMatch(/3 actions were not allowed/);
     expect(buildAnnouncement(run({ permissionDenials: 1 }))).toMatch(/1 action was not allowed/);
@@ -281,6 +288,17 @@ describe("the phone leg (TASK-3704)", () => {
 });
 
 describe("the desktop leg", () => {
+  it("hands the card the short title of the run, and of the team, where there is one (TASK-4089)", async () => {
+    await announceCodingAgent(run({ title: "Login remembers you" }));
+    expect(ringEntry().title).toBe("Login remembers you");
+    kvSet.mockClear();
+    await announceCodingTeam(board({ status: "done", title: "The shop opens" }));
+    expect(ringEntry().title).toBe("The shop opens");
+    kvSet.mockClear();
+    await announceCodingAgent(run());
+    expect(ringEntry()).not.toHaveProperty("title");
+  });
+
   it("raises a card the owner can act on, not a toast that slides away", async () => {
     await announceCodingAgent(run());
     const payload = ringEntry();

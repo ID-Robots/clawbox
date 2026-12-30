@@ -341,6 +341,32 @@ export function liveTurnKeys(): Array<{ sessionKey: string; startedAt: number; t
   return out.sort((a, b) => b.startedAt - a.startedAt);
 }
 
+/** Every conversation with a turn that was stopped and is still kept (ENDED_TURN_RETENTION_MS): a tool call of it can still be on its way. */
+export function stoppedTurnKeys(): string[] {
+  return [...registry()].filter(([, turns]) => turns.some((turn) => turn.controller.signal.aborted)).map(([sessionKey]) => sessionKey);
+}
+
+/**
+ * The conversations whose turn has a call to a tool named like `tool` out right
+ * now: Hermes said it begins (a `tool` frame) and has not said it ended. A turn
+ * that was stopped meanwhile counts as long as it is kept, as in
+ * {@link stoppedTurnKeys}.
+ */
+export function turnsCalling(tool: RegExp): string[] {
+  const calling = (turn: LiveTurnState) => {
+    if (turn.ended && !turn.controller.signal.aborted) return false;
+    const out = new Set<unknown>();
+    for (const frame of turn.frames) {
+      if (frame.event !== "tool") continue;
+      const { phase, id, name } = (frame.data ?? {}) as { phase?: unknown; id?: unknown; name?: unknown };
+      if (phase === "result") out.delete(id);
+      else if (tool.test(String(name))) out.add(id);
+    }
+    return out.size > 0;
+  };
+  return [...registry()].filter(([, turns]) => turns.some(calling)).map(([sessionKey]) => sessionKey);
+}
+
 /**
  * What the newest running turn under `sessionKey` is doing: its latest
  * `status` or `tool` frame, or null when it has said neither (or nothing is

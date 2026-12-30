@@ -18,12 +18,14 @@
  * WORDS. An entry the AGENT asked carries the run's words in `ask`; the notice
  * never repeats them. Its `message` is a fixed sentence naming the run, and the
  * words are read in the inbox, where they are shown as the run's. The same
- * holds in chat: no model words, and no buttons either.
+ * holds in chat: no model words, and no buttons either. The one exception is
+ * the run's or team's own short title (TASK-4089), in quotes beside its id.
  */
 import crypto from "crypto";
-import type { DecisionEntry } from "@/lib/coding-decision-state";
+import { decisionAbout, type DecisionEntry } from "@/lib/coding-decision-state";
 import { pushPendingAction } from "@/lib/pending-actions";
 import { logSafe } from "@/lib/log-safe";
+import { namedId, namedRun } from "@/lib/task-title";
 import type { TelegramCallbackButton } from "@/lib/telegram-owner-send";
 
 export const DECISION_NOTICE_TYPE = "coding_decision";
@@ -34,7 +36,8 @@ export function decisionNoticeId(id: string): string {
 
 /** What the entry is for, as the box names it: `run <id>`, `team <id>`, or neither. */
 export function decisionSubject(entry: Pick<DecisionEntry, "runId" | "teamId">): string {
-  return entry.runId ? `run ${entry.runId}` : entry.teamId ? `team ${entry.teamId}` : "a coding run";
+  const about = decisionAbout(entry);
+  return about ? `${about.kind} ${about.id}` : "a coding run";
 }
 
 /** The notice's one line, in the box's own words. */
@@ -49,7 +52,27 @@ export function decisionNoticeMessage(entry: DecisionEntry, phase: "opened" | "c
   return entry.ask;
 }
 
-function notice(entry: DecisionEntry, phase: "opened" | "closed"): Record<string, unknown> {
+/** The title of the run or team an entry is about, where it has one. */
+async function titleOf(entry: Pick<DecisionEntry, "runId" | "teamId">): Promise<string | undefined> {
+  try {
+    // Lazy: the run engine imports the store, which imports this module.
+    if (entry.teamId) return (await import("@/lib/coding-team-board")).loadBoard(entry.teamId)?.title;
+    if (!entry.runId) return undefined;
+    const { getRun } = await import("@/lib/coding-agent"), run = getRun(entry.runId);
+    return run ? namedRun(run, getRun).title ?? undefined : undefined;
+  } catch {
+    // The id alone names it.
+  }
+  return undefined;
+}
+
+/** A sentence of the box's with that title beside the id it names. */
+function withTitle(text: string, entry: Pick<DecisionEntry, "runId" | "teamId">, title: string | undefined): string {
+  const id = decisionAbout(entry)?.id;
+  return id && title ? text.replace(id, () => namedId(id, title)) : text;
+}
+
+function notice(entry: DecisionEntry, phase: "opened" | "closed", title: string | undefined): Record<string, unknown> {
   return {
     type: DECISION_NOTICE_TYPE,
     phase,
@@ -62,14 +85,15 @@ function notice(entry: DecisionEntry, phase: "opened" | "closed"): Record<string
     projectId: entry.projectId,
     askedBy: entry.askedBy,
     choices: entry.choices,
-    message: decisionNoticeMessage(entry, phase),
+    ...(title ? { title } : {}),
+    message: withTitle(decisionNoticeMessage(entry, phase), entry, title),
     ...(phase === "closed" ? { closedReason: entry.closedReason } : {}),
   };
 }
 
 async function post(entry: DecisionEntry, phase: "opened" | "closed"): Promise<void> {
   try {
-    await pushPendingAction(notice(entry, phase), decisionNoticeId(entry.id));
+    await pushPendingAction(notice(entry, phase, await titleOf(entry)), decisionNoticeId(entry.id));
   } catch (err) {
     console.error("[coding-decisions] could not post the %s notice for %s:", phase, logSafe(entry.id), err instanceof Error ? err.message : err);
   }
@@ -169,10 +193,11 @@ export interface DecisionChatMessage {
  * `reply` gets no button (a tap cannot carry words); the text then says where
  * a typed answer goes.
  */
-export function decisionChatMessage(entry: DecisionEntry, tapSecret: string | null): DecisionChatMessage {
+export function decisionChatMessage(asked: DecisionEntry, tapSecret: string | null, title?: string): DecisionChatMessage {
+  const entry = { ...asked, ask: withTitle(asked.ask, asked, title) };
   const where = "Answer in the Coding Agent app, or tell your assistant what you choose.";
   if (entry.askedBy === "agent") {
-    const text = `${decisionNoticeMessage(entry, "opened")} You can also tell your assistant your answer.`;
+    const text = `${withTitle(decisionNoticeMessage(entry, "opened"), entry, title)} You can also tell your assistant your answer.`;
     return { text, buttons: [], fallbackText: text };
   }
   const buttons: TelegramCallbackButton[] = [];
@@ -205,7 +230,7 @@ async function telegramLeg(entry: DecisionEntry, tapSecret: string | null): Prom
     return;
   }
   const { notifyOwnerTelegram } = await import("@/lib/owner-telegram");
-  const message = decisionChatMessage(entry, tapSecret);
+  const message = decisionChatMessage(entry, tapSecret, await titleOf(entry));
   await notifyOwnerTelegram(
     message.text,
     "coding-decisions",

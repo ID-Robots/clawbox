@@ -10,12 +10,13 @@ export function Refused({ s, place }: { s: SettingsState; place: Place }) {
 }
 
 /** The fold those controls are in. It opens again for a refusal: it can have been shut while the save was still on its way. */
-export function useRefusedFold(s: SettingsState, place: Place) {
-  const [open, setOpen] = useState(false);
+export function useRefusedFold(s: SettingsState, place: Place | readonly Place[], start = false) {
+  const mine = s.refused !== null && ([] as readonly Place[]).concat(place).includes(s.refused.place);
+  const [open, setOpen] = useState(start || mine);
   const [seen, setSeen] = useState(s.refused);
   if (seen !== s.refused) {
     setSeen(s.refused);
-    if (s.refused?.place === place) setOpen(true);
+    if (mine) setOpen(true);
   }
   return { open, onToggle: setOpen };
 }

@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ChatConnectingState, ChatReadingState, ChatStatusLine, ChatEmptyState, ChatErrorStrip } from "@/components/ChatStates";
+import { ChatConnectingState, ChatReadingState, ChatStatusLine, ChatErrorStrip } from "@/components/ChatStates";
 import { ChatMessageRow, NO_AUDIO_NOTES } from "@/components/ChatMessageRow";
 import { ApprovalPrompt } from "@/lib/chat-approvals";
 import { renderText } from "@/lib/chat-markdown";
@@ -15,18 +15,6 @@ const row = (msg: Parameters<typeof ChatMessageRow>[0]["msg"]) => render(
 
 beforeEach(() => { window.localStorage.clear(); });
 afterEach(cleanup);
-
-describe("an empty chat", () => {
-  it("hands an idea over unsent, and offers a user who is not the owner only what they can do", () => {
-    const onSuggest = vi.fn();
-    const { rerender } = render(<ChatEmptyState hermes={false} owner onSuggest={onSuggest} />);
-    expect(screen.getAllByTestId("chat-suggestion")).toHaveLength(4);
-    fireEvent.click(screen.getAllByTestId("chat-suggestion")[0]);
-    expect(onSuggest).toHaveBeenCalledWith("What can you do on this box?");
-    rerender(<ChatEmptyState hermes={false} owner={false} onSuggest={onSuggest} />);
-    expect(screen.getAllByTestId("chat-suggestion")).toHaveLength(1);
-  });
-});
 
 describe("the status line", () => {
   const line = (props: Partial<Parameters<typeof ChatStatusLine>[0]> = {}) => render(<ChatStatusLine testId="line" {...props}>Ebbing…</ChatStatusLine>);

@@ -122,7 +122,7 @@ describe("a member of staff on an organisation box", () => {
   it("sees Look and language and their password, and none of the owner's sections", async () => {
     await mount();
     await waitFor(() => expect(hasRow("Your password")).toBe(true));
-    for (const label of ["Home", "auto_awesomeAI", "Health", "Internet", "Updates", "Chat apps", "From anywhere", "Help and about", "People", "Restart and reset", "Advanced"]) {
+    for (const label of ["Home", "auto_awesomeAI", "Health", "Internet", "Updates", "Chat apps", "Connections", "From anywhere", "Help and about", "People", "Restart and reset", "Advanced"]) {
       expect(hasRow(label), label).toBe(false);
     }
   });
@@ -207,13 +207,14 @@ describe("a user on a home box", () => {
     expect(screen.queryByTestId("settings-about-open-update")).toBeNull();
   });
 
-  it("has their password, every app page, and neither Updates nor People", async () => {
+  it("has their password, every app page, and neither Updates, People nor the owner's Connections", async () => {
     me = IVAN;
     await mount();
     await waitFor(() => expect(hasRow("Your password")).toBe(true));
     expect(hasRow("auto_awesomeAI")).toBe(true);
     expect(hasRow("Updates")).toBe(false);
     expect(hasRow("People")).toBe(false);
+    expect(hasRow("Connections")).toBe(false);
   });
 });
 
@@ -226,7 +227,7 @@ describe("the owner", () => {
       const view = render(<SettingsApp ui={ui} />);
       await waitFor(() => expect(calls).toContain("GET /setup-api/users/me"));
       await waitFor(() => expect(hasRow("Updates")).toBe(true));
-      for (const label of ["Home", "auto_awesomeAI", "Health", "Internet", "People"]) expect(hasRow(label), `${label} (${orgMode})`).toBe(true);
+      for (const label of ["Home", "auto_awesomeAI", "Health", "Internet", "People", "Connections"]) expect(hasRow(label), `${label} (${orgMode})`).toBe(true);
       view.unmount();
     }
   });

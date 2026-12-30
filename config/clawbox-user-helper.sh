@@ -275,10 +275,12 @@ do_shell() {
   lang="${LANG:-}"
   short_token_ok "$lang" '^[A-Za-z0-9._@-]+$' || lang="C.UTF-8"
   cd -- "$home" 2>/dev/null || cd /
+  # PROMPT_COMMAND: as scripts/terminal-sessions.mjs gives it to the owner's shell.
   exec "$RUNUSER" -u "$user" -- /usr/bin/env -i \
     HOME="$home" USER="$user" LOGNAME="$user" SHELL="$login_shell" \
     TERM="$term" COLORTERM=truecolor LANG="$lang" \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    PROMPT_COMMAND="printf '\\033]133;A\\007'" \
     "$login_shell" -l
 }
 

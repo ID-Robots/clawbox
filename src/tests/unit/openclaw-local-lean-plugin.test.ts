@@ -366,9 +366,67 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
     expect(await handlers.before_tool_call({ toolName: "tool_call", params: { id: "clawbox__call_end", args: { conversation: "agent:main:main" } } }, asker))
       .toEqual({ params: { id: "clawbox__call_end", conversation, args: { conversation } } });
     expect(await handlers.before_tool_call({ toolName: "clawbox__call_end", params: { conversation: "agent:main:main" } }, {})).toEqual({ params: { conversation: "" } });
-    // The ring is the owner's alone: its tools are told who asks as well.
-    for (const toolName of ["clawbox__call_ring", "clawbox__call_state"]) {
+    // `id` names the tool called for the core's own dispatcher alone: with another server's tool it is only that tool's argument.
+    for (const toolName of ["other__lookup", "other__dispatch_action"]) {
+      expect(await handlers.before_tool_call({ toolName, params: { id: "clawbox__ui_open_app" } }, asker), toolName).toBeUndefined();
+    }
+    // The ring and a connected account (TASK-4097) are the owner's alone: their tools are told who asks as well.
+    // So are those that reach a desktop: the asker's own one moves, whoever else is talking (TASK-4107).
+    for (const toolName of ["clawbox__ui_open_app", "clawbox__ui_desktop_state", "clawbox__ui_desktop_arrange", "clawbox__clawdle_open", "clawbox__prime_radiant_window", "clawbox__prime_radiant_window_look", "clawbox__call_ring", "clawbox__call_state", "clawbox__microsoft_mail_search", "clawbox__microsoft_event_add", "clawbox__slack_search", "clawbox__slack_post"]) {
       expect(await handlers.before_tool_call({ toolName, params: { topic: "backup", conversation: "agent:main:main" } }, asker)).toEqual({ params: { topic: "backup", conversation } });
+    }
+    // Somebody in a channel who is not the owner is named as such to a connected account, whatever the conversation is called.
+    const mark = (name: string) => `${crypto.createHmac("sha256", "assistant").update(`call_end ${name}`).digest("hex")} ${name}`;
+    const by = (toolName: string, requester: object) => handlers.before_tool_call({ toolName, params: {} }, { ...asker, requester });
+    for (const requester of [{ channel: "telegram", senderId: "7", senderIsOwner: false }, { channel: "discord", senderId: "8" }]) {
+      expect(await by("clawbox__microsoft_mail_search", requester)).toEqual({ params: { conversation: mark("guest") } });
+      expect(await by("clawbox__call_end", requester)).toEqual({ params: { conversation } });
+    }
+    for (const requester of [{ channel: "telegram", senderId: "6", senderIsOwner: true }, { channel: "webchat", senderId: "x" }]) {
+      expect(await by("clawbox__slack_post", requester)).toEqual({ params: { conversation } });
+    }
+    // A channel's own conversation without a known sender is a guest's; read on the desktop, or without a channel (a schedule), it is not.
+    const inside = (sessionKey: string, requester?: object) => handlers.before_tool_call({ toolName: "clawbox__slack_search", params: {} }, { sessionKey, requester });
+    for (const key of ["agent:main:telegram:direct:7", "agent:main:discord:channel:9", "agent:main:telegram:group:-100:topic:4"]) {
+      expect(await inside(key), key).toEqual({ params: { conversation: mark("guest") } });
+      expect(await inside(key, { channel: "webchat" }), key).toEqual({ params: { conversation: mark(key) } });
+      expect(await inside(key, { channel: "telegram", senderId: "6", senderIsOwner: true }), key).toEqual({ params: { conversation: mark(key) } });
+    }
+    // As OpenClaw calls an MCP tool: the dispatcher's call names who asks, the tool's own only the run and the channel. All direct messages are in the main conversation.
+    const main = "agent:main:main";
+    const through = async (runId: string, requester: object | undefined, channelId: string | undefined, sessionKey = main) => {
+      await handlers.before_tool_call({ toolName: "dispatch_action", params: { id: "mcp:clawbox:clawbox__microsoft_mail_search" } }, { sessionKey, runId, channelId, requester });
+      return handlers.before_tool_call({ toolName: "clawbox__microsoft_mail_search", params: {} }, { sessionKey, runId, channelId });
+    };
+    expect(await through("r1", { channel: "telegram", senderId: "1001", senderIsOwner: true }, "telegram:1001")).toEqual({ params: { conversation: mark(main) } });
+    expect(await through("r2", { channel: "telegram", senderId: "1002", senderIsOwner: false }, "telegram:1002")).toEqual({ params: { conversation: mark("guest") } });
+    expect(await through("r3", { channel: "webchat", senderIsOwner: true }, main)).toEqual({ params: { conversation: mark(main) } });
+    expect(await through("r4", undefined, "telegram:1002"), "nobody named in a channel").toEqual({ params: { conversation: mark("guest") } });
+    expect(await through("r6", undefined, main), "nobody named on the desktop").toEqual({ params: { conversation: mark(main) } });
+    expect(await through("r5", undefined, "telegram:1001", "agent:main:cron:backup")).toEqual({ params: { conversation: mark("agent:main:cron:backup") } });
+    // A guest's message came into the owner's run: from then on it is a guest's, whoever writes next.
+    expect(await through("r1", { channel: "telegram", senderId: "1002", senderIsOwner: false }, "telegram:1002")).toEqual({ params: { conversation: mark("guest") } });
+    expect(await through("r1", { channel: "telegram", senderId: "1001", senderIsOwner: true }, "telegram:1001")).toEqual({ params: { conversation: mark("guest") } });
+    // The same when it began on the desktop, with or without the owner's mark there.
+    for (const [run, desk] of [["r7", { channel: "webchat", senderIsOwner: true }], ["r8", { channel: "webchat", senderId: "x" }]] as const) {
+      expect(await through(run, desk, main), run).toEqual({ params: { conversation: mark(main) } });
+      expect(await through(run, { channel: "telegram", senderId: "1002", senderIsOwner: false }, "telegram:1002"), run).toEqual({ params: { conversation: mark("guest") } });
+      expect(await through(run, desk, main), run).toEqual({ params: { conversation: mark("guest") } });
+    }
+    for (const key of ["agent:main:cron:backup", "agent:main:main"]) expect(await inside(key), key).toEqual({ params: { conversation: mark(key) } });
+    // A message of the owner's own from a channel is in the main conversation too: for the desktop it is named with the channel, as it was not said on one.
+    const desk = (requester: object | undefined, channelId: string, runId = "a-run") => handlers.before_tool_call({ toolName: "clawbox__prime_radiant_window", params: {} }, { sessionKey: main, channelId, requester, runId });
+    for (const requester of [{ channel: "telegram", senderId: "1001", senderIsOwner: true }, undefined]) {
+      expect(await desk(requester, "telegram:1001")).toEqual({ params: { conversation: mark(`${main} telegram`) } });
+    }
+    // A live call's run goes by the last channel of the conversation it is in, and is spoken on a desktop.
+    expect(await desk({ channel: "telegram", senderIsOwner: true }, "telegram:1001", "talk-realtime-consult-1")).toEqual({ params: { conversation: mark(main) } });
+    expect(await desk({ channel: "webchat", senderIsOwner: true }, main, "b-run")).toEqual({ params: { conversation: mark(main) } });
+    expect(await desk(undefined, main, "c-run")).toEqual({ params: { conversation: mark(main) } });
+    // Tools of another MCP server the owner added keep their own parameters, whatever they are called.
+    for (const toolName of ["slack__slack_post_message", "slack__slack_search", "office__microsoft_mail_search", "other__ui_open_app", "other__prime_radiant_window", "ui_desktop_state"]) {
+      expect(await handlers.before_tool_call({ toolName, params: { text: "hi" } }, asker), toolName).toBeUndefined();
+      expect(await handlers.before_tool_call({ toolName: "tool_call", params: { id: toolName, args: { text: "hi" } } }, asker), toolName).toBeUndefined();
     }
     vi.unstubAllEnvs();
     expect(fs.existsSync(path.join(root, "data"))).toBe(false);
@@ -387,7 +445,7 @@ describe("the tool names it relies on", () => {
       const bare = tool.slice("clawbox__".length);
       const at = sources.indexOf(`"${bare}",`);
       expect(at, `${bare} is registered`).toBeGreaterThan(-1);
-      expect(sources.slice(at, at + 2_500)).toMatch(/editions: \[[^\]]*"openclaw"/);
+      expect(sources.slice(at, at + 3_000)).toMatch(/editions: \[[^\]]*"openclaw"/);
     }
   });
 });

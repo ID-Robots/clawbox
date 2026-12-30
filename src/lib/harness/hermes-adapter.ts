@@ -8,6 +8,7 @@ import { TRIAL_AI_CAP_TEXT, trialAiCapText } from "@/lib/clawai-allowance";
 import { HERMES_AUTO_PROVIDER, hermesProviderLabel } from "@/lib/hermes-providers";
 import { confirmSessionStillValid, SESSION_PROBE_TIMEOUT_MS, SESSION_PROBE_URL } from "@/lib/session-expiry";
 import { CUT_OFF_REPLY, reconnectDelayMs, watchForReturn } from "@/lib/chat-reconnect";
+import { saySpokenHere } from "@/lib/this-desktop";
 import { transcriptKeyIsSafe } from "./transcript-key";
 import {
   asHarnessError,
@@ -431,6 +432,8 @@ export class HermesAdapter implements HarnessAdapter {
    * the box still lands on it.
    */
   private readonly inFlight = new Map<string, { controller: AbortController; turnId?: string }>();
+  /** Turns not sent yet, by conversation: the box knows none of them, so a Stop ends each of them here. */
+  private readonly unsent = new Map<AbortController, string>();
   private readonly statusListeners = new Set<(s: HarnessStatus, detail?: string) => void>();
   /** Ends the wait for a box that stopped answering; null while it answers. */
   private stopWaiting: (() => void) | null = null;
@@ -604,6 +607,7 @@ export class HermesAdapter implements HarnessAdapter {
     // is still matched to it. Only a value the route will accept is sent.
     const turnId = TURN_ID_RE.test(req.idempotencyKey) ? req.idempotencyKey : undefined;
     this.inFlight.set(key, { controller, ...(turnId ? { turnId } : {}) });
+    this.unsent.set(controller, key);
     const abortFromCaller = () => controller.abort();
     // A signal that is ALREADY aborted never fires its event again, so a Stop
     // that landed between building the turn and sending it would otherwise be
@@ -650,6 +654,9 @@ export class HermesAdapter implements HarnessAdapter {
       const install = ctx.agent && ctx.install === undefined && typedResetCommand(outbound)
         ? await ctx.readInstall?.().catch(() => undefined)
         : ctx.install;
+      await saySpokenHere(key);
+      if (controller.signal.aborted) throw new HarnessError("aborted", "Stopped.");
+      this.unsent.delete(controller);
       const res = await this.fetchImpl(CHAT_ROUTE, {
         method: "POST",
         headers: {
@@ -753,6 +760,7 @@ export class HermesAdapter implements HarnessAdapter {
       throw asHarnessError(err, "upstream");
     } finally {
       req.signal?.removeEventListener("abort", abortFromCaller);
+      this.unsent.delete(controller);
       if (this.inFlight.get(key)?.controller === controller) this.inFlight.delete(key);
     }
   }
@@ -872,11 +880,18 @@ export class HermesAdapter implements HarnessAdapter {
     }
     const ctx = this.context();
     const key = ctx.sessionKey;
-    const running = this.inFlight.get(key);
-    running?.controller.abort();
+    const running = this.stopHere(key);
     if (!ctx.agent) void this.stopOnBox(key, running?.turnId, "");
     // An install read only now may answer late, with a newer turn of this tab running: this one alone is stopped.
     else void this.roleQuery(ctx).then((role) => this.stopOnBox(key, running?.turnId, ctx.install === undefined && running?.turnId ? `${role}&only=1` : role));
+  }
+
+  /** This page's end of a Stop: it reads the conversation's turn no more, and sends none that still waits. Gives the one it was reading. */
+  private stopHere(key: string) {
+    const running = this.inFlight.get(key);
+    running?.controller.abort();
+    for (const [controller, conversation] of this.unsent) if (conversation === key) controller.abort();
+    return running;
   }
 
   /**
@@ -933,8 +948,7 @@ export class HermesAdapter implements HarnessAdapter {
     // first — here, and on the box, where it would otherwise go on to write
     // its answer into the transcript this is about to clear: it no longer ends
     // with the request that sent it (TASK-2117). Never rejects either.
-    const running = this.inFlight.get(key);
-    running?.controller.abort();
+    const running = this.stopHere(key);
     const role = await this.roleQuery(ctx);
     await this.stopOnBox(key, running?.turnId, role);
     const [session, model] = [this.sessions.get(key), this.sessionModels.get(key)];
@@ -980,8 +994,7 @@ export class HermesAdapter implements HarnessAdapter {
    * transcript under its key is the new install's, and the box leaves it.
    */
   async deleteSession(key: string, opts: { running: boolean } & RoleTabIdentity): Promise<void> {
-    const running = this.inFlight.get(key);
-    if (opts.running) running?.controller.abort();
+    const running = opts.running ? this.stopHere(key) : this.inFlight.get(key);
     // Stopped on the box BEFORE the transcript goes, and whatever this page
     // thinks: a turn can be running there that no page is following — one
     // left across a reload in a tab nobody re-opened, or sent from another

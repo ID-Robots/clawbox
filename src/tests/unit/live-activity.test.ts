@@ -38,7 +38,7 @@ import {
   type TeamLike,
 } from "@/lib/live-activity";
 import { readLiveActivity } from "@/lib/live-activity-server";
-import { beginLiveTurn, liveTurnActivity, liveTurnKeys, resetLiveTurns, stopLiveTurns } from "@/lib/harness/hermes-live-turn";
+import { beginLiveTurn, liveTurnActivity, liveTurnKeys, resetLiveTurns, stoppedTurnKeys, stopLiveTurns } from "@/lib/harness/hermes-live-turn";
 
 const OWNER = { username: "owner", isOwner: true };
 const NOW = 1_800_000_000_000;
@@ -259,6 +259,15 @@ describe("coding runs and teams", () => {
     expect(alone).toMatchObject({ agent: null, step: "Build the page" });
   });
 
+  it("calls each by its own title, and by readable words of the brief where it has none (TASK-4089)", () => {
+    const rows = codingRows([run({ title: "Login remembers you" }), run({ id: "run-b", task: "TASK-12: fix the login page" })], [team({ title: "People can order online" })], "openclaw");
+    expect(rows.map((r) => r.title)).toEqual(["Login remembers you", "fix the login page", "People can order online"]);
+    // A check the box started goes by the run it is about, not by the box's instructions.
+    expect(codingRows([run({ status: "completed", title: "Login remembers you" }), run({ id: "run-c", task: "Check the work of another run.", acceptanceOf: run().id })], [], "openclaw").map((r) => r.title)).toEqual(["Login remembers you"]);
+    // Nothing left to read: the app's own word for its kind, not the card and the repository.
+    expect(codingRows([run({ task: "TASK-12, repo acme/shop, base origin/main" })], [], "openclaw")[0].title).toBeNull();
+  });
+
   it("answers no rows when neither list could be read", () => {
     expect(codingRows(null, null, "openclaw")).toEqual([]);
   });
@@ -451,5 +460,21 @@ describe("the server reader, per runtime", () => {
     const activity = await readLiveActivity(OWNER, { timeoutMs: 20 });
     expect(activity.sources).toEqual({ gateway: "unavailable", coding: "ok", teams: "unavailable", tasks: "unavailable", automations: "unavailable" });
     expect(activity.rows.map((r) => r.id)).toEqual(["run:run-aaaa1111"]);
+  });
+});
+
+// TASK-4062: the desktop's tools have to know a stopped turn from one that never was.
+describe("a Hermes turn that was stopped", () => {
+  it("is no longer running and is still known, while one that ended by itself is neither", async () => {
+    resetLiveTurns();
+    const [stopped, done] = ["clawbox-stopped-turn", "clawbox-done-turn"];
+    const one = beginLiveTurn(stopped);
+    beginLiveTurn(done).end();
+    const stopping = stopLiveTurns(stopped);
+    expect(liveTurnKeys().map((turn) => turn.sessionKey)).not.toContain(stopped);
+    expect(stoppedTurnKeys()).toEqual([stopped]);
+    one.end();
+    await stopping;
+    expect(stoppedTurnKeys()).toEqual([stopped]);
   });
 });

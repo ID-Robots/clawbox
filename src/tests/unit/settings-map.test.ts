@@ -28,6 +28,10 @@ describe("Settings: where everything is", () => {
     expect(toPage(NOTIFY_ACTION_FOCUS.anthropicAccounts.section, "anthropicAccounts")).toBe("ai");
     expect(toPage("harness")).toBe("harness");
     expect(toPage("ai", "jobAlerts")).toBe("ai");
+    // The Google card moved from Channels to Connections (TASK-3709).
+    expect(toPage("channels", "set-google")).toBe("connections");
+    expect(toPage("channels")).toBe("channels");
+    expect(toPage("ai", "set-google")).toBe("ai");
   });
 
   it("has every page in the list once, or under the row of another, with a name, an icon and a way to find it", () => {
@@ -42,14 +46,14 @@ describe("Settings: where everything is", () => {
   });
 
   it.each([
-    ["connect Telegram", "telegram"], ["change the language", "language"], ["which AI am I using", "ai"], ["add a user", "people"], ["turn on remote access", "remote"],
+    ["connect Telegram", "telegram"], ["connect Google", "google"], ["connections", "connections"], ["change the language", "language"], ["which AI am I using", "ai"], ["add a user", "people"], ["turn on remote access", "remote"],
     ["update the box", "update"], ["why is it slow", "health"], ["change my password", "password"], ["use my own ChatGPT account", "aiConnect"], ["restart the box", "restart"],
     // The names of before.
     ["Providers", "ai"], ["Harness", "harness"], ["Network", "wifi"], ["Remote Control", "remote"], ["System Update", "update"], ["Local AI", "localAi"], ["hotspot", "hotspot"], ["factory reset", "reset"], ["users", "people"], ["Agent databases", "databases"], ["Performance mode", "performance"],
   ])("finds “%s”", (query, id) => { expect(find("en", query)).toBe(id); });
 
   it.each([
-    ["свържи телеграм", "telegram"], ["смени езика", "language"], ["кой AI ползвам", "ai"], ["добави човек", "people"], ["отдалечен достъп", "remote"], ["обнови кутията", "update"], ["защо е бавна", "health"], ["смени паролата", "password"], ["моят ChatGPT акаунт", "aiConnect"], ["рестартирай", "restart"],
+    ["свържи телеграм", "telegram"], ["свържи Google", "google"], ["връзки", "connections"], ["смени езика", "language"], ["кой AI ползвам", "ai"], ["добави човек", "people"], ["отдалечен достъп", "remote"], ["обнови кутията", "update"], ["защо е бавна", "health"], ["смени паролата", "password"], ["моят ChatGPT акаунт", "aiConnect"], ["рестартирай", "restart"],
   ])("намира „%s“", (query, id) => { expect(find("bg", query)).toBe(id); });
 
   it("finds nothing for nothing", () => {

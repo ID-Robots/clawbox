@@ -1,6 +1,5 @@
 "use client";
 
-import GoogleConnectPanel from "@/components/GoogleConnectPanel";
 import PluginRepairNotice from "@/components/PluginRepairNotice";
 import { Button, PageHeader, Row, Section, Status, type Tone } from "@/components/kit";
 import { canonicalPluginId } from "@/lib/plugin-repair-id";
@@ -61,9 +60,6 @@ export default function Channels({ titleId, state, go }: PageProps) {
           })}
         </div>
       </Section>
-      {/* The owner's Google account for the assistant's Calendar and Drive (TASK-1731).
-          Draws nothing until the box has ClawBox's Google client. */}
-      <div id="set-google" className="k-host"><GoogleConnectPanel /></div>
     </>
   );
 }

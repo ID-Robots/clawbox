@@ -17,6 +17,7 @@ import {
 import { MAX_IMAGE_SIDE, formatSize } from "@/lib/screenshot/geometry";
 import type { SkippedSurface } from "@/lib/screenshot/session";
 import { dispatchOpenApp } from "@/lib/ui-events";
+import { useUnsavedGuard } from "@/lib/unsaved-work";
 import "@/components/screenshot/screenshot.css";
 
 /**
@@ -72,6 +73,7 @@ function ScreenshotEditor({ image, onBack, onDirtyChange, onSaved, canUseBrowser
   const [noticeOpen, setNoticeOpen] = useState(true);
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  useUnsavedGuard(rootRef, () => (dirty ? "text" : null));
 
   useEffect(() => {
     onDirtyChange(dirty);

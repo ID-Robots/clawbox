@@ -15,8 +15,7 @@ function refuse(error: string, code: string, status: number) {
 
 /**
  * POST /setup-api/call/settings {engine?, voice?} → the owner's call engine and
- * call voice (Settings → Voice). An engine that is not built yet is refused
- * like any other unknown word.
+ * call voice (Settings → Voice).
  */
 export async function POST(request: Request) {
   if (!(await hasOwnerSession(request))) return refuse("Only the owner can change how calls work.", "owner_only", 403);

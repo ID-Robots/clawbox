@@ -575,6 +575,23 @@ describe("after a restart", () => {
     expect(shimCalls(systemctlLog()).join("\n")).toContain("--user is-active clawbox-run-detach01-abc.scope");
   });
 
+  it("puts what was said to a run before it was reattached in its inbox, once: nothing else would hand it over (TASK-4088)", async () => {
+    withUserManager();
+    installSystemctl("active");
+    const id = "run-detach01";
+    fs.writeFileSync(runsFile(), JSON.stringify([liveRecord({ midTurn: true })]));
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    const { inboxPending } = await import("@/lib/coding-run-inbox");
+    // The new server answers before its boot sweep has the run back.
+    const { delivery, messageId } = lib.queueRunMessage(id, "Use circle.");
+    expect(delivery).toBe("next_start");
+    expect(inboxPending(id)).toEqual([]);
+    await lib.reconcileAfterRestart();
+    expect(lib.getRun(id)?.status).toBe("running");
+    expect(inboxPending(id)).toEqual([messageId]);
+  });
+
   it("removes the skills folders and memory copies a crash left, of every run but the one it reattaches", async () => {
     installSystemdRun();
     installSystemctl("active");

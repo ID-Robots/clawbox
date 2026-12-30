@@ -97,6 +97,8 @@ const TOOL_ROWS: [wire: string, label: string, brand: ToolBrand][] = [
   ["clawbox__prime_radiant_nightly_merge", "Prime Radiant Update", "prime-radiant"],
   ["clawbox__prime_radiant_connect_run", "Prime Radiant Run", "prime-radiant"],
   ["clawbox__prime_radiant_settings_update", "Prime Radiant Settings", "prime-radiant"],
+  ["clawbox__prime_radiant_window", "Prime Radiant Open", "prime-radiant"],
+  ["mcp__clawbox__prime_radiant_window_look", "Prime Radiant Status", "prime-radiant"],
   // ClawKeep
   ["clawbox__backup_status", "ClawKeep Status", "clawkeep"],
   ["clawbox__backup_list", "ClawKeep List", "clawkeep"],

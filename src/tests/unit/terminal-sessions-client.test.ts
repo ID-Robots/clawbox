@@ -4,14 +4,15 @@
  * `?end=` socket a hand-closed window or tab ends its session with.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { endTerminalSession, isTerminalSessionId, terminalWsUrl } from "@/lib/terminal-sessions";
+import { endIdleTerminalSessions, endTerminalSession, isTerminalSessionId, noteIdleSession, terminalWsUrl } from "@/lib/terminal-sessions";
 
 const ID = "11111111-2222-4333-8444-555555555555";
 
 class FakeWs {
   static made: FakeWs[] = [];
-  onmessage: (() => void) | null = null;
+  onmessage: ((event?: { data: string }) => void) | null = null;
   onerror: (() => void) | null = null;
+  onclose: (() => void) | null = null;
   closed = 0;
   constructor(public url: string) { FakeWs.made.push(this); }
   close() { this.closed++; }
@@ -66,5 +67,38 @@ describe("endTerminalSession", () => {
   it("does not throw when the browser refuses the socket", () => {
     vi.stubGlobal("WebSocket", class { constructor() { throw new Error("blocked"); } });
     expect(() => endTerminalSession(ID)).not.toThrow();
+  });
+});
+
+describe("endIdleTerminalSessions", () => {
+  const OTHER = "22222222-2222-4333-8444-555555555555";
+  const end = (ids: (string | undefined)[] = [ID, OTHER]) => {
+    vi.stubGlobal("WebSocket", FakeWs);
+    return endIdleTerminalSessions(ids);
+  };
+
+  it("names all of them in one request, each with the inputs it had when the box called it idle", async () => {
+    noteIdleSession(ID, 3);
+    const ended = end();
+    expect(FakeWs.made.map((ws) => new URL(ws.url).searchParams.get("end-idle"))).toEqual([`${ID}:3,${OTHER}:`]);
+    FakeWs.made[0].onmessage?.({ data: '{"type":"ended"}' });
+    await expect(ended).resolves.toBe(true);
+    expect(FakeWs.made[0].closed).toBe(1);
+  });
+
+  it("tells a no from no answer", async () => {
+    vi.useFakeTimers();
+    const answers = [end(), end(), end(), end()];
+    // "started": a terminal server from before this question, which opens a shell for it.
+    FakeWs.made[0].onmessage?.({ data: '{"type":"busy"}' });
+    FakeWs.made[1].onmessage?.({ data: '{"type":"started"}' });
+    FakeWs.made[2].onclose?.();
+    vi.advanceTimersByTime(10_000);
+    await expect(Promise.all(answers)).resolves.toEqual([false, null, null, null]);
+  });
+
+  it("asks nothing while a tab's shell is only starting", async () => {
+    await expect(end([ID, undefined])).resolves.toBe(false);
+    expect(FakeWs.made).toEqual([]);
   });
 });

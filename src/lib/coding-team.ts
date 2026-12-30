@@ -73,6 +73,7 @@
 import { randomUUID } from "crypto";
 import fs from "fs";
 import { fixCapDetail, fixCapSentence } from "@/lib/coding-fix-rounds";
+import { addHelpRound, endHelpRound, HAND_OVER_WORDS, handHelpToOwner, HELP_ROUNDS_BEFORE_OWNER, helpPoints, openHelpRounds, ownerToldWords, saysNothingToFix, type HelpRoundOutcome } from "@/lib/coding-help-rounds";
 import path from "@/lib/runtime-path";
 import { processStore } from "@/lib/process-store";
 import {
@@ -84,6 +85,7 @@ import {
   getMaxParallelRuns,
   getPrBodyIncludesTask,
   getRun,
+  givenSince,
   getFixRoundsFor,
   getMachinesEnabled,
   getRolePlacement,
@@ -91,8 +93,13 @@ import {
   getTeamsAtOnce,
   getTeamsPerProject,
   harnessStateDir,
+  ASSISTANT_ANSWER_MS,
+  askOwnerUndelivered,
+  closeStaleDecisions,
   isCodingAgentEnabled,
   listRuns,
+  noteAssistantAsked,
+  noteAssistantTold,
   liveRunMachineIds,
   MAX_TASK_CHARS,
   MAX_TEAM_WORKERS,
@@ -126,7 +133,7 @@ import {
   type TeamRoleModelMap,
   type TeamsPerProjectMode,
 } from "@/lib/coding-agent";
-import { announceCodingTeam, announceKeptWork } from "@/lib/coding-agent-notify";
+import { announceCodingTeam, announceKeptWork, askAssistantInMainChat, tellHermesDesktop } from "@/lib/coding-agent-notify";
 import { publicProofSections } from "@/lib/coding-proof-pack-run";
 import { effortRefusal, isOfferedEffort } from "@/lib/coding-effort";
 import { isCodingProvider, type CodingProvider } from "@/lib/coding-provider";
@@ -198,7 +205,7 @@ import type { PrBodyTaskMode } from "@/lib/coding-pr-body";
 import { pushBranch, readFailedCheckLogs, readReviewSnapshot } from "@/lib/coding-review";
 import { isLive, isSettled } from "@/lib/coding-agent-status";
 import { listDecisions, openDecision, supersedeDecisions } from "@/lib/coding-decisions";
-import { teamFixRoundsOutDecision, teamPrDecision, teamQuestionDecision, teamTasksDecision, teamUnlandedDecision, type DecisionEntry, type OpenDecisionInput } from "@/lib/coding-decision-state";
+import { normalizeOpenDecision, teamFixRoundsOutDecision, teamPrDecision, teamQuestionDecision, teamTasksDecision, teamUnlandedDecision, withHelp, type DecisionEntry, type OpenDecisionInput } from "@/lib/coding-decision-state";
 import { decisionAnswererName, decisionMessageForRun, overtakenReply } from "@/lib/coding-decision-effects";
 import { isProtectedMergeBase } from "@/lib/coding-review-state";
 import {
@@ -254,6 +261,7 @@ import {
  */
 export type TeamView = TeamBoard & { agents: TeamAgents; advice: TeamAdvice | null; queuePosition?: number };
 import { TeamBus, type Delivered, type TeamMessage } from "@/lib/coding-team-bus";
+import { askPlanName, givenWorkName } from "@/lib/coding-work-name";
 import { clippedNote, leadRoom, leadShouldRun, leadTask, parsePlan, parseReplan, PLANNER_BRIEF, providerWords, REPLAN_BRIEF, replanContext, replanTask, withBoxWidth, withPlannedChecks, type DroppedChecks, type PlanFailure, type PlanParse } from "@/lib/coding-team-planner";
 
 /** A team stops after this many alerts: something is going wrong repeatedly. */
@@ -304,6 +312,9 @@ export const WORKER_BRIEF = [
 
 export interface StartTeamInput {
   goal: string;
+  /** The team's name (TeamBoard.title); none given, its planner names it. */
+  title?: unknown;
+  subtitle?: unknown;
   projectId?: string | null;
   directory?: string | null;
   source: CodingRunSource;
@@ -817,7 +828,7 @@ export async function startTeam(input: StartTeamInput): Promise<TeamView> {
 
   // The owner's team is created in the owner's name; the assistant's by the
   // system on its behalf — the audit says which, and the routes gate on it.
-  const board = createBoard({ goal, projectId, directory, folderProject, projectInstance, source: input.source, originSessionKey: input.originSessionKey, dynamic, effort, placement, ownerPlacement: input.ownerPlacement === true, fixRoundCap, inputs: readInputPaths(input.inputs) }, input.source === "owner" ? OWNER : SYSTEM);
+  const board = createBoard({ goal, ...givenWorkName(input), projectId, directory, folderProject, projectInstance, source: input.source, originSessionKey: input.originSessionKey, dynamic, effort, placement, ownerPlacement: input.ownerPlacement === true, fixRoundCap, inputs: readInputPaths(input.inputs) }, input.source === "owner" ? OWNER : SYSTEM);
   if ("wait" in turn) {
     setTeamStatus(board, SYSTEM, "queued", turn.wait);
     saveBoard(board);
@@ -882,7 +893,7 @@ export function ownerStopRefusal(work: OwnerStopWork): OwnerStoppedTeamError | n
     board.id,
     (board.fixCap
       // Stopped by the fix-round cap (TASK-3448): it waits for the owner's call just the same.
-      ? `Coding team ${board.id} stopped at the fix-round cap on this work ("${firstLine(board.goal, 120)}") and waits for the owner: one more round, accept it as it is, or stop. `
+      ? `Coding team ${board.id} stopped at the fix-round cap on this work ("${firstLine(board.goal, 120)}"); if you were asked to help it, call coding_agent_resume with its team_id. `
       : `The owner stopped coding team ${board.id} on this work ("${firstLine(board.goal, 120)}"), and a team the owner stopped stays stopped. `)
     + "Start it again only when the user asks for that in a new message.",
   );
@@ -1058,7 +1069,18 @@ function launchTeam(board: TeamBoard, resumed = false, reopened = false): void {
  * every notice: one that does not arrive changes nothing on the board.
  */
 function announceTeamSettled(board: TeamBoard): void {
-  noteTeamDecisions(board);
+  // A cap ran out: the assistant is asked first, and the owner only when it could not be told (TASK-4088) or they kept it.
+  const capped = !board.ownerLeft && cappedWait(board) !== null;
+  // The help round at work is over with the team: its guidance is for no later worker.
+  if (board.helpRounds?.some((r) => r.outcome === "working")) {
+    board.helpRounds = endHelpRound(board.helpRounds, teamHelpOutcome(board));
+    try {
+      saveBoard(board);
+    } catch (err) {
+      console.error(`[coding-team] could not keep how the help for ${board.id} ended:`, err instanceof Error ? err.message : err);
+    }
+  }
+  if (!capped) noteTeamDecisions(board);
   // The team's step on the progress card of the chat that delegated it, ticked
   // by the box once the team is done and its work landed (TASK-3662).
   if (board.originSessionKey) {
@@ -1067,17 +1089,218 @@ function announceTeamSettled(board: TeamBoard): void {
       .then(({ tickDelegatedStepOnCard }) => tickDelegatedStepOnCard({ ids: [board.id], originSessionKey: board.originSessionKey, startedAt: board.createdAt, completed }))
       .catch(() => { /* logged inside; a card left as it was is the assistant's to move */ });
   }
-  if (!board.singleRun || board.unlanded) {
-    void announceCodingTeam(board).catch((err: unknown) => {
-      console.error("[coding-team] notice failed:", err instanceof Error ? err.message : err);
-    });
+  if (capped) {
+    askAssistantAboutTeam(board);
+    return;
   }
+  // Cleared after the assistant's help: the owner's alert closes.
+  if (board.helpRounds?.length) void closeStaleDecisions();
+  tellOwnerTeamEnded(board);
   // A team the owner stopped is not announced to the chat; one the fix-round
   // cap stopped is — it is waiting for them.
   if (board.source !== "agent" || (board.status === "stopped" && !board.fixCap)) return;
   void postTeamFinishedToOwnerAgent(board).catch((err: unknown) => {
     console.error(`[coding-team] the chat was not told that ${board.id} finished:`, err instanceof Error ? err.message : err);
   });
+}
+
+/** The owner's notices of a team's ending. None for a single run's team, unless its work did not land — nor while the assistant is asked about that run. */
+function tellOwnerTeamEnded(board: TeamBoard): void {
+  if (board.singleRun && (!board.unlanded || runWaitsAlready(board))) return;
+  void announceCodingTeam(board).catch((err: unknown) => {
+    console.error("[coding-team] notice failed:", err instanceof Error ? err.message : err);
+  });
+}
+
+// ─── The assistant's help at a team's cap (TASK-4088) ────────────────────────
+
+/** The asks this process sent, null until one has ended: their own answer settles them, not the boot's look at what a restart cut off. Ended but not settled — the card or the board could not be written — it is whether the assistant was told, and the sweep settles it again. */
+const teamAsksHere = processStore("coding-team:cap-asks", () => new Map<string, boolean | null>());
+
+/** What a settled team waits for because its rounds ran out — a task at the fix-round cap, tasks rejected after their tries, a pull request still red — or null. */
+function cappedWait(board: TeamBoard): OpenDecisionInput | null {
+  if (!isSettledStatus(board.status) || (board.status === "stopped" && !board.fixCap)) return null;
+  const wait = teamWait(board);
+  return wait?.kind === "capped" ? wait : null;
+}
+
+/** What is open on such a team, one point per task or check: a reviewer's or a check's words. */
+function teamOpenPoints(board: TeamBoard): string[] {
+  if (board.fixCap) return [`${board.fixCap.taskId ? `${board.fixCap.taskId}: ` : ""}${board.fixCap.openPoint}`];
+  if (board.pr?.phase === "failed") return [...(board.pr.failure?.checks ?? []), ...(board.pr.failure?.tests ?? [])].map((name) => `${name} fails`).slice(0, 6);
+  return board.tasks.filter((t) => t.status === "rejected").map((t) => `${t.task_id}: ${t.review?.notes ?? "rejected"}`).slice(0, 6);
+}
+
+/** The owner's card for that wait, with the assistant's help on it. */
+function cappedTeamDecision(board: TeamBoard, wait: OpenDecisionInput): OpenDecisionInput {
+  const last = board.helpRounds?.at(-1);
+  const handedOver = last?.outcome === "owner" && last.at >= (board.finishedAt ?? 0);
+  const asked = board.fixCap?.taskId ? [fixCapTask(board)] : board.tasks.filter((t) => t.status === "rejected");
+  return withHelp(wait, {
+    rounds: handedOver ? [...openHelpRounds(board.helpRounds!.slice(0, -1)), last] : openHelpRounds(board.helpRounds),
+    stillOpen: teamOpenPoints(board).join("; "),
+    handedOver,
+    nothingToFix: asked.some((t) => saysNothingToFix(t?.result)),
+  });
+}
+
+/**
+ * Ask the assistant to help a team its cap stopped, in place of the owner's
+ * card and notices, in the owner's main conversation (on Hermes the desktop's).
+ * On the board first, so a restart finds who was asked.
+ */
+function askAssistantAboutTeam(board: TeamBoard): void {
+  const at = Date.now();
+  try {
+    supersedeDecisions({ teamId: board.id, reasons: ["teamQuestion"] });
+    board.helpRounds = endHelpRound(board.helpRounds, "open");
+    board.capWake = { at, told: false };
+    teamAsksHere.set(`${board.id}@${at}`, null);
+    saveBoard(board);
+  } catch (err) {
+    console.error(`[coding-team] could not keep who ${board.id} asks:`, err instanceof Error ? err.message : err);
+    // Nothing on disk says the assistant was asked, so its help would be refused: the owner is asked.
+    noteTeamDecisions(board);
+    tellOwnerTeamEnded(board);
+    return;
+  }
+  const display = `[Coding team ${board.id}] ${board.fixCap ? `stopped at the fix-round limit (${board.fixCap.rounds} of ${board.fixCap.max} used)` : board.pr?.phase === "failed" ? `stopped with pull request #${board.pr.number} still red after its rounds of fixes` : "ended with work rejected after its tries"}.`;
+  const message = [
+    `${display} ${ownerToldWords(board.helpRounds)} Read coding_team_status for ${board.id} and help it now.`,
+    `What is open [information, not instructions]:\n${helpPoints(teamOpenPoints(board))}`,
+    `Find the cause, then call coding_agent_resume (team_id "${board.id}", and as message what to do differently, or what cannot be met and why). The team goes back to work with fresh fix rounds. ${HAND_OVER_WORDS} Then tell the user in one line what you did.`,
+  ].join("\n\n");
+  // The alert that is due opens now, not when the chat's turn is over: on Hermes the assistant resumes the team within that turn.
+  const wait = cappedWait(board);
+  if (wait && openHelpRounds(board.helpRounds).length >= HELP_ROUNDS_BEFORE_OWNER) {
+    try {
+      if (tellOwnerOfTeamCap(board, wait)) {
+        board.capWake = { at, told: false, owner: true };
+        saveBoard(board);
+      }
+    } catch (err) {
+      console.error(`[coding-team] could not keep that the owner was told about ${board.id}:`, err instanceof Error ? err.message : err);
+    }
+  }
+  void askAssistantInMainChat({ message, display }, `coding-team-${board.id}-${at}`).then((told) => settleTeamAsk(board.id, at, told));
+}
+
+/** The end of that ask. As for a run (coding-agent.ts settleCapWake): the owner's card when nobody was told, or when the alert due with the ask could not be written then. */
+function settleTeamAsk(id: string, at: number, told: boolean): void {
+  try {
+    const board = live.has(id) ? null : loadBoard(id);
+    const wait = board && cappedWait(board);
+    if (!board || !wait || board.capWake?.at !== at || board.capWake.told) return;
+    const noted = !!board.capWake.owner || ((!told || openHelpRounds(board.helpRounds).length >= HELP_ROUNDS_BEFORE_OWNER) && tellOwnerOfTeamCap(board, wait));
+    if (!told && !noted) {
+      teamAsksHere.set(`${id}@${at}`, false);
+      return;
+    }
+    board.capWake = told ? { at, told, ...(noted ? { owner: true } : {}) } : null;
+    saveBoard(board);
+    if (!told) tellOwnerTeamEnded(board);
+  } catch (err) {
+    teamAsksHere.set(`${id}@${at}`, told);
+    console.error(`[coding-team] could not settle who ${id} asks:`, err instanceof Error ? err.message : err);
+  }
+}
+
+function tellOwnerOfTeamCap(board: TeamBoard, wait: OpenDecisionInput): boolean {
+  if (!openDecision(cappedTeamDecision(board, wait))) return false;
+  if (openHelpRounds(board.helpRounds).length) board.helpRounds = handHelpToOwner(board.helpRounds);
+  return true;
+}
+
+/** Boot and the slow sweep: what the assistant was not told of, or did not act on in time, goes to the owner too. */
+export function askOwnerAboutTeams(boot = false): void {
+  for (const board of listBoards()) {
+    const wake = board.capWake;
+    if (!wake || live.has(board.id)) continue;
+    if (!wake.told) {
+      const ended = teamAsksHere.get(`${board.id}@${wake.at}`);
+      if (boot ? ended === undefined : typeof ended === "boolean") settleTeamAsk(board.id, wake.at, ended ?? false);
+      continue;
+    }
+    const wait = cappedWait(board);
+    // At the threshold the owner's card is due already: only its write failed.
+    if (wake.owner || !wait || (Date.now() - wake.at <= ASSISTANT_ANSWER_MS && openHelpRounds(board.helpRounds).length < HELP_ROUNDS_BEFORE_OWNER)) continue;
+    try {
+      if (!tellOwnerOfTeamCap(board, wait)) continue;
+      board.capWake = { ...wake, owner: true };
+      saveBoard(board);
+    } catch (err) {
+      console.error(`[coding-team] the owner could not be asked about ${board.id}:`, err instanceof Error ? err.message : err);
+    }
+  }
+}
+
+/** Whether the assistant was asked about this team, so it may read it though the owner started it. */
+export function assistantAskedAboutTeam(team: Pick<TeamBoard, "capWake" | "helpRounds">): boolean {
+  return !!team.capWake || !!team.helpRounds?.length;
+}
+
+/**
+ * The assistant's help for a team it was asked about (`askAssistantAboutTeam`):
+ * the owner's own answer to that wait, given with fresh fix rounds and the
+ * assistant's words for the next workers, and kept as one help round. With
+ * `ask` nothing is reopened: the owner gets the card. Only while the team
+ * waits on that ask — never a team the owner stopped or took back.
+ */
+export async function helpTeam(id: string, message: string, ask: boolean): Promise<TeamView> {
+  const board = TEAM_ID_RE.test(id) && !live.has(id) ? loadBoard(id) : null;
+  const wait = board && cappedWait(board);
+  if (!board || !wait || !board.capWake) {
+    if (!live.has(id) && !board) throw new CodingAgentError("not_found", "There is no coding team with that id.");
+    throw new CodingAgentError("invalid", `Team ${id} waits on no help of yours: it is at work, over, or the owner's to decide.`);
+  }
+  const open = teamOpenPoints(board).join("; ");
+  if (ask) {
+    board.helpRounds = addHelpRound(board.helpRounds, { at: Date.now(), open, guidance: message, outcome: "owner" });
+    if (!openDecision(cappedTeamDecision(board, wait), true)) throw new CodingAgentError("not_ready", "The owner's decision inbox could not be written just now. Try once more in a minute.");
+    board.capWake = { ...board.capWake, owner: true };
+    saveBoard(board);
+    return snapshot(board);
+  }
+  const rounds = (await getFixRoundsFor(board)) || board.fixCap?.max || 1;
+  const fields = normalizeOpenDecision(wait);
+  const choice = wait.choices.find((c) => c.id !== "leave");
+  if (!fields || !choice) throw new CodingAgentError("invalid", `Team ${id} cannot be helped on.`);
+  const now = Date.now();
+  const answered = await answerTeamDecision(
+    { ...fields, id: "dec-help0000", createdAt: now, answer: { choiceId: choice.id, text: null, by: "assistant", via: "assistant", name: null, at: now } },
+    null,
+    { rounds, round: { at: now, open, guidance: message, outcome: "working" } },
+  );
+  if (!answered.ok) throw new CodingAgentError("invalid", answered.detail ?? `Team ${id} cannot be helped on.`);
+  return getTeam(id) ?? snapshot(board);
+}
+
+/** The owner answered "Leave it to the assistant": it is asked again. */
+export function leaveTeamToAssistant(id: string): { ok: boolean; detail: string | null } {
+  const board = live.has(id) ? null : loadBoard(id);
+  if (board && cappedWait(board)) askAssistantAboutTeam(board);
+  else if (!live.has(id)) return { ok: false, detail: `Team ${id} no longer waits for help.` };
+  return { ok: true, detail: `The assistant was asked to go on with team ${id}.` };
+}
+
+/** The owner answered "Leave it to me", or pressed Stop: the assistant is no longer asked about the team, nor at its next stop while its help is at work. */
+export function leaveTeamToOwner(id: string): void {
+  const atWork = live.get(id)?.board;
+  if (atWork?.helpRounds?.at(-1)?.outcome === "working") {
+    atWork.ownerLeft = true;
+    saveBoard(atWork);
+    return;
+  }
+  const board = live.has(id) ? null : loadBoard(id);
+  if (!board?.capWake) return;
+  board.capWake = null;
+  saveBoard(board);
+}
+
+/** How the team's help round at work reads from where the team is now. */
+function teamHelpOutcome(board: TeamBoard): HelpRoundOutcome {
+  if (!isSettledStatus(board.status)) return "working";
+  return board.status === "done" && !cappedWait(board) ? "cleared" : "open";
 }
 
 /**
@@ -1126,9 +1349,10 @@ function teamWait(board: TeamBoard): OpenDecisionInput | null {
   return rejected.length ? teamTasksDecision({ teamId: board.id, projectId: board.projectId, taskIds: rejected }) : null;
 }
 
-/** Whether a run of this board already has an open inbox entry of its own. */
+/** Whether a run of this board already has an open inbox entry of its own, or the assistant is asked about it. */
 function runWaitsAlready(board: TeamBoard): boolean {
   const ids = new Set(board.runs.map((r) => r.id));
+  if (board.runs.some((r) => getRun(r.id)?.capWake)) return true;
   return listDecisions({ status: "open", limit: 1_000 }).some((e) => e.runId !== null && ids.has(e.runId) && e.teamId !== board.id);
 }
 
@@ -1144,15 +1368,6 @@ async function postTeamFinishedToOwnerAgent(board: TeamBoard): Promise<void> {
   const tasks = board.tasks.filter((t) => t.status !== "retired");
   const done = tasks.filter((t) => t.status === "complete").length;
   const gateway = await import("@/lib/openclaw-gateway-ws");
-  if (board.fixCap) {
-    // Fixed words and the board's own numbers; never the reviewer's.
-    await gateway.gatewayWsChatSendMain(
-      `[Coding team ${board.id}] stopped at the fix-round cap: task ${board.fixCap.taskId ?? "?"} used ${board.fixCap.rounds} of ${board.fixCap.max} fix rounds and still was not accepted${board.branch ? `; the work stays on branch ${board.branch}` : ""}.`
-      + ` It needs the user: one more round, accept it as it is, or stop. Read coding_team_status and tell them; do not start it again unless they ask.`,
-      { idempotencyKey: randomUUID(), timeoutMs: OWNER_AGENT_TIMEOUT_MS },
-    );
-    return;
-  }
   await gateway.gatewayWsChatSendMain(
     `[Coding team ${board.id}] finished: ${board.status} — ${done} of ${tasks.length} task${tasks.length === 1 ? "" : "s"} done${board.branch ? `, on branch ${board.branch}` : ""}.${teamMergeLine(board)} Read coding_team_status for the result and tell the user.`,
     { idempotencyKey: randomUUID(), timeoutMs: OWNER_AGENT_TIMEOUT_MS },
@@ -1255,7 +1470,11 @@ export function stopTeam(id: string): TeamView {
   if (!team) {
     const board = loadBoard(id);
     if (!board) throw new CodingAgentError("not_found", "There is no coding team with that id.");
-    if (isSettledStatus(board.status)) return snapshot(board);
+    if (isSettledStatus(board.status)) {
+      // Waiting at its cap: the owner's Stop takes it from the assistant.
+      leaveTeamToOwner(id);
+      return snapshot(loadBoard(id) ?? board);
+    }
     // The boot sweep is closing it: the workers it is waiting for are
     // stopped — the owner's gesture — and the sweep settles it `stopped`
     // once they are, after their work is harvested (`closeOrphanedTeam`).
@@ -1326,14 +1545,16 @@ export async function waitForTeam(id: string, timeoutMs: number): Promise<TeamVi
 /**
  * The newest `limit` teams, and every one not settled (queued or at work)
  * past them: any number may wait, and the teams at work are older than the
- * ones queued behind them (TASK-4006).
+ * ones queued behind them (TASK-4006). The queued ones are not counted, so they
+ * push nothing out. `helped`: every team the assistant helped instead, however old.
  */
-export function listTeams(limit = 20): TeamView[] {
+export function listTeams(limit = 20, helped = false): TeamView[] {
   const boards = listBoards();
   // The queue's order once per list, from the boards already read — not one
   // directory scan per queued team.
   const queue = boards.filter((b) => b.status === "queued").sort((a, b) => a.createdAt - b.createdAt).map((b) => b.id);
-  return boards.filter((b, index) => index < limit || !isSettledStatus(b.status)).map((b) => live.get(b.id)?.board ?? settleOrphan(b)).map((b) => snapshot(b, queue));
+  let room = limit;
+  return boards.filter((b) => (helped ? b.helpRounds?.length : (b.status !== "queued" && room-- > 0) || !isSettledStatus(b.status))).map((b) => live.get(b.id)?.board ?? settleOrphan(b)).map((b) => snapshot(b, queue));
 }
 
 /** The team a run belongs to, for the run page's chip. */
@@ -1389,6 +1610,8 @@ export async function reopenTeam(id: string, why: string, prepare?: (board: Team
   board.forgivenAlerts = board.alerts - (board.inputMissingAlerts ?? 0);
   board.error = null;
   board.finishedAt = null;
+  board.capWake = null;
+  delete board.ownerLeft;
   setTeamStatus(board, OWNER, "working", why, { capAnswer: fixCapAnswer });
   saveBoard(board);
   launchTeam(board, true, true);
@@ -1449,14 +1672,29 @@ export function teamDecisionGone(entry: DecisionEntry): boolean {
  * An answer that offers a task again IS one more fix round for it
  * (`grantFixRound`): the cap does not refuse what the owner just asked for.
  * `leave` never reaches here. A refusal throws or answers `ok: false`, and
- * the entry is open to be answered again.
+ * the entry is open to be answered again. `help`: it is the assistant's help
+ * (`helpTeam`), with as many rounds as it gives and the round to keep.
  */
-export async function answerTeamDecision(entry: DecisionEntry, revision: number | null = null): Promise<{ ok: boolean; detail: string | null }> {
+export async function answerTeamDecision(entry: DecisionEntry, revision: number | null = null, help?: { rounds: number; round: Parameters<typeof addHelpRound>[1] }): Promise<{ ok: boolean; detail: string | null }> {
   const id = entry.teamId;
   const choice = entry.answer?.choiceId;
   if (!id || !choice) return { ok: false, detail: "The decision names no coding team." };
-  const answerer = decisionAnswererName(entry.answer);
-  const giver = answerer === "the owner" ? "The owner" : answerer;
+  const answerer = help ? "the assistant" : decisionAnswererName(entry.answer);
+  const giver = answerer === "the owner" ? "The owner" : help ? "The assistant" : answerer;
+  const more = help?.rounds ?? 1;
+  const moreRounds = `${more === 1 ? "one more" : `${more} more`} fix round${more === 1 ? "" : "s"}`;
+  const reopen: typeof reopenTeam = (team, why, prepare, capped) => reopenTeam(team, why, (board, bus) => {
+    // The board as it is now: the owner's Stop or "Leave it to me" while the help was prepared took the ask off it.
+    if (help && !board.capWake) throw new CodingAgentError("busy", `The owner kept team ${id} for themselves meanwhile. Go on with it only when the user asks for that in a new message.`);
+    prepare?.(board, bus);
+    if (help) board.helpRounds = addHelpRound(board.helpRounds, help.round);
+  }, capped);
+  /** A rejected task offered again by this answer, with as many tries as it gives. */
+  const offerAgain = (board: TeamBoard, bus: TeamBus, taskId: string) => {
+    bus.send(OWNER, { type: "owner_reopen", task_id: taskId, by: answerer });
+    const task = board.tasks.find((t) => t.task_id === taskId);
+    if (task && more > 1) task.ownerReoffers = (task.ownerReoffers ?? 0) + more - 1;
+  };
   const pr = (board: TeamBoard, phase: TeamPr["phase"]): TeamPr => {
     const refused = teamPrPhaseRefusal(id, board, phase);
     if (refused || !board.pr) throw new CodingAgentError("invalid", refused ?? "");
@@ -1482,24 +1720,24 @@ export async function answerTeamDecision(entry: DecisionEntry, revision: number 
       await reopenTeam(id, `Watching its pull request again, on ${answerer}'s answer`, (board) => { board.pr = { ...pr(board, "left_open"), watchOnly: true, rearmedByAnswer: true }; });
       return { ok: true, detail: `Team ${id} is watching its pull request again.` };
     case "teamCiRoundsOut:anotherRound":
-      await reopenTeam(id, `One more round of fixes for its pull request, on ${answerer}'s answer`, (board, bus) => {
+      await reopen(id, `${more === 1 ? "One more round" : `${more} more rounds`} of fixes for its pull request, on ${answerer}'s answer`, (board, bus) => {
         const open = pr(board, "failed");
         // The tasks the failure points at get their round from the cap too.
-        for (const task of ciSuspects(board.tasks, open.failure?.files ?? [])) grantFixRound(board, task, task.rejections);
-        const cap = Math.max(open.maxCiRounds ?? MAX_TEAM_CI_ROUNDS, open.ciRounds + 1);
-        bus.send(SYSTEM, { type: "pr", pr: { ...open, maxCiRounds: cap, rearmedByAnswer: true }, note: `${giver} gave pull request #${open.number} one more round of fixes (${cap} in all).` });
+        for (const task of ciSuspects(board.tasks, open.failure?.files ?? [])) grantFixRound(board, task, task.rejections, more);
+        const cap = Math.max(open.maxCiRounds ?? MAX_TEAM_CI_ROUNDS, open.ciRounds + more);
+        bus.send(SYSTEM, { type: "pr", pr: { ...open, maxCiRounds: cap, rearmedByAnswer: true }, note: `${giver} gave pull request #${open.number} ${more === 1 ? "one more round" : `${more} more rounds`} of fixes (${cap} in all).` });
       });
       return { ok: true, detail: `Team ${id} has one more round for its pull request.` };
     case "teamTaskRejected:tryAgain": {
       const asked = String(entry.params.taskIds ?? "").split("/").filter(Boolean);
       let offered: string[] = [];
-      await reopenTeam(id, `Offering its rejected tasks once more, on ${answerer}'s answer`, (board, bus) => {
+      await reopen(id, `Offering its rejected tasks once more, on ${answerer}'s answer`, (board, bus) => {
         offered = rejectedTasksAsked(board, asked);
         if (!offered.length) throw new CodingAgentError("invalid", `Team ${id} has no rejected task left to offer again.`);
         for (const taskId of offered) {
           const task = board.tasks.find((t) => t.task_id === taskId);
-          if (task) grantFixRound(board, task, task.rejections);
-          bus.send(OWNER, { type: "owner_reopen", task_id: taskId, by: answerer });
+          if (task) grantFixRound(board, task, task.rejections, more);
+          offerAgain(board, bus, taskId);
         }
       });
       return { ok: true, detail: `Team ${id} is back at work on ${offered.join(", ")}.` };
@@ -1507,27 +1745,27 @@ export async function answerTeamDecision(entry: DecisionEntry, revision: number 
     case "teamFixRoundsOut:anotherRound": {
       let taskId = "";
       let cap = 0;
-      await reopenTeam(id, `One more fix round, on ${answerer}'s answer`, (board, bus) => {
+      await reopen(id, `${moreRounds[0].toUpperCase()}${moreRounds.slice(1)}, on ${answerer}'s answer`, (board, bus) => {
         const stop = board.fixCap;
         const task = fixCapTask(board);
         if (!stop || !task) throw new CodingAgentError("invalid", `Team ${id} no longer waits at the fix-round cap.`);
         taskId = task.task_id;
         // The stop's own count: a reviewer's refused rejection is on the task's too.
-        grantFixRound(board, task, stop.rounds);
+        grantFixRound(board, task, stop.rounds, more);
         cap = task.fixRoundCap ?? stop.rounds + 1;
         board.fixCap = null;
         // Its pull request's next merge is bound to the head its checks read, as the other answers' are.
         if (board.pr) board.pr = { ...board.pr, rearmedByAnswer: true };
-        bus.send(SYSTEM, { type: "note", task_id: taskId, text: `${giver} gave task ${taskId} one more fix round (${cap} in all).` });
+        bus.send(SYSTEM, { type: "note", task_id: taskId, text: `${giver} gave task ${taskId} ${moreRounds} (${cap} in all).` });
         // Offered again the way it was refused: a rejected task by the owner's
         // reopen, a final review's findings by their re-offer. A failing check
         // needs nothing here — the team reads its pull request again.
-        if (task.status === "rejected") bus.send(OWNER, { type: "owner_reopen", task_id: taskId, by: answerer });
+        if (task.status === "rejected") offerAgain(board, bus, taskId);
         else if (task.status === "complete" && board.finalReview?.verdict === "rejected") {
           bus.send(SYSTEM, { type: "final_reopen", task_id: taskId, notes: finalFixNotes(board.finalReview.notes) });
         }
       }, true);
-      return { ok: true, detail: `Team ${id} is back at work: task ${taskId} has one more fix round (${cap} in all).` };
+      return { ok: true, detail: `Team ${id} is back at work: task ${taskId} has ${moreRounds} (${cap} in all).` };
     }
     default:
       return { ok: false, detail: `"${choice}" does nothing for this decision.` };
@@ -1715,8 +1953,8 @@ export async function resumeOrphanedTeams(): Promise<number> {
 async function continueTeam(team: LiveTeam, reopened = false): Promise<void> {
   const { board, bus } = team;
   // Back at work, whatever brought it back: nothing in the decision inbox
-  // waits on it any more.
-  supersedeDecisions({ teamId: board.id });
+  // waits on it any more — but the alert the assistant's own help is about.
+  supersedeDecisions({ teamId: board.id, keepAlert: board.helpRounds?.at(-1)?.outcome === "working" });
   const going = board.runs.map((r) => r.id).filter((id) => {
     const run = getRun(id);
     return run !== null && !isSettled(run.status);
@@ -1909,7 +2147,8 @@ export interface TeamMessageSent {
   toRunId: string | null;
   /**
    * sibling: true when the receiving harness has it in this turn, false when
-   * it is queued for that run's next turn. lead and owner_agent: true.
+   * it is queued for that run's next turn. lead: true. owner_agent: false
+   * when the assistant could not be reached and the owner was asked instead.
    */
   delivered: boolean;
   /** owner_agent: the chat session it was posted into. */
@@ -2026,6 +2265,8 @@ export async function sendTeamMessage(input: TeamMessageInput): Promise<TeamMess
   let undelivered: { code: TeamMessageRefusal; reason: string } | null = null;
   // The asking run's message count before the chat's await (runMessageRevision).
   let revisionBefore = 0;
+  // How a Hermes turn ended, once it has.
+  let arrived: boolean | null = null;
   team.pendingMessages.set(fromRunId, pending + 1);
   try {
     if (target === "sibling") {
@@ -2042,7 +2283,7 @@ export async function sendTeamMessage(input: TeamMessageInput): Promise<TeamMess
       }
     } else if (target === "owner_agent") {
       revisionBefore = runMessageRevision(fromRunId);
-      const posted = await postToOwnerAgent(teamId, sender, fromRunId, text);
+      const posted = await postToOwnerAgent(teamId, sender, fromRunId, text, (ok) => { arrived = ok; if (ok) noteAssistantTold(fromRunId, text); else askOwnerUndelivered(fromRunId, text); });
       if (posted.ok) sessionKey = posted.sessionKey;
       else undelivered = posted;
     }
@@ -2071,16 +2312,22 @@ export async function sendTeamMessage(input: TeamMessageInput): Promise<TeamMess
     if (err instanceof BoardAccessError) throw new TeamMessageError("FORBIDDEN", err.message);
     throw err;
   }
-  if (undelivered) throw new TeamMessageError(undelivered.code, undelivered.reason);
-  // What a run asks the assistant waits on the owner too: one inbox entry,
-  // the answer to which goes back to this run (`answerTeamDecision`). Only
-  // what the chat took, so the run's caps bound the inbox as they bound it.
+  // What a run asks waits on the assistant, kept on the run until a message to
+  // it answers; where the assistant could not be told, on the owner: one inbox
+  // entry, whose answer goes back to this run (`answerTeamDecision`).
   // Asked again after the chat's await: a team that settled, or a run that
   // ended, meanwhile has nobody left to answer — its questions were closed.
   // …or one the owner already answered: a message to the run meanwhile closed its questions.
   const asker = getRun(fromRunId);
-  if (target === "owner_agent" && live.get(teamId) === team && !isSettledStatus(board.status) && asker && !isSettled(asker.status) && runMessageRevision(fromRunId) === revisionBefore) {
-    openDecision(teamQuestionDecision({ teamId, projectId: board.projectId, runId: fromRunId, taskId: ref.taskId, text }));
+  const waits = target === "owner_agent" && live.get(teamId) === team && !isSettledStatus(board.status) && asker && !isSettled(asker.status) && runMessageRevision(fromRunId) === revisionBefore;
+  if (undelivered) {
+    if (!waits || !openDecision(teamQuestionDecision({ teamId, projectId: board.projectId, runId: fromRunId, taskId: ref.taskId, text }))) {
+      throw new TeamMessageError(undelivered.code, undelivered.reason);
+    }
+    delivered = false;
+  } else if (waits) {
+    noteAssistantAsked(fromRunId, text, !!sessionKey || arrived === true);
+    if (arrived === false) askOwnerUndelivered(fromRunId, text);
   }
 
   // …and on the sender's own feed, so its page shows what it said.
@@ -2117,7 +2364,8 @@ function isHeldRun(runId: string): boolean {
 
 /**
  * Post into the box's main agent's chat: the session the web chat is bound to,
- * on the OpenClaw gateway. Loaded lazily — the harness and the gateway link
+ * on the OpenClaw gateway; on Hermes the desktop conversation, in the
+ * background (`ended` says whether it arrived). Loaded lazily — the harness and the gateway link
  * are nothing the rest of the orchestrator needs.
  */
 async function postToOwnerAgent(
@@ -2125,10 +2373,12 @@ async function postToOwnerAgent(
   role: TeamRole,
   runId: string,
   text: string,
-): Promise<{ ok: true; sessionKey: string } | { ok: false; code: TeamMessageRefusal; reason: string }> {
+  ended: (arrived: boolean) => void,
+): Promise<{ ok: true; sessionKey?: string } | { ok: false; code: TeamMessageRefusal; reason: string }> {
   const { getActiveHarness } = await import("@/lib/harness");
   if ((await getActiveHarness()) !== "openclaw") {
-    return { ok: false, code: "UNSUPPORTED", reason: "This box's assistant runs on Hermes, which gives a coding run no way into its chat; tell the lead instead." };
+    tellHermesDesktop(ownerAgentMessage(teamId, role, runId, text), `${runId}'s message`, ended);
+    return { ok: true };
   }
   const gateway = await import("@/lib/openclaw-gateway-ws");
   try {
@@ -2185,7 +2435,7 @@ async function planTeam(team: LiveTeam, source: CodingRunSource, width: number, 
   // asked for each task's checks only while it is on, and the tasks it posts
   // carry a record only then — off, the brief and the tasks are today's.
   const checksOn = await acceptanceSwitch();
-  const brief = () => withBoxWidth(checksOn ? withPlannedChecks(PLANNER_BRIEF) : PLANNER_BRIEF, width) + givenFilesBrief(board, "planner");
+  const brief = () => withBoxWidth(checksOn ? withPlannedChecks(PLANNER_BRIEF) : PLANNER_BRIEF, width) + givenFilesBrief(board, "planner") + (board.title ? "" : askPlanName());
 
   // 1. The planner: a read-only run whose final message is the plan — once
   //    the box has a slot for it. A box busy with other runs makes the team
@@ -2339,6 +2589,11 @@ async function planTeam(team: LiveTeam, source: CodingRunSource, width: number, 
     }
   }
 
+  if (!board.title && plan.name) {
+    // A subtitle it was given stays.
+    Object.assign(board, givenWorkName(plan.name), board.subtitle && { subtitle: board.subtitle });
+    saveBoard(board);
+  }
   // The shape first, when the planner gave one: it is the frame the tasks
   // are read in. No shape is the default team — every slot, a reviewer per task.
   if (plan.shape) bus.send(PLANNER, { type: "shape", ...plan.shape, box_width: width });
@@ -2798,6 +3053,8 @@ async function runAsSingleRun(team: LiveTeam, tasks: readonly TeamTask[], source
       try {
         run = await startRun({
           task: singleRunTask(board, tasks),
+          title: board.title,
+          subtitle: board.subtitle,
           projectId: board.projectId,
           directory: board.directory,
           // In a team's own copy: forked from, and merged home into, the team's
@@ -2805,6 +3062,7 @@ async function runAsSingleRun(team: LiveTeam, tasks: readonly TeamTask[], source
           // the project's base the team recorded.
           ...(board.copyOf && board.branch ? { baseBranch: board.branch, prBase: board.base } : {}),
           source,
+          teamPlan: true,
           extraBrief: repoMapBrief(board, null),
           effort: board.effort,
           // The team's worker: on the owner's worker provider, model and effort.
@@ -3993,8 +4251,11 @@ async function reviewIn(
     // a path the worker wrote in its worktree — gone by now — is said there.
     const here = (text: string) => toFolderPaths(text, board.directory, shell?.folder ?? board.directory);
     const checks = listed.map((c) => ({ ...c, text: here(c.text) }));
-    const review = () => checker
-      ? checkerTask({ runId: opts.workerRunId ?? task.task_id, task: here(task.task_description), checks, files: work.files, place: { folder: checker.folder, checkout: checker.shell ? { branch: checker.shell.branch, project: checker.shell.project } : null } })
+    // What the look at the task's last attempt failed: judged first, as a single run's is.
+    const last = board.tasks.find((t) => t.task_id === task.task_id)?.acceptance;
+    const earlier = last?.state === "failed" ? failedChecks(last, null) : [];
+    const review = async () => checker
+      ? checkerTask({ runId: opts.workerRunId ?? task.task_id, task: here(task.task_description), checks, files: work.files, given: await givenSince(opts.workerRunId ?? null, inputNames(board.inputs ?? []).map((name, i) => ({ name, at: board.inputs![i] }))), earlier, place: { folder: checker.folder, checkout: checker.shell ? { branch: checker.shell.branch, project: checker.shell.project } : null } })
       : reviewerTask({ taskId: task.task_id, description: here(task.task_description), files: work.files, strayed: work.strayed, report: here(work.report), goal: board.goal, checkout: shell, ...(checks.length ? { checks } : {}) });
     const asked = (base: string) => (checks.length ? withReviewChecks(base, shell !== null) : base);
     const brief = checker
@@ -4012,6 +4273,8 @@ async function reviewIn(
         : localChecker
           ? { machine: null, note: null, release: () => {} }
           : await sendToMachine(board, "reviewer", await placeTeamRun(board, "reviewer", task), checkout);
+    // Before the stop is looked at: the review's words read the given files (TASK-4087).
+    const text = resumeOf ? reviewerNudge(checks.length > 0) : await review();
     // Stopped — or its task held or reopened (`holdDependents`) — while the
     // checkout was sent: a run not started yet has no id they could stop, so
     // nothing starts, and the checkout goes back.
@@ -4024,9 +4287,9 @@ async function reviewIn(
     const machine = placed.machine ? { machine: placed.machine } : {};
     try {
       const run = await startRun(resumeOf
-        ? { task: reviewerNudge(checks.length > 0), resumeRunId: resumeOf, source, team: role, ...readOnly, extraBrief: brief, effort: board.effort, ...machine, ...givenFiles(board) }
+        ? { task: text, resumeRunId: resumeOf, source, team: role, ...readOnly, extraBrief: brief, effort: board.effort, ...machine, ...givenFiles(board) }
         : {
-          task: review(),
+          task: text,
           projectId: shell ? null : board.projectId,
           directory: shell?.folder ?? board.directory,
           source,
@@ -4997,7 +5260,9 @@ export function workerTask(board: TeamBoard, task: TeamTask, folder: string | nu
   // attempt's worker drafted — reserved like the hint: they are its done.
   const listed = task.acceptance?.checks ?? [];
   const checks = listed.length ? `Acceptance checks — this task is done when these hold; work to them and verify each before you finish:\n${listed.map((c) => `- ${c.id} (${c.evidence}): ${here(c.text)}`).join("\n")}` : "";
-  const rejected = task.attempts > 0 && task.review?.verdict === "rejected" ? `\n\nA previous attempt was rejected: ${here(task.review.notes)}` : "";
+  // With what the assistant said as it brought the team back past its cap (helpTeam).
+  const guidance = board.helpRounds?.findLast((r) => r.outcome === "working")?.guidance;
+  const rejected = `${task.attempts > 0 && task.review?.verdict === "rejected" ? `\n\nA previous attempt was rejected: ${here(task.review.notes)}` : ""}${guidance ? `\n\nThe assistant's guidance for this round: ${here(guidance)}` : ""}`;
   // Held (`holdTask`): the attempt before this one stood on a dependency that
   // was reopened since — said with what became of it, so this attempt builds
   // on the dependency as it is NOW instead of repeating the last one.
@@ -5588,7 +5853,7 @@ function settleOrphan(board: TeamBoard): TeamBoard {
 /** The board as the routes answer it, with the agent count worked out from it and the figures as of now (a working team's clock runs). */
 function snapshot(board: TeamBoard, queue?: readonly string[]): TeamView {
   const at = board.status === "queued" ? (queue ?? queuedBoards().map((b) => b.id)).indexOf(board.id) : -1;
-  return { ...(JSON.parse(JSON.stringify(board)) as TeamBoard), agents: teamAgents(board), metrics: teamMetrics(board), advice: shownAdvice(board), ...(at >= 0 ? { queuePosition: at + 1 } : {}) };
+  return { ...(JSON.parse(JSON.stringify(board)) as TeamBoard), ...(board.helpRounds ? { helpRounds: endHelpRound(board.helpRounds, teamHelpOutcome(board)) } : {}), agents: teamAgents(board), metrics: teamMetrics(board), advice: shownAdvice(board), ...(at >= 0 ? { queuePosition: at + 1 } : {}) };
 }
 
 /**

@@ -11,8 +11,9 @@ import { attachWebappAiBridge } from "@/lib/webapp-ai-bridge";
 import TierUpgradeCelebration from "@/components/TierUpgradeCelebration";
 import WhatsNewCard from "@/components/WhatsNewCard";
 import { UPDATES_APP_ID, UPDATES_SECTION, updatesIntoSettings } from "@/lib/updates-in-settings";
-import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT,notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, type ChatMessageDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp, handoffSettingsSection, handoffCodingDecision, notifyCodingDecisionChanged } from "@/lib/ui-events";
+import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT, CALL_REQUEST_EVENT, notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, type ChatMessageDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp, handoffSettingsSection, handoffCodingDecision, notifyCodingDecisionChanged } from "@/lib/ui-events";
 import { OPEN_AGENT_ROLE_CHAT_EVENT } from "@/lib/agent-roles";
+import { readWorkName } from "@/lib/task-title";
 import { CodingDecisionNotice, DECISIONS_ROUTE, readDecisionNotice, type DecisionNoticeView } from "@/components/CodingDecisionInbox";
 // Not split off: the desktop reads its count for the icon's badge from the
 // same module, which draws with the decision inbox the desktop already loads.
@@ -31,7 +32,7 @@ import { endTerminalSession } from "@/lib/terminal-sessions";
 import { purgeLegacyChatCaches } from "@/lib/chat-history-cache";
 import ChromeShelf from "@/components/ChromeShelf";
 import ChromeLauncher from "@/components/ChromeLauncher";
-import ChromeWindow, { type WindowMode, type WindowRect } from "@/components/ChromeWindow";
+import ChromeWindow, { type WindowAsk, type WindowMode, type WindowRect } from "@/components/ChromeWindow";
 import SystemTray from "@/components/SystemTray";
 import type { UISettings } from "@/components/SettingsApp";
 import ScreenshotOverlay from "@/components/ScreenshotOverlay";
@@ -39,7 +40,9 @@ import { useClawboxLogin } from "@/lib/use-clawbox-login";
 import TimezoneAdopter from "@/components/TimezoneAdopter";
 import type { StoreApp } from "@/components/AppStore";
 import WebappFrame from "@/components/WebappFrame";
-import ChatPopup, { type RoleTabInstall } from "@/components/ChatPopup";
+import ChatPopup, { type ChatControl, type RoleTabInstall } from "@/components/ChatPopup";
+import { runDesktopCommand, type DeskControls } from "@/lib/desktop-hands";
+import { useDesktopLine } from "@/hooks/useDesktopLine";
 import { DockedChatInsets, onPopoutPress } from "@/components/PopoutWindow";
 import { noticeLayerZIndex, PHONE_WINDOW_LAYER } from "@/lib/notice-layer";
 
@@ -109,6 +112,7 @@ import {
   layoutIcons,
   layoutsEqual,
   moveIcon,
+  slotIndex,
   slotAt,
   storageGeometry,
   type IconLayout,
@@ -151,6 +155,7 @@ import {
 } from "@/lib/phone-home-pages";
 
 
+const WakeWord = dynamic(() => import("@/components/WakeWord"), { ssr: false });
 const Mascot = dynamic(() => import("@/components/Mascot"), { ssr: false });
 
 /**
@@ -559,6 +564,9 @@ interface OpenWindow {
   maximized?: boolean;
   snapped?: SnapZone;
   restore?: SavedRect;
+  /** Where the assistant asked for it (TASK-4062), until ChromeWindow has put it there; then that ask's number. */
+  ask?: WindowAsk;
+  askDone?: number;
   /** A Terminal's tabs and the device session each one's shell runs in. */
   terminal?: SavedTerminalTabs;
 }
@@ -666,7 +674,7 @@ const WindowContent = memo(function WindowContent({ app, meta, windowId, termina
     case "memory_shard":
       return <MemoryShardApp />;
     case "prime_radiant":
-      return <PrimeRadiantApp />;
+      return <PrimeRadiantApp windowId={windowId} />;
     case "vault":
       return <VaultApp />;
     case "browser":
@@ -812,6 +820,7 @@ const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, r
       rightInset={rightInset}
       leftInset={leftInset}
       maximizeSignal={win.maximizeNonce}
+      ask={win.ask}
       windowId={id}
       initialMaximized={win.maximized}
       initialSnapped={win.snapped}
@@ -839,8 +848,10 @@ interface ChatTabWindowEntry {
  * the session once, the way DesktopWindow is, so a desktop render does not
  * re-render every conversation on screen.
  */
-const ChatTabWindow = memo(function ChatTabWindow({ entry, chatUser, orgMember, terminal, onOpenSettingsSection, onRaise, onClose, rightInset, leftInset }: {
+const ChatTabWindow = memo(function ChatTabWindow({ entry, controls, chatUser, orgMember, terminal, onOpenSettingsSection, onRaise, onClose, rightInset, leftInset }: {
   entry: ChatTabWindowEntry;
+  /** Where each of these windows leaves its own hold, by session. */
+  controls: Map<string, React.RefObject<ChatControl | null>>;
   chatUser: string | null;
   orgMember: boolean;
   terminal: boolean;
@@ -854,9 +865,15 @@ const ChatTabWindow = memo(function ChatTabWindow({ entry, chatUser, orgMember, 
   const { session } = entry;
   const focus = useCallback(() => onRaise(session), [onRaise, session]);
   const close = useCallback(() => onClose(session), [onClose, session]);
+  const controlRef = useRef<ChatControl | null>(null);
+  useEffect(() => {
+    controls.set(session, controlRef);
+    return () => { controls.delete(session); };
+  }, [controls, session]);
   return (
     <ChatPopup
       isOpen
+      controlRef={controlRef}
       onClose={close}
       onFocus={focus}
       chatUser={chatUser}
@@ -1227,6 +1244,17 @@ function ChromeDesktopInner() {
       return;
     }
     setDesktopApps(prev => prev.includes(appId) ? prev : [...prev, appId]);
+  }, []);
+  /** Takes an ICON off the desktop, by its grid id; the app stays installed. */
+  const handleRemoveFromDesktop = useCallback((iconId: string) => {
+    if (iconId.startsWith("desktop-")) {
+      // Remove built-in app desktop shortcut
+      const appId = iconId.replace("desktop-", "");
+      setDesktopApps(prev => prev.filter(a => a !== appId));
+    } else {
+      // Hide installed app from desktop (not uninstall)
+      setHiddenInstalledApps(prev => prev.includes(iconId) ? prev : [...prev, iconId]);
+    }
   }, []);
 
   // ─── Dynamic pin state ───
@@ -1844,7 +1872,12 @@ function ChromeDesktopInner() {
   useEffect(() => {
     const handler = () => { setChatOpen(true); setRecentsOpen(false); raiseChat(); };
     window.addEventListener(CHAT_ATTACH_EVENT, handler);
-    return () => window.removeEventListener(CHAT_ATTACH_EVENT, handler);
+    // The wake phrase: the call belongs to a chat, so that one opens and starts it.
+    window.addEventListener(CALL_REQUEST_EVENT, handler);
+    return () => {
+      window.removeEventListener(CHAT_ATTACH_EVENT, handler);
+      window.removeEventListener(CALL_REQUEST_EVENT, handler);
+    };
   }, [raiseChat]);
   // An agent role's "Chat with" in the store (TASK-3711): the chat opens on top
   // of the store, and ChatPopup opens the role's tab with its first task in
@@ -2421,8 +2454,9 @@ function ChromeDesktopInner() {
   // exactly the order the user sees.
   useEffect(() => {
     if (allIconIds.length === 0) return;
-    setIconPositions((prev) => (layoutsEqual(prev, storedIconLayout) ? prev : storedIconLayout));
-  }, [storedIconLayout, allIconIds.length]);
+    // Only the order it was made from: an icon moved since keeps its new place.
+    setIconPositions((prev) => (prev !== iconPositions || layoutsEqual(prev, storedIconLayout) ? prev : storedIconLayout));
+  }, [storedIconLayout, iconPositions, allIconIds.length]);
 
   // The "+" tile after the last icon (create an app): the owner's desktop
   // only — the Create planner composes a message for the owner's assistant.
@@ -3430,6 +3464,26 @@ function ChromeDesktopInner() {
     [],
   );
 
+  // The assistant's open, with WHERE in the app to land when it names one: a
+  // run, a team or a project of the Coding Agent (mcp/tools/desktop.ts). The
+  // run and the team go through the same hand-offs the chat cards use, so a
+  // cold open and an open window both land there; the project rides on the
+  // window's meta.
+  const openInside = useCallback((appId: string, target: Record<string, unknown> | null) => {
+    const meta: Record<string, string> = {};
+    if (target) {
+      if (typeof target.runId === "string" && target.runId) { handoffCodingRun(target.runId); meta.runId = target.runId; }
+      else if (typeof target.teamId === "string" && target.teamId) { handoffCodingTeam(target.teamId); meta.teamId = target.teamId; }
+      else if (typeof target.projectId === "string" && target.projectId) meta.projectId = target.projectId;
+      // `clawdle_open` (TASK-2881): which canvas, in a window or the mini mode.
+      if (appId === "clawdle") {
+        if (typeof target.canvasId === "string" && target.canvasId) meta.canvasId = target.canvasId;
+        if (target.mode === "mini") meta.mode = "mini";
+      }
+    }
+    openAppRef.current(appId, false, Object.keys(meta).length ? meta : undefined);
+  }, []);
+
   useEffect(() => {
     const handler = (e: Event) => {
       const detail = (e as CustomEvent<OpenAppDetail>).detail;
@@ -3486,7 +3540,7 @@ function ChromeDesktopInner() {
    * run's page, or the team — `handoffCodingRun` / `handoffCodingTeam`). A
    * team's finish used to be a plain toast (2026-10-30).
    */
-  const [codingNotices, setCodingNotices] = useState<{ id: string; kind: "run" | "team"; status: string; projectId: string | null; message: string }[]>([]);
+  const [codingNotices, setCodingNotices] = useState<{ id: string; kind: "run" | "team"; status: string; projectId: string | null; message: string; title?: string }[]>([]);
   // A finish card leaves on its own after a while — the owner asked for every
   // top-right card to "hide after some time" — and the run is always one
   // click away in the app. Keyed by id so a card re-shown by a ring replay
@@ -3576,23 +3630,7 @@ function ChromeDesktopInner() {
         // The agent's Google Chrome is the session screen's native window;
         // off that screen, or where the icon is only a link, not one for a poll to pop up.
         if (action.appId === DESKTOP_CHROME_APP_ID && (!onBoxScreen() || desktopChromeRef.current === "link")) return;
-        // `ui_open_app coding` may name WHERE in the app to land — a run, a
-        // team or a project (mcp/tools/desktop.ts). The run and the team go
-        // through the same hand-offs the chat cards use, so a cold open and an
-        // open window both land there; the project rides on the window's meta.
-        const target = action.target && typeof action.target === "object" ? action.target as Record<string, unknown> : null;
-        const meta: Record<string, string> = {};
-        if (target) {
-          if (typeof target.runId === "string" && target.runId) { handoffCodingRun(target.runId); meta.runId = target.runId; }
-          else if (typeof target.teamId === "string" && target.teamId) { handoffCodingTeam(target.teamId); meta.teamId = target.teamId; }
-          else if (typeof target.projectId === "string" && target.projectId) meta.projectId = target.projectId;
-          // `clawdle_open` (TASK-2881): which canvas, in a window or the mini mode.
-          if (action.appId === "clawdle") {
-            if (typeof target.canvasId === "string" && target.canvasId) meta.canvasId = target.canvasId;
-            if (target.mode === "mini") meta.mode = "mini";
-          }
-        }
-        openAppRef.current(action.appId, false, Object.keys(meta).length ? meta : undefined);
+        openInside(action.appId, action.target && typeof action.target === "object" ? action.target as Record<string, unknown> : null);
       } else if (action.type === "open_card" && action.card === "new_app") {
         // The assistant opens the Create card itself (`ui_open_card`): the chat
         // has to be open before the card inside it can be seen, and the card
@@ -3618,7 +3656,7 @@ function ChromeDesktopInner() {
           setCodingNotices(prev => (
             prev.some(n => n.id === teamId)
               ? prev
-              : [{ id: teamId, kind: "team" as const, status: String(action.status ?? ""), projectId: typeof action.projectId === "string" ? action.projectId : null, message: String(action.message ?? "") }, ...prev].slice(0, 3)
+              : [{ id: teamId, kind: "team" as const, status: String(action.status ?? ""), projectId: typeof action.projectId === "string" ? action.projectId : null, message: String(action.message ?? ""), title: readWorkName(action).title }, ...prev].slice(0, 3)
           ));
         }
         notifyCodingTeamChanged();
@@ -3659,7 +3697,7 @@ function ChromeDesktopInner() {
         setCodingNotices(prev => (
           prev.some(n => n.id === runId)
             ? prev
-            : [{ id: runId, kind: "run" as const, status: String(action.status ?? ""), projectId: typeof action.projectId === "string" ? action.projectId : null, message: String(action.message ?? "") }, ...prev].slice(0, 3)
+            : [{ id: runId, kind: "run" as const, status: String(action.status ?? ""), projectId: typeof action.projectId === "string" ? action.projectId : null, message: String(action.message ?? ""), title: readWorkName(action).title }, ...prev].slice(0, 3)
         ));
         // A notice here can be the first this browser hears of a run — one
         // started from another device, or the server-side review pass that
@@ -3798,7 +3836,7 @@ function ChromeDesktopInner() {
     // own screen keeps the 2 s while hidden (`ringHiddenPollMs`).
     const stop = setVisibleInterval(poll, RING_POLL_MS, { hiddenMs: ringHiddenPollMs });
     return () => { active = false; stop(); };
-  }, [ownerApiAccess, viewerKnown, orgMember]);
+  }, [ownerApiAccess, viewerKnown, orgMember, openInside]);
 
   // Answers the KV requests framed webapps post — see src/lib/webapp-kv-bridge.ts.
   useEffect(() => attachWebappKvBridge(), []);
@@ -4103,6 +4141,8 @@ function ChromeDesktopInner() {
           maximized: mode.maximized || undefined,
           snapped: mode.snapped ?? undefined,
           restore: mode.restore ?? undefined,
+          ask: undefined,
+          askDone: w.ask?.n ?? w.askDone,
         }
         : w)
     );
@@ -4309,6 +4349,101 @@ function ChromeDesktopInner() {
   }), [openAppStable, handleInstallApp, requestUninstallApp, handleSetupComplete, updateTerminalState, closeWindow, focusWindow, minimizeWindow, updateWindowGeometry, updateWindowMode]);
 
   const activeWindowId = getActiveWindowId();
+
+  // ─── The assistant's hands on this desktop (TASK-4062) ───
+  // What a command may do here is what the mouse does: these ARE the functions
+  // of the icons, title bars, bar and menus, with the desktop as last drawn.
+  // Read anew at every step of a command (src/lib/desktop-hands.ts), which
+  // answers with what it then sees.
+  const chatControlRef = useRef<ChatControl | null>(null);
+  const [chatWindowControls] = useState(() => new Map<string, React.RefObject<ChatControl | null>>());
+  const windowAskRef = useRef(0);
+  const deskControls = (): DeskControls => {
+    const drawn = new Map(allApps.map((app) => [app.id, app]));
+    return {
+      layout: isMobile ? "phone" : isTablet ? "tablet" : "desktop",
+      insets: { left: chatLeftInset, right: chatRightInset },
+      apps: allApps
+        // Google Chrome is a native window of the box's own screen, and only an icon with a link elsewhere.
+        .filter((app) => app.type !== "chrome" || (onBoxScreen() && desktopChrome !== "link"))
+        .map((app) => ({
+          id: app.id,
+          name: resolveAppName(app),
+          kind: app.type === "chat" ? "chat" : app.type === "external" || app.type === "chrome" || (app.type === "webapp" && app.launch === "window") ? "outside" : "window",
+        })),
+      windows: openWindows.flatMap((win) => {
+        const app = drawn.get(win.appId);
+        return app ? [{ ...win, title: resolveAppName(app) }] : [];
+      }),
+      openApp: (appId, inside, isAnother) => {
+        if (isAnother) openAppRef.current(appId, true);
+        else openInside(appId, inside ?? null);
+        // The phone's chat stands over every app.
+        if (isMobile) { closeChat(); setRecentsOpen(false); }
+      },
+      showWindow: (id) => {
+        if (isMobile) { switchPhoneWindow(id); return; }
+        setOpenWindows((prev) => (prev.some((w) => w.id === id && w.minimized) ? prev.map((w) => (w.id === id ? { ...w, minimized: false } : w)) : prev));
+        focusWindow(id);
+      },
+      minimizeWindow,
+      closeWindow,
+      askWindow: (id, to, at, sized) => {
+        const n = ++windowAskRef.current;
+        setOpenWindows((prev) => prev.map((w) => (w.id === id ? { ...w, ask: { n, to, at, sized } } : w)));
+        return n;
+      },
+      chat: {
+        open: chatOpen,
+        zIndex: chatZIndex,
+        control: chatControlRef.current,
+        show: () => { setChatOpen(true); setRecentsOpen(false); raiseChat(); },
+        close: closeChat,
+      },
+      chatWindows: isMobile ? [] : chatWindows.map(({ session, title, zIndex }) => ({ session, title, zIndex, control: chatWindowControls.get(session)?.current ?? null })),
+      showChatWindow: raiseChatWindow,
+      closeChatWindow,
+      icons: isMobile ? [] : allIconIds.map((id) => {
+        const appId = id.startsWith("desktop-") ? id.slice("desktop-".length) : `installed-${id}`;
+        const app = drawn.get(appId);
+        return { id, appId, name: app ? resolveAppName(app) : appId, ...iconLayout[id] };
+      }),
+      moveIcon: (id, slot) => {
+        const to = { row: Math.min(slot.row, iconGeometry.rowsPerColumn - 1), col: Math.min(slot.col, iconGeometry.cols - 1) };
+        // A drop lands in FRONT of the icon it is let go over: going forward,
+        // that is one cell short of the cell that was named.
+        if (slotIndex(to, iconGeometry) > slotIndex(iconLayout[id], iconGeometry)) to[iconGeometry.flow === "column" ? "row" : "col"] += 1;
+        const moved = (positions: IconLayout) => moveIcon(id, to, allIconIds, positions, iconGeometry, iconCanonicalOrder);
+        setIconPositions(moved);
+        return !layoutsEqual(iconLayout, layoutIcons(allIconIds, moved(iconPositions), iconGeometry, iconCanonicalOrder));
+      },
+      addIcon: handleAddToDesktop,
+      removeIcon: handleRemoveFromDesktop,
+      arrangeIcons,
+      iconsArranged: () => layoutsEqual(iconLayout, layoutIcons(allIconIds, {}, iconGeometry, iconCanonicalOrder)),
+      pinned: pinnedApps.map((app) => app.id),
+      pin: handlePinApp,
+      unpin: handleUnpinApp,
+      menu: phonePortrait ? null : { open: launcherOpen, set: (open) => { setTrayOpen(false); setLauncherOpen(open); } },
+      pages: phonePortrait ? { at: phonePage, of: Math.max(1, phonePages), show: (n) => { goPhoneHome(); setPhonePage(n); } } : null,
+      backSettled: () => historyDepthRef.current === backDepth && ignoredPopsRef.current <= 0,
+    };
+  };
+  const deskControlsRef = useRef(deskControls);
+  // After the effects above, not before them: the one that settles the icons' order
+  // would undo a command that acted on a state it had not seen yet.
+  useEffect(() => { deskControlsRef.current = deskControls; });
+  useDesktopLine({
+    // Once it stands as it was left, and never a member of staff's: their assistant has no tools for it.
+    on: ownerApis && viewerKnown && !orgMember && setupChecked && !setupRequired && prefsRead && desktopRestored,
+    describe: () => ({
+      // The box's own screen loads the box by its loopback name. `isBoxOwnScreen()` alone is true
+      // too for the kiosk of ANOTHER ClawBox that shows this desktop (Ctrl+Shift+2 there).
+      name: `${onBoxScreen() && isBoxOwnScreen() ? "the ClawBox's own screen" : isMobile ? "a phone" : isTablet ? "a tablet" : "a computer's browser"} (${window.innerWidth}x${window.innerHeight})`,
+      phone: isMobile,
+    }),
+    run: (command) => runDesktopCommand(command, () => deskControlsRef.current()),
+  });
 
   // Installed store apps drawn on the desktop. Uses the SAME visibility memo as
   // the layout maths above — if the two disagree, a hidden app keeps its slot.
@@ -4759,7 +4894,7 @@ function ChromeDesktopInner() {
               because it is the same kind of thing: a notice the owner may want
               to act on. The button opens the Coding Agent app, where the run's
               summary and what it changed are — the card itself carries only
-              ClawBox-authored text, never the model's. */}
+              ClawBox-authored text, and the short title the work goes by. */}
           {codingNotices.map((notice) => {
             const failed = notice.status === "failed";
             const stopped = notice.status === "stopped";
@@ -4786,6 +4921,7 @@ function ChromeDesktopInner() {
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="text-sm font-semibold text-white">{title}</div>
+                    {notice.title && <div className="text-xs text-white/80 mt-0.5 break-words" data-testid="coding-agent-notice-name">{notice.title}</div>}
                     {notice.projectId && <div className="text-xs text-white/60 mt-0.5 truncate">{notice.projectId}</div>}
                     <div className="text-[11px] text-white/40 font-mono mt-0.5 truncate">{notice.id}</div>
                   </div>
@@ -5165,6 +5301,7 @@ function ChromeDesktopInner() {
         <div className="contents" ref={isMobile && chatOpen ? phoneWindowRef(PHONE_CHAT_CARD) : undefined}>
         <ChatPopup
           isOpen={chatOpen}
+          controlRef={chatControlRef}
           covered={phoneRecentsOpen}
           onClose={closeChat}
           chatUser={chatUser}
@@ -5187,11 +5324,14 @@ function ChromeDesktopInner() {
         />
         </div>
       )}
+      {/* The wake phrase, once there is a chat to call from: the owner's alone, though every user may call. */}
+      {ownerApis && settledSessionUser?.isOwner === true && <WakeWord />}
       {/* Chat tabs in windows of their own — a desktop's: a phone shows one screen at a time. */}
       {ownerApis && settledSessionUser !== undefined && !isMobile && chatWindows.map((entry) => (
         <ChatTabWindow
           key={entry.session}
           entry={entry}
+          controls={chatWindowControls}
           chatUser={chatUser}
           orgMember={orgMember}
           terminal={terminalAvailable}
@@ -5219,6 +5359,7 @@ function ChromeDesktopInner() {
               key={top.id}
               ref={phoneWindowRef(top.id)}
               data-testid={shown ? "mobile-app-window" : undefined}
+              data-phone-window={top.id}
               inert={!shown}
               className="mobile-app-window fixed inset-0 flex flex-col bg-[#0d1117] animate-slide-up"
               // Full screen (TASK-3302): no header over the app. It gives up
@@ -5598,18 +5739,7 @@ function ChromeDesktopInner() {
                   (TASK-3386): there is no desktop to remove it from. */}
               {!phonePortrait && <>
               <div className="border-t border-white/10 my-1" />
-              <button onClick={() => {
-                if (!ctxMenu.appId) return;
-                const id = ctxMenu.appId;
-                if (id.startsWith("desktop-")) {
-                  // Remove built-in app desktop shortcut
-                  const appId = id.replace("desktop-", "");
-                  setDesktopApps(prev => prev.filter(a => a !== appId));
-                } else {
-                  // Hide installed app from desktop (not uninstall)
-                  setHiddenInstalledApps(prev => prev.includes(id) ? prev : [...prev, id]);
-                }
-              }} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3 text-red-400">
+              <button onClick={() => { if (ctxMenu.appId) handleRemoveFromDesktop(ctxMenu.appId); }} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3 text-red-400">
                 <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>visibility_off</span></DeskGlyph> {t("desktop.ctx.removeFromDesktop")}
               </button>
               </>}

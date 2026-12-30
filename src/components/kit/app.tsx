@@ -29,14 +29,17 @@ export interface AppFrameProps<P extends string> {
   frameRef?: RefObject<HTMLDivElement | null>;
   /** Told by the frame, for a page that draws itself differently when it is small. */
   narrowUnder?: number;
+  /** Whether the list is asked for where only one of the two fits, for an app that also leaves it by itself. */
+  atList?: readonly [boolean, (atList: boolean) => void];
 }
 
 /** Sidebar and page. On a phone the app opens on its page: how things are comes before what else there is. */
-export function AppFrame<P extends string>({ label, groups, page, onPage, testId, search, found, children, wide, back, frameRef, narrowUnder }: AppFrameProps<P>) {
+export function AppFrame<P extends string>({ label, groups, page, onPage, testId, search, found, children, wide, back, frameRef, narrowUnder, atList: listAsked }: AppFrameProps<P>) {
   const own = useRef<HTMLDivElement>(null);
   const box = frameRef ?? own;
   const narrow = useNarrow(box, narrowUnder);
-  const [atList, setAtList] = useState(false);
+  const ownList = useState(false);
+  const [atList, setAtList] = listAsked ?? ownList;
   const one = groups.reduce((sum, group) => sum + group.items.length, 0) < 2;
   const listed = narrow && atList && !one;
   useMobileBack(narrow && (!!back || (!atList && !one && page !== groups[0]?.items[0]?.id)), () => (back ? back.onBack() : onPage(groups[0].items[0].id as P)));

@@ -4,18 +4,22 @@ import type { ReactNode } from "react";
 import { estimateRunProgress } from "@/lib/coding-agent-progress";
 import { isLive, type CodingRunStatus } from "@/lib/coding-agent-status";
 import { useT } from "@/lib/i18n";
-import { taskTitle } from "@/lib/task-title";
+import { shapeNameKey, shapeOf, type ShapeSource } from "@/lib/coding-agent-shape";
 import { timeAgo } from "../clawkeep-ui";
+import { AgentsMark, effortWord, type DiagramRun } from "../CodingAgentDiagram";
 import { describeStep } from "../CodingRunTimeline";
 import { isTeamActive, type TeamView } from "../CodingTeamPage";
 import InstalledAppIcon from "../InstalledAppIcon";
 import { Button, Icon, Note, Status, Tag, type Tone } from "../kit";
-import { codingModelName, teamMemberModels, teamModelsLabel } from "@/lib/coding-model-names";
-import { aboutLeft, duration, runBelongsTo, spell, teamBelongsTo, type Project, type Run } from "./model";
+import { codingModelName, runModelId, teamMemberModels, teamModelsLabel } from "@/lib/coding-model-names";
+import { aboutLeft, duration, runBelongsTo, spell, teamBelongsTo, type Project, type Run, workName } from "./model";
 import type { Actions, Trouble } from "./use-actions";
 import type { Coding } from "./use-coding";
 import type { Places } from "./use-places";
 import type { OlderRuns } from "./use-project";
+
+/** The app's pages take it from here, beside `runTitle`. */
+export { workName };
 
 /** What every page of the app is given: what is known, what can be done, and where to go. */
 export interface App { c: Coding; a: Actions; p: Places; older: OlderRuns; standalone: boolean; /** The way to the chat's planner; absent where no chat listens. */ ask?: (about?: { project?: string; team?: boolean }) => void }
@@ -29,11 +33,13 @@ const TEAM_TONES: Partial<Record<TeamView["status"], Tone>> = { planning: "busy"
 /** The catalogue key of a run's status word: `gave_up` is camelCased there. */
 export const statusKey = (status: CodingRunStatus) => (status === "gave_up" ? "codingAgent.statusGaveUp" : `codingAgent.status${status.charAt(0).toUpperCase()}${status.slice(1)}`);
 
-export function RunStatus({ run, testId }: { run: Pick<Run, "status" | "queued">; testId?: string }) {
+export function RunStatus({ run, testId }: { run: Pick<Run, "status" | "queued" | "acceptance">; testId?: string }) {
   const { t } = useT();
   return (
     <Status tone={RUN_TONES[run.status]} testId={testId}>
       {t(statusKey(run.status))}
+      {/* Its checks failed and somebody took it as it is: never the same word as a run that passed. */}
+      {run.acceptance?.accepted && ` · ${t(run.acceptance.accepted.by === "owner" ? "codingAgent.acceptedByYou" : "codingAgent.acceptedByAssistant")}`}
       {run.status === "queued" && run.queued?.position ? <span data-testid={testId && `${testId}-place`}> · {t("codingAgent.queuePosition", { n: run.queued.position })}</span> : null}
     </Status>
   );
@@ -51,13 +57,13 @@ export function TeamStatus({ team, testId }: { team: TeamView; testId?: string }
 /** A run the box started by itself about another run: its second look, its checks, an answer to a review. */
 export const isBoxOwn = (run: Pick<Run, "reviewOf" | "acceptanceOf" | "reviewLoopOf">) => Boolean(run.reviewOf || run.acceptanceOf || run.reviewLoopOf);
 
-/** What a run is called: the first line of its task, or, for one the box started itself, what it does about which. */
+/** What a run is called: its name, or, for one the box started itself, what it does about which. */
 export function runTitle(t: Translate, run: Run, runs: readonly Run[], max = 120): string {
-  const about = (id: string) => { const of = runs.find((r) => r.id === id); return of ? taskTitle(of.task, 80) : id; };
+  const about = (id: string) => { const of = runs.find((r) => r.id === id); return of ? workName(t, of, 80) : id; };
   if (run.reviewOf) return t("codingAgent.app.secondLook", { task: about(run.reviewOf) });
   if (run.acceptanceOf) return t("codingAgent.app.checking", { task: about(run.acceptanceOf) });
   if (run.reviewLoopOf) return t("codingAgent.app.answering", { task: about(run.reviewLoopOf) });
-  return taskTitle(run.task, max);
+  return workName(t, run, max);
 }
 
 /** Its pull request, in a word: what GitHub waits for, or that it waits for you. */
@@ -73,6 +79,12 @@ export function prWord(t: Translate, run: Pick<Run, "pr" | "review">): { says: s
   return { says: t("codingAgent.prOpening") };
 }
 
+/** The checks it must pass, and how many of them it has: "Checks 2/5". Nothing where it has none. */
+export function checksWord(t: Translate, run: Pick<Run, "acceptance">): string | null {
+  const { checks = [], results = [] } = run.acceptance ?? {};
+  return checks.length > 0 ? t("codingAgent.prWaiting", { done: checks.filter((x) => results.some((r) => r.id === x.id && r.result === "pass")).length, total: checks.length }) : null;
+}
+
 export function teamCount(team: TeamView): { done: number; total: number } {
   const tasks = team.tasks.filter((x) => x.status !== "retired");
   return { done: tasks.filter((x) => x.status === "complete" && (!x.review || x.review.verdict === "accepted")).length, total: tasks.length };
@@ -81,8 +93,8 @@ export function teamCount(team: TeamView): { done: number; total: number } {
 // ── One line of a list ──
 
 /** A run or a team as one line: what it is, how it stands, and the one thing to do to it. The whole line opens it. */
-export function Job({ icon, mark, title, tag, status, says, far, left, action, onOpen, testId, openId, data, children }: {
-  icon?: string; /** In place of the icon: a project's picture. */ mark?: ReactNode; title: string; tag?: ReactNode; status: ReactNode; says?: ReactNode; /** 0–100, where there is something honest to draw. */ far?: number | null; left?: string | null; action?: ReactNode; onOpen?: () => void; testId?: string; openId?: string; data?: Record<`data-${string}`, string | undefined>; children?: ReactNode;
+export function Job({ icon, mark, title, sub, tag, status, says, far, left, action, onOpen, testId, openId, data, children }: {
+  icon?: string; /** In place of the icon: a project's picture, or a run's or a team's agents. */ mark?: ReactNode; title: string; /** One line about it: a run's or a team's subtitle. */ sub?: string; tag?: ReactNode; status: ReactNode; says?: ReactNode; /** 0–100, where there is something honest to draw. */ far?: number | null; left?: string | null; action?: ReactNode; onOpen?: () => void; testId?: string; openId?: string; data?: Record<`data-${string}`, string | undefined>; children?: ReactNode;
 }) {
   return (
     <li className="co-job" data-testid={testId} {...data}>
@@ -90,6 +102,7 @@ export function Job({ icon, mark, title, tag, status, says, far, left, action, o
         {mark ?? (icon && <Icon name={icon} />)}
         <div className="co-says">
           <span className="co-name">{onOpen ? <button type="button" className="co-open" onClick={onOpen} title={title} data-testid={openId}>{title}</button> : <span className="co-open">{title}</span>}{tag && <> {tag}</>}</span>
+          {sub && <span className="co-about co-gist">{sub}</span>}
           {says && <span className="co-about">{says}</span>}
           {typeof far === "number" && <span className="co-far"><span aria-hidden="true"><i style={{ width: `${Math.round(far)}%` }} /></span>{left && <small>{left}</small>}</span>}
         </div>
@@ -107,11 +120,23 @@ export function runFar(t: Translate, locale: string, run: Run, now: number): { f
   return { far: is.fraction == null ? null : is.fraction * 100, left: is.etaMs == null ? null : t("codingAgent.app.left", { time: aboutLeft(is.etaMs, locale) }) };
 }
 
-/** What a row runs on: "Opus 5.6", its whole name under the pointer. */
-export function ModelName({ ids, testId }: { ids: readonly string[]; testId?: string }) {
+/** What a row runs on: "Opus 5.6", its whole name under the pointer; and how hard `run` thinks, where its record says. */
+export function ModelName({ ids, run, testId }: { ids: readonly string[]; run?: Pick<DiagramRun, "effort" | "status">; testId?: string }) {
+  const { t } = useT();
+  const effort = effortWord(t, run);
   const names = [...new Set(ids.map(codingModelName))];
-  if (names.length === 0) return null;
-  return <span title={ids.join(", ")} data-testid={testId}>{names.slice(0, 2).join(", ")}{names.length > 2 && ` +${names.length - 2}`}</span>;
+  if (names.length === 0 && !effort) return null;
+  return (
+    <>
+      {names.length > 0 && <span title={ids.join(", ")} data-testid={testId}>{names.slice(0, 2).join(", ")}{names.length > 2 && ` +${names.length - 2}`}</span>}
+      {effort && <span title={t("codingAgent.effortLabel")} data-testid={testId && `${testId}-effort`}>{names.length > 0 && " · "}{effort}</span>}
+    </>
+  );
+}
+/** How a row's agents are organised, in a word; nothing where the record does not say. */
+export function shapeName(t: Translate, source: ShapeSource): string | null {
+  const { id } = shapeOf(source);
+  return id && t(shapeNameKey(id));
 }
 /** The models a team's members run on, the workers' first. */
 export function teamModelIds(team: TeamView, runOf: (id: string) => Pick<Run, "id"> | undefined): string[] {
@@ -120,9 +145,9 @@ export function teamModelIds(team: TeamView, runOf: (id: string) => Pick<Run, "i
 }
 
 /** The one thing a line offers for its run: out of the queue, stop, or on again. */
-export function RunDo({ run, a, busy }: { run: Pick<Run, "id" | "status" | "task">; a: Pick<Actions, "cancel" | "stop" | "resume" | "start">; busy: boolean }) {
+export function RunDo({ run, a, busy }: { run: Pick<Run, "id" | "status" | "task" | "title">; a: Pick<Actions, "cancel" | "stop" | "resume" | "start">; busy: boolean }) {
   const { t } = useT();
-  const task = taskTitle(run.task, 60);
+  const task = workName(t, run, 60);
   switch (run.status) {
     case "queued": return <Button small busy={busy} onClick={() => void a.cancel(run.id)} testId={`coding-agent-cancel-queued-${run.id}`} aria-label={t("codingAgent.app.cancelNamed", { task })}>{t("codingAgent.cancelQueued")}</Button>;
     case "running": return <Button small icon="stop_circle" busy={busy} onClick={() => void a.stop(run.id)} testId={`coding-agent-stop-${run.id}`} aria-label={t("codingAgent.app.stopNamed", { task })}>{t("codingAgent.stop")}</Button>;
@@ -135,56 +160,71 @@ export function TeamDo({ team, stop, busy }: { team: TeamView; stop: (id: string
   const { t } = useT();
   const active = isTeamActive(team.status);
   if (!active && team.status !== "queued") return null;
-  return <Button small icon={active ? "stop_circle" : undefined} busy={busy} onClick={() => stop(team.id)} testId={`coding-team-row-stop-${team.id}`} aria-label={t(active ? "codingAgent.app.stopNamed" : "codingAgent.app.cancelNamed", { task: taskTitle(team.goal, 60) })}>{t(active ? "codingAgent.stop" : "codingAgent.cancelQueued")}</Button>;
+  return <Button small icon={active ? "stop_circle" : undefined} busy={busy} onClick={() => stop(team.id)} testId={`coding-team-row-stop-${team.id}`} aria-label={t(active ? "codingAgent.app.stopNamed" : "codingAgent.app.cancelNamed", { task: workName(t, team, 60) })}>{t(active ? "codingAgent.stop" : "codingAgent.cancelQueued")}</Button>;
 }
 
+/** A line that waits for the owner, with what is asked, or that is being checked: the first tab's Review. */
+export interface Look { waits: boolean; ask?: string | null }
+const LookStatus = ({ look, own }: { look?: Look; /** Its own word: how it ended, or that it goes on. */ own: ReactNode }) => {
+  const { t } = useT();
+  return !look ? own : look.waits ? <><Tag tone="warn">{t("codingAgent.app.waitsForYou")}</Tag>{own}</> : <Status tone="busy">{t("codingAgent.app.beingChecked")}</Status>;
+};
+const waits = (look?: Look) => (look?.waits ? "" : undefined);
+
 /** A run as a line of a list. */
-export function RunLine({ app, run, project }: { app: App; run: Run; /** Name the project it worked in. */ project?: boolean }) {
+export function RunLine({ app, run, project, brief, look }: { app: App; run: Run; /** Name the project it worked in. */ project?: boolean; /** Only where and when: who worked on it is on its page. */ brief?: boolean; look?: Look }) {
   const { t, locale } = useT();
   const { c, a, p } = app;
   const pr = prWord(t, run);
   const step = run.status === "running" && run.progress?.length > 0 ? describeStep(t, run.progress[run.progress.length - 1]).label : null;
   const over = run.status !== "draft" && run.status !== "queued" && !isLive(run.status);
   const where = project ? c.projects.find((x) => runBelongsTo(run, x))?.name : null;
-  const files = run.filesTouched?.length ?? 0;
+  const files = brief ? 0 : run.filesTouched?.length ?? 0;
+  const all = [...c.runs, ...app.older.older], source = { kind: "run", run, runs: all } as const;
+  const shape = brief ? null : shapeName(t, source), started = !brief && run.status !== "draft" && run.status !== "queued", model = started ? runModelId(run) : null;
+  const checks = look && !pr && checksWord(t, run);
   return (
     <Job
-      icon={isBoxOwn(run) ? "fact_check" : "smart_toy"} title={runTitle(t, run, [...c.runs, ...app.older.older])}
-      testId={`coding-agent-run-row-${run.id}`} openId={`coding-agent-details-${run.id}`} data={{ "data-run-id": run.id, "data-status": run.status }}
-      tag={pr && <Tag tone={pr.tone}>{pr.says}</Tag>}
-      status={<RunStatus run={run} testId={`coding-agent-status-${run.id}`} />}
+      mark={<AgentsMark source={source} />} title={runTitle(t, run, all)} sub={look?.ask ?? (isBoxOwn(run) ? undefined : run.subtitle)}
+      testId={`coding-agent-run-row-${run.id}`} openId={`coding-agent-details-${run.id}`} data={{ "data-item": run.id, "data-run-id": run.id, "data-status": run.status, "data-waits": waits(look) }}
+      tag={pr && !(look?.waits && pr.tone === "warn") && <Tag tone={pr.tone}>{pr.says}</Tag>}
+      status={<LookStatus look={look} own={<RunStatus run={run} testId={`coding-agent-status-${run.id}`} />} />}
       says={
         <span data-testid={`coding-agent-run-meta-${run.id}`}>
-          {where && <>{where} · </>}
+          {where && <>{where} · </>}{checks && <>{checks} · </>}
+          {shape && <span data-testid={`coding-agent-run-shape-${run.id}`}>{shape} · </span>}
           {step ? t("codingAgent.rowNow", { step })
             : over ? <>{timeAgo(run.completedAt ?? run.startedAt, t)} · {duration(run, locale)}{files > 0 && <> · {t("codingAgent.app.files", { n: files })}</>}</>
               : isLive(run.status) ? t("codingAgent.startedAgo", { when: timeAgo(run.startedAt, t) })
                 : t(run.source === "owner" ? "codingAgent.startedByOwner" : "codingAgent.startedByAgent")}
+          {started && (model || run.effort) && <> · <ModelName ids={model ? [model] : []} run={run} testId={`coding-agent-run-model-${run.id}`} /></>}
           {run.permissionDenials > 0 && <span className="co-warn"> · {t("codingAgent.app.denied", { n: run.permissionDenials })}</span>}
         </span>
       }
-      {...runFar(t, locale, run, c.now)} action={<RunDo run={run} a={a} busy={c.busy === run.id} />} onOpen={() => p.showRun(run.id)}
+      {...runFar(t, locale, run, c.now)} action={c.runs.some((r) => r.id === run.id) && <RunDo run={run} a={a} busy={c.busy === run.id} />} onOpen={() => p.showRun(run.id)}
     />
   );
 }
 
 /** A team as a line of a list. */
-export function TeamLine({ app, team, project }: { app: App; team: TeamView; project?: boolean }) {
+export function TeamLine({ app, team, project, brief, look }: { app: App; team: TeamView; project?: boolean; brief?: boolean; look?: Look }) {
   const { t, locale } = useT();
   const { c, a, p } = app;
   const { done, total } = teamCount(team);
   const where = project ? c.projects.find((x) => teamBelongsTo(team, x))?.name : null;
+  const runOf = (id: string) => c.runs.find((r) => r.id === id), models = brief ? [] : teamModelIds(team, runOf);
   const wall = team.metrics?.wallMs ?? 0, over = !isTeamActive(team.status) && team.status !== "queued";
   return (
     <Job
-      icon="groups" title={taskTitle(team.goal, 120)} testId={`coding-team-row-${team.id}`} openId={`coding-team-row-open-${team.id}`} data={{ "data-team-id": team.id, "data-status": team.status }}
+      mark={<AgentsMark source={{ kind: "team", team }} runOf={runOf} />} title={workName(t, team)} sub={look?.ask ?? team.subtitle} testId={`coding-team-row-${team.id}`} openId={`coding-team-row-open-${team.id}`} data={{ "data-item": team.id, "data-team-id": team.id, "data-status": team.status, "data-waits": waits(look) }}
       tag={team.pr && <Tag>{t("codingAgent.viewPr", { n: team.pr.number })}</Tag>}
-      status={<TeamStatus team={team} testId={`coding-team-row-status-${team.id}`} />}
+      status={<LookStatus look={look} own={<TeamStatus team={team} testId={`coding-team-row-status-${team.id}`} />} />}
       says={
         <>
-          {where && <>{where} · </>}{t("codingAgent.app.team")}
+          {where && <>{where} · </>}<span data-testid={`coding-team-row-shape-${team.id}`}>{(!brief && shapeName(t, { kind: "team", team })) || t("codingAgent.app.team")}</span>
           {total > 0 && <span data-testid={`coding-team-row-tasks-${team.id}`}> · {t("codingAgent.app.parts", { done, total })}</span>}
           {over && <> · {timeAgo(team.updatedAt ?? team.createdAt, t)}{wall > 0 && <> · {spell(wall, locale)}</>}</>}
+          {models.length > 0 && <> · <ModelName ids={models} testId={`coding-team-row-model-${team.id}`} /></>}
         </>
       }
       far={!over && total > 0 ? (done / total) * 100 : null}

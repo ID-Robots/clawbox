@@ -12,7 +12,7 @@ import { isSameOriginRequest } from "@/lib/same-origin";
 export const dynamic = "force-dynamic";
 
 /**
- * GET                      → { runs: [...] } newest first: the newest `limit`, and every held run past them (TASK-4006)
+ * GET                      → { runs: [...] } newest first: the newest `limit`, and past them every held run (TASK-4006) and every one still being checked
  * GET ?id=run-xxxxxxxx     → { run }         404 { error } when unknown
  * GET ?id=…&wait=<seconds> → the same, but held open until the run finishes
  *                            or `wait` elapses (capped), so a caller can
@@ -21,7 +21,8 @@ export const dynamic = "force-dynamic";
  * Every run carries `summaryLine` — the first sentence of its result, at
  * most 160 characters — beside the record, for the chat's settled card.
  * A run read by `?id=` carries `chainOpen` too: true while its settle chain
- * (review pass, acceptance checker, a fix round) is still going.
+ * (review pass, acceptance checker, a fix round) is still going. In the list
+ * it is on such a run alone.
  *
  * Beside `runs`, `starting`: the starts on their way (a run from its
  * request until its record is written) and the runs and teams the box
@@ -35,11 +36,13 @@ export const dynamic = "force-dynamic";
  *                            (src/lib/coding-agent-slim.ts). A live run is
  *                            always whole.
  *
- * GET ?history=1[&offset=&limit=&project=]
+ * GET ?history=1[&offset=&limit=&project=&helped=1]
  *                          → { runs, total, offset }: the OLDER runs a history
  *                            mode keeps past the live thirty (their own files,
  *                            src/lib/coding-run-history.ts), newest first,
- *                            optionally one project folder's. `?id=` already
+ *                            optionally one project folder's. `helped=1`:
+ *                            every run the assistant helped instead, the live
+ *                            list's before the older ones. `?id=` already
  *                            finds one of them on its own.
  *
  * DELETE                   → forget the finished runs; { cleared: n }.
@@ -134,13 +137,13 @@ export async function GET(request: Request) {
       const limit = Number.isFinite(pageRaw) ? Math.max(1, Math.min(Math.floor(pageRaw), MAX_HISTORY_LIMIT)) : DEFAULT_LIMIT;
       const projectRaw = url.searchParams.get("project");
       const project = projectRaw && projectRaw.startsWith("/") && projectRaw.length <= MAX_PROJECT_CHARS ? projectRaw : null;
-      const page = listOlderRuns({ offset, limit, project });
+      const page = listOlderRuns({ offset, limit, project, helped: url.searchParams.get("helped") === "1" });
       return NextResponse.json({ runs: page.runs.map((run) => view(withDerived(run, withArtifacts))), total: page.total, offset });
     }
     const limitRaw = Number(url.searchParams.get("limit") ?? String(DEFAULT_LIMIT));
     const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(Math.floor(limitRaw), MAX_LIMIT)) : DEFAULT_LIMIT;
     return NextResponse.json({
-      runs: listRuns(limit).map((run) => view(withDerived(slim ? slimRun(run) : run, withArtifacts, withArtifacts && !slim))),
+      runs: listRuns(limit).map((run) => ({ ...view(withDerived(slim ? slimRun(run) : run, withArtifacts, withArtifacts && !slim)), ...(runChainOpen(run.id) ? { chainOpen: true } : {}) })),
       // The starts on their way and the ones refused, beside the records and
       // never among them (src/lib/coding-run-starts.ts): what the cards draw
       // as "Starting…" — or the reason — before a record exists.

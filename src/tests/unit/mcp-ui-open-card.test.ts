@@ -45,6 +45,11 @@ function pushed(): Record<string, unknown>[] {
     .map(({ ts: _ts, ...rest }) => rest);
 }
 
+/** What ui_open_app asked of the user's own desktop (TASK-4062). */
+function opened(): unknown[] {
+  return apiPost.mock.calls.filter(([path]) => path === "/setup-api/desktop/act").map(([, body]) => body);
+}
+
 beforeEach(() => {
   apiPost.mockReset().mockResolvedValue({});
   apiGet.mockReset().mockResolvedValue({ installed_apps: [] });
@@ -84,27 +89,32 @@ describe("ui_open_card", () => {
 });
 
 describe("ui_open_app with a coding target", () => {
-  it("carries the run, the team or the project as the open_app action's target", async () => {
+  beforeEach(() => { apiPost.mockResolvedValue({ ok: true, did: "Coding Agent is open and in front.", desktop: "Chrome on Linux", others: [] }); });
+
+  it("carries the run, the team or the project into the app it opens", async () => {
     const h = harness();
-    expect(Object.keys(h.get("ui_open_app").shape).sort()).toEqual(["app_id", "project_id", "run_id", "team_id"]);
+    expect(Object.keys(h.get("ui_open_app").shape).sort()).toEqual(["app_id", "conversation", "monitor", "project_id", "run_id", "side", "state", "tab", "team_id"]);
 
     const run = await h.call("ui_open_app", { app_id: "coding", run_id: "run-k3x9q2ab" });
     expect(run.isError).toBe(false);
-    if (!run.isError) expect(run.text).toMatch(/Opened the Coding Agent on run run-k3x9q2ab/);
-    expect(pushed()).toEqual([{ type: "open_app", appId: "coding", target: { runId: "run-k3x9q2ab" } }]);
+    if (!run.isError) expect(run.text).toBe("Coding Agent is open and in front. It was asked for run run-k3x9q2ab; what is inside the window was not checked. Tell the user the window is open and stop.");
+    expect(opened()).toEqual([{ action: "open", target: "coding", inside: { runId: "run-k3x9q2ab" } }]);
 
     apiPost.mockClear();
     await h.call("ui_open_app", { app_id: "coding", team_id: "team-k3x9q2ab" });
-    expect(pushed()).toEqual([{ type: "open_app", appId: "coding", target: { teamId: "team-k3x9q2ab" } }]);
+    expect(opened()).toEqual([{ action: "open", target: "coding", inside: { teamId: "team-k3x9q2ab" } }]);
 
     apiPost.mockClear();
-    await h.call("ui_open_app", { app_id: "coding", project_id: "invoice" });
-    expect(pushed()).toEqual([{ type: "open_app", appId: "coding", target: { projectId: "invoice" } }]);
+    const project = await h.call("ui_open_app", { app_id: "coding", project_id: "invoice" });
+    // An open window is not proof of the project in it.
+    if (!project.isError) expect(project.text).toContain('It was asked for project "invoice"; what is inside the window was not checked.');
+    expect(opened()).toEqual([{ action: "open", target: "coding", inside: { projectId: "invoice" } }]);
 
-    // Without a target the action is what it always was.
     apiPost.mockClear();
     await h.call("ui_open_app", { app_id: "coding" });
-    expect(pushed()).toEqual([{ type: "open_app", appId: "coding" }]);
+    expect(opened()).toEqual([{ action: "open", target: "coding" }]);
+    // The ring, which every open desktop reads, is left alone.
+    expect(pushed()).toEqual([]);
   });
 
   it("refuses a target on another app, and an id that is not the box's shape", async () => {

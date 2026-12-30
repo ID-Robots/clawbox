@@ -14,6 +14,7 @@ const team = vi.hoisted(() => ({
   getTeam: vi.fn(),
   listTeams: vi.fn(),
   waitForTeam: vi.fn(),
+  assistantAskedAboutTeam: vi.fn(() => false),
 }));
 vi.mock("@/lib/coding-team", () => team);
 const requireSession = vi.hoisted(() => vi.fn());
@@ -30,7 +31,8 @@ vi.mock("@/lib/coding-agent-notify", () => ({ findChatOrigin }));
 const listMachines = vi.hoisted(() => vi.fn());
 // A coding run's own bearer, told from the assistant's by its text here.
 const RUN_BEARER = "Bearer the-run-token";
-vi.mock("@/lib/mcp-token", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/mcp-token")>()), isMcpRunBearer: (h: string | null) => h === RUN_BEARER }));
+const ASSISTANT_BEARER = "Bearer the-assistant-token";
+vi.mock("@/lib/mcp-token", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/mcp-token")>()), isMcpRunBearer: (h: string | null) => h === RUN_BEARER, verifyAssistantMcpBearer: (h: string | null) => h === ASSISTANT_BEARER }));
 vi.mock("@/lib/coding-machines", () => ({ listMachines }));
 // The owner's Remote machines switch: on unless a case turns it off.
 const getMachinesEnabled = vi.hoisted(() => vi.fn());
@@ -149,6 +151,12 @@ describe("GET", () => {
     expect(body.team.metrics.tokensByProvider).toEqual({ "clawbox-ai": 80_000, anthropic: 5_000 });
   });
 
+  it("lists every team the assistant helped on ?helped=1, to the same people", async () => {
+    team.listTeams.mockReturnValue([BOARD, OWNERS]);
+    expect((await (await GET(req("team?helped=1"))).json()).teams.map((x: { id: string }) => x.id)).toEqual([BOARD.id]);
+    expect(team.listTeams).toHaveBeenLastCalledWith(undefined, true);
+  });
+
   it("needs a session", async () => {
     requireSession.mockResolvedValueOnce(new Response("{}", { status: 401 }));
     expect((await GET(req("team"))).status).toBe(401);
@@ -164,6 +172,14 @@ describe("GET", () => {
     expect(refused.status).toBe(403);
     expect((await refused.json()).kind).toBe("owner_only");
     expect((await GET(req(`team?id=${BOARD.id}`))).status).toBe(200);
+    // …unless the assistant was asked to help it (TASK-4088): then it reads that board.
+    const as = (authorization: string) => GET(new Request(`http://localhost/setup-api/coding-agent/team?id=${OWNERS.id}`, { headers: { host: "localhost", authorization } }));
+    expect((await as(ASSISTANT_BEARER)).status).toBe(403);
+    team.assistantAskedAboutTeam.mockReturnValue(true);
+    expect((await as(ASSISTANT_BEARER)).status).toBe(200);
+    // Never a coding run's own token.
+    expect((await as(RUN_BEARER)).status).toBe(403);
+    team.assistantAskedAboutTeam.mockReturnValue(false);
     // The owner: everything.
     hasPersonSession.mockResolvedValue(true);
     expect((await (await GET(req("team"))).json()).teams).toHaveLength(2);
@@ -177,6 +193,11 @@ describe("POST", () => {
     expect(res.status).toBe(202);
     expect(await res.json()).toEqual({ started: true, queued: false, team: BOARD });
     expect(team.startTeam).toHaveBeenCalledWith({ goal: "Build it", projectId: null, directory: "site", source: "agent" });
+  });
+
+  it("hands on the title and subtitle that were sent (TASK-4089)", async () => {
+    await POST(req("team", { goal: "Build it", directory: "site", title: "People can order online", subtitle: "Until now they had to call" }));
+    expect(team.startTeam).toHaveBeenLastCalledWith(expect.objectContaining({ title: "People can order online", subtitle: "Until now they had to call" }));
   });
 
   it("keeps the chat that asked on the board, and never asks for the owner's click", async () => {

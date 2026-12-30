@@ -183,6 +183,7 @@ const ALL_CAPABILITIES: Posture = {
   // its own engine does not register (mcp/tools/coding-agent.ts).
   codingProviders: null,
   canGenerateImages: true,
+  connections: { microsoft: true, slack: true },
   providers: ["anthropic", "openai"],
 };
 
@@ -211,6 +212,7 @@ const NO_CAPABILITIES: Posture = {
   codingAgent: false,
   codingProviders: null,
   canGenerateImages: false,
+  connections: { microsoft: false, slack: false },
   providers: [],
 };
 
@@ -261,6 +263,9 @@ const PROBE_GATED_COMMON = [
   "app_publish",
   "disk_cleanup", "disk_usage", "email_list", "email_read",
   "logs_tail", "screen_capture",
+  // A connected account's tools (TASK-4097, TASK-4098): the owner's sign-in is the gate.
+  "microsoft_event_add", "microsoft_events_list", "microsoft_file_find", "microsoft_file_read", "microsoft_mail_read", "microsoft_mail_search",
+  "slack_channels", "slack_post", "slack_read", "slack_search",
 ];
 
 /**
@@ -340,10 +345,10 @@ const RUN_ONLY_TOOLS = ["browser_view_local", "generate_audio", "generate_image"
  * Which probes SPAWN a binary and which ask the device's own HTTP API.
  *
  * The note at the end used to blame the spawn cwd for every probe, including
- * the four that never spawn anything.
+ * the ones that never spawn anything.
  */
 const SPAWN_PROBES = ["du", "journal", "screen", "imageConvert"];
-const API_PROBES = ["email", "codingAgent", "images", "providers"];
+const API_PROBES = ["email", "codingAgent", "images", "connections", "providers"];
 
 /** The environment the coding-agent runner sets around a run's MCP server. */
 const RUN_ENV = {
@@ -428,6 +433,7 @@ async function check(): Promise<void> {
       email: ctx.emailCanRead,
       codingAgent: ctx.codingAgent,
       images: ctx.canGenerateImages,
+      connections: Object.values(ctx.connections ?? {}).includes(true),
       // Asked on Hermes only, so it is recorded on Hermes only — an entry that
       // is always false on OpenClaw would report a probe that never ran.
       ...(edition === "hermes" ? { providers: ctx.providers.length > 0 } : {}),

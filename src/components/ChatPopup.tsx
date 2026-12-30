@@ -103,6 +103,7 @@ import { isSentinel, isInterSessionEnvelope } from '@/lib/chat-sentinels'
 import { useHarnessAdapter } from '@/lib/harness/use-harness-adapter'
 import { useSlashCommands } from '@/lib/use-slash-commands'
 import { isSlashCommandMessage } from '@/lib/chat-slash-commands'
+import { draftWithSuggestion, endSuggestions } from '@/lib/chat-suggestions'
 import SlashCommandMenu from '@/components/SlashCommandMenu'
 import { shouldPatchSessionDefaults } from '@/lib/harness/capabilities'
 // `extractText` stays with the gateway adapter: it strips that gateway's own
@@ -111,7 +112,6 @@ import { shouldPatchSessionDefaults } from '@/lib/harness/capabilities'
 import { extractText, type GatewayLink } from '@/lib/harness/openclaw-gateway-adapter'
 import { advanceChatStream, createChatStreamCursor } from '@/lib/chat-stream-message'
 import { chatKeyUser, defaultTranscriptKeyFor } from '@/lib/chat-scope'
-import { useSessionUser } from '@/lib/use-session-user'
 import { CallButton, mayCallFrom, useChatCall } from '@/components/ChatCall'
 import { isCallLineTaken, watchCallLine } from '@/lib/call/call-state'
 import { CHAT_TABS_ROUTE, chatOriginKey, cleanTabLabel, conversationToFollow, isChatTabKey, nextTabSeq, parseActiveRecord, parseTabList, sortTabs, tabLabelFromText, tabRoleAgentId, type ChatActiveRecord, type ChatTabRecord } from '@/lib/chat-tabs'
@@ -342,8 +342,33 @@ const HOLD_SURFACE_STYLE: React.CSSProperties = { touchAction: 'none', userSelec
 /** The install a Hermes role's tab was opened on, or the read that still has to say it: see `tabInstallsRef` and `roleAsksRef`. */
 export type RoleTabInstall = number | Promise<ReadonlyMap<string, number> | null>
 
+/** What the assistant sees of a chat, and what it may do to it (TASK-4062): what the header's buttons, its drag and the tab strip do. */
+export interface ChatControl {
+  look: () => {
+    /** The edge it is pinned to; null while it floats. */
+    docked: 'left' | 'right' | null
+    /** Null while it is closed, or not yet where it will stand. */
+    rect: { x: number; y: number; width: number; height: number } | null
+    /** The strip, main first. */
+    tabs: { title: string; shown: boolean }[]
+  }
+  element: () => HTMLElement | null
+  /** The width it would be pinned at. */
+  dockWidth: () => number
+  /** Returns the width it will have. */
+  dock: (side: 'left' | 'right', width?: number) => number
+  /** Floating, no bigger than `room`; `at` is handed the size it will have. Without `at` it stays where it is. Returns where it will stand. */
+  float: (at: ((size: { width: number; height: number }) => { x: number; y: number }) | null, size: { width: number; height: number } | undefined, room: { width: number; height: number }) => { x: number; y: number; width: number; height: number }
+  /** False: no session to open one with, as when the chat is not connected. */
+  newTab: () => Promise<boolean>
+  /** By its place in the strip, from 0. */
+  showTab: (index: number) => Promise<boolean>
+}
+
 interface ChatPopupProps {
   isOpen: boolean
+  /** Filled in while the chat is mounted (TASK-4062). */
+  controlRef?: React.RefObject<ChatControl | null>
   /**
    * Open, but under the phone's Recents: the conversation and a running answer
    * go on, while the microphone and the unasked voice stop as on a close.
@@ -905,7 +930,8 @@ const VIEWPORT_MARGIN = 8
 
 // The floating popup's height budget once it has been placed (dragged,
 // resized or snapped) rather than anchored above the mascot.
-const PLACED_MAX_HEIGHT = 'calc(100vh - 60px)'
+const PLACED_SPARE_PX = 60
+const PLACED_MAX_HEIGHT = `calc(100vh - ${PLACED_SPARE_PX}px)`
 /** Less of the screen covered than this is a browser's own bar, not a keyboard. */
 const KEYBOARD_MIN_PX = 100
 
@@ -1060,7 +1086,7 @@ function shownCodingCardIds(transcript: HTMLElement | null): string[] {
   return Array.from(transcript.querySelectorAll(CODING_CARD_SELECTOR), el => el.getAttribute('data-run-id') ?? '')
 }
 
-function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMember = false, terminal = true, replySuggestions, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, tabletPanelWidth, trayMode = false, windowSession, windowTitle, windowAt, windowInstall, onOpenInWindow, onTabGone }: ChatPopupProps) {
+function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = null, orgMember = false, terminal = true, replySuggestions, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, tabletPanelWidth, trayMode = false, windowSession, windowTitle, windowAt, windowInstall, onOpenInWindow, onTabGone }: ChatPopupProps) {
   const { t, locale } = useT()
   // A tab opened in a window of its own (see `windowSession`). Fixed for the
   // popup's life: the desktop mounts one popup per window.
@@ -2381,6 +2407,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   const closedTabsRef = useRef<string[]>(storedTabs.closed)
   /** Ends a call placed in a conversation that is closed or cleared (useChatCall, below). */
   const hangUpInRef = useRef<(key: string, keepCards?: boolean) => boolean>(() => false)
+  const dropCallRequestRef = useRef(() => {})
   const tabSyncSeqRef = useRef(0)
   // ── Where the owner left off (TASK-1364) ──
   // The strip was one list on every device, but which tab was OPEN stayed this
@@ -4737,6 +4764,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
       markActiveSeen(boxActiveRef.current?.at ?? 0)
       absorbRecordRef.current = true
       void syncTabsRef.current()
+      dropCallRequestRef.current()
     }
     const oldKey = sessionKeyRef.current
     // `runId` rides with the rest: the live-frame gates in `dispatchTurn` ask
@@ -7897,7 +7925,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // the model is the whole box's, and another user's first desktop load moving
   // it moved the owner's chat with it (the server refuses them as well —
   // src/lib/non-owner-scope.ts). An answer that could not be had is not one.
-  const viewer = useSessionUser()
+  const viewer = useSettledSessionUser()
   const ownerConfirmed = viewer?.isOwner === true
   // "Call your assistant" (ChatCall.tsx): the button, the call's own view and
   // the cards calls leave behind. The call reads the socket by itself, before
@@ -7909,6 +7937,8 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     activeKey: activeTabKey ?? mainSessionKey,
     messages,
     adapter,
+    answersRequests: !pinned,
+    open: isOpen,
     sessionKey: () => sessionKeyRef.current,
     isMain: (key) => key === mainSessionKeyRef.current,
     socket: () => wsRef.current,
@@ -7923,6 +7953,7 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     openToAnswer: pinned ? undefined : dispatchOpenChat,
   })
   useEffect(() => { hangUpInRef.current = chatCall.hangUpIn }, [chatCall.hangUpIn])
+  useEffect(() => { dropCallRequestRef.current = chatCall.dropRequest }, [chatCall.dropRequest])
   const flashModelAttemptRef = useRef<string | null>(null)
   useEffect(() => {
     if (!isOpen) {
@@ -8620,6 +8651,71 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
   // Notify parent of thinking state
   useEffect(() => { onThinkingChange?.(sending) }, [sending, onThinkingChange])
 
+  // The assistant's hands on this chat (TASK-4062), through the state and the
+  // functions the buttons, the drag and the tab strip use. Refreshed with every
+  // render: it closes over the layout on screen.
+  useLayoutEffect(() => {
+    if (!controlRef) return
+    const strip = windowSession
+      ? [{ key: windowSession, title: windowTitle ?? '' }]
+      : [{ key: mainSessionKey, title: 'ClawBox' }, ...tabs.map(tb => ({ key: tb.key, title: tb.autoLabel && (tb.seq !== undefined || !tb.label) ? t('chat.tabUntitled', { n: tb.seq ?? 2 }) : tb.label }))]
+    const shownKey = activeTabKey ?? mainSessionKey
+    // Just opened, and about to take its dock back. Read with this render, not
+    // when asked: the effect that takes it back empties the ref a render early.
+    const redocking = !panelMode && !mobile && dockedBeforeCloseRef.current !== null
+    const standing = () => {
+      const el = popupRef.current
+      if (!isOpen || !el || redocking) return null
+      // The layout's own numbers: the entrance's scale is not where the chat stands.
+      return el.offsetWidth > 0
+        ? { x: el.offsetLeft, y: el.offsetTop, width: el.offsetWidth, height: el.offsetHeight }
+        : { x: pos?.x ?? 0, y: pos?.y ?? 0, width: drawnPanelWidth ?? size.w, height: size.h }
+    }
+    const widthDocked = (width?: number) => Math.max(MIN_CHAT_WIDTH, Math.min(width ?? panelWidth ?? dockedBeforeCloseRef.current ?? widthBeforeUndockRef.current ?? DEFAULT_PANEL_WIDTH, dockedChatMaxWidth()))
+    controlRef.current = {
+      element: () => popupRef.current,
+      look: () => ({ docked: panelMode ? dockSide : null, rect: standing(), tabs: strip.map(({ key, title }) => ({ title, shown: key === shownKey })) }),
+      dockWidth: () => tablet ? tabletPanelWidth ?? 0 : dockedChatWidth(widthDocked(), deskScreens !== null),
+      dock: (side, width) => {
+        const next = widthDocked(width)
+        onDockSideChange?.(side)
+        setPanelWidth(next)
+        onPanelModeChange?.(next)
+        setPos(null)
+        return dockedChatWidth(next, deskScreens !== null)
+      },
+      float: (at, asked, room) => {
+        const now = standing()
+        const width = Math.max(MIN_CHAT_WIDTH, Math.min(asked?.width ?? size.w, room.width))
+        // Clear of the monitor's edges, and never more than a placed chat is drawn (PLACED_MAX_HEIGHT).
+        const height = Math.min(Math.max(MIN_CHAT_HEIGHT, asked?.height ?? size.h), room.height - 2 * VIEWPORT_MARGIN, window.innerHeight - PLACED_SPARE_PX)
+        if (panelMode) {
+          widthBeforeUndockRef.current = panelWidth
+          setPanelWidth(null)
+          onPanelModeChange?.(0)
+        }
+        const corner = at ? at({ width, height }) : { x: now?.x ?? 0, y: now?.y ?? 0 }
+        // Put somewhere, as by a drag: the entrance does not play over it.
+        burstTakenByDragRef.current = true
+        const stands = clampFloatingRect({ ...corner, width, height }, VIEWPORT_MARGIN)
+        setPos(stands)
+        setSize({ w: width, h: height })
+        if (asked && !pinned) try { window.localStorage?.setItem(SIZE_STORAGE_KEY, JSON.stringify({ w: width, h: height })) } catch { /* localStorage unavailable */ }
+        return { ...stands, width, height }
+      },
+      newTab: async () => status === 'connected' && (await newTab()) !== null,
+      showTab: async (index) => {
+        const key = strip[index]?.key
+        if (!key) return false
+        if (sessionKeyRef.current === key) return true
+        if (status !== 'connected') return false
+        await switchSession(key)
+        return sessionKeyRef.current === key
+      },
+    }
+  })
+  useEffect(() => () => { if (controlRef) controlRef.current = null }, [controlRef])
+
   // Hoisted above the slash hook, which needs it: the menu's `enabled` is the
   // composer's own `disabled` expression and the two must not drift.
   const greetingPending = isBootstrappingHistory || (sending && messages.length === 0)
@@ -8699,6 +8795,27 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
     el?.focus()
     requestAnimationFrame(() => el?.setSelectionRange(reply.send.length, reply.send.length))
   }
+
+  // A press on an idea of the empty chat: a message of its own, as a suggested
+  // reply is. The words and files in the composer stay there (TASK-4116).
+  const suggestionPressedRef = useRef(false)
+  // Until a press has been drawn, the queue it may have joined does not show it.
+  useEffect(() => { suggestionPressedRef.current = false })
+  const sendSuggestion = (text: string, keyboard: boolean) => {
+    // The second press of a double one: the first is on its way.
+    if (suggestionPressedRef.current || sendingRef.current || queuedSendsRef.current.some(q => q.text === text)) return
+    if (roleGoneRef.current) {
+      setInput(prev => draftWithSuggestion(prev, text))
+      inputRef.current?.focus()
+      return
+    }
+    stopSpokenReply()
+    suggestionPressedRef.current = true
+    enqueueRun(text, { asked: true })
+    if (keyboard) inputRef.current?.focus()
+  }
+  const conversationBegun = messages.length > 0
+  useEffect(() => { if (conversationBegun) endSuggestions(chatOriginKey(activeTabKey)) }, [conversationBegun, activeTabKey])
 
   // The Create planner is a window of its own (PopoutWindow, portalled to the
   // body), so it stays up with the conversation closed: the desktop's `+`
@@ -9912,15 +10029,17 @@ function ChatPopup({ isOpen, covered = false, onClose, chatUser = null, orgMembe
           )
         )}
 
-        {(status === 'connected' || away) && !reloadingSkill && messages.length === 0 && !streaming && !sending && !isBootstrappingHistory && !restoreState && (!transcriptRead && caps.canListHistory ? (
+        {(status === 'connected' || away) && !reloadingSkill && messages.length === 0 && !chatCall.hasWords && !streaming && !sending && !isBootstrappingHistory && !restoreState && (!transcriptRead && caps.canListHistory ? (
           // Still being read. Held back for a moment, so a read that answers at
           // once goes straight from nothing to the conversation.
           <ChatReadingState testId="chat-transcript-loading" label={t("chat.connectingPlaceholder")} />
         ) : (
           <ChatEmptyState
             hermes={harnessId === 'hermes'}
-            owner={chatUser === null && !orgMember}
-            onSuggest={(text) => { setInput(text); inputRef.current?.focus() }}
+            chat={chatOriginKey(activeTabKey)}
+            user={chatUser ?? (viewer && !viewer.isOwner ? viewer.username : null)}
+            owner={ownerConfirmed && chatUser === null && !orgMember}
+            onSuggest={viewer === undefined ? undefined : sendSuggestion}
           />
         ))}
 

@@ -1,40 +1,45 @@
 /**
- * The Coding Agent app has NO inputs (the 2026-10-30 redesign, the owner:
- * "delete all inputs from the coding agent ui" — "the chat composes, the app
- * shows"). Home, a project's page on each of its three tabs, a run's page live
+ * The Coding Agent app draws no inputs but its message boxes (the 2026-10-30
+ * redesign, the owner: "delete all inputs from the coding agent ui"; the
+ * approved project page of TASK-4033 then put ONE conversation in each
+ * project). Home, a project's overview, Files and Changes, a run's page live
  * and settled, and a team's page draw not one `input`, `textarea`, `select` or
- * contenteditable element: a task is composed in the chat's Create card, a
- * correction is a draft in the chat composer (`dispatchOpenChat`), a file is
- * edited in the Files app, and a folder is picked from a listing.
+ * contenteditable element of any other kind: a file is edited in the Files app,
+ * and a folder is picked from a listing.
  *
- * The exceptions, named here so the rule stays honest: the Settings page
- * (`CodingAgentSettingsPanel`, the consent face — the effort and role selects,
- * the commit-author fields, the GitHub and provider cards), the first-run
- * wizard (`CodingAgentSetupWizard`, the same consent as a flow) and the
- * project page's Tools fold AFTER the owner taps Change (the MCP-server
- * checklist, `CodingProjectMcpServersCard`, kept as inputs because the route
- * behind it refuses the agent — a sentence in the chat must not grant a run a
- * tool the owner never ticked; `coding-agent-app.test.tsx` pins that the fold
- * is closed on open), and a live run's acceptance list AFTER the owner taps
- * Edit checks (`CodingRunAcceptance`: the checks that define done are the
- * owner's to set before the checker looks, and the card itself is text), and
- * the project page's Proof pack fold AFTER the owner taps Change
- * (`CodingProjectProofPackCard`: what is published and the screenshots are
- * buttons; the custom proof command and its time limit are the owner's to
- * type, as a finish step's command is). The Settings case below is the positive control: the
- * same query finds fields THERE, so a green run on the other faces means
- * "none drawn", not "nothing looked".
+ * The exceptions, named here so the rule stays honest: the project's message box
+ * (`Talk`: its words, its pictures and what Send does) and the message to one
+ * job on that job's page (`Tell`), counted by name below so nothing else can
+ * hide behind them; the Settings page
+ * (`CodingAgentSettingsPanel` and what the app adds under its Advanced, the
+ * consent face — the model, effort and role selects, the commit-author fields,
+ * the GitHub and account cards, and one project's MCP servers, whose route
+ * refuses the agent: a sentence in the chat must not grant a run a tool the
+ * owner never ticked), the first-run wizard (`CodingAgentSetupWizard`, the same
+ * consent as a flow), a project's Context page (`ProjectContext`, TASK-4034: the
+ * owner writes the standing instructions and what the tasks should remember
+ * there, beside the overview and not drawn until it is opened), a
+ * live run's acceptance list AFTER the owner taps Edit checks
+ * (`CodingRunAcceptance`: the checks that define done are the owner's to set
+ * before the checker looks, and the card itself is text), and the reason asked
+ * for AFTER the owner taps Accept as it is on a run that gave up on its checks. Among the settings of
+ * one project is its Proof pack, whose command and time limit take fields only
+ * AFTER the owner taps Change (`CodingProjectProofPackCard`). The Settings case
+ * below is the positive control: the same query finds fields THERE, so a green
+ * run on the other faces means "none drawn", not "nothing looked".
  *
- * Realistic fixtures on purpose: a team at work with a chart on home, a live
+ * Realistic fixtures on purpose: a team at work, a live
  * run with its three-tab live card, a settled run with a result, files
  * touched, a commit, a PR and a worktree, a project with a tree, an open file
  * and a Changes tab with a commit log — the states where a field used to sit.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
-import { openFolds } from "@/tests/helpers/open-folds";
+import { fireEvent, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { renderOnProjects as render } from "@/tests/helpers/coding-app";
+import { openAdvanced, openFolds } from "@/tests/helpers/open-folds";
 import { translations } from "@/lib/translations";
 import CodingAgentApp from "@/components/CodingAgentApp";
+import { clearDesks } from "@/components/coding/desk";
 
 const t = (key: string, params?: Record<string, string | number>) => {
   let str = translations.en[key] ?? key;
@@ -49,8 +54,12 @@ vi.mock("@/components/TerminalApp", () => ({ default: () => <div data-testid="te
 vi.mock("@/components/VNCApp", () => ({ default: () => <div data-testid="vnc-mock" /> }));
 
 const FIELDS = "input, textarea, select, [contenteditable]:not([contenteditable='false'])";
-/** Every field on the page, named so a failure says which one came back. */
-function fields(): string[] {
+/** The message boxes, by the names they are drawn with: the project's own, and a job's. */
+const MESSAGE_BOX = ["input#coding-write-file", "select#coding-write-way", "textarea#coding-write-text"];
+const JOB_BOX = ["textarea#coding-tell-text"];
+/** Every other field on the page, named so a failure says which one came back. */
+const fields = () => every().filter((name) => ![...MESSAGE_BOX, ...JOB_BOX].includes(name));
+function every(): string[] {
   return Array.from(document.body.querySelectorAll(FIELDS)).map((el) => {
     const id = el.getAttribute("data-testid") ?? el.getAttribute("id") ?? el.getAttribute("name") ?? "";
     return `${el.tagName.toLowerCase()}${id ? `#${id}` : ""}`;
@@ -189,60 +198,72 @@ function stubBox() {
 }
 
 async function openProject() {
-  fireEvent.click(await screen.findByTestId("coding-agent-panel-nav-projects"));
   fireEvent.click(await screen.findByTestId("coding-agent-project-open-site"));
   return screen.findByTestId("coding-agent-project-page");
 }
 
+async function openTeam() {
+  const project = await openProject();
+  fireEvent.click(await within(project).findByTestId(`coding-agent-live-open-team-${TEAM.id}`));
+  return screen.findByTestId("coding-agent-team-page");
+}
+
+/** The live run is its team's: its page is one press from the team's. The settled one is a row in Done. */
 async function openRun(id: string) {
-  await openProject();
-  await screen.findByTestId(`coding-agent-run-row-${id}`);
-  fireEvent.click(screen.getByTestId(`coding-agent-details-${id}`));
+  if (id === LIVE.id) fireEvent.click(within(await openTeam()).getByTestId("coding-team-task-open-t2"));
+  else {
+    await openProject();
+    fireEvent.click(await screen.findByTestId("coding-overview-done-open"));
+    fireEvent.click(await screen.findByTestId(`coding-agent-details-${id}`));
+  }
   return screen.findByTestId("coding-agent-run-page");
 }
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  clearDesks();
 });
 
-describe("the Coding Agent app draws no inputs (the 2026-10-30 rule)", () => {
-  it("Now with a team's chart, the projects, and what is finished", async () => {
+describe("the Coding Agent app draws no inputs but its message boxes (the 2026-10-30 rule)", () => {
+  it("the projects, and everything that is finished", async () => {
     stubBox();
     render(<CodingAgentApp />);
-    // The team at work is a card with the real chart on it, the live run is
-    // drawn inside it — the states that once came with a task box.
-    await screen.findByTestId(`coding-agent-live-team-${TEAM.id}`);
-    expect(fields()).toEqual([]);
-    fireEvent.click(screen.getByTestId("coding-agent-panel-nav-projects"));
     expect(await screen.findByTestId("coding-agent-project-site")).toBeInTheDocument();
-    expect(fields()).toEqual([]);
-    fireEvent.click(screen.getByTestId("coding-agent-panel-nav-finished"));
+    expect(every()).toEqual([]);
+    fireEvent.click(screen.getByTestId("coding-agent-finished-open"));
     await screen.findByTestId(`coding-agent-run-row-${DONE.id}`);
-    expect(fields()).toEqual([]);
+    expect(every()).toEqual([]);
   });
 
-  it("a project's page: Activity, then Files with a file open, then Changes with a commit chosen", async () => {
+  it("a project's page: the overview, then Files with a file open, then Changes with a commit chosen", async () => {
     stubBox();
     render(<CodingAgentApp />);
     const page = await openProject();
-    await within(page).findByTestId(`coding-team-row-${TEAM.id}`);
+    // The team at work is a row, the live run is inside it — the states that once came with a task box.
+    await within(page).findByTestId(`coding-agent-live-team-${TEAM.id}`);
+    fireEvent.click(screen.getByTestId("coding-overview-done-open"));
     await within(page).findByTestId(`coding-agent-run-row-${DONE.id}`);
     expect(fields()).toEqual([]);
+    // The one message box, whole and once: the named exception is really there.
+    expect(every().sort()).toEqual(MESSAGE_BOX);
 
-    fireEvent.click(screen.getByTestId("coding-agent-workspace-files"));
+    fireEvent.click(screen.getByTestId("coding-pane-context"));
+    fireEvent.click(await screen.findByTestId("coding-project-context-files"));
+    const files = await screen.findByTestId("coding-agent-project-files");
+    const inFiles = () => files.querySelectorAll(FIELDS).length;
     const tree = await screen.findByTestId("coding-agent-file-tree");
     fireEvent.click(await within(tree).findByTestId("coding-agent-tree-index.html"));
     // The viewer is read-only: the shared editor without `onChange` draws no textarea.
     await screen.findByTestId("coding-agent-file-view");
     await waitFor(() => expect(screen.getByTestId("coding-agent-file-view")).toHaveTextContent("Hi"));
-    expect(fields()).toEqual([]);
+    expect(inFiles()).toBe(0);
 
     fireEvent.click(screen.getByTestId("coding-agent-workspace-changes"));
     await screen.findByTestId("coding-agent-change-label");
     // Newer / Older stand where the commit <select> used to.
     await waitFor(() => expect(screen.getByTestId("coding-agent-change-older")).toBeInTheDocument());
     expect(screen.queryByTestId("coding-agent-change-picker")).toBeNull();
-    expect(fields()).toEqual([]);
+    expect(inFiles()).toBe(0);
   });
 
   it("a live run's page, on each tab of its live card", async () => {
@@ -256,8 +277,9 @@ describe("the Coding Agent app draws no inputs (the 2026-10-30 rule)", () => {
       fireEvent.click(within(page).getByTestId(`coding-agent-live-tab-${tab}`));
       expect(fields()).toEqual([]);
     }
-    // Steering is a draft in the chat composer, not a box on this page.
-    expect(within(page).getByTestId("coding-agent-run-message")).toBeInTheDocument();
+    // Steering is the message to this very run: the other named exception, once.
+    expect(every().sort()).toEqual([...MESSAGE_BOX.slice(0, 2), ...JOB_BOX, MESSAGE_BOX[2]]);
+    expect(within(page).getByTestId("coding-tell-text")).toBeInTheDocument();
     // The acceptance card is text and a button until the owner asks to edit.
     expect(within(page).getByTestId("coding-agent-acceptance-edit")).toBeInTheDocument();
   });
@@ -292,25 +314,24 @@ describe("the Coding Agent app draws no inputs (the 2026-10-30 rule)", () => {
   it("the named exception: a project's Proof pack fold takes fields only after the owner taps Change", async () => {
     stubBox();
     render(<CodingAgentApp />);
-    const page = await openProject();
-    const fold = within(page).getByTestId("coding-project-proof-pack");
+    fireEvent.click(await screen.findByTestId("coding-agent-settings-open"));
+    await openAdvanced();
+    const fold = await screen.findByTestId("coding-project-proof-pack");
+    const inFold = () => fold.querySelectorAll("input, textarea, select").length;
     fireEvent.click(within(fold).getByTestId("coding-project-proof-pack-open"));
     // Unfolded and read: what is published and the screenshots are buttons.
     await within(fold).findByTestId("coding-project-proof-publish-summary");
-    expect(fields()).toEqual([]);
+    expect(inFold()).toBe(0);
     fireEvent.click(within(fold).getByTestId("coding-project-proof-command-change"));
-    expect(fields().length).toBeGreaterThan(0);
+    expect(inFold()).toBeGreaterThan(0);
     fireEvent.click(within(fold).getByTestId("coding-project-proof-command-cancel"));
-    expect(fields()).toEqual([]);
+    expect(inFold()).toBe(0);
   });
 
   it("a team's page: the chart, the tasks, the PR card and Details", async () => {
     stubBox();
     render(<CodingAgentApp />);
-    const project = await openProject();
-    const row = await within(project).findByTestId(`coding-team-row-${TEAM.id}`);
-    fireEvent.click(within(row).getByText(TEAM.goal));
-    const page = await screen.findByTestId("coding-agent-team-page");
+    const page = await openTeam();
     await within(page).findByTestId("coding-team-task-t1");
     expect(within(page).getAllByTestId("coding-team-diagram")).toHaveLength(1);
     await openFolds(page);
@@ -321,8 +342,8 @@ describe("the Coding Agent app draws no inputs (the 2026-10-30 rule)", () => {
   it("the named exception: Settings keeps its fields, which is also how this file knows it is looking", async () => {
     stubBox();
     render(<CodingAgentApp />);
-    fireEvent.click(await screen.findByTestId("coding-agent-panel-nav-settings"));
-    await screen.findByTestId("coding-agent-settings-how");
+    fireEvent.click(await screen.findByTestId("coding-agent-settings-open"));
+    await screen.findByTestId("coding-agent-settings-advanced-open");
     await openFolds();
     await waitFor(() => expect(fields().length).toBeGreaterThan(0));
   });

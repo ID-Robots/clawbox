@@ -7,11 +7,13 @@ import type { FinishStepsRecord } from "@/lib/coding-finish-steps";
 import type { ProofPackView } from "../CodingRunProofPack";
 import type { ReviewLoop } from "@/lib/coding-review-state";
 import type { FixRounds } from "@/lib/coding-fix-rounds";
+import type { HelpRound } from "@/lib/coding-help-rounds";
 import type { RunMessage } from "@/lib/coding-run-messages";
 import type { ModelRole } from "@/lib/coding-role-models";
 import { runModelId } from "@/lib/coding-model-names";
 import { HARNESS_TEST_PROJECT } from "@/lib/coding-agent-harness-test";
 import { boxNowMs } from "@/lib/box-clock";
+import { workTitle } from "@/lib/task-title";
 import type { AgentStatus, CodingProviderId, Effort } from "./settings-types";
 import type { RunDenial } from "../CodingRunDenials";
 import type { RunCiView } from "../CodingRunCiCard";
@@ -24,6 +26,9 @@ import type { TeamView } from "../CodingTeamPage";
 export interface Run {
   id: string;
   task: string;
+  /** What it is called, and one line about it (task-title.ts `workTitle`). Absent: the title is read out of `task`. */
+  title?: string;
+  subtitle?: string;
   directory: string;
   projectId: string | null;
   source: "agent" | "owner";
@@ -34,6 +39,8 @@ export interface Run {
   ci?: RunCiView | null;
   startedAt: number;
   completedAt: number | null;
+  /** It reads finished, and what follows of itself (its review, its checker) is still on its way. Absent: over, or an older server. */
+  chainOpen?: boolean;
   summary: string | null;
   error: string | null;
   /** Set when the run died because the DEVICE's harness could not get a model
@@ -102,6 +109,10 @@ export interface Run {
   acceptance?: RunAcceptance | null;
   /** The run whose pull request this one is a REVIEW ROUND of, when it is one. */
   reviewLoopOf?: string | null;
+  /** The run whose failed checks on GitHub this one was started to fix. Absent on an older server. */
+  ciFixOf?: { runId: string } | null;
+  /** Whether a second look follows it, as the switch stood when it started. Absent on an older server. */
+  reviewPass?: boolean;
   /** Which round of that loop it is, 1-based. Absent on a run recorded before
    *  the field, where the chip falls back to naming the loop alone. */
   reviewRound?: number | null;
@@ -112,6 +123,8 @@ export interface Run {
   /** The fix-round cap's count for this run's change, and where it stopped it
    *  (TASK-3448). Absent on a run nothing sent back, and from an older server. */
   fixRounds?: FixRounds | null;
+  /** Each time the assistant helped it, oldest first (TASK-4088). Absent on a run it never helped, and from an older server. */
+  helpRounds?: HelpRound[];
   /** Set on a run a coding team spawned: which team, in which role, for which task. */
   team?: { id: string; role: "planner" | "worker" | "reviewer" | "lead"; taskId: string | null } | null;
   /** The pull request this run's work went into, while the auto-PR switch is
@@ -175,7 +188,7 @@ export interface Project {
   onDesktop: boolean;
   /** The project's own icon, once the box has drawn one; null while it has not. */
   iconUrl?: string | null;
-  latestRun: Pick<Run, "id" | "status" | "task" | "startedAt" | "completedAt"> | null;
+  latestRun: Pick<Run, "id" | "status" | "task" | "title" | "startedAt" | "completedAt"> | null;
   /** The project's clawbox.json, when it is a ClawBox app (src/lib/clawbox-manifest.ts). */
   app?: { name: string; description: string | null; kind: string | null; port: number | null } | null;
 }
@@ -210,6 +223,8 @@ export function installedAppId(folder: string): string {
 }
 
 export const POLL_MS = 5_000;
+/** With nothing at work, how often "Running now" looks whether something began: a page of its own hears no word of a start. */
+export const IDLE_POLL_MS = 10_000;
 /**
  * How long a timed status read (a tick of `load`) may stay out before it is
  * given up. While one is out no tick starts another, so one the box never
@@ -338,3 +353,6 @@ export const aboutLeft = (ms: number, locale: string) => spell(Math.max(1, Math.
 export const duration = (run: Pick<Run, "startedAt" | "completedAt">, locale: string) => spell((run.completedAt ?? boxNowMs()) - run.startedAt, locale);
 
 export type { CodingStartView, TeamView };
+
+/** What a run or a team is called: its own title, or one read out of its brief; never nothing. */
+export const workName = (t: (key: string) => string, work: Parameters<typeof workTitle>[0], max = 120): string => workTitle(work, max) || t("codingAgent.untitled");

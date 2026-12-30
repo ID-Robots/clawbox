@@ -64,6 +64,33 @@ export function liveErrorCode(message: string, status?: number): CallErrorCode {
   return "network";
 }
 
+/** The goodbye of a voice whose words the page cannot choose: only waited for, to their end. */
+export function voiceFinished(speaking: () => boolean, stopped: () => boolean): Promise<void> {
+  return new Promise((resolve) => {
+    const since = Date.now();
+    let spoke = false;
+    const timer = setInterval(() => {
+      if (speaking() && !stopped()) { spoke = true; return; }
+      if (!stopped() && !spoke && Date.now() - since < LIVE_GOODBYE_LEAD_MS) return;
+      clearInterval(timer);
+      resolve();
+    }, LIVE_LEVEL_POLL_MS);
+  });
+}
+
+/** Our own words for a line that was lost or not there yet, and a 5xx of this box. */
+const PASSING = /^(?:timeout|peer|gateway|no gateway|session\.closed|offer 5\d\d)$/;
+/**
+ * What it says without its `retryable` flag. On its way down or up (measured on
+ * 2026.12.6): "session closed" to a call as it stops, and "not configured" for
+ * a few seconds after its start, before it has read the sign-in.
+ */
+const PASSING_SAID = /not connected|disconnected|session closed|request timeout|provider "openai" is not configured/i;
+/** A failure that may be over in a moment. Whatever else the gateway or the provider said no to (a sign-in, a limit) is final. */
+export function liveMayRecover({ code, detail }: { code: CallErrorCode; detail?: string }): boolean {
+  return code === "network" && (!detail || PASSING.test(detail) || PASSING_SAID.test(detail));
+}
+
 export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngine {
   const doFetch = options.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
   const createPeer = options.createPeer ?? (() => new RTCPeerConnection());
@@ -104,12 +131,6 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
   const setWorking = (on: boolean) => { working = on; show(); };
   const fail = (code: CallErrorCode, detail?: string) => emit({ t: "error", code, ...(detail ? { detail } : {}) });
 
-  const say = (role: unknown, text: unknown) => {
-    const line = words(text);
-    if ((role !== "user" && role !== "assistant") || !line) return;
-    emit({ t: "transcript", role, text: line, final: true });
-  };
-
   const closedByProvider = () => {
     if (closed) return;
     closed = true;
@@ -123,7 +144,7 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
   };
 
   /** The gateway hears nothing of this call unless the page files it. */
-  const file = (role: "user" | "assistant", text: string, onFail = () => fail("network", "transcript")) => {
+  const file = (role: "user" | "assistant", text: string, timestamp: number, onFail = () => fail("network", "transcript")) => {
     if (!call) return;
     const params = {
       sessionKey: call.sessionKey,
@@ -131,7 +152,7 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
       entryId: `e${++entry}`,
       role,
       text,
-      timestamp: Date.now(),
+      timestamp,
     };
     writes = writes.then(async () => {
       try {
@@ -148,12 +169,20 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     let event: Record<string, unknown>;
     try { event = record(JSON.parse(String(raw))); } catch { return; }
     switch (event.type) {
+      // As it speaks, a word or two at a time. `turn.done` has the whole of it, and after an interruption only what was said.
+      case "output_transcript.added": {
+        const { text } = record(event.item);
+        const startMs = event.start_ms;
+        if (typeof text === "string" && text) emit({ t: "transcript", role: "assistant", text, final: false, ...(typeof startMs === "number" ? { startMs } : {}) });
+        return;
+      }
       case "turn.done": {
         const turn = record(event.turn);
         const text = words(turn.transcript);
-        if ((turn.role !== "user" && turn.role !== "assistant") || !text) return;
-        say(turn.role, text);
-        file(turn.role, text);
+        if ((turn.role !== "user" && turn.role !== "assistant") || (!text && turn.role === "user")) return;
+        const at = Date.now();
+        emit({ t: "transcript", role: turn.role, text, final: true, at });
+        if (text) file(turn.role, text, at);
         return;
       }
       case "delegation.created":
@@ -276,7 +305,9 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
       }));
     } catch (err) {
       const message = err instanceof Error ? err.message : "";
-      throw new CallError(liveErrorCode(message), message || undefined);
+      // `retryable` is the gateway's own word for "not now", except for a limit.
+      const notNow = (err as { retryable?: unknown } | null)?.retryable === true && !/limit/i.test(message);
+      throw new CallError(liveErrorCode(message), notNow ? "gateway" : message || undefined);
     }
     voiceSessionId = words(created.voiceSessionId) || null;
     // Hung up while the gateway was still answering: `stop` had no id to close.
@@ -327,13 +358,15 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     });
     if (!answer.ok) {
       const said = (await answer.text().catch(() => "")).slice(0, 2_000);
-      throw new CallError(liveErrorCode(said, answer.status), `offer ${answer.status}`);
+      // The gateway has one 502 for all that goes wrong between it and the provider ("OpenAI GPT-Live transport
+      // failed"), a refused sign-in and a used-up limit too (2026.12.6): told apart from a 502 of this box.
+      throw new CallError(liveErrorCode(said, answer.status), `offer ${answer.status}${/GPT-Live/.test(said) ? " of the provider" : ""}`);
     }
     await pc.setRemoteDescription({ type: "answer", sdp: await answer.text() });
     await opened;
     assertRunning();
     // The voice cannot open with it, but the agent behind it reads this conversation, which may not be the one that rang.
-    if (call.opening && !call.openingInChat) file("assistant", call.opening, () => { /* the owner reads it on the screen: no reason to end the call */ });
+    if (call.opening && !call.openingInChat) file("assistant", call.opening, Date.now(), () => { /* the owner reads it on the screen: no reason to end the call */ });
     watchLevel(pc);
   };
 
@@ -352,19 +385,7 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     setMuted() { /* the shell switches the track off, and that is all the provider needs */ },
     interrupt() { /* the provider hears the owner talk over it */ },
     outputLevel: () => (speaking ? loudness : 0),
-    goodbye() {
-      // Its own words, which the page cannot choose: only waited for, to their end.
-      return new Promise((resolve) => {
-        const since = Date.now();
-        let spoke = false;
-        const timer = setInterval(() => {
-          if (speaking && !stopped) { spoke = true; return; }
-          if (!stopped && !spoke && Date.now() - since < LIVE_GOODBYE_LEAD_MS) return;
-          clearInterval(timer);
-          resolve();
-        }, LIVE_LEVEL_POLL_MS);
-      });
-    },
+    goodbye: () => voiceFinished(() => speaking, () => stopped),
     stop() {
       if (stopping) return stopping;
       stopped = true;

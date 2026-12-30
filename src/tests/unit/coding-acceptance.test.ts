@@ -156,6 +156,21 @@ describe("parseRunAcceptance — strict, like a stored deliverable", () => {
     expect(parseRunAcceptance(make())).toBeNull();
   });
 
+  it("keeps who accepted a run as it is, why and when — and takes no accepted state without them (TASK-4087)", () => {
+    const mark = { by: "assistant" as const, reason: "I called /health: 200", at: 7 };
+    const a = stored({ state: "accepted", results: [{ id: "c1", result: "fail", evidence: "404", checkedAt: 5 }], accepted: mark });
+    expect(parseRunAcceptance(JSON.parse(JSON.stringify(a)))).toEqual(a);
+    expect(parseRunAcceptance({ ...a, accepted: { ...mark, by: "owner", reason: null } })).toMatchObject({ accepted: { by: "owner", reason: null, at: 7 } });
+    for (const bad of [undefined, null, { ...mark, by: "run" }, { ...mark, at: "7" }, { ...mark, reason: "a\nb" }, { ...mark, reason: "x".repeat(MAX_EVIDENCE_CHARS + 1) }]) {
+      expect(parseRunAcceptance({ ...a, accepted: bad })).toBeNull();
+    }
+    // A mark on any other state is none of the box's.
+    expect(parseRunAcceptance({ ...a, state: "failed" })).not.toHaveProperty("accepted");
+    const copy = cloneRunAcceptance(a);
+    copy.accepted!.reason = "other";
+    expect(a.accepted!.reason).toBe("I called /health: 200");
+  });
+
   it("clones deeply, so a reader cannot write the record", () => {
     const a = stored({ results: [{ id: "c1", result: "pass", evidence: "ok", checkedAt: 1 }] });
     const b = cloneRunAcceptance(a);
@@ -265,6 +280,26 @@ describe("what the builder and the checker are told", () => {
     expect(inCopy).not.toContain('"outside"');
   });
 
+  it("tells the checker to read the files the run was given, as its task's statement of the work (TASK-4087)", () => {
+    const of = (given?: Parameters<typeof checkerTask>[0]["given"], task = "Build what BRIEF.md says") =>
+      checkerTask({ runId: "run-abcd1234", task, checks: checks().slice(0, 1), files: [], place: { folder: "/p", checkout: null, copyOf: "/q" }, given });
+    const task = of({ files: ["BRIEF.md", "rules.md"], refused: ["logo.png"] });
+    expect(task).toContain("The run was given these files: BRIEF.md, rules.md. They are in your $CLAWBOX_RUN_INPUTS_DIR: read them before you judge — with the task below they are the statement of the work.");
+    expect(task).toContain("One that is not there is no fault of the run: say so in the evidence.");
+    expect(task).toContain("The device could not hand the run logo.png: what only that file says is no fault of the run either.");
+    expect(task).toMatch(/The run's task:\nBuild what BRIEF\.md says$/);
+    // What the run may have written in that folder is named apart, never as the work's statement.
+    expect(task).not.toContain("Also in your");
+    const touched = of({ files: ["rules.md"], refused: [], since: ["BRIEF.md", "notes.md"] });
+    expect(touched).toContain("The run was given these files: rules.md.");
+    expect(touched).toContain("Also in your $CLAWBOX_RUN_INPUTS_DIR: BRIEF.md, notes.md, changed or put there after the run was handed its files. The run may have written them itself, so they are no statement of the work");
+    // Given nothing: not a word about files.
+    expect(of()).not.toContain("CLAWBOX_RUN_INPUTS_DIR");
+    expect(of({ files: [], refused: [] })).not.toContain("CLAWBOX_RUN_INPUTS_DIR");
+    // A task longer than what is quoted says that it is cut.
+    expect(of(undefined, "x".repeat(5_000))).toContain("The run's task, its first 4000 characters:\nxxx");
+  });
+
   it("asks for unverified, with the proof, only for a failure SHOWN not to be the run's: every other one stays fail (TASK-4084)", () => {
     const of = (place: Parameters<typeof checkerTask>[0]["place"], base: string | null) => checkerTask({ runId: "run-abcd1234", task: "t", checks: checks().slice(0, 1), files: [], place, base });
     const checkout = { folder: "/p/.clawbox/worktrees/check-1", checkout: { branch: "clawbox/run-abcd1234", project: "/p" } };
@@ -292,6 +327,61 @@ describe("what the builder and the checker are told", () => {
     expect(of({ folder: "/p", checkout: null }, "abc1234")).not.toContain("One exception to your brief");
     // The brief itself keeps its words: a team's checker is known by them, and fail stays its rule.
     expect(CHECKER_BRIEF).toContain("fail when the evidence shows the check does not hold; unverified only when the evidence could not be gathered at all, saying why.");
+  });
+
+  describe("what fails a check (TASK-4087)", () => {
+    const place = { folder: "/p", checkout: null, copyOf: "/q" };
+    const of = (more: Partial<Parameters<typeof checkerTask>[0]> = {}) => checkerTask({ runId: "run-abcd1234", task: "t", checks: checks(), files: [], place, askOutside: true, ...more });
+    const part = (task: string, start: string) => task.split("\n\n").find((p) => p.startsWith(start)) ?? "";
+
+    it("is the check's own words, read with the task and the given files; a serious fault in what it covers stays fail", () => {
+      const rule = part(of({ given: { files: ["BRIEF.md"], refused: [] } }), "What fails a check:");
+      expect(rule).toContain("its own words, read with the run's task and the files it was given, SHOWN not to hold");
+      expect(part(of(), "What fails a check:")).toContain("its own words, read with the run's task, SHOWN not to hold");
+      expect(rule).toContain('a case the check plainly covers that breaks through the run\'s change is a "fail" however rare it is');
+      expect(rule).toContain("a race, lost or wrong data, a security hole, a money error or a crash included");
+    });
+
+    it("is never a case beyond the check and the task: that is a possible gap, under outside — a team's checker, asked for no outside, says it in the evidence", () => {
+      const task = of();
+      const rule = part(task, "What fails a check:");
+      expect(rule).toContain('A case that no check names and the task does not ask for (a more exotic form, a stricter reading, a wish of yours) is no "fail"');
+      expect(rule).toContain('name it under "outside", its "change" starting "possible gap:"');
+      // The one list holds both.
+      expect(part(task, "In the same JSON object")).toContain("and every possible gap");
+      const team = part(of({ askOutside: false }), "What fails a check:");
+      expect(team).toContain("name it as a possible gap in the evidence of the check it is nearest to");
+      expect(team).not.toContain('"outside"');
+    });
+
+    it("is never one side of a contradiction the task does not settle: both are unverified, the contradiction named", () => {
+      const rule = part(of(), "What fails a check:");
+      expect(rule).toContain("Two checks that cannot both hold in the same case: judge each by what the task says of that case");
+      expect(rule).toContain('when it does not settle it, both are "unverified" with the contradiction named in the evidence, never "fail"');
+    });
+
+    it("does not move from one look to the next: a later look is given the failures of the one before, and judges those first", () => {
+      const task = of({ earlier: [{ id: "c2", text: "GET /health answers 200", evidence: "curl: 404" }] });
+      const look = part(task, "This is not the first look.");
+      expect(look).toContain("- c2: GET /health answers 200 — it said: curl: 404");
+      expect(look).toContain("In the evidence of each of these, say first whether THAT failure is cleared; then judge whether the fix broke something that passed.");
+      expect(look).toContain('Another miss of the same kind that the look before could have named is no "fail" now: it is a possible gap, as above');
+      expect(look).toContain("unless it is a serious fault: lost or wrong data, money, security, a crash");
+      // The first look, or one after a look that failed nothing: not a word of it.
+      expect(of()).not.toContain("not the first look");
+      expect(of({ earlier: [] })).not.toContain("not the first look");
+    });
+
+    it("keeps the brief a team's checker is known by, word for word", () => {
+      expect(CHECKER_BRIEF).toBe([
+        "You are the CHECKER of a coding run that has finished. A separate agent built it and you did not see its reasoning: judge only what you can see and run yourself, never its claims.",
+        "For each acceptance check in your task, gather the evidence it names — run the test or the command, capture the screenshot with your browser tools, read the file — and judge it.",
+        "Never change the project: you have no editing tools, and nothing you write is kept.",
+        'Answer with ONE JSON object: {"checks": [{"id": "c1", "result": "pass" | "fail" | "unverified", "evidence": "what you ran or looked at, and what it showed"}]} — one entry for every check, by its id.',
+        "fail when the evidence shows the check does not hold; unverified only when the evidence could not be gathered at all, saying why.",
+        "The object is the LAST thing you write, after your last tool call: no summary or other prose follows it.",
+      ].join(" "));
+    });
   });
 
   it("shows the checker the FINAL diff — the review pass's files marked — and asks for the changes no check covers (TASK-3515)", () => {
@@ -331,7 +421,7 @@ describe("what the builder and the checker are told", () => {
     expect(nudge).toContain("fix round 1 of 1");
     expect(acceptanceOpenPoint(failed)).toBe("c2: GET /health answers 200");
     expect(acceptanceGaveUpReason(failed, 1, "Round cap reached.")).toBe(
-      "Acceptance checks still failing after a fix round: c2 (GET /health answers 200). Round cap reached. This is not finished. Resume it to carry on in the same session.",
+      "Acceptance checks still failing after a fix round: c2 (GET /health answers 200). Round cap reached. This is not finished. Resume it to carry on in the same session, or accept it as it is; both are on its page.",
     );
   });
 

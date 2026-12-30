@@ -1,95 +1,96 @@
 "use client";
 
+import { useEffect, type Dispatch, type SetStateAction } from "react";
+import type { DecisionEntry } from "@/lib/coding-decision-state";
 import { useT } from "@/lib/i18n";
-import { taskTitle } from "@/lib/task-title";
-import { CLAUDE_REPAIR_REASON_KEY } from "./settings-types";
 import CodingAgentLiveAgents from "../CodingAgentLiveAgents";
-import CodingDecisionInbox from "../CodingDecisionInbox";
-import { Button, Note, PageHeader, Section } from "../kit";
-import { runBelongsTo, teamBelongsTo, type AppStatus, type Run } from "./model";
-import { isBoxOwn, RunDo, RunLine, runTitle, TeamDo, type App } from "./parts";
+import { decisionAskText } from "../CodingDecisionInbox";
+import { Section, Tag } from "../kit";
+import { groupNow, projectOfDecision, projectOfRun, projectOfStart, projectOfTeam, type Now as Four, type Reviewed, type Work } from "./groups";
+import History from "./History";
+import { IDLE_POLL_MS, type Run } from "./model";
+import { Counted } from "./Overview";
+import { Job, RunDo, RunLine, runTitle, TeamDo, TeamLine, workName, type App } from "./parts";
+import { QuestionsUnread } from "./Projects";
+import Standing from "./Standing";
 
-/** What stands between the box and a run, when something does: one line, and the one thing to do about it. */
-function Readiness({ status, app }: { status: AppStatus; app: App }) {
-  const { t } = useT();
-  const { c, a, p } = app;
-  const is = status.readiness;
-  if (!is || is.ready) return null;
-  // The "setting up ClawBox AI" line only where ClawBox AI's token is all that
-  // stands in the DEFAULT provider's way: an Anthropic default with no key of
-  // its own keeps its ordinary line, as the token will not connect Anthropic.
-  const own = is.providers?.find((x) => x.id === "clawbox-ai")?.problems;
-  if (is.clawaiPending === true && (!own || is.problems.every((m) => own.includes(m)))) {
-    return <Note icon="hourglass_top" title={t("ai.settingUp", { provider: t("codingAgent.clawai") })} testId="coding-agent-readiness-pending" />;
-  }
-  // `claude` went missing and the box is installing it again by itself (TASK-3412). Whatever else is missing is named once it is done.
-  if (c.claudeInstalling) return <Note icon="download" title={t("codingAgent.claudeInstalling")} testId="coding-agent-claude-installing" />;
-  // Only what is missing is ever named. A missing `claude` the box failed to install again says why, in place of a bare "missing".
-  const failed = is.claudeRepair?.state === "failed" ? is.claudeRepair : null;
-  const missing = !is.claudeInstalled ? [t("codingAgent.claudeCode"), failed ? t("codingAgent.claudeInstallFailed", { reason: t(CLAUDE_REPAIR_REASON_KEY[failed.reason] ?? CLAUDE_REPAIR_REASON_KEY.installer) }) : t("codingAgent.missing")]
-    : !is.wrapperInstalled ? [t("codingAgent.wrapper"), t("codingAgent.missing")]
-      : !is.clawaiConnected ? [t("codingAgent.clawai"), t("codingAgent.notConnected")]
-        // The one entry the owner can be looking at while everything above it is well. `!== false`: a server that predates the field never draws a failure it never sent.
-        : is.harnessHealthy === false ? [t("codingAgent.harness"), t("codingAgent.harnessNotReady")] : null;
-  return (
-    <Note
-      tone="bad" testId="coding-agent-readiness"
-      title={<span data-testid="coding-agent-readiness-line">{t("codingAgent.notReady", { what: missing ? missing.join(" · ") : is.problems[0] ?? "" })}</span>}
-      action={
-        <>
-          {/* Only for what the owner can clear from here: a button that re-read the same disk would just say no again. */}
-          {is.harnessHealthy === false && <Button small busy={c.busy === "harness-fault"} onClick={() => void a.retryHarness()} testId="coding-agent-harness-retry">{t("codingAgent.harnessRetry")}</Button>}
-          {failed && <Button small busy={c.busy === "claude-install"} onClick={() => void a.retryClaudeInstall()} testId="coding-agent-claude-retry">{t("codingAgent.claudeInstallRetry")}</Button>}
-          <Button small kind="quiet" onClick={() => p.go("settings")} testId="coding-agent-readiness-settings">{t("codingAgent.openSettings")}</Button>
-        </>
-      }
-    >{is.problems.length > 0 && is.problems.join(" ")}</Note>
-  );
+/** How many finished ones stand there before "Show more". */
+export const LAST_FEW = 5;
+
+/** A group with nothing in it: its name and its nought, in one line. */
+function Thin({ id, name, children }: { id: string; name: string; children?: string }) {
+  return <div className="co-thin" data-testid={`coding-now-${id}`} data-n={0}><h3>{name} <span className="co-count">0</span></h3>{children && <p>{children}</p>}</div>;
 }
 
-/** Now: what waits for you, what works, what waits its turn. The page the app opens on. */
-export default function Now({ app }: { app: App }) {
+/**
+ * The first tab: what goes on in all projects, in four groups under each other.
+ * A run or a team is one line in one of them (`groupNow`), and the line opens it;
+ * what checks a run is told on that run's line.
+ */
+export default function Now({ app, work, few }: { app: App; work: Work; /** How many of the finished are shown: kept by the app, so that Back finds the list as it was. */ few: [number, Dispatch<SetStateAction<number>>] }) {
   const { t } = useT();
-  const { c, a, p, ask, standalone } = app;
-  const waits = c.decisions.some((d) => d.status === "open");
-  const off = c.status !== null && !c.status.enabled;
-  const all = [...c.runs, ...app.older.older];
-  // Paused and drafted runs wait for a person, not for a turn: they neither work nor are finished.
-  const inTeam = new Set(c.teams.flatMap((team) => (team.runs ?? []).map((r) => r.id)));
-  const held = c.runs.filter((r) => (r.status === "paused" || r.status === "draft") && !r.team && !inTeam.has(r.id));
-  // Before the first task the page says one thing, and its button is that thing's.
-  const first = c.runs.length === 0 && c.teams.length === 0 && c.starts.length === 0;
-  const nameOf = (id: string) => { const run = all.find((r) => r.id === id); return run ? runTitle(t, run, all, 80) : null; };
+  const { c, a, p } = app;
+  // The app reads by the clock only while something is at work, and hears of a start through the desktop alone: idle, this page looks by itself. A hidden one waits for its visible edge.
+  const { anyRunning, load } = c;
+  useEffect(() => {
+    if (anyRunning) return;
+    const id = setInterval(() => { if (document.visibilityState !== "hidden") void load({ tick: true }); }, IDLE_POLL_MS);
+    return () => clearInterval(id);
+  }, [anyRunning, load]);
+  const { running, queued, review, done } = groupNow(work, c.now);
+  const count = (of: Four["running"]) => of.runs.length + of.teams.length + of.starts.length;
+  const n = { running: count(running), queued: count(queued), review: review.length, done: count(done) };
+  const names = { running: t("codingAgent.statusRunning"), queued: t("codingAgent.statusQueued"), review: t("codingAgent.app.review"), done: t("codingAgent.app.done") };
+
+  const lines = (title: string, part: Four["running"], of?: number) => (
+    <CodingAgentLiveAgents
+      detail title={title && <Counted name={title} n={of ?? 0} />} runs={part.runs} teams={part.teams} starts={part.starts} all={work.runs} now={c.now} onOpenRun={p.showRun} onOpenTeam={(team) => p.showTeam(team.id)}
+      runTitle={(run) => runTitle(t, run as Run, work.runs)} whereRun={(run) => projectOfRun(run as Run, work)?.name} whereTeam={(team) => projectOfTeam(team, c.projects)?.name} whereStart={(start) => projectOfStart(start, c.projects)?.name}
+      runDo={(run) => <RunDo run={run} a={a} busy={c.busy === run.id} />} teamDo={(team) => <TeamDo team={team} stop={(id) => void a.stopTeam(id)} busy={c.busy === `team-${team.id}`} />}
+    />
+  );
+
+  const called = (id: string | null) => {
+    const run = work.runs.find((r) => r.id === id), team = c.teams.find((x) => x.id === id);
+    return run ? runTitle(t, run, work.runs, 80) : team ? workName(t, team, 80) : id && c.decisionNames[id]?.title;
+  };
+  /** What is asked, in one sentence that calls its task by name. */
+  const asked = (d: DecisionEntry) => {
+    const run = called(d.runId), team = called(d.teamId);
+    return d.askedBy === "agent" ? d.ask : decisionAskText(t, { ...d, params: { ...d.params, ...(run ? { run: t("codingAgent.app.quoted", { name: run }) } : {}), ...(team ? { team: t("codingAgent.app.quoted", { name: team }) } : {}) } }, d.ask);
+  };
+  const looked = ({ item, waits, asks }: Reviewed) => {
+    const [d] = asks, look = { waits, ask: d && asked(d) };
+    if (item) return item.kind === "run" ? <RunLine key={item.id} app={app} run={item.run} project brief look={look} /> : <TeamLine key={item.id} app={app} team={item.team} project brief look={look} />;
+    // Its run or its team is older than the lists, or what its checker looks at was cleared: the question is all there is of it here.
+    const about = d.teamId ?? d.runId, name = work.runs.some((r) => r.id === about) ? null : called(about);
+    return (
+      <Job
+        key={d.id} icon="inbox" title={name || look.ask!} sub={name ? look.ask : undefined} says={projectOfDecision(d, work)?.name} status={<Tag tone="warn">{t("codingAgent.app.waitsForYou")}</Tag>} testId={`coding-now-ask-${d.id}`}
+        data={{ "data-item": about ?? d.id, "data-waits": "" }} onOpen={() => (d.teamId ? p.showTeam(d.teamId) : d.runId ? p.showRun(d.runId) : p.go("solved"))}
+      />
+    );
+  };
+
   return (
-    <>
-      <PageHeader
-        title={t("codingAgent.app.now")} about={t("codingAgent.app.nowAbout")}
-        action={ask && !first && <Button kind={waits || off ? "key" : "main"} icon="add" onClick={() => ask()} testId="coding-agent-new-task">{t("codingAgent.app.newTask")}</Button>}
-      />
-      {standalone && <Note live={false} testId="coding-agent-new-needs-desktop">{t("codingAgent.newNeedsDesktop")}</Note>}
-      {/* Off is a choice and no fault, and yet nothing below can move until it is on. The switch itself is on the settings page alone, beside what turning it on means. */}
-      {off && (
-        <Note icon="power_settings_new" live={false} title={t("codingAgent.app.off")} testId="coding-agent-state" action={<Button small kind={waits ? "key" : "main"} onClick={() => p.go("settings")} testId="coding-agent-off-settings">{t("codingAgent.openSettings")}</Button>}>{t("codingAgent.app.offAbout")}</Note>
+    <div className="co-page" data-testid="coding-now">
+      <Standing app={app} />
+      <QuestionsUnread app={app} />
+      {/* Nothing going on at all is said once, not three times. */}
+      {n.running + n.queued + n.review === 0 ? <p className="co-idle" data-testid="coding-now-idle">{t("codingAgent.app.nowIdle")}</p> : (
+        <>
+          {n.running > 0 ? <div data-testid="coding-now-running" data-n={n.running}>{lines(names.running, running, n.running)}</div> : <Thin id="running" name={names.running}>{t("codingAgent.app.nowIdle")}</Thin>}
+          {n.queued > 0 ? <div data-testid="coding-now-queued" data-n={n.queued}>{lines(names.queued, queued, n.queued)}</div> : <Thin id="queued" name={names.queued} />}
+          {n.review > 0 ? <div data-testid="coding-now-review" data-n={n.review}><Section title={<Counted name={names.review} n={n.review} />}><ul className="co-jobs">{review.map(looked)}</ul></Section></div> : <Thin id="review" name={names.review} />}
+        </>
       )}
-      {c.status && <Readiness status={c.status} app={app} />}
-      <CodingDecisionInbox
-        quiet decisions={c.decisions} readState={c.decisionsRead} canAnswer={c.canAnswer} onRefused={c.answerRefused} onRetry={() => { void c.readDecisions(); }} focusId={p.focusDecisionId}
-        onAnswered={(entry) => c.setDecisions((prev) => prev.map((d) => (d.id === entry.id ? entry : d)))} onOpenRun={p.showRun} onOpenTeam={p.showTeam} onOpenProject={p.showProjectById}
-        names={{ run: nameOf, team: (id) => { const team = c.teams.find((x) => x.id === id); return team ? taskTitle(team.goal, 80) : null; }, project: (id) => c.projects.find((x) => x.folder === id)?.name }}
-      >
-      <CodingAgentLiveAgents
-        // What the box started itself about a finished run is work while it goes on, but never "the last thing that finished".
-        runs={c.runs.filter((r) => r.status === "running" || r.status === "finishing" || r.status === "queued" || !isBoxOwn(r))}
-        teams={c.teams} starts={c.starts} now={c.now} onOpenRun={p.showRun} onOpenTeam={(team) => p.showTeam(team.id)} onAsk={ask && (() => ask())} onChanged={() => { void c.load(); }} refreshKey={c.runs}
-        runTitle={(run) => runTitle(t, run as Run, all)} whereRun={(run) => c.projects.find((x) => runBelongsTo(run as Run, x))?.name} whereTeam={(team) => c.projects.find((x) => teamBelongsTo(team, x))?.name}
-        runDo={(run) => <RunDo run={run} a={a} busy={c.busy === run.id} />} teamDo={(team) => <TeamDo team={team} stop={(id) => void a.stopTeam(id)} busy={c.busy === `team-${team.id}`} />}
-      />
-      {held.length > 0 && (
-        <Section title={t("codingAgent.app.held")} about={t("codingAgent.app.heldAbout")} testId="coding-agent-held">
-          <ul className="co-jobs">{held.map((run) => <RunLine key={run.id} app={app} run={run} project />)}</ul>
-        </Section>
-      )}
-      </CodingDecisionInbox>
-    </>
+      {n.done > 0 ? (
+        <div data-testid="coding-now-done" data-n={n.done}>
+          <Section bare title={<Counted name={names.done} n={n.done} />}>
+            <div className="co-page co-done">{lines("", { runs: [], teams: [], starts: done.starts })}{done.runs.length + done.teams.length > 0 && <History app={app} project={null} runs={done.runs} teams={done.teams} place={few} />}</div>
+          </Section>
+        </div>
+      ) : <Thin id="done" name={names.done}>{t("codingAgent.app.noneFinished")}</Thin>}
+    </div>
   );
 }

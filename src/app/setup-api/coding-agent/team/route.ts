@@ -10,9 +10,10 @@ import { failCodingStart } from "@/lib/coding-run-starts";
 import { findChatOrigin } from "@/lib/coding-agent-notify";
 import { chatOriginKey, withoutChatOrigin } from "@/lib/chat-tabs";
 import { pushPendingAction } from "@/lib/pending-actions";
-import { getTeam, listTeams, startTeam, waitForTeam } from "@/lib/coding-team";
+import { assistantAskedAboutTeam, getTeam, listTeams, startTeam, waitForTeam } from "@/lib/coding-team";
+import { givenWorkName } from "@/lib/coding-work-name";
 import { hasOwnerSession, hasPersonSession } from "@/lib/owner-session";
-import { isMcpRunBearer } from "@/lib/mcp-token";
+import { isMcpRunBearer, verifyAssistantMcpBearer } from "@/lib/mcp-token";
 import { requireSession } from "@/lib/route-auth";
 
 export const dynamic = "force-dynamic";
@@ -34,6 +35,7 @@ export const dynamic = "force-dynamic";
  *                                 owner (and, on OpenClaw, the assistant's chat)
  *                                 when a team settles, so nothing need poll this
  * GET                           → { teams } — the recent boards, newest first
+ * GET ?helped=1                 → every board the assistant helped, however old
  * GET ?slim=1                   → the same with every SETTLED board's log
  *                                 emptied and its tasks' briefs cut short,
  *                                 results and review notes dropped, `slim:
@@ -90,6 +92,8 @@ export async function GET(request: Request) {
   // The owner gate the run routes apply: the MCP bearer sees only the teams
   // it started. An owner's team, its goal and its log are the owner's.
   const owner = await hasPersonSession(request);
+  // The assistant itself, never a coding run's own token.
+  const assistant = verifyAssistantMcpBearer(request.headers.get("authorization"));
   const url = new URL(request.url);
   const id = url.searchParams.get("id");
   const slim = url.searchParams.get("slim") === "1";
@@ -100,12 +104,14 @@ export async function GET(request: Request) {
     const waitMs = Number.isFinite(waitRaw) ? Math.max(0, Math.min(waitRaw, MAX_WAIT_MS / 1000)) * 1000 : 0;
     const team = waitMs > 0 ? await waitForTeam(id, waitMs) : getTeam(id);
     if (!team) return NextResponse.json({ error: "There is no coding team with that id.", kind: "not_found" }, { status: 404 });
-    if (!owner && team.source === "owner") {
+    // …unless the assistant was asked to help it (TASK-4088).
+    const asked = assistant && assistantAskedAboutTeam(team);
+    if (!owner && !asked && team.source === "owner") {
       return NextResponse.json({ error: "That team was started by the owner; only the owner can read it.", kind: "owner_only" }, { status: 403 });
     }
     return NextResponse.json({ team: view(team) });
   }
-  const teams = listTeams().filter((t) => owner || t.source === "agent");
+  const teams = (url.searchParams.get("helped") === "1" ? listTeams(undefined, true) : listTeams()).filter((t) => owner || t.source === "agent");
   // `card` rides on every slim board — a team at work included — so the
   // chat's team card and the app's Now section read the counts, the task
   // titles, the pull request number and the result's first sentence without
@@ -161,6 +167,8 @@ export async function POST(request: Request) {
   try {
     const team = await startTeam({
       goal,
+      title: body.title,
+      subtitle: body.subtitle,
       projectId,
       directory,
       source,
@@ -199,7 +207,7 @@ export async function POST(request: Request) {
     // `starting` carries the refusal for a while (src/lib/coding-run-starts.ts),
     // and the desktops re-read at once, so the chat shows WHY no team began.
     const startId = `start-${randomBytes(4).toString("hex")}`;
-    failCodingStart(startId, err instanceof Error ? err.message : "Could not start the team", { kind: "team", task: goal, projectId, directory, source, originSessionKey });
+    failCodingStart(startId, err instanceof Error ? err.message : "Could not start the team", { kind: "team", task: goal, ...givenWorkName(body), projectId, directory, source, originSessionKey });
     void pushPendingAction({ type: "coding_team", phase: "failed", teamId: startId }, `coding-team-failed:${startId}`).catch((noticeErr: unknown) => {
       console.error("[coding-agent/team] desktop notice failed:", noticeErr instanceof Error ? noticeErr.message : noticeErr);
     });

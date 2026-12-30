@@ -13,11 +13,13 @@ const orgMode = vi.fn();
 const harness = vi.fn();
 /** The conversations with a turn running, on Hermes and as OpenClaw's gateway says. */
 const hermesTurns = vi.fn<() => string[]>();
+/** Of those on Hermes, the ones whose turn has a tool about calls out, asked for by its name. */
+const hermesCalling = vi.fn<(tool: RegExp) => string[]>();
 const gatewayTurns = vi.fn<() => Promise<string[]>>();
 vi.mock("@/lib/owner-session", () => ({ personSession: async () => person() }));
 vi.mock("@/lib/org-mode-server", () => ({ readOrgModeStrict: async () => orgMode() }));
 vi.mock("@/lib/harness", () => ({ getActiveHarness: async () => harness() }));
-vi.mock("@/lib/harness/hermes-live-turn", () => ({ liveTurnKeys: () => hermesTurns().map((sessionKey) => ({ sessionKey, startedAt: 1, turnId: "t" })) }));
+vi.mock("@/lib/harness/hermes-live-turn", () => ({ liveTurnKeys: () => hermesTurns().map((sessionKey) => ({ sessionKey, startedAt: 1, turnId: "t" })), turnsCalling: (tool: RegExp) => hermesCalling(tool) }));
 vi.mock("@/lib/openclaw-gateway-ws", () => ({ gatewayWsActiveSessions: async () => ({ mainSessionKey: "agent:main:main", sessionKeys: await gatewayTurns() }) }));
 vi.mock("@/lib/mcp-token", () => ({ verifyAssistantMcpBearer: (header: string | null) => header === "Bearer assistant" }));
 
@@ -55,6 +57,7 @@ beforeEach(() => {
   orgMode.mockReset().mockReturnValue(false);
   harness.mockReset().mockReturnValue("openclaw");
   hermesTurns.mockReset().mockReturnValue([]);
+  hermesCalling.mockReset().mockReturnValue([]);
   gatewayTurns.mockReset().mockResolvedValue([]);
 });
 afterEach(() => { vi.useRealTimers(); });
@@ -367,7 +370,7 @@ describe("each person's own call (TASK-4077)", () => {
     const { owners, alices } = await both();
     running(main, alice);
     const unclear = end(undefined, "");
-    await pass();
+    await pass(300);
     expect(unclear.answer).toEqual({ ended: false, reason: "asker_unknown" });
     expect([owners.answer, alices.answer]).toEqual([undefined, undefined]);
     // The owner's Telegram has no turn the box can see on Hermes.
@@ -382,6 +385,45 @@ describe("each person's own call (TASK-4077)", () => {
     end(undefined, "");
     await pass();
     expect(alices.answer).toEqual({ end: true });
+  });
+
+  it("is ended by asking for it in that call while helpers and a schedule of the same assistant run (TASK-4107)", async () => {
+    const { owners, alices } = await both();
+    gatewayTurns.mockResolvedValue(["agent:main:subagent:1f2e", "agent:main:cron:job:run:1", "agent:main:main"]);
+    const asked = end();
+    await pass();
+    expect([owners.answer, alices.answer]).toEqual([{ end: true }, undefined]);
+    person.mockReturnValue(OWNER);
+    await over(LAPTOP);
+    await pass();
+    expect(asked.answer).toEqual({ ended: true, already: false });
+  });
+
+  it.each([
+    ["the owner's", ["desktop"]],
+    ["Alice's", ["desktop-user-alice"]],
+    ["both", ["desktop", "desktop-user-alice"]],
+    ["nobody's", []],
+  ])("on Hermes, with two people talking, is nobody's to end, whosever tool Hermes says is out and however late it says so: %s (TASK-4107)", async (_, later) => {
+    harness.mockReturnValue("hermes");
+    const { owners, alices } = await both();
+    hermesTurns.mockReturnValue(["desktop", "desktop-user-alice", "desktop-1f2e"]);
+    // The owner's is out when Alice's request comes in; the word on hers takes longer than any wait here.
+    const began = Date.now();
+    hermesCalling.mockImplementation(() => (Date.now() - began >= 400 ? later : ["desktop"]));
+    const asked = end(undefined, "");
+    await pass(600);
+    expect(asked.answer).toEqual({ ended: false, reason: "asker_unknown" });
+    expect([owners.answer, alices.answer]).toEqual([undefined, undefined]);
+  });
+
+  it("on Hermes, with one person talking, is ended without a wait, a background run of the same assistant or not", async () => {
+    harness.mockReturnValue("hermes");
+    const { owners, alices } = await both();
+    hermesTurns.mockReturnValue(["desktop", "desktop-1f2e"]);
+    end(undefined, "");
+    await pass();
+    expect([owners.answer, alices.answer]).toEqual([{ end: true }, undefined]);
   });
 
   it("on Hermes is not ended on a user's turn alone while the owner is in a call too, who may be the one asking from Telegram", async () => {
