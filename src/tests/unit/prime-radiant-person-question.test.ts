@@ -24,7 +24,10 @@ vi.mock("@/lib/mcp-token", () => ({
 
 import { POST as questionPOST } from "@/app/setup-api/prime-radiant/person-question/route";
 import { DESKTOP_OWN_TURN, openclawUserMainKey, userTabKeyFor } from "@/lib/chat-scope";
+import { createHashEmbedder, runContradictionPass } from "@/lib/prime-radiant/contradictions";
 import { DAILY_LANGUAGES, DAILY_WORDING } from "@/lib/prime-radiant/daily";
+import type { FlashClient } from "@/lib/prime-radiant/flash-client";
+import { readJudgeItems } from "@/lib/prime-radiant/judge";
 import { vaultDir } from "@/lib/prime-radiant/paths";
 import { noteQuestionTurn, personQuestion } from "@/lib/prime-radiant/person-question";
 import { MIN_PAGES_READ } from "@/lib/prime-radiant/question-owner";
@@ -32,7 +35,7 @@ import { resolveReviewItem } from "@/lib/prime-radiant/review";
 import { addReviewItem, followMovedClaims, markForPeople, markSentToAssistant, noteAssistantAnswer, PEOPLE_AFTER_MS, settleReviewItem } from "@/lib/prime-radiant/review-store";
 import { defaultSettings, writeSettings, type PrimeRadiantSettings } from "@/lib/prime-radiant/settings";
 import { syncActiveClaims, withStateDb } from "@/lib/prime-radiant/state-db";
-import { ensureVault, vaultOperation } from "@/lib/prime-radiant/vault";
+import { ensureVault, readVaultSnapshot, vaultOperation } from "@/lib/prime-radiant/vault";
 import { claim, pageText } from "../helpers/prime-radiant-fixtures";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 });
@@ -241,22 +244,28 @@ describe("however many older questions are other people's", () => {
   });
 });
 
+/** What the assistant is told the question is about. */
+const pageOf = (text: string | null) => (JSON.parse(/^About: (.*)$/m.exec(text ?? "")?.[1] ?? "{}") as { page?: string; title?: string; answers?: Array<{ number: number; text: string }> });
+/** The page of the disputed fact, or (`notes`) of the other side, written anew. */
+const rewrite = (slug: string, notes: boolean, page: Record<string, unknown>) => {
+  const [a, b] = sides(slug);
+  return vaultOperation("seed: page", (tx) =>
+    tx.write(`concepts/${slug}${notes ? "-notes" : ""}.md`, pageText({ title: notes ? `Notes on the ${slug}` : `The ${slug}`, claims: [notes ? b : a], ...page })));
+};
+/** The disputed fact's page of one owner, the other side's of another. */
+const twoOwners = async (slug: string, own: Record<string, unknown>, other: Record<string, unknown>) => {
+  const id = await item(slug, "x");
+  await rewrite(slug, false, own);
+  await rewrite(slug, true, other);
+  cannot(id);
+  return id;
+};
+const remove = (page: string) => fs.rmSync(path.join(vaultDir(), page));
+
 describe("which page the question is about", () => {
   beforeEach(() => {
     users.names = ["bob"];
   });
-  const pageOf = (text: string | null) => (JSON.parse(/^About: (.*)$/m.exec(text ?? "")?.[1] ?? "{}") as { page?: string; title?: string });
-  /** The disputed fact's page of one owner, the other side's of another. */
-  const twoOwners = async (slug: string, own: Record<string, unknown>, other: Record<string, unknown>) => {
-    const id = await item(slug, "x");
-    const [a, b] = sides(slug);
-    await vaultOperation("seed: owners", async (tx) => {
-      await tx.write(`concepts/${slug}.md`, pageText({ title: `The ${slug}`, claims: [a], ...own }));
-      await tx.write(`concepts/${slug}-notes.md`, pageText({ title: `Notes on the ${slug}`, claims: [b], ...other }));
-    });
-    cannot(id);
-    return id;
-  };
 
   it("is the one that holds the fact it quotes, with that page's owner: the disputed fact's own first", async () => {
     await twoOwners("lamp", { owner: "maria" }, { owner: "bob" });
@@ -321,6 +330,240 @@ describe("which page the question is about", () => {
     expect(text).toContain('prime_radiant_page_edit (path "concepts/lamp.md")');
     ended(BOB, "t", true);
     expect(await ask(BOB, { followUp: true })).toContain('prime_radiant_page_edit (path "concepts/lamp.md")');
+  });
+});
+
+describe("a fact its page no longer says", () => {
+  const A = "needs two keys";
+
+  it("is never quoted once it was removed: the other side is asked of its owner, with that side alone to choose", async () => {
+    users.names = ["bob"];
+    await twoOwners("lamp", { owner: "maria" }, { owner: "bob" });
+    await rewrite("lamp", false, { owner: "maria", claims: [] });
+    expect(await ask(MAIN)).toBeNull();
+    const text = await ask(BOB);
+    expect(text).toContain(JSON.stringify("Still true? “The lamp needs three keys.” (Notes on the lamp)"));
+    expect(text).toContain("action pick, candidate 2, confirm true");
+    expect(text).not.toContain(A);
+    expect(pageOf(text)).toMatchObject({ page: "concepts/lamp-notes.md", answers: [{ number: 2, text: "The lamp needs three keys." }] });
+  });
+
+  it("is not quoted to the only person of the box either, nor asked of its page's owner when the other side is nobody's", async () => {
+    cannot(await item("lamp", "maria"));
+    await rewrite("lamp", false, { owner: "maria", claims: [] });
+    const text = await ask(MAIN);
+    expect(text).toContain("Still true? “The lamp needs three keys.”");
+    expect(text).not.toContain(A);
+
+    await vaultReset();
+    users.names = ["bob"];
+    cannot(await item("lamp", "maria"));
+    await rewrite("lamp", false, { owner: "maria", claims: [] });
+    for (const chat of [MAIN, BOB]) expect(await ask(chat)).toBeNull();
+  });
+
+  it("is on its page still when only capitals, spaces or the full stop changed", async () => {
+    cannot(await item("lamp", "maria"));
+    await rewrite("lamp", false, { owner: "maria", claims: [claim("acme-sales/lamp/a", "The Lamp  needs two keys")] });
+    expect(await ask(MAIN)).toContain("action pick, candidate 1, confirm true");
+  });
+
+  it.each([
+    ["the disputed fact", false, "acme-sales/lamp/a"],
+    ["the other side", true, "acme-sales/lamp/b"],
+  ])("is no dispute any more once %s was reworded: the question is about the page as it is now, and a yes only closes the item", async (_which, notes, claimId) => {
+    users.names = ["bob"];
+    const id = await twoOwners("lamp", { owner: "maria" }, { owner: "bob" });
+    await rewrite("lamp", notes, { owner: notes ? "bob" : "maria", claims: [claim(claimId, "The lamp opens with one key.")] });
+    expect(await ask(BOB)).toBeNull();
+    const text = await ask(MAIN, { turn: "t", followUp: true });
+    expect(text).toContain(`Question: ${JSON.stringify("Is “The lamp” right as it is now?")}`);
+    expect(text).toContain(`Yes: prime_radiant_review_resolve with id "${id}", action dismiss, confirm true.`);
+    expect(text).not.toContain("action pick");
+    expect(pageOf(text)).toEqual({ item: id, page: "concepts/lamp.md", title: "The lamp" });
+    ended(MAIN, "t", true);
+    expect(await ask(MAIN, { followUp: true })).toContain('prime_radiant_page_edit (path "concepts/lamp.md")');
+  });
+
+  it("leaves the question about any of the item's pages once no page has one of its facts", async () => {
+    users.names = ["bob"];
+    cannot(await item("stove", "maria"));
+    await rewrite("stove", false, { owner: "maria", claims: [] });
+    await rewrite("stove", true, { owner: "unassigned", claims: [] });
+    expect(await ask(MAIN)).toContain("Is “The stove” right as it is now?");
+  });
+
+  it.each([
+    ["as they stand", "The blue widget costs 10 EUR per unit.", "The blue widget costs 12 EUR per unit.", true],
+    ["with an address taken out", "The blue widget costs 10 EUR per unit, ask help@example.com.", "The blue widget costs 12 EUR per unit, ask help@example.com.", false],
+    ["at more than an answer may have", `The blue widget costs 10 EUR per unit${", in every shop of the town".repeat(9)}.`, `The blue widget costs 12 EUR per unit${", in every shop of the town".repeat(9)}.`, false],
+  ])("is quoted from an item of the night's own only when it has the words %s; else the page is asked about", async (_how, a, b, quoted) => {
+    await vaultOperation("seed: pages", async (tx) => {
+      await tx.write("concepts/pricing.md", pageText({ title: "Pricing", owner: "maria", claims: [claim("acme-sales/pricing/blue-widget", a)] }));
+      await tx.write("concepts/catalogue.md", pageText({ title: "Catalogue", owner: "maria", claims: [claim("acme-sales/catalogue/blue-widget", b)] }));
+    });
+    const client: FlashClient = {
+      model: "stub",
+      complete: async ({ user }) => ({ text: JSON.stringify((readJudgeItems(user) ?? []).map((it) => ({ i: it.i, verdict: "contradiction", why: "figures differ" }))), model: "stub", usage: { promptTokens: 1, completionTokens: 1, cacheHitTokens: 0 } }),
+    };
+    const { reviewItems } = await runContradictionPass(await readVaultSnapshot(), { stateVault: vaultDir(), scope: null, client, embedder: createHashEmbedder() });
+    expect(reviewItems).toHaveLength(1);
+    cannot(reviewItems[0].id);
+    const text = await ask(MAIN);
+    expect(text).toContain(reviewItems[0].id);
+    expect(text).not.toContain("REDACTED");
+    if (quoted) {
+      expect(text).toMatch(/Still true\? “The blue widget costs 1[02] EUR per unit\.”/);
+      expect(text).toContain("action pick, candidate 1, confirm true");
+      expect(pageOf(text).answers).toHaveLength(2);
+    } else {
+      expect(text).toMatch(/Is “(?:Pricing|Catalogue)” right as it is now\?/);
+      expect(text).not.toContain("action pick");
+    }
+  });
+
+  it("is no answer to choose: what the night would have written stands on no page", async () => {
+    const [a] = sides("lamp");
+    await item("lamp", "maria");
+    const touched = addReviewItem(vaultDir(), {
+      kind: "verified-touch",
+      claimId: a.id,
+      pages: ["concepts/lamp.md"],
+      candidates: [{ text: a.text, page: "concepts/lamp.md", claimId: a.id, evidence: [] }, { text: "The lamp needs nine keys.", page: "concepts/lamp.md", evidence: [] }],
+    }).item.id;
+    markForPeople(vaultDir(), [touched], LONG_AGO);
+    const text = await ask(MAIN);
+    expect(text).toContain(`action pick, candidate 1, confirm true`);
+    expect(pageOf(text).answers).toEqual([{ number: 1, text: "The lamp needs two keys." }]);
+  });
+
+  it("counts as gone also on a box that kept what it read of a page in the form before", async () => {
+    cannot(await item("lamp", "maria"));
+    await rewrite("lamp", false, { owner: "maria", claims: [] });
+    await ask(MAIN, { turn: "t" });
+    ended(MAIN, "t", false);
+    withStateDb(vaultDir(), (db) => {
+      for (const { page, stamp } of db.prepare("SELECT page, stamp FROM page_facts").all() as Array<{ page: string; stamp: string }>) {
+        db.prepare("UPDATE page_facts SET stamp = ?, facts = ? WHERE page = ?").run(stamp.replace(/^\d+:/, "1:"), JSON.stringify({ domain: "acme-sales", owner: "maria", live: true, claims: ["acme-sales/lamp/a"], verified: [] }), page);
+      }
+    });
+    expect(await ask(MAIN)).toContain("Still true? “The lamp needs three keys.”");
+  });
+});
+
+describe("a question whose page changed after it was given", () => {
+  const FILING = /action (?:pick|dismiss)|own_answer|confirm true/;
+  beforeEach(() => {
+    users.names = ["bob"];
+  });
+  /** What may happen to the page Maria was asked about; the other side is Bob's all along. */
+  const CHANGES: Array<[string, () => unknown]> = [
+    ["was deleted", () => remove("concepts/lamp.md")],
+    ["is Bob's now", () => rewrite("lamp", false, { owner: "bob" })],
+    ["is nobody's now", () => rewrite("lamp", false, { owner: "unassigned" })],
+    ["is deprecated", () => rewrite("lamp", false, { owner: "maria", status: "deprecated" })],
+    ["has the fact no more", () => rewrite("lamp", false, { owner: "maria", claims: [] })],
+  ];
+  /** And what may happen to either side's words: then the item is Maria's still, about her page. */
+  const REWORDED: Array<[string, () => unknown]> = [
+    ["says it otherwise", () => rewrite("lamp", false, { owner: "maria", claims: [claim("acme-sales/lamp/a", "The lamp opens with one key.")] })],
+    ["stands beside another side", () => rewrite("lamp", true, { owner: "bob", claims: [claim("acme-sales/lamp/b", "The lamp opens with one key.")] })],
+  ];
+
+  it.each([...CHANGES, ...REWORDED])("%s: an answer to it settles nothing, and never the other side", async (what, change) => {
+    const id = await twoOwners("lamp", { owner: "maria" }, { owner: "bob" });
+    expect(await ask(MAIN, { turn: "t", followUp: true })).toContain("action pick, candidate 1, confirm true");
+    ended(MAIN, "t", true);
+    expect(await ask(MAIN, { followUp: true })).toContain(`"${id}", action pick, candidate 1, confirm true`);
+    await change();
+    // Hermes keeps the first note in the conversation, so it hears this as well.
+    for (const followUp of [true, false]) {
+      const later = await ask(MAIN, { followUp });
+      expect(later).toContain(id);
+      expect(later).toMatch(/does not fit it any more, or is no longer this person's to answer\. Do not ask it again\./);
+      expect(later).not.toMatch(FILING);
+    }
+    expect(await ask(TAB, { followUp: true })).toBeNull();
+    // It is whose it is now, about a fact of a page of theirs.
+    if (CHANGES.some(([w]) => w === what)) expect(await ask(BOB)).toContain(id);
+  });
+
+  it.each([...CHANGES, ...REWORDED])("%s: a turn built again, or the next one after a failed turn, asks nothing else that day", async (what, change) => {
+    const lamp = await twoOwners("lamp", { owner: "maria" }, { owner: "bob" });
+    cannot(await item("stove", "maria", 1));
+    await ask(MAIN, { turn: "one" });
+    await change();
+    expect(await ask(MAIN, { turn: "one" })).toBeNull();
+    ended(MAIN, "one", false);
+    for (const turn of ["one", "two", "clawbox-swap-0123456789abcdef:user"]) expect(await ask(MAIN, { turn, followUp: true })).toBeNull();
+    expect(await ask(TAB)).toBeNull();
+    // The next day has its own question: the next item, or this one about the page while it is hers.
+    const next = await ask(TAB, { now: at(DAY) });
+    if (CHANGES.some(([w]) => w === what)) expect(next).toContain("The stove needs two keys.");
+    else expect(pageOf(next)).toEqual({ item: lamp, page: "concepts/lamp.md", title: "The lamp" });
+  });
+
+  it("stays about its own side when both are one person's, and the other side is asked no sooner than a week later", async () => {
+    users.names = [];
+    const id = await twoOwners("lamp", { owner: "maria" }, { owner: "maria" });
+    expect(await ask(MAIN, { turn: "t", followUp: true })).toContain("candidate 1, confirm true");
+    ended(MAIN, "t", true);
+    remove("concepts/lamp.md");
+    expect(await ask(MAIN, { followUp: true })).not.toMatch(FILING);
+    expect(await ask(TAB, { now: at(DAY) })).toBeNull();
+    const again = await ask(TAB, { now: at(8 * DAY) });
+    expect(again).toContain(id);
+    expect(again).toContain("Still true? “The lamp needs three keys.”");
+  });
+
+  it("follows its page to another name, about the fact and about the page itself", async () => {
+    await twoOwners("lamp", { owner: "maria" }, { owner: "bob" });
+    await ask(MAIN, { turn: "t", followUp: true });
+    ended(MAIN, "t", true);
+    const page = addReviewItem(vaultDir(), { kind: "lint", pages: ["concepts/lamp-notes.md", "concepts/lamp.md"] }, at(-9 * DAY).toISOString()).item.id;
+    markForPeople(vaultDir(), [page], LONG_AGO);
+    await ask(BOB, { turn: "u" });
+    ended(BOB, "u", true);
+    const moved = new Map([["concepts/lamp.md", "concepts/desk-lamp.md"], ["concepts/lamp-notes.md", "concepts/lamp.md"]]);
+    for (const [from, to] of moved) fs.renameSync(path.join(vaultDir(), from), path.join(vaultDir(), to));
+    followMovedClaims(vaultDir(), ["acme-sales/lamp/a", "acme-sales/lamp/b"], moved, { renamed: true });
+    expect(await ask(MAIN, { followUp: true })).toContain("action pick, candidate 1, confirm true");
+    const bobs = await ask(BOB, { followUp: true });
+    expect(bobs).toContain(page);
+    expect(bobs).toContain('prime_radiant_page_edit (path "concepts/lamp.md")');
+  });
+
+  it("about a page: is withdrawn with that page, never moved to another one of the item's", async () => {
+    await item("lamp", "bob");
+    await rewrite("lamp", true, { owner: "bob" });
+    const id = addReviewItem(vaultDir(), { kind: "lint", pages: ["concepts/lamp-notes.md", "concepts/lamp.md"] }).item.id;
+    markForPeople(vaultDir(), [id], LONG_AGO);
+    expect(pageOf(await ask(BOB, { turn: "t" })).page).toBe("concepts/lamp-notes.md");
+    ended(BOB, "t", true);
+    remove("concepts/lamp-notes.md");
+    const later = await ask(BOB, { followUp: true });
+    expect(later).toContain(id);
+    expect(later).not.toMatch(FILING);
+  });
+});
+
+describe("the person's yes, filed the way the question says", () => {
+  const yes = (id: string, candidate: number) => resolveReviewItem(id, { action: "pick", candidate }, { by: "owner", via: "assistant" });
+  const onPage = (rel: string) => fs.readFileSync(path.join(vaultDir(), rel), "utf8");
+
+  it.each([
+    ["deleted", () => remove("concepts/lamp.md")],
+    ["without the fact", () => rewrite("lamp", false, { owner: "maria", claims: [] })],
+    ["deprecated", () => rewrite("lamp", false, { owner: "maria", status: "deprecated" })],
+  ])("keeps the fact on the page it was asked about when the disputed one's is %s", async (_what, change) => {
+    users.names = ["bob"];
+    const id = await twoOwners("lamp", { owner: "maria" }, { owner: "bob" });
+    await change();
+    expect(await ask(BOB)).toContain(`"${id}", action pick, candidate 2, confirm true`);
+    const done = await yes(id, 1);
+    expect(done.item).toMatchObject({ status: "resolved", resolution: { by: "owner", via: "assistant", text: "The lamp needs three keys." } });
+    expect(onPage("concepts/lamp-notes.md")).toContain("The lamp needs three keys.");
+    if (fs.existsSync(path.join(vaultDir(), "concepts/lamp.md"))) expect(onPage("concepts/lamp.md")).not.toContain("three keys");
   });
 });
 

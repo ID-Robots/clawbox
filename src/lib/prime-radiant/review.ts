@@ -180,6 +180,7 @@ export async function resolveReviewItem(
     let text: string;
     let evidence: ClaimEvidence[] = [];
     let page: string | null = null;
+    let pickedFrom: string | null = null;
     if (action.action === "pick") {
       const chosen = item.candidates[action.candidate];
       if (!chosen) throw new ReviewError("invalid", "There is no candidate with that number.", 400);
@@ -188,6 +189,8 @@ export async function resolveReviewItem(
       text = cleaned;
       evidence = chosen.evidence.map((e) => ({ kind: e.kind, ...(e.page ? { path: e.page } : {}), ...(e.note ? { note: e.note } : {}) }));
       page = chosen.claimId === item.claimId ? chosen.page : null;
+      // The disputed claim may be on no page that stands any more: the answer stays where it was read then.
+      pickedFrom = chosen.page;
     } else {
       text = action.text;
       page = action.page ?? null;
@@ -204,6 +207,7 @@ export async function resolveReviewItem(
         ...(options.via ? { via: options.via } : {}),
         retire,
         page: page ?? item.pages[0] ?? null,
+        pickedFrom,
         evidence,
         note: `verified by ${options.via ? `${options.by} via ${options.via}` : options.by} from review ${item.id}${own ? `, source: ${action.source}` : ""}`,
         author: options.author,

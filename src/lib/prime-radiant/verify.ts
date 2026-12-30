@@ -141,6 +141,8 @@ export interface VerifyInput {
   retire?: readonly string[];
   /** Where the claim goes when no page carries it yet. */
   page?: string | null;
+  /** Goes before `page` when no page that stands carries the claim and this one does stand: where the text was picked from. */
+  pickedFrom?: string | null;
   /** Evidence kept with the verified claim (e.g. the picked candidate's). */
   evidence?: readonly ClaimEvidence[];
   note?: string;
@@ -209,7 +211,9 @@ export async function verifyClaim(input: VerifyInput): Promise<VerifyResult> {
       const index = buildClaimIndex(valid, ledger(tx.vault));
       if (index.retired.has(claimId)) throw new VerifyError("retired", `The claim id ${claimId} was retired and cannot be verified again.`);
       const holders = index.active.get(claimId) ?? [];
-      const target = asked && holders.some((h) => h.page === asked) ? asked : (holders[0]?.page ?? asked);
+      const stands = (path: string | null | undefined) => valid.some((p) => p.path === path && p.frontmatter.status !== "deprecated");
+      const from = input.pickedFrom && stands(input.pickedFrom) && !holders.some((h) => stands(h.page)) ? input.pickedFrom : null;
+      const target = from ?? (asked && holders.some((h) => h.page === asked) ? asked : (holders[0]?.page ?? asked));
       if (!target) throw new VerifyError("not_found", `No page carries ${claimId}; name the page the fact belongs on.`);
       const targetPage = valid.find((p) => p.path === target);
       if (!targetPage) throw new VerifyError("no_page", `There is no valid page at ${target}.`);

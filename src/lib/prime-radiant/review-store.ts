@@ -193,13 +193,16 @@ function cleanEvidence(list: readonly unknown[] | undefined): ReviewEvidence[] {
   return out;
 }
 
+/** A candidate's text as an item keeps it: one line, cut at the most. */
+export const candidateText = (text: string) => oneLine(text, MAX_CANDIDATE_TEXT);
+
 /** Candidates read strictly: text required, page rebuilt or null, claim id only when it is one. */
 export function cleanCandidates(list: readonly unknown[] | undefined): ReviewCandidate[] {
   const out: ReviewCandidate[] = [];
   for (const raw of (list ?? []).slice(0, MAX_CANDIDATES)) {
     if (!raw || typeof raw !== "object") continue;
     const c = raw as Record<string, unknown>;
-    const text = typeof c.text === "string" ? oneLine(c.text, MAX_CANDIDATE_TEXT) : "";
+    const text = typeof c.text === "string" ? candidateText(c.text) : "";
     if (text === "") continue;
     const candidate: ReviewCandidate = {
       text,
@@ -645,8 +648,9 @@ export function closeRunContradictions(vault: string, runId: string, gone: (side
  * The page names change, in `pages` and in the candidates; the claim ids,
  * the status and everything else stay — nothing is resolved. With `renamed`
  * the pages are the same ones under a new name, so an item that names a page
- * and no fact follows it too. Answers how many items changed (with `dryRun`,
- * would change).
+ * and no fact follows it too, and so does a question a person was asked about
+ * one of them (`person_questions`). Answers how many items changed (with
+ * `dryRun`, would change).
  */
 export function followMovedClaims(
   vault: string,
@@ -659,6 +663,13 @@ export function followMovedClaims(
   return withStateDb(vault, (db) => {
     const rows = db.prepare(`SELECT ${COLUMNS} FROM review_items WHERE status IN ('open', 'later')`).all() as unknown as Row[];
     const update = db.prepare("UPDATE review_items SET pages = ?, candidates = ? WHERE id = ? AND status IN ('open', 'later')");
+    if (options.renamed && !options.dryRun) {
+      const follow = db.prepare("UPDATE person_questions SET page = ? WHERE person = ? AND day = ?");
+      for (const q of db.prepare("SELECT person, day, page FROM person_questions WHERE page IS NOT NULL").all() as Array<{ person: string; day: string; page: string }>) {
+        const to = moved.get(q.page);
+        if (to) follow.run(to, q.person, q.day);
+      }
+    }
     let n = 0;
     for (const item of rows.map(fromRow)) {
       const named = [item.claimId, ...item.candidates.map((c) => c.claimId)].filter((id): id is string => !!id);

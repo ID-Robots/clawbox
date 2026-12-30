@@ -19,7 +19,7 @@ const box = vi.hoisted(() => {
 import plugin from "../../../scripts/openclaw-plugins/clawbox-prime-radiant-question/index.mjs";
 import { POST } from "@/app/setup-api/prime-radiant/person-question/route";
 import { openclawUserMainKey } from "@/lib/chat-scope";
-import { MORNING, setOutbound, twoOpenQuestions, TWO_DAYS_LATER } from "../helpers/prime-radiant-person-story";
+import { deletePage, fileYes, MORNING, setOutbound, twoOpenQuestions, TWO_DAYS_LATER } from "../helpers/prime-radiant-person-story";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
@@ -94,6 +94,22 @@ describe("what the assistant could not settle, on OpenClaw", () => {
     setOutbound(true);
     expect(await turn(MAIN)).toBeUndefined();
     expect(await turn(BOB)).toContain("Stimmt das noch? „The lamp needs two keys.“ (The lamp)");
+  });
+
+  it("is never turned into the other side's once its page is gone: the later turn settles nothing, and that side's owner is asked", async () => {
+    items = await twoOpenQuestions("maria", "Bob");
+    setOutbound(true);
+    expect(await turn(MAIN)).toContain(`"${items.lamp}", action pick, candidate 1, confirm true`);
+    expect(await turn(MAIN)).toContain(`"${items.lamp}", action pick, candidate 1, confirm true`);
+    deletePage("lamp");
+    const later = await turn(MAIN);
+    expect(later).toContain(`(review item ${items.lamp}). The wiki has changed since`);
+    expect(later).not.toMatch(/action pick|own_answer|confirm true/);
+    const bobs = await turn(BOB);
+    expect(bobs).toContain("Stimmt das noch? „The lamp needs three keys.“ (Notes on the lamp)");
+    expect(bobs).toContain(`"${items.lamp}", action pick, candidate 2, confirm true`);
+    expect((await fileYes(items.lamp, 2)).item).toMatchObject({ status: "resolved", resolution: { by: "owner", via: "assistant" } });
+    for (const chat of [MAIN, BOB]) expect(await turn(chat)).toBeUndefined();
   });
 
   it("is not lost with a turn whose model failed: the box's own re-send of the message asks it", async () => {
