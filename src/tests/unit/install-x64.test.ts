@@ -699,8 +699,69 @@ describe("step_apt_update installs the document extractors", () => {
     expect(body).toMatch(new RegExp(`apt-get install[^\\n]*(\\\\\\n[^\\n]*)*\\b${pkg}\\b`));
   });
 
+  it("installs unzip, which bun's installer refuses to run without (TASK-4145)", () => {
+    expect(body).toMatch(/apt-get install[^\n]*(\\\n[^\n]*)*\bunzip\b/);
+  });
+
   it("does not pull in the full LibreOffice suite", () => {
     expect(body).not.toMatch(/\blibreoffice(?![-\w])/);
+  });
+});
+
+describe("CLAWBOX_SKIP_LOCAL_AI", () => {
+  // The script's own switch line, then everything from the --step dispatch to
+  // the closing summary, run with every step function replaced by a line that
+  // names it.
+  const switchLine = /^SKIP_LOCAL_AI=.*$/m.exec(SOURCE)?.[0] ?? "";
+  const flow = SOURCE.slice(SOURCE.indexOf("DISPATCH_STEPS=("), SOURCE.indexOf("# ── Done ─"));
+  const stubs = [...new Set(flow.match(/^\s*step_[a-z0-9_]+/gm)!.map((s) => s.trim()))]
+    .map((name) => `${name}() { echo "RAN ${name}"; }`);
+
+  function run(value: string | undefined, args: string[] = []) {
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    delete env.CLAWBOX_SKIP_LOCAL_AI;
+    if (value !== undefined) env.CLAWBOX_SKIP_LOCAL_AI = value;
+    const script = [
+      "set -euo pipefail",
+      "CLAWBOX_USER=u PROJECT_DIR=/p PORT=1 GATEWAY_PORT=2 TERMINAL_WS_PORT=3",
+      switchLine,
+      "preflight_host() { :; }",
+      ...stubs,
+      flow,
+    ].join("\n");
+    const r = spawnSync("bash", ["-c", script, "install-x64.sh", ...args], { encoding: "utf8", env });
+    expect(r.status, r.stderr).toBe(0);
+    return r.stdout.split("\n");
+  }
+  const ran = (out: string[]) => out.filter((l) => l.startsWith("RAN "));
+
+  it("leaves Ollama and llama.cpp out of the full install, one line for each, and nothing else", () => {
+    const out = run("1");
+    expect(ran(out)).toEqual(
+      ran(run(undefined)).filter((l) => l !== "RAN step_ollama_install" && l !== "RAN step_llamacpp_install"),
+    );
+    const skipped = out.filter((l) => /skipped/.test(l));
+    expect(skipped).toHaveLength(2);
+    expect(skipped[0]).toMatch(/Ollama skipped.*later in Settings/);
+    expect(skipped[1]).toMatch(/llama\.cpp runtime skipped.*later in Settings/);
+  });
+
+  it.each([[undefined], ["0"]])("installs both when it is %s", (value) => {
+    const out = run(value);
+    expect(ran(out)).toContain("RAN step_ollama_install");
+    expect(ran(out)).toContain("RAN step_llamacpp_install");
+    expect(out.join("\n")).not.toMatch(/skipped/);
+  });
+
+  it.each(["ollama_install", "llamacpp_install"])("--step %s still installs with it set", (step) => {
+    expect(ran(run("1", ["--step", step]))).toEqual([`RAN step_${step}`]);
+  });
+
+  it("is read in the main flow only, never inside a step function", () => {
+    const fullInstall = SOURCE.indexOf("# ── Full Install Mode");
+    const uses = [...SOURCE.matchAll(/\$\{?SKIP_LOCAL_AI\b/g)].map((m) => m.index);
+    expect(uses).toHaveLength(2);
+    for (const at of uses) expect(at).toBeGreaterThan(fullInstall);
   });
 });
 
