@@ -13,6 +13,7 @@ import type { SimpleCallOptions } from "@/lib/call/engine-simple";
 import type { ChatMessage } from "@/lib/chat-history-cache";
 import { HarnessError, type HarnessAdapter } from "@/lib/harness/transport";
 import { CALL_SETTINGS_CHANGED_EVENT } from "@/lib/ui-events";
+import { createLiveWords } from "@/lib/call/live-words";
 import { FakeGatewaySocket, FakeMic, FakePeer, fakeTalkGateway } from "@/tests/helpers/fake-call";
 
 /** The call as a chat mounts it: who gets the button, what the views say, and the card a call leaves behind. */
@@ -36,6 +37,7 @@ const READY: CallReadiness = {
 
 let readiness: Partial<CallReadiness> | null;
 let phone = false;
+let still = false;
 let mics: FakeMic[];
 let peers: FakePeer[];
 const posted: unknown[] = [];
@@ -45,6 +47,7 @@ const getUserMedia = vi.fn();
 beforeEach(() => {
   readiness = {};
   phone = false;
+  still = false;
   mics = [];
   peers = [];
   posted.length = 0;
@@ -53,7 +56,7 @@ beforeEach(() => {
   getUserMedia.mockReset().mockImplementation(async () => { const mic = new FakeMic(); mics.push(mic); return mic; });
   vi.stubGlobal("MediaRecorder", class {});
   vi.stubGlobal("RTCPeerConnection", class extends FakePeer { constructor() { super(); peers.push(this); } });
-  vi.stubGlobal("matchMedia", (query: string) => ({ matches: phone && query.includes("max-width"), media: query, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: (phone && query.includes("max-width")) || (still && query.includes("reduced-motion")), media: query, addEventListener() {}, removeEventListener() {} }));
   doFetch.mockReset().mockImplementation(async (url: URL | string, init?: RequestInit) => {
     const path = String(url);
     if (path.includes("/setup-api/call/readiness")) return readiness ? Response.json({ ...READY, ...readiness }) : new Response("", { status: 503 });
@@ -97,6 +100,8 @@ function mountChat(overrides: Partial<ChatCallOptions> = {}, messages: ChatMessa
   const view = render(<Chat activeKey={KEY} />);
   return {
     socket, gateway, chat,
+    /** The history is read again. */
+    reads: (next: ChatMessage[]) => { messages = next; view.rerender(<Chat activeKey={chat.active} />); },
     openTab: (key: string) => { chat.active = key; view.rerender(<Chat activeKey={key} />); },
     call: async () => {
       fireEvent.click(await screen.findByTestId("chat-call"));
@@ -331,6 +336,88 @@ describe.each([["phone", true], ["desktop", false]])("a live call through ClawBo
   });
 });
 
+describe.each([["phone", true], ["desktop", false]])("what the assistant says, while it says it (TASK-4109), on a %s", (_where, small) => {
+  beforeEach(() => { phone = small; });
+  const HELLO: ChatMessage = { role: "user", text: "Колко е часът?", timestamp: 1 };
+  const rows = () => screen.queryAllByTestId("call-words").map((row) => row.textContent);
+  const lit = () => screen.queryByTestId("call-words-now")?.textContent ?? null;
+  const times = (text: string) => screen.getByTestId("log").textContent!.split(text).length - 1;
+  /** As GPT-Live sends it on the ChatGPT route: the piece, and its time on the session's clock. */
+  const piece = (text: string, start_ms: number) => act(() => peers.at(-1)!.event({ type: "output_transcript.added", start_ms, end_ms: start_ms + 200, item: { id: `out_${start_ms}`, type: "output_transcript", text } }));
+  const voice = async (level: number) => { peers.at(-1)!.level = level; await act(async () => {}); };
+
+  it("grows in one row, lit where the voice is, and is the filed message in the end: once, also when the history is read again", async () => {
+    const chat = mountChat({}, [HELLO]);
+    await chat.call();
+    piece("Часът ", 4_000);
+    expect(rows()).toEqual(["Часът "]);
+    await voice(0.1);
+    piece("е десет", 4_300);
+    piece(" и пет.", 60_000);
+    expect(rows()).toEqual(["Часът е десет и пет."]);
+    await waitFor(() => expect(lit()).toBe("Часът"));
+    await waitFor(() => expect(lit()).toBe("е десет"));
+    expect(screen.getByTestId("call-words-ahead").textContent).toBe(" и пет.");
+
+    chat.hear("assistant", "Часът е десет и пет.");
+    expect(lit()).toBeNull();
+    expect(rows()).toEqual(["Часът е десет и пет."]);
+    // Read before the line was stored, and after.
+    chat.reads([HELLO, { role: "assistant", text: "Друго.", timestamp: 2 }]);
+    expect(times("Часът е десет и пет.")).toBe(1);
+    await waitFor(() => expect(chat.gateway.of("talk.client.transcript")).toHaveLength(1));
+    const [filed] = chat.gateway.of("talk.client.transcript");
+    const stored: ChatMessage = { role: "assistant", text: String(filed.text), timestamp: Number(filed.timestamp) };
+    chat.reads([HELLO, stored]);
+    expect(rows()).toEqual([]);
+    expect(times("Часът е десет и пет.")).toBe(1);
+    fireEvent.click(screen.getByTestId("call-end"));
+    chat.reads([HELLO, stored]);
+    expect(rows()).toEqual([]);
+  });
+
+  it("is interrupted: the light goes out with the voice, and only what was said stays", async () => {
+    const chat = mountChat({}, [HELLO]);
+    await chat.call();
+    piece("Утре ще ", 1_000);
+    piece("вали дъжд", 60_000);
+    await voice(0.1);
+    await waitFor(() => expect(lit()).toBe("Утре ще"));
+    await voice(0);
+    await waitFor(() => expect(lit()).toBeNull());
+    expect(screen.getByTestId("call-words-ahead").textContent).toBe(" вали дъжд");
+    chat.hear("assistant", "Утре ще");
+    expect(rows()).toEqual(["Утре ще"]);
+    await waitFor(() => expect(chat.gateway.of("talk.client.transcript").map(({ text }) => text)).toEqual(["Утре ще"]));
+  });
+
+  it("has no moving light with reduced motion", async () => {
+    still = true;
+    const chat = mountChat({}, [HELLO]);
+    await chat.call();
+    await voice(0.1);
+    await waitFor(() => expect(screen.getByTestId("call-status").textContent).toBe("Speaking"));
+    piece("It is ten ", 0);
+    piece("past six.", 200);
+    await act(() => new Promise((resolve) => { setTimeout(resolve, 300); }));
+    expect(rows()).toEqual(["It is ten past six."]);
+    expect(document.querySelector("mark")).toBeNull();
+    expect(screen.queryByTestId("call-words-ahead")).toBeNull();
+  });
+
+  it("is in the call's own conversation, and goes with it", async () => {
+    const chat = mountChat({}, [HELLO]);
+    await chat.call();
+    piece("One moment.", 0);
+    chat.openTab("agent:main:other");
+    expect(rows()).toEqual([]);
+    chat.openTab(KEY);
+    expect(rows()).toEqual(["One moment."]);
+    fireEvent.click(screen.getByTestId("call-end"));
+    expect(rows()).toEqual([]);
+  });
+});
+
 describe("the full screen of a phone", () => {
   beforeEach(() => { phone = true; interrupt.mockClear(); });
 
@@ -429,7 +516,7 @@ it("the desktop card stays in the window when the line with the minutes makes it
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(300);
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) { return this.querySelector('[data-testid="call-time-left"]') ? 220 : 200; });
   const call: CallControls = {
-    state: { ...IDLE_CALL, phase: "listening" }, engine: "clawbox-ai-live", fullDuplex: true, sayHello: false, about: null, secondsLeft: null, failure: null,
+    state: { ...IDLE_CALL, phase: "listening" }, engine: "clawbox-ai-live", fullDuplex: true, sayHello: false, about: null, secondsLeft: null, failure: null, words: createLiveWords(),
     dismissFailure() {}, start() {}, hangUp() {}, hangUpIn() {}, toggleMute() {}, setMinimised() {}, interrupt() {}, outputLevel: () => 0, output: () => null,
   };
   const { rerender } = render(<CallCard call={call} name="Nova" />);

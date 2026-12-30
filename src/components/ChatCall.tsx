@@ -5,6 +5,7 @@ import CallCard from "@/components/CallCard";
 import CallEndedCard from "@/components/CallEndedCard";
 import { PhoneIcon, useMinutesLeft } from "@/components/CallParts";
 import CallScreen from "@/components/CallScreen";
+import CallWords from "@/components/CallWords";
 import IncomingCall from "@/components/IncomingCall";
 import { useCall, type CallHost } from "@/hooks/useCall";
 import { askCallReadiness, useCallReadiness } from "@/hooks/useCallReadiness";
@@ -13,6 +14,7 @@ import { callLinesFromHistory, type CallLine, type EndedCall } from "@/lib/call/
 import { CALL_LIVE_AGAIN_EVERY_MS, CALL_LIVE_AGAIN_MS, isCallLive } from "@/lib/call/call-state";
 import { DEFAULT_CALL_VOICE, type CallEngineId } from "@/lib/call/engine";
 import { holdCallLine } from "@/lib/call/hold-line";
+import type { SpokenRow } from "@/lib/call/live-words";
 import { saySpokenHere } from "@/lib/this-desktop";
 import { liveMayReturn, type CallReadiness } from "@/lib/call/pick";
 import { readCaptureAvailability } from "@/lib/chat-voice-input";
@@ -117,8 +119,25 @@ export interface ChatCall {
   /** The owner went to another conversation: a wake phrase that still waits was said to the one before. */
   dropRequest: () => void;
   view: React.ReactNode;
-  /** The cards of the calls that ended after message `index` and before the next; -1 for before them all. */
+  /**
+   * What calls put after message `index` and before the next; -1 for before
+   * them all: the cards of those that ended, and what the assistant says in the
+   * one that is up.
+   */
   cardsAfter: (index: number) => React.ReactNode;
+  /** The assistant is saying something in this conversation, or has: it is not an empty one. */
+  hasWords: boolean;
+}
+
+/** An answer handed to the voice stood in the chat this long before it was read out, at most. */
+const ANSWER_BEFORE_MS = 60_000;
+
+/** Whether the conversation has what was said as a message of its own by now: that one stays, and the row goes. */
+export function isInChat(row: SpokenRow, messages: readonly Pick<ChatMessage, "role" | "text" | "timestamp">[]): boolean {
+  if (row.endedAt === null) return false;
+  const from = row.startedAt - (row.filedAt === undefined ? ANSWER_BEFORE_MS : 0);
+  return messages.some((message) => message.role === "assistant"
+    && (message.timestamp === row.filedAt || (message.timestamp >= from && message.text.trim() === row.text)));
 }
 
 /** Which message each finished call comes after, by the clock. */
@@ -373,6 +392,21 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     () => placeEndedCalls(messages, ended.filter((one) => one.sessionKey === activeKey)),
     [messages, ended, activeKey],
   );
+  const { words } = call;
+  const said = useSyncExternalStore(words.subscribe, words.list, words.list);
+  const wordPlaces = useMemo(() => {
+    const at = new Map<number, number[]>();
+    for (const row of said) {
+      if (row.sessionKey !== activeKey || isInChat(row, messages)) continue;
+      // At the end while it is said, and on its way into the history; one that stays the page's own keeps its place.
+      const { endedAt } = row;
+      const index = endedAt === null || row.filedAt !== undefined ? messages.length - 1 : messages.findLastIndex((message) => message.timestamp <= endedAt);
+      at.set(index, [...(at.get(index) ?? []), row.id]);
+    }
+    return at;
+  }, [said, activeKey, messages]);
+  // For good: the message may leave the page of the history that is read, and the row must not come back then.
+  useEffect(() => { words.drop((row) => row.sessionKey === activeKey && isInChat(row, messages)); }, [words, activeKey, messages, said]);
   const label = tr("call.start", "Call {name}", { name });
   const left = readiness?.engine === "clawbox-ai-live" ? readiness.clawboxAi?.nextCallSeconds : undefined;
 
@@ -404,9 +438,13 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
         )}
       </>
     ),
-    cardsAfter: (index) => places.get(index)?.map((one) => (
-      <CallEndedCard key={one.startedAt} call={one} name={one.name} loadTranscript={loadTranscript} />
-    )) ?? null,
+    cardsAfter: (index) => (
+      <>
+        {places.get(index)?.map((one) => <CallEndedCard key={one.startedAt} call={one} name={one.name} loadTranscript={loadTranscript} />)}
+        {wordPlaces.get(index)?.map((id) => <CallWords key={id} words={words} id={id} />)}
+      </>
+    ),
+    hasWords: wordPlaces.size > 0,
   };
 }
 

@@ -2699,7 +2699,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           <ChatReadingState testId="chatapp-transcript-loading" label={t("chat.connectingPlaceholder")} />
         )}
 
-        {canWrite && messages.length === 0 && !streaming && !restoreState && (transcriptRead || !caps.canListHistory) && (
+        {canWrite && messages.length === 0 && !chatCall.hasWords && !streaming && !restoreState && (transcriptRead || !caps.canListHistory) && (
           <ChatEmptyState
             hermes={harnessId === 'hermes'}
             chat={MAIN_CHAT_ORIGIN}

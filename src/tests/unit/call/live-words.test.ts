@@ -1,0 +1,148 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createLiveWords, type LiveWords } from "@/lib/call/live-words";
+
+/** The words of a call against its voice: what is lit, what counts as said, and what a row becomes. */
+
+let level = 0;
+let words: LiveWords;
+const begin = (endsInSilence = false) => words.begin({ sessionKey: "main", level: () => level, endsInSilence: () => endsInSilence });
+/** The voice as the engine tells it: the level at once, its state 400 ms after the last sound. */
+const loud = () => { level = 0.1; words.voice(true); };
+const row = () => words.list().map(({ id }) => words.row(id)!).at(-1)!;
+const lit = () => { const { now, text } = row(); return now && text.slice(...now); };
+const ahead = () => row().text.slice(row().said);
+const after = (ms: number) => vi.advanceTimersByTime(ms);
+
+beforeEach(() => { vi.useFakeTimers({ now: 1_000_000 }); level = 0; words = createLiveWords(); begin(); });
+afterEach(() => vi.useRealTimers());
+
+describe("the light", () => {
+  it("waits for the voice, then follows the pieces by their own times", () => {
+    words.hear("Добро ", 5_000);
+    words.hear("утро, ", 5_400);
+    words.hear("Иван", 5_800);
+    after(300);
+    expect(lit()).toBeNull();
+    expect(ahead()).toBe("Добро утро, Иван");
+    loud();
+    after(100);
+    expect(lit()).toBe("Добро");
+    expect(ahead()).toBe(" утро, Иван");
+    after(400);
+    expect(lit()).toBe("утро,");
+    after(400);
+    expect(lit()).toBe("Иван");
+    expect(ahead()).toBe("");
+  });
+
+  it("keeps the clock of a voice that was heard before its words came", () => {
+    loud();
+    after(500);
+    words.hear("One ", 2_000);
+    words.hear("two ", 2_400);
+    words.hear("three", 2_800);
+    after(50);
+    expect(lit()).toBe("two");
+  });
+
+  it("lights whole words where a piece begins or ends inside one", () => {
+    words.hear("Поздрав", 0);
+    words.hear("ления", 400);
+    words.hear(" !", 800);
+    loud();
+    after(100);
+    expect(lit()).toBe("Поздравления");
+    after(400);
+    expect(lit()).toBe("Поздравления");
+    after(400);
+    expect(lit()).toBe("!");
+  });
+
+  it("makes no time up for a piece that has none: it counts from its arrival", () => {
+    loud();
+    words.hear("One ");
+    after(50);
+    expect(lit()).toBe("One");
+    words.hear("two");
+    after(50);
+    expect(lit()).toBe("two");
+  });
+
+  it("is out while the voice is silent, and nothing more counts as said", () => {
+    words.hear("One ", 0);
+    words.hear("two", 1_000);
+    loud();
+    after(300);
+    level = 0;
+    after(300);
+    expect(lit()).toBeNull();
+    after(2_000);
+    expect(ahead()).toBe(" two");
+  });
+});
+
+describe("the end of a row", () => {
+  it("is what the engine says was said, with the time it is filed under", () => {
+    words.hear("That is the wrong answer", 0);
+    loud();
+    after(100);
+    words.finish("That is", 1_234);
+    expect(row()).toMatchObject({ text: "That is", now: null, filedAt: 1_234, endedAt: Date.now() });
+    words.hear("Next", 3_000);
+    expect(words.list()).toHaveLength(2);
+    words.finish("");
+    expect(words.list()).toHaveLength(1);
+  });
+
+  it("ignores a finished line that was never heard in pieces: another engine's answer is in the chat already", () => {
+    words.finish("It is ten past six.");
+    expect(words.list()).toEqual([]);
+  });
+
+  it("is silence on an engine that does not say so, without what the voice never came to", () => {
+    begin(true);
+    words.hear("It is ten ", 0);
+    words.hear("past six ", 400);
+    words.hear("in Sofia.", 2_000);
+    loud();
+    after(600);
+    level = 0;
+    after(400);
+    words.voice(false);
+    expect(row().endedAt).toBeNull();
+    after(1_000);
+    expect(row()).toMatchObject({ text: "It is ten past six", now: null });
+    expect(row().endedAt).not.toBeNull();
+  });
+
+  it("keeps the words where no sound can be measured", () => {
+    begin(true);
+    words.hear("Hello.", 0);
+    after(2_900);
+    expect(row().endedAt).toBeNull();
+    after(200);
+    expect(row()).toMatchObject({ text: "Hello." });
+    expect(row().endedAt).not.toBeNull();
+  });
+
+  it("leaves only a line on its way into the history once the call is over", () => {
+    words.hear("Filed.", 0);
+    words.finish("Filed.", 77);
+    words.hear("Cut off by the hang-up", 2_000);
+    words.end();
+    expect(words.list().map(({ text }) => text)).toEqual(["Filed."]);
+    after(5_000);
+    begin();
+    expect(words.list()).toEqual([]);
+  });
+});
+
+it("tells the chat of a row that comes or goes, and not of every word", () => {
+  words.hear("One ", 0);
+  const list = words.list();
+  loud();
+  words.hear("two", 300);
+  after(400);
+  expect(lit()).toBe("two");
+  expect(words.list()).toBe(list);
+});
