@@ -1696,6 +1696,41 @@ describe("two chats in the docked panel", () => {
       expect(strip.hasAttribute("data-drop-target")).toBe(false);
     });
 
+    it("a strip that another window covers is no place to drop on", async () => {
+      const onBackToMain = vi.fn();
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        const own = this.closest("[data-chat-session]") !== null;
+        const r = this.getAttribute("data-testid") === "chat-header" ? (own ? { left: 100, right: 620, top: 80, bottom: 126 } : HEADER)
+          : own ? { left: 100, right: 620, top: 80, bottom: 760 } : PANEL;
+        return { ...r, x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top, toJSON: () => r } as DOMRect;
+      });
+      render(desk({ windowed: [LISBON], onBackToMain }));
+      await ready();
+      const strip = within(mainRoot()).getByTestId("chat-tabs");
+      const header = within(windowRoot()).getByTestId("chat-header");
+      const app = document.createElement("div");
+      app.setAttribute("data-window-id", "files-1");
+      let stack: Element[] = [header, app, strip];
+      Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => stack });
+      try {
+        pointer("pointerdown", header, 300, 100);
+        pointer("pointermove", window, 900, 30);
+        expect(strip.hasAttribute("data-drop-target")).toBe(false);
+        pointer("pointerup", window, 900, 30);
+        expect(onBackToMain).not.toHaveBeenCalled();
+
+        // The app window behind the chat instead: the strip takes the drop.
+        stack = [header, strip, app];
+        pointer("pointerdown", header, 300, 100);
+        pointer("pointermove", window, 900, 30);
+        expect(strip.hasAttribute("data-drop-target")).toBe(true);
+        pointer("pointerup", window, 900, 30);
+        expect(onBackToMain).toHaveBeenCalledTimes(1);
+      } finally {
+        Reflect.deleteProperty(document, "elementsFromPoint");
+      }
+    });
+
     it("another finger neither moves the window's drag, nor ends it, nor sends the window back", async () => {
       const onBackToMain = vi.fn();
       render(desk({ windowed: [LISBON], onBackToMain }));

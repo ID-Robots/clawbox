@@ -1224,10 +1224,14 @@ function shownCodingCardIds(transcript: HTMLElement | null): string[] {
  * row: where a tab's own window dropped by its header goes back to the chat
  * (TASK-3880). A window's own header and the split's second chat are not it.
  */
-function mainStripAt(x: number, y: number): HTMLElement | null {
+function mainStripAt(x: number, y: number, dragged: HTMLElement): HTMLElement | null {
+  // Under another window the header is not there to drop on. The dragged one is always on top.
+  const under = typeof document.elementsFromPoint === 'function' ? document.elementsFromPoint(x, y) : []
+  const win = under.map(el => el.closest('[data-window-id], [data-chat-window]')).find(w => w && w !== dragged)
   for (const root of document.querySelectorAll<HTMLElement>('[data-testid="chat-popup"]:not([data-chat-session])')) {
     const head = root.querySelector('[data-testid="chat-header"]')?.getBoundingClientRect()
     const strip = root.querySelector<HTMLElement>('[data-testid="chat-tabs"]')
+    if (win && win !== root) continue
     if (head && strip && x >= head.left && x <= head.right && y >= head.top && y <= head.bottom) return strip
   }
   return null
@@ -2395,7 +2399,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       }
       moved = { x: next.x, y: next.y }
       placeFloating(el, moved)
-      const strip = backToMainRef.current ? mainStripAt(ev.clientX, ev.clientY) : null
+      const strip = backToMainRef.current ? mainStripAt(ev.clientX, ev.clientY, el) : null
       if (strip !== shownStrip) {
         shownStrip?.removeAttribute('data-drop-target')
         strip?.setAttribute('data-drop-target', '')
@@ -2424,7 +2428,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       detach()
       // Let go over the main chat's strip: the tab goes back to it. A click on a
       // header that lies over the strip is no drag.
-      if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) >= 4 && backToMainRef.current && mainStripAt(ev.clientX, ev.clientY)) {
+      if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) >= 4 && backToMainRef.current && mainStripAt(ev.clientX, ev.clientY, el)) {
         backToMainRef.current()
         return
       }
