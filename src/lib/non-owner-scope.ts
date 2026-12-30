@@ -193,8 +193,8 @@ const BOX_AI_SETTINGS_PREFIXES = [
   "/setup-api/hermes/oauth",
 ];
 
-/** Standalone pages of the owner-only apps above. */
-const OWNER_ONLY_PAGES: ReadonlySet<string> = new Set(OWNER_ONLY_APP_IDS.map((id) => `/app/${id}`));
+/** Standalone pages of the owner-only apps above; an installed app's carries the `installed-` prefix. */
+const OWNER_ONLY_PAGES: ReadonlySet<string> = new Set([...OWNER_ONLY_APP_IDS, `installed-${INSTALLED_VAULT_APP_ID}`].map((id) => `/app/${id}`));
 
 /**
  * Where a non-owner's navigation to an owner page lands: the desktop, told why

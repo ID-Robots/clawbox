@@ -203,6 +203,11 @@ describe("proxy — multi-user", () => {
     const alice = await sign({ u: "alice", sv: ALICE_SV });
     expectDesktopWithNotice(await proxy(request("/apps/clawbox-vault/", alice, { document: true })), "document");
     expectDesktopWithNotice(await proxy(request("/apps/clawbox-vault/", alice, { headers: { accept: "text/html" } })), "no Sec-Fetch-Dest");
+    // The installed app's own page, which would frame that address.
+    const page = "/app/installed-clawbox-vault";
+    expectDesktopWithNotice(await proxy(request(page, alice, { headers: { accept: "text/html" } })), page);
+    const owner = await proxy(request(page, await sign({ u: "clawbox" }), { headers: { accept: "text/html" } }));
+    expect(owner.headers.get("x-middleware-next")).toBe("1");
   });
 
   it("the owner's Vault frame, and a frame of an app that is every user's, pass", async () => {

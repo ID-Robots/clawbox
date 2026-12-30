@@ -379,7 +379,14 @@ describe("nonOwnerVerdict — the owner shares OpenClaw with every user", () => 
   });
 
   it("hides the older installed Vault app from a non-owner, with OpenClaw shared or not", () => {
-    for (const shared of [false, true]) expect(ownerOnlyAppIds(shared), String(shared)).toContain("clawbox-vault");
+    for (const shared of [false, true]) {
+      expect(ownerOnlyAppIds(shared), String(shared)).toContain("clawbox-vault");
+      // Its own page as well, asked for by a browser that sends no Sec-Fetch-Dest.
+      for (const intent of ["navigation", "unknown"] as const) {
+        expect(verdict("/app/installed-clawbox-vault", "GET", intent, "alice", shared), `${intent} ${shared}`).toBe("redirect-home");
+      }
+    }
+    expect(verdict("/app/installed-weather", "GET", "navigation")).toBe("allow");
   });
 
   it("shares only on a literal true", () => {
