@@ -29,3 +29,12 @@ export function buildRunNotesPrompt({ name, directory }: ProjectPromptScope): st
     "Show me what the notes say now and ask me what to change. Then edit that file as I say: keep it short, keep it in Markdown, and never put a credential or a secret in it.",
   ].join(" ");
 }
+
+/** A question the project's own records do not answer, passed on to the chat: to be answered there, with nothing started or changed for it. */
+export function buildProjectQuestionPrompt({ name, directory }: ProjectPromptScope, question: string): string {
+  return [
+    `A question about my coding project "${name}" in ${directory}:`,
+    question.trim(),
+    "Look in that folder, at its run notes and at its recent coding runs, and answer in a few sentences. Do not start a coding run and do not change anything for this.",
+  ].join("\n");
+}

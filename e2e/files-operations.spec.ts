@@ -28,16 +28,18 @@ test("files app supports creating, renaming, and deleting folders", async ({ pag
 
   await filesWindow.getByRole("button", { name: "New Folder" }).click();
   await page.getByRole("textbox").fill("Projects");
-  await page.getByRole("button", { name: "OK" }).click();
+  await page.getByRole("button", { name: "Create", exact: true }).click();
   await expect(entry("Projects")).toBeVisible();
 
-  await filesWindow.getByRole("button", { name: "Switch to list" }).click();
+  // Files opens in list view by default; flip to grid and back so both
+  // view transitions are still exercised before the rename and delete checks.
   await filesWindow.getByRole("button", { name: "Switch to grid" }).click();
+  await filesWindow.getByRole("button", { name: "Switch to list" }).click();
 
   await entry("Projects").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Rename" }).click();
   await page.getByRole("textbox").fill("Projects 2026");
-  await page.getByRole("button", { name: "OK" }).click();
+  await page.getByRole("button", { name: "Rename", exact: true }).click();
   await expect(entry("Projects 2026")).toBeVisible();
 
   await entry("Projects 2026").click({ button: "right" });

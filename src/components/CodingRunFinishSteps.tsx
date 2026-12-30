@@ -14,7 +14,7 @@
 
 import { useTr } from "@/lib/i18n-floor";
 import { FINISH_STEP_PENDING_REASON, finishStepKind, type FinishStepOutcome, type FinishStepsRecord } from "@/lib/coding-finish-steps";
-import { CARD_SURFACE, SECTION_LABEL } from "./coding-agent-ui";
+import { Fold, Icon, Section, Status } from "./kit";
 
 type Tr = ReturnType<typeof useTr>;
 
@@ -32,11 +32,11 @@ export function finishStepLabel(step: Pick<FinishStepOutcome, "id" | "name">, tr
   return tool ? `${word} (${tool})` : word;
 }
 
-const RESULT_ICON: Readonly<Record<FinishStepOutcome["result"], { icon: string; tone: string }>> = {
-  pass: { icon: "check_circle", tone: "text-emerald-400" },
-  fail: { icon: "error", tone: "text-red-300" },
-  not_judged: { icon: "help", tone: "text-amber-300/90" },
-  skipped: { icon: "skip_next", tone: "text-[var(--text-muted)]" },
+const RESULT_ICON: Readonly<Record<FinishStepOutcome["result"], { icon: string; tone?: "good" | "warn" | "bad" }>> = {
+  pass: { icon: "check_circle", tone: "good" },
+  fail: { icon: "cancel", tone: "bad" },
+  not_judged: { icon: "help", tone: "warn" },
+  skipped: { icon: "skip_next" },
 };
 
 export default function CodingRunFinishSteps({ record }: { record: FinishStepsRecord }) {
@@ -58,46 +58,28 @@ export default function CodingRunFinishSteps({ record }: { record: FinishStepsRe
         : tr("codingAgent.finishStepResultSkipped", "Skipped");
 
   return (
-    <div className={`mt-3 ${CARD_SURFACE} px-4 py-3`} data-testid="coding-run-finish-steps" data-state={state}>
-      <p className={SECTION_LABEL}>{tr("codingAgent.finishStepsTitle", "Finish steps")}</p>
-      {verdict && (
-        <p
-          className={`mt-1.5 text-xs break-words ${state === "failed" ? "text-amber-300/90" : "text-[var(--text-secondary)]"}`}
-          data-testid="coding-run-finish-steps-verdict"
-        >
-          {verdict}
-        </p>
-      )}
-      <ul className="mt-2 space-y-2" data-testid="coding-run-finish-steps-list">
-        {record.steps.map((step) => {
-          const look = RESULT_ICON[step.result];
-          return (
-            <li key={step.id} className="text-[11px]" data-testid={`coding-run-finish-step-${step.id}`} data-result={step.result}>
-              <div className="flex items-start gap-1.5">
-                <span className={`material-symbols-rounded shrink-0 ${look.tone}`} style={{ fontSize: 14 }} aria-hidden="true">{look.icon}</span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-baseline gap-x-2">
-                    <span className="font-medium text-[var(--text-primary)]">{finishStepLabel(step, tr)}</span>
-                    <span className={look.tone}>{result(step.result)}</span>
+    <div data-testid="coding-run-finish-steps" data-state={state}>
+      <Section title={tr("codingAgent.finishStepsTitle", "Finish steps")} action={verdict && <Status tone={state === "passed" ? "good" : "warn"} testId="coding-run-finish-steps-verdict">{verdict}</Status>}>
+        <ul className="co-results" data-testid="coding-run-finish-steps-list">
+          {record.steps.map((step) => {
+            const look = RESULT_ICON[step.result];
+            return (
+              <li key={step.id} data-testid={`coding-run-finish-step-${step.id}`} data-result={step.result} data-tone={look.tone}>
+                <Icon name={look.icon} />
+                <div>
+                  <span><strong>{finishStepLabel(step, tr)}</strong> <span className="co-result">{result(step.result)}</span>
                     {/* Under half a second is no time worth a number (the identity look, a skip). */}
-                    {step.durationMs >= 500 && (
-                      <span className="text-[var(--text-muted)]">{tr("codingAgent.finishStepSeconds", "{seconds} s", { seconds: Math.round(step.durationMs / 1000) })}</span>
-                    )}
-                  </div>
-                  <code className="block font-mono text-[var(--text-muted)] break-all">{step.command}</code>
-                  {step.reason && <p className="text-[var(--text-secondary)] break-words">{step.reason}</p>}
-                  {step.output && (
-                    <details className="mt-1">
-                      <summary className="cursor-pointer select-none text-[var(--text-muted)]">{tr("codingAgent.finishStepOutput", "Output")}</summary>
-                      <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-[var(--text-secondary)]" data-testid={`coding-run-finish-step-output-${step.id}`}>{step.output}</pre>
-                    </details>
-                  )}
+                    {step.durationMs >= 500 && <span className="k-small"> · {tr("codingAgent.finishStepSeconds", "{seconds} s", { seconds: Math.round(step.durationMs / 1000) })}</span>}
+                  </span>
+                  {step.reason && <span className="k-small">{step.reason}</span>}
+                  <code className="k-mono k-small">{step.command}</code>
+                  {step.output && <Fold plain keep title={tr("codingAgent.finishStepOutput", "Output")}><pre className="co-out" data-testid={`coding-run-finish-step-output-${step.id}`}>{step.output}</pre></Fold>}
                 </div>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+              </li>
+            );
+          })}
+        </ul>
+      </Section>
     </div>
   );
 }

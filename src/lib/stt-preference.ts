@@ -17,13 +17,14 @@
 
 import { CLAWBOX_AI_PROVIDER } from "@/lib/clawbox-ai-models";
 import { isClawboxAiToken } from "@/lib/clawai-token";
-import { get, set } from "@/lib/config-store";
+import { get, resolveConfigRoot, set } from "@/lib/config-store";
 import { resolveClawaiToken } from "@/lib/harness/credentials";
 import type { OpenClawConfig } from "@/lib/openclaw-config";
 import { cloudAiLockOn } from "@/lib/feature-engine";
 import { localSttInstalled, PYTHON3, sttClientScriptPath } from "@/lib/stt-local";
 import { readSttEndpoint, sttEndpointClientPath } from "@/lib/stt-endpoint";
 import { isKeyModeProfile } from "@/lib/auth-profile-mode";
+import path from "./runtime-path";
 import type { AuthProfileEntries } from "@/lib/subscription-surface";
 
 /**
@@ -53,43 +54,28 @@ export const TRANSCRIBE_MODEL =
   process.env.CLAWBOX_AI_TRANSCRIBE_MODEL?.trim() || "gpt-4o-mini-transcribe";
 
 /**
- * The auth profile the cloud transcription row names as its own bearer.
+ * The auth profile a ClawBox AI sign-in records (`CLAWBOX_AI_PROFILE_KEY` in the
+ * ai-models configure route): the evidence {@link transcribeProfileProblem} asks
+ * for before a recording may go to ClawBox AI.
  *
- * `tools.media.models[].profile` — the core's per-row credential binding
- * (`MediaUnderstandingModelSchema`), resolved as a LOCKED profile id, so the row
- * carries its credential instead of inheriting the provider's.
- *
- * It has to, now. This row's provider is `openai` — the only bundled
- * media-understanding provider that speaks the proxy's transcription API — and
- * its bearer used to be the ClawBox AI token ClawBox wrote onto
- * `models.providers.openai.apiKey` for the image model. That key is gone (see
- * `CLAWBOX_AI_IMAGE_PROVIDER` in clawbox-ai-models.ts: on the pinned core its
- * mere presence takes a ChatGPT sign-in off its own provider), so without a
- * profile here the core resolves the openai provider's ordinary credentials —
- * the owner's ChatGPT OAuth, or nothing — and every channel voice note is
- * refused before it is uploaded.
- *
- * `deepseek:default` is not a borrowed credential: it is the auth profile
- * ClawBox itself writes for the ClawBox AI subscription
- * (`CLAWBOX_AI_PROFILE_KEY` in the ai-models configure route), the same token,
- * already in the core's own credential store. Naming it here keeps the
- * transcription route on the proxy that serves it without putting that token on
- * any provider's auth. The profile's own provider id is not a constraint: an
- * explicit `profile` is a locked selection, resolved by id
- * (`resolveApiKeyForProfile`), which is exactly why the field exists.
+ * It is not a credential the channel row names any more. The row was
+ * `{provider: "openai", profile: "deepseek:default"}`, and the pinned core
+ * (OpenClaw 2026.12.6) refuses a profile whose provider does not fit the row's:
+ * `Auth profile "deepseek:default" is not compatible with the resolved model
+ * endpoint for "openai"`, on every voice note. A row like that is still
+ * recognised as ours and replaced (`isClawboxAudioRow` in stt-channel.ts).
  *
  * scripts/gateway-pre-start.sh carries a copy of this string for the same
  * reason it copies the model id; keep the two in step.
- *
- * NAMING IT IS NOT THE SAME AS HAVING IT. The row is only written while this
- * profile is recorded in openclaw.json as a key ({@link transcribeProfileProblem}),
- * is in the core's store as an API key that is the ClawBox AI token,
- * and while the `openai` provider's own credential is not a ChatGPT sign-in —
- * the pinned core refuses a custom endpoint for an OAuth credential ("Custom
- * endpoints and request overrides require an API-key profile", OpenClaw
- * 2026.10.7 docs/nodes/audio.md). See `readCloudSttBacking` in stt-channel.ts.
  */
 export const TRANSCRIBE_AUTH_PROFILE = "deepseek:default";
+
+/**
+ * The client a channel voice note runs for ClawBox AI (repo `scripts/`): it reads
+ * the token where the box keeps it and asks the local-only AI lock itself, for
+ * each voice note. Matched by name, like stt-client.py.
+ */
+export const STT_CLOUD_CLIENT_SCRIPT = "stt-cloud-client.py";
 
 /** Why the ClawBox AI credential cannot carry a transcription. */
 export type ClawaiTranscribeProblem =
@@ -106,12 +92,9 @@ export type ClawaiTranscribeProblem =
  *
  * ClawBox writes `{provider: "deepseek", mode: "api_key"}` there with every
  * ClawBox AI sign-in, in the same batch as the provider itself. A release that
- * signed in by SUBSCRIPTION wrote `mode: "oauth"` instead, and a box still
- * carrying that row hands the core an OAuth credential for a row that names our
- * endpoint: every Telegram voice note was refused with "OpenAI OAuth audio
- * transcription requires the official endpoint without custom request
- * overrides". A row in any mode but a key one is never written, and no row at
- * all says the profile was never ClawBox's to name.
+ * signed in by SUBSCRIPTION wrote `mode: "oauth"` instead: a sign-in that is out
+ * of date, for the microphone and channel voice notes alike. No row at all says
+ * the sign-in was never ClawBox's.
  *
  * gateway-pre-start.sh asks the same question of the same field
  * (`_clawai_transcribe_profile_problem`) with the same mode set as
@@ -124,12 +107,11 @@ export function transcribeProfileProblem(profiles: AuthProfileEntries): ClawaiTr
 }
 
 /**
- * Can the chat microphone's cloud leg send this token to the proxy? PURE.
+ * Can a cloud transcription send this token to the proxy? PURE.
  *
- * The microphone posts the token itself rather than through a gateway row, so
- * the `openai` provider's own credential (a ChatGPT sign-in) is nothing to it.
- * The rest of the channel row's rule applies unchanged, so the two surfaces
- * agree on whether the box can use ClawBox AI to transcribe:
+ * The microphone and the channel row's client both post the token themselves, so
+ * the `openai` provider's own credential (a ChatGPT sign-in) is nothing to either,
+ * and this one rule says for both whether the box can use ClawBox AI to transcribe:
  *  - the token has to be a ClawBox AI token. The slot it is read from is the
  *    DeepSeek provider's, and an owner's own DeepSeek key there is not ours to
  *    send to the proxy;
@@ -282,21 +264,16 @@ export type AudioModelEntry = Record<string, unknown>;
  * The `tools.media.models[]` array for an engine order (OpenClaw 2's one
  * shared media-model list; audio rows are tagged capabilities: ["audio"]).
  *
- * The cloud entry is the provider row gateway-pre-start.sh has always seeded.
- * The local entry is a CLI row running the same stt-client.py the chat
- * microphone uses (see stt-local.ts); `{{MediaPath}}` is OpenClaw's
- * placeholder for the voice note on disk. It is left out when the engine is
+ * The cloud entry is a CLI row running {@link STT_CLOUD_CLIENT_SCRIPT}, the row
+ * gateway-pre-start.sh seeds too. The local entry is a CLI row running the same
+ * stt-client.py the chat microphone uses (see stt-local.ts); `{{MediaPath}}` is
+ * OpenClaw's placeholder for the voice note on disk. It is left out when the engine is
  * not installed: OpenClaw would otherwise try the row and record a failed
  * attempt for every voice note before reaching the cloud row behind it — and
  * on a box with no usable cloud leg, that is the transcript lost.
  *
  * The cloud entry is left out the same way when no ClawBox AI credential backs
- * it (`cloudBacked`, decided by `readCloudSttBacking` in stt-channel.ts). A row
- * bound to a profile the core cannot use is not a fallback: the core resolves
- * the `openai` provider's own credential instead, and when that is a ChatGPT
- * sign-in it refuses the proxy endpoint outright ("OpenAI OAuth audio
- * transcription requires the official endpoint without custom request
- * overrides") — on every voice note, ahead of the engine that could answer.
+ * it (`cloudBacked`, decided by `readCloudSttBacking` in stt-channel.ts).
  */
 export function buildAudioModels(
   order: readonly SttEngine[],
@@ -325,15 +302,14 @@ export function buildAudioModels(
       });
     } else if (engine === "cloud") {
       if (!cloudBacked) continue;
+      // A CLI row, not an `openai` provider row: see TRANSCRIBE_AUTH_PROFILE.
       // capabilities says where the row may be used; OpenClaw 2's shared
       // tools.media.models list requires it on every row.
       entries.push({
-        provider: "openai",
-        model: TRANSCRIBE_MODEL,
-        // The row's own bearer — see TRANSCRIBE_AUTH_PROFILE. Without it this
-        // row has no credential at all now that nothing writes
-        // `models.providers.openai.apiKey`.
-        profile: TRANSCRIBE_AUTH_PROFILE,
+        type: "cli",
+        command: PYTHON3,
+        args: [path.join(resolveConfigRoot(), "scripts", STT_CLOUD_CLIENT_SCRIPT), "{{MediaPath}}"],
+        timeoutSeconds: 120,
         capabilities: ["audio"],
       });
     } else if (localInstalled) {

@@ -15,13 +15,15 @@ import { saysMoreThanLabel, type ReplySuggestion } from '@/lib/chat-reply-sugges
  * to be changed first. Neither does anything but write to the assistant. What
  * is sent is always there to be read: under the label, when it says more.
  */
-export function ChatNextReplies({ enabled, suggestions, onSend, onEdit, children }: {
+export function ChatNextReplies({ enabled, suggestions, onSend, onEdit, onPress, children }: {
   /** The chat has a source. Without one this adds nothing to the page. */
   enabled: boolean
   suggestions: readonly ReplySuggestion[]
   /** `keyboard`: pressed from the keyboard, whose place goes with the bubble. */
   onSend: (suggestion: ReplySuggestion, keyboard: boolean) => void
   onEdit: (suggestion: ReplySuggestion) => void
+  /** Before the press lands: where a phone keeps its keyboard as it is. */
+  onPress?: (e: React.MouseEvent) => void
   children?: React.ReactNode
 }) {
   const tr = useTr()
@@ -32,7 +34,7 @@ export function ChatNextReplies({ enabled, suggestions, onSend, onEdit, children
     <div className="chat-next" data-testid="chat-next">
       {children}
       {suggestions.length > 0 && (
-        <div className="chat-replies" role="group" aria-label={label} data-testid="chat-replies">
+        <div className="chat-replies" role="group" aria-label={label} data-testid="chat-replies" onMouseDown={onPress}>
           {suggestions.map((s) => (
             <div key={s.send} className="chat-reply">
               <button type="button" className="chat-reply-send" data-testid="chat-reply-send" onClick={(e) => onSend(s, e.detail === 0)}>

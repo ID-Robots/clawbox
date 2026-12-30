@@ -75,14 +75,16 @@ function server(browse: () => { ok: boolean; json: () => Promise<unknown> } = ()
   );
 }
 
-/** The rail is rendered twice — the column and the drawer's copy. Take the first. */
-const box = (id: string) => screen.getAllByTestId(`hs-facet-provider-${id}`)[0] as HTMLInputElement;
+const box = (id: string) => screen.getByTestId(`hs-facet-provider-${id}`) as HTMLInputElement;
 
 async function openBrowse() {
   render(<HermesSkillsStore />);
-  const tab = await screen.findByTestId("skill-tab-browse");
+  const tab = await screen.findByTestId("hermes-skills-store-nav-browse");
   await act(async () => {
     fireEvent.click(tab);
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByTestId("hs-filters-button"));
   });
   await waitFor(() => expect(screen.getAllByRole("group").length).toBeGreaterThan(0));
   await waitFor(() => expect(box("p0")).toBeTruthy());
@@ -163,7 +165,7 @@ describe("the refusal card's Clear all filters button", () => {
       json: async () => ({ error: "Invalid sort", code: "invalid_argument", field: "sort" }),
     }));
     render(<HermesSkillsStore />);
-    const tab = await screen.findByTestId("skill-tab-browse");
+    const tab = await screen.findByTestId("hermes-skills-store-nav-browse");
     await act(async () => {
       fireEvent.click(tab);
     });

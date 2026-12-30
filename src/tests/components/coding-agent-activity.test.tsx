@@ -491,6 +491,22 @@ describe("the badge", () => {
     return screen.getByTestId("coding-agent-activity");
   };
 
+  it("is a coding task, not its status, where the brief holds only ids (TASK-4089)", () => {
+    expect(pill({ task: "TASK-12, repo acme/shop, base origin/beta", projectId: null }).textContent).toContain("codingAgent.untitled");
+  });
+
+  it("is called by the run's own title, and its subtitle is there once the card is open (TASK-4089)", () => {
+    const el = pill({ task: "TASK-12, repo acme/shop\nlogin", title: "Login remembers you", subtitle: "So nobody types a password" });
+    expect(el.textContent).toContain("Login remembers you");
+    expect(el.textContent).not.toMatch(/TASK-12|acme/);
+    expect(screen.queryByTestId("coding-agent-activity-subtitle")).toBeNull();
+    fireEvent.click(el.querySelector("[aria-expanded]")!);
+    expect(screen.getByTestId("coding-agent-activity-subtitle").textContent).toBe("So nobody types a password");
+    // Marking its words does not close the card.
+    fireEvent.click(screen.getByTestId("coding-agent-activity-subtitle"));
+    expect(screen.queryByTestId("coding-agent-activity-subtitle")).not.toBeNull();
+  });
+
   it("names the work, the project and how long it has been going", () => {
     const el = pill();
     expect(el.textContent).toContain(LABELS.running);
@@ -946,8 +962,8 @@ describe("the plan and the signs of life", () => {
     expect(dots).toHaveClass("coding-agent-working");
     expect(dots.querySelectorAll("span")).toHaveLength(3);
     expect(dots).toHaveAttribute("aria-label", LABELS.busy);
-    // The chat's mark and the "now" marker, collapsed…
-    expect(el.querySelector(".chat-mark[data-working]")).not.toBeNull();
+    // The chat's ring and the "now" marker, collapsed…
+    expect(el.querySelector(".chat-spinner")).not.toBeNull();
     expect(el.querySelectorAll(".coding-agent-pulse").length).toBeGreaterThanOrEqual(1);
     // …and the in-progress item's dot, expanded.
     fireEvent.click(header());
@@ -962,7 +978,7 @@ describe("the plan and the signs of life", () => {
       const el = card({ status, completedAt: NOW });
       expect(screen.queryByTestId("coding-agent-activity-working")).not.toBeInTheDocument();
       expect(el.querySelector(".coding-agent-pulse")).toBeNull();
-      expect(el.querySelector(".chat-mark[data-working]")).toBeNull();
+      expect(el.querySelector(".chat-spinner")).toBeNull();
       fireEvent.click(header());
       expect(el.querySelector(".coding-agent-pulse")).toBeNull();
       expect(el.querySelector(".coding-agent-working")).toBeNull();

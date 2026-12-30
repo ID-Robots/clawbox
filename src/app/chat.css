@@ -3,12 +3,10 @@
    (ChatPopup) and the full page (ChatApp), and every card inside them.
    The direction and its reasons: docs/design/chat.md.
 
-   Tokens first. Dark is the default everywhere. Light applies to a chat
-   surface alone: `data-chat-theme="light"` sits on <html> because the chat's
-   sheets, menus and previews are portalled to <body>, and `.chat-surface` marks
-   each of those roots — so the desktop around the chat, and the components the
-   chat shares with it (the Coding Agent's model chip, the voice tab's player),
-   keep the look they have.
+   Tokens first. Dark is the default. Light follows the page's one theme
+   (`<html data-desk-theme="light">`, src/lib/theme.ts), under `.chat-surface`:
+   the chat's sheets, menus and previews are portalled to <body>, and that
+   class marks each of those roots.
    ───────────────────────────────────────────────────────────────────────── */
 :root {
   --chat-ground: #0c1119;
@@ -28,7 +26,7 @@
 
   --chat-accent: #f97316;
   --chat-accent-hover: #fb8634;
-  --chat-on-accent: #1a0e05;
+  --chat-on-accent: #ffffff;
   --chat-accent-ink: #fb9a55;
   --chat-accent-wash: rgba(249, 115, 22, 0.09);
   --chat-accent-tint: rgba(249, 115, 22, 0.18);
@@ -69,7 +67,7 @@
   --chat-r-control: 9px;
 }
 
-:root[data-chat-theme="light"] .chat-surface {
+:root[data-desk-theme="light"] .chat-surface {
   --chat-ground: #ffffff;
   --chat-bar: #ffffff;
   --chat-raised: #f5f7f9;
@@ -118,7 +116,7 @@
   --chat-shadow-pop: 0 12px 32px rgba(17, 27, 46, 0.18);
 }
 .chat-surface { color-scheme: dark; color: var(--chat-ink); }
-:root[data-chat-theme="light"] .chat-surface { color-scheme: light; }
+:root[data-desk-theme="light"] .chat-surface { color-scheme: light; }
 .chat-surface[data-chat-page="true"] { --chat-fs: 15.5px; --chat-gutter: 24px; }
 .chat-surface[data-chat-mobile="true"] { --chat-fs: 16px; --chat-gutter: 16px; }
 
@@ -168,15 +166,22 @@
 .chat-link-button { border: 0; background: none; padding: 2px 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--chat-line-2); }
 .chat-link-button:hover { text-decoration-color: currentcolor; }
 
-/* ── The mark: two pincers and what they hold. The chat's one sign of work. ── */
-.chat-mark { display: inline-block; flex-shrink: 0; color: var(--chat-accent); }
-.chat-mark-jaw { fill: none; stroke: currentcolor; stroke-width: 2; stroke-linecap: round; transform-origin: 8px 13.6px; }
-@media (prefers-reduced-motion: no-preference) {
-  .chat-mark[data-working="true"] .chat-mark-jaw { animation: chat-jaw-left 1.15s cubic-bezier(0.45, 0, 0.2, 1) infinite; }
-  .chat-mark[data-working="true"] .chat-mark-jaw + .chat-mark-jaw { animation-name: chat-jaw-right; }
+/* ── The ring: the chat's one sign of work. ── */
+.chat-spinner { display: inline-block; flex-shrink: 0; box-sizing: border-box; border: 2px solid rgba(249, 115, 22, 0.25); border-top-color: #f97316; border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) { .chat-spinner { animation: spin 0.8s linear infinite; } }
+
+/* ── The shimmer: a soft band of light through the words of a line that says work is going on. ──
+   Both colours read at 4.5:1 or better on the chat's ground, so no letter is ever faint. The band is out
+   of the words at both ends, so the loop has no seam. It repaints this one line and nothing else. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .chat-shimmer {
+    --shimmer-rest: #98a4b5; --shimmer-light: #ffffff;
+    background: linear-gradient(100deg, var(--shimmer-rest) 41%, var(--shimmer-light) 50%, var(--shimmer-rest) 59%) 100% 0 / 260% 100% no-repeat; -webkit-background-clip: text; background-clip: text; color: transparent;
+    animation: chat-shimmer 2s linear infinite;
+  }
+  :root[data-desk-theme="light"] .chat-shimmer { --shimmer-rest: #111827; --shimmer-light: #687384; }
 }
-@keyframes chat-jaw-left { 0%, 100% { transform: rotate(-13deg); } 45%, 60% { transform: rotate(9deg); } }
-@keyframes chat-jaw-right { 0%, 100% { transform: rotate(13deg); } 45%, 60% { transform: rotate(-9deg); } }
+@keyframes chat-shimmer { to { background-position: 0 0; } }
 
 /* ── The shell ──────────────────────────────────────────────────────────── */
 .chat-header { background: var(--chat-bar); border-bottom: 1px solid var(--chat-line); }
@@ -213,6 +218,9 @@
   .chat-live > div:last-child::after, .chat-live > div:last-child > div:last-child > span:last-child::after, .chat-live > :is(h2, h3):last-child::after { animation: chat-caret 1.1s ease-in-out infinite; }
 }
 @keyframes chat-caret { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+/* What the assistant says in a call, as it says it (CallWords.tsx). */
+.chat-said-now { color: inherit; background: var(--chat-accent-edge); border-radius: 4px; box-shadow: 0 0 0 2px var(--chat-accent-edge); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.chat-not-said { color: var(--chat-ink-3); }
 .chat-served { margin-top: 8px; font-size: 11.5px; line-height: 1.35; color: var(--chat-ink-3); word-break: break-all; }
 
 /* Markdown inside an answer. */
@@ -264,7 +272,7 @@
 .chat-step-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .chat-step-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; font-family: var(--f-mono); font-size: 11.5px; color: var(--chat-ink-3); }
 .chat-surface .chat-brand-mark { filter: none; }
-:root[data-chat-theme="light"] .chat-surface .chat-brand-mark { filter: brightness(0.62) saturate(1.5); }
+:root[data-desk-theme="light"] .chat-surface .chat-brand-mark { filter: brightness(0.62) saturate(1.5); }
 .chat-fold { display: inline-flex; align-items: center; gap: 5px; margin-left: -4px; padding: 3px 6px 3px 4px; border: 0; border-radius: 7px; background: none; color: var(--chat-ink-3); font: inherit; font-size: 13px; font-weight: 500; line-height: 1.35; cursor: pointer; text-align: left; }
 .chat-fold:hover { background: var(--chat-fill-1); color: var(--chat-ink-2); }
 .chat-fold .material-symbols-rounded { font-size: 16px; transition: transform var(--d-2) var(--ease-standard); }
@@ -274,7 +282,7 @@
 .chat-status { display: flex; align-items: center; gap: 8px; min-height: 24px; font-size: 13px; line-height: 1.4; color: var(--chat-ink-2); }
 .chat-status[data-tone="wait"] { color: var(--chat-wait-ink); }
 .chat-status .material-symbols-rounded { font-size: 16px; flex-shrink: 0; }
-.chat-status [aria-hidden="true"]:not(.chat-mark) { font-variant-numeric: tabular-nums; }
+.chat-status [aria-hidden="true"] { font-variant-numeric: tabular-nums; }
 
 /* ── A card that waits for the person ───────────────────────────────────── */
 .chat-ask {
@@ -409,6 +417,7 @@
 /* While it records the button keeps the width it was pressed at: a finger let
    go at its far end must still be on it, or the hold reads as dragged away. */
 .chat-voice-label[data-keep]::after { content: attr(data-keep); display: block; height: 0; overflow: hidden; visibility: hidden; }
+.chat-call, .chat-call:hover:not(:disabled) { color: var(--chat-accent-ink); }
 .chat-send { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; flex-shrink: 0; padding: 0; border: 0; border-radius: 11px; background: var(--chat-fill-2); color: var(--chat-ink-4); cursor: default; transition: background-color var(--d-2) var(--ease-standard), color var(--d-2) var(--ease-standard), transform var(--d-1) var(--ease-standard); }
 .chat-send[data-ready="true"] { background: var(--chat-accent); color: var(--chat-on-accent); cursor: pointer; }
 .chat-send[data-ready="true"]:hover { background: var(--chat-accent-hover); }
@@ -419,6 +428,8 @@
 .chat-strip[data-tone="bad"] { color: var(--chat-bad-ink); }
 .chat-chip { display: flex; align-items: center; gap: 7px; min-height: 30px; max-width: 240px; padding: 3px 6px 3px 9px; border-radius: 9px; border: 1px solid var(--chat-line); background: var(--chat-raised); color: var(--chat-ink); font-size: 12.5px; box-sizing: border-box; }
 .chat-chip > .material-symbols-rounded { font-size: 16px; color: var(--chat-accent-ink); }
+.chat-chip-shot { flex: none; padding: 0; border: 0; border-radius: 6px; background: none; cursor: zoom-in; }
+.chat-chip-shot img { display: block; width: 60px; height: 60px; border-radius: 6px; object-fit: cover; background: var(--chat-well); }
 .chat-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 
 /* The recording line: the level is the point, so it is drawn, not described. */
@@ -430,7 +441,9 @@
 .chat-restore-chip:hover { color: var(--chat-ink); border-color: var(--chat-accent-edge); }
 
 /* ── The shared pickers, inside a chat surface ──────────────────────────── */
-.chat-surface .chat-header-pills .header-dropdown-trigger { background: transparent; border-color: transparent; color: var(--chat-ink-2); border-radius: 9px; font-size: 12px; min-height: 30px; }
+.chat-surface .chat-header-pills .header-dropdown-trigger { background: transparent; border-color: transparent; color: var(--chat-ink-2); border-radius: 9px; font-size: 12px; }
+/* A phone keeps its thumb-high ones (globals.css). */
+.chat-surface:not([data-chat-mobile="true"]) .chat-header-pills .header-dropdown-trigger { min-height: 30px; }
 .chat-surface .chat-header-pills .header-dropdown-trigger:hover:not(:disabled) { background: var(--chat-fill-2); border-color: transparent; color: var(--chat-ink); }
 .chat-surface .chat-voice-large--busy:disabled { background: var(--chat-accent-tint); color: var(--chat-accent-ink); opacity: 1; }
 .chat-surface .chat-header-pills .header-dropdown-trigger { padding: 5px 21px 5px 9px; }
@@ -456,13 +469,14 @@
 
 /* ── The spoken reply, inside a chat surface ────────────────────────────── */
 .chat-surface .spoken-reply-player { border-color: var(--chat-line); background: var(--chat-raised); max-width: 380px; }
+/* In the owner's bubble, which is only as wide as its words. */
+.chat-user .spoken-reply-player { width: 300px; max-width: 100%; box-sizing: border-box; }
 .chat-surface .spoken-reply-play { background: var(--chat-accent); color: var(--chat-on-accent); }
 .chat-surface .spoken-reply-play:hover:not(:disabled) { background: var(--chat-accent-hover); }
 .chat-surface .spoken-reply-stop { background: var(--chat-fill-2); color: var(--chat-ink); }
 .chat-surface .spoken-reply-stop:hover:not(:disabled) { background: var(--chat-fill-3); }
-.chat-surface .spoken-reply-bar { background: var(--chat-line-2); }
+.chat-surface .spoken-reply-bar, .chat-surface .spoken-reply-wave:hover .spoken-reply-bar:not(.on) { background: color-mix(in srgb, var(--chat-ink-3) 55%, transparent); }
 .chat-surface .spoken-reply-bar.on, .chat-surface .spoken-reply-wave:hover .spoken-reply-bar.on { background: var(--chat-accent); }
-.chat-surface .spoken-reply-track { background: var(--chat-fill-3); }
 .chat-surface .spoken-reply-gone, .chat-surface .spoken-reply-clock { color: var(--chat-ink-3); }
 .chat-surface .spoken-reply-download { color: var(--chat-ink-3); }
 

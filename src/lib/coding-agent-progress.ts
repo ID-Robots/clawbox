@@ -53,6 +53,7 @@ export type ProgressLabelKey =
   | "reviewRound"
   | "resuming"
   | "reattached"
+  | "outputUnread"
   | "startingFresh"
   | "noRepository"
   | "notRepositoryRoot"
@@ -110,6 +111,8 @@ export type ProgressLabelKey =
   | "acceptanceUnchecked"
   | "acceptanceBelowSize"
   | "acceptanceDraftRound"
+  | "acceptedByOwner"
+  | "acceptedByAssistant"
   // Finish steps (src/lib/coding-finish-steps.ts): the project's own checks,
   // run by the box once the agent says it is done.
   | "finishStepsWaiting"
@@ -269,6 +272,9 @@ export const RUNNER_STEP = {
   resuming: "Resuming the previous session",
   // The web server restarted and this run outlived it in its own systemd scope.
   reattached: "The web server restarted; this run kept going and was picked back up",
+  // The same, without every secret value it holds (a one-run secret is never
+  // read back), so nothing more of its output is read (TASK-3663).
+  outputUnread: "The web server restarted without every secret value this run holds, so the rest of its output is not read",
   noRepository:
     "Not a git repository yet: the work is committed into a new one when the run settles, and there is no pull request to open.",
   /** The folder is inside a repository that is not its own (a project under a parent checkout): no branch in that repository, no pull request. */
@@ -280,6 +286,7 @@ export const RUNNER_STEP = {
   stopRequested: "Stop requested",
   pauseRequested: "Pause requested",
   resumedByOwner: "Resumed by the owner",
+  resumedBy: (name: string) => `Resumed by ${name}`,
   drafted: "Drafted — start it when ready",
   startedFromDraft: "Started from a draft",
   // The run queue (coding-agent.ts startOrQueueRun): every slot was taken.
@@ -318,8 +325,8 @@ export const RUNNER_STEP = {
   reviewRound: (round: number, max: number) => `Review round ${round} of ${max} handed to the coding agent`,
   /** On the ORIGIN run: a fix round something other than the review loop counted against the change's cap (TASK-3448). */
   fixRound: (round: number, max: number, source: string) => `Fix round ${round} of ${max} (${source.replace(/_/g, " ")})`,
-  /** On the ORIGIN run: the cap stopped the change, which now waits for the owner. */
-  fixCapStopped: (rounds: number, max: number) => `Stopped at the fix-round cap (${rounds} of ${max}): waiting for the owner`,
+  /** On the ORIGIN run: the cap stopped the change, which now waits for help: the assistant's first (TASK-4088). */
+  fixCapStopped: (rounds: number, max: number) => `Stopped at the fix-round cap (${rounds} of ${max}): waiting for help`,
   startingFresh: (id: string) => `Starting fresh: ${id} did not fail in a way a resume can fix`,
   workingOnBranch: (branch: string, base: string) => `Working on ${branch}, for a pull request into ${base}`,
   /** The run has a working tree of its own — which is what lets another run work in this project at the same time. */
@@ -402,6 +409,8 @@ export const RUNNER_STEP = {
   acceptanceBelowSize: (files: number, min: number) => `Acceptance checks not run: the run changed ${files} files, fewer than ${min}`,
   /** A run that will be checked and holds no list, asked for one in its own session (TASK-3514). */
   acceptanceDraftRound: (round: number, max: number) => `Acceptance checks asked for: round ${round} of ${max}`,
+  /** A run that gave up on its checks, taken as it is (TASK-4087). */
+  acceptedAsIs: (by: "owner" | "assistant") => `Accepted as it is by the ${by}`,
   /** A run's finish steps waiting their turn: `running` other runs' are running, at most `max` at a time box-wide. */
   finishStepsWaiting: (running: number, max: number) => `Finish steps waiting: ${running} other run${running === 1 ? "" : "s"} running theirs (${max} at a time)`,
   /** The box running the project's finish steps (src/lib/coding-finish-steps.ts), and what each did. */
@@ -542,6 +551,7 @@ const RUNNER_PATTERNS: RunnerPattern[] = [
   { re: /^Review round (\d+) of (\d+) handed to the coding agent$/, labelKey: "reviewRound", icon: "loop", params: (m) => ({ round: Number(m[1]), max: Number(m[2]) }) },
   { re: /^Resuming the previous session$/, labelKey: "resuming", icon: "history" },
   { re: /^The web server restarted; this run kept going and was picked back up$/, labelKey: "reattached", icon: "link" },
+  { re: /^The web server restarted without every secret value this run holds, so the rest of its output is not read$/, labelKey: "outputUnread", icon: "visibility_off" },
   { re: /^Starting fresh: (\S+) did not fail in a way a resume can fix$/, labelKey: "startingFresh", icon: "restart_alt", params: (m) => ({ id: m[1] }) },
   { re: /^Not a git repository yet: .*$/, labelKey: "noRepository", icon: "folder_off" },
   { re: /^Part of the repository at (.+), not a repository of its own: .*$/, labelKey: "notRepositoryRoot", icon: "folder_off", params: (m) => ({ root: m[1] }) },
@@ -600,6 +610,8 @@ const RUNNER_PATTERNS: RunnerPattern[] = [
   { re: /^Acceptance checks not checked: (.+)$/, labelKey: "acceptanceUnchecked", icon: "help", params: (m) => ({ reason: m[1] }) },
   { re: /^Acceptance checks not run: the run changed (\d+) files, fewer than (\d+)$/, labelKey: "acceptanceBelowSize", icon: "low_priority", params: (m) => ({ files: Number(m[1]), min: Number(m[2]) }) },
   { re: /^Acceptance checks asked for: round (\d+) of (\d+)$/, labelKey: "acceptanceDraftRound", icon: "edit_note", params: (m) => ({ round: Number(m[1]), max: Number(m[2]) }) },
+  { re: /^Accepted as it is by the owner$/, labelKey: "acceptedByOwner", icon: "task_alt" },
+  { re: /^Accepted as it is by the assistant$/, labelKey: "acceptedByAssistant", icon: "task_alt" },
   { re: /^Finish steps waiting: (\d+) other runs? running theirs \((\d+) at a time\)$/, labelKey: "finishStepsWaiting", icon: "hourglass_top", params: (m) => ({ count: Number(m[1]), max: Number(m[2]) }) },
   { re: /^Running (\d+) finish steps?$/, labelKey: "finishStepsStarted", icon: "checklist", params: (m) => ({ count: Number(m[1]) }) },
   { re: /^Finish step passed: (.+) \((\d+) s\)$/, labelKey: "finishStepPassed", icon: "check_circle", params: (m) => ({ name: m[1], seconds: Number(m[2]) }) },

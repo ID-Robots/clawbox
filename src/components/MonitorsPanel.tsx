@@ -16,7 +16,8 @@
  * DDC/CI it gets a slider that acts at once (src/lib/monitor-brightness.ts),
  * and where it does not there is simply no slider.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { Button, Buttons, Icon, Loading, Note, Row, Section, Select, Slider, State, Switch, Tag } from "./kit";
 import { useT } from "@/lib/i18n";
 import { MONITORS_CHANGED_EVENT, identifyMonitors, type MonitorStatusLike } from "@/lib/desktop-screens";
 import { useDeskScreens } from "@/lib/use-desk-screens";
@@ -586,307 +587,173 @@ export default function MonitorsPanel() {
     setDragDx({ id: d.id, dx });
   };
 
-  if (loading) {
-    return <div className="text-sm text-[var(--text-secondary)] py-8" data-testid="monitors-loading">{t("settings.monitors.loading")}</div>;
-  }
+  if (loading) return <div data-testid="monitors-loading"><Loading label={t("settings.monitors.loading")} /></div>;
   if (!status && loadFailed) {
-    // The box could not be asked (a dropped connection, a session that ran
-    // out, a server restarting) — which is not the same as "no monitors".
-    return (
-      <div className="py-8 space-y-3" data-testid="monitors-load-error">
-        <div className="text-sm text-red-300" role="alert">{t("settings.monitors.error.unavailable")}</div>
-        <button type="button" onClick={retry} data-testid="monitors-retry"
-          className="px-3 py-1.5 rounded-lg text-sm bg-white/10 hover:bg-white/15 text-white border-none cursor-pointer">
-          {t("settings.monitors.retry")}
-        </button>
-      </div>
-    );
+    return <State alert icon="desktop_access_disabled" testId="monitors-load-error" title={t("settings.monitors.error.unavailable")} action={<Button onClick={retry} testId="monitors-retry">{t("settings.monitors.retry")}</Button>} />;
   }
-  if (!status?.available || !draft) {
-    return <div className="text-sm text-[var(--text-secondary)] py-8" data-testid="monitors-unavailable">{t("settings.monitors.unavailable")}</div>;
-  }
+  if (!status?.available || !draft) return <State icon="desktop_access_disabled" testId="monitors-unavailable" title={t("settings.monitors.unavailable")} />;
 
   const preferredSize = (m: MonitorView) => m.modes.find((x) => x.preferred);
   const remaining = trialEnd !== null ? Math.max(0, Math.ceil((trialEnd - now) / 1000)) : 0;
   const recScale = sel && selSetting ? recommendedScale(sel, selSetting.width) : null;
   const selBrightness = sel ? brightness[sel.id] : undefined;
-  const selectClass = "mt-1 w-full rounded-lg bg-black/30 border border-white/10 text-sm text-white px-2 py-2";
+
+  const pick = (testId: string, name: string, value: string, onPick: (value: string) => void, options: ReactNode, help?: ReactNode) => (
+    <Row stack label={<label htmlFor={testId}>{t(name)}</label>} help={help}><Select id={testId} value={value} testId={testId} onChange={(e) => onPick(e.target.value)}>{options}</Select></Row>
+  );
+  const sizeOption = (m: { width: number; height: number }) => <option key={sizeKey(m)} value={sizeKey(m)}>{`${m.width} × ${m.height}`}</option>;
+  const readSize = (value: string) => { const [width, height] = value.split("x").map(Number); return { width, height }; };
 
   return (
-    <div className="space-y-5" data-testid="monitors-panel">
-      <div>
-        <h3 className="text-lg font-semibold text-[var(--text-primary)]">{t("settings.monitors.title")}</h3>
-        <p className="text-sm text-[var(--text-secondary)] mt-1 leading-relaxed">{t("settings.monitors.intro")}</p>
-      </div>
-
+    <div className="set-stack" data-testid="monitors-panel">
       {trialEnd !== null && (
-        <div ref={pendingRef} className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-4 flex flex-wrap items-center gap-3" data-testid="monitors-pending" role="alertdialog" aria-labelledby="monitors-keep-title" aria-describedby="monitors-keep-body">
-          <div className="flex-1 min-w-[200px]">
-            <div id="monitors-keep-title" className="text-sm font-semibold text-white">{t("settings.monitors.keepTitle")}</div>
-            <div id="monitors-keep-body" className="text-xs text-white/70 mt-0.5">{t("settings.monitors.keepBody").replace("{seconds}", String(remaining))}</div>
+        <div ref={pendingRef} className="k-note" data-tone="warn" data-testid="monitors-pending" role="alertdialog" aria-labelledby="monitors-keep-title" aria-describedby="monitors-keep-body">
+          <Icon name="timer" />
+          <div>
+            <p id="monitors-keep-title"><strong>{t("settings.monitors.keepTitle")}</strong></p>
+            <p id="monitors-keep-body">{t("settings.monitors.keepBody").replace("{seconds}", String(remaining))}</p>
+            <Buttons>
+              <Button kind="main" ref={keepRef} disabled={busy} onClick={() => void post({ action: "keep" }, t("settings.monitors.kept"))} testId="monitors-keep">{t("settings.monitors.keep")}</Button>
+              <Button disabled={busy} onClick={() => void post({ action: "revert" }, t("settings.monitors.reverted"))} testId="monitors-revert">{t("settings.monitors.revert")}</Button>
+            </Buttons>
           </div>
-          <button type="button" disabled={busy} onClick={() => void post({ action: "revert" }, t("settings.monitors.reverted"))}
-            className="px-3 py-1.5 rounded-lg text-sm bg-white/10 hover:bg-white/15 text-white border-none cursor-pointer disabled:opacity-50" data-testid="monitors-revert">
-            {t("settings.monitors.revert")}
-          </button>
-          <button type="button" ref={keepRef} disabled={busy} onClick={() => void post({ action: "keep" }, t("settings.monitors.kept"))}
-            className="px-3 py-1.5 rounded-lg text-sm font-semibold bg-[var(--coral-bright)] hover:brightness-110 text-white border-none cursor-pointer disabled:opacity-50" data-testid="monitors-keep">
-            {t("settings.monitors.keep")}
-          </button>
         </div>
       )}
 
       {/* Disabled while a write is under way: its answer replaces the draft. */}
-      <fieldset disabled={busy} className="min-w-0 space-y-5" data-testid="monitors-editor">
-        <section className="bg-white/5 rounded-xl p-4 space-y-3">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <div className="text-sm font-medium text-white">{t("settings.monitors.arrangement")}</div>
-              <div className="text-xs text-white/50">{mirror ? t("settings.monitors.mirrorHint") : t("settings.monitors.arrangementHint")}</div>
+      <fieldset disabled={busy} className="set-stack set-bare" data-testid="monitors-editor">
+        {/* "Identify" only where the numbers can appear — the window spread over two or more monitors. They are
+            numbered as the blocks are (this draft's order, applied or not), so the number on a screen is the number on its block. */}
+        <Section
+          title={t("settings.monitors.arrangement")} about={t(mirror ? "settings.monitors.mirrorHint" : "settings.monitors.arrangementHint")}
+          action={deskScreens && <Button small icon="tag" onClick={() => identifyMonitors(onIds)} testId="monitors-identify">{t("settings.monitors.identify")}</Button>}
+        >
+          <div className="k-pad">
+            <div ref={canvasRef} className="set-screens" style={{ height: CANVAS_H }} data-testid="monitors-canvas" data-mirror={mirror ? "true" : undefined}>
+              {drawn.map((b) => {
+                const m = byId.get(b.id)!;
+                const isSel = selected === b.id;
+                const isMain = draft.main === b.id;
+                const s = draft.monitors[b.id];
+                const dx = dragDx?.id === b.id ? dragDx.dx : 0;
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    data-testid={`monitors-block-${b.n}`}
+                    data-monitor-id={b.id}
+                    aria-pressed={isSel}
+                    aria-label={`${b.n} · ${label(m)} · ${m.name}${isMain ? ` · ${t("settings.monitors.main")}` : ""}`}
+                    onPointerDown={(e) => onPointerDown(e, b.id)}
+                    onPointerMove={onPointerMove}
+                    onPointerUp={onPointerUp}
+                    onPointerCancel={onPointerUp}
+                    onLostPointerCapture={onPointerUp}
+                    onClick={() => setSelected(b.id)}
+                    onKeyDown={(e) => {
+                      if (mirror) return;
+                      if (e.key === "ArrowLeft") { e.preventDefault(); move(b.id, -1); }
+                      if (e.key === "ArrowRight") { e.preventDefault(); move(b.id, 1); }
+                    }}
+                    style={{
+                      left: b.left + 3 + dx,
+                      top: (CANVAS_H - b.h) / 2 + b.offsetY,
+                      width: Math.max(40, b.w),
+                      height: b.h,
+                      zIndex: dx ? 3 : isSel ? 2 : 1,
+                      transition: dx ? "none" : "left 0.15s ease-out, top 0.15s ease-out",
+                      cursor: mirror ? "pointer" : dx ? "grabbing" : "grab",
+                    }}
+                  >
+                    <b>{b.n}</b>
+                    <span>{label(m)}</span>
+                    <small>{s.width}×{s.height}</small>
+                    {isMain && <em>{t("settings.monitors.main")}</em>}
+                  </button>
+                );
+              })}
             </div>
-            {/* Only where the numbers can appear — the window spread over two or
-                more monitors; a phone, a tab on the LAN, one monitor or a mirror
-                would press it to no effect. The monitors are numbered as the
-                blocks are (this draft's order, applied or not), so the number
-                on a screen is the number on its block. */}
-            {deskScreens && (
-              <button type="button" onClick={() => identifyMonitors(onIds)}
-                className="px-3 py-1.5 rounded-lg text-sm bg-white/10 hover:bg-white/15 text-white border-none cursor-pointer disabled:opacity-40 disabled:cursor-default flex items-center gap-1.5" data-testid="monitors-identify">
-                <span className="material-symbols-rounded" style={{ fontSize: 18 }} aria-hidden="true">tag</span>
-                {t("settings.monitors.identify")}
-              </button>
+            {offIds.length > 0 && (
+              <div className="k-btns" data-testid="monitors-off">
+                <span className="k-small">{t("settings.monitors.offList")}</span>
+                {offIds.map((id) => (
+                  <button key={id} type="button" className="k-btn" data-small="" onClick={() => setSelected(id)} aria-pressed={selected === id}>{label(byId.get(id))} · {byId.get(id)?.name} · {t("settings.monitors.off")}</button>
+                ))}
+              </div>
             )}
           </div>
-          <div ref={canvasRef} className="relative rounded-lg bg-black/30" style={{ height: CANVAS_H }} data-testid="monitors-canvas" data-mirror={mirror ? "true" : undefined}>
-            {drawn.map((b) => {
-              const m = byId.get(b.id)!;
-              const isSel = selected === b.id;
-              const isMain = draft.main === b.id;
-              const s = draft.monitors[b.id];
-              const dx = dragDx?.id === b.id ? dragDx.dx : 0;
-              return (
-                <button
-                  key={b.id}
-                  type="button"
-                  data-testid={`monitors-block-${b.n}`}
-                  data-monitor-id={b.id}
-                  aria-pressed={isSel}
-                  aria-label={`${b.n} · ${label(m)} · ${m.name}${isMain ? ` · ${t("settings.monitors.main")}` : ""}`}
-                  onPointerDown={(e) => onPointerDown(e, b.id)}
-                  onPointerMove={onPointerMove}
-                  onPointerUp={onPointerUp}
-                  onPointerCancel={onPointerUp}
-                  onLostPointerCapture={onPointerUp}
-                  onClick={() => setSelected(b.id)}
-                  onKeyDown={(e) => {
-                    if (mirror) return;
-                    if (e.key === "ArrowLeft") { e.preventDefault(); move(b.id, -1); }
-                    if (e.key === "ArrowRight") { e.preventDefault(); move(b.id, 1); }
-                  }}
-                  className={`absolute flex flex-col items-center justify-center rounded-md border-2 text-white select-none touch-none ${mirror ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"} ${isSel ? "border-[var(--coral-bright)] bg-[var(--coral-bright)]/20" : "border-white/25 bg-white/10 hover:bg-white/15"}`}
-                  style={{
-                    left: b.left + 3 + dx,
-                    top: (CANVAS_H - b.h) / 2 + b.offsetY,
-                    width: Math.max(40, b.w),
-                    height: b.h,
-                    zIndex: dx ? 3 : isSel ? 2 : 1,
-                    transition: dx ? "none" : "left 0.15s ease-out, top 0.15s ease-out",
-                  }}
-                >
-                  <span className="text-2xl font-bold leading-none">{b.n}</span>
-                  <span className="text-[11px] text-white/80 mt-1 px-1 truncate max-w-full">{label(m)}</span>
-                  <span className="text-[10px] text-white/50 px-1 truncate max-w-full">{m.name} · {s.width}×{s.height}</span>
-                  {isMain && <span className="mt-1 text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-[var(--coral-bright)] text-white truncate max-w-full">{t("settings.monitors.main")}</span>}
-                </button>
-              );
-            })}
-          </div>
-          {offIds.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2" data-testid="monitors-off">
-              <span className="text-xs text-white/50">{t("settings.monitors.offList")}</span>
-              {offIds.map((id) => (
-                <button key={id} type="button" onClick={() => setSelected(id)} aria-pressed={selected === id}
-                  className={`px-2.5 py-1 rounded-full text-xs border cursor-pointer ${selected === id ? "border-[var(--coral-bright)] text-white bg-[var(--coral-bright)]/15" : "border-white/15 text-white/70 bg-white/5"}`}>
-                  {label(byId.get(id))} · {byId.get(id)?.name} · {t("settings.monitors.off")}
-                </button>
-              ))}
-            </div>
-          )}
-          {onIds.length > 1 && (
-            <label className="flex items-center justify-between gap-3 cursor-pointer pt-1">
-              <span>
-                <span className="block text-sm text-white">{t("settings.monitors.mirror")}</span>
-                <span className="block text-xs text-white/50">{t("settings.monitors.mirrorDetail")}</span>
-              </span>
-              <input type="checkbox" role="switch" checked={mirror} data-testid="monitors-mirror"
-                onChange={(e) => setMirror(e.target.checked)} className="w-5 h-5 accent-[var(--coral-bright)] cursor-pointer" />
-            </label>
-          )}
-        </section>
+          {onIds.length > 1 && <Row label={t("settings.monitors.mirror")} help={t("settings.monitors.mirrorDetail")}><Switch on={mirror} label={t("settings.monitors.mirror")} testId="monitors-mirror" onChange={setMirror} /></Row>}
+        </Section>
 
         {sel && selSetting ? (
-          <section className="bg-white/5 rounded-xl p-4 space-y-4" data-testid="monitors-detail">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="material-symbols-rounded text-white/70" style={{ fontSize: 22 }} aria-hidden="true">desktop_windows</span>
-              <div className="flex-1 min-w-0">
-                <div className="text-sm font-semibold text-white truncate">{label(sel)}</div>
-                <div className="text-xs text-white/50">{t("settings.monitors.port").replace("{port}", sel.name)}</div>
-              </div>
-              {selSetting.enabled && onIds.length > 1 && !mirror && (
-                <div className="flex gap-1">
-                  <button type="button" aria-label={t("settings.monitors.moveLeft")} title={t("settings.monitors.moveLeft")} disabled={onIds.indexOf(sel.id) <= 0}
-                    onClick={() => move(sel.id, -1)} className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/15 text-white border-none cursor-pointer disabled:opacity-30 flex items-center justify-center" data-testid="monitors-move-left">
-                    <span className="material-symbols-rounded" style={{ fontSize: 18 }} aria-hidden="true">arrow_back</span>
-                  </button>
-                  <button type="button" aria-label={t("settings.monitors.moveRight")} title={t("settings.monitors.moveRight")} disabled={onIds.indexOf(sel.id) >= onIds.length - 1}
-                    onClick={() => move(sel.id, 1)} className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/15 text-white border-none cursor-pointer disabled:opacity-30 flex items-center justify-center" data-testid="monitors-move-right">
-                    <span className="material-symbols-rounded" style={{ fontSize: 18 }} aria-hidden="true">arrow_forward</span>
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <label className="flex items-center justify-between gap-3 cursor-pointer">
-              <span className="text-sm text-white">{t("settings.monitors.use")}</span>
-              <input type="checkbox" role="switch" checked={selSetting.enabled} data-testid="monitors-enabled"
-                onChange={(e) => update(sel.id, { enabled: e.target.checked })} className="w-5 h-5 accent-[var(--coral-bright)] cursor-pointer" />
-            </label>
-
+          <Section
+            testId="monitors-detail" title={label(sel)} about={t("settings.monitors.port").replace("{port}", sel.name)}
+            action={selSetting.enabled && onIds.length > 1 && !mirror && (
+              <span className="k-btns">
+                <Button small only kind="quiet" icon="arrow_back" aria-label={t("settings.monitors.moveLeft")} title={t("settings.monitors.moveLeft")} disabled={onIds.indexOf(sel.id) <= 0} onClick={() => move(sel.id, -1)} testId="monitors-move-left" />
+                <Button small only kind="quiet" icon="arrow_forward" aria-label={t("settings.monitors.moveRight")} title={t("settings.monitors.moveRight")} disabled={onIds.indexOf(sel.id) >= onIds.length - 1} onClick={() => move(sel.id, 1)} testId="monitors-move-right" />
+              </span>
+            )}
+          >
+            <Row label={t("settings.monitors.use")}><Switch on={selSetting.enabled} label={t("settings.monitors.use")} testId="monitors-enabled" onChange={(enabled) => update(sel.id, { enabled })} /></Row>
             {selSetting.enabled && selBrightness && (
-              <label className="block" data-testid="monitors-brightness-row">
-                <span className="flex items-center justify-between text-xs text-white/60">
-                  <span>{t("settings.monitors.brightness")}</span>
+              <Row stack testId="monitors-brightness-row" label={t("settings.monitors.brightness")}>
+                <span className="set-slide">
+                  <Slider min={0} max={selBrightness.max} step={1} value={selBrightness.value} testId="monitors-brightness" aria-label={t("settings.monitors.brightness")}
+                    onChange={(e) => changeBrightness(sel.id, Number(e.target.value), false)}
+                    onPointerUp={(e) => changeBrightness(sel.id, Number((e.target as HTMLInputElement).value), true)}
+                    onKeyUp={(e) => changeBrightness(sel.id, Number((e.target as HTMLInputElement).value), true)} />
                   <span>{fmt.percent.format(selBrightness.max > 0 ? selBrightness.value / selBrightness.max : 0)}</span>
                 </span>
-                <input type="range" min={0} max={selBrightness.max} step={1} value={selBrightness.value} data-testid="monitors-brightness"
-                  aria-label={t("settings.monitors.brightness")}
-                  onChange={(e) => changeBrightness(sel.id, Number(e.target.value), false)}
-                  onPointerUp={(e) => changeBrightness(sel.id, Number((e.target as HTMLInputElement).value), true)}
-                  onKeyUp={(e) => changeBrightness(sel.id, Number((e.target as HTMLInputElement).value), true)}
-                  className="mt-2 w-full accent-[var(--coral-bright)] cursor-pointer" />
-              </label>
+              </Row>
             )}
-
             {selSetting.enabled && (
-              <>
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <div className="text-sm text-white">{draft.main === sel.id ? t("settings.monitors.isMain") : t("settings.monitors.makeMain")}</div>
-                    <div className="text-xs text-white/50">{t("settings.monitors.mainHint")}</div>
-                  </div>
-                  {draft.main !== sel.id && (
-                    <button type="button" onClick={() => { if (touch()) setDraft({ ...draft, main: sel.id }); }}
-                      className="px-3 py-1.5 rounded-lg text-sm bg-white/10 hover:bg-white/15 text-white border-none cursor-pointer" data-testid="monitors-make-main">
-                      {t("settings.monitors.makeMain")}
-                    </button>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <label className="block">
-                    <span className="text-xs text-white/60">{t("settings.monitors.resolution")}</span>
-                    {mirror ? (
-                      <select value={sizeKey(selSetting)} data-testid="monitors-resolution"
-                        onChange={(e) => {
-                          const [w, h] = e.target.value.split("x").map(Number);
-                          setMirrorSize({ width: w, height: h });
-                        }}
-                        className={selectClass}>
-                        {!commonSizes.some((m) => sizeKey(m) === sizeKey(selSetting)) && (
-                          <option value={sizeKey(selSetting)}>{`${selSetting.width} × ${selSetting.height}`}</option>
-                        )}
-                        {commonSizes.map((m) => (
-                          <option key={sizeKey(m)} value={sizeKey(m)}>{`${m.width} × ${m.height}`}</option>
-                        ))}
-                      </select>
-                    ) : (
-                      <select value={sizeKey(selSetting)} data-testid="monitors-resolution"
-                        onChange={(e) => {
-                          const [w, h] = e.target.value.split("x").map(Number);
-                          const pick = modeAt(sel, { width: w, height: h }, selSetting.refresh);
-                          if (pick) update(sel.id, { width: pick.width, height: pick.height, refresh: pick.refresh });
-                        }}
-                        className={selectClass}>
-                        {sizesOf(sel).map((m) => {
-                          const size = `${m.width} × ${m.height}`;
-                          const pref = preferredSize(sel);
-                          const isPref = pref && pref.width === m.width && pref.height === m.height;
-                          return <option key={sizeKey(m)} value={sizeKey(m)}>{isPref ? t("settings.monitors.recommended").replace("{size}", size) : size}</option>;
-                        })}
-                      </select>
-                    )}
-                    {mirror && commonSizes.length === 0 && (
-                      <span className="block text-xs text-amber-200/80 mt-1">{t("settings.monitors.mirrorNoCommon")}</span>
-                    )}
-                  </label>
-                  <label className="block">
-                    <span className="text-xs text-white/60">{t("settings.monitors.refresh")}</span>
-                    <select value={String(selSetting.refresh)} data-testid="monitors-refresh"
-                      onChange={(e) => update(sel.id, { refresh: Number(e.target.value) })}
-                      className={selectClass}>
-                      {sel.modes.filter((m) => m.width === selSetting.width && m.height === selSetting.height).map((m) => (
-                        <option key={m.refresh} value={String(m.refresh)}>{t("settings.monitors.hz").replace("{rate}", fmt.rate.format(m.refresh))}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="block">
-                    <span className="text-xs text-white/60">{t("settings.monitors.scale")}</span>
-                    <select value={String(selSetting.scale)} data-testid="monitors-scale"
-                      onChange={(e) => update(sel.id, { scale: Number(e.target.value) })}
-                      className={selectClass}>
-                      {[...new Set<number>([...MONITOR_SCALES, selSetting.scale])].sort((a, b) => a - b).map((s) => {
-                        const pct = fmt.percent.format(s);
-                        return <option key={s} value={String(s)}>{s === recScale ? t("settings.monitors.recommended").replace("{size}", pct) : pct}</option>;
-                      })}
-                    </select>
-                  </label>
-                  <label className="block">
-                    <span className="text-xs text-white/60">{t("settings.monitors.rotation")}</span>
-                    <select value={selSetting.transform} data-testid="monitors-rotation"
-                      onChange={(e) => update(sel.id, { transform: e.target.value as MonitorTransform })}
-                      className={selectClass}>
-                      {ROTATIONS.map((r) => <option key={r} value={r}>{t(ROTATION_KEYS[r])}</option>)}
-                      {!ROTATIONS.includes(selSetting.transform) && (
-                        <option value={selSetting.transform}>{ROTATION_KEYS[selSetting.transform] ? t(ROTATION_KEYS[selSetting.transform]) : selSetting.transform}</option>
-                      )}
-                    </select>
-                  </label>
-                </div>
-
-                {selSetting.adaptiveSync !== undefined && (
-                  <label className="flex items-center justify-between gap-3 cursor-pointer">
-                    <span>
-                      <span className="block text-sm text-white">{t("settings.monitors.adaptiveSync")}</span>
-                      <span className="block text-xs text-white/50">{t("settings.monitors.adaptiveSyncHint")}</span>
-                    </span>
-                    <input type="checkbox" role="switch" checked={selSetting.adaptiveSync} data-testid="monitors-adaptive-sync"
-                      onChange={(e) => update(sel.id, { adaptiveSync: e.target.checked })} className="w-5 h-5 accent-[var(--coral-bright)] cursor-pointer" />
-                  </label>
-                )}
-              </>
+              <Row label={t(draft.main === sel.id ? "settings.monitors.isMain" : "settings.monitors.makeMain")} help={t("settings.monitors.mainHint")}>
+                {draft.main === sel.id
+                  ? <Icon name="check" />
+                  : <Button small onClick={() => { if (touch()) setDraft({ ...draft, main: sel.id }); }} testId="monitors-make-main">{t("settings.monitors.makeMain")}</Button>}
+              </Row>
             )}
-          </section>
-        ) : (
-          <div className="text-sm text-[var(--text-secondary)]">{t("settings.monitors.selectHint")}</div>
-        )}
+            {selSetting.enabled && pick("monitors-scale", "settings.monitors.scale", String(selSetting.scale), (v) => update(sel.id, { scale: Number(v) }),
+              [...new Set<number>([...MONITOR_SCALES, selSetting.scale])].sort((a, b) => a - b).map((s) => {
+                const pct = fmt.percent.format(s);
+                return <option key={s} value={String(s)}>{s === recScale ? t("settings.monitors.recommended").replace("{size}", pct) : pct}</option>;
+              }))}
+            {selSetting.enabled && pick("monitors-resolution", "settings.monitors.resolution", sizeKey(selSetting),
+              (v) => {
+                const size = readSize(v);
+                if (mirror) { setMirrorSize(size); return; }
+                const mode = modeAt(sel, size, selSetting.refresh);
+                if (mode) update(sel.id, { width: mode.width, height: mode.height, refresh: mode.refresh });
+              },
+              mirror
+                ? <>{!commonSizes.some((m) => sizeKey(m) === sizeKey(selSetting)) && sizeOption(selSetting)}{commonSizes.map(sizeOption)}</>
+                : sizesOf(sel).map((m) => {
+                  const pref = preferredSize(sel);
+                  return pref && sizeKey(pref) === sizeKey(m) ? <option key={sizeKey(m)} value={sizeKey(m)}>{t("settings.monitors.recommended").replace("{size}", `${m.width} × ${m.height}`)}</option> : sizeOption(m);
+                }),
+              mirror && commonSizes.length === 0 ? t("settings.monitors.mirrorNoCommon") : undefined)}
+            {selSetting.enabled && pick("monitors-rotation", "settings.monitors.rotation", selSetting.transform, (v) => update(sel.id, { transform: v as MonitorTransform }),
+              <>
+                {ROTATIONS.map((r) => <option key={r} value={r}>{t(ROTATION_KEYS[r])}</option>)}
+                {!ROTATIONS.includes(selSetting.transform) && <option value={selSetting.transform}>{ROTATION_KEYS[selSetting.transform] ? t(ROTATION_KEYS[selSetting.transform]) : selSetting.transform}</option>}
+              </>)}
+            {selSetting.enabled && pick("monitors-refresh", "settings.monitors.refresh", String(selSetting.refresh), (v) => update(sel.id, { refresh: Number(v) }),
+              sel.modes.filter((m) => m.width === selSetting.width && m.height === selSetting.height).map((m) => <option key={m.refresh} value={String(m.refresh)}>{t("settings.monitors.hz").replace("{rate}", fmt.rate.format(m.refresh))}</option>))}
+            {selSetting.enabled && selSetting.adaptiveSync !== undefined && (
+              <Row label={t("settings.monitors.adaptiveSync")} help={t("settings.monitors.adaptiveSyncHint")}><Switch on={selSetting.adaptiveSync} label={t("settings.monitors.adaptiveSync")} testId="monitors-adaptive-sync" onChange={(adaptiveSync) => update(sel.id, { adaptiveSync })} /></Row>
+            )}
+          </Section>
+        ) : <p className="k-small">{t("settings.monitors.selectHint")}</p>}
       </fieldset>
 
-      {error && <div className="text-sm text-red-300" role="alert" data-testid="monitors-error">{error}</div>}
-      {notice && !error && <div className="text-sm text-emerald-300" role="status" data-testid="monitors-notice">{notice}</div>}
+      {error && <Note tone="bad" testId="monitors-error">{error}</Note>}
+      {notice && !error && <Note tone="good" testId="monitors-notice">{notice}</Note>}
 
-      <div className="flex flex-wrap justify-end gap-2">
-        {dirty && (
-          <button type="button" disabled={busy} onClick={() => { setDraft(baseline); setError(null); }}
-            className="px-3 py-2 rounded-lg text-sm bg-white/10 hover:bg-white/15 text-white border-none cursor-pointer disabled:opacity-50" data-testid="monitors-undo">
-            {t("settings.monitors.undo")}
-          </button>
-        )}
-        <button type="button" disabled={!dirty || busy}
-          onClick={() => void post({ action: "apply", layout: draft }, null)}
-          className="px-4 py-2 rounded-lg text-sm font-semibold bg-[var(--coral-bright)] hover:brightness-110 text-white border-none cursor-pointer disabled:opacity-40 disabled:cursor-default" data-testid="monitors-apply">
-          {busy ? t("settings.monitors.applying") : t("settings.monitors.apply")}
-        </button>
-      </div>
+      <Buttons>
+        <Button kind={trialEnd === null ? "main" : "key"} busy={busy} disabled={!dirty} onClick={() => void post({ action: "apply", layout: draft }, null)} testId="monitors-apply">{t(busy ? "settings.monitors.applying" : "settings.monitors.apply")}</Button>
+        {dirty && <Button kind="quiet" disabled={busy} onClick={() => { setDraft(baseline); setError(null); }} testId="monitors-undo">{t("settings.monitors.undo")}</Button>}
+      </Buttons>
     </div>
   );
 }
@@ -903,24 +770,16 @@ export function ViewedMonitors({ status }: { status: MonitorStatusLike | null })
   const { t } = useT();
   const on = (status?.monitors ?? []).filter((m) => m.enabled && m.rect);
   return (
-    <div className="space-y-5" data-testid="monitors-viewed">
-      <div>
-        <h3 className="text-lg font-semibold text-[var(--text-primary)]">{t("settings.monitors.title")}</h3>
-        <p className="text-sm text-[var(--text-secondary)] mt-1 leading-relaxed">{t("settings.monitors.viewedElsewhere")}</p>
-      </div>
+    <div className="set-stack" data-testid="monitors-viewed">
+      <p>{t("settings.monitors.viewedElsewhere")}</p>
       {on.length > 0 && (
-        <ul className="bg-white/5 rounded-xl p-4 space-y-2 list-none m-0" data-testid="monitors-viewed-list">
+        <Section testId="monitors-viewed-list">
           {on.map((m) => (
-            <li key={m.id} className="flex items-center gap-3 text-sm text-white">
-              <span className="material-symbols-rounded" style={{ fontSize: 18 }} aria-hidden="true">desktop_windows</span>
-              <span>{m.builtIn ? t("settings.monitors.builtIn") : m.id}</span>
-              <span className="text-white/50">{Math.round(m.rect!.width)}×{Math.round(m.rect!.height)}</span>
-              {status?.main === m.id && (
-                <span className="text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-[var(--coral-bright)] text-white">{t("settings.monitors.main")}</span>
-              )}
-            </li>
+            <Row key={m.id} icon="desktop_windows" label={m.builtIn ? t("settings.monitors.builtIn") : m.id} value={`${Math.round(m.rect!.width)}×${Math.round(m.rect!.height)}`}>
+              {status?.main === m.id && <Tag>{t("settings.monitors.main")}</Tag>}
+            </Row>
           ))}
-        </ul>
+        </Section>
       )}
     </div>
   );

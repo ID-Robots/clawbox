@@ -3,9 +3,10 @@ import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers
 import ChatPopup, { CHAT_PANEL_GAP } from "@/components/ChatPopup";
 import { tabDropOutcome, type TabDragZones } from "@/components/ChatSplitParts";
 import { resetHarnessCache } from "@/lib/client-harness";
+import { OPEN_AGENT_ROLE_CHAT_EVENT } from "@/lib/agent-roles";
 import { translations } from "@/lib/translations";
 import { dispatchChatMessage, NEW_APP_EVENT } from "@/lib/ui-events";
-import { maximizedRect } from "@/lib/window-snap";
+import { edgeGap, maximizedRect } from "@/lib/window-snap";
 import type { ReactNode } from "react";
 
 // Mounts ChatPopup through the fake gateway handshake — see test-timeout-hygiene.test.ts.
@@ -149,6 +150,9 @@ const sentTo = (method: string, session: string) => frames(method).filter((f) =>
 async function settle() {
   await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
 }
+
+/** The main chat has its gateway again: its composer is open all the while, a new chat needs the line. */
+const back = () => waitFor(() => expect(within(mainRoot()).getByTestId("chat-new-tab")).toBeEnabled(), { timeout: 15_000 });
 
 const popups = () => screen.queryAllByTestId("chat-popup");
 const mainRoot = () => popups().find((el) => !el.hasAttribute("data-chat-session"))!;
@@ -616,7 +620,7 @@ describe("two chats in the docked panel", () => {
   describe("the panel's margins (TASK-4007)", () => {
     const shape = (el: HTMLElement, side: "left" | "right") => ({ edge: el.style[side], radius: el.style.borderRadius });
 
-    it.each(["right", "left"] as const)("docked %s: the split keeps the gap and the corners, and the panel is flush again when it ends", async (side) => {
+    it.each(["right", "left"] as const)("docked %s: the split keeps the gap and the corners, and the panel keeps only the desktop's hair again when it ends", async (side) => {
       const onSplitShown = vi.fn();
       const onPanelModeChange = vi.fn();
       putSplit(LISBON, "below");
@@ -632,15 +636,15 @@ describe("two chats in the docked panel", () => {
 
       fireEvent.click(within(paneRoot()!).getByTestId("chat-popup-close"));
       await waitFor(() => expect(popups()).toHaveLength(1));
-      expect(shape(mainRoot(), side)).toEqual({ edge: "0px", radius: "0px" });
-      expect(mainRoot().style.top).toBe("0px");
-      expect(mainRoot().style.bottom).toContain("56px");
+      expect(shape(mainRoot(), side)).toEqual({ edge: `${edgeGap()}px`, radius: "0px" });
+      expect(mainRoot().style.top).toBe(`${edgeGap()}px`);
+      expect(mainRoot().style.bottom).toContain(`${56 + edgeGap()}px`);
       expect(onSplitShown).toHaveBeenLastCalledWith(false);
       // The gap is never in the width the desktop keeps.
       expect(onPanelModeChange).not.toHaveBeenCalled();
     });
 
-    it("a panel with room for two only without the gaps stays one flush chat, and does not flip", async () => {
+    it("a panel with room for two only without the gaps stays one chat, and does not flip", async () => {
       const height = window.innerHeight;
       // Two floors and the divider over the shelf, less than the two gaps to spare.
       Object.defineProperty(window, "innerHeight", { configurable: true, value: 2 * 250 + 8 + 56 + CHAT_PANEL_GAP });
@@ -651,7 +655,7 @@ describe("two chats in the docked panel", () => {
         await screen.findByText(MAIN_TEXT);
         await settle();
         expect(popups()).toHaveLength(1);
-        expect(shape(mainRoot(), "right")).toEqual({ edge: "0px", radius: "0px" });
+        expect(shape(mainRoot(), "right")).toEqual({ edge: `${edgeGap()}px`, radius: "0px" });
         expect(onSplitShown.mock.calls).toEqual([[false]]);
       } finally {
         Object.defineProperty(window, "innerHeight", { configurable: true, value: height });
@@ -819,7 +823,7 @@ describe("two chats in the docked panel", () => {
       fireEvent.click(within(paneRoot()!).getByTestId("chat-popup-close"));
       await waitFor(() => expect(paneRoot()).toBeNull());
       down = false;
-      await waitFor(() => expect(composer(mainRoot()).disabled).toBe(false), { timeout: 15_000 });
+      await back();
       fireEvent.click(tabEl(LISBON));
       await waitFor(() => expect(sentTo("chat.send", LISBON)).toHaveLength(1));
       expect(params(sentTo("chat.send", LISBON)[0]).message).toBe("typed while offline");
@@ -1471,6 +1475,37 @@ describe("two chats in the docked panel", () => {
       pointer("pointerup", window, 1000, 300);
     });
 
+    it.each([["the split", "abcdefabcdef"], ["a window", "fedcbafedcba"]])("a role's first task goes to the composer that shows its chat in %s, and words already there stay", async (where, tab) => {
+      const RESEARCH = `agent:clawbox-role-research:clawbox-${tab}`;
+      histories[RESEARCH] = [assistantMessage("Research reply", 800)];
+      window.localStorage.setItem(TABS_KEY, JSON.stringify({ ...JSON.parse(STRIP), tabs: [{ key: RESEARCH, label: "Research", createdAt: 3, autoLabel: false }] }));
+      const ask = () => act(async () => {
+        window.dispatchEvent(new CustomEvent(OPEN_AGENT_ROLE_CHAT_EVENT, { detail: { agentId: "clawbox-role-research", roleId: "research", name: "Research", firstTask: "Find three reviews." } }));
+      });
+      if (where === "the split") {
+        putSplit(RESEARCH, "below");
+        mount();
+      } else {
+        render(<>
+          <ChatPopup isOpen onClose={() => {}} initialPanelWidth={480} onOpenInWindow={vi.fn()} windowedSessions={[RESEARCH]} />
+          <ChatPopup isOpen onClose={() => {}} windowSession={RESEARCH} windowTitle="Research" />
+        </>);
+      }
+      await screen.findByText("Research reply");
+      await screen.findByText(MAIN_TEXT);
+      await back();
+
+      await ask();
+      await waitFor(() => expect(composer(paneRoot()!).value).toBe("Find three reviews."));
+      expect(composer(mainRoot()).value).toBe("");
+      fireEvent.change(composer(paneRoot()!), { target: { value: "my own words" } });
+      await ask();
+      await settle();
+      expect(composer(paneRoot()!).value).toBe("my own words");
+      expect(popups()).toHaveLength(2);
+      expect(frames("chat.send")).toHaveLength(0);
+    });
+
     it("the mark goes with the window, in the same render", async () => {
       const props = { isOpen: true, onClose: () => {}, initialPanelWidth: 480, onOpenInWindow: vi.fn() };
       const view = render(<ChatPopup {...props} windowedSessions={[SINTRA]} />);
@@ -1550,6 +1585,37 @@ describe("two chats in the docked panel", () => {
       await waitFor(() => expect(sentTo("chat.abort", LISBON)).toHaveLength(1));
     });
 
+    it.each(["the split", "its window"])("an answer that came back running from %s and ended while the line was down is not waited for", async (from) => {
+      const split = from === "the split";
+      if (split) putSplit(LISBON, "below");
+      const view = render(desk(split ? { window: false } : { windowed: [LISBON], onBackToMain: vi.fn() }));
+      await ready();
+      fireEvent.change(composer(windowRoot()), { target: { value: "long question" } });
+      fireEvent.keyDown(composer(windowRoot()), { key: "Enter" });
+      await waitFor(() => expect(within(windowRoot()).getByTestId("chat-stop")).toBeTruthy());
+      await settle();
+      if (split) {
+        fireEvent.click(within(windowRoot()).getByTestId("chat-popup-close"));
+        fireEvent.click(tabEl(LISBON));
+      } else {
+        fireEvent.click(within(windowRoot()).getByTestId("chat-window-back"));
+        view.rerender(desk({ window: false, windowed: [], openTab: { key: LISBON, seq: 1 } }));
+      }
+      await waitFor(() => expect(within(mainRoot()).getByTestId("chat-stop")).toBeTruthy());
+
+      down = true;
+      await act(async () => { for (const ws of [...sockets]) ws.onclose?.(); });
+      histories[LISBON] = [...histories[LISBON], { role: "user", content: [{ type: "text", text: "long question" }], timestamp: 800 }, assistantMessage("the long answer", 900)];
+      running[LISBON] = false;
+      down = false;
+      await within(mainRoot()).findByText("the long answer", {}, { timeout: 15_000 });
+      await waitFor(() => expect(within(mainRoot()).queryByTestId("chat-stop")).toBeNull());
+      // The next message goes out: it does not wait behind an answer that is there.
+      fireEvent.change(composer(mainRoot()), { target: { value: "next question" } });
+      fireEvent.keyDown(composer(mainRoot()), { key: "Enter" });
+      await waitFor(() => expect(sentTo("chat.send", LISBON).map((f) => params(f).message)).toEqual(["long question", "next question"]));
+    });
+
     it("a message the main chat holds for the connection goes to its own conversation, not to the tab handed back meanwhile", async () => {
       const view = render(desk({ windowed: [LISBON], onBackToMain: vi.fn() }));
       await ready();
@@ -1590,7 +1656,7 @@ describe("two chats in the docked panel", () => {
         view.rerender(desk({ window: false, windowed: [], openTab: how === "Back to main chat" ? { key: LISBON, seq: 1 } : null }));
         await settle();
         down = false;
-        await waitFor(() => expect(composer(mainRoot()).disabled).toBe(false), { timeout: 15_000 });
+        await back();
         await settle();
         // Closed by its X, the tab waits on the strip with its draft; handed back, it is opened by itself.
         if (how === "the window's X") fireEvent.click(tabEl(LISBON));
@@ -1628,6 +1694,41 @@ describe("two chats in the docked panel", () => {
       expect(onBackToMain).toHaveBeenCalledTimes(1);
       expect(onBackToMain).toHaveBeenCalledWith(LISBON);
       expect(strip.hasAttribute("data-drop-target")).toBe(false);
+    });
+
+    it("a strip that another window covers is no place to drop on", async () => {
+      const onBackToMain = vi.fn();
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        const own = this.closest("[data-chat-session]") !== null;
+        const r = this.getAttribute("data-testid") === "chat-header" ? (own ? { left: 100, right: 620, top: 80, bottom: 126 } : HEADER)
+          : own ? { left: 100, right: 620, top: 80, bottom: 760 } : PANEL;
+        return { ...r, x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top, toJSON: () => r } as DOMRect;
+      });
+      render(desk({ windowed: [LISBON], onBackToMain }));
+      await ready();
+      const strip = within(mainRoot()).getByTestId("chat-tabs");
+      const header = within(windowRoot()).getByTestId("chat-header");
+      const app = document.createElement("div");
+      app.setAttribute("data-window-id", "files-1");
+      let stack: Element[] = [header, app, strip];
+      Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => stack });
+      try {
+        pointer("pointerdown", header, 300, 100);
+        pointer("pointermove", window, 900, 30);
+        expect(strip.hasAttribute("data-drop-target")).toBe(false);
+        pointer("pointerup", window, 900, 30);
+        expect(onBackToMain).not.toHaveBeenCalled();
+
+        // The app window behind the chat instead: the strip takes the drop.
+        stack = [header, strip, app];
+        pointer("pointerdown", header, 300, 100);
+        pointer("pointermove", window, 900, 30);
+        expect(strip.hasAttribute("data-drop-target")).toBe(true);
+        pointer("pointerup", window, 900, 30);
+        expect(onBackToMain).toHaveBeenCalledTimes(1);
+      } finally {
+        Reflect.deleteProperty(document, "elementsFromPoint");
+      }
     });
 
     it("another finger neither moves the window's drag, nor ends it, nor sends the window back", async () => {

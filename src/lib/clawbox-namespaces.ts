@@ -59,8 +59,6 @@ export const CLAWBOX_PAGE_ROOTS = [
   "/app",
   // A permanent public link's stable address, `/l/<id>` (TASK-2278).
   "/l",
-  // The chat's demo of every event, off unless CLAWBOX_CHAT_DEMO=1 (docs/design/chat.md).
-  "/chat-demo",
 ] as const;
 
 /**
@@ -119,6 +117,10 @@ export const UNCLAIMED_ROOTS = [
   // other box's request to the catch-all, which must keep answering it there
   // exactly as before the route existed.
   "/trial-login",
+  // The gateway's own, plugin pages included. The one route here,
+  // `/plugins/openai/realtime/calls`, only carries a voice call's offer to the
+  // gateway's route of that name (TASK-3941).
+  "/plugins",
 ] as const;
 
 /**

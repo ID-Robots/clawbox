@@ -502,6 +502,20 @@ describe("a row of the bell's list", () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("chat-ask-user")));
   });
 
+  it.each(["popup", "page"] as const)("stops looking for the card when the chat goes away: %s", async (surface) => {
+    await mount(SURFACES[surface]());
+    raise(question(MAIN));
+    openList();
+    fireEvent.click(rows()[0]);
+    const looks = vi.spyOn(document, "querySelectorAll");
+    const looked = () => looks.mock.calls.filter(([selector]) => selector.includes("[data-question-id]")).length;
+    await waitFor(() => expect(looked()).toBeGreaterThan(0));
+    cleanup();
+    looks.mockClear();
+    await settle(400);
+    expect(looked()).toBe(0);
+  });
+
   it("on the full page, hands another chat's request to the desktop's chat, which opens it", async () => {
     const record = question(TAB);
     const assign = vi.fn();

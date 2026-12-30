@@ -132,7 +132,7 @@ describe("the list", () => {
     await mounted();
     const row = await screen.findByTestId("coding-agent-secret-row");
     expect(row).toHaveTextContent("DEPLOY_TOKEN");
-    expect(row).toHaveTextContent("Every project on this box");
+    expect(row).toHaveTextContent(t("codingAgent.secretsScopeBox"));
     expect(document.body.textContent).not.toContain(TOKEN);
   });
 
@@ -249,10 +249,14 @@ describe("the two switches", () => {
 });
 
 describe("removing one", () => {
-  it("names the entry and its scope in the query", async () => {
+  it("asks first, and then names the entry and its scope in the query", async () => {
     secrets = [{ name: "SHOP_TOKEN", scope: "shop", inject: true, readable: true, createdAt: 1, updatedAt: 1 }];
     await mounted();
     fireEvent.click(await screen.findByTestId("coding-agent-secret-remove"));
+    // It cannot be brought back: nothing is asked of the box before the owner said yes.
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("SHOP_TOKEN");
+    expect(calls).toHaveLength(0);
+    fireEvent.click(screen.getByTestId("coding-agent-secret-remove-yes"));
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0].method).toBe("DELETE");
     expect(calls[0].url).toContain("name=SHOP_TOKEN");
@@ -269,7 +273,7 @@ describe("a refusal", () => {
     fireEvent.change(screen.getByTestId("coding-agent-secret-value"), { target: { value: TOKEN } });
     fireEvent.click(screen.getByTestId("coding-agent-secret-add"));
     await waitFor(() => expect(screen.getByTestId("coding-agent-secrets-error"))
-      .toHaveTextContent("That name is one this box uses itself. Choose another."));
+      .toHaveTextContent(t("codingAgent.secretsRefusedReserved")));
   });
 
   it("falls back to the box's own sentence for a code this build has not heard of", async () => {
@@ -289,7 +293,7 @@ describe("a refusal", () => {
     fireEvent.change(screen.getByTestId("coding-agent-secret-value"), { target: { value: TOKEN } });
     fireEvent.click(screen.getByTestId("coding-agent-secret-add"));
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("This box could not read or write its secret store.");
+    expect(alert).toHaveTextContent(t("codingAgent.secretsStoreFailed"));
   });
 
   it("keeps the list it last knew when the read itself fails", async () => {
@@ -332,8 +336,8 @@ describe("the fields have names of their own", () => {
     // A placeholder is gone the moment the owner types and is not an
     // accessible name; the one visible label belongs to the group.
     await mounted();
-    expect(screen.getByLabelText("Variable name")).toBe(screen.getByTestId("coding-agent-secret-name"));
-    expect(screen.getByLabelText("Value")).toBe(screen.getByTestId("coding-agent-secret-value"));
+    expect(screen.getByLabelText(t("codingAgent.secretsNameLabel"))).toBe(screen.getByTestId("coding-agent-secret-name"));
+    expect(screen.getByLabelText(t("codingAgent.secretsValueLabel"))).toBe(screen.getByTestId("coding-agent-secret-value"));
   });
 
   it("refuses a value under the floor before it leaves the browser", async () => {

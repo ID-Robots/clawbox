@@ -10,7 +10,7 @@
  */
 import { useState, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import { translations } from "@/lib/translations";
 import CodingTeamPage, { activeRunOf, type TeamView } from "@/components/CodingTeamPage";
 import type { DiagramRun } from "@/components/CodingAgentDiagram";
@@ -70,11 +70,21 @@ let posts: { url: string; body: unknown }[];
 let reads: string[];
 /** The whole copy of a board, as `GET team?id=` answers it. */
 let whole: Record<string, TeamView>;
+/** What `GET /setup-api/coding-agent/machines` answers (TASK-3655); null for a 404. */
+let machinesAnswer: { machines: { kind: string }[]; budget: Record<string, unknown> } | null;
+let machineReads: string[];
+/** The owner's Remote machines switch is off: the route answers 409 machines_off. */
+let machinesOff: boolean;
 
 function stub() {
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
     const url = input.toString();
     if (url === "/setup-api/users/me") return json({ username: "clawbox", isOwner: true });
+    if (url === "/setup-api/coding-agent/machines") {
+      machineReads.push(url);
+      if (machinesOff) return json({ error: "Remote machines are off on this ClawBox.", kind: "machines_off" }, 409);
+      return machinesAnswer ? json(machinesAnswer) : json({ error: "unexpected" }, 404);
+    }
     if (url === "/setup-api/coding-agent/team/stop" && init?.method === "POST") {
       const body = JSON.parse(String(init.body)) as { id: string };
       posts.push({ url, body });
@@ -107,6 +117,9 @@ beforeEach(() => {
   posts = [];
   reads = [];
   whole = {};
+  machinesAnswer = null;
+  machinesOff = false;
+  machineReads = [];
   stub();
 });
 
@@ -125,20 +138,23 @@ describe("the Team page", () => {
     expect(screen.getByTestId("coding-team-goal")).toHaveTextContent("Build the invoice app");
     // One line of a goal that is one line: no "Show the whole goal".
     expect(screen.queryByTestId("coding-team-goal-open")).toBeNull();
-    expect(screen.getByTestId("coding-team-meta")).toHaveTextContent("clawbox/team-k3x9q2ab");
+    // The branch is a technical name: under Details, not in the header.
+    expect(screen.getByTestId("coding-team-branch")).toHaveTextContent("clawbox/team-k3x9q2ab");
+    expect(screen.getByTestId("coding-team-branch")).not.toBeVisible();
     expect(screen.getByTestId("coding-team-meta")).toHaveTextContent(t("codingAgent.chatAgents", { n: 4 }));
     // Working · 1 of 3 tasks done: t1 is complete and accepted.
     const phase = screen.getByTestId("coding-team-phase");
     expect(phase).toHaveTextContent(t("codingAgent.team.phase.working", { done: 1, total: 3 }));
     expect(phase).toHaveAttribute("data-done", "1");
     expect(within(phase).getByTestId("coding-team-alerts")).toHaveTextContent(t("codingAgent.team.alerts", { n: 1 }));
-    // The real chart, drawn exactly once, four agents on the cast list and the
-    // placeholder for the task nobody has taken.
+    // The real chart, drawn exactly once, four agents on the cast list and a
+    // placeholder for each one still to come; its shape in a word and why.
     const charts = screen.getAllByTestId("coding-team-diagram");
     expect(charts).toHaveLength(1);
     expect(charts[0]).toHaveAttribute("data-shape", "team");
     const nodes = within(charts[0]).getAllByTestId("coding-agent-node");
-    expect(nodes.map((n) => n.getAttribute("data-key"))).toEqual(["run-00000001", "run-00000002", "run-00000004", "run-00000003", "task:t3"]);
+    expect(nodes.map((n) => n.getAttribute("data-key"))).toEqual(["run-00000001", "run-00000002", "run-00000004", "run-00000003", "task:t2:review", "task:t3", "task:t3:review"]);
+    expect(within(charts[0]).getByTestId("coding-team-diagram-shape")).toHaveTextContent(t("codingAgent.shape.lineEach"));
     expect(screen.queryByTestId("coding-team-tree")).toBeNull();
     // Nothing on the page is an input: the chat composes, the app shows.
     expect(page.querySelectorAll("input, textarea, select")).toHaveLength(0);
@@ -168,37 +184,38 @@ describe("the Team page", () => {
     expect(activeRunOf({ ...WORKING.tasks[0], review: null })).toBe("run-00000004");
   });
 
-  it("stops the team in two taps — the first arms, the second posts — and an armed Stop disarms itself", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+  it("asks before it stops the team: Stop posts nothing, keeping going posts nothing, only the answer does, once", async () => {
     const onChanged = vi.fn();
     render(<Page team={WORKING} onChanged={onChanged} />);
     const stop = screen.getByTestId("coding-team-stop");
     expect(stop).toHaveTextContent(t("codingAgent.team.stop"));
     fireEvent.click(stop);
     expect(posts).toEqual([]);
-    expect(stop).toHaveAttribute("data-armed", "true");
-    expect(stop).toHaveTextContent(t("codingAgent.team.stopConfirm"));
-    // Left alone, the offer is taken back.
-    act(() => { vi.advanceTimersByTime(5_100); });
-    expect(stop).not.toHaveAttribute("data-armed");
-    expect(stop).toHaveTextContent(t("codingAgent.team.stop"));
-    // Two taps post the team's id, once, and the host re-reads.
+    const ask = screen.getByRole("alertdialog");
+    expect(ask).toHaveAccessibleName(t("codingAgent.app.stopTeamAsk"));
+    expect(ask).toHaveTextContent(t("codingAgent.app.stopTeamAbout"));
+    // Said no to, nothing was asked of the box.
+    fireEvent.click(within(ask).getByText(t("codingAgent.app.keepGoing")));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(posts).toEqual([]);
+    // Said yes to, the team's id is posted, once, and the host re-reads.
     fireEvent.click(stop);
-    fireEvent.click(stop);
+    fireEvent.click(screen.getByTestId("coding-team-stop-yes"));
     await waitFor(() => expect(posts).toEqual([{ url: "/setup-api/coding-agent/team/stop", body: { id: WORKING.id } }]));
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
     // Not for a page with no chat, not for anyone but a tap: no confirm() dialog.
     expect(screen.queryByTestId("coding-team-cancel")).toBeNull();
   });
 
-  it("offers Cancel — the same two taps — to a team still in line, and says its place", () => {
+  it("offers Cancel — behind the same question — to a team still in line, and says its place", () => {
     render(<Page team={{ ...WORKING, status: "queued", queuePosition: 2, tasks: [], runs: [], agents: undefined }} />);
-    expect(screen.getByTestId("coding-team-queue-position")).toHaveTextContent(t("codingAgent.team.queuePosition", { n: 2 }));
+    expect(screen.getByTestId("coding-team-status")).toHaveTextContent(t("codingAgent.team.queuePosition", { n: 2 }));
     expect(screen.getByTestId("coding-team-phase")).toHaveTextContent(t("codingAgent.team.phase.queued", { done: 0, total: 0 }));
     const cancel = screen.getByTestId("coding-team-cancel");
     expect(screen.queryByTestId("coding-team-stop")).toBeNull();
     fireEvent.click(cancel);
-    expect(cancel).toHaveTextContent(t("codingAgent.team.cancelConfirm"));
+    expect(screen.getByRole("alertdialog")).toHaveAccessibleName(t("codingAgent.app.cancelTeamAsk"));
+    expect(screen.getByTestId("coding-team-stop-yes")).toHaveTextContent(t("codingAgent.team.cancel"));
     expect(posts).toEqual([]);
   });
 
@@ -258,8 +275,8 @@ describe("the Team page", () => {
     const onOpenRun = vi.fn();
     render(<Page team={{ ...WORKING, advice: { reason: "overlap", overlap: 60 } }} onOpenRun={onOpenRun} />);
     const details = screen.getByTestId("coding-team-details");
-    expect(details.tagName).toBe("DETAILS");
-    expect(details).not.toHaveAttribute("open");
+    expect(screen.getByTestId("coding-team-branch")).not.toBeVisible();
+    fireEvent.click(within(details).getByTestId("coding-team-details-toggle"));
     expect(within(details).getByTestId("coding-team-branch")).toHaveTextContent(t("codingAgent.team.branch", { branch: "clawbox/team-k3x9q2ab", base: "master" }));
     expect(within(details).getByTestId("coding-team-advice")).toHaveAttribute("data-reason", "overlap");
     fireEvent.click(within(details).getByTestId("coding-team-planner"));
@@ -304,10 +321,57 @@ describe("the Team page", () => {
   it("reads a board the list lacks by id, and says it is reading meanwhile", async () => {
     whole["team-older0001"] = { ...WORKING, id: "team-older0001", status: "done" };
     render(<Page team={null} teamId="team-older0001" />);
-    expect(screen.getByTestId("coding-team-loading")).toHaveTextContent(t("codingAgent.team.loading"));
+    expect(within(screen.getByTestId("coding-team-loading")).getByRole("status")).toHaveAccessibleName(t("codingAgent.team.loading"));
     await waitFor(() => expect(screen.getByTestId("coding-team-status")).toHaveTextContent(t("codingAgent.team.status.done")));
     expect(reads).toEqual(["/setup-api/coding-agent/team?id=team-older0001"]);
     expect(screen.getByTestId("coding-agent-team-page")).toHaveAttribute("data-team-id", "team-older0001");
+  });
+});
+
+describe("a team that ends, or cannot be read", () => {
+  it("takes the question back when the team ends while it is up: there is nothing left to stop", () => {
+    const page = (team: TeamView) => <CodingTeamPage teamId={team.id} team={team} runs={RUNS} onOpenRun={vi.fn()} onChanged={vi.fn()} />;
+    const { rerender } = render(page(WORKING));
+    fireEvent.click(screen.getByTestId("coding-team-stop"));
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    rerender(page({ ...WORKING, status: "done" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    rerender(page(WORKING));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(posts).toEqual([]);
+  });
+
+  it("calls a team gone only when the box says so; a read that failed can be asked again", async () => {
+    const box = globalThis.fetch;
+    let answer: () => Response | Promise<Response> = () => json({ error: "no" }, 500);
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => (input.toString().includes("/team?id=") ? answer() : box(input, init))));
+    render(<Page team={null} teamId="team-older0001" />);
+    const again = async () => fireEvent.click(within(await screen.findByTestId("coding-team-unread")).getByRole("button", { name: t("codingAgent.app.again") }));
+    await screen.findByTestId("coding-team-unread");
+    expect(screen.queryByTestId("coding-team-gone")).toBeNull();
+    answer = () => Promise.reject(new TypeError("offline"));
+    await again();
+    await screen.findByTestId("coding-team-unread");
+    answer = () => json({ team: { ...WORKING, id: "team-older0001", status: "done" } });
+    await again();
+    expect(await screen.findByTestId("coding-team-status")).toHaveTextContent(t("codingAgent.team.status.done"));
+  });
+
+  it("says a team is gone on the box's own word", async () => {
+    render(<Page team={null} teamId="team-older0001" />);
+    expect(await screen.findByTestId("coding-team-gone")).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-team-unread")).toBeNull();
+  });
+
+  it("opens the shut details for a match of the browser's own search", async () => {
+    render(<Page team={WORKING} />);
+    const shut = document.getElementById(screen.getByTestId("coding-team-details-toggle").getAttribute("aria-controls")!)!;
+    expect(shut).toHaveAttribute("hidden", "until-found");
+    fireEvent(shut, new Event("beforematch", { bubbles: true }));
+    expect(screen.getByTestId("coding-team-details-toggle")).toHaveAttribute("aria-expanded", "true");
+    expect(shut).not.toHaveAttribute("hidden");
+    fireEvent.click(screen.getByTestId("coding-team-details-toggle"));
+    expect(shut).toHaveAttribute("hidden", "until-found");
   });
 });
 
@@ -322,7 +386,7 @@ describe("the models the team runs on (the owner, 2026-11-01)", () => {
     // The run record's answer beats the cast list's.
     const runs = RUNS.map((r) => (r.id === "run-00000003" ? { ...r, model: "gpt-5.6-sol" } : r));
     render(<Page team={team} runs={runs} />);
-    expect(screen.getByTestId("coding-team-model")).toHaveTextContent("Sonnet 5 · GPT 5.6 Sol +1");
+    expect(screen.getByTestId("coding-team-model")).toHaveTextContent("Sonnet 5, GPT 5.6 Sol +1");
     expect(screen.getByTestId("coding-team-task-model-t1")).toHaveTextContent("Sonnet 5");
     expect(screen.getByTestId("coding-team-task-model-t2")).toHaveTextContent("GPT 5.6 Sol");
     expect(screen.getByTestId("coding-team-task-model-t2")).toHaveAttribute("title", "gpt-5.6-sol");
@@ -348,14 +412,80 @@ describe("a team the fix-round cap stopped (TASK-3448)", () => {
     const card = screen.getByTestId("coding-team-fix-cap");
     expect(card).toHaveAttribute("data-source", "team_review");
     expect(card).toHaveTextContent(t("codingAgent.fixCap.title"));
-    expect(card).toHaveTextContent(t("codingAgent.reviewState.needsOwner"));
-    expect(within(card).getByTestId("coding-team-fix-cap-count")).toHaveTextContent("1 of 1 fix rounds used");
-    expect(within(card).getByTestId("coding-team-fix-cap-reason")).toHaveTextContent("The reviewer still rejected task t2 after the last round.");
+    expect(within(card).getByTestId("coding-team-fix-cap-count")).toHaveTextContent("1 of 1 tries used");
+    expect(within(card).getByTestId("coding-team-fix-cap-reason")).toHaveTextContent("The second look still turned down part t2 after the last try.");
     expect(within(card).getByTestId("coding-team-fix-cap-choices")).toHaveTextContent(t("codingAgent.fixCap.choices"));
   });
 
   it("draws nothing of the kind on a team the cap never stopped", () => {
     render(<Page team={{ ...WORKING, fixRoundCap: 2 }} />);
     expect(screen.queryByTestId("coding-team-fix-cap")).toBeNull();
+  });
+});
+
+describe("where each run ran (TASK-3655)", () => {
+  const PLACED: TeamView = {
+    ...WORKING,
+    runs: [
+      { id: "run-00000001", role: "planner", taskId: null },
+      { id: "run-00000002", role: "worker", taskId: "t1", machine: "build-1" },
+      { id: "run-00000004", role: "reviewer", taskId: "t1", placementNote: "machine_busy" },
+      { id: "run-00000003", role: "worker", taskId: "t2", placementNote: "no_free_machine" },
+    ],
+  };
+  const BUDGET = { month: "2026-12", capEur: 200, spentEur: 170, leftEur: 30, forecastEur: 260, level: "warn" };
+
+  it("names the machine each placed run ran on, and gives one line per run that stayed on this box — in words, no field", async () => {
+    render(<Page team={PLACED} />);
+    const card = screen.getByTestId("coding-team-placement");
+    const lines = within(card).getAllByTestId("coding-team-placement-run");
+    expect(lines.map((l) => l.getAttribute("data-run"))).toEqual(["run-00000002", "run-00000004", "run-00000003"]);
+    expect(lines[0]).toHaveTextContent(t("codingAgent.team.roleWorker", { task: "t1" }));
+    expect(lines[0]).toHaveTextContent(t("codingAgent.team.placement.onMachine", { machine: "build-1" }));
+    expect(lines[0]).toHaveAttribute("data-machine", "build-1");
+    expect(lines[1]).toHaveTextContent(t("codingAgent.team.roleReviewer", { task: "t1" }));
+    expect(lines[1]).toHaveTextContent(t("codingAgent.team.placement.note.machineBusy"));
+    expect(lines[2]).toHaveAttribute("data-note", "no_free_machine");
+    expect(lines[2]).toHaveTextContent(t("codingAgent.team.placement.note.noFreeMachine"));
+    expect(t("codingAgent.team.placement.note.noFreeMachine")).toBe("ran on this ClawBox: no machine was free");
+    // Read-only: this page draws no field (coding-agent-no-inputs.test.tsx).
+    expect(screen.getByTestId("coding-agent-team-page").querySelector("input, select, textarea")).toBeNull();
+    // Only SSH hosts on the box (here: the route has none to show): no cloud line.
+    await waitFor(() => expect(machineReads).toHaveLength(1));
+    expect(screen.queryByTestId("coding-team-cloud-budget")).toBeNull();
+  });
+
+  it("adds this month's spent, left and forecast once the box has an EC2 machine", async () => {
+    machinesAnswer = { machines: [{ kind: "ssh" }, { kind: "ec2" }], budget: BUDGET };
+    render(<Page team={PLACED} />);
+    const line = await screen.findByTestId("coding-team-cloud-budget");
+    expect(line).toHaveTextContent(t("codingAgent.team.placement.cloudBudget", { spent: "€170.00", left: "€30.00", forecast: "€260.00" }));
+    expect(line).toHaveAttribute("data-level", "warn");
+  });
+
+  it("leaves the cloud line out with SSH hosts only — they cost nothing", async () => {
+    machinesAnswer = { machines: [{ kind: "ssh" }], budget: BUDGET };
+    render(<Page team={PLACED} />);
+    await waitFor(() => expect(machineReads).toHaveLength(1));
+    expect(screen.getByTestId("coding-team-placement")).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-team-cloud-budget")).toBeNull();
+  });
+
+  it("leaves the cloud line out while Remote machines are off — the route refuses with machines_off", async () => {
+    machinesAnswer = { machines: [{ kind: "ec2" }], budget: BUDGET };
+    machinesOff = true;
+    render(<Page team={PLACED} />);
+    await waitFor(() => expect(machineReads).toHaveLength(1));
+    expect(screen.getByTestId("coding-team-placement")).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-team-cloud-budget")).toBeNull();
+  });
+
+  it("draws nothing new and reads nothing more for a team that never asked for a machine", async () => {
+    machinesAnswer = { machines: [{ kind: "ec2" }], budget: BUDGET };
+    render(<Page team={WORKING} />);
+    await screen.findByTestId("coding-team-tasks");
+    expect(screen.queryByTestId("coding-team-placement")).toBeNull();
+    expect(screen.queryByTestId("coding-team-cloud-budget")).toBeNull();
+    expect(machineReads).toEqual([]);
   });
 });

@@ -198,6 +198,8 @@ import {
 } from "./openclaw-migration-status";
 import { installedOpenclawCoreVersion } from "./openclaw-core-generation";
 import { dbMaintenanceRunning, markOpenclawDoctorDue, recordOpenclawDoctorComplete } from "./openclaw-db-maintenance";
+import { isRepairRunning } from "./gateway-repair";
+import { OS_UPDATE_BUSY, osUpdateRunning } from "./os-updates";
 import { redactCredentialShapes } from "./incident-sanitize";
 import {
   closeUpdateLog,
@@ -247,7 +249,7 @@ const OPENCLAW_TARGET_FILE = path.join(PROJECT_DIR, "config", "openclaw-target.t
 // `{target: null, updateAvailable: false}` — "no OpenClaw update available" over a
 // box that has one, the false-success shape — and `reinstallManagedPluginPayload`
 // pinned the channel plugins to `@2026.8.1` on a 2026.9.3 core.
-const OPENCLAW_VERSION_FALLBACK = "2026.12.6";
+const OPENCLAW_VERSION_FALLBACK = "2026.12.22";
 
 /**
  * The state-DB schema each pinned core supports, read from the published
@@ -284,6 +286,7 @@ const OPENCLAW_STATE_SCHEMA_BY_VERSION: Readonly<Record<string, number>> = {
   "2026.11.12": 40,
   "2026.12.2": 41,
   "2026.12.6": 42,
+  "2026.12.22": 42,
 };
 
 /**
@@ -311,6 +314,7 @@ const OPENCLAW_AGENT_SCHEMA_BY_VERSION: Readonly<Record<string, number>> = {
   "2026.11.12": 42,
   "2026.12.2": 43,
   "2026.12.6": 45,
+  "2026.12.22": 48,
 };
 
 /** The state schema `version` supports, or null when this pin is not in the table. */
@@ -6240,7 +6244,7 @@ const runtime = processRuntime[runtimeKey] ??= {
  * as much as during one, so nothing starts a run beside that unit. Truthy, not
  * `!== null`: a fresh process's runtime has no recheck field at all.
  */
-function updateOwned(): boolean {
+export function updateOwned(): boolean {
   return runtime.running || runtime.continuationInFlight !== null || Boolean(runtime.continuationRecheck);
 }
 
@@ -7114,6 +7118,9 @@ async function resumeContinuation(): Promise<boolean> {
 const DB_MAINTENANCE_BUSY =
   "OpenClaw database maintenance is running (the gateway is stopped for it) — update when it has finished";
 
+const REPAIR_BUSY =
+  "OpenClaw is being repaired (ClawKeep, Repair now) — update when it has finished";
+
 /** The start functions' refusal while an update owns the box; callers tell it apart by this text. */
 export const UPDATE_ALREADY_IN_PROGRESS = "Update already in progress";
 
@@ -7128,6 +7135,15 @@ export function startUpdate(
   // update would lift it halfway and start the gateway beside the doctor.
   if (dbMaintenanceRunning()) {
     return { started: false, error: DB_MAINTENANCE_BUSY };
+  }
+  // A repair has the gateway down and doctor on the state the update migrates.
+  // Read in the stretch that takes the claim below (runRepair).
+  if (isRepairRunning()) {
+    return { started: false, error: REPAIR_BUSY };
+  }
+  // Its rebuild restarts services, or the box, under apt.
+  if (osUpdateRunning()) {
+    return { started: false, error: OS_UPDATE_BUSY };
   }
 
   runtime.running = true;
@@ -7207,6 +7223,13 @@ export function startOpenclawUpdate(): { started: boolean; error?: string } {
   }
   if (dbMaintenanceRunning()) {
     return { started: false, error: DB_MAINTENANCE_BUSY };
+  }
+  if (isRepairRunning()) {
+    return { started: false, error: REPAIR_BUSY };
+  }
+  // Its rebuild restarts services, or the box, under apt.
+  if (osUpdateRunning()) {
+    return { started: false, error: OS_UPDATE_BUSY };
   }
   // Every step in this list is OpenClaw's, so there is no filtered version of
   // it worth running — the whole flow is inapplicable. Refuse honestly instead

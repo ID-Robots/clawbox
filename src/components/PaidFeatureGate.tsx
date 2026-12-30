@@ -3,10 +3,11 @@
 import { useState } from "react";
 
 import DeviceCodeCard from "./DeviceCodeCard";
-import FreeTierUpgradeCard from "./FreeTierUpgradeCard";
+import { Button, ButtonLink, InKit, Note, Pad, Section, Status } from "./kit";
 import { useClawaiDeviceLogin } from "@/hooks/useClawaiDeviceLogin";
 import { useT } from "@/lib/i18n";
-import { FREE_PLAN_NOT_ACTIVATED_KEY, FREE_PLAN_NOT_ACTIVATED_TEXT, PORTAL_DASHBOARD_URL } from "@/lib/max-subscription";
+import { useInClawBoxApp } from "@/lib/use-in-clawbox-app";
+import { ACCOUNT_NOT_ACTIVE_KEY, FREE_PLAN_NOT_ACTIVATED_KEY, FREE_PLAN_NOT_ACTIVATED_TEXT, PORTAL_DASHBOARD_URL } from "@/lib/max-subscription";
 import { isPaidPlan, type PaidFeature, type PlanGate } from "@/lib/paid-plan-gate";
 import type { ClawboxLoginState } from "@/lib/use-clawbox-login";
 
@@ -85,6 +86,7 @@ export default function PaidFeatureGate({
   login: ClawboxLoginState;
 }) {
   const { t } = useT();
+  const inApp = useInClawBoxApp();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /**
@@ -126,106 +128,68 @@ export default function PaidFeatureGate({
 
   if (face === "loading") {
     return (
-      <div
-        role="status"
-        aria-live="polite"
-        aria-label={t("paidGate.loading")}
-        data-testid="paid-gate"
-        data-face="loading"
-        className="max-w-xl flex items-center justify-center py-10 text-[var(--text-muted)]"
-      >
-        <span
-          className="material-symbols-rounded motion-safe:animate-spin"
-          style={{ fontSize: 24 }}
-          aria-hidden="true"
-        >
-          progress_activity
-        </span>
+      <div role="status" aria-live="polite" aria-label={t("paidGate.loading")} data-testid="paid-gate" data-face="loading">
+        <Status tone="busy">{t("paidGate.loading")}</Status>
       </div>
     );
   }
 
   if (face === "upgrade") {
     return (
-      <div data-testid="paid-gate" data-face="upgrade">
-        <FreeTierUpgradeCard featureName={name} description={t(FEATURE_KEYS[feature].description)} />
+      <div data-testid="paid-gate" data-face="upgrade" className="k-gate">
+        <Section>
+          <Pad>
+            <div className="k-form">
+              <p className="k-say">{t("upgradeCard.needsPaidPlan", { feature: name })}</p>
+              <p>{t(FEATURE_KEYS[feature].description)}</p>
+              {!inApp && <ButtonLink kind="main" icon="open_in_new" href={PORTAL_DASHBOARD_URL}>{t("upgradeCard.subscribeButton")}</ButtonLink>}
+              {!inApp && <p className="k-small">{t("upgradeCard.trialBannerHeadline")}. {t("upgradeCard.trialBannerSubtitle")}. <a href={PORTAL_DASHBOARD_URL} target="_blank" rel="noreferrer">{t("upgradeCard.startFreeTrial")}</a></p>}
+            </div>
+          </Pad>
+        </Section>
       </div>
     );
   }
 
   return (
-    <div data-testid="paid-gate" data-face="connect" className="max-w-xl">
-      <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-6 flex flex-col items-center text-center gap-4">
-        <img
-          src="/clawbox-crab.png"
-          alt=""
-          width={48}
-          height={48}
-          className="select-none pointer-events-none drop-shadow-[0_0_12px_rgba(249,115,22,0.5)]"
-        />
-        <div>
-          <h3 className="text-base font-semibold text-[var(--text-primary)] mb-1">
-            {t("paidGate.signInTitle")}
-          </h3>
-          {/* The one line the brief asks for: WHICH plan, and for WHAT. */}
-          <p className="text-sm text-[var(--text-muted)] leading-relaxed">
-            {t("paidGate.signInBody", { feature: name })}
-          </p>
-          {/* What the link does NOT do, said before the owner commits to it. */}
-          <p className="mt-2 text-xs text-[var(--text-muted)] leading-relaxed" data-testid="paid-gate-keeps-model">
-            {t("paidGate.signInKeepsModel")}
-          </p>
-        </div>
+    <div data-testid="paid-gate" data-face="connect" className="k-gate">
+      <Section>
+        <Pad>
+          <div className="k-form">
+            <p className="k-say">{t("paidGate.signInTitle")}</p>
+            {/* The one line the brief asks for: WHICH plan, and for WHAT. */}
+            <p>{t("paidGate.signInBody", { feature: name })}</p>
+            {/* What the link does NOT do, said before the owner commits to it. */}
+            <p className="k-small" data-testid="paid-gate-keeps-model">{t("paidGate.signInKeepsModel")}</p>
 
-        {connected ? (
-          <p
-            role="status"
-            aria-live="polite"
-            data-testid="paid-gate-connected"
-            className="text-xs text-[var(--text-muted)]"
-          >
-            {t("paidGate.loading")}
-          </p>
-        ) : clawaiLogin.deviceCode && clawaiLogin.verificationUrl ? (
-          <div className="w-full">
-            <DeviceCodeCard
-              code={clawaiLogin.deviceCode}
-              verificationUrl={clawaiLogin.verificationUrl}
-              polling={clawaiLogin.polling}
-              onNewCode={() => void clawaiLogin.start()}
-              testId="paid-gate-device"
-              actions={
-                <button
-                  type="button"
-                  // stop() BEFORE reset(): reset only clears the code on
-                  // screen, so cancel alone left the poll timer running and a
-                  // handoff the owner had walked away from could still land.
-                  onClick={() => { clawaiLogin.stop(); clawaiLogin.reset(); }}
-                  data-testid="paid-gate-connect-cancel"
-                  className="bg-transparent border-none text-[var(--text-muted)] hover:text-white text-xs underline cursor-pointer p-0"
-                >
-                  {t("paidGate.signInCancel")}
-                </button>
-              }
-            />
+            {connected ? (
+              <p role="status" aria-live="polite" data-testid="paid-gate-connected"><Status tone="busy">{t("paidGate.loading")}</Status></p>
+            ) : clawaiLogin.deviceCode && clawaiLogin.verificationUrl ? (
+              <InKit value={true}>
+                <DeviceCodeCard
+                  code={clawaiLogin.deviceCode}
+                  verificationUrl={clawaiLogin.verificationUrl}
+                  polling={clawaiLogin.polling}
+                  onNewCode={() => void clawaiLogin.start()}
+                  testId="paid-gate-device"
+                  actions={
+                    // stop() BEFORE reset(): reset only clears the code on
+                    // screen, so cancel alone left the poll timer running and a
+                    // handoff the owner had walked away from could still land.
+                    <Button kind="quiet" onClick={() => { clawaiLogin.stop(); clawaiLogin.reset(); }} testId="paid-gate-connect-cancel">{t("paidGate.signInCancel")}</Button>
+                  }
+                />
+              </InKit>
+            ) : (
+              <Button kind="main" icon="key" busy={busy} disabled={busy} onClick={() => void clawaiLogin.start()} testId="paid-gate-connect-start">{busy ? t("paidGate.signInStarting") : t("paidGate.signInButton")}</Button>
+            )}
+
+            {error && (
+              <Note tone="bad" testId="paid-gate-connect-error"><p>{error === FREE_PLAN_NOT_ACTIVATED_TEXT ? inApp ? t(ACCOUNT_NOT_ACTIVE_KEY) : <>{t(FREE_PLAN_NOT_ACTIVATED_KEY)} <a href={PORTAL_DASHBOARD_URL} target="_blank" rel="noopener noreferrer">{PORTAL_DASHBOARD_URL}</a></> : error}</p></Note>
+            )}
           </div>
-        ) : (
-          <button
-            type="button"
-            onClick={() => void clawaiLogin.start()}
-            disabled={busy}
-            data-testid="paid-gate-connect-start"
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl btn-gradient text-sm font-medium text-white cursor-pointer disabled:opacity-60 disabled:cursor-default"
-          >
-            <span className="material-symbols-rounded" style={{ fontSize: 18 }} aria-hidden="true">key</span>
-            {busy ? t("paidGate.signInStarting") : t("paidGate.signInButton")}
-          </button>
-        )}
-
-        {error && (
-          <p role="alert" className="text-xs text-red-300" data-testid="paid-gate-connect-error">{error === FREE_PLAN_NOT_ACTIVATED_TEXT ? <>{t(FREE_PLAN_NOT_ACTIVATED_KEY)} <a href={PORTAL_DASHBOARD_URL} target="_blank" rel="noopener noreferrer" className="underline">{PORTAL_DASHBOARD_URL}</a></> : error}</p>
-        )}
-      </div>
+        </Pad>
+      </Section>
     </div>
   );
 }
@@ -239,24 +203,13 @@ export default function PaidFeatureGate({
  * server's reading is the one the button will be judged by. Nothing at all is
  * drawn when the gate is satisfied, or when the server is older than it.
  */
-export function PaidPlanNotice({ gate }: { gate?: PlanGate | null }) {
+export function PaidPlanNotice({ gate, pad }: { gate?: PlanGate | null; /** It stands on a plate, between rows. */ pad?: boolean }) {
   const { t } = useT();
+  const inApp = useInClawBoxApp();
   if (!gate || !gate.required || gate.satisfied) return null;
   return (
-    <p
-      data-testid="paid-plan-notice"
-      className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-amber-300/90"
-    >
-      <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">workspace_premium</span>
-      {t("paidGate.requiresPlan")}
-      <a
-        href={PORTAL_DASHBOARD_URL}
-        target="_blank"
-        rel="noreferrer"
-        className="underline text-amber-200 hover:text-amber-100"
-      >
-        {t("paidGate.upgradeLink")}
-      </a>
-    </p>
+    <div data-testid="paid-plan-notice" className={pad ? "k-pad k-small" : "k-small"}>
+      {t("paidGate.requiresPlan")}.{!inApp && <> <a href={PORTAL_DASHBOARD_URL} target="_blank" rel="noreferrer">{t("paidGate.upgradeLink")}</a></>}
+    </div>
   );
 }

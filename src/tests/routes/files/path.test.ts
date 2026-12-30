@@ -68,6 +68,20 @@ describe("GET /setup-api/files/[...path]", () => {
     expect(new TextDecoder().decode(body)).toBe("hello world");
   });
 
+  it.each([
+    ["app.apk", "application/vnd.android.package-archive"],
+    ["archive.zip", "application/zip"],
+  ])("sends %s as an attachment of its own type", async (name, type) => {
+    fs.writeFileSync(path.join(TEST_ROOT, name), "PK");
+
+    const res = await filesPathGet(createRequest(`/setup-api/files/${name}`), createParams([name]));
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe(type);
+    expect(res.headers.get("Content-Disposition")).toMatch(/^attachment/);
+    expect(res.headers.get("Content-Disposition")).toContain(name);
+  });
+
   it("downloads nested file", async () => {
     fs.mkdirSync(path.join(TEST_ROOT, "subdir"));
     fs.writeFileSync(path.join(TEST_ROOT, "subdir", "nested.txt"), "nested content");

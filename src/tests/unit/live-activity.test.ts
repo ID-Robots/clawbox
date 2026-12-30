@@ -38,7 +38,7 @@ import {
   type TeamLike,
 } from "@/lib/live-activity";
 import { readLiveActivity } from "@/lib/live-activity-server";
-import { beginLiveTurn, liveTurnActivity, liveTurnKeys, resetLiveTurns, stopLiveTurns } from "@/lib/harness/hermes-live-turn";
+import { beginLiveTurn, liveTurnActivity, liveTurnKeys, resetLiveTurns, stoppedTurnKeys, stopLiveTurns } from "@/lib/harness/hermes-live-turn";
 
 const OWNER = { username: "owner", isOwner: true };
 const NOW = 1_800_000_000_000;
@@ -160,9 +160,9 @@ describe("Hermes: the desktop chat's live turns", () => {
   it("rows the owner's turns as `main` with the chat's own Stop, and a member's without one", () => {
     const rows = hermesTurnRows(
       [
-        { sessionKey: "desktop", startedAt: NOW - 3_000, activity: { event: "tool", data: { kind: "tool", phase: "start", id: "t1", name: "web_search" } } },
-        { sessionKey: "desktop-0123456789ab", startedAt: NOW - 4_000, activity: { event: "status", data: { text: "Thinking it over" } } },
-        { sessionKey: "desktop-user-ivan", startedAt: NOW - 1_000, activity: { event: "status", data: { text: "Reading mail" } } },
+        { sessionKey: "desktop", turnId: "t-1", startedAt: NOW - 3_000, activity: { event: "tool", data: { kind: "tool", phase: "start", id: "t1", name: "web_search" } } },
+        { sessionKey: "desktop-0123456789ab", turnId: "t-2", startedAt: NOW - 4_000, activity: { event: "status", data: { text: "Thinking it over" } } },
+        { sessionKey: "desktop-user-ivan", turnId: "t-3", startedAt: NOW - 1_000, activity: { event: "status", data: { text: "Reading mail" } } },
       ],
       { viewer: OWNER },
     );
@@ -175,14 +175,14 @@ describe("Hermes: the desktop chat's live turns", () => {
       state: "running",
       step: "web_search",
       startedAt: NOW - 3_000,
-      stop: { kind: "hermes", sessionKey: "desktop" },
+      stop: { kind: "hermes", sessionKey: "desktop", turnId: "t-1" },
     });
-    expect(rows[1]).toMatchObject({ step: "Thinking it over", stop: { kind: "hermes", sessionKey: "desktop-0123456789ab" } });
+    expect(rows[1]).toMatchObject({ step: "Thinking it over", stop: { kind: "hermes", sessionKey: "desktop-0123456789ab", turnId: "t-2" } });
     expect(rows[2]).toMatchObject({ agent: "main", step: null, stop: null });
   });
 
   it("names a member of staff's own profile as the agent on an organisation box", () => {
-    const [row] = hermesTurnRows([{ sessionKey: "desktop-user-ivan", startedAt: NOW }], { viewer: OWNER, orgMode: true });
+    const [row] = hermesTurnRows([{ sessionKey: "desktop-user-ivan", turnId: "t-1", startedAt: NOW }], { viewer: OWNER, orgMode: true });
     expect(row.agent).toBe("clawbox-staff-ivan");
     expect(row.stop).toBeNull();
   });
@@ -200,7 +200,10 @@ describe("Hermes: the desktop chat's live turns", () => {
       turn.emit("delta", { text: "lo" });
       expect(liveTurnActivity("desktop")).toEqual({ event: "tool", data: { kind: "tool", phase: "start", id: "t1", name: "read_file" } });
       expect(turn.signal.aborted).toBe(false);
-      expect(liveTurnKeys()).toEqual([{ sessionKey: "desktop", startedAt: NOW }]);
+      expect(liveTurnKeys()).toEqual([{ sessionKey: "desktop", startedAt: NOW, turnId: turn.id }]);
+      // A newer turn under the same key is the one the row shows and stops.
+      const next = beginLiveTurn("desktop", { now: NOW + 1 });
+      expect(liveTurnKeys()).toEqual([{ sessionKey: "desktop", startedAt: NOW + 1, turnId: next.id }]);
       await stopLiveTurns("desktop", { waitMs: 1 });
       expect(liveTurnActivity("desktop")).toBeNull();
       expect(liveTurnActivity("desktop-nobody")).toBeNull();
@@ -254,6 +257,15 @@ describe("coding runs and teams", () => {
     // With no member running, the task in progress is the step.
     const [alone] = codingRows([], [team({ tasks: [{ task_id: "t1", task_description: "Build the page", status: "in_progress" }] as TeamLike["tasks"] })], "openclaw");
     expect(alone).toMatchObject({ agent: null, step: "Build the page" });
+  });
+
+  it("calls each by its own title, and by readable words of the brief where it has none (TASK-4089)", () => {
+    const rows = codingRows([run({ title: "Login remembers you" }), run({ id: "run-b", task: "TASK-12: fix the login page" })], [team({ title: "People can order online" })], "openclaw");
+    expect(rows.map((r) => r.title)).toEqual(["Login remembers you", "fix the login page", "People can order online"]);
+    // A check the box started goes by the run it is about, not by the box's instructions.
+    expect(codingRows([run({ status: "completed", title: "Login remembers you" }), run({ id: "run-c", task: "Check the work of another run.", acceptanceOf: run().id })], [], "openclaw").map((r) => r.title)).toEqual(["Login remembers you"]);
+    // Nothing left to read: the app's own word for its kind, not the card and the repository.
+    expect(codingRows([run({ task: "TASK-12, repo acme/shop, base origin/main" })], [], "openclaw")[0].title).toBeNull();
   });
 
   it("answers no rows when neither list could be read", () => {
@@ -340,9 +352,9 @@ describe("stop dispatch per kind", () => {
       url: "/setup-api/activity",
       body: { sessionKey: "agent:main:subagent:5f0c" },
     });
-    expect(stopRequestFor(row("chat", { kind: "hermes", sessionKey: "desktop-0123456789ab" }))).toEqual({
+    expect(stopRequestFor(row("chat", { kind: "hermes", sessionKey: "desktop-0123456789ab", turnId: "t-2" }))).toEqual({
       method: "DELETE",
-      url: "/setup-api/hermes/chat?sessionKey=desktop-0123456789ab",
+      url: "/setup-api/hermes/chat?sessionKey=desktop-0123456789ab&turnId=t-2&only=1",
       body: null,
     });
     expect(stopRequestFor(row("coding", { kind: "run", runId: "run-aaaa1111" }))).toEqual({
@@ -448,5 +460,21 @@ describe("the server reader, per runtime", () => {
     const activity = await readLiveActivity(OWNER, { timeoutMs: 20 });
     expect(activity.sources).toEqual({ gateway: "unavailable", coding: "ok", teams: "unavailable", tasks: "unavailable", automations: "unavailable" });
     expect(activity.rows.map((r) => r.id)).toEqual(["run:run-aaaa1111"]);
+  });
+});
+
+// TASK-4062: the desktop's tools have to know a stopped turn from one that never was.
+describe("a Hermes turn that was stopped", () => {
+  it("is no longer running and is still known, while one that ended by itself is neither", async () => {
+    resetLiveTurns();
+    const [stopped, done] = ["clawbox-stopped-turn", "clawbox-done-turn"];
+    const one = beginLiveTurn(stopped);
+    beginLiveTurn(done).end();
+    const stopping = stopLiveTurns(stopped);
+    expect(liveTurnKeys().map((turn) => turn.sessionKey)).not.toContain(stopped);
+    expect(stoppedTurnKeys()).toEqual([stopped]);
+    one.end();
+    await stopping;
+    expect(stoppedTurnKeys()).toEqual([stopped]);
   });
 });

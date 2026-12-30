@@ -93,7 +93,9 @@ vi.mock("@/lib/openclaw-config", () => ({
 // Tool Search follows the on-device primary only on a 2026.10+ core
 // (src/lib/local-tool-search.ts). An unknown core — every case here but the
 // ones that say otherwise — writes nothing, which is how they ran before.
-const coreAtLeastMock = vi.fn(async () => false);
+const coreAtLeastMock = vi.fn<(...args: number[]) => Promise<boolean>>(async () => false);
+/** A core that still has `agents.defaults.compaction.model` (retired in 2026.12.9). */
+const coreBeforeCompactionRetired = async (_year: number, month: number, patch = 0) => !(month === 12 && patch >= 9);
 vi.mock("@/lib/openclaw-core-generation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/openclaw-core-generation")>()),
   installedOpenclawCoreAtLeast: (...args: unknown[]) => coreAtLeastMock(...(args as [])),
@@ -617,6 +619,86 @@ describe("/setup-api/chat/model", () => {
     expect(body.activeLabel).toBe("Gemma 4 Local");
   });
 
+  // The core tries the fallback list minus the primary, so a list that is empty
+  // or names only the model picked ends a rate-limited turn on `next=none`.
+  describe("a pick that would leave the core nothing to fall back to", () => {
+    const LOCAL = { local_ai_configured: true, local_ai_provider: "llamacpp", local_ai_model: "llamacpp/gemma4-e2b-it-q4_0" };
+    beforeEach(() => {
+      vi.mocked(getAll).mockResolvedValue({ ai_model_provider: "clawai" });
+    });
+
+    const boxWith = (primary: string, fallbacks: string[], extraProfiles: Record<string, unknown> = {}) => {
+      const config = {
+        auth: {
+          profiles: {
+            "deepseek:default": { provider: "deepseek", mode: "api_key" },
+            "anthropic:default": { provider: "anthropic", mode: "api_key" },
+            ...extraProfiles,
+          },
+        },
+        models: { mode: "merge", providers: { anthropic: { models: [{ id: "claude-opus-4-8", name: "Opus" }] } } },
+        agents: { defaults: { model: { primary, fallbacks } } },
+      } as never;
+      vi.mocked(readConfig).mockResolvedValue(config);
+      vi.mocked(readConfigStrict).mockResolvedValue(config);
+    };
+    const pick = async (model: string) => {
+      const response = await POST(new Request("http://localhost/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model }),
+      }));
+      expect(response.status).toBe(200);
+      return vi.mocked(runOpenclawConfigSetBatch).mock.calls.flatMap(([ops]) => ops)
+        .filter(([path]) => path === "agents.defaults.model.fallbacks")
+        .map(([, value]) => JSON.parse(value));
+    };
+
+    it("backs ClawBox AI up with the connected provider the chat is leaving", async () => {
+      boxWith("anthropic/claude-opus-4-8", ["deepseek/deepseek-v4-flash"]);
+      expect(await pick("deepseek/deepseek-v4-flash")).toEqual([["deepseek/deepseek-v4-flash", "anthropic/claude-opus-4-8"]]);
+    });
+
+    it("fills an empty list too", async () => {
+      boxWith("deepseek/deepseek-v4-flash", []);
+      expect(await pick("anthropic/claude-opus-4-8")).toEqual([["anthropic/claude-opus-4-8", "deepseek/deepseek-v4-flash"]]);
+    });
+
+    it("names every connected provider, ClawBox AI before the others, so one dead key is not the end of the chain", async () => {
+      boxWith("xai/grok-4.7", [], { "xai:default": { provider: "xai", mode: "api_key" } });
+      expect(await pick("anthropic/claude-opus-4-8")).toEqual([["anthropic/claude-opus-4-8", "deepseek/deepseek-v4-flash", "xai/grok-4.7"]]);
+    });
+
+    it("names the box's own model alone when Local AI is on, and nothing once that model is picked", async () => {
+      vi.mocked(getAll).mockResolvedValue(LOCAL);
+      boxWith("deepseek/deepseek-v4-flash", []);
+      expect(await pick("anthropic/claude-opus-4-8")).toEqual([[LOCAL.local_ai_model]]);
+
+      vi.mocked(runOpenclawConfigSetBatch).mockClear();
+      boxWith("anthropic/claude-opus-4-8", [LOCAL.local_ai_model]);
+      expect(await pick(LOCAL.local_ai_model)).toEqual([]);
+    });
+
+    it("does not name a local model the owner turned off", async () => {
+      vi.mocked(getAll).mockResolvedValue({ ...LOCAL, local_ai_configured: false });
+      boxWith("deepseek/deepseek-v4-flash", []);
+      expect(await pick("anthropic/claude-opus-4-8")).toEqual([["anthropic/claude-opus-4-8", "deepseek/deepseek-v4-flash"]]);
+    });
+
+    it("keeps the pick when the core refuses the backup", async () => {
+      boxWith("anthropic/claude-opus-4-8", []);
+      vi.mocked(runOpenclawConfigSetBatch).mockImplementation(async (ops) => {
+        if (ops.some(([path]) => path === "agents.defaults.model.fallbacks")) throw new Error("Unknown model");
+      });
+      expect(await pick("deepseek/deepseek-v4-flash")).toEqual([["deepseek/deepseek-v4-flash", "anthropic/claude-opus-4-8"]]);
+    });
+
+    it("leaves a list that names another model alone", async () => {
+      boxWith("deepseek/deepseek-v4-flash", ["llamacpp/gemma4-e2b-it-q4_0"]);
+      expect(await pick("anthropic/claude-opus-4-8")).toEqual([]);
+    });
+  });
+
   it("never restarts the gateway for a plugin flip — the core hot-applies plugins.entries", async () => {
     vi.mocked(setProviderPlugins).mockResolvedValueOnce("anthropic" as never);
 
@@ -758,7 +840,7 @@ describe("/setup-api/chat/model", () => {
     }));
 
     beforeEach(() => {
-      coreAtLeastMock.mockReset().mockResolvedValue(true);
+      coreAtLeastMock.mockReset().mockImplementation(coreBeforeCompactionRetired);
       vi.mocked(runOpenclawConfigUnset).mockReset().mockResolvedValue(undefined);
       vi.mocked(configGet).mockReset().mockResolvedValue(undefined);
       vi.mocked(configSet).mockReset().mockResolvedValue(undefined);
@@ -776,6 +858,19 @@ describe("/setup-api/chat/model", () => {
       expect(batch).toContainEqual([COMPACTION, "deepseek/deepseek-v4-flash"]);
       expect(configSet).toHaveBeenCalledWith("local_compaction_model", "deepseek/deepseek-v4-flash");
       expect(runOpenclawConfigUnset).not.toHaveBeenCalledWith(COMPACTION);
+    });
+
+    it("moves the chat onto the box without the key on a core that retired it", async () => {
+      coreAtLeastMock.mockResolvedValue(true);
+      const calls: string[][][] = [];
+      vi.mocked(runOpenclawConfigSetBatch).mockImplementation(async (ops) => { calls.push(ops as string[][]); });
+
+      const response = await pick("llamacpp/gemma4-e2b-it-q4_0");
+
+      expect(response.status).toBe(200);
+      expect(calls.flat()).toContainEqual(["agents.defaults.model.primary", "llamacpp/gemma4-e2b-it-q4_0"]);
+      expect(calls.flat().some((op) => op[0] === COMPACTION)).toBe(false);
+      expect(configSet).not.toHaveBeenCalledWith("local_compaction_model", expect.anything());
     });
 
     it("leaves an owner's own compaction model alone", async () => {
@@ -819,7 +914,7 @@ describe("/setup-api/chat/model", () => {
       .some(([ops]) => (ops as string[][]).some((op) => op[0] === "agents.defaults.model.primary"));
 
     beforeEach(() => {
-      coreAtLeastMock.mockReset().mockResolvedValue(true);
+      coreAtLeastMock.mockReset().mockImplementation(coreBeforeCompactionRetired);
       vi.mocked(runOpenclawConfigUnset).mockReset().mockResolvedValue(undefined);
       vi.mocked(configGet).mockReset().mockResolvedValue(undefined);
       vi.mocked(configSet).mockReset().mockResolvedValue(undefined);

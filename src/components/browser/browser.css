@@ -1,0 +1,35 @@
+/* The browser (TASK-3907): one bar over the box's screen, and a card on it when a picture cannot say what is the matter. Only --k-* colours. */
+.br { background: var(--k-ground), var(--k-solid); display: flex; flex-direction: column; height: 100%; min-height: 0; container: br / inline-size; }
+.br-top { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 9px 12px 9px 18px; border-bottom: 1px solid var(--k-line); }
+.br-how { display: grid; gap: 1px; min-width: 0; font-size: 14px; }
+.br-how > p { color: var(--k-ink-3); font-size: 12.5px; text-wrap: pretty; }
+.br-do { display: flex; flex-wrap: wrap; gap: 7px; margin-inline-start: auto; }
+.br-tabs { flex: none; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 6px 12px; border-bottom: 1px solid var(--k-line); }
+.br-tabs > .k-select { flex: none; width: auto; max-width: min(260px, 45%); min-height: 32px; padding-block: 4px; }
+.br-tabs > div { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 3px; }
+.k .br-tab { flex: none; display: inline-flex; align-items: center; gap: 6px; max-width: 200px; min-height: 30px; padding: 4px 10px; border: 0; border-radius: var(--k-r-in); background: none; color: var(--k-ink-2); font-size: 13px; cursor: pointer; }
+.k .br-tab:hover { background: var(--k-over); }
+.k .br-tab[aria-current] { background: var(--k-key); box-shadow: var(--k-key-edge); color: var(--k-ink); }
+.br-tab > .k-i { flex: none; font-size: 16px; }
+.br-tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.br-said { flex: none; padding: 12px 12px 0; }
+.br-screen { position: relative; flex: 1; min-height: 0; background: var(--k-picture); }
+.br-starting { position: absolute; z-index: 20; inset-block-start: 12px; inset-inline-start: 12px; display: flex; align-items: center; gap: 8px; padding: 7px 13px 7px 10px; border-radius: var(--k-r); background: var(--k-pop); box-shadow: var(--k-pop-shadow); font-size: 13px; }
+.br-starting > .k-i { font-size: 17px; }
+.br-card { position: absolute; inset: 0; z-index: 15; display: grid; place-items: center; overflow-y: auto; padding: 20px; background: color-mix(in srgb, var(--k-picture) 82%, transparent); }
+.br-card > .k-plate { width: min(460px, 100%); background: var(--k-pop); box-shadow: var(--k-pop-shadow); }
+@container br (max-width: 760px) { .br-word { display: none; } .br-do .k-btn:has(.br-word) { width: 34px; padding: 0; justify-content: center; } }
+@container br (max-width: 560px) { .br-do { margin-inline-start: 0; } .br-how { flex: 1 1 100%; } }
+.br-path { display: block; overflow-wrap: anywhere; font-family: ui-monospace, "SFMono-Regular", "DejaVu Sans Mono", monospace; font-size: 12px; color: var(--k-ink-3); }
+.br-tags { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-inline-start: 8px; vertical-align: middle; }
+.br-own { align-items: flex-start; padding: 0 18px 14px 50px; }
+.br-last { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.br-settings > * + *, .br-pickers > * + * { margin-top: 22px; }
+.br-settings > .k-note, .br-pickers > :is(.k-note, .k-help) { margin-top: 10px; }
+.br-line { padding: 10px 18px; color: var(--k-ink-2); font-size: 13px; line-height: 1.5; text-wrap: pretty; }
+.br-line[data-tone="warn"], .br-why { color: var(--k-warn); }
+.br-why, .br-more { display: block; margin-top: 4px; overflow-wrap: anywhere; }
+.br-steps { margin: 4px 0 8px; padding-inline-start: 18px; list-style: decimal; }
+.br-steps > li + li { margin-top: 3px; }
+.br-answer:empty { display: none; }
+.br-answer { padding: 0 14px 14px; }

@@ -247,8 +247,10 @@ describe("the app's Now section while something starts", () => {
     expect(row).toHaveTextContent("Starting…");
     expect(row).toHaveTextContent("Build an invoice reader app");
     expect(screen.getByTestId("coding-agent-live-start-step-run-abc12345")).toHaveTextContent("Preparing its own copy of the project");
-    expect(screen.getByTestId("coding-agent-live-start-step-run-abc12345-id")).toHaveTextContent("run-abc12345");
-    expect(screen.getByTestId("coding-agent-live-start-step-run-abc12345")).toHaveTextContent("3s");
+    // The id is kept for whoever asks for it, and is no word for an owner to read.
+    expect(screen.getByTestId("coding-agent-live-start-step-run-abc12345")).toHaveAttribute("data-id", "run-abc12345");
+    expect(row).not.toHaveTextContent("run-abc12345");
+    expect(screen.getByTestId("coding-agent-live-start-step-run-abc12345")).toHaveTextContent("3 sec");
     expect(screen.getByTestId("coding-agent-live-start-run-refused1")).toHaveTextContent("Could not start");
     expect(screen.getByTestId("coding-agent-live-start-error-run-refused1")).toHaveTextContent("The coding agent is switched off.");
     expect(screen.getByTestId("coding-agent-live-team-step-team-k3x9q2ab")).toHaveTextContent("The planner is reading the project and splitting the goal");

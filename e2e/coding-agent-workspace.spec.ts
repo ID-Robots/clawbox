@@ -2,10 +2,9 @@ import { expect, test } from "./helpers/coverage";
 import { installClawboxMocks } from "./helpers/clawbox";
 
 // The Coding Agent app's project page and run page, on a real desktop against
-// a mocked device: a project's files and changes beside its runs (the Claude
-// Code web layout), the one header row every page carries, the
-// browser preview folded above a live run's terminal, the timeline, and
-// the window with both. The routes the workspace reads are answered here
+// a mocked device: one conversation with its message box, the overview beside
+// it, the project's files and changes in its Context, and a live run opened in
+// the same pane with its timeline, terminal and browser. The routes the workspace reads are answered here
 // rather than in the shared helper, because this is the only spec that walks
 // them and the helper's device has no projects on purpose.
 
@@ -99,29 +98,47 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test("a project's page carries its activity, its files read-only and its changes, and a run's page its header, browser preview and live view", async ({ page }) => {
+test("a project's page carries its conversation and overview, its files read-only and its changes, and a run opens beside the conversation with its live view", async ({ page }) => {
   saves.length = 0;
+  const told: unknown[] = [];
+  await page.route("**/setup-api/coding-agent/message", (route) => { told.push(route.request().postDataJSON()); return route.fulfill({ json: { delivery: "after_tool_call" } }); });
   await page.goto("/");
   await expect(page.getByTestId("desktop-root")).toBeVisible();
   await page.getByTestId("shelf-app-coding").click();
   const win = page.getByTestId("chrome-window-coding");
   await expect(win).toBeVisible();
 
-  // Home: a lean row, no folder path on it.
+  // The app opens on what is running now, the projects one tab away: a lean row, no folder path on it.
+  await expect(win.getByTestId("coding-tab-now")).toHaveAttribute("aria-selected", "true");
+  await win.getByTestId("coding-tab-projects").click();
   const row = win.getByTestId("coding-agent-project-site");
   await expect(row).toContainText("My Site");
   await expect(row).not.toContainText(PROJECT.directory);
   await row.click();
 
-  // The project page: the git line, then the workspace.
-  await expect(win.getByTestId("coding-agent-project-page")).toBeVisible();
-  await expect(win.getByTestId("coding-agent-header")).toContainText("My Site");
+  // The project page: the conversation, and the overview beside it with the run at work.
+  const project = win.getByTestId("coding-agent-project-page");
+  await expect(project).toBeVisible();
+  await expect(project.getByRole("heading", { name: "My Site" })).toBeVisible();
+  await expect(win.getByTestId("coding-talk")).toBeVisible();
+  await expect(win.getByTestId("coding-pane-overview")).toHaveAttribute("aria-selected", "true");
+  await expect(win.getByTestId("coding-agent-live-run-run-e2e00001")).toBeVisible();
+  // Its one message box says what Send does before it is pressed; a word to the
+  // run at work goes to that run, and a half-written one stays.
+  const box = win.getByTestId("coding-write-text");
+  await box.fill("Use the darker orange");
+  await expect(win.getByTestId("coding-write-says")).toContainText("Send starts one agent");
+  await win.getByTestId("coding-write-way").selectOption("tell:run-e2e00001");
+  await box.press("Enter");
+  await expect.poll(() => told).toEqual([{ runId: "run-e2e00001", text: "Use the darker orange" }]);
+  await expect(box).toHaveValue("");
+  await box.fill("And the footer");
+
+  // The files and the changes are a page of the Context, with where the work is kept.
+  await win.getByTestId("coding-pane-context").click();
+  await win.getByTestId("coding-project-context-files").click();
   await expect(win.getByTestId("coding-agent-git-info")).toContainText("main");
-  // The page opens on its Activity (teams and runs, one list); the files
-  // and the changes are one tab away, and nothing on the page is an input.
-  await expect(win.getByTestId("coding-agent-workspace-runs")).toHaveAttribute("aria-selected", "true");
-  await expect(win.getByTestId("coding-agent-project-page").locator("input, textarea, select")).toHaveCount(0);
-  await win.getByTestId("coding-agent-workspace-files").click();
+  await expect(win.getByTestId("coding-agent-workspace-files")).toHaveAttribute("aria-selected", "true");
   // The folder is text in the Files header — no copy button, no input.
   await expect(win.getByTestId("coding-agent-project-path")).toContainText(PROJECT.directory);
   const tree = win.getByTestId("coding-agent-file-tree");
@@ -153,12 +170,15 @@ test("a project's page carries its activity, its files read-only and its changes
   await expect(diff).toContainText("+<h1>Hi</h1>");
   await expect(diff.locator("[data-diff-line=del]")).toHaveText("-<h1>Hello</h1>");
 
-  // The run, from the project's own list — the Activity tab.
-  await win.getByTestId("coding-agent-workspace-runs").click();
-  await win.getByTestId("coding-agent-details-run-e2e00001").click();
+  // The run, from the overview, opens in the same pane: the conversation stays beside it.
+  await win.getByTestId("coding-pane-back").click();
+  await win.getByTestId("coding-pane-overview").click();
+  await win.getByTestId("coding-agent-live-open-run-run-e2e00001").click();
   const runPage = win.getByTestId("coding-agent-run-page");
   await expect(runPage).toBeVisible();
   await expect(win.getByTestId("coding-agent-crumb-project")).toHaveText("My Site");
+  await expect(box).toBeVisible();
+  await expect(box).toHaveValue("And the footer");
   // The live card: the timeline first, the terminal and the browser one tab away.
   const liveCard = win.getByTestId("coding-agent-live-card");
   await expect(liveCard).toHaveAttribute("data-tab", "timeline");
@@ -169,10 +189,17 @@ test("a project's page carries its activity, its files read-only and its changes
   await expect(win.getByTestId("coding-agent-browser-preview")).toBeVisible();
   await expect(win.getByTestId("coding-agent-open-vnc")).toBeVisible();
 
-  // The header names the project; its arrow leads to the project, and the
-  // project page's arrow home.
-  await win.getByTestId("coding-agent-run-back").click();
-  await expect(win.getByTestId("coding-agent-project-page")).toBeVisible();
-  await win.getByTestId("coding-agent-project-back").click();
+  // The way back leads to the overview, and from the project to the projects.
+  await win.getByTestId("coding-pane-back").click();
+  await expect(runPage).toHaveCount(0);
+  await expect(win.getByTestId("coding-overview")).toBeVisible();
+
+  // A conversation longer than the window scrolls by itself: nothing in it stretches the frame around it.
+  for (let i = 0; i < 8; i++) { await box.fill("What works now?"); await win.getByTestId("coding-write-send").click(); }
+  const log = win.getByTestId("coding-talk-log");
+  await expect.poll(() => log.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(200);
+  expect(await win.locator(".k-frame").evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+
+  await win.getByTestId("coding-agent-panel-back").click();
   await expect(win.getByTestId("coding-agent-project-site")).toBeVisible();
 });

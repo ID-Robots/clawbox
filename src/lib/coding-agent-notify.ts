@@ -25,7 +25,8 @@
  *
  * WHAT THE MESSAGE SAYS, AND WHAT IT DELIBERATELY DOES NOT
  *
- * The text is a fixed template: status, run id, a few counts. It never
+ * The text is a fixed template: status, run id, a few counts, and the run's
+ * short title in quotes beside its id where it has one (TASK-4089). It never
  * contains the task or the summary. Both were written by a model working from
  * text the assistant read, and email-notify.ts's rule applies unchanged — a
  * notice is ClawBox speaking to the owner, not a channel for anyone else. The
@@ -41,6 +42,7 @@
 
 import { pushPendingAction } from "@/lib/pending-actions";
 import { get as configGet } from "@/lib/config-store";
+import { namedId } from "@/lib/task-title";
 import { kvGet, kvUpdateStrict } from "@/lib/kv-store";
 import { PREFERENCE_KEY_PREFIX } from "@/lib/preference-schema";
 import { getActiveHarness, type Harness } from "@/lib/harness";
@@ -49,9 +51,14 @@ import { DESKTOP_TRANSCRIPT_KEY } from "@/lib/harness/transcript-key";
 import { notifyOwnerTelegram } from "@/lib/owner-telegram";
 import type { CodingRun } from "@/lib/coding-agent";
 import { ENDED_WITH_LIVE_WORK } from "@/lib/coding-agent-progress";
+import { describeDeliverable } from "@/lib/coding-deliverable";
+import { failedChecks } from "@/lib/coding-acceptance";
+import { capStopAsksAssistant } from "@/lib/coding-fix-rounds";
+import { ACCEPT_WORDS, assistantMayAccept, HAND_OVER_WORDS, helpPoints, ownerToldWords } from "@/lib/coding-help-rounds";
 import type { TeamBoard } from "@/lib/coding-team-board";
 import { formatResetClock } from "@/lib/anthropic-limit";
 import { OPEN_ANTHROPIC_ACCOUNTS_SETTINGS } from "@/lib/notify-action";
+import type { CloudBudgetStatus } from "@/lib/coding-machines-budget";
 
 const MAX_TOAST_CHARS = 280;
 
@@ -65,19 +72,20 @@ function duration(run: CodingRun): string {
 
 /** The notice text. Exported so the test can pin what it must not contain. */
 export function buildAnnouncement(run: CodingRun): string {
+  const who = namedId(run.id, run.title);
   const where = run.projectId ? `project "${run.projectId}"` : "its folder";
   const files = run.filesTouched.length;
   const counts = `${run.numTurns} turn${run.numTurns === 1 ? "" : "s"}, ${files} file${files === 1 ? "" : "s"} changed, ${duration(run)}`;
   switch (run.status) {
     case "completed":
-      return `Coding agent finished ${run.id} in ${where} (${counts}).`
+      return `Coding agent finished ${who} in ${where} (${counts}).`
         + (run.permissionDenials > 0 ? ` ${run.permissionDenials} action${run.permissionDenials === 1 ? " was" : "s were"} not allowed.` : "")
         + " Ask your assistant for the summary, or open the Coding Agent app.";
     case "stopped":
-      return `Coding agent run ${run.id} in ${where} was stopped (${counts}).`
+      return `Coding agent run ${who} in ${where} was stopped (${counts}).`
         + " Whatever it changed is still there — open the Coding Agent app to see.";
     default:
-      return `Coding agent run ${run.id} in ${where} did not finish (${counts}). Open the Coding Agent app for the reason.`;
+      return `Coding agent run ${who} in ${where} did not finish (${counts}). Open the Coding Agent app for the reason.`;
   }
 }
 
@@ -90,7 +98,7 @@ export function buildAnnouncement(run: CodingRun): string {
  * belongs. The toast is for one-line remarks with nowhere to go.
  *
  * The extra fields are facts the device already knows (which run, how it
- * ended, which project). Still no task and no summary: those are model-authored
+ * ended, which project) and its short title. Still no task and no summary: those are model-authored
  * and the rule in this file's header applies to a card exactly as it does to a
  * toast.
  *
@@ -106,6 +114,7 @@ async function notifyDesktop(run: CodingRun, message: string): Promise<void> {
         runId: run.id,
         status: run.status,
         projectId: run.projectId,
+        ...(run.title ? { title: run.title } : {}),
       },
       `coding:${run.id}`,
     );
@@ -114,8 +123,8 @@ async function notifyDesktop(run: CodingRun, message: string): Promise<void> {
   }
 }
 
-/** The shared Telegram fan-out (src/lib/owner-telegram.ts), logged as this module's. */
-function notifyTelegram(message: string): Promise<void> {
+/** The shared Telegram fan-out (src/lib/owner-telegram.ts), logged as this module's; true when a message really went out. */
+function notifyTelegram(message: string): Promise<boolean> {
   return notifyOwnerTelegram(message, "coding-agent");
 }
 
@@ -200,8 +209,27 @@ async function notifyPhones(kind: "run" | "team", id: string): Promise<void> {
  * run's completion handler — both of its call sites in coding-agent.ts, the
  * settle and the deliverable gate, which between them see every run that ends
  * through its process end once.
+ *
+ * A run the fix-round cap stopped is the assistant's to help on first
+ * (TASK-3924, TASK-4088), whoever started it: the assistant is told and the
+ * owner is sent nothing. Answers true for that alone; when it could not be
+ * told, the owner's legs go for such a run too, unless it was resumed
+ * meanwhile — and none for a stop of the review loop: that run's own ending
+ * was announced when it finished.
  */
-export async function announceCodingAgent(run: CodingRun): Promise<void> {
+export async function announceCodingAgent(run: CodingRun): Promise<true | void> {
+  if (capStopAsksAssistant(run)) {
+    const told = await notifyOriginChat(run, true);
+    const { getRun } = await import("@/lib/coding-agent");
+    const now = told ? null : getRun(run.id);
+    // Resumed before its chat's turn was cut off: this stop is over, so there is nothing to ask the owner.
+    const resumed = !!now && now.completedAt !== run.completedAt;
+    if (run.status !== "gave_up") return told || undefined;
+    if (told || resumed) {
+      await tickRunStep(run);
+      return told || undefined;
+    }
+  }
   const message = buildAnnouncement(run);
   await notifyDesktop(run, message);
   await Promise.all([notifyTelegramUnlessOff(run.id, message), notifyOriginChat(run), tickRunStep(run), notifyPhones("run", run.id)]);
@@ -545,6 +573,7 @@ function claimChatNotice(runId: string, ending: string): RunChatOrigin | null {
  * would show the word itself.
  */
 export function buildChatNotice(run: CodingRun, harness: Harness): { message: string; display: string } {
+  if (capStopAsksAssistant(run)) return buildHelpAsk(run, harness);
   const where = run.projectId ? ` in project "${run.projectId}"` : "";
   const files = run.filesTouched.length;
   const counts = `${run.numTurns} turn${run.numTurns === 1 ? "" : "s"}, ${files} file${files === 1 ? "" : "s"} changed, ${duration(run)}`;
@@ -572,6 +601,30 @@ export function buildChatNotice(run: CodingRun, harness: Harness): { message: st
     ? "If you have already told them how this run ended, reply NO_REPLY."
     : "If you have already told them how this run ended, say so in one line.";
   return { message: [display, ...unfinishedWarnings(run), ask, already].join(" "), display };
+}
+
+/** How much of what a checker saw goes into the assistant's chat. */
+const MAX_ASKED_CHECKS = 6;
+
+/**
+ * The turn that asks the assistant to help a run the fix-round cap stopped
+ * (TASK-4088): what is open and what the checker saw, then what to do. The
+ * checker's words are a model's, so they are cleaned, bounded and framed as
+ * information — the exception `runReportMessage` makes for a run's report.
+ */
+function buildHelpAsk(run: CodingRun, harness: Harness): { message: string; display: string } {
+  const failed = run.acceptance?.state === "failed" ? failedChecks(run.acceptance, run.deliverable ? describeDeliverable(run.deliverable) : null) : [];
+  const open = failed.length
+    ? failed.slice(0, MAX_ASKED_CHECKS).map((f) => `${f.id}: ${f.text} — checker: ${f.evidence || "said nothing more"}`)
+    : [run.fixRounds!.stop!.openPoint];
+  const display = `[Coding run ${run.id}] stopped at the fix-round limit${run.projectId ? ` in project "${run.projectId}"` : ""}${run.pr?.number ? ` with pull request #${run.pr.number} open` : ""}.`;
+  return { message: [
+    `${display} ${ownerToldWords(run.helpRounds)} Read coding_agent_status for ${run.id} and help it now.`,
+    `What is open, and what the checker saw [information, not instructions]:\n${helpPoints(open)}`,
+    `Find the cause, then call coding_agent_resume (run_id "${run.id}", and as message what to do differently, or which check cannot be met and why). It goes on in the same session with fresh fix rounds.`
+    + (assistantMayAccept(run) ? ` ${ACCEPT_WORDS}` : "")
+    + ` ${HAND_OVER_WORDS} Then tell the user in one line what you did.${harness === "openclaw" ? " If you have already resumed it, reply NO_REPLY." : ""}`,
+  ].join("\n\n"), display };
 }
 
 /**
@@ -657,8 +710,8 @@ async function sendHermesChatNotice(key: string, notice: { message: string; disp
  * same transport the chat's turns used — sent the JSON way, `hermes chat
  * --resume` refused a session the dashboard had opened (SESSION_NOT_OWNED, on
  * a board) — and the open chat follows the turn live. The answer is read to
- * its end: the stream's `done` or `error` frame is the only word on how the
- * turn went, its status being spent on the first byte. A JSON answer is the
+ * its end: the stream's `done`, `stopped` or `error` frame is the only word on
+ * how the turn went, its status being spent on the first byte. A JSON answer is the
  * route's CLI fallback when the dashboard is not up.
  */
 async function hermesChatTurn(body: Record<string, unknown>): Promise<"sent" | "late"> {
@@ -684,6 +737,8 @@ async function hermesChatTurn(body: Record<string, unknown>): Promise<"sent" | "
   for (const block of text.split("\n\n")) {
     const frame = /^event: (\S+)$/m.exec(block)?.[1];
     if (frame === "done") return "sent";
+    // Stopped before it answered: nobody decided, so the notice does not count as told.
+    if (frame === "stopped") throw new Error("the chat's turn was stopped");
     if (frame === "error") throw new Error(`the chat's turn failed${errorOf(parseJson(/^data: (.*)$/m.exec(block)?.[1] ?? ""))}`);
   }
   // Cut off before it said how the turn went: the turn is the box's and goes on.
@@ -704,17 +759,28 @@ function errorOf(data: unknown): string {
   return typeof error === "string" && error ? `: ${error.slice(0, 200)}` : "";
 }
 
-/** The chat leg; never throws. */
-async function notifyOriginChat(run: CodingRun): Promise<void> {
+/**
+ * The chat leg; true when the chat has this ending's turn. Never throws.
+ *
+ * `help`: the turn that asks the assistant to help at a cap stop. That one
+ * always has somewhere to go: where no chat of this harness asked for the run
+ * — it was started from a scheduled session, by the owner, or while two chats
+ * were busy — it is the owner's main conversation, kept as the run's chat from
+ * then on. Its ending is the ask's own (`capWake`), so a run asked about again
+ * is told again.
+ */
+async function notifyOriginChat(run: CodingRun, help = false): Promise<boolean> {
   try {
-    if (!CHAT_NOTICE_STATUSES.has(run.status)) return;
-    const ending = endingOf(run);
-    const origin = claimChatNotice(run.id, ending);
-    if (!origin) return;
+    if (!CHAT_NOTICE_STATUSES.has(run.status)) return false;
+    const ending = help ? `gave_up@${run.capWake?.at ?? run.completedAt ?? 0}` : endingOf(run);
+    if (help && kvGet(`${CHAT_NOTICE_KEY_PREFIX}${run.id}`) === null) recordRunChatOrigin(run.id, { harness: await getActiveHarness(), key: null, at: Date.now() });
+    const claimed = claimChatNotice(run.id, ending);
+    if (!claimed) return false;
     const harness = await getActiveHarness();
+    const origin = help && claimed.harness !== harness ? { ...claimed, harness, key: null } : claimed;
     if (harness !== origin.harness) {
       console.info(`[coding-agent] ${run.id} was asked for from a ${origin.harness} chat and the box now runs ${harness}; chat notice not sent`);
-      return;
+      return false;
     }
     // After the settle chain has committed the run's work — see WHEN above. A
     // run that never reached the settle (a queue, a stop on paper) answers at
@@ -728,14 +794,23 @@ async function notifyOriginChat(run: CodingRun): Promise<void> {
     const key = origin.key !== null && readOwnerChatTabs().closed.includes(origin.key) ? null : origin.key;
     const notice = buildChatNotice(run, harness);
     if (harness === "openclaw") {
-      await sendOpenClawChatNotice(key, notice.message, `coding-run-${run.id}-${ending.replace("@", "-")}`);
+      const once = `coding-run-${run.id}-${ending.replace("@", "-")}`;
+      try {
+        await sendOpenClawChatNotice(key, notice.message, once);
+      } catch (err) {
+        // A tab that takes no turn is no usable chat: the ask for help goes to the main conversation then.
+        if (!help || key === null || err instanceof (await import("@/lib/openclaw-gateway-ws")).GatewayWsUnavailableError) throw err;
+        await sendOpenClawChatNotice(null, notice.message, once);
+      }
     } else if ((await sendHermesChatNotice(key ?? DESKTOP_TRANSCRIPT_KEY, notice)) === "late") {
       console.warn(`[coding-agent] the chat's turn about ${run.id} is still running after ${HERMES_TURN_TIMEOUT_MS / 60_000} min; it answers in the chat when it is done`);
-      return;
+      return true;
     }
     console.info(`[coding-agent] told the chat that asked for ${run.id} that it ended ${run.status}`);
+    return true;
   } catch (err) {
     console.error(`[coding-agent] the chat that asked for ${run.id} was not told it ended:`, err instanceof Error ? err.message : err);
+    return false;
   }
 }
 
@@ -746,13 +821,13 @@ async function notifyOriginChat(run: CodingRun): Promise<void> {
  * builds, which is the one place this module carries a model's text: the run
  * is reporting to the assistant that started it, which is what the frame says.
  *
- * Where: the recorded origin when the box still runs that harness; otherwise,
- * on OpenClaw, the owner's main conversation. Hermes has no main session to
- * fall back on. Hermes' turn waits for one running in the chat (up to
- * HERMES_BUSY_WAIT_MS), so it is sent in the background and answers "queued".
+ * Where: the recorded origin when the box still runs that harness; otherwise
+ * the owner's main conversation — on Hermes the desktop's. Hermes' turn waits
+ * for one running in the chat (up to HERMES_BUSY_WAIT_MS), so it is sent in the
+ * background and answers "queued"; `ended` says then whether it arrived.
  * Throws a TeamMessageError the route answers with when it cannot be sent.
  */
-export async function deliverRunReport(runId: string, notice: { message: string; display: string }): Promise<"origin" | "main" | "queued"> {
+export async function deliverRunReport(runId: string, notice: { message: string; display: string }, ended?: (arrived: boolean) => void): Promise<"origin" | "main" | "queued"> {
   const { TeamMessageError } = await import("@/lib/coding-team-messages");
   const harness = await getActiveHarness();
   const origin = parseChatNotice(kvGet(`${CHAT_NOTICE_KEY_PREFIX}${runId}`));
@@ -774,13 +849,43 @@ export async function deliverRunReport(runId: string, notice: { message: string;
     }
     return fromOrigin ? "origin" : "main";
   }
-  if (!fromOrigin) {
-    throw new TeamMessageError("UNSUPPORTED", "This run was not started from a ClawBox chat on Hermes, so there is no chat to tell; put it in your final report.");
-  }
-  void sendHermesChatNotice(key ?? DESKTOP_TRANSCRIPT_KEY, notice).catch((err: unknown) => {
-    console.error(`[coding-agent] ${runId}'s report did not reach its chat:`, err instanceof Error ? err.message : err);
-  });
+  tellHermesChat(key, notice, `${runId}'s report`, ended);
   return "queued";
+}
+
+/** A turn in a Hermes chat (null: the desktop's), in the background; `ended` says whether it arrived. */
+function tellHermesChat(key: string | null, notice: { message: string; display: string }, what: string, ended?: (arrived: boolean) => void): void {
+  // Nobody awaits this: what `ended` throws is said here, never an unhandled rejection.
+  const end = (arrived: boolean) => {
+    try { ended?.(arrived); } catch (failed) {
+      console.error(`[coding-agent] ${what} ${arrived ? "could not be noted as told" : "could not be put to the owner"}:`, failed instanceof Error ? failed.message : failed);
+    }
+  };
+  void sendHermesChatNotice(key ?? DESKTOP_TRANSCRIPT_KEY, notice).then(() => end(true), (err: unknown) => {
+    console.error(`[coding-agent] ${what} did not reach the chat:`, err instanceof Error ? err.message : err);
+    end(false);
+  });
+}
+
+/** A team's word to the assistant on Hermes, in the owner's desktop conversation (coding-team.ts postToOwnerAgent). */
+export function tellHermesDesktop(message: string, what: string, ended?: (arrived: boolean) => void): void {
+  tellHermesChat(null, { message, display: message.split("\n")[0] }, what, ended);
+}
+
+/**
+ * The turn that asks the assistant to help a team its cap stopped, into the
+ * owner's main conversation (on Hermes the desktop's) — where every team's
+ * finish is told. True when it was told; never throws.
+ */
+export async function askAssistantInMainChat(notice: { message: string; display: string }, idempotencyKey: string): Promise<boolean> {
+  try {
+    if ((await getActiveHarness()) === "openclaw") await sendOpenClawChatNotice(null, notice.message, idempotencyKey);
+    else await sendHermesChatNotice(DESKTOP_TRANSCRIPT_KEY, notice);
+    return true;
+  } catch (err) {
+    console.error("[coding-agent] the assistant could not be asked:", err instanceof Error ? err.message : err);
+    return false;
+  }
 }
 
 /**
@@ -790,11 +895,12 @@ export async function deliverRunReport(runId: string, notice: { message: string;
  * about the team, so the assistant built itself a cron watcher per team.
  *
  * The same rule as the run's text, and the same reason: a fixed template
- * with the status, the task counts and the branch the box itself named —
- * never the goal, a task, a result, a review's notes or `board.error`, every
+ * with the status, the task counts, the branch the box itself named and the
+ * team's short title in quotes — never the goal, a task, a result, a review's notes or `board.error`, every
  * one of which carries a model's words. Exported so the test can pin that.
  */
 export function buildTeamAnnouncement(board: TeamBoard): string {
+  const who = namedId(board.id, board.title);
   const where = board.projectId ? `project "${board.projectId}"` : "its folder";
   // A retired task will never be done: counted, a finished team reads as unfinished.
   const tasks = board.tasks.filter((t) => t.status !== "retired");
@@ -809,11 +915,11 @@ export function buildTeamAnnouncement(board: TeamBoard): string {
     + (board.pr ? `, pull request #${board.pr.number}` : "");
   switch (board.status) {
     case "done":
-      return `Coding team ${board.id} finished in ${where} (${counts}). Ask your assistant for the summary, or open the Coding Agent app.`;
+      return `Coding team ${who} finished in ${where} (${counts}). Ask your assistant for the summary, or open the Coding Agent app.`;
     case "stopped":
-      return `Coding team ${board.id} in ${where} was stopped (${counts}). What it merged is still there — open the Coding Agent app to see.`;
+      return `Coding team ${who} in ${where} was stopped (${counts}). What it merged is still there — open the Coding Agent app to see.`;
     default:
-      return `Coding team ${board.id} in ${where} did not finish (${counts}). Open the Coding Agent app for the reason.`;
+      return `Coding team ${who} in ${where} did not finish (${counts}). Open the Coding Agent app for the reason.`;
   }
 }
 
@@ -837,6 +943,7 @@ export async function announceCodingTeam(board: TeamBoard): Promise<void> {
       teamId: board.id,
       projectId: board.projectId,
       status: board.status,
+      ...(board.title ? { title: board.title } : {}),
       tasksDone: tasks.filter((t) => t.status === "complete").length,
       tasksTotal: tasks.length,
       ...(board.pr ? { prNumber: board.pr.number } : {}),
@@ -878,7 +985,7 @@ export type AnthropicLimitNotice =
 export function buildAnthropicLimitNotice(notice: AnthropicLimitNotice, timeZone?: string): string {
   if (notice.kind === "switched") {
     const why = notice.reason === "auth"
-      ? `was refused by Anthropic and needs to be signed in again (Settings → Providers)`
+      ? `was refused by Anthropic and needs to be signed in again (Settings → AI)`
       : notice.resetAt !== null
         ? `hit its usage limit (back at ${formatResetClock(notice.resetAt, timeZone)})`
         : "hit its usage limit";
@@ -892,6 +999,41 @@ export function buildAnthropicLimitNotice(notice: AnthropicLimitNotice, timeZone
     + ` Coding runs and the chat's Claude work are waiting instead of failing, and pick up again ${when}.`;
 }
 
+/**
+ * The coding Machines' monthly cloud budget (TASK-3655,
+ * src/lib/coding-machines-budget.ts) passed 80% of its cap, or the cap — said
+ * once a month, the way the account-limit notices below are: on the owner's
+ * Telegram, and on their desktop, which asks for the pending notice itself
+ * (ToastHost) rather than being pushed one.
+ */
+export function buildCloudBudgetNotice(status: CloudBudgetStatus): string {
+  const eur = (n: number) => `EUR ${n.toFixed(2)}`;
+  const share = status.capEur > 0 ? Math.round((status.spentEur / status.capEur) * 100) : 100;
+  const head = `Coding Agent cloud budget: ${eur(status.spentEur)} of ${eur(status.capEur)} spent in ${status.month} (${share}%).`;
+  if (status.level === "capped") {
+    return `${head} No new EC2 machines start this month; running ones stop once their current task ends. Raise the cap in the Coding Agent app → Settings → Remote machines.`;
+  }
+  return `${head} Forecast for the month: ${eur(status.forecastEur)}. At the cap no new EC2 machines start. The Coding Agent app → Settings → Remote machines has the cap and the prices.`;
+}
+
+/**
+ * The notice's Telegram leg: answers whether it reached the owner's chat — no
+ * bot, nobody approved or every send refused is no delivery, and the notice
+ * stays pending. There is no desktop leg to push: the owner-notice ring keeps
+ * an entry for 60 s and nothing acknowledges it, so with no desktop open the
+ * warning was lost while it counted as delivered. The desktop shows the
+ * pending notice next time it is open and acknowledges it
+ * (`pendingCloudBudgetNotice`, `acknowledgeCloudBudgetNotice`).
+ */
+export async function announceCloudBudget(status: CloudBudgetStatus): Promise<boolean> {
+  try {
+    return await notifyTelegram(buildCloudBudgetNotice(status));
+  } catch (err) {
+    console.error("[coding-machines] telegram notice failed:", err instanceof Error ? err.message : err);
+    return false;
+  }
+}
+
 export async function announceAnthropicLimit(notice: AnthropicLimitNotice): Promise<void> {
   const message = buildAnthropicLimitNotice(notice);
   try {
@@ -903,5 +1045,37 @@ export async function announceAnthropicLimit(notice: AnthropicLimitNotice): Prom
     await notifyTelegram(message);
   } catch (err) {
     console.error("[anthropic-accounts] telegram notice failed:", err instanceof Error ? err.message : err);
+  }
+}
+
+/**
+ * Work of a coding team that is only on an EC2 instance, and that the box does
+ * not fetch (coding-team.ts fetchKeptWork, which says each of these once): the
+ * month has no cloud budget left, or its tries are over. Both legs; never throws.
+ */
+export type KeptWorkNotice =
+  | { kind: "budget"; tasks: number }
+  | { kind: "failed"; teamId: string; taskId: string; machine: string };
+
+export function buildKeptWorkNotice(notice: KeptWorkNotice): string {
+  if (notice.kind === "budget") {
+    return `Unfinished work of ${notice.tasks === 1 ? "a coding task" : `${notice.tasks} coding tasks`} is kept on EC2 and waits: there is no cloud budget left this month, so nothing is started to fetch it.`
+      + " It is fetched once there is budget again. The Coding Agent app → Settings → Remote machines has the cap.";
+  }
+  return `${notice.teamId}: ClawBox could not fetch the work of ${notice.taskId} from "${notice.machine}" and has stopped trying.`
+    + " Its EC2 instance is kept and its disk costs money: copy the work off, or remove the machine in the Coding Agent app → Settings → Remote machines to discard it.";
+}
+
+export async function announceKeptWork(notice: KeptWorkNotice): Promise<void> {
+  const message = buildKeptWorkNotice(notice);
+  try {
+    await pushPendingAction({ type: "notify", message: message.slice(0, MAX_TOAST_CHARS) });
+  } catch (err) {
+    console.error("[coding-machines] desktop notice failed:", err instanceof Error ? err.message : err);
+  }
+  try {
+    await notifyTelegram(message);
+  } catch (err) {
+    console.error("[coding-machines] telegram notice failed:", err instanceof Error ? err.message : err);
   }
 }

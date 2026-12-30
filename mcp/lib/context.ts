@@ -5,10 +5,10 @@
 // cannot work here (no screen grabber installed, no readable journal) is not
 // registered at all, rather than registered and failing.
 //
-// ONE of these answers does not stay put: `emailCanRead` is the only thing here
-// the owner changes with the agent already running, so it is the INITIAL value
-// of a question the server goes on asking (`watchEmailReadability`,
-// mcp/tools/email.ts). Everything else is settled before `connect()` and stays
+// TWO of these answers do not stay put: `emailCanRead` and `connections` are what
+// the owner changes with the agent already running, so they are the INITIAL
+// values of questions the server goes on asking (`watchEmailReadability`,
+// mcp/tools/email.ts; `watchConnections`, mcp/tools/connections.ts). Everything else is settled before `connect()` and stays
 // settled for the process lifetime.
 
 import { capabilitiesFor, type HarnessFacts } from "../../src/lib/harness/capabilities";
@@ -81,6 +81,7 @@ const APP_DESCRIPTIONS: Record<string, Omit<DesktopApp, "id">> = {
   screenshot: { name: "Screenshot", description: "Capture the ClawBox desktop or a region of it, annotate the picture, save it into the Screenshots folder" },
   "live-activity": { name: "Live activity", description: "What is running on the box right now (chat turns, background jobs, coding runs, automations), with Stop. The owner's only" },
   clawdle: { name: "Clawdle", description: "The shared scratchpad canvas the owner and you draw on together, live (the clawdle_* tools draw on it)" },
+  approvals: { name: "Approvals", description: "Everything an agent waits on the owner for (coding decisions, command and email approvals), with Approve and Reject. The owner's only: you can open it for them, never answer there" },
 };
 
 /**
@@ -246,6 +247,19 @@ export interface McpContext {
    * the absence gets a voice. See registerAiTools.
    */
   canGenerateImages: boolean;
+  /** The services connected in Settings → Connections when this server started: each brings its own tools. Absent: none. */
+  connections?: Connected;
+}
+
+export interface Connected {
+  microsoft: boolean;
+  slack: boolean;
+}
+
+/** Which services are connected now; null when the box could not be asked. */
+export async function probeConnections(): Promise<Connected | null> {
+  const answer = await apiTry<Partial<Connected>>("/setup-api/connections", { timeoutMs: 3_000 });
+  return answer ? { microsoft: answer.microsoft === true, slack: answer.slack === true } : null;
 }
 
 const SCREEN_GRABBERS = ["scrot", "gnome-screenshot", "spectacle", "import"];
@@ -429,10 +443,11 @@ export async function buildContext(
     hasBinary("du"),
   ]);
 
-  const [emailCanRead, coding, canGenerateImages] = await Promise.all([
+  const [emailCanRead, coding, canGenerateImages, connections] = await Promise.all([
     probeEmailRead(),
     probeCodingAgent(),
     probeImageGeneration(),
+    probeConnections(),
   ]);
   const codingAgent = coding.ready;
 
@@ -464,5 +479,6 @@ export async function buildContext(
     codingAgent,
     codingProviders: coding.providers,
     canGenerateImages,
+    ...(connections ? { connections } : {}),
   };
 }

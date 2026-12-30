@@ -640,7 +640,7 @@ function refusalToToolError(err: unknown): ToolError | null {
     return new ToolError(
       "CONFLICT",
       "The device's installer stopped without installing the skill, and did not say why in a way this tool can relay.",
-      "Do not retry. Tell the user the install failed on the device and that Settings -> Skills has the details.",
+      "Do not retry. Tell the user the install failed on the device and that the Skills app has the details.",
     );
   }
   if (payload.code === "install_timeout") {
@@ -700,8 +700,8 @@ function refusalToToolError(err: unknown): ToolError | null {
         ?? "The device refused the install and could not fully undo it; the skill is listed but not installed.",
       "Do NOT retry and do NOT ask the user to confirm — neither can succeed while the leftover is there. "
         + (listed
-          ? "Tell the user to remove that skill in Settings -> Skills, and to try the install again afterwards."
-          : "The skill is NOT in Settings -> Skills, so it cannot be removed there: tell the user the "
+          ? "Tell the user to remove that skill in the Skills app, and to try the install again afterwards."
+          : "The skill is NOT in the Skills app, so it cannot be removed there: tell the user the "
             + "leftover folder has to be deleted on the device before this skill can be installed again."),
     );
   }

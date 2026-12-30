@@ -48,6 +48,8 @@ vi.mock("@/lib/config-store", () => ({
   // The owner's explicit model picks are read and cleared through the tri-state
   // reader, so a store that cannot be read is not mistaken for an empty one.
   getKnown: vi.fn(),
+  // Asked by the picker's rows, which name the backup provider (cloud-providers-server.ts).
+  getKnownMany: vi.fn(async () => ({ values: {}, known: true })),
   setMany: vi.fn(),
   // The route reads and clears the persisted credential refusal through these
   // (@/lib/clawai-credential-refusal). Omit them and the calls throw inside
@@ -1522,6 +1524,9 @@ describe("POST /setup-api/ai-models/configure", () => {
     const COMPACTION = "agents.defaults.compaction.model";
 
     it("names the cloud primary being left in the batch that makes the on-device model the primary", async () => {
+      const { installedOpenclawCoreAtLeast } = await import("@/lib/openclaw-core-generation");
+      // A core before 2026.12.9, which retired the key.
+      vi.mocked(installedOpenclawCoreAtLeast).mockImplementation(async (_year, month, patch = 0) => !(month === 12 && patch >= 9));
       mockReadOpenClawConfig.mockResolvedValue({ agents: { defaults: { model: { primary: "deepseek/deepseek-v4-flash" } } } });
 
       const res = await configurePost(jsonRequest({ provider: "llamacpp" }));
@@ -1532,6 +1537,7 @@ describe("POST /setup-api/ai-models/configure", () => {
         .find((ops) => ops.some((op) => op[0] === "agents.defaults.model.primary"));
       expect(batch).toContainEqual(["agents.defaults.model.primary", "llamacpp/gemma4-e2b-it-q4_0"]);
       expect(batch).toContainEqual([COMPACTION, "deepseek/deepseek-v4-flash"]);
+      vi.mocked(installedOpenclawCoreAtLeast).mockResolvedValue(true);
     });
 
     it("writes nothing for a local save that leaves the cloud primary in place", async () => {
@@ -2653,6 +2659,28 @@ describe("POST /setup-api/ai-models/configure", () => {
     const commands = configSetCommands(vi.mocked(runOpenclawConfigSet), vi.mocked(runOpenclawConfigSetBatch));
     expect(commands).not.toContain('config set agents.defaults.model.fallbacks ["deepseek/deepseek-v4-flash"] --json');
     expect(commands).toContain("config set agents.defaults.model.fallbacks [] --json");
+  });
+
+  // The first of the two is what stays when the core refuses the backup.
+  // Without these the list was empty, or named only the primary itself, and a
+  // spent limit ended the turn on `next=none` beside a provider that could answer.
+  it.each([
+    ["ClawBox AI is the new primary", { provider: "clawai", apiKey: "claw_token_abc" }, ["deepseek/deepseek-v4-flash"], ["deepseek/deepseek-v4-flash", "anthropic/claude-opus-4-8"]],
+    ["the box has neither Local AI nor ClawBox AI", { provider: "openai", apiKey: "sk-openai-key" }, [], ["anthropic/claude-opus-4-8"]],
+  ])("backs the primary up with another connected provider when %s", async (_when, save, first, list) => {
+    mockReadOpenClawConfig.mockResolvedValue({
+      auth: { profiles: { "anthropic:default": { provider: "anthropic", mode: "api_key" } } },
+      models: { providers: { anthropic: { models: [{ id: "claude-opus-4-8", name: "Opus" }] } } },
+      agents: { defaults: { model: { primary: "anthropic/claude-opus-4-8", fallbacks: [] } } },
+    });
+
+    await configurePost(jsonRequest(save));
+
+    const commands = configSetCommands(vi.mocked(runOpenclawConfigSet), vi.mocked(runOpenclawConfigSetBatch));
+    expect(commands.filter((command) => command.includes("agents.defaults.model.fallbacks")))
+      .toEqual([first, list].map((models) => `config set agents.defaults.model.fallbacks ${JSON.stringify(models)} --json`));
+    // The core refuses a reference to a provider whose plugin is off.
+    expect(commands).toContain("config set plugins.entries.anthropic.enabled true --json");
   });
 
   it("turns a switched-off provider back on when the owner connects it", async () => {

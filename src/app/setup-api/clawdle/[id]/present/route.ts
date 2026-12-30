@@ -9,7 +9,7 @@ import { PRESENT_SURFACES, presentCanvas } from "@/lib/clawdle/store";
 
 export const dynamic = "force-dynamic";
 
-// POST /setup-api/clawdle/<id>/present {surface: "window" | "mini" | "chat"}
+// POST /setup-api/clawdle/<id>/present {surface: "window" | "mini" | "chat", ask?: false}
 // — show this canvas somewhere. It is recorded on the canvas (`presented`)
 // and becomes current; for a window or the mini mode ONE owner-notice ring
 // entry tells every open desktop to open the app on it:
@@ -17,6 +17,8 @@ export const dynamic = "force-dynamic";
 //   {type: "open_app", appId: "clawdle", target: {canvasId, mode}}
 //
 // The ring only OPENS the app; what is drawn travels on the canvas's stream.
+// `ask: false` leaves the ring alone: the assistant's tool opens the window
+// itself, on the desktop of the person who asked (/setup-api/desktop/act).
 // "chat" pushes nothing: the chat draws its card from the recorded surface.
 //
 //   200 {ok, id, presented: {surface, ts}}
@@ -40,7 +42,7 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
     const id = await canvasIdOf(ctx);
     if (!id) return noSuchCanvas();
     const presented = await presentCanvas(id, surface);
-    if (surface !== "chat") {
+    if (surface !== "chat" && read.body.ask !== false) {
       await pushPendingAction({ type: "open_app", appId: CLAWDLE_APP_ID, target: { canvasId: id, mode: surface } });
     }
     return NextResponse.json({ ok: true, id, presented }, { headers: NO_STORE });

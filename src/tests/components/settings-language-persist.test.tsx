@@ -70,7 +70,7 @@ describe("Settings → Appearance language pick reaches the server", () => {
       </I18nProvider>,
     );
 
-    await user.click(await screen.findByRole("button", { name: /Appearance|settings\.appearance/ }));
+    await user.click(await screen.findByRole("button", { name: /Look and language|set\.look/ }));
     await user.click(await screen.findByRole("button", { name: /English/ }));
     await user.click(await screen.findByRole("option", { name: /Deutsch/ }));
 

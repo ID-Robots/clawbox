@@ -38,9 +38,10 @@
  * Query parameter names whose VALUE must never reach a log line. `k` alone is
  * a public app link's token, which a permanent link's stable address
  * (`/l/<id>?k=…`, TASK-2278) carries to this server; `t` alone is a trial
- * VM's one-time sign-in token (`/trial-login?t=…`, TASK-3117).
+ * VM's one-time sign-in token (`/trial-login?t=…`, TASK-3117). `callId` is what
+ * a page proves with that it holds a voice call (`/setup-api/call/live`).
  */
-const SENSITIVE_QUERY_KEY = /(token|secret|password|passwd|pwd|key|auth|code|sig)|^[kt]$/i;
+const SENSITIVE_QUERY_KEY = /(token|secret|password|passwd|pwd|key|auth|code|sig)|^(?:[kt]|callid)$/i;
 
 /** Hard ceiling on the logged request target. Bounds a log-flood line. */
 const MAX_PATH_CHARS = 512;
@@ -58,6 +59,12 @@ const STATIC_PREFIXES = ["/_next/static/", "/_next/image"];
 const QUIET_REPEAT_LOG_MS = 10 * 60_000;
 /** A poll slower than this is logged every time: a slow answer is a finding. */
 const QUIET_MAX_DURATION_MS = 1_000;
+/**
+ * The one request an open desktop keeps waiting here (src/lib/desktop-line.ts):
+ * it lasts twenty seconds and is given up and asked again by design. What the
+ * assistant asked of a desktop has a line of its own, `/setup-api/desktop/act`.
+ */
+const HELD_LINE = "/setup-api/desktop/line";
 /**
  * Distinct (request, client, host) repeats remembered at once. A desktop polls
  * about a dozen targets; past the cap the one whose last line is oldest is
@@ -289,10 +296,12 @@ function quietTarget(path) {
  * them apart — the bridge's save and the mascot's are the same browser request
  * with the same headers — and this logger never reads a body: it observes, and
  * reading the stream would compete with Next for it. A KV save costs a line,
- * which for the mascot is one per settled move.
+ * which for the mascot is one per settled move. HELD_LINE is a POST that writes
+ * nothing.
  */
 function quietPoll(method, path) {
   const m = String(method || "").toUpperCase();
+  if (m === "POST" && path === HELD_LINE) return { method: m, target: path };
   if (m !== "GET" && m !== "HEAD") return null;
   const target = quietTarget(path);
   return target.startsWith("/setup-api/") ? { method: m, target } : null;
@@ -315,8 +324,9 @@ function pollKey(poll, ip, host) {
 }
 
 /** An answer that says nothing a previous one to the same request did not: no error, not cut off, not slow. */
-function isQuietAnswer(status, aborted, durationMs) {
-  return typeof status === "number" && status < 400 && !aborted && durationMs < QUIET_MAX_DURATION_MS;
+function isQuietAnswer(status, aborted, durationMs, target) {
+  if (typeof status !== "number" || status >= 400) return false;
+  return target === HELD_LINE || (!aborted && durationMs < QUIET_MAX_DURATION_MS);
 }
 
 /**
@@ -462,7 +472,7 @@ function attachAccessLog(server, options = {}) {
         let quiet = 0;
         if (key !== null) {
           const seen = repeats.get(key);
-          const isQuiet = isQuietAnswer(res.statusCode, aborted, durationMs);
+          const isQuiet = isQuietAnswer(res.statusCode, aborted, durationMs, poll.target);
           // A quiet repeat inside the window: counted, not written.
           if (isQuiet && seen && endedAt - seen.loggedAt < QUIET_REPEAT_LOG_MS) {
             seen.quiet += 1;

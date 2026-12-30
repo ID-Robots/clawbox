@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { ConfirmDialog } from "@/components/clawkeep-ui";
 import { useT } from "@/lib/i18n";
+import { Button, ButtonLink, Dialog, Note, Pad, Row, Section, Status } from "./kit";
 
 // The route's shape, declared here rather than imported: the server module
 // behind it spawns gog and writes token files, and a client component must not
@@ -26,7 +26,7 @@ const SCOPE_LABELS: [string, string][] = [
 /** How often the card asks whether the sign-in in the other tab came back. */
 const POLL_MS = 3000;
 
-// SHAPE-CHECKED, not cast: a body without the fields hides the card.
+// SHAPE-CHECKED, not cast: a body without the fields is no answer.
 function isStatus(body: unknown): body is GoogleConnectStatus {
   if (!body || typeof body !== "object") return false;
   const b = body as Record<string, unknown>;
@@ -44,12 +44,13 @@ function errorOf(body: unknown): string {
  * "Connect Google" (TASK-1731): the owner's Google Calendar and Drive for the
  * assistant, through ClawBox's own Google client. One click opens Google's
  * consent in a new tab; the clawbox.com relay brings the answer back to this
- * box, and the card polls until it lands. Hidden until the box has ClawBox's
- * Google client (or still holds an account connected here).
+ * box, and the card polls until it lands. Without ClawBox's Google client (and
+ * no account connected here) it says that it is not available, with no button.
  */
 export default function GoogleConnectPanel() {
   const { t } = useT();
   const [status, setStatus] = useState<GoogleConnectStatus | null>(null);
+  const [asked, setAsked] = useState(false);
   const [busy, setBusy] = useState(false);
   // The consent address, kept only when the browser refused to open the tab.
   const [authUrl, setAuthUrl] = useState<string | null>(null);
@@ -72,7 +73,11 @@ export default function GoogleConnectPanel() {
 
   useEffect(() => {
     let alive = true;
-    void refresh().then((s) => { if (alive && s) setStatus(s); });
+    void refresh().then((s) => {
+      if (!alive) return;
+      setAsked(true);
+      if (s) setStatus(s);
+    });
     return () => { alive = false; };
   }, [refresh]);
 
@@ -146,122 +151,42 @@ export default function GoogleConnectPanel() {
     }
   }
 
-  if (!status || (!status.configured && !status.connected)) return null;
+  if (!status || (!status.configured && !status.connected)) {
+    return (
+      <Section testId="google-connect-panel" title={t("settings.googleConnect.title")} about={t("settings.googleConnect.hint")}>
+        <Row icon="event" label={<span data-testid="google-connect-state">{t(status ? "set.connections.unavailable" : asked ? "set.noAnswer" : "set.home.checking")}</span>} />
+      </Section>
+    );
+  }
 
   const scopes = SCOPE_LABELS.filter(([scope]) => status.scopes.includes(scope)).map(([, key]) => t(key));
 
   return (
-    <div
-      className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5"
-      data-testid="google-connect-panel"
-    >
-      <div className="flex items-center gap-2 mb-1">
-        <span className="material-symbols-rounded text-[var(--coral-bright)]" style={{ fontSize: 18 }} aria-hidden="true">
-          calendar_month
-        </span>
-        <h3 className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest">
-          {t("settings.googleConnect.title")}
-        </h3>
-      </div>
-      <p className="text-[11px] text-[var(--text-muted)] mb-4 leading-relaxed">{t("settings.googleConnect.hint")}</p>
-
-      <div className="rounded-xl border border-white/[0.08] overflow-hidden">
-        <div className="flex items-start gap-3 px-3 py-3">
-          <span className="flex items-center justify-center w-9 h-9 rounded-lg shrink-0 bg-white/[0.06]" aria-hidden="true">
-            <span
-              className="material-symbols-rounded"
-              style={{ fontSize: 20, color: status.connected ? "var(--coral-bright)" : "var(--text-muted)" }}
-            >
-              {status.connected ? "event_available" : "event"}
-            </span>
-          </span>
-          <span className="flex-1 min-w-0">
-            <span className="block text-sm text-[var(--text-primary)] font-medium truncate" data-testid="google-connect-state">
-              {status.connected && status.email
-                ? t("settings.googleConnect.connectedAs", { email: status.email })
-                : t("settings.googleConnect.notConnected")}
-            </span>
-            {status.connected && scopes.length > 0 && (
-              <span className="flex flex-wrap gap-1 mt-1.5" data-testid="google-connect-scopes">
-                {scopes.map((label) => (
-                  <span key={label} className="text-[10px] px-1.5 py-0.5 rounded bg-white/[0.06] text-[var(--text-secondary)]">
-                    {label}
-                  </span>
-                ))}
-              </span>
-            )}
-            {!status.connected && status.pending && (
-              <span className="block text-[11px] text-[var(--text-secondary)] mt-1" data-testid="google-connect-waiting">
-                {t("settings.googleConnect.waiting")}
-              </span>
-            )}
-            {authUrl && (
-              <a
-                href={authUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="block text-[11px] text-[var(--coral-bright)] mt-1 hover:underline"
-                data-testid="google-connect-open"
-              >
-                {t("settings.googleConnect.openLink")}
-              </a>
-            )}
-            {!status.connected && status.ownClient && (
-              <span className="block text-[11px] text-[var(--text-secondary)] mt-1" data-testid="google-connect-own-client">
-                {t("settings.googleConnect.ownClient")}
-              </span>
-            )}
-            {failed !== null && (
-              <span className="block text-[11px] text-[var(--amber-ink)] mt-1" data-testid="google-connect-failed">
-                {t("settings.googleConnect.failed")}
-                {failed ? ` ${failed}` : ""}
-              </span>
-            )}
-          </span>
-          {status.connected ? (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => setConfirmDisconnect(status.email)}
-              data-testid="google-connect-disconnect"
-              className="shrink-0 px-3 py-1.5 rounded-lg bg-[var(--coral-bright)]/20 border border-[var(--coral-bright)]/40 text-xs font-semibold text-[var(--coral-bright)] cursor-pointer disabled:opacity-50"
-            >
-              {busy ? t("settings.googleConnect.working") : t("settings.googleConnect.disconnect")}
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={busy || !status.configured || status.ownClient}
-              onClick={() => void connect()}
-              data-testid="google-connect-connect"
-              className="shrink-0 px-3 py-1.5 rounded-lg bg-[var(--coral-bright)] hover:bg-orange-500 disabled:opacity-50 disabled:cursor-not-allowed text-xs font-semibold text-white transition-colors border-none cursor-pointer"
-            >
-              {busy ? t("settings.googleConnect.working") : t("settings.googleConnect.connect")}
-            </button>
-          )}
-        </div>
-      </div>
-      {confirmDisconnect !== null && (
-        <ConfirmDialog
-          title={t("settings.googleConnect.disconnect")}
-          body={(
-            <>
-              <p className="mb-2 font-medium" data-testid="google-connect-disconnect-account">
-                {t("settings.googleConnect.connectedAs", { email: confirmDisconnect })}
-              </p>
-              <p id="google-connect-disconnect-warning" data-testid="google-connect-disconnect-warning">{t("settings.googleConnect.disconnectWarning")}</p>
-            </>
-          )}
-          describedBy="google-connect-disconnect-warning"
-          confirmLabel={t("settings.googleConnect.disconnect")}
-          danger
-          onCancel={() => setConfirmDisconnect(null)}
-          onConfirm={() => {
-            setConfirmDisconnect(null);
-            void disconnect(confirmDisconnect);
-          }}
-        />
-      )}
-    </div>
+    <Section testId="google-connect-panel" title={t("settings.googleConnect.title")} about={t("settings.googleConnect.hint")}>
+      <Row
+        wrap
+        icon={status.connected ? "event_available" : "event"}
+        label={<span data-testid="google-connect-state">{status.connected && status.email ? t("settings.googleConnect.connectedAs", { email: status.email }) : t("settings.googleConnect.notConnected")}</span>}
+        help={(
+          <>
+            {status.connected && scopes.length > 0 && <span data-testid="google-connect-scopes">{scopes.join(" · ")}</span>}
+            {!status.connected && status.pending && <span data-testid="google-connect-waiting">{t("settings.googleConnect.waiting")}</span>}
+            {!status.connected && status.ownClient && <span data-testid="google-connect-own-client">{t("settings.googleConnect.ownClient")}</span>}
+          </>
+        )}
+      >
+        {status.connected && <Status tone="good">{t("connected")}</Status>}
+        {authUrl && <ButtonLink small icon="open_in_new" href={authUrl} testId="google-connect-open">{t("settings.googleConnect.openLink")}</ButtonLink>}
+        {status.connected
+          ? <Button small kind="quiet" tone="bad" busy={busy} onClick={() => setConfirmDisconnect(status.email)} testId="google-connect-disconnect">{t(busy ? "settings.googleConnect.working" : "settings.googleConnect.disconnect")}</Button>
+          : <Button small busy={busy} disabled={!status.configured || status.ownClient} onClick={() => void connect()} testId="google-connect-connect">{t(busy ? "settings.googleConnect.working" : "settings.googleConnect.connect")}</Button>}
+      </Row>
+      {failed !== null && <Pad><Note tone="bad" testId="google-connect-failed">{t("settings.googleConnect.failed")}{failed ? ` ${failed}` : ""}</Note></Pad>}
+      <Dialog open={confirmDisconnect !== null} onClose={() => setConfirmDisconnect(null)} describedBy="google-connect-disconnect-warning" title={t("settings.googleConnect.disconnect")}
+        actions={<><Button onClick={() => setConfirmDisconnect(null)}>{t("cancel")}</Button><Button kind="danger" onClick={() => { const email = confirmDisconnect; setConfirmDisconnect(null); if (email !== null) void disconnect(email); }}>{t("settings.googleConnect.disconnect")}</Button></>}>
+        <p data-testid="google-connect-disconnect-account"><strong>{t("settings.googleConnect.connectedAs", { email: confirmDisconnect ?? "" })}</strong></p>
+        <p id="google-connect-disconnect-warning" data-testid="google-connect-disconnect-warning">{t("settings.googleConnect.disconnectWarning")}</p>
+      </Dialog>
+    </Section>
   );
 }

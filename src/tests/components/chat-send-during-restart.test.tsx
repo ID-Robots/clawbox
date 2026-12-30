@@ -18,15 +18,11 @@ import { resetHarnessCache } from "@/lib/client-harness";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
-// Every connection here counts as a steady one, so the reconnect comes at once.
-vi.mock("@/lib/chat-session-restore", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/chat-session-restore")>();
-  return {
-    ...actual,
-    reconnectDelayMs: (connectedAt: number | null, now: number, ordinaryMs: number) =>
-      actual.reconnectDelayMs(connectedAt === null ? null : connectedAt - actual.STEADY_CONNECTION_MS, now, ordinaryMs),
-  };
-});
+// The reconnect comes at once here; its real pace is chat-reconnect.test.tsx's.
+vi.mock("@/lib/chat-reconnect", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/chat-reconnect")>(),
+  reconnectDelayMs: () => 20,
+}));
 
 const MAIN = "agent:main:main";
 const GREETING = "Where we left off.";
@@ -40,10 +36,10 @@ let onSend: Send[] = [];
 let history: Record<string, Row[]> = {};
 /** The conversations with a turn running; a restart ends them all. */
 const running = new Set<unknown>();
-/** A gateway that turns every new socket down, instead of one that answers it. */
-let turnsDown = false;
 const sent: Array<{ method: string; params: Record<string, unknown> }> = [];
 const sockets: FakeGatewayWs[] = [];
+/** While it is a list, a new socket waits in it for its handshake: the chat stays away. */
+let handshakes: Array<() => void> | null = null;
 const live = () => sockets[sockets.length - 1];
 
 class FakeGatewayWs {
@@ -58,10 +54,8 @@ class FakeGatewayWs {
 
   constructor(public url: string) {
     sockets.push(this);
-    setTimeout(() => {
-      if (turnsDown) this.drop(1008, "unauthorized");
-      else this.emit({ type: "event", event: "connect.challenge", payload: { nonce: "n" } });
-    }, 0);
+    const greet = () => { setTimeout(() => this.emit({ type: "event", event: "connect.challenge", payload: { nonce: "n" } }), 0); };
+    if (handshakes) handshakes.push(greet); else greet();
   }
 
   send(raw: string) {
@@ -138,7 +132,7 @@ beforeEach(() => {
   sockets.length = 0;
   sent.length = 0;
   running.clear();
-  turnsDown = false;
+  handshakes = null;
   onSend = ["take"];
   history = { [MAIN]: [assistant(GREETING, 1_000)] };
   resetHarnessCache();
@@ -369,11 +363,16 @@ describe.each(SURFACES)("a message sent while OpenClaw goes down for a restart, 
     await connected();
     onSend = [DRAINING, "take"];
     if (refused) await say("Water the plants");
+    const held: Array<() => void> = handshakes = [];
     restart();
     if (!refused) await say("Water the plants");
-    const before = sends().length;
+    await waitFor(() => expect(held).toHaveLength(1));
+    const before = refused ? 1 : 0;
+    expect(sends()).toHaveLength(before);
     fireEvent.click(stop());
     await waitFor(() => expect(working()).toBeNull());
+    handshakes = null;
+    held.forEach((greet) => greet());
     await hellos(2);
     await wait(400);
     expect(sends()).toHaveLength(before);
@@ -381,14 +380,20 @@ describe.each(SURFACES)("a message sent while OpenClaw goes down for a restart, 
     expect(screen.getByText("chat.stopped")).toBeInTheDocument();
   });
 
-  it("says so, and stops working on it, when the gateway does not come back", async () => {
+  it("gives it back, and stops working on it, when the gateway keeps coming up only to drop it", async () => {
     await connected();
-    onSend = [DRAINING];
+    onSend = ["silent"];
     await say("Water the plants");
-    turnsDown = true;
-    restart();
+    for (let tries = 1; tries <= 6; tries++) {
+      await waitFor(() => expect(sends()).toHaveLength(tries), { timeout: 5_000 });
+      restart();
+    }
     await screen.findByText(/Could not deliver 1 queued message/, {}, { timeout: 5_000 });
     expect(working()).toBeNull();
+    await hellos(7);
+    await wait(200);
+    expect(sends()).toHaveLength(6);
+    expect(new Set(sends().map((p) => p.idempotencyKey)).size).toBe(1);
   });
 });
 

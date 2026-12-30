@@ -15,6 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { planText } from "@/tests/helpers/plan-field";
 import { stubLocation } from "@/tests/helpers/session-switch";
 import { translations } from "@/lib/translations";
 import { blankDoc, type AppliedOp, type ClawdleObject } from "@/lib/clawdle/model";
@@ -363,7 +364,7 @@ describe("Clawdle's hand-offs", () => {
     try {
       render(<ClawdleApp meta={{ canvasId: "flow" }} />);
       fireEvent.click(screen.getByTestId("clawdle-ask-chat"));
-      expect(await screen.findByText("The canvas could not be sent to the chat.")).toHaveAttribute("role", "alert");
+      expect(await screen.findByText("The drawing could not be sent to the chat. Try again.")).toHaveAttribute("role", "alert");
       expect(heard.attached).toEqual([]);
       expect(fetchMock.mock.calls.some(([url]) => url === "/setup-api/chat/attachments")).toBe(false);
     } finally {
@@ -380,7 +381,7 @@ describe("Clawdle's hand-offs", () => {
     render(<PlannerHost />);
     act(() => openNewAppCard({ canvasId: "flow" }));
     const brief = await screen.findByTestId("coding-agent-new-what");
-    await waitFor(() => expect((brief as HTMLTextAreaElement).value).toBe("[image 1] "));
+    await waitFor(() => expect(planText(brief)).toBe("[image 1] "));
     expect(fetchMock.mock.calls.some(([url]) => url === "/setup-api/clawdle/flow/snapshot")).toBe(true);
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === "/setup-api/chat/attachments")).toBe(true));
   });

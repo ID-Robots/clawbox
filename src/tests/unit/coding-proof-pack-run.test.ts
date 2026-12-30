@@ -44,7 +44,7 @@ vi.mock("@/lib/coding-agent-artifacts", async (importOriginal) => ({
 
 import { randomBytes } from "crypto";
 import { runChild } from "@/lib/child-run";
-import { get as configGet, getKnown as configGetKnown } from "@/lib/config-store";
+import { get as configGet, getKnown as configGetKnown, set as configSet } from "@/lib/config-store";
 import type { DeliverableSandbox } from "@/lib/coding-deliverable-check";
 import { MAX_PROOF_COMMITS, PROOF_PACK_FILE, PROOF_PACK_MD_FILE, PROOF_OUTPUT_CHARS, type ProofPack } from "@/lib/coding-proof-pack";
 import {
@@ -130,6 +130,48 @@ describe("the store", () => {
     // Written once, it is under the project's own key, and the bare one is gone.
     await setProjectProofPack(alone, { screens: false });
     expect(config.get(PROJECT_PROOF_PACK_KEY)).toEqual({ "code:site": { command: "make proof", screens: false } });
+  });
+
+  it.each([
+    { what: "a change to one project", write: () => setProjectProofPack(SITE, { screens: false }) },
+    { what: "a removed project's cleanup", write: () => deleteProjectProofPack(SITE) },
+  ])("leaves every project's settings as they are when $what meets one failed read of the settings file (TASK-3883)", async ({ write }) => {
+    // The real store over a real file: the read that fails is one read(2), and the next one works.
+    const was = process.env.CLAWBOX_ROOT;
+    const file = path.join(base, "box", "data", "config.json");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const saved = JSON.stringify({ clawai_tier: "pro", [PROJECT_PROOF_PACK_KEY]: { "folder:site": { command: "echo mine" }, "folder:alpha": { publish: "none" }, "code:beta": { command: "echo beta", publish: "detailed" } } });
+    fs.writeFileSync(file, saved);
+    process.env.CLAWBOX_ROOT = path.join(base, "box");
+    vi.resetModules();
+    const real = await vi.importActual<typeof import("@/lib/config-store")>("@/lib/config-store");
+    const mocks = [vi.mocked(configGet), vi.mocked(configGetKnown), vi.mocked(configSet)] as const;
+    const before = mocks.map((m) => m.getMockImplementation()!);
+    mocks[0].mockImplementation(real.get);
+    mocks[1].mockImplementation(real.getKnown);
+    mocks[2].mockImplementation(real.set);
+    const readFile = fs.readFileSync;
+    let failing = true;
+    const read = vi.spyOn(fs, "readFileSync").mockImplementation(((...args: Parameters<typeof fs.readFileSync>) => {
+      if (args[0] !== file || !failing) return readFile(...args);
+      failing = false;
+      throw Object.assign(new Error("EIO: i/o error, read"), { code: "EIO" });
+    }) as typeof fs.readFileSync);
+    try {
+      await expect(write()).rejects.toThrow("could not be read");
+      expect(failing).toBe(false);
+      expect(readFile(file, "utf-8")).toBe(saved);
+      // The same write once the file reads again changes that one project's row alone.
+      await write();
+      const rows = JSON.parse(readFile(file, "utf-8") as string)[PROJECT_PROOF_PACK_KEY];
+      expect(rows).toMatchObject({ "folder:alpha": { publish: "none" }, "code:beta": { command: "echo beta", publish: "detailed" } });
+      expect(rows["folder:site"]).not.toEqual({ command: "echo mine" });
+    } finally {
+      read.mockRestore();
+      mocks.forEach((m, i) => m.mockImplementation(before[i] as never));
+      if (was === undefined) delete process.env.CLAWBOX_ROOT;
+      else process.env.CLAWBOX_ROOT = was;
+    }
   });
 
   it("never hands a refused command to a shell, however it got into the file", async () => {

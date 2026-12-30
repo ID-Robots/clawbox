@@ -61,7 +61,7 @@ function run({ cloudVm, userExists, journalGroup }: { cloudVm: boolean; userExis
   ].join(NL);
   const r = spawnSync("bash", ["-c", script], {
     encoding: "utf-8",
-    env: { PATH: `${path.join(dir, "bin")}:${process.env.PATH}` },
+    env: { PATH: `${path.join(dir, "bin")}:${process.env.PATH}` } as unknown as NodeJS.ProcessEnv,
   });
   expect(r.status, r.stderr).toBe(0);
   const calls = path.join(dir, "calls");

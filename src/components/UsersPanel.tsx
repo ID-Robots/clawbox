@@ -12,8 +12,8 @@
 // that repairs it — never a bare "try again".
 
 import { useCallback, useEffect, useState } from "react";
-import StatusMessage from "./StatusMessage";
 import { useT } from "@/lib/i18n";
+import AdminUsersCard from "./AdminUsersCard";
 import OpenClawSharingCard from "./OpenClawSharingCard";
 import OrgModeCard from "./OrgModeCard";
 import StaffMcpCard from "./StaffMcpCard";
@@ -21,6 +21,7 @@ import UserLimitsCard from "./UserLimitsCard";
 import AuditLogCard from "./AuditLogCard";
 import UserPasswordReset from "./UserPasswordReset";
 import { checkUsername, USER_PASSWORD_MAX, USER_PASSWORD_MIN } from "@/lib/username-rules";
+import { Button, Buttons, Field, Fold, Loading, Note, Pad, Row, SecretField, Section, Tag } from "./kit";
 
 interface UsersListing {
   owner: { username: string };
@@ -129,23 +130,14 @@ function MessageBody({ text, message }: { text: string; message: Message }) {
   );
 }
 
-function Avatar({ name, owner }: { name: string; owner: boolean }) {
-  return (
-    <span
-      aria-hidden="true"
-      className="w-9 h-9 rounded-full flex items-center justify-center text-sm font-semibold text-white shrink-0"
-      style={{ backgroundColor: owner ? "#fe6e00" : "#6366f1" }}
-    >
-      {name.charAt(0).toUpperCase()}
-    </span>
-  );
-}
-
 export default function UsersPanel() {
   // What the scope note says follows the owner's Organisation mode switch
   // (OrgModeCard reports it once read and on every change).
   const [orgMode, setOrgMode] = useState(false);
-  const { t } = useT();
+  // Its section: open on a box in that mode, and never shut under the switch in it.
+  const [companyOpen, setCompanyOpen] = useState(false);
+  const onOrgMode = useCallback((on: boolean) => { setOrgMode(on); if (on) setCompanyOpen(true); }, []);
+  const { t, locale } = useT();
   const [listing, setListing] = useState<UsersListing | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -154,7 +146,8 @@ export default function UsersPanel() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
+  /** How many were added: the next one's password starts hidden again. */
+  const [created, setCreated] = useState(0);
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState<Message | null>(null);
 
@@ -231,7 +224,7 @@ export default function UsersPanel() {
       setUsername("");
       setPassword("");
       setConfirm("");
-      setShowPassword(false);
+      setCreated((n) => n + 1);
     } catch {
       setFormError({ key: "users.errCreateFailed" });
     } finally {
@@ -268,241 +261,103 @@ export default function UsersPanel() {
 
   const formatDate = (iso: string): string => {
     const d = new Date(iso);
-    return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
+    return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" });
   };
 
-  const inputClass = "w-full h-10 px-3 bg-white/[0.06] border border-white/10 rounded-lg text-sm text-white outline-none focus:border-[var(--coral-bright)] focus:bg-white/[0.08] transition-colors placeholder-white/30";
 
   return (
-    <div className="max-w-xl space-y-5" data-testid="settings-users-section">
-      <div>
-        <h3 className="text-lg font-semibold text-[var(--text-primary)]">{t("users.title")}</h3>
-        <p className="text-sm text-[var(--text-secondary)] mt-1 leading-relaxed">{t("users.intro")}</p>
-      </div>
-
-      {/* ── Who can sign in ── */}
-      <div className="bg-white/5 rounded-xl p-2" aria-busy={loading}>
-        {loading && (
-          <div className="flex items-center justify-center py-8">
-            <div className="spinner" role="status" aria-label={t("loading")} />
-          </div>
-        )}
-        {!loading && loadError && (
-          <div className="p-3"><StatusMessage type="error" message={say(loadError)} /></div>
-        )}
-        {!loading && listing && (
-          <ul className="divide-y divide-white/[0.06]" data-testid="users-list">
-            <li className="flex items-center gap-3 px-3 py-3">
-              <Avatar name={listing.owner.username} owner />
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium text-white truncate">{listing.owner.username}</div>
-                <div className="text-xs text-white/50">{t("users.ownerHint")}</div>
-              </div>
-              <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-[var(--coral-bright)]/15 text-[var(--coral-bright)]">
-                {t("users.ownerBadge")}
-              </span>
-              {listing.currentUser === listing.owner.username && (
-                <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-white/10 text-white/70">
-                  {t("users.youBadge")}
-                </span>
-              )}
-            </li>
+    <div className="set-stack" data-testid="settings-users-section">
+      {loading && <Loading label={t("loading")} />}
+      {!loading && loadError && <Note tone="bad">{say(loadError)}</Note>}
+      {!loading && listing && (
+        <Section title={t("users.title")} about={t("users.intro")}>
+          <ul data-testid="users-list" className="set-rows">
+            <li><Row label={listing.owner.username} help={t("users.ownerHint")} icon="shield_person"><Tag>{t("users.ownerBadge")}</Tag>{listing.currentUser === listing.owner.username && <Tag tone="good">{t("users.youBadge")}</Tag>}</Row></li>
             {listing.users.map((u) => {
               const isSelf = u.username === listing.currentUser;
               const confirming = confirmRemove === u.username;
               const busy = removing === u.username;
               const added = formatDate(u.createdAt);
               return (
-                <li key={u.username} className="px-3 py-3" data-testid={`users-row-${u.username}`}>
-                  <div className="flex items-center gap-3">
-                    <Avatar name={u.username} owner={false} />
-                    <div className="min-w-0 flex-1">
-                      <div className="text-sm font-medium text-white truncate">{u.username}</div>
-                      {added && <div className="text-xs text-white/50">{t("users.createdOn", { date: added })}</div>}
-                    </div>
-                    {isSelf && (
-                      <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-white/10 text-white/70">
-                        {t("users.youBadge")}
-                      </span>
-                    )}
-                    {!isSelf && !confirming && resetting !== u.username && (
-                      <button
-                        type="button"
-                        onClick={() => { setResetting(u.username); setConfirmRemove(null); setNotice(null); }}
-                        disabled={!!removing || resetBusy}
-                        className="px-3 h-8 rounded-lg text-xs text-white/80 bg-white/10 hover:bg-white/15 transition-colors cursor-pointer disabled:opacity-50"
-                        data-testid={`users-reset-open-${u.username}`}
-                      >
-                        {t("users.resetPassword")}
-                      </button>
-                    )}
-                    {!isSelf && !confirming && (
-                      <button
-                        type="button"
-                        onClick={() => { setConfirmRemove(u.username); setResetting(null); setNotice(null); }}
-                        disabled={!!removing || resetBusy}
-                        className="px-3 h-8 rounded-lg text-xs text-red-300 bg-red-500/10 hover:bg-red-500/20 transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        {t("users.remove")}
-                      </button>
-                    )}
-                  </div>
+                <li key={u.username} data-testid={`users-row-${u.username}`}>
+                  <Row label={u.username} help={added ? t("users.createdOn", { date: added }) : undefined} icon="person" wrap>
+                    {isSelf && <Tag tone="good">{t("users.youBadge")}</Tag>}
+                    {!isSelf && !confirming && resetting !== u.username && <Button small disabled={!!removing || resetBusy} testId={`users-reset-open-${u.username}`} onClick={() => { setResetting(u.username); setConfirmRemove(null); setNotice(null); }}>{t("users.resetPassword")}</Button>}
+                    {!isSelf && !confirming && <Button small kind="quiet" tone="bad" disabled={!!removing || resetBusy} onClick={() => { setConfirmRemove(u.username); setResetting(null); setNotice(null); }}>{t("users.remove")}</Button>}
+                  </Row>
                   {resetting === u.username && !confirming && (
-                    <UserPasswordReset
-                      username={u.username}
-                      onBusyChange={setResetBusy}
-                      onCancel={() => setResetting((r) => (r === u.username ? null : r))}
-                      onDone={() => {
-                        // Only this user's form closes, whatever is open by now.
-                        setResetting((r) => (r === u.username ? null : r));
-                        setNotice({ type: "success", key: "users.resetDone", params: { name: u.username } });
-                      }}
-                    />
+                    <Pad>
+                      <UserPasswordReset
+                        username={u.username}
+                        onBusyChange={setResetBusy}
+                        onCancel={() => setResetting((r) => (r === u.username ? null : r))}
+                        onDone={() => {
+                          // Only this user's form closes, whatever is open by now.
+                          setResetting((r) => (r === u.username ? null : r));
+                          setNotice({ type: "success", key: "users.resetDone", params: { name: u.username } });
+                        }}
+                      />
+                    </Pad>
                   )}
                   {confirming && (
-                    <div className="mt-3 ml-12 rounded-lg border border-red-500/25 bg-red-500/10 p-3" role="alertdialog" aria-label={t("users.removeConfirm", { name: u.username })}>
-                      <p className="text-xs text-red-200 leading-relaxed">{t("users.removeConfirm", { name: u.username })}</p>
-                      <div className="flex gap-2 mt-3">
-                        <button
-                          type="button"
-                          onClick={() => void handleRemove(u.username)}
-                          disabled={busy}
-                          className="px-3 h-8 rounded-lg text-xs font-medium text-white bg-red-500/80 hover:bg-red-500 transition-colors cursor-pointer disabled:opacity-60 inline-flex items-center gap-2"
-                        >
-                          {busy && <span aria-hidden="true" className="inline-block w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />}
-                          {busy ? t("users.removing") : t("users.removeConfirmButton")}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmRemove(null)}
-                          disabled={busy}
-                          className="px-3 h-8 rounded-lg text-xs text-white/80 bg-white/10 hover:bg-white/15 transition-colors cursor-pointer disabled:opacity-60"
-                        >
-                          {t("users.cancel")}
-                        </button>
-                      </div>
+                    <div className="k-pad" role="alertdialog" aria-label={t("users.removeConfirm", { name: u.username })}>
+                      <p>{t("users.removeConfirm", { name: u.username })}</p>
+                      <Buttons>
+                        <Button kind="danger" busy={busy} onClick={() => void handleRemove(u.username)}>{busy ? t("users.removing") : t("users.removeConfirmButton")}</Button>
+                        <Button disabled={busy} onClick={() => setConfirmRemove(null)}>{t("users.cancel")}</Button>
+                      </Buttons>
                     </div>
                   )}
                 </li>
               );
             })}
-            {listing.users.length === 0 && (
-              <li className="px-3 py-3 text-xs text-white/50">{t("users.empty")}</li>
-            )}
+            {listing.users.length === 0 && <li><Row label={<span style={{ color: "var(--k-ink-3)" }}>{t("users.empty")}</span>} /></li>}
           </ul>
-        )}
-      </div>
-      {notice && (
-        notice.detail || notice.command
-          ? <StatusMessage type={notice.type} message={<MessageBody text={say(notice.key, notice.params)} message={notice} />} />
-          : <StatusMessage type={notice.type} message={say(notice.key, notice.params)} />
+        </Section>
       )}
+      {notice && <Note tone={notice.type === "error" ? "bad" : "good"}>{notice.detail || notice.command ? <MessageBody text={say(notice.key, notice.params)} message={notice} /> : <p>{say(notice.key, notice.params)}</p>}</Note>}
 
-      {/* ── A box where other users cannot sign in yet ── */}
+      {/* A box where other users cannot sign in yet. */}
       {listing && !listing.signIn.available && (
-        <div className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-4 text-xs text-amber-100 leading-relaxed" role="status" data-testid="users-signin-unavailable">
-          <span className="block">{t("users.signInUnavailable")}</span>
-          {listing.signIn.repairCommand && <RepairCommand command={listing.signIn.repairCommand} />}
-        </div>
+        <Note tone="warn" testId="users-signin-unavailable"><p>{t("users.signInUnavailable")}</p>{listing.signIn.repairCommand && <RepairCommand command={listing.signIn.repairCommand} />}</Note>
       )}
 
-      {/* ── Add a user ── */}
       {listing && (
-        <form onSubmit={handleCreate} className="bg-white/5 rounded-xl p-5 space-y-3" data-testid="users-add-form" noValidate>
-          <h4 className="text-sm font-semibold text-white">{t("users.addTitle")}</h4>
-          <div>
-            <label htmlFor="users-new-name" className="block text-xs text-white/60 mb-1.5">{t("users.username")}</label>
-            <input
-              id="users-new-name"
-              type="text"
-              value={username}
-              onChange={(e) => { setUsername(e.target.value.trim()); setFormError(null); }}
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              maxLength={32}
-              aria-invalid={!!usernameProblem}
-              aria-describedby="users-new-name-hint"
-              className={inputClass}
-            />
-            <p id="users-new-name-hint" className={`text-[11px] mt-1 ${usernameProblem ? "text-red-400" : "text-white/40"}`}>
-              {usernameProblem ?? t("users.usernameHint")}
-            </p>
-          </div>
-          <div>
-            <label htmlFor="users-new-password" className="block text-xs text-white/60 mb-1.5">{t("users.password")}</label>
-            <div className="relative">
-              <input
-                id="users-new-password"
-                type={showPassword ? "text" : "password"}
-                value={password}
-                onChange={(e) => { setPassword(e.target.value); setFormError(null); }}
-                autoComplete="new-password"
-                maxLength={USER_PASSWORD_MAX}
-                aria-invalid={passwordTooShort}
-                aria-describedby={passwordTooShort ? "users-new-password-error" : undefined}
-                className={`${inputClass} pr-10`}
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((v) => !v)}
-                aria-label={showPassword ? t("login.hidePassword") : t("login.showPassword")}
-                className="absolute right-1 top-1/2 -translate-y-1/2 flex items-center justify-center w-8 h-8 text-white/40 hover:text-white bg-transparent border-none cursor-pointer"
-              >
-                <span className="material-symbols-rounded" style={{ fontSize: 18 }}>
-                  {showPassword ? "visibility_off" : "visibility"}
-                </span>
-              </button>
-            </div>
-            {passwordTooShort && (
-              <p id="users-new-password-error" className="text-[11px] mt-1 text-red-400">{t("users.errPassword", { min: USER_PASSWORD_MIN })}</p>
-            )}
-          </div>
-          <div>
-            <label htmlFor="users-new-confirm" className="block text-xs text-white/60 mb-1.5">{t("users.confirmPassword")}</label>
-            <input
-              id="users-new-confirm"
-              type={showPassword ? "text" : "password"}
-              value={confirm}
-              onChange={(e) => { setConfirm(e.target.value); setFormError(null); }}
-              autoComplete="new-password"
-              maxLength={USER_PASSWORD_MAX}
-              aria-invalid={mismatch}
-              aria-describedby={mismatch ? "users-new-confirm-error" : undefined}
-              className={inputClass}
-            />
-            {mismatch && <p id="users-new-confirm-error" className="text-[11px] mt-1 text-red-400">{t("users.errMismatch")}</p>}
-          </div>
-          {formError && (
-            formError.detail || formError.command
-              ? <StatusMessage type="error" message={<MessageBody text={say(formError.key, formError.params)} message={formError} />} />
-              : <StatusMessage type="error" message={say(formError.key, formError.params)} />
-          )}
-          <button
-            type="submit"
-            disabled={!canCreate}
-            className="w-full inline-flex items-center justify-center gap-2 h-10 btn-gradient rounded-lg text-sm font-medium text-white transition-colors cursor-pointer disabled:opacity-50"
-          >
-            {creating && <span aria-hidden="true" className="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />}
-            {creating ? t("users.creating") : t("users.create")}
-          </button>
+        <form id="set-people-add" onSubmit={handleCreate} data-testid="users-add-form" noValidate>
+          <Section title={t("users.addTitle")}>
+            <Pad>
+              <Field id="users-new-name" label={t("users.username")} value={username} onChange={(e) => { setUsername(e.target.value.trim()); setFormError(null); }} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={32} error={usernameProblem ?? undefined} help={t("users.usernameHint")} />
+              <SecretField key={`password-${created}`} id="users-new-password" label={t("users.password")} show={t("login.showPassword")} hide={t("login.hidePassword")} value={password} onChange={(e) => { setPassword(e.target.value); setFormError(null); }} autoComplete="new-password" maxLength={USER_PASSWORD_MAX} error={passwordTooShort ? t("users.errPassword", { min: USER_PASSWORD_MIN }) : undefined} />
+              <SecretField key={`confirm-${created}`} id="users-new-confirm" label={t("users.confirmPassword")} show={t("login.showPassword")} hide={t("login.hidePassword")} value={confirm} onChange={(e) => { setConfirm(e.target.value); setFormError(null); }} autoComplete="new-password" maxLength={USER_PASSWORD_MAX} error={mismatch ? t("users.errMismatch") : undefined} />
+              {formError && <Note tone="bad">{formError.detail || formError.command ? <MessageBody text={say(formError.key, formError.params)} message={formError} /> : <p>{say(formError.key, formError.params)}</p>}</Note>}
+              <Buttons><Button type="submit" kind="main" icon="person_add" busy={creating} disabled={!canCreate}>{creating ? t("users.creating") : t("users.create")}</Button></Buttons>
+            </Pad>
+          </Section>
         </form>
       )}
 
-      {/* ── The owner may share OpenClaw (hidden from anyone else) ── */}
+      {/* What another user gets: on an organisation box, much less. */}
+      <Section title={t("users.scopeTitle")}>
+        <Pad><p data-testid="users-scope-note">{t(orgMode ? "users.scopeNoteOrg" : "users.scopeNote")}</p><p className="k-small">{t("users.trustNote")}</p></Pad>
+      </Section>
+      {/* The owner may share OpenClaw (hidden from anyone else). */}
+      {/* Who the owner made an admin (hidden from anyone else, on Hermes and on an organisation box). */}
+      {listing && <AdminUsersCard roster={JSON.stringify([orgMode, listing.users])} />}
       <OpenClawSharingCard />
-      <OrgModeCard onChange={setOrgMode} />
-      {listing && <StaffMcpCard users={listing.users.map((u) => u.username)} orgMode={orgMode} />}
-      {/* ── The owner's limits for everyone else, and the audit log (owner only) ── */}
-      <UserLimitsCard />
-      <AuditLogCard />
-
-      {/* ── What another user gets: on an organisation box, much less ── */}
-      <div className="rounded-xl border border-white/10 p-4">
-        <h4 className="text-xs font-semibold uppercase tracking-wider text-white/50">{t("users.scopeTitle")}</h4>
-        <p className="text-xs text-white/60 mt-2 leading-relaxed" data-testid="users-scope-note">{t(orgMode ? "users.scopeNoteOrg" : "users.scopeNote")}</p>
-        <p className="text-xs text-white/45 mt-2 leading-relaxed">{t("users.trustNote")}</p>
-      </div>
+      {/* For a box a company or a shared house runs: the staff mode, its tools, the limits, and who did what. */}
+      <Fold bare keep icon="domain" title={t("set.people.company")} about={t("set.people.companyAbout")} open={companyOpen} onToggle={setCompanyOpen} buttonTestId="settings-people-company">
+        <div className="set-stack">
+          {/* There while shut too: the page above says what this one has read. */}
+          <OrgModeCard onChange={onOrgMode} />
+          {companyOpen && (
+            <>
+              {listing && <StaffMcpCard users={listing.users.map((u) => u.username)} orgMode={orgMode} />}
+              <UserLimitsCard />
+              <AuditLogCard />
+            </>
+          )}
+        </div>
+      </Fold>
     </div>
   );
 }

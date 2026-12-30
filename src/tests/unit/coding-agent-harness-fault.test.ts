@@ -192,7 +192,7 @@ describe("what counts as the harness not being ready", () => {
       "API Error: 401 Unauthorized",
       "API Error: 403 Forbidden",
       "Claude Code is not installed on this ClawBox.",
-      "ClawBox AI is not connected. Open Settings → AI Models.",
+      "ClawBox AI is not connected. Open Settings → AI.",
     ]) {
       expect(isHarnessFault(err), err).toBe(true);
     }
@@ -232,7 +232,7 @@ describe("the message the owner is left with", () => {
   it("leads with what to do and keeps what the harness said", () => {
     const message = harnessFaultMessage(UNRECOGNIZED);
     expect(message.startsWith(HARNESS_NOT_READY_SENTENCE)).toBe(true);
-    expect(message).toContain("Settings → AI Models");
+    expect(message).toContain("Settings → AI");
     // The model that was refused is the first thing anyone looking into this
     // needs, so it survives — just not as the opening line.
     expect(message).toContain("deepseek-v4-flash[1m]");

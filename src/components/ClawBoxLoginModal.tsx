@@ -1,5 +1,6 @@
 "use client";
 
+import { Button, ButtonLink, Dialog, useInKit } from "./kit";
 import { useModalDialog } from "@/hooks/useModalDialog";
 import { PORTAL_LOGIN_URL } from "@/lib/max-subscription";
 import { useTr } from "@/lib/i18n-floor";
@@ -39,7 +40,28 @@ const COPY: Record<ClawBoxLoginFeature, { title: string; body: string }> = {
   },
 };
 
-export default function ClawBoxLoginModal({ open, onClose, feature = "generic" }: Props) {
+export default function ClawBoxLoginModal(props: Props) {
+  return useInKit() ? <InSettings {...props} /> : <OnDesktop {...props} />;
+}
+
+function InSettings({ open, onClose, feature = "generic" }: Props) {
+  const tr = useTr();
+  return (
+    <Dialog open={open} onClose={onClose} title={COPY[feature].title}
+      actions={(
+        <>
+          <Button onClick={onClose}>{tr("login.maybeLater", "Maybe later")}</Button>
+          {/* Closes as the new tab opens: back here, the next status poll finds the account. */}
+          <ButtonLink kind="main" icon="open_in_new" href={PORTAL_LOGIN_URL} onClick={() => { setTimeout(onClose, 50); }}>{tr("login.openPortal", "Open ClawBox Portal")}</ButtonLink>
+        </>
+      )}>
+      <p>{COPY[feature].body}</p>
+      <p className="k-small">{tr("login.alreadySignedIn", "Already signed in elsewhere? The device will detect your account on its next status poll (~5s).")}</p>
+    </Dialog>
+  );
+}
+
+function OnDesktop({ open, onClose, feature = "generic" }: Props) {
   // Escape, focus-in, the Tab cycle and focus-restore all come from the shared
   // hook. The trap used to be "intentionally light" — no trap at all, in
   // practice: Tab walked straight out of the modal onto the page behind it, so

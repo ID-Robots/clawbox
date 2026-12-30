@@ -35,6 +35,10 @@
     "bench": "node scripts/bench/clawbox-bench.mjs run"
   },
   "dependencies": {
+    "@aws-sdk/client-ec2": "^3.1192.0",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.5",
     "@modelcontextprotocol/sdk": "^1.32.1",
     "@noble/ed25519": "^2",
     "@noble/hashes": "^1",
@@ -50,6 +54,7 @@
     "js-yaml": "^4.3.2",
     "next": "16.4.6",
     "node-pty": "^1.1.0",
+    "onnxruntime-web": "1.31.1",
     "playwright": "^1.63.0",
     "prismjs": "1.30.0",
     "qrcode.react": "^4.2.0",

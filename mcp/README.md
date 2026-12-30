@@ -124,7 +124,7 @@ because their answers are shaped differently:
 * the **tool set** registers the *smaller* Hermes set and logs it. `readEdition()`
   defaults to `openclaw`, which is conservative for the app (the non-premium SKU)
   and the opposite here — `openclaw` is the only edition carrying `app_search`,
-  `backup_now` and the guarded read-only trio (`list_directory`, `glob`, `grep`).
+  `app_install` and the guarded read-only trio (`list_directory`, `glob`, `grep`).
   The two sets are nested, so a doubt has a safe side.
 * the **app harness** answers `null` and both harness-only sets are hidden, with
   the reason said out loud (`UNKNOWN_HARNESS_NOTE`). The app sets are *not*
@@ -148,16 +148,17 @@ chronically-failing tool takes *every* ClawBox tool offline for the agent.
 | Coding family (`bash`, `job_status`, `job_stop`, `read_file`, `write_file`, `edit_file`, `notebook_edit`, `web_fetch`, `web_search`) | **no** by default — `CLAWBOX_MCP_CODING_TOOLS=1` registers it | **no** by default — the same variable registers it. Hermes ships its own, and a second unguarded shell doubles the attack surface for no gain |
 | Coding agent (`coding_agent_run/status/stop`, `coding_secret_list`) | when the owner switched it on | when the owner switched it on |
 | Coding team (`coding_team_run/status/stop`) | when the owner switched it on | when the owner switched it on |
+| Coding machines (`coding_machine_list`, `coding_machine_add`, `coding_machine_remove`, `coding_machine_test`) | when the owner switched the coding agent on | same |
 | Publishing to the ClawBox Store (`app_publish`) | when the owner switched the coding agent on | same |
 | Steering and following runs (`coding_run_message`, `coding_run_list`, `coding_agent_resume`, `coding_project_status`, `coding_project_import`, `coding_project_create`, `coding_project_folder_add`, `coding_project_folder_remove`, `coding_project_folders`) | when the owner switched the coding agent on | same |
 | The coding team's settings (`coding_settings_get`, `coding_settings_set`) | when the owner switched the coding agent on | same |
 | Device state reads (`memory_shard_status`, `local_ai_status`, `clawbox_ai_usage`, `anthropic_accounts`) | yes | yes |
 | ClawBox Vault (`vault_list`, `vault_match`, `vault_fill`, `vault_save`, `vault_generate`, `vault_delete`, `vault_audit`) | yes, full profile | yes, full profile |
+| Connected accounts (`microsoft_mail_search`, `microsoft_mail_read`, `microsoft_events_list`, `microsoft_event_add`, `microsoft_file_find`, `microsoft_file_read`; `slack_search`, `slack_channels`, `slack_read`, `slack_post`) | while that service is connected, full profile | same |
 | Prime Radiant (`prime_radiant_*`, 37 tools) | yes | yes |
 | Clawdle, the shared canvas (`clawdle_list`, `clawdle_open`, `clawdle_view`, `clawdle_draw`, `clawdle_update`, `clawdle_erase`, `clawdle_undo`, `clawdle_page`, `clawdle_image`, `clawdle_export`) | yes | yes |
 | Memory Shard management (`memory_shard_reindex`, `_reindex_stop`, `_sources_*`, `_schedule_*`, `_provider_*`, `_enable`, `_reset`) | yes | yes |
 | Memory Shard search (`memory_shard_search`) | **no** — the index is OpenClaw's, searched in its own turn | yes |
-| Coordinate browser control (`browser_click/type/keypress/scroll`) | yes | **no** — Hermes ships a richer browser toolset |
 | Media inside a run (`generate_image`, `generate_audio`) | when the owner's switch is on | when the owner's switch is on |
 | Everything else | yes | yes |
 
@@ -414,18 +415,11 @@ to come back.
 `reason`) · `disk_usage` · `disk_cleanup` · `update_check` (reports only, never
 installs) · `logs_tail` · `screen_capture` · `wifi_scan` · `wifi_status` ·
 `vnc_status` · `preferences_get` · `preferences_set` · `backup_status` ·
-`backup_list`* · `backup_now`* · `telegram_status`  &nbsp;&nbsp;*(\* OpenClaw
-only)*
+`backup_list` · `backup_now` · `telegram_status`
 
 `disk_usage`, `disk_cleanup`, `logs_tail` and `screen_capture` are
 **capability-probed at startup** — no `du`, no readable journal, or no screen
 grabber, and the tool is simply not offered.
-
-ClawKeep archives the OpenClaw agent through the `openclaw` CLI, so on Hermes
-the feature reports `supportedOnEdition:false` and Settings offers nothing to
-pair: `backup_list` and `backup_now` are not registered there, and
-`backup_status` answers "not available on this edition" rather than a status
-object the agent reads as "not paired yet".
 
 `backup_status` returns the shared `protection` verdict plus a `notes` array —
 the caveats that apply to *this* box (a `lastHeartbeatStatus` that is not the
@@ -438,30 +432,75 @@ the result rather than in the tool description because they are conditional,
 and because description text is paid for in the `tools/list` payload on every
 turn. The key is always present on a status result, and the array is often
 empty: a box no caveat applies to gets `notes: []`, never a missing field. An
-unpaired box gets `protection: null` and a note saying so, the same way the
-shelf shield publishes no verdict for one — and the edition that cannot run
-ClawKeep (above) answers in prose, with no `protection` and no `notes` at all.
+unpaired box, on either edition, gets `protection: null` and a note saying so,
+the same way the shelf shield publishes no verdict for one.
 
 `screen_capture` resolves the display from `CLAWBOX_VNC_DISPLAY`, then
 `~/.cache/clawbox/vnc-display.env`, then `:0` — the harness spawns this server
 with no `DISPLAY`, and the desktop is the VNC Xvfb, not `:0`.
 
 ### Desktop, apps and building
-`ui_open_app` · `ui_list_apps` · `ui_notify` · `app_search`* · `app_install`* ·
+`ui_open_app` · `ui_desktop_state` · `ui_desktop_arrange` · `prime_radiant_window` · `prime_radiant_window_look` · `ui_list_apps` · `ui_notify` · `call_end` · `call_ring` ·
+`call_state` · `ui_mascot_move` · `app_search`* · `app_install`* ·
 `app_uninstall` · `webapp_create` · `webapp_update` · `code_project_init` ·
 `code_project_list` · `code_project_build` · `code_project_delete` (needs
 `confirm: true`)  &nbsp;&nbsp;*(\* OpenClaw only)*
 
 `ui_open_app` takes, for the `coding` app only, one of `run_id`, `team_id` or
 `project_id`: the desktop opens the Coding Agent ON that run's page, that
-team, or that project's page (the ring's `open_app` carries a `target`;
-page.tsx hands the id to the app the way the chat's cards do). "Show me the
-run" is one call. `ui_open_card({ card: "new_app", project_id?, team? })`
+team, or that project's page. "Show me the run" is one call. For `prime-radiant` it takes the `tab` to show. For any app it
+takes how the window should stand: `state` (normal, maximized, minimized),
+`side` and `monitor`; `clawdle_open` takes the same three.
+
+`ui_desktop_state` reads the user's desktop (windows, the chat and its tabs, icons, bar,
+monitors, with places and sizes) and `ui_desktop_arrange` moves it: one tool with an
+`action`, because every tool's text rides in every turn of the local model. These
+and `ui_open_app` go through `askDesktop` (`mcp/lib/desktop.ts`,
+`POST /setup-api/desktop/act`): they reach the one desktop the chat or call that asks
+is on (closed or in a background tab: refused, never another one), the one their user touched
+last only when that is not known (a channel, a schedule), and return what that page says it did, or a refusal (`NOT_FOUND` no desktop
+open or no such target, `CONFLICT` a window with unsaved text or a desktop in a
+background tab, `NOT_SUPPORTED_HERE` a phone, `TIMEOUT` no word from the page).
+`prime_radiant_window` (one tool with an `action` and a `target`) works the Prime
+Radiant window the same way, tabs, pages, search and Map, and `prime_radiant_window_look`
+reads what it shows; `CONFLICT` there also means a name that fits several pages, listed in
+the answer. How it works: docs/agents/desktop.md, "The assistant's hands". `ui_notify`,
+`ui_open_card` and the web-app builders still push on the owner-notice ring, which
+every open desktop reads and none answers.
+
+`ui_open_card({ card: "new_app", project_id?, team? })`
 opens the chat's "A new app for your desktop" card for the user to fill in —
 `project_id` is the project's absolute folder, `team: true` switches the card
 to a coding team — and the request arrives as their next message; use it when
 the user wants a new app or a change and has not said the details, instead of
 asking several questions.
+
+`call_end` ends the open voice call of the person who asks for it, never another's (TASK-4049, TASK-4077). It posts to
+`/setup-api/call/end`, which asks the one page holding the call and waits up to
+8 s for that page's word that its microphone is off: only then does the tool say
+the call has ended. No call, calls on two screens, nobody certain to have asked, or no word from the page is an
+error that names the call's End button. After nothing but a goodbye the page
+keeps its call, and the error has the assistant ask the user.
+
+`call_ring({ about, kind, topic })` rings the owner (TASK-4064): their open
+ClawBox pages show an incoming call with that one line, and Answer, Later and
+Decline. The box decides whether it rings: off by default, the kinds the owner
+allows, a daily limit, quiet hours, one ring at a time and one per matter. It
+answers at once that it is ringing, never that somebody answered; a refusal is
+an error with its reason. The line reaches the chat without the assistant,
+whatever the owner pressed. `call_state` says how things stand: `running`,
+`ringing`, `missed` or `none`, with what came of the last ring. Another user's
+chat rings nobody and hears of that user's own call only, and `call_state` is an
+error where it is not certain who asks, as in a scheduled run (TASK-4077).
+
+`ui_mascot_move({ to: "left" | "right" | "middle" | "stop" })` sends the desktop
+mascot for a walk of its own. It is a ring action (`mascot_move`) every open
+desktop hands to its mascot, and the desktop answers on the same ring
+(`mascot_moved`, `src/lib/mascot-move.ts`), so the tool says it moved only once a
+desktop did. A hidden mascot and no mascot on the page (docked chat, a page narrower
+than 768 px such as an upright phone, egg) are plain failures; no open desktop answering
+within a few seconds is one that says the move could not be confirmed. Hiding and showing stays
+`preferences_set` with `ui_mascot_hidden`.
 
 An app `webapp_create` or `code_project_build` puts on the desktop without an
 icon gets one drawn by ClawBox AI's image model when the box is linked — after
@@ -498,8 +537,8 @@ ClawBox tool offline. The route enforces the gate independently, because the two
 live on opposite sides of a process boundary and the owner can change the mode
 under a running server.
 
-This is the ONE gate here that is not startup-only, because it is the one the
-owner changes with the agent already running. A startup-only answer left a
+This gate is not startup-only (connected accounts have the only other such one),
+because the owner changes it with the agent already running. A startup-only answer left a
 long-lived server holding the tool list it built at boot: measured on an OpenClaw
 box (2026-09-10), seven minutes after the mode moved to "Read on demand" the MCP
 child serving the chat still advertised `email_send` alone, while a fresh spawn
@@ -715,10 +754,22 @@ mapping is `ENDPOINT_DOWN` ("retry once"), which is the loop the budget exists
 to stop. The budget counts REQUESTS, not deliveries: under the approval gate
 nothing has been sent when it refuses, and a folded retry still spends a slot.
 
+### Connected accounts (both editions, full profile)
+`microsoft_mail_search` · `microsoft_mail_read` · `microsoft_events_list` ·
+`microsoft_event_add` · `microsoft_file_find` · `microsoft_file_read` ·
+`slack_search` · `slack_channels` · `slack_read` · `slack_post`
+
+The accounts the owner connected in Settings → Connections. A service's tools are
+registered only while it is connected, and a running server follows Connect and
+Disconnect (`watchConnections`, every 30 s). They are the owner's alone: each
+takes a `conversation` the box fills in, and the route refuses another person's
+conversation. The two that write need `confirm: true`. Tokens never reach this
+process. See `docs/agents/connections.md`.
+
 ### Browser
-`browser_open` · `browser_navigate` · `browser_screenshot` · `browser_close`
-(both editions) · `browser_click` · `browser_type` · `browser_fill` · `browser_keypress` ·
-`browser_scroll` (OpenClaw only) · `browser_view_local` (only inside a
+`browser_open` · `browser_navigate` · `browser_screenshot` · `browser_close` ·
+`browser_click` · `browser_type` · `browser_fill` · `browser_keypress` ·
+`browser_scroll` (both editions) · `browser_view_local` (only inside a
 coding-agent run — see below) · `describe_image` (both editions)
 
 `describe_image` is not a browser tool but lives in the same family so a
@@ -878,18 +929,18 @@ unnoticed is how a device ends up in a posture nobody chose.
 
 | Tool | What it does |
 |---|---|
-| `coding_agent_run` | Hand a whole task to a background Claude Code run in one folder. Answers a run id at once — or, while the box runs every run the owner allows, a QUEUED run id and its place in line (it starts by itself; only the owner cancels it). `fix_ci` with `resume_run_id`: a Fix CI continuation of a run whose pull request's checks failed. `effort`: this run's level (`low`, `medium`, `high`, `xhigh`, `max`, `ultracode`) in place of the owner's setting. `acceptance`: 1–5 checks that define done, one per line as `<evidence>: <what must hold>` (evidence `test`, `command`, `screenshot` or `file`; a leading bullet or number is dropped), sent as the run route's `acceptance` — omitted, the run drafts its own (see acceptance checks below). |
+| `coding_agent_run` | Hand a whole task to a background Claude Code run in one folder. Answers a run id at once — or, while the box runs every run the owner allows, a QUEUED run id and its place in line (it starts by itself; only the owner cancels it). `title` and `subtitle`: what the user sees it called (below). `fix_ci` with `resume_run_id`: a Fix CI continuation of a run whose pull request's checks failed. `effort`: this run's level (`low`, `medium`, `high`, `xhigh`, `max`, `ultracode`) in place of the owner's setting. `acceptance`: 1–5 checks that define done, one per line as `<evidence>: <what must hold>` (evidence `test`, `command`, `screenshot` or `file`; a leading bullet or number is dropped), sent as the run route's `acceptance` — omitted, the run drafts its own (see acceptance checks below). |
 | `coding_agent_status` | One run in full — its summary, deliverable, acceptance checks (each check, its result and the checker's evidence), pull request, deployment, plan — or, with no `run_id`, the recent ids. `wait_seconds` blocks up to two minutes. |
 | `coding_run_message` | STEER a run that is still going: queue plain text for it (≤ 4,000 chars, ≤ 20 waiting). Says "Delivered" (the run has it, mid-turn after a tool call or as its next turn) or "Queued" and when — the end of the tool call under way, or its next start. |
 | `coding_run_list` | Every run at a glance (≤ 30): status, who started it, project, branch and whether that work is home, attempts and the deliverable verdict, the acceptance checks (`acceptance`: each check's `needs`, `check`, `result` and the checker's `evidence`, `fix_rounds`, `checker_run_id`; a checker's own row says `acceptance_checker_of`), why a paused one is paused, `detached`, unread messages, `left_running`, a queued run's `queue_position`, a failed CI (`ci_failed`, `can_fix_ci`). Filter by `status` / `project`. |
-| `coding_agent_resume` | The Resume button, for a `paused` or `gave_up` run the AGENT started — optionally telling it something first (`message`). Or, with `decision_id` and `choice` (and `message` as a typed reply), the answer to an open entry of the decision inbox — only the one the user asked for in this conversation. |
+| `coding_agent_resume` | The Resume button, for a `paused` or `gave_up` run the AGENT started — optionally telling it something first (`message`). For a run or a team (`team_id`) the box asked the assistant to help at its fix-round cap, whoever started it: fresh fix rounds with `message` as the guidance, or — `ask_owner: true` — the point put before the owner. With `accept` and `message` (what the assistant checked itself): take a run that gave up on its checks as it is instead — Finished, its failed checks kept, nothing started or merged; never the owner's run or a team's. Or, with `decision_id` and `choice` (and `message` as a typed reply), the answer to an open entry of the decision inbox — only the one the user asked for in this conversation. |
 | `coding_agent_stop` | Stop a running run (detached ones included); close a paused one for good; with `end_leftovers`, end what a finished run left running. A queued run is not stopped: taking it out of the queue is the owner's. |
 | `coding_project_status` | The project matrix: kind, how to name it to `coding_agent_run`, last commit, desktop/server app, latest run, runs working / waiting / not merged / left running. Name one for its runs. |
 | `coding_secret_list` | Names — never values — of the owner's stored secrets and whether runs get them. |
 | `coding_project_import` | Bring an EXISTING project into the owner's project folder, only when the user asks: clone one of their GitHub repositories (`github_repo`, owner/name) or copy a folder on the box (`directory`, under the owner's home; `node_modules` left behind). Nothing is merged or overwritten; the reply ends `project_id: <id>`. The route's refusals come back typed — `exists`, `no_gh`/`not_connected` (connect GitHub in Settings), `refused` (outside the home, a credential store, the checkout), `too_big`/`no_space`. This replaced the app's Import panel on 2026-10-30; the app carries no inputs. |
 | `coding_project_create` · `coding_project_folder_add` · `coding_project_folder_remove` · `coding_project_folders` | MULTI-FOLDER projects (TASK-2757): one project name for several git repositories of the owner's project folder, kept in `coding_agent_project_folders` (`src/lib/project-folders.ts`) through `GET`/`POST /setup-api/coding-agent/project-folders` (owner cookie or the MCP bearer). `coding_agent_run` with that name as `project_id` gives the run a worktree of EACH repository side by side and, with auto-PR on, one pull request per repository that changed, each naming the others. Create, add or remove only when the user asks. |
-| `coding_settings_get` | The owner's coding-TEAM settings in one readable block, each with its valid choices beside it: effort (`effortLevels`), every role's stored provider/model/effort and what it resolves to right now (`roleModelMap`, with NOT READY and why), the review pass, acceptance checks (`acceptance_checks`, and `acceptance_min_files` with its range, 1–100), auto PR and merge, the PR body mode, the dynamic team, runs at once and this box's range, teams at once (1–4) and teams per project (`single`/`multi`), the fix-round cap (`fix_rounds`, 0–6, 0 = off; every review-and-fix round of one change counts, and at the cap the change stops for the owner) with the projects that have one of their own, the review bots (GitHub logins and check names the pull-request loop treats as a review bot; default `coderabbitai`, `coderabbit`), history retention, media, the commit identity, the finish steps (`finish_steps`; with `project`, that project's detected, edited and custom steps) — and the connected providers with the models a role may be pinned to on each. Call it before `coding_settings_set`. |
-| `coding_settings_set` | Change any subset of those settings — one optional parameter per field; a role's halves as `planner_provider` / `planner_model` / `planner_effort`, `worker_*`, `reviewer_*`, where `auto` or `default` puts a half back to the role's default; `acceptance_checks` and `acceptance_min_files` (1–100) for acceptance checks — the assistant may switch them on or lower the size, never off or up (CONFLICT, the owner's); `finish_steps` for every project's finish steps, and `project` with `finish_steps_off` / `finish_steps_on` for one project's steps (a step's command is the owner's); `fix_rounds_project` + `fix_rounds_project_rounds` give one project a cap of its own (`default` takes it off); a cap of 0 (off) is refused, for the owner's cap and a project's alike, as is taking a project's cap off while the owner's is 0 — off hands a pull request to the checks-only watcher, which merges on green and reads no review, so it is the owner's alone; and `review_bots: ["default"]` puts the default review-bot list back unless the owner has set a list of their own (naming bots is the owner's alone: any other list is refused, as is the default over the owner's own list, since the list decides whose change request the pull-request loop may take as answered). Posts only the fields given to `POST /setup-api/coding-agent/settings` and answers what changed plus the final values. The description tells the assistant these are the owner's preferences and to CONFIRM before changing cost-bearing ones (effort, a model, runs at once) unless the user just asked for exactly that. A refused value comes back as BAD_ARGUMENT in the route's own sentence; a field the owner keeps (below) as CONFLICT naming the Settings page. |
+| `coding_settings_get` | The owner's coding-TEAM settings in one readable block, each with its valid choices beside it: effort (`effortLevels`), every role's stored provider/model/effort and what it resolves to right now (`roleModelMap`, with NOT READY and why), the review pass, acceptance checks (`acceptance_checks`, and `acceptance_min_files` with its range, 1–100), auto PR and merge, the PR body mode, the dynamic team, runs at once and this box's range, teams at once (1–4) and teams per project (`single`/`multi`), the fix-round cap (`fix_rounds`, 0–6, 0 = off; every review-and-fix round of one change counts, and at the cap the change stops and the assistant is asked to help it before the owner) with the projects that have one of their own, the review bots (GitHub logins and check names the pull-request loop treats as a review bot; default `coderabbitai`, `coderabbit`), history retention, media, the commit identity, the finish steps (`finish_steps`; with `project`, that project's detected, edited and custom steps), the Remote machines switch (`machines_enabled`) and, while it is on, where workers and reviewers run (`worker_machine` · `reviewer_machine`) — and the connected providers with the models a role may be pinned to on each. Call it before `coding_settings_set`. |
+| `coding_settings_set` | Change any subset of those settings — one optional parameter per field; a role's halves as `planner_provider` / `planner_model` / `planner_effort`, `worker_*`, `reviewer_*`, where `auto` or `default` puts a half back to the role's default; `acceptance_checks` and `acceptance_min_files` (1–100) for acceptance checks — the assistant may switch them on or lower the size, never off or up (CONFLICT, the owner's); `finish_steps` for every project's finish steps, and `project` with `finish_steps_off` / `finish_steps_on` for one project's steps (a step's command is the owner's); `machines_enabled` is the owner's Remote machines switch (off by default; the assistant may only turn it off — on is CONFLICT, the owner's); `worker_machine` / `reviewer_machine` set where a team's workers and reviewers run (`local`, `auto` or a machine's name from `coding_machine_list`; the planner always runs on the box; posted as `rolePlacement`, and a name that is not one of the box's machines is refused; while Remote machines are off, CONFLICT `machines_off`); `fix_rounds_project` + `fix_rounds_project_rounds` give one project a cap of its own (`default` takes it off); a cap of 0 (off) is refused, for the owner's cap and a project's alike, as is taking a project's cap off while the owner's is 0 — off hands a pull request to the checks-only watcher, which merges on green and reads no review, so it is the owner's alone; and `review_bots: ["default"]` puts the default review-bot list back unless the owner has set a list of their own (naming bots is the owner's alone: any other list is refused, as is the default over the owner's own list, since the list decides whose change request the pull-request loop may take as answered). Posts only the fields given to `POST /setup-api/coding-agent/settings` and answers what changed plus the final values. The description tells the assistant these are the owner's preferences and to CONFIRM before changing cost-bearing ones (effort, a model, runs at once) unless the user just asked for exactly that. A refused value comes back as BAD_ARGUMENT in the route's own sentence; a field the owner keeps (below) as CONFLICT naming the Settings page. |
 
 `app_publish` sits behind the same switch: it publishes one of the owner's
 projects that carries a `clawbox.json` to the ClawBox Store, through
@@ -935,6 +986,15 @@ exists to prevent. `anthropic` and `openai` work only where the owner has
 connected their own access; `coding_agent_status` and the Coding Agent app say
 whether they have, and a run against an unconnected account is 409 /
 do-not-retry, never something to try again.
+
+`coding_agent_run` and `coding_team_run` take an optional `title` (about 60
+characters: what changes for a person) and `subtitle` (about 120: why, or what
+it is about), in plain words and the user's language, with no card numbers,
+repository, branch or commit ids (TASK-4089). They are what the app, the chat's
+cards and the notices call the work; the lists carry `title` beside `task` or
+`goal`, and the start tools' `structuredContent.title` is it. Nothing is refused
+over them: they are cut and cleaned at the box (`src/lib/task-title.ts`), and
+without them a run names itself in its first message, a team in its plan.
 
 `coding_agent_run` and `coding_team_run` take an optional `effort` (2026-10-30):
 one of the levels the app offers — `low`, `medium`, `high`, `xhigh`, `max`, `ultracode`
@@ -1104,7 +1164,7 @@ shell tool, not less and not more:
   checker, on the reviewer role's model and effort, reports pass, fail or
   unverified per check with evidence; a failed check goes back to the run,
   each round counted against the change's fix-round cap (`fix_rounds`, with a
-  finish step's hand-back; at the cap the run waits for the owner, and with
+  finish step's hand-back; at the cap the assistant is asked to help, and with
   the cap off it goes back once), and the run's verdict comes from the list (a given deliverable is one
   of its rows). A list the run drafted is checked only when the run changed at
   least `acceptance_min_files` files; a given list always is. Off is a run
@@ -1152,6 +1212,11 @@ status. What each row field means:
   first. `coding_agent_status` (one run, or after the list) and
   `coding_team_status` (one team, or a mark on its row) say the same entries.
 
+**Accepting a run as it is.** `coding_agent_resume` with `run_id`, `accept` and
+`message` posts `…/acceptance` `{ runId, accept: true, reason }` and nothing to
+the run (TASK-4087); without `message` it is refused before any request, and the
+route answers 403 for the owner's or a team's run, 409 while the run is at work.
+
 **Answering the inbox.** `coding_agent_resume` with `decision_id` and `choice`
 posts `…/decisions` `{ id, choice, text?, userAsked: true }` — `userAsked` is
 the tool's word that the owner gave exactly that answer in this conversation,
@@ -1173,6 +1238,13 @@ still in the future — resuming then only buys the same refusal. With `message`
 the text is queued first (`…/message`), so the run reads it as it goes back in;
 a resume refused after that says the message is already queued, so a retry does
 not send it twice. `can_resume` is left off a run whose allowance is still spent.
+A run at its fix-round cap that the box asked the assistant about (`capWake` on
+its record) is the exception to all of that, the owner's runs included: its
+`message` goes in the resume itself as the help round's guidance, and so does
+`{ teamId }` for a team. `ask_owner: true` posts `askOwner` instead — the
+owner's card, nothing resumed. `coding_agent_status` and `coding_team_status`
+say each help round (when, what was open, the guidance, how it ended), what a
+run asks the assistant (`asks`), and `[fix rounds — needs_your_help]`.
 Every other refusal is the route's own sentence (the slot is taken, the folder
 is gone, the account it ran on is no longer connected), carried through as
 CONFLICT / do-not-retry. `coding_agent_stop` on a `paused` run closes it
@@ -1233,7 +1305,9 @@ asked to wait. Otherwise the assistant does NOT poll: the box tells the owner
 ONCE when a team settles — a desktop notice and the Telegram message, never
 one per member run — and on OpenClaw posts `[Coding team <id>] finished` into
 the main chat; a Hermes box has no way into its chat, so there the tool says
-to look again only when the user asks. A team the OWNER stopped gets no chat
+to look again only when the user asks. A team its cap stopped is not finished:
+on both editions the assistant is asked there to help it (`coding_agent_resume`
+with `team_id`) before the owner is. A team the OWNER stopped gets no chat
 line — given one, the assistant started the team again on its own — and it
 stays stopped: `coding_team_status` says so (`stopped_by` in the list), and
 the box refuses the assistant's own `coding_team_run`, `coding_agent_run` or
@@ -1344,6 +1418,52 @@ reports without being asked. This tool sends nothing extra for that: the run
 route works out which chat asked from whichever of the owner's chats has a
 turn running when the call arrives (Hermes' live turns on the box, the
 OpenClaw gateway's busy sessions).
+
+### Coding machines (both editions, the same switch)
+
+`coding_machine_list` · `coding_machine_add` · `coding_machine_remove` ·
+`coding_machine_test` (`mcp/tools/coding-machines.ts`, TASK-3655), and
+`coding_team_run`'s `machines`.
+
+Where a coding team's WORKERS and REVIEWERS may run besides the box: an SSH
+host the user already has, or AWS EC2 instances the box starts on demand
+(`docs/agents/coding-machines.md` has the whole design). Each tool calls
+`/setup-api/coding-agent/machines` with the MCP bearer, the same routes the
+Settings → Coding Agent → Machines card uses — except adding a machine, which
+is the owner's alone: those routes refuse the bearer. No answer carries a private key
+or an AWS secret: the routes never send one back (a machine says `has_key`),
+and the tools repeat nothing the caller passed in.
+
+All of it sits behind the owner's **Remote machines** switch, OFF by default
+(`coding_settings_set`'s `machines_enabled`, `machinesEnabled` on
+`POST coding-agent/settings`; the assistant may only turn it off). Off, the routes answer 409 `machines_off`, and
+`coding_machine_list`, `_remove` and `_test`, a `coding_team_run` `machines` value and
+`coding_settings_set`'s `worker_machine` / `reviewer_machine` answer CONFLICT
+"Remote machines are off on this ClawBox." with the next step: the user turns
+on Remote machines in Settings → Coding Agent; until then every run works on
+the box. Turning it off deletes no machine.
+
+| Tool | What it does |
+|---|---|
+| `coding_machine_list` | Every machine: id, name, kind, where (SSH: host, port, user, pinned fingerprint; EC2: region, instance types, AMI or launch template, user, idle minutes, lifetime hours), `has_key`, `busy`, `healthy` and its last test, as compact JSON — after one line of this month's cloud budget (spent, cap, left, forecast; EC2 only, SSH hosts cost nothing; CAPPED or over 80% said, and a cap of EUR 0 said as such: no new month lifts it, only a cap above zero). With none: every run works on the box. Its output cap is measured from ten machines with every field at its longest, so no machine is ever cut off. |
+| `coding_machine_add` | Adds nothing: adding a machine (an SSH host or an EC2 configuration) is the owner's alone, in Settings → Coding Agent → Machines. Answers CONFLICT with that next step; `POST machines` and `POST machines/probe` refuse the bearer (403 `owner_only`). |
+| `coding_machine_remove` | Remove a machine (name or id) and its stored keys, when the user asks; refused while a run holds it. The name is read as its machine's id from the list first and the `DELETE` names that id; a removal that timed out tells the assistant to retry only while that same id is listed — a machine that took the name since is another one and is left alone. An EC2 machine's instances are terminated first, and the removal is refused when AWS cannot be reached or the cost ledger cannot be read (with keys AWS refuses, or none, it goes ahead unless the machine may hold work not brought back, which only the owner discards in Settings: end such an instance in AWS). |
+| `coding_machine_test` | SSH: reachable with the pinned key, free disk (≥ 2 GiB), git, node, Claude Code — installed there when missing or when the one there does not start. EC2: starts nothing — DryRun calls check the keys and the launch settings, and the image (or the launch template's) is read for its root disk. PASSED means at least ONE instance type has a price and passes its dry run; a type with no price is never started and is named in a note, as is a type AWS refused. A dry run is AWS's permission and parameter check: it does not prove an instance boots, takes the login key or answers SSH — only a real launch (a team's first run there) shows that. A launch template whose image AWS resolves at launch, or an image or template that adds EBS volumes besides the root disk, FAILS: the cloud budget could not count those disks. Answers PASSED or FAILED with the reason; a timeout (installing can take minutes) says to read `coding_machine_list` later rather than start it again. |
+
+`coding_team_run` takes an optional `machines` (≤ 120 characters): `local`,
+`auto` or a machine's name for both roles, or `worker=<…>,reviewer=<…>` — this
+team's placement over the owner's (`coding_agent_role_placement`, set by
+`coding_settings_set`'s `worker_machine` / `reviewer_machine`, default
+`local`). Omitted, it is NOT sent and the owner's stands. A value that is not
+a placement, names the planner, or names a machine the box does not have is
+refused with the route's sentence (`code: "machines"`) and the advice to read
+`coding_machine_list`, not to retry; any value while Remote machines are off is
+CONFLICT `machines_off` (above). The planner may also pin one task to a
+machine. `coding_team_status` says where each run went — `on <name>`, or `on
+this box: <why>` (no free machine, busy, unhealthy, gone, cloud budget spent,
+a run that cannot be sent, a lost connection) — and the team's own placement;
+a fallback never fails a task. Adding a machine and its keys is the user's
+alone, in Settings → Coding Agent → Machines: the assistant adds none.
 
 ### Memory Shard
 
@@ -1542,7 +1662,7 @@ takes a `canvas` parameter that defaults to the server's `current` canvas
 | Toolbar / action | Route | Tool |
 |---|---|---|
 | (canvases) | `GET clawdle` | `clawdle_list` (read-only) |
-| show it: window, mini window, chat card; a new blank canvas | `POST clawdle` + `POST clawdle/<id>/present {surface}` | `clawdle_open(mode, new, title, width, height)` — the last three for `new: true` only; says it **asked** the desktop: the owner-notice ring is fire-and-forget |
+| show it: window, mini window, chat card; a new blank canvas | `POST clawdle` + `POST clawdle/<id>/present {surface}` | `clawdle_open(mode, new, title, width, height)` — the last three for `new: true` only; `state`, `side`, `monitor` as on `ui_open_app`. A window is opened by `askDesktop`, on the user's own desktop, and the tool returns that desktop's word; `present` is posted with `ask: false`, so the ring opens no second one |
 | see it | `GET clawdle/<id>` + `GET clawdle/<id>/snapshot?max=` | `clawdle_view(max, image)` (read-only): a PNG image part (`max` px on its long side, default 1024; `image: false` for the list alone) (asked smaller while over the 1 MiB base64 cap) plus the object list in the drawing notation; the list alone, saying why, when the box cannot render |
 | pen, line, arrow, rectangle, ellipse, text; blur, pixelate; highlighter, callout, step, emoji | `POST clawdle/<id>/ops [{op: add}]` | `clawdle_draw(shapes[], color, stroke_width)` — one shape per POST, 100 ms apart, so they arrive one by one and each is an undo step |
 | select (move, resize), colour, width; restack | `ops [{op: update}, {op: reorder}]` | `clawdle_update(ids, dx/dy, x/y, width/height, color, stroke_width, size, text, index)` |
@@ -1770,7 +1890,7 @@ a 4-8B model. So since TASK-1080:
   setting go in the **tool notes**, `mcp/lib/tool-notes.ts`, one entry per
   tool. `clawbox_context` serves them after the field guide, and only for the
   tools this server has registered when it is called — so a Hermes box never
-  reads about `browser_click`, a box without `CLAWBOX_MCP_CODING_TOOLS=1` never
+  reads about `grep`, a box without `CLAWBOX_MCP_CODING_TOOLS=1` never
   reads about `bash`, and the notes cannot go missing with `Clawbox.md` on a
   fresh box. A note may name another tool only where that tool is registered
   wherever the note's own is; `src/tests/unit/mcp-tool-notes.test.ts` holds

@@ -21,6 +21,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { saveEnv } from "@/tests/helpers/env";
+import { askOwnName } from "@/lib/coding-work-name";
 import { decodeHarnessStdin, readFirstTurn } from "@/tests/helpers/fake-harness";
 import { RUNNER_STEP } from "@/lib/coding-agent-progress";
 
@@ -479,6 +480,8 @@ describe("a run", () => {
     expect(argv).toContain(`Read(/${path.join(home, ".ssh")}/**)`);
     expect(argv).toContain(`Write(/${path.join(root, "data", "config.json")})`);
     expect(argv).toContain(`Read(/${path.join(root, "data", ".mcp-token")})`);
+    // The Hermes plugin's reporter secret, denied by name before it is first minted.
+    expect(argv).toContain(`Read(/${path.join(root, "data", ".hermes-approvals-token")})`);
     expect(argv).not.toContain(`Write(/${path.join(root, "data")}/**)`);
     const denyRules = argv.slice(argv.indexOf("--disallowedTools") + 1);
     expect(lib.denyRulesCover(denyRules, run.directory)).toBe(false);
@@ -492,7 +495,7 @@ describe("a run", () => {
     // handed none is what stops it hunting for a picture on the disk.
     expect(stdinText()).toBe(
       "Add a dark mode toggle\n\n[ClawBox harness: this folder contains: index.html, project.json"
-      + ` no files were given to this run (${path.join(root, "data", "coding-agent-inputs", run.id)} is where any would be).]`,
+      + ` no files were given to this run (${path.join(root, "data", "coding-agent-inputs", run.id)} is where any would be). ${askOwnName()}]`,
     );
 
     const env = Object.fromEntries(

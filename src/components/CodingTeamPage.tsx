@@ -20,23 +20,37 @@
  * sent slim (its log and its tasks' text), once.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useT } from "@/lib/i18n";
 import { isLive } from "@/lib/coding-agent-status";
 import { renderText } from "@/lib/chat-markdown";
 import { MAX_TEAM_CI_ROUNDS } from "@/lib/coding-ci-limits";
 import { FIX_CAP_REASON_KEYS, type FixCapStop } from "@/lib/coding-fix-rounds";
+import type { AssistantWake, HelpRound } from "@/lib/coding-help-rounds";
 import { taskProgress, teamGraph } from "@/lib/coding-agent-graph";
 import type { CodingProvider } from "@/lib/coding-provider";
 import type { ModelRole } from "@/lib/coding-role-models";
-import { BTN_BASE, BTN_DANGER, BTN_SECONDARY, CARD_SURFACE, INSET_SURFACE, SECTION_LABEL } from "./coding-agent-ui";
+import { Bar, Button, ButtonLink, Buttons, Dialog, Fold, Icon, Loading, Note, Pad, Row, Section, State, Status, Tag, type Tone } from "./kit";
+import { ModelName, TeamStatus, teamModelIds, workName } from "./coding/parts";
+import { workTitle } from "@/lib/task-title";
+import "./coding/coding.css";
 import CodingAgentDiagram, { DiagramDetails, type DiagramRun } from "./CodingAgentDiagram";
 import CodingTaskDialog from "./CodingTaskDialog";
-import CodingModelChip, { TeamModelChip } from "./CodingModelChip";
-import { codingModelName, memberModelFields, runModelId, teamMemberModels } from "@/lib/coding-model-names";
+import { memberModelFields, runModelId } from "@/lib/coding-model-names";
+import { isPlacementNote, type PlacementNote } from "@/lib/coding-machines-placement";
 import { timeAgo } from "./clawkeep-ui";
 import type { RunAcceptance } from "@/lib/coding-acceptance";
+import { saidBy } from "@/lib/failure-words";
 import { TeamTaskAcceptance } from "./CodingRunAcceptance";
+
+/** A sum of euros in the owner's locale. */
+function eur(locale: string, n: number): string {
+  try {
+    return new Intl.NumberFormat(locale, { style: "currency", currency: "EUR" }).format(n);
+  } catch {
+    return `€${n.toFixed(2)}`;
+  }
+}
 
 export interface TeamTaskView {
   task_id: string;
@@ -73,6 +87,74 @@ export interface TeamRunView {
   provider?: CodingProvider | null;
   model?: string | null;
   modelRole?: ModelRole | null;
+  /** Where it was placed (TASK-3655, coding-machines-placement.ts): the coding
+   *  machine's name, or — on this box although something else was asked
+   *  for — why. Both absent for a run on this box by choice, and from an
+   *  older server. */
+  machine?: string | null;
+  placementNote?: string | null;
+}
+
+/** The translation key for each placement note: the run is on this box although a machine was asked for. */
+const PLACEMENT_NOTE_KEY: Record<PlacementNote, string> = {
+  no_free_machine: "codingAgent.team.placement.note.noFreeMachine",
+  machine_busy: "codingAgent.team.placement.note.machineBusy",
+  machine_unhealthy: "codingAgent.team.placement.note.machineUnhealthy",
+  machine_missing: "codingAgent.team.placement.note.machineMissing",
+  budget_capped: "codingAgent.team.placement.note.budgetCapped",
+  not_remote_capable: "codingAgent.team.placement.note.notRemoteCapable",
+  machine_lost: "codingAgent.team.placement.note.machineLost",
+};
+
+/** The team's runs that went to a coding machine, or stayed on this box although one was asked for. */
+export function placedRuns(team: Pick<TeamView, "runs">): TeamRunView[] {
+  return (team.runs ?? []).filter((r) => (typeof r.machine === "string" && r.machine) || isPlacementNote(r.placementNote));
+}
+
+/**
+ * This month's cloud budget, for the team's "where it ran" card — read only
+ * when the team has a placed run (a team that never asked for a machine reads
+ * nothing it would not have read before), and drawn only when the box has an
+ * EC2 machine: SSH hosts cost nothing. Read again when a run is placed, and
+ * on the page's refresh at most once a minute (EC2 spending grows while the
+ * placed runs stay the same). Null for anything else, a non-owner's 403 included.
+ */
+const CLOUD_BUDGET_REFRESH_MS = 60_000;
+
+function useCloudBudget(placedCount: number, refreshKey: unknown): CloudBudgetView | null {
+  const [budget, setBudget] = useState<CloudBudgetView | null>(null);
+  const mounted = useRef(false);
+  const lastRead = useRef({ at: 0, placed: 0 });
+  const latest = useRef(0);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  useEffect(() => {
+    if (placedCount === 0) return;
+    if (lastRead.current.placed === placedCount && Date.now() - lastRead.current.at < CLOUD_BUDGET_REFRESH_MS) return;
+    lastRead.current = { at: Date.now(), placed: placedCount };
+    const seq = ++latest.current;
+    void (async () => {
+      try {
+        const res = await fetch("/setup-api/coding-agent/machines", { cache: "no-store" });
+        const data = await res.json().catch(() => null) as { machines?: { kind?: string }[]; budget?: CloudBudgetView } | null;
+        if (!mounted.current || seq !== latest.current) return;
+        const ec2 = res.ok && Array.isArray(data?.machines) && data.machines.some((m) => m?.kind === "ec2");
+        setBudget(ec2 && data?.budget && typeof data.budget.spentEur === "number" ? data.budget : null);
+      } catch {
+        if (mounted.current && seq === latest.current) setBudget(null);
+      }
+    })();
+  }, [placedCount, refreshKey]);
+  return budget;
+}
+
+interface CloudBudgetView {
+  spentEur: number;
+  leftEur: number;
+  forecastEur: number;
+  level: "ok" | "warn" | "capped";
 }
 
 /**
@@ -123,8 +205,13 @@ export interface TeamLogEntryView {
 export interface TeamView {
   id: string;
   goal: string;
+  /** What it is called, and one line about it, as a run's. */
+  title?: string;
+  subtitle?: string;
   projectId: string | null;
   directory: string;
+  /** Who asked for it. Absent from an older server. */
+  source?: "agent" | "owner";
   /** The project folder, on a team that works in a copy of its own (`directory`). */
   copyOf?: string;
   status: "queued" | "planning" | "working" | "reviewing" | "done" | "failed" | "stopped";
@@ -151,6 +238,9 @@ export interface TeamView {
   /** The cap on each task's fix rounds, frozen when the team was made (0 = off), and where it stopped the team for the owner (TASK-3448). Absent from an older server. */
   fixRoundCap?: number;
   fixCap?: FixCapStop | null;
+  /** Each time the assistant helped the team, oldest first, and whether it is asked now (TASK-4088). Absent on a team it never helped, and from an older server. */
+  helpRounds?: HelpRound[];
+  capWake?: AssistantWake | null;
   /** The pull request the goal asked for, once the orchestrator opened it (coding-team-board.ts TeamPr). Absent from an older server. */
   pr?: {
     number: number;
@@ -202,14 +292,7 @@ const PR_PHASE_KEY: Record<NonNullable<TeamView["pr"]>["phase"], string> = {
   failed: "codingAgent.team.prPhase.failed",
 };
 
-const PR_PHASE_TONE: Record<NonNullable<TeamView["pr"]>["phase"], string> = {
-  checks: "text-amber-400 border-amber-400/40",
-  failed_checks: "text-red-300 border-red-400/40",
-  green: "text-emerald-400 border-emerald-400/40",
-  merged: "text-violet-300 border-violet-400/40",
-  left_open: "text-sky-300 border-sky-400/40",
-  failed: "text-red-300 border-red-400/40",
-};
+const PR_PHASE_TONE: Record<NonNullable<TeamView["pr"]>["phase"], Tone> = { checks: "busy", failed_checks: "bad", green: "good", merged: "good", left_open: "warn", failed: "bad" };
 
 /** The translation key for a task status: keys are camelCase, statuses are the brief's. */
 const TASK_KEY: Record<TeamTaskView["status"], string> = {
@@ -221,20 +304,16 @@ const TASK_KEY: Record<TeamTaskView["status"], string> = {
   retired: "retired",
 };
 
-const TASK_TONE: Record<TeamTaskView["status"], string> = {
-  pending: "text-[var(--text-muted)] border-white/20",
-  in_progress: "text-amber-400 border-amber-400/40",
-  complete: "text-emerald-400 border-emerald-400/40",
-  failed: "text-red-300 border-red-400/40",
-  rejected: "text-red-300 border-red-400/40",
-  retired: "text-[var(--text-muted)] border-white/10",
+const TASK_LOOK: Record<TeamTaskView["status"], { icon: string; tone?: Tone }> = {
+  pending: { icon: "radio_button_unchecked" },
+  in_progress: { icon: "pending", tone: "busy" },
+  complete: { icon: "check_circle", tone: "good" },
+  failed: { icon: "cancel", tone: "bad" },
+  rejected: { icon: "cancel", tone: "bad" },
+  retired: { icon: "do_not_disturb_on" },
 };
 
-const chip = "text-[10px] font-semibold uppercase tracking-wider border rounded-full px-2 py-0.5 inline-flex items-center gap-1.5";
-
 const LOG_SHOWN = 30;
-/** How long an armed Stop stays armed before it disarms itself. */
-const CONFIRM_MS = 5_000;
 /** The goal's first line on the page; a longer goal opens whole in the dialog. */
 const GOAL_SHOWN = 160;
 
@@ -278,11 +357,6 @@ function teamMessageOf(entry: TeamLogEntryView): TeamMessageView | null {
   };
 }
 
-function firstLine(text: string, max = GOAL_SHOWN): string {
-  const line = text.split("\n").find((l) => l.trim()) ?? "";
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line.trim();
-}
-
 /** Whether the goal says more than its first line on the page does. */
 function goalHasMore(goal: string): boolean {
   const lines = goal.split("\n").filter((l) => l.trim());
@@ -297,6 +371,13 @@ function goalHasMore(goal: string): boolean {
  * open: the list the app polls stays slim.
  */
 export function useTeamBoard(teamId: string | null, known: TeamView | null, refreshKey: unknown): TeamView | null {
+  return useTeamRead(teamId, known, refreshKey).team;
+}
+
+/** The same, and why there is none to draw: the box answered that it has no such team (`gone`), or the read failed (`unread`) and can be asked `again`. */
+export function useTeamRead(teamId: string | null, known: TeamView | null, refreshKey: unknown): { team: TeamView | null; gone: boolean; unread: boolean; again: () => void } {
+  const [none, setNone] = useState<{ id: string; why: "gone" | "unread" } | null>(null);
+  const [tries, setTries] = useState(0);
   const [fetched, setFetched] = useState<{ id: string; team: TeamView } | null>(null);
   // `asked` holds a slim id for as long as its read is in flight or answered;
   // a read that fails lets it go, so the next render asks again.
@@ -313,21 +394,28 @@ export function useTeamBoard(teamId: string | null, known: TeamView | null, refr
         const data = await res.json().catch(() => null) as { team?: TeamView } | null;
         if (!res.ok || !data?.team) {
           if (slimId) asked.current.delete(slimId);
+          else setNone({ id: teamId, why: res.status === 404 ? "gone" : "unread" });
           return;
         }
+        setNone(null);
         // Keyed by id, no cleanup flag: a late answer can only fill in its
         // own board, and a flag that dropped it left Strict Mode's first
         // read, and the board, slim.
         setFetched({ id: teamId, team: data.team });
       } catch {
         if (slimId) asked.current.delete(slimId);
+        else setNone({ id: teamId, why: "unread" });
       }
     })();
-  }, [teamId, missing, slimId, refreshKey]);
-  if (!teamId) return null;
-  if (known && !known.slim) return known;
-  if (known && fetched?.id === teamId) return { ...known, log: fetched.team.log, tasks: fetched.team.tasks, slim: false };
-  return known ?? (fetched?.id === teamId ? fetched.team : null);
+  }, [teamId, missing, slimId, refreshKey, tries]);
+  const again = () => { setNone(null); setTries((n) => n + 1); };
+  const found = { gone: false, unread: false, again };
+  if (!teamId) return { team: null, ...found };
+  if (known && !known.slim) return { team: known, ...found };
+  if (known && fetched?.id === teamId) return { team: { ...known, log: fetched.team.log, tasks: fetched.team.tasks, slim: false }, ...found };
+  const team = known ?? (fetched?.id === teamId ? fetched.team : null);
+  const why = !team && none?.id === teamId ? none.why : null;
+  return { team, gone: why === "gone", unread: why === "unread", again };
 }
 
 /** The run a task's row opens: the worker while it works, the reviewer while it is judged, the worker's run once done. */
@@ -349,40 +437,27 @@ interface Props {
   onChanged: () => void;
   /** Changes whenever the host's data does. */
   refreshKey?: unknown;
+  /** What a run is called, where the host knows it: the log names its speakers. */
+  runName?: (id: string) => string | null;
+  /** The way to say something to whoever works in it, under its Stop. */
+  tell?: ReactNode;
 }
 
-export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, onChanged, refreshKey }: Props) {
-  const { t } = useT();
-  const team = useTeamBoard(teamId, known, refreshKey);
+export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, onChanged, refreshKey, runName, tell }: Props) {
+  const { t, locale } = useT();
+  const { team, gone, unread, again } = useTeamRead(teamId, known, refreshKey);
+  const placed = useMemo(() => (team ? placedRuns(team) : []), [team]);
+  const cloudBudget = useCloudBudget(placed.length, refreshKey ?? team?.updatedAt);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [showLog, setShowLog] = useState(false);
   const [goalOpen, setGoalOpen] = useState(false);
-  // Stop is two taps, not a browser confirm(): the second tap is the
-  // confirmation. The offer is taken back on its own after CONFIRM_MS and on
-  // blur — an armed red button found minutes later is a mis-tap waiting to
-  // happen. A timer rather than blur alone: iOS Safari does not focus a
-  // button on tap.
-  const [armed, setArmed] = useState(false);
-  const armTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const disarm = useCallback(() => {
-    if (armTimer.current) clearTimeout(armTimer.current);
-    armTimer.current = null;
-    setArmed(false);
-  }, []);
-  const arm = () => {
-    if (armTimer.current) clearTimeout(armTimer.current);
-    armTimer.current = setTimeout(() => { armTimer.current = null; setArmed(false); }, CONFIRM_MS);
-    setArmed(true);
-  };
-  useEffect(() => () => { if (armTimer.current) clearTimeout(armTimer.current); }, []);
+  const [asking, setAsking] = useState(false);
 
   const runOf = useCallback((id: string) => runs?.find((r) => r.id === id), [runs]);
 
   /** Stop the team at work, or — for a queued one — take it out of the queue: the same route, the owner's alone. */
   const stop = async () => {
     if (!team) return;
-    disarm();
     setBusy(true);
     setError(null);
     try {
@@ -395,7 +470,7 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
       if (!res.ok || !data?.team) throw new Error(data?.error ?? t("codingAgent.team.stopFailed"));
       onChanged();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("codingAgent.team.stopFailed"));
+      setError(saidBy(err, t("codingAgent.team.stopFailed")));
     } finally {
       setBusy(false);
     }
@@ -419,22 +494,26 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
 
   if (!team) {
     return (
-      <div className="mt-1 pb-6" data-testid="coding-agent-team-page" data-team-id={teamId} data-loading="true">
-        <p className="mt-3 text-xs text-[var(--text-muted)]" data-testid="coding-team-loading">{t("codingAgent.team.loading")}</p>
+      <div className="co-page" data-testid="coding-agent-team-page" data-team-id={teamId} data-loading={gone || unread ? undefined : "true"}>
+        {gone
+          ? <State icon="history" title={t("codingAgent.app.goneTeam")} testId="coding-team-gone">{t("codingAgent.app.goneAbout")}</State>
+          : unread ? <State alert icon="cloud_off" title={t("codingAgent.app.noAnswer")} testId="coding-team-unread" action={<Button kind="main" icon="refresh" onClick={again}>{t("codingAgent.app.again")}</Button>}>{t("codingAgent.app.noAnswerAbout")}</State>
+          : <div data-testid="coding-team-loading"><Loading label={t("codingAgent.team.loading")} rows={4} /></div>}
       </div>
     );
   }
 
   const active = isTeamActive(team.status);
   const queued = team.status === "queued";
+  // It can end while the question is up: nothing is left to stop then, and going on later asks nothing by itself.
+  if (asking && !active && !queued) setAsking(false);
   const progress = taskProgress(team);
   const done = team.tasks.filter((x) => x.status !== "retired" && x.status === "complete" && (!x.review || x.review.verdict === "accepted")).length;
   const pct = progress.total > 0 ? Math.round((done / progress.total) * 100) : 0;
-  const title = firstLine(team.goal);
-  const more = goalHasMore(team.goal);
+  const title = workName(t, team, GOAL_SHOWN);
+  const more = goalHasMore(team.goal) || title !== team.goal.trim();
   const meta = [
     t("codingAgent.team.startedAgo", { when: timeAgo(team.createdAt, t) }),
-    team.branch ? team.branch : null,
     team.agents?.total ? t("codingAgent.chatAgents", { n: team.agents.total }) : null,
   ].filter((x): x is string => Boolean(x));
 
@@ -457,157 +536,99 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
     return reviewer && isLive(reviewer.status) ? t("codingAgent.diagram.state.reviewing") : t("codingAgent.team.reviewWaiting");
   };
 
-  const stopButton = (active || queued) && (
-    <button
-      type="button"
-      onClick={() => { if (armed) void stop(); else arm(); }}
-      onBlur={disarm}
-      disabled={busy}
-      data-testid={queued ? "coding-team-cancel" : "coding-team-stop"}
-      data-armed={armed || undefined}
-      className={`${armed ? BTN_DANGER : BTN_SECONDARY} w-full @md:w-auto`}
-    >
-      <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">{queued ? "close" : "stop_circle"}</span>
-      {armed
-        ? t(queued ? "codingAgent.team.cancelConfirm" : "codingAgent.team.stopConfirm")
-        : t(queued ? "codingAgent.team.cancel" : "codingAgent.team.stop")}
-    </button>
-  );
+  const models = teamModelIds(team, runOf);
+  const verdictTone = team.finalReview?.verdict === "accepted" ? "good" : "bad";
+  const when = (ts: number) => new Date(ts).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+  const speaker = (id: string) => runName?.(id) ?? id;
 
   return (
-    <div className="mt-1 pb-6" data-testid="coding-agent-team-page" data-team-id={team.id} data-status={team.status}>
-      {/* 1. STATUS: how the team stands, the goal, the facts. */}
-      <div className={`${CARD_SURFACE} px-4 py-3`} data-testid="coding-team-head">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className={`${chip} ${TEAM_STATUS_TONE[team.status] ?? TEAM_STATUS_TONE.stopped} ${active ? "coding-agent-pulse" : ""}`} data-testid="coding-team-status">
-            {active && <span className="h-1.5 w-1.5 rounded-full bg-current animate-pulse" aria-hidden="true" />}
-            {t(`codingAgent.team.status.${team.status}`)}
-          </span>
-          {queued && team.queuePosition && (
-            <span className="text-[11px] text-indigo-200/90" data-testid="coding-team-queue-position">
-              {t("codingAgent.team.queuePosition", { n: team.queuePosition })}
-            </span>
-          )}
-          {/* What the team runs on ("Sonnet 5 · Opus 5.5" — the owner, 2026-11-01): the workers' model first. */}
-          <TeamModelChip members={teamMemberModels(team, runOf)} testId="coding-team-model" style={{ maxWidth: 200 }} />
-          {team.pr && (
-            <a href={team.pr.url} target="_blank" rel="noreferrer" className={`${chip} text-violet-300 border-violet-400/40 hover:bg-violet-400/10`} data-testid="coding-team-pr-chip">
-              {t("codingAgent.viewPr", { n: team.pr.number })}
-            </a>
-          )}
+    <div className="co-page" data-testid="coding-agent-team-page" data-team-id={team.id} data-status={team.status}>
+      <header className="co-run-head" data-testid="coding-team-head">
+        <div className="co-tags">
+          <TeamStatus team={team} testId="coding-team-status" />
+          {team.pr && <a className="k-link" href={team.pr.url} target="_blank" rel="noreferrer" data-testid="coding-team-pr-chip"><Tag>{t("codingAgent.viewPr", { n: team.pr.number })}</Tag></a>}
         </div>
-        {/* The goal: its first line, three lines at most, itself a tap target
-            for the whole goal when there is more, and the 44-px button under
-            it (the run page's "Show the whole task" pattern). */}
-        <h2 className="mt-2 text-[15px] leading-snug font-semibold text-[var(--text-primary)] break-words" data-testid="coding-team-goal">
-          {more ? (
-            <button type="button" onClick={() => setGoalOpen(true)} className="text-left line-clamp-3 hover:text-white cursor-pointer" title={t("codingAgent.team.showWholeGoal")}>
-              {title}
-            </button>
-          ) : (
-            <span className="line-clamp-3">{title}</span>
-          )}
-        </h2>
-        {more && (
-          <button type="button" onClick={() => setGoalOpen(true)} data-testid="coding-team-goal-open" className={`${BTN_SECONDARY} mt-2 w-full @md:w-auto`}>
-            <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">open_in_full</span>
-            {t("codingAgent.team.showWholeGoal")}
-          </button>
-        )}
-        <p className="mt-2 text-[11px] text-[var(--text-muted)] break-words" data-testid="coding-team-meta">{meta.join(" · ")}</p>
-      </div>
+        <h2 className="k-title co-clamp" data-testid="coding-team-goal">{title}</h2>
+        {team.subtitle && <p className="co-about" data-testid="coding-team-subtitle">{team.subtitle}</p>}
+        <p className="k-small" data-testid="coding-team-meta">{meta.join(" · ")}{models.length > 0 && <> · <ModelName ids={models} testId="coding-team-model" /></>}</p>
+        {more && <div className="co-refs"><Button small kind="quiet" icon="open_in_full" onClick={() => setGoalOpen(true)} testId="coding-team-goal-open">{t("codingAgent.team.showWholeGoal")}</Button></div>}
+      </header>
 
-      {/* 1b. NEEDS YOU: where the fix-round cap stopped the team (TASK-3448) —
-          the count, the reason in the owner's language, and the choices. */}
+      {error && <Note tone="bad" title={error} testId="coding-team-error" />}
+      {/* Where the fix-round cap stopped it (TASK-3448): the reason, the count, and the choices. */}
       {team.fixCap && (
-        <div className={`mt-3 ${CARD_SURFACE} px-4 py-3`} data-testid="coding-team-fix-cap" data-source={team.fixCap.source}>
-          <p className={SECTION_LABEL}>
-            {t("codingAgent.fixCap.title")}
-            <span className="normal-case tracking-normal font-normal text-[var(--text-secondary)]"> · {t("codingAgent.reviewState.needsOwner")}</span>
-          </p>
-          <p className="mt-1.5 text-xs text-[var(--text-secondary)]" data-testid="coding-team-fix-cap-count">
-            {t("codingAgent.fixCap.count", { count: team.fixCap.rounds, max: team.fixCap.max })}
-          </p>
-          <p className="mt-1.5 text-[11px] break-words text-amber-300/90" data-testid="coding-team-fix-cap-reason">
-            {t(FIX_CAP_REASON_KEYS[team.fixCap.source], { task: team.fixCap.taskId ?? "" })}
-          </p>
-          <p className="mt-1.5 text-[11px] break-words text-[var(--text-secondary)]" data-testid="coding-team-fix-cap-choices">
-            {t("codingAgent.fixCap.choices")}
-          </p>
+        <div data-testid="coding-team-fix-cap" data-source={team.fixCap.source}>
+          <Note tone="warn" live={false} title={t("codingAgent.fixCap.title")}>
+            <div className="co-fold">
+              <p data-testid="coding-team-fix-cap-reason">{t(FIX_CAP_REASON_KEYS[team.fixCap.source], { task: team.fixCap.taskId ?? "" })}</p>
+              <p data-testid="coding-team-fix-cap-count">{t("codingAgent.fixCap.count", { count: team.fixCap.rounds, max: team.fixCap.max })}</p>
+              <p data-testid="coding-team-fix-cap-choices">{t("codingAgent.fixCap.choices")}</p>
+            </div>
+          </Note>
+        </div>
+      )}
+      {team.error && <Note tone="bad" live={false} title={t("codingAgent.chatTeam.reason")}><span data-testid="coding-team-reason">{team.error}</span></Note>}
+
+      {/* How far along, in one line and a bar. */}
+      <Section>
+        <div className="co-now" data-testid="coding-team-phase" data-done={done} data-total={progress.total}>
+          <p><strong>{t(`codingAgent.team.phase.${team.status}`, { done, total: progress.total })}</strong></p>
+          {progress.total > 0 && <Bar percent={pct} tone={team.status === "done" ? "good" : undefined} label={t("codingAgent.app.parts", { done, total: progress.total })} />}
+          {team.tasks.length === 0 && active && <p className="k-small">{t("codingAgent.team.planning")}</p>}
+          {team.alerts > 0 && <p className="co-warn" data-testid="coding-team-alerts">{t("codingAgent.team.alerts", { n: team.alerts })}</p>}
+        </div>
+      </Section>
+      {(active || queued) && (
+        <div data-testid="coding-team-actions">
+          <Buttons><Button icon={queued ? "close" : "stop_circle"} busy={busy} onClick={() => setAsking(true)} testId={queued ? "coding-team-cancel" : "coding-team-stop"}>{t(queued ? "codingAgent.team.cancel" : "codingAgent.team.stop")}</Button></Buttons>
+        </div>
+      )}
+      {active && tell}
+
+      {/* What came of it, once something did: the review of the whole, then the pull request the goal asked for. */}
+      {team.finalReview && (
+        <div data-testid="coding-team-final-review" data-verdict={team.finalReview.verdict}>
+          <Section title={t("codingAgent.team.finalReview")} action={<Status tone={verdictTone}>{t(`codingAgent.team.review.${team.finalReview.verdict}`)}</Status>}>
+            {team.finalReview.notes && <div className="co-in co-text" data-testid="coding-team-final-review-notes">{renderText(team.finalReview.notes, t("chat.table"))}</div>}
+          </Section>
+        </div>
+      )}
+      {team.pr && (
+        <div data-testid="coding-team-pr" data-phase={team.pr.phase}>
+          <Section>
+            <Row
+              icon="merge" wrap label={t("codingAgent.team.pr", { n: team.pr.number })}
+              help={<>
+                {team.pr.checks.total > 0 && t("codingAgent.team.prChecks", { passed: team.pr.checks.passed, total: team.pr.checks.total })}
+                {team.pr.ciRounds > 0 && <span data-testid="coding-team-ci-rounds"> · {t("codingAgent.team.ciRounds", { n: team.pr.ciRounds, max: MAX_TEAM_CI_ROUNDS })}</span>}
+                {team.pr.merge && team.pr.phase !== "merged" && <> · {t("codingAgent.team.mergeWhenGreen")}</>}
+                {team.pr.failure && team.pr.failure.tests.length > 0 && team.pr.phase !== "merged" && team.pr.phase !== "green" && <span className="co-bad co-line2" data-testid="coding-team-ci-failing">{t("codingAgent.team.ciFailing", { tests: team.pr.failure.tests.slice(0, 5).join(", ") })}</span>}
+                {team.pr.detail && <span className="co-line2">{team.pr.detail}</span>}
+              </>}
+            >
+              <Status tone={PR_PHASE_TONE[team.pr.phase] ?? "busy"}>{t(PR_PHASE_KEY[team.pr.phase] ?? PR_PHASE_KEY.checks)}</Status>
+              <ButtonLink small icon="open_in_new" href={team.pr.url}>{t("codingAgent.app.openPr")}</ButtonLink>
+            </Row>
+          </Section>
         </div>
       )}
 
-      {/* 2. PHASE: how far along, in one line and a bar; the alerts as one amber line. */}
-      <div className={`mt-3 ${CARD_SURFACE} px-4 py-3`} data-testid="coding-team-phase" data-done={done} data-total={progress.total}>
-        <p className="text-xs font-semibold text-[var(--text-primary)]">
-          {t(`codingAgent.team.phase.${team.status}`, { done, total: progress.total })}
-        </p>
-        {progress.total > 0 && (
-          <div className="mt-2 h-1.5 rounded-full bg-white/[0.06] overflow-hidden" aria-hidden="true">
-            <div className="h-full rounded-full bg-violet-400/70 transition-[width]" style={{ width: `${pct}%` }} />
-          </div>
-        )}
-        {team.tasks.length === 0 && active && (
-          <p className="mt-1 text-[11px] text-[var(--text-muted)]">{t("codingAgent.team.planning")}</p>
-        )}
-        {team.alerts > 0 && (
-          <p className="mt-1.5 text-[11px] text-amber-400 flex items-center gap-1" data-testid="coding-team-alerts">
-            <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">warning</span>
-            {t("codingAgent.team.alerts", { n: team.alerts })}
-          </p>
-        )}
-      </div>
+      {/* Every agent that worked here, in the state it is in; one of them pressed says what it is doing now. */}
+      <Section title={t("codingAgent.app.whoDoesWhat")}>
+        <div className="co-chart"><CodingAgentDiagram source={{ kind: "team", team }} runOf={runOf} listed={runs} onOpenRun={onOpenRun} onChanged={onChanged} refreshKey={refreshKey ?? team.updatedAt} testId="coding-team-diagram" /></div>
+      </Section>
 
-      {/* 3. CONTROLS: Stop (or Cancel for a team still in line), two taps. */}
-      {stopButton && (
-        <div className="mt-3 flex flex-wrap items-center gap-2" data-testid="coding-team-actions">
-          {stopButton}
-          {error && <p className="text-[11px] text-red-300 break-words" role="alert" data-testid="coding-team-error">{error}</p>}
-        </div>
-      )}
-      {!stopButton && error && <p className="mt-3 text-[11px] text-red-300 break-words" role="alert" data-testid="coding-team-error">{error}</p>}
-
-      {/* 4. WHY IT STOPPED, right under the status on a team that failed. */}
-      {team.error && (
-        <div className={`mt-3 ${CARD_SURFACE} border-red-400/30 px-4 py-3`}>
-          <p className={SECTION_LABEL}>{t("codingAgent.chatTeam.reason")}</p>
-          <p className="mt-1 text-xs text-red-300 break-words whitespace-pre-wrap" data-testid="coding-team-reason">{team.error}</p>
-        </div>
-      )}
-
-      {/* 5. THE CHART — every agent that worked here, in the state it is in,
-          the ones at work pulsing; a click on one says what it is doing now.
-          ONE rendering at every width: CodingAgentDiagram measures its
-          container and goes compact under COMPACT_BELOW, its panel a sheet
-          below under SHEET_BELOW and beside the chart above it. */}
-      <CodingAgentDiagram
-        source={{ kind: "team", team }}
-        runOf={runOf}
-        onOpenRun={onOpenRun}
-        onChanged={onChanged}
-        refreshKey={refreshKey ?? team.updatedAt}
-        testId="coding-team-diagram"
-        className="mt-3"
-      />
-
-      {/* 6. THE TASKS in outline order, a dependency's depth as an indent:
-          status · title · "worker: … · reviewer: …"; a tap opens the run at
-          work on it. "Waits for t2" is words, never arrows. */}
+      {/* The tasks in the chart's own order, a dependency's depth as an indent. "Waits for t2" is words, never arrows. */}
       {ordered.length > 0 && (
-        <section className="mt-4" data-testid="coding-team-tasks-section">
-          <h3 className={`${SECTION_LABEL} px-0.5`}>
-            {t("codingAgent.team.tasksTitle")}
-            <span className="rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[var(--text-secondary)]">{progress.total}</span>
-          </h3>
-          <ol className="mt-2 flex flex-col gap-1.5" data-testid="coding-team-tasks">
+        <Section title={t("codingAgent.team.tasksTitle")} testId="coding-team-tasks-section">
+          <ol className="co-jobs" data-testid="coding-team-tasks">
             {ordered.map(({ task, depth }) => {
               const target = activeRunOf(task);
               const waits = waitingFor(task, team.tasks);
               const reviewer = reviewerState(task);
-              // The model its worker runs on — the current attempt's.
-              const workerModel = task.assigned_to
-                ? runModelId(memberModelFields(team.runs?.find((r) => r.id === task.assigned_to), runOf(task.assigned_to)))
-                : null;
+              const look = TASK_LOOK[task.status] ?? TASK_LOOK.pending;
+              // The model its worker runs on: the current attempt's.
+              const model = task.assigned_to ? runModelId(memberModelFields(team.runs?.find((r) => r.id === task.assigned_to), runOf(task.assigned_to))) : null, worker = task.assigned_to ? runOf(task.assigned_to) : undefined;
               const second = [
                 t("codingAgent.team.taskWorker", { state: workerState(task) }),
                 reviewer ? t("codingAgent.team.taskReviewer", { state: reviewer }) : null,
@@ -615,205 +636,112 @@ export default function CodingTeamPage({ teamId, team: known, runs, onOpenRun, o
                 task.hold ? t("codingAgent.team.held", { task: task.hold.dependency }) : null,
                 task.origin === "lead" ? t("codingAgent.team.addedByLead") : null,
               ].filter((x): x is string => Boolean(x)).join(" · ");
-              const body = (
-                <>
-                  <span className={`${chip} shrink-0 mt-0.5 ${TASK_TONE[task.status] ?? TASK_TONE.pending} ${task.status === "in_progress" ? "coding-agent-pulse" : ""}`}>
-                    {t(`codingAgent.team.task.${TASK_KEY[task.status] ?? task.status}`)}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className={`block text-xs break-words ${task.status === "retired" ? "text-[var(--text-muted)] line-through decoration-white/30" : "text-[var(--text-primary)]"}`}>
-                      <span className="font-mono text-[11px] text-[var(--text-muted)] mr-1.5">{task.task_id}</span>
-                      {task.task_description ? firstLine(task.task_description, 120) : ""}
-                    </span>
-                    <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                      <span className="text-[11px] text-[var(--text-muted)] break-words" data-testid={`coding-team-task-state-${task.task_id}`}>{second}</span>
-                      <CodingModelChip label={workerModel ? codingModelName(workerModel) : null} title={workerModel} testId={`coding-team-task-model-${task.task_id}`} style={{ maxWidth: 140 }} />
-                    </span>
-                    {task.review?.notes && task.review.verdict === "rejected" && (
-                      <span className="block text-[11px] text-red-300 mt-0.5 break-words">{task.review.notes}</span>
-                    )}
-                    <TeamTaskAcceptance acceptance={task.acceptance} taskId={task.task_id} />
-                  </span>
-                  {target && <span className="material-symbols-rounded text-[var(--text-muted)] shrink-0" style={{ fontSize: 18 }} aria-hidden="true">chevron_right</span>}
-                </>
-              );
+              const name = workTitle({ task: task.task_description }, 120) || task.task_id;
               return (
-                <li
-                  key={task.task_id}
-                  data-testid={`coding-team-task-${task.task_id}`}
-                  data-status={task.status}
-                  data-depth={depth}
-                  data-run={target ?? undefined}
-                  style={{ marginLeft: Math.min(depth, 4) * 12 }}
-                >
-                  {target ? (
-                    <button
-                      type="button"
-                      onClick={() => onOpenRun(target)}
-                      data-testid={`coding-team-task-open-${task.task_id}`}
-                      className={`${INSET_SURFACE} w-full min-h-[56px] flex items-start gap-2.5 px-3 py-2 text-left hover:bg-black/35 transition-colors cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--coral-ring)]`}
-                    >
-                      {body}
-                    </button>
-                  ) : (
-                    <div className={`${INSET_SURFACE} w-full min-h-[56px] flex items-start gap-2.5 px-3 py-2`}>{body}</div>
-                  )}
+                <li key={task.task_id} className="co-job" data-testid={`coding-team-task-${task.task_id}`} data-status={task.status} data-depth={depth} data-run={target ?? undefined} style={{ paddingLeft: Math.min(depth, 4) * 18 }}>
+                  <div className="co-line">
+                    <Icon name={look.icon} />
+                    <div className="co-says">
+                      <span className="co-name">
+                        {target ? <button type="button" className="co-open" onClick={() => onOpenRun(target)} data-testid={`coding-team-task-open-${task.task_id}`}>{name}</button> : <span className="co-open">{name}</span>}
+                        <span className="k-small k-mono">{task.task_id}</span>
+                      </span>
+                      <span className="co-about"><span data-testid={`coding-team-task-state-${task.task_id}`}>{second}</span>{(model || worker?.effort) && <> · <ModelName ids={model ? [model] : []} run={worker} testId={`coding-team-task-model-${task.task_id}`} /></>}</span>
+                      {task.review?.notes && task.review.verdict === "rejected" && <span className="co-about co-bad">{task.review.notes}</span>}
+                      <TeamTaskAcceptance acceptance={task.acceptance} taskId={task.task_id} />
+                    </div>
+                    <div className="co-side"><Status tone={look.tone}>{t(`codingAgent.team.task.${TASK_KEY[task.status] ?? task.status}`)}</Status>{target && <Icon name="chevron_right" />}</div>
+                  </div>
                 </li>
               );
             })}
           </ol>
-        </section>
+        </Section>
       )}
 
-      {/* 7. THE PULL REQUEST the goal asked for — the orchestrator's: its
-          checks, the rounds its red CI sent tasks back, and how it ended. */}
-      {team.pr && (
-        <div className={`mt-3 ${CARD_SURFACE} px-4 py-3 text-[11px] break-words`} data-testid="coding-team-pr" data-phase={team.pr.phase}>
-          <div className="flex items-center gap-2 flex-wrap">
-            <a href={team.pr.url} target="_blank" rel="noreferrer" className="text-xs font-semibold text-[var(--text-primary)] underline decoration-white/20 hover:text-white">
-              {t("codingAgent.team.pr", { n: team.pr.number })}
-            </a>
-            <span className={`${chip} ${PR_PHASE_TONE[team.pr.phase] ?? PR_PHASE_TONE.checks}`}>
-              {t(PR_PHASE_KEY[team.pr.phase] ?? PR_PHASE_KEY.checks)}
-            </span>
-            {team.pr.checks.total > 0 && (
-              <span className="text-[var(--text-muted)]">{t("codingAgent.team.prChecks", { passed: team.pr.checks.passed, total: team.pr.checks.total })}</span>
-            )}
-            {team.pr.ciRounds > 0 && (
-              <span className="text-[var(--text-muted)]" data-testid="coding-team-ci-rounds">{t("codingAgent.team.ciRounds", { n: team.pr.ciRounds, max: MAX_TEAM_CI_ROUNDS })}</span>
-            )}
-            {team.pr.merge && team.pr.phase !== "merged" && (
-              <span className="text-[var(--text-muted)]">· {t("codingAgent.team.mergeWhenGreen")}</span>
-            )}
-          </div>
-          {team.pr.failure && team.pr.failure.tests.length > 0 && team.pr.phase !== "merged" && team.pr.phase !== "green" && (
-            <p className="mt-1 text-red-300" data-testid="coding-team-ci-failing">{t("codingAgent.team.ciFailing", { tests: team.pr.failure.tests.slice(0, 5).join(", ") })}</p>
+      {/* Where it ran: a line per run placed on a coding machine or kept on this box although one was asked for, and the cloud's budget with an EC2 machine. Nothing for a team that never asked. */}
+      {placed.length > 0 && (
+        <Section title={t("codingAgent.team.placement.title")} testId="coding-team-placement">
+          <ul className="co-results">
+            {placed.map((r) => {
+              const note = isPlacementNote(r.placementNote) && !r.machine ? r.placementNote : null;
+              return (
+                <li key={r.id} data-tone={note ? "warn" : undefined} data-testid="coding-team-placement-run" data-run={r.id} data-machine={note ? undefined : r.machine ?? undefined} data-note={note ?? undefined}>
+                  <Icon name={note ? "home" : "dns"} />
+                  <div>
+                    <span>{t(r.role === "reviewer" ? "codingAgent.team.roleReviewer" : "codingAgent.team.roleWorker", { task: r.taskId ?? "" })}<span aria-hidden="true"> · </span>{note ? t(PLACEMENT_NOTE_KEY[note]) : t("codingAgent.team.placement.onMachine", { machine: r.machine ?? "" })}</span>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          {cloudBudget && (
+            <Pad>
+              <p className={`k-small${cloudBudget.level === "capped" ? " co-bad" : cloudBudget.level === "warn" ? " co-warn" : ""}`} data-testid="coding-team-cloud-budget" data-level={cloudBudget.level}>
+                {t("codingAgent.team.placement.cloudBudget", { spent: eur(locale, cloudBudget.spentEur), left: eur(locale, cloudBudget.leftEur), forecast: eur(locale, cloudBudget.forecastEur) })}
+              </p>
+            </Pad>
           )}
-          {team.pr.detail && <p className="mt-1 text-[var(--text-muted)]">{team.pr.detail}</p>}
-        </div>
+        </Section>
       )}
 
-      {/* 8. THE RESULT, once there is one: the final review, as Markdown. */}
-      {team.finalReview && (
-        <div className={`mt-3 ${CARD_SURFACE} px-4 py-3`} data-testid="coding-team-final-review" data-verdict={team.finalReview.verdict}>
-          <p className={SECTION_LABEL}>
-            {t("codingAgent.team.finalReview")}
-            <span className={`${chip} ${team.finalReview.verdict === "accepted" ? "text-emerald-400 border-emerald-400/40" : "text-red-300 border-red-400/40"}`}>
-              {t(`codingAgent.team.review.${team.finalReview.verdict}`)}
-            </span>
-          </p>
-          {team.finalReview.notes && (
-            <div className={`mt-2 text-xs leading-relaxed break-words ${team.finalReview.verdict === "accepted" ? "text-[var(--text-secondary)]" : "text-red-300"}`} data-testid="coding-team-final-review-notes">
-              {renderText(team.finalReview.notes, t("chat.table"))}
+      {/* Folded: the branch, the planner's run, whether one run would have done, and the log. The assistant reads the rest through coding_team_status. */}
+      <DiagramDetails testId="coding-team-details">
+        <div className="co-fold">
+          {team.branch && <p data-testid="coding-team-branch">{t("codingAgent.team.branch", { branch: team.branch, base: team.base ?? "" })}</p>}
+          <p className="k-small" data-testid="coding-team-created">{t("codingAgent.team.created", { when: timeAgo(team.createdAt, t) })}</p>
+          {team.plannerRunId && <Button small icon="account_tree" onClick={() => onOpenRun(team.plannerRunId!)} testId="coding-team-planner">{t("codingAgent.team.plannerRun")}</Button>}
+          {/* Whether a single run would have been cheaper: a one-task plan ran as one run, and so did a plan whose tasks' files mostly overlap. */}
+          {(team.singleRun || team.advice) && (
+            <div data-testid="coding-team-advice" data-reason={team.singleRun ? "single_run" : team.advice?.reason}>
+              <Note live={false} icon="lightbulb">
+                {team.singleRun
+                  ? team.advice?.reason === "overlap" ? t("codingAgent.team.adviceOverlapRun", { n: team.advice.overlap }) : t("codingAgent.team.adviceSingleRun")
+                  : team.advice?.reason === "one_task" ? t("codingAgent.team.adviceOneTask") : t("codingAgent.team.adviceOverlap", { n: team.advice?.overlap ?? 0 })}
+              </Note>
             </div>
           )}
-        </div>
-      )}
-
-      {/* 9. DETAILS, closed: the branch, the planner's run, when it was
-          created, the advice on whether one run would have done, and the log
-          on request. The inbox and the messages lists went with the card —
-          the assistant reads them through coding_team_status. */}
-      <DiagramDetails testId="coding-team-details">
-        <div className={`${CARD_SURFACE} px-4 py-3 text-[11px] text-[var(--text-secondary)]`}>
-          {team.branch && (
-            <p data-testid="coding-team-branch">
-              <span className="material-symbols-rounded align-[-2px] mr-1" style={{ fontSize: 14 }} aria-hidden="true">fork_right</span>
-              {t("codingAgent.team.branch", { branch: team.branch, base: team.base ?? "" })}
-            </p>
-          )}
-          <p className="mt-1 flex items-center gap-1 flex-wrap text-[var(--text-muted)]">
-            <span data-testid="coding-team-created">{t("codingAgent.team.created", { when: timeAgo(team.createdAt, t) })}</span>
-            {team.plannerRunId && (
-              <>
-                <span aria-hidden="true">·</span>
-                <button type="button" onClick={() => onOpenRun(team.plannerRunId!)} data-testid="coding-team-planner" className="underline decoration-white/20 hover:text-white">
-                  {t("codingAgent.team.plannerRun")}
-                </button>
-              </>
-            )}
-          </p>
-          {/* Whether a single run would have been cheaper: a one-task plan ran as
-              one run, and so did a plan whose tasks' files mostly overlap. */}
-          {(team.singleRun || team.advice) && (
-            <p className="mt-1.5 text-sky-200/90 flex items-start gap-1.5" data-testid="coding-team-advice" data-reason={team.singleRun ? "single_run" : team.advice?.reason}>
-              <span className="material-symbols-rounded align-[-2px] shrink-0" style={{ fontSize: 14 }} aria-hidden="true">lightbulb</span>
-              <span>
-                {team.singleRun
-                  ? team.advice?.reason === "overlap"
-                    ? t("codingAgent.team.adviceOverlapRun", { n: team.advice.overlap })
-                    : t("codingAgent.team.adviceSingleRun")
-                  : team.advice?.reason === "one_task"
-                    ? t("codingAgent.team.adviceOneTask")
-                    : t("codingAgent.team.adviceOverlap", { n: team.advice?.overlap ?? 0 })}
-              </span>
-            </p>
-          )}
-          <button
-            type="button"
-            onClick={() => setShowLog((v) => !v)}
-            aria-expanded={showLog}
-            data-testid="coding-team-log-toggle"
-            className={`${BTN_BASE} mt-2 border border-white/10 text-[var(--text-muted)] hover:bg-white/5`}
-          >
-            <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">{showLog ? "expand_less" : "receipt_long"}</span>
-            {t("codingAgent.team.log", { n: team.log.length })}
-          </button>
-          {showLog && (
-            <ol className="mt-2 space-y-0.5 font-mono text-[11px] text-[var(--text-muted)] max-h-64 overflow-y-auto" data-testid="coding-team-log">
+          <Fold plain title={t("codingAgent.team.log", { n: team.log.length })} buttonTestId="coding-team-log-toggle">
+            <ol className="co-log" data-testid="coding-team-log">
               {team.log.slice(-LOG_SHOWN).map((e, i) => {
+                const time = <time>{when(e.ts)}</time>;
                 const m = teamMessageOf(e);
                 if (m) {
                   return (
-                    <li key={i} className="break-words text-sky-200/90" data-testid="coding-team-log-message" data-to={m.to} data-delivered={m.delivered ? "true" : "false"}>
-                      <span className="opacity-60">{new Date(e.ts).toLocaleTimeString()}</span>{" "}
-                      <span className="material-symbols-rounded align-[-2px]" style={{ fontSize: 12 }} aria-hidden="true">forum</span>{" "}
-                      <span className="text-[var(--text-secondary)]">{m.role} {m.from}</span>{" "}
+                    <li key={i} data-testid="coding-team-log-message" data-to={m.to} data-delivered={m.delivered ? "true" : "false"}>
+                      {time}
                       <span>
-                        {m.to === "sibling"
-                          ? t("codingAgent.team.messageToRun", { run: m.toRunId ?? "" })
-                          : m.to === "lead"
-                            ? t("codingAgent.team.messageToLead")
-                            : t("codingAgent.team.messageToAssistant")}
+                        <strong title={m.from}>{m.role} {speaker(m.from)}</strong> {m.to === "sibling" ? t("codingAgent.team.messageToRun", { run: m.toRunId ?? "" }) : m.to === "lead" ? t("codingAgent.team.messageToLead") : t("codingAgent.team.messageToAssistant")}
+                        {!m.delivered && <span className="co-warn"> · {t("codingAgent.team.messageUndelivered")}</span>}: {m.text}
                       </span>
-                      {!m.delivered && <span className="text-amber-400"> · {t("codingAgent.team.messageUndelivered")}</span>}
-                      {": "}
-                      <span className="whitespace-pre-wrap text-[var(--text-primary)]">{m.text}</span>
                     </li>
                   );
                 }
                 const u = unreachedOf(e);
                 if (u) {
                   return (
-                    <li key={i} className="break-words" data-testid="coding-team-log-unreached">
-                      <span className="opacity-60">{new Date(e.ts).toLocaleTimeString()}</span>{" "}
-                      <span className="material-symbols-rounded align-[-2px]" style={{ fontSize: 12 }} aria-hidden="true">forum</span>{" "}
-                      <span className="text-[var(--text-secondary)]">{u.role} {u.from}</span>{" "}
-                      {t("codingAgent.team.messageToRun", { run: u.toRunId })} · {t("codingAgent.team.messageUndelivered")}: {t("codingAgent.team.messageReceiverFinished", { run: u.toRunId })}
+                    <li key={i} data-testid="coding-team-log-unreached">
+                      {time}<span><strong title={u.from}>{u.role} {speaker(u.from)}</strong> {t("codingAgent.team.messageToRun", { run: u.toRunId })} · {t("codingAgent.team.messageUndelivered")}: {t("codingAgent.team.messageReceiverFinished", { run: u.toRunId })}</span>
                     </li>
                   );
                 }
-                return (
-                  <li key={i} className={`break-words ${e.type === "alert" ? "text-amber-400" : ""}`}>
-                    <span className="opacity-60">{new Date(e.ts).toLocaleTimeString()}</span>{" "}
-                    <span className="text-[var(--text-secondary)]">{e.actor.kind === "worker" ? `worker ${e.actor.id ?? ""}` : e.actor.kind}</span>{" "}
-                    {e.message}
-                  </li>
-                );
+                return <li key={i} className={e.type === "alert" ? "co-warn" : undefined}>{time}<span><strong>{e.actor.kind === "worker" ? `worker ${e.actor.id ?? ""}` : e.actor.kind}</strong> {e.message}</span></li>;
               })}
             </ol>
-          )}
+          </Fold>
         </div>
       </DiagramDetails>
 
-      {goalOpen && (
-        <CodingTaskDialog
-          title={title}
-          task={team.goal}
-          runId={team.id}
-          onClose={() => setGoalOpen(false)}
-        />
-      )}
+      {goalOpen && <CodingTaskDialog title={title} task={team.goal} runId={team.id} onClose={() => setGoalOpen(false)} />}
+      <Dialog
+        open={asking} alert title={t(queued ? "codingAgent.app.cancelTeamAsk" : "codingAgent.app.stopTeamAsk")} onClose={() => setAsking(false)} testId="coding-team-stop-ask"
+        actions={
+          <>
+            <Button onClick={() => setAsking(false)}>{t("codingAgent.app.keepGoing")}</Button>
+            <Button kind="danger" onClick={() => { setAsking(false); void stop(); }} testId="coding-team-stop-yes">{t(queued ? "codingAgent.team.cancel" : "codingAgent.team.stop")}</Button>
+          </>
+        }
+      >{t(queued ? "codingAgent.app.cancelTeamAbout" : "codingAgent.app.stopTeamAbout")}</Dialog>
     </div>
   );
 }

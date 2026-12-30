@@ -232,6 +232,8 @@ describe("POST /setup-api/coding-agent/reset", () => {
       // The acceptance checks' switch and size: settings, back to on and 3.
       "coding_agent_acceptance_checks",
       "coding_agent_acceptance_min_files",
+      // The skills switched on for runs (TASK-3465): back to none.
+      "coding_agent_skills",
       // The auto-PR switch is standing consent for the box to push and merge
       // the agent's work, so "start over" must take it back too.
       "coding_agent_auto_pr",
@@ -280,6 +282,11 @@ describe("POST /setup-api/coding-agent/reset", () => {
       // project's own config and the placeholder underneath it.
       "coding_agent_git_name",
       "coding_agent_git_email",
+      // Remote machines (TASK-3655): the switch and where the roles run are
+      // settings — off and back on the box after "start over". The machines
+      // the owner added, and their keys, are not settings and stay.
+      "coding_agent_machines_enabled",
+      "coding_agent_role_placement",
       // The CONSENT for handing a run the owner's stored secrets, and the same
       // reasoning: a run started after the wizard must not be given
       // credentials on the strength of a yes the owner has just wiped. The

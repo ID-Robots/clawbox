@@ -76,8 +76,8 @@ async function openPrimeRadiant(page: Page) {
   const window = page.getByTestId("chrome-window-prime-radiant");
   await expect(window).toBeVisible();
   const app = window.getByTestId("prime-radiant-app");
-  // A fresh box: the app sends POST init and lands on Browse with no pages.
-  await expect(app.getByTestId("prime-radiant-tab-browse")).toBeVisible({ timeout: 30_000 });
+  // A fresh box: the app sends POST init and lands on the start page with no pages.
+  await expect(app.getByTestId("prime-radiant-app-nav-browse")).toBeVisible({ timeout: 30_000 });
   await expect(app.getByTestId("prime-radiant-empty")).toBeVisible();
   return app;
 }
@@ -100,25 +100,25 @@ test.describe("Prime Radiant", () => {
     const app = await openPrimeRadiant(page);
 
     // ── ingest: three dropped documents, the stub model writes a page each
-    await app.getByTestId("prime-radiant-tab-ingest").click();
+    await app.getByTestId("prime-radiant-app-nav-ingest").click();
     await app.getByTestId("prime-radiant-file-input").setInputFiles(DOCUMENTS.map((name) => path.join(FIXTURES, name)));
     const job = app.getByTestId("prime-radiant-ingest-job").first();
     await expect(job).toContainText("Finished", { timeout: 60_000 });
-    await expect(job).toContainText("3 pages");
+    await expect(job).toContainText("Pages: 3");
 
     // ── browse: the three pages, and one of them in full
-    await app.getByTestId("prime-radiant-tab-browse").click();
+    await app.getByTestId("prime-radiant-app-nav-browse").click();
     const rows = app.getByTestId("prime-radiant-page-row");
     await expect(rows).toHaveCount(3);
     for (const title of TITLES) await expect(rows.filter({ hasText: title })).toHaveCount(1);
     await rows.filter({ hasText: TITLES[0] }).click();
     await expect(app.getByTestId("prime-radiant-claim").filter({ hasText: "1200 crates" })).toBeVisible();
     await expect(app.getByTestId("prime-radiant-sources")).toBeVisible();
-    await app.getByTestId("prime-radiant-page-back").click();
+    await app.getByTestId("prime-radiant-app-back").click();
 
     // ── the nightly pass: the hash embedder pairs the two warehouse claims,
     // the stub judge calls 1200 against 950 a contradiction
-    await app.getByTestId("prime-radiant-tab-settings").click();
+    await app.getByTestId("prime-radiant-app-nav-settings").click();
     await app.getByTestId("prime-radiant-nightly-run").click();
     await expect(app.getByTestId("prime-radiant-nightly-run-row").first()).toHaveAttribute(
       "data-status",
@@ -127,7 +127,7 @@ test.describe("Prime Radiant", () => {
     );
 
     // ── review: one contradiction, two candidates; keep the audit's figure
-    await app.getByTestId("prime-radiant-tab-review").click();
+    await app.getByTestId("prime-radiant-app-nav-review").click();
     const item = app.getByTestId("prime-radiant-review-item").filter({ has: page.getByTestId("prime-radiant-review-candidate").filter({ hasText: WINNER }) });
     await expect(item).toHaveCount(1);
     await expect(item).toHaveAttribute("data-kind", "contradiction");
@@ -144,22 +144,23 @@ test.describe("Prime Radiant", () => {
 
     // ── browse again: the page carrying the claim is verified, the claim
     // holds the picked text and says who verified it; the losing figure is gone
-    await app.getByTestId("prime-radiant-tab-browse").click();
-    const verifiedRow = rows.filter({ has: page.getByRole("img", { name: "Verified" }) });
+    await app.getByTestId("prime-radiant-app-nav-browse").click();
+    const verifiedRow = rows.filter({ hasText: "Confirmed" });
     await expect(verifiedRow).toHaveCount(1);
     await verifiedRow.click();
-    const claim = app.getByTestId("prime-radiant-claim").filter({ hasText: claimId });
+    const claim = app.locator(`[data-testid="prime-radiant-claim"][title="${claimId}"]`);
     await expect(claim).toContainText(WINNER);
-    await expect(claim.getByRole("img", { name: "Verified" })).toBeVisible();
-    await expect(claim).toContainText("Verified by");
-    await app.getByTestId("prime-radiant-page-back").click();
+    await expect(claim).toContainText("Confirmed by");
+    await app.getByTestId("prime-radiant-app-back").click();
     for (const title of TITLES) {
       await rows.filter({ hasText: title }).click();
       await expect(app.getByTestId("prime-radiant-claims")).toBeVisible();
       await expect(app.getByTestId("prime-radiant-claim").filter({ hasText: "1200 crates" })).toHaveCount(0);
-      await app.getByTestId("prime-radiant-page-back").click();
+      await app.getByTestId("prime-radiant-app-back").click();
     }
-    await expect(app.getByTestId("prime-radiant-counts")).toContainText("Verified pages: 1");
+    await app.getByTestId("prime-radiant-app-nav-home").click();
+    // Five: the nightly pass wrote two overview pages beside the three documents.
+    await expect(app.getByTestId("prime-radiant-count-verified")).toContainText("1 of 5 pages");
   });
 
   test("previews the home folder before importing it, leaving out code, boilerplate, temporary files and logs", async ({ page }) => {
@@ -186,17 +187,18 @@ test.describe("Prime Radiant", () => {
     try {
       const app = await openPrimeRadiant(page);
       await page.route("**/setup-api/coding-agent/browse**", (route) => route.continue());
-      await app.getByTestId("prime-radiant-tab-ingest").click();
+      await app.getByTestId("prime-radiant-app-nav-ingest").click();
       await app.getByTestId("prime-radiant-ingest-folders-home").click();
 
       const preview = app.getByTestId("prime-radiant-ingest-preview");
       await expect(preview).toHaveAttribute("data-state", "ready", { timeout: 30_000 });
       await expect(preview).toHaveAttribute("data-documents", "1");
       await expect(preview).toContainText("Documents to read: 1");
+      await preview.getByRole("button", { name: /Left out/ }).click();
       const skips = app.getByTestId("prime-radiant-ingest-preview-skips");
-      await expect(skips).toContainText("Code projects: 1");
-      await expect(skips).toContainText("Licence, changelog and similar files: 1");
-      await expect(skips).toContainText("Logs and data exports: 1");
+      await expect(skips).toContainText("Programming projects: 1");
+      await expect(skips).toContainText("Licences and lists of changes: 1");
+      await expect(skips).toContainText("Logs and data files: 1");
       await expect(skips).toContainText("Temporary or partial files: 1");
       await expect(app.getByTestId("prime-radiant-ingest-preview-folders")).toContainText("Documents");
 
@@ -204,9 +206,9 @@ test.describe("Prime Radiant", () => {
       await app.getByTestId("prime-radiant-ingest-start").click();
       const job = app.getByTestId("prime-radiant-ingest-job").first();
       await expect(job).toContainText("Finished", { timeout: 60_000 });
-      await expect(job).toContainText("1 pages");
-      await expect(job.getByTestId("prime-radiant-ingest-job-skips")).toContainText("Code projects: 1");
-      await expect(job.getByTestId("prime-radiant-ingest-job-skips")).toContainText("Logs and data exports: 1");
+      await expect(job).toContainText("Pages: 1");
+      await expect(job.getByTestId("prime-radiant-ingest-job-skips")).toContainText("Programming projects: 1");
+      await expect(job.getByTestId("prime-radiant-ingest-job-skips")).toContainText("Logs and data files: 1");
     } finally {
       for (const top of tops) fs.rmSync(path.join(home, top), { recursive: true, force: true });
     }
@@ -218,33 +220,36 @@ test.describe("Prime Radiant", () => {
     // The mascot wanders the shelf at real timer speed and can sit on the app's
     // header buttons (Refresh among them); it has nothing to do with this test.
     await page.evaluate(() => window.dispatchEvent(new Event("clawbox-hide-mascot")));
-    await app.getByTestId("prime-radiant-tab-ingest").click();
+    await app.getByTestId("prime-radiant-app-nav-ingest").click();
     await app.getByTestId("prime-radiant-file-input").setInputFiles(DOCUMENTS.map((name) => path.join(FIXTURES, name)));
     await expect(app.getByTestId("prime-radiant-ingest-job").first()).toContainText("Finished", { timeout: 60_000 });
 
     // ── Questions: nothing checked yet; add the owner's own test question
-    await app.getByTestId("prime-radiant-tab-questions").click();
-    await expect(app.getByTestId("prime-radiant-accuracy")).toContainText("Not checked yet");
+    await app.getByTestId("prime-radiant-app-nav-questions").click();
+    await expect(app.getByTestId("prime-radiant-accuracy")).toContainText("Not measured yet");
     await expect(app.getByTestId("prime-radiant-golden-empty")).toBeVisible();
     await app.getByTestId("prime-radiant-golden-add").click();
-    await app.getByTestId("prime-radiant-golden-question").fill("How many crates of sprockets does the warehouse store?");
-    await app.getByTestId("prime-radiant-golden-expected").fill("950 crates");
-    await app.getByTestId("prime-radiant-golden-domain").fill("general");
-    await app.getByTestId("prime-radiant-golden-save").click();
+    // The form is a dialog over the whole desktop, so it is looked for on the page.
+    await page.getByTestId("prime-radiant-golden-question").fill("How many crates of sprockets does the warehouse store?");
+    await page.getByTestId("prime-radiant-golden-expected").fill("950 crates");
+    await page.getByTestId("prime-radiant-golden-domain").fill("general");
+    await page.getByTestId("prime-radiant-golden-save").click();
     const row = app.getByTestId("prime-radiant-golden-row");
     await expect(row).toHaveCount(1);
     await expect(row).toHaveAttribute("data-verdict", "none");
 
     // ── the nightly pass answers it from the wiki; the stub judge finds the expected figure
-    await app.getByTestId("prime-radiant-tab-settings").click();
+    await app.getByTestId("prime-radiant-app-nav-settings").click();
     await app.getByTestId("prime-radiant-nightly-run").click();
     await expect(app.getByTestId("prime-radiant-nightly-run-row").first()).toHaveAttribute("data-status", /^(merged|held|nothing)$/, { timeout: 60_000 });
+    await app.getByTestId("prime-radiant-app-nav-home").click();
     await app.getByTestId("prime-radiant-refresh").click();
-    await app.getByTestId("prime-radiant-tab-questions").click();
-    await expect(app.getByTestId("prime-radiant-accuracy-percent")).toHaveText("100% correct");
+    await app.getByTestId("prime-radiant-app-nav-questions").click();
+    await expect(app.getByTestId("prime-radiant-accuracy-percent")).toContainText("100% right");
     await expect(row).toHaveAttribute("data-verdict", "correct");
-    await expect(app.getByTestId("prime-radiant-count-accuracy")).toHaveText("Accuracy 100%");
     // No domain has an owner yet: no daily questions, and sending is off.
     await expect(app.getByTestId("prime-radiant-daily-none")).toBeVisible();
+    await app.getByTestId("prime-radiant-app-nav-home").click();
+    await expect(app.getByTestId("prime-radiant-count-accuracy")).toContainText("100% right");
   });
 });

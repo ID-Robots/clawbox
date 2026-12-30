@@ -113,7 +113,7 @@ function mockStore(opts: { installedPages: Installed[]; action: () => unknown })
 
 async function openBrowseTab() {
   render(<HermesSkillsStore />);
-  const tab = await screen.findByTestId("skill-tab-browse");
+  const tab = await screen.findByTestId("hermes-skills-store-nav-browse");
   await act(async () => {
     fireEvent.click(tab);
   });
@@ -166,7 +166,7 @@ describe("a leftover the store has been told to remove has to be on screen", () 
     await installFromBrowse();
 
     await act(async () => {
-      fireEvent.click(screen.getByTestId("skill-tab-installed"));
+      fireEvent.click(screen.getByTestId("hermes-skills-store-nav-installed"));
     });
     // The row the customer was told to remove, with the Remove button on it.
     const removes = await screen.findAllByRole("button", { name: /remove/i });
@@ -230,7 +230,7 @@ describe("the same rule for a removal the device could not finish", () => {
     });
     render(<HermesSkillsStore />);
     await act(async () => {
-      fireEvent.click(await screen.findByTestId("skill-tab-installed"));
+      fireEvent.click(await screen.findByTestId("hermes-skills-store-nav-installed"));
     });
     const remove = (await screen.findAllByRole("button", { name: /remove/i }))[0];
     const before = installedCalls();
@@ -244,5 +244,46 @@ describe("the same rule for a removal the device could not finish", () => {
     });
 
     await waitFor(() => expect(installedCalls()).toBeGreaterThan(before));
+  });
+});
+
+describe("a second try is not wiped off the card by the first one's message", () => {
+  it("goes on saying that it installs after the first refusal's time is up", async () => {
+    let tries = 0;
+    mockStore({
+      installedPages: [EMPTY_INSTALLED],
+      action: () => {
+        tries += 1;
+        if (tries === 1) return { ok: false, status: 502, json: async () => ({ error: "x", code: "install_failed" }) };
+        // The second try is still running when the first one's timer goes off.
+        return new Promise(() => {});
+      },
+    });
+    await openBrowseTab();
+    await installFromBrowse();
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Install" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(tries).toBe(2);
+    expect(screen.getAllByText("Installing…").length).toBeGreaterThan(0);
+    // Offering Install here would send the same request a second time.
+    expect(screen.queryByTestId("skill-install-btn")).toBeNull();
+  });
+});
+
+describe("a removal started from the store's list", () => {
+  it("says that it removes, not that it installs", async () => {
+    let done: (answer: unknown) => void = () => {};
+    mockStore({ installedPages: [{ skills: [{ ...HUB_ROW, identifier: SKILL.id }], counts: { total: 1 }, categories: [] }], action: () => new Promise((resolve) => { done = resolve; }) });
+    await openBrowseTab();
+    const main = screen.getByTestId("hermes-skills-store");
+    fireEvent.click(await within(main).findByRole("button", { name: "Remove" }));
+    const dialog = await screen.findByRole("dialog");
+    await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Remove" })); });
+    expect((await within(main).findAllByText(/^Removing/)).length).toBeGreaterThan(0);
+    expect(within(main).queryByText(/^Installing/)).toBeNull();
+    await act(async () => { done({ ok: true, status: 200, json: async () => ({}) }); });
   });
 });

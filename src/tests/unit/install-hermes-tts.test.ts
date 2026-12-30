@@ -297,7 +297,7 @@ describe.skipIf(!hasBash)("a Kokoro nobody installed is a plain state, on every 
     expect(calls).toContain(`config set tts.providers.${HERMES_PROVIDER}.type command`);
     expect(calls, `an engineless box was left to resolve Hermes' Edge default:\n${res.out}`)
       .toContain(`config set tts.provider ${HERMES_PROVIDER}`);
-    expect(res.out).toMatch(/install it from Settings → Local AI/);
+    expect(res.out).toMatch(/install it from Settings → AI → AI on this box/);
     expect(res.out).toMatch(/would hand the box to Hermes' factory Edge cloud/);
     // Not the alarm the two failure verdicts raise.
     expect(res.out).not.toMatch(/NO working on-device TTS engine/);
@@ -309,7 +309,7 @@ describe.skipIf(!hasBash)("a Kokoro nobody installed is a plain state, on every 
     const res = runStep("openclaw", ABSENT);
     expect(res.stepRc, res.out).toBe("0");
     expect(res.provisionFailures).toEqual([]);
-    expect(res.out).toMatch(/On-device voice is not installed — install it from Settings → Local AI/);
+    expect(res.out).toMatch(/On-device voice is not installed — install it from Settings → AI → AI on this box/);
     expect(res.openclawCalls.some((c) => c.includes("tts-local-cli")), `a provider was written for no engine:\n${res.out}`).toBe(false);
     expect(res.openclawCalls.some((c) => c.startsWith("config set messages.tts.provider "))).toBe(false);
   });

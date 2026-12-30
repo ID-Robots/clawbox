@@ -3,20 +3,19 @@
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { buildHarnessTestPrompt, dispatchChatMessage, notifyCodingAgentChanged } from "@/lib/ui-events";
-import StatusMessage from "./StatusMessage";
 import DeviceCodeCard from "./DeviceCodeCard";
 import CodingAgentFolderPicker from "./CodingAgentFolderPicker";
-import Switch from "./CodingAgentSwitch";
+import { Bar, Button, Buttons, InKit, Note, Pad, Row, Section, Status, Switch } from "./kit";
+import { Hero } from "./kit/app";
 import PaidFeatureGate, { PAID_GATE_POLL_MS, paidGateFace } from "./PaidFeatureGate";
 import { isPaidPlan } from "@/lib/paid-plan-gate";
-import { BTN_PRIMARY, BTN_SECONDARY, CARD } from "./coding-agent-ui";
 import { browserErrorText, runBrowserAction } from "@/lib/browser-actions";
 import { useClawboxLogin } from "@/lib/use-clawbox-login";
-import {
-  devicePollSeconds,
-  type AgentStatus,
-  type GitHubState,
-} from "./CodingAgentSettingsPanel";
+import { saidBy } from "@/lib/failure-words";
+import { useInClawBoxApp } from "@/lib/use-in-clawbox-app";
+import type { AgentStatus, GitHubState } from "./coding/settings-types";
+import { devicePollSeconds } from "./coding/use-settings";
+import "./coding/coding.css";
 
 /**
  * First-run setup for the coding agent, shown inside the Coding Agent window
@@ -31,10 +30,6 @@ import {
  * Settings keeps every one of these controls: this is an onboarding path over
  * the same routes, never the only way to change any of them.
  */
-
-// One button system with the app and the settings page — see ./coding-agent-ui.
-const SMALL_BUTTON = BTN_SECONDARY;
-const PRIMARY = BTN_PRIMARY;
 
 type Step = "intro" | "github" | "project" | "browser" | "harness";
 
@@ -52,6 +47,7 @@ export default function CodingAgentSetupWizard({
   onDone: () => void;
 }) {
   const { t } = useT();
+  const inApp = useInClawBoxApp();
   // The paid-plan gate (owner's decision, 2026-09-14). Polled rather than read
   // off `status`, so an owner who subscribes in another tab is let through
   // without reopening the window; the server refuses the same three states in
@@ -108,6 +104,7 @@ export default function CodingAgentSetupWizard({
       // The step can be skipped; a failed read must not strand the wizard.
     }
   }, []);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- The step has no other moment to ask.
   useEffect(() => { void loadGithub(); }, [loadGithub]);
 
   // Same cadence rule as the settings card: the interval is the ROUTE's, and a
@@ -160,7 +157,7 @@ export default function CodingAgentSetupWizard({
         interval: devicePollSeconds(data.interval),
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("codingAgent.githubStartFailed"));
+      setError(saidBy(err, t("codingAgent.githubStartFailed")));
     } finally {
       setBusy(null);
     }
@@ -220,7 +217,7 @@ export default function CodingAgentSetupWizard({
       notifyCodingAgentChanged();
       setStep("browser");
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("codingAgent.wizardFinishFailed"));
+      setError(saidBy(err, t("codingAgent.wizardFinishFailed")));
     } finally {
       setBusy(null);
     }
@@ -252,7 +249,7 @@ export default function CodingAgentSetupWizard({
       notifyCodingAgentChanged();
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("codingAgent.wizardBrowserFailed"));
+      setError(saidBy(err, t("codingAgent.wizardBrowserFailed")));
       return false;
     }
   };
@@ -331,7 +328,7 @@ export default function CodingAgentSetupWizard({
       onDone();
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("codingAgent.wizardFinishFailed"));
+      setError(saidBy(err, t("codingAgent.wizardFinishFailed")));
       return false;
     } finally {
       setBusy(null);
@@ -352,313 +349,117 @@ export default function CodingAgentSetupWizard({
     if (await finish()) dispatchChatMessage(buildHarnessTestPrompt());
   };
 
-  const stepNumber = step === "github" ? 1
-    : step === "project" ? 2
-    : step === "browser" ? 3
-    : 4;
-  const TOTAL_STEPS = 4;
+  const STEPS: Step[] = ["github", "project", "browser", "harness"];
+  const at = STEPS.indexOf(step) + 1;
+  const refused = error && <Note tone="bad" testId="coding-agent-wizard-error">{error}</Note>;
 
+  // The front door: what this is, and one button that starts it. On a box whose plan does not cover it the gate takes the place the first
+  // step would have led to, and the button stays, off, because "why can I not start this" is the question the card answers.
+  if (step === "intro") {
+    return (
+      <div className="co-page" data-testid="coding-agent-wizard">
+        <Hero tone="busy" title={t("codingAgent.wizardTitle")} actions={
+          <Button kind="main" icon="rocket_launch" disabled={gated} aria-disabled={gated} title={gated ? t("paidGate.buttonBlocked") : undefined} onClick={() => setStep("github")} testId="coding-agent-wizard-enable">{t("codingAgent.wizardEnable")}</Button>
+        }>{t("codingAgent.wizardIntro")}</Hero>
+        {gated && <PaidFeatureGate feature="coding_agent" login={clawboxLogin} />}
+        {refused}
+      </div>
+    );
+  }
+
+  const title = { github: "codingAgent.wizardGithubTitle", project: "codingAgent.wizardProjectTitle", browser: "codingAgent.wizardBrowserTitle", harness: "codingAgent.wizardHarnessTitle" }[step];
+  const about = { github: "codingAgent.wizardGithubHint", project: "codingAgent.wizardProjectHint", browser: "codingAgent.wizardBrowserHint", harness: "codingAgent.wizardHarnessHint" }[step];
+  const browserBusy = busy === "browser" || busy === "browser-install" || busy === "browser-skip";
+  const back = (to: Step, off: boolean) => <Button kind="quiet" disabled={off} onClick={() => { setError(null); setStep(to); }} testId="coding-agent-wizard-back">{t("codingAgent.wizardBack")}</Button>;
   return (
-    <div
-      className={step === "intro" ? "mt-4 flex-1 flex flex-col" : `${CARD} mt-4`}
-      data-testid="coding-agent-wizard"
-    >
-      {step !== "intro" && (
-        <p className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-          {t("codingAgent.wizardStepOf", { n: stepNumber, total: TOTAL_STEPS })}
-        </p>
-      )}
+    <div className="co-page" data-testid="coding-agent-wizard" data-step={step}>
+      <div className="co-step-of">
+        <p className="k-small">{t("codingAgent.wizardStepOf", { n: at, total: STEPS.length })}</p>
+        <Bar percent={(at / STEPS.length) * 100} label={t("codingAgent.wizardStepOf", { n: at, total: STEPS.length })} />
+        <h2 className="k-title">{t(title)}</h2>
+        <p className="co-text">{t(about)}</p>
+      </div>
 
-      {/* ── The front door: what this is, and one button that starts it. ── */}
-      {step === "intro" && (
-        // No card around this one: it is the first thing in an otherwise empty
-        // window, and a box drawn around a single paragraph made it look like a
-        // notice rather than a front door. Centred, with the diagram carrying
-        // the top of the screen.
-        // The BLOCK is centred in the window; the TEXT inside it is not.
-        //
-        // Centred body copy makes the eye hunt for the start of every line,
-        // because no two lines begin in the same place — fine for one line, bad
-        // for three. So the column is centred and everything inside it hangs
-        // off one left edge: the heading, the paragraph and the button all
-        // start at the same x. (The delegation drawing that stood above the
-        // heading went on 2026-10-30 with the fake team chart — the owner's
-        // objection to a decorative picture of agents was the same.)
-        <div className="flex-1 flex flex-col items-center justify-center px-4 pb-8">
-          <div className="w-full max-w-[26rem] text-left">
-            <h2 className="text-base font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
-              {t("codingAgent.wizardTitle")}
-            </h2>
-            {/* ~46 characters a line: long enough not to fragment the sentence,
-                short enough to keep the return sweep easy. */}
-            <p className="mt-2.5 text-xs leading-[1.7] text-[var(--text-secondary)]">
-              {t("codingAgent.wizardIntro")}
-            </p>
-          {/* Nothing on the intro changes for a paid box. For every other
-              state the gate takes the place the first step would have led to:
-              a box with no ClawBox AI account gets the device-code handoff, a
-              Free one the upgrade card. The button stays on screen and
-              disabled rather than vanishing, because "why can I not start
-              this" is the question the card underneath answers. */}
-          {gated && (
-            <div className="mt-6">
-              <PaidFeatureGate feature="coding_agent" login={clawboxLogin} />
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={() => setStep("github")}
-            data-testid="coding-agent-wizard-enable"
-            disabled={gated}
-            aria-disabled={gated}
-            title={gated ? t("paidGate.buttonBlocked") : undefined}
-            className={`${PRIMARY} mt-7 disabled:opacity-50 disabled:cursor-default`}
-          >
-            <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">rocket_launch</span>
-            {t("codingAgent.wizardEnable")}
-          </button>
-          </div>
-        </div>
-      )}
-
-      {/* ── Step 1: the GitHub account a run pushes with. ── */}
+      {/* ── 1: the GitHub account a task pushes with. A task works without it, so the step is skippable rather than a gate. ── */}
       {step === "github" && (
         <>
-          <h2 className="mt-1 text-sm font-semibold text-[var(--text-primary)]">{t("codingAgent.wizardGithubTitle")}</h2>
-          <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-            {t("codingAgent.wizardGithubHint")}
-          </p>
-
           {github?.connected ? (
-            <p
-              className="mt-3 flex items-center gap-2 text-xs text-emerald-400"
-              data-testid="coding-agent-wizard-github-connected"
-            >
-              <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">check_circle</span>
-              {github.login
-                ? `${t("codingAgent.wizardGithubConnected")} · ${github.login}`
-                : t("codingAgent.wizardGithubConnected")}
-            </p>
-          ) : deviceLogin ? (
-            // The same card the ClawBox AI subscription uses — one look, one
-            // implementation, and the code lands on the clipboard by itself.
-            <div className="mt-3">
-              <DeviceCodeCard
-                code={deviceLogin.userCode}
-                verificationUrl={deviceLogin.verificationUri}
-                polling
-                onNewCode={() => void connectGithub()}
-                testId="coding-agent-wizard-device"
-                actions={
-                  <button
-                    type="button"
-                    onClick={cancelGithubLogin}
-                    className="bg-transparent border-none text-[var(--text-muted)] hover:text-white text-xs underline cursor-pointer p-0"
-                  >
-                    {t("codingAgent.githubDeviceCancel")}
-                  </button>
-                }
-              />
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void connectGithub()}
-              disabled={busy === "gh"}
-              data-testid="coding-agent-wizard-github"
-              className={`${PRIMARY} mt-3 inline-flex items-center gap-2`}
-            >
-              <span className="material-symbols-rounded" style={{ fontSize: 18 }} aria-hidden="true">link</span>
-              {t("codingAgent.wizardGithubConnect")}
-            </button>
+            <Section><Row icon="cloud_done" label="GitHub" help={<Status tone="good" testId="coding-agent-wizard-github-connected">{github.login ? `${t("codingAgent.wizardGithubConnected")} · ${github.login}` : t("codingAgent.wizardGithubConnected")}</Status>} /></Section>
+          ) : deviceLogin && (
+            <Section>
+              <Pad>
+                <div className="co-code">
+                  <InKit value={true}>
+                    <DeviceCodeCard
+                      code={deviceLogin.userCode} verificationUrl={deviceLogin.verificationUri} polling onNewCode={() => void connectGithub()} testId="coding-agent-wizard-device"
+                      actions={<Button kind="quiet" onClick={cancelGithubLogin} testId="coding-agent-wizard-device-cancel">{t("codingAgent.githubDeviceCancel")}</Button>}
+                    />
+                  </InKit>
+                </div>
+              </Pad>
+            </Section>
           )}
-
-          <div className="mt-5 flex items-center gap-2">
-            <button type="button" onClick={() => setStep("project")} className={PRIMARY} data-testid="coding-agent-wizard-next">
-              {t("codingAgent.wizardNext")}
-            </button>
-            {/* GitHub is what a run PUSHES with; a run works without it, so the
-                step is skippable rather than a gate. */}
-            {!github?.connected && (
-              <button type="button" onClick={() => setStep("project")} className={SMALL_BUTTON}>
-                {t("codingAgent.wizardSkip")}
-              </button>
-            )}
-          </div>
+          {refused}
+          <Buttons>
+            {!github?.connected && !deviceLogin && <Button kind="main" icon="link" busy={busy === "gh"} onClick={() => void connectGithub()} testId="coding-agent-wizard-github">{t("codingAgent.wizardGithubConnect")}</Button>}
+            <Button kind={github?.connected ? "main" : "key"} onClick={() => { setError(null); setStep("project"); }} testId="coding-agent-wizard-next">{github?.connected ? t("codingAgent.wizardNext") : t("codingAgent.wizardSkip")}</Button>
+            {back("intro", false)}
+          </Buttons>
         </>
       )}
 
-      {/* ── Step 2: where a run works, and how hard it thinks. ── */}
+      {/* ── 2: where a task works, and whether it is looked over afterwards. ── */}
       {step === "project" && (
         <>
-          <h2 className="mt-1 text-sm font-semibold text-[var(--text-primary)]">{t("codingAgent.wizardProjectTitle")}</h2>
-          <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-            {t("codingAgent.wizardProjectHint")}
-          </p>
-
-          {/* The folder as text, and Browse: the picker is the only way to
-              change it (no typed path, no new-folder field — the wizard's
-              two inputs went on 2026-10-30). A proposed folder that is not
-              there yet is created when Next saves. */}
-          <div className="mt-3 flex items-center gap-3">
-            <p
-              className="min-w-0 flex-1 font-mono text-[12px] text-[var(--text-primary)] break-all"
-              data-testid="coding-agent-wizard-folder"
-              data-value={folder}
-            >
-              {folder || t("codingAgent.folderUnset")}
-            </p>
-            <button
-              type="button"
-              onClick={() => setPicking(true)}
-              data-testid="coding-agent-wizard-browse"
-              className={SMALL_BUTTON}
-            >
-              <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">folder_open</span>
-              {t("codingAgent.browse")}
-            </button>
-          </div>
+          <Section>
+            {/* The picker is the only way to change it. A proposed folder that is not there yet is created when Next saves. */}
+            <Row icon="folder" wrap label={<span className="k-mono" data-testid="coding-agent-wizard-folder" data-value={folder}>{folder || t("codingAgent.folderUnset")}</span>}>
+              <Button icon="folder_open" onClick={() => setPicking(true)} testId="coding-agent-wizard-browse">{t("codingAgent.app.chooseFolder")}</Button>
+            </Row>
+            <Row icon="rate_review" label={t("codingAgent.reviewPassLabel")} help={t("codingAgent.reviewPassHint")}>
+              <Switch on={reviewPass} disabled={busy === "save"} label={t("codingAgent.reviewPassLabel")} onChange={setReviewPass} testId="coding-agent-wizard-review" />
+            </Row>
+          </Section>
+          {/* What thinking costs: the default is what it starts at. No choice here — one fewer first decision; Settings has it. */}
+          <p className="k-small" data-testid="coding-agent-wizard-cost">{t(inApp ? "codingAgent.app.effortAbout" : "codingAgent.wizardEffortCost")}</p>
           {picking && (
-            <CodingAgentFolderPicker
-              // The pre-filled folder may not exist yet; the picker opens at
-              // the browse root in that case rather than answering 404.
-              initialDir={folder.trim() || null}
-              onPick={(path) => { setFolder(path); setPicking(false); }}
-              onClose={() => setPicking(false)}
-              testId="coding-agent-wizard-picker"
-            />
+            // The pre-filled folder may not exist yet; the picker opens at the root in that case rather than answering 404.
+            <CodingAgentFolderPicker initialDir={folder.trim() || null} onPick={(path) => { setFolder(path); setPicking(false); }} onClose={() => setPicking(false)} testId="coding-agent-wizard-picker" />
           )}
-
-          {/* What a run costs to think: the default is what it starts at, the
-              note says what the heavier levels spend. No picker here — one
-              fewer first-run decision; the Settings page has the row. */}
-          <p className="mt-5 text-[11px] leading-relaxed text-amber-400/90" data-testid="coding-agent-wizard-cost">
-            {t("codingAgent.wizardEffortCost")}
-          </p>
-
-          {/* The review pass as a Switch row — the same control Settings
-              draws for it, not a checkbox the rest of the app has nowhere. */}
-          <div className="mt-4 flex items-center gap-3">
-            <div className="min-w-0 flex-1">
-              <p className="text-xs text-[var(--text-primary)]">{t("codingAgent.reviewPassLabel")}</p>
-              <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">{t("codingAgent.reviewPassHint")}</p>
-            </div>
-            <Switch
-              checked={reviewPass}
-              busy={false}
-              disabled={busy === "save"}
-              label={t("codingAgent.reviewPassLabel")}
-              onChange={setReviewPass}
-              testId="coding-agent-wizard-review"
-            />
-          </div>
-
-          <div className="mt-5 flex items-center gap-2">
-            <button type="button" onClick={() => setStep("github")} className={SMALL_BUTTON}>
-              {t("codingAgent.wizardBack")}
-            </button>
-            <button
-              type="button"
-              onClick={() => void saveAndTest()}
-              disabled={busy === "save"}
-              data-testid="coding-agent-wizard-next-harness"
-              className={PRIMARY}
-            >
-              {busy === "save" ? t("codingAgent.wizardFinishing") : t("codingAgent.wizardNext")}
-            </button>
-          </div>
+          {refused}
+          <Buttons>
+            <Button kind="main" busy={busy === "save"} onClick={() => void saveAndTest()} testId="coding-agent-wizard-next-harness">{busy === "save" ? t("codingAgent.wizardFinishing") : t("codingAgent.wizardNext")}</Button>
+            {back("github", busy === "save")}
+          </Buttons>
         </>
       )}
 
-      {/* ── Step 3: which browser a run checks its work in. ── */}
+      {/* ── 3: which browser a task checks its work in. Skip is an ANSWER, not a deferral: it records "use the invisible browser". ── */}
       {step === "browser" && (
         <>
-          <h2 className="mt-1 text-sm font-semibold text-[var(--text-primary)]">{t("codingAgent.wizardBrowserTitle")}</h2>
-          <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-            {t("codingAgent.wizardBrowserHint")}
-          </p>
-
-          <div className="mt-5 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void enableBrowser()}
-              disabled={busy === "browser" || busy === "browser-install" || busy === "browser-skip"}
-              data-testid="coding-agent-wizard-browser-enable"
-              className={PRIMARY}
-            >
-              <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">desktop_windows</span>
-              {busy === "browser-install"
-                ? t("codingAgent.wizardBrowserInstalling")
-                : busy === "browser"
-                  ? t("codingAgent.wizardBrowserOpening")
-                  : t("codingAgent.wizardBrowserEnable")}
-            </button>
-            {/* Skip is an ANSWER, not a deferral: it records "use the invisible
-                browser", which the hint says in as many words. */}
-            <button
-              type="button"
-              onClick={() => void skipBrowser()}
-              disabled={busy === "browser" || busy === "browser-install" || busy === "browser-skip"}
-              data-testid="coding-agent-wizard-browser-skip"
-              className={SMALL_BUTTON}
-            >
-              {busy === "browser-skip" ? t("codingAgent.wizardFinishing") : t("codingAgent.wizardBrowserSkip")}
-            </button>
-          </div>
+          {refused}
+          <Buttons>
+            <Button kind="main" icon="desktop_windows" busy={busy === "browser" || busy === "browser-install"} disabled={browserBusy} onClick={() => void enableBrowser()} testId="coding-agent-wizard-browser-enable">
+              {t(busy === "browser-install" ? "codingAgent.wizardBrowserInstalling" : busy === "browser" ? "codingAgent.wizardBrowserOpening" : "codingAgent.wizardBrowserEnable")}
+            </Button>
+            <Button busy={busy === "browser-skip"} disabled={browserBusy} onClick={() => void skipBrowser()} testId="coding-agent-wizard-browser-skip">{busy === "browser-skip" ? t("codingAgent.wizardFinishing") : t("codingAgent.wizardBrowserSkip")}</Button>
+            {/* Whatever failed here — the setting or the window itself — there is one step left and no other way to reach it. */}
+            {error && <Button onClick={() => { setError(null); setStep("harness"); }} testId="coding-agent-wizard-browser-continue">{t("codingAgent.wizardBrowserContinue")}</Button>}
+            {back("project", browserBusy)}
+          </Buttons>
         </>
       )}
 
-      {/* ── Step 4: prove the whole thing actually works — in the chat — or don't. ── */}
+      {/* ── 4: prove the whole thing works — in the chat — or don't. An offer, not a gate. ── */}
       {step === "harness" && (
         <>
-          <h2 className="mt-1 text-sm font-semibold text-[var(--text-primary)]">{t("codingAgent.wizardHarnessTitle")}</h2>
-          <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-            {t("codingAgent.wizardHarnessHint")}
-          </p>
-
-          <div className="mt-5 flex flex-col @md:flex-row items-stretch @md:items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void tryInChat()}
-              disabled={busy === "finish"}
-              data-testid="coding-agent-wizard-try-chat"
-              className={PRIMARY}
-            >
-              <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">chat</span>
-              {busy === "finish" ? t("codingAgent.wizardFinishing") : t("codingAgent.wizardTryInChat")}
-            </button>
-            {/* An offer, not a gate: a box whose harness is not ready yet is
-                still a configured box, and Settings' "Test in the chat" hands
-                the same test to the chat whenever they want it. */}
-            <button
-              type="button"
-              onClick={() => void finish()}
-              disabled={busy === "finish"}
-              data-testid="coding-agent-wizard-harness-skip"
-              className={SMALL_BUTTON}
-            >
-              {t("codingAgent.wizardHarnessSkip")}
-            </button>
-          </div>
+          {refused}
+          <Buttons>
+            <Button kind="main" icon="chat" busy={busy === "finish"} onClick={() => void tryInChat()} testId="coding-agent-wizard-try-chat">{busy === "finish" ? t("codingAgent.wizardFinishing") : t("codingAgent.wizardTryInChat")}</Button>
+            <Button disabled={busy === "finish"} onClick={() => void finish()} testId="coding-agent-wizard-harness-skip">{t("codingAgent.wizardHarnessSkip")}</Button>
+            {back("browser", busy === "finish")}
+          </Buttons>
         </>
-      )}
-
-      {error && <StatusMessage type="error" message={error} />}
-
-      {/* Whatever failed on the browser step — the setting write or the window
-          itself — the wizard has one step left and no other way to reach it. A
-          screen whose only two buttons have both just refused is a dead end,
-          and the owner would have to close the window and start over. Under
-          the message, because it is the answer to what the message says. */}
-      {step === "browser" && error && (
-        <button
-          type="button"
-          onClick={() => setStep("harness")}
-          data-testid="coding-agent-wizard-browser-continue"
-          className={`${SMALL_BUTTON} mt-3`}
-        >
-          {t("codingAgent.wizardBrowserContinue")}
-        </button>
       )}
     </div>
   );

@@ -42,6 +42,8 @@ export const CLAWBOX_READ_ONLY_TOOLS = [
   "app_search",
   "backup_list",
   "backup_status",
+  // The owner's calls (TASK-4064): the box answers its assistant and refuses a run.
+  "call_state",
   "clawbox_ai_usage",
   "clawbox_context",
   "clawbox_health",
@@ -49,6 +51,8 @@ export const CLAWBOX_READ_ONLY_TOOLS = [
   "clawdle_view",
   "code_project_list",
   "coding_agent_status",
+  // The coding Machines, read (TASK-3655): names, hosts, pinned fingerprints — never a key.
+  "coding_machine_list",
   "coding_project_folders",
   "coding_project_status",
   "coding_run_list",

@@ -2,8 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { useT } from "@/lib/i18n";
-import { BTN_QUIET, CARD_SURFACE, INSET_SURFACE, SECTION_LABEL } from "./coding-agent-ui";
-import { API, PrimeRadiantError, errorText, pageLabel, prJson, useStableT } from "./prime-radiant-ui";
+import { dispatchOpenApp, onStandaloneAppPage, standaloneAppHref } from "@/lib/ui-events";
+import { Button, Loading, Note, Section } from "./kit";
+import { API, PrimeRadiantError, errorText, prJson, useStableT } from "./prime-radiant-ui";
+import PageRow from "./prime-radiant/PageRow";
 
 /** One hit as the search route answers it (Memory Shard's engine over the vault). */
 interface SearchHit {
@@ -51,11 +53,13 @@ export interface SearchRequest {
 }
 
 /**
- * Searching inside pages, under the Pages tab's one search field: the vault
- * through Memory Shard's engine (`GET search`), run when the owner presses
- * Enter or the search button (typing alone only filters the list by title).
+ * Searching inside pages, under the start page's question and the search
+ * field of Pages: the vault through Memory Shard's engine (`GET search`), run
+ * when the owner presses Enter or the search button (typing alone only
+ * filters the list by title).
  * Memory Shard is the search engine; Prime Radiant is one of its sources, so
- * with Memory Shard switched off there is nothing to search and this says so.
+ * with Memory Shard switched off there is nothing to search: this says so and
+ * leads there.
  * A server that predates the route answers 404, which reads as "not on this
  * box yet" rather than as an error.
  */
@@ -67,9 +71,9 @@ export default function PrimeRadiantSearch({ request, onOpenPage, onClose, onBus
 }) {
   const { t, locale } = useT();
   const stableT = useStableT();
-  const [results, setResults] = useState<SearchHit[] | null>(null);
-  const [notice, setNotice] = useState<Notice>(null);
-  const [error, setError] = useState<string | null>(null);
+  /** The answer, and to which question: the old one is no answer to a new question. */
+  const [answered, setAnswered] = useState<{ to: SearchRequest; results: SearchHit[] | null; notice: Notice; error: string | null } | null>(null);
+  const { results, notice, error } = answered?.to === request ? answered : { results: null, notice: null, error: null };
 
   useEffect(() => {
     const ctl = new AbortController();
@@ -78,20 +82,12 @@ export default function PrimeRadiantSearch({ request, onOpenPage, onClose, onBus
       .then((answer) => {
         if (ctl.signal.aborted) return;
         const hits = Array.isArray(answer?.results) ? answer.results : [];
-        setResults(hits);
-        setError(null);
-        setNotice(answer?.shardEnabled === false ? "shardOff" : answer?.indexing ? "indexing" : hits.length === 0 ? "noResults" : null);
+        setAnswered({ to: request, results: hits, error: null, notice: answer?.shardEnabled === false ? "shardOff" : answer?.indexing ? "indexing" : hits.length === 0 ? "noResults" : null });
       })
       .catch((err) => {
         if ((err as Error)?.name === "AbortError" || ctl.signal.aborted) return;
-        setResults(null);
-        if (err instanceof PrimeRadiantError && err.status === 404) {
-          setNotice("unavailable");
-          setError(null);
-        } else {
-          setNotice(null);
-          setError(errorText(err, stableT));
-        }
+        const missing = err instanceof PrimeRadiantError && err.status === 404;
+        setAnswered({ to: request, results: null, notice: missing ? "unavailable" : null, error: missing ? null : errorText(err, stableT) });
       })
       .finally(() => {
         if (!ctl.signal.aborted) onBusy?.(false);
@@ -102,53 +98,36 @@ export default function PrimeRadiantSearch({ request, onOpenPage, onClose, onBus
   }, [request, stableT]);
 
   const percent = (n: number) => new Intl.NumberFormat(locale, { style: "percent" }).format(Math.max(0, Math.min(1, n)));
+  const shard = () => (onStandaloneAppPage() ? window.location.assign(standaloneAppHref("memory-shard")) : dispatchOpenApp("memory-shard"));
+  const looking = results === null && !notice && !error;
 
   return (
-    <section className={`${CARD_SURFACE} p-3 space-y-2`} data-testid="prime-radiant-search">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className={SECTION_LABEL}>{t("primeRadiant.search.insideTitle")}</h3>
-        <button type="button" className={`${BTN_QUIET} !px-1.5 !py-0.5`} onClick={onClose} aria-label={t("primeRadiant.search.close")} title={t("primeRadiant.search.close")} data-testid="prime-radiant-search-close">
-          <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">close</span>
-        </button>
-      </div>
-      <p className="text-[11px] text-[var(--text-muted)]">{t("primeRadiant.search.hint")}</p>
-
-      {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
+    <Section title={t("primeRadiant.search.insideTitle")} testId="prime-radiant-search" bare={!looking && !(results && results.length > 0)}
+      action={<Button kind="quiet" small only icon="close" onClick={onClose} aria-label={t("primeRadiant.search.close")} title={t("primeRadiant.search.close")} testId="prime-radiant-search-close" />}>
+      {looking && <Loading label={t("primeRadiant.search.searching")} rows={2} />}
+      {error && <Note tone="bad" testId="prime-radiant-search-error">{error}</Note>}
       {notice && (
-        <p role="status" className="text-xs text-[var(--text-secondary)]" data-testid="prime-radiant-search-notice" data-notice={notice}>
-          {t(`primeRadiant.search.${notice}`)}
-        </p>
+        <div data-testid="prime-radiant-search-notice" data-notice={notice}>
+          <Note tone={notice === "shardOff" ? "warn" : undefined} icon={notice === "noResults" ? "search_off" : notice === "indexing" ? "hourglass_top" : undefined}
+            action={notice === "shardOff" && <Button onClick={shard}>{t("primeRadiant.search.openShard")}</Button>}>
+            {t(`primeRadiant.search.${notice}`, { q: request.q })}
+          </Note>
+        </div>
       )}
-
       {results && results.length > 0 && (
-        <ul className="space-y-1.5" data-testid="prime-radiant-search-results">
+        <div data-testid="prime-radiant-search-results" aria-live="polite">
           {results.map((hit) => (
-            <li key={`${hit.kind}:${hit.id}:${hit.path}`}>
-              <button
-                type="button"
-                onClick={() => onOpenPage(hit.path)}
-                className={`${INSET_SURFACE} w-full text-left px-3 py-2 hover:bg-white/[0.06] cursor-pointer`}
-                data-testid="prime-radiant-search-hit"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  {hit.verified && (
-                    <span className="material-symbols-rounded text-emerald-400" style={{ fontSize: 15 }} aria-label={t("primeRadiant.verified")} role="img">verified</span>
-                  )}
-                  <span className="text-sm text-[var(--text-primary)] truncate">{hit.title || pageLabel(hit.path)}</span>
-                  <span className="ml-auto shrink-0 text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-                    {hit.kind === "claim" ? t("primeRadiant.search.claim") : t("primeRadiant.search.page")}
-                    {hit.type ? ` · ${t(`primeRadiant.type.${hit.type}`)}` : ""}
-                  </span>
-                </div>
-                <p className="mt-0.5 text-xs text-[var(--text-secondary)] line-clamp-2">{snippetBody(hit)}</p>
-                <p className="mt-0.5 text-[11px] text-[var(--text-muted)] font-mono truncate">
-                  {hit.kind === "claim" ? hit.id : hit.path} · {t("primeRadiant.search.score", { value: percent(hit.score) })}
-                </p>
-              </button>
-            </li>
+            // A fact is its own answer, with the page it stands on under it; a page is found by its name.
+            <PageRow key={`${hit.kind}:${hit.id}:${hit.path}`} path={hit.path} title={hit.kind === "claim" ? snippetBody(hit) : hit.title} verified={hit.verified} onOpen={onOpenPage} testId="prime-radiant-search-hit"
+              about={(
+                <>
+                  {hit.kind === "page" && <span className="pr-passage">{snippetBody(hit)}</span>}
+                  <span className="k-small" title={hit.kind === "claim" ? hit.id : hit.path}>{hit.kind === "claim" && `${hit.title} · `}{t("primeRadiant.search.score", { value: percent(hit.score) })}</span>
+                </>
+              )} />
           ))}
-        </ul>
+        </div>
       )}
-    </section>
+    </Section>
   );
 }

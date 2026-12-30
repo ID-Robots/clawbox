@@ -305,16 +305,16 @@ test.describe("on a phone held upright", () => {
     expect(micBox.height).toBe(44);
     await expect(mic).toHaveCSS("background-color", "rgb(249, 115, 22)");
     // Send draws a 36px disc in its 44px target, and no accent while empty.
+    const accent = "rgb(249, 115, 22)";
     await expect(send).toHaveCSS("background-clip", "content-box");
     await expect(send).toHaveCSS("padding-left", "4px");
     await expect(send).toHaveCSS("border-top-left-radius", "9999px");
-    await expect(send).toHaveCSS("background-image", "none");
-    await expect(send).not.toHaveCSS("background-color", "rgb(249, 115, 22)");
+    await expect(send).not.toHaveCSS("background-color", accent);
     await page.screenshot({ path: testInfo.outputPath("6-composer-empty.png") });
 
     await primary.locator("textarea").fill("Make the buttons calmer");
-    await expect(send).toHaveCSS("background-color", "rgb(249, 115, 22)");
-    await expect(mic).toHaveCSS("background-color", "rgb(249, 115, 22)");
+    await expect(send).toHaveCSS("background-color", accent);
+    await expect(mic).toHaveCSS("background-image", "none");
     await page.screenshot({ path: testInfo.outputPath("7-composer-with-text.png") });
   });
 });
@@ -324,9 +324,10 @@ test.describe("on its side and on the desktop", () => {
     await page.setViewportSize({ width: 740, height: 360 });
     await installClawboxMocks(page, SETUP);
     await page.goto("/");
-    // On its side the page lands in the chat as before; the bar under it keeps
-    // its launcher.
+    // On its side the page lands in the chat as before, with the app strip under
+    // it; Home brings back the bar, which keeps its launcher.
     await chatOpen(page);
+    await page.getByTestId("shelf-home-handle").click();
     await expect(page.getByTestId("shelf-launcher-button")).toHaveCount(1);
     await expect(page.getByTestId("phone-home-pages")).toHaveCount(0);
     await expect(page.getByTestId("phone-page-dots")).toHaveCount(0);

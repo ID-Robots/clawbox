@@ -1,5 +1,6 @@
 "use client";
 
+import { Button, Dialog, useInKit } from "./kit";
 import { useT } from "@/lib/i18n";
 import { useModalDialog } from "@/hooks/useModalDialog";
 import { useDeviceAddress } from "@/hooks/useDeviceAddress";
@@ -60,7 +61,6 @@ export default function WifiConnectedDialog({
 }) {
   const { t } = useT();
   const { localUrl } = useDeviceAddress();
-  const panelRef = useModalDialog<HTMLDivElement>({ onClose });
   let local = localUrl;
   try {
     local = new URL(localUrl).host;
@@ -73,6 +73,21 @@ export default function WifiConnectedDialog({
     [t("wifi.connectedLocal"), local],
   ];
 
+  if (useInKit()) {
+    return (
+      <Dialog open onClose={onClose} testId="wifi-connected-dialog" title={t("wifi.connectedTitle")} actions={<Button kind="main" onClick={onClose}>{t("wifi.ok")}</Button>}>
+        <dl className="set-pairs">{rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd style={{ userSelect: "all" }}>{value}</dd></div>)}</dl>
+        <p className="k-small">{t("wifi.connectedHint")}</p>
+      </Dialog>
+    );
+  }
+  return <AtSetup rows={rows} onClose={onClose} />;
+}
+
+/** In the first set-up, which has its own look. */
+function AtSetup({ rows, onClose }: { rows: [string, string][]; onClose: () => void }) {
+  const { t } = useT();
+  const panelRef = useModalDialog<HTMLDivElement>({ onClose });
   return (
     <div className="main-screen-scrim fixed inset-0 z-[9999] flex items-center justify-center bg-black/65 p-4" onClick={onClose}>
       <div

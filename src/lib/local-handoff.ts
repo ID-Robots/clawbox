@@ -288,6 +288,8 @@ export const OWNER_BUSY_TEXT =
 /** What a held hand-off starts with once the owner has answered: the run request as the route would have started it. */
 export interface HeldHandoff {
   task: string;
+  title?: unknown;
+  subtitle?: unknown;
   projectId?: unknown;
   directory?: unknown;
   resumeRunId?: unknown;
@@ -496,6 +498,8 @@ export async function startHeldHandoff(request: unknown, choice: "cloud" | "loca
       runId,
       originSessionKey: origin?.sole ? chatOriginKey(origin.key) : null,
       task: held.task,
+      title: held.title,
+      subtitle: held.subtitle,
       projectId: local && resumed ? null : text(held.projectId),
       directory: local && resumed ? held.folder ?? null : text(held.directory),
       resumeRunId: local ? null : text(held.resumeRunId),

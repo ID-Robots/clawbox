@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import VncResolutionSetting from "@/components/VncResolutionSetting";
 
@@ -31,9 +31,11 @@ function select(): HTMLSelectElement {
   return screen.getByRole("combobox") as HTMLSelectElement;
 }
 
-beforeEach(() => {
-  vi.spyOn(window, "confirm").mockReturnValue(true);
-});
+/** A new size closes everything open on that screen, so it is asked first, in the app's own dialog. */
+const pick = (value: string) => {
+  fireEvent.change(select(), { target: { value } });
+  fireEvent.click(screen.getByTestId("vnc-resolution-confirm"));
+};
 
 describe("VncResolutionSetting", () => {
   it("does not let the mount-time read overwrite a selection submitted after it", async () => {
@@ -45,8 +47,8 @@ describe("VncResolutionSetting", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     render(<VncResolutionSetting />);
-    fireEvent.change(select(), { target: { value: "1920x1080" } });
-    await waitFor(() => expect(screen.getByText("settings.vncResolutionHint")).toBeTruthy());
+    pick("1920x1080");
+    await waitFor(() => expect(screen.getByText("settings.vncResolutionSaved")).toBeTruthy());
     expect(select().value).toBe("1920x1080");
 
     // The stale read lands last, carrying the old value.
@@ -70,7 +72,7 @@ describe("VncResolutionSetting", () => {
 
     render(<VncResolutionSetting />);
     await waitFor(() => expect(select().value).toBe("1280x720"));
-    fireEvent.change(select(), { target: { value: "1600x900" } });
+    pick("1600x900");
     await waitFor(() => expect(screen.getByText("settings.vncResolutionError")).toBeTruthy());
     expect(select().value).toBe("1600x900");
   });
@@ -83,8 +85,19 @@ describe("VncResolutionSetting", () => {
 
     render(<VncResolutionSetting />);
     await waitFor(() => expect(select().value).toBe("1600x900"));
-    fireEvent.change(select(), { target: { value: "1920x1080" } });
+    pick("1920x1080");
     await waitFor(() => expect(screen.getByText("settings.vncResolutionError")).toBeTruthy());
     expect(select().value).toBe("1600x900");
+  });
+
+  it("changes nothing until the owner has said yes", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => reply({ ok: true, body: { resolution: "1280x720" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<VncResolutionSetting />);
+    fireEvent.change(select(), { target: { value: "1920x1080" } });
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("settings.vncResolutionConfirm");
+    fireEvent.click(screen.getByRole("button", { name: "cancel" }));
+    expect(select().value).toBe("1280x720");
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
   });
 });

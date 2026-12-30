@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useModalDialog } from "@/hooks/useModalDialog";
 import { useT } from "@/lib/i18n";
 import { useTr } from "@/lib/i18n-floor";
@@ -16,16 +16,20 @@ import {
   type VersionInfo,
 } from "@/components/UpdateRunView";
 import UpdateHandover from "@/components/UpdateHandover";
+import UpdateRawLog from "@/components/UpdateRawLog";
+import { UpdateStepList, UpdateStepMeter } from "@/components/UpdateStep";
 import WeeklyUpdateCheckCard from "@/components/WeeklyUpdateCheckCard";
 import { cleanVersion, shipsOpenclaw } from "@/lib/version-utils";
 import { LINKED_BOXES_FLAG_EVENT, LINKED_BOXES_FLAG_PREF, VIEWER_SCREENS_FLAG_EVENT, VIEWER_SCREENS_FLAG_PREF } from "@/lib/box-switcher";
-import { useLinkedBoxesFlag, useViewerScreensFlag } from "@/lib/use-box-switcher";
+import { CODING_SKILLS_FLAG_EVENT, CODING_SKILLS_FLAG_PREF } from "@/lib/coding-skills";
+import { useCodingSkillsFlag, useLinkedBoxesFlag, useViewerScreensFlag } from "@/lib/use-box-switcher";
 import {
   HARNESS_DOWNGRADE_CODE,
   HARNESS_DOWNGRADE_OVERRIDE_FLAG,
   readHarnessDowngradeDetail,
   type HarnessDowngradeDetail,
 } from "@/lib/harness-downgrade";
+import { Button, Buttons, Dialog, Field, Fold, Note, Pad, Row, Section, StateMark, Status as Says, Switch, Tag, useInKit } from "@/components/kit";
 
 // The run view and its types moved to UpdateRunView.tsx, which /updating
 // draws too; these stay importable from here.
@@ -176,6 +180,7 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
   const branchInputId = useId();
   const linkedBoxesLabelId = useId();
   const viewerScreensLabelId = useId();
+  const codingSkillsLabelId = useId();
   const [versions, setVersions] = useState<VersionInfo | null>(null);
   const [versionsError, setVersionsError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -194,6 +199,8 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
   const [linkedBoxesSaving, setLinkedBoxesSaving] = useState(false);
   const viewerScreensOn = useViewerScreensFlag(true);
   const [viewerScreensSaving, setViewerScreensSaving] = useState(false);
+  const codingSkillsOn = useCodingSkillsFlag(true);
+  const [codingSkillsSaving, setCodingSkillsSaving] = useState(false);
 
   // Fetched once on mount, from the same endpoint the About screen uses, so
   // the two surfaces cannot disagree about whether this box is running its own
@@ -460,41 +467,202 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
   // hero and the component cards.
   const inRun = status === "completed" || status === "failed";
 
+  const runView = (settled: "completed" | "failed") => (
+    <UpdateRunView
+      status={settled}
+      state={updateState}
+      error={updateError}
+      versions={versions}
+      channel={effectiveBranch?.branch ?? branch}
+      heading={HeroHeading}
+      headline={hero.headline}
+      lede={hero.subhead}
+      offline={run.offline}
+      reconnects={run.reconnects}
+      onDismiss={dismissResult}
+      // A run the box lost (a restart, a power cut, a replaced web
+      // server) is RESUMED from the step it died on by a fresh run —
+      // the verdict's own sentence says so — and this is the control
+      // that starts one. Dismiss forgets the position; the hero's
+      // update button is hidden while a run is settled, so without
+      // this the resume was reachable by no gesture at all. Any other
+      // failure is not offered as a "resume": it gets Try again, below.
+      onResume={canResume(updateState) ? () => void startUpdate() : undefined}
+      // Update everything's own request, so it runs the update again:
+      // an ordinary failure from step 1, where `bootstrap_updater`
+      // fetches the newest head (a resume at the failed step would run
+      // the tree the failed run rolled back to), and a run the box lost
+      // from where it stopped. Agent work still asks first (409).
+      onTryAgain={() => void startUpdate()}
+      onOverrideDowngrade={() => void startUpdate(true)}
+    />
+  );
+  const dialogs = (
+    <>
+      {betaConfirm && (
+        <ConfirmModal
+          titleId="beta-confirm-title"
+          title={tr("update.betaConfirmTitle", "Enable beta updates?")}
+          icon="warning"
+          confirmLabel={tr("update.betaConfirmAction", "Enable beta")}
+          onCancel={() => setBetaConfirm(false)}
+          onConfirm={() => { setBetaConfirm(false); void saveBranch("beta"); }}
+        >
+          <p>
+            {tr("update.betaConfirmBody", "Beta builds may include unfinished features and regressions. They're great for early feedback but can break local state. You can switch back any time, but downgrades aren't always reversible.")}
+          </p>
+        </ConfirmModal>
+      )}
+
+      {/* The box refused the click: agent work is running, and the update would
+          stop it mid-task (GitHub #1269). Cancel leaves it; "Wait until done"
+          starts the update by itself once the work is done; the last button
+          updates anyway. */}
+      {run.busy && !run.busy.waiting && (
+        <ConfirmModal
+          titleId="busy-confirm-title"
+          title={tr("update.busyTitle", "Agents are working right now")}
+          icon="pending_actions"
+          confirmLabel={tr("update.busyUpdateAnyway", "Update anyway")}
+          secondaryLabel={tr("update.busyWait", "Wait until done")}
+          onSecondary={run.waitForBusy}
+          onCancel={run.clearBusy}
+          onConfirm={() => { const allowDowngrade = run.busy?.allowDowngrade === true; run.clearBusy(); void startUpdate(allowDowngrade, true); }}
+        >
+          <p>
+            {run.busy.total === 1
+              ? tr("update.busyBodyOne", "1 agent run is active. The update stops it mid-task. Wait until it finishes, or update anyway.")
+              : tr(
+                "update.busyBody",
+                "{count} agent runs are active. The update stops them mid-task. Wait until they finish, or update anyway.",
+                { count: run.busy.total },
+              )}
+          </p>
+        </ConfirmModal>
+      )}
+
+      {forceConfirm && (
+        <ConfirmModal
+          titleId="force-confirm-title"
+          title={tr("update.forceConfirmTitle", "Force a full update?")}
+          icon="restart_alt"
+          confirmLabel={tr("update.forceConfirmAction", "Yes, run full update")}
+          onCancel={() => setForceConfirm(false)}
+          onConfirm={() => { setForceConfirm(false); void startUpdate(); }}
+        >
+          <p>
+            <Interpolated
+              text={tr(
+                "update.forceConfirmBody",
+                "This re-runs the full update — including OpenClaw and system-service setup — even though the version is already current, then {reboot}. Use it to finish a recovery or fix services that misbehave after an update.",
+              )}
+              slots={{ reboot: <strong>{tr("update.forceConfirmReboot", "restarts the ClawBox services (rebooting the device only if the update needs it)")}</strong> }}
+            />
+          </p>
+        </ConfirmModal>
+      )}
+    </>
+  );
+
+  if (embedded) {
+    const experiment = (key: string, english: string, on: boolean, saving: boolean, set: (on: boolean) => void) => (
+      <Row label={tr(key, english)}><Switch on={on} busy={saving} label={tr(key, english)} onChange={set} /></Row>
+    );
+    const checking = refreshing && !!versions;
+    return (
+      <div className="set-stack" data-testid="system-update-app">
+        {handover ? <UpdateHandover ready={!starting} /> : inRun ? <div className="k-host">{runView(status)}</div> : (
+          <>
+            {/* The state is said the way Home says it: words, and a mark only when they ask for a look. */}
+            <div className="set-hero">
+              <div>
+                <h2 className="k-title">{hero.headline}<StateMark tone={status === "loading" ? "busy" : status === "up-to-date" ? "good" : status === "fetch-error" ? "bad" : "warn"} /></h2>
+                <p className="k-about">{hero.subhead}</p>
+                {!run.busy?.waiting && status !== "loading" && (
+                  <Buttons>
+                    {status === "available" || status === "drift"
+                      ? <Button kind="main" onClick={() => void startUpdate()}>{tr("update.updateEverything", "Update everything")}</Button>
+                      : status === "fetch-error"
+                        ? <Button busy={refreshing} onClick={() => void fetchVersions(true)}>{refreshing ? tr("update.retrying", "Retrying…") : tr("update.tryAgain", "Try again")}</Button>
+                        : <Button busy={checking} onClick={() => void fetchVersions(true)}>{checking ? tr("update.checking", "Checking…") : tr("update.checkForUpdates", "Check for updates")}</Button>}
+                  </Buttons>
+                )}
+              </div>
+            </div>
+            {/* "Wait until done": the hook asks again until the work is done and the update starts by itself; this is the way out. */}
+            {run.busy?.waiting && (
+              <Note tone="warn" testId="update-busy-waiting" title={run.busy.total === 1 ? tr("update.busyWaitingOne", "Waiting for 1 agent run…") : tr("update.busyWaiting", "Waiting for {count} agent runs…", { count: run.busy.total })}
+                action={(
+                  <>
+                    <Button small onClick={run.clearBusy}>{tr("update.cancel", "Cancel")}</Button>
+                    <Button small kind="quiet" onClick={() => { const allowDowngrade = run.busy?.allowDowngrade === true; run.clearBusy(); void startUpdate(allowDowngrade, true); }}>{tr("update.busyUpdateAnyway", "Update anyway")}</Button>
+                  </>
+                )}>{tr("update.busyWaitingHint", "The update starts by itself once that work is done.")}</Note>
+            )}
+            {/* One thing is updated, ClawBox; the engine is pinned by it and comes with it, so it is only shown. */}
+            {versions && (
+              <Section title={t("set.about.versions")}>
+                <Row label="ClawBox" help={tr("update.clawboxCardSub", "Device OS and built-in apps")} value={cleanVersion(versions.clawbox.current) || versions.clawbox.current || "—"}>
+                  <Says tone={clawboxAvail || clawboxUnknown ? "warn" : "good"}>
+                    {clawboxAvail
+                      ? versions.clawbox.target ? `${tr("update.latest", "Latest")}: ${cleanVersion(versions.clawbox.target) || versions.clawbox.target}` : tr("update.heroAvailableOne", "1 update available")
+                      : clawboxUnknown ? tr("update.couldNotCheck", "Couldn't check") : tr("update.upToDateShort", "Up to date")}
+                  </Says>
+                </Row>
+                <AgentVersions versions={versions} />
+              </Section>
+            )}
+          </>
+        )}
+        {status !== "updating" && <UbuntuUpdateCard />}
+        {status !== "updating" && <WeeklyUpdateCheckCard />}
+        {status !== "updating" && (
+          <Fold icon="tune" title={tr("update.advancedOptions", "Advanced options")} open={showAdvanced} onToggle={setShowAdvanced}>
+            <div className="set-rows">
+              <Row label={tr("update.betaChannel", "Beta channel")} help={(
+                <Interpolated
+                  text={tr("update.betaChannelHelp", "Pulls updates from {beta} instead of {main}. Pre-release features land here first; expect rough edges.")}
+                  slots={{ beta: <span className="k-mono">beta</span>, main: <span className="k-mono">main</span> }}
+                />
+              )}>
+                <Switch on={branch === "beta"} busy={branchSaving} label={tr("update.betaChannel", "Beta channel")} onChange={(on) => (on ? setBetaConfirm(true) : void saveBranch(null))} />
+              </Row>
+              {experiment("update.linkedBoxesExperimental", "Linked ClawBoxes (experimental)", linkedBoxesOn === true, linkedBoxesSaving, (on) => void saveFlag(LINKED_BOXES_FLAG_PREF, LINKED_BOXES_FLAG_EVENT, setLinkedBoxesSaving, on))}
+              {experiment("update.linkedBoxesScreensExperimental", "Linked ClawBoxes use this ClawBox's monitors (experimental)", viewerScreensOn === true, viewerScreensSaving, (on) => void saveFlag(VIEWER_SCREENS_FLAG_PREF, VIEWER_SCREENS_FLAG_EVENT, setViewerScreensSaving, on))}
+              {experiment("update.codingSkillsExperimental", "Coding Agent skills (experimental)", codingSkillsOn === true, codingSkillsSaving, (on) => void saveFlag(CODING_SKILLS_FLAG_PREF, CODING_SKILLS_FLAG_EVENT, setCodingSkillsSaving, on))}
+              <Pad>
+                <label htmlFor={branchInputId} className="k-field-label">{tr("update.branchOverride", "Branch override")}</label>
+                <div className="k-join">
+                  <Field id={branchInputId} className="k-mono" value={branchInput} onChange={(e) => setBranchInput(e.target.value)} placeholder="main / beta" spellCheck={false} autoComplete="off" />
+                  <Button busy={branchSaving} disabled={branchInput.trim() === (branch ?? "")} onClick={() => void saveBranch(branchInput.trim() || null)}>{branchSaving ? tr("update.saving", "Saving…") : tr("update.save", "Save")}</Button>
+                </div>
+                <p className="k-small">{tr("update.branchOverrideHelp", "Pin updates to a specific git branch (e.g. for QA). Leave blank to follow the configured channel.")}</p>
+                {effectiveBranch && <p className="k-small" data-testid="update-effective-branch"><Interpolated text={effectiveBranchText(effectiveBranch.source, tr)} slots={{ branch: <span className="k-mono">{effectiveBranch.branch}</span> }} /></p>}
+                {branchError && <Note tone="bad">{branchError}</Note>}
+                {branchDowngrade && <HarnessDowngradeNotice detail={branchDowngrade.detail} kind="branch" busy={branchSaving} onOverride={() => void saveBranch(branchDowngrade.branch, true)} />}
+              </Pad>
+              {/* Recovery, offered when there is no update to run: see the standalone window below. */}
+              {(status === "up-to-date" || (status === "fetch-error" && !!versions)) && (
+                <Row stack label={tr("update.forceFullUpdate", "Force full update")} help={tr("update.forceFullUpdateHelp", "Re-runs OpenClaw and system-service setup even when the version is current. Use it if a recovery script told you to, or if the assistant or services misbehave after an update. It restarts the ClawBox services when it finishes, and reboots the device only when the update needs it.")}>
+                  <Button small onClick={() => setForceConfirm(true)}>{tr("update.forceFullUpdate", "Force full update")}</Button>
+                </Row>
+              )}
+            </div>
+          </Fold>
+        )}
+        {dialogs}
+      </div>
+    );
+  }
+
   return (
-    <div className={embedded ? "relative w-full text-gray-200" : "relative h-full w-full overflow-y-auto bg-[var(--bg-app)] text-gray-200"} data-testid="system-update-app">
-      <div className={embedded ? "w-full" : `min-h-full w-full flex items-start justify-center p-6 ${inRun ? "pt-8" : "pt-10"} bg-[var(--bg-deep)]`}>
+    <div className="relative h-full w-full overflow-y-auto bg-[var(--bg-app)] text-gray-200" data-testid="system-update-app">
+      <div className={`min-h-full w-full flex items-start justify-center p-6 ${inRun ? "pt-8" : "pt-10"} bg-[var(--bg-deep)]`}>
         <div className={`w-full ${inRun ? "max-w-[1200px]" : "max-w-2xl"} space-y-4`}>
           {handover ? (
             <UpdateHandover ready={!starting} />
           ) : inRun ? (
-            <UpdateRunView
-              status={status}
-              state={updateState}
-              error={updateError}
-              versions={versions}
-              channel={effectiveBranch?.branch ?? branch}
-              heading={HeroHeading}
-              headline={hero.headline}
-              lede={hero.subhead}
-              offline={run.offline}
-              reconnects={run.reconnects}
-              onDismiss={dismissResult}
-              // A run the box lost (a restart, a power cut, a replaced web
-              // server) is RESUMED from the step it died on by a fresh run —
-              // the verdict's own sentence says so — and this is the control
-              // that starts one. Dismiss forgets the position; the hero's
-              // update button is hidden while a run is settled, so without
-              // this the resume was reachable by no gesture at all. Any other
-              // failure is not offered as a "resume": it gets Try again, below.
-              onResume={canResume(updateState) ? () => void startUpdate() : undefined}
-              // Update everything's own request, so it runs the update again:
-              // an ordinary failure from step 1, where `bootstrap_updater`
-              // fetches the newest head (a resume at the failed step would run
-              // the tree the failed run rolled back to), and a run the box lost
-              // from where it stopped. Agent work still asks first (409).
-              onTryAgain={() => void startUpdate()}
-              onOverrideDowngrade={() => void startUpdate(true)}
-            />
+            <>{runView(status)}</>
           ) : (
           <>
           {/* HERO */}
@@ -558,7 +726,7 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
                 </div>
               </div>
             ) : (status === "available" || status === "up-to-date" || status === "drift") && (
-              <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+              <div className="mt-6 flex flex-wrap items-center gap-3 justify-center">
                 {(status === "available" || status === "drift") && (
                   <button
                     type="button"
@@ -622,6 +790,8 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
           {versions && <AgentVersions versions={versions} />}
           </>
           )}
+
+          {status !== "updating" && <div className="k"><UbuntuUpdateCard /></div>}
 
           {/* The weekly check's switch: on by default, and a notice the owner
               gets without opening this screen — so it sits in plain view,
@@ -763,6 +933,21 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
                     />
                   </div>
 
+                  {/* Coding Agent skills — an experiment, off until switched on here */}
+                  <div className="border-t border-[var(--border-subtle)] pt-4 flex items-start justify-between gap-4">
+                    <div id={codingSkillsLabelId} className="text-sm text-gray-100 inline-flex items-center gap-2">
+                      <span className="material-symbols-rounded text-amber-400" style={{ fontSize: 18 }} aria-hidden="true">school</span>
+                      {tr("update.codingSkillsExperimental", "Coding Agent skills (experimental)")}
+                    </div>
+                    <BetaToggle
+                      enabled={codingSkillsOn === true}
+                      saving={codingSkillsSaving}
+                      labelledBy={codingSkillsLabelId}
+                      onEnable={() => void saveFlag(CODING_SKILLS_FLAG_PREF, CODING_SKILLS_FLAG_EVENT, setCodingSkillsSaving, true)}
+                      onDisable={() => void saveFlag(CODING_SKILLS_FLAG_PREF, CODING_SKILLS_FLAG_EVENT, setCodingSkillsSaving, false)}
+                    />
+                  </div>
+
                   {/* Force full update — recovery for a device left with a stale
                       OpenClaw/system unit by force-update.sh (restores the UI but
                       not the full update). Offered when there is no update to
@@ -797,68 +982,7 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
         </div>
       </div>
 
-      {betaConfirm && (
-        <ConfirmModal
-          titleId="beta-confirm-title"
-          title={tr("update.betaConfirmTitle", "Enable beta updates?")}
-          icon="warning"
-          confirmLabel={tr("update.betaConfirmAction", "Enable beta")}
-          onCancel={() => setBetaConfirm(false)}
-          onConfirm={() => { setBetaConfirm(false); void saveBranch("beta"); }}
-        >
-          <p>
-            {tr("update.betaConfirmBody", "Beta builds may include unfinished features and regressions. They're great for early feedback but can break local state. You can switch back any time, but downgrades aren't always reversible.")}
-          </p>
-        </ConfirmModal>
-      )}
-
-      {/* The box refused the click: agent work is running, and the update would
-          stop it mid-task (GitHub #1269). Cancel leaves it; "Wait until done"
-          starts the update by itself once the work is done; the last button
-          updates anyway. */}
-      {run.busy && !run.busy.waiting && (
-        <ConfirmModal
-          titleId="busy-confirm-title"
-          title={tr("update.busyTitle", "Agents are working right now")}
-          icon="pending_actions"
-          confirmLabel={tr("update.busyUpdateAnyway", "Update anyway")}
-          secondaryLabel={tr("update.busyWait", "Wait until done")}
-          onSecondary={run.waitForBusy}
-          onCancel={run.clearBusy}
-          onConfirm={() => { const allowDowngrade = run.busy?.allowDowngrade === true; run.clearBusy(); void startUpdate(allowDowngrade, true); }}
-        >
-          <p>
-            {run.busy.total === 1
-              ? tr("update.busyBodyOne", "1 agent run is active. The update stops it mid-task. Wait until it finishes, or update anyway.")
-              : tr(
-                "update.busyBody",
-                "{count} agent runs are active. The update stops them mid-task. Wait until they finish, or update anyway.",
-                { count: run.busy.total },
-              )}
-          </p>
-        </ConfirmModal>
-      )}
-
-      {forceConfirm && (
-        <ConfirmModal
-          titleId="force-confirm-title"
-          title={tr("update.forceConfirmTitle", "Force a full update?")}
-          icon="restart_alt"
-          confirmLabel={tr("update.forceConfirmAction", "Yes, run full update")}
-          onCancel={() => setForceConfirm(false)}
-          onConfirm={() => { setForceConfirm(false); void startUpdate(); }}
-        >
-          <p>
-            <Interpolated
-              text={tr(
-                "update.forceConfirmBody",
-                "This re-runs the full update — including OpenClaw and system-service setup — even though the version is already current, then {reboot}. Use it to finish a recovery or fix services that misbehave after an update.",
-              )}
-              slots={{ reboot: <strong>{tr("update.forceConfirmReboot", "restarts the ClawBox services (rebooting the device only if the update needs it)")}</strong> }}
-            />
-          </p>
-        </ConfirmModal>
-      )}
+      {dialogs}
     </div>
   );
 }
@@ -893,8 +1017,23 @@ function ConfirmModal({
   children: ReactNode;
 }) {
   const tr = useTr();
+  const inKit = useInKit();
   // Cancel is first in DOM order, so the shared trap lands there on open.
-  const dialogRef = useModalDialog<HTMLDivElement>({ onClose: onCancel });
+  const dialogRef = useModalDialog<HTMLDivElement>({ open: !inKit, onClose: onCancel });
+  if (inKit) {
+    return (
+      <Dialog open onClose={onCancel} titleId={titleId} title={title}
+        actions={(
+          <>
+            <Button onClick={onCancel}>{tr("update.cancel", "Cancel")}</Button>
+            {secondaryLabel && onSecondary && <Button onClick={onSecondary}>{secondaryLabel}</Button>}
+            <Button kind={secondaryLabel ? "danger" : "main"} onClick={onConfirm}>{confirmLabel}</Button>
+          </>
+        )}>
+        {children}
+      </Dialog>
+    );
+  }
 
   return (
     <div
@@ -1006,6 +1145,268 @@ function ComponentCard({
           ? tr("update.updateComponent", "Update {name}", { name })
           : unknown ? tr("update.couldNotCheck", "Couldn't check") : tr("update.upToDateShort", "Up to date")}
       </button>
+    </div>
+  );
+}
+
+/** GET /setup-api/update/ubuntu (src/lib/os-updates.ts; that module is the server's). */
+interface UbuntuPackage { name: string; from: string; to: string; security: boolean }
+interface UbuntuResult { ok: boolean; code: string; error: string; at: number; packages: UbuntuPackage[] }
+interface UbuntuStatus {
+  supported: boolean;
+  running: { action: "check" | "apply"; step: string; detail: string; packages: UbuntuPackage[] } | null;
+  check: UbuntuResult | null;
+  apply: UbuntuResult | null;
+  rebootRequired: boolean;
+}
+
+const UBUNTU_ENDPOINT = "/setup-api/update/ubuntu";
+const UBUNTU_POLL_MS = 1500;
+/** A box that still answers and still wants its restart this long after the click never went down. */
+const UBUNTU_RESTART_WAIT_MS = 120_000;
+const UBUNTU_STEPS = ["refresh", "download", "install", "finish"] as const;
+
+function ubuntuStepLabel(step: (typeof UBUNTU_STEPS)[number], tr: ReturnType<typeof useTr>): string {
+  switch (step) {
+    case "refresh": return tr("update.ubuntu.stepRefresh", "Refreshing the package list");
+    case "download": return tr("update.ubuntu.stepDownload", "Downloading the updates");
+    case "install": return tr("update.ubuntu.stepInstall", "Installing the updates");
+    case "finish": return tr("update.ubuntu.stepFinish", "Checking the result");
+  }
+}
+
+/** A failure in the owner's language. */
+function ubuntuFailure(code: string, tr: ReturnType<typeof useTr>): string {
+  switch (code) {
+    case "apt_locked":
+      return tr("update.ubuntu.errorLocked", "Another update is installing packages right now, often Ubuntu's own automatic updates. Try again in a few minutes.");
+    case "clawbox_update":
+      return tr("update.ubuntu.errorClawboxUpdate", "A ClawBox update is running. Update Ubuntu when it has finished.");
+    case "running":
+      return tr("update.ubuntu.errorRunning", "An Ubuntu update is already running.");
+    case "offline":
+      return tr("update.ubuntu.errorOffline", "The box could not reach Ubuntu's update servers. Check its internet connection and try again.");
+    case "interrupted":
+      return tr("update.ubuntu.errorInterrupted", "The last run was cut short. Check for updates again.");
+    case "download":
+      return tr("update.ubuntu.errorDownload", "The updates could not be downloaded, so nothing was installed. Check the internet connection and try again.");
+    case "install":
+      return tr("update.ubuntu.errorInstall", "Not every update was installed. Check for updates again to see what is left.");
+    case "restart":
+      return tr("update.ubuntu.restartFailed", "The box could not be restarted. Try again.");
+    default:
+      return tr("update.ubuntu.errorOther", "Ubuntu could not be updated. Try again.");
+  }
+}
+
+function UbuntuPackageList({ packages, label }: { packages: UbuntuPackage[]; label: string }) {
+  const tr = useTr();
+  return (
+    // Scrolls by keyboard too: hundreds of rows are the usual case on a box that never did this.
+    <ul aria-label={label} tabIndex={0} className="k-log set-packages" data-testid="ubuntu-update-packages">
+      {packages.map((pkg) => (
+        <li key={pkg.name}>
+          <span>{pkg.name}</span>
+          {pkg.security && <Tag tone="warn">{tr("update.ubuntu.security", "Security")}</Tag>}
+          <span className="k-small">{pkg.from ? `${pkg.from} → ${pkg.to}` : pkg.to}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * Ubuntu's own package updates, beside the ClawBox update (TASK-2756): look,
+ * read the list, confirm, follow the install the way a ClawBox update is
+ * followed, and restart when Ubuntu asks for it.
+ */
+function UbuntuUpdateCard() {
+  const { locale } = useT();
+  const tr = useTr();
+  const logId = useId();
+  const [status, setStatus] = useState<UbuntuStatus | null>(null);
+  const [refusal, setRefusal] = useState<{ code: string; error: string } | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [confirm, setConfirm] = useState<"apply" | "restart" | null>(null);
+  const [restarting, setRestarting] = useState(false);
+  const restartAsked = useRef(0);
+  const [logOpen, setLogOpen] = useState(false);
+  // An install seen from this screen: its log is the newest one on the box.
+  const [followed, setFollowed] = useState(false);
+  // The last read got no answer: asked again until one comes. A refusal (4xx) is an answer.
+  const [unread, setUnread] = useState(false);
+
+  const refresh = useCallback(async () => {
+    try {
+      const res = await fetch(UBUNTU_ENDPOINT, { cache: "no-store" });
+      setUnread(res.status >= 500);
+      const data = (res.ok ? await res.json() : null) as UbuntuStatus | null;
+      if (typeof data?.supported !== "boolean") return;
+      setStatus(data);
+      if (data.running?.action === "apply") setFollowed(true);
+      // A run is on the screen now, and its own end is the answer that counts: not the
+      // start whose answer was lost, nor the one refused because of this run.
+      if (data.running) setRefusal(null);
+      if (!data.rebootRequired) {
+        restartAsked.current = 0;
+        setRestarting(false);
+      } else if (restartAsked.current && Date.now() - restartAsked.current > UBUNTU_RESTART_WAIT_MS) {
+        restartAsked.current = 0;
+        setRestarting(false);
+        setRefusal({ code: "restart", error: "" });
+      }
+    } catch {
+      /* The box is not answering (a restart): what was last seen stays, and the poll asks again. */
+      setUnread(true);
+    }
+  }, []);
+
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  const polling = !!status?.running || restarting || unread;
+  useEffect(() => {
+    if (!polling) return;
+    const id = window.setInterval(() => void refresh(), UBUNTU_POLL_MS);
+    return () => window.clearInterval(id);
+  }, [polling, refresh]);
+
+  const start = useCallback(async (action: "check" | "apply") => {
+    setConfirm(null);
+    setRefusal(null);
+    setStarting(true);
+    try {
+      const res = await fetch(UBUNTU_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { code?: unknown; error?: unknown };
+        setRefusal({ code: String(data.code ?? ""), error: typeof data.error === "string" ? data.error : "" });
+      }
+      await refresh();
+    } catch {
+      setRefusal({ code: "", error: "" });
+      // Only the answer may be lost: ask what the box is doing.
+      setUnread(true);
+    } finally {
+      setStarting(false);
+    }
+  }, [refresh]);
+
+  const restart = useCallback(async () => {
+    setConfirm(null);
+    setRefusal(null);
+    setRestarting(true);
+    restartAsked.current = Date.now();
+    try {
+      const res = await fetch("/setup-api/system/power", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "restart" }),
+      });
+      if (!res.ok) {
+        restartAsked.current = 0;
+        setRestarting(false);
+        setRefusal({ code: "restart", error: "" });
+      }
+    } catch { /* It is going down, or was never asked: the poll finds out which. */ }
+  }, []);
+
+  if (!status?.supported) return null;
+
+  const { running, check, apply } = status;
+  const installing = running?.action === "apply";
+  const checking = running?.action === "check" || (starting && !running);
+  const waiting = check?.ok ? check.packages : [];
+  const security = waiting.filter((pkg) => pkg.security).length;
+  const when = (ms: number) => new Date(ms).toLocaleString(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  // The newest answer is the one that counts: a check that worked replaces an older failure.
+  const last = [check, apply].filter((r) => r !== null).sort((a, b) => b.at - a.at)[0];
+  const failure = refusal ?? (!running && last && !last.ok ? last : null);
+  const listLabel = tr("update.ubuntu.waiting", "Ubuntu updates waiting: {count} ({security} security)", { count: waiting.length, security });
+  const logLabel = tr("update.fullLog", "Full update log");
+  const at = Math.max(0, UBUNTU_STEPS.findIndex((id) => id === running?.step));
+  const steps = UBUNTU_STEPS.map((id, i) => ({
+    id,
+    label: ubuntuStepLabel(id, tr),
+    status: i < at ? "completed" as const : i === at ? "running" as const : "pending" as const,
+    ...(i === at && running?.detail ? { detail: running.detail } : {}),
+  }));
+
+  return (
+    <div data-testid="ubuntu-update" data-running={running?.action}>
+    <Section title="Ubuntu" about={tr("update.ubuntu.helper", "Package and security updates for the Ubuntu release this box runs. NVIDIA, kernel and boot packages are left as they are.")}>
+      {status.rebootRequired && !installing && (
+        <Pad>
+          <Note tone="warn" title={tr("update.ubuntu.restartNeeded", "Restart needed")} testId="ubuntu-update-restart" action={<Button small busy={restarting} disabled={!!running} onClick={() => setConfirm("restart")}>{restarting ? tr("update.ubuntu.restarting", "Restarting…") : tr("update.ubuntu.restartNow", "Restart now")}</Button>}>
+            {tr("update.ubuntu.restartNeededBody", "Some installed updates take effect after the box restarts.")}
+          </Note>
+        </Pad>
+      )}
+      {installing ? (
+        <Pad testId="ubuntu-update-progress">
+          <p>{tr("update.ubuntu.installing", "Installing Ubuntu updates. Keep the box on; this can take a while.")}</p>
+          <div className="k-host">
+            <UpdateStepMeter steps={steps} phase="running" label={tr("update.ubuntu.update", "Update Ubuntu")} />
+            <div className="mt-3"><UpdateStepList steps={steps} phase="running" /></div>
+          </div>
+        </Pad>
+      ) : (
+        <>
+          {failure && (
+            <Pad>
+              <Note tone="bad" testId="ubuntu-update-error" title={ubuntuFailure(failure.code, tr)}>
+                {/* What the step said, where the sentence above cannot name the cause. */}
+                {failure.error && ["download", "install", "failed", "dpkg", "not_started"].includes(failure.code) ? <p className="k-mono">{failure.error}</p> : undefined}
+              </Note>
+            </Pad>
+          )}
+          <Row wrap testId="ubuntu-update-summary" label={check?.ok ? (waiting.length > 0 ? listLabel : tr("update.ubuntu.upToDate", "Ubuntu is up to date.")) : tr("update.ubuntu.check", "Check for Ubuntu updates")} help={check?.ok ? tr("update.ubuntu.checkedAt", "Checked {time}", { time: when(check.at) }) : undefined}>
+            <Button small busy={checking} disabled={restarting} onClick={() => void start("check")}>{checking ? tr("update.checking", "Checking…") : tr("update.ubuntu.check", "Check for Ubuntu updates")}</Button>
+            {waiting.length > 0 && <Button small disabled={checking || restarting} onClick={() => setConfirm("apply")}>{tr("update.ubuntu.update", "Update Ubuntu")}</Button>}
+          </Row>
+          {waiting.length > 0 && <Pad><UbuntuPackageList packages={waiting} label={listLabel} /></Pad>}
+          {apply?.ok && apply.packages.length > 0 && (
+            <Fold plain title={tr("update.ubuntu.installed", "Installed {time}: {count} packages", { time: when(apply.at), count: apply.packages.length })} testId="ubuntu-update-installed">
+              <Pad><UbuntuPackageList packages={apply.packages} label={tr("update.ubuntu.installedLabel", "Installed packages")} /></Pad>
+            </Fold>
+          )}
+        </>
+      )}
+      {followed && <Fold plain title={logLabel} open={logOpen} onToggle={setLogOpen} panelId={logId}><Pad><UpdateRawLog id={`${logId}-log`} label={logLabel} live={installing} /></Pad></Fold>}
+
+      {confirm === "apply" && (
+        <ConfirmModal
+          titleId="ubuntu-confirm-title"
+          title={tr("update.ubuntu.confirmTitle", "Update Ubuntu now?")}
+          icon="system_update_alt"
+          confirmLabel={tr("update.ubuntu.confirmAction", "Install updates")}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => void start("apply")}
+        >
+          <p>
+            {tr(
+              "update.ubuntu.confirmBody",
+              "This installs the waiting Ubuntu packages: {count}. It can take from a few minutes to an hour. Keep the box on. The network and the desktop can drop for a moment, and a restart may be needed at the end.",
+              { count: waiting.length },
+            )}
+          </p>
+        </ConfirmModal>
+      )}
+      {confirm === "restart" && (
+        <ConfirmModal
+          titleId="ubuntu-restart-title"
+          title={tr("update.ubuntu.restartTitle", "Restart the box now?")}
+          icon="restart_alt"
+          confirmLabel={tr("update.ubuntu.restartNow", "Restart now")}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => void restart()}
+        >
+          <p>{tr("update.ubuntu.restartBody", "Anything that is running stops, and the box is offline for a few minutes.")}</p>
+        </ConfirmModal>
+      )}
+    </Section>
     </div>
   );
 }

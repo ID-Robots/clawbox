@@ -1,6 +1,6 @@
 import type { ChatMessage, ChatToolSummary } from "@/lib/chat-history-cache";
 import type { SlashCommand } from "@/lib/chat-slash-commands";
-import type { ChatFailureWords } from "@/lib/chat-error-text";
+import type { ChatFailureWords, ChatRunFailureContext } from "@/lib/chat-error-text";
 import type { ConversationSize } from "@/lib/chat-local-fit";
 
 /**
@@ -196,6 +196,8 @@ export type HarnessErrorCode =
   | "upstream"
   /** 400-class: a bad model, provider, reasoning level or session id. */
   | "invalid-input"
+  /** The conversation was cleared or deleted since the caller began (`TurnRequest.clears`). */
+  | "cleared"
   /** No credential for this edition (e.g. no ClawBox AI token). */
   | "not-configured"
   | "internal";
@@ -277,6 +279,28 @@ export interface TurnRequest {
    * still starting refuses it) must still reach the one it was typed in.
    */
   readonly sessionKey?: string;
+  /**
+   * Answered by a run of its own, after the one that is going, and never merged
+   * into it: whoever waits for THIS answer could not tell it from the other.
+   */
+  readonly ownRun?: boolean;
+  /**
+   * The page speaks the answer itself, as a voice call does. A box that speaks
+   * replies on its own (Hermes) makes no clip for it: the page would wait for
+   * that one before it could start its own. The assistant is told that the
+   * turn was spoken in an open call (`SPOKEN_TURN_FACTS`).
+   */
+  readonly callerSpeaks?: boolean;
+  /** With `callerSpeaks`: the call is one the assistant rang for, and this is what about. */
+  readonly rangAbout?: string;
+  /**
+   * How often the conversation had been cleared when the caller began
+   * (`CallReadiness.clears`): Hermes refuses the turn with `cleared` when it has
+   * been cleared or deleted since, by whichever window or device.
+   */
+  readonly clears?: number;
+  /** Whose chat `sessionKey` was when the turn was typed, for an agent role's tab on Hermes. */
+  readonly role?: RoleTabIdentity;
 }
 
 /**
@@ -381,14 +405,20 @@ export interface TurnResult {
   readonly provider?: string;
   /** When the harness recorded this answer: its name in a transcript that keeps no run id (Hermes). */
   readonly answeredAt?: number;
+  /** Set when a fallback answered on a harness that settles the turn here: for `describeFallbackReply`. */
+  readonly fallback?: ChatRunFailureContext;
   /**
    * True when the harness merely ACKNOWLEDGED the turn and the answer will
    * arrive by another route (the gateway's own event stream). The caller must
    * not paint `text` as the reply in that case — it is empty by construction.
    */
   readonly acknowledgedOnly?: boolean;
-  /** Beside `acknowledgedOnly`: the harness already held a turn under this key and started none. */
-  readonly alreadyTaken?: boolean;
+  /**
+   * With `acknowledgedOnly`: the turn had ALREADY ended when it was asked for
+   * again (a resend after a dropped connection, same idempotency key). Nothing
+   * more arrives for it; what it answered, if it got to, is in the transcript.
+   */
+  readonly settled?: boolean;
 }
 
 /**
@@ -448,15 +478,24 @@ export interface HistoryPage {
    */
   readonly liveTurn?: boolean;
   /**
-   * True when the box says nothing is running and nothing is waiting to run in
-   * this conversation. A chat that was cut off mid-turn ends that turn on it:
-   * the event that would have done so went by while it was away. Absent when
-   * the box does not say.
+   * Whether the gateway is running a turn in this conversation, as it said so
+   * with this page. A chat that was away uses `false` to stop waiting for a
+   * reply that ended meanwhile. Absent when the harness does not say.
    */
-  readonly idle?: boolean;
+  readonly activeRun?: boolean;
 }
 
 export type HarnessStatus = "idle" | "connecting" | "connected" | "error";
+
+/** Whose chat an agent role's tab on Hermes is (TASK-3711); empty for every other tab. */
+export interface RoleTabIdentity {
+  /** The role's agent, `clawbox-role-<id>`. */
+  agent?: string;
+  /** The install of that role the tab was opened on. */
+  install?: number;
+  /** Reads that install, while the tab has not been told it yet. */
+  readInstall?: () => Promise<number | undefined>;
+}
 
 /**
  * The adapter.
@@ -501,9 +540,11 @@ export interface HarnessAdapter {
 
   /**
    * Kill the in-flight turn. Resolves (no-op) when nothing is running.
-   * Precondition: `capabilities.canAbortTurn`.
+   * Precondition: `capabilities.canAbortTurn`. With `turn`, that one alone: a
+   * Stop pressed while the connection was away, delivered after it. Rejects
+   * when that Stop was not delivered.
    */
-  abortTurn(): Promise<void>;
+  abortTurn(turn?: { sessionKey: string; turnId: string }): Promise<void>;
 
   /**
    * Make the AGENT forget — not merely blank the view; the caller clears the
@@ -565,13 +606,15 @@ export interface HarnessAdapter {
   ownsSessionKey(key: string): boolean;
 
   /**
-   * Forget a conversation this surface opened with `newSessionKey`: abort its
-   * run if `running`, then delete its transcript. Best effort and never
+   * Forget a conversation this surface opened with `newSessionKey`: stop what
+   * runs in it, then delete its transcript. `running` is what this page knows of;
+   * another window's run is stopped all the same. Best effort and never
    * rejects — a closed tab cannot be reopened, so nothing waits on the answer,
    * and a session that refuses deletion mid-run simply stays until its
-   * transport's own cleanup. Never the main session.
+   * transport's own cleanup. Never the main session. An agent role's tab also
+   * says whose it was: by now another tab is the one on screen.
    */
-  deleteSession(key: string, opts: { running: boolean }): Promise<void>;
+  deleteSession(key: string, opts: { running: boolean } & RoleTabIdentity): Promise<void>;
 
   /**
    * Newest-last. Returns an empty page for a fresh chat rather than throwing

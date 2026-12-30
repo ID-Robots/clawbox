@@ -25,7 +25,7 @@ export const SNAP_THRESHOLD = 12;
 /**
  * The margin the desktop's floating surfaces keep from the screen edges and
  * from each other: the margin of a docked chat SPLIT in two (at full height it
- * is flush, TASK-4007), and the room a window opened or centred beside a docked
+ * keeps only the hair of `edgeGap`), and the room a window opened or centred beside a docked
  * chat keeps from the panel (`fitWindowSize`, `getInitialPosition`).
  *
  * One number, and it lives here, because the surfaces are measured against
@@ -34,12 +34,24 @@ export const SNAP_THRESHOLD = 12;
  * 10px inside the desktop and the chat 12px, which is exactly the lopsidedness
  * that is visible when both are on screen.
  *
- * A window that fills the desktop takes NO gap: a SNAPPED window is flush by
- * design (`getSnapRect`), and since 2026-09-30 a MAXIMIZED window is too — it
- * used to sit this gap inside the desktop on every side, with its corners, and
- * the owner asked for the small paddings around the windows to go.
+ * What fills the desktop — a snapped or maximized window, the docked chat —
+ * keeps `edgeGap` instead.
  */
 export const DESKTOP_GAP = 6;
+
+/**
+ * The hair a surface that fills its part of the desktop keeps from the work
+ * area's edges, above the shelf too (TASK-4052): a snapped or maximized window
+ * and the docked chat, the same for both, so their edges stand in one line.
+ * Between two such surfaces, a window and the chat beside it, there is none.
+ *
+ * One pixel, or two where two is what a whole number of device pixels takes
+ * (`devicePx` at 1.5); at 1.25, where that would be four, it stays one.
+ */
+export function edgeGap(): number {
+  const whole = devicePx(1, true);
+  return whole > 2 ? 1 : whole;
+}
 
 /**
  * The desktop's stacking order, in ONE place.
@@ -59,6 +71,8 @@ export const DESKTOP_GAP = 6;
 export const DESKTOP_LAYERS = {
   /** App windows; the desktop counts up from here as they are focused. */
   window: 100,
+  /** The phone's full-screen chat: over the app windows, under Recents (`shelf - 1`) and the bar's handle strip. */
+  phoneChat: 9_998,
   shelf: 10_000,
   /** The crab/pet, which stands ON the shelf. */
   mascot: 10_001,
@@ -174,11 +188,13 @@ export function workArea(screen: DeskScreen, rInset = 0, lInset = 0): DeskRect {
 
 /** Where a maximized window on the screen under `at` stands (the main screen's work area without `at`). */
 export function maximizedRect(rInset = 0, at?: { x: number; y: number }, lInset = 0): DeskRect {
-  const a = workArea(at ? screenAt(at.x, at.y) : mainScreen(), rInset, lInset);
+  const screen = at ? screenAt(at.x, at.y) : mainScreen();
+  const a = workArea(screen, rInset, lInset);
   // Its left and top on the lattice (`devicePx`); its far edges the work
-  // area's own, never rounded short of them.
-  const x = devicePx(a.x), y = devicePx(a.y);
-  return { x, y, width: a.x + a.width - x, height: a.y + a.height - y };
+  // area's own, never rounded short of them. All but the chat's side `edgeGap` in.
+  const gap = edgeGap();
+  const x = devicePx(a.x) + (screen.main && lInset > 0 ? 0 : gap), y = devicePx(a.y) + gap;
+  return { x, y, width: a.x + a.width - (screen.main && rInset > 0 ? 0 : gap) - x, height: a.y + a.height - gap - y };
 }
 
 export function getSnapZone(clientX: number, clientY: number, rInset = 0, lInset = 0): SnapZone {
@@ -398,12 +414,15 @@ export function getSnapRect(zone: SnapZone, rInset = 0, at?: { x: number; y: num
   if (!zone) return null;
   // The strip between the kiosk bar (0 without one) and the shelf, on the
   // main screen; another monitor of the row is all window space.
-  const a = workArea(at ? screenAt(at.x, at.y) : mainScreen(), rInset, lInset);
+  const screen = at ? screenAt(at.x, at.y) : mainScreen();
+  const a = workArea(screen, rInset, lInset);
   // The near and middle EDGES on the lattice (`devicePx`), so the halves and
   // quarters still meet without a gap or an overlap; the far edges are the
   // work area's own — a lattice coarser than a device pixel would otherwise
   // round them short of the screen or the shelf.
-  const l = devicePx(a.x), t = devicePx(a.y), r = a.x + a.width, b = a.y + a.height;
+  // The outer edges keep `edgeGap`, all but the one a docked chat stands at.
+  const gap = edgeGap();
+  const l = devicePx(a.x) + (screen.main && lInset > 0 ? 0 : gap), t = devicePx(a.y) + gap, r = a.x + a.width - (screen.main && rInset > 0 ? 0 : gap), b = a.y + a.height - gap;
   const mx = devicePx(a.x + a.width / 2), my = devicePx(a.y + a.height / 2);
   switch (zone) {
     case "left": return { x: l, y: t, width: mx - l, height: b - t };

@@ -151,6 +151,11 @@ describe("access log — path sanitising", () => {
     expect(sanitizePath("/x?tab=chat&t2=v&at=1")).toBe("/x?tab=chat&t2=v&at=1");
   });
 
+  it("hides a voice call's id", () => {
+    expect(sanitizePath("/setup-api/call/clawbox-ai/state?callId=lc_0b1c2d")).toBe("/setup-api/call/clawbox-ai/state?callId=REDACTED");
+    expect(sanitizePath("/setup-api/call/live?callId=0b1c-2d")).toBe("/setup-api/call/live?callId=REDACTED");
+  });
+
   it("redacts a percent-encoded parameter name too", () => {
     expect(sanitizePath("/x?%74oken=secretvalue")).toBe("/x?%74oken=REDACTED");
   });
@@ -444,6 +449,20 @@ describe("access log — repeated polls", () => {
     s.request({ url: "/setup-api/system/power", method: "POST" });
     s.request({ url: "/", method: "GET" });
     s.request({ url: "/", method: "GET" });
+    expect(s.lines).toHaveLength(4);
+  });
+
+  it("folds an open desktop's held line, long and given up by design, and never what was asked of it (TASK-4062)", () => {
+    const s = server();
+    const line = { url: "/setup-api/desktop/line", method: "POST" };
+    s.request(line, { ms: 20_000 });
+    s.request(line, { ms: 20_000 });
+    s.request(line, { ms: 4_000, aborted: true });
+    expect(s.lines).toHaveLength(1);
+    s.request(line, { status: 403 });
+    expect(s.lines).toHaveLength(2);
+    s.request({ url: "/setup-api/desktop/act", method: "POST" });
+    s.request({ url: "/setup-api/desktop/act", method: "POST" });
     expect(s.lines).toHaveLength(4);
   });
 

@@ -93,7 +93,7 @@ describe("preference-schema", () => {
     });
 
     it("rejects an oversized string", () => {
-      const check = validatePreference("ui_theme", "x".repeat(MAX_PREFERENCE_STRING_LENGTH + 1));
+      const check = validatePreference("ui_user_name", "x".repeat(MAX_PREFERENCE_STRING_LENGTH + 1));
       expect(check.ok).toBe(false);
       expect(check.reason).toContain("longer than");
     });

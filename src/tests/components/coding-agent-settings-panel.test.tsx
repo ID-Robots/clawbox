@@ -8,9 +8,12 @@
  * returns, using the real English strings so a missing key fails here rather
  * than on screen.
  */
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { openAdvanced, openFolds } from "@/tests/helpers/open-folds";
 import { translations } from "@/lib/translations";
+import CodingAgentFolderPicker from "@/components/CodingAgentFolderPicker";
 import CodingAgentSettingsPanel from "@/components/CodingAgentSettingsPanel";
 import { CODING_AGENT_CHANGED_EVENT } from "@/lib/ui-events";
 import { RETIRED_CLAWBOX_AI_CHAT_MODEL_IDS } from "@/lib/clawbox-ai-retired-models";
@@ -60,6 +63,7 @@ function stubFetch(
     /** Acceptance checks: absent unless a test says, as an older server answers. */
     acceptanceChecks?: boolean;
     acceptanceMinFiles?: number;
+    skills?: Record<string, boolean>;
     teamDynamic?: boolean;
     generateMedia?: boolean;
     realBrowser?: boolean;
@@ -90,6 +94,7 @@ function stubFetch(
     /** A server from before worktrees: no runs-at-once field, so that control
      *  must not be drawn either. */
     noMaxParallelRuns?: boolean;
+    maxMaxParallelRuns?: number;
     /** A server from before the commit-author setting: no fields at all, so the
      *  two inputs must not be drawn — their Save would post a body it refuses. */
     noGitAuthor?: boolean;
@@ -111,14 +116,23 @@ function stubFetch(
     provider?: string;
     /** The accounts the owner connected (status.connectedProviders). Absent: a server that predates the list. */
     connectedProviders?: string[];
+    /** Where workers and reviewers run (status.rolePlacement, TASK-3655). Absent: a server that predates it. */
+    rolePlacement?: { worker: string; reviewer: string };
+    /** The coding machines GET /machines answers. Absent: the route answers 404 and the Machines card draws nothing. */
+    machines?: Record<string, unknown>[];
+    /** The owner's Remote machines switch (status.machinesEnabled). Absent: off, as on an older server. */
+    machinesEnabled?: boolean;
   } = {},
 ) {
+  let placement = opts.rolePlacement ? { ...opts.rolePlacement } : null;
+  let machinesEnabled = opts.machinesEnabled;
   posts = [];
   let stored: string | null = status.defaultDirectory ?? null;
   let effort = status.effort ?? "max";
   let reviewPass = status.reviewPass ?? false;
   let acceptanceChecks = status.acceptanceChecks;
   let acceptanceMinFiles = status.acceptanceMinFiles;
+  let skills = status.skills;
   let teamDynamic = status.teamDynamic;
   // The two that are ON when the device has never stored them.
   let generateMedia = status.generateMedia ?? true;
@@ -155,18 +169,21 @@ function stubFetch(
     reviewPass,
     ...(acceptanceChecks === undefined ? {} : { acceptanceChecks }),
     ...(acceptanceMinFiles === undefined ? {} : { acceptanceMinFiles }),
+    ...(skills === undefined ? {} : { skills }),
     // Absent unless the test says: an older server does not answer with it.
     ...(teamDynamic === undefined ? {} : { teamDynamic }),
     ...(opts.noGenerateMedia ? {} : { generateMedia }),
     ...(opts.noRealBrowser ? {} : { realBrowser }),
     ...(opts.noReviewLoop ? {} : { autoMerge }),
-    ...(opts.noMaxParallelRuns ? {} : { maxParallelRuns, minMaxParallelRuns: 1, maxMaxParallelRuns: 4 }),
+    ...(opts.noMaxParallelRuns ? {} : { maxParallelRuns, minMaxParallelRuns: 1, maxMaxParallelRuns: opts.maxMaxParallelRuns ?? 4 }),
     ...(opts.noGitAuthor ? {} : { gitAuthorName, gitAuthorEmail, maxGitAuthorChars: 200 }),
     ...(opts.noPrBodyTask ? {} : { prBodyIncludesTask }),
     ...(opts.noRoleModels ? {} : { roleModels: JSON.parse(JSON.stringify(roleModels)) }),
     ...(opts.roleModelMap ? { roleModelMap: opts.roleModelMap } : {}),
     ...(opts.providers ? { provider, providers: opts.providers } : {}),
     ...(connected ? { connectedProviders: [...connected] } : {}),
+    ...(placement ? { rolePlacement: { ...placement } } : {}),
+    ...(machinesEnabled === undefined ? {} : { machinesEnabled }),
   });
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
     const url = input.toString();
@@ -190,6 +207,9 @@ function stubFetch(
       return json({ directory: null, projects: [] });
     }
     if (url.startsWith("/setup-api/coding-agent/browse")) return json(browseListing(url));
+    if (opts.machines && url === "/setup-api/coding-agent/machines") {
+      return json({ machines: opts.machines, budget: { month: "2026-12", capEur: 200, spentEur: 0, leftEur: 200, forecastEur: 0, level: "ok" } });
+    }
     if (url.startsWith("/setup-api/coding-agent/git")) {
       if (opts.gitThrows) throw new TypeError("Failed to fetch");
       if (opts.gitStatus && opts.gitStatus !== 200) return json({ error: "gh fell over" }, opts.gitStatus);
@@ -213,6 +233,7 @@ function stubFetch(
       if (typeof body.effort === "string") effort = body.effort;
       if (typeof body.reviewPass === "boolean") reviewPass = body.reviewPass;
       if (typeof body.acceptanceChecks === "boolean") acceptanceChecks = body.acceptanceChecks;
+      if (body.skills) skills = { ...skills, ...(body.skills as Record<string, boolean>) };
       if ("acceptanceMinFiles" in body) {
         const n = body.acceptanceMinFiles;
         if (typeof n !== "number" || !Number.isInteger(n) || n < 1 || n > 100) {
@@ -221,6 +242,7 @@ function stubFetch(
         acceptanceMinFiles = n;
       }
       if (typeof body.teamDynamic === "boolean") teamDynamic = body.teamDynamic;
+      if (typeof body.machinesEnabled === "boolean") machinesEnabled = body.machinesEnabled;
       if (typeof body.generateMedia === "boolean") generateMedia = body.generateMedia;
       if (typeof body.realBrowser === "boolean") realBrowser = body.realBrowser;
       if ("gitAuthorName" in body || "gitAuthorEmail" in body) {
@@ -237,6 +259,7 @@ function stubFetch(
           roleModels[role] = { ...roleModels[role], ...half };
         }
       }
+      if (placement && body.rolePlacement && typeof body.rolePlacement === "object") placement = { ...placement, ...body.rolePlacement };
       // The route's own rules for the connected set: never empty, the default
       // follows it, and a role pinned to an account that left goes back to Default.
       if (typeof body.provider === "string") provider = body.provider;
@@ -251,7 +274,7 @@ function stubFetch(
         }
       }
       if (typeof body.maxParallelRuns === "number") {
-        if (body.maxParallelRuns < 1 || body.maxParallelRuns > 4) {
+        if (body.maxParallelRuns < 1 || body.maxParallelRuns > (opts.maxMaxParallelRuns ?? 4)) {
           return json({ error: "The number of runs at once must be between 1 and 4.", kind: "invalid" }, 400);
         }
         maxParallelRuns = body.maxParallelRuns;
@@ -296,6 +319,14 @@ function browseListing(url: string) {
 }
 
 /** Let a handler's promise chain settle: a save that WOULD have posted has by now. */
+/** The settings with every fold open, as an owner who looked behind each of them has them. */
+async function openPanel() {
+  const view = render(<CodingAgentSettingsPanel />);
+  await screen.findByTestId("coding-agent-settings-advanced-open");
+  await openFolds();
+  return view;
+}
+
 async function flush() {
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 }
@@ -353,7 +384,7 @@ describe("the owner's switch", () => {
   it("says what is missing when the switch is on over a harness that cannot run", async () => {
     stubFetch({ enabled: true, readiness: NOT_READY });
     render(<CodingAgentSettingsPanel />);
-    expect((await screen.findByRole("alert")).textContent).toMatch(/Claude Code is not installed/);
+    expect(await screen.findByTestId("coding-agent-settings-problems")).toHaveTextContent(/Claude Code is not installed/);
   });
 
   it("says nothing about readiness while the switch is off", async () => {
@@ -362,7 +393,7 @@ describe("the owner's switch", () => {
     stubFetch({ enabled: false, readiness: NOT_READY });
     render(<CodingAgentSettingsPanel />);
     await screen.findByRole("switch", { name: SWITCH });
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("coding-agent-settings-problems")).toBeNull();
   });
 });
 
@@ -391,7 +422,8 @@ describe("a box installing a missing claude again", () => {
       render(<CodingAgentSettingsPanel />);
       await act(async () => { await vi.advanceTimersByTimeAsync(50); });
       const row = screen.getByTestId("coding-agent-settings-claude-installing");
-      expect(within(row).getByRole("status").textContent).toBe(t("codingAgent.claudeInstalling"));
+      expect(row).toHaveAttribute("role", "status");
+      expect(row).toHaveTextContent(t("codingAgent.claudeInstalling"));
       expect(screen.queryByText(/sudo bash install\.sh/)).toBeNull();
       expect(screen.queryByTestId("coding-agent-settings-claude-retry")).toBeNull();
 
@@ -598,6 +630,7 @@ describe("the default project folder", () => {
   it("shows what the device has stored, as text, with no field to type in", async () => {
     stubFetch({ enabled: true, readiness: READY, defaultDirectory: "/home/clawbox/projects" });
     render(<CodingAgentSettingsPanel />);
+    await openAdvanced("folder");
     const folder = await screen.findByTestId("coding-agent-folder");
     await waitFor(() => expect(folder).toHaveTextContent("/home/clawbox/projects"));
     expect(folder).toHaveAttribute("data-value", "/home/clawbox/projects");
@@ -609,6 +642,7 @@ describe("the default project folder", () => {
   it("says when none is chosen yet", async () => {
     stubFetch({ enabled: true, readiness: READY, defaultDirectory: null });
     render(<CodingAgentSettingsPanel />);
+    await openAdvanced("folder");
     const folder = await screen.findByTestId("coding-agent-folder");
     await waitFor(() => expect(folder).toHaveTextContent(translations.en["codingAgent.folderUnset"]));
     expect(folder).toHaveAttribute("data-value", "");
@@ -617,9 +651,10 @@ describe("the default project folder", () => {
   it("opens the picker where the stored folder is, and lists the box's folders", async () => {
     stubFetch({ enabled: true, readiness: READY, defaultDirectory: "/home/clawbox/projects" });
     render(<CodingAgentSettingsPanel />);
+    await openAdvanced("folder");
     fireEvent.click(await screen.findByTestId("coding-agent-folder-browse"));
     const picker = await screen.findByTestId("coding-agent-folder-picker");
-    expect(within(picker).getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toContainElement(screen.getByTestId("coding-agent-folder-picker-path"));
     await waitFor(() => expect(screen.getByTestId("coding-agent-folder-picker-path")).toHaveTextContent("/home/clawbox/projects"));
     // Up leads to the root, which lists the one folder in it.
     fireEvent.click(screen.getByTestId("coding-agent-folder-picker-up"));
@@ -634,6 +669,7 @@ describe("the default project folder", () => {
     // picked — the row must show the device's answer.
     stubFetch({ enabled: true, readiness: READY }, { resolveTo: "/home/clawbox/real" });
     render(<CodingAgentSettingsPanel />);
+    await openAdvanced("folder");
     fireEvent.click(await screen.findByTestId("coding-agent-folder-browse"));
     fireEvent.click(await screen.findByTestId("coding-agent-folder-picker-entry"));
     await waitFor(() => expect(screen.getByTestId("coding-agent-folder-picker-path")).toHaveTextContent("/home/clawbox/link"));
@@ -649,6 +685,7 @@ describe("the default project folder", () => {
   it("closes the picker without saving anything", async () => {
     stubFetch({ enabled: true, readiness: READY, defaultDirectory: "/home/clawbox/projects" });
     render(<CodingAgentSettingsPanel />);
+    await openAdvanced("folder");
     fireEvent.click(await screen.findByTestId("coding-agent-folder-browse"));
     fireEvent.click(await screen.findByTestId("coding-agent-folder-picker-close"));
     expect(screen.queryByTestId("coding-agent-folder-picker")).toBeNull();
@@ -658,6 +695,7 @@ describe("the default project folder", () => {
   it("shows the device's own refusal when the folder is not allowed", async () => {
     stubFetch({ enabled: true, readiness: READY }, { rejectDir: "The ClawBox OS checkout itself is off limits." });
     render(<CodingAgentSettingsPanel />);
+    await openAdvanced("folder");
     fireEvent.click(await screen.findByTestId("coding-agent-folder-browse"));
     fireEvent.click(await screen.findByTestId("coding-agent-folder-picker-use"));
     expect(await screen.findByText(/off limits/)).toBeInTheDocument();
@@ -672,17 +710,17 @@ describe("the commit author", () => {
       enabled: true, readiness: READY,
       gitAuthorName: "Ada Lovelace", gitAuthorEmail: "ada@example.com",
     });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     await waitFor(() => expect(screen.getByTestId("coding-agent-author-name")).toHaveValue("Ada Lovelace"));
     expect(screen.getByTestId("coding-agent-author-email")).toHaveValue("ada@example.com");
     const hint = translations.en["codingAgent.commitAuthorHint"];
     expect(screen.getByText(hint)).toBeInTheDocument();
-    expect(hint).toContain("deploy");
+    expect(hint).toContain("refuse to publish");
   });
 
   it("saves both halves in ONE request, because the device uses them as a pair", async () => {
     stubFetch({ enabled: true, readiness: READY });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     const name = await screen.findByTestId("coding-agent-author-name");
     const email = screen.getByTestId("coding-agent-author-email");
     fireEvent.change(name, { target: { value: "  Ada Lovelace  " } });
@@ -701,7 +739,7 @@ describe("the commit author", () => {
       enabled: true, readiness: READY,
       gitAuthorName: "Ada Lovelace", gitAuthorEmail: "ada@example.com",
     });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     const name = await screen.findByTestId("coding-agent-author-name");
     await waitFor(() => expect(name).toHaveValue("Ada Lovelace"));
     fireEvent.change(name, { target: { value: "  " } });
@@ -715,7 +753,7 @@ describe("the commit author", () => {
 
   it("shows the device's own refusal beside the fields", async () => {
     stubFetch({ enabled: true, readiness: READY }, { rejectAuthor: "Give an e-mail address, e.g. you@example.com." });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     fireEvent.change(await screen.findByTestId("coding-agent-author-email"), { target: { value: "nobody" } });
     fireEvent.click(screen.getByRole("button", { name: AUTHOR_SAVE }));
     expect(await screen.findByText(/Give an e-mail address/)).toBeInTheDocument();
@@ -725,7 +763,7 @@ describe("the commit author", () => {
     // Its Save would post a body that server answers 400 to, so the honest
     // face of an older device is no control.
     stubFetch({ enabled: true, readiness: READY }, { noGitAuthor: true });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     await screen.findByTestId("coding-agent-folder");
     expect(screen.queryByTestId("coding-agent-commit-author")).toBeNull();
     expect(screen.queryByTestId("coding-agent-author-email")).toBeNull();
@@ -735,14 +773,16 @@ describe("the commit author", () => {
 describe("effort and the ceilings", () => {
   it("offers the levels the route lists and marks the new one only after it is saved", async () => {
     stubFetch({ enabled: true, readiness: READY, effort: "max" });
-    render(<CodingAgentSettingsPanel />);
-    const low = await screen.findByTestId("coding-agent-effort-low");
-    expect(screen.getByTestId("coding-agent-effort-max")).toHaveAttribute("aria-pressed", "true");
-    expect(low).toHaveAttribute("aria-pressed", "false");
+    await openPanel();
+    const effort = screen.getByTestId("coding-agent-effort") as HTMLSelectElement;
+    expect(effort.value).toBe("max");
+    expect([...effort.options].map((o) => o.value)).toContain("low");
 
-    fireEvent.click(low);
+    fireEvent.change(effort, { target: { value: "low" } });
+    // Not yet: the select shows what the box holds, and it has not answered.
+    expect(effort.value).toBe("max");
     await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/coding-agent/enable", body: { effort: "low" } }));
-    await waitFor(() => expect(low).toHaveAttribute("aria-pressed", "true"));
+    await waitFor(() => expect(effort.value).toBe("low"));
   });
 
   it("offers no step field and no token field: the ceilings are a safety net, not a setting", async () => {
@@ -751,7 +791,7 @@ describe("effort and the ceilings", () => {
     // Ceilings group holds only how many runs may go at once, when the
     // server answers with it.
     stubFetch({ enabled: true, readiness: READY, maxParallelRuns: 2 });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     await screen.findByTestId("coding-agent-max-parallel-runs");
     expect(screen.queryByTestId("coding-agent-turns")).toBeNull();
     expect(screen.queryByTestId("coding-agent-tokens")).toBeNull();
@@ -767,7 +807,7 @@ describe("the media switch", () => {
     // to `false` would show every box as switched off and invite the owner to
     // "turn on" something that was never off.
     stubFetch({ enabled: true, readiness: READY }, { noGenerateMedia: true });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     expect(await screen.findByRole("switch", { name: MEDIA })).toHaveAttribute("aria-checked", "true");
     // One switch for pictures and speech together (SCA C3), not two.
     expect(screen.queryByTestId("coding-agent-gen-images")).toBeNull();
@@ -776,19 +816,17 @@ describe("the media switch", () => {
 
   it("posts the one field the route reads and renders what it answers", async () => {
     stubFetch({ enabled: true, readiness: READY, generateMedia: true });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     const media = await screen.findByRole("switch", { name: MEDIA });
     fireEvent.click(media);
     await waitFor(() => expect(posts).toEqual([{ url: "/setup-api/coding-agent/enable", body: { generateMedia: false } }]));
     await waitFor(() => expect(media).toHaveAttribute("aria-checked", "false"));
   });
 
-  it("keeps its hint one tap away, like every other setting on this card", async () => {
+  it("says what it does right under it, like every other setting here", async () => {
     stubFetch({ enabled: true, readiness: READY });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     await screen.findByRole("switch", { name: MEDIA });
-    expect(screen.queryByText(translations.en["codingAgent.genMediaHint"])).toBeNull();
-    fireEvent.click(screen.getByTestId("coding-agent-gen-media-help"));
     expect(screen.getByText(translations.en["codingAgent.genMediaHint"])).toBeInTheDocument();
   });
 });
@@ -802,13 +840,13 @@ describe("the browser a run verifies its work in", () => {
     // panel that fell back to `false` would show every existing box as
     // switched off and invite the owner to turn on what was never off.
     stubFetch({ enabled: true, readiness: READY }, { noRealBrowser: true });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     expect(await screen.findByRole("switch", { name: BROWSER })).toHaveAttribute("aria-checked", "true");
   });
 
   it("posts the field the route reads and renders what it answers", async () => {
     stubFetch({ enabled: true, readiness: READY, realBrowser: true });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     const toggle = await screen.findByRole("switch", { name: BROWSER });
     expect(toggle).toHaveAttribute("data-testid", "coding-agent-real-browser");
     fireEvent.click(toggle);
@@ -816,12 +854,10 @@ describe("the browser a run verifies its work in", () => {
     await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
   });
 
-  it("shows what the device has stored, and keeps its hint one tap away", async () => {
+  it("shows what the device has stored, and says what it does right under it", async () => {
     stubFetch({ enabled: true, readiness: READY, realBrowser: false });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     expect(await screen.findByRole("switch", { name: BROWSER })).toHaveAttribute("aria-checked", "false");
-    expect(screen.queryByText(translations.en["codingAgent.realBrowserHint"])).toBeNull();
-    fireEvent.click(screen.getByTestId("coding-agent-real-browser-help"));
     expect(screen.getByText(translations.en["codingAgent.realBrowserHint"])).toBeInTheDocument();
   });
 });
@@ -833,16 +869,12 @@ describe("the automatic review pass", () => {
     // The field existed on the route and nowhere in the UI: an owner could
     // neither find the review pass nor see that a curl had switched it on.
     stubFetch({ enabled: true, readiness: READY });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     const toggle = await screen.findByRole("switch", { name: REVIEW });
     expect(toggle).toHaveAttribute("aria-checked", "false");
     expect(toggle).toHaveAttribute("data-testid", "coding-agent-review-pass");
     expect(screen.getByRole("switch", { name: SWITCH })).toHaveAttribute("data-testid", "coding-agent-switch");
-    // The paragraph moved behind a question mark: three of these stacked down
-    // the page pushed the controls they explain off the screen. It is still
-    // exactly one tap away, and still the same words.
-    expect(screen.queryByText(translations.en["codingAgent.reviewPassHint"])).toBeNull();
-    fireEvent.click(screen.getByTestId("coding-agent-review-pass-help"));
+    // What it does stands under it: the fold it is in is what keeps the page short.
     expect(screen.getByText(translations.en["codingAgent.reviewPassHint"])).toBeInTheDocument();
 
     fireEvent.click(toggle);
@@ -854,8 +886,42 @@ describe("the automatic review pass", () => {
 
   it("shows what the device has stored", async () => {
     stubFetch({ enabled: true, readiness: READY, reviewPass: true });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     expect(await screen.findByRole("switch", { name: REVIEW })).toHaveAttribute("aria-checked", "true");
+  });
+});
+
+describe("bundled skills (TASK-3465)", () => {
+  const ID = "verification-before-completion";
+  const NAME = translations.en["codingAgent.skills.verificationBeforeCompletion.name"];
+  /** The panel's own stub, plus the box preference that switches the experiment on. */
+  function stubWithFlag(on: boolean) {
+    stubFetch({ enabled: true, readiness: READY, skills: { [ID]: false } });
+    const panel = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => (
+      String(input) === "/setup-api/preferences?keys=ui_coding_skills" ? Response.json({ ui_coding_skills: on }) : panel(input, init)
+    )));
+  }
+
+  it("are not drawn while the experiment is off, and appear when it is switched on", async () => {
+    stubWithFlag(false);
+    await openPanel();
+    await screen.findByRole("switch", { name: translations.en["codingAgent.reviewPassLabel"] });
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith("/setup-api/preferences?keys=ui_coding_skills", expect.anything()));
+    expect(screen.queryByTestId("coding-agent-skills")).toBeNull();
+    act(() => { window.dispatchEvent(new CustomEvent("clawbox:coding-skills-flag", { detail: true })); });
+    expect(screen.getByTestId("coding-agent-skills")).toBeInTheDocument();
+  });
+
+  it("each have a switch with a name and one line, off until the owner switches it on", async () => {
+    stubWithFlag(true);
+    await openPanel();
+    const toggle = await screen.findByRole("switch", { name: NAME });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByText(translations.en["codingAgent.skills.verificationBeforeCompletion.about"])).toBeInTheDocument();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(posts).toEqual([{ url: "/setup-api/coding-agent/enable", body: { skills: { [ID]: true } } }]));
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
   });
 });
 
@@ -864,37 +930,35 @@ describe("acceptance checks", () => {
 
   it("is drawn on beside the review pass, says the checker runs on the reviewer role's model and effort, and turns off only after the route says so", async () => {
     stubFetch({ enabled: true, readiness: READY, acceptanceChecks: true, acceptanceMinFiles: 3 });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     const toggle = await screen.findByRole("switch", { name: LABEL });
     expect(toggle).toHaveAttribute("aria-checked", "true");
     expect(toggle).toHaveAttribute("data-testid", "coding-agent-acceptance-checks");
-    fireEvent.click(screen.getByTestId("coding-agent-acceptance-checks-help"));
     const hint = translations.en["codingAgent.acceptanceChecksHint"];
-    expect(hint).toContain("reviewer role's model and effort");
+    expect(hint).toContain("on the model you set for the reviewers");
     expect(screen.getByText(hint)).toBeInTheDocument();
 
     fireEvent.click(toggle);
     await waitFor(() => expect(posts).toEqual([{ url: "/setup-api/coding-agent/enable", body: { acceptanceChecks: false } }]));
     await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
-    // The size is the switch's: inactive while it is off.
-    expect(screen.getByTestId("coding-agent-acceptance-min-files")).toBeDisabled();
+    // The size is the switch's: nothing to set while it is off.
+    expect(screen.queryByTestId("coding-agent-acceptance-min-files")).toBeNull();
   });
 
   it("says when a run's checks are set: a given list and a team worker's before the build, a solo run's when it finishes at the size set here (TASK-3514)", async () => {
     stubFetch({ enabled: true, readiness: READY, acceptanceChecks: true, acceptanceMinFiles: 3 });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     await screen.findByRole("switch", { name: LABEL });
-    fireEvent.click(screen.getByTestId("coding-agent-acceptance-checks-help"));
-    const hint = translations.en["codingAgent.acceptanceChecksHint"];
+    // Under the number it is about: from how many files on a task writes its own.
+    const hint = translations.en["codingAgent.acceptanceMinFilesHint"];
     expect(screen.getByText(hint)).toBeInTheDocument();
-    expect(hint).toContain("A list you or your assistant give, and a team worker's, is set before the run builds.");
-    expect(hint).toContain("A solo run with no list is asked for 3 to 5 checks when it finishes, and only if it changed at least the number of files set here.");
-    expect(hint).not.toContain("Before a run builds, it holds");
+    expect(hint).toContain("A list from you or your assistant is set before the work starts");
+    expect(hint).toContain("a task that changed at least this many files writes 3 to 5 points itself when it finishes");
   });
 
   it("saves the size the owner types, and shows the route's refusal beside the field", async () => {
     stubFetch({ enabled: true, readiness: READY, acceptanceChecks: true, acceptanceMinFiles: 3 });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     const field = await screen.findByTestId("coding-agent-acceptance-min-files") as HTMLInputElement;
     expect(field.value).toBe("3");
     expect(field).not.toBeDisabled();
@@ -917,7 +981,7 @@ describe("acceptance checks", () => {
 
   it("draws neither control against a server that predates them", async () => {
     stubFetch({ enabled: true, readiness: READY });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     await screen.findByRole("switch", { name: translations.en["codingAgent.reviewPassLabel"] });
     expect(screen.queryByTestId("coding-agent-acceptance-checks")).toBeNull();
     expect(screen.queryByTestId("coding-agent-acceptance-min-files")).toBeNull();
@@ -929,13 +993,11 @@ describe("the team lead's switch", () => {
 
   it("is off by default — also against a server that predates it — and turns on only after the route says so", async () => {
     stubFetch({ enabled: true, readiness: READY });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     const toggle = await screen.findByRole("switch", { name: LEAD });
-    expect(LEAD).toBe("Let the team lead add or retire tasks while a team runs");
+    expect(LEAD).toBe("Let a team change its plan while it works");
     expect(toggle).toHaveAttribute("aria-checked", "false");
     expect(toggle).toHaveAttribute("data-testid", "coding-agent-team-dynamic");
-    expect(screen.queryByText(translations.en["codingAgent.teamDynamicHint"])).toBeNull();
-    fireEvent.click(screen.getByTestId("coding-agent-team-dynamic-help"));
     expect(screen.getByText(translations.en["codingAgent.teamDynamicHint"])).toBeInTheDocument();
 
     fireEvent.click(toggle);
@@ -945,7 +1007,7 @@ describe("the team lead's switch", () => {
 
   it("shows what the device has stored", async () => {
     stubFetch({ enabled: true, readiness: READY, teamDynamic: true });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     expect(await screen.findByRole("switch", { name: LEAD })).toHaveAttribute("aria-checked", "true");
   });
 });
@@ -958,31 +1020,31 @@ describe("the sign-out confirmation", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
   }
 
-  it("takes the armed Sign out back after a few seconds, or when focus leaves it", async () => {
-    // It used to stay armed until the panel unmounted: a stray tap minutes
-    // later disconnected GitHub.
+  it("asks before it signs GitHub out, and signs nothing out on a no", async () => {
+    // It used to be a button that armed itself: two stray taps disconnected GitHub.
     stubFetch({ enabled: true, readiness: READY }, {
       github: { installed: true, connected: true, login: "yalexx", loginCommand: GH_OFF.loginCommand },
     });
     render(<CodingAgentSettingsPanel />);
     await settle();
+    await openFolds();
     const signOut = screen.getByTestId("coding-agent-github-signout");
     expect(signOut.textContent).toBe(translations.en["codingAgent.githubOut"]);
 
     fireEvent.click(signOut);
-    expect(signOut.textContent).toBe(translations.en["codingAgent.githubOutConfirm"]);
-    await settle(5_100);
-    expect(signOut.textContent).toBe(translations.en["codingAgent.githubOut"]);
-
-    // A tap after the revert is a first tap again — nothing is signed out.
-    fireEvent.click(signOut);
+    const ask = screen.getByRole("alertdialog");
+    expect(ask).toHaveAccessibleName(translations.en["codingAgent.app.signOutAsk"]);
+    const deletes = () => vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "DELETE");
+    fireEvent.click(within(ask).getByText(translations.en.cancel));
     await settle();
-    expect(signOut.textContent).toBe(translations.en["codingAgent.githubOutConfirm"]);
-    const deletes = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "DELETE");
-    expect(deletes).toEqual([]);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(deletes()).toEqual([]);
 
-    fireEvent.blur(signOut);
-    expect(signOut.textContent).toBe(translations.en["codingAgent.githubOut"]);
+    // Only the answer signs it out, once.
+    fireEvent.click(signOut);
+    fireEvent.click(screen.getByTestId("coding-agent-github-signout-yes"));
+    await settle();
+    expect(deletes()).toHaveLength(1);
   });
 });
 
@@ -1006,6 +1068,51 @@ describe("the two reads on mount", () => {
     const toggle = await screen.findByRole("switch", { name: SWITCH });
     expect(toggle).toBeEnabled();
     expect(screen.queryByText(translations.en["codingAgent.loadFailed"])).not.toBeInTheDocument();
+  });
+});
+
+describe("a page that could not be read, or not again", () => {
+  /** The status route answers 500 for as long as `broken` says so. */
+  function breakable() {
+    const state = { broken: false };
+    const answers = vi.mocked(fetch).getMockImplementation()!;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/setup-api/coding-agent/anthropic") { const kept = init?.method === "POST"; return Response.json({ connected: kept, hasKey: kept, hasLogin: false, source: kept ? "key" : null }); }
+      return state.broken && String(input).startsWith("/setup-api/coding-agent/status") ? new Response("{}", { status: 500 }) : answers(input, init);
+    }));
+    return state;
+  }
+
+  it("still offers the folders and the secrets, which have an address of their own", async () => {
+    stubFetch({ enabled: true, readiness: READY });
+    breakable().broken = true;
+    render(<CodingAgentSettingsPanel />);
+    await openAdvanced();
+    expect(await screen.findByTestId("coding-agent-settings-again")).toBeInTheDocument();
+    expect(screen.getByTestId("coding-agent-settings-rules")).toBeInTheDocument();
+    expect(screen.getByTestId("coding-agent-settings-secrets")).toBeInTheDocument();
+  });
+
+  it("opens the card of an account in use whose key went bad, and says when what stands there may be old", async () => {
+    const MISSING = "Anthropic is not connected.";
+    stubFetch({ enabled: true, readiness: { ...READY, anthropicConnected: false, providers: [{ id: "clawbox-ai", ready: true, problems: [] }, { id: "anthropic", ready: false, problems: [MISSING] }] } }, { providers: ["clawbox-ai", "anthropic"], connectedProviders: ["clawbox-ai", "anthropic"] });
+    const state = breakable();
+    render(<CodingAgentSettingsPanel />);
+    await openAdvanced("accounts");
+    expect(await screen.findByTestId("coding-agent-provider-anthropic-connected")).toBeInTheDocument();
+    // Its own card is where a new key goes in, and it opens from its row.
+    fireEvent.click(screen.getByTestId("coding-agent-provider-setup-anthropic"));
+    expect(await screen.findByTestId("coding-agent-anthropic-card")).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-agent-settings-stale")).toBeNull();
+
+    // The new key is saved, and the page could not be read again after it.
+    state.broken = true;
+    fireEvent.change(await screen.findByTestId("coding-agent-anthropic-key"), { target: { value: "placeholder-key" } });
+    fireEvent.click(screen.getByTestId("coding-agent-anthropic-save"));
+    const stale = await screen.findByTestId("coding-agent-settings-stale");
+    state.broken = false;
+    fireEvent.click(within(stale).getByRole("button"));
+    await waitFor(() => expect(screen.queryByTestId("coding-agent-settings-stale")).toBeNull());
   });
 });
 
@@ -1049,6 +1156,7 @@ describe("a GitHub read that failed is asked again", () => {
     }));
     render(<CodingAgentSettingsPanel />);
     await settle();
+    await openFolds();
     expect(gitCalls).toBe(1);
     expect(screen.queryByTestId("coding-agent-github-card")).not.toBeInTheDocument();
 
@@ -1058,6 +1166,7 @@ describe("a GitHub read that failed is asked again", () => {
     gitStatus = 200;
     await settle(15_100);
     expect(gitCalls).toBe(3);
+    await openFolds();
     expect(screen.getByTestId("coding-agent-github-login").textContent).toBe("yalexx");
 
     // A trusted answer ends the polling.
@@ -1099,22 +1208,61 @@ describe("one setting write at a time", () => {
     effort: "max", effortLevels: ["low", "xhigh", "max"], subagents: true,
   };
 
+  it("opens a fold again for a refusal that came after it was shut", async () => {
+    let release: ((r: Response) => void) | null = null;
+    stubDeferredWrites({ ...STATUS, autoMerge: false });
+    const box = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => (init?.method === "POST" ? new Promise<Response>((done) => { release = done; }) : box(input, init))));
+    await openPanel();
+    fireEvent.click(screen.getByTestId("coding-agent-auto-merge"));
+    // Advanced shut over it as well: both open again.
+    fireEvent.click(screen.getByTestId("coding-agent-settings-pr"));
+    fireEvent.click(screen.getByTestId("coding-agent-settings-advanced-open"));
+    expect(screen.queryByTestId("coding-agent-settings-pr")).toBeNull();
+    await waitFor(() => expect(release).not.toBeNull());
+    await act(async () => { release!(json({ error: "The box said no." }, 500)); await new Promise((r) => setTimeout(r, 0)); });
+    expect(await screen.findByTestId("coding-agent-refused-pr")).toHaveTextContent("The box said no.");
+    const fold = screen.getByTestId("coding-agent-settings-pr");
+    expect(fold).toHaveAttribute("aria-expanded", "true");
+    // It can be shut again.
+    fireEvent.click(fold);
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("tries the folder again that could not be read, not the one on screen", async () => {
+    stubDeferredWrites(STATUS);
+    const box = globalThis.fetch;
+    let down = true;
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = input.toString();
+      if (url.includes("/browse")) asked.push(new URL(url, "http://box").searchParams.get("dir") ?? "");
+      return down && url.includes("link") ? json({ error: "no" }, 500) : box(input, init);
+    }));
+    render(<CodingAgentFolderPicker initialDir={BROWSE_ROOT} onPick={() => {}} onClose={() => {}} testId="pick" />);
+    fireEvent.click(await screen.findByTestId("pick-entry"));
+    const again = await screen.findByTestId("pick-again");
+    down = false;
+    fireEvent.click(again);
+    await waitFor(() => expect(screen.getByTestId("pick-path")).toHaveTextContent(`${BROWSE_ROOT}/link`));
+    expect(asked.at(-1)).toBe(`${BROWSE_ROOT}/link`);
+  });
+
   it("disables every setting control while a write is in flight, and queues rather than races a second", async () => {
     // Two writes in flight at once can land in either order, and the older
     // answer — the route re-reads the whole status — would overwrite the
     // newer one on screen. So: one at a time, and the controls say so.
     const route = stubDeferredWrites(STATUS);
-    render(<CodingAgentSettingsPanel />);
-    const low = await screen.findByTestId("coding-agent-effort-low");
-    const xhigh = screen.getByTestId("coding-agent-effort-xhigh");
-    expect(xhigh).toBeEnabled();
+    await openPanel();
+    const effort = screen.getByTestId("coding-agent-effort") as HTMLSelectElement;
+    expect(effort).toBeEnabled();
 
-    fireEvent.click(low);
+    fireEvent.change(effort, { target: { value: "low" } });
     await flush();
     expect(posts).toEqual([{ url: "/setup-api/coding-agent/enable", body: { effort: "low" } }]);
 
     // Everything that writes a setting is off until the route answers.
-    expect(xhigh).toBeDisabled();
+    expect(effort).toBeDisabled();
     expect(screen.getByRole("switch", { name: SWITCH })).toBeDisabled();
 
     // Browse stays live (opening a listing writes nothing), so a folder
@@ -1131,19 +1279,19 @@ describe("one setting write at a time", () => {
     expect(posts).toHaveLength(1);
 
     await route.answer({ ...STATUS, effort: "low" });
-    expect(low).toHaveAttribute("aria-pressed", "true");
+    expect(effort.value).toBe("low");
     // Now the queued write goes out — after the first, never beside it.
     expect(posts).toEqual([
       { url: "/setup-api/coding-agent/enable", body: { effort: "low" } },
       { url: "/setup-api/coding-agent/enable", body: { defaultDirectory: "/home/clawbox/link" } },
     ]);
-    expect(xhigh).toBeDisabled();
+    expect(effort).toBeDisabled();
 
     await route.answer({ ...STATUS, effort: "low", defaultDirectory: "/home/clawbox/link" });
     // The latest answer is what is on screen, and the controls are back.
     expect(screen.getByTestId("coding-agent-folder")).toHaveTextContent("/home/clawbox/link");
-    expect(low).toHaveAttribute("aria-pressed", "true");
-    expect(xhigh).toBeEnabled();
+    expect(effort.value).toBe("low");
+    expect(effort).toBeEnabled();
     expect(screen.getByRole("switch", { name: SWITCH })).toBeEnabled();
   });
 });
@@ -1188,27 +1336,29 @@ describe("motion", () => {
     // that keeps turning and a card that keeps pulsing.
     const route = stubSlowStatus();
     render(<CodingAgentSettingsPanel />);
+    // What stands in for the page while it is read does not move at all.
     const skeleton = screen.getByTestId("coding-agent-settings-loading");
-    expect(skeleton.className.split(/\s+/)).toContain("motion-safe:animate-pulse");
-    expect(skeleton.className.split(/\s+/)).not.toContain("animate-pulse");
+    expect(within(skeleton).getByRole("status")).toHaveAccessibleName(translations.en["codingAgent.app.reading"]);
+    expect(skeleton.innerHTML).not.toContain("animate-");
 
     await route.status();
-    fireEvent.click(await screen.findByRole("switch", { name: SWITCH }));
-    const spinner = await screen.findByTestId("coding-agent-switch-busy");
-    expect(spinner.className.split(/\s+/)).toContain("motion-safe:animate-spin");
-    expect(spinner.className.split(/\s+/)).not.toContain("animate-spin");
+    const toggle = await screen.findByRole("switch", { name: SWITCH });
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-busy", "true"));
     await route.toggle();
-    await waitFor(() => expect(screen.queryByTestId("coding-agent-switch-busy")).not.toBeInTheDocument());
+    await waitFor(() => expect(toggle).not.toHaveAttribute("aria-busy"));
 
+    await openAdvanced("accounts");
     fireEvent.click(screen.getByTestId("coding-agent-github-connect"));
-    // The GitHub card shares the ClawBox AI subscription card's markup now:
-    // the wait is a spinner beside "Waiting for authorization…", and it is the
-    // spinner that must stay still when motion is not welcome.
     const waiting = await screen.findByTestId("coding-agent-github-device-code-waiting");
-    expect(waiting.textContent).toBe(translations.en["ai.waitingAuth"]);
-    const waitSpinner = screen.getByTestId("coding-agent-github-device-code-spinner");
-    expect(waitSpinner.className.split(/\s+/)).toContain("motion-safe:animate-spin");
-    expect(waitSpinner.className.split(/\s+/)).not.toContain("animate-spin");
+    expect(waiting).toHaveTextContent(translations.en["ai.waitingAuth"]);
+    expect(waiting).toHaveAttribute("data-tone", "busy");
+    // What turns beside it turns only where motion is welcome.
+    const css = readFileSync("src/components/kit/kit.css", "utf8");
+    const turning = css.split("\n").filter((line) => /\binfinite\b/.test(line));
+    const welcome = css.slice(css.indexOf("@media (prefers-reduced-motion: no-preference) {"));
+    expect(turning.length).toBeGreaterThan(0);
+    for (const line of turning) expect(welcome).toContain(line);
   });
 });
 
@@ -1227,7 +1377,7 @@ describe("the review loop", () => {
   it("renders the merge switch OFF when the device has never stored it", async () => {
     // The one switch on this card that is a consent: absent means no.
     stubFetch({ enabled: true, readiness: READY });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     const toggle = await screen.findByRole("switch", { name: MERGE });
     expect(toggle.getAttribute("aria-checked")).toBe("false");
 
@@ -1238,7 +1388,7 @@ describe("the review loop", () => {
 
   it("shows no merge switch on a server that predates the loop, and never a rounds select", async () => {
     stubFetch({ enabled: true, readiness: READY }, { noReviewLoop: true });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     // The card is up…
     await screen.findByRole("switch", { name: SWITCH });
     expect(screen.queryByRole("switch", { name: MERGE })).toBeNull();
@@ -1259,7 +1409,7 @@ describe("the task text in the pull request", () => {
 
   it("shows the stored choice with its explanation, offers the three the route takes, and saves a new one", async () => {
     stubFetch({ enabled: true, readiness: READY });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     const select = await screen.findByLabelText(LABEL) as HTMLSelectElement;
     expect(select.value).toBe("summary");
     expect(screen.getByText(HINT)).toBeTruthy();
@@ -1276,13 +1426,13 @@ describe("the task text in the pull request", () => {
 
   it("shows what the device has stored", async () => {
     stubFetch({ enabled: true, readiness: READY, prBodyIncludesTask: "full-redacted" });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     expect((await screen.findByTestId("coding-agent-pr-body-task") as HTMLSelectElement).value).toBe("full-redacted");
   });
 
   it("is not drawn on a server that predates the setting", async () => {
     stubFetch({ enabled: true, readiness: READY }, { noPrBodyTask: true });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     await screen.findByRole("switch", { name: SWITCH });
     expect(screen.queryByTestId("coding-agent-pr-body-task")).toBeNull();
     expect(screen.queryByText(HINT)).toBeNull();
@@ -1301,22 +1451,79 @@ describe("the task text in the pull request", () => {
  * filesystem. Hidden on a server that answers with no field, like the two
  * above.
  */
+/**
+ * The one gear (TASK-4034): the switch in a place of its own, what is changed
+ * often in the open, everything else shut under Advanced.
+ */
+describe("the order of the settings", () => {
+  const shown = (id: string) => screen.queryByTestId(id) !== null;
+
+  it("has the switch by itself, then model, effort, how many, review and pull request, and nothing else in the open", async () => {
+    stubFetch({ enabled: true, readiness: READY, maxParallelRuns: 2 }, { providers: ["clawbox-ai", "anthropic", "openai"], connectedProviders: ["clawbox-ai", "anthropic"] });
+    render(<CodingAgentSettingsPanel tokens={<p data-testid="tokens-here" />} more={<p data-testid="more-here" />} />);
+    const common = await screen.findByTestId("coding-agent-settings-common");
+    const advanced = screen.getByTestId("coding-agent-settings-advanced-open");
+    const after = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(within(common).queryByTestId("coding-agent-switch")).toBeNull();
+    expect(after(screen.getByTestId("coding-agent-switch"), common)).toBe(true);
+    expect(after(common, screen.getByTestId("tokens-here"))).toBe(true);
+    expect(after(screen.getByTestId("tokens-here"), advanced)).toBe(true);
+    for (const id of ["coding-agent-model", "coding-agent-effort", "coding-agent-max-parallel-runs", "coding-agent-review-pass", "coding-agent-auto-pr"]) expect(within(common).getByTestId(id), id).toBeInTheDocument();
+
+    expect(advanced).toHaveAttribute("aria-expanded", "false");
+    const rest = ["coding-agent-settings-folder", "coding-agent-settings-many", "coding-agent-settings-how", "coding-agent-settings-pr", "coding-agent-settings-rules", "coding-agent-settings-secrets", "coding-agent-settings-kept", "more-here"];
+    expect(rest.filter(shown)).toEqual([]);
+    await openAdvanced();
+    expect(rest.filter(shown)).toEqual(rest);
+  });
+
+  it("names the model of each connected account, and a choice makes that account the usual one", async () => {
+    stubFetch({ enabled: true, readiness: READY }, { providers: ["clawbox-ai", "anthropic", "openai"], connectedProviders: ["clawbox-ai", "anthropic"] });
+    render(<CodingAgentSettingsPanel />);
+    const model = await screen.findByTestId("coding-agent-model") as HTMLSelectElement;
+    expect(Array.from(model.options).map((o) => o.value)).toEqual(["clawbox-ai", "anthropic"]);
+    expect(model.options[0].textContent).toContain(translations.en["codingAgent.app.modelOfPlan"]);
+    expect(model.options[1].textContent).toContain("Sonnet 5.5");
+    fireEvent.change(model, { target: { value: "anthropic" } });
+    await waitFor(() => expect(posts).toEqual([{ url: "/setup-api/coding-agent/enable", body: { provider: "anthropic" } }]));
+    await waitFor(() => expect(model.value).toBe("anthropic"));
+  });
+
+  it("opens on the setting it was opened for", async () => {
+    stubFetch({ enabled: true, readiness: READY });
+    render(<CodingAgentSettingsPanel at="folder" />);
+    expect(await screen.findByTestId("coding-agent-folder-browse")).toBeInTheDocument();
+  });
+});
+
 describe("the runs-at-once control", () => {
   it("shows what the device answered with, offers only the range it named, and saves a new value", async () => {
     stubFetch({ enabled: true, readiness: READY, maxParallelRuns: 2 });
-    render(<CodingAgentSettingsPanel />);
-    const select = await screen.findByTestId("coding-agent-max-parallel-runs") as HTMLSelectElement;
-    expect(select.value).toBe("2");
-    expect(Array.from(select.querySelectorAll("option")).map((o) => (o as HTMLOptionElement).value)).toEqual(["1", "2", "3", "4"]);
+    await openPanel();
+    const pressed = () => within(screen.getByTestId("coding-agent-max-parallel-runs")).getAllByRole("button").map((b) => `${b.textContent}${b.getAttribute("aria-pressed") === "true" ? "*" : ""}`);
+    expect(pressed()).toEqual(["1", "2*", "3", "4"]);
 
-    fireEvent.change(select, { target: { value: "3" } });
-    await waitFor(() => { expect(posts).toContainEqual({ url: "/setup-api/coding-agent/enable", body: { maxParallelRuns: 3 } }); });
-    await waitFor(() => { expect((screen.getByTestId("coding-agent-max-parallel-runs") as HTMLSelectElement).value).toBe("3"); });
+    // The one in force asks for nothing.
+    fireEvent.click(screen.getByTestId("coding-agent-max-parallel-runs-2"));
+    fireEvent.click(screen.getByTestId("coding-agent-max-parallel-runs-3"));
+    await waitFor(() => { expect(posts).toEqual([{ url: "/setup-api/coding-agent/enable", body: { maxParallelRuns: 3 } }]); });
+    await waitFor(() => { expect(pressed()).toEqual(["1", "2", "3*", "4"]); });
+  });
+
+  it("is a list on a bigger host, where fifteen buttons would not fit a phone", async () => {
+    stubFetch({ enabled: true, readiness: READY, maxParallelRuns: 8 }, { maxMaxParallelRuns: 15 });
+    await openPanel();
+    const list = screen.getByTestId("coding-agent-max-parallel-runs");
+    expect(list).toHaveValue("8");
+    expect(within(list).getAllByRole("option")).toHaveLength(15);
+    fireEvent.change(list, { target: { value: "12" } });
+    await waitFor(() => { expect(posts).toEqual([{ url: "/setup-api/coding-agent/enable", body: { maxParallelRuns: 12 } }]); });
+    await waitFor(() => { expect(screen.getByTestId("coding-agent-max-parallel-runs")).toHaveValue("12"); });
   });
 
   it("shows no control at all on a server that predates it", async () => {
     stubFetch({ enabled: true, readiness: READY }, { noMaxParallelRuns: true });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     await screen.findByRole("switch", { name: SWITCH });
     expect(screen.queryByTestId("coding-agent-max-parallel-runs")).toBeNull();
   });
@@ -1333,7 +1540,7 @@ describe("a team's model and effort per role", () => {
 
   it("draws the three roles with an account, a model and an effort select each, and no price anywhere", async () => {
     stubFetch({ enabled: true, readiness: READY, effort: "max" });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     const planner = await screen.findByTestId("coding-agent-role-planner-provider") as HTMLSelectElement;
     const section = screen.getByTestId("coding-agent-role-models");
     expect([...section.querySelectorAll("[data-testid^='coding-agent-role-'][data-testid$='-provider']")].map((x) => x.getAttribute("data-testid")))
@@ -1347,14 +1554,14 @@ describe("a team's model and effort per role", () => {
     expect(model("planner").value).toBe("auto");
     // "Default" names no tier: which model it is depends on the role and the
     // account, and the row's "Now:" line says it.
-    expect(texts(model("planner"))).toEqual(["Default model", "Your model", "Cheaper model"]);
-    expect(texts(model("worker"))[0]).toBe("Default model");
-    expect(texts(effort("reviewer"))[0]).toBe("Default (at most Very high)");
-    expect(texts(effort("worker"))[0]).toBe("Default (your effort)");
+    expect(texts(model("planner"))).toEqual(["The box chooses", "Your model", "Cheaper model"]);
+    expect(texts(model("worker"))[0]).toBe("The box chooses");
+    expect(texts(effort("reviewer"))[0]).toBe("Up to Very high");
+    expect(texts(effort("worker"))[0]).toBe("As set above");
     expect(screen.getByLabelText("Model for Reviewers")).toBe(model("reviewer"));
     // Each row's label says what the role DOES, not only behind the help tip
-    // (SCA C3): "Workers: write your code".
-    expect(screen.getByTestId("coding-agent-role-worker-label")).toHaveTextContent(`${t("codingAgent.roleModels.worker")}: ${t("codingAgent.roleModelsRoleJob.worker")}`);
+    // (SCA C3): "Workers write the code".
+    expect(screen.getByTestId("coding-agent-role-worker-label")).toHaveTextContent(`${t("codingAgent.roleModels.worker")} ${t("codingAgent.roleModelsRoleJob.worker")}`);
     expect(screen.getByTestId("coding-agent-role-planner-label")).toHaveTextContent(t("codingAgent.roleModelsRoleJob.planner"));
     expect(screen.getByTestId("coding-agent-role-reviewer-label")).toHaveTextContent(t("codingAgent.roleModelsRoleJob.reviewer"));
     // Nothing stored and no map answered: no "now on" line either.
@@ -1362,14 +1569,13 @@ describe("a team's model and effort per role", () => {
     // No price estimate anywhere on the card (the owner's ruling, 2026-10-28).
     expect(screen.queryByTestId("coding-agent-role-models-cost")).toBeNull();
     expect(section.textContent).not.toMatch(/the cost|×/);
-    fireEvent.click(screen.getByTestId("coding-agent-role-models-help"));
     expect(section.textContent).toContain(t("codingAgent.roleModelsHint"));
     expect(t("codingAgent.roleModelsHint")).not.toMatch(/cheaper|cost/i);
   });
 
   it("pins a role to an account, then to one of its models, and back to Default — each half its own write", async () => {
     stubFetch({ enabled: true, readiness: READY, effort: "max" });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     await screen.findByTestId("coding-agent-role-planner-provider");
 
     fireEvent.change(provider("planner"), { target: { value: "anthropic" } });
@@ -1410,7 +1616,7 @@ describe("a team's model and effort per role", () => {
         reviewer: { provider: "anthropic", model: "claude-sonnet-5", effort: "auto" },
       },
     });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     await screen.findByTestId("coding-agent-role-planner-provider");
     expect(texts(provider("planner"))).toEqual([t("codingAgent.roleProvider.auto"), "ClawBox AI"]);
     expect(provider("reviewer").value).toBe("anthropic");
@@ -1446,11 +1652,11 @@ describe("a team's model and effort per role", () => {
         },
       },
     );
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     await screen.findByTestId("coding-agent-role-reviewer-model");
     // The reason, once, in the readiness check's own words.
     const reasons = screen.getByTestId("coding-agent-role-providers-unready");
-    expect(reasons.querySelectorAll("li")).toHaveLength(1);
+    expect(reasons.querySelectorAll("p[data-testid]")).toHaveLength(1);
     expect(screen.getByTestId("coding-agent-role-provider-anthropic-unready")).toHaveTextContent(
       t("codingAgent.roleProviderNotReady", { provider: "Anthropic", reason: MISSING }),
     );
@@ -1475,7 +1681,7 @@ describe("a team's model and effort per role", () => {
         ],
       },
     });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     await screen.findByTestId("coding-agent-role-models");
     expect(screen.getByTestId("coding-agent-role-provider-clawbox-ai-unready")).toHaveTextContent(NOT_READY.problems[0]);
     const anthropic = screen.getByTestId("coding-agent-role-provider-anthropic-unready");
@@ -1491,7 +1697,7 @@ describe("a team's model and effort per role", () => {
         reviewer: { provider: "anthropic", model: "claude-opus-5-5", effort: "xhigh", auto: true, ready: true, problems: [], relativeCost: 20 },
       },
     });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     const planner = await screen.findByTestId("coding-agent-role-planner-about");
     // Only what it starts on: the role's job moved up onto the label (SCA C3).
     expect(planner.textContent).toBe(t("codingAgent.roleModelNow", { model: "Fable 5.1", provider: "Anthropic" }));
@@ -1511,7 +1717,7 @@ describe("a team's model and effort per role", () => {
         reviewer: { model: "auto", effort: "low" },
       },
     });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     await screen.findByTestId("coding-agent-role-planner-model");
     expect(model("planner").value).toBe("economy");
     expect(model("planner").selectedOptions[0].text).toBe("Cheaper model");
@@ -1531,7 +1737,7 @@ describe("a team's model and effort per role", () => {
         reviewer: { provider: "auto", model: "auto", effort: "auto" },
       },
     });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     await screen.findByTestId("coding-agent-role-planner-model");
     expect(provider("planner").value).toBe("anthropic");
     expect(model("planner").value).toBe("economy");
@@ -1541,12 +1747,12 @@ describe("a team's model and effort per role", () => {
     expect(model("worker").selectedOptions[0].text).toBe(t("codingAgent.roleModel.autoForProvider"));
     // Only on the row that stores it.
     expect(values(model("reviewer"))).not.toContain("economy".repeat(0) + "claude-sonnet-5");
-    expect(texts(model("reviewer"))).toEqual(["Default model", "Your model", "Cheaper model"]);
+    expect(texts(model("reviewer"))).toEqual(["The box chooses", "Your model", "Cheaper model"]);
   });
 
   it("is not drawn for a server that does not answer with the setting", async () => {
     stubFetch({ enabled: true, readiness: READY }, { noRoleModels: true });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     await screen.findByTestId("coding-agent-effort");
     expect(screen.queryByTestId("coding-agent-role-models")).toBeNull();
   });
@@ -1576,31 +1782,33 @@ describe("the connected providers", () => {
     window.addEventListener("clawbox:open-app", onOpen);
     try {
       render(<CodingAgentSettingsPanel />);
-      await screen.findByTestId("coding-agent-providers");
-      expect(document.getElementById("coding-agent-provider-label")).toHaveTextContent(t("codingAgent.providerLabel"));
+      await openAdvanced("accounts");
+      const accounts = await screen.findByTestId("coding-agent-providers");
+      expect(within(accounts).getByRole("heading", { name: t("codingAgent.app.whoPays") })).toBeInTheDocument();
       // The one connected account cannot be the one that goes.
       expect(screen.getByTestId("coding-agent-provider-clawbox-ai")).toHaveAttribute("data-connected", "true");
       expect(screen.getByTestId("coding-agent-provider-clawbox-ai-connected")).toBeInTheDocument();
-      const last = screen.getByTestId("coding-agent-provider-disconnect-clawbox-ai");
-      expect(last).toBeDisabled();
-      expect(last).toHaveAttribute("title", t("codingAgent.providers.lastOne"));
+      expect(screen.queryByTestId("coding-agent-provider-disconnect-clawbox-ai")).toBeNull();
+      expect(screen.getByTestId("coding-agent-provider-clawbox-ai")).toHaveTextContent(t("codingAgent.providers.lastOne"));
       // The other is one click away, and the click sends the WHOLE list.
       expect(screen.getByTestId("coding-agent-provider-anthropic")).toHaveAttribute("data-connected", "false");
       fireEvent.click(screen.getByTestId("coding-agent-provider-connect-anthropic"));
       await waitFor(() => expect(posts).toContainEqual({ url: ENABLE, body: { providers: ["clawbox-ai", "anthropic"] } }));
       await screen.findByTestId("coding-agent-provider-anthropic-connected");
       expect(screen.getByTestId("coding-agent-provider-disconnect-clawbox-ai")).not.toBeDisabled();
-      // OpenAI: a real account now, on the Codex runner — one row, held at
-      // Connect until its own credential is there, saying what is missing.
+      // OpenAI: a real account now, on the Codex runner — one row. An account
+      // nobody set up is no fault: said plainly, with the way to set it up.
       expect(screen.getAllByTestId("coding-agent-provider-openai")).toHaveLength(1);
       const openai = screen.getByTestId("coding-agent-provider-openai");
       expect(openai).toHaveAttribute("data-connected", "false");
       expect(openai).not.toHaveAttribute("data-runner");
       expect(openai).toHaveTextContent("OpenAI (ChatGPT)");
-      expect(screen.getByTestId("coding-agent-provider-connect-openai")).toBeDisabled();
-      expect(screen.getByTestId("coding-agent-provider-openai-not-set-up")).toHaveTextContent(OPENAI_MISSING);
-      // …and the card that sets it up is on the same page.
-      expect(screen.getByTestId("coding-agent-openai-card")).toBeInTheDocument();
+      expect(screen.queryByTestId("coding-agent-provider-connect-openai")).toBeNull();
+      expect(screen.getByTestId("coding-agent-provider-openai-not-set-up")).toHaveTextContent(t("codingAgent.app.accountNotSetUp"));
+      // …and pressing that opens the card that sets it up, right under it.
+      expect(screen.queryByTestId("coding-agent-openai-card")).toBeNull();
+      fireEvent.click(screen.getByTestId("coding-agent-provider-setup-openai"));
+      expect(await screen.findByTestId("coding-agent-openai-card")).toBeInTheDocument();
       // Settings → Providers, through the desktop's own handoff.
       fireEvent.click(screen.getByTestId("coding-agent-providers-setup"));
       expect(opened.length).toBeGreaterThan(0);
@@ -1616,32 +1824,41 @@ describe("the connected providers", () => {
       provider: "clawbox-ai",
       connectedProviders: ["clawbox-ai", "anthropic"],
     });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     await screen.findByTestId("coding-agent-providers");
-    const current = screen.getByTestId("coding-agent-provider-default-clawbox-ai");
-    expect(current).toHaveAttribute("aria-pressed", "true");
-    expect(current).toBeDisabled();
-    expect(current).toHaveTextContent(t("codingAgent.providers.default"));
+    // The default one says so beside its name and offers nothing to press for it.
+    expect(within(screen.getByTestId("coding-agent-provider-clawbox-ai")).getByText(t("codingAgent.providers.default"))).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-agent-provider-default-clawbox-ai")).toBeNull();
     const other = screen.getByTestId("coding-agent-provider-default-anthropic");
-    expect(other).toHaveAttribute("aria-pressed", "false");
     expect(other).toHaveTextContent(t("codingAgent.providers.makeDefault"));
     fireEvent.click(other);
     await waitFor(() => expect(posts).toContainEqual({ url: ENABLE, body: { provider: "anthropic" } }));
-    await waitFor(() => expect(screen.getByTestId("coding-agent-provider-default-anthropic")).toHaveAttribute("aria-pressed", "true"));
-    expect(screen.getByTestId("coding-agent-provider-default-clawbox-ai")).toHaveAttribute("aria-pressed", "false");
+    await waitFor(() => expect(screen.queryByTestId("coding-agent-provider-default-anthropic")).toBeNull());
+    expect(within(screen.getByTestId("coding-agent-provider-anthropic")).getByText(t("codingAgent.providers.default"))).toBeInTheDocument();
+    expect(screen.getByTestId("coding-agent-provider-default-clawbox-ai")).toBeInTheDocument();
   });
 
-  it("greys Connect for an account that is not set up, and says why in the readiness check's words", async () => {
+  it("offers Set up, not Connect, for an account that is not set up, and gives the reason only for one in use", async () => {
     const MISSING = "No Anthropic account is connected: add an API key or sign in.";
     stubFetch({ enabled: true, readiness: { ...READY, anthropicConnected: false, providers: [{ id: "clawbox-ai", ready: true, problems: [] }, { id: "anthropic", ready: false, problems: [MISSING] }] } }, {
       providers: ["clawbox-ai", "anthropic"],
       connectedProviders: ["clawbox-ai"],
     });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     await screen.findByTestId("coding-agent-providers");
-    expect(screen.getByTestId("coding-agent-provider-connect-anthropic")).toBeDisabled();
-    expect(screen.getByTestId("coding-agent-provider-anthropic-not-set-up")).toHaveTextContent(t("codingAgent.providers.notSetUp", { provider: "Anthropic", reason: MISSING }));
+    expect(screen.queryByTestId("coding-agent-provider-connect-anthropic")).toBeNull();
+    expect(screen.getByTestId("coding-agent-provider-setup-anthropic")).toBeEnabled();
+    expect(screen.getByTestId("coding-agent-provider-anthropic-not-set-up")).toHaveTextContent(t("codingAgent.app.accountNotSetUp"));
     expect(posts).toEqual([]);
+    cleanup();
+
+    stubFetch({ enabled: true, readiness: { ...READY, anthropicConnected: false, providers: [{ id: "clawbox-ai", ready: true, problems: [] }, { id: "anthropic", ready: false, problems: [MISSING] }] } }, {
+      providers: ["clawbox-ai", "anthropic"],
+      connectedProviders: ["clawbox-ai", "anthropic"],
+    });
+    render(<CodingAgentSettingsPanel />);
+    await openAdvanced("accounts");
+    expect(await screen.findByTestId("coding-agent-provider-anthropic-not-set-up")).toHaveTextContent(t("codingAgent.providers.notSetUp", { provider: "Anthropic", reason: MISSING }));
   });
 
   it("puts the roles pinned to a disconnected account back on Default, and says so", async () => {
@@ -1654,7 +1871,7 @@ describe("the connected providers", () => {
         reviewer: { provider: "anthropic", model: "auto", effort: "auto" },
       },
     });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     await screen.findByTestId("coding-agent-providers");
     fireEvent.click(screen.getByTestId("coding-agent-provider-disconnect-anthropic"));
     await waitFor(() => expect(posts).toContainEqual({ url: ENABLE, body: { providers: ["clawbox-ai"] } }));
@@ -1668,8 +1885,90 @@ describe("the connected providers", () => {
 
   it("is not drawn for a server that predates the picker", async () => {
     stubFetch({ enabled: true, readiness: READY });
-    render(<CodingAgentSettingsPanel />);
+    await openPanel();
     await screen.findByTestId("coding-agent-effort");
     expect(screen.queryByTestId("coding-agent-providers")).toBeNull();
+  });
+});
+
+describe("where a team's workers and reviewers run (TASK-3655)", () => {
+  const ENABLE = "/setup-api/coding-agent/enable";
+  // As GET /machines answers them (MachineView): never a key, only `hasKey`.
+  const MACHINES = [
+    {
+      id: "m-build001", name: "build-1", kind: "ssh", user: "dev", host: "203.0.113.20", port: 22,
+      hostKey: "203.0.113.20 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExample0",
+      fingerprint: "SHA256:Q2xhd0JveEV4YW1wbGVIb3N0S2V5RmluZ2VycHJpbnQx", createdAt: 1, hasKey: true, busy: false, healthy: null,
+    },
+    {
+      id: "m-cloud001", name: "cloud-1", kind: "ec2", user: "ubuntu", region: "eu-central-1", instanceTypes: ["t3.large"],
+      ami: "ami-0123456789abcdef0", volumeGb: 30, idleMinutes: 20, ttlHours: 8, createdAt: 1, hasKey: true, busy: false, healthy: null,
+    },
+  ];
+  const options = (el: HTMLSelectElement) => Array.from(el.options).map((o) => [o.value, o.textContent]);
+
+  it("draws no placement on a box without machines: the role rows read as before", async () => {
+    stubFetch({ enabled: true, readiness: READY }, { rolePlacement: { worker: "local", reviewer: "local" } });
+    await openPanel();
+    await screen.findByTestId("coding-agent-role-worker-model");
+    expect(screen.queryByTestId("coding-agent-role-worker-placement")).toBeNull();
+    expect(screen.queryByTestId("coding-agent-role-reviewer-placement")).toBeNull();
+    expect(screen.queryByTestId("coding-agent-role-planner-placement")).toBeNull();
+  });
+
+  it("draws only the Remote machines switch while it is off — no Runs on, no list — and saves it on through the enable route", async () => {
+    stubFetch({ enabled: true, readiness: READY }, { rolePlacement: { worker: "auto", reviewer: "build-1" }, machines: MACHINES, machinesEnabled: false });
+    await openPanel();
+    await screen.findByTestId("coding-agent-role-worker-model");
+    const toggle = await screen.findByTestId("coding-agent-machines-enabled");
+    expect(screen.getByTestId("coding-agent-machines-off")).toHaveTextContent(t("codingAgent.machines.off"));
+    expect(screen.queryByTestId("coding-agent-role-worker-placement")).toBeNull();
+    expect(screen.queryByTestId("coding-agent-role-reviewer-placement")).toBeNull();
+    expect(screen.queryByTestId("coding-agent-machines-count")).toBeNull();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(posts.some((p) => p.url === ENABLE && JSON.stringify(p.body) === JSON.stringify({ machinesEnabled: true }))).toBe(true));
+    expect(await screen.findByTestId("coding-agent-role-worker-placement")).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-agent-machines-off")).toBeNull();
+  });
+
+  it("offers this box, auto and each machine for workers and reviewers, saves rolePlacement, and says the planner stays", async () => {
+    stubFetch({ enabled: true, readiness: READY }, { rolePlacement: { worker: "local", reviewer: "auto" }, machines: MACHINES, machinesEnabled: true });
+    await openPanel();
+    const worker = await screen.findByTestId("coding-agent-role-worker-placement") as HTMLSelectElement;
+    // The names come from the Machines card's own read, which may land after the status.
+    await waitFor(() => expect(options(worker)).toEqual([
+      ["local", t("codingAgent.placement.local")],
+      ["auto", t("codingAgent.placement.auto")],
+      ["build-1", "build-1"],
+      ["cloud-1", "cloud-1"],
+    ]));
+    expect(worker.value).toBe("local");
+    expect((screen.getByTestId("coding-agent-role-reviewer-placement") as HTMLSelectElement).value).toBe("auto");
+    expect(screen.getByLabelText(t("codingAgent.placement.for", { role: t("codingAgent.roleModels.worker") }))).toBe(worker);
+    // The planner has no select: one line says where it runs.
+    expect(screen.queryByTestId("coding-agent-role-planner-placement")).toHaveTextContent(t("codingAgent.placement.plannerStays"));
+    expect(within(screen.getByTestId("coding-agent-role-planner")).queryByRole("combobox", { name: /Where/ })).toBeNull();
+
+    fireEvent.change(worker, { target: { value: "build-1" } });
+    await waitFor(() => expect(posts).toContainEqual({ url: ENABLE, body: { rolePlacement: { worker: "build-1" } } }));
+    await waitFor(() => expect(worker.value).toBe("build-1"));
+  });
+
+  it("reads a placement that names a machine no longer on the list back as such", async () => {
+    stubFetch({ enabled: true, readiness: READY }, { rolePlacement: { worker: "gone-1", reviewer: "local" }, machines: [], machinesEnabled: true });
+    await openPanel();
+    const worker = await screen.findByTestId("coding-agent-role-worker-placement") as HTMLSelectElement;
+    expect(worker.value).toBe("gone-1");
+    // Said once the Machines card's read shows the list does not name it.
+    await waitFor(() => expect(options(worker).at(-1)).toEqual(["gone-1", t("codingAgent.placement.removed", { name: "gone-1" })]));
+    expect(worker.value).toBe("gone-1");
+  });
+
+  it("names a placed machine plainly while the list is unknown (the Machines route never answered)", async () => {
+    stubFetch({ enabled: true, readiness: READY }, { rolePlacement: { worker: "build-1", reviewer: "local" }, machinesEnabled: true });
+    await openPanel();
+    const worker = await screen.findByTestId("coding-agent-role-worker-placement") as HTMLSelectElement;
+    expect(worker.value).toBe("build-1");
+    expect(options(worker).at(-1)).toEqual(["build-1", "build-1"]);
   });
 });

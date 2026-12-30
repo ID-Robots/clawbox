@@ -160,17 +160,7 @@ function coercePreference(key: string, value: string): string | number {
 // ClawKeep archives EITHER agent now — `clawkeep/clawkeep/agent.py` is the seam
 // that hands the runner an OpenClaw or a Hermes backend, `getStatus()` answers
 // `supportedOnEdition: true` unconditionally (`src/lib/clawkeep.ts`), and the
-// daemon is installed on both boxes. The paragraph that used to stand here said
-// the opposite; it described the state before that seam existed.
-//
-// `backup_list` and `backup_now` are nevertheless still registered on OpenClaw
-// only (see the registrations below), so on a Hermes box the whole exit-code
-// taxonomy below is unreachable FROM THE AGENT even though the daemon can back
-// that box up — the owner reaches it from the ClawKeep app, which is on both.
-// Widening the registration is a decision about what the agent may start, not a
-// comment fix, so it is left for its own change and named in the PR body.
-// `backup_status` is on both editions, because the agent has to be able to
-// answer "do you back up?" honestly wherever it runs.
+// daemon is installed on both boxes. So all three backup tools are on both.
 const BACKUP_RULES: ErrorRule[] = [
   // Ordered: the first match wins. Since TASK-672 the daemon's whole `EXIT_*`
   // taxonomy reaches this tool as a real status instead of a 200 with
@@ -190,7 +180,7 @@ const BACKUP_RULES: ErrorRule[] = [
     match: /"code"\s*:\s*"needs_passphrase"/,
     code: "CONFLICT",
     message: "Cloud backup needs an encryption passphrase before it can run.",
-    next: "Tell the user to set one in Settings -> Backup. Do not retry.",
+    next: "Tell the user to set one in the ClawKeep app. Do not retry.",
   },
   {
     status: 409,
@@ -213,7 +203,7 @@ const BACKUP_RULES: ErrorRule[] = [
     status: 409,
     code: "CONFLICT",
     message: "Cloud backup is not set up on this device.",
-    next: "Tell the user to pair it in Settings -> Backup. Do not retry.",
+    next: "Tell the user to pair it in the ClawKeep app. Do not retry.",
   },
   {
     status: 404,
@@ -226,7 +216,7 @@ const BACKUP_RULES: ErrorRule[] = [
     match: /"code"\s*:\s*"pairing_revoked"/,
     code: "CONFLICT",
     message: "ClawKeep rejected this device's pairing — it was probably removed at the portal.",
-    next: "Tell the user to pair the device again in Settings -> Backup. Do not retry.",
+    next: "Tell the user to pair the device again in the ClawKeep app. Do not retry.",
   },
   {
     status: 402,
@@ -386,7 +376,7 @@ function backupNotes(body: BackupStatusBody, protection: Protection | null): str
   if (body.paired === false) {
     notes.push(
       "This ClawBox is not paired with cloud backup, so no backup can run and there is no verdict to report. "
-      + "Tell the user to set it up in Settings -> Backup; no tool here can pair it.",
+      + "Tell the user to set it up in the ClawKeep app; no tool here can pair it.",
     );
   }
   // Not gated on the value: "error" and "needs-passphrase" ARE outcomes
@@ -687,7 +677,7 @@ export function registerSystemTools(reg: Registrar, ctx: McpContext): void {
   if (grabber) {
     reg.tool(
       "screen_capture",
-      "Take a picture of the whole ClawBox desktop as the user sees it on the monitor. Use this when the user says \"look at my screen\" or \"what is on the screen\". For the contents of a web page the tools are driving, use browser_screenshot instead.",
+      "Take a picture of the ClawBox's own monitor. Use this when the user says \"look at my screen\" or \"what is on the screen\". The user's ClawBox desktop may be open on another device: what is open there, ui_desktop_state tells. For the contents of a web page the tools are driving, use browser_screenshot instead.",
       {},
       { editions: ["openclaw", "hermes"], readOnly: true, profile: "core" },
       async (): Promise<ToolResult> => {
@@ -767,7 +757,7 @@ export function registerSystemTools(reg: Registrar, ctx: McpContext): void {
 
   reg.tool(
     "wifi_scan",
-    "List the Wi-Fi networks the ClawBox can currently see, with signal strength. This does not connect to anything — joining a network is done by the user in Settings -> Network.",
+    "List the Wi-Fi networks the ClawBox can currently see, with signal strength. This does not connect to anything — joining a network is done by the user in Settings -> Internet.",
     {},
     { editions: ["openclaw", "hermes"], readOnly: true, maxChars: 4_000 },
     async () => {
@@ -905,9 +895,9 @@ export function registerSystemTools(reg: Registrar, ctx: McpContext): void {
 
   reg.tool(
     "backup_list",
-    "List the cloud backups this ClawBox has stored, newest first. Use it to tell the user what they could restore. Restoring is deliberately not available as a tool — it is done in Settings -> Backup.",
+    "List the cloud backups this ClawBox has stored, newest first. Use it to tell the user what they could restore. Restoring is deliberately not available as a tool — it is done in the ClawKeep app.",
     {},
-    { editions: ["openclaw"], readOnly: true, maxChars: 6_000 },
+    { editions: ["openclaw", "hermes"], readOnly: true, maxChars: 6_000 },
     async () => json(await apiGet("/setup-api/clawkeep/snapshots", { timeoutMs: 60_000, rules: BACKUP_RULES })),
   );
 
@@ -915,7 +905,7 @@ export function registerSystemTools(reg: Registrar, ctx: McpContext): void {
     "backup_now",
     "Start a cloud backup of this ClawBox now. It can take several minutes; if this call times out the backup may still be running, so do not start another one — call backup_list later to confirm it landed.",
     { label: zText(64, "Short name for this backup, e.g. \"before update\"").optional() },
-    { editions: ["openclaw"], readOnly: false },
+    { editions: ["openclaw", "hermes"], readOnly: false },
     async ({ label }: { label?: string }) => {
       if (label !== undefined && !/^[A-Za-z0-9][A-Za-z0-9 ._-]*$/.test(label)) {
         throw new ToolError(

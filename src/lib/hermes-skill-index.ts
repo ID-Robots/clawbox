@@ -227,6 +227,9 @@ function project(raw: RawRecord): CatalogRecord | null {
 
   const extra = (raw.extra && typeof raw.extra === 'object' ? raw.extra : {}) as Record<string, unknown>;
   const source = str(raw.source, 40) || 'unknown';
+  // Since v1.1 Hermes refuses to install from these two registries. Its published
+  // index dropped them, but a box keeps an older copy until Hermes rewrites it.
+  if (source === 'clawhub' || sourceFlagValue(source) === 'skills-sh') return null;
 
   let description = str(raw.description, 400);
   if (description && description.length === REGISTRY_DESCRIPTION_LIMIT) {

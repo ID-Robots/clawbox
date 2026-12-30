@@ -31,11 +31,21 @@ const text = (value) => (typeof value === "string" && value.length <= MAX_CHARS 
 /** The prepared model of the config it was made from: preparing holds resources until the gateway stops, so it is done once. */
 let prepared = null;
 
+/** Fails when the signal ends: at the deadline, or when the caller hung up. */
+const ended = (signal) => new Promise((_, fail) => {
+  const stop = () => fail(new Error("ended while preparing the model"));
+  if (signal.aborted) stop();
+  else signal.addEventListener("abort", stop, { once: true });
+});
+
 async function completeOnDeepSeek({ cfg, agentId, instructions, input, signal }) {
   const sdk = await import("openclaw/plugin-sdk/simple-completion-runtime");
   if (prepared?.cfg !== cfg) prepared = { cfg, model: sdk.prepareSimpleCompletionModelForAgent({ cfg, agentId }) };
+  const mine = prepared;
+  let ready = false;
   try {
-    const { model, auth, error } = await prepared.model;
+    const { model, auth, error } = await Promise.race([mine.model, ended(signal)]);
+    ready = true;
     if (error) throw new Error(error);
     const answer = await sdk.completeWithPreparedSimpleCompletionModel({
       model,
@@ -48,7 +58,8 @@ async function completeOnDeepSeek({ cfg, agentId, instructions, input, signal })
     const said = answer.content.filter((part) => part.type === "text").map((part) => part.text).join("");
     return { text: said, provider: answer.provider, model: answer.model, usage: answer.usage };
   } catch (err) {
-    if (!signal.aborted) prepared = null;
+    // One that was never ready may never be: the next call makes its own.
+    if ((!signal.aborted || !ready) && prepared === mine) prepared = null;
     throw err;
   }
 }
@@ -61,15 +72,17 @@ const plugin = {
     api.registerGatewayMethod("clawbox.replySuggestions", async ({ params, respond, client }) => {
       const instructions = text(params?.instructions);
       const input = text(params?.input);
+      const agentId = text(params?.agentId);
       const timeoutMs = Math.min(Math.max(Math.trunc(Number(params?.timeoutMs)) || 0, 1_000), 30_000);
-      if (!instructions || !input) {
-        respond(false, undefined, { code: "INVALID_REQUEST", message: "instructions and input are required" });
+      if (!instructions || !input || !agentId) {
+        respond(false, undefined, { code: "INVALID_REQUEST", message: "instructions, input and agentId are required" });
         return;
       }
       const ask = (reasoning) => api.runtime.llm.complete({
         systemPrompt: instructions,
         messages: [{ role: "user", content: input }],
         purpose: PLUGIN_ID,
+        agentId,
         maxTokens: MAX_TOKENS,
         ...reasoning,
         // The box hangs up when the owner sends first: that stops the model too.
@@ -77,9 +90,8 @@ const plugin = {
         execution: { mode: "isolated-agent-runtime", timeoutMs },
       });
       try {
-        const { resolveDefaultAgentId, resolveDefaultModelForAgent } = await import("openclaw/plugin-sdk/agent-runtime");
+        const { resolveDefaultModelForAgent } = await import("openclaw/plugin-sdk/agent-runtime");
         const cfg = api.runtime.config.current();
-        const agentId = resolveDefaultAgentId(cfg);
         const { provider } = resolveDefaultModelForAgent({ cfg, agentId });
         if (provider !== String(params?.provider).trim().toLowerCase()) throw Object.assign(new Error(), { code: "PROVIDER_NOT_APPROVED" });
         const deadline = AbortSignal.timeout(timeoutMs);

@@ -143,7 +143,7 @@ describe("LoginPage over a row of monitors", () => {
     const box = getByTestId("login-main-screen");
     expect(box.className).toBe("contents");
     expect(box.getAttribute("style")).toBeNull();
-    expect(box.parentElement!.className).toBe("contents");
+    expect(box.parentElement!.className).toBe("look-plain contents");
     expect(box.parentElement!.getAttribute("style")).toBeNull();
   });
 });

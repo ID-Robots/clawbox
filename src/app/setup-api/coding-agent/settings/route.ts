@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { CodingAgentError, getConnectedProviders, httpStatusForCodingError } from "@/lib/coding-agent";
+import { MACHINES_OFF_KIND } from "@/lib/coding-machines-placement";
 import {
   applyCodingSettingsPatch,
   checkCodingSettingsPatch,
   OwnerSettingError,
   readCodingSettings,
 } from "@/lib/coding-settings-patch";
-import { verifyMcpBearer } from "@/lib/mcp-token";
+import { isMcpRunBearer, verifyMcpBearer } from "@/lib/mcp-token";
 import { personSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
@@ -30,8 +31,11 @@ export const dynamic = "force-dynamic";
  *        owner's browser session — the assistant may switch steps off and on;
  *        `invalid` with the enable route's own sentence on a bad value; 400
  *        `owner_setting`, naming the Settings page, on a field the assistant
- *        may never change), applied through the enable route's setters, then
- *        answered as { changed, transcripts, settings } with the set re-read.
+ *        may never change; 409 `machines_off` for a `rolePlacement` while
+ *        Remote machines are off and the body does not turn them on; 403
+ *        `owner_only` for a `rolePlacement` on a coding run's own bearer),
+ *        applied through the enable route's setters, then answered as
+ *        { changed, transcripts, settings } with the set re-read.
  *
  * WHO: the OWNER's browser session, or the MCP bearer — the assistant is the
  * party this route exists for. A signed-in NON-owner gets 403 `owner_only`
@@ -85,13 +89,18 @@ export async function POST(request: Request) {
   } catch {
     return NextResponse.json({ error: "Invalid request body", kind: "invalid" }, { status: 400 });
   }
+  // Where later teams' runs go — which host gets the code and the credentials,
+  // or what EC2 spends — is no coding run's own to change (the Machines routes' rule).
+  if (body && typeof body === "object" && "rolePlacement" in body && isMcpRunBearer(request.headers.get("authorization")) && !(await personSession(request))) {
+    return NextResponse.json({ error: "Where the coding team's workers and reviewers run is the owner's or the assistant's to change, never a coding run's.", kind: "owner_only" }, { status: 403 });
+  }
   try {
     // Who moved the knob — for the journal, and for what only the owner may
     // set (a finish step's command): a cookie admitted here is the owner's.
     const actor = (await personSession(request))?.isOwner ? "owner" : "assistant";
     const checked = await checkCodingSettingsPatch(body, await getConnectedProviders(), { owner: actor === "owner" });
     if (!checked.ok) {
-      return NextResponse.json({ error: checked.error, kind: checked.kind }, { status: 400 });
+      return NextResponse.json({ error: checked.error, kind: checked.kind }, { status: checked.kind === MACHINES_OFF_KIND ? 409 : 400 });
     }
     return NextResponse.json(await applyCodingSettingsPatch(checked.patch, actor));
   } catch (err) {

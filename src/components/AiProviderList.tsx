@@ -5,9 +5,10 @@ import { useT } from "@/lib/i18n";
 import AIProviderIcon from "./AIProviderIcon";
 import AnthropicAccountsCard from "./AnthropicAccountsCard";
 import ClawboxAiUsageCard from "./ClawboxAiUsageCard";
+import { useInClawBoxApp } from "@/lib/use-in-clawbox-app";
 import PluginRepairNotice from "./PluginRepairNotice";
 import ProviderConnectionLabel from "./ProviderConnectionLabel";
-import SettingsDisclosureButton from "./SettingsDisclosureButton";
+import { Button, Icon, InKit, Loading, Note, Section, Switch, Tag } from "./kit";
 import { useProviderStatus } from "@/hooks/useProviderStatus";
 import { useProviderAuthTasks } from "@/hooks/useProviderAuthTasks";
 import { notifyBackgroundTaskStarted, waitForBackgroundTaskEnd } from "@/lib/background-task-client";
@@ -102,14 +103,6 @@ const SIGN_OUT_ROW_CLASS = {
   settled: "provider-sign-out-settled",
 } as const;
 
-/**
- * The box of a labelled button among a row's controls — Make default and the
- * sign-out — matching the inline disclosures beside them (SettingsDisclosureButton)
- * in height, type size and centring. Never wraps: a two-line button in a row of
- * one-line ones is the defect this replaced.
- */
-const ROW_BUTTON = "inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2.5 py-1 rounded-lg border";
-
 function prefersReducedMotion(): boolean {
   return window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
 }
@@ -126,10 +119,13 @@ interface AiProviderListProps {
    */
   showAnthropicAccounts?: boolean;
   onAnthropicAccountsShown?: () => void;
+  /** Opens the ClawBox AI plans; the row has the button only when somebody can answer it. */
+  onPlan?: () => void;
 }
 
-export default function AiProviderList({ showAnthropicAccounts = false, onAnthropicAccountsShown }: AiProviderListProps = {}) {
+export default function AiProviderList({ showAnthropicAccounts = false, onAnthropicAccountsShown, onPlan }: AiProviderListProps = {}) {
   const { t } = useT();
+  const inApp = useInClawBoxApp();
   const { summary, loading, error, settingDefault, defaultError, defaultWarning, setDefault, refresh, readNonce, summaryNonce } = useProviderStatus();
   /** The provider change the box is running, whoever started it (TASK-2148). */
   const { running: providerChange } = useProviderAuthTasks();
@@ -500,541 +496,186 @@ export default function AiProviderList({ showAnthropicAccounts = false, onAnthro
     anthropicRowRef.current?.scrollIntoView?.({ block: "start", behavior: prefersReducedMotion() ? "auto" : "smooth" });
   }, [revealRequest]);
 
-  return (
-    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5" data-testid="ai-provider-list">
-      <div className="flex items-center gap-2 mb-1">
-        <span className="material-symbols-rounded text-[var(--coral-bright)]" style={{ fontSize: 18 }}>smart_toy</span>
-        <h3 className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest">
-          {t("settings.providers.title")}
-        </h3>
-      </div>
-      <p className="text-[11px] text-[var(--text-muted)] mb-4 leading-relaxed">
-        {t("settings.providers.hint")}
-      </p>
-
-      {error && (
-        <div role="alert" className="mb-3 rounded-xl border border-amber-500/20 bg-amber-500/[0.06] px-3 py-2 text-[11px] text-amber-200">
-          {t("settings.providers.readError")}
-        </div>
-      )}
-      {(defaultError || toggleError || strandedSignOutError) && (
-        <div role="alert" className="mb-3 rounded-xl border border-red-500/20 bg-red-500/[0.06] px-3 py-2 text-[11px] text-red-300">
-          {/* Each said: a refusal whose row has gone has nowhere else to be. */}
-          {(defaultError ?? toggleError) && <p>{defaultError ?? toggleError}</p>}
-          {strandedSignOutError && <p>{strandedSignOutError}</p>}
-        </div>
-      )}
-      {/* A default that WAS written, with the box qualifying it — the gateway
-          restart had not finished when the route answered, or it was refused
-          by a unit an update has masked. Amber and `status`, never the red
-          `alert` above: the change landed either way, and a failure here sends
-          the owner to click it again for another restart.
-
-          MOUNTED IN EVERY STATE, for the same reason the checking region below
-          is: a live region that appears together with its text announces a node
-          insertion, which assistive tech may drop entirely — and this sentence
-          is the only thing on screen saying the change landed at all. The
-          chrome is what is conditional, not the node. */}
-      {/* The sign-out's outcome, in a region mounted in every state for the
-          reason the warning below is. The note inside it is what comes and
-          goes: it opens out, stands for SIGNED_OUT_NOTE_MS and folds away
-          (globals.css `provider-sign-out-note`), so the list below it slides
-          rather than jumps. While the sign-out runs it says so to assistive
-          tech, which the spinner's own words — on a button, in no live region —
-          would not. */}
-      <div role="status" aria-live="polite" data-testid="ai-provider-sign-out-note">
-        {signingOut && !signedOutNote && (
-          <span className="sr-only" data-testid="ai-provider-sign-out-progress">
-            {signingOut.phase === "restarting"
-              ? `${t("settings.providers.signingOut")} ${t("settings.providers.signOutRestarting")}`
-              : t("settings.providers.signingOut")}
+  const signOutButton = (row: ProviderStatusRow, index: number, now: { pending: boolean; showPending: boolean; locked: boolean; busy: boolean; armed: boolean; testId?: string; labelTestId?: string; spinnerTestId?: string }) => {
+    // The button shows a word or two; its name and tooltip say whose sign-in it removes.
+    const name = t(now.armed ? "settings.providers.signOutConfirmNamed" : "settings.providers.signOut", { name: row.label });
+    return (
+      <button
+        type="button"
+        className="k-btn"
+        data-kind="quiet"
+        data-small=""
+        data-tone={now.armed ? "bad" : undefined}
+        onClick={() => onSignOutClick(row, index)}
+        onBlur={now.armed ? disarmSignOut : undefined}
+        // The one in hand is off by `aria-disabled` and the guard in onSignOutClick, not by `disabled`:
+        // that would drop the focus it has from the second tap onto the page for the whole sign-out.
+        disabled={!now.pending && (now.busy || settingDefault !== null || now.locked)}
+        aria-disabled={now.pending || undefined}
+        aria-busy={now.pending}
+        aria-label={now.showPending ? undefined : name}
+        aria-describedby={now.locked ? `ai-provider-locked-${row.id}` : undefined}
+        title={now.locked ? t("settings.providers.lockedHint") : now.showPending ? undefined : name}
+        data-testid={now.testId}
+      >
+        {now.showPending ? (
+          <><span aria-hidden="true" className="k-i material-symbols-rounded k-spin motion-safe:animate-spin" data-testid={now.spinnerTestId}>progress_activity</span>{t("settings.providers.signingOut")}</>
+        ) : (
+          // Both words in one grid cell, so arming the button never moves the row and the second tap lands where the first did.
+          <span className="grid justify-items-center after:invisible after:[grid-area:1/1] after:content-[attr(data-sizer)]" data-sizer={t(now.armed ? "settings.providers.signOutShort" : "settings.providers.signOutConfirm")} data-testid={now.labelTestId}>
+            <span className="[grid-area:1/1]">{t(now.armed ? "settings.providers.signOutConfirm" : "settings.providers.signOutShort")}</span>
           </span>
         )}
-        {signedOutNote && (
-          <p
-            className="provider-sign-out-note mb-3 flex items-center gap-1.5 rounded-xl border border-[var(--cyan-bright)]/25 bg-[var(--cyan-bright)]/[0.06] px-3 py-2 text-[11px] text-[var(--text-primary)]"
-            data-testid="ai-provider-signed-out"
-          >
-            <span aria-hidden="true" className="material-symbols-rounded shrink-0 text-[var(--cyan-bright)]" style={{ fontSize: 16 }}>check_circle</span>
-            <span className="min-w-0 break-words">{signedOutNote}</span>
-          </p>
+      </button>
+    );
+  };
+
+  const unread = !!error && shown.length === 0 && !connectingRow;
+  return (
+    <InKit value={true}>
+      <Section bare testId="ai-provider-list" title={t("settings.providers.title")} about={t("settings.providers.hint")}>
+        {/* Never read, there is no last known state to show, and "nothing is connected" would be a guess. */}
+        {error && <Note tone="warn" testId="ai-provider-read-failed">{t(unread ? "set.noAnswer" : "settings.providers.readError")}</Note>}
+        {(defaultError || toggleError || strandedSignOutError) && (
+          <Note tone="bad">
+            {/* Each said: a refusal whose row has gone has nowhere else to be. */}
+            <>{(defaultError ?? toggleError) && <p>{defaultError ?? toggleError}</p>}{strandedSignOutError && <p>{strandedSignOutError}</p>}</>
+          </Note>
         )}
-      </div>
-      <div
-        role="status"
-        aria-live="polite"
-        data-testid="ai-provider-default-warning"
-        className={defaultWarning
-          ? "mb-3 rounded-xl border border-amber-500/20 bg-amber-500/[0.06] px-3 py-2 text-[11px] text-amber-200"
-          : ""}
-      >
-        {defaultWarning ?? ""}
-      </div>
-
-      {/* Three grey bars are indistinguishable from a hung page, and the wait
-          they stand for is the unit's own start window — up to
-          `TimeoutStartSec` on a box whose ExecStartPre is grinding. Say which
-          of the two it is, in the owner's language, with the word the rows
-          below already use.
-
-          MOUNTED IN EVERY STATE, empty when there is nothing to say: a live
-          region that appears along with its text announces a node insertion,
-          which assistive tech may drop entirely. A region that is already there
-          announces a text CHANGE, which it will not — and the same applies on
-          the way out, where the emptying is what says the wait is over. Outside
-          the branch below for the same reason: that branch unmounts. */}
-      <p
-        role="status"
-        aria-live="polite"
-        data-testid="ai-provider-list-checking"
-        className={`text-[11px] text-[var(--text-muted)] ${awaitingProbe ? "mb-2" : ""}`}
-      >
-        {awaitingProbe ? t("settings.checking") : ""}
-      </p>
-
-      {loading || awaitingProbe ? (
-        <div className="space-y-2" data-testid="ai-provider-list-loading">
-          {[0, 1, 2].map((i) => (
-            <div key={i} className="h-12 rounded-xl bg-white/[0.04] motion-safe:animate-pulse" />
-          ))}
+        {/* These three stand in every state and are empty when there is nothing to say: a live region
+            that appears together with its text may not be read out at all. The first is the end of a
+            sign-out (it opens, stays SIGNED_OUT_NOTE_MS and folds away), the second a default that WAS
+            written but with something to add, the third the wait for a box still starting. */}
+        <div role="status" aria-live="polite" data-testid="ai-provider-sign-out-note">
+          {signingOut && !signedOutNote && (
+            <span className="k-sr" data-testid="ai-provider-sign-out-progress">
+              {signingOut.phase === "restarting" ? `${t("settings.providers.signingOut")} ${t("settings.providers.signOutRestarting")}` : t("settings.providers.signingOut")}
+            </span>
+          )}
+          {signedOutNote && <p className="provider-sign-out-note set-gone" data-testid="ai-provider-signed-out"><Icon name="check_circle" /><span>{signedOutNote}</span></p>}
         </div>
-      ) : (
-        /* Each ROW decides, by its own content, not a breakpoint. The defect
-           is about how wide this PANE is: Settings caps it at `max-w-xl`
-           (576 px) and draws it inside a ChromeWindow the owner can drag down
-           to 300 px, so a `sm:` breakpoint — which asks the viewport — is
-           answered "wide" on a desktop whose provider rows are 300 px across.
-           And no one pane width suits every row: the Anthropic row's accounts,
-           Make default, sign-out and switch do not fit beside its name even at
-           576 px, while ClawBox AI's three do with room to spare. So a row
-           wraps: its controls stay beside the name while the name keeps
-           `basis-40` (10 rem) of it, and take a line of their own under it
-           when it would not. */
-        <ul className="rounded-xl border border-white/[0.08] overflow-hidden divide-y divide-white/[0.06]">
-          {shown.map(({ row, index, held: isHeld }) => {
-            // Where this row is in a sign-out: running (`pending`), just
-            // signed out and no longer listed (`leaving`, folding away), or
-            // just signed out and still listed (`settled`, brightening into
-            // its new state).
-            const pending = signingOut?.row.id === row.id;
-            const signOutState = pending
-              ? "pending"
-              : signedOutRow?.row.id === row.id ? (isHeld ? "leaving" : "settled") : undefined;
-            // A leaving row keeps its spinner to the end: a label flipping
-            // back to "Sign out of …" for the length of the fold reads as the
-            // sign-out having been undone.
-            const showPending = pending || signOutState === "leaving";
-            // A sign-out in flight holds every row's Make default and switch:
-            // the server refuses the default's sign-out, and a default moved
-            // onto the provider being signed out would leave the chat on it
-            // (the server serialises the two as well — provider-change-lock.ts).
-            // A held row is a picture of one the box no longer lists: nothing
-            // on it can be pressed.
-            const busy = toggling === row.id || settingDefault === row.id || signingOut !== null || providerChange !== null || isHeld;
-            const connectingHere = connecting?.provider === row.id && !isHeld;
-            // ...and it answers to none of the row's test ids: those are the
-            // box's answer, and that has let the row go.
-            const tid = (id: string) => (isHeld ? undefined : id);
-            const canMakeDefault = row.enabled && row.state === "connected" && !row.isDefault;
-            // The ClawBox AI allowances belong to ONE row and hang off it here
-            // rather than standing as a card of their own further down the page
-            // (where they used to sit, always open, polling the portal for
-            // anyone who opened Providers for any reason at all).
-            //
-            // Gated on `row.enabled`, not merely on the row existing: a
-            // provider the owner has switched off is not being spent, so an
-            // allowance meter beside it would be describing a budget nothing is
-            // drawing on. And the row itself is only ever here for a provider
-            // that holds a sign-in — so on a box with no ClawBox AI credential
-            // there is no row, and therefore no button either.
-            const hasUsage = row.id === "clawai" && row.enabled && !isHeld;
-            // The Anthropic accounts the coding agent spends, in the owner's
-            // order (TASK-902), likewise hang off their provider's row instead
-            // of standing open as a card below the connect panel. Same gate on
-            // the row existing — accounts need an Anthropic sign-in, so no row
-            // means no accounts UI — but NOT on `row.enabled`: that switch only
-            // takes Anthropic out of the CHAT's routing, and coding runs go on
-            // drawing on this pool with it off.
-            const hasAccounts = row.id === "anthropic" && !isHeld;
-            // The sign-out, on the row of every sign-in the box holds, on
-            // either harness — a dead one too (a refused ClawBox AI token, a
-            // Claude sign-in the gateway fenced off), which is still on the
-            // box. `credentialHeld` is what tells the two "needs sign-in"
-            // rows apart: that one, and the default left with NOTHING to
-            // remove (ClawBox AI's after its own sign-out), which gets none.
-            // An older server that does not say falls back to "not the
-            // default". On the default it is LOCKED, like the switch —
-            // signing the chat's own provider out would leave it answering
-            // on nothing — except for ClawBox AI on OpenClaw, the account a
-            // box with nothing else had no way out of (#1369). On Hermes it
-            // is locked like any default. The route holds the same rule.
-            const canSignOut = row.state === "connected"
-              || (row.state === "needs-reauth" && (row.credentialHeld ?? !row.isDefault));
-            const signOutLocked = row.isDefault && (row.id !== "clawai" || summary?.harness === "hermes");
-            const armed = signOutArmed === row.id;
-            // The button shows a word or two; its name and tooltip say whose
-            // sign-in it removes, armed or not, and carry the words on it so a
-            // voice user can say what they see.
-            const signOutName = armed
-              ? t("settings.providers.signOutConfirmNamed", { name: row.label })
-              : t("settings.providers.signOut", { name: row.label });
-            return (
-              <Fragment key={row.id}>
-              {/* One line where the controls fit beside the name, two where
-                  they do not (see the list above). At 390 px the row once had
-                  an icon, a name, a Default pill, a Make-default button and a
-                  44 px switch competing for ~290 px, so the only thing that
-                  could give — the name — gave: "OpenAI G…", "Anthropic Cla…".
-                  The name's column now keeps its basis or the controls move
-                  under it, and the name wraps rather than being clipped. */}
-              {/* A held row answers to a test id of its own (see `tid`). The
-                  parts that dim while a row is in hand carry
-                  `provider-sign-out-dim`; the button and its words do not. */}
-              <li
-                ref={hasAccounts ? anthropicRowRef : undefined}
-                className={`flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 ${signOutState ? SIGN_OUT_ROW_CLASS[signOutState] : ""}`}
-                data-testid={isHeld ? `ai-provider-held-${row.id}` : `ai-provider-${row.id}`}
-                data-sign-out={signOutState}
-                aria-busy={pending || undefined}
-                aria-hidden={signOutState === "leaving" || undefined}
-                inert={signOutState === "leaving" || undefined}
-              >
-                <span className="flex grow basis-40 items-center gap-3 min-w-0" data-testid={tid(`ai-provider-identity-${row.id}`)}>
-                  {/* A switched-off provider's icon is already faded; dimmed
-                      again on top it would all but vanish. */}
-                  <span className={`shrink-0 ${row.enabled ? "provider-sign-out-dim" : ""}`}>
-                    <span className={`flex items-center justify-center w-9 h-9 rounded-lg bg-white/[0.06] ${row.enabled ? "" : "opacity-40"}`}>
-                      <AIProviderIcon provider={row.id} size={20} />
-                    </span>
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="provider-sign-out-dim flex flex-wrap items-center gap-2">
-                      <span
-                        data-testid={tid(`ai-provider-name-${row.id}`)}
-                        /* `break-words` beside the wrap: on Hermes the label is
-                           whatever the dashboard reports, so an unbroken one
-                           has to be allowed to break rather than be hard-clipped
-                           with no ellipsis to say so. `min-w-0` is what lets it:
-                           `overflow-wrap: break-word` does NOT reduce a flex
-                           item's min-content width, so without it the item
-                           refuses to shrink and the long word overflows the
-                           pane instead of wrapping inside it. Never truncated:
-                           its column keeps at least `basis-40`, and a label
-                           longer than that wraps rather than losing its end. */
-                        className={`min-w-0 text-sm font-medium break-words ${row.enabled ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]"}`}
-                      >
-                        {row.label}
-                      </span>
-                      {row.isDefault && (
-                        <span className="text-[10px] font-semibold uppercase tracking-wider border rounded-full px-2 py-0.5 text-[var(--coral-bright)] border-[var(--coral-bright)]/40" data-testid={tid(`ai-provider-default-${row.id}`)}>
-                          {t("settings.providers.default")}
-                        </span>
-                      )}
-                    </span>
-                    {connectingHere
-                      ? <ConnectingLabel providerId={row.id} />
-                      : row.enabled
-                        ? <ProviderConnectionLabel state={row.state} lane={row.credentialLane} className="provider-sign-out-dim text-[11px]" />
-                        : <span className="provider-sign-out-dim block text-[11px] text-[var(--text-muted)]">{t("settings.providers.switchedOff")}</span>}
-                    {/* Visible, not only a hover title: on a phone there is no
-                        hover, and a dimmed switch with no reason looks broken.
-                        The switch names this line as its description. */}
-                    {row.isDefault && (
-                      <span
-                        id={`ai-provider-locked-${row.id}`}
-                        className="provider-sign-out-dim block text-[11px] text-[var(--text-secondary)]"
-                        data-testid={tid(`ai-provider-locked-hint-${row.id}`)}
-                      >
-                        {t("settings.providers.lockedHint")}
-                      </span>
-                    )}
-                    {/* A minute is long enough to need saying: the chat is
-                        being restarted to drop the sign-in, not the page
-                        stuck. */}
-                    {pending && signingOut?.phase === "restarting" && (
-                      <span
-                        className="block mt-1 text-[11px] text-[var(--text-muted)]"
-                        data-testid={tid(`ai-provider-sign-out-restarting-${row.id}`)}
-                      >
-                        {t("settings.providers.signOutRestarting")}
-                      </span>
-                    )}
-                    {/* The box's refusal, on the row it refused, in its own words. */}
-                    {signOutError?.id === row.id && !isHeld && (
-                      <span
-                        role="alert"
-                        className="block mt-1 text-[11px] text-red-300 break-words"
-                        data-testid={`ai-provider-sign-out-error-${row.id}`}
-                      >
-                        {signOutError.message}
-                      </span>
-                    )}
-                    {/* "Not connected" is true here and useless on its own: the
-                        boot script could not install or consent this provider's
-                        plugin and switched it off so the gateway could start.
-                        Shown even for a provider the owner has SWITCHED OFF —
-                        that switch and this failure are different facts, and
-                        hiding the second behind the first is how the owner ends
-                        up switching a provider on and watching nothing happen.
-                        Not on a held row: its Retry would repair a provider the
-                        box no longer lists. */}
-                    {row.needsRepair && !isHeld && (
-                      <PluginRepairNotice
-                        repair={row.needsRepair}
-                        onRepaired={refresh}
-                        onRecheck={refresh}
-                        className="mt-0.5"
-                      />
-                    )}
-                  </span>
-                </span>
+        <div role="status" aria-live="polite" data-testid="ai-provider-default-warning" className={defaultWarning ? "k-note" : ""} data-tone="warn">{defaultWarning ?? ""}</div>
+        <p role="status" aria-live="polite" data-testid="ai-provider-list-checking" className={awaitingProbe ? "k-small set-gap" : ""}>{awaitingProbe ? t("settings.checking") : ""}</p>
 
-                {/* The row's controls, right-aligned beside the name — or, when
-                    they do not fit beside it, on a line of their own under it,
-                    still right-aligned (`ml-auto`). `flex-wrap` inside for a
-                    300 px window, where even that line is too short for the
-                    Anthropic row's four; a line that cannot wrap is clipped by
-                    the list's `overflow-hidden`. Each control dims on its own
-                    (`provider-sign-out-dim`) so the sign-out among them can stay
-                    at full strength while its row is in hand. */}
-                <span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2 ml-auto max-w-full" data-testid={tid(`ai-provider-controls-${row.id}`)}>
-                  {hasUsage && (
-                    <span className="provider-sign-out-dim flex shrink-0">
-                      <SettingsDisclosureButton
-                        open={usageOpen}
-                        onToggle={() => setUsageOpen((open) => !open)}
-                        // The block's own name, so the button says exactly what it
-                        // reveals. Already translated into all ten locales as the
-                        // card's heading — the disclosure needs no word of its own.
-                        label={t("clawaiUsage.title")}
-                        controls="clawai-usage-panel"
-                        variant="inline"
-                        testId="clawai-usage-toggle"
-                      />
-                    </span>
-                  )}
-
-                  {hasAccounts && (
-                    <span className="provider-sign-out-dim flex shrink-0">
-                      <SettingsDisclosureButton
-                        open={accountsOpen}
-                        onToggle={() => setAccountsOpen((open) => !open)}
-                        // The card's own heading, translated in every locale.
-                        label={t("settings.anthropicAccounts.title")}
-                        controls="anthropic-accounts-panel"
-                        variant="inline"
-                        testId="anthropic-accounts-toggle"
-                      />
-                    </span>
-                  )}
-
-                  {canMakeDefault && (
-                    <span className="provider-sign-out-dim flex shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => void setDefault(row.id)}
-                        disabled={busy}
-                        data-testid={tid(`ai-provider-make-default-${row.id}`)}
-                        className={`${ROW_BUTTON} border-white/10 text-[var(--text-secondary)] hover:bg-white/5 disabled:opacity-50`}
-                      >
-                        {t("settings.providers.makeDefault")}
-                      </button>
-                    </span>
-                  )}
-
-                  {/* The sign-out and the switch travel as one, the sign-out
-                      always just left of the switch: the same place on every
-                      row, the default's included, at every width. Its words
-                      are short — "Sign out", then "Tap again" — where "Sign
-                      out of Anthropic Claude" wrapped onto two lines in a tall
-                      button and, inline under the status, ran into
-                      "Connected"; the provider it signs out of is in its name
-                      and tooltip instead. */}
-                  <span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2 max-w-full" data-testid={tid(`ai-provider-sign-out-slot-${row.id}`)}>
-                    {canSignOut && (
-                      <button
-                        type="button"
-                        onClick={() => onSignOutClick(row, index)}
-                        onBlur={armed ? disarmSignOut : undefined}
-                        // The one in hand is disabled by `aria-disabled` and the
-                        // guard in onSignOutClick, not by `disabled`: that would
-                        // drop the focus it has from the second tap onto the
-                        // page for the whole sign-out.
-                        disabled={!pending && (busy || settingDefault !== null || signOutLocked)}
-                        aria-disabled={pending || undefined}
-                        aria-busy={pending}
-                        // In hand the button's own words, "Signing out…", are
-                        // its name; before that the visible verb names nobody.
-                        aria-label={showPending ? undefined : signOutName}
-                        aria-describedby={signOutLocked ? `ai-provider-locked-${row.id}` : undefined}
-                        title={signOutLocked ? t("settings.providers.lockedHint") : showPending ? undefined : signOutName}
-                        data-testid={tid(`ai-provider-sign-out-${row.id}`)}
-                        // In hand it is a label, not a dead control: full
-                        // strength, while the rest of the row dims around it.
-                        className={`${ROW_BUTTON} gap-1.5 transition-colors ${
-                          showPending
-                            ? "border-white/15 text-[var(--text-primary)] cursor-progress"
-                            : `disabled:opacity-50 disabled:cursor-not-allowed ${armed ? "border-red-400/40 text-red-300 hover:bg-red-400/10" : "border-white/10 text-[var(--text-secondary)] hover:bg-white/5"}`
-                        }`}
-                      >
-                        {showPending ? (
-                          <>
-                            <span
-                              aria-hidden="true"
-                              className="material-symbols-rounded motion-safe:animate-spin"
-                              style={{ fontSize: 14 }}
-                              data-testid={tid(`ai-provider-sign-out-spinner-${row.id}`)}
-                            >
-                              progress_activity
-                            </span>
-                            {t("settings.providers.signingOut")}
-                          </>
-                        ) : (
-                          // Both words in one grid cell: the one not shown is
-                          // the `::after` sizer, so the button is as wide as the
-                          // wider of the two from the start and arming it never
-                          // reflows the row — the second tap lands where the
-                          // first one did. As text, the button holds only the
-                          // word on it.
-                          <span
-                            className="grid justify-items-center after:invisible after:[grid-area:1/1] after:content-[attr(data-sizer)]"
-                            data-sizer={armed ? t("settings.providers.signOutShort") : t("settings.providers.signOutConfirm")}
-                            data-testid={tid(`ai-provider-sign-out-label-${row.id}`)}
-                          >
-                            <span className="[grid-area:1/1]">
-                              {armed ? t("settings.providers.signOutConfirm") : t("settings.providers.signOutShort")}
-                            </span>
+        {loading || awaitingProbe ? (
+          <div data-testid="ai-provider-list-loading"><Loading label={t("settings.checking")} /></div>
+        ) : unread ? null : (
+          <ul className="k-plate">
+            {shown.map(({ row, index, held: isHeld }) => {
+              // Where this row is in a sign-out: running (`pending`), gone from the box's list and folding away
+              // (`leaving`), or signed out and still listed (`settled`). A leaving row keeps its spinner to the end.
+              const pending = signingOut?.row.id === row.id;
+              const signOutState = pending ? "pending" : signedOutRow?.row.id === row.id ? (isHeld ? "leaving" : "settled") : undefined;
+              // A sign-out in flight holds every row: a default moved onto the provider being signed out
+              // would leave the chat on it (the server serialises the two as well — provider-change-lock.ts).
+              const busy = toggling === row.id || settingDefault === row.id || signingOut !== null || providerChange !== null || isHeld;
+              const connectingHere = connecting?.provider === row.id && !isHeld;
+              // A held row is a picture of one the box no longer lists, so it answers to none of the row's test ids.
+              const tid = (id: string) => (isHeld ? undefined : id);
+              const canMakeDefault = row.enabled && row.state === "connected" && !row.isDefault;
+              // What is used up hangs off the one row it is about, and not off a provider that is switched off.
+              const hasUsage = row.id === "clawai" && row.enabled && !isHeld;
+              // The Claude accounts too — but with the switch off as well: coding runs go on using them (TASK-902).
+              const hasAccounts = row.id === "anthropic" && !isHeld;
+              // Every sign-in the box holds can be signed out, a dead one too. `credentialHeld` tells it from the
+              // default left with NOTHING to remove; an older server that does not say falls back to "not the
+              // default". The default itself is locked, except ClawBox AI on OpenClaw (#1369). The route holds the same rule.
+              const canSignOut = row.state === "connected" || (row.state === "needs-reauth" && (row.credentialHeld ?? !row.isDefault));
+              const signOutLocked = row.isDefault && (row.id !== "clawai" || summary?.harness === "hermes");
+              return (
+                <Fragment key={row.id}>
+                  <li
+                    ref={hasAccounts ? anthropicRowRef : undefined}
+                    className={`set-account ${signOutState ? SIGN_OUT_ROW_CLASS[signOutState] : ""}`}
+                    data-testid={isHeld ? `ai-provider-held-${row.id}` : `ai-provider-${row.id}`}
+                    data-sign-out={signOutState}
+                    aria-busy={pending || undefined}
+                    aria-hidden={signOutState === "leaving" || undefined}
+                    inert={signOutState === "leaving" || undefined}
+                  >
+                    <span className="provider-sign-out-dim" style={row.enabled ? undefined : { opacity: 0.45 }}><AIProviderIcon provider={row.id} size={26} /></span>
+                    <div data-testid={tid(`ai-provider-identity-${row.id}`)}>
+                      <span className="provider-sign-out-dim set-account-name">
+                        <span className="k-row-label" data-testid={tid(`ai-provider-name-${row.id}`)}>{row.label}</span>
+                        {row.isDefault && <span data-testid={tid(`ai-provider-default-${row.id}`)}><Tag>{t("settings.providers.default")}</Tag></span>}
+                      </span>
+                      {connectingHere
+                        ? <ConnectingLabel providerId={row.id} />
+                        : row.enabled
+                          ? <span className="provider-sign-out-dim"><ProviderConnectionLabel state={row.state} lane={row.credentialLane} /></span>
+                          : <span className="provider-sign-out-dim k-row-help">{t("settings.providers.switchedOff")}</span>}
+                      {/* Written out, not only a hover title: on a phone there is no hover. The switch names this line. */}
+                      {row.isDefault && <span id={`ai-provider-locked-${row.id}`} className="provider-sign-out-dim k-row-help" data-testid={tid(`ai-provider-locked-hint-${row.id}`)}>{t("settings.providers.lockedHint")}</span>}
+                      {pending && signingOut?.phase === "restarting" && <span className="k-row-help" data-testid={tid(`ai-provider-sign-out-restarting-${row.id}`)}>{t("settings.providers.signOutRestarting")}</span>}
+                      {signOutError?.id === row.id && !isHeld && <span role="alert" className="k-help" data-bad="" data-testid={`ai-provider-sign-out-error-${row.id}`}>{signOutError.message}</span>}
+                      {/* The plugin could not start and was switched off by the box: said for a provider the owner has
+                          switched off too — those are two different facts. */}
+                      {row.needsRepair && !isHeld && <PluginRepairNotice repair={row.needsRepair} onRepaired={refresh} onRecheck={refresh} />}
+                      <span className="set-account-do" data-testid={tid(`ai-provider-controls-${row.id}`)}>
+                        {canMakeDefault && <span className="provider-sign-out-dim"><Button small onClick={() => void setDefault(row.id)} disabled={busy} testId={tid(`ai-provider-make-default-${row.id}`)}>{t("settings.providers.makeDefault")}</Button></span>}
+                        {hasUsage && <Opens open={usageOpen} onToggle={() => setUsageOpen((open) => !open)} label={t("clawaiUsage.title")} controls="clawai-usage-panel" testId="clawai-usage-toggle" />}
+                        {hasUsage && onPlan && !inApp && <span className="provider-sign-out-dim"><Button small kind="quiet" onClick={onPlan} disabled={busy && !row.isDefault} testId="clawai-plan-open">{t("set.ai.plan")}</Button></span>}
+                        {hasAccounts && <Opens open={accountsOpen} onToggle={() => setAccountsOpen((open) => !open)} label={t("settings.anthropicAccounts.title")} controls="anthropic-accounts-panel" testId="anthropic-accounts-toggle" />}
+                        {canSignOut && (
+                          <span data-testid={tid(`ai-provider-sign-out-slot-${row.id}`)}>
+                            {signOutButton(row, index, { pending, showPending: pending || signOutState === "leaving", locked: signOutLocked, busy, armed: signOutArmed === row.id, testId: tid(`ai-provider-sign-out-${row.id}`), labelTestId: tid(`ai-provider-sign-out-label-${row.id}`), spinnerTestId: tid(`ai-provider-sign-out-spinner-${row.id}`) })}
                           </span>
                         )}
-                      </button>
-                    )}
-
-                    {/* The default cannot be switched off — the hint says what to do instead. */}
-                    <span className="provider-sign-out-dim flex shrink-0">
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={row.enabled}
-                        aria-label={t("settings.providers.enable", { name: row.label })}
-                        aria-busy={busy}
-                        aria-describedby={row.isDefault ? `ai-provider-locked-${row.id}` : undefined}
-                        disabled={busy || row.isDefault}
-                        title={row.isDefault ? t("settings.providers.lockedHint") : undefined}
-                        onClick={() => void setEnabled(row, !row.enabled)}
-                        data-testid={tid(`ai-provider-switch-${row.id}`)}
-                        className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0 ${
-                          row.enabled ? "bg-[var(--coral-bright)]" : "bg-gray-600"
-                        }`}
-                      >
-                        <span className={`inline-block h-4 w-4 rounded-full bg-white transition-transform ${row.enabled ? "translate-x-6" : "translate-x-1"}`} />
-                      </button>
+                      </span>
+                    </div>
+                    {/* The default cannot be switched off: the line under its name says what to do instead. */}
+                    <span className="provider-sign-out-dim">
+                      <Switch on={row.enabled} label={t("settings.providers.enable", { name: row.label })} busy={busy} disabled={row.isDefault} describedBy={row.isDefault ? `ai-provider-locked-${row.id}` : undefined} testId={tid(`ai-provider-switch-${row.id}`)} onChange={(on) => void setEnabled(row, on)} />
                     </span>
-                  </span>
-                </span>
+                  </li>
+                  {/* In the page only while open: each asks the box again every so often, and shut it asks for nothing. */}
+                  {hasUsage && usageOpen && <li className="set-under" id="clawai-usage-panel" data-testid="clawai-usage-panel"><ClawboxAiUsageCard /></li>}
+                  {hasAccounts && accountsOpen && <li className="set-under" id="anthropic-accounts-panel" data-testid="anthropic-accounts-panel"><AnthropicAccountsCard /></li>}
+                </Fragment>
+              );
+            })}
+            {connectingRow && (
+              <li className="set-account" data-testid={`ai-provider-connecting-${connectingRow.provider}`} aria-busy="true">
+                <AIProviderIcon provider={connectingRow.provider} size={26} />
+                <div><span className="k-row-label">{connectingRow.label}</span><ConnectingLabel providerId={connectingRow.provider} /></div>
               </li>
-
-              {/* Mounted only while open, which is the whole mechanism: the
-                  card's minute-poll of `/setup-api/ai-models/usage` lives in
-                  its own effect, so a collapsed panel is not a hidden one —
-                  it does not exist and cannot fetch. Its `id` is what the
-                  button's `aria-controls` names. */}
-              {hasUsage && usageOpen && (
-                <li className="p-3 bg-black/10" id="clawai-usage-panel" data-testid="clawai-usage-panel">
-                  <ClawboxAiUsageCard />
-                </li>
-              )}
-
-              {/* The same mechanism for the accounts: mounted only while open,
-                  so the card's pool re-read stops with the collapse. */}
-              {hasAccounts && accountsOpen && (
-                <li className="p-3 bg-black/10" id="anthropic-accounts-panel" data-testid="anthropic-accounts-panel">
-                  <AnthropicAccountsCard />
-                </li>
-              )}
-              </Fragment>
-            );
-          })}
-          {connectingRow && (
-            <li
-              className="flex items-center gap-3 px-3 py-2.5"
-              data-testid={`ai-provider-connecting-${connectingRow.provider}`}
-              aria-busy="true"
-            >
-              <span className="flex items-center justify-center w-9 h-9 rounded-lg bg-white/[0.06] shrink-0">
-                <AIProviderIcon provider={connectingRow.provider} size={20} />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block min-w-0 text-sm font-medium break-words text-[var(--text-primary)]">{connectingRow.label}</span>
-                <ConnectingLabel providerId={connectingRow.provider} />
-              </span>
-            </li>
-          )}
-          {shown.length === 0 && !connectingRow && (
-            <li className="px-3 py-3 text-[11px] text-[var(--text-muted)]">
-              {t("settings.providers.empty")}
-            </li>
-          )}
-        </ul>
-      )}
-
-      {/* Plugins with no row of their own (TASK-738).
-          A core bump strands entries for plugins an older core bundled; the
-          updater switches them off so the gateway can report ready, and this
-          is the only place on the box that says so. Rendered OUTSIDE the list
-          above, and outside its loading gate: these rows come from the marker
-          file, not from a provider probe, and hiding them behind a skeleton
-          that is waiting on someone else's dashboard is how a switched-off
-          plugin stays invisible.
-          The plugin's own id is the label. It is what `openclaw plugins` calls
-          it and what the core's own sentence beside it names — a translated
-          display name would have to be invented per plugin for a set this
-          repo deliberately does not enumerate. */}
-      {(summary?.unattachedRepairs ?? []).length > 0 && (
-        <div className="mt-4" data-testid="ai-provider-plugin-repairs">
-          {/* The label is what stops a name the owner has never seen from
-              appearing in his provider list with no explanation. The plugin id
-              itself is not translated: it is what `openclaw plugins` calls it
-              and what the core's own sentence beside it names. */}
-          <h4 className="block mb-2 text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest">
-            {t("settings.providers.strandedPlugins")}
-          </h4>
-          <ul className="space-y-2 list-none p-0 m-0">
-            {(summary?.unattachedRepairs ?? []).map((repair) => (
-              <li key={repair.pluginId} className="rounded-xl border border-white/[0.08] px-3 py-2">
-                <span className="block text-[11px] font-medium text-[var(--text-secondary)] break-words">
-                  {repair.pluginId}
-                </span>
-                <PluginRepairNotice repair={repair} onRepaired={refresh} onRecheck={refresh} className="mt-0.5" />
-              </li>
-            ))}
+            )}
+            {shown.length === 0 && !connectingRow && <li className="k-pad k-small">{t("settings.providers.empty")}</li>}
           </ul>
-        </div>
-      )}
-    </div>
+        )}
+
+        {/* Plugins with no row of their own (TASK-738): a core update leaves entries for plugins an older core
+            bundled, the updater switches them off, and only this says so. Outside the list and its loading: they
+            come from the marker file, not from a provider probe. The plugin's own id is its name, as `openclaw plugins` has it. */}
+        {(summary?.unattachedRepairs ?? []).length > 0 && (
+          <div className="set-gap-top" data-testid="ai-provider-plugin-repairs">
+            <Section title={t("settings.providers.strandedPlugins")}>
+              {(summary?.unattachedRepairs ?? []).map((repair) => (
+                <div key={repair.pluginId} className="k-pad"><span className="k-row-label">{repair.pluginId}</span><PluginRepairNotice repair={repair} onRepaired={refresh} onRecheck={refresh} /></div>
+              ))}
+            </Section>
+          </div>
+        )}
+      </Section>
+    </InKit>
   );
 }
 
-/**
- * "Connecting…" under a provider's name while the box connects it, with the
- * spinner the sign-out's button turns into — the same turning ring, so a
- * change in progress reads alike whichever way it goes.
- */
+/** Opens what stands under the row. */
+function Opens({ open, onToggle, label, controls, testId }: { open: boolean; onToggle: () => void; label: string; controls: string; testId: string }) {
+  return (
+    <span className="provider-sign-out-dim">
+      <button type="button" className="k-btn" data-kind="quiet" data-small="" aria-expanded={open} aria-controls={controls} onClick={onToggle} data-testid={testId}>{label}<Icon name={open ? "expand_less" : "expand_more"} /></button>
+    </span>
+  );
+}
+
+/** "Connecting…" under a provider's name while the box connects it. */
 function ConnectingLabel({ providerId }: { providerId: string }) {
   const { t } = useT();
   return (
-    <span
-      role="status"
-      className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]"
-      data-testid={`ai-provider-connecting-label-${providerId}`}
-    >
-      <span
-        aria-hidden="true"
-        className="material-symbols-rounded motion-safe:animate-spin"
-        style={{ fontSize: 14 }}
-        data-testid={`ai-provider-connecting-spinner-${providerId}`}
-      >
-        progress_activity
-      </span>
+    <span role="status" className="k-status" data-testid={`ai-provider-connecting-label-${providerId}`}>
+      <span aria-hidden="true" className="k-i material-symbols-rounded k-spin motion-safe:animate-spin" data-testid={`ai-provider-connecting-spinner-${providerId}`}>progress_activity</span>
       {t("settings.providers.connecting")}
     </span>
   );

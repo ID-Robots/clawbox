@@ -10,8 +10,10 @@ import {
 } from "@/lib/openclaw-session-model";
 import path, { untraced } from "@/lib/runtime-path";
 import { NextResponse } from "next/server";
+import { localOnlyLockEntries } from "@/lib/ai-cloud-lock";
 import { get, set, setMany } from "@/lib/config-store";
 import { externalEngineSelected } from "@/lib/external-engine";
+import { getActiveHarness } from "@/lib/harness";
 import { withLocalAiTransitionLock } from "@/lib/local-ai-transition-lock";
 import {
   callGatewayRpc,
@@ -24,7 +26,6 @@ import {
   readGatewayConfigBaseline,
   restartGatewayAnsweringEarly,
   settleConfigWrite,
-  type ConfigWriteSettlement,
 } from "@/lib/gateway-hot-apply";
 import { CONFIG_BUSY_ERROR_CODE, isConfigMutationConflict } from "@/lib/config-conflict";
 import { enableProviderPluginOps, providerPluginSwitchedOnBy } from "@/lib/provider-plugin-ops";
@@ -32,6 +33,7 @@ import { disarmLocalToolSearch, localToolSearchArmOps, localToolSearchDisarmNeed
 import { disarmLocalCompactionModel, isClawboxCompactionModel } from "@/lib/local-compaction-model";
 import { notifyProviderSetChanged } from "@/app/setup-api/ai-models/catalog/route";
 import { clawboxAiNonChatModelReason, isClawboxAiNonChatModelRef } from "@/lib/clawbox-ai-models";
+import { hasOwnerSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 const SAVED_PRIMARY_KEY = "local_only_saved_primary";
@@ -362,29 +364,14 @@ async function restoreSessionOverrides(
   return { complete, sessionsKept };
 }
 
-// Local-only mode is built entirely out of OpenClaw CLI calls: it flips
+// Everything above and below is OpenClaw's half: it flips
 // `agents.defaults.model.primary`, empties `fallbacks`, and repoints every
-// session (gateway `sessions.patchMany`, or the legacy sessions.json). Hermes
-// has none of those —
-// `hermes-local-ai.ts` can install and remove a local provider but has no
-// fallback chain to make exclusive, so there is nothing here to port.
-//
-// Ungated, every call reached `runOpenclawConfigSetBatch`, which throws
-// `OpenclawUnavailableError`, which the catch-all turned into a 500 whose body
-// SettingsApp painted verbatim into a red banner: "The OpenClaw CLI is not
-// available on this edition." That is the product telling a Hermes owner about
-// our internals, in an error colour, for a control we chose to show them.
-//
-// Refusing with `supported: false` lets the UI hide the card instead — and the
-// refusal is stated the same way `whatsapp/configure` states its own.
-const UNSUPPORTED = {
-  error: "Local-only mode is an OpenClaw feature; this edition does not have it.",
-  supported: false,
-} as const;
-
+// session. A box with no OpenClaw gateway has none of those; its half is
+// Hermes' managed config layer (src/lib/hermes-local-only.ts).
 export async function GET() {
   if (gatewayIsAbsent()) {
-    return NextResponse.json({ enabled: false, ...UNSUPPORTED });
+    const { hermesLocalOnlyOn } = await import("@/lib/hermes-local-only");
+    return NextResponse.json({ enabled: await hermesLocalOnlyOn() });
   }
   const enabled = !!(await get(MODE_KEY));
   return NextResponse.json({ enabled });
@@ -395,17 +382,65 @@ export async function GET() {
  * saving or removing the external engine each check the other's state, so
  * they must not overlap (src/lib/local-ai-transition-lock.ts).
  */
-export function POST(request: Request) {
+export async function POST(request: Request) {
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
+  }
+  // The proxy also admits the assistant's own token, and this switch is what keeps the assistant off the cloud.
+  if (!(await hasOwnerSession(request))) {
+    return NextResponse.json({ error: "Only the owner can switch Local-only mode.", code: "owner_only" }, { status: 403 });
   }
   return withLocalAiTransitionLock(() => postLocalOnly(request));
 }
 
-async function postLocalOnly(request: Request) {
-  if (gatewayIsAbsent()) {
-    return NextResponse.json(UNSUPPORTED, { status: 501 });
+function externalEngineRefusal() {
+  return NextResponse.json(
+    {
+      error: "Local-only mode keeps every conversation on this box, so it is not available while an external AI engine is the Local AI.",
+      code: "external_engine_selected",
+    },
+    { status: 409 },
+  );
+}
+
+/** The swap asked whether the mode is on before it started, so the mode does not go on beside one, or where systemd cannot say. */
+async function harnessSwapRefusal(): Promise<{ status: number; error: string; code: string } | null> {
+  const swap = await (await import("@/lib/harness-swap")).swapInProgress();
+  if (swap.unknown) {
+    return { status: 503, error: "Could not ask systemd whether the harness is being changed on this ClawBox. Try again in a moment.", code: "unit_unknown" };
   }
+  return swap.inProgress
+    ? { status: 409, error: "The harness is being changed on this ClawBox. Try again when that has finished.", code: "harness_swap_running" }
+    : null;
+}
+
+async function postHermesLocalOnly(enabled: boolean) {
+  const { HermesLocalOnlyError, hermesLocalOnlyOn, turnHermesLocalOnlyOff, turnHermesLocalOnlyOn } = await import("@/lib/hermes-local-only");
+  try {
+    if (enabled && (await externalEngineSelected())) return externalEngineRefusal();
+    // ON over a mode that is on has nothing to do; OFF always runs, so a
+    // switch-on that never finished can be left too.
+    if (enabled && (await hermesLocalOnlyOn())) return NextResponse.json({ enabled });
+    // OpenClaw would take over a layer it does not know.
+    const swap = enabled ? await harnessSwapRefusal() : null;
+    if (swap) throw new HermesLocalOnlyError(swap.status, swap.error, swap.code);
+    return NextResponse.json({ enabled, ...(await (enabled ? turnHermesLocalOnlyOn() : turnHermesLocalOnlyOff())) });
+  } catch (err) {
+    const refused = err instanceof HermesLocalOnlyError ? err : null;
+    if (!refused) console.error("[local-only] the Hermes switch failed:", err);
+    return NextResponse.json(
+      { error: refused?.message ?? "Failed to toggle local-only mode", ...(refused?.code ? { code: refused.code } : {}) },
+      { status: refused?.status ?? 500 },
+    );
+  }
+}
+
+/** The last switch is stored, but the gateway has not taken the restart that applies it. */
+const RESTART_OWED_KEY = "local_only_restart_owed";
+/** Which restart is the last one: an earlier one that comes back does not settle what a later press owes. */
+let lastRestart = 0;
+
+async function postLocalOnly(request: Request) {
   let body: { enabled?: boolean };
   try {
     body = await request.json();
@@ -417,26 +452,31 @@ async function postLocalOnly(request: Request) {
     return NextResponse.json({ error: "enabled (boolean) is required" }, { status: 400 });
   }
 
+  if (gatewayIsAbsent()) return postHermesLocalOnly(body.enabled);
+
   try {
     const currentMode = !!(await get(MODE_KEY));
-    if (currentMode === body.enabled) {
+    const saved = currentMode === body.enabled;
+    const restartOwed = !!(await get(RESTART_OWED_KEY));
+    if (saved && !restartOwed) {
       return NextResponse.json({ enabled: body.enabled });
     }
     const warnings: string[] = [];
-    // Where the model writes below left the running gateway (TASK-1535). They
-    // are `agents.defaults.model.*` and `plugins.entries.*`, which the core
-    // hot-applies, so the answer is normally "applied" and nothing restarts.
-    let settlement: ConfigWriteSettlement = "applied";
+    // Before anything is stored: from here on an earlier restart settles nothing.
+    const mine = ++lastRestart;
 
-    if (body.enabled) {
+    if (saved) {
+      // Stored by an earlier press whose restart was refused: only that is left to do.
+    } else if (body.enabled) {
       // Local-only promises that no conversation leaves this box; an external
       // engine is by definition somewhere else (TASK-2376).
-      if (await externalEngineSelected()) {
+      if (await externalEngineSelected()) return externalEngineRefusal();
+      const swap = await harnessSwapRefusal();
+      if (swap) return NextResponse.json({ error: swap.error, code: swap.code }, { status: swap.status });
+      // A box with both: this moves OpenClaw's model only (harness/select has the other direction).
+      if ((await getActiveHarness()) === "hermes") {
         return NextResponse.json(
-          {
-            error: "Local-only mode keeps every conversation on this box, so it is not available while an external AI engine is the Local AI.",
-            code: "external_engine_selected",
-          },
+          { error: "Hermes is the active harness, and this mode would not move its AI. Change the harness to OpenClaw first.", code: "hermes_active" },
           { status: 409 },
         );
       }
@@ -473,7 +513,7 @@ async function postLocalOnly(request: Request) {
         // (src/lib/local-tool-search.ts), in the batch that puts it there.
         ...(await localToolSearchArmOps(config, localModel)),
       ]);
-      settlement = await settleConfigWrite({ before: config, after: await readConfig(), baseline, label: "local-only" });
+      await settleConfigWrite({ before: config, after: await readConfig(), baseline, label: "local-only" });
       // Local-only means nothing of this box's conversations goes to a cloud
       // model — a summary included: ClawBox's cloud compaction model comes out
       // (src/lib/local-compaction-model.ts). An owner's own value stays theirs.
@@ -500,7 +540,9 @@ async function postLocalOnly(request: Request) {
         );
       }
 
-      await set(MODE_KEY, true);
+      // The lock with the mode, in one write (TASK-4000): the primary above is
+      // only the chat. Speech, pictures and the rest ask the lock.
+      await setMany({ [MODE_KEY]: true, [RESTART_OWED_KEY]: true, ...(await localOnlyLockEntries(true)) });
     } else {
       const savedPrimary = (await get(SAVED_PRIMARY_KEY)) as string | undefined;
       const savedFallbacks = (await get(SAVED_FALLBACKS_KEY)) as string[] | undefined;
@@ -589,7 +631,7 @@ async function postLocalOnly(request: Request) {
       // Before the sessions go back: a session is patched to a model the
       // running gateway has to know, and the restored primary's plugin may have
       // just been switched on in that batch.
-      settlement = await settleConfigWrite({ before: configBefore, after: await readConfig(), baseline, label: "local-only" });
+      await settleConfigWrite({ before: configBefore, after: await readConfig(), baseline, label: "local-only" });
       const restore = savedSessionOverrides
         ? await restoreSessionOverrides(savedSessionOverrides)
         : { complete: true, sessionsKept: 0 };
@@ -635,6 +677,8 @@ async function postLocalOnly(request: Request) {
         [SAVED_FALLBACKS_KEY]: undefined,
         [SAVED_SESSION_OVERRIDES_KEY]: undefined,
         [MODE_KEY]: undefined,
+        [RESTART_OWED_KEY]: true,
+        ...(await localOnlyLockEntries(false)),
       });
       if (restore.sessionsKept > 0) {
         warnings.push(
@@ -643,28 +687,37 @@ async function postLocalOnly(request: Request) {
       }
     }
 
-    // NO RESTART for a switch the gateway applied live — which is every one of
-    // them on a healthy box: this route used to restart clawbox-gateway after
-    // every toggle, 50 s of dead chat that ran past what the browser would wait
-    // for (TASK-1535). The restart is kept as the fallback for a gateway that
-    // could not confirm the change, and it is ANSWERED EARLY: the request
-    // returns once systemd has taken it, never after the gateway is back.
+    // ALWAYS a restart, even where the model writes applied live (TASK-1535):
+    // the voice, transcription and picture models the gateway itself uses for
+    // channels and tools follow the lock in gateway-pre-start.sh, which a
+    // restart runs (TASK-4000). Also over a gateway already restarting: that
+    // start may have read the store before the lock was in it. ANSWERED EARLY:
+    // the request returns once systemd has taken it, never after the gateway
+    // is back.
     //
     // `warning` is rendered by LocalAiPanel in its amber "the change landed"
     // notice, so each sentence has to be true of a change that landed. A
     // REFUSED restart keeps the old wording, minus the raw error text, which was
     // CLI internals in an owner-facing string.
-    if (settlement === "restart-required") {
-      try {
-        await restartGatewayAnsweringEarly();
-        warnings.push("Saved. The assistant is restarting to apply it and will be back in about a minute.");
-      } catch (err) {
-        warnings.push("Saved, but the gateway restart failed — local-only mode applies at the next restart.");
-        console.error("Failed to restart gateway after exclusive config change:", err);
-      }
-    } else if (settlement === "gateway-restarting") {
+    let back: Promise<unknown> = Promise.resolve();
+    try {
+      const taken = (await restartGatewayAnsweringEarly()).back;
+      // Owed until the gateway is back: it can still fail after systemd took it.
+      // Left behind it costs one more restart; it does not make this one a failed one.
+      back = taken
+        .then((up) => (up && mine === lastRestart ? set(RESTART_OWED_KEY, undefined) : undefined))
+        .catch((err: unknown) => console.error("[local-only] could not clear the owed restart:", err));
       warnings.push("Saved. The assistant is restarting to apply it and will be back in about a minute.");
+    } catch (err) {
+      warnings.push("Saved, but the gateway restart failed — local-only mode applies at the next restart.");
+      console.error("Failed to restart gateway after exclusive config change:", err);
     }
+    // Channel voice notes: that start only takes the cloud out. This puts the
+    // box's own engine in its place, or, after Off, the cloud row back.
+    void back
+      .then(() => import("@/lib/stt-channel"))
+      .then(({ reconcileChannelAudio }) => reconcileChannelAudio({ trigger: "local-only" }))
+      .catch((err: unknown) => console.warn("[local-only] could not align channel voice notes:", err instanceof Error ? err.message : err));
 
     return NextResponse.json({
       enabled: body.enabled,
@@ -676,7 +729,7 @@ async function postLocalOnly(request: Request) {
     // ConfigMutationConflictError mid-toggle reaches this catch — and the
     // catch-all below paints whatever it is given verbatim into the panel's
     // red banner, which is exactly how "The OpenClaw CLI is not available on
-    // this edition." once reached a Hermes owner (see UNSUPPORTED above). The
+    // this edition." once reached a Hermes owner. The
     // conflict's own wording is worse: it is an instruction to re-run a
     // command the owner has never typed, about a file they do not know exists.
     //

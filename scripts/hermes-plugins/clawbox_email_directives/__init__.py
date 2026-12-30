@@ -32,6 +32,8 @@ import logging
 from .approvals import pre_gateway_dispatch as approvals_pre_gateway_dispatch
 from .decision_commands import register_telegram_handlers as register_decision_telegram_handlers
 from .email_directives import strip_draft_directives, strip_email_directives
+from .exec_approvals import on_approval as exec_approvals_on_approval
+from .exec_approvals import set_profile as exec_approvals_set_profile
 from .update_commands import pre_gateway_dispatch as update_pre_gateway_dispatch
 from .update_commands import register_telegram_handlers
 
@@ -145,6 +147,15 @@ def register(ctx) -> None:
     # reason (decision_commands.py); without a handler a tap is dropped, never
     # passed to the model, and the decision is answered in the app.
     register_decision_telegram_handlers(ctx)
+    # Hermes' pending tool approvals, mirrored into ClawBox's Approvals view and
+    # answered there with Hermes' own resolve (exec_approvals.py). Observers: an
+    # approval is never changed by them, only reported.
+    try:
+        exec_approvals_set_profile(getattr(ctx, "profile_name", ""))
+    except Exception:  # noqa: BLE001 - the profile is only a label
+        pass
+    ctx.register_hook("pre_approval_request", exec_approvals_on_approval)
+    ctx.register_hook("post_approval_response", exec_approvals_on_approval)
 
 
 __all__ = ["pre_gateway_dispatch", "register", "transform_llm_output"]

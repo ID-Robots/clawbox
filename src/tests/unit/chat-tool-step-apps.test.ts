@@ -97,6 +97,8 @@ const TOOL_ROWS: [wire: string, label: string, brand: ToolBrand][] = [
   ["clawbox__prime_radiant_nightly_merge", "Prime Radiant Update", "prime-radiant"],
   ["clawbox__prime_radiant_connect_run", "Prime Radiant Run", "prime-radiant"],
   ["clawbox__prime_radiant_settings_update", "Prime Radiant Settings", "prime-radiant"],
+  ["clawbox__prime_radiant_window", "Prime Radiant Open", "prime-radiant"],
+  ["mcp__clawbox__prime_radiant_window_look", "Prime Radiant Status", "prime-radiant"],
   // ClawKeep
   ["clawbox__backup_status", "ClawKeep Status", "clawkeep"],
   ["clawbox__backup_list", "ClawKeep List", "clawkeep"],
@@ -114,6 +116,10 @@ const TOOL_ROWS: [wire: string, label: string, brand: ToolBrand][] = [
   ["clawbox__coding_team_status", "Coding Agent Status", "coding"],
   ["clawbox__coding_team_stop", "Coding Agent Stop", "coding"],
   ["mcp__clawbox__team_message", "Coding Agent Message", "coding"],
+  ["clawbox__coding_machine_list", "Coding Agent List", "coding"],
+  ["clawbox__coding_machine_add", "Coding Agent Create", "coding"],
+  ["mcp__clawbox__coding_machine_remove", "Coding Agent Remove", "coding"],
+  ["clawbox__coding_machine_test", "Coding Agent Check", "coding"],
   ["clawbox__anthropic_accounts", "Coding Agent", "coding"],
   // Agent Browser — ClawBox's own browser tools only
   ["clawbox__browser_open", "Agent Browser Open", "browser"],

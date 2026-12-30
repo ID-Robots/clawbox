@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { hair } from "@/tests/helpers/edge-gap";
 import {
   DESKTOP_GAP,
+  edgeGap,
   DESKTOP_LAYERS,
   MIN_WINDOW_HEIGHT,
   MIN_WINDOW_WIDTH,
@@ -97,19 +99,19 @@ describe("getSnapRect", () => {
   });
 
   it("fills the desktop for top, stopping above the shelf", () => {
-    expect(getSnapRect("top")).toEqual({ x: 0, y: 0, width: W, height: H - SHELF });
+    expect(getSnapRect("top")).toEqual(hair({ x: 0, y: 0, width: W, height: H - SHELF }, "top"));
   });
 
   it("splits halves and quarters without overlap or gap", () => {
     const left = getSnapRect("left")!;
     const right = getSnapRect("right")!;
     expect(left.x + left.width).toBe(right.x);
-    expect(right.x + right.width).toBe(W);
+    expect(right.x + right.width).toBe(W - edgeGap());
 
     const tl = getSnapRect("top-left")!;
     const bl = getSnapRect("bottom-left")!;
     expect(tl.y + tl.height).toBe(bl.y);
-    expect(bl.y + bl.height).toBe(H - SHELF);
+    expect(bl.y + bl.height).toBe(H - SHELF - edgeGap());
   });
 
   it("keeps a snapped surface clear of the reserved strip", () => {
@@ -244,19 +246,20 @@ describe("on the CSS-and-device pixel lattice", () => {
     expect(onLattice(left.width)).toBe(true);
     expect(left.x + left.width).toBe(right.x);
     // Never rounded short of the desktop's edge (1365 is not on the lattice).
-    expect(right.x + right.width).toBe(1365);
+    expect(right.x + right.width).toBe(1365 - edgeGap());
     const tl = getSnapRect("top-left")!;
     const bl = getSnapRect("bottom-left")!;
     expect(onLattice(tl.height)).toBe(true);
     expect(tl.y + tl.height).toBe(bl.y);
-    expect(bl.y + bl.height).toBe(767 - SHELF);
+    expect(bl.y + bl.height).toBe(767 - SHELF - edgeGap());
   });
 
   it("lays a maximized window's left and top on the lattice, reaching the desktop's far edges", () => {
     const m = maximizedRect(301);
     expect(onLattice(m.x) && onLattice(m.y), JSON.stringify(m)).toBe(true);
     expect(m.x + m.width).toBe(1365 - 301);
-    expect(m.y + m.height).toBe(767 - SHELF);
+    expect(m.x).toBe(edgeGap());
+    expect(m.y + m.height).toBe(767 - SHELF - edgeGap());
   });
 
   it("draws the docked chat on it, so a window beside it starts and ends at the chat's own edge (TASK-4007)", () => {
@@ -299,7 +302,7 @@ describe("on the CSS-and-device pixel lattice", () => {
     Object.defineProperty(window, "devicePixelRatio", { value: 1, configurable: true });
     Object.defineProperty(window, "innerWidth", { value: W, configurable: true });
     Object.defineProperty(window, "innerHeight", { value: H, configurable: true });
-    expect(getSnapRect("right")).toEqual({ x: W / 2, y: 0, width: W / 2, height: H - SHELF });
+    expect(getSnapRect("right")).toEqual(hair({ x: W / 2, y: 0, width: W / 2, height: H - SHELF }, "right"));
   });
 });
 
@@ -322,10 +325,10 @@ describe("under the kiosk bar", () => {
   });
 
   it("snaps below the bar, stopping above the shelf", () => {
-    expect(getSnapRect("top")).toEqual({ x: 0, y: BAR, width: W, height: H - SHELF - BAR });
-    expect(getSnapRect("left")).toEqual({ x: 0, y: BAR, width: W / 2, height: H - SHELF - BAR });
+    expect(getSnapRect("top")).toEqual(hair({ x: 0, y: BAR, width: W, height: H - SHELF - BAR }, "top"));
+    expect(getSnapRect("left")).toEqual(hair({ x: 0, y: BAR, width: W / 2, height: H - SHELF - BAR }, "left"));
     const half = (H - SHELF - BAR) / 2;
-    expect(getSnapRect("bottom-right")).toEqual({ x: W / 2, y: BAR + half, width: W / 2, height: half });
+    expect(getSnapRect("bottom-right")).toEqual(hair({ x: W / 2, y: BAR + half, width: W / 2, height: half }, "bottom-right"));
   });
 
   it("measures the top snap zone from the desktop's top, not the screen's", () => {
@@ -363,6 +366,7 @@ describe("DESKTOP_LAYERS", () => {
   it("keeps the ladder in one order: windows under the shelf, menus over everything but a modal", () => {
     const ladder = [
       DESKTOP_LAYERS.window,
+      DESKTOP_LAYERS.phoneChat,
       DESKTOP_LAYERS.shelf,
       DESKTOP_LAYERS.mascot,
       DESKTOP_LAYERS.chat,

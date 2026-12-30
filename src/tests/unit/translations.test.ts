@@ -94,8 +94,20 @@ describe("translations", () => {
       // Manually maintained: add new prefixes here when introducing new
       // translation namespaces (i.e. keys like "foo.bar" where "foo" is the prefix).
       const knownPrefixes = new Set([
+        // Agent roles in the App Store (TASK-3711).
+        "agentRoles",
+        // The voice call with the assistant: button, call views, ended card, its settings (TASK-3941).
+        "call",
         // The setup wizard's "Choose your assistant" step (TASK-1149).
         "assistant",
+        // Settings' own pages, words and search (TASK-3907): settings-translations.ts.
+        "set",
+        // The other apps' new sentences (TASK-3907), src/lib/app-translations/: ClawKeep, the App Store,
+        // Hermes Skills, Memory Shard and Prime Radiant.
+        "ck",
+        "st",
+        "sk",
+        "mem",
         "wifi",
         // Settings → System → Agent databases (OpenClaw database maintenance).
         "dbMaintenance",
@@ -163,6 +175,8 @@ describe("translations", () => {
         "primeRadiant",
         // Clawdle, the shared scratchpad canvas (TASK-2881).
         "clawdle",
+        // What the box says inside our Android app in place of an offer.
+        "inApp",
       ]);
 
       for (const key of Object.keys(translations.en)) {

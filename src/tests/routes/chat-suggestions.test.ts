@@ -308,7 +308,7 @@ describe("no call at all", () => {
       box.gate.mockResolvedValue({ allowed: true });
       box.history = answer({ __openclaw: { runId: `ok${i}` } });
       expect((await ask({ answerId: `ok${i}` })).body, written).toEqual({ suggestions: GOOD });
-      expect(box.model.mock.calls.at(-1)?.[1]).toMatchObject({ provider: "deepseek" });
+      expect(box.model.mock.calls.at(-1)?.[1]).toMatchObject({ provider: "deepseek", agentId: "main" });
       box.model.mockClear();
       box.gate.mockResolvedValue({ allowed: false });
       box.history = answer({ __openclaw: { runId: `no${i}` } });

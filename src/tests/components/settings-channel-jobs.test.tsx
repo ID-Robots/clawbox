@@ -12,7 +12,7 @@
 
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import SettingsApp, { type UISettings } from "@/components/SettingsApp";
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -141,7 +141,7 @@ describe("Settings → Channels while the box sets a channel up", () => {
     const telegram = within(list).getByTestId("settings-channel-telegram");
     await waitFor(() => expect(telegram).toHaveAttribute("data-state", "configuring"));
     expect(telegram).toHaveTextContent("Saving the Telegram bot and restarting the assistant…");
-    expect(within(list).getByTestId("settings-channel-job-spinner-telegram")).toHaveTextContent("progress_activity");
+    expect(within(list).getByTestId("settings-channel-job-spinner-telegram")).toHaveAttribute("data-tone", "busy");
     // Only that channel.
     expect(within(list).getByTestId("settings-channel-discord")).not.toHaveAttribute("data-state", "configuring");
   });
@@ -164,6 +164,29 @@ describe("Settings → Channels while the box sets a channel up", () => {
     box.job = channelJob("j-tg", { subject: "telegram", label: "Telegram", action: "configure", title: "Setting up Telegram", state: "succeeded", result: { success: true, status: "Telegram is set up." } });
     await waitFor(() => expect(box.statusReads.telegram ?? 0).toBeGreaterThan(readsBefore), { timeout: 6_000 });
     await waitFor(() => expect(screen.queryByTestId("settings-channel-job-telegram")).not.toBeInTheDocument());
+    expect(box.requests).toEqual([]);
+  });
+
+  it("tells two people of one name apart before the owner lets one of them in", async () => {
+    stubBox({ telegram: { configured: true, username: "placeholder_bot", receiving: true } });
+    const box = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => (String(input).startsWith("/setup-api/telegram/pairing?pending=1")
+      ? Response.json({ pending: [{ name: "Sam", id: "1001", code: "AAAA" }, { name: "Sam", id: "2002", code: "BBBB" }] }) : box(input, init))));
+    openSection("telegram");
+    fireEvent.click(await screen.findByRole("button", { name: "settings.pairingCheck" }));
+    expect(await screen.findByText(/1001/)).toBeInTheDocument();
+    expect(screen.getByText(/2002/)).toBeInTheDocument();
+  });
+
+  it("Enter in the Email password sends nothing while the box works on Email, as its button does not", async () => {
+    const box = stubBox({ job: channelJob("j-email", { subject: "email", label: "Email", action: "configure", title: "Setting up Email", state: "running", status: "Checking the mailbox…" }) });
+    openSection("email");
+    expect(await screen.findByTestId("settings-channel-job-email")).toBeInTheDocument();
+    fireEvent.change(document.querySelector("#settings-email-address")!, { target: { value: "sam@example.com" } });
+    const password = document.querySelector<HTMLInputElement>("#settings-email-password")!;
+    fireEvent.change(password, { target: { value: "placeholder-password" } });
+    fireEvent.keyDown(password, { key: "Enter" });
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
     expect(box.requests).toEqual([]);
   });
 

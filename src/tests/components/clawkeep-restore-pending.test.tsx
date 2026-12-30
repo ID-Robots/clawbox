@@ -59,7 +59,7 @@ function installFetch() {
 async function restore() {
   render(<I18nProvider><ClawKeepApp /></I18nProvider>);
   fireEvent.click(
-    await screen.findByRole("button", { name: /Restore from snapshot/i }, { timeout: 5000 }),
+    await screen.findByRole("button", { name: /Go back to a copy/i }, { timeout: 5000 }),
   );
   // The snapshot rows arrive after the modal's own fetch; the row's action and
   // the confirm dialog's are both labelled "Restore", so the dialog is scoped.
@@ -100,7 +100,7 @@ describe("ClawKeep's restore result card", () => {
     // The command that would make it worse is not on screen, and neither is
     // the sentence that says the restart could not be done.
     expect(screen.queryByText(/sudo systemctl restart/)).toBeNull();
-    expect(screen.queryByText(/Could not auto-restart/)).toBeNull();
+    expect(screen.queryByText(/did not start again by themselves/)).toBeNull();
   });
 
   it("still prints the manual restart when the restart was actually refused", async () => {
@@ -117,7 +117,7 @@ describe("ClawKeep's restore result card", () => {
     await restore();
 
     await waitFor(
-      () => expect(screen.getByText(/Could not auto-restart/)).toBeTruthy(),
+      () => expect(screen.getByText(/did not start again by themselves/)).toBeTruthy(),
       { timeout: 5000 },
     );
     expect(screen.getByText(/sudo systemctl restart clawbox-gateway.service/)).toBeTruthy();
@@ -142,7 +142,7 @@ describe("ClawKeep's restore result card", () => {
       { timeout: 5000 },
     );
     expect(screen.queryByTestId("clawkeep-restart-pending")).toBeNull();
-    expect(screen.queryByText(/Could not auto-restart/)).toBeNull();
+    expect(screen.queryByText(/did not start again by themselves/)).toBeNull();
   });
 
   it("survives a server that predates restartPending", async () => {
@@ -186,7 +186,7 @@ describe("ClawKeep's restore result card", () => {
 
     const block = await screen.findByTestId("clawkeep-restore-skipped-links", {}, { timeout: 5000 });
     await waitFor(
-      () => expect(block).toHaveTextContent("This snapshot does not include 2 symbolic link(s)"),
+      () => expect(block).toHaveTextContent("Shortcuts that are not in this copy, because they led outside the saved folders or to nothing: 2."),
       { timeout: 5000 },
     );
     expect(block).toHaveTextContent("~/.openclaw/workspace/docs/catalogue");
@@ -194,5 +194,23 @@ describe("ClawKeep's restore result card", () => {
     expect(block).toHaveTextContent("…and 1 more.");
     expect(block.textContent).not.toContain("⚠️");
     expect(screen.queryByText(/could not be restored/)).toBeNull();
+  });
+
+  it("shows that it goes back, and leaves the copies alone until it is done", async () => {
+    // Deleting the very copy the box is reading was two presses away.
+    const answered = vi.mocked(fetch).getMockImplementation()!;
+    vi.stubGlobal("fetch", vi.fn((input: unknown) => (String(input).includes("/setup-api/clawkeep/restore") ? new Promise(() => {}) : answered(input as string))));
+    const shown: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) { shown.push(this); };
+    try {
+      await restore();
+      const progress = await screen.findByTestId("clawkeep-progress");
+      // The page is long, and the press may have been on its last row.
+      expect(shown.some((el) => el.contains(progress))).toBe(true);
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    }
+    for (const more of screen.getAllByRole("button", { name: /^More for/ })) expect(more).toBeDisabled();
+    for (const copy of screen.getAllByTestId("clawkeep-copy")) for (const button of within(copy).getAllByRole("button")) expect(button).toBeDisabled();
   });
 });

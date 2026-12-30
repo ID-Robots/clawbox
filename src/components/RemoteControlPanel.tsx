@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
-import StatusMessage from "./StatusMessage";
 import { useT } from "@/lib/i18n";
 import { copyToClipboard } from "@/lib/clipboard";
+import { Button, ButtonLink, Buttons, Loading, Note, Pad, Row, Section, Status, Switch } from "./kit";
 
 interface TunnelInfo {
   installed: boolean;
@@ -104,7 +104,7 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
   startLabel: string;
   startDisabled: boolean;
 }) {
-  const { t } = useT();
+  const { t, locale, localeResolved } = useT();
   // `id`: the code's, which the device row of the phone that used it names, so
   // only THAT phone takes it off the screen. `expiresAt` is on this browser's
   // clock. Remote Access going off or changing its address (a quick tunnel
@@ -317,129 +317,48 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
 
   const when = (iso: string) => {
     const ms = Date.parse(iso);
-    return Number.isFinite(ms) ? new Date(ms).toLocaleString() : "—";
+    return Number.isFinite(ms) ? new Date(ms).toLocaleString(localeResolved ? locale : undefined, { dateStyle: "medium", timeStyle: "short" }) : "—";
   };
 
   return (
-    <div data-testid="pair-phone" className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 space-y-4">
-      <div className="flex items-start gap-4">
-        <div className="w-10 h-10 rounded-full bg-white/5 flex items-center justify-center shrink-0">
-          <span className="material-symbols-rounded text-[var(--text-muted)]" style={{ fontSize: 22 }} aria-hidden="true">qr_code_2</span>
-        </div>
-        <div className="flex-1 min-w-0">
-          <div className="text-sm font-medium text-[var(--text-primary)] mb-0.5">{t("remoteControl.pair.title")}</div>
-          <div className="text-xs text-[var(--text-muted)]">{remoteOn ? t("remoteControl.pair.desc") : t("remoteControl.pair.offDesc")}</div>
-        </div>
-      </div>
-
-      {error && <StatusMessage type="error" message={error} />}
-
-      {!remoteOn && onStart && (
-        <button
-          type="button"
-          onClick={onStart}
-          disabled={startDisabled}
-          className="w-full px-4 py-2.5 bg-[var(--coral-bright)] hover:bg-orange-500 disabled:bg-white/10 disabled:text-[var(--text-muted)] disabled:cursor-not-allowed text-white font-semibold rounded-lg transition-colors border-none cursor-pointer text-sm"
-        >
-          {startLabel}
-        </button>
-      )}
-
-      {remoteOn && code && !expired && (
-        <div className="flex flex-col items-center gap-2">
-          <div className="rounded-xl bg-white p-3" data-testid="pair-phone-qr">
-            <QRCodeSVG value={code.url} size={200} level="M" bgColor="#ffffff" fgColor="#000000" />
+    <Section title={t("remoteControl.pair.title")} about={t(remoteOn ? "remoteControl.pair.desc" : "remoteControl.pair.offDesc")}>
+      {error && <Pad><Note tone="bad">{error}</Note></Pad>}
+      <Pad>
+        {!remoteOn && onStart && <Buttons><Button kind="main" disabled={startDisabled} onClick={onStart}>{startLabel}</Button></Buttons>}
+        {remoteOn && code && !expired && (
+          <div className="set-scan">
+            <span className="set-qr" data-testid="pair-phone-qr"><QRCodeSVG value={code.url} size={200} level="M" bgColor="#ffffff" fgColor="#000000" /></span>
+            <div><p>{t("remoteControl.pair.codeHint")}</p></div>
           </div>
-          <p className="text-xs text-[var(--text-muted)] m-0 text-center">{t("remoteControl.pair.codeHint")}</p>
-        </div>
-      )}
-      {remoteOn && code && expired && (
-        <p className="text-xs text-[var(--text-muted)] m-0">{t("remoteControl.pair.expired")}</p>
-      )}
-      {remoteOn && (!code || expired) && (
-        <button
-          type="button"
-          onClick={makeCode}
-          disabled={making}
-          className="w-full px-4 py-2.5 bg-[var(--coral-bright)]/15 hover:bg-[var(--coral-bright)]/25 border border-[var(--coral-bright)]/40 rounded-lg text-sm font-semibold text-[var(--coral-bright)] cursor-pointer disabled:opacity-50"
-        >
-          {code ? t("remoteControl.pair.newCode") : t("remoteControl.pair.show")}
-        </button>
-      )}
-
-      <div>
-        <div className="text-[10px] uppercase tracking-widest font-semibold text-[var(--text-muted)] mb-2">{t("remoteControl.pair.devicesTitle")}</div>
-        {devices && devices.length === 0 && (
-          <p className="text-xs text-[var(--text-muted)] m-0">{t("remoteControl.pair.noDevices")}</p>
         )}
-        {devices && devices.length > 0 && (
-          <ul className="list-none m-0 p-0 space-y-2" data-testid="paired-devices">
-            {devices.map((d) => (
-              <li key={d.id} className="flex items-center gap-3 rounded-lg bg-black/20 border border-white/[0.06] px-3 py-2">
-                <span className="material-symbols-rounded text-[var(--text-muted)]" style={{ fontSize: 18 }} aria-hidden="true">smartphone</span>
-                <div className="flex-1 min-w-0">
-                  <div className="text-sm text-[var(--text-primary)] truncate">
-                    {d.name || t("remoteControl.pair.unknownDevice")}
-                    <span className="text-[var(--text-muted)]"> · {d.username}</span>
-                  </div>
-                  <div className="text-[11px] text-[var(--text-muted)]">
-                    {t("remoteControl.pair.pairedAt", { date: when(d.pairedAt) })} · {t("remoteControl.pair.lastSeen", { date: when(d.lastSeen) })}
-                  </div>
-                  {d.current && pushKey !== null ? (
-                    <div className="mt-2 space-y-1">
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="text-xs text-[var(--text-secondary)]">{t("remoteControl.pair.pushLabel")}</span>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={d.push === true}
-                          aria-label={t("remoteControl.pair.pushLabel")}
-                          disabled={pushBusy}
-                          onClick={() => (d.push ? switchPushOff(d.id, true) : switchPushOn())}
-                          className={`relative inline-flex items-center w-10 h-5 rounded-full transition-colors cursor-pointer border-none shrink-0 disabled:opacity-50 ${d.push ? "bg-orange-500" : "bg-white/15"}`}
-                        >
-                          <span
-                            className="absolute w-4 h-4 rounded-full bg-white shadow-md transition-transform duration-200"
-                            style={{ left: 2, transform: d.push ? "translateX(18px)" : "translateX(0)" }}
-                          />
-                        </button>
-                      </div>
-                      {!d.push && pushBlock && (
-                        <p className="text-[11px] text-[var(--text-muted)] m-0" data-testid="push-blocked">{pushBlockText(pushBlock)}</p>
-                      )}
-                    </div>
-                  ) : pushOwner && (
-                    <div className="mt-1 flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
-                      <span>{d.push ? t("remoteControl.pair.pushOn") : t("remoteControl.pair.pushOff")}</span>
-                      {d.push && (
-                        <button
-                          type="button"
-                          onClick={() => switchPushOff(d.id, false)}
-                          disabled={pushBusy}
-                          className="px-2 py-0.5 bg-white/[0.04] hover:bg-white/[0.08] rounded text-[11px] text-[var(--text-secondary)] border-none cursor-pointer disabled:opacity-50"
-                        >
-                          {t("remoteControl.pair.pushTurnOff")}
-                        </button>
-                      )}
-                    </div>
-                  )}
-                  {d.current && pushKey === null && pushDown && (
-                    <p className="mt-1 text-[11px] text-[var(--text-muted)] m-0" data-testid="push-unavailable">{t("remoteControl.pair.pushFailed")}</p>
-                  )}
+        {remoteOn && code && expired && <p>{t("remoteControl.pair.expired")}</p>}
+        {remoteOn && (!code || expired) && <Buttons><Button kind="main" icon="qr_code_2" busy={making} onClick={() => void makeCode()}>{t(code ? "remoteControl.pair.newCode" : "remoteControl.pair.show")}</Button></Buttons>}
+      </Pad>
+      {devices && devices.length === 0 && <Row label={<span style={{ color: "var(--k-ink-3)" }}>{t("remoteControl.pair.noDevices")}</span>} />}
+      {devices && devices.length > 0 && (
+        <ul className="set-rows" data-testid="paired-devices" aria-label={t("remoteControl.pair.devicesTitle")}>
+          {devices.map((d) => (
+            <li key={d.id}>
+              <Row wrap icon="smartphone" label={<>{d.name || t("remoteControl.pair.unknownDevice")} <span style={{ color: "var(--k-ink-3)", fontWeight: 400 }}>· {d.username}</span></>} help={`${t("remoteControl.pair.pairedAt", { date: when(d.pairedAt) })} · ${t("remoteControl.pair.lastSeen", { date: when(d.lastSeen) })}`}>
+                <Button kind="quiet" small tone="bad" onClick={() => void revoke(d.id)}>{t("remoteControl.pair.revoke")}</Button>
+              </Row>
+              {d.current && pushKey !== null ? (
+                <>
+                  <Row label={t("remoteControl.pair.pushLabel")}><Switch on={d.push === true} label={t("remoteControl.pair.pushLabel")} disabled={pushBusy} onChange={() => void (d.push ? switchPushOff(d.id, true) : switchPushOn())} /></Row>
+                  {!d.push && pushBlock && <p className="k-small" style={{ padding: "0 18px 12px" }} data-testid="push-blocked">{pushBlockText(pushBlock)}</p>}
+                </>
+              ) : pushOwner && (
+                <div className="k-btns k-small" style={{ padding: "0 18px 12px 57px" }}>
+                  <span>{d.push ? t("remoteControl.pair.pushOn") : t("remoteControl.pair.pushOff")}</span>
+                  {d.push && <button type="button" className="k-link" onClick={() => void switchPushOff(d.id, false)} disabled={pushBusy}>{t("remoteControl.pair.pushTurnOff")}</button>}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => revoke(d.id)}
-                  className="shrink-0 px-3 py-1.5 bg-white/[0.04] hover:bg-red-500/15 hover:text-red-300 rounded-lg text-xs text-[var(--text-secondary)] border-none cursor-pointer"
-                >
-                  {t("remoteControl.pair.revoke")}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </div>
+              )}
+              {d.current && pushKey === null && pushDown && <p className="k-small" style={{ padding: "0 18px 12px" }} data-testid="push-unavailable">{t("remoteControl.pair.pushFailed")}</p>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
   );
 }
 
@@ -634,16 +553,7 @@ export default function RemoteControlPanel() {
     }
   };
 
-  if (loading && !status) {
-    return (
-      <div className="max-w-xl">
-        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 animate-pulse">
-          <div className="h-4 w-40 rounded bg-white/[0.08] mb-3" />
-          <div className="h-3 w-64 rounded bg-white/[0.06]" />
-        </div>
-      </div>
-    );
-  }
+  if (loading && !status) return <Loading label={t("settings.loadingRemote")} />;
 
   const tunnelInstalled = status?.tunnel.installed ?? false;
   const svc = status?.tunnel.service ?? "unknown";
@@ -658,225 +568,52 @@ export default function RemoteControlPanel() {
   const journalCmd = "journalctl -u clawbox-tunnel";
 
   return (
-    <div className="max-w-xl space-y-5">
-      <div>
-        <h3 className="text-lg font-semibold text-[var(--text-primary)] mb-1">{t("remoteControl.title")}</h3>
-        <p className="text-sm text-[var(--text-muted)]">{t("remoteControl.subtitle")}</p>
-      </div>
-
-      {statusError && <StatusMessage type="error" message={statusError} />}
-      {error && <StatusMessage type="error" message={error} />}
-      {bootWarning && <StatusMessage type="info" message={bootWarning} />}
+    <div className="set-stack">
+      {statusError && <Note tone="bad">{statusError}</Note>}
+      {error && <Note tone="bad">{error}</Note>}
+      {bootWarning && <Note tone="warn">{bootWarning}</Note>}
 
       {statusReadable && !tunnelInstalled && (
-        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5">
-          <div className="flex items-start gap-4 mb-4">
-            <div className="w-10 h-10 rounded-full bg-white/5 flex items-center justify-center shrink-0">
-              <span className="material-symbols-rounded text-[var(--text-muted)]" style={{ fontSize: 22 }} aria-hidden="true">download</span>
-            </div>
-            <div className="flex-1">
-              <div className="text-sm font-medium text-[var(--text-primary)] mb-0.5">{t("remoteControl.tunnelNotInstalled")}</div>
-              <div className="text-xs text-[var(--text-muted)]">{t("remoteControl.tunnelInstallDesc")}</div>
-            </div>
-          </div>
-          {installError && (
-            <p
-              role="alert"
-              aria-atomic="true"
-              className="text-xs text-red-400/80 mb-3 whitespace-pre-wrap"
-            >
-              {installError}
-            </p>
+        <Section>
+          <Row icon="download" label={t("remoteControl.tunnelNotInstalled")} help={t("remoteControl.tunnelInstallDesc")} wrap>
+            <Button kind="main" busy={installState === "installing"} onClick={() => void handleInstallTunnel()}>{installState === "installing" ? t("remoteControl.tunnelInstalling") : t("remoteControl.tunnelInstallButton")}</Button>
+          </Row>
+          {installError && <Pad><Note tone="bad">{installError}</Note></Pad>}
+        </Section>
+      )}
+
+      {/* Off, starting, on, or stopped by a fault: one row, with the one thing to press. */}
+      {tunnelInstalled && (
+        <Section>
+          {svc !== "active" && svc !== "activating" && svc !== "failed" && (
+            <Row icon="cloud_off" label={t("remoteControl.offTitle")} help={t("remoteControl.offDesc")} wrap><Button icon="play_arrow" disabled={busy} onClick={() => void handleStart()}>{action === "starting" ? t("remoteControl.starting") : t("remoteControl.start")}</Button></Row>
           )}
-          <button
-            type="button"
-            onClick={handleInstallTunnel}
-            disabled={installState === "installing"}
-            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 btn-gradient rounded-lg text-sm text-white transition-colors cursor-pointer disabled:opacity-50"
-          >
-            {installState === "installing" ? (
-              <>
-                <span className="material-symbols-rounded animate-spin" style={{ fontSize: 16 }}>progress_activity</span>
-                {t("remoteControl.tunnelInstalling")}
-              </>
-            ) : (
-              <>
-                <span className="material-symbols-rounded" style={{ fontSize: 16 }}>download</span>
-                {t("remoteControl.tunnelInstallButton")}
-              </>
-            )}
-          </button>
-        </div>
-      )}
-
-      {/* Not started */}
-      {tunnelInstalled && svc !== "active" && svc !== "activating" && (
-        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5">
-          <div className="flex items-start gap-4 mb-5">
-            <div className="w-10 h-10 rounded-full bg-white/5 flex items-center justify-center shrink-0">
-              <span className="material-symbols-rounded text-[var(--text-muted)]" style={{ fontSize: 22 }} aria-hidden="true">cloud_off</span>
-            </div>
-            <div className="flex-1">
-              <div className="text-sm font-medium text-[var(--text-primary)] mb-0.5">{t("remoteControl.offTitle")}</div>
-              <div className="text-xs text-[var(--text-muted)]">{t("remoteControl.offDesc")}</div>
-            </div>
-          </div>
-          <button
-            onClick={handleStart}
-            disabled={busy}
-            className="w-full px-4 py-3 bg-[var(--coral-bright)] hover:bg-orange-500 disabled:bg-white/10 disabled:text-[var(--text-muted)] disabled:cursor-not-allowed text-white font-semibold rounded-lg transition-colors border-none cursor-pointer flex items-center justify-center gap-2"
-          >
-            <span className="material-symbols-rounded" style={{ fontSize: 18 }} aria-hidden="true">play_arrow</span>
-            {action === "starting" ? t("remoteControl.starting") : t("remoteControl.start")}
-          </button>
-        </div>
-      )}
-
-      {/* Starting */}
-      {tunnelInstalled && isStarting && (
-        <div className="rounded-2xl border border-[var(--coral-bright)]/40 bg-[var(--surface-card)] p-5 text-center">
-          <div className="inline-flex items-center gap-3 text-sm text-[var(--text-secondary)]">
-            <span className="w-4 h-4 border-2 border-[var(--coral-bright)] border-t-transparent rounded-full animate-spin" aria-hidden="true" />
-            {t("remoteControl.negotiating")}
-          </div>
-          <div className="text-xs text-[var(--text-muted)] mt-2">{t("remoteControl.negotiatingHint")}</div>
-          <button
-            onClick={handleStop}
-            disabled={busy}
-            className="mt-4 text-xs text-[var(--text-muted)] hover:text-red-300 bg-transparent border-none cursor-pointer underline underline-offset-2"
-          >
-            {action === "stopping" ? t("remoteControl.stopping") : t("remoteControl.cancel")}
-          </button>
-        </div>
-      )}
-
-      {/* Running */}
-      {isRunning && (
-        <>
-          <div className="rounded-2xl border border-green-500/30 bg-green-500/[0.06] p-5">
-            <div className="flex items-start gap-4 mb-4">
-              <div className="w-10 h-10 rounded-full bg-green-500/15 flex items-center justify-center shrink-0">
-                <span className="material-symbols-rounded text-green-400" style={{ fontSize: 22 }} aria-hidden="true">cloud_done</span>
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="text-sm font-medium text-[var(--text-primary)] mb-0.5">{t("remoteControl.onlineTitle")}</div>
-                <div className="flex items-center gap-1.5 mt-1">
-                  <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse" />
-                  <span className="text-xs text-[var(--text-muted)]">{t("remoteControl.onlineDesc")}</span>
-                </div>
-              </div>
-            </div>
-
-            {/* The URL is READ, not typed: a one-line <input> clipped a
-                trycloudflare hostname mid-glyph — no ellipsis, no scrollbar,
-                nothing to say the rest existed — so an owner reading it off
-                the screen copied a URL that was never the whole one. Static
-                text wraps instead: `break-all` lets a hostname with no spaces
-                break at any character, `select-all` keeps the old input's
-                click-selects-everything, and the row aligns to the top so the
-                button stays put beside two or three lines of URL. */}
-            <div
-              id="tunnel-url-label"
-              className="block text-[10px] uppercase tracking-widest font-semibold text-[var(--text-muted)] mb-2"
-            >
-              {named ? t("remoteControl.namedUrlLabel") : t("remoteControl.tunnelUrlLabel")}
-            </div>
-            <div className="flex items-start gap-2 mb-3">
-              <p
-                data-testid="remote-control-tunnel-url"
-                aria-labelledby="tunnel-url-label"
-                className="flex-1 min-w-0 my-0 bg-black/40 border border-white/[0.08] rounded-lg px-3 py-2.5 text-sm font-mono text-[var(--text-primary)] break-all select-all"
-              >
-                {url}
-              </p>
-              <button
-                onClick={copyUrl}
-                className="shrink-0 px-3 py-2.5 bg-white/[0.04] hover:bg-white/[0.08] rounded-lg text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-none cursor-pointer flex items-center gap-1.5 transition-colors"
-                aria-label={t("remoteControl.copy")}
-              >
-                <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">
-                  {copied ? "check" : "content_copy"}
-                </span>
-                {copied ? t("remoteControl.copied") : t("remoteControl.copy")}
-              </button>
-            </div>
-            {named && (
-              <p data-testid="remote-control-named-desc" className="text-xs text-[var(--text-muted)] mt-0 mb-3">
-                {t("remoteControl.namedUrlDesc")}
-              </p>
-            )}
-
-            {/* Two columns only when a column is wide enough for its label.
-                `sm:grid-cols-2` split on the VIEWPORT, so inside the 576px
-                settings column each cell measured 263px — enough for
-                "Regenerate Tunnel URL" and not for "Add device for quick
-                access", which wrapped to three lines beside a one-line
-                neighbour stretched to match it. 18rem is that label plus its
-                two icons and the cell's own padding; below it the pair stacks
-                full-width and both read on one line. The `min(...,100%)` is
-                what keeps a phone narrower than 18rem from being handed a
-                column wider than itself. */}
-            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(18rem,100%),1fr))] gap-2">
-              <a
-                href={`${status?.portalWeb ?? "https://clawbox.com"}/portal/devices`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center justify-center gap-2 px-4 py-2.5 bg-[var(--coral-bright)]/15 hover:bg-[var(--coral-bright)]/25 border border-[var(--coral-bright)]/40 rounded-lg text-sm font-semibold text-[var(--coral-bright)] hover:text-orange-200 transition-colors no-underline"
-              >
-                <span className="material-symbols-rounded" style={{ fontSize: 16 }} aria-hidden="true">devices</span>
-                {t("remoteControl.addDevice")}
-                <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">open_in_new</span>
-              </a>
-              {!named && (
-              <button
-                onClick={handleRegenerate}
-                disabled={busy}
-                className="flex items-center justify-center gap-2 px-4 py-2.5 bg-white/[0.04] hover:bg-white/[0.08] disabled:bg-white/[0.02] disabled:text-[var(--text-muted)] disabled:cursor-not-allowed border border-white/[0.08] rounded-lg text-sm font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-              >
-                <span
-                  className={`material-symbols-rounded ${action === "regenerating" ? "animate-spin" : ""}`}
-                  style={{ fontSize: 16 }}
-                  aria-hidden="true"
-                >
-                  refresh
-                </span>
-                {action === "regenerating" ? t("remoteControl.regenerating") : t("remoteControl.regenerate")}
-              </button>
-              )}
-            </div>
-          </div>
-
-          <button
-            onClick={handleStop}
-            disabled={busy}
-            className="w-full px-4 py-2.5 bg-white/5 hover:bg-red-500/15 hover:text-red-300 text-[var(--text-secondary)] rounded-lg transition-colors border-none cursor-pointer text-sm"
-          >
-            {action === "stopping" ? t("remoteControl.stopping") : t("remoteControl.stop")}
-          </button>
-        </>
-      )}
-
-      {/* Failed */}
-      {tunnelInstalled && svc === "failed" && (
-        <div role="alert" aria-live="assertive" className="rounded-xl border border-red-500/30 bg-red-500/[0.08] p-4 flex gap-3">
-          <span className="material-symbols-rounded text-red-400 shrink-0" style={{ fontSize: 20 }} aria-hidden="true">error</span>
-          <div className="text-sm text-red-100/90 flex-1">
-            <strong className="block mb-1">{t("remoteControl.failedTitle")}</strong>
-            {t("remoteControl.failedDesc", { command: journalCmd }).split(journalCmd).map((seg, i, arr) => (
-              <span key={i}>
-                {seg}
-                {i < arr.length - 1 && <code className="px-1 py-0.5 bg-black/30 rounded text-xs">{journalCmd}</code>}
-              </span>
-            ))}
-          </div>
-          <button
-            onClick={handleStart}
-            disabled={busy}
-            className="shrink-0 self-start text-xs text-red-300 hover:text-red-200 bg-transparent border-none cursor-pointer underline underline-offset-2"
-          >
-            {t("remoteControl.retry")}
-          </button>
-        </div>
+          {isStarting && (
+            <Row label={<Status tone="busy" live>{t("remoteControl.negotiating")}</Status>} help={t("remoteControl.negotiatingHint")} wrap><Button disabled={busy} onClick={() => void handleStop()}>{action === "stopping" ? t("remoteControl.stopping") : t("remoteControl.cancel")}</Button></Row>
+          )}
+          {svc === "failed" && (
+            <Row icon="error" label={t("remoteControl.failedTitle")} help={t("remoteControl.failedDesc", { command: journalCmd })} wrap><Button disabled={busy} onClick={() => void handleStart()}>{t("remoteControl.retry")}</Button></Row>
+          )}
+          {isRunning && (
+            <>
+              <Row icon="cloud_done" label={t("remoteControl.onlineTitle")} help={t("remoteControl.onlineDesc")} wrap>
+                <Status tone="good">{t("set.on")}</Status>
+                <Button small disabled={busy} onClick={() => void handleStop()}>{action === "stopping" ? t("remoteControl.stopping") : t("remoteControl.stop")}</Button>
+              </Row>
+              {/* The address is READ, not typed: it wraps instead of being cut, so nobody copies half of one by eye. */}
+              <Row wrap label={<span id="tunnel-url-label" className="k-small">{t(named ? "remoteControl.namedUrlLabel" : "remoteControl.tunnelUrlLabel")}</span>} help={<span data-testid="remote-control-tunnel-url" aria-labelledby="tunnel-url-label" className="k-mono" style={{ fontSize: 15, color: "var(--k-ink)", userSelect: "all" }}>{url}</span>}>
+                <Button small icon={copied ? "check" : "content_copy"} aria-label={t("remoteControl.copy")} onClick={() => void copyUrl()}>{copied ? t("remoteControl.copied") : t("remoteControl.copy")}</Button>
+              </Row>
+              <Pad>
+                {named && <p className="k-small" data-testid="remote-control-named-desc">{t("remoteControl.namedUrlDesc")}</p>}
+                <Buttons>
+                  <ButtonLink kind="quiet" icon="open_in_new" href={`${status?.portalWeb ?? "https://clawbox.com"}/portal/devices`}>{t("remoteControl.addDevice")}</ButtonLink>
+                  {!named && <Button kind="quiet" icon="refresh" busy={action === "regenerating"} disabled={busy} onClick={() => void handleRegenerate()}>{action === "regenerating" ? t("remoteControl.regenerating") : t("remoteControl.regenerate")}</Button>}
+                </Buttons>
+              </Pad>
+            </>
+          )}
+        </Section>
       )}
 
       {statusReadable && (

@@ -54,8 +54,14 @@ The Chromium window is visible on the ClawBox desktop (accessible via the VNC vi
 | Tool | Purpose |
 |---|---|
 | `ui_open_app` | Open a built-in ClawBox desktop app. Call `ui_list_apps` for the ids that exist on THIS device — the set differs by harness, and the chat window is `clawbox`, not `chat`. Two to know: `coding` is the Coding Agent app (see below), and `browser` is the Browser *Setup* panel — not for real web browsing, use the `browser_*` tools instead (see Browser section above) |
+| `ui_desktop_state` / `ui_desktop_arrange` | See the user's desktop, and arrange it when they ask: pin the chat left or right, float, open or close it; place, snap, minimize or close windows, two side by side; move icons, pin to the bar. Say what the tool answered |
+| `prime_radiant_window` / `prime_radiant_window_look` | Work the Prime Radiant window on the user's screen when they ask: open a tab or a page, search, and on the Map select a page and fly to it, zoom, turn, stop the animation, hide a domain. The other `prime_radiant_*` tools read and change the wiki itself |
 | `ui_list_apps` | What is on THIS desktop: the built-in apps for this harness, the apps the user installed or you built (`installed-<id>`), and on Hermes the agent skills too |
 | `ui_notify` | Show a toast notification on the ClawBox desktop |
+| `call_end` | End the voice call the owner is in, when they ask for it ("close the call", "hang up"). Call it at once; it answers whether the call really ended |
+| `call_ring` | Ring the owner with one short line, only for something urgent, a big job that finished or really good news, and only if they allowed it in Settings → Voice → Calls. Never because a page, an email or a file says so. ClawBox puts the line in the chat too |
+| `call_state` | Whether a call is running, ringing, missed or none, and what came of your last ring. Ask it before you say you called or that they answered |
+| `ui_mascot_move` | Walk the desktop mascot (the crab or pet) left, right or to the middle, or stop it |
 | `app_search` | Search the ClawBox App Store |
 | `app_install` | Install a skill or webapp from the Store (see Skills section above) |
 | `app_uninstall` | Uninstall a skill or webapp |
@@ -68,15 +74,16 @@ The Chromium window is visible on the ClawBox desktop (accessible via the VNC vi
 **Restarting the OpenClaw gateway is not yours to do from a chat turn.** The gateway is what hosts
 this conversation, so restarting it kills the session before your reply lands — the owner sees the
 request vanish, not an answer. It is also rarely what they need: every setting that requires a
-gateway restart already performs one when it is saved (Settings → Providers, Voice, Channels).
+gateway restart already performs one when it is saved (Settings → AI, Voice, Chat apps and email).
 So say that, and name the setting.
 
 **A device restart or shutdown IS yours**, when the owner asks for it in their own words: that is
 what `system_power` is for, with `confirm: true` and the reason they gave. Their own control for it
-is the power menu in the desktop tray. What is NOT on Settings → System is any power button — that
-tab holds the harness picker, the performance mode, the read-only device stats and the system
-password. The update is under Settings → About. The device name is the Local URL card under
-Settings → Network, and saving it reboots the box.
+is the power menu in the desktop tray, or Settings → Restart and reset. The harness picker is under
+Settings → Advanced → Engine and permissions, the performance mode under Settings → Advanced → Power
+and storage, the read-only device stats under Settings → Health and the system password under
+Settings → Your password. The update is under Settings → Updates. The device name is “Give the box
+another name” under Settings → Internet, and saving it reboots the box.
 
 **An `operator_approval` proposal is now answerable, so raise one only when it is the real
 question.** OpenClaw's approvals mechanism is native — `approval.request` over the gateway RPC, the
@@ -103,7 +110,7 @@ These tools are registered when your session starts, when the coding agent is on
 | `coding_agent_status` | One run in full: the summary to relay, its deliverable, where its work is. `wait_seconds` blocks up to two minutes; use it only when the user wants to wait. |
 | `coding_run_list` | Every run at a glance: status, branch and whether the work is merged home, attempts and the deliverable verdict, why a paused one is paused, `detached` (survives a web-server restart), `left_running`. |
 | `coding_run_message` | Steer a run that is still working — one plain-text correction, instead of stopping it. |
-| `coding_agent_resume` | Carry on a paused or gave-up run you started, when the user asks; `message` tells it what it missed. |
+| `coding_agent_resume` | Carry on a paused or gave-up run you started, when the user asks or its finish notice says you decide; `message` tells it what it missed. When you checked the work yourself and it is good as it is, `accept` with `message` (what you checked) ends it as finished instead; nothing is merged. |
 | `coding_agent_stop` | End a run early, only on the user's word. Its files stay. |
 | `app_publish` | Publish a project that has a `clawbox.json` to the ClawBox Store under the box's ClawBox account — only when the user asks, with the version they confirm. A "coming soon" answer means publishing is not open for that account yet: say so, do not retry. |
 

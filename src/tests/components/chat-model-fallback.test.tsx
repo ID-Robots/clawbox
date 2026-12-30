@@ -281,7 +281,7 @@ describe.each([
     window.addEventListener(OPEN_SETTINGS_SECTION_EVENT, onOpen);
     fireEvent.click(screen.getByTestId("chat-notice-providers"));
     window.removeEventListener(OPEN_SETTINGS_SECTION_EVENT, onOpen);
-    expect(screen.getByTestId("chat-notice-providers").textContent).toBe("Settings → Providers");
+    expect(screen.getByTestId("chat-notice-providers").textContent).toBe("Settings → AI");
     expect(opened).toEqual(["ai"]);
 
     // The one-click switch sends the picker's own request for the other provider.

@@ -18,6 +18,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen } from "@/tests/helpers/test-utils";
 import { translations } from "@/lib/translations";
+import { openFolds } from "@/tests/helpers/open-folds";
 import CodingAgentSettingsPanel from "@/components/CodingAgentSettingsPanel";
 
 const t = (key: string, params?: Record<string, string | number>) => {
@@ -58,8 +59,10 @@ function stubFetch(next: () => Record<string, unknown>) {
   return gitCalls;
 }
 
-/** Let the mount's two fetches settle before anything is counted. */
+/** Let the mount's two fetches settle before anything is counted, and open the folds the card is under. */
 async function settle() {
+  await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+  await openFolds();
   await act(async () => { await vi.advanceTimersByTimeAsync(50); });
 }
 

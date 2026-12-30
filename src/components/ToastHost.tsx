@@ -2,9 +2,12 @@
 
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
+import { formatAge } from "@/lib/system-age";
 import { notifyActionLabel, parseNotifyAction, type NotifyAction } from "@/lib/notify-action";
 import { dispatchOpenSettingsSection } from "@/lib/ui-events";
 import { NOTICE_AUTO_HIDE_MS } from "@/lib/use-auto-hide";
+import DeskGlyph from "@/components/DeskGlyph";
+import { setVisibleInterval } from "@/lib/visible-interval";
 
 /**
  * The desktop's toast surface.
@@ -35,6 +38,14 @@ import { NOTICE_AUTO_HIDE_MS } from "@/lib/use-auto-hide";
  * this list; it used to stand on its own in the bottom-right corner, over the
  * docked chat's composer and, on a phone, over the full-screen chat's input.
  * A toast arriving raises the column (`onArrive`), like any new bubble.
+ *
+ * The owner's desktop also asks the box for the cloud budget notice that
+ * nobody has shown yet (`budgetNotice`, TASK-3655): the ring's entry would be
+ * gone after a minute, so that notice is kept on the box instead, shown here
+ * as an ordinary toast the next time a desktop is open and visible, and
+ * acknowledged once shown. The assistant's yearly birthday notice
+ * (`birthdayNotice`, TASK-3940) waits on the box the same way, but is claimed
+ * BEFORE it is shown: it comes once, however many desktops are open.
  */
 
 export const TOAST_EVENT = "clawbox:toast";
@@ -51,12 +62,37 @@ const TOAST_MS = 8_000;
 const ACTIONABLE_TOAST_MS = NOTICE_AUTO_HIDE_MS;
 const MAX_TOASTS = 4;
 const MAX_CHARS = 280;
+const BUDGET_NOTICE_URL = "/setup-api/coding-agent/machines/budget/notice";
+/** How often a visible desktop asks for the pending cloud budget notice, on top of asking when it opens. */
+const BUDGET_NOTICE_POLL_MS = 60_000;
+const BUDGET_NOTICE_TIMEOUT_MS = 15_000;
+const SYSTEM_AGE_URL = "/setup-api/system/age";
+/** How often a visible desktop asks whether it is the birthday: often enough to come soon after midnight. */
+const BIRTHDAY_POLL_MS = 5 * 60_000;
+/** When a raised notice is looked for on the screen: drawn, and its slide-in over. */
+const BUDGET_NOTICE_DRAWN_MS = 500;
 
 interface Toast {
   id: number;
   message: string;
   /** Where clicking the body goes, or null for a notice that only says something. */
   action: NotifyAction | null;
+  /** The box's cloud budget notice: acknowledged once this very toast was seen. */
+  budget: boolean;
+}
+
+/** Whether a toast raised now would be seen: not in a hidden tab, or under an app or video in fullscreen. */
+function toastsInSight(): boolean {
+  const full = document.fullscreenElement;
+  return document.visibilityState !== "hidden" && (!full || full === document.documentElement);
+}
+
+/** Whether all of `el` is on the screen: not past its edge, and with nothing over it (looked for at nine points, inside its rounded corners). */
+function onScreen(el: Element | null | undefined): boolean {
+  if (!el) return false;
+  const box = el.getBoundingClientRect();
+  return [box.top + 2, box.top + box.height / 2, box.bottom - 2].every((y) =>
+    [box.left + 16, box.left + box.width / 2, box.right - 16].every((x) => el.contains(document.elementFromPoint(x, y))));
 }
 
 /** Take the owner where the notice points. */
@@ -78,14 +114,32 @@ function openNotifyAction(action: NotifyAction): void {
   }
 }
 
-function ToastHost({ onArrive }: { onArrive?: () => void }) {
-  const { t } = useT();
+function ToastHost({ onArrive, budgetNotice = false, birthdayNotice = false }: { onArrive?: () => void; budgetNotice?: boolean; birthdayNotice?: boolean }) {
+  const { t, locale, localeResolved, tableLocale } = useT();
+  // Not before the desktop has its language: the one notice of the year would be in English.
+  const askBirthday = birthdayNotice && localeResolved && tableLocale === locale;
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const listRef = useRef<HTMLDivElement>(null);
   // Read at the event rather than subscribed with: the listener stays put.
   const onArriveRef = useRef(onArrive);
   useLayoutEffect(() => {
     onArriveRef.current = onArrive;
   }, [onArrive]);
+  // Read once the box has given the notice out: the gate may have closed since (What's new).
+  const askBirthdayRef = useRef(askBirthday);
+  useLayoutEffect(() => {
+    askBirthdayRef.current = askBirthday;
+  }, [askBirthday]);
+  // Not the effect below's own cleanup: that also runs when the gate closes, and a notice already taken outlives it.
+  const unmounted = useRef(false);
+  useEffect(() => {
+    unmounted.current = false;
+    return () => { unmounted.current = true; };
+  }, []);
+  const birthdayText = useRef<(name: string, years: number) => string>(() => "");
+  useLayoutEffect(() => {
+    birthdayText.current = (name, years) => t("desktop.toast.birthday", { name, age: formatAge({ years, months: 0, days: 0 }, locale) });
+  }, [t, locale]);
   const dismiss = useCallback((id: number) => {
     setToasts((prev) => prev.filter((toast) => toast.id !== id));
   }, []);
@@ -94,13 +148,13 @@ function ToastHost({ onArrive }: { onArrive?: () => void }) {
     let seq = 0;
     const timers = new Set<ReturnType<typeof setTimeout>>();
     const handler = (event: Event) => {
-      const detail = (event as CustomEvent<{ message?: unknown; action?: unknown }>).detail;
+      const detail = (event as CustomEvent<{ message?: unknown; action?: unknown; budget?: unknown }>).detail;
       const message = typeof detail?.message === "string" ? detail.message.trim() : "";
       if (!message) return;
       const action = parseNotifyAction(detail?.action);
       seq += 1;
       const id = seq;
-      setToasts((prev) => [...prev.slice(-(MAX_TOASTS - 1)), { id, message: message.slice(0, MAX_CHARS), action }]);
+      setToasts((prev) => [...prev.slice(-(MAX_TOASTS - 1)), { id, message: message.slice(0, MAX_CHARS), action, budget: detail?.budget === true }]);
       const timer = setTimeout(() => {
         timers.delete(timer);
         setToasts((prev) => prev.filter((toast) => toast.id !== id));
@@ -115,17 +169,95 @@ function ToastHost({ onArrive }: { onArrive?: () => void }) {
     };
   }, []);
 
+  useEffect(() => {
+    if (!budgetNotice) return;
+    let stopped = false;
+    let asking = false;
+    const ask = async () => {
+      if (asking) return;
+      asking = true;
+      try {
+        // A request that never settles must not stop the next ask for good.
+        const res = await fetch(BUDGET_NOTICE_URL, { cache: "no-store", signal: AbortSignal.timeout(BUDGET_NOTICE_TIMEOUT_MS) });
+        if (!res.ok) return;
+        const notice = (await res.json())?.notice;
+        if (!notice || typeof notice.message !== "string" || typeof notice.month !== "string" || typeof notice.level !== "string" || typeof notice.capEur !== "number") return;
+        // The page may have gone away, or been hidden or covered, while the box
+        // answered: the notice stays pending and a later tick shows it.
+        if (stopped || !toastsInSight()) return;
+        window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: { message: notice.message, budget: true } }));
+        // Drawn below the cards that fill the column, under a dialog, or pushed out
+        // by later toasts, it was not seen: it stays pending and a later tick
+        // shows it again.
+        await new Promise((resolve) => setTimeout(resolve, BUDGET_NOTICE_DRAWN_MS));
+        if (stopped || !toastsInSight() || !onScreen(Array.from(listRef.current?.querySelectorAll("[data-budget-notice]") ?? []).at(-1))) return;
+        // Shown: only now may the box count it so. A refused or lost
+        // acknowledgement leaves it pending, and it is shown again.
+        await fetch(BUDGET_NOTICE_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ month: notice.month, level: notice.level, capEur: notice.capEur }),
+          signal: AbortSignal.timeout(BUDGET_NOTICE_TIMEOUT_MS),
+        });
+      } catch {
+        // The next tick asks again.
+      } finally {
+        asking = false;
+      }
+    };
+    // Not into a hidden tab: nobody would see it, and it would be counted as shown.
+    if (document.visibilityState !== "hidden") void ask();
+    const stop = setVisibleInterval(() => { void ask(); }, BUDGET_NOTICE_POLL_MS);
+    return () => {
+      stopped = true;
+      stop();
+    };
+  }, [budgetNotice]);
+
+  useEffect(() => {
+    if (!askBirthday) return;
+    let stopped = false;
+    let asking = false;
+    const ask = async () => {
+      if (asking) return;
+      asking = true;
+      try {
+        const res = await fetch(SYSTEM_AGE_URL, { cache: "no-store", signal: AbortSignal.timeout(BUDGET_NOTICE_TIMEOUT_MS) });
+        // Claimed only where it would be seen now; until then it stays due.
+        if (!res.ok || (await res.json())?.age?.birthday !== true || stopped || !toastsInSight()) return;
+        // No timeout: once the box has given the notice out, a late answer is still the one to show.
+        const claim = await fetch(SYSTEM_AGE_URL, { method: "POST" });
+        const notice = claim.ok ? (await claim.json())?.notice : null;
+        if (typeof notice?.name !== "string" || typeof notice.years !== "number") return;
+        // Hidden, covered or held back while the box answered: it is taken, so it is kept here until it can be seen.
+        while (!unmounted.current && (!askBirthdayRef.current || !toastsInSight())) await new Promise((resolve) => setTimeout(resolve, 1000));
+        if (unmounted.current) return;
+        window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: { message: birthdayText.current(notice.name, notice.years) } }));
+      } catch {
+        // The next tick asks again.
+      } finally {
+        asking = false;
+      }
+    };
+    if (document.visibilityState !== "hidden") void ask();
+    const stop = setVisibleInterval(() => { void ask(); }, BIRTHDAY_POLL_MS);
+    return () => {
+      stopped = true;
+      stop();
+    };
+  }, [askBirthday]);
+
   if (toasts.length === 0) return null;
 
   return (
-    <div className="flex flex-col gap-3" data-testid="toast-host">
+    <div ref={listRef} className="flex flex-col gap-3" data-testid="toast-host">
       {toasts.map((toast) => {
         const action = toast.action;
         const body = (
           <>
-            <span className="material-symbols-rounded text-[var(--coral-bright)] shrink-0" style={{ fontSize: 20 }} aria-hidden="true">
+            <DeskGlyph><span className="material-symbols-rounded text-[var(--coral-bright)] shrink-0" style={{ fontSize: 20 }} aria-hidden="true">
               notifications
-            </span>
+            </span></DeskGlyph>
             <span className="block flex-1 min-w-0 text-sm text-white break-words">
               {toast.message}
               {/* Where the click goes, SAID on an actionable notice: the whole
@@ -140,7 +272,7 @@ function ToastHost({ onArrive }: { onArrive?: () => void }) {
                   data-testid="toast-action-label"
                 >
                   {notifyActionLabel(action, t)}
-                  <span className="material-symbols-rounded" style={{ fontSize: 14 }}>chevron_right</span>
+                  <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 14 }}>chevron_right</span></DeskGlyph>
                 </span>
               )}
             </span>
@@ -154,6 +286,7 @@ function ToastHost({ onArrive }: { onArrive?: () => void }) {
         return (
           <div
             key={toast.id}
+            data-budget-notice={toast.budget || undefined}
             role="status"
             aria-live="polite"
             className="pointer-events-auto flex items-start rounded-xl bg-[var(--bg-elevated)] border border-white/10 shadow-2xl animate-in slide-in-from-top-2 fade-in duration-300"
@@ -185,7 +318,7 @@ function ToastHost({ onArrive }: { onArrive?: () => void }) {
               onClick={() => dismiss(toast.id)}
               className="shrink-0 cursor-pointer pl-1 pr-4 py-3 text-white/50 hover:text-white"
             >
-              <span className="material-symbols-rounded" style={{ fontSize: 18 }} aria-hidden="true">close</span>
+              <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 18 }} aria-hidden="true">close</span></DeskGlyph>
             </button>
           </div>
         );

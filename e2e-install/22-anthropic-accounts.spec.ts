@@ -332,18 +332,20 @@ test.describe("Anthropic account pool (TASK-902)", () => {
     await expect(card).not.toContainText(WORK.access);
 
     // Move #1 below #2 — the order is the owner's and it is kept on the box.
-    await workRow.getByRole("button", { name: "Move down" }).click();
+    await workRow.getByTestId(`anthropic-account-menu-${ids.work}`).click();
+    await workRow.getByRole("menuitem", { name: "Move down" }).click();
     await expect.poll(async () => {
       const view = await pool();
       return byId(view, ids.personal).priority < byId(view, ids.work).priority;
     }).toBe(true);
 
-    // Remove takes two taps: the first only arms it.
-    const remove = personalRow.getByTestId(`anthropic-account-remove-${ids.personal}`);
-    await remove.click();
-    await expect(remove).toHaveText("Tap again to remove");
+    // Remove asks first: the menu only opens the question.
+    await personalRow.getByTestId(`anthropic-account-menu-${ids.personal}`).click();
+    await personalRow.getByTestId(`anthropic-account-remove-${ids.personal}`).click();
+    const confirm = personalRow.getByTestId(`anthropic-account-remove-confirm-${ids.personal}`);
+    await expect(confirm).toBeVisible();
     expect((await pool()).accounts.some((a) => a.id === ids.personal)).toBe(true);
-    await remove.click();
+    await confirm.click();
     await expect(personalRow).toHaveCount(0);
     expect((await pool()).accounts.some((a) => a.id === ids.personal)).toBe(false);
     ids.personal = "";
@@ -387,7 +389,7 @@ async function openProviders(page: Page) {
   await page.getByTestId("app-launcher").getByRole("button", { name: /settings/i }).click();
   const settingsWindow = page.getByTestId("chrome-window-settings");
   await expect(settingsWindow).toBeVisible({ timeout: 10_000 });
-  await settingsWindow.getByRole("navigation").getByRole("button", { name: /Providers/ }).click();
+  await settingsWindow.getByTestId("settings-nav-ai").click();
   await expect(settingsWindow.getByTestId("ai-provider-list")).toBeVisible();
   await expect(settingsWindow.getByTestId("ai-provider-list-loading")).toHaveCount(0);
   return settingsWindow;

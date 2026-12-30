@@ -1,0 +1,116 @@
+/* The apps beside Settings (TASK-3907): what they need over kit.css. Only --k-* colours. */
+.k-app { height: 100%; min-height: 0; }
+.k-app-name { display: block; padding: 4px 10px 6px; font-size: 16px; font-weight: 640; letter-spacing: -0.014em; }
+.k-frame[data-narrow] .k-app-name { display: none; }
+.k-app[data-one] .k-side, .k-app[data-one]:not([data-deep]) .k-back { display: none; }
+.k-app[data-one]:not([data-deep]) .k-frame[data-narrow] .k-page { padding-top: 18px; }
+.k-back-in { margin: -8px 0 0 -8px; min-height: 32px; }
+.k-back-in + * { margin-top: 10px !important; }
+/* A button under a sentence is as clear as any other. */
+.k-app .k-state .k-btns { color: var(--k-ink); }
+/* A state is one or two words: it takes the line it needs and never breaks inside a word. */
+.k-app .k-status, .k-app .k-tag { overflow-wrap: normal; }
+.k-app .k-row-side:has(> .k-status:only-child) { min-width: min-content; }
+/* A prompt too long for its box ends in dots, not in half a letter. */
+.k-app :is(input, textarea):placeholder-shown { text-overflow: ellipsis; }
+.k-app[data-wide] .k-page { max-width: 1180px; }
+
+/* The state first: a sentence, and what to do. */
+.k-hero { padding: 4px 0 8px; }
+.k-hero + * { margin-top: 20px !important; }
+.k-hero .k-title { font-size: 28px; }
+.k-hero .k-btns { margin-top: 14px; }
+.k-hero .k-about > * + * { margin-top: 6px; }
+
+.k-app .k-page * + .k-told { margin-top: 20px; }
+.k-app .k-page .k-sec-head + .k-told { margin-top: 0; }
+.k-app .k-told + .k-fold { margin-top: 12px; }
+.k-note .k-bar { margin-top: 12px; }
+
+/* Facts side by side, parted by lines. */
+.k-told.k-told { display: grid; grid-template-columns: repeat(3, 1fr); overflow: hidden; }
+.k-told[data-n="2"].k-told, .k-told[data-n="4"].k-told { grid-template-columns: repeat(2, 1fr); }
+.k-told.k-told > li { min-width: 0; border: 0; box-shadow: 0 0 0 0.5px var(--k-line); }
+.k-told > li > * { display: grid; gap: 3px; align-content: start; width: 100%; height: 100%; min-height: 68px; padding: 13px 16px; border: 0; background: none; text-align: start; }
+.k-told > li > button { cursor: pointer; }
+.k-told > li > button:hover { background: var(--k-over); }
+.k-told > li > button:focus-visible { outline-offset: -3px; }
+.k-told-says { color: var(--k-ink); font-size: 14.5px; font-weight: 580; line-height: 1.35; overflow-wrap: anywhere; }
+.k-told-says .k-status { font-size: inherit; font-weight: inherit; }
+
+.k-bar-piece { border-radius: 999px; background: var(--k-fill); }
+.k-bar[data-tone="good"] .k-bar-piece { background: var(--k-fill-good); } .k-bar[data-tone="warn"] .k-bar-piece { background: var(--k-fill-warn); }
+
+/* The one main button keeps its colour under the pointer: the plain button's hover used to take it, white words on white in the light theme. */
+.k-btn[data-kind="main"]:hover:not(:disabled) { background: var(--k-main-over); }
+.k-btn[data-kind="danger"]:hover:not(:disabled) { background: var(--k-ruby-over); }
+/* A short action stays beside the page's name on a phone too. */
+.k-app .k-head > div:first-child { flex-basis: 180px; }
+.k-app :is(.k-head, .k-sec-head) .k-btn { white-space: nowrap; }
+
+/* What a page is searched and narrowed with. */
+/* Two or three words side by side stay on their line; the row under them wraps instead. */
+.k-app .k-row-side .k-seg > button { white-space: nowrap; }
+.k-tools { display: flex; align-items: center; gap: 8px; }
+.k-tools > .k-search { flex: 1; min-width: 0; }
+.k-search-busy { display: grid; margin-inline: 11px -4px; color: var(--k-ink-3); }
+
+/* Words and small things several apps share. */
+.k-list { display: grid; gap: 6px; padding-inline-start: 18px !important; list-style: disc !important; }
+.k-list > li::marker { color: var(--k-ink-3); }
+.k-log { max-height: 220px; margin: 0; padding: 10px 12px; overflow: auto; border-radius: var(--k-r); background: var(--k-well); box-shadow: inset 0 0 0 1px var(--k-line); color: var(--k-ink-2); font: 12px/1.55 ui-monospace, "SFMono-Regular", "DejaVu Sans Mono", monospace; letter-spacing: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.k-code { padding: 1px 6px; border-radius: 6px; background: var(--k-over); font-family: ui-monospace, "SFMono-Regular", "DejaVu Sans Mono", monospace; font-size: 0.92em; letter-spacing: 0; overflow-wrap: anywhere; }
+.k-split { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
+.k-form > * + * { margin-top: 14px; }
+.k-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; width: 100%; }
+.k-week > button { min-width: 0; min-height: 36px; padding: 4px 2px; border: 0; border-radius: var(--k-r-in); background: var(--k-key); box-shadow: var(--k-key-edge); color: var(--k-ink-2); font-size: 13px; font-weight: 550; cursor: pointer; }
+.k-week > button:hover { background: var(--k-key-over); color: var(--k-ink); }
+.k-week > button[aria-pressed="true"] { background: var(--k-chosen); box-shadow: var(--k-chosen-edge); color: var(--k-chosen-ink); }
+.k-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.k-center { display: grid; min-height: 100%; align-content: center; }
+.k-page > .k-center { min-height: 60cqh; }
+/* An app's first run: what it is, then a step a page. */
+.k-intro { display: grid; gap: 20px; justify-items: start; max-width: 480px; margin: 0 auto; padding: 8px 0 24px; }
+.k-intro > .k-art { width: 100%; max-width: 340px; }
+.k-wizard > * + * { margin-top: 22px; }
+.k-wizard header .k-small { margin-bottom: 4px; }
+.k-gate { width: 100%; }
+/* The code a box is linked with, drawn by the same card as in Settings. */
+.k-app .set-stack > * + * { margin-top: 14px; }
+.k-app .set-code { display: inline-flex; align-items: center; gap: 10px; max-width: 100%; padding: 8px 8px 8px 18px; border-radius: 12px; background: var(--k-well); box-shadow: inset 0 0 0 1px var(--k-well-edge), var(--k-well-in); }
+.k-app .set-code > .k-mono { font-size: 22px; font-weight: 640; letter-spacing: 0.08em; user-select: all; }
+
+@container k-main (max-width: 560px) {
+  .k-told.k-told { grid-template-columns: repeat(2, 1fr); }
+  .k-told[data-n="3"].k-told { grid-template-columns: 1fr; }
+  .k-told[data-n="3"] > li > * { min-height: 0; padding-block: 11px; }
+  .k-hero .k-title { font-size: 24px; }
+}
+@container k-main (max-width: 400px) {
+  .k-hero .k-btns > .k-btn { flex: 1 1 auto; }
+}
+/* A finger needs 44 px; twice `.k-app` because the phone's app window has a rule of its own for every button. */
+@media (pointer: coarse) {
+  .k-app.k-app :is(.k-week > button, .k-btn, .k-back, .k-seg > button, .k-box, .k-select, .k-pop > button, .k-tabs button, .k-fold > button) { min-height: 44px; }
+  .k-app.k-app .k-btn[data-only] { width: 44px; }
+  .k-app.k-app .k-range { height: 44px; }
+}
+
+/* Drawings made for the old look take the kit's colours. */
+.k-art { --coral-bright: var(--k-ring); --text-muted: var(--k-ink-3); --text-secondary: var(--k-ink-2); --text-primary: var(--k-ink); --border-subtle: var(--k-edge); --fill-1: var(--k-over); --fill-2: var(--k-over); --bg-deep: var(--k-solid); --bg-elevated: var(--k-solid); --bg-surface: var(--k-solid); }
+/* Text written in markdown is drawn by the chat's own renderer, in the kit's colours here. */
+.k-art { --chat-ink: var(--k-ink); --chat-ink-2: var(--k-ink-2); --chat-ink-3: var(--k-ink-3); --chat-line: var(--k-line); --chat-line-2: var(--k-edge); --chat-fill-2: var(--k-over); --chat-well: var(--k-well); --chat-accent-ink: var(--k-blue); --chat-accent-edge: color-mix(in srgb, var(--k-blue) 40%, transparent); --f-mono: ui-monospace, "SFMono-Regular", "DejaVu Sans Mono", monospace; }
+/* The code editor's colours are made for a dark ground; on a light one they are turned over, hue kept. */
+.k .cb-code { --cb-code-ground: var(--k-solid); --text-primary: var(--k-ink); --text-secondary: var(--k-ink); --text-muted: var(--k-ink-3); }
+html[data-desk-theme="light"] .k .cb-code-pre { color: var(--k-on-mark); filter: invert(1) hue-rotate(180deg) brightness(0.8); }
+.k .cb-code-gutter-line { opacity: 1; }
+.k .cb-code-input:focus-visible { outline: none; }
+.k-art svg { display: block; max-width: 100%; }
+.k-stack > * + * { margin-top: 24px; }
+.k-plain { color: var(--k-ink); font-size: 14px; }
+/* kit.css asks for this space and its own reset of <p> takes it away again. */
+.k-dialog.k-dialog.k-dialog > p, .k-scrim .k-dialog > * + :is(p, ul, div, label):not(.k-dialog-foot) { margin-top: 12px; }
+.k-note > div > * + p { margin-top: 4px; }
+/* A note whose one button only closes it: the cross stands in the corner, not on a line of its own. */
+.k-note:has(> div > .k-btns > [data-only]:only-child) { position: relative; padding-inline-end: 48px; }
+.k-note > div > .k-btns:has(> [data-only]:only-child) { position: absolute; inset-inline-end: 8px; top: 8px; margin: 0; }

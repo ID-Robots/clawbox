@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { PORTAL_LOGIN_URL } from "@/lib/max-subscription";
 import { useTr } from "@/lib/i18n-floor";
+import { useInClawBoxApp } from "@/lib/use-in-clawbox-app";
+import { Button, ButtonLink, Row, Tag, useInKit } from "./kit";
 import {
   CLAWAI_TIER_INFO,
   CLAWAI_TIER_ORDER,
@@ -60,6 +62,45 @@ export default function ClawboxAiPlanPicker({
   const planName = tr(info.planNameKey, info.planName);
   const priceLabel =
     info.priceEuro === 0 ? pricePeriod : `€${info.priceEuro}${pricePeriod}`;
+
+  const inKit = useInKit();
+  // Inside the Android app: the plan the account is on, with no price and nothing to change it with.
+  const inApp = useInClawBoxApp();
+  if (inApp) {
+    return <Row label={tr("ai.plan", "Plan")} help={<span data-testid="clawai-plan-summary">{planKnown ? planName : tr("ai.planFromAccount", "Plan is taken from your account")}</span>} />;
+  }
+  if (inKit) {
+    const now = planKnown ? `${planName} · ${priceLabel}` : tr("ai.planFromAccount", "Plan is taken from your account");
+    const row = (
+      <Row label={tr("ai.plan", "Plan")} help={<span data-testid="clawai-plan-summary">{now}</span>}>
+        <Button small kind="quiet" disabled={disabled} aria-label={`${tr("ai.plan", "Plan")}: ${now}. ${tr("ai.planChange", "Change")}`} aria-expanded={open} aria-controls="clawai-plan-panel" onClick={() => setOpen(!open)}>{tr("ai.planChange", "Change")}</Button>
+      </Row>
+    );
+    if (!open) return row;
+    return (
+      <>
+        {row}
+        {/* All the plans at once, each with its price and what is in it: nothing to click through to compare. */}
+        <div id="clawai-plan-panel" role="radiogroup" aria-label={tr("ai.planTierGroup", "ClawBox AI tier")}>
+          {CLAWAI_TIER_ORDER.map((option) => {
+            const one = CLAWAI_TIER_INFO[option];
+            const period = tr(one.pricePeriodKey, one.pricePeriod);
+            return (
+              <label key={option} className="k-pick" data-off={disabled ? "" : undefined}>
+                <input type="radio" name="clawai-plan" checked={tier === option} disabled={disabled} onChange={() => onTierChange(option)}
+                  aria-label={one.hasTrial ? tr("ai.planTierOptionTrial", `${one.pillLabel} tier, Trial`, { tier: one.pillLabel }) : tr("ai.planTierOption", `${one.pillLabel} tier`, { tier: one.pillLabel })} />
+                <span className="k-row-text">
+                  <span className="k-row-label">{tr(one.planNameKey, one.planName)} · {one.priceEuro === 0 ? period : `€${one.priceEuro}${period}`} {one.hasTrial && <Tag tone="good">{tr("ai.planTrial", "Trial")}</Tag>}</span>
+                  <span className="k-row-help">{one.features.map((english, i) => tr(one.featureKeys[i], english)).join(" · ")}</span>
+                </span>
+              </label>
+            );
+          })}
+        </div>
+        {info.hasTrial && <div className="k-pad"><ButtonLink small icon="open_in_new" href={`${PORTAL_LOGIN_URL}/dashboard`}>{tr("ai.planStartTrial", "Start 30-day free trial")}</ButtonLink></div>}
+      </>
+    );
+  }
 
   if (!open) {
     return (

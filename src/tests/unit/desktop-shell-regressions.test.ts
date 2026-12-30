@@ -50,8 +50,8 @@ describe("the docked chat's layout", () => {
     // over a row of monitors, the owner's own width on one screen).
     // A tablet's strip is its layout's own (TASK-3705): the docked chat's
     // width while it is open, never the owner's desktop dock.
-    // The gap goes with it only while the chat is split in two (TASK-4007).
-    expect(src).toMatch(/const chatPanelGap = chatSplitShown \? CHAT_PANEL_GAP : 0;\s*const chatPanelInset = isTablet\s*\? \(chatOpen \? tabletChatWidth \+ chatPanelGap : 0\)\s*: !isMobile && chatPanelWidth > 0 \? dockedChatWidth\(chatPanelWidth, deskScreens !== null\) \+ chatPanelGap : 0;/);
+    // The gap of a chat split in two is the wider one (TASK-4007).
+    expect(src).toMatch(/const chatPanelGap = chatSplitShown \? DESKTOP_GAP : edgeGap\(\);\s*const chatPanelInset = isTablet\s*\? \(chatOpen \? tabletChatWidth \+ chatPanelGap : 0\)\s*: !isMobile && chatPanelWidth > 0 \? dockedChatWidth\(chatPanelWidth, deskScreens !== null\) \+ chatPanelGap : 0;/);
   });
 
   it("brings a docked chat back after a reload, closed or not", () => {
@@ -252,7 +252,7 @@ describe("keyboard and screen-reader reach", () => {
     // insets and the bar's handle strip.
     expect(src).not.toMatch(/data-testid="mobile-window-back"/);
     expect(src).not.toMatch(/Mobile window header/);
-    expect(src).toMatch(/data-testid=\{shown \? "mobile-app-window" : undefined\}\s+inert=\{!shown\}\s+className="mobile-app-window fixed inset-0 /);
+    expect(src).toMatch(/data-testid=\{shown \? "mobile-app-window" : undefined\}\s+data-phone-window=\{top\.id\}\s+inert=\{!shown\}\s+className="mobile-app-window fixed inset-0 /);
     expect(src).toMatch(/paddingBottom: `calc\(\$\{PHONE_HANDLE_PX\}px \+ env\(safe-area-inset-bottom\)\)`/);
     expect(src).not.toMatch(/paddingBottom: 'calc\(56px \+ env\(safe-area-inset-bottom\)\)'/);
   });

@@ -17,6 +17,9 @@
  * numbers and ids only, for the app to word the entry in the owner's language.
  */
 
+import { HELP_ROUNDS_BEFORE_OWNER } from "./coding-help-rounds";
+import { redactCredentialShapes } from "./incident-sanitize";
+
 export const DECISION_KINDS = ["merge", "capped", "question", "approval"] as const;
 export type DecisionKind = (typeof DECISION_KINDS)[number];
 
@@ -29,7 +32,8 @@ export type DecisionClosedReason = (typeof DECISION_CLOSED_REASONS)[number];
 export const DECISION_ASKED_BY = ["box", "agent"] as const;
 export type DecisionAskedBy = (typeof DECISION_ASKED_BY)[number];
 
-export const DECISION_ANSWER_BY = ["owner", "assistant"] as const;
+/** `user`: a user of this box the owner picked to answer decisions (TASK-3892), always with their name. */
+export const DECISION_ANSWER_BY = ["owner", "user", "assistant"] as const;
 export type DecisionAnswerBy = (typeof DECISION_ANSWER_BY)[number];
 
 export const DECISION_ANSWER_VIA = ["app", "desktop", "telegram", "assistant"] as const;
@@ -63,8 +67,8 @@ export type KnownDecisionReason = (typeof DECISION_REASONS)[number];
 /** The single-run review endings a review loop decides (decideReviewRound) and settleReview records. */
 export type ReviewDecisionReason = "reviewClean" | "reviewRoundsOut" | "reviewStalled" | "reviewHeld" | "reviewUnvouched";
 
-/** What a person can answer. `leave` is everywhere and does nothing but close the entry. */
-export const DECISION_CHOICE_IDS = ["mergeNow", "anotherRound", "checkAgain", "tryAgain", "reply", "leave"] as const;
+/** What a person can answer. `leave` is everywhere and does nothing but close the entry; `assistant` hands a capped change back to the assistant (withHelp). */
+export const DECISION_CHOICE_IDS = ["mergeNow", "anotherRound", "checkAgain", "tryAgain", "assistant", "reply", "leave"] as const;
 export type DecisionChoiceId = (typeof DECISION_CHOICE_IDS)[number];
 
 /**
@@ -142,6 +146,10 @@ export interface DecisionEntry {
   answer: DecisionAnswer | null;
   outcome: DecisionOutcome | null;
   effect: DecisionEffect;
+  /** A capped change the assistant helped with (withHelp): what it told the run, the newest last. A model's words, shown as quoted. */
+  tried?: string[];
+  /** …and what is still open, in one sentence: a checker's words, shown as quoted. */
+  stillOpen?: string;
   /**
    * The SHA-256 (hex) of the secret its chat buttons carry
    * (coding-decision-notify.ts): a tap answers only with that secret. Absent
@@ -166,6 +174,8 @@ export interface OpenDecisionInput {
   choices: DecisionChoice[];
   freeText?: boolean;
   effect?: DecisionEffect;
+  tried?: string[];
+  stillOpen?: string;
 }
 
 export const DECISION_ID_RE = /^dec-[a-z0-9]{8}$/;
@@ -180,6 +190,9 @@ export const MAX_DECISION_LABEL_CHARS = 80;
 /** A typed answer: room for the frame the box puts around it inside a run message (MAX_RUN_MESSAGE_CHARS). */
 export const MAX_DECISION_ANSWER_CHARS = 3_500;
 const MAX_PARAMS = 12;
+/** What was tried and what is open, as a card quotes them. */
+const MAX_TRIED = 3;
+const MAX_TRIED_CHARS = 300;
 
 function isOneOf<T extends string>(list: readonly T[], v: unknown): v is T {
   return typeof v === "string" && (list as readonly string[]).includes(v);
@@ -199,6 +212,12 @@ export function isDecisionReason(v: unknown): v is string {
 function oneLine(v: unknown, max: number): string {
   if (typeof v !== "string") return "";
   return v.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+/** One line of a card's quote; what does not fit ends in an ellipsis, never mid-word as if it were all. */
+function quoted(v: unknown): string {
+  const line = oneLine(v, MAX_TRIED_CHARS + 1);
+  return line.length > MAX_TRIED_CHARS ? `${line.slice(0, MAX_TRIED_CHARS - 1).trimEnd()}…` : line;
 }
 
 /** A run's words keep their line breaks; nothing else that is not plain text. */
@@ -260,6 +279,8 @@ export function normalizeOpenDecision(input: OpenDecisionInput): Omit<DecisionEn
   const choices = cleanDecisionChoices(input.choices);
   if (!ask || choices.length === 0) return null;
   const freeText = input.freeText === true;
+  const tried = Array.isArray(input.tried) ? input.tried.map(quoted).filter(Boolean).slice(-MAX_TRIED) : [];
+  const stillOpen = quoted(input.stillOpen);
   return {
     key,
     kind: input.kind,
@@ -280,6 +301,8 @@ export function normalizeOpenDecision(input: OpenDecisionInput): Omit<DecisionEn
     answer: null,
     outcome: null,
     effect: isDecisionEffect(input.effect) ? input.effect : "none",
+    ...(tried.length ? { tried } : {}),
+    ...(stillOpen ? { stillOpen } : {}),
   };
 }
 
@@ -303,7 +326,7 @@ export function parseDecisionEntry(raw: unknown): DecisionEntry | null {
     ? {
       choiceId: a.choiceId,
       text: typeof a.text === "string" ? a.text : null,
-      by: a.by === "assistant" ? "assistant" : "owner",
+      by: a.by === "assistant" || a.by === "user" ? a.by : "owner",
       via: isDecisionAnswerVia(a.via) ? a.via : "app",
       name: typeof a.name === "string" ? a.name : null,
       at: num(a.at)!,
@@ -323,6 +346,139 @@ export function parseDecisionEntry(raw: unknown): DecisionEntry | null {
     answer,
     outcome,
     ...(typeof r.tapHash === "string" && /^[0-9a-f]{64}$/.test(r.tapHash) ? { tapHash: r.tapHash } : {}),
+  };
+}
+
+// ── The other agents' approvals (TASK-3701) ─────────────────────────────────
+//
+// The Approvals app shows the inbox above together with every action another
+// agent waits on: an OpenClaw or Hermes exec, an e-mail to send or a draft to
+// approve. Those are NOT inbox entries: each keeps its own store and rules,
+// and src/lib/approvals-center.ts lists them as rows through one adapter per
+// source and sends an answer back through that source's own decide path.
+
+export const APPROVAL_SOURCES = ["openclaw-exec", "hermes-exec", "email-send", "email-draft"] as const;
+export type ApprovalSource = (typeof APPROVAL_SOURCES)[number];
+
+export const APPROVAL_CHOICES = ["approve", "reject"] as const;
+export type ApprovalChoice = (typeof APPROVAL_CHOICES)[number];
+
+/** What an OpenClaw request is (the gateway's approval kinds): only an `exec` runs a command. */
+export const APPROVAL_REQUEST_KINDS = ["exec", "plugin", "system-agent"] as const;
+export type ApprovalRequestKind = (typeof APPROVAL_REQUEST_KINDS)[number];
+
+export const isApprovalSource = (v: unknown): v is ApprovalSource => isOneOf(APPROVAL_SOURCES, v);
+export const isApprovalChoice = (v: unknown): v is ApprovalChoice => isOneOf(APPROVAL_CHOICES, v);
+
+/** One action an agent waits on, as its source lists it. */
+export interface ApprovalRow {
+  source: ApprovalSource;
+  /** The source's own id: what its decide path is answered with. */
+  id: string;
+  /** Who asks — the agent's name or id as the source knows it; "" when it does not. */
+  agent: string;
+  /**
+   * What it wants to do, in one line as the source words it: an exec's
+   * command as it would run (shown whole — its own line breaks are kept,
+   * never folded), an e-mail's recipient and subject.
+   */
+  action: string;
+  /** More of it — the working folder, a message's body — or null. */
+  detail: string | null;
+  /** When it was asked, ms since the epoch. */
+  createdAt: number;
+  /** When the source gives up on it unanswered, or null. */
+  expiresAt: number | null;
+  /**
+   * An OpenClaw row's request kind: a `plugin` or `system-agent` request runs
+   * no command and is never shown as one. Absent on the other sources (a
+   * Hermes row is always a command).
+   */
+  kind?: ApprovalRequestKind;
+  /** The detail holds facts an approve covers (a payment's amount, a message's recipients): the view draws it unfolded. */
+  detailOpen?: true;
+  /**
+   * False when the owner cannot be shown all of what Approve would allow — a
+   * mailbox draft that could not be read just now, a command or text longer
+   * than the view shows — so the view offers Reject only. Absent means it may
+   * be approved.
+   */
+  approvable?: false;
+}
+
+/**
+ * What an answer came to. `already`: it was no longer pending in its source —
+ * answered elsewhere (a chat card, Telegram, the terminal) or expired — so
+ * nothing ran a second time. A refusal carries the HTTP status and the code
+ * the route answers with.
+ */
+export type ApprovalAnswer =
+  | { ok: true; already: boolean }
+  | { ok: false; status: number; code: string; error: string };
+
+/** A source id: one token of printable characters. */
+export const APPROVAL_ID_RE = /^[^\s\u0000-\u001f\u007f]{1,200}$/;
+export const MAX_APPROVAL_AGENT_CHARS = 80;
+/**
+ * Room for a long command; anything past it is cut with a visible "…", never
+ * silently — and a row cut anywhere may only be rejected from the view: an
+ * approve must never cover text the owner was not shown.
+ */
+export const MAX_APPROVAL_ACTION_CHARS = 8_000;
+/** Room for the detail of a whole 8,000-character command: the command again, with its facts or reason. */
+export const MAX_APPROVAL_DETAIL_CHARS = 16_000;
+
+/**
+ * Characters that show as nothing or reorder the text around them: controls
+ * (not tab or line feed), bidi overrides and isolates, zero-width spaces, tags.
+ * The joiners and direction marks that ordinary text in many scripts needs stay.
+ */
+const HIDDEN_CHARS_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u200b\u2028-\u202e\u2060-\u206f\ufeff\u{e0000}-\u{e007f}]/gu;
+
+/** The text as the view shows it: a hidden character is spelled out (`\u{202E}`), as OpenClaw's own approval text does, never dropped. */
+function keptPlain(v: string): string {
+  return v
+    .replace(/\r\n?/g, "\n")
+    .replace(HIDDEN_CHARS_RE, (c) => `\\u{${c.codePointAt(0)!.toString(16).toUpperCase()}}`)
+    .trim();
+}
+
+/** Whether the view shows this text whole (`parseApprovalRow` cuts nothing of it). */
+export function shownWhole(text: string, max: number): boolean {
+  return keptPlain(text).length <= max;
+}
+
+/** Text that keeps its line breaks and tabs: nothing else that is not plain text, bounded with a visible cut. */
+function keptText(v: unknown, max: number): string {
+  if (typeof v !== "string") return "";
+  const text = keptPlain(v);
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+/** A row as an adapter or the route hands it over, read defensively: a damaged one is dropped rather than shown half. */
+export function parseApprovalRow(raw: unknown): ApprovalRow | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  if (!isApprovalSource(r.source)) return null;
+  if (typeof r.id !== "string" || !APPROVAL_ID_RE.test(r.id)) return null;
+  const createdAt = num(r.createdAt);
+  if (createdAt === null) return null;
+  const action = keptText(r.action, MAX_APPROVAL_ACTION_CHARS);
+  if (!action) return null;
+  const detail = keptText(r.detail, MAX_APPROVAL_DETAIL_CHARS);
+  const cut = !shownWhole(r.action as string, MAX_APPROVAL_ACTION_CHARS)
+    || (typeof r.detail === "string" && !shownWhole(r.detail, MAX_APPROVAL_DETAIL_CHARS));
+  return {
+    source: r.source,
+    id: r.id,
+    agent: oneLine(r.agent, MAX_APPROVAL_AGENT_CHARS),
+    action,
+    detail: detail || null,
+    createdAt,
+    expiresAt: num(r.expiresAt),
+    ...(isOneOf(APPROVAL_REQUEST_KINDS, r.kind) ? { kind: r.kind } : {}),
+    ...(r.detailOpen === true ? { detailOpen: true as const } : {}),
+    ...(r.approvable === false || cut ? { approvable: false as const } : {}),
   };
 }
 
@@ -501,6 +657,54 @@ export function fixRoundsOutDecision(f: { runId: string; projectId: string | nul
   };
 }
 
+/** What a capped change's card says of the assistant's help (withHelp). */
+export interface CappedHelpFacts {
+  /** The help rounds that did not clear it, since the owner was last told. */
+  rounds: readonly { guidance: string }[];
+  stillOpen: string;
+  /** The assistant handed it over: only the owner can decide. */
+  handedOver?: boolean;
+  /** The run said itself that there is nothing to fix, or that a check cannot be met. */
+  nothingToFix?: boolean;
+}
+
+/**
+ * A capped change's card with the assistant's help on it (TASK-4088): how
+ * often it helped, what it said and what is open. An alert, not a hold: the
+ * assistant is still asked. Where the run said itself that another round
+ * cannot help, that is not what the card recommends: the assistant is.
+ */
+export function withHelp(input: OpenDecisionInput, f: CappedHelpFacts): OpenDecisionInput {
+  const subject = input.teamId ? `coding team ${input.teamId}` : `run ${input.runId}`;
+  const help = f.rounds.length;
+  const told: { params: DecisionParams; ask: string } | null = f.handedOver
+    ? { params: { handed: 1 }, ask: `Your assistant asks you to decide about ${subject}: its checks still fail, and only you can say what to do.` }
+    : help >= HELP_ROUNDS_BEFORE_OWNER
+      ? { params: { help }, ask: `Your assistant helped ${subject} ${plural(help, "time", "times")} and it is still not cleared. It keeps trying; this is only so you know.` }
+      : null;
+  return {
+    ...input,
+    ...(told ? { ask: told.ask } : {}),
+    params: { ...input.params, ...told?.params, ...(f.nothingToFix ? { nothingToFix: 1 } : {}) },
+    ...(f.nothingToFix
+      ? {
+        unblocks: "The run itself says there is nothing to fix or that a check cannot be met, so another try would not help.",
+        choices: [{ id: "assistant" as const, label: "Leave it to the assistant", recommended: true }, ...input.choices.map(({ id, label }) => ({ id, label }))],
+      }
+      : {}),
+    tried: f.rounds.map((r) => r.guidance),
+    stillOpen: redactCredentialShapes(f.stillOpen),
+  };
+}
+
+/** The catalogue keys (under `codingAgent.decisions.`) of an entry's two sentences, by what withHelp put on it. */
+export function decisionWordKeys(e: Pick<DecisionEntry, "reason" | "params">): { ask: string; unblocks: string } {
+  return {
+    ask: `reason.${e.params.handed ? "assistantHandedOver" : e.params.help ? "assistantHelped" : e.reason}`,
+    unblocks: `unblocks.${e.params.nothingToFix ? "nothingToFix" : e.reason}`,
+  };
+}
+
 /** A question or blocker a single run sent the assistant (coding-run-report.ts). `text` is the run's own. */
 export function runQuestionDecision(f: { runId: string; projectId: string | null; text: string }): OpenDecisionInput {
   return {
@@ -524,6 +728,11 @@ export function runQuestionDecision(f: { runId: string; projectId: string | null
 // Opened when a team settles (coding-team.ts), one per waiting point, and
 // answered there too (effect "team"). A team waits on one thing at a time: its
 // pull request, its rejected tasks, or work that did not land.
+
+/** What an entry is about: its team, also where it carries one of the team's runs (their work is the team's, and they have no title of their own), else its run. */
+export function decisionAbout(entry: Pick<DecisionEntry, "runId" | "teamId">): { kind: "run" | "team"; id: string } | null {
+  return entry.teamId ? { kind: "team", id: entry.teamId } : entry.runId ? { kind: "run", id: entry.runId } : null;
+}
 
 export type TeamDecisionWait = "pr" | "tasks" | "unlanded" | "fixcap";
 

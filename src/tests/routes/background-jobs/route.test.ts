@@ -107,6 +107,16 @@ describe("background-jobs — reading the box", () => {
     expect(byId.get("skillLearning")?.key).toBe("skills.workshop.autonomous.mode");
   });
 
+  it("says a core without Dreaming has no memory review, and writes nothing for it", async () => {
+    installedOpenclawCoreVersion.mockResolvedValue("2026.12.20");
+    expect((await rows()).find((r) => r.id === "memoryReview")).toMatchObject({ enabled: true, supported: true });
+    installedOpenclawCoreVersion.mockResolvedValue("2026.12.22");
+    expect((await rows()).find((r) => r.id === "memoryReview")).toMatchObject({ enabled: false, supported: false, key: null });
+    expect((await rows()).find((r) => r.id === "skillLearning")).toMatchObject({ supported: true });
+    expect((await post({ id: "memoryReview", enabled: true })).ok).toBe(false);
+    expect(runOpenclawConfigSet).not.toHaveBeenCalled();
+  });
+
   it("says Hermes has no heartbeat rather than drawing an off switch", async () => {
     getActiveHarness.mockResolvedValue("hermes");
     const byId = new Map((await rows()).map((r) => [r.id, r]));

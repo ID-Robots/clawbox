@@ -36,8 +36,9 @@ vi.mock("@/lib/openclaw-config", () => ({ readTelegramAllowFrom, readConfigStric
 const notifyOwnerPhones = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/web-push", () => ({ notifyOwnerPhones }));
 
-import { announceAnthropicLimit, announceCodingAgent, announceCodingTeam, buildAnnouncement, buildAnthropicLimitNotice, buildTeamAnnouncement } from "@/lib/coding-agent-notify";
+import { announceAnthropicLimit, announceCloudBudget, announceCodingAgent, announceCodingTeam, announceKeptWork, buildAnnouncement, buildAnthropicLimitNotice, buildCloudBudgetNotice, buildKeptWorkNotice, buildTeamAnnouncement } from "@/lib/coding-agent-notify";
 import type { TeamBoard } from "@/lib/coding-team-board";
+import type { CloudBudgetStatus } from "@/lib/coding-machines-budget";
 
 const SECRET_TASK = "Add the API key sk-live-DO-NOT-LEAK to config";
 const SECRET_SUMMARY = "I wrote the key sk-live-DO-NOT-LEAK into config.js";
@@ -182,6 +183,13 @@ describe("the text", () => {
     }
   });
 
+  it("carries the run's own title, in quotes beside the id, and nothing of the brief where it has none (TASK-4089)", () => {
+    for (const status of ["completed", "failed", "stopped"] as const) {
+      expect(buildAnnouncement(run({ status, title: 'Login "remembers" you' }))).toContain(`"Login 'remembers' you" (run-k3x9q2ab)`);
+      expect(buildAnnouncement(run({ status }))).not.toContain('" (run-');
+    }
+  });
+
   it("mentions denied actions so a quietly incomplete run is not read as a clean one", () => {
     expect(buildAnnouncement(run({ permissionDenials: 3 }))).toMatch(/3 actions were not allowed/);
     expect(buildAnnouncement(run({ permissionDenials: 1 }))).toMatch(/1 action was not allowed/);
@@ -280,6 +288,17 @@ describe("the phone leg (TASK-3704)", () => {
 });
 
 describe("the desktop leg", () => {
+  it("hands the card the short title of the run, and of the team, where there is one (TASK-4089)", async () => {
+    await announceCodingAgent(run({ title: "Login remembers you" }));
+    expect(ringEntry().title).toBe("Login remembers you");
+    kvSet.mockClear();
+    await announceCodingTeam(board({ status: "done", title: "The shop opens" }));
+    expect(ringEntry().title).toBe("The shop opens");
+    kvSet.mockClear();
+    await announceCodingAgent(run());
+    expect(ringEntry()).not.toHaveProperty("title");
+  });
+
   it("raises a card the owner can act on, not a toast that slides away", async () => {
     await announceCodingAgent(run());
     const payload = ringEntry();
@@ -631,7 +650,7 @@ describe("the Anthropic account-limit notices", () => {
 
   it("names a refused credential as one the owner has to sign in again, with no reset time", () => {
     expect(buildAnthropicLimitNotice({ kind: "switched", reason: "auth", fromLabel: "Work Max", toLabel: "Personal Max", resetAt: null, runId: null }, SOFIA))
-      .toBe('Anthropic account "Work Max" was refused by Anthropic and needs to be signed in again (Settings → Providers). ClawBox switched everything that uses Claude to "Personal Max".');
+      .toBe('Anthropic account "Work Max" was refused by Anthropic and needs to be signed in again (Settings → AI). ClawBox switched everything that uses Claude to "Personal Max".');
   });
 
   it("says that runs WAIT when every account is limited, and until when", () => {
@@ -686,5 +705,56 @@ describe("the Anthropic account-limit notices", () => {
     readTelegramAllowFrom.mockRejectedValue(new Error("no file"));
     kvSet.mockImplementation(() => { throw new Error("disk full"); });
     await expect(announceAnthropicLimit({ kind: "all_limited", resetAt: null, runId: null })).resolves.toBeUndefined();
+  });
+});
+
+describe("the cloud budget notice (TASK-3655)", () => {
+  const status: CloudBudgetStatus = { month: "2026-12", spentEur: 170, capEur: 200, leftEur: 30, forecastEur: 230, level: "warn" };
+
+  it("says delivered only when Telegram really delivered: no bot, or every send refused, is no delivery", async () => {
+    // No bot configured: nothing went out.
+    expect(await announceCloudBudget(status)).toBe(false);
+    // A bot and an approved user, but every send refused.
+    getActiveHarness.mockResolvedValue("hermes");
+    readHermesApprovedUsers.mockResolvedValue([{ id: "42" }]);
+    notifyHermesTelegramUser.mockResolvedValue(false);
+    expect(await announceCloudBudget(status)).toBe(false);
+    // The send really went out.
+    notifyHermesTelegramUser.mockResolvedValue(true);
+    expect(await announceCloudBudget(status)).toBe(true);
+    expect(notifyHermesTelegramUser).toHaveBeenLastCalledWith("42", buildCloudBudgetNotice(status));
+  });
+
+  it("puts nothing on the owner-notice ring: that entry lives a minute and nothing acknowledges it, so it is no delivery", async () => {
+    getActiveHarness.mockResolvedValue("hermes");
+    readHermesApprovedUsers.mockResolvedValue([]);
+    expect(await announceCloudBudget(status)).toBe(false);
+    getActiveHarness.mockResolvedValue("openclaw");
+    configGet.mockImplementation(async (key: string) => (key === "telegram_bot_token" ? "123:abc" : undefined));
+    readTelegramAllowFrom.mockResolvedValue(["1001"]);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
+    expect(await announceCloudBudget(status)).toBe(true);
+    expect(kvSet).not.toHaveBeenCalled();
+  });
+
+  it("never lets a failing Telegram leg escape: it is no delivery", async () => {
+    configGet.mockImplementation(async (key: string) => (key === "telegram_bot_token" ? "123:abc" : undefined));
+    readTelegramAllowFrom.mockRejectedValue(new Error("no file"));
+    expect(await announceCloudBudget(status)).toBe(false);
+  });
+});
+
+describe("the notices of work kept on EC2 (TASK-3900)", () => {
+  it("go to the desktop and to Telegram, whole on both, and say what the owner can do", async () => {
+    getActiveHarness.mockResolvedValue("hermes");
+    readHermesApprovedUsers.mockResolvedValue([{ id: "42" }]);
+    notifyHermesTelegramUser.mockResolvedValue(true);
+    const failed = { kind: "failed", teamId: "team-abcdefgh", taskId: "t12", machine: "m".repeat(32) } as const;
+    await announceKeptWork(failed);
+    expect(notifyHermesTelegramUser).toHaveBeenLastCalledWith("42", buildKeptWorkNotice(failed));
+    expect(ringEntry()).toMatchObject({ type: "notify", message: buildKeptWorkNotice(failed) });
+    expect(buildKeptWorkNotice(failed)).toContain("copy the work off, or remove the machine");
+    expect(buildKeptWorkNotice({ kind: "budget", tasks: 2 })).toContain("Unfinished work of 2 coding tasks is kept on EC2 and waits: there is no cloud budget left this month");
+    expect(buildKeptWorkNotice({ kind: "budget", tasks: 12 }).length).toBeLessThanOrEqual(280);
   });
 });

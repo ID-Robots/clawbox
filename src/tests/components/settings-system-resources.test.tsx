@@ -97,7 +97,7 @@ function serve() {
 async function openDevice() {
   handoffSettingsSection("system");
   render(<SettingsApp ui={ui} />);
-  const panel = await screen.findByRole("tabpanel", { name: "Device" });
+  const panel = await screen.findByRole("region", { name: "Health" });
   await within(panel).findByRole("heading", { name: "Resources" });
   return panel;
 }
@@ -121,29 +121,24 @@ describe("Settings → System → Device: Resources", () => {
     expect(within(panel).queryByRole("heading", { name: "Storage" })).toBeNull();
     const resources = within(panel).getByTestId("settings-resources");
     expect(within(resources).getByRole("heading", { name: "Resources" })).toBeInTheDocument();
-    for (const card of Array.from(panel.children)) {
-      if (card === resources) continue;
-      expect(card.textContent ?? "").not.toMatch(/Temperature|Storage/);
-    }
 
-    // Temperature: the label, the reading on the right, a bar and a caption.
+    // Temperature: the bar's name, the reading, and a caption.
     const temperature = within(resources).getByTestId("settings-resource-temperature");
-    expect(temperature).toHaveTextContent("Temperature");
+    expect(temperature).toHaveTextContent("Heat");
     expect(temperature).toHaveTextContent("50.0°C");
     expect(temperature).toHaveTextContent("Normal");
 
     // Storage: one row per mount, /boot/efi left out as before.
     const storage = within(resources).getAllByTestId("settings-resource-storage");
     expect(storage).toHaveLength(1);
-    expect(storage[0]).toHaveTextContent("Storage");
+    expect(storage[0]).toHaveTextContent("Disk");
     expect(within(storage[0]).getByText("/", { exact: true })).toBeInTheDocument();
     expect(storage[0]).toHaveTextContent("49%");
     expect(storage[0]).toHaveTextContent("free");
     expect(storage[0]).not.toHaveTextContent("/boot/efi");
 
-    // Below the CPU, Memory, Swap and GPU rows, in that order.
     const text = resources.textContent ?? "";
-    const order = ["CPU", "Memory", "Swap", "GPU", "Temperature", "Storage"].map((label) => text.indexOf(label));
+    const order = ["Processor", "Memory", "Spare memory", "Graphics", "Heat", "Disk"].map((label) => text.indexOf(label));
     expect(order.every((at) => at >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
@@ -154,7 +149,17 @@ describe("Settings → System → Device: Resources", () => {
     const temperature = within(panel).getByTestId("settings-resource-temperature");
     expect(temperature).toHaveTextContent("84.6°C");
     expect(temperature).toHaveTextContent("Critical");
-    expect(within(temperature).getByText("84.6°C")).toHaveStyle({ color: "#ef4444" });
+    expect(temperature.querySelector(".k-bar > i")).toHaveStyle({ width: "84.6%", background: "#ef4444" });
+  });
+
+  it("draws bars, not dials: cyan while there is room, yellow, orange and red as it runs out, purple for swap", async () => {
+    stats = { ...BASE_STATS, cpu: { ...BASE_STATS.cpu, usage: 49 }, memory: { ...BASE_STATS.memory, usedPercent: 70, swap: { ...BASE_STATS.memory.swap, percent: 95 } }, gpu: { usage: 50 } as typeof BASE_STATS.gpu, temperature: { value: 60 } };
+    const resources = within(await openDevice()).getByTestId("settings-resources");
+    expect(resources.querySelector("svg")).toBeNull();
+    const bars = [...resources.querySelectorAll(".k-bar > i")];
+    expect(bars.map((bar) => (bar as HTMLElement).style.background)).toEqual([
+      "rgb(6, 182, 212)", "rgb(249, 115, 22)", "rgb(168, 85, 247)", "rgb(234, 179, 8)", "rgb(34, 211, 238)", "rgb(6, 182, 212)",
+    ]);
   });
 
   it("has no temperature row on a box that reads no temperature", async () => {
@@ -163,7 +168,17 @@ describe("Settings → System → Device: Resources", () => {
     const resources = within(panel).getByTestId("settings-resources");
     await waitFor(() => expect(within(resources).getAllByTestId("settings-resource-storage")).toHaveLength(1));
     expect(within(panel).queryByTestId("settings-resource-temperature")).toBeNull();
-    expect(panel.textContent ?? "").not.toMatch(/Temperature|°C/);
+    expect(panel.textContent ?? "").not.toMatch(/Heat|°C/);
+  });
+
+  it("says the disk could not be read, and claims no room, when the box sent no disk", async () => {
+    stats = { ...BASE_STATS, storage: [] };
+    const panel = await openDevice();
+    const resources = within(panel).getByTestId("settings-resources");
+    expect(resources).toContainElement(within(panel).getByText("The disk could not be read"));
+    expect(within(resources).queryByTestId("settings-resource-storage")).toBeNull();
+    expect(within(panel).queryByTestId("settings-health-verdict")).toBeNull();
+    expect(panel).not.toHaveTextContent(/Your box is calm|Plenty of room/);
   });
 
   it("has no GPU row when the box reads no GPU figure (gpu: null), not a 0% bar", async () => {
@@ -173,7 +188,7 @@ describe("Settings → System → Device: Resources", () => {
     const panel = await openDevice();
     const resources = within(panel).getByTestId("settings-resources");
     await waitFor(() => expect(within(resources).getAllByTestId("settings-resource-storage")).toHaveLength(1));
-    expect(resources).toHaveTextContent("CPU");
-    expect(resources.textContent ?? "").not.toMatch(/GPU/);
+    expect(resources).toHaveTextContent("Processor");
+    expect(resources.textContent ?? "").not.toMatch(/Graphics/);
   });
 });

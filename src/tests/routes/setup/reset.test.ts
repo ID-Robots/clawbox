@@ -485,6 +485,17 @@ describe("POST /setup-api/setup/reset", () => {
     expect(mockExecFile).toHaveBeenCalled();
   });
 
+  it("is refused while Ubuntu packages are being installed, before it wipes anything", async () => {
+    const osUpdates = await import("@/lib/os-updates");
+    const installing = vi.spyOn(osUpdates, "osUpdateInstalling").mockReturnValue(true);
+    mockFs.rm.mockClear();
+    const res = await resetPost();
+    installing.mockRestore();
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("ubuntu_update");
+    expect(mockFs.rm).not.toHaveBeenCalled();
+  });
+
   it("admits one reset at a time, so an overlapping one can never release the seal of one still running (TASK-2446)", async () => {
     const audit = await import("@/lib/audit-log");
     // Reset A is held after it cleared and sealed the log: at the Ollama step.

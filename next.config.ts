@@ -379,6 +379,22 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        // The wake phrase's worker (src/lib/call/wake-worker.ts) runs its
+        // models as WebAssembly, which Chrome counts as eval: script-src needs
+        // 'wasm-unsafe-eval', and that admits WebAssembly only, no string of
+        // JavaScript. A worker goes by the policy of ITS OWN response and not
+        // by its page's (checked in Chrome 159: on the desktop document the
+        // keyword does nothing), so it stands here, on the file Turbopack
+        // starts every worker from, and no document gets it.
+        source: "/_next/static/chunks/turbopack-worker-:hash.js",
+        headers: [
+          {
+            key: "Content-Security-Policy",
+            value: desktopPolicy.map((directive) => (directive.startsWith("script-src ") ? `${directive} 'wasm-unsafe-eval'` : directive)).join("; "),
+          },
+        ],
+      },
+      {
         // The ClawBox app styles (public/fonts/app-styles/, src/lib/app-styles.ts).
         // A webapp runs with an opaque origin, so its font loads are CORS
         // requests with `Origin: null`: without this header the browser drops

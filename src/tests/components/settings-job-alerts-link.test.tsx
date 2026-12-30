@@ -58,7 +58,7 @@ beforeEach(() => {
   }));
 });
 
-describe("Settings → Harness: the job alert's notice lands on the Scheduled job alerts card", () => {
+describe("Settings → What it does by itself: the job alert's notice lands on the Scheduled job alerts card", () => {
   const originalScroll = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
   let scrolled: Element[] = [];
 
@@ -78,11 +78,10 @@ describe("Settings → Harness: the job alert's notice lands on the Scheduled jo
     delete (window as PendingWindow).__clawboxPendingSettingsFocus;
   });
 
-  it("an open Settings window goes to Harness and scrolls to the card", async () => {
+  it("an open Settings window goes to the page and scrolls to the card", async () => {
     render(<SettingsApp ui={defaultUi} />);
     act(() => { dispatchOpenSettingsSection(OPEN_JOB_ALERTS_SETTINGS.section, OPEN_JOB_ALERTS_SETTINGS.focus); });
 
-    expect(await screen.findByTestId("settings-harness-page")).toBeInTheDocument();
     const card = await screen.findByTestId("settings-job-alerts");
     await waitFor(() => expect(scrolled).toContain(card));
     expect((window as PendingWindow).__clawboxPendingSettingsFocus).toBeUndefined();
@@ -97,9 +96,9 @@ describe("Settings → Harness: the job alert's notice lands on the Scheduled jo
     await waitFor(() => expect(scrolled).toContain(card));
   });
 
-  it("a plain link to Harness opens it at the top: no scroll to the card", async () => {
+  it("a plain link to the page opens it at the top: no scroll to the card", async () => {
     render(<SettingsApp ui={defaultUi} />);
-    act(() => { dispatchOpenSettingsSection("harness"); });
+    act(() => { dispatchOpenSettingsSection("jobs"); });
 
     const card = await screen.findByTestId("settings-job-alerts");
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });

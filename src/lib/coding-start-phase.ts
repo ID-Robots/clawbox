@@ -16,6 +16,7 @@
  */
 
 import { isChatOriginKey } from "@/lib/chat-tabs";
+import { readWorkName } from "@/lib/task-title";
 
 /** A run's steps BEFORE its record exists, in order. */
 export const RUN_START_STEPS = ["checking", "worktree", "launching"] as const;
@@ -41,6 +42,9 @@ export interface CodingStartView {
   kind: CodingStartKind;
   /** The task, or the team's goal. */
   task: string;
+  /** The name it was given (task-title.ts), when it was. */
+  title?: string;
+  subtitle?: string;
   projectId: string | null;
   directory: string | null;
   source: "owner" | "agent";
@@ -69,6 +73,7 @@ export function readCodingStarts(raw: unknown): CodingStartView[] {
       id: s.id,
       kind: s.kind === "team" ? "team" : "run",
       task: typeof s.task === "string" ? s.task : "",
+      ...readWorkName(s),
       projectId: typeof s.projectId === "string" ? s.projectId : null,
       directory: typeof s.directory === "string" ? s.directory : null,
       source: s.source === "owner" ? "owner" : "agent",

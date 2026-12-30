@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import SettingsApp, { type UISettings } from "@/components/SettingsApp";
+import { FINDINGS } from "@/components/settings/map";
 
 // The whole settings app mounts here — every panel and every status fetch.
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
@@ -66,13 +67,32 @@ describe("Settings → Appearance and Network expose named, stateful controls", 
 
   function openAppearance() {
     render(<SettingsApp ui={ui} />);
-    fireEvent.click(screen.getByRole("button", { name: /settings\.appearance/ }));
+    fireEvent.click(screen.getByRole("button", { name: /set\.look/ }));
   }
 
   it("names the Show Mascot switch after its label and states whether it is on", () => {
     openAppearance();
     const toggle = screen.getByRole("switch", { name: "settings.showMascot" });
     expect(toggle).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("offers the two themes first, by their names, and says which it is on", () => {
+    openAppearance();
+    const choice = screen.getByRole("group", { name: "settings.theme.label" });
+    expect(Array.from(choice.querySelectorAll("button"), (b) => b.textContent)).toEqual(["Anthropomorphic", "Open Air"]);
+    expect(choice.compareDocumentPosition(screen.getAllByTestId("wallpaper-tile")[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Anthropomorphic" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Open Air" }));
+    expect(screen.getByRole("button", { name: "Open Air" })).toHaveAttribute("aria-pressed", "true");
+    expect(document.documentElement.dataset.deskTheme).toBe("light");
+    fireEvent.click(screen.getByRole("button", { name: "Anthropomorphic" }));
+  });
+
+  it("has no screensaver, on the page or in the search", () => {
+    openAppearance();
+    expect(document.body.textContent).not.toMatch(/screensaver/i);
+    expect(document.getElementById("set-screensaver")).toBeNull();
+    expect(FINDINGS.map((one) => one.id as string)).not.toContain("screensaver");
   });
 
   it("names the opacity slider", () => {
@@ -89,8 +109,8 @@ describe("Settings → Appearance and Network expose named, stateful controls", 
 
   it("says which fit mode is chosen without reading the icon ligature out", () => {
     openAppearance();
-    expect(screen.getByRole("button", { name: "settings.fill" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: "settings.fit" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "Settings.fill" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Settings.fit" })).toHaveAttribute("aria-pressed", "false");
   });
 
   // The remote-desktop resolution moved to the Agent Browser's settings, next
@@ -106,7 +126,7 @@ describe("Settings → Appearance and Network expose named, stateful controls", 
 
   it("names the hotspot switch and states whether it is broadcasting", async () => {
     render(<SettingsApp ui={ui} />);
-    fireEvent.click(screen.getByRole("button", { name: /settings\.network/ }));
+    fireEvent.click(screen.getByRole("button", { name: /set\.wifi/ }));
     const toggle = await screen.findByRole("switch", { name: "settings.hotspot" });
     // Read once /users/me has said who is looking (the box's network is the
     // owner's on an organisation box, TASK-2435).

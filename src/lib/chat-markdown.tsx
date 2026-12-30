@@ -998,6 +998,9 @@ function DetailsBlock(
   );
 }
 
+/** So many quotes inside one another are drawn as quotes: people quote three or four deep, a row of ">" has no end. */
+const MAX_QUOTES_DEEP = 12;
+
 /**
  * `tableLabel` names the scroll container a wide table sits in. It arrives from
  * the caller because this module is a pure renderer with no access to `t` —
@@ -1018,7 +1021,9 @@ export function renderText(
   embedLabels?: EmbedLabels,
   streaming = false,
   commandLabels?: CommandLabels,
-) {
+  /** How many quotes this text is inside of. */
+  quoted = 0,
+): React.ReactNode[] {
   return parseBlocks(text, detailsLabel, Boolean(embedLabels), streaming, Boolean(commandLabels)).map((block, i) => {
     // The first block sits flush against the top of the bubble; every later
     // one keeps the spacing its kind had before.
@@ -1048,7 +1053,8 @@ export function renderText(
       case "quote":
         return (
           <blockquote key={i} className={`chat-md-quote ${spaced ? "mt-2" : ""}`}>
-            {renderText(block.body, tableLabel, detailsLabel, embedLabels, streaming, commandLabels)}
+            {/* Each quote in a quote is a call inside this one: past what anybody quotes, the rest is said as it was written. */}
+            {quoted < MAX_QUOTES_DEEP ? renderText(block.body, tableLabel, detailsLabel, embedLabels, streaming, commandLabels, quoted + 1) : block.body}
           </blockquote>
         );
       case "embed":

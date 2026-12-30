@@ -94,6 +94,8 @@ describe("the Memory Shard banner and run line in the owner's language", () => {
   });
 
   it("words a failed run's code too", async () => {
+    // Said once nothing is wrong with what it already knows: one trouble at a time.
+    memory = { ...STATUS, health: "healthy", indexIdentity: "valid", error: "", errorCode: "" };
     mount();
     const line = await screen.findByText(/Das Einbettungsmodell wird noch eingerichtet\./, {}, { timeout: 5000 });
     expect(line.textContent).not.toContain("Try again in a few minutes");

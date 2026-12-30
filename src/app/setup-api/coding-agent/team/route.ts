@@ -1,15 +1,19 @@
 import { randomBytes } from "crypto";
 import { NextResponse } from "next/server";
 import { CLOUD_AI_LOCKED_CODE, isCloudAiLockedError } from "@/lib/ai-cloud-lock";
-import { CodingAgentError, httpStatusForCodingError, MAX_WAIT_MS, OwnerStoppedTeamError } from "@/lib/coding-agent";
+import { CodingAgentError, getMachinesEnabled, httpStatusForCodingError, MAX_WAIT_MS, OwnerStoppedTeamError } from "@/lib/coding-agent";
 import { effortRefusal, isOfferedEffort } from "@/lib/coding-effort";
+import { MACHINES_OFF_KIND, MACHINES_OFF_REFUSAL, namedMachines, parseMachinesOverride } from "@/lib/coding-machines-placement";
+import { listMachines } from "@/lib/coding-machines";
 import { slimTeam, teamCard } from "@/lib/coding-agent-slim";
 import { failCodingStart } from "@/lib/coding-run-starts";
 import { findChatOrigin } from "@/lib/coding-agent-notify";
 import { chatOriginKey, withoutChatOrigin } from "@/lib/chat-tabs";
 import { pushPendingAction } from "@/lib/pending-actions";
-import { getTeam, listTeams, startTeam, waitForTeam } from "@/lib/coding-team";
+import { assistantAskedAboutTeam, getTeam, listTeams, startTeam, waitForTeam } from "@/lib/coding-team";
+import { givenWorkName } from "@/lib/coding-work-name";
 import { hasOwnerSession, hasPersonSession } from "@/lib/owner-session";
+import { isMcpRunBearer, verifyAssistantMcpBearer } from "@/lib/mcp-token";
 import { requireSession } from "@/lib/route-auth";
 
 export const dynamic = "force-dynamic";
@@ -31,6 +35,7 @@ export const dynamic = "force-dynamic";
  *                                 owner (and, on OpenClaw, the assistant's chat)
  *                                 when a team settles, so nothing need poll this
  * GET                           → { teams } — the recent boards, newest first
+ * GET ?helped=1                 → every board the assistant helped, however old
  * GET ?slim=1                   → the same with every SETTLED board's log
  *                                 emptied and its tasks' briefs cut short,
  *                                 results and review notes dropped, `slim:
@@ -56,6 +61,20 @@ export const dynamic = "force-dynamic";
  *                                 "owner_stopped"` (coding-team.ts
  *                                 ownerStopRefusal) unless it sends
  *                                 `userAskedAgain: true`: the user asked again
+ *                                 `machines` (optional) is where the team's
+ *                                 workers and reviewers run, over the owner's
+ *                                 placement: `local`, `auto` or a machine's
+ *                                 name for both, or `worker=<…>,reviewer=<…>`
+ *                                 (src/lib/coding-machines-placement.ts); a
+ *                                 value that is none, or a name this box has
+ *                                 no machine of, is 400 `invalid` with `code:
+ *                                 "machines"`; any value while the owner's
+ *                                 Remote machines switch is off is 409
+ *                                 `machines_off`; any value on a coding
+ *                                 run's own bearer, or from a signed-in user
+ *                                 who is not the owner, is 403 `owner_only`,
+ *                                 and the team they start goes by the owner's
+ *                                 placement alone
  *
  * Session-gated like the runs. POST is admitted to the owner's cookie AND
  * the MCP bearer — the assistant is the party that usually delegates a goal —
@@ -73,6 +92,8 @@ export async function GET(request: Request) {
   // The owner gate the run routes apply: the MCP bearer sees only the teams
   // it started. An owner's team, its goal and its log are the owner's.
   const owner = await hasPersonSession(request);
+  // The assistant itself, never a coding run's own token.
+  const assistant = verifyAssistantMcpBearer(request.headers.get("authorization"));
   const url = new URL(request.url);
   const id = url.searchParams.get("id");
   const slim = url.searchParams.get("slim") === "1";
@@ -83,12 +104,14 @@ export async function GET(request: Request) {
     const waitMs = Number.isFinite(waitRaw) ? Math.max(0, Math.min(waitRaw, MAX_WAIT_MS / 1000)) * 1000 : 0;
     const team = waitMs > 0 ? await waitForTeam(id, waitMs) : getTeam(id);
     if (!team) return NextResponse.json({ error: "There is no coding team with that id.", kind: "not_found" }, { status: 404 });
-    if (!owner && team.source === "owner") {
+    // …unless the assistant was asked to help it (TASK-4088).
+    const asked = assistant && assistantAskedAboutTeam(team);
+    if (!owner && !asked && team.source === "owner") {
       return NextResponse.json({ error: "That team was started by the owner; only the owner can read it.", kind: "owner_only" }, { status: 403 });
     }
     return NextResponse.json({ team: view(team) });
   }
-  const teams = listTeams().filter((t) => owner || t.source === "agent");
+  const teams = (url.searchParams.get("helped") === "1" ? listTeams(undefined, true) : listTeams()).filter((t) => owner || t.source === "agent");
   // `card` rides on every slim board — a team at work included — so the
   // chat's team card and the app's Now section read the counts, the task
   // titles, the pull request number and the result's first sentence without
@@ -110,10 +133,31 @@ export async function POST(request: Request) {
   if (body.effort !== undefined && body.effort !== null && !isOfferedEffort(body.effort)) {
     return NextResponse.json({ error: effortRefusal(body.effort), kind: "invalid", code: "effort" }, { status: 400 });
   }
+  // Which host gets the team's code and credentials, or what EC2 spends, is the
+  // owner's or the assistant's to choose (the settings route's rule for
+  // rolePlacement): no coding run's own, and no other user's, whatever bearer came with the cookie.
+  const person = await hasPersonSession(request);
+  const mayPlace = (await hasOwnerSession(request)) || !(person || isMcpRunBearer(request.headers.get("authorization")));
+  if (!mayPlace && body.machines !== undefined && body.machines !== null && body.machines !== "") {
+    return NextResponse.json({ error: "Where a coding team's workers and reviewers run is the owner's or the assistant's to choose, never a coding run's or another user's. Start the team without `machines`: the owner's placement applies.", kind: "owner_only", code: "machines" }, { status: 403 });
+  }
+  // Refused here, as the effort is; the store is read only when the value names a machine.
+  let machines = parseMachinesOverride(body.machines);
+  // Remote machines off (the owner's switch): any placement is refused, before the store is read.
+  if ((!machines.ok || machines.value) && !(await getMachinesEnabled())) {
+    return NextResponse.json({ error: MACHINES_OFF_REFUSAL, kind: MACHINES_OFF_KIND, code: MACHINES_OFF_KIND }, { status: 409 });
+  }
+  if (machines.ok && namedMachines(machines.value).length > 0) {
+    // A list that cannot be read is said as that, never as a name that is not one.
+    const known = await listMachines().catch(() => null);
+    if (!known) return NextResponse.json({ error: "This ClawBox could not read its list of machines; try again.", kind: "store_unreadable", code: "machines" }, { status: 503 });
+    machines = parseMachinesOverride(body.machines, known.map((m) => m.name));
+  }
+  if (!machines.ok) return NextResponse.json({ error: machines.error, kind: "invalid", code: "machines" }, { status: 400 });
   const goal = typeof body.goal === "string" ? body.goal : "";
   const projectId = typeof body.projectId === "string" ? body.projectId : null;
   const directory = typeof body.directory === "string" ? body.directory : null;
-  const source = (await hasPersonSession(request)) ? "owner" : "agent";
+  const source = person ? "owner" : "agent";
   // Which of the owner's chats the assistant is answering while it asks — as
   // the run route does, asked now while that turn runs: only that chat draws
   // the team's card (TASK-3059). Never for the owner's own click.
@@ -123,11 +167,15 @@ export async function POST(request: Request) {
   try {
     const team = await startTeam({
       goal,
+      title: body.title,
+      subtitle: body.subtitle,
       projectId,
       directory,
       source,
       ...(originSessionKey ? { originSessionKey } : {}),
       ...(body.effort !== undefined && body.effort !== null ? { effort: body.effort } : {}),
+      ...(machines.value ? { machines: body.machines } : {}),
+      ...(mayPlace ? {} : { ownerPlacement: true }),
       ...(body.userAskedAgain === true ? { userAskedAgain: true } : {}),
       // The run route's `inputs`, passed through unvalidated for its reason:
       // each run of the team judges and copies every path on its own.
@@ -159,7 +207,7 @@ export async function POST(request: Request) {
     // `starting` carries the refusal for a while (src/lib/coding-run-starts.ts),
     // and the desktops re-read at once, so the chat shows WHY no team began.
     const startId = `start-${randomBytes(4).toString("hex")}`;
-    failCodingStart(startId, err instanceof Error ? err.message : "Could not start the team", { kind: "team", task: goal, projectId, directory, source, originSessionKey });
+    failCodingStart(startId, err instanceof Error ? err.message : "Could not start the team", { kind: "team", task: goal, ...givenWorkName(body), projectId, directory, source, originSessionKey });
     void pushPendingAction({ type: "coding_team", phase: "failed", teamId: startId }, `coding-team-failed:${startId}`).catch((noticeErr: unknown) => {
       console.error("[coding-agent/team] desktop notice failed:", noticeErr instanceof Error ? noticeErr.message : noticeErr);
     });

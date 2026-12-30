@@ -12,6 +12,7 @@ import { refreshSkillsCache } from "@/lib/openclaw-skill-info";
 import { kvDelete } from "@/lib/kv-store";
 import { WEBAPPS_DIR } from "@/lib/code-projects";
 import { safeAppId, webappIconPath } from "@/lib/webapp-icon";
+import { customIconPath } from "@/lib/custom-icons";
 import { disablePublicLink } from "@/lib/public-app-links";
 import { removeStoreInstalledFolder } from "@/lib/store-install-receipt";
 import { registeredServer } from "@/lib/app-proxy";
@@ -524,6 +525,11 @@ export async function POST(req: Request) {
     } catch (err) {
       console.warn("[uninstall] Failed to update installed_apps/meta preferences:", err instanceof Error ? err.message : err);
     }
+
+    // The picture the owner had drawn for this icon ("Change icon"). After the
+    // list above on purpose: a drawing that finishes during the uninstall looks
+    // at that list again once it has written, and takes its picture back.
+    await fs.rm(customIconPath(`installed-${appId}`), { force: true }).catch(() => {});
 
     // What the installed-app window kept in KV for this app: the form draft,
     // the enabled flag it used to mirror, and the window size. Left behind,

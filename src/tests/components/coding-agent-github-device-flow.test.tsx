@@ -11,6 +11,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@/tests/helpers/test-utils";
 import { translations } from "@/lib/translations";
+import { openFolds } from "@/tests/helpers/open-folds";
 import CodingAgentSettingsPanel, { devicePollSeconds } from "@/components/CodingAgentSettingsPanel";
 
 const t = (key: string, params?: Record<string, string | number>) => {
@@ -65,6 +66,8 @@ async function advance(ms: number) {
 /** Mount, and press Connect until the code is on screen. */
 async function openDeviceLogin() {
   render(<CodingAgentSettingsPanel />);
+  await advance(50);
+  await openFolds();
   await advance(50);
   fireEvent.click(screen.getByTestId("coding-agent-github-connect"));
   await advance(50);

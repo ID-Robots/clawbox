@@ -107,6 +107,21 @@ describe("registration", () => {
 });
 
 describe("coding_team_run", () => {
+  it("hands on the title and subtitle and shows them back beside the goal (TASK-4089)", async () => {
+    const NAMED = { title: "People can order online", subtitle: "Until now they had to call" };
+    apiPost.mockResolvedValue({ started: true, team: { ...TEAM, ...NAMED } });
+    const out = await harness().call("coding_team_run", { goal: "TASK-12: shop", directory: "invoice", ...NAMED });
+    expect(apiPost).toHaveBeenLastCalledWith("/setup-api/coding-agent/team", { goal: "TASK-12: shop", directory: "invoice", ...NAMED }, expect.anything());
+    expect(out.isError ? null : out.result.structuredContent).toMatchObject({ title: NAMED.title });
+    apiGet.mockResolvedValue({ team: { ...TEAM, ...NAMED } });
+    expect(await ok("coding_team_status", { team_id: TEAM.id })).toContain('Title: "People can order online" ("Until now they had to call")');
+    const shape = harness().get("coding_team_run").shape as Record<string, { description?: string }>;
+    expect(shape.title.description).toMatch(/no card, repo, branch or commit ids/);
+    // Cut, never refused, whatever its length: the start is the work.
+    const read = (harness().get("coding_team_run").shape as Record<string, { parse: (value: unknown) => unknown }>);
+    expect([read.title.parse("x".repeat(5_000)), read.subtitle.parse("y".repeat(5_000)), read.title.parse("")]).toEqual(["x".repeat(200), "y".repeat(300), ""]);
+  });
+
   it("posts the goal and the folder, and tells the assistant to stop and check later", async () => {
     apiPost.mockResolvedValue({ started: true, team: { ...TEAM, status: "planning", tasks: [] } });
     const text = await ok("coding_team_run", { goal: "Build the invoice app", directory: "invoice" });
@@ -146,7 +161,8 @@ describe("coding_team_run", () => {
     expect(off).toMatchObject({ code: "CONFLICT", message: expect.stringMatching(/switched off/) });
     apiPost.mockRejectedValueOnce(new ApiError(409, JSON.stringify({ error: "busy", kind: "busy" })));
     const busy = await refused("coding_team_run", { goal: "g" });
-    expect(busy).toMatchObject({ code: "CONFLICT", message: expect.stringMatching(/as many coding teams waiting as it allows/), next: expect.stringMatching(/Do not start another/) });
+    expect(busy).toMatchObject({ code: "CONFLICT", message: expect.stringMatching(/could not start that coding team now/), next: expect.stringMatching(/Nothing was queued.*Do not start another/) });
+    expect(busy.next).not.toMatch(/follow the queue/);
   });
 
   it("passes a refused folder through as the route's own sentence", async () => {
@@ -172,6 +188,24 @@ describe("coding_team_status", () => {
     expect(text).not.toContain("The owner stopped this team");
     apiGet.mockResolvedValueOnce({ teams: [capped] });
     expect(JSON.parse(await ok("coding_team_status", { log: 0 }))[0].stopped_by).toMatch(/^the fix-round cap/);
+  });
+
+  it("asks the assistant to help a team its cap stopped, and returns its help rounds (TASK-4088)", async () => {
+    const capped = {
+      ...TEAM,
+      status: "stopped",
+      fixCap: { source: "team_review", rounds: 1, max: 1, openPoint: "No <title>.", taskId: "t1", at: 1 },
+      capWake: { at: 1, told: true },
+      helpRounds: [{ at: Date.UTC(2026, 11, 28, 9, 0), open: "t1: No <title>.", guidance: "Put it in the head.", outcome: "open" }],
+    };
+    apiGet.mockResolvedValueOnce({ team: capped });
+    const text = await ok("coding_team_status", { team_id: TEAM.id, log: 0, wait_seconds: 0 });
+    expect(text).toContain("[fix rounds — needs_your_help]");
+    expect(text).toContain("- 2026-12-28T09:00:00.000Z: open: t1: No <title>. Guidance: Put it in the head. Ended: still open.");
+    expect(text).toContain(`(coding_agent_resume takes team_id "${TEAM.id}".)`);
+    expect(text).not.toContain("tell the user it needs them");
+    apiGet.mockResolvedValueOnce({ teams: [capped] });
+    expect(JSON.parse(await ok("coding_team_status", { log: 0 }))[0].stopped_by).toContain("coding_agent_resume");
   });
 
   it("lists recent teams without an id, and says so when there are none", async () => {
@@ -285,9 +319,12 @@ describe("a team the owner stopped", () => {
     expect(err).toMatchObject({ code: "CONFLICT", message: expect.stringMatching(/owner stopped a coding team on this work/) });
     expect(err.next).toMatch(/Do not start it again/);
     expect(err.next).toMatch(/user_asked_again true/);
-    // A plain busy is still the queue's.
-    apiPost.mockRejectedValueOnce(new ApiError(409, JSON.stringify({ error: "full", kind: "busy" })));
-    expect(await refused("coding_team_run", { goal: "g", directory: "invoice" })).toMatchObject({ message: expect.stringMatching(/as many coding teams waiting/) });
+    // A plain busy is never the queue's (any number may wait): the route's own sentence is passed on.
+    apiPost.mockRejectedValueOnce(new ApiError(409, JSON.stringify({ error: "Another coding run (run-abc) is already working in that folder.", kind: "busy" })));
+    const busy = await refused("coding_team_run", { goal: "g", directory: "invoice" });
+    expect(busy).toMatchObject({ message: expect.stringMatching(/could not start that coding team now/) });
+    expect(busy.message).not.toMatch(/as many coding teams waiting/);
+    expect(JSON.stringify(busy)).toMatch(/already working in that folder/);
   });
 
   it("sends userAskedAgain only when user_asked_again is true", async () => {
@@ -514,5 +551,52 @@ describe("coding_team_run effort", () => {
     apiPost.mockRejectedValueOnce(new ApiError(400, JSON.stringify({ error: 'Unknown effort "turbo". Use one of: low, medium, high, xhigh, max, ultracode.', kind: "invalid", code: "effort" })));
     const route = await refused("coding_team_run", { goal: "g", directory: "invoice", effort: "max" });
     expect(route).toMatchObject({ code: "BAD_ARGUMENT", message: expect.stringMatching(/Unknown effort/), next: expect.stringMatching(/low, medium, high, xhigh, max, ultracode/) });
+  });
+});
+
+/** `machines` (TASK-3655): where the team's runs go, sent only when named, and where each run went in the status. */
+describe("coding_team_run machines and where each run went", () => {
+  it("sends a named placement as given and nothing when none was named", async () => {
+    apiPost.mockResolvedValue({ started: true, team: { ...TEAM, status: "planning", tasks: [] } });
+    await ok("coding_team_run", { goal: "Build it", directory: "invoice", machines: "worker=build-pc,reviewer=local" });
+    expect(apiPost).toHaveBeenLastCalledWith("/setup-api/coding-agent/team", { goal: "Build it", directory: "invoice", machines: "worker=build-pc,reviewer=local" }, expect.anything());
+    await ok("coding_team_run", { goal: "Build it", directory: "invoice" });
+    expect(apiPost).toHaveBeenLastCalledWith("/setup-api/coding-agent/team", { goal: "Build it", directory: "invoice" }, expect.anything());
+  });
+
+  it("turns the route's refusal of a placement into advice on the machines, not on the folder", async () => {
+    apiPost.mockRejectedValueOnce(new ApiError(400, JSON.stringify({ error: "worker: \"gpu-box\" is not one of this box's machines (build-pc).", kind: "invalid", code: "machines" })));
+    const route = await refused("coding_team_run", { goal: "g", directory: "invoice", machines: "worker=gpu-box" });
+    expect(route).toMatchObject({ code: "BAD_ARGUMENT", message: expect.stringMatching(/gpu-box/), next: expect.stringMatching(/coding_machine_list/) });
+  });
+
+  it("turns a placement refused while Remote machines are off into CONFLICT that sends the user to Settings -> Coding Agent", async () => {
+    apiPost.mockRejectedValueOnce(new ApiError(409, JSON.stringify({ error: "Remote machines are off on this ClawBox.", kind: "machines_off", code: "machines_off" })));
+    const route = await refused("coding_team_run", { goal: "g", directory: "invoice", machines: "auto" });
+    expect(route).toMatchObject({ code: "CONFLICT", message: "Remote machines are off on this ClawBox.", next: expect.stringMatching(/turns on Remote machines in the Coding Agent app -> Settings/) });
+  });
+
+  it("tells a coding run whose placement was refused to leave machines out", async () => {
+    apiPost.mockRejectedValueOnce(new ApiError(403, JSON.stringify({ error: "never a coding run's", kind: "owner_only", code: "machines" })));
+    expect(await refused("coding_team_run", { goal: "g", directory: "invoice", machines: "auto" })).toMatchObject({ code: "CONFLICT", next: expect.stringMatching(/Leave machines out/) });
+  });
+
+  it("names the machine a run went to, or why it stayed on the box, the task's pin and the team's own placement", async () => {
+    apiGet.mockResolvedValueOnce({
+      team: {
+        ...TEAM,
+        placement: { worker: "auto" },
+        tasks: [{ ...TEAM.tasks[0], reviewRunId: "run-00000004", machine: "gpu-box" }, TEAM.tasks[1]],
+        runs: [
+          { id: "run-00000002", role: "worker", taskId: "t1", machine: "gpu-box" },
+          { id: "run-00000004", role: "reviewer", taskId: "t1", placementNote: "machine_busy" },
+          { id: "run-00000003", role: "worker", taskId: "t2" },
+        ],
+      },
+    });
+    const text = await ok("coding_team_status", { team_id: TEAM.id, log: 0 });
+    expect(text).toContain("Machines: workers auto (this team's own placement).");
+    expect(text).toContain("- t1 [complete, accepted] — Scaffold index.html — pinned to gpu-box — worker run-00000002 on gpu-box — reviewer run-00000004 on this box: its machine was busy with another task");
+    expect(text).toContain("- t2 [in_progress] — Wire app.js — worker run-00000003 — after t1");
   });
 });

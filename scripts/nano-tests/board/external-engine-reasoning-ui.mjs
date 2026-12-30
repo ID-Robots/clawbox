@@ -239,7 +239,7 @@ async function phaseOff(page) {
 async function phaseCard(page) {
   await page.send("Page.navigate", { url: `${BASE}/app/settings?section=localAi` });
   const summary = `document.querySelector('[data-testid="local-ai-external-summary"]')`;
-  await waitFor("the External engine card's summary", () => page.evaluate(`!!${summary}`), 120_000, 1000);
+  await waitFor("the summary of the card AI on another computer of yours", () => page.evaluate(`!!${summary}`), 120_000, 1000);
   const before = await page.evaluate(`!!document.querySelector('[data-testid="local-ai-external-reasoning-on"]')`);
   await page.evaluate(`document.querySelector('[data-testid="local-ai-external-edit"]').click()`);
   const checked = await waitFor("the reasoning switch", () => page.evaluate(`(() => { const b = document.querySelector('[data-testid="local-ai-external-reasoning"]'); return b ? (b.checked ? "on" : "off") + (b.disabled ? "/disabled" : "") : null; })()`), 10_000);

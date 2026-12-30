@@ -54,7 +54,7 @@ export default function SubPageLayout({ title, children, fullPage = false }: Sub
   return (
     <div className="min-h-screen flex flex-col bg-desktop relative overflow-hidden animate-page-in">
       {/* Wallpaper gradient background */}
-      <div className="absolute inset-0 bg-gradient-to-br from-[#0a0f1a] via-[#111827] to-[#1a1f2e] z-0" />
+      <div className="absolute inset-0 bg-gradient-to-br from-[var(--ground)] via-[var(--bg-deep)] to-[var(--bg-surface)] z-0" />
       <div className="absolute inset-0 bg-stars z-0" />
       <div className="absolute inset-0 bg-nebula z-0" />
 

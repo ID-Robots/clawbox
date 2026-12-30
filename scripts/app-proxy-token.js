@@ -76,13 +76,14 @@ function mintAppToken({ secret, appId, sessionGen, claims, now = Date.now() }) {
 }
 
 /**
- * Who a token speaks for — `{ username, isOwner, exp }` — or null: a bad
+ * Who a token speaks for — `{ username, isOwner, exp }`, and `pd` for a
+ * paired phone's — or null: a bad
  * signature, another app's token, an expired one, one from before a password
  * change, or one whose user is gone. Never throws.
  *
  * @param {string} token
  * @param {{ secret?: string, appId: string, sessionGen: number, owner: string, users: ReadonlyMap<string, string>, devices?: ReadonlySet<string>, now?: number }} facts
- * @returns {{ username: string, isOwner: boolean, exp: number } | null}
+ * @returns {{ username: string, isOwner: boolean, exp: number, pd?: string } | null}
  */
 function verifyAppToken(token, facts) {
   try {
@@ -99,7 +100,7 @@ function verifyAppToken(token, facts) {
     if (typeof claims.exp !== "number" || claims.exp <= nowS) return null;
     if (claims.gen !== facts.sessionGen) return null;
     const identity = identityFromClaims(claims, facts.owner, facts.users, facts.devices);
-    return identity ? { ...identity, exp: claims.exp } : null;
+    return identity ? { ...identity, exp: claims.exp, pd: claims.pd } : null;
   } catch {
     return null;
   }

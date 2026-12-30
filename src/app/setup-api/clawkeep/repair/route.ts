@@ -40,7 +40,8 @@ async function refused(request: Request): Promise<NextResponse | null> {
 }
 
 // POST { action: "repair" } — "Repair now". Single-flight: a second press
-// while one runs starts nothing and is answered `started: false`.
+// while one runs starts nothing and is answered `started: false`; one asked for
+// during an update is refused.
 export async function POST(request: Request) {
   const denied = await refused(request);
   if (denied) return denied;
@@ -51,7 +52,13 @@ export async function POST(request: Request) {
     action = undefined;
   }
   if (action === "repair") {
-    const { started } = runRepair("owner");
+    const { started, updateRunning } = runRepair("owner");
+    if (await updateRunning) {
+      return NextResponse.json(
+        { error: "An update is running on this ClawBox. Wait for it to finish, then try again.", code: "update_in_progress" },
+        { status: 409, headers: NO_STORE },
+      );
+    }
     return NextResponse.json({ started, running: true }, { status: started ? 202 : 200, headers: NO_STORE });
   }
   return NextResponse.json({ error: "Unknown action", code: "invalid_action" }, { status: 400, headers: NO_STORE });

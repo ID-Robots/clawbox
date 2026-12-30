@@ -15,6 +15,22 @@ const CONTROL: React.CSSProperties = {
   display: 'flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none',
 }
 
+/** A picture waiting in the message box: small, and one press shows it whole. It never sends. */
+export function ChatAttachedPicture({ src, alt, name, onOpen }: {
+  src: string
+  alt: string
+  /** The file's own name: a `blob:` URL has none to download it under. */
+  name: string
+  onOpen: (preview: { src: string; alt: string; name: string }) => void
+}) {
+  return (
+    <button type="button" className="chat-chip-shot" title={alt} onClick={() => onOpen({ src, alt, name })}>
+      {/* Raw <img>: a `blob:` URL for bytes the browser already holds, which next/image cannot fetch. */}
+      <img src={src} alt={alt} />
+    </button>
+  )
+}
+
 /**
  * A chat's full-size picture, for both chat surfaces.
  *
@@ -27,7 +43,7 @@ const CONTROL: React.CSSProperties = {
  * moves; the flat 0.9 keeps the desktop just as far back.
  */
 export function ChatImagePreview({ preview, onClose, t }: {
-  preview: { src: string; alt: string } | null
+  preview: { src: string; alt: string; name?: string } | null
   onClose: () => void
   t: Translate
 }) {
@@ -57,7 +73,7 @@ export function ChatImagePreview({ preview, onClose, t }: {
       >
         <img src={preview.src} alt={preview.alt} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', borderRadius: 14 }} />
         <div style={{ position: 'absolute', top: 14, right: 14, display: 'flex', gap: 8 }}>
-          <a href={preview.src} download={mediaFileName(preview.src)} title={t("chat.downloadImage")} aria-label={t("chat.downloadImage")} style={CONTROL}>
+          <a href={preview.src} download={preview.name ?? mediaFileName(preview.src)} title={t("chat.downloadImage")} aria-label={t("chat.downloadImage")} style={CONTROL}>
             <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 20 }}>download</span>
           </a>
           <button type="button" onClick={onClose} title={t("chat.closePreview")} aria-label={t("chat.closePreview")} style={CONTROL}>

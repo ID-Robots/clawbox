@@ -176,6 +176,14 @@ describe("a streamed chat turn", () => {
     expect(events.at(-1)![1].answeredAt).toBe(filed.timestamp);
   });
 
+  it("hands over what was said in a call apart from what the assistant has to know about it", async () => {
+    openTurnMock.mockResolvedValue(fakeTurn({ deltas: ["ok"] }).handle);
+    await readEvents(await POST(post({ message: "Blue", callerSpeaks: true })));
+    expect(openTurnMock.mock.lastCall![0]).toMatchObject({ text: "Blue", note: expect.stringMatching(/^\[Said aloud/) });
+    await readEvents(await POST(post({ message: "Blue" })));
+    expect(openTurnMock.mock.lastCall![0]).not.toHaveProperty("note");
+  });
+
   it("sends the answer in pieces and then the settled turn", async () => {
     openTurnMock.mockResolvedValue(fakeTurn({ deltas: ["Hey! ", "What can I help with?"] }).handle);
     const res = await POST(post({ message: "Hey" }));
@@ -192,6 +200,21 @@ describe("a streamed chat turn", () => {
       harness: "hermes",
       sessionId: "20260823_190319_3e9e35",
     });
+  });
+
+  it.each([
+    ["HTTP 429: You've hit your weekly limit", "HTTP 429: You've hit your weekly limit"],
+    ["HTTP 401: invalid key sk-live-abcdef0123456789", undefined],
+  ])("passes a fallback's reason on only when it is fit to show: %s", async (detail, shown) => {
+    const { handle } = fakeTurn({ deltas: ["ok"] });
+    openTurnMock.mockResolvedValue({
+      ...handle,
+      run: async (...args: Parameters<typeof handle.run>) => ({ ...(await handle.run(...args)), fallback: { model: "picked", servedModel: "backup", detail } }),
+    });
+    const events = await readEvents(await POST(post({ message: "Hey" })));
+    const { fallback } = events.at(-1)![1] as { fallback: Record<string, unknown> };
+    expect(fallback).toMatchObject({ model: "picked", servedModel: "backup" });
+    expect(fallback.detail).toBe(shown);
   });
 
   it("never spawns the CLI when the dashboard took the turn", async () => {

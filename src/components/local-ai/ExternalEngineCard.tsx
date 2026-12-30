@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { notifyProvidersChanged } from "@/lib/ui-events";
 import { EXTERNAL_ENGINE_DEFAULTS, externalEngineOrigin } from "@/lib/external-engine-shared";
-import { BUTTON, CARD, CardHeading, FOCUS_RING, PRIMARY_BUTTON } from "@/components/local-ai/ui";
+import { Button, Buttons, Check, Field, Note, Pad, SecretField, type ButtonProps } from "@/components/kit";
+import { Card } from "@/components/local-ai/ui";
 
 /**
  * Settings → Local AI → External engine (TASK-2376).
@@ -63,9 +64,6 @@ type Message = { key: string; params?: Record<string, string | number> } | { raw
 type Outcome = { kind: "ok" | "warn" | "error"; message: Message; models?: string[]; suggestReasoningFor?: string };
 
 const testedIdentity = (form: { baseUrl: string; modelId: string }) => `${form.baseUrl.trim()}\n${form.modelId.trim()}`;
-
-const INPUT = `w-full rounded-lg border border-white/10 bg-black/20 px-2.5 py-1.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] ${FOCUS_RING}`;
-const LABEL = "block text-xs font-medium text-[var(--text-secondary)] mb-1";
 
 /** The catalogue key for a route `code`, so the owner reads it in their language. */
 const ERROR_KEYS: Record<string, string> = {
@@ -299,214 +297,84 @@ export default function ExternalEngineCard({ onChanged }: { onChanged?: () => vo
   const onHermes = view?.activeHarness === "hermes";
   const localOnly = view?.localOnlyMode === true;
 
-  const outcomeBlock = outcome && (
-    <div
-      role={outcome.kind === "error" ? "alert" : "status"}
-      data-testid="local-ai-external-result"
-      className={`mx-4 mb-3 rounded-lg px-3 py-2 text-xs ${outcome.kind === "ok"
-        ? "border border-emerald-500/20 bg-emerald-500/[0.06] text-emerald-200"
-        : outcome.kind === "warn"
-          ? "border border-amber-500/25 bg-amber-500/[0.06] text-amber-200"
-          : "border border-red-500/20 bg-red-500/[0.06] text-red-300"}`}
-    >
-      {say(outcome.message)}
-      {outcome.suggestReasoningFor === testedIdentity(form) && editing && !form.reasoning && (
-        <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="local-ai-external-reasoning-suggest">
-          <span>{t("localModels.external.reasoningDetected")}</span>
-          <button type="button" className={BUTTON} data-testid="local-ai-external-reasoning-enable" onClick={() => set("reasoning", true)}>
-            {t("localModels.external.reasoningEnable")}
-          </button>
-        </div>
-      )}
-      {outcome.models && outcome.models.length > 0 && editing && (
-        <div className="mt-2 flex flex-wrap gap-1.5" data-testid="local-ai-external-listed">
-          <span className="text-[var(--text-secondary)]">{t("localModels.external.listed")}</span>
-          {outcome.models.slice(0, 12).map((id) => (
-            <button key={id} type="button" className={BUTTON} onClick={() => set("modelId", id)}>{id}</button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
+  const E = "localModels.external.";
+  const button = (key: string, testId: string | undefined, onClick: () => void, more: Partial<ButtonProps> = {}) => <Button small disabled={busy !== null} testId={testId} onClick={onClick} {...more}>{t(E + key)}</Button>;
 
   return (
-    <section className={CARD} data-testid="local-ai-external-card" aria-busy={busy !== null}>
-      <CardHeading title={t("localModels.external.title")} hint={t("localModels.external.hint")} />
-
-      {configured && !editing && (
-        <div className="px-4 pb-3 space-y-1 text-xs text-[var(--text-secondary)]" data-testid="local-ai-external-summary">
-          <p className="text-sm text-[var(--text-primary)]">
-            {t("localModels.external.inUse", { model: view?.displayName ?? view?.modelId ?? "" })}
-          </p>
-          <p className="break-all">{t("localModels.external.endpoint", { url: view?.baseUrl ?? "" })}</p>
-          <p>
-            {onHermes
-              ? t("localModels.external.windowOnly", { context: n(view?.contextWindow) })
-              : t("localModels.external.window", { context: n(view?.contextWindow), max: n(view?.maxTokens) })}
-          </p>
-          {view?.reasoning && !onHermes && (
-            <p data-testid="local-ai-external-reasoning-on">{t("localModels.external.reasoningOn")}</p>
-          )}
-          <p data-testid="local-ai-external-status">
-            {/* A failed read says so even over an older status: that status may no longer hold. */}
-            {readFailed
-              ? t("localModels.external.status.unread")
-              : !view?.status
-              ? t("localModels.external.status.checking")
-              : view.status.modelListed
-                ? t("localModels.external.status.ok", { ms: n(view.status.latencyMs) })
-                : t("localModels.external.status.problem", { problem: say(describe(view.status)) })}
-          </p>
-          <p>{t("localModels.external.onDeviceIdle")}</p>
-          <div className="flex flex-wrap gap-2 pt-2">
-            {readFailed && (
-              <button type="button" className={BUTTON} data-testid="local-ai-external-retry" disabled={busy !== null} onClick={reload}>
-                {t("localModels.external.retry")}
-              </button>
-            )}
-            <button type="button" className={BUTTON} data-testid="local-ai-external-edit" disabled={busy !== null}
-              onClick={() => { resetForm(formFrom(view)); setEditing(true); setOutcome(null); setConfirmRemove(false); }}>
-              {t("localModels.external.edit")}
-            </button>
-            {!confirmRemove ? (
-              <button type="button" className={BUTTON} data-testid="local-ai-external-remove" disabled={busy !== null}
-                onClick={() => setConfirmRemove(true)}>
-                {t("localModels.external.remove")}
-              </button>
-            ) : (
-              <>
-                <button type="button" className={`${BUTTON} border-red-500/40 text-red-300`} data-testid="local-ai-external-remove-confirm"
-                  disabled={busy !== null} onClick={() => void runRemove()}>
-                  {busy === "remove" ? t("localModels.external.removing") : t("localModels.external.removeConfirm")}
-                </button>
-                <button type="button" className={BUTTON} disabled={busy !== null} onClick={() => setConfirmRemove(false)}>
-                  {t("localModels.external.cancel")}
-                </button>
-              </>
-            )}
+    <Card testId="local-ai-external-card" title={t(`${E}title`)} hint={configured ? t(`${E}inUse`, { model: view?.displayName ?? view?.modelId ?? "" }) : t(`${E}hint`)} busy={busy !== null}>
+      <Pad>
+        {configured && !editing && (
+          <div className="set-stack" data-testid="local-ai-external-summary">
+            <div>
+              <p>{t(`${E}endpoint`, { url: view?.baseUrl ?? "" })}</p>
+              <p data-testid="local-ai-external-status">
+                {/* A failed read says so even over an older status: that status may no longer hold. */}
+                {readFailed ? t(`${E}status.unread`) : !view?.status ? t(`${E}status.checking`) : view.status.modelListed ? t(`${E}status.ok`, { ms: n(view.status.latencyMs) }) : t(`${E}status.problem`, { problem: say(describe(view.status)) })}
+              </p>
+              <p className="k-small">{onHermes ? t(`${E}windowOnly`, { context: n(view?.contextWindow) }) : t(`${E}window`, { context: n(view?.contextWindow), max: n(view?.maxTokens) })}</p>
+              {view?.reasoning && !onHermes && <p className="k-small" data-testid="local-ai-external-reasoning-on">{t(`${E}reasoningOn`)}</p>}
+              <p className="k-small">{t(`${E}onDeviceIdle`)}</p>
+            </div>
+            <Buttons>
+              {readFailed && button("retry", "local-ai-external-retry", reload)}
+              {!confirmRemove && button("edit", "local-ai-external-edit", () => { resetForm(formFrom(view)); setEditing(true); setOutcome(null); })}
+              {!confirmRemove && button("remove", "local-ai-external-remove", () => setConfirmRemove(true), { kind: "quiet", tone: "bad" })}
+              {confirmRemove && button(busy === "remove" ? "removing" : "removeConfirm", "local-ai-external-remove-confirm", () => void runRemove(), { kind: "danger" })}
+              {confirmRemove && button("cancel", undefined, () => setConfirmRemove(false), { kind: "quiet" })}
+            </Buttons>
           </div>
-        </div>
-      )}
+        )}
 
-      {view === null && readFailed && !editing && (
-        <div className="px-4 pb-4 flex items-center justify-between gap-3" data-testid="local-ai-external-read-failed">
-          {/* A status, not an alert: a background read of this card, not the owner's action. */}
-          <p role="status" className="text-xs text-red-300">{t("localModels.external.readFailed")}</p>
-          <button type="button" className={BUTTON} data-testid="local-ai-external-retry" onClick={reload}>
-            {t("localModels.external.retry")}
-          </button>
-        </div>
-      )}
+        {/* A background read of this card, not the owner's action: a warning, not an alarm. */}
+        {view === null && readFailed && !editing && <Note tone="warn" testId="local-ai-external-read-failed" action={button("retry", "local-ai-external-retry", reload)}>{t(`${E}readFailed`)}</Note>}
 
-      {!configured && !editing && view !== null && (
-        <div className="px-4 pb-4 flex items-center justify-between gap-3">
-          <p className="text-xs text-[var(--text-secondary)]">{t("localModels.external.notConfigured")}</p>
-          <button type="button" className={PRIMARY_BUTTON} data-testid="local-ai-external-setup"
-            onClick={() => { resetForm(formFrom(null)); setEditing(true); setOutcome(null); }}>
-            {t("localModels.external.setUp")}
-          </button>
-        </div>
-      )}
+        {!configured && !editing && view !== null && (
+          <><p>{t(`${E}notConfigured`)}</p><Buttons>{button("setUp", "local-ai-external-setup", () => { resetForm(formFrom(null)); setEditing(true); setOutcome(null); })}</Buttons></>
+        )}
 
-      {editing && (
-        <form
-          className="px-4 pb-4 space-y-3"
-          data-testid="local-ai-external-form"
-          onSubmit={(e) => { e.preventDefault(); if (busy === null && !localOnly && !sendBlocked) void runSave(); }}
-        >
-          {localOnly && (
-            <p role="note" className="rounded-lg border border-amber-500/20 bg-amber-500/[0.06] px-3 py-2 text-xs text-amber-200">
-              {t("localModels.external.localOnly")}
-            </p>
-          )}
-          <div>
-            <label className={LABEL} htmlFor="ext-base-url">{t("localModels.external.baseUrl")}</label>
-            <input id="ext-base-url" className={INPUT} data-testid="local-ai-external-base-url" type="url" inputMode="url"
-              autoComplete="off" spellCheck={false} placeholder="http://192.0.2.10:8000/v1"
-              value={form.baseUrl} onChange={(e) => set("baseUrl", e.target.value)} />
-            <p className="text-[11px] text-[var(--text-muted)] mt-1">{t("localModels.external.baseUrlHint")}</p>
+        {editing && (
+          <form className="set-stack" data-testid="local-ai-external-form" onSubmit={(e) => { e.preventDefault(); if (busy === null && !localOnly && !sendBlocked) void runSave(); }}>
+            {localOnly && <Note tone="warn" live={false}>{t(`${E}localOnly`)}</Note>}
+            <Field id="ext-base-url" label={t(`${E}baseUrl`)} help={t(`${E}baseUrlHint`)} testId="local-ai-external-base-url" type="url" inputMode="url" autoComplete="off" spellCheck={false} placeholder="http://192.0.2.10:8000/v1" value={form.baseUrl} onChange={(e) => set("baseUrl", e.target.value)} />
             {inClear && (
-              <div role="note" data-testid="local-ai-external-http-warning"
-                className="mt-1.5 rounded-lg border border-amber-500/20 bg-amber-500/[0.06] px-3 py-2 text-[11px] text-amber-200">
-                <p>{t("localModels.external.httpKeyWarning")}</p>
+              <Note tone="warn" live={false} testId="local-ai-external-http-warning">
+                <p>{t(`${E}httpKeyWarning`)}</p>
                 {/* An explicit yes, before Test or Save may send the key. */}
-                <label className="mt-1.5 flex items-center gap-2">
-                  <input type="checkbox" data-testid="local-ai-external-http-confirm" checked={httpConfirmed}
-                    onChange={(e) => setHttpConfirmed(e.target.checked)} />
-                  {t("localModels.external.httpKeyConfirm")}
-                </label>
-              </div>
+                <div className="set-flush"><Check on={httpConfirmed} onChange={setHttpConfirmed} label={t(`${E}httpKeyConfirm`)} testId="local-ai-external-http-confirm" /></div>
+              </Note>
             )}
-          </div>
-          <div>
-            <label className={LABEL} htmlFor="ext-api-key">{t("localModels.external.apiKey")}</label>
-            <input id="ext-api-key" className={INPUT} data-testid="local-ai-external-api-key" type="password"
-              autoComplete="new-password" spellCheck={false}
-              placeholder={keyForThisAddress && !form.clearApiKey ? t("localModels.external.apiKeyKeep") : t("localModels.external.apiKeyHint")}
-              value={form.apiKey} onChange={(e) => set("apiKey", e.target.value)} />
-            {view?.apiKeySet && (
-              <label className="mt-1 flex items-center gap-2 text-[11px] text-[var(--text-secondary)]">
-                <input type="checkbox" data-testid="local-ai-external-clear-key" checked={form.clearApiKey}
-                  onChange={(e) => set("clearApiKey", e.target.checked)} />
-                {t("localModels.external.clearKey")}
-              </label>
-            )}
-          </div>
-          <div>
-            <label className={LABEL} htmlFor="ext-model">{t("localModels.external.model")}</label>
-            <input id="ext-model" className={INPUT} data-testid="local-ai-external-model" type="text" autoComplete="off"
-              spellCheck={false} placeholder="Qwen/Qwen3-32B" value={form.modelId} onChange={(e) => set("modelId", e.target.value)} />
-            <p className="text-[11px] text-[var(--text-muted)] mt-1">{t("localModels.external.modelHint")}</p>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className={LABEL} htmlFor="ext-context">{t("localModels.external.contextWindow")}</label>
-              <input id="ext-context" className={INPUT} data-testid="local-ai-external-context" type="number" min={1024} step={1}
-                value={form.contextWindow} onChange={(e) => set("contextWindow", e.target.value)} />
+            <SecretField id="ext-api-key" label={t(`${E}apiKey`)} show={t("login.showKey")} hide={t("login.hideKey")} testId="local-ai-external-api-key" autoComplete="new-password" placeholder={t(keyForThisAddress && !form.clearApiKey ? `${E}apiKeyKeep` : `${E}apiKeyHint`)} value={form.apiKey} onChange={(e) => set("apiKey", e.target.value)} />
+            {view?.apiKeySet && <div className="set-flush"><Check on={form.clearApiKey} onChange={(on) => set("clearApiKey", on)} label={t(`${E}clearKey`)} testId="local-ai-external-clear-key" /></div>}
+            <Field id="ext-model" label={t(`${E}model`)} help={t(`${E}modelHint`)} testId="local-ai-external-model" type="text" autoComplete="off" spellCheck={false} placeholder="Qwen/Qwen3-32B" value={form.modelId} onChange={(e) => set("modelId", e.target.value)} />
+            <div className="set-caps">
+              <Field id="ext-context" label={t(`${E}contextWindow`)} testId="local-ai-external-context" type="number" min={1024} step={1} value={form.contextWindow} onChange={(e) => set("contextWindow", e.target.value)} />
+              <Field id="ext-max" label={t(`${E}maxTokens`)} testId="local-ai-external-max-tokens" type="number" min={256} step={1} disabled={onHermes} value={form.maxTokens} onChange={(e) => set("maxTokens", e.target.value)} />
             </div>
-            <div>
-              <label className={LABEL} htmlFor="ext-max">{t("localModels.external.maxTokens")}</label>
-              <input id="ext-max" className={INPUT} data-testid="local-ai-external-max-tokens" type="number" min={256} step={1}
-                disabled={onHermes} value={form.maxTokens} onChange={(e) => set("maxTokens", e.target.value)} />
+            <div className="set-flush">
+              <Check on={form.imageInput} disabled={onHermes} onChange={(on) => set("imageInput", on)} label={t(`${E}imageInput`)} testId="local-ai-external-image" />
+              <Check on={form.reasoning} disabled={onHermes} onChange={(on) => set("reasoning", on)} label={t(`${E}reasoning`)} help={t(onHermes ? `${E}reasoningHermes` : `${E}reasoningHint`)} testId="local-ai-external-reasoning" />
             </div>
-          </div>
-          <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-            <input type="checkbox" data-testid="local-ai-external-image" disabled={onHermes} checked={form.imageInput}
-              onChange={(e) => set("imageInput", e.target.checked)} />
-            {t("localModels.external.imageInput")}
-          </label>
-          <div>
-            <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-              <input type="checkbox" data-testid="local-ai-external-reasoning" disabled={onHermes} checked={form.reasoning}
-                aria-describedby="ext-reasoning-hint" onChange={(e) => set("reasoning", e.target.checked)} />
-              {t("localModels.external.reasoning")}
-            </label>
-            <p id="ext-reasoning-hint" className="text-[11px] text-[var(--text-muted)] mt-1 ml-5">
-              {onHermes ? t("localModels.external.reasoningHermes") : t("localModels.external.reasoningHint")}
-            </p>
-          </div>
-          {onHermes && (
-            <p className="text-[11px] text-[var(--text-muted)]" data-testid="local-ai-external-hermes-note">
-              {t("localModels.external.hermesNote", { min: n(view?.hermesMinContextWindow ?? 64000) })}
-            </p>
-          )}
-          <div className="flex flex-wrap gap-2 pt-1">
-            <button type="button" className={BUTTON} data-testid="local-ai-external-test" disabled={busy !== null || sendBlocked}
-              onClick={() => void runTest()}>
-              {busy === "test" ? t("localModels.external.testing") : t("localModels.external.test")}
-            </button>
-            <button type="submit" className={PRIMARY_BUTTON} data-testid="local-ai-external-save" disabled={busy !== null || localOnly || sendBlocked}>
-              {busy === "save" ? t("localModels.external.saving") : t("localModels.external.save")}
-            </button>
-            <button type="button" className={BUTTON} disabled={busy !== null}
-              onClick={() => { setEditing(false); setHttpConfirmed(false); setOutcome(null); }}>
-              {t("localModels.external.cancel")}
-            </button>
-          </div>
-        </form>
-      )}
+            {onHermes && <p className="k-small" data-testid="local-ai-external-hermes-note">{t(`${E}hermesNote`, { min: n(view?.hermesMinContextWindow ?? 64000) })}</p>}
+            <Buttons>
+              <Button type="submit" busy={busy === "save"} disabled={busy !== null || localOnly || sendBlocked} testId="local-ai-external-save">{t(busy === "save" ? `${E}saving` : `${E}save`)}</Button>
+              <Button kind="quiet" busy={busy === "test"} disabled={busy !== null || sendBlocked} onClick={() => void runTest()} testId="local-ai-external-test">{t(busy === "test" ? `${E}testing` : `${E}test`)}</Button>
+              <Button kind="quiet" disabled={busy !== null} onClick={() => { setEditing(false); setHttpConfirmed(false); setOutcome(null); }}>{t(`${E}cancel`)}</Button>
+            </Buttons>
+          </form>
+        )}
 
-      {outcomeBlock}
-    </section>
+        {outcome && (
+          <Note tone={outcome.kind === "ok" ? "good" : outcome.kind === "warn" ? "warn" : "bad"} testId="local-ai-external-result">
+            <p>{say(outcome.message)}</p>
+            {outcome.suggestReasoningFor === testedIdentity(form) && editing && !form.reasoning && (
+              <div data-testid="local-ai-external-reasoning-suggest"><p>{t(`${E}reasoningDetected`)}</p><Buttons>{button("reasoningEnable", "local-ai-external-reasoning-enable", () => set("reasoning", true))}</Buttons></div>
+            )}
+            {outcome.models && outcome.models.length > 0 && editing && (
+              <div data-testid="local-ai-external-listed"><p>{t(`${E}listed`)}</p><Buttons>{outcome.models.slice(0, 12).map((id) => <Button key={id} small onClick={() => set("modelId", id)}>{id}</Button>)}</Buttons></div>
+            )}
+          </Note>
+        )}
+      </Pad>
+    </Card>
   );
 }

@@ -33,6 +33,7 @@ function deps(over: Partial<RepairDeps> & { healthyAfter?: number } = {}): Repai
     backupConfig: vi.fn(async () => { calls.push("backup"); return "openclaw.json.bak"; }),
     isOpenclaw: vi.fn(async () => true),
     restartInFlight: vi.fn(() => false),
+    updateRunning: vi.fn(async () => false),
     ...over,
   };
 }

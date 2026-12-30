@@ -86,6 +86,21 @@ describe("UsersPanel", () => {
     expect(screen.getByText("bob")).toBeInTheDocument();
   });
 
+  it("hides the next user's password again after one was shown", async () => {
+    render(<UsersPanel />);
+    await screen.findByText("alice");
+    const field = () => screen.getByLabelText("users.password");
+    fireEvent.click(screen.getAllByRole("button", { name: "login.showPassword" })[0]);
+    expect(field()).toHaveAttribute("type", "text");
+    fireEvent.change(screen.getByLabelText("users.username"), { target: { value: "bob" } });
+    fireEvent.change(field(), { target: { value: "correct horse" } });
+    fireEvent.change(screen.getByLabelText("users.confirmPassword"), { target: { value: "correct horse" } });
+    fireEvent.click(screen.getByRole("button", { name: "users.create" }));
+    await screen.findByText('users.created{"name":"bob"}');
+    expect(field()).toHaveValue("");
+    expect(field()).toHaveAttribute("type", "password");
+  });
+
   it("asks before removing, then removes", async () => {
     render(<UsersPanel />);
     await screen.findByText("alice");
@@ -104,6 +119,26 @@ describe("UsersPanel", () => {
     fetchMock.mockImplementation(() => json(403, { code: "owner_only" }));
     render(<UsersPanel />);
     expect(await screen.findByText("users.errOwnerOnly")).toBeInTheDocument();
+  });
+
+  it("knows an organisation box at once, opens that section and keeps it open when the mode is turned off", async () => {
+    const real = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+    let orgMode = true;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (url !== "/setup-api/settings/org-mode") return real(url, init);
+      if (init?.method === "POST") orgMode = JSON.parse(String(init.body)).orgMode;
+      return json(200, { orgMode, canChange: true });
+    });
+    render(<UsersPanel />);
+    await waitFor(() => expect(screen.getByTestId("users-scope-note")).toHaveTextContent("users.scopeNoteOrg"));
+    const section = screen.getByTestId("settings-people-company");
+    expect(section).toHaveAttribute("aria-expanded", "true");
+    const mode = screen.getAllByRole("switch")[0];
+    expect(mode).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(mode);
+    await waitFor(() => expect(screen.getByTestId("users-scope-note")).not.toHaveTextContent("users.scopeNoteOrg"));
+    expect(mode).toBeInTheDocument();
+    expect(section).toHaveAttribute("aria-expanded", "true");
   });
 
   async function tryToCreate(answer: { status: number; body: unknown }) {

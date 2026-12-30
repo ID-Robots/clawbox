@@ -28,6 +28,17 @@ function draw(text: string) {
 }
 
 describe("renderText block parsing", () => {
+  it("draws quotes in quotes, and says the rest as written past what anybody nests", () => {
+    const four = draw(`${"> ".repeat(4)}deep`);
+    expect(four.container.querySelectorAll("blockquote")).toHaveLength(4);
+    expect(four.getByTestId("bubble").textContent?.trim()).toBe("deep");
+    four.unmount();
+    const many = draw(`${"> ".repeat(3_000)}bottom <b>as text</b>`);
+    expect(many.container.querySelectorAll("blockquote").length).toBeLessThan(50);
+    expect(many.getByTestId("bubble").textContent).toContain("bottom <b>as text</b>");
+    expect(many.container.querySelector("b")).toBeNull();
+  });
+
   describe("the regression: a heading never swallows what follows it", () => {
     it("keeps the body when heading and body are one newline apart", () => {
       // The exact shape that was lost. Before this fix the assertion below

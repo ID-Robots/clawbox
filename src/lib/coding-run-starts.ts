@@ -59,6 +59,8 @@ export function beginCodingStart(fields: {
   id: string;
   kind?: CodingStartKind;
   task: string;
+  title?: string;
+  subtitle?: string;
   projectId?: string | null;
   directory?: string | null;
   source: "owner" | "agent";
@@ -72,6 +74,8 @@ export function beginCodingStart(fields: {
     id: fields.id,
     kind: fields.kind ?? "run",
     task: fields.task.trim().slice(0, MAX_TASK_CHARS),
+    ...(fields.title ? { title: fields.title } : {}),
+    ...(fields.subtitle ? { subtitle: fields.subtitle } : {}),
     projectId: fields.projectId ?? null,
     directory: fields.directory ?? null,
     source: fields.source,

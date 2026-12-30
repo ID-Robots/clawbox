@@ -103,6 +103,7 @@ systemd_services directories_permissions captive_portal_dns desktop_theme
 fix_git_perms browser_launch cloudflared_install nm_dispatcher sysctl_linkdown
 post_update update_smoke validate_services clawkeep_install
 user_add user_remove
+os_updates_check os_updates_apply
 "
 
 # Steps allowed to run install.sh's git fetch / reset --hard self-update.
@@ -182,8 +183,18 @@ fi
 
 # Does $PROJECT_DIR still hold exactly what root recorded? Asked ONCE, and both
 # branches below turn on the answer.
+#
+# On a no, a failed update may have moved the checkout back (src/lib/updater.ts
+# does that as clawbox, with no root step of its own), so root's record of the
+# tree before that update is tried: the helper puts it back only when the tree
+# IS that tree (restore_previous_manifest). Its status is not the answer, the
+# second --verify is: another dispatch may have put the record back first.
 tree_matches_record=0
-if "$MANIFEST_HELPER" --verify >/dev/null 2>&1; then
+if "$MANIFEST_HELPER" --verify >/dev/null 2>&1 || {
+  "$MANIFEST_HELPER" --restore-previous >/dev/null 2>&1 \
+    && echo "clawbox-root-step: $PROJECT_DIR is back on the build before the last update; root's record of it is back too" >&2
+  "$MANIFEST_HELPER" --verify >/dev/null 2>&1
+}; then
   tree_matches_record=1
 fi
 

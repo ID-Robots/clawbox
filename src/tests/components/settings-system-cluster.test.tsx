@@ -108,7 +108,7 @@ const clusterCalls = () => fetchMock.mock.calls.map(([u]) => String(u)).filter((
 async function openSystem() {
   handoffSettingsSection("system");
   render(<SettingsApp ui={ui} />);
-  await screen.findByRole("tab", { name: "Device" }).catch(() => screen.findByRole("heading", { name: "Resources" }));
+  await screen.findByRole("heading", { name: "Resources" });
 }
 
 beforeEach(() => {
@@ -122,48 +122,55 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("Settings → System → Cluster", () => {
-  it("adds a Cluster tab for the owner of a box that has a cluster, and opens the cluster on it", async () => {
-    await openSystem();
-    const tab = await screen.findByRole("tab", { name: "Cluster" });
-    expect(screen.getAllByRole("tab").map((t) => t.getAttribute("data-testid"))).toEqual([
-      "settings-system-tab-device",
-      "settings-system-tab-users",
-      "settings-system-tab-cluster",
-    ]);
+/** The rare and technical pages are shut until asked for. */
+const more = () => fireEvent.click(screen.getByTestId("settings-nav-more"));
+const row = () => screen.queryByTestId("settings-nav-cluster");
 
-    fireEvent.click(tab);
-    const panel = await screen.findByRole("tabpanel", { name: "Cluster" });
-    expect(within(panel).getByRole("heading", { name: "spark-a" })).toBeTruthy();
+describe("Settings → Sparks (the cluster)", () => {
+  it("has a page for the owner of a box that has a cluster", async () => {
+    await openSystem();
+    more();
+    await waitFor(() => expect(row()).not.toBeNull());
+    fireEvent.click(row()!);
+    const panel = await screen.findByRole("region", { name: "Sparks" });
+    expect(await within(panel).findByRole("heading", { name: "spark-a" })).toBeTruthy();
     // A Spark that is down: the warning is the first thing on the page.
     expect((await within(panel).findByTestId("cluster-unreachable-banner")).textContent).toContain("spark-b");
-    // The Device figures are not drawn beside it.
     expect(screen.queryByRole("heading", { name: "Resources" })).toBeNull();
   });
 
-  it("lets the keyboard move from the selected Cluster tab into its panel", async () => {
-    await openSystem();
-    fireEvent.click(await screen.findByRole("tab", { name: "Cluster" }));
-    const panel = await screen.findByRole("tabpanel", { name: "Cluster" });
-    expect(panel.getAttribute("tabindex")).toBe("0");
+  it("opens from a link to it, once the box has said it has a cluster", async () => {
+    handoffSettingsSection("cluster");
+    render(<SettingsApp ui={ui} />);
+    expect(await screen.findByTestId("cluster-panel")).toBeTruthy();
   });
 
-  it("takes the Cluster tab away and opens Device when the cluster read says there is none after all", async () => {
+  it("sends a link to it Home on a box without one", async () => {
+    clusterEnabled = false;
+    handoffSettingsSection("cluster");
+    render(<SettingsApp ui={ui} />);
+    await waitFor(() => expect(clusterCalls().length).toBe(1));
+    await waitFor(() => expect(screen.getByTestId("settings-nav-home").getAttribute("aria-current")).toBe("page"));
+    expect(screen.queryByTestId("cluster-panel")).toBeNull();
+  });
+
+  it("takes the page away and opens Health when the cluster read says there is none after all", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       await openSystem();
-      const tab = await screen.findByRole("tab", { name: "Cluster" });
-      // The peers were taken out between the tab's check and the first read.
+      more();
+      await waitFor(() => expect(row()).not.toBeNull());
+      // The peers were taken out between the check and the first read.
       clusterEnabled = false;
-      fireEvent.click(tab);
-      tab.focus();
-      await waitFor(() => expect(screen.queryByRole("tab", { name: "Cluster" })).toBeNull());
+      row()!.focus();
+      fireEvent.click(row()!);
+      await waitFor(() => expect(row()).toBeNull());
       expect(await screen.findByRole("heading", { name: "Resources" })).toBeTruthy();
       expect(screen.queryByTestId("cluster-panel")).toBeNull();
-      // The keyboard user is left on Device, not on a tab that is gone.
-      expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Device" }));
-      // Nothing keeps polling the cluster route behind the Device view: a whole
-      // polling interval (5 s) and more passes without a request.
+      // The keyboard user is left on Health's row, not on one that is gone.
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("settings-nav-system")));
+      // Nothing keeps polling the cluster route behind Health: a whole polling
+      // interval (5 s) and more passes without a request.
       const asked = clusterCalls().length;
       await act(async () => {
         await vi.advanceTimersByTimeAsync(12_000);
@@ -174,54 +181,44 @@ describe("Settings → System → Cluster", () => {
     }
   });
 
-  it("leaves focus alone when it had already left the Cluster tab before the tab went", async () => {
+  it("leaves focus alone when it was somewhere else before the page went", async () => {
     await openSystem();
-    const tab = await screen.findByRole("tab", { name: "Cluster" });
+    more();
+    await waitFor(() => expect(row()).not.toBeNull());
     clusterEnabled = false;
-    tab.focus();
-    // The owner clicks the page's background: focus leaves for nowhere.
-    act(() => tab.blur());
-    expect(document.activeElement).toBe(document.body);
-    fireEvent.click(tab);
-    await waitFor(() => expect(screen.queryByRole("tab", { name: "Cluster" })).toBeNull());
-    await new Promise((r) => setTimeout(r, 20));
-    expect(document.activeElement).not.toBe(screen.getByRole("tab", { name: "Device" }));
+    fireEvent.click(row()!);
+    screen.getByTestId("settings-search").focus();
+    await waitFor(() => expect(row()).toBeNull());
+    await new Promise((r) => setTimeout(r, 40));
+    expect(document.activeElement).toBe(screen.getByTestId("settings-search"));
   });
 
-  it("goes back to the device's own figures from the Cluster tab", async () => {
-    await openSystem();
-    fireEvent.click(await screen.findByRole("tab", { name: "Cluster" }));
-    await screen.findByRole("tabpanel", { name: "Cluster" });
-    fireEvent.click(screen.getByRole("tab", { name: "Device" }));
-    expect(await screen.findByRole("heading", { name: "Resources" })).toBeTruthy();
-    expect(screen.queryByTestId("cluster-panel")).toBeNull();
-  });
-
-  it("draws no Cluster tab where the box has no cluster (not a Workstation, or no peers) — one availability request, no more", async () => {
+  it("has no such page where the box has no cluster (not a Workstation, or no peers) — one availability request, no more", async () => {
     clusterEnabled = false;
     await openSystem();
-    await screen.findByRole("tab", { name: "Users" });
+    more();
     await waitFor(() => expect(clusterCalls().length).toBeGreaterThan(0));
-    expect(screen.queryByRole("tab", { name: "Cluster" })).toBeNull();
+    expect(row()).toBeNull();
     expect(clusterCalls()).toEqual(["/setup-api/system/cluster?availability=1"]);
   });
 
-  it("neither draws the tab for a staff user nor calls the cluster route for them", async () => {
+  it("neither draws the page for a staff user nor calls the cluster route for them", async () => {
     me = STAFF;
     await openSystem();
     await screen.findByRole("heading", { name: "Resources" });
+    more();
     // Give any stray effect time to fire.
     await new Promise((r) => setTimeout(r, 100));
-    expect(screen.queryByRole("tab", { name: "Cluster" })).toBeNull();
-    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(row()).toBeNull();
     expect(clusterCalls()).toEqual([]);
   });
 
   it("does not ask the cluster route while nobody has said who is signed in", async () => {
     me = null;
     await openSystem();
+    more();
     await new Promise((r) => setTimeout(r, 100));
     expect(clusterCalls()).toEqual([]);
-    expect(screen.queryByRole("tab", { name: "Cluster" })).toBeNull();
+    expect(row()).toBeNull();
   });
 });

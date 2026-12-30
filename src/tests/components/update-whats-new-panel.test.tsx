@@ -54,8 +54,8 @@ const NOTES: UpdateWhatsNew = {
   channel: "main",
   source: "notes",
   highlights: [
-    { title: "Faster updates", body: "The box downloads less and restarts once." },
-    { title: "", body: "A highlight with no bold lead." },
+    { title: "Faster updates", body: "The box downloads less and restarts once.", media: null },
+    { title: "", body: "A highlight with no bold lead.", media: null },
   ],
   releaseUrl: releasePageUrl("4.2.0"),
 };
@@ -106,7 +106,7 @@ describe("UpdateWhatsNewPanel", () => {
 
   it("draws two identical highlights as two items, without a key clash", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    const same = { title: "Same", body: "Twice." };
+    const same = { title: "Same", body: "Twice.", media: null };
     render(<UpdateWhatsNewPanel panel={updateWhatsNewPanel({ ...NOTES, highlights: [same, same] })} />);
     expect(within(screen.getByRole("list")).getAllByRole("listitem")).toHaveLength(2);
     expect(error.mock.calls.flat().join(" ")).not.toMatch(/same key/i);

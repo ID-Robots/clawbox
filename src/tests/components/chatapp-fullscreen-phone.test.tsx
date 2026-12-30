@@ -60,7 +60,7 @@ class FakeGatewayWs {
   }
 }
 
-function installFetch() {
+function installFetch(facts: Record<string, boolean> = {}) {
   vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
     const url = String(input);
     if (url.includes("/setup-api/gateway/ws-config")) {
@@ -69,6 +69,7 @@ function installFetch() {
     if (url.includes("/setup-api/harness/active")) {
       return { ok: true, json: async () => ({ active: "openclaw", edition: "openclaw" }) };
     }
+    if (url.includes("/setup-api/chat/capabilities")) return { ok: true, json: async () => ({ facts }) };
     return { ok: true, json: async () => ({}) };
   }));
 }
@@ -156,6 +157,17 @@ describe("the full-page chat on a phone", () => {
     fireEvent.click(screen.getByTitle("chat.send"));
     await waitFor(() => expect(sent.some(f => f.method === "chat.send"
       && (f.params as { message?: unknown }).message === "Still there?")).toBe(true));
+  });
+
+  it("still attaches a document where the box's model cannot look at pictures (TASK-4000)", async () => {
+    viewport(true);
+    installFetch({ openclawCannotSeePictures: true });
+    render(<ChatApp />);
+    await connected();
+
+    fireEvent.click(await screen.findByTestId("chatapp-composer-options-toggle"));
+    expect(await screen.findByTitle("chat.attachFile")).toHaveTextContent("attach_file");
+    expect(screen.queryByTitle("chat.takePhoto")).not.toBeInTheDocument();
   });
 
   it("leaves fullscreen, hands the page its title bar back, and remembers it", async () => {

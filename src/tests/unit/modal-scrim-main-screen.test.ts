@@ -98,8 +98,9 @@ describe("modal scrims centre on the main monitor", () => {
     // panel inside it is not the scrim's.
     const tight = '<div style={{ position: "fixed", inset: 0, display: "flex", alignItems: "center", justifyContent: "center" }}><div className="main-screen-scrim" onClick={() => go()}>';
     expect(centredScrims(tight, "x.tsx").map((s) => s.tag.includes("main-screen-scrim"))).toEqual([false]);
-    // Both shapes are found in the tree.
-    expect(SCRIMS.length).toBeGreaterThan(20);
+    // Both shapes are found in the tree; the apps' own questions are the kit's one dialog.
+    expect(SCRIMS.length).toBeGreaterThan(15);
+    expect(fs.readFileSync(nodePath.join(SRC, "components/kit/Dialog.tsx"), "utf-8")).toContain('className="k main-screen-scrim k-scrim"');
     expect(SCRIMS.some((s) => s.file.endsWith("VoiceTunnelDialog.tsx"))).toBe(true);
   });
 

@@ -253,7 +253,7 @@ function startServer(root: string, deadlineMs = 30_000): Promise<Start> {
         CLAWBOX_API_BASE: "http://127.0.0.1:9",
         CLAWBOX_MCP_TOKEN: "0".repeat(64),
         CLAWBOX_EDITION_FILE: path.join(home, "edition.env"),
-      },
+      } as unknown as NodeJS.ProcessEnv,
       stdio: ["pipe", "pipe", "pipe"],
     });
     // A child that dies before reading its stdin turns the writes below into

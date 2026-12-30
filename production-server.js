@@ -19,6 +19,7 @@ const {
   PAIRED_DEVICES_CONFIG_KEY,
   ownerUsername,
   parseUserRegistry,
+  adminUsernames,
   pairedDeviceIds,
   sessionFromCookieHeader,
 } = require("./scripts/session-cookie.js");
@@ -28,12 +29,13 @@ const {
   createUpgradeSessionWatch,
   recheckMsFromEnv,
 } = require("./scripts/upgrade-session-watch.js");
-const { loadOrCreateRelayIdentity, readGatewayToken, relayUserChat, staffReadyReader } = require("./scripts/gateway-user-relay.js");
+const { isChatAdmin, loadOrCreateRelayIdentity, readGatewayToken, relayUserChat, staffReadyReader } = require("./scripts/gateway-user-relay.js");
 const { claimReplyMedia } = require("./scripts/chat-reply-media.js");
 const { createMediaOwners } = require("./scripts/chat-media-owners.js");
 const { staffAgentId } = require("./scripts/org-staff-policy.js");
 const { OPENCLAW_SHARED_KEY, USER_CHAT_WS_PATH, openclawSharedFrom } = require("./scripts/openclaw-sharing.js");
 const { ORG_MODE_KEY, orgModeFrom, orgModeRefusesUpgrade } = require("./scripts/org-mode.js");
+const { MAIN_SCREEN_ID, findScreen } = require("./scripts/vnc-screens.js");
 const { USER_LIMITS_KEY, admitChatRequest, userLimitsFrom } = require("./scripts/user-limits.js");
 
 // Same rule as envPort() in src/lib/port-probe.ts, written out because this
@@ -56,7 +58,10 @@ const IS_DEV = process.env.NODE_ENV === "development";
 // Keep entries in sync with any new WebSocket-only services added behind :80.
 //
 //   /terminal-ws  → xterm/PTY WebSocket (scripts/terminal-server.mjs)
-//   /novnc-ws     → noVNC / websockify for the remote desktop app
+//   /novnc-ws     → noVNC / websockify for the remote desktop app; with
+//                   `?screen=<id>` (the Agent Browser app, TASK-3885) the
+//                   picture of an extra screen registered in
+//                   ~/.cache/clawbox/screens, bridged by this process
 //   /user-chat-ws → the gateway, for a ClawBox user's OWN chat: always relayed
 //                   for a non-owner (see "A ClawBox user's chat" below)
 // `requireAuth` gates the raw single-service sockets (terminal PTY, noVNC) on a
@@ -79,7 +84,7 @@ const IS_DEV = process.env.NODE_ENV === "development";
 // username the PTY server starts the shell AS (scripts/terminal-server.mjs).
 const UPGRADE_ROUTES = [
   { prefix: "/terminal-ws", targetPort: TERMINAL_WS_PORT, stripPrefix: true, requireAuth: true, terminal: true },
-  { prefix: "/novnc-ws", targetPort: NOVNC_WS_PORT, stripPrefix: true, requireAuth: true, sanitizeClose: true },
+  { prefix: "/novnc-ws", targetPort: NOVNC_WS_PORT, stripPrefix: true, requireAuth: true, sanitizeClose: true, screens: true },
   { prefix: USER_CHAT_WS_PATH, targetPort: GATEWAY_PORT, stripPrefix: true, requireAuth: true, gateway: true, userChat: true },
 ];
 
@@ -119,6 +124,16 @@ function resolveAppPort(reqUrl) {
   return resolveRegisteredApp(process.env.CLAWBOX_ROOT || __dirname, m[1]);
 }
 
+/** The `screen` query of a remote-desktop upgrade: an id, or null for the box's own screen. */
+function screenIdOf(reqUrl) {
+  try {
+    const id = new URL(reqUrl, "http://127.0.0.1").searchParams.get("screen");
+    return id === null || id === MAIN_SCREEN_ID ? null : id;
+  } catch {
+    return null;
+  }
+}
+
 function resolveUpgradeTarget(reqUrl) {
   const path = reqUrl.split("?")[0];
   const app = resolveAppPort(path);
@@ -147,6 +162,8 @@ function resolveUpgradeTarget(reqUrl) {
         sanitizeClose: !!r.sanitizeClose,
         gateway: !!r.gateway,
         userChat: !!r.userChat,
+        // The screen a socket asks for, by id only — null for the box's own.
+        screen: r.screens ? screenIdOf(reqUrl) : null,
       };
     }
   }
@@ -182,6 +199,7 @@ function readSessionConfig() {
     const value = {
       gen,
       users: parseUserRegistry(parsed[USERS_CONFIG_KEY], ownerUsername()),
+      admins: adminUsernames(parsed[USERS_CONFIG_KEY], ownerUsername()),
       devices: pairedDeviceIds(parsed[PAIRED_DEVICES_CONFIG_KEY]),
       openclawShared: openclawSharedFrom(parsed[OPENCLAW_SHARED_KEY]),
       orgMode: orgModeFrom(parsed[ORG_MODE_KEY]),
@@ -192,7 +210,7 @@ function readSessionConfig() {
     sessionConfigCache = { mtimeMs: stat.mtimeMs, value };
     return value;
   } catch {
-    const value = { gen: 0, users: new Map(), devices: new Set(), openclawShared: false, orgMode: false, userLimits: userLimitsFrom(undefined) };
+    const value = { gen: 0, users: new Map(), admins: new Set(), devices: new Set(), openclawShared: false, orgMode: false, userLimits: userLimitsFrom(undefined) };
     sessionConfigCache = { mtimeMs: -1, value };
     return value;
   }
@@ -261,6 +279,12 @@ function authorizeUpgrade(gate, req) {
   // is their own chat — never the Terminal, the remote desktop or the
   // gateway's Control UI, whether or not the owner shares OpenClaw.
   if (orgModeRefusesUpgrade(gate, identity, readSessionConfig().orgMode)) return { ok: false, status: 403 };
+  if (gate.screen !== null && gate.screen !== undefined) {
+    // An extra screen: the registry decides, the id never builds a path.
+    const screen = findScreen(gate.screen);
+    if (!screen) return { ok: false, status: 404 };
+    return { ok: true, identity, screen };
+  }
   return { ok: true, identity };
 }
 
@@ -313,6 +337,28 @@ const orgMemberWatch = createUpgradeSessionWatch({
   recheckMs: recheckMsFromEnv(process.env.CLAWBOX_WS_SESSION_RECHECK_MS),
 });
 
+// A paired phone's HTTP answer still being sent — a chat reply, a log — was
+// admitted once, like a socket, so it is held to the same watch and cut when
+// its session ends (TASK-3923). Paired phones only: a browser's own login is
+// not looked at again. A project app's request brings the app token instead.
+// A request that arrived whole and has no answer yet is left to answer: it may
+// be the one that ends the session (a password change, two-factor turned on, a
+// factory reset). It is looked at again, so an answer that then streams is cut.
+function attachPairedPhoneWatch(server) {
+  server.prependListener("request", (req, res) => {
+    const app = splitAppTokenPath((req.url || "").split("?")[0]);
+    const key = app ? { appId: app.id, token: app.token, cookie: req.headers.cookie } : req.headers.cookie;
+    const session = app ? appSocketPerson(key) : upgradeSession(key);
+    if (!session?.pd) return;
+    let forget;
+    const hold = (current) => {
+      forget = (app ? appSocketWatch : upgradeSessionWatch).watch(key, current, () => (req.complete && !res.headersSent ? hold(null) : res.destroy()));
+    };
+    hold(session);
+    res.once("close", () => forget());
+  });
+}
+
 /** The watch an admitted socket is held to. */
 function sessionWatchFor(gate, identity) {
   if (!identity || identity.isOwner) return upgradeSessionWatch;
@@ -324,10 +370,11 @@ function sessionWatchFor(gate, identity) {
  * Watch a gated `ws` socket: end it with the session-expired close code, which
  * the browser reads as "signed out", and drop it outright if the peer never
  * answers the closing handshake. `onEnd` tears down what it is relayed to.
+ * Returns that ending, for a caller that finds the session over first.
  */
 function endWsWithSession(clientWs, req, identity, onEnd = () => {}, watcher = upgradeSessionWatch) {
-  if (!identity) return;
-  const unwatch = watcher.watch(req.headers.cookie, identity, () => {
+  if (!identity) return undefined;
+  const endNow = () => {
     // The browser's close first, so the code it reads is this one and not
     // whatever the upstream's teardown would have closed it with.
     try {
@@ -339,8 +386,10 @@ function endWsWithSession(clientWs, req, identity, onEnd = () => {}, watcher = u
     setTimeout(() => {
       if (clientWs.readyState !== WebSocket.CLOSED) clientWs.terminate();
     }, 2_000).unref();
-  });
+  };
+  const unwatch = watcher.watch(req.headers.cookie, identity, endNow);
   clientWs.once("close", unwatch);
+  return endNow;
 }
 
 // ─── A ClawBox user's chat (not the owner's) ───
@@ -406,11 +455,14 @@ function relayUserChatUpgrade(req, socket, head, url, identity) {
   userChatWss.handleUpgrade(req, socket, head, (clientWs) => {
     if (!relayIdentity) relayIdentity = loadOrCreateRelayIdentity(RELAY_IDENTITY_PATH);
     // The relay closes its gateway side when the browser's socket closes.
-    endWsWithSession(clientWs, req, identity);
+    const endSession = endWsWithSession(clientWs, req, identity);
     // On an organisation box a member of staff talks to their own agent, held
     // to the staff tool policy (scripts/org-staff-policy.js); the socket lasts
-    // only as long as the switch stays where it was when it opened.
-    const orgMode = readSessionConfig().orgMode;
+    // only as long as the switch, and the owner's admin mark on this user,
+    // stay where they were when it opened.
+    const config = readSessionConfig();
+    const orgMode = config.orgMode;
+    const admin = isChatAdmin(config, identity.username);
     const staffAgent = orgMode ? staffAgentId(identity.username) : null;
     if (orgMode && !staffAgent) {
       // A member of staff whose name cannot be an agent id gets no chat at
@@ -424,11 +476,21 @@ function relayUserChatUpgrade(req, socket, head, url, identity) {
       token: readGatewayToken(OPENCLAW_CONFIG_PATH),
       identity: relayIdentity,
       staffAgent,
+      admin,
       staffReady: staffAgent ? staffReadyReader(OPENCLAW_CONFIG_PATH, staffAgent) : undefined,
-      stillCurrent: () => readSessionConfig().orgMode === orgMode,
+      stillCurrent: () => {
+        // The session itself first: a password change or a removed user ends
+        // it before another turn starts, not at the watch's next look.
+        if (!upgradeSession(req.headers.cookie)) {
+          endSession();
+          return false;
+        }
+        const now = readSessionConfig();
+        return now.orgMode === orgMode && isChatAdmin(now, identity.username) === admin;
+      },
       // Each turn the user starts is counted against the owner's chat limits
-      // for them, read fresh per turn (scripts/user-limits.js).
-      admitChat: () => admitChatRequest(identity.username, readSessionConfig().userLimits),
+      // for them, read fresh per turn (scripts/user-limits.js); `peek` only asks.
+      admitChat: ({ peek = false } = {}) => admitChatRequest(identity.username, readSessionConfig().userLimits, Date.now(), peek),
       onReplyMedia: staffAgent ? (claim) => recordStaffReplyMedia(identity.username, claim) : null,
       connectUpstream: () => new WebSocket(`ws://127.0.0.1:${GATEWAY_PORT}${url}`, {
         // Port-less to satisfy the gateway's strict origin allowlist, as the
@@ -454,9 +516,8 @@ function rejectForeignHostUpgrade(socket) {
 
 function rejectUpgrade(socket, status = 401) {
   try {
-    socket.write(status === 403
-      ? "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n"
-      : "HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+    const line = status === 403 ? "403 Forbidden" : status === 404 ? "404 Not Found" : "401 Unauthorized";
+    socket.write(`HTTP/1.1 ${line}\r\nConnection: close\r\n\r\n`);
   } catch {
     // socket already gone
   }
@@ -864,6 +925,67 @@ function closeFrameSanitizer() {
   });
 }
 
+// ─── An extra screen's picture (TASK-3885) ───
+// The Agent Browser app watches the screens registered in
+// ~/.cache/clawbox/screens (scripts/vnc-screens.js). Each is a plain VNC
+// server on a loopback port with no websockify in front of it, so this process
+// does websockify's one job: a WebSocket on the browser's side, the VNC stream
+// as raw bytes on the other. The browser names only the screen's id; the port
+// is the registry's, resolved by authorizeUpgrade under the Remote Desktop's
+// own rule, and the picture ends with the session like every gated socket
+// (and with organisation mode, for a member of staff). A screen's password is
+// not handled here: it never touches this socket, noVNC answers the server's
+// challenge itself with the password the page was handed over the gated route.
+const screenWss = new WebSocket.Server({ noServer: true, maxPayload: 4 * 1024 * 1024 });
+/** What may wait in memory for a side that reads slower than the other one sends. */
+const SCREEN_MAX_BUFFERED = 4 * 1024 * 1024;
+
+function bridgeScreenSocket(req, socket, head, gate, auth) {
+  screenWss.handleUpgrade(req, socket, head, (clientWs) => {
+    const vnc = net.connect(auth.screen.vncPort, "127.0.0.1");
+    // A VNC server speaks first, with "RFB ": until it has, nothing from the
+    // browser goes through, so a registry port that is some other service (the
+    // browser's DevTools port, say) is never reached. Ten seconds of silence
+    // end the picture too.
+    let spoken = false;
+    let greeting = Buffer.alloc(0);
+    const silent = setTimeout(() => vnc.destroy(), 10_000);
+    const end = () => { clearTimeout(silent); vnc.destroy(); };
+    endWsWithSession(clientWs, req, auth.identity, end, sessionWatchFor(gate, auth.identity));
+    vnc.on("data", (chunk) => {
+      if (!spoken) {
+        // TCP may deliver the greeting in pieces: judged once four bytes are here.
+        greeting = Buffer.concat([greeting, chunk]);
+        if (greeting.length < 4) return;
+        if (greeting.toString("latin1", 0, 4) !== "RFB ") return clientWs.terminate();
+        spoken = true;
+        clearTimeout(silent);
+        chunk = greeting;
+      }
+      if (clientWs.readyState !== WebSocket.OPEN) return;
+      clientWs.send(chunk, { binary: true }, () => {
+        if (clientWs.bufferedAmount <= SCREEN_MAX_BUFFERED) vnc.resume();
+      });
+      if (clientWs.bufferedAmount > SCREEN_MAX_BUFFERED) vnc.pause();
+    });
+    vnc.on("close", () => {
+      clearTimeout(silent);
+      if (clientWs.readyState === WebSocket.OPEN) clientWs.close();
+    });
+    // The VNC server went away or never answered: the picture ends, the app says so.
+    vnc.on("error", () => clientWs.terminate());
+    clientWs.on("message", (data) => {
+      if (!spoken) return;
+      // A VNC server that stopped reading: the picture ends. Pausing the browser's
+      // side instead would also hide its close.
+      if (vnc.writableLength > SCREEN_MAX_BUFFERED) return clientWs.terminate();
+      vnc.write(data);
+    });
+    clientWs.on("close", end);
+    clientWs.on("error", end);
+  });
+}
+
 function attachUpgradeProxy(server) {
   server.on("upgrade", (req, socket, head) => {
     if (!isAllowedUpgrade(req)) {
@@ -878,6 +1000,7 @@ function attachUpgradeProxy(server) {
     if (relayedChatUser(gate, auth.identity)) {
       return relayUserChatUpgrade(req, socket, head, url, auth.identity);
     }
+    if (auth.screen) return bridgeScreenSocket(req, socket, head, gate, auth);
     const extraHeaders = terminalHeadersFor(gate, auth.identity);
     const upstream = net.connect(targetPort, "127.0.0.1", () => {
       const hostHeader = `127.0.0.1:${targetPort}`;
@@ -970,6 +1093,7 @@ function startHttpsServer(httpServer) {
       if (relayedChatUser(gate, auth.identity)) {
         return relayUserChatUpgrade(req, socket, head, gate.url, auth.identity);
       }
+      if (auth.screen) return bridgeScreenSocket(req, socket, head, gate, auth);
       wss.handleUpgrade(req, socket, head, (clientWs) => {
         const { targetPort, url } = gate;
         const upstreamUrl = `ws://127.0.0.1:${targetPort}${url}`;
@@ -1058,6 +1182,7 @@ http.Server.prototype.listen = function (...args) {
   // arrives from 127.0.0.1 — see scripts/proxy-peer.js for what trusting
   // loopback also trusts.
   attachProxyPeerGuard(this);
+  attachPairedPhoneWatch(this);
   if (attachAccessLog(this)) {
     console.log("[production-server] HTTP access log enabled");
   }

@@ -13,6 +13,7 @@ import path from "path";
 
 const state = vi.hoisted(() => ({ store: new Map<string, unknown>() }));
 
+vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: async () => true }));
 vi.mock("@/lib/config-store", () => ({
   get: vi.fn(async (key: string) => state.store.get(key)),
   set: vi.fn(async (key: string, value: unknown) => {
@@ -62,6 +63,9 @@ vi.mock("@/lib/openclaw-config", () => ({
   }),
 }));
 
+// Re-aligned after the restart, detached; its own suite covers it.
+vi.mock("@/lib/stt-channel", () => ({ reconcileChannelAudio: vi.fn(async () => false) }));
+vi.mock("@/lib/harness-swap", () => ({ swapInProgress: async () => ({ inProgress: false, target: null }) }));
 // The catalogue is told out-of-band when a provider plugin is switched back
 // on; the real module forks `openclaw models list`.
 vi.mock("@/app/setup-api/ai-models/catalog/route", () => ({
@@ -100,7 +104,7 @@ function answering(refuse: Record<string, { code: string; message: string }> = {
 const DEEPSEEK_PIN = { providerOverride: "deepseek", modelOverride: "deepseek-v4-flash" };
 
 let agentsDir: string;
-let POST: (request: Request) => Promise<Response>;
+let POST: (request: Request) => Promise<Response> | Response;
 
 const post = (enabled: boolean) =>
   POST(new Request("http://clawbox.local/setup-api/local-ai/exclusive", { method: "POST", body: JSON.stringify({ enabled }) }));
@@ -137,7 +141,7 @@ describe("Local-only on (sessions)", () => {
     ]);
   });
 
-  it("switches the defaults, waits for the gateway to take them live, then the sessions — and never restarts", async () => {
+  it("switches the defaults, waits for the gateway to take them live, then the sessions, then restarts", async () => {
     answering();
     const hot = await import("@/lib/gateway-hot-apply");
     const { restartGateway } = await import("@/lib/openclaw-config");
@@ -145,14 +149,14 @@ describe("Local-only on (sessions)", () => {
     const res = await post(true);
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ enabled: true });
+    expect(await res.json()).toEqual({ enabled: true, warning: expect.stringMatching(/^Saved\. The assistant is restarting/) });
     // TASK-1535: the session is pinned to a model the running gateway has to
     // know, so the defaults it was switched to are confirmed applied first.
     const settledAt = vi.mocked(hot.settleConfigWrite).mock.invocationCallOrder[0];
     expect(vi.mocked(runOpenclawConfigSet).mock.invocationCallOrder[0]).toBeLessThan(settledAt);
     expect(settledAt).toBeLessThan(gateway.mock.invocationCallOrder[0]);
-    expect(restartGateway).not.toHaveBeenCalled();
-    expect(hot.restartGatewayAnsweringEarly).not.toHaveBeenCalled();
+    // The gateway's own start moves what follows the cloud AI lock (TASK-4000).
+    expect(vi.mocked(restartGateway).mock.invocationCallOrder[0]).toBeGreaterThan(gateway.mock.invocationCallOrder[0]);
   });
 
   it("switches the store's sessions through the gateway and records only what it confirmed", async () => {
@@ -235,7 +239,7 @@ describe("Local-only off (sessions)", () => {
     const res = await post(false);
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ enabled: false });
+    expect(await res.json()).toMatchObject({ enabled: false });
     const calls = gateway.mock.calls.map(([method, params]) => [method, params]);
     expect(calls).toEqual([
       ["sessions.patchMany", { targets: [{ key: "agent:main:main", agentId: "main" }], patch: { model: "deepseek/deepseek-v4-flash" } }],

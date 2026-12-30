@@ -1,17 +1,14 @@
 import { expect, test } from "./helpers/coverage";
 import { installClawboxMocks } from "./helpers/clawbox";
 
-// One walk through the desktop's Settings window, section by section, in the
-// order the sidebar lists them today: Providers (where the window opens), Local
-// AI, Channels, Voice, Network, Appearance, System, About — then the Coding
-// Agent's own Settings page, which lives in that app rather than here.
+// One walk through the desktop's Settings window, page by page: Home (where it
+// opens), AI with its two tabs, chat apps, voice, internet, look, health, help —
+// then the Coding Agent's own Settings page, which lives in that app.
 //
-// The AI Provider panel itself (the embedded AIModelsStep) is only mounted
-// here, not driven — its inline sign-in forms belong in a focused spec — but
-// visiting it still covers the `embedded` render branch of the wizard's
-// biggest component.
+// Connecting an AI is only opened here, down to the page of one, not driven:
+// its sign-ins belong in a focused spec.
 //
-// The assertions that matter most are the NEGATIVE ones on the Local AI tab:
+// The assertions that matter most are the NEGATIVE ones on "On this box":
 // an engine the box does not have must read as absent and must not come with
 // a control, because offering a switch that cannot work is the drift that tab
 // was built to end. The helper's mocks describe ONE box, and every surface is
@@ -21,7 +18,7 @@ import { installClawboxMocks } from "./helpers/clawbox";
 // tab and read back on Local AI, to prove the two surfaces are reading the same
 // state rather than two copies of it. The unlinked box — where the cloud voice
 // must read as unavailable — is the second test below.
-test("settings covers providers, local AI, coding agent, channels, voice, network, appearance, system, and about flows", async ({ page }) => {
+test("settings covers home, AI and its box tab, chat apps, voice, internet, look, health, help and the coding agent", async ({ page }) => {
   await installClawboxMocks(page, {
     initialSetup: {
       setup_complete: true,
@@ -43,41 +40,39 @@ test("settings covers providers, local AI, coding agent, channels, voice, networ
   const settingsWindow = page.getByTestId("chrome-window-settings");
   await expect(settingsWindow).toBeVisible();
 
-  // The sidebar. Each row's accessible name is the icon ligature, the label
-  // and an sr-only status subtitle ("palette Appearance clawbox"), so rows are
-  // found by their label inside the nav — never by exact name, and never by a
-  // label that could also match a button inside the pane.
-  const nav = settingsWindow.getByRole("navigation");
-  const section = (label: RegExp) => nav.getByRole("button", { name: label });
+  const open = (page: string) => settingsWindow.getByTestId(`settings-nav-${page}`).click();
 
-  // ── Providers: the connection overview and the embedded provider panel.
-  // Settings opens on Appearance (the page an owner comes here for), so the
-  // row is clicked first — its status subtitle is only read once the section
-  // is open. ClawBox AI is linked, so the sidebar names it.
-  await section(/Providers/).click();
-  await expect(section(/Providers/)).toContainText("ClawBox AI");
+  // ── Home: how the box is, in a sentence, and the way to what is asked for most.
+  await expect(settingsWindow.getByTestId("settings-home-verdict")).toBeVisible();
+  await expect(settingsWindow.getByTestId("settings-fact-ai")).toContainText("ClawBox AI");
+
+  // ── AI: which one answers, the accounts, and connecting another as a page of its own.
+  await open("ai");
+  await expect(settingsWindow.getByTestId("settings-ai-now")).toContainText("ClawBox AI");
   await expect(settingsWindow.getByTestId("ai-provider-list")).toBeVisible();
-  await expect(settingsWindow.getByRole("radiogroup", { name: "AI Provider" })).toBeVisible();
-  await expect(settingsWindow.getByRole("radio", { name: /ClawBox AI/ })).toBeChecked();
+  await settingsWindow.getByTestId("settings-ai-connect").click();
+  await expect(settingsWindow.getByTestId("ai-provider-list")).toHaveCount(0);
+  await settingsWindow.getByTestId("provider-pick-anthropic").click();
+  await expect(settingsWindow.getByTestId("ai-connect-anthropic")).toBeVisible();
+  await settingsWindow.getByTestId("settings-ai-back").click();
+  await expect(settingsWindow.getByTestId("settings-ai-connect")).toBeFocused();
 
-  // ── Local AI: one grouped inventory, friendly names only, the actions
-  // behind a per-row menu. No radiogroup lives here at all any more — neither
-  // the provider picker this panel replaced nor the Ollama library, whose
-  // search-and-pull card has gone back to being a Terminal job.
-  await section(/Local AI/).click();
+  // ── On this box: the four things it does by itself, friendly names only, the
+  // rarer actions behind a per-row menu. No provider picker lives here.
+  await settingsWindow.getByTestId("settings-ai-tab-box").click();
   const localAi = settingsWindow.getByTestId("local-ai-panel");
   await expect(localAi).toBeVisible();
-  await expect(localAi).toContainText("AI that runs on this box, and what each part is doing right now.");
   await expect(localAi.getByRole("radiogroup", { name: "AI Provider" })).toHaveCount(0);
   await expect(localAi.getByTestId("local-ai-ollama")).toHaveCount(0);
   await expect(localAi.getByText("gemma4-e2b-it-q4_0")).toHaveCount(0);
 
-  await expect(localAi.getByTestId("local-ai-group-llm").getByRole("heading", { name: "AI agent model" })).toBeVisible();
+  await expect(localAi.getByTestId("local-ai-group-llm")).toContainText("Thinks and answers");
   const gemmaRow = localAi.getByTestId("local-model-llamacpp");
   await expect(gemmaRow).toContainText("Gemma 4");
-  await expect(gemmaRow.getByText("On", { exact: true })).toBeVisible();
+  // On is said by its switch alone.
+  await expect(gemmaRow.getByRole("switch")).toHaveAttribute("aria-checked", "true");
   // ClawBox AI answers first, so the on-device model is the fallback.
-  await expect(gemmaRow.getByTestId("local-model-role-llamacpp")).toHaveText("Fallback");
+  await expect(gemmaRow.getByTestId("local-model-role-llamacpp")).toHaveText(/Stands in/);
   // Local-only mode is offered once the box has a local model to route to.
   await expect(localAi.getByTestId("local-ai-local-only")).toHaveAttribute("aria-checked", "false");
 
@@ -89,24 +84,23 @@ test("settings covers providers, local AI, coding agent, channels, voice, networ
   // woken by the proxy on the first search and asleep in between. It carries
   // no role and no switch — Memory Shard owns it — only the pointer there.
   const memoryRow = localAi.getByTestId("local-model-embeddings");
-  await expect(memoryRow.getByText("Qwen 3 via llama.cpp")).toBeVisible();
-  await expect(memoryRow.getByText(/Disk 609 MB/)).toBeVisible();
+  await expect(memoryRow).toContainText("Qwen 3 via llama.cpp");
+  await expect(memoryRow).toContainText("Disk 609 MB");
   await expect(memoryRow.getByTestId("local-model-role-embeddings")).toHaveCount(0);
-  await expect(memoryRow.getByTestId("local-model-menu-embeddings")).toHaveCount(0);
   await expect(memoryRow.getByTestId("local-model-manage-embeddings")).toBeVisible();
 
-  await expect(localAi.getByTestId("local-ai-group-tts").getByRole("heading", { name: "Voice (text to speech)" })).toBeVisible();
+  await expect(localAi.getByTestId("local-ai-group-tts")).toContainText("Speaks");
   const kokoroRow = localAi.getByTestId("local-model-kokoro");
-  await expect(kokoroRow.getByText("On", { exact: true })).toBeVisible();
+  await expect(kokoroRow.getByRole("switch")).toHaveAttribute("aria-checked", "true");
   // Cloud-first is the standing voice order, so the voice on the box is the
   // fallback. The Voice tab below flips that, and this row is read again.
-  await expect(kokoroRow.getByTestId("local-model-role-kokoro")).toHaveText("Fallback");
+  await expect(kokoroRow.getByTestId("local-model-role-kokoro")).toHaveText(/Stands in/);
 
   // Whisper is not on this box. It must read as absent and carry no role, and
   // since 2026-09-15 — when the update stopped installing engines and Local AI
   // became the one place they are installed from — its ONE control is Install:
   // no switch, no menu, nothing that acts on an engine that is not there.
-  await expect(localAi.getByTestId("local-ai-group-stt").getByRole("heading", { name: "Speech to text" })).toBeVisible();
+  await expect(localAi.getByTestId("local-ai-group-stt")).toContainText("Listens");
   const whisperRow = localAi.getByTestId("local-model-whisper");
   await expect(whisperRow.getByText("Not installed", { exact: true })).toBeVisible();
   await expect(whisperRow.getByText("Not installed. Speech is transcribed in the cloud.")).toBeVisible();
@@ -117,7 +111,7 @@ test("settings covers providers, local AI, coding agent, channels, voice, networ
   await expect(whisperRow.getByTestId("local-model-role-whisper")).toHaveCount(0);
 
   // ── Channels: a hub row per channel; Telegram is configured inside it.
-  await section(/Channels/).click();
+  await open("channels");
   await expect(settingsWindow.getByTestId("settings-channels-list")).toBeVisible();
   await settingsWindow.getByTestId("settings-channel-telegram").click();
   await settingsWindow.locator("#settings-tg-token").fill("123456789:ABCdefGHI");
@@ -130,7 +124,7 @@ test("settings covers providers, local AI, coding agent, channels, voice, networ
   // this box — Kokoro is installed and the linked ClawBox AI account brings
   // the cloud voice — so neither option is greyed out; the cloud goes first
   // until the owner picks the box, and the voice list follows the engine.
-  await section(/Voice/).click();
+  await open("voice");
   const voice = settingsWindow.getByTestId("voice-panel");
   const source = voice.getByTestId("voice-source");
   await expect(source).toHaveValue("cloud");
@@ -187,22 +181,25 @@ test("settings covers providers, local AI, coding agent, channels, voice, networ
 
   // The order chosen on the Voice tab is the role Local AI reports: one
   // state, read from two places.
-  await section(/Local AI/).click();
-  await expect(settingsWindow.getByTestId("local-model-role-kokoro")).toHaveText("Primary");
+  await open("ai");
+  await settingsWindow.getByTestId("settings-ai-tab-box").click();
+  await expect(settingsWindow.getByTestId("local-model-role-kokoro")).toHaveText(/In use/);
 
-  // ── Network
-  await section(/Network/).click();
+  // ── Internet
+  await open("wifi");
   await settingsWindow.getByRole("button", { name: "Available Networks" }).click();
   await settingsWindow.getByRole("button", { name: "Guest Network" }).click();
   await settingsWindow.getByPlaceholder("Enter WiFi password").fill("guest-pass");
   await settingsWindow.getByRole("button", { name: /Connect$/ }).last().click();
+  // The box says where it can be found now, and waits for an OK.
+  await page.getByTestId("wifi-connected-dialog").getByRole("button", { name: "OK" }).click();
   await expect(settingsWindow.getByText("Guest Network").first()).toBeVisible();
 
-  // ── Appearance
-  await section(/Appearance/).click();
+  // ── Look and language
+  await open("appearance");
   await settingsWindow.getByRole("button", { name: "Deep Space" }).click();
   await settingsWindow.getByRole("button", { name: "Fit" }).click();
-  await settingsWindow.getByRole("slider", { name: "Opacity" }).evaluate((element) => {
+  await settingsWindow.getByRole("slider", { name: /Strength|Opacity/ }).evaluate((element) => {
     const input = element as HTMLInputElement;
     input.value = "72";
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -218,14 +215,12 @@ test("settings covers providers, local AI, coding agent, channels, voice, networ
   await page.keyboard.press("Escape");
   await expect(languageList).toBeHidden();
 
-  // ── System
-  // "System" and not "System Update": the name also carries the icon glyph and a subtitle.
-  await section(/\bSystem\b(?! Update)/).click();
-  await expect(settingsWindow.getByText("clawbox", { exact: true })).toBeVisible();
-  await expect(settingsWindow.getByText("Ubuntu 24.04")).toBeVisible();
+  // ── Health, and as far down as anyone wants to look
+  await open("system");
+  await expect(settingsWindow.getByRole("region", { name: "Health" })).toBeVisible();
 
-  // ── About
-  await section(/About/).click();
+  // ── Help and about
+  await open("about");
   await expect(settingsWindow.getByText("Documentation")).toBeVisible();
   await expect(settingsWindow.getByText("Discord Community")).toBeVisible();
 
@@ -235,30 +230,28 @@ test("settings covers providers, local AI, coding agent, channels, voice, networ
   await page.getByTestId("shelf-app-coding").click();
   const codingWindow = page.getByTestId("chrome-window-coding");
   await expect(codingWindow).toBeVisible();
-  // One header row at every width (2026-10-30): the state chip beside the
-  // title and the Settings gear on the right — no sidebar to find it in.
-  const stateChip = codingWindow.getByTestId("coding-agent-state");
-  await expect(stateChip).toContainText("Off");
-  await codingWindow.getByTestId("coding-agent-open-settings").click();
+  // Off and never used, the app opens on its front door; the settings are one of its pages.
+  await expect(codingWindow.getByTestId("coding-agent-wizard")).toBeVisible();
+  await codingWindow.getByRole("navigation").getByRole("button", { name: "Settings" }).click();
   const codingAgent = codingWindow.getByTestId("coding-agent-settings-panel");
-  const agentSwitch = codingAgent.getByRole("switch", { name: "Let the assistant delegate coding work" });
+  const agentSwitch = codingAgent.getByRole("switch", { name: "Let the assistant build things" });
   await expect(agentSwitch).toHaveAttribute("aria-checked", "false");
   // The folder is text plus Browse since 2026-10-30 — no field to read a value from.
+  // It and how a task is done are folds under Advanced; effort is in the common part, in sight.
+  await codingAgent.getByTestId("coding-agent-settings-advanced-open").click();
+  await codingAgent.getByTestId("coding-agent-settings-folder").click();
   await expect(codingAgent.getByTestId("coding-agent-folder")).toHaveText("/home/clawbox/projects");
-  await expect(codingAgent.getByTestId("coding-agent-effort-max")).toBeVisible();
+  await codingAgent.getByTestId("coding-agent-settings-how").click();
+  await expect(codingAgent.getByTestId("coding-agent-effort")).toContainText("Max");
   await agentSwitch.click();
   await expect(agentSwitch).toHaveAttribute("aria-checked", "true");
-  // Home's state chip reads the status the panel just published: back up
-  // the header's arrow and the chip says On.
-  await codingWindow.getByTestId("coding-agent-settings-back").click();
-  await expect(stateChip).toContainText("On");
 });
 
 // The other half of the Voice tab's contract: a cloud voice this box cannot
 // call must read as unavailable, not as a choice that would fail on use. The
 // helper derives the cloud voice from the same setup fact as every other
-// surface, so an unlinked box is asserted end to end — Providers says nothing
-// is connected, the on-device model answers first, and the cloud option is
+// surface, so an unlinked box is asserted end to end — the on-device model
+// answers first, and the cloud option is
 // greyed out with no privacy notice, because no words can leave this box.
 test("settings reads an unlinked box's cloud voice as unavailable", async ({ page }) => {
   await installClawboxMocks(page, {
@@ -280,17 +273,14 @@ test("settings reads an unlinked box's cloud voice as unavailable", async ({ pag
   await page.getByTestId("shelf-app-settings").click();
   const settingsWindow = page.getByTestId("chrome-window-settings");
   await expect(settingsWindow).toBeVisible();
-  const nav = settingsWindow.getByRole("navigation");
-  const section = (label: RegExp) => nav.getByRole("button", { name: label });
+  const open = (page: string) => settingsWindow.getByTestId(`settings-nav-${page}`).click();
 
-  await section(/Providers/).click();
-  await expect(section(/Providers/)).toContainText("Not configured");
-
-  await section(/Local AI/).click();
+  await open("ai");
+  await settingsWindow.getByTestId("settings-ai-tab-box").click();
   const localAi = settingsWindow.getByTestId("local-ai-panel");
-  await expect(localAi.getByTestId("local-model-role-llamacpp")).toHaveText("Primary");
+  await expect(localAi.getByTestId("local-model-role-llamacpp")).toHaveText(/In use/);
 
-  await section(/Voice/).click();
+  await open("voice");
   const voice = settingsWindow.getByTestId("voice-panel");
   const source = voice.getByTestId("voice-source");
   const cloudOption = source.locator("option[value=cloud]");
@@ -319,7 +309,7 @@ test("settings reads an unlinked box's cloud voice as unavailable", async ({ pag
 // The local row on Providers is whichever engine the box runs, not a fixed
 // Gemma 4: the setup mocks can leave Ollama as the local provider, and the
 // real route names it "Ollama Local" under the id `ollama`. Unlinked, so that
-// row is the default and the hero has to say its name.
+// row is the default and the line at the top of the page has to say its name.
 test("settings names the local engine the box actually runs", async ({ page }) => {
   await installClawboxMocks(page, {
     initialSetup: {
@@ -335,14 +325,17 @@ test("settings names the local engine the box actually runs", async ({ page }) =
     },
   });
 
+  // The box answers on its own engine: the status route names it, as the providers' does.
+  await page.route("**/setup-api/ai-models/status", (route) => route.fulfill({ json: { connected: true, provider: "ollama", providerLabel: "Ollama Local", model: "ollama/llama3.2:3b", clawaiConfigured: false } }));
+
   await page.goto("/");
   await expect(page.getByTestId("desktop-root")).toBeVisible();
   await page.getByTestId("shelf-app-settings").click();
   const settingsWindow = page.getByTestId("chrome-window-settings");
   await expect(settingsWindow).toBeVisible();
-  await settingsWindow.getByRole("navigation").getByRole("button", { name: /Providers/ }).click();
+  await settingsWindow.getByTestId("settings-nav-ai").click();
 
-  const hero = settingsWindow.getByTestId("provider-default-hero");
-  await expect(hero).toContainText("Ollama Local");
-  await expect(hero).not.toContainText("Gemma 4");
+  const now = settingsWindow.getByTestId("settings-ai-now");
+  await expect(now).toContainText("Ollama Local");
+  await expect(now).not.toContainText("Gemma 4");
 });

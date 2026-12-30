@@ -33,7 +33,7 @@ export const CLOUD_AI_LOCKED_CODE = "cloud_ai_locked";
 
 /** The sentence a refused cloud AI call shows, when the caller has none of its own. */
 export const CLOUD_AI_LOCKED_MESSAGE =
-  "Local-only AI is on: this box sends nothing to a cloud AI model. Use a local engine, or turn the lock off in Settings → Local AI.";
+  "Local-only AI is on: this box sends nothing to a cloud AI model. Use a local engine, or turn the lock off in Settings → AI → AI on this box.";
 
 /**
  * The stored value. `true` is locked; `"pinned"` is locked AND pinned — only an

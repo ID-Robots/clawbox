@@ -245,6 +245,8 @@ export interface HistoryRecord {
   completedAt?: unknown;
   directory?: unknown;
   worktree?: unknown;
+  tokensUsed?: unknown;
+  helpRounds?: unknown;
   /** The team role the run's provider and model were chosen for; absent on a record from before it. */
   modelRole?: unknown;
 }
@@ -300,6 +302,10 @@ export interface OlderRunEntry {
   status: string;
   directory: string;
   project: string;
+  /** What the run used, so a project's total opens no file. */
+  tokens: number;
+  /** The assistant helped it (coding-help-rounds.ts), so finding those opens no other file. */
+  helped: boolean;
 }
 
 function olderEntryOf(record: HistoryRecord): OlderRunEntry | null {
@@ -313,6 +319,8 @@ function olderEntryOf(record: HistoryRecord): OlderRunEntry | null {
     status: str(record.status),
     directory: str(record.directory),
     project: projectOf(record),
+    tokens: num(record.tokensUsed) ?? 0,
+    helped: Array.isArray(record.helpRounds) && record.helpRounds.length > 0,
   };
 }
 
@@ -325,7 +333,8 @@ export function hasOlderRuns(): boolean {
  * The older runs, newest first. The index is trusted only as far as the folder
  * agrees with it: an entry whose file is gone is dropped, a file the index does
  * not name is read and added — so a crash between the two writes, a restore
- * or a hand edit heals on the next look.
+ * or a hand edit heals on the next look. An entry from before it held the
+ * run's tokens, or whether it was helped, is read again, once.
  */
 export function olderRunIndex(): OlderRunEntry[] {
   const root = olderRunsRoot();
@@ -338,7 +347,7 @@ export function olderRunIndex(): OlderRunEntry[] {
   const onDisk = new Set(names.filter((n) => n.endsWith(".json") && n !== INDEX_FILE).map((n) => n.slice(0, -5)).filter((id) => safeRunId(id) === id));
   const raw = readJson(path.join(root, INDEX_FILE));
   const listed = Array.isArray(raw) ? raw.filter((e): e is OlderRunEntry => !!e && typeof e === "object" && typeof (e as OlderRunEntry).id === "string" && typeof (e as OlderRunEntry).startedAt === "number") : [];
-  const kept = listed.filter((e) => onDisk.has(e.id));
+  const kept = listed.filter((e) => onDisk.has(e.id) && typeof e.tokens === "number" && typeof e.helped === "boolean");
   const known = new Set(kept.map((e) => e.id));
   let changed = !Array.isArray(raw) || kept.length !== raw.length;
   for (const id of onDisk) {
@@ -363,9 +372,11 @@ export function olderRunIndex(): OlderRunEntry[] {
  * Keep a run past the live thirty: its record into a file of its own, then
  * its index entry. Evidence and inputs are not touched — they stay where the
  * run page already finds them. False (and nothing half-written) on failure,
- * so the caller can fall back to what standard would have done.
+ * so the caller can fall back to what standard would have done. `indexed`
+ * false leaves the index to the caller, who moves many at once (retainRuns)
+ * and looks at it once after the last: `olderRunIndex` adopts them all.
  */
-export function writeOlderRun(record: HistoryRecord): boolean {
+export function writeOlderRun(record: HistoryRecord, indexed = true): boolean {
   const file = olderRecordPath(record.id);
   const entry = olderEntryOf(record);
   if (!file || !entry) return false;
@@ -377,7 +388,7 @@ export function writeOlderRun(record: HistoryRecord): boolean {
     return false;
   }
   // The index adopts a file it does not name — which this one now is.
-  olderRunIndex();
+  if (indexed) olderRunIndex();
   invalidateUsage();
   return true;
 }

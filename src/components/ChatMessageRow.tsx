@@ -5,7 +5,7 @@ import React, { memo } from 'react'
 import type { ChatMessage as BaseChatMessage } from '@/lib/chat-history-cache'
 import { ToolCallSummaryChips } from '@/lib/chat-tool-events'
 import { ReasoningDisclosure } from '@/lib/chat-reasoning-disclosure'
-import { mediaFileName } from '@/lib/chat-media'
+import { mediaDisplayName, mediaFileName } from '@/lib/chat-media'
 import ChatFileCard from '@/components/ChatFileCard'
 import { splitEmailRefs, streamingEmailRefsText } from '@/lib/chat-email-refs'
 import { EmailCard } from '@/lib/chat-email'
@@ -306,7 +306,7 @@ function ChatMessageRowImpl({
                 // argv. Neither engine strips the id, so it is still
                 // spoken on that edition — the outbound half, TASK-697,
                 // which covers both voices at once.
-                label={audioLabel(bodyText, t("chat.audioReply"))}
+                label={isUser ? mediaDisplayName(src) : audioLabel(bodyText, t("chat.audioReply"))}
                 downloadName={mediaFileName(src)}
               />
               {cloudSpoken.includes(src) && (

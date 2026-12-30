@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/lib/i18n";
-import { BUTTON, CARD, CardHeading } from "@/components/local-ai/ui";
+import { Button, Note, Pad, Row, Status } from "@/components/kit";
+import { Card } from "@/components/local-ai/ui";
 
 /**
  * Settings → Local AI → App keys (TASK-3509).
@@ -77,102 +78,44 @@ export default function AppKeysCard() {
   };
 
   return (
-    <section className={CARD} data-testid="local-ai-app-keys-card" aria-busy={revoking !== null}>
-      <CardHeading title={t("localModels.appKeys.title")} hint={t("localModels.appKeys.hint")} />
-
-      {apps === null && !readFailed && (
-        <p className="px-4 pb-4 text-xs text-[var(--text-secondary)]">{t("localModels.appKeys.loading")}</p>
-      )}
-
-      {readFailed && (
-        <div className="px-4 pb-4 flex items-center justify-between gap-3" data-testid="local-ai-app-keys-read-failed">
-          <p role="status" className="text-xs text-red-300">{t("localModels.appKeys.readFailed")}</p>
-          <button type="button" className={BUTTON} onClick={() => void load()}>
-            {t("localModels.appKeys.retry")}
-          </button>
-        </div>
-      )}
-
-      {apps !== null && !readFailed && apps.length === 0 && (
-        <p className="px-4 pb-4 text-xs text-[var(--text-secondary)]" data-testid="local-ai-app-keys-empty">
-          {t("localModels.appKeys.empty")}
-        </p>
-      )}
-
+    <Card testId="local-ai-app-keys-card" title={t("localModels.appKeys.title")} hint={t("localModels.appKeys.hint")} busy={revoking !== null}>
+      {apps === null && !readFailed && <Pad><p className="k-small">{t("localModels.appKeys.loading")}</p></Pad>}
+      {readFailed && <Pad testId="local-ai-app-keys-read-failed"><Note tone="warn" action={<Button small onClick={() => void load()}>{t("localModels.appKeys.retry")}</Button>}>{t("localModels.appKeys.readFailed")}</Note></Pad>}
+      {apps !== null && !readFailed && apps.length === 0 && <Pad testId="local-ai-app-keys-empty"><p className="k-small">{t("localModels.appKeys.empty")}</p></Pad>}
       {apps !== null && !readFailed && apps.length > 0 && (
-        <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
+        <ul className="set-rows">
           {apps.map((a) => {
             const revoked = a.revokedAt !== null;
+            const asked = confirming === a.app && !revoked;
             return (
-              <li key={a.app} className="px-4 py-3 flex items-start justify-between gap-3" data-testid={`local-ai-app-key-${a.app}`}>
-                <div className="min-w-0 space-y-0.5 text-xs text-[var(--text-secondary)]">
-                  <p className="flex items-center gap-2 text-sm text-[var(--text-primary)]">
-                    <span className="truncate">{a.name}</span>
-                    <span
-                      className={`text-[10px] px-1.5 py-0.5 rounded-md border shrink-0 ${revoked ? "border-red-500/40 text-red-300" : "border-emerald-500/40 text-emerald-300"}`}
-                      data-testid={`local-ai-app-key-status-${a.app}`}
-                    >
-                      {revoked ? t("localModels.appKeys.revoked") : t("localModels.appKeys.active")}
-                    </span>
-                  </p>
-                  <p>
-                    {t("localModels.appKeys.usage", {
-                      requests: n(a.usage.requests),
-                      prompt: n(a.usage.promptTokens),
-                      completion: n(a.usage.completionTokens),
-                    })}
-                  </p>
-                  <p>
-                    {a.usage.lastUsedAt
-                      ? t("localModels.appKeys.lastUsed", { when: when(a.usage.lastUsedAt) })
-                      : t("localModels.appKeys.neverUsed")}
-                  </p>
-                  {confirming === a.app && !revoked && (
-                    <p className="text-[var(--text-primary)]">{t("localModels.appKeys.revokeQuestion", { name: a.name })}</p>
+              <li key={a.app}>
+                <Row
+                  wrap
+                  testId={`local-ai-app-key-${a.app}`}
+                  label={a.name}
+                  help={(
+                    <>
+                      {t("localModels.appKeys.usage", { requests: n(a.usage.requests), prompt: n(a.usage.promptTokens), completion: n(a.usage.completionTokens) })}<br />
+                      {a.usage.lastUsedAt ? t("localModels.appKeys.lastUsed", { when: when(a.usage.lastUsedAt) }) : t("localModels.appKeys.neverUsed")}
+                      {asked && <b style={{ display: "block", marginTop: 4, color: "var(--k-ink)" }}>{t("localModels.appKeys.revokeQuestion", { name: a.name })}</b>}
+                    </>
                   )}
-                </div>
-                {!revoked && (
-                  <div className="flex flex-wrap justify-end gap-2 shrink-0">
-                    {confirming !== a.app ? (
-                      <button
-                        type="button"
-                        className={BUTTON}
-                        data-testid={`local-ai-app-key-revoke-${a.app}`}
-                        aria-label={t("localModels.appKeys.revokeLabel", { name: a.name })}
-                        disabled={revoking !== null}
-                        onClick={() => { setConfirming(a.app); setFailure(null); }}
-                      >
-                        {t("localModels.appKeys.revoke")}
-                      </button>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          className={`${BUTTON} border-red-500/40 text-red-300`}
-                          data-testid={`local-ai-app-key-revoke-confirm-${a.app}`}
-                          disabled={revoking !== null}
-                          onClick={() => void revoke(a.app)}
-                        >
-                          {revoking === a.app ? t("localModels.appKeys.revoking") : t("localModels.appKeys.revokeConfirm")}
-                        </button>
-                        <button type="button" className={BUTTON} disabled={revoking !== null} onClick={() => setConfirming(null)}>
-                          {t("localModels.appKeys.cancel")}
-                        </button>
-                      </>
-                    )}
-                  </div>
-                )}
+                >
+                  {!asked && <Status tone={revoked ? "bad" : "good"} testId={`local-ai-app-key-status-${a.app}`}>{t(revoked ? "localModels.appKeys.revoked" : "localModels.appKeys.active")}</Status>}
+                  {!revoked && !asked && <Button small kind="quiet" testId={`local-ai-app-key-revoke-${a.app}`} aria-label={t("localModels.appKeys.revokeLabel", { name: a.name })} disabled={revoking !== null} onClick={() => { setConfirming(a.app); setFailure(null); }}>{t("localModels.appKeys.revoke")}</Button>}
+                  {asked && (
+                    <>
+                      <Button small kind="danger" testId={`local-ai-app-key-revoke-confirm-${a.app}`} disabled={revoking !== null} onClick={() => void revoke(a.app)}>{t(revoking === a.app ? "localModels.appKeys.revoking" : "localModels.appKeys.revokeConfirm")}</Button>
+                      <Button small kind="quiet" disabled={revoking !== null} onClick={() => setConfirming(null)}>{t("localModels.appKeys.cancel")}</Button>
+                    </>
+                  )}
+                </Row>
               </li>
             );
           })}
         </ul>
       )}
-
-      {failure && (
-        <p role="alert" className="px-4 pb-4 pt-2 text-xs text-red-300" data-testid="local-ai-app-keys-failure">
-          {failure === "ownerOnly" ? t("localModels.appKeys.ownerOnly") : t("localModels.appKeys.revokeFailed")}
-        </p>
-      )}
-    </section>
+      {failure && <Pad><Note tone="bad" testId="local-ai-app-keys-failure">{t(failure === "ownerOnly" ? "localModels.appKeys.ownerOnly" : "localModels.appKeys.revokeFailed")}</Note></Pad>}
+    </Card>
   );
 }

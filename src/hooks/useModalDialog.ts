@@ -272,7 +272,8 @@ export function useModalDialog<T extends HTMLElement = HTMLDivElement>({
         (e.shiftKey ? last : first).focus();
         return;
       }
-      if (e.shiftKey && active === first) {
+      // The panel itself holds the focus where a caller puts it there (CallScreen): before the first.
+      if (e.shiftKey && (active === first || active === panel)) {
         e.preventDefault();
         last.focus();
       } else if (!e.shiftKey && active === last) {

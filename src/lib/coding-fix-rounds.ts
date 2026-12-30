@@ -70,6 +70,8 @@ export interface FixCapStop {
   /** A team's task the stop is about, or null on a run. */
   taskId: string | null;
   at: number;
+  /** The owner kept it ("Leave it to me", or Stop): the assistant goes on with it only on the user's word. */
+  ownerLeft?: boolean;
 }
 
 /** One change's count, as its record carries it. */
@@ -82,6 +84,8 @@ export interface FixRounds {
   bySource: Partial<Record<FixRoundSource, number>>;
   /** Set once the cap stopped the change. */
   stop: FixCapStop | null;
+  /** "Leave it to me" while the assistant's help is at work: the change's next stop is the owner's (`ownerLeft` on it). */
+  ownerLeft?: boolean;
 }
 
 /**
@@ -153,6 +157,26 @@ export function fixCapStop(input: { source: FixRoundSource; rounds: number; max:
   };
 }
 
+/**
+ * A cap stop the ASSISTANT is asked about before the owner (TASK-3924,
+ * TASK-4088), whoever started the run: a single run stopped over its checker's
+ * findings, or by its review loop. A team's run is its team's to ask about.
+ */
+export function capStopIsAssistants(run: { team?: unknown; fixRounds?: FixRounds | null }): boolean {
+  const source = run.fixRounds?.stop?.source;
+  return !run.team && (source === "checker" || source === "review_loop");
+}
+
+/** Whether the assistant is asked about that stop: not one the owner kept. */
+export function capStopAsksAssistant(run: { team?: unknown; fixRounds?: FixRounds | null }): boolean {
+  return capStopIsAssistants(run) && !run.fixRounds?.stop?.ownerLeft;
+}
+
+/** The count with its stop on it, kept by the owner when they said so while the round before it was at work. */
+export function stopFixRounds({ ownerLeft, ...rounds }: FixRounds, stop: FixCapStop): FixRounds {
+  return { ...rounds, stop: ownerLeft ? { ...stop, ownerLeft } : stop };
+}
+
 /** A stored stop, or null. Strict, for the reason parseReviewLoop is: the record is read back on every boot. */
 export function parseFixCapStop(raw: unknown): FixCapStop | null {
   if (typeof raw !== "object" || raw === null) return null;
@@ -165,6 +189,7 @@ export function parseFixCapStop(raw: unknown): FixCapStop | null {
     openPoint: typeof v.openPoint === "string" ? v.openPoint.slice(0, 300) : "",
     taskId: typeof v.taskId === "string" && v.taskId ? v.taskId.slice(0, 64) : null,
     at: typeof v.at === "number" && Number.isFinite(v.at) ? v.at : 0,
+    ...(v.ownerLeft === true ? { ownerLeft: true } : {}),
   };
 }
 
@@ -178,7 +203,7 @@ export function parseFixRounds(raw: unknown): FixRounds | null {
       if (isFixRoundSource(key) && count(n) > 0) bySource[key] = count(n);
     }
   }
-  return { used: count(v.used), max: clampFixRounds(v.max), bySource, stop: parseFixCapStop(v.stop) };
+  return { used: count(v.used), max: clampFixRounds(v.max), bySource, stop: parseFixCapStop(v.stop), ...(v.ownerLeft === true ? { ownerLeft: true } : {}) };
 }
 
 /** How many projects may carry a cap of their own. */

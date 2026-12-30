@@ -55,6 +55,7 @@ describe("isProtectedFilePath", () => {
     ".local-ai-token",
     ".local-ai-token-migrated",
     ".hermes-dashboard-pw",
+    ".hermes-approvals-token",
     "config.json",
     "kv.json",
     "clawbox.db",
@@ -65,6 +66,12 @@ describe("isProtectedFilePath", () => {
     "oauth-state.json",
     "oauth-org.json",
     "clawai-connect-state.json",
+    // Settings → Connections: the sign-ins, one under way, and one being written.
+    "microsoft-connect.json",
+    "slack-connect.json",
+    "microsoft-connect-state.json",
+    "slack-connect-state.json",
+    "slack-connect.json.0a1b2c3d4e5f.tmp",
     // Credentials-change and login state.
     ".chpasswd-input",
     ".login-attempts.json",

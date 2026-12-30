@@ -147,6 +147,7 @@ export const TOOL_STEP_APPS: Readonly<Record<ToolBrand, ToolStepApp>> = Object.f
       prime_radiant_undo: "undo", prime_radiant_ingest_preview: "import", prime_radiant_ingest_start: "import",
       prime_radiant_ingest_stop: "stop", prime_radiant_ingest_retry: "import", prime_radiant_nightly_run: "run",
       prime_radiant_nightly_merge: "update", prime_radiant_connect_run: "run", prime_radiant_settings_update: "settings",
+      prime_radiant_window: "open", prime_radiant_window_look: "status",
     },
     cli: {
       "openclaw wiki": {
@@ -170,6 +171,7 @@ export const TOOL_STEP_APPS: Readonly<Record<ToolBrand, ToolStepApp>> = Object.f
       coding_agent_run: "start", coding_agent_status: "status", coding_agent_stop: "stop", coding_agent_resume: "resume",
       coding_run_message: "message", coding_run_list: "list", coding_project_status: "status", coding_secret_list: "list",
       coding_team_run: "start", coding_team_status: "status", coding_team_stop: "stop", team_message: "message",
+      coding_machine_list: "list", coding_machine_add: "create", coding_machine_remove: "remove", coding_machine_test: "check",
       anthropic_accounts: null,
     },
   },
@@ -721,8 +723,9 @@ export function ToolCallPills({ toolCalls, runningLabel }: { toolCalls: ChatTool
   const stepLabelFor = useToolStepLabel();
   if (toolCalls.length === 0) return null;
   // Grouped by the English label, drawn in the owner's language: the two are
-  // the same function of the call, so what groups is what reads alike.
-  const groups = groupConsecutiveBy(toolCalls, (tc) => `${tc.prettyName}${tc.failed ? " failed" : ""}`);
+  // the same function of the call, so what groups is what reads alike. The
+  // outcome comes first: a tool's own name may end in "failed".
+  const groups = groupConsecutiveBy(toolCalls, (tc) => `${tc.failed ? "failed" : "ok"} ${tc.prettyName}`);
   return (
     <div className="chat-steps">
       {groups.map((group) => {

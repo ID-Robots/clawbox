@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import PrimeRadiantApp from "@/components/PrimeRadiantApp";
@@ -232,6 +233,8 @@ let initGate: Promise<void> | null;
 let listed: unknown[];
 /** The box's UI language, as `GET preferences` answers it. */
 let uiLanguage: string;
+/** The box refuses the next uploads. */
+let uploadRefused: boolean;
 /** A server whose `GET daily` knows no `pick`. */
 let olderDailyServer: boolean;
 
@@ -258,7 +261,12 @@ function installFetch() {
       }
       return ok({ created, plugin: { state: "wired", wrote: true }, repair: initRepair, starter: initStarter });
     }
-    if (url.startsWith(`${p}/pages?`)) return ok({ total: listed.length, pages: listed });
+    if (url.startsWith(`${p}/pages?`)) {
+      // As the route pages: at most `limit` from `offset` on.
+      const q = new URL(url, "http://box.test").searchParams;
+      const from = Number(q.get("offset") ?? 0);
+      return ok({ total: listed.length, pages: listed.slice(from, from + Number(q.get("limit") ?? 500)) });
+    }
     if (url === `${p}/graph`) return ok(listed.length > 0 ? GRAPH : { revision: null, truncated: false, nodes: [], edges: [] });
     if (url === `${p}/pages/entities/acme-widgets.md`) return ok(pageOverride ?? PAGE);
     if (url.startsWith(`${p}/search?`)) {
@@ -306,7 +314,8 @@ function installFetch() {
           : {}),
         basis: "estimate", currency: "USD", rates: {}, since: null,
         totals: { calls: 3, tokensIn: 1200, tokensOut: 300, usdEstimate: 0.0042 },
-        byOperation: [{ operation: "ingest", calls: 3, tokensIn: 1200, tokensOut: 300, usdEstimate: 0.0042 }],
+        // The second kind of work is one this app has no word for yet.
+        byOperation: [{ operation: "ingest.write", calls: 3, tokensIn: 1200, tokensOut: 300, usdEstimate: 0.0042 }, { operation: "second-pass", calls: 1, tokensIn: 150, tokensOut: 50, usdEstimate: 0 }],
         byModel: [{ model: "deepseek-v4-flash", calls: 3, tokensIn: 1200, tokensOut: 300, usdEstimate: 0.0042 }],
         byRun: [
           { runId: "job-1", kind: "ingest", firstAt: "2026-01-02T10:00:00.000Z", lastAt: "2026-01-02T10:01:00.000Z", calls: 3, tokensIn: 1200, tokensOut: 300, usdEstimate: 0.0042 },
@@ -331,6 +340,7 @@ function installFetch() {
     if (url === `${p}/ingest/job-queued`) return ok({ job: QUEUED_JOB, deadLetter: [] });
     if (url === `${p}/ingest/job-stopped`) return ok({ job: STOPPED_JOB, deadLetter: [] });
     if (url === `${p}/ingest/job-stopped/retry` && method === "POST") return ok({ job: { ...RUNNING_JOB, id: "job-retry", kind: "retry" } }, 202);
+    if (url.startsWith(`${p}/ingest/upload?`) && uploadRefused) return ok({ error: "The disk is full.", code: "disk_full" }, 507);
     if (url.startsWith(`${p}/ingest/upload?`) && method === "POST") return ok({ batch: "fac237031c582092" }, 201);
     if (url.startsWith(`${p}/ingest/`) && method === "DELETE") {
       const refusal = stopRefusals.shift();
@@ -385,6 +395,22 @@ function installFetch() {
   }));
 }
 
+/** Holds the answer to the first request `match` picks until `release` is called; `release(false)` answers it with a refusal. */
+function hold(match: (url: string, method: string) => boolean): { release: (good?: boolean) => void } {
+  const real = globalThis.fetch;
+  let go: (good: boolean) => void = () => {};
+  const gate = new Promise<boolean>((done) => { go = done; });
+  let taken = false;
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+    if (taken || !match(String(input), (init?.method ?? "GET").toUpperCase())) return real(input, init);
+    taken = true;
+    // The box answers from what it holds now; only the answer is late.
+    const answer = await real(input, init);
+    return (await gate) ? answer : { ok: false, status: 503, json: async () => ({ error: "Not now." }) };
+  }));
+  return { release: (good = true) => go(good) };
+}
+
 /** Reads one word through the provider's own `t`: it is English only once the catalogue is in. */
 function CatalogueProbe() {
   const { t } = useT();
@@ -399,7 +425,14 @@ async function mount() {
 }
 
 async function openTab(id: string) {
-  fireEvent.click(await screen.findByTestId(`prime-radiant-tab-${id}`));
+  fireEvent.click(await screen.findByTestId(`prime-radiant-app-nav-${id}`));
+}
+
+/** Save is offered once something differs from what is saved. */
+async function changeSomething() {
+  expect(screen.queryByTestId("prime-radiant-settings-save")).toBeNull();
+  fireEvent.click(await screen.findByTestId("prime-radiant-contradictions"));
+  await screen.findByTestId("prime-radiant-settings-save");
 }
 
 /** Pick the browse listing's folder in Add documents and wait until it is counted. */
@@ -452,6 +485,7 @@ beforeEach(() => {
   window.localStorage.removeItem("clawbox.primeRadiant.repairNoticeSeen");
   listed = [LIST_ENTRY];
   uiLanguage = "en";
+  uploadRefused = false;
   olderDailyServer = false;
   goldenQuestions = [GOLDEN_Q];
   refuseSettingsPut = false;
@@ -477,35 +511,64 @@ describe("PrimeRadiantApp", () => {
   it("creates the vault once on the first open, then shows the wiki", async () => {
     status = { ...STATUS, initialised: false };
     await mount();
-    expect(await screen.findByTestId("prime-radiant-tab-browse")).toBeInTheDocument();
+    expect(await screen.findByTestId("prime-radiant-app-nav-browse")).toBeInTheDocument();
     expect(calls.filter((c) => c.url.endsWith("/init") && c.method === "POST")).toHaveLength(1);
-    expect(screen.getByTestId("prime-radiant-subtitle")).toHaveTextContent("living wiki");
   });
 
   it("does not create anything when the vault is already there", async () => {
     await mount();
-    await screen.findByTestId("prime-radiant-tab-browse");
+    await screen.findByTestId("prime-radiant-app-nav-browse");
     expect(calls.some((c) => c.url.endsWith("/init"))).toBe(false);
   });
 
   // The live test: a box wired before memory-wiki's vault writers were known
   // let the plugin compile into the vault. Its wiring now `needs-write`.
-  it("re-wires a vault whose memory-wiki wiring still needs a write, once, in the background, and says what was cleaned once, over Pages", async () => {
+  it("re-wires a vault whose memory-wiki wiring still needs a write, once, in the background, and says what was cleaned once, on the start page", async () => {
     status = { ...STATUS, plugin: { state: "needs-write", vault: "/tmp/vault", writes: [{ key: "plugins.entries.memory-wiki.config.render.createBacklinks", value: false }] } };
     initRepair = { ran: true, cleaned: ["concepts/a.md", "concepts/b.md", "index.md"], removed: ["WIKI.md", "entities/index.md"], commit: "abc1234" };
     await mount();
-    expect(await screen.findByTestId("prime-radiant-tab-map")).toHaveAttribute("aria-selected", "true");
-    await waitFor(() => expect(calls.filter((c) => c.url.endsWith("/status")).length).toBeGreaterThanOrEqual(2));
-    // Never over the Map.
-    expect(screen.queryByTestId("prime-radiant-repaired")).toBeNull();
-    fireEvent.click(screen.getByTestId("prime-radiant-tab-browse"));
     const notice = await screen.findByTestId("prime-radiant-repaired");
-    expect(notice).toHaveTextContent("3 page(s) cleaned, 2 file(s) removed");
+    expect(notice).toHaveTextContent("Pages cleaned: 3, files removed: 2");
+    // Never over the Map.
+    await openTab("map");
+    await waitFor(() => expect(screen.queryByTestId("prime-radiant-repaired")).toBeNull());
+    await openTab("home");
     expect(calls.filter((c) => c.url.endsWith("/init") && c.method === "POST")).toHaveLength(1);
     // Said once: remembered as soon as it is on screen, and it can be put away.
     expect(window.localStorage.getItem("clawbox.primeRadiant.repairNoticeSeen")).toBe("1");
-    fireEvent.click(within(notice).getByTestId("prime-radiant-repaired-dismiss"));
+    fireEvent.click(await screen.findByTestId("prime-radiant-repaired-dismiss"));
     expect(screen.queryByTestId("prime-radiant-repaired")).toBeNull();
+  });
+
+  it("keeps the word about the repair for the start page when it comes while another page is open", async () => {
+    status = { ...STATUS, plugin: { state: "needs-write", vault: "/tmp/vault", writes: [{ key: "plugins.entries.memory-wiki.config.render.createBacklinks", value: false }] } };
+    initRepair = { ran: true, cleaned: ["concepts/a.md"], removed: [], commit: "abc1234" };
+    let answer = () => {};
+    const held = new Promise<void>((done) => { answer = done; });
+    const answers = vi.mocked(fetch).getMockImplementation()!;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/init")) await held;
+      return answers(input, init);
+    }));
+    await mount();
+    await openTab("review");
+    await act(async () => { answer(); await held; });
+    await waitFor(() => expect(calls.filter((c) => c.url.endsWith("/init"))).toHaveLength(1));
+    await waitFor(() => expect(calls.filter((c) => c.url.endsWith("/status")).length).toBeGreaterThanOrEqual(2));
+    expect(window.localStorage.getItem("clawbox.primeRadiant.repairNoticeSeen")).toBeNull();
+    await openTab("home");
+    expect(await screen.findByTestId("prime-radiant-repaired")).toHaveTextContent("Pages cleaned: 1");
+    expect(window.localStorage.getItem("clawbox.primeRadiant.repairNoticeSeen")).toBe("1");
+  });
+
+  it("says that the wiki could not be made when making it answered and it still is not there", async () => {
+    status = { ...STATUS, initialised: false };
+    const answers = vi.mocked(fetch).getMockImplementation()!;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => (
+      String(input).endsWith("/init") ? { ok: true, status: 200, json: async () => ({ created: false }) } as Response : answers(input, init)
+    )));
+    await mount();
+    expect(await screen.findByTestId("prime-radiant-init-failed")).toHaveTextContent("The wiki could not be made on this box");
   });
 
   it("says what the repair cleaned when the first open of an existing vault runs it", async () => {
@@ -514,9 +577,8 @@ describe("PrimeRadiantApp", () => {
     status = { ...STATUS, initialised: false };
     initRepair = { ran: true, cleaned: ["concepts/a.md"], removed: ["WIKI.md"], commit: "abc1234" };
     await mount();
-    fireEvent.click(await screen.findByTestId("prime-radiant-tab-browse"));
     const notice = await screen.findByTestId("prime-radiant-repaired");
-    expect(notice).toHaveTextContent("1 page(s) cleaned, 1 file(s) removed");
+    expect(notice).toHaveTextContent("Pages cleaned: 1, files removed: 1");
     expect(calls.filter((c) => c.url.endsWith("/init") && c.method === "POST")).toHaveLength(1);
   });
 
@@ -525,7 +587,7 @@ describe("PrimeRadiantApp", () => {
     status = { ...STATUS, plugin: { state: "needs-write", vault: "/tmp/vault", writes: [{ key: "plugins.entries.memory-wiki.config.render.createBacklinks", value: false }] } };
     initRepair = { ran: true, cleaned: ["concepts/a.md"], removed: [], commit: "abc1234" };
     await mount();
-    fireEvent.click(await screen.findByTestId("prime-radiant-tab-browse"));
+    await screen.findByTestId("prime-radiant-app-nav-browse");
     await waitFor(() => expect(calls.filter((c) => c.url.endsWith("/status")).length).toBeGreaterThanOrEqual(2));
     expect(screen.queryByTestId("prime-radiant-repaired")).toBeNull();
   });
@@ -533,30 +595,55 @@ describe("PrimeRadiantApp", () => {
   it("says the plugin was set by hand to write into the wiki when that is the only conflict", async () => {
     status = { ...STATUS, plugin: { state: "conflict", vault: "/tmp/vault", conflicts: ["plugin-writes"], writes: [] } };
     await mount();
-    expect(await screen.findByTestId("prime-radiant-wiring-conflict")).toHaveTextContent("write its own links, indexes and reports");
+    expect(await screen.findByTestId("prime-radiant-wiring-conflict")).toHaveTextContent("write its own links, lists and reports");
     expect(calls.some((c) => c.url.endsWith("/init"))).toBe(false);
   });
 
   it("keeps the general conflict text for any other conflict", async () => {
     status = { ...STATUS, plugin: { state: "conflict", vault: "/tmp/vault", conflicts: ["other-vault-path", "plugin-writes"], writes: [] } };
     await mount();
-    expect(await screen.findByTestId("prime-radiant-wiring-conflict")).toHaveTextContent("may not read this wiki");
+    expect(await screen.findByTestId("prime-radiant-wiring-conflict")).toHaveTextContent("may not be reading this wiki");
   });
 
-  it("opens on the Map when the vault has pages", async () => {
+  it("opens on the search, with what is new and how much it knows; the Map is read only when asked for", async () => {
     await mount();
-    expect(await screen.findByTestId("prime-radiant-tab-map")).toHaveAttribute("aria-selected", "true");
-    expect(screen.getAllByRole("tab")[0]).toBe(screen.getByTestId("prime-radiant-tab-map"));
+    expect(await screen.findByTestId("prime-radiant-app-nav-home")).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByTestId("prime-radiant-home-q")).toBeInTheDocument();
+    expect(await screen.findByTestId("prime-radiant-newest-row")).toHaveTextContent("Acme Widgets Ltd");
+    expect(screen.getByTestId("prime-radiant-count-pages")).toHaveTextContent("2");
+    expect(screen.getByTestId("prime-radiant-count-verified")).toHaveTextContent("1 of 2 pages");
+    expect(calls.some((c) => c.url === "/setup-api/prime-radiant/graph")).toBe(false);
+    await openTab("map");
     expect(await screen.findByTestId("prime-radiant-map")).toBeInTheDocument();
     expect(calls.some((c) => c.url === "/setup-api/prime-radiant/graph")).toBe(true);
   });
 
-  it("has six tabs: Map, Pages, Review, Questions, Add and Settings", async () => {
+  it("says on the start page how many facts need the owner, and leads to them", async () => {
     await mount();
-    await screen.findByTestId("prime-radiant-tab-map");
-    const labels = screen.getAllByRole("tab").map((tab) => tab.textContent ?? "");
-    expect(labels).toHaveLength(6);
-    ["Map", "Pages", "Review", "Questions", "Add", "Settings"].forEach((label, i) => expect(labels[i].endsWith(label)).toBe(true));
+    const needs = await screen.findByTestId("prime-radiant-needs");
+    expect(needs).toHaveTextContent("One fact needs you");
+    fireEvent.click(within(needs).getByRole("button"));
+    expect(await screen.findByTestId("prime-radiant-review-item")).toBeInTheDocument();
+  });
+
+  it("searches from the start page, and has the question and its answers again after Back", async () => {
+    await mount();
+    fireEvent.change(await screen.findByTestId("prime-radiant-home-q"), { target: { value: "headquarters" } });
+    fireEvent.keyDown(screen.getByTestId("prime-radiant-home-q"), { key: "Enter" });
+    fireEvent.click(await screen.findByTestId("prime-radiant-search-hit"));
+    expect(await screen.findByTestId("prime-radiant-page")).toBeInTheDocument();
+    // Back goes where the page was opened from, not to the list of all pages.
+    fireEvent.click(screen.getByTestId("prime-radiant-app-back"));
+    expect(await screen.findByTestId("prime-radiant-home-q")).toHaveValue("headquarters");
+    expect(await screen.findByTestId("prime-radiant-search-hit")).toBeInTheDocument();
+  });
+
+  it("has seven pages: Search, Pages, Map, Needs you, Add documents, Test questions and Settings", async () => {
+    await mount();
+    await screen.findByTestId("prime-radiant-app-nav-map");
+    const labels = screen.getAllByTestId(/^prime-radiant-app-nav-/).map((one) => one.textContent ?? "");
+    expect(labels).toHaveLength(7);
+    ["Search", "Pages", "Map", "Needs you", "Add documents", "Test questions", "Settings"].forEach((label, i) => expect(labels[i]).toContain(label));
   });
 
   it("lists the failed checks under Review, after the questions", async () => {
@@ -568,18 +655,18 @@ describe("PrimeRadiantApp", () => {
     expect(screen.getByTestId("prime-radiant-review")).toBeInTheDocument();
   });
 
-  it("opens on Browse, with its call to add documents, when the vault is empty", async () => {
+  it("opens with its call to add documents when the vault is empty", async () => {
     status = { ...STATUS, vault: { ...STATUS.vault, pages: 0, claims: 0, verifiedPages: 0, domains: [] } };
     listed = [];
     await mount();
-    expect(await screen.findByTestId("prime-radiant-tab-browse")).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByTestId("prime-radiant-app-nav-home")).toHaveAttribute("aria-current", "page");
     expect(await screen.findByTestId("prime-radiant-empty")).toBeInTheDocument();
     expect(calls.some((c) => c.url === "/setup-api/prime-radiant/graph")).toBe(false);
     // The Map, asked for anyway, says the same.
     await openTab("map");
     const empty = await screen.findByTestId("prime-radiant-map-empty");
     fireEvent.click(within(empty).getByRole("button"));
-    expect(await screen.findByTestId("prime-radiant-tab-ingest")).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByTestId("prime-radiant-app-nav-ingest")).toHaveAttribute("aria-current", "page");
   });
 
   it("asks init for the starter pages when an initialised wiki is empty, and lists what it wrote", async () => {
@@ -587,7 +674,7 @@ describe("PrimeRadiantApp", () => {
     listed = [];
     initStarter = ["entities/acme-widgets.md"];
     await mount();
-    expect(await screen.findByTestId("prime-radiant-page-row")).toBeInTheDocument();
+    expect(await screen.findByTestId("prime-radiant-newest-row")).toBeInTheDocument();
     expect(calls.filter((c) => c.url.endsWith("/init") && c.method === "POST")).toHaveLength(1);
   });
 
@@ -609,34 +696,38 @@ describe("PrimeRadiantApp", () => {
     // The list was read empty before init answered.
     expect(await screen.findByTestId("prime-radiant-empty")).toBeInTheDocument();
     release();
-    expect(await screen.findByTestId("prime-radiant-page-row")).toBeInTheDocument();
+    expect(await screen.findByTestId("prime-radiant-newest-row")).toBeInTheDocument();
     expect(calls.filter((c) => c.url.endsWith("/init") && c.method === "POST")).toHaveLength(1);
   });
 
-  it("opens a page from the Map in Browse, and Back returns to the Map", async () => {
+  it("opens a page from the Map, and Back returns to the Map", async () => {
     await mount();
+    await openTab("map");
     const list = await screen.findByTestId("prime-radiant-map-list");
     fireEvent.click(within(list).getAllByRole("button")[0]);
     expect(await screen.findByTestId("prime-radiant-claim")).toHaveTextContent("Acme Widgets Ltd is based in Springfield.");
-    expect(screen.getByTestId("prime-radiant-tab-browse")).toHaveAttribute("aria-selected", "true");
-    fireEvent.click(screen.getByTestId("prime-radiant-page-back"));
+    fireEvent.click(screen.getByTestId("prime-radiant-app-back"));
     expect(await screen.findByTestId("prime-radiant-map")).toBeInTheDocument();
-    expect(screen.getByTestId("prime-radiant-tab-map")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("prime-radiant-app-nav-map")).toHaveAttribute("aria-current", "page");
   });
 
-  it("gives the Map the window in focus mode: header, tabs and footer step aside until the button or Escape", async () => {
+  it("gives the Map the window in focus mode: the list of pages steps aside until the button or Escape", async () => {
     await mount();
+    await openTab("map");
     const focus = await screen.findByTestId("prime-radiant-map-focus");
-    const chrome = () => [screen.getByTestId("prime-radiant-subtitle"), screen.getByRole("tablist", { hidden: true }), screen.getByTestId("prime-radiant-refresh")];
-    chrome().forEach((el) => expect(el).toBeVisible());
+    const focused = () => screen.getByTestId("prime-radiant-app").closest("[data-focus]") !== null;
+    // jsdom does not lay the page out: the mark is on the window, and the style hides the list under that mark.
+    const css = readFileSync("src/components/prime-radiant/prime-radiant.css", "utf8");
+    expect(css).toMatch(/\.pr\[data-focus\] :is\(\.k-side, \.k-back\) \{ display: none; \}/);
+    expect(focused()).toBe(false);
     fireEvent.click(focus);
-    chrome().forEach((el) => expect(el).not.toBeVisible());
+    expect(focused()).toBe(true);
     expect(screen.getByTestId("prime-radiant-map-focus")).toBeVisible();
     fireEvent.keyDown(screen.getByTestId("prime-radiant-map-focus"), { key: "Escape" });
-    chrome().forEach((el) => expect(el).toBeVisible());
+    expect(focused()).toBe(false);
     fireEvent.click(screen.getByTestId("prime-radiant-map-focus"));
     fireEvent.click(screen.getByTestId("prime-radiant-map-focus"));
-    chrome().forEach((el) => expect(el).toBeVisible());
+    expect(focused()).toBe(false);
   });
 
   it("opens a page with its facts, confidence, sources and backlinks", async () => {
@@ -645,18 +736,22 @@ describe("PrimeRadiantApp", () => {
     fireEvent.click(await screen.findByTestId("prime-radiant-page-row"));
     const claim = await screen.findByTestId("prime-radiant-claim");
     expect(claim).toHaveTextContent("Acme Widgets Ltd is based in Springfield.");
-    expect(claim).toHaveTextContent("sales/acme-widgets/hq-city");
-    expect(claim).toHaveTextContent("90%");
+    // Its id (a slug, for whoever writes a test question) is behind "About this page".
+    expect(claim).not.toHaveTextContent("sales/acme-widgets/hq-city");
+    expect(claim).toHaveTextContent("90% sure");
     expect(screen.getByTestId("prime-radiant-sources")).toHaveTextContent("upload/batch-1/acme-overview.md");
-    expect(screen.getByTestId("prime-radiant-backlinks")).toHaveTextContent("widget-pricing");
+    expect(screen.getByTestId("prime-radiant-backlinks")).toHaveTextContent("Widget pricing");
+    fireEvent.click(screen.getByTestId("prime-radiant-page-meta"));
+    expect(screen.getByTestId("prime-radiant-page")).toHaveTextContent("sales/acme-widgets/hq-city");
+    expect(screen.getByTestId("prime-radiant-page")).toHaveTextContent("entities/acme-widgets.md");
   });
 
   it("says who verified a fact: the owner, the owner via the assistant, or the assistant", async () => {
     const stamp = (verified: Record<string, string>) => ({ ...PAGE, frontmatter: { ...FM, claims: [{ ...FM.claims[0], verified }] } });
     for (const [verified, words] of [
-      [{ at: "2026-01-03T10:00:00.000Z", by: "owner", via: "assistant" }, "Verified by the owner (via the assistant)"],
-      [{ at: "2026-01-03T10:00:00.000Z", by: "owner" }, "Verified by the owner,"],
-      [{ at: "2026-01-03T10:00:00.000Z", by: "assistant" }, "Verified by the assistant,"],
+      [{ at: "2026-01-03T10:00:00.000Z", by: "owner", via: "assistant" }, "Confirmed by the owner through the assistant,"],
+      [{ at: "2026-01-03T10:00:00.000Z", by: "owner" }, "Confirmed by the owner,"],
+      [{ at: "2026-01-03T10:00:00.000Z", by: "assistant" }, "Confirmed by the assistant,"],
     ] as const) {
       pageOverride = stamp(verified);
       const view = await mount();
@@ -673,6 +768,7 @@ describe("PrimeRadiantApp", () => {
     await openTab("browse");
     fireEvent.click(await screen.findByTestId("prime-radiant-page-row"));
     await screen.findByTestId("prime-radiant-backlinks");
+    fireEvent.click(screen.getByTestId("prime-radiant-page-meta"));
     const app = screen.getByTestId("prime-radiant-app");
     expect(app).toHaveTextContent("Opus model");
     expect(app.textContent).not.toMatch(/second opinion/i);
@@ -685,7 +781,7 @@ describe("PrimeRadiantApp", () => {
     fireEvent.click(await screen.findByTestId("prime-radiant-page-row"));
     const header = await screen.findByTestId("prime-radiant-page-summary");
     expect(header).toHaveTextContent("Acme Widgets Ltd makes widgets and buys housings from Globex Ltd.");
-    expect(header).toHaveAttribute("title", "Summary written from this page's connections and sources");
+    expect(header).toHaveAttribute("title", "Written by the box from this page's links and sources");
     view.unmount();
 
     pageOverride = { ...PAGE, nodeSummary: null };
@@ -711,12 +807,12 @@ describe("PrimeRadiantApp", () => {
     status = { ...STATUS, links: { pages: 10, median: 3, mean: 3.2, atTarget: 2, target: 5 } };
     await mount();
     const links = await screen.findByTestId("prime-radiant-count-links");
-    expect(links).toHaveTextContent("3 links/page");
-    expect(links).toHaveAttribute("title", "Median meaningful links per page (target 5)");
-    expect(links.className).toMatch(/amber/);
+    expect(links).toHaveTextContent("3 links a page");
+    expect(within(links).getByTitle("Half of the pages have more, half have fewer. 5 or more is good.")).toBeInTheDocument();
+    expect(links.querySelector('[data-tone="warn"]')).not.toBeNull();
   });
 
-  it("names the header's links-per-page count and a page's own links list apart (B15)", async () => {
+  it("names the count of links a page has and a page's own list of links apart (B15)", async () => {
     status = { ...STATUS, links: { pages: 10, median: 3, mean: 3.2, atTarget: 2, target: 5 } };
     pageOverride = { ...PAGE, links: ["concepts/widget-pricing.md"] };
     await mount();
@@ -725,54 +821,21 @@ describe("PrimeRadiantApp", () => {
     await screen.findByTestId("prime-radiant-backlinks");
     // One element per test id: the page's list is the only "prime-radiant-links".
     expect(screen.getAllByTestId("prime-radiant-links")).toHaveLength(1);
-    expect(screen.getByTestId("prime-radiant-links")).toHaveTextContent("widget-pricing");
-    expect(screen.getByTestId("prime-radiant-count-links")).toHaveTextContent("3 links/page");
+    expect(screen.getByTestId("prime-radiant-links")).toHaveTextContent("Widget pricing");
   });
 
-    it("shows a phone that the tab strip scrolls, and wraps the counts and a page's values rather than cutting them (B11)", async () => {
-    // A 390 px strip holding 600 px of tabs.
-    const wide = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) { return this.getAttribute("role") === "tablist" ? 600 : 0; });
-    const narrow = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) { return this.getAttribute("role") === "tablist" ? 390 : 0; });
-    try {
-      await mount();
-      const strip = await screen.findByRole("tablist");
-      await waitFor(() => expect(strip).toHaveAttribute("data-overflow", "right"));
-      Object.defineProperty(strip, "scrollLeft", { value: 210, configurable: true });
-      fireEvent.scroll(strip);
-      await waitFor(() => expect(strip).toHaveAttribute("data-overflow", "left"));
-      Object.defineProperty(strip, "scrollLeft", { value: 100, configurable: true });
-      fireEvent.scroll(strip);
-      await waitFor(() => expect(strip).toHaveAttribute("data-overflow", "left right"));
-    } finally {
-      wide.mockRestore();
-      narrow.mockRestore();
-    }
-    const counts = screen.getByTestId("prime-radiant-counts");
-    expect(counts.className).toMatch(/flex-wrap/);
-    expect(counts.className).not.toMatch(/shrink-0/);
-    await openTab("browse");
-    fireEvent.click(await screen.findByTestId("prime-radiant-page-row"));
-    const values = await screen.findAllByTestId("prime-radiant-page-meta-value");
-    expect(values.length).toBeGreaterThan(0);
-    for (const v of values) expect(v.className).not.toMatch(/truncate/);
-  });
 
-  it("draws no fade when every tab fits", async () => {
-    await mount();
-    const strip = await screen.findByRole("tablist");
-    expect(strip).not.toHaveAttribute("data-overflow");
-  });
 
     it("keeps the window drawn when a refresh answers a status it cannot draw", async () => {
     await mount();
-    expect(await screen.findByTestId("prime-radiant-counts")).toBeInTheDocument();
+    expect(await screen.findByTestId("prime-radiant-count-pages")).toBeInTheDocument();
     const reads = () => calls.filter((c) => c.url === "/setup-api/prime-radiant/status").length;
     const before = reads();
     status = { initialised: true } as typeof status;
     fireEvent.click(screen.getByTestId("prime-radiant-refresh"));
     await waitFor(() => expect(reads()).toBeGreaterThan(before));
     await act(async () => { await Promise.resolve(); });
-    expect(screen.getByTestId("prime-radiant-counts")).toBeInTheDocument();
+    expect(screen.getByTestId("prime-radiant-count-pages")).toBeInTheDocument();
     expect(screen.getByTestId("prime-radiant-app")).toBeInTheDocument();
   });
 
@@ -810,7 +873,7 @@ describe("PrimeRadiantApp", () => {
     await openTab("review");
     const item = await screen.findByTestId("prime-radiant-review-item");
     expect(item).toHaveAttribute("data-kind", "opus");
-    expect(item).toHaveTextContent("Second opinion");
+    expect(item).toHaveTextContent("The box is not sure");
     expect(within(item).getAllByTestId("prime-radiant-review-candidate")).toHaveLength(2);
     fireEvent.click(within(item).getByTestId("prime-radiant-review-dismiss"));
     await waitFor(() => {
@@ -869,8 +932,7 @@ describe("PrimeRadiantApp", () => {
     // The title is the row's; the snippet drops the lead the index gave it.
     expect(hit).toHaveTextContent("Based in Springfield.");
     expect(hit.textContent?.match(/Acme Widgets Ltd/g)).toHaveLength(1);
-    expect(hit).toHaveTextContent("sales/acme-widgets/hq-city");
-    expect(hit).toHaveTextContent("92%");
+    expect(within(hit).getByTitle("sales/acme-widgets/hq-city")).toHaveTextContent("92% fit");
     fireEvent.click(hit);
     expect(await screen.findByTestId("prime-radiant-page")).toBeInTheDocument();
   });
@@ -917,7 +979,7 @@ describe("PrimeRadiantApp", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("labels a verification in History: verified by the owner (via the assistant)", async () => {
+  it("says in History who confirmed a fact: the owner through the assistant, or the owner", async () => {
     historyCommits = [
       { sha: "c".repeat(40), subject: "verify: sales/acme-widgets/hq-city", at: "2026-01-03T10:00:00.000Z", author: "ClawBox assistant", verified: { by: "owner", via: "assistant" } },
       { sha: "d".repeat(40), subject: "verify: sales/acme-widgets/founded", at: "2026-01-02T12:00:00.000Z", author: "Prime Radiant", verified: { by: "owner" } },
@@ -928,9 +990,9 @@ describe("PrimeRadiantApp", () => {
     fireEvent.click(await screen.findByTestId("prime-radiant-page-row"));
     fireEvent.click(await screen.findByTestId("prime-radiant-page-history"));
     const [viaAssistant, owners, ingest] = await screen.findAllByTestId("prime-radiant-commit");
-    expect(within(viaAssistant).getByTestId("prime-radiant-commit-verified")).toHaveTextContent("verified by the owner (via the assistant)");
+    expect(within(viaAssistant).getByTestId("prime-radiant-commit-verified")).toHaveTextContent("confirmed by the owner through the assistant");
     expect(viaAssistant).toHaveTextContent("ClawBox assistant");
-    expect(within(owners).getByTestId("prime-radiant-commit-verified")).toHaveTextContent(/^· verified by the owner$/);
+    expect(within(owners).getByTestId("prime-radiant-commit-verified")).toHaveTextContent(/^· confirmed by the owner$/);
     expect(within(ingest).queryByTestId("prime-radiant-commit-verified")).toBeNull();
   });
 
@@ -940,16 +1002,18 @@ describe("PrimeRadiantApp", () => {
     fireEvent.click(await screen.findByTestId("prime-radiant-page-row"));
     fireEvent.click(await screen.findByTestId("prime-radiant-page-history"));
     const commit = await screen.findByTestId("prime-radiant-commit");
-    expect(commit).toHaveTextContent("ingest: acme-overview.md");
+    expect(commit).toHaveTextContent("Read from acme-overview.md");
+    // The way back is named by the page's own title, in the wiki's language, not by its file.
+    expect(screen.getByTestId("prime-radiant-app-back")).toHaveTextContent(FM.title);
     fireEvent.click(within(commit).getByTestId("prime-radiant-revert"));
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("alertdialog");
     fireEvent.click(within(dialog).getAllByRole("button").at(-1) as HTMLElement);
     await waitFor(() => {
       expect(calls.find((c) => c.url.endsWith("/revert"))?.body).toEqual({ commit: "a".repeat(40), path: "entities/acme-widgets.md" });
     });
     // History is part of Pages now, not a tab of its own; Back returns to the page.
-    expect(screen.getByTestId("prime-radiant-tab-browse")).toHaveAttribute("aria-selected", "true");
-    fireEvent.click(screen.getByTestId("prime-radiant-history-back"));
+    expect(screen.getByTestId("prime-radiant-app-nav-browse")).toHaveAttribute("aria-current", "page");
+    fireEvent.click(screen.getByTestId("prime-radiant-app-back"));
     expect(await screen.findByTestId("prime-radiant-page")).toBeInTheDocument();
   });
 
@@ -973,7 +1037,7 @@ describe("PrimeRadiantApp", () => {
     expect(within(verification).queryByTestId("prime-radiant-revert")).toBeNull();
     expect(within(verification).getByTestId("prime-radiant-revert-locked")).toHaveTextContent("Can't be undone");
     expect(within(verification).getByTestId("prime-radiant-revert-locked-why")).toHaveTextContent(
-      "A verification is never undone: the answers it replaced stay retired. To change this fact, verify the right answer.",
+      "A confirmed fact is not undone: the answers it replaced stay retired. To change it, confirm the right answer.",
     );
     expect(within(ingest).getByTestId("prime-radiant-revert")).toBeEnabled();
     expect(within(ingest).queryByTestId("prime-radiant-revert-locked")).toBeNull();
@@ -994,11 +1058,11 @@ describe("PrimeRadiantApp", () => {
     fireEvent.click(await screen.findByTestId("prime-radiant-page-history"));
     const commit = await screen.findByTestId("prime-radiant-commit");
     fireEvent.click(within(commit).getByTestId("prime-radiant-revert"));
-    fireEvent.click(within(await screen.findByRole("dialog")).getAllByRole("button").at(-1) as HTMLElement);
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getAllByRole("button").at(-1) as HTMLElement);
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(/^Not undone: that change verified a fact, and a verification is never undone/);
+    expect(alert).toHaveTextContent(/Not undone: that change confirmed a fact, and the answers it replaced stay retired/);
     expect(alert).not.toHaveTextContent("verification-undo");
-    expect(within(screen.getByTestId("prime-radiant-history")).queryByRole("status")).toBeNull();
+    expect(within(screen.getByTestId("prime-radiant-history")).queryByText(/The history shows it as change/)).toBeNull();
   });
 
   it("sends one undo however fast Confirm is pressed twice", async () => {
@@ -1008,7 +1072,7 @@ describe("PrimeRadiantApp", () => {
     fireEvent.click(await screen.findByTestId("prime-radiant-page-history"));
     const commit = await screen.findByTestId("prime-radiant-commit");
     fireEvent.click(within(commit).getByTestId("prime-radiant-revert"));
-    const confirm = within(await screen.findByRole("dialog")).getAllByRole("button").at(-1) as HTMLElement;
+    const confirm = within(await screen.findByRole("alertdialog")).getAllByRole("button").at(-1) as HTMLElement;
     // Both clicks land before React re-renders, as a fast double click can.
     act(() => {
       confirm.click();
@@ -1022,11 +1086,12 @@ describe("PrimeRadiantApp", () => {
   it("shows model usage in Settings as tokens, never money, and names embeddings as not measured", async () => {
     await mount();
     await openTab("settings");
+    fireEvent.click(await screen.findByTestId("prime-radiant-usage-more"));
     const total = await screen.findByTestId("prime-radiant-usage-total");
-    expect(total).toHaveTextContent("Tokens: 1.5K (sent 1.2K, received 300) · Model calls: 3");
-    expect(screen.getByTestId("prime-radiant-usage-not-measured")).toHaveTextContent(/not measured/i);
-    expect(screen.getByTestId("prime-radiant-usage-by-task")).toHaveTextContent("ingest 1.5K");
-    expect(screen.getByRole("table", { name: "Per import and night" })).toHaveTextContent("1.2K");
+    expect(total).toHaveTextContent("Requests to the model: 3 · tokens: 1.5K (sent 1.2K, received 300)");
+    expect(screen.getByTestId("prime-radiant-usage-not-measured")).toHaveTextContent(/not counted/i);
+    expect(screen.getByTestId("prime-radiant-usage-by-task")).toHaveTextContent("Writing pages 1.5K · second-pass 200");
+    expect(within(screen.getByRole("region", { name: "By run" })).getByRole("table")).toHaveTextContent("1.2K");
     expect(screen.getByTestId("prime-radiant-app").textContent).not.toMatch(/\$|USD|US dollars|cost/i);
   });
 
@@ -1036,9 +1101,9 @@ describe("PrimeRadiantApp", () => {
     const meter = await screen.findByTestId("prime-radiant-usage-allowance");
     // Approximate, and said so: only the calls that answered are recorded.
     expect(meter).toHaveTextContent(
-      "Last 7 days: about 6.1K tokens in 6 model calls, counted against this box's ClawBox AI allowance like chat (approximate: only calls that answered are recorded)",
+      "In the last 7 days: 6 requests, about 6.1K tokens. They count against this box's ClawBox AI allowance, as chat does. Requests that got no answer are not in this number.",
     );
-    expect(screen.getByTestId("prime-radiant-usage-allowance-weekly")).toHaveTextContent(/^Weekly allowance 34% used · frees up .+/);
+    expect(screen.getByTestId("prime-radiant-usage-allowance-weekly")).toHaveTextContent(/^34% of this week's allowance is usedmore from .+/);
     expect(screen.queryByTestId("prime-radiant-usage-allowance-spent")).toBeNull();
     expect(calls.some((c) => c.url.endsWith("/costs?allowance=1"))).toBe(true);
     first.unmount();
@@ -1050,8 +1115,8 @@ describe("PrimeRadiantApp", () => {
     };
     const spent = await mount();
     await openTab("settings");
-    expect(await screen.findByTestId("prime-radiant-usage-allowance-spent")).toHaveTextContent(/^The allowance is used up: imports stop and the nightly pass skips its model steps until it frees up \(.+\)\.$/);
-    expect(screen.getByTestId("prime-radiant-usage-allowance-weekly")).toHaveTextContent(/^Weekly allowance 100% used$/);
+    expect(await screen.findByTestId("prime-radiant-usage-allowance-spent")).toHaveTextContent(/Your allowance is used up until .+\. Adding documents waits, and the nightly tidy-up skips what needs the model\.$/);
+    expect(screen.getByTestId("prime-radiant-usage-allowance-weekly")).toHaveTextContent(/^100% of this week's allowance is used$/);
     spent.unmount();
 
     allowanceAccount = { available: false, reason: "unreachable" };
@@ -1071,9 +1136,9 @@ describe("PrimeRadiantApp", () => {
     };
     const local = await mount();
     await openTab("settings");
-    expect(await screen.findByTestId("prime-radiant-usage-engine-local")).toHaveTextContent("This box's own engine (Local AI or its External engine) writes the pages, not ClawBox AI.");
+    expect(await screen.findByTestId("prime-radiant-usage-engine-local")).toHaveTextContent("The box's own model writes the pages, not ClawBox AI.");
     expect(screen.getByTestId("prime-radiant-usage-local")).toHaveTextContent(
-      "Last 7 days: about 10.2K tokens in 4 calls to this box's own engine (Local AI or its External engine), counted against no ClawBox AI allowance.",
+      "In the last 7 days: 4 requests to the box's own model, about 10.2K tokens. They count against no allowance.",
     );
     expect(screen.queryByTestId("prime-radiant-usage-allowance-spent")).toBeNull();
     local.unmount();
@@ -1082,7 +1147,7 @@ describe("PrimeRadiantApp", () => {
     allowanceEngine = "clawbox-ai";
     await mount();
     await openTab("settings");
-    expect(await screen.findByTestId("prime-radiant-usage-local")).toHaveTextContent(/4 calls to this box's own engine/);
+    expect(await screen.findByTestId("prime-radiant-usage-local")).toHaveTextContent(/4 requests to the box's own model/);
     expect(screen.queryByTestId("prime-radiant-usage-engine-local")).toBeNull();
     expect(screen.getByTestId("prime-radiant-usage-allowance-spent")).toBeInTheDocument();
   });
@@ -1104,20 +1169,19 @@ describe("PrimeRadiantApp", () => {
     await mount();
     await openTab("settings");
     fireEvent.click(await screen.findByTestId("prime-radiant-nightly-run"));
-    expect(await screen.findByText("The nightly pass has started.")).toBeInTheDocument();
-    // The pass merges; the window's Refresh reads the nightly card again.
+    expect(await screen.findByText("It has started.")).toBeInTheDocument();
+    // The pass merges; while it runs the page looks again by itself.
     nightlyRunning = null;
     nightlyRuns = [{ ...(nightlyRuns[0] as object), status: "done", finishedAt: "2026-01-06T09:05:00.000Z" }];
-    fireEvent.click(screen.getByTestId("prime-radiant-refresh"));
-    await waitFor(() => expect(screen.getByTestId("prime-radiant-nightly-run-row")).toHaveAttribute("data-status", "done"));
-    expect(screen.queryByText("The nightly pass has started.")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("prime-radiant-nightly-run-row")).toHaveAttribute("data-status", "done"), { timeout: 8000 });
+    expect(screen.queryByText("It has started.")).toBeNull();
   });
 
   it("offers no second opinion and never sends an Opus section, even to an older server that still has one", async () => {
     olderOpusServer = true;
     await mount();
     await openTab("settings");
-    await screen.findByTestId("prime-radiant-settings-save");
+    await changeSomething();
     const settings = screen.getByTestId("prime-radiant-settings");
     expect(settings.textContent).not.toMatch(/second opinion|Opus|Claude subscription|Pages per night/i);
     expect(settings.querySelector('[data-testid^="prime-radiant-opus"]')).toBeNull();
@@ -1145,7 +1209,7 @@ describe("PrimeRadiantApp", () => {
   it("offers no structure fields to a server from before them, and sends none", async () => {
     await mount();
     await openTab("settings");
-    await screen.findByTestId("prime-radiant-settings-save");
+    await changeSomething();
     expect(screen.queryByTestId("prime-radiant-company")).toBeNull();
     expect(screen.queryByTestId("prime-radiant-structure")).toBeNull();
     fireEvent.click(screen.getByTestId("prime-radiant-settings-save"));
@@ -1160,12 +1224,13 @@ describe("PrimeRadiantApp", () => {
     searchIndexLimitMb = 256;
     await mount();
     await openTab("settings");
+    fireEvent.click(await screen.findByTestId("prime-radiant-advanced"));
     const limit = await screen.findByTestId("prime-radiant-search-index-limit");
     expect(limit).toHaveValue(256);
-    expect(screen.getByTestId("prime-radiant-settings")).toHaveTextContent("The default is 160 MB");
+    expect(screen.getByTestId("prime-radiant-settings")).toHaveTextContent("Usually 160 MB");
     fireEvent.change(limit, { target: { value: "16" } });
     fireEvent.click(screen.getByTestId("prime-radiant-settings-save"));
-    expect(await screen.findByRole("alert")).toHaveTextContent("The search index size limit must be a whole number of MB from 32 to 4096.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Room for searching must be a whole number of MB from 32 to 4096.");
     expect(calls.some((c) => c.url.endsWith("/settings") && c.method === "PUT")).toBe(false);
     fireEvent.change(limit, { target: { value: "512" } });
     fireEvent.click(screen.getByTestId("prime-radiant-settings-save"));
@@ -1179,12 +1244,11 @@ describe("PrimeRadiantApp", () => {
     modelServer = { provider: "auto", keySaved: false };
     await mount();
     await openTab("settings");
-    const provider = await screen.findByTestId("prime-radiant-model-provider");
-    expect(provider).toHaveValue("auto");
+    expect(await screen.findByTestId("prime-radiant-model-auto")).toBeChecked();
     expect(screen.queryByTestId("prime-radiant-claude-model")).toBeNull();
-    fireEvent.change(provider, { target: { value: "anthropic" } });
+    fireEvent.click(screen.getByTestId("prime-radiant-model-anthropic"));
     expect(await screen.findByTestId("prime-radiant-claude-model")).toHaveValue("claude-sonnet-5-5");
-    expect(screen.getByTestId("prime-radiant-model-no-key")).toHaveTextContent("No Anthropic API key is saved on this box yet.");
+    expect(screen.getByTestId("prime-radiant-model-no-key")).toHaveTextContent("No Anthropic key is saved on this box yet.");
     fireEvent.change(screen.getByTestId("prime-radiant-claude-model"), { target: { value: "claude-haiku-5-5" } });
     fireEvent.click(screen.getByTestId("prime-radiant-settings-save"));
     await waitFor(() => {
@@ -1196,7 +1260,7 @@ describe("PrimeRadiantApp", () => {
   it("offers no model provider to a server that does not know it, and sends none", async () => {
     await mount();
     await openTab("settings");
-    await screen.findByTestId("prime-radiant-settings-save");
+    await changeSomething();
     expect(screen.queryByTestId("prime-radiant-model-provider")).toBeNull();
     fireEvent.click(screen.getByTestId("prime-radiant-settings-save"));
     await waitFor(() => {
@@ -1221,7 +1285,7 @@ describe("PrimeRadiantApp", () => {
   it("offers no index size limit to a server that does not know it, and sends none", async () => {
     await mount();
     await openTab("settings");
-    await screen.findByTestId("prime-radiant-settings-save");
+    await changeSomething();
     expect(screen.queryByTestId("prime-radiant-search-index-limit")).toBeNull();
     fireEvent.click(screen.getByTestId("prime-radiant-settings-save"));
     await waitFor(() => {
@@ -1234,12 +1298,13 @@ describe("PrimeRadiantApp", () => {
     inMemory = { on: { pages: true, pageBodies: false, searchVectors: true }, memory: { pages: 183.4 * 1_048_576, pageBodies: 0, searchVectors: 0 } };
     await mount();
     await openTab("settings");
+    fireEvent.click(await screen.findByTestId("prime-radiant-advanced"));
     const pages = await screen.findByTestId("prime-radiant-memory-pages");
     expect(pages).toBeChecked();
     expect(screen.getByTestId("prime-radiant-memory-pageBodies")).not.toBeChecked();
-    expect(screen.getByTestId("prime-radiant-memory-pages-held")).toHaveTextContent("About 183.4 MB in memory now.");
+    expect(screen.getByTestId("prime-radiant-memory-pages-held")).toHaveTextContent("Uses about 183.4 MB now.");
     expect(screen.queryByTestId("prime-radiant-memory-pageBodies-held")).toBeNull();
-    expect(screen.getByTestId("prime-radiant-memory-searchVectors-held")).toHaveTextContent("Not loaded yet: it fills on first use.");
+    expect(screen.getByTestId("prime-radiant-memory-searchVectors-held")).toHaveTextContent("Nothing yet. It fills when it is first needed.");
     fireEvent.click(screen.getByTestId("prime-radiant-memory-pageBodies"));
     fireEvent.click(screen.getByTestId("prime-radiant-memory-searchVectors"));
     fireEvent.click(screen.getByTestId("prime-radiant-settings-save"));
@@ -1252,7 +1317,7 @@ describe("PrimeRadiantApp", () => {
   it("offers no Memory switches to a server from before them, and sends none", async () => {
     await mount();
     await openTab("settings");
-    await screen.findByTestId("prime-radiant-settings-save");
+    await changeSomething();
     expect(screen.queryByTestId("prime-radiant-memory")).toBeNull();
     fireEvent.click(screen.getByTestId("prime-radiant-settings-save"));
     await waitFor(() => {
@@ -1271,7 +1336,7 @@ describe("PrimeRadiantApp", () => {
     await mount();
     await openTab("ingest");
     const job = await screen.findByTestId("prime-radiant-ingest-job");
-    await waitFor(() => expect(job).toHaveTextContent("2 pages from 2 of 3 files · 4.6K tokens"));
+    await waitFor(() => expect(job).toHaveTextContent("Pages: 2, from 2 of 3 files · 4.6K tokens"));
     expect(screen.getByTestId("prime-radiant-app").textContent).not.toMatch(/\$|USD/);
     await openTab("settings");
     // The night's own calls and those of the import it ran.
@@ -1286,6 +1351,171 @@ describe("PrimeRadiantApp", () => {
     fireEvent.change(input, { target: { files: [new File(["x"], "photo.png", { type: "image/png" })] } });
     expect(await screen.findByText(/photo\.png/)).toBeInTheDocument();
     expect(calls.some((c) => c.url.includes("/ingest/upload"))).toBe(false);
+  });
+
+  it("says why an upload was refused, and no longer says it is uploading", async () => {
+    uploadRefused = true;
+    await mount();
+    await openTab("ingest");
+    fireEvent.change(await screen.findByTestId("prime-radiant-file-input"), { target: { files: [new File(["Acme canteen menu."], "canteen-menu.md", { type: "text/markdown" })] } });
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByText(/Uploading/)).toBeNull();
+    expect(calls.some((c) => c.url.endsWith("/ingest") && c.method === "POST")).toBe(false);
+  });
+
+  it("shows the pages after the first 500 too, when asked for more", async () => {
+    listed = Array.from({ length: 503 }, (_, i) => ({ ...LIST_ENTRY, path: `notes/page-${i}.md`, title: `Page ${i}` }));
+    status = { ...status, vault: { ...(status.vault as Record<string, unknown>), pages: 503 } };
+    await mount();
+    await openTab("browse");
+    await waitFor(() => expect(screen.getAllByTestId("prime-radiant-page-row")).toHaveLength(500), { timeout: 5000 });
+    fireEvent.click(screen.getByTestId("prime-radiant-browse-more"));
+    await waitFor(() => expect(screen.getAllByTestId("prime-radiant-page-row")).toHaveLength(503), { timeout: 5000 });
+    expect(screen.queryByTestId("prime-radiant-browse-more")).toBeNull();
+  });
+
+  it("asks for no more pages of the old list once a filter is set", async () => {
+    listed = Array.from({ length: 503 }, (_, i) => ({ ...LIST_ENTRY, path: `notes/page-${i}.md`, title: `Page ${i}` }));
+    await mount();
+    await openTab("browse");
+    const more = await screen.findByTestId("prime-radiant-browse-more", undefined, { timeout: 5000 });
+    fireEvent.change(screen.getByTestId("prime-radiant-browse-q"), { target: { value: "page" } });
+    fireEvent.click(more);
+    await waitFor(() => expect(calls.some((c) => c.url.includes("/pages?") && c.url.includes("q=page"))).toBe(true));
+    expect(calls.filter((c) => c.url.includes("q=page") && c.url.includes("offset=")).map((c) => c.url)).toEqual([]);
+  });
+
+  it("keeps settings that are not saved yet while another page is looked at", async () => {
+    await mount();
+    await openTab("settings");
+    await changeSomething();
+    await openTab("browse");
+    await openTab("settings");
+    expect(await screen.findByTestId("prime-radiant-settings-save")).toBeInTheDocument();
+  });
+
+  it("keeps a change made while a save runs, also from Settings opened again meanwhile", async () => {
+    await mount();
+    await openTab("settings");
+    await changeSomething();
+    const put = hold((url, method) => url.endsWith("/settings") && method === "PUT");
+    fireEvent.click(screen.getByTestId("prime-radiant-settings-save"));
+    await openTab("browse");
+    await openTab("settings");
+    fireEvent.click(await screen.findByTestId("prime-radiant-nightly-enabled"));
+    expect(screen.getByTestId("prime-radiant-nightly-enabled")).not.toBeChecked();
+    await act(async () => { put.release(); });
+    await waitFor(() => expect(calls.filter((c) => c.url.endsWith("/status")).length).toBeGreaterThan(1));
+    expect(screen.getByTestId("prime-radiant-nightly-enabled")).not.toBeChecked();
+    expect(screen.getByTestId("prime-radiant-settings-save")).toBeInTheDocument();
+  });
+
+  it("adds the home folder to the form as it is when the box answers, not as it was when asked", async () => {
+    await mount();
+    await openTab("settings");
+    const browse = hold((url) => url.startsWith("/setup-api/coding-agent/browse"));
+    fireEvent.click(await screen.findByTestId("prime-radiant-nightly-folders-home"));
+    fireEvent.click(screen.getByTestId("prime-radiant-contradictions"));
+    expect(screen.getByTestId("prime-radiant-contradictions")).not.toBeChecked();
+    await act(async () => { browse.release(); });
+    await waitFor(() => expect(screen.getByTestId("prime-radiant-nightly-folders")).toHaveTextContent("/srv/box"));
+    expect(screen.getByTestId("prime-radiant-contradictions")).not.toBeChecked();
+  });
+
+  it("reads the list from the top again when pages came in further up and the next ones bring nothing new", async () => {
+    const page = (i: number) => ({ ...LIST_ENTRY, path: `notes/page-${i}.md`, title: `Page ${i}` });
+    listed = Array.from({ length: 501 }, (_, i) => page(i));
+    await mount();
+    await openTab("browse");
+    const more = await screen.findByTestId("prime-radiant-browse-more", undefined, { timeout: 5000 });
+    // A page is written before all of them, and then the last one is known: 501 of 502 on screen.
+    listed = [page(900), ...listed];
+    fireEvent.click(more);
+    await waitFor(() => expect(screen.getAllByTestId("prime-radiant-page-row")).toHaveLength(501));
+    fireEvent.click(screen.getByTestId("prime-radiant-browse-more"));
+    await waitFor(() => expect(screen.getByTestId("prime-radiant-page-list")).toHaveTextContent("Page 900"));
+  });
+
+  it("asks nothing more for a list that a filter has replaced", async () => {
+    const page = (i: number) => ({ ...LIST_ENTRY, path: `notes/page-${i}.md`, title: `Page ${i}` });
+    listed = Array.from({ length: 501 }, (_, i) => page(i));
+    await mount();
+    await openTab("browse");
+    const more = await screen.findByTestId("prime-radiant-browse-more", undefined, { timeout: 5000 });
+    // One came in further up and one went at the end: the next page brings only what is here.
+    listed = [page(900), ...listed.slice(0, 500)];
+    const next = hold((url) => url.includes("offset=500"));
+    fireEvent.click(more);
+    fireEvent.change(screen.getByTestId("prime-radiant-browse-type"), { target: { value: "entity" } });
+    await waitFor(() => expect(screen.getByTestId("prime-radiant-page-list")).toHaveTextContent("Page 900"));
+    const before = vi.mocked(globalThis.fetch).mock.calls.length;
+    await act(async () => { next.release(); await new Promise((r) => setTimeout(r, 20)); });
+    expect(vi.mocked(globalThis.fetch).mock.calls.slice(before).filter(([url]) => String(url).includes("/pages"))).toEqual([]);
+  });
+
+  it("does not show the old list's failure over the list a filter brought", async () => {
+    listed = Array.from({ length: 503 }, (_, i) => ({ ...LIST_ENTRY, path: `notes/page-${i}.md`, title: `Page ${i}` }));
+    await mount();
+    await openTab("browse");
+    const more = await screen.findByTestId("prime-radiant-browse-more", undefined, { timeout: 5000 });
+    const next = hold((url) => url.includes("offset=500"));
+    fireEvent.click(more);
+    fireEvent.change(screen.getByTestId("prime-radiant-browse-type"), { target: { value: "entity" } });
+    await waitFor(() => expect(screen.getByTestId("prime-radiant-browse")).toHaveTextContent("Found: 503"));
+    await act(async () => { next.release(false); });
+    expect(screen.queryByText("Not now.")).toBeNull();
+  });
+
+  it("never calls the wiki empty because a search found nothing and the whole list then failed", async () => {
+    await mount();
+    await openTab("browse");
+    await screen.findByTestId("prime-radiant-page-list");
+    const all = listed;
+    listed = [];
+    fireEvent.change(screen.getByTestId("prime-radiant-browse-type"), { target: { value: "entity" } });
+    await screen.findByTestId("prime-radiant-browse-none");
+    listed = all;
+    const unfiltered = hold((url) => url.includes("/pages?") && !url.includes("type="));
+    fireEvent.click(within(screen.getByTestId("prime-radiant-browse-none")).getByRole("button"));
+    expect(screen.getByTestId("prime-radiant-browse-type")).toBeInTheDocument();
+    unfiltered.release(false);
+    expect(await screen.findByText("Not now.")).toBeInTheDocument();
+    expect(screen.getByTestId("prime-radiant-browse-type")).toBeInTheDocument();
+  });
+
+  it("reads the review queue again when the filter that is on already is picked after a failure", async () => {
+    await mount();
+    const queue = hold((url) => url.includes("/review?status=open"));
+    await openTab("review");
+    queue.release(false);
+    expect(await screen.findByText("Not now.")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("prime-radiant-review-status-open"));
+    await waitFor(() => expect(screen.queryByText("Not now.")).toBeNull());
+    expect((await screen.findAllByText(REVIEW_ITEM.candidates[0].text)).length).toBeGreaterThan(0);
+  });
+
+  it("keeps the failed files of one import open when another import's list fails late", async () => {
+    ingestJobs = [DEAD_JOB, { ...DEAD_JOB, id: "job-other" }];
+    await mount();
+    await openTab("ingest");
+    const other = hold((url) => url.endsWith("/ingest/job-other"));
+    const [dead, late] = await screen.findAllByTestId("prime-radiant-dead-letter-toggle");
+    fireEvent.click(late);
+    fireEvent.click(dead);
+    expect(await screen.findByText(/broken\.pdf/)).toBeInTheDocument();
+    await act(async () => { other.release(false); });
+    expect(screen.getByText(/broken\.pdf/)).toBeInTheDocument();
+  });
+
+  it("gives the keyboard back to Add when the question form is shut", async () => {
+    await mount();
+    await openTab("questions");
+    const add = await screen.findByTestId("prime-radiant-golden-add");
+    add.focus();
+    fireEvent.click(add);
+    expect(await screen.findByTestId("prime-radiant-golden-question")).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await waitFor(() => expect(add).toHaveFocus());
   });
 
   it("ingests a picked folder, follows its progress over SSE and can stop it", async () => {
@@ -1320,8 +1550,8 @@ describe("PrimeRadiantApp", () => {
     expect(FakeEventSource.last?.closed).toBe(true);
     const row = await screen.findByTestId("prime-radiant-ingest-job");
     expect(row).toHaveTextContent(/^Stopped/);
-    expect(row).not.toHaveTextContent(/Finished|Not added/);
-    expect(within(row).getByTestId("prime-radiant-dead-letter-toggle")).toHaveTextContent(/^Waiting for the next run: 2$/);
+    expect(row).not.toHaveTextContent(/Finished|Could not be added/);
+    expect(within(row).getByTestId("prime-radiant-ingest-job-waits")).toHaveTextContent(/^Waiting for the next run: 2$/);
   });
 
   it("shows a stopped import as Stopped, what it did not reach waiting — never as failed — and retries it", async () => {
@@ -1330,15 +1560,15 @@ describe("PrimeRadiantApp", () => {
     await openTab("ingest");
     const job = await screen.findByTestId("prime-radiant-ingest-job");
     expect(job).toHaveTextContent(/^Stopped/);
-    expect(job).not.toHaveTextContent(/Finished|Interrupted|Not added/);
+    expect(job).not.toHaveTextContent(/Finished|Cut short|Could not be added/);
     // The owner's own Stop is no error: said in their language, never in red.
     const note = within(job).getByTestId("prime-radiant-ingest-job-stopped");
-    expect(note).toHaveTextContent("What was already written stays. The documents it did not reach did not fail; “Try these again” writes them.");
-    expect(note.className).not.toMatch(/red/);
+    expect(note).toHaveTextContent("What was already written stays. The files it did not reach are fine; “Try these again” reads them.");
+    expect(note.closest(".k-note")).toBeNull();
     expect(job).not.toHaveTextContent("The ingest was stopped.");
-    const toggle = within(job).getByTestId("prime-radiant-dead-letter-toggle");
-    expect(toggle).toHaveTextContent(/^Waiting for the next run: 2$/);
-    fireEvent.click(toggle);
+    expect(within(job).getByTestId("prime-radiant-ingest-job-waits")).toHaveTextContent(/^Waiting for the next run: 2$/);
+    // Nothing failed, so there is no list of failed files; the button the text names is in sight.
+    expect(within(job).queryByTestId("prime-radiant-dead-letter-toggle")).toBeNull();
     fireEvent.click(await screen.findByTestId("prime-radiant-dead-letter-retry"));
     await waitFor(() => {
       expect(calls.some((c) => c.url.endsWith(`/ingest/${STOPPED_JOB.id}/retry`) && c.method === "POST")).toBe(true);
@@ -1352,6 +1582,7 @@ describe("PrimeRadiantApp", () => {
     const job = await screen.findByTestId("prime-radiant-ingest-job");
     expect(within(job).getByTestId("prime-radiant-ingest-job-stopped")).toHaveTextContent(/^What was already written stays\.$/);
     expect(within(job).queryByTestId("prime-radiant-dead-letter-toggle")).toBeNull();
+    expect(within(job).queryByTestId("prime-radiant-dead-letter-retry")).toBeNull();
   });
 
   it("names a dropped-files job and a retry by what they are, never by their staging path", async () => {
@@ -1436,7 +1667,8 @@ describe("PrimeRadiantApp", () => {
   it("counts the picked folders before Start: documents, where they are, and what is left out and why", async () => {
     await mount();
     await openTab("ingest");
-    expect(screen.getByTestId("prime-radiant-ingest-start")).toBeDisabled();
+    // Nothing to start before a folder is picked.
+    expect(screen.queryByTestId("prime-radiant-ingest-start")).toBeNull();
     fireEvent.click(await screen.findByTestId("prime-radiant-ingest-folders-add"));
     fireEvent.click(await screen.findByTestId("prime-radiant-ingest-folders-use"));
     // Start waits for the count.
@@ -1446,10 +1678,11 @@ describe("PrimeRadiantApp", () => {
     expect(calls.find((c) => c.url.endsWith("/ingest/preview"))?.body).toEqual({ folders: ["/srv/box/acme-docs"] });
     expect(screen.getByTestId("prime-radiant-ingest-preview")).toHaveTextContent("Documents to read: 3");
     expect(screen.getByTestId("prime-radiant-ingest-preview-folders")).toHaveTextContent("~/acme-docs/contracts");
+    fireEvent.click(within(screen.getByTestId("prime-radiant-ingest-preview")).getByRole("button", { name: /Left out: 19/ }));
     const skips = screen.getByTestId("prime-radiant-ingest-preview-skips");
-    expect(skips).toHaveTextContent("Code projects: 2");
-    expect(skips).toHaveTextContent("Licence, changelog and similar files: 4");
-    expect(skips).toHaveTextContent("Logs and data exports: 1");
+    expect(skips).toHaveTextContent("Programming projects: 2");
+    expect(skips).toHaveTextContent("Licences and lists of changes: 4");
+    expect(skips).toHaveTextContent("Logs and data files: 1");
     expect(skips).toHaveTextContent("Other kinds of files: 12");
     expect(skips).not.toHaveTextContent("Temporary");
     expect(screen.getByTestId("prime-radiant-ingest-preview")).toHaveTextContent("~/acme-docs/site");
@@ -1487,7 +1720,7 @@ describe("PrimeRadiantApp", () => {
     await pickFolder();
     expect(await screen.findByTestId("prime-radiant-ingest-preview")).toHaveTextContent("could not be counted");
     fireEvent.click(screen.getByTestId("prime-radiant-ingest-start"));
-    expect(await screen.findByTestId("prime-radiant-ingest-confirm")).toHaveTextContent("Start the import anyway?");
+    expect(await screen.findByTestId("prime-radiant-ingest-confirm")).toHaveTextContent("Read them anyway?");
     expect(calls.some((c) => c.url.endsWith("/ingest") && c.method === "POST")).toBe(false);
   });
 
@@ -1516,7 +1749,7 @@ describe("PrimeRadiantApp", () => {
     await mount();
     await openTab("ingest");
     await pickFolder();
-    expect(screen.getByTestId("prime-radiant-ingest-preview")).toHaveTextContent("One import reads at most 5,000 documents");
+    expect(screen.getByTestId("prime-radiant-ingest-preview")).toHaveTextContent("At most 5,000 documents are read at a time.");
   });
 
   it("adds the home folder in one click", async () => {
@@ -1535,14 +1768,14 @@ describe("PrimeRadiantApp", () => {
     await openTab("ingest");
     // A changed document behind a verified page is never left out silently.
     expect(await screen.findByTestId("prime-radiant-ingest-job-skips")).toHaveTextContent(
-      "Temporary or partial files: 3 · Changed documents of pages you verified (see Review): 1",
+      "Temporary or partial files: 3 · Changed documents of pages you confirmed (see “Needs you”): 1",
     );
     await pickFolder();
     fireEvent.click(screen.getByTestId("prime-radiant-ingest-start"));
     const running = await screen.findByTestId("prime-radiant-ingest-running");
     act(() => { FakeEventSource.last?.emit("job", { ...RUNNING_JOB, skips: { ...NO_SKIPS, codeProject: 4, tooLarge: 1 } }); });
     const line = await within(running).findByTestId("prime-radiant-ingest-skips");
-    expect(line).toHaveTextContent("Left out: Code projects: 4 · Too large to read: 1");
+    expect(line).toHaveTextContent("Left out: Programming projects: 4 · Too large to read: 1");
   });
 
   it("saves Skip code projects with the other ingest settings", async () => {
@@ -1575,11 +1808,9 @@ describe("PrimeRadiantApp", () => {
     await mount();
     await openTab("ingest");
     const job = await screen.findByTestId("prime-radiant-ingest-job");
-    expect(job).toHaveTextContent("Interrupted");
+    expect(job).toHaveTextContent("Cut short");
     expect(job).toHaveTextContent("ClawBox AI allowance spent, frees up at Sat 00:00.");
-    const toggle = screen.getByTestId("prime-radiant-dead-letter-toggle");
-    expect(toggle).toHaveTextContent(/^Waiting for the allowance: 3$/);
-    fireEvent.click(toggle);
+    expect(within(job).getByTestId("prime-radiant-ingest-job-waits")).toHaveTextContent(/^Waiting for your allowance: 3$/);
     fireEvent.click(await screen.findByTestId("prime-radiant-dead-letter-retry"));
     await waitFor(() => {
       expect(calls.some((c) => c.url.endsWith("/ingest/job-queued/retry") && c.method === "POST")).toBe(true);
@@ -1610,7 +1841,7 @@ describe("PrimeRadiantApp — Bulgarian (B10)", () => {
     await mountBg();
     await openTab("review");
     const item = await screen.findByTestId("prime-radiant-review-item");
-    expect(item).toHaveTextContent("Преценка на модела · противоречие · 1.5 kg against 1.2 kg · Модел Flash");
+    expect(item).toHaveTextContent("Какво мисли кутията · не може и двете да са верни · 1.5 kg against 1.2 kg · Модел Flash");
     expect(item).toHaveTextContent("Документът е променен · Документът му ~/Documents/Acme/faq.txt е променен. · ~/Documents/Acme/faq.txt");
     expect(item).toHaveTextContent("Документът сега казва · The X200 weighs 1.5 kg. · ~/Documents/Acme/faq.txt");
     const [first, second] = within(item).getAllByTestId("prime-radiant-review-candidate");
@@ -1662,7 +1893,7 @@ describe("PrimeRadiantApp — speed (B12)", () => {
     const before = reads();
     fireEvent.click(screen.getByTestId("switch-to-bg"));
     await waitFor(() => expect(screen.getByTestId("catalogue-probe")).toHaveTextContent("живо уики"), { timeout: 5000 });
-    expect(screen.getByTestId("prime-radiant-tab-browse")).toHaveTextContent("Страници");
+    expect(screen.getByTestId("prime-radiant-app-nav-browse")).toHaveTextContent("Страници");
     // Give any effect that would re-fire time to: none may.
     await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
     expect(reads()).toEqual(before);
@@ -1678,7 +1909,8 @@ describe("PrimeRadiantApp — speed (B12)", () => {
     }));
     await mount();
     await openTab("settings");
-    expect(await screen.findByTestId("prime-radiant-usage-total")).toHaveTextContent("Tokens: 1.5K");
+    fireEvent.click(await screen.findByTestId("prime-radiant-usage-more"));
+    expect(await screen.findByTestId("prime-radiant-usage-total")).toHaveTextContent("tokens: 1.5K");
     expect(screen.queryByTestId("prime-radiant-usage-allowance")).toBeNull();
     release();
     expect(await screen.findByTestId("prime-radiant-usage-allowance")).toBeInTheDocument();
@@ -1709,7 +1941,7 @@ describe("PrimeRadiantShardSource", () => {
     const { default: PrimeRadiantShardSource } = await import("@/components/PrimeRadiantShardSource");
     render(<I18nProvider><PrimeRadiantShardSource /></I18nProvider>);
     const line = await screen.findByTestId("memory-shard-prime-radiant-source");
-    await waitFor(() => expect(line).toHaveTextContent("Prime Radiant wiki (pages: 2)"));
+    await waitFor(() => expect(line).toHaveTextContent(/Prime Radiant.*Pages: 2/));
   });
 
   it("reads again when a Prime Radiant window makes the wiki", async () => {
@@ -1720,7 +1952,7 @@ describe("PrimeRadiantShardSource", () => {
     expect(screen.queryByTestId("memory-shard-prime-radiant-source")).toBeNull();
     status = { ...STATUS };
     act(() => { window.dispatchEvent(new Event(PRIME_RADIANT_CHANGED_EVENT)); });
-    expect(await screen.findByTestId("memory-shard-prime-radiant-source")).toHaveTextContent("pages: 2");
+    expect(await screen.findByTestId("memory-shard-prime-radiant-source")).toHaveTextContent("Pages: 2");
   });
 
   it("opens the wiki as a window on the desktop and navigates on the standalone page", async () => {
@@ -1774,13 +2006,19 @@ describe("prJson", () => {
 });
 
 describe("PrimeRadiantApp — Questions", () => {
+  /** What can be done with a question is in its own menu. */
+  const fromMenu = async (row: number, what: "edit" | "delete") => {
+    fireEvent.click((await screen.findAllByTestId("prime-radiant-golden-menu"))[row]);
+    fireEvent.click(await screen.findByTestId(`prime-radiant-golden-${what}`));
+  };
+
   it("shows the accuracy with its change and trend, keeps the golden questions, and lists an owner's daily questions in their language", async () => {
     status = { ...STATUS, golden: GOLDEN_SCORE };
     mount();
-    expect(await screen.findByTestId("prime-radiant-count-accuracy")).toHaveTextContent("Accuracy 75%");
+    expect(await screen.findByTestId("prime-radiant-count-accuracy")).toHaveTextContent("75% right");
     await openTab("questions");
-    expect(await screen.findByTestId("prime-radiant-accuracy-percent")).toHaveTextContent("75% correct");
-    await waitFor(() => expect(screen.getByTestId("prime-radiant-accuracy-change")).toHaveTextContent("+25 points since the last check"));
+    expect(await screen.findByTestId("prime-radiant-accuracy-percent")).toHaveTextContent("75% right");
+    await waitFor(() => expect(screen.getByTestId("prime-radiant-accuracy-change")).toHaveTextContent("+25 points since the time before"));
     expect(screen.getByTestId("prime-radiant-accuracy-trend")).toBeInTheDocument();
     expect(screen.queryByTestId("prime-radiant-accuracy-not-judged")).toBeNull();
     const row = await screen.findByTestId("prime-radiant-golden-row");
@@ -1796,7 +2034,7 @@ describe("PrimeRadiantApp — Questions", () => {
     );
     await waitFor(() => expect(screen.getAllByTestId("prime-radiant-golden-row")).toHaveLength(2));
 
-    fireEvent.click((await screen.findAllByTestId("prime-radiant-golden-delete"))[0]);
+    await fromMenu(0, "delete");
     fireEvent.click(await screen.findByTestId("prime-radiant-golden-delete-confirm"));
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.url.endsWith(`/golden/${GOLDEN_Q.id}`))).toBe(true));
 
@@ -1807,7 +2045,7 @@ describe("PrimeRadiantApp — Questions", () => {
     expect(screen.getByTestId("prime-radiant-daily-language")).toHaveValue("bg");
     const outbound = screen.getByTestId("prime-radiant-daily-outbound");
     expect(outbound).not.toBeChecked();
-    expect(screen.getByTestId("prime-radiant-daily")).toHaveTextContent("Nothing is sent on its own.");
+    expect(screen.getByTestId("prime-radiant-daily")).toHaveTextContent("Nothing is sent by itself.");
     fireEvent.click(outbound);
     await waitFor(() => expect(calls.find((c) => c.method === "PUT" && c.url.endsWith("/settings"))?.body).toEqual({ verification: { outbound: true } }));
   });
@@ -1817,16 +2055,16 @@ describe("PrimeRadiantApp — Questions", () => {
     mount();
     await openTab("questions");
     const row = await screen.findByTestId("prime-radiant-golden-row");
-    expect(row).toHaveTextContent("No owner");
+    expect(row).toHaveTextContent("Nobody in particular");
     expect(screen.getByTestId("prime-radiant-golden-row-claim")).toHaveTextContent("sales/acme-widgets/price");
-    fireEvent.click(screen.getByTestId("prime-radiant-golden-edit"));
+    await fromMenu(0, "edit");
     expect(screen.getByTestId("prime-radiant-golden-owner")).toHaveValue("");
     expect(screen.getByTestId("prime-radiant-golden-claim")).toHaveValue("sales/acme-widgets/price");
     fireEvent.change(screen.getByTestId("prime-radiant-golden-expected"), { target: { value: "12 EUR" } });
     fireEvent.change(screen.getByTestId("prime-radiant-golden-claim"), { target: { value: "" } });
     fireEvent.click(screen.getByTestId("prime-radiant-golden-save"));
     await waitFor(() => expect(calls.find((c) => c.method === "PATCH")?.body).toMatchObject({ expected: "12 EUR", claimId: null, owner: null }));
-    expect(await within(screen.getByTestId("prime-radiant-golden")).findByRole("alert")).toBeInTheDocument();
+    expect(await within(screen.getByTestId("prime-radiant-golden-form")).findByRole("alert")).toBeInTheDocument();
     expect(screen.getByTestId("prime-radiant-golden-form")).toBeInTheDocument();
     expect(screen.getByTestId("prime-radiant-golden-expected")).toHaveValue("12 EUR");
   });
@@ -1844,19 +2082,20 @@ describe("PrimeRadiantApp — Questions", () => {
     expect(calls.some((c) => c.method === "PUT" && c.url.endsWith("/settings"))).toBe(false);
   });
 
-  it("asks again for a delete once the armed confirm lost the focus, and after a delete", async () => {
+  it("asks in a dialog before a delete: Cancel deletes nothing, Delete deletes once", async () => {
     mount();
     await openTab("questions");
-    fireEvent.click(await screen.findByTestId("prime-radiant-golden-delete"));
-    const armed = screen.getByTestId("prime-radiant-golden-delete-confirm");
-    expect(armed).toHaveFocus();
-    fireEvent.blur(armed);
+    await screen.findByTestId("prime-radiant-golden-row");
+    await fromMenu(0, "delete");
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("What does the blue widget cost?");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByTestId("prime-radiant-golden-delete-confirm")).toBeNull();
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
-    fireEvent.click(screen.getByTestId("prime-radiant-golden-delete"));
-    fireEvent.click(screen.getByTestId("prime-radiant-golden-delete-confirm"));
-    await waitFor(() => expect(calls.some((c) => c.method === "DELETE")).toBe(true));
-    expect(screen.queryByTestId("prime-radiant-golden-delete-confirm")).toBeNull();
+    await fromMenu(0, "delete");
+    fireEvent.click(await screen.findByTestId("prime-radiant-golden-delete-confirm"));
+    await waitFor(() => expect(calls.filter((c) => c.method === "DELETE")).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByTestId("prime-radiant-golden-delete-confirm")).toBeNull());
   });
 
   it("sets the nightly golden check and the daily questions an owner gets under Checks", async () => {
@@ -1881,6 +2120,7 @@ describe("PrimeRadiantApp — Questions", () => {
     refuseSettingsPut = true;
     mount();
     await openTab("questions");
+    fireEvent.click(await screen.findByTestId("prime-radiant-checks-open"));
     const perOwner = await screen.findByTestId("prime-radiant-daily-per-owner");
     fireEvent.change(perOwner, { target: { value: "3" } });
     fireEvent.blur(perOwner);
@@ -1893,16 +2133,16 @@ describe("PrimeRadiantApp — Questions", () => {
     status = { ...STATUS, golden: { ...GOLDEN_SCORE, last: { ...GOLDEN_SCORE.last, asked: 30, correct: 5, wrong: 1, failed: 24, percent: 83.3 } } };
     mount();
     await openTab("questions");
-    expect(await screen.findByTestId("prime-radiant-accuracy-percent")).toHaveTextContent("83.3% correct");
-    expect(screen.getByTestId("prime-radiant-accuracy-not-judged")).toHaveTextContent("24 not judged");
+    expect(await screen.findByTestId("prime-radiant-accuracy-percent")).toHaveTextContent("83.3% right");
+    expect(screen.getByTestId("prime-radiant-accuracy-not-judged")).toHaveTextContent("24 could not be judged");
   });
 
   it("still says how many were not judged for a stored score with no %", async () => {
     status = { ...STATUS, golden: { ...GOLDEN_SCORE, last: { ...GOLDEN_SCORE.last, asked: 6, correct: 0, wrong: 0, failed: 6, percent: null } } };
     mount();
     await openTab("questions");
-    expect(await screen.findByTestId("prime-radiant-accuracy-not-judged")).toHaveTextContent("6 not judged");
-    expect(screen.getByTestId("prime-radiant-accuracy")).toHaveTextContent("Not checked yet");
+    expect(await screen.findByTestId("prime-radiant-accuracy-not-judged")).toHaveTextContent("6 could not be judged");
+    expect(screen.getByTestId("prime-radiant-accuracy")).toHaveTextContent("Not measured yet");
     expect(screen.queryByTestId("prime-radiant-accuracy-percent")).toBeNull();
   });
 
@@ -1911,7 +2151,7 @@ describe("PrimeRadiantApp — Questions", () => {
     mount();
     await openTab("questions");
     expect(await screen.findByTestId("prime-radiant-golden-empty")).toBeInTheDocument();
-    expect(screen.getByTestId("prime-radiant-accuracy")).toHaveTextContent("Not checked yet");
+    expect(screen.getByTestId("prime-radiant-accuracy")).toHaveTextContent("Not measured yet");
     expect(screen.queryByTestId("prime-radiant-count-accuracy")).toBeNull();
   });
 });

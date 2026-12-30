@@ -129,12 +129,12 @@ function queue(subject: string): string {
 /**
  * The status banner the panel just put up, whatever it says.
  *
- * `StatusMessage` is the only thing on this screen that renders an `<output>`,
- * and with the Email section open it is the email one. Anything else appearing
+ * A verdict is the only live note on this screen, and with the Email page open
+ * it is the email one. Anything else appearing
  * there fails loudly rather than being silently read as this banner.
  */
 function banner(): HTMLElement {
-  const found = document.querySelectorAll<HTMLElement>("output");
+  const found = document.querySelectorAll<HTMLElement>(".k-note[aria-live]");
   if (found.length !== 1) throw new Error(`expected one status message, found ${found.length}`);
   return found[0];
 }
@@ -197,7 +197,7 @@ describe("approving a draft the box could not confirm", () => {
     // definite "Could not send the message." is a claim nothing in this
     // process can support.
     expect(message).toHaveAttribute("aria-live", "polite");
-    expect(message.className).not.toContain("text-red-400");
+    expect(message.dataset.tone).not.toBe("bad");
     expect(message.textContent).toContain("settings.emailHandledUnconfirmed");
   });
 

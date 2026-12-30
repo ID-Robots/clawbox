@@ -14,6 +14,7 @@ vi.mock("../../../mcp/lib/api", () => ({
   api: (...a: unknown[]) => api(...a),
   apiBytes: (...a: unknown[]) => apiBytes(...a),
   apiUpload: (...a: unknown[]) => apiUpload(...a),
+  apiPost: (path: string, body: unknown) => api(path, { method: "POST", body }),
 }));
 
 import { ApiError, matchRule, ToolError, type ErrorRule } from "../../../mcp/lib/errors";
@@ -146,22 +147,71 @@ describe("clawdle_list", () => {
 });
 
 describe("clawdle_open", () => {
-  it("presents the current canvas in a window and says it only asked the desktop", async () => {
-    routes({ "GET /setup-api/clawdle/current": VIEW, "POST /setup-api/clawdle/c1/present": { ok: true } });
-    const { text } = ok(await run("clawdle_open"));
-    expect(posted("/setup-api/clawdle/c1/present")).toEqual([{ surface: "window" }]);
-    expect(text).toContain('Asked the desktop to open Clawdle on canvas "Sketch" (c1) in a window.');
-    expect(text).toContain("ask them to look if it does not appear");
+  const DID = { ok: true, did: "Clawdle is open and in front.", desktop: "Chrome on Linux", others: [] };
+
+  it("opens the current canvas on the desktop of the person who asked, and says what that desktop did", async () => {
+    routes({ "GET /setup-api/clawdle/current": VIEW, "POST /setup-api/clawdle/c1/present": { ok: true }, "POST /setup-api/desktop/act": DID });
+    const { text } = ok(await run("clawdle_open", { mode: "window", state: "normal", side: "right", monitor: 2 }));
+    // Recorded, with the ring every desktop reads left alone.
+    expect(posted("/setup-api/clawdle/c1/present")).toEqual([{ surface: "window", ask: false }]);
+    expect(posted("/setup-api/desktop/act")).toEqual([
+      { action: "open", target: "clawdle", inside: { canvasId: "c1", mode: "window" }, state: "normal", place: "right", monitor: 2 },
+    ]);
+    // The desktop saw a window; which canvas it shows, or whether it has loaded, nobody looked at.
+    expect(text).toContain('Clawdle is open and in front. It was asked for canvas "Sketch" (c1); what is inside the window was not checked.');
+  });
+
+  it("makes and shows nothing when the side is not one", async () => {
+    routes({});
+    expect(failed(await run("clawdle_open", { new: true, mode: "window", side: "next door" }))).toMatchObject({ code: "BAD_ARGUMENT" });
+    expect(posted("/setup-api/clawdle")).toEqual([]);
+  });
+
+  it("does not say a window opened when no desktop is there to open it", async () => {
+    routes({
+      "GET /setup-api/clawdle/current": VIEW, "POST /setup-api/clawdle/c1/present": { ok: true },
+      "POST /setup-api/desktop/act": { ok: false, code: "no_desktop", message: "No ClawBox desktop of this user is open right now, so nothing was moved." },
+    });
+    const error = failed(await run("clawdle_open", { mode: "window" }));
+    expect(error).toMatchObject({ code: "NOT_FOUND", message: expect.stringContaining("nothing was moved") });
+  });
+
+  // Recorded first, a refusal took the live card out of the chat and showed the canvas nowhere.
+  it.each([
+    ["refused", { ok: false, code: "no_desktop", message: "No ClawBox desktop of this user is open right now, so nothing was moved." }],
+    ["unconfirmed", { ok: false, code: "no_answer", message: "The desktop did not answer in time, so whether it changed is not known." }],
+  ])("leaves the canvas recorded where it was last shown when the window is %s", async (_what, answered) => {
+    for (const args of [{ mode: "window" }, { mode: "mini", new: true }]) {
+      routes({
+        "GET /setup-api/clawdle/current": VIEW, "POST /setup-api/clawdle": VIEW,
+        "POST /setup-api/clawdle/c1/present": { ok: true }, "POST /setup-api/desktop/act": answered,
+      });
+      failed(await run("clawdle_open", args));
+      expect(posted("/setup-api/desktop/act")).not.toEqual([]);
+      expect(posted("/setup-api/clawdle/c1/present")).toEqual([]);
+    }
+  });
+
+  it("says the window is open when only recording it failed", async () => {
+    routes({
+      "GET /setup-api/clawdle/current": VIEW, "POST /setup-api/clawdle": VIEW, "POST /setup-api/desktop/act": DID,
+      "POST /setup-api/clawdle/c1/present": () => { throw new Error("fetch failed"); },
+    });
+    for (const args of [{ mode: "window" }, { mode: "window", new: true }]) {
+      const error = failed(await run("clawdle_open", args));
+      expect(error.message).toMatch(/Clawdle is open and in front\. But the box did not record that canvas "Sketch" \(c1\) is shown there/);
+      expect(error.next).toBe('The window is open: do not open or make it again. Name canvas: "c1" in your next calls.');
+    }
   });
 
   it("makes a new blank canvas and shows it as a mini window", async () => {
     const made = { ...VIEW, doc: { ...DOC, id: "c9", title: "Login flow", objects: [], rev: 0 } };
-    routes({ "POST /setup-api/clawdle": made, "POST /setup-api/clawdle/c9/present": { ok: true } });
+    routes({ "POST /setup-api/clawdle": made, "POST /setup-api/clawdle/c9/present": { ok: true }, "POST /setup-api/desktop/act": DID });
     const { text } = ok(await run("clawdle_open", { new: true, title: "Login flow", mode: "mini" }));
     expect(posted("/setup-api/clawdle")).toEqual([{ width: 1600, height: 1000, title: "Login flow" }]);
-    expect(posted("/setup-api/clawdle/c9/present")).toEqual([{ surface: "mini" }]);
+    expect(posted("/setup-api/clawdle/c9/present")).toEqual([{ surface: "mini", ask: false }]);
     expect(text).toContain('Made a new blank canvas "Login flow" (c9)');
-    expect(text).toContain("as a small mini window");
+    expect(text).toContain("in the small mini window");
   });
 
   it("shows a canvas as a live chat card without opening a window", async () => {
@@ -180,7 +230,19 @@ describe("clawdle_open", () => {
     });
     const error = failed(await run("clawdle_open", { new: true, mode: "chat" }));
     expect(error.message).toContain('Made the new canvas "Login flow" (c9), but showing it failed');
-    expect(error.next).toBe('Do not make another. Call clawdle_open again with canvas: "c9", mode: "chat" and without new.');
+    expect(error.next).toMatch(/^Do not make another\. .*To show it later, call clawdle_open with canvas: "c9", mode: "chat" and without new\.$/);
+  });
+
+  it("says whether the new canvas is on screen is not known, when no desktop answered", async () => {
+    const made = { ...VIEW, doc: { ...DOC, id: "c9", title: "Login flow", objects: [], rev: 0 } };
+    routes({
+      "POST /setup-api/clawdle": made, "POST /setup-api/clawdle/c9/present": { ok: true },
+      "POST /setup-api/desktop/act": { ok: false, code: "no_answer", message: "The desktop did not answer in time, so whether it changed is not known." },
+    });
+    const error = failed(await run("clawdle_open", { new: true, mode: "window" }));
+    expect(error.message).toContain('Made the new canvas "Login flow" (c9), but whether it is on screen is not known');
+    expect(error.message).not.toContain("failed");
+    expect(error.next).toMatch(/^Do not make another\. Call ui_desktop_state .*If it is not open, call clawdle_open with canvas: "c9", mode: "window" and without new\.$/);
   });
 
   it("refuses a canvas the box does not have with the list to pick from", async () => {

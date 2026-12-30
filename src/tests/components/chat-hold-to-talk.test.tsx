@@ -1,8 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import ChatApp from "@/components/ChatApp";
 import ChatPopup from "@/components/ChatPopup";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { HOLD_MIN_MS, HOLD_TO_TALK_KEY } from "@/lib/chat-hold-to-talk";
+import type { CallEngine } from "@/lib/call/engine";
+import { _resetSessionUserForTest } from "@/lib/use-session-user";
+import { FakeMic } from "@/tests/helpers/fake-call";
+
+/** A voice call's engine without its own microphone and voice. */
+vi.mock("@/lib/call/engine-simple", () => ({
+  createSimpleCallEngine: (): CallEngine => (
+    { id: "simple", fullDuplex: false, start: async () => {}, setMuted() {}, interrupt() {}, outputLevel: () => 0, stop: async () => {} }
+  ),
+}));
 
 // A jsdom mount of `ChatPopup` costs seconds under a full parallel run; every
 // component suite that mounts it declares both ceilings
@@ -20,6 +31,8 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 type Frame = Record<string, unknown>;
 
+/** The main conversation the hello names: a user's relay names theirs. */
+let gatewayMain = "agent:main:main";
 const sentFrames: Frame[] = [];
 const fetchedUrls: string[] = [];
 
@@ -50,7 +63,7 @@ class FakeGatewayWs {
     sentFrames.push(frame);
     const id = frame.id as string;
     if (frame.method === "connect") {
-      this.respond(id, { snapshot: { sessionDefaults: { mainSessionKey: "agent:main:main" } } });
+      this.respond(id, { snapshot: { sessionDefaults: { mainSessionKey: gatewayMain } } });
       return;
     }
     if (frame.method === "chat.history") {
@@ -311,6 +324,25 @@ describe("hold to talk", () => {
       expect(transcribeCalls()).toBe(0);
     });
 
+    it("stops the microphone when the phone's Recents covers the chat, and starts none under it", async () => {
+      const { rerender } = render(<ChatPopup isOpen onClose={() => {}} />);
+      await readyToRecord();
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+
+      await holdKey();
+      await advance(HOLD_MIN_MS + 200);
+      rerender(<ChatPopup isOpen covered onClose={() => {}} />);
+      await advance(10);
+      expect(micTrackStop).toHaveBeenCalled();
+      await releaseKey();
+
+      const recordings = FakeMediaRecorder.instances.length;
+      await act(async () => { fireEvent.keyDown(composer(), { key: HOLD_TO_TALK_KEY }); });
+      await advance(HOLD_MIN_MS + 200);
+      expect(FakeMediaRecorder.instances).toHaveLength(recordings);
+      expect(transcribeCalls()).toBe(0);
+    });
+
     it("does not throw away what Stop already sent when the key is let go of afterwards", async () => {
       render(<ChatPopup isOpen onClose={() => {}} />);
       await readyToRecord();
@@ -471,6 +503,147 @@ describe("hold to talk", () => {
       await screen.findByTestId("voice-stop");
       fireEvent.click(screen.getByTestId("voice-stop"), { detail: 0 });
       await waitFor(() => expect(transcribeCalls()).toBe(1));
+    });
+  });
+
+  describe("and a voice call", () => {
+    /** Whose microphone each request was for, by the audio it asked for. */
+    const mics: { composer: { stop: ReturnType<typeof vi.fn> }[]; call: FakeMic[] } = { composer: [], call: [] };
+    let holdComposerPrompt: Promise<void> | null = null;
+    /** What /setup-api/users/me answers; null for a 401. */
+    let viewer: { username: string; isOwner: boolean; orgMode?: boolean } | null = null;
+    let harness: "openclaw" | "hermes" = "openclaw";
+    /** The conversations the box was asked about for the button. */
+    let askedFor: (string | null)[] = [];
+
+    beforeEach(() => {
+      _resetSessionUserForTest();
+      viewer = { username: "owner", isOwner: true };
+      harness = "openclaw";
+      gatewayMain = "agent:main:main";
+      askedFor = [];
+      mics.composer = [];
+      mics.call = [];
+      holdComposerPrompt = null;
+      const base = globalThis.fetch;
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("/setup-api/users/me")) return viewer ? { ok: true, json: async () => viewer } : { ok: false, status: 401, json: async () => ({}) };
+        if (url.includes("/setup-api/harness/active")) return { ok: true, json: async () => ({ active: harness, edition: harness }) };
+        if (url.includes("/setup-api/chat/capabilities")) return { ok: true, json: async () => ({ harness, facts: { hasClawaiToken: true, hermesSupportsImages: false } }) };
+        if (url.includes("/setup-api/call/readiness")) {
+          askedFor.push(new URL(url, "http://localhost").searchParams.get("sessionKey"));
+          return { ok: true, json: async () => ({ engine: "simple", reason: null, pending: false, preference: "auto", voice: "cove", available: { "openclaw-live": false, simple: true }, liveSupported: true, assistantName: null }) };
+        }
+        return base(input, init);
+      }));
+      Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+      Object.defineProperty(navigator, "mediaDevices", {
+        configurable: true,
+        value: {
+          getUserMedia: async ({ audio }: { audio: unknown }) => {
+            if (audio !== true) { const mic = new FakeMic(); mics.call.push(mic); return mic; }
+            const track = { stop: vi.fn() };
+            mics.composer.push(track);
+            await holdComposerPrompt;
+            return { getTracks: () => [track] };
+          },
+        },
+      });
+      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    });
+
+    const call = async () => {
+      fireEvent.click(await screen.findByTestId("chat-call"));
+      await waitFor(() => expect(screen.getByTestId("call-status").textContent).toBe("Listening"));
+    };
+
+    const SURFACES = [
+      ["ChatPopup", (chatUser: string | null) => <ChatPopup isOpen onClose={() => {}} chatUser={chatUser} />],
+      ["ChatApp", (chatUser: string | null) => <ChatApp chatUser={chatUser} />],
+    ] as const;
+
+    describe.each(SURFACES)("in %s", (_name, chat) => {
+      it.each([
+        ["a user", "openclaw", "agent:main:clawbox-user-alice"],
+        ["a user", "hermes", "desktop-user-alice"],
+        // Nobody else to the page: /users/me says of an admin what it says of any user.
+        ["an admin user", "openclaw", "agent:main:clawbox-user-alice"],
+      ] as const)("%s on %s has the Call button, for their own conversation (TASK-4077)", async (_who, runtime, own) => {
+        harness = runtime;
+        gatewayMain = "agent:main:clawbox-user-alice";
+        viewer = { username: "alice", isOwner: false };
+        render(chat("alice"));
+        expect(await screen.findByTestId("chat-call")).toBeEnabled();
+        expect(new Set(askedFor)).toEqual(new Set([own]));
+      });
+
+      it.each([
+        ["a member of staff", { username: "alice", isOwner: false, orgMode: true }, "alice"],
+        ["nobody signed in", null, null],
+      ])("%s has none, and the box is not even asked (TASK-4077)", async (_who, who, chatUser) => {
+        viewer = who;
+        render(chat(chatUser));
+        await waitFor(() => expect(composer()).not.toBeDisabled());
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+        expect(screen.queryByTestId("chat-call")).toBeNull();
+        expect(askedFor).toEqual([]);
+      });
+    });
+
+    it("the Call button stands right after the microphone", async () => {
+      render(<ChatPopup isOpen onClose={() => {}} />);
+      const button = await screen.findByTestId("chat-call");
+      expect(button.previousElementSibling).toBe(await screen.findByTestId("voice-record"));
+      expect(screen.getAllByTestId("chat-call")).toHaveLength(1);
+    });
+
+    it.each(["recording", "waiting for the browser's permission"])("pressing Call throws away a composer capture that is %s, and uploads nothing", async (state) => {
+      let allow = () => {};
+      if (state !== "recording") holdComposerPrompt = new Promise((resolve) => { allow = resolve; });
+      render(<ChatPopup isOpen onClose={() => {}} />);
+      const record = await readyToRecord();
+      fireEvent.click(record, { detail: 0 });
+      if (state === "recording") await screen.findByTestId("voice-stop");
+      else await waitFor(() => expect(mics.composer).toHaveLength(1));
+
+      await call();
+      await act(async () => { allow(); });
+      expect(mics.composer).toHaveLength(1);
+      expect(mics.composer[0].stop).toHaveBeenCalled();
+      expect(FakeMediaRecorder.instances.every((recorder) => recorder.state === "inactive")).toBe(true);
+      expect(screen.queryByTestId("voice-stop")).toBeNull();
+      expect(screen.queryByTestId("voice-status")).toBeNull();
+      expect(transcribeCalls()).toBe(0);
+      expect(sentMessages()).toEqual([]);
+      // The call's own microphone is untouched by it.
+      expect(mics.call.map((mic) => mic.tracks[0].readyState)).toEqual(["live"]);
+    });
+
+    it("the mic button and the key start nothing while a call is up in any chat of the page, and work again after it", async () => {
+      render(<><ChatPopup isOpen onClose={() => {}} /><ChatPopup isOpen onClose={() => {}} windowSession="agent:main:clawbox-aaaaaaaaaaaa" /></>);
+      await waitFor(() => { for (const record of screen.getAllByTestId("voice-record")) expect(record).not.toBeDisabled(); });
+      await waitFor(() => expect(screen.getAllByTestId("chat-call")).toHaveLength(2));
+      fireEvent.click(screen.getAllByTestId("chat-call")[1]);
+      await waitFor(() => expect(mics.call).toHaveLength(1));
+
+      for (const record of screen.getAllByTestId("voice-record")) {
+        expect(record).toBeDisabled();
+        fireEvent.pointerDown(record, { button: 0, isPrimary: true, pointerId: 1 });
+        fireEvent.click(record, { detail: 0 });
+      }
+      const box = screen.getAllByRole("textbox")[0];
+      fireEvent.keyDown(box, { key: HOLD_TO_TALK_KEY });
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+      fireEvent.keyUp(box, { key: HOLD_TO_TALK_KEY });
+      expect(mics.composer).toHaveLength(0);
+      expect(FakeMediaRecorder.instances).toHaveLength(0);
+      expect(screen.queryByTestId("voice-status")).toBeNull();
+
+      fireEvent.click(screen.getByTestId("call-end"));
+      await waitFor(() => { for (const record of screen.getAllByTestId("voice-record")) expect(record).not.toBeDisabled(); });
+      await holdKey(box);
+      expect(mics.composer).toHaveLength(1);
     });
   });
 });

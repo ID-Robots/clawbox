@@ -15,7 +15,9 @@
 //      `/avatar`, the catch-all pages), and the Hermes dashboard (its own
 //      proxy, scripts/hermes-dashboard-proxy.js). A user's chat still reaches
 //      the pictures the agent sent in THEIR conversation
-//      (`/api/chat/media/outgoing/<their key>/…`).
+//      (`/api/chat/media/outgoing/<their key>/…`), and the offer of their own
+//      voice call goes to ClawBox's own route at `/plugins/openai/realtime/calls`,
+//      which checks whose call it is.
 //   2. Secrets in clear. The gateway's shared token is never handed to a user
 //      (`/setup-api/gateway` injects it into the Control UI page;
 //      `gateway/ws-config` answers a user without it), and the routes that
@@ -68,18 +70,20 @@
 // Pure (no `fs`, no Next) so middleware.test.ts and non-owner-scope.test.ts
 // judge exactly the table middleware uses.
 
+import { CALL_OFFER_PATH } from "./call/engine";
 import { mayUseChatKey } from "./chat-scope";
 import { orgMemberVerdict } from "./org-mode";
 
 /**
  * Desktop apps that are the owner's alone: the harnesses' own consoles, which
  * list (and open) every conversation on the box, System Update (updating the
- * box is the owner's call), ClawBox Vault (the owner's passwords) and Live
- * activity (every run on the box, with Stop; its route is the owner's too).
+ * box is the owner's call), ClawBox Vault (the owner's passwords), Live
+ * activity (every run on the box, with Stop; its route is the owner's too)
+ * and Approvals (every agent's waiting exec and e-mail, answered as the owner).
  * Every other app is every signed-in user's — on a home box; an organisation
  * box narrows that (src/lib/org-mode.ts).
  */
-export const OWNER_ONLY_APP_IDS: readonly string[] = ["openclaw", "hermes", "system_update", "vault", "live-activity"];
+export const OWNER_ONLY_APP_IDS: readonly string[] = ["openclaw", "hermes", "system_update", "vault", "live-activity", "approvals"];
 
 /**
  * Where the web server proxies ClawBox Vault's own app (src/lib/vault-proxy.ts,
@@ -123,10 +127,11 @@ const UPDATE_API_PATHS: ReadonlySet<string> = new Set(["/setup-api/system/update
 /** The one update read left to a user: the lock screen's progress poll. */
 const UPDATE_STATUS_API = "/setup-api/update/status";
 
-/** The owner's account: its password, and the factory reset that wipes it. */
+/** The owner's account: its password, its two-factor sign-in, and the factory reset that wipes it. */
 const OWNER_ACCOUNT_API: ReadonlySet<string> = new Set([
   "/setup-api/system/credentials",
   "/setup-api/system/credentials/verify",
+  "/setup-api/system/two-factor",
   "/setup-api/setup/reset",
 ]);
 
@@ -361,6 +366,8 @@ export function nonOwnerVerdict(req: NonOwnerRequest): NonOwnerVerdict {
   if (OWNER_ONLY_PAGES.has(canon)) return shared && canon === SHARED_OPENCLAW_PAGE ? "allow" : ownerPage(req);
 
   if (underPrefix(pathname, "/setup-api")) return "allow";
+  // As typed: another spelling is the gateway's catch-all, not ClawBox's route.
+  if (pathname === CALL_OFFER_PATH && method === "POST") return "allow";
 
   if (pathname === "/" || CLAWBOX_PAGE_PREFIXES.some((p) => underPrefix(pathname, p))) return "allow";
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { Button, Note, Row, useInKit } from "@/components/kit";
 import { useTr } from "@/lib/i18n-floor";
 import {
   describeUpdateFailure,
@@ -860,7 +861,9 @@ export function AgentVersions({ versions }: { versions: VersionInfo }) {
       note: pinnedNote,
     });
   }
+  const inKit = useInKit();
   if (!rows.length) return null;
+  if (inKit) return <div className="set-rows" data-testid="agent-versions">{rows.map((row) => <Row key={row.name} label={row.name} help={row.note} value={row.version || "—"} />)}</div>;
 
   return (
     <div className={CARD} data-testid="agent-versions">
@@ -909,6 +912,35 @@ export function HarnessDowngradeNotice({
   onOverride?: () => void;
 }) {
   const tr = useTr();
+  const inKit = useInKit();
+  if (inKit) {
+    return (
+      <Note tone="bad" testId="update-harness-downgrade" title={kind === "branch" && detail.branch
+          ? tr("update.harnessDowngrade.titleBranch", "Branch {branch} would install an older assistant", { branch: detail.branch })
+          : tr("update.harnessDowngrade.titleUpdate", "This update would install an older assistant")}
+        action={onOverride && <Button small busy={busy} onClick={onOverride}>{kind === "branch"
+            ? tr("update.harnessDowngrade.switchAnyway", "Back up and switch anyway")
+            : tr("update.harnessDowngrade.updateAnyway", "Back up and update anyway")}</Button>}>
+        {detail.downgrades.map((d) => <p key={d.harness}>{d.schema
+              ? tr(
+                "update.harnessDowngrade.schemaLine",
+                "{harness} data on this box is on schema {onDisk}; {harness} {target} supports up to schema {supported}.",
+                { harness: HARNESS_LABEL[d.harness], onDisk: d.schema.onDisk, target: d.target, supported: d.schema.supported },
+              )
+              : tr(
+                "update.harnessDowngrade.versionLine",
+                "{harness} {installed} is installed; this would install the older {target}.",
+                { harness: HARNESS_LABEL[d.harness], installed: d.installed ?? "?", target: d.target },
+              )}</p>)}
+        {backupFailure !== undefined ? (
+          <>
+            <p>{tr("update.harnessDowngrade.backupFailed", "The backup could not be taken, so the older version was not installed and nothing was changed.")}</p>
+            {backupFailure && <p>{backupFailure}</p>}
+          </>
+        ) : <p>{tr("update.harnessDowngrade.body", "An older version cannot open data a newer one has written, so nothing was changed. Stay on your current update branch, or back up the assistant's data and continue anyway: whatever the older version cannot open is set aside in that backup.")}</p>}
+      </Note>
+    );
+  }
   return (
     <div
       role="alert"

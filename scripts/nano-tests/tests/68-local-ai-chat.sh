@@ -325,7 +325,7 @@ if [ -z "$LOCAL_MODEL" ]; then
   out=$(board 'API_MAX_TIME=600 api POST /setup-api/llamacpp/install "$1"' '{"scope":"local"}')
   last=$(printf '%s\n' "$out" | tail -n +2 | jq -c 'select(.success != null or .error != null)' 2>/dev/null | tail -n 1)
   if [ "$(jq -r '.success // false' <<<"$last" 2>/dev/null)" != true ]; then
-    not_ok "Settings → Local AI's Install did not configure Gemma: ${last:-$(printf '%s' "$out" | head -c 200)}"
+    not_ok "Settings → AI → AI on this box's Install did not configure Gemma: ${last:-$(printf '%s' "$out" | head -c 200)}"
     finish
   fi
   CONFIGURED_HERE=1
@@ -335,7 +335,7 @@ if [ -z "$LOCAL_MODEL" ]; then
     not_ok "Local AI was installed but the chat picker offers no local model"
     finish
   fi
-  ok "Local AI turned on through Settings → Local AI's Install ($LOCAL_MODEL)"
+  ok "Local AI turned on through Settings → AI → AI on this box's Install ($LOCAL_MODEL)"
 fi
 
 board_api POST /setup-api/chat/model "$(jq -cn --arg m "$LOCAL_MODEL" '{model: $m}')"

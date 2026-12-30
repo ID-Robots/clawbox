@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTr } from '@/lib/i18n-floor'
 import {
@@ -12,7 +12,6 @@ import {
   type ChatTextScale,
 } from '@/lib/chat-phone-layout'
 import { useModalDialog } from '@/hooks/useModalDialog'
-import { ChatThemeButton } from '@/components/ChatStates'
 import { CHAT_MOBILE_BACK, useMobileBack } from '@/lib/mobile-back'
 import type { HeaderDropdownOption } from '@/components/HeaderDropdown'
 
@@ -475,6 +474,9 @@ interface PhoneMenuProps {
   textSizeId: string
   textScale: ChatTextScale
   onTextScaleChange: (scale: ChatTextScale) => void
+  /** The installed agent roles (TASK-3711): a "Chat with …" row each, under New chat. */
+  roles?: { id: string; name: string; icon: string }[]
+  onRoleChat?: (id: string) => void
 }
 
 const MENU_ROW_STYLE: React.CSSProperties = {
@@ -491,7 +493,7 @@ const MENU_ROW_STYLE: React.CSSProperties = {
  */
 export function ChatPhoneMenu({
   id, onClose, chats, onNewChat, connected, onSelectChat, onCloseChat, onRestart, restartDisabled,
-  onShowDesktop, textSizeId, textScale, onTextScaleChange,
+  onShowDesktop, textSizeId, textScale, onTextScaleChange, roles, onRoleChat,
 }: PhoneMenuProps) {
   const tr = useTr()
   const listId = `${id}-chats`
@@ -521,13 +523,28 @@ export function ChatPhoneMenu({
           disabled={!connected}
           data-testid="chat-phone-menu-new"
           style={{
-            ...MENU_ROW_STYLE, width: '100%', background: 'var(--chat-accent-tint)', color: connected ? 'var(--chat-accent-ink)' : 'var(--chat-accent-ink)',
+            ...MENU_ROW_STYLE, width: '100%', background: 'var(--chat-accent-tint)', color: connected ? 'var(--chat-accent-ink)' : 'var(--chat-ink-3)',
             fontWeight: 600, cursor: connected ? 'pointer' : 'default',
           }}
         >
           <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 22 }}>edit_square</span>
           <span>{tr('chat.tabNew', 'New chat')}</span>
         </button>
+        {roles?.map(role => (
+          <button
+            key={role.id}
+            type="button"
+            onClick={() => onRoleChat?.(role.id)}
+            disabled={!connected}
+            data-testid={`chat-phone-menu-role-${role.id}`}
+            style={{ ...MENU_ROW_STYLE, width: '100%', marginTop: 2, color: connected ? 'var(--chat-ink)' : 'var(--chat-ink-3)', cursor: connected ? 'pointer' : 'default' }}
+          >
+            <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 22, color: 'var(--chat-accent-ink)' }}>{role.icon}</span>
+            <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>
+              {tr('agentRoles.chatWith', 'Chat with {name}', { name: role.name })}
+            </span>
+          </button>
+        ))}
       </div>
       <div
         id={listId}
@@ -611,10 +628,6 @@ export function ChatPhoneMenu({
           <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 22 }}>apps</span>
           <span>{tr('chat.desktop', 'Desktop')}</span>
         </button>
-      </div>
-      <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, padding: '0 12px' }}>
-        <span aria-hidden="true" style={{ flex: 1, fontSize: 13, color: 'var(--chat-ink-2)' }}>{tr('chat.theme.label', 'Chat appearance')}</span>
-        <ChatThemeButton size={PHONE_TARGET} />
       </div>
       <ChatTextSizeBar id={textSizeId} scale={textScale} onChange={onTextScaleChange} stepSize={PHONE_TARGET} />
     </PhoneOverlay>
@@ -735,11 +748,12 @@ export function ChatModelPill({ label, detail, open, controls, onOpen }: ModelPi
         fontFamily: 'inherit', fontSize: 13.5, fontWeight: 600,
       }}
     >
-      {/* On a narrow phone the effort gives way first: the model is the answer. */}
-      <span style={{ flex: '0 1 auto', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</span>
-      {detail && (
-        <span style={{ flex: '0 10000 auto', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: 500, color: 'var(--chat-ink-3)' }}>{detail}</span>
-      )}
+      {/* On a narrow phone the effort gives way first, whole: it wraps to a line
+          that is not shown. The model is the answer. */}
+      <span style={{ display: 'flex', flexWrap: 'wrap', columnGap: 5, minWidth: 0, height: 20, lineHeight: '20px', overflow: 'hidden' }}>
+        <span style={{ maxWidth: '100%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</span>
+        {detail && <span style={{ whiteSpace: 'nowrap', fontWeight: 500, color: 'var(--chat-ink-3)' }}>{detail}</span>}
+      </span>
       <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 18, flexShrink: 0, color: 'var(--chat-ink-3)' }}>expand_more</span>
     </button>
   )

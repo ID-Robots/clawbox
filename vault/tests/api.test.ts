@@ -40,7 +40,7 @@ afterAll(() => {
 
 describe("desktop app assets in the sandboxed desktop frame", () => {
   test("stylesheet, script and icon may be loaded by an opaque-origin frame; the page and the API stay same-origin", async () => {
-    for (const asset of ["app.css", "app.js", "favicon.png"]) {
+    for (const asset of ["app.css", "app.js", "theme.js", "favicon.png"]) {
       const res = await v.request(`/apps/clawbox-vault/${asset}`);
       expect(res.status, asset).toBe(200);
       expect(res.headers.get("cross-origin-resource-policy"), asset).toBe("cross-origin");

@@ -32,10 +32,29 @@
 //     the user was shown) pass as they are; everything else is refused with
 //     the gateway's own error frame shape, so the chat reports it like any
 //     other refusal.
-//   * `sessions.reset` (the chat's "new chat" button) is the one exception to
-//     "never admin": OpenClaw requires `operator.admin` from any caller that
-//     declares scopes before it resets a session, so the user's socket can
-//     never do it. Once the key has passed the same ownership check, the relay
+//   * A live voice call (`talk.client.create`, `.transcript`, `.close`,
+//     TASK-4077) is a request on the user's own session like any other, under
+//     the same RELAY_SCOPES (`operator.write` is enough for all three), so the
+//     work it asks for runs with the rights of the user's typed messages. Only
+//     what the call page sends is passed on, never a voice session id to take
+//     over; the id the gateway answers with belongs to this socket, and only
+//     it may write to that call, close it or hear its `talk.event`s. What is
+//     asked in it counts toward the user's chat limits like a typed message
+//     (`admitAsked`). A member of staff has no calls.
+//   * An agent role's agent (`clawbox-role-<id>`, TASK-3711) is the owner's
+//     alone: a key on it, or a request that names it, is refused.
+//   * A user's socket declares RELAY_SCOPES, never `operator.admin` — unless
+//     the owner made that user an ADMIN (`admin` on their record, TASK-3981;
+//     Settings → System → Users). An admin's socket also declares
+//     `operator.admin`, so OpenClaw runs their turns with the owner's
+//     authority: their assistant has the owner-only tools. That is ALL it
+//     changes. The method list, the ownership check of every key and the
+//     event filter below are the same for an admin, so the owner's and other
+//     users' sessions, the config and the pairing requests stay refused here.
+//     Never `operator.pairing`, never a member of staff.
+//   * `sessions.reset` (the chat's "new chat" button) needs `operator.admin`
+//     from any caller that declares scopes, so a user's own socket cannot do
+//     it. Once the key has passed the same ownership check, the relay
 //     runs that one reset on a short-lived socket of its own that declares
 //     admin, sends nothing else on it, and closes it. The browser's socket
 //     keeps its scopes; the user can reset only their own sessions.
@@ -76,13 +95,14 @@
 //     label — never a model, a tool override or an elevated level;
 //   * a `chat.send` carries only the fields ClawBox's chat sends.
 //
-// The owner turning the switch while the socket is open closes it, so the
-// next hello is the right one.
+// The owner turning the switch, or a user's admin mark, while the socket is
+// open closes it (`stillCurrent`), so the next hello has the right agent and
+// the right scopes.
 
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
-const { agentIdOfKey, openclawUserMainKey, userMayUseKey } = require("./chat-scope.js");
+const { agentIdOfKey, noteCallSecret, openclawUserMainKey, userMayUseKey } = require("./chat-scope.js");
 const { historyClaims, replyMediaPaths } = require("./chat-reply-media.js");
 const { chatLimitSentence } = require("./user-limits.js");
 const {
@@ -96,11 +116,13 @@ const {
 
 /** The client the relay connects as: the same identity the browser's chat uses. */
 const RELAY_CLIENT = Object.freeze({ id: "openclaw-control-ui", mode: "webchat", platform: "linux", version: "clawbox-user-relay" });
-/** Never `operator.admin` or `operator.pairing`: nothing a user's chat sends needs either. */
+/** Never `operator.admin` (an admin's socket has RESET_SCOPES) or `operator.pairing`: nothing a user's chat sends needs either. */
 const RELAY_SCOPES = Object.freeze(["operator.read", "operator.write", "operator.approvals", "operator.questions"]);
-/** The scopes of the one-shot socket that runs a user's `sessions.reset`, and nothing else. */
+/** The scopes of the one-shot socket that runs a user's `sessions.reset`, and of an admin's own socket. */
 const RESET_SCOPES = Object.freeze([...RELAY_SCOPES, "operator.admin"]);
 const RESET_TIMEOUT_MS = 15_000;
+/** How often an open socket asks whether it is still the right one (`stillCurrent`), a frame or none. */
+const CURRENT_RECHECK_MS = 2_000;
 const PROTOCOL = 4;
 
 /** Requests that act on one session, and the param that names it. The key is required. */
@@ -116,7 +138,26 @@ const KEYED_METHODS = Object.freeze({
   "sessions.delete": "key",
   "sessions.messages.subscribe": "key",
   "sessions.messages.unsubscribe": "key",
+  "talk.client.create": "sessionKey",
+  "talk.client.transcript": "sessionKey",
+  "talk.client.close": "sessionKey",
 });
+
+/** What a call is set up with beside its session and voice: the constants of src/lib/call/engine.ts and its live engine. */
+const LIVE_CALL = Object.freeze({
+  provider: "openai",
+  model: "gpt-live-1.1-codex",
+  mode: "realtime",
+  transport: "webrtc",
+  brain: "agent-consult",
+  capabilities: Object.freeze(["voice-transcript"]),
+});
+
+/** What the page sends about a call that is up. */
+const CALL_FIELDS = Object.freeze(["sessionKey", "voiceSessionId", "entryId", "role", "text", "timestamp"]);
+
+/** How the gateway names a run it starts by itself for what was asked in a live call. */
+const CALL_RUN_PREFIX = "talk-realtime-consult-";
 
 /**
  * Requests the chat sends without a session key. `approval.resolve` and
@@ -135,6 +176,14 @@ const KEYED_EVENTS = Object.freeze({
   "session.approval": ["sessionKey", "sourceSessionKey"],
   "question.requested": ["sessionKey"],
 });
+
+/** The agents ClawBox's agent roles become (ROLE_AGENT_PREFIX in src/lib/agent-roles.ts, TASK-3711): the owner's alone. */
+const ROLE_AGENT_PREFIX = "clawbox-role-";
+
+/** Does `agentId` name an agent role's agent? */
+function isRoleAgent(agentId) {
+  return typeof agentId === "string" && agentId.trim().toLowerCase().startsWith(ROLE_AGENT_PREFIX);
+}
 
 /** The refusal the chat sees for a request this relay will not pass: the gateway's own `res` shape. */
 function refusalFrame(id, message) {
@@ -232,7 +281,7 @@ function createRelayState(username, options = {}) {
     // Whether that agent is configured with the staff policy right now.
     staffReady: typeof options.staffReady === "function" ? options.staffReady : () => false,
     // The owner's chat limits for this user (scripts/user-limits.js): asked
-    // once per turn the user starts; null counts nothing.
+    // once per turn the user starts, with `peek` for a new call; null counts nothing.
     admitChat: typeof options.admitChat === "function" ? options.admitChat : null,
     connectId: null,
     connected: false,
@@ -242,6 +291,10 @@ function createRelayState(username, options = {}) {
     // sessionKey → when this socket last sent a turn on it (TASK-2516: the
     // files a reply names are a member's only if written during their turn).
     turnStarts: new Map(),
+    // Live calls: the session of each one being set up, by request id, and of
+    // each this socket set up, by the gateway's voice session id.
+    callsAsked: new Map(),
+    calls: new Map(),
   };
 }
 
@@ -265,6 +318,7 @@ const STAFF_PATCH_FIELDS = Object.freeze(["thinkingLevel", "reasoningLevel", "la
  * `{ refuse }` with the sentence they read. Called after the key check.
  */
 function staffRequest(state, method, params) {
+  if (method.startsWith("talk.")) return { refuse: `"${method}" is not available to this ClawBox user's chat.` };
   if (params.agentId !== undefined && (typeof params.agentId !== "string" || params.agentId.toLowerCase() !== state.staffAgent)) {
     return { refuse: "That assistant belongs to someone else on this ClawBox." };
   }
@@ -297,6 +351,114 @@ function staffRequest(state, method, params) {
   return { params };
 }
 
+/**
+ * What the users' chats sent lately, by conversation: the idempotency keys
+ * counted against a user's limits, the ones whose typed reset was run, and the
+ * typed resets running now. A chat whose connection dropped sends the message
+ * it heard nothing about again under the same key, on a new socket (TASK-3965):
+ * it is the same message, counted once, and its /new must not clear what the
+ * conversation holds by then. A reset forgets the counted keys, as the gateway
+ * does, and so does a deleted conversation. And of its live calls: the verdict
+ * on each run, and the halves of questions still `unpaired` (`admitAsked`).
+ */
+const MAX_SENT_CONVERSATIONS = 200;
+const MAX_SENT_KEYS = 100;
+/** The line and the run of one question come within seconds of each other; one left alone longer pays for no later question. */
+const PAIR_MS = 60_000;
+const sentLately = new Map();
+
+function sentIn(sessionKey) {
+  let sent = sentLately.get(sessionKey);
+  if (!sent) {
+    // The oldest goes, but never one whose reset still runs: its page may yet ask for it again.
+    const spent = sentLately.size >= MAX_SENT_CONVERSATIONS && [...sentLately].find(([, old]) => old.running.size === 0);
+    if (spent) sentLately.delete(spent[0]);
+    sent = { counted: new Set(), resets: new Set(), running: new Map(), callRuns: new Map(), unpaired: [] };
+    sentLately.set(sessionKey, sent);
+  }
+  return sent;
+}
+
+/** Remember `key`, the oldest forgotten first. */
+function remember(keys, key) {
+  if (keys.size >= MAX_SENT_KEYS) keys.delete(keys.values().next().value);
+  keys.add(key);
+}
+
+/** The key a `chat.send` goes by, "" without one — and for one too long to remember whole, which is then a new message each time. */
+function sendKeyOf(params) {
+  const key = params?.idempotencyKey;
+  return typeof key === "string" && key.length <= 128 ? key : "";
+}
+
+/** A user's conversation was reset by the message sent under `sendKey`, if one was; `counted` when words followed the command. */
+function noteReset(sessionKey, sendKey, counted) {
+  const sent = sentIn(sessionKey);
+  sent.counted.clear();
+  if (!sendKey) return;
+  if (counted) sent.counted.add(`reset ${sendKey}`);
+  remember(sent.resets, sendKey);
+}
+
+/**
+ * A question of a live call, counted like a typed message: the refusal past the
+ * limit, else null. It is seen twice, in either order: as the finished `line`
+ * the page files, and, when the voice hands it to the assistant, as the `run`
+ * the gateway starts for it, which no request of the page's asks for. So one is
+ * not counted when it completes a counted one of the other kind, each of which
+ * is completed once. What the voice answers by itself, or adds to a run that is
+ * going, has a line alone; a page that files nothing is held to the limit by its
+ * runs.
+ */
+function admitAsked(state, sent, kind) {
+  const now = Date.now();
+  sent.unpaired = sent.unpaired.filter((half) => now - half.at < PAIR_MS);
+  // Those waiting are all of one kind: one of the other completes the oldest.
+  if (sent.unpaired.length > 0 && sent.unpaired[0].kind !== kind) {
+    sent.unpaired.shift();
+    return null;
+  }
+  const verdict = state.admitChat();
+  if (verdict && verdict.ok === false) {
+    sent.unpaired = [];
+    return verdict;
+  }
+  if (sent.unpaired.length >= MAX_SENT_KEYS) sent.unpaired.shift();
+  sent.unpaired.push({ kind, at: now });
+  return null;
+}
+
+/**
+ * The gateway has started a run for a question past the limit: it is stopped,
+ * this socket's calls in the conversation are closed, and their page is told
+ * why in the words a typed message is refused with. Null for any other frame.
+ */
+function overLimitCallRun(state, frame) {
+  const payload = isRecord(frame.payload) ? frame.payload : {};
+  const { runId, sessionKey } = payload;
+  if (!state.admitChat || frame.event !== "agent" || typeof runId !== "string" || !runId.startsWith(CALL_RUN_PREFIX)) return null;
+  if (payload.stream !== "lifecycle" || payload.data?.phase !== "start") return null;
+  // One verdict a run, whichever of the user's sockets hears of it first.
+  const sent = sentIn(sessionKey);
+  if (!sent.callRuns.has(runId)) {
+    if (sent.callRuns.size >= MAX_SENT_KEYS) sent.callRuns.delete(sent.callRuns.keys().next().value);
+    sent.callRuns.set(runId, admitAsked(state, sent, "run"));
+  }
+  const verdict = sent.callRuns.get(runId);
+  if (!verdict) return null;
+  const request = (method, params) => ({ type: "req", id: `relay-${crypto.randomUUID()}`, method, params });
+  const toGateway = [request("chat.abort", { sessionKey, runId })];
+  const toClient = [];
+  for (const [voiceSessionId, key] of state.calls) {
+    if (key !== sessionKey) continue;
+    toGateway.push(request("talk.client.close", { sessionKey, voiceSessionId }));
+    for (const talkEvent of [{ type: "session.error", payload: { message: chatLimitSentence(verdict) } }, { type: "session.closed", payload: {} }]) {
+      toClient.push({ type: "event", event: "talk.event", payload: { voiceSessionId, talkEvent } });
+    }
+  }
+  return { toGateway, toClient };
+}
+
 function isRecord(value) {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
@@ -304,8 +466,9 @@ function isRecord(value) {
 /**
  * What to do with one frame from the browser, once the handshake is done:
  * `{ toGateway }` to pass it on, `{ toClient }` to answer it here, `{ reset }`
- * to run a reset of the user's own session on the relay's admin socket, or
- * `{}` to drop it.
+ * to run a reset of the user's own session on the relay's admin socket,
+ * `{ notice }` to answer a bare typed reset that was run already, or `{}` to
+ * drop it.
  *
  * A `reset` that came from a typed command carries `chat`, what follows the
  * reset once it has succeeded: `{ send }`, the message after the command as an
@@ -322,6 +485,13 @@ function filterClientFrame(state, frame) {
   }
   const params = isRecord(frame.params) ? frame.params : {};
   const keyParam = KEYED_METHODS[method];
+  // An agent role is the owner's alone, as the chat offers it: no user's
+  // chat reaches one, by a key on its agent (read case-blind, as the user's
+  // own keys are) or by naming it.
+  const roleKey = keyParam && typeof params[keyParam] === "string" && isRoleAgent(agentIdOfKey(params[keyParam].trim().toLowerCase()));
+  if (roleKey || (params.agentId !== undefined && (typeof params.agentId !== "string" || isRoleAgent(params.agentId)))) {
+    return { toClient: refusalFrame(id, "Agent roles are only for the owner of this ClawBox.") };
+  }
   let forwarded = frame;
   if (state.staffAgent && (keyParam || KEYLESS_METHODS.has(method))) {
     if (keyParam && !mayUseKey(state, params[keyParam])) {
@@ -335,16 +505,22 @@ function filterClientFrame(state, frame) {
     if (!mayUseKey(state, params[keyParam])) {
       return { toClient: refusalFrame(id, "That conversation belongs to someone else on this ClawBox.") };
     }
+    const sendKey = sendKeyOf(params);
     if (method === "chat.send" && state.admitChat) {
       // Counted against the owner's chat limits for this user, and refused
       // here — before the model is asked — past them. A bare /new or /reset
       // starts no turn of the model's and is never counted.
       const typed = typedResetCommand(params.message);
-      if (!typed || typed.tail) {
+      const { counted } = sentIn(params.sessionKey);
+      // Its reset makes the gateway forget the key, so a typed one is counted apart from a message under the same key.
+      const countKey = sendKey && `${typed ? "reset" : "message"} ${sendKey}`;
+      if ((!typed || typed.tail) && !(countKey && counted.has(countKey))) {
         const verdict = state.admitChat();
         if (verdict && verdict.ok === false) return { toClient: chatLimitFrame(id, verdict) };
+        if (countKey) remember(counted, countKey);
       }
     }
+    if (method === "sessions.delete") sentIn(params.key).counted.clear();
     if (method === "sessions.reset") {
       // Only the key and the reason travel: nothing else of the browser's frame
       // reaches a socket that holds operator.admin.
@@ -364,10 +540,16 @@ function filterClientFrame(state, frame) {
           // The message after the command: what `forwarded` would have sent,
           // without the command, for the user's own socket once the reset is done.
           const send = { type: "req", id, method, params: { ...forwarded.params, message: typed.tail } };
+          if (sendKey && sentIn(params.sessionKey).resets.has(sendKey)) {
+            state.pending.set(id, method);
+            return { toGateway: send };
+          }
           return { reset: { id, params: resetParams, chat: { send } } };
         }
         const runId = typeof params.idempotencyKey === "string" && params.idempotencyKey ? params.idempotencyKey.slice(0, 128) : crypto.randomUUID();
-        return { reset: { id, params: resetParams, chat: { notice: { runId, sessionKey: params.sessionKey, action: typed.action } } } };
+        const notice = { runId, sessionKey: params.sessionKey, action: typed.action };
+        if (sendKey && sentIn(params.sessionKey).resets.has(sendKey)) return { notice: { id, ...notice } };
+        return { reset: { id, params: resetParams, chat: { notice } } };
       }
     }
     if (method === "progressCard.put") {
@@ -386,6 +568,34 @@ function filterClientFrame(state, frame) {
       const refreshParams = { sessionKey: params.sessionKey, idempotencyKey: typeof params.idempotencyKey === "string" ? params.idempotencyKey.slice(0, 128) : "" };
       state.pending.set(id, method);
       return { toGateway: { type: "req", id, method, params: refreshParams } };
+    }
+    if (method === "talk.client.create") {
+      const verdict = state.admitChat?.({ peek: true });
+      if (verdict && verdict.ok === false) return { toClient: chatLimitFrame(id, verdict) };
+      const callParams = { sessionKey: params.sessionKey, ...LIVE_CALL };
+      if (typeof params.voice === "string" && /^[a-z]{1,32}$/.test(params.voice)) callParams.voice = params.voice;
+      state.pending.set(id, method);
+      state.callsAsked.set(id, params.sessionKey);
+      return { toGateway: { type: "req", id, method, params: callParams } };
+    }
+    if (method === "talk.client.transcript" || method === "talk.client.close") {
+      if (state.calls.get(params.voiceSessionId) !== params.sessionKey) {
+        return { toClient: refusalFrame(id, "That call belongs to someone else on this ClawBox.") };
+      }
+      if (method === "talk.client.transcript" && state.admitChat && params.role === "user" && typeof params.text === "string" && params.text.trim()) {
+        // Filed again under the same entry it is the same line, as for the gateway.
+        const sent = sentIn(params.sessionKey);
+        const lineKey = typeof params.entryId === "string" && params.entryId.length <= 128 ? `call ${params.voiceSessionId} ${params.entryId}` : "";
+        if (!lineKey || !sent.counted.has(lineKey)) {
+          const verdict = admitAsked(state, sent, "line");
+          if (verdict) return { toClient: chatLimitFrame(id, verdict) };
+          if (lineKey) remember(sent.counted, lineKey);
+        }
+      }
+      const callParams = {};
+      for (const field of CALL_FIELDS) if (params[field] !== undefined) callParams[field] = params[field];
+      state.pending.set(id, method);
+      return { toGateway: { type: "req", id, method, params: callParams } };
     }
   } else if (!KEYLESS_METHODS.has(method)) {
     return { toClient: refusalFrame(id, `"${method}" is not available to this ClawBox user's chat.`) };
@@ -441,6 +651,18 @@ function userQuestions(state, payload) {
   return { ...payload, questions };
 }
 
+/** A call the gateway set up: its id is this socket's from now on, and its secret this conversation's. */
+function noteCall(state, frame) {
+  const sessionKey = state.callsAsked.get(frame.id);
+  state.callsAsked.delete(frame.id);
+  const { voiceSessionId, clientSecret } = isRecord(frame.payload) ? frame.payload : {};
+  if (!frame.ok || typeof voiceSessionId !== "string" || !voiceSessionId) return;
+  // Bounded, as the turns are: a socket keeps the latest few.
+  if (state.calls.size >= 64) state.calls.delete(state.calls.keys().next().value);
+  state.calls.set(voiceSessionId, sessionKey);
+  if (typeof clientSecret === "string" && clientSecret) noteCallSecret(clientSecret, sessionKey);
+}
+
 /**
  * The hello as a user's chat is given it: the gateway's protocol, server,
  * features and policy, and a snapshot that carries ONLY the session defaults —
@@ -468,7 +690,7 @@ function userHello(state, payload) {
   return out;
 }
 
-/** What to do with one frame from the gateway: `{ toClient }` or `{}` to drop it. */
+/** What to do with one frame from the gateway: `{ toClient }`, `{}` to drop it, or `{ overLimit }` with what goes each way instead. */
 function filterGatewayFrame(state, frame) {
   if (!isRecord(frame)) return {};
   if (frame.type === "res" && typeof frame.id === "string") {
@@ -488,6 +710,7 @@ function filterGatewayFrame(state, frame) {
     if (method === "commands.list" && frame.ok && state.staffAgent) {
       return { toClient: { ...frame, payload: staffCommands(frame.payload) } };
     }
+    if (method === "talk.client.create") noteCall(state, frame);
     return { toClient: frame };
   }
   // A type test, written as a refusal: harness-contract reads `.event === "<literal>"`
@@ -499,10 +722,13 @@ function filterGatewayFrame(state, frame) {
     // `{id, status, answers}` and no key: the id is the filter.
     return typeof payload.id === "string" && state.questions.has(payload.id) ? { toClient: frame } : {};
   }
+  if (frame.event === "talk.event") return state.calls.has(payload.voiceSessionId) ? { toClient: frame } : {};
   const fields = KEYED_EVENTS[frame.event];
   if (!fields) return {};
   const mine = fields.some((field) => mayUseKey(state, payload[field]));
   if (!mine) return {};
+  const overLimit = overLimitCallRun(state, frame);
+  if (overLimit) return { overLimit };
   if (frame.event === "question.requested" && typeof payload.id === "string") state.questions.add(payload.id);
   return { toClient: frame };
 }
@@ -594,6 +820,11 @@ function buildRelayConnect(state, clientFrame, { token, identity, scopes: wanted
   };
 }
 
+/** Is `username` an admin by production-server.js's config read? Never on an organisation box, whose users are staff. */
+function isChatAdmin({ orgMode, admins }, username) {
+  return orgMode === false && admins.has(username);
+}
+
 // ── The token ───────────────────────────────────────────────────────────────
 
 /** gateway.auth.token from openclaw.json, as src/lib/gateway-proxy.ts's getGatewayToken reads it. */
@@ -669,16 +900,22 @@ function safeCloseCode(code) {
 
 const MAX_QUEUED_FRAMES = 64;
 
+// The relay drops the gateway's ticks, so a quiet chat carries no traffic and
+// a tunnel in front of the box closes it after about two minutes.
+const CLIENT_PING_MS = 30_000;
+
 /**
  * Relay one user's chat socket. `clientWs` is the browser's socket (already
  * upgraded), `connectUpstream()` opens the gateway's.
  */
-function relayUserChat({ clientWs, username, connectUpstream, token, identity, staffAgent = null, staffReady, admitChat = null, stillCurrent = () => true, onReplyMedia = null, log = () => {} }) {
+function relayUserChat({ clientWs, username, connectUpstream, token, identity, staffAgent = null, admin = false, staffReady, admitChat = null, stillCurrent = () => true, recheckMs = CURRENT_RECHECK_MS, onReplyMedia = null, log = () => {} }) {
   const WebSocket = require("ws");
   const state = createRelayState(username, { staffAgent, staffReady, admitChat });
   const queued = [];
   let upstream;
+  let pingTimer;
   let closed = false;
+  let recheck;
   // One admin reset socket per browser connection at a time: a burst of
   // /new frames must not open a burst of admin sockets on the gateway.
   let resetInFlight = false;
@@ -692,6 +929,8 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
   const closeBoth = (code, reason) => {
     if (closed) return;
     closed = true;
+    clearInterval(pingTimer);
+    clearInterval(recheck);
     try { clientWs.close(safeCloseCode(code), typeof reason === "string" ? reason.slice(0, 120) : undefined); } catch { /* gone */ }
     try { upstream?.close(); } catch { /* gone */ }
   };
@@ -704,27 +943,32 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
     return;
   }
 
+  // The owner turned the organisation switch or this user's admin mark since
+  // this socket opened: the hello it was given names the wrong agent, or its
+  // scopes are the wrong ones. Closed, the chat reconnects and is handed the
+  // right ones. Asked before every frame, and on a timer for a quiet socket.
+  const closeIfStale = () => {
+    if (stillCurrent()) return false;
+    log("the organisation switch, the user's admin mark or their session moved; closing their chat socket");
+    closeBoth(1001, "This ClawBox's settings changed. Reconnecting.");
+    return true;
+  };
+
   const handleClient = (raw) => {
     let frame;
     try { frame = JSON.parse(String(raw)); } catch { return; }
-    // The owner turned the organisation switch since this socket opened: the
-    // hello it was given names the wrong agent. Closed, the chat reconnects
-    // and is handed the right one.
-    if (!stillCurrent()) {
-      log("the organisation switch moved; closing the user's chat socket");
-      closeBoth(1001, "This ClawBox's settings changed. Reconnecting.");
-      return;
-    }
+    if (closeIfStale()) return;
     if (!state.connectId) {
       if (!isRecord(frame) || frame.type !== "req" || frame.method !== "connect" || typeof frame.id !== "string") return;
       state.connectId = frame.id;
-      sendGateway(buildRelayConnect(state, frame, { token, identity }));
+      sendGateway(buildRelayConnect(state, frame, { token, identity, scopes: admin === true && !staffAgent ? RESET_SCOPES : RELAY_SCOPES }));
       return;
     }
     if (!state.connected) return;
     const out = filterClientFrame(state, frame);
     if (out.toClient) sendClient(out.toClient);
     if (out.toGateway) sendGateway(out.toGateway);
+    if (out.notice) for (const answer of resetNoticeFrames(out.notice.id, out.notice)) sendClient(answer);
     if (out.reset) {
       if (resetInFlight) {
         sendClient(refusalFrame(out.reset.id, "A reset is already running. Try again in a moment."));
@@ -732,7 +976,17 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
       }
       resetInFlight = true;
       const { id, params, chat } = out.reset;
-      runAdminReset({ id, params, connectUpstream, token, identity })
+      const sendKey = chat ? sendKeyOf(frame.params) : "";
+      const { running } = sentIn(params.key);
+      // The same command, sent again on this socket while the reset it started
+      // on the dropped one still runs, waits for that one.
+      const reset = running.get(sendKey) ?? runAdminReset({ id, params, connectUpstream, token, identity }).then((res) => {
+        running.delete(sendKey);
+        if (res.ok) noteReset(params.key, sendKey, !!chat?.send);
+        return res;
+      });
+      if (sendKey) running.set(sendKey, reset);
+      reset
         .then((res) => {
           if (closed) return;
           // A `sessions.reset` is answered with the gateway's own answer. So is
@@ -740,10 +994,12 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
           // failed, and nothing of the message goes out to a session that was
           // not reset.
           if (!chat || !res.ok) {
-            sendClient(res);
+            sendClient({ ...res, id });
             return;
           }
           if (chat.send) {
+            // A new turn, started after the reset's wait: judged again now.
+            if (closeIfStale()) return;
             state.pending.set(id, "chat.send");
             sendGateway(chat.send);
             return;
@@ -768,6 +1024,14 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
   clientWs.on("error", () => closeBoth(1011));
 
   upstream = connectUpstream();
+  // Both timers start only once the gateway is dialled, so a failed dial leaves none.
+  recheck = setInterval(closeIfStale, recheckMs);
+  recheck.unref();
+  // Keep-alive only: a missing pong never ends the chat.
+  pingTimer = setInterval(() => {
+    if (clientWs.readyState === WebSocket.OPEN) clientWs.ping();
+  }, CLIENT_PING_MS);
+  pingTimer.unref();
   upstream.on("open", () => {
     for (const raw of queued.splice(0)) handleClient(raw);
   });
@@ -791,6 +1055,10 @@ function relayUserChat({ clientWs, username, connectUpstream, token, identity, s
     }
     const out = filterGatewayFrame(state, frame);
     if (out.toClient) sendClient(out.toClient);
+    if (out.overLimit) {
+      out.overLimit.toGateway.forEach(sendGateway);
+      out.overLimit.toClient.forEach(sendClient);
+    }
   });
   upstream.on("close", (code, reason) => closeBoth(code, reason ? String(reason) : undefined));
   upstream.on("error", (err) => {
@@ -853,6 +1121,7 @@ module.exports = {
   replyMediaClaims,
   userHello,
   buildRelayConnect,
+  isChatAdmin,
   relayDeviceParams,
   loadOrCreateRelayIdentity,
   readGatewayToken,

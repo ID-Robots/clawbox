@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { useT } from "@/lib/i18n";
+import { Bar, Button, Buttons, Field, Note, Pad, Row, Section } from "./kit";
 import { formatLimitBytes } from "@/lib/limit-bytes";
 
 // Settings → System → Users: the owner's limits for every other user
@@ -96,18 +97,9 @@ export default function UserLimitsCard() {
 
   if (loadFailed && !status) {
     return (
-      <div className="rounded-xl border border-white/10 p-4 space-y-2" data-testid="user-limits">
-        <h4 className="text-sm font-semibold text-white">{t("users.limits.title")}</h4>
-        <p className="text-xs text-[var(--amber-ink)]" role="alert" data-testid="user-limits-load-failed">{t("users.limits.loadFailed")}</p>
-        <button
-          type="button"
-          onClick={() => setAttempt((n) => n + 1)}
-          className="px-3 h-8 rounded-lg text-xs text-white bg-white/10 hover:bg-white/15 cursor-pointer"
-          data-testid="user-limits-retry"
-        >
-          {t("users.staffMcp.retry")}
-        </button>
-      </div>
+      <Section bare testId="user-limits" title={t("users.limits.title")}>
+        <Note tone="warn" testId="user-limits-load-failed" action={<Button small onClick={() => setAttempt((n) => n + 1)} testId="user-limits-retry">{t("users.staffMcp.retry")}</Button>}>{t("users.limits.loadFailed")}</Note>
+      </Section>
     );
   }
   if (!status || !draft) return null;
@@ -163,87 +155,39 @@ export default function UserLimitsCard() {
     return row.quotaBytes === null ? t("users.limits.usageNoQuota", { used }) : t("users.limits.usage", { used, quota: formatLimitBytes(row.quotaBytes) });
   };
 
-  const inputClass = "w-28 h-9 px-3 bg-white/[0.06] border border-white/10 rounded-lg text-sm text-white outline-none focus:border-[var(--coral-bright)] focus:bg-white/[0.08] transition-colors";
-
   return (
-    <div className="rounded-xl border border-white/10 p-4 space-y-3" data-testid="user-limits">
-      <div>
-        <h4 className="text-sm font-semibold text-white">{t("users.limits.title")}</h4>
-        <p className="text-xs text-white/60 mt-1 leading-relaxed">{t("users.limits.hint")}</p>
-      </div>
-      <form
-        className="space-y-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void save();
-        }}
-      >
+    <Section testId="user-limits" title={t("users.limits.title")} about={t("users.limits.hint")}>
+      <form className="set-rows" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         {LIMIT_NAMES.map((name) => {
           const bad = parsed(name) === null;
           return (
-            <label key={name} className="flex items-center gap-3 text-xs text-white/80">
-              <span className="flex-1 min-w-0">{t(LABEL_KEYS[name])}</span>
-              <input
-                type="text"
-                inputMode="numeric"
-                value={draft[name]}
-                onChange={(e) => {
-                  setDraft({ ...draft, [name]: e.target.value });
-                  setNotice(null);
-                }}
-                aria-invalid={bad}
-                // Held while a save is on its way: what comes back replaces
-                // the fields, and a value typed meanwhile would be lost.
-                disabled={busy}
-                data-testid={`user-limits-${name}`}
-                className={`${inputClass} disabled:opacity-60 ${bad ? "border-red-400/70" : ""}`}
-              />
-              <span className={`w-24 shrink-0 text-[11px] ${bad ? "text-red-400" : "text-white/45"}`}>{shown(name)}</span>
-            </label>
+            <Row key={name} label={<label htmlFor={`user-limits-${name}`}>{t(LABEL_KEYS[name])}</label>} help={bad ? undefined : shown(name) || undefined}>
+              <span className="set-number">
+                <Field id={`user-limits-${name}`} type="text" inputMode="numeric" value={draft[name]} error={bad ? shown(name) : undefined} disabled={busy} testId={`user-limits-${name}`} onChange={(e) => { setDraft({ ...draft, [name]: e.target.value }); setNotice(null); }} />
+              </span>
+            </Row>
           );
         })}
-        {!status.orgMode && <p className="text-[11px] text-white/45 leading-relaxed">{t("users.limits.quotaOrgOnly")}</p>}
-        <div className="flex items-center gap-3">
-          <button
-            type="submit"
-            disabled={busy || !changed || invalid.length > 0}
-            data-testid="user-limits-save"
-            className="px-3 h-8 rounded-lg text-xs font-medium text-white btn-gradient cursor-pointer disabled:opacity-50"
-          >
-            {busy ? t("users.resetting") : t("users.limits.save")}
-          </button>
-          {notice?.type === "saved" && <span className="text-[11px] text-white/70" role="status" data-testid="user-limits-saved">{t("users.limits.saved")}</span>}
-          {notice?.type === "failed" && (
-            <span className="text-[11px] text-[var(--amber-ink)]" role="alert" data-testid="user-limits-failed">
-              {t("users.limits.failed")}
-              {notice.detail ? ` ${notice.detail}` : ""}
-            </span>
-          )}
-        </div>
+        <Pad>
+          {!status.orgMode && <p className="k-small">{t("users.limits.quotaOrgOnly")}</p>}
+          <Buttons><Button type="submit" busy={busy} disabled={!changed || invalid.length > 0} testId="user-limits-save">{t(busy ? "users.resetting" : "users.limits.save")}</Button></Buttons>
+          {notice?.type === "saved" && <Note tone="good" testId="user-limits-saved">{t("users.limits.saved")}</Note>}
+          {notice?.type === "failed" && <Note tone="bad" testId="user-limits-failed">{t("users.limits.failed")}{notice.detail ? ` ${notice.detail}` : ""}</Note>}
+        </Pad>
       </form>
-      <div className="space-y-1.5" data-testid="user-limits-usage">
-        <h5 className="text-xs font-semibold uppercase tracking-wider text-white/50">{t("users.limits.usageTitle")}</h5>
-        {status.users.length === 0 && <p className="text-[11px] text-white/45">{t("users.limits.noUsers")}</p>}
+      <Pad testId="user-limits-usage">
+        <h4 className="k-row-label">{t("users.limits.usageTitle")}</h4>
+        {status.users.length === 0 && <p className="k-small">{t("users.limits.noUsers")}</p>}
         {status.users.map((row) => {
           const fraction = row.usedBytes !== null && row.quotaBytes ? Math.min(1, row.usedBytes / row.quotaBytes) : null;
           return (
-            <div key={row.username} className="text-xs" data-testid={`user-limits-usage-${row.username}`}>
-              <div className="flex items-center gap-2">
-                <span className="flex-1 min-w-0 truncate text-white/85">{row.username}</span>
-                <span className={`text-[11px] ${fraction !== null && fraction >= 1 ? "text-[var(--amber-ink)]" : "text-white/55"}`}>{usage(row)}</span>
-              </div>
-              {fraction !== null && (
-                <div className="mt-1 h-1 rounded-full bg-white/10 overflow-hidden" aria-hidden="true">
-                  <div
-                    className={`h-full rounded-full ${fraction >= 0.9 ? "bg-[var(--amber-ink)]" : "bg-[var(--coral-bright)]"}`}
-                    style={{ width: `${Math.max(2, Math.round(fraction * 100))}%` }}
-                  />
-                </div>
-              )}
+            <div key={row.username} className="set-meter" data-testid={`user-limits-usage-${row.username}`}>
+              <p><span>{row.username}</span><span>{usage(row)}</span></p>
+              {fraction !== null && <Bar percent={Math.max(2, Math.round(fraction * 100))} tone={fraction >= 0.9 ? "warn" : undefined} />}
             </div>
           );
         })}
-      </div>
-    </div>
+      </Pad>
+    </Section>
   );
 }

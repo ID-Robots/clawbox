@@ -90,15 +90,11 @@ type Posture = Required<Omit<McpContext, "edition" | "install" | "profile" | "ap
   & { capabilities: Required<Capabilities> };
 
 const HERMES_ONLY = ["skill_search", "skill_list", "skill_info", "skill_install", "skill_uninstall", "ai_list_models", "ai_set_provider", "ai_set_model"];
-// backup_list / backup_now are here because ClawKeep archives the OpenClaw
-// agent through the openclaw CLI: on Hermes the feature reports
-// supportedOnEdition:false and there is nothing to list or write.
-//
 // The SHIPPED postures only — the env gate below is a separate question, and
 // the nine tools behind it are registered on NO edition until it is set, so
 // naming them here would assert they are missing from OpenClaw AND that they
 // are forbidden on Hermes, which is two wrong halves of one true fact.
-const OPENCLAW_ONLY = ["app_search", "app_install", "list_directory", "glob", "grep", "browser_click", "browser_type", "browser_keypress", "browser_scroll", "backup_list", "backup_now"];
+const OPENCLAW_ONLY = ["app_search", "app_install", "list_directory", "glob", "grep"];
 
 /** The env that widens the coding family, read at REGISTRATION time. */
 const CODING_TOOLS_ENV = "CLAWBOX_MCP_CODING_TOOLS";
@@ -187,6 +183,7 @@ const ALL_CAPABILITIES: Posture = {
   // its own engine does not register (mcp/tools/coding-agent.ts).
   codingProviders: null,
   canGenerateImages: true,
+  connections: { microsoft: true, slack: true },
   providers: ["anthropic", "openai"],
 };
 
@@ -215,6 +212,7 @@ const NO_CAPABILITIES: Posture = {
   codingAgent: false,
   codingProviders: null,
   canGenerateImages: false,
+  connections: { microsoft: false, slack: false },
   providers: [],
 };
 
@@ -258,11 +256,16 @@ const PROBE_GATED_COMMON = [
   // or resume, and its routes refuse the call anyway.
   "coding_run_list", "coding_agent_resume", "coding_project_status",
   "coding_team_run", "coding_team_status", "coding_team_stop",
+  // The machines a team may run on (TASK-3655): the team's own gate.
+  "coding_machine_list", "coding_machine_add", "coding_machine_remove", "coding_machine_test",
   // Publishing a project to the ClawBox Store: a project is the coding
   // agent's, so the tool is behind the same switch.
   "app_publish",
   "disk_cleanup", "disk_usage", "email_list", "email_read",
   "logs_tail", "screen_capture",
+  // A connected account's tools (TASK-4097, TASK-4098): the owner's sign-in is the gate.
+  "microsoft_event_add", "microsoft_events_list", "microsoft_file_find", "microsoft_file_read", "microsoft_mail_read", "microsoft_mail_search",
+  "slack_channels", "slack_post", "slack_read", "slack_search",
 ];
 
 /**
@@ -311,6 +314,10 @@ const UNGATED_COMMON = [
   // editions, and a box that cannot render a picture answers with the object
   // list (clawdle_view) or says so (clawdle_export), never with a missing tool.
   ...CLAWDLE_AGENT_TOOLS,
+  // Acting on a page and on the backups (TASK-3992): Hermes's own browser
+  // toolset is off on a ClawBox, and ClawKeep archives either agent.
+  "browser_click", "browser_type", "browser_fill", "browser_keypress", "browser_scroll",
+  "backup_list", "backup_now",
 ];
 
 /** The gate that points the OTHER way: it exists where the box cannot draw. */
@@ -338,10 +345,10 @@ const RUN_ONLY_TOOLS = ["browser_view_local", "generate_audio", "generate_image"
  * Which probes SPAWN a binary and which ask the device's own HTTP API.
  *
  * The note at the end used to blame the spawn cwd for every probe, including
- * the four that never spawn anything.
+ * the ones that never spawn anything.
  */
 const SPAWN_PROBES = ["du", "journal", "screen", "imageConvert"];
-const API_PROBES = ["email", "codingAgent", "images", "providers"];
+const API_PROBES = ["email", "codingAgent", "images", "connections", "providers"];
 
 /** The environment the coding-agent runner sets around a run's MCP server. */
 const RUN_ENV = {
@@ -426,6 +433,7 @@ async function check(): Promise<void> {
       email: ctx.emailCanRead,
       codingAgent: ctx.codingAgent,
       images: ctx.canGenerateImages,
+      connections: Object.values(ctx.connections ?? {}).includes(true),
       // Asked on Hermes only, so it is recorded on Hermes only — an entry that
       // is always false on OpenClaw would report a probe that never ran.
       ...(edition === "hermes" ? { providers: ctx.providers.length > 0 } : {}),

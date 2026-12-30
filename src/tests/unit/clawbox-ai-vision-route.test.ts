@@ -33,6 +33,34 @@ describe("openclawCannotSeePictures", () => {
   });
 });
 
+describe("the box's own chat model under the local-only AI lock (TASK-4000)", () => {
+  const local = (input: string[], imageModel?: unknown) => ({
+    agents: { defaults: { model: { primary: "llamacpp/gemma" }, ...(imageModel === undefined ? {} : { imageModel }) } },
+    models: { providers: { llamacpp: { models: [{ id: "gemma", input }] } } },
+  });
+
+  it("cannot see when it is text-only and the lock left it to look with", () => {
+    expect(openclawCannotSeePictures(local(["text"], { primary: "llamacpp/gemma" }))).toBe(true);
+    expect(openclawCannotSeePictures(local(["text", "image"], { primary: "llamacpp/gemma" }))).toBe(false);
+  });
+
+  it("keeps the button without the lock, and with another model to look with", () => {
+    expect(openclawCannotSeePictures(local(["text"]))).toBe(false);
+    expect(openclawCannotSeePictures(local(["text"], { primary: "deepseek/deepseek-v4-flash" }))).toBe(false);
+    expect(openclawCannotSeePictures(local(["text"], { primary: "ollama/qwen3-vl" }))).toBe(false);
+    expect(openclawCannotSeePictures(local(["text"], { primary: "llamacpp/gemma", fallbacks: ["ollama/qwen3-vl"] }))).toBe(false);
+    const rows = (capabilities: string[]) => ({ ...local(["text"], { primary: "llamacpp/gemma" }), tools: { media: { models: [{ provider: "ollama", capabilities }] } } });
+    expect(openclawCannotSeePictures(rows(["image"]))).toBe(false);
+    expect(openclawCannotSeePictures(rows(["audio"]))).toBe(true);
+  });
+
+  it("keeps the microphone, which writes with the box's own engine or says what to set up", () => {
+    expect(capabilitiesFor("openclaw", UNKNOWN_FACTS).canTranscribe).toBe(false);
+    expect(capabilitiesFor("openclaw", { ...UNKNOWN_FACTS, openclawCloudAiLocked: true }).canTranscribe).toBe(true);
+    expect(capabilitiesFor("hermes", { ...UNKNOWN_FACTS, openclawCloudAiLocked: true }).canTranscribe).toBe(false);
+  });
+});
+
 describe("the OpenClaw attach button", () => {
   it("stays unless the box positively cannot see", () => {
     expect(capabilitiesFor("openclaw", UNKNOWN_FACTS).canAttachImages).toBe(true);

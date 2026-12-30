@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
-import { ConfirmDialog } from "./clawkeep-ui";
-import { BTN_DANGER, BTN_SECONDARY, CARD_SURFACE, FIELD, INSET_SURFACE } from "./coding-agent-ui";
+import { Button, Dialog, Loading, Note, PageHeader, Row, Section, Select, Tag } from "./kit";
+import { changeText } from "./prime-radiant/changes";
 import {
   API,
   PrimeRadiantError,
@@ -34,11 +34,17 @@ import {
 
 /** The finding the route's refusal of an undo of a verification names (history.ts `VERIFICATION_UNDO_RULE`). */
 const VERIFICATION_UNDO_RULE = "verification-undo";
-export default function PrimeRadiantHistory({ initialPage, revision, onChanged, onOpenPage }: {
+
+/** A line of the comparison: added, taken out, where it is, or as it was. */
+const lineKind = (line: string) => (line.startsWith("+") && !line.startsWith("+++") ? "in" : line.startsWith("-") && !line.startsWith("---") ? "out" : line.startsWith("@@") ? "at" : undefined);
+
+export default function PrimeRadiantHistory({ initialPage, revision, onChanged, onOpenPage, onPage }: {
   initialPage: string | null;
   revision: number;
   onChanged: () => void;
   onOpenPage: (path: string) => void;
+  /** Another page's history was chosen here. */
+  onPage: (path: string, title: string) => void;
 }) {
   const { t, locale } = useT();
   const stableT = useStableT();
@@ -121,106 +127,66 @@ export default function PrimeRadiantHistory({ initialPage, revision, onChanged, 
     }
   };
 
+  const name = (p: string) => pages.find((one) => one.path === p)?.title ?? pageLabel(p);
   return (
-    <div className="space-y-3" data-testid="prime-radiant-history">
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="text-xs text-[var(--text-muted)]" htmlFor="pr-history-page">{t("primeRadiant.history.page")}</label>
-        <select
-          id="pr-history-page"
-          className={`${FIELD} text-xs flex-1 min-w-[12rem]`}
-          value={path ?? ""}
-          onChange={(e) => { setPath(e.target.value || null); setSelected(null); setDiff(null); setDone(null); setError(null); }}
-          data-testid="prime-radiant-history-page"
-        >
-          <option value="">{t("primeRadiant.history.choose")}</option>
-          {path && !pages.some((p) => p.path === path) && <option value={path}>{pageLabel(path)}</option>}
-          {pages.map((p) => <option key={p.path} value={p.path}>{p.title ?? pageLabel(p.path)}</option>)}
-        </select>
-        {path && (
-          <button type="button" className={BTN_SECONDARY} onClick={() => onOpenPage(path)}>{t("primeRadiant.history.openPage")}</button>
-        )}
-      </div>
-
-      {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
-      {done && <p role="status" className="text-xs text-emerald-300">{done}</p>}
-      {!path && <p className="py-6 text-center text-sm text-[var(--text-muted)]">{t("primeRadiant.history.hint")}</p>}
+    <div className="k-stack" data-testid="prime-radiant-history">
+      <PageHeader title={t("primeRadiant.tab.history")} about={t("primeRadiant.history.about")} />
+      <Section>
+        <Row label={t("primeRadiant.history.page")} stack>
+          <span className="pr-pick">
+            <Select value={path ?? ""} aria-label={t("primeRadiant.history.page")} testId="prime-radiant-history-page"
+              onChange={(e) => { const to = e.target.value; if (to) onPage(to, name(to)); setPath(to || null); setCommits(null); setSelected(null); setDiff(null); setDone(null); setError(null); }}>
+              <option value="" disabled>{t("primeRadiant.history.choose")}</option>
+              {path && !pages.some((p) => p.path === path) && <option value={path}>{pageLabel(path)}</option>}
+              {pages.map((p) => <option key={p.path} value={p.path}>{p.title ?? pageLabel(p.path)}</option>)}
+            </Select>
+            {path && <Button small onClick={() => onOpenPage(path)}>{t("primeRadiant.history.openPage")}</Button>}
+          </span>
+        </Row>
+      </Section>
+      {error && <Note tone="bad">{error}</Note>}
+      {done && <Note tone="good">{done}</Note>}
+      {!path && <p className="k-small">{t("primeRadiant.history.hint")}</p>}
+      {path && !commits && !error && <Section><Loading label={t("primeRadiant.loading")} rows={3} /></Section>}
 
       {path && commits && (
-        <ul className="space-y-1.5" data-testid="prime-radiant-commits">
-          {commits.length === 0 && <li className="text-xs text-[var(--text-muted)]">{t("primeRadiant.history.none")}</li>}
+        <Section title={name(path)} testId="prime-radiant-commits">
+          {commits.length === 0 && <div className="k-pad k-small">{t("primeRadiant.history.none")}</div>}
           {commits.map((c) => (
-            <li key={c.sha} className={`${INSET_SURFACE} px-3 py-2`} data-testid="prime-radiant-commit">
-              <div className="flex items-center gap-2 min-w-0">
-                <button
-                  type="button"
-                  onClick={() => setSelected(selected === c.sha ? null : c.sha)}
-                  aria-expanded={selected === c.sha}
-                  className="flex-1 min-w-0 text-left cursor-pointer"
-                >
-                  <span className="block text-sm text-[var(--text-primary)] truncate">{c.subject}</span>
-                  <span className="block text-[11px] text-[var(--text-muted)]">
-                    <span className="font-mono">{shortSha(c.sha)}</span> · {c.author} · {formatWhen(c.at, locale)}
-                    {c.verified && (
-                      <span data-testid="prime-radiant-commit-verified">
-                        {" · "}
-                        {t(`primeRadiant.history.verifiedBy${verifierKey(c.verified) ?? ""}`, { by: c.verified.by })}
-                      </span>
-                    )}
-                  </span>
-                </button>
-                {c.noUndo ? (
-                  <span
-                    className="inline-flex shrink-0 items-center gap-1 text-[11px] text-[var(--text-muted)]"
-                    data-testid="prime-radiant-revert-locked"
-                  >
-                    <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">lock</span>
-                    {t("primeRadiant.history.noUndo")}
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    className={BTN_DANGER}
-                    disabled={busy}
-                    onClick={() => setConfirm(c)}
-                    data-testid="prime-radiant-revert"
-                  >
-                    <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">undo</span>
-                    {t("primeRadiant.history.undo")}
-                  </button>
-                )}
+            <div key={c.sha} className="k-pad pr-commit" data-testid="prime-radiant-commit">
+              <div className="k-split">
+                <div className="pr-commit-says">
+                  <p className="k-plain" title={c.subject}>{changeText(t, c.subject)}{c.noUndo && <> <span data-testid="prime-radiant-revert-locked"><Tag>{t("primeRadiant.history.noUndo")}</Tag></span></>}</p>
+                  <p className="k-small">
+                    {formatWhen(c.at, locale)} · {c.author}
+                    {c.verified && <span data-testid="prime-radiant-commit-verified">{" · "}{t(`primeRadiant.history.verifiedBy${verifierKey(c.verified) ?? ""}`, { by: c.verified.by })}</span>}
+                  </p>
+                </div>
+                <span className="pr-commit-do">
+                  <Button kind="quiet" small aria-expanded={selected === c.sha} onClick={() => setSelected(selected === c.sha ? null : c.sha)} testId="prime-radiant-commit-diff">{selected === c.sha ? t("primeRadiant.history.hide") : t("primeRadiant.history.show")}</Button>
+                  {!c.noUndo && <Button small icon="undo" disabled={busy} onClick={() => setConfirm(c)} testId="prime-radiant-revert">{t("primeRadiant.history.undo")}</Button>}
+                </span>
               </div>
-              {c.noUndo && (
-                <p className="mt-1 text-[11px] text-[var(--text-muted)]" data-testid="prime-radiant-revert-locked-why">
-                  {t("primeRadiant.history.noUndoWhy")}
-                </p>
-              )}
-              {selected === c.sha && diff && diff.to === c.sha && (
-                <pre className={`${CARD_SURFACE} mt-2 p-2 max-h-80 overflow-auto text-[11px] leading-snug font-mono whitespace-pre`} data-testid="prime-radiant-diff">
-                  {diff.diff.split("\n").map((line, j) => (
-                    <span
-                      key={j}
-                      className={`block ${line.startsWith("+") && !line.startsWith("+++") ? "text-emerald-300" : line.startsWith("-") && !line.startsWith("---") ? "text-red-300" : line.startsWith("@@") ? "text-sky-300" : "text-[var(--text-secondary)]"}`}
-                    >
-                      {line || " "}
-                    </span>
-                  ))}
-                  {diff.truncated && <span className="block text-amber-200">{t("primeRadiant.history.truncated")}</span>}
-                </pre>
-              )}
-            </li>
+              {c.noUndo && <p className="k-small" data-testid="prime-radiant-revert-locked-why">{t("primeRadiant.history.noUndoWhy")}</p>}
+              {selected === c.sha && (diff && diff.to === c.sha ? (
+                <>
+                  <pre className="k-log pr-diff" tabIndex={0} data-testid="prime-radiant-diff">
+                    {diff.diff.split("\n").map((line, j) => <span key={j} data-kind={lineKind(line)}>{line || " "}</span>)}
+                  </pre>
+                  {diff.truncated && <p className="k-small">{t("primeRadiant.history.truncated")}</p>}
+                  <p className="k-small pr-path">{t("primeRadiant.history.id", { sha: shortSha(c.sha) })} · {c.subject}</p>
+                </>
+              ) : !error && <Loading label={t("primeRadiant.loading")} rows={2} />)}
+            </div>
           ))}
-        </ul>
+        </Section>
       )}
 
       {confirm && (
-        <ConfirmDialog
-          title={t("primeRadiant.history.confirmTitle")}
-          body={t("primeRadiant.history.confirmBody", { subject: confirm.subject })}
-          confirmLabel={t("primeRadiant.history.undo")}
-          danger
-          onCancel={() => setConfirm(null)}
-          onConfirm={() => void revert(confirm)}
-        />
+        <Dialog open alert onClose={() => setConfirm(null)} title={t("primeRadiant.history.confirmTitle")} testId="prime-radiant-revert-question"
+          actions={<><Button kind="quiet" onClick={() => setConfirm(null)}>{t("cancel")}</Button><Button kind="main" onClick={() => void revert(confirm)}>{t("primeRadiant.history.undo")}</Button></>}>
+          <p>{t("primeRadiant.history.confirmBody", { subject: changeText(t, confirm.subject) })}</p>
+        </Dialog>
       )}
     </div>
   );

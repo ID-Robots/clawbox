@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Status, useInKit } from "@/components/kit";
 import { useT } from "@/lib/i18n";
 import { cachedEdition, resolveEdition } from "@/lib/client-harness";
 
@@ -277,6 +278,22 @@ export default function TelegramConfiguringOverlay({
     const id = setInterval(() => setDots((d) => (d.length >= 3 ? "" : d + ".")), 500);
     return () => clearInterval(id);
   }, []);
+
+  const inKit = useInKit();
+  if (inKit) {
+    return (
+      <div ref={overlayRef} tabIndex={-1} className="set-running" style={{ outline: "none" }}>
+        <p className="k-say" role="status">{phase === 0 ? t("telegram.botTokenVerified") : phase === 4 ? t("telegram.botReady") : <>{t("telegram.settingUpTelegram")}<span className="k-sr"> — {CONFIGURING_STEPS[phase]?.label ?? ""}</span></>}</p>
+        <ul className="set-went">
+          {CONFIGURING_STEPS.map((step, i) => {
+            const state = i < phase || phase === 4 ? "done" : i === phase ? "active" : "pending";
+            return <li key={i} data-step-state={state}><Status tone={state === "done" ? "good" : state === "active" ? "busy" : undefined}>{step.label}</Status></li>;
+          })}
+        </ul>
+        {phase >= 1 && phase < 4 && <p className="k-small">{t(isHermes ? "telegram.hermesPleaseWait" : "telegram.pleaseWait")}</p>}
+      </div>
+    );
+  }
 
   return (
     <div ref={overlayRef} tabIndex={-1} className="flex flex-col items-center gap-6 px-8 pt-4 pb-8 outline-none">

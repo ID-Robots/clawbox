@@ -119,18 +119,25 @@ describe("Settings → Linked ClawBoxes", () => {
     server.boxes = [{ name: "Laptop", url: "https://laptop.example.com/" }, { name: "NAS", url: "http://nas.example.net/" }];
     render(<LinkedBoxesPanel />);
     await screen.findByTestId("linked-boxes-row-3");
-    expect(screen.getByTestId("linked-boxes-up-2")).toBeDisabled();
-    expect(screen.getByTestId("linked-boxes-down-3")).toBeDisabled();
+    const menu = (slot: number) => fireEvent.click(screen.getByTestId(`linked-boxes-menu-${slot}`));
+    // Only what can be done with it: the first cannot go up, the last cannot go down.
+    menu(3);
+    expect(screen.queryByTestId("linked-boxes-down-3")).toBeNull();
+    menu(3);
+    menu(2);
+    expect(screen.queryByTestId("linked-boxes-up-2")).toBeNull();
     expect(screen.getByTestId("linked-boxes-down-2")).toHaveAccessibleName(tx("settings.linkedBoxes.moveDown", { name: "Laptop" }));
 
     fireEvent.click(screen.getByTestId("linked-boxes-down-2"));
     await waitFor(() => expect(within(screen.getByTestId("linked-boxes-row-2")).getByText("NAS")).toBeInTheDocument());
     expect(puts.at(-1)!.map((b) => b.name)).toEqual(["NAS", "Laptop"]);
 
+    menu(3);
     fireEvent.click(screen.getByTestId("linked-boxes-up-3"));
     await waitFor(() => expect(within(screen.getByTestId("linked-boxes-row-2")).getByText("Laptop")).toBeInTheDocument());
     expect(puts.at(-1)!.map((b) => b.name)).toEqual(["Laptop", "NAS"]);
 
+    menu(2);
     fireEvent.click(screen.getByTestId("linked-boxes-remove-2"));
     await waitFor(() => expect(screen.queryByTestId("linked-boxes-row-3")).toBeNull());
     expect(puts.at(-1)).toEqual([{ name: "NAS", url: "http://nas.example.net/" }]);
@@ -240,7 +247,7 @@ describe("Settings → Linked ClawBoxes", () => {
     await addBox("NAS", "http://nas.example.net");
     await waitFor(() => expect(reads).toBe(1));
     expect(screen.getByTestId("linked-boxes-name-input")).toBeDisabled();
-    expect(screen.getByTestId("linked-boxes-remove-2")).toBeDisabled();
+    expect(screen.getByTestId("linked-boxes-menu-2")).toBeDisabled();
     releaseRead();
     await waitFor(() => expect(screen.getByTestId("linked-boxes-name-input")).not.toBeDisabled());
     // Both boxes, from the box's own answer to the read that followed.

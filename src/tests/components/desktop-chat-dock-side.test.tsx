@@ -9,7 +9,8 @@ import { _resetSessionUserForTest } from "@/lib/use-session-user";
 // mascot are stubbed: what is pinned is what the desktop hands them and saves.
 
 const PANEL = 420;
-const GAP = 12;
+const GAP = 1; // edgeGap()
+const SPLIT_GAP = 6; // DESKTOP_GAP
 
 vi.mock("@/components/Mascot", () => ({
   default: (props: { rightInset?: number; leftInset?: number }) => (
@@ -17,7 +18,6 @@ vi.mock("@/components/Mascot", () => ({
   ),
 }));
 vi.mock("@/components/ChatPopup", () => ({
-  CHAT_PANEL_GAP: 12,
   default: (props: {
     windowSession?: string;
     dockSide?: "left" | "right";
@@ -99,30 +99,42 @@ describe("the chat docked to the left or the right", () => {
 
     fireEvent.click(screen.getByText("dock left"));
     await waitFor(() => expect(screen.getByTestId("chat-main-stub")).toHaveAttribute("data-dock-side", "left"));
-    expect(mascot()).toHaveAttribute("data-left", String(PANEL));
+    expect(mascot()).toHaveAttribute("data-left", String(PANEL + GAP));
     expect(mascot()).toHaveAttribute("data-right", "0");
     await waitFor(() => expect(prefWrites).toContainEqual({ ui_chat_dock_side: "left" }), { timeout: 3000 });
 
     fireEvent.click(screen.getByText("dock right"));
-    await waitFor(() => expect(mascot()).toHaveAttribute("data-right", String(PANEL)));
+    await waitFor(() => expect(mascot()).toHaveAttribute("data-right", String(PANEL + GAP)));
     expect(mascot()).toHaveAttribute("data-left", "0");
     await waitFor(() => expect(prefWrites).toContainEqual({ ui_chat_dock_side: "right" }), { timeout: 3000 });
   });
 
-  it.each(["left", "right"] as const)("docked %s: reserves the panel's own width, and the gap with it only while the chat is split", async (side) => {
-    prefs = { ...prefs, ui_chat_dock_side: side, ui_chat_panel_width: PANEL };
+  it.each(["left", "right"] as const)("docked %s: reserves the panel's own width and a hair, and the wider gap with it only while the chat is split", async (side) => {
     render(<ChromeDesktop />);
-    await waitFor(() => expect(mascot()).toHaveAttribute(`data-${side}`, String(PANEL)));
+    await screen.findByTestId("chat-main-stub");
+    await waitFor(() => expect(prefReads).toBeGreaterThan(0));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    // Docked while it is closed, so the mascot is on the desktop to say what is reserved.
+    fireEvent.click(screen.getByText(`dock ${side}`));
+    await waitFor(() => expect(mascot()).toHaveAttribute(`data-${side}`, String(PANEL + GAP)));
     fireEvent.click(screen.getByText("split"));
-    expect(mascot()).toHaveAttribute(`data-${side}`, String(PANEL + GAP));
+    expect(mascot()).toHaveAttribute(`data-${side}`, String(PANEL + SPLIT_GAP));
     fireEvent.click(screen.getByText("end split"));
-    expect(mascot()).toHaveAttribute(`data-${side}`, String(PANEL));
-    // The width that is saved never includes the gap.
-    await act(async () => { await new Promise((r) => setTimeout(r, 1500)); });
+    expect(mascot()).toHaveAttribute(`data-${side}`, String(PANEL + GAP));
+  });
+
+  it("never saves a width with a gap in it", async () => {
+    prefs = { ...prefs, ui_chat_panel_width: PANEL };
+    render(<ChromeDesktop />);
+    await waitFor(() => expect(screen.queryByTestId("mascot-stub")).toBeNull());
+    fireEvent.click(await screen.findByText("split"));
+    fireEvent.click(screen.getByText("end split"));
+    fireEvent.click(screen.getByText("dock left"));
+    await waitFor(() => expect(prefWrites.some((write) => write.ui_chat_dock_side === "left")).toBe(true), { timeout: 3000 });
     for (const write of prefWrites) expect(write.ui_chat_panel_width ?? PANEL).toBe(PANEL);
   });
 
-  it("a tablet at 125 % scaling: the chat is drawn and reserved at one width, on the windows' lattice", async () => {
+  it("a tablet at 125 % scaling: the chat is drawn on the windows' lattice", async () => {
     vi.stubGlobal("devicePixelRatio", 1.25);
     Object.defineProperty(window, "innerWidth", { value: 820, configurable: true });
     vi.stubGlobal("matchMedia", (query: string) => ({
@@ -134,14 +146,15 @@ describe("the chat docked to the left or the right", () => {
     // Half of 820 is 410; a window beside the chat starts on a multiple of 4.
     await waitFor(() => expect(screen.getByTestId("chat-main-stub")).toHaveAttribute("data-tablet-width", "412"));
     act(() => { window.dispatchEvent(new CustomEvent("clawbox:open-chat")); });
-    await waitFor(() => expect(mascot()).toHaveAttribute("data-left", "412"));
+    // It stands in its strip: the mascot leaves the desktop to it.
+    await waitFor(() => expect(screen.queryByTestId("mascot-stub")).toBeNull());
   });
 
   it("comes back docked on the side it was left on", async () => {
     prefs = { ...prefs, ui_chat_dock_side: "left", ui_chat_panel_width: PANEL };
     render(<ChromeDesktop />);
     await waitFor(() => expect(screen.getByTestId("chat-main-stub")).toHaveAttribute("data-dock-side", "left"));
-    await waitFor(() => expect(mascot()).toHaveAttribute("data-left", String(PANEL)));
-    expect(mascot()).toHaveAttribute("data-right", "0");
+    // The mascot leaves the desktop to a chat that stands in its strip.
+    await waitFor(() => expect(screen.queryByTestId("mascot-stub")).toBeNull());
   });
 });

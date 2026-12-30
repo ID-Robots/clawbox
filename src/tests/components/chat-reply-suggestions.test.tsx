@@ -2,14 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import ChatApp from "@/components/ChatApp";
 import ChatPopup from "@/components/ChatPopup";
-import { DemoBox, installDemoBox } from "@/lib/chat-demo/backend";
+import { DemoBox, installDemoBox } from "@/tests/helpers/chat-box";
 import { useBoxReplySuggestions } from "@/lib/box-reply-suggestions";
 import { newestAnswer, readReplySuggestions, saysMoreThanLabel, type ReplySuggestion } from "@/lib/chat-reply-suggestions";
 import { resetHarnessCache } from "@/lib/client-harness";
 
 /**
- * Suggested replies (TASK-3847), in both real chats against the demo's
- * scripted box, which speaks the gateway's and Hermes' own shapes.
+ * Suggested replies (TASK-3847), in both real chats against a scripted
+ * box, which speaks the gateway's and Hermes' own shapes.
  */
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
@@ -36,6 +36,23 @@ it("shows the whole message when it says more than its label, and not twice when
   expect(saysMoreThanLabel({ label: "Yes, please", send: "Yes, please." })).toBe(false);
   expect(saysMoreThanLabel({ label: "Yes, please", send: "Yes, please, and order it." })).toBe(true);
   expect(saysMoreThanLabel({ label: "Да, готово", send: "Да, готово!" })).toBe(false);
+  expect(saysMoreThanLabel({ label: "好的", send: "好的。" })).toBe(false);
+  expect(saysMoreThanLabel({ label: "yes,  PLEASE", send: "Yes, please" })).toBe(false);
+  expect(saysMoreThanLabel({ label: "Pay $20", send: "Pay $ 20." })).toBe(false);
+  expect(saysMoreThanLabel({ label: "Show the following", send: "Show the following:" })).toBe(false);
+});
+
+it.each([
+  ["Set temperature to +10", "Set temperature to -10"],
+  ["Set temperature to 10", "Set temperature to -10"],
+  ["Raise it by 5", "Raise it by 5%"],
+  ["Pay $20", "Pay €20"],
+  ["Use C", "Use C#"],
+  ["Order 15 of them", "Order 1.5 of them"],
+  ["👍", "👎"],
+  ["?", "!"],
+])("shows the whole message when only a sign or a symbol tells it from its label: %s / %s", (label, send) => {
+  expect(saysMoreThanLabel({ label, send })).toBe(true);
 });
 
 describe("the answer they belong to", () => {
@@ -60,12 +77,9 @@ let restore: (() => void)[];
 beforeEach(() => {
   kept = own.map((name) => [name, Object.getOwnPropertyDescriptor(window, name)]);
   const play = HTMLMediaElement.prototype.play;
-  const setAttribute = Element.prototype.setAttribute;
-  const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
   const media = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
   restore = [
-    () => { HTMLMediaElement.prototype.play = play; Element.prototype.setAttribute = setAttribute; },
-    () => { if (src) Object.defineProperty(HTMLImageElement.prototype, "src", src); },
+    () => { HTMLMediaElement.prototype.play = play; },
     () => { if (media) Object.defineProperty(navigator, "mediaDevices", media); else delete (navigator as unknown as Record<string, unknown>).mediaDevices; },
   ];
   resetHarnessCache();

@@ -2,9 +2,11 @@
 
 import { useCallback, useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { Button, ButtonLink, Dialog, useInKit } from "@/components/kit";
 import { useT } from "@/lib/i18n";
 import { useModalDialog } from "@/hooks/useModalDialog";
 import { CLAWBOX_BUY_URL } from "@/lib/trial-banner";
+import { useInClawBoxApp } from "@/lib/use-in-clawbox-app";
 import { useSettledSessionUser } from "@/lib/use-session-user";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
 
@@ -29,8 +31,27 @@ const WHY_KEYS: Record<RealClawBoxOnlyFeature, string> = {
   device: "desktop.trial.onlyRealDevice",
 };
 
-export function RealClawBoxOnlyDialog({ feature, onClose }: { feature: RealClawBoxOnlyFeature; onClose: () => void }) {
+interface RealOnlyProps { feature: RealClawBoxOnlyFeature; onClose: () => void }
+
+export function RealClawBoxOnlyDialog(props: RealOnlyProps) {
+  return useInKit() ? <InSettings {...props} /> : <OnDesktop {...props} />;
+}
+
+function InSettings({ feature, onClose }: RealOnlyProps) {
   const { t } = useT();
+  const inApp = useInClawBoxApp();
+  const whyId = useId();
+  return (
+    <Dialog open over onClose={onClose} testId="real-clawbox-only-dialog" describedBy={whyId} data={{ "data-feature": feature }} title={t("desktop.trial.onlyRealTitle")}
+      actions={<><Button onClick={onClose} testId="real-clawbox-only-close">{t("desktop.trial.close")}</Button>{!inApp && <ButtonLink kind="main" href={CLAWBOX_BUY_URL} testId="real-clawbox-only-buy">{t("desktop.trial.getClawBox")}</ButtonLink>}</>}>
+      <p id={whyId}>{t(WHY_KEYS[feature])}</p>
+    </Dialog>
+  );
+}
+
+function OnDesktop({ feature, onClose }: RealOnlyProps) {
+  const { t } = useT();
+  const inApp = useInClawBoxApp();
   const panelRef = useModalDialog<HTMLDivElement>({ onClose });
   const titleId = useId();
   const whyId = useId();
@@ -67,7 +88,7 @@ export function RealClawBoxOnlyDialog({ feature, onClose }: { feature: RealClawB
           >
             {t("desktop.trial.close")}
           </button>
-          <a
+          {!inApp && <a
             href={CLAWBOX_BUY_URL}
             target="_blank"
             rel="noopener noreferrer"
@@ -75,7 +96,7 @@ export function RealClawBoxOnlyDialog({ feature, onClose }: { feature: RealClawB
             className="rounded-lg bg-[var(--coral-bright)] px-4 py-2 text-sm font-semibold text-white no-underline hover:bg-[var(--coral-mid)]"
           >
             {t("desktop.trial.getClawBox")}
-          </a>
+          </a>}
         </div>
       </div>
     </div>,

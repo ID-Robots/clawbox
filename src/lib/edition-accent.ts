@@ -37,11 +37,12 @@ export const HERMES_ACCENT: Accent = {
 
 export const OPENCLAW_ACCENT: Accent = {
   solid: "var(--coral-bright)",
-  gradient: "linear-gradient(135deg, var(--coral-bright) 0%, var(--coral-dark) 100%)",
+  // `--q-main` and what stands on it are the new look's (components/desk/colours.css).
+  gradient: "var(--q-main, linear-gradient(135deg, var(--coral-bright) 0%, var(--coral-dark) 100%))",
   dim: "var(--coral-tint)",
   edge: "var(--coral-edge)",
-  glow: "0 6px 24px var(--shadow-coral-mid)",
-  on: "#ffffff",
+  glow: "var(--q-glow, 0 6px 24px var(--shadow-coral-mid))",
+  on: "var(--q-on-main, #ffffff)",
 };
 
 /** The accent for an edition, named so call sites read as intent rather than as a ternary. */

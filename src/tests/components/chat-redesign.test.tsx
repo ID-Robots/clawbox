@@ -1,10 +1,9 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ChatEmptyState, ChatErrorStrip } from "@/components/ChatStates";
+import { ChatConnectingState, ChatReadingState, ChatStatusLine, ChatErrorStrip } from "@/components/ChatStates";
 import { ChatMessageRow, NO_AUDIO_NOTES } from "@/components/ChatMessageRow";
 import { ApprovalPrompt } from "@/lib/chat-approvals";
 import { renderText } from "@/lib/chat-markdown";
-import { CHAT_THEME_STORAGE_KEY, parseChatTheme, useChatTheme } from "@/lib/chat-theme";
 import { toolCallRecord, useChatToolCalls } from "@/lib/chat-tool-events";
 import { mergeRestoredTranscript } from "@/lib/chat-transcript-reconcile";
 import type { ApprovalCard } from "@/lib/gateway-approvals";
@@ -15,51 +14,30 @@ const row = (msg: Parameters<typeof ChatMessageRow>[0]["msg"]) => render(
 );
 
 beforeEach(() => { window.localStorage.clear(); });
-afterEach(() => { cleanup(); delete document.documentElement.dataset.chatTheme; });
+afterEach(cleanup);
 
-describe("the chat's appearance", () => {
-  it("is dark until chosen otherwise, kept by this browser, and set on the page only for light", () => {
-    const { result } = renderHook(() => useChatTheme());
-    expect(result.current[0]).toBe("dark");
-    expect(document.documentElement.dataset.chatTheme).toBeUndefined();
-    act(() => result.current[1]("light"));
-    expect(result.current[0]).toBe("light");
-    expect(document.documentElement.dataset.chatTheme).toBe("light");
-    expect(window.localStorage.getItem(CHAT_THEME_STORAGE_KEY)).toBe("light");
-    act(() => result.current[1]("dark"));
-    expect(document.documentElement.dataset.chatTheme).toBeUndefined();
-    expect(parseChatTheme("sepia")).toBe("dark");
+describe("the status line", () => {
+  const line = (props: Partial<Parameters<typeof ChatStatusLine>[0]> = {}) => render(<ChatStatusLine testId="line" {...props}>Ebbing…</ChatStatusLine>);
+
+  it("says work is going on with the ring and a shimmer on the words, not on the clock", () => {
+    line({ clock: <span data-testid="clock">12s</span> });
+    expect(screen.getByTestId("line").querySelector(".chat-spinner")).toHaveStyle({ width: "12px", height: "12px" });
+    expect(screen.getByText("Ebbing…")).toHaveClass("chat-shimmer");
+    expect(screen.getByTestId("line").querySelectorAll(".chat-shimmer")).toHaveLength(1);
+    expect(screen.getByTestId("clock").closest(".chat-shimmer")).toBeNull();
+    // A live region: the words are there once, and nothing but the clock beside them.
+    expect(screen.getByRole("status")).toHaveTextContent(/^Ebbing…12s$/);
   });
 
-  it("stops listening to the device's setting when the last chat goes", () => {
-    // A new query object per call, as a browser hands out.
-    const queries: Array<{ addEventListener: ReturnType<typeof vi.fn>; removeEventListener: ReturnType<typeof vi.fn> }> = [];
-    vi.stubGlobal("matchMedia", vi.fn(() => {
-      const q = { matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() };
-      queries.push(q);
-      return q;
-    }));
-    try {
-      const { unmount } = renderHook(() => useChatTheme());
-      const added = queries.find((q) => q.addEventListener.mock.calls.length > 0);
-      expect(added).toBeDefined();
-      unmount();
-      expect(added!.removeEventListener).toHaveBeenCalledWith("change", added!.addEventListener.mock.calls[0][1]);
-    } finally {
-      vi.unstubAllGlobals();
-    }
+  it.each([{ icon: "volume_off", tone: "wait" as const }, { icon: "graphic_eq" }])("is still for a line that reports or waits", (props) => {
+    line(props);
+    expect(screen.getByTestId("line").querySelector(".chat-shimmer, .chat-spinner")).toBeNull();
   });
-});
 
-describe("an empty chat", () => {
-  it("hands an idea over unsent, and offers a user who is not the owner only what they can do", () => {
-    const onSuggest = vi.fn();
-    const { rerender } = render(<ChatEmptyState hermes={false} owner onSuggest={onSuggest} />);
-    expect(screen.getAllByTestId("chat-suggestion")).toHaveLength(4);
-    fireEvent.click(screen.getAllByTestId("chat-suggestion")[0]);
-    expect(onSuggest).toHaveBeenCalledWith("What can you do on this box?");
-    rerender(<ChatEmptyState hermes={false} owner={false} onSuggest={onSuggest} />);
-    expect(screen.getAllByTestId("chat-suggestion")).toHaveLength(1);
+  it("draws the ring at 24 px where a conversation is connected or read", () => {
+    render(<><ChatConnectingState>Connecting…</ChatConnectingState><ChatReadingState testId="reading" label="Reading" /></>);
+    const rings = document.querySelectorAll<HTMLElement>(".chat-spinner");
+    expect(Array.from(rings, (ring) => ring.style.width)).toEqual(["24px", "24px"]);
   });
 });
 

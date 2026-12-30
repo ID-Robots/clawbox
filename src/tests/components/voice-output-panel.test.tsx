@@ -35,7 +35,7 @@ function status(over: Record<string, unknown> = {}) {
     drifted: false,
     engines: [
       engine(),
-      engine({ id: "cloud", providerId: "openai", label: "ClawBox cloud", configured: true, detail: "Speaks in the cloud." }),
+      engine({ id: "cloud", providerId: "openai", label: "Online voice", configured: true, detail: "Speaks in the cloud." }),
     ],
     warning: "Privacy notice: Voice uses ClawBox AI cloud TTS. Text sent for speech leaves this ClawBox.",
     disclosure: { kind: "uses-cloud", providers: ["ClawBox AI"], primaryIsLocal: false },
@@ -149,7 +149,7 @@ describe("Voice panel", () => {
     // it was removed.
     expect(screen.queryByTestId("voice-cloud-warning")).toBeNull();
     // And the labels are the translated ones, not keys.
-    expect(await screen.findByText("Speak from")).toBeInTheDocument();
+    expect(await screen.findByText("Where it is made")).toBeInTheDocument();
   });
 
   it("switches the source through the route and adopts the box's answer", async () => {
@@ -195,7 +195,7 @@ describe("Voice panel", () => {
     }));
     render(<VoiceOutputPanel active />);
     const select = await screen.findByTestId("voice-voice");
-    await screen.findByText("Speak from");
+    await screen.findByText("Where it is made");
     vi.useFakeTimers();
     fireEvent.change(select, { target: { value: "echo" } });
     expect(screen.getByTestId("voice-saving")).toHaveTextContent("Saving…");
@@ -238,7 +238,7 @@ describe("Voice panel", () => {
     mockFetch(s);
     render(<VoiceOutputPanel active />);
     await screen.findByTestId("voice-source");
-    const option = await screen.findByRole("option", { name: /This box/ }) as HTMLOptionElement;
+    const option = await screen.findByRole("option", { name: /The box's own voice/ }) as HTMLOptionElement;
     expect(option.disabled).toBe(true);
     expect(option.textContent).toMatch(/no voice installed/);
   });
@@ -305,7 +305,7 @@ describe("Voice panel", () => {
     const play = await screen.findByTestId("voice-play");
     // This test can run alone: wait for the provider's async translation chunk
     // instead of relying on an earlier test to have warmed the module cache.
-    await screen.findByText("Speak from");
+    await screen.findByText("Where it is made");
     vi.useFakeTimers();
     fireEvent.click(play);
     expect(screen.getByText("Speaking… 0s")).toBeInTheDocument();
@@ -333,7 +333,7 @@ describe("Voice panel", () => {
     // to speak with it anyway, and all it produced was a refusal to read.
     stubAudio();
     const s = status({ choice: "cloud" });
-    s.engines[1] = engine({ id: "cloud", providerId: "openai", label: "ClawBox cloud", configured: false });
+    s.engines[1] = engine({ id: "cloud", providerId: "openai", label: "Online voice", configured: false });
     mockFetch(s);
     render(<VoiceOutputPanel active />);
     const play = await screen.findByTestId("voice-play");
@@ -461,7 +461,7 @@ describe("status validation", () => {
   });
 
   /**
-   * "Auto-play every spoken reply", under the switch it depends on: off by
+   * "Always speak by itself", under the switch it depends on: off by
    * default, and with spoken replies off there is no clip to play, so it is
    * greyed out and says why instead of offering a flip that does nothing.
    */
@@ -471,8 +471,8 @@ describe("status validation", () => {
     const toggle = await screen.findByTestId("voice-auto-play-all");
     expect(toggle).toHaveAttribute("aria-checked", "false");
     expect(toggle).toBeDisabled();
-    expect(screen.getByTestId("voice-auto-play-all-hint")).toHaveTextContent(/Spoken replies above/);
-    expect(toggle).toHaveAccessibleDescription(/Spoken replies above/);
+    expect(screen.getByTestId("voice-auto-play-all-hint")).toHaveTextContent(/Speak its answers/);
+    expect(toggle).toHaveAccessibleDescription(/Speak its answers/);
     fireEvent.click(toggle);
     expect(posts).toEqual([]);
   });
@@ -495,7 +495,7 @@ describe("status validation", () => {
       const toggle = await screen.findByTestId("voice-auto-play-all");
       expect(toggle).not.toBeDisabled();
       expect(toggle).toHaveAttribute("aria-checked", "false");
-      expect(screen.getByTestId("voice-auto-play-all-hint")).toHaveTextContent(/question you typed/);
+      expect(screen.getByTestId("voice-auto-play-all-hint")).toHaveTextContent(/typed the question/);
       fireEvent.click(toggle);
       await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/tts", body: { action: "autoPlayAll", enabled: true } }));
       await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
@@ -571,7 +571,7 @@ describe("status validation", () => {
 });
 
 /**
- * "Short spoken answers", the third switch on spoken replies: off by default
+ * "Say only the main point", the third switch on spoken replies: off by default
  * (off is exactly what the voice did before it existed — the whole reply is
  * spoken), owner-written through the same route, and greyed out under the
  * same rule as auto-play, because with spoken replies off there is nothing
@@ -587,9 +587,9 @@ describe("short spoken answers", () => {
     expect(toggle).toHaveAttribute("role", "switch");
     expect(toggle).toHaveAttribute("aria-checked", "false");
     expect(toggle).toBeDisabled();
-    expect(screen.getByTestId("voice-short-spoken-hint")).toHaveTextContent(/Spoken replies above/);
-    expect(toggle).toHaveAccessibleDescription(/Spoken replies above/);
-    expect(await screen.findByText("Short spoken answers")).toBeInTheDocument();
+    expect(screen.getByTestId("voice-short-spoken-hint")).toHaveTextContent(/Speak its answers/);
+    expect(toggle).toHaveAccessibleDescription(/Speak its answers/);
+    expect(await screen.findByText("Say only the main point")).toBeInTheDocument();
     fireEvent.click(toggle);
     expect(posts).toEqual([]);
   });
@@ -622,7 +622,7 @@ describe("short spoken answers", () => {
       const toggle = await screen.findByTestId("voice-short-spoken");
       expect(toggle).not.toBeDisabled();
       expect(toggle).toHaveAttribute("aria-checked", "false");
-      expect(screen.getByTestId("voice-short-spoken-hint")).toHaveTextContent(/main answer/);
+      expect(screen.getByTestId("voice-short-spoken-hint")).toHaveTextContent(/starts to speak sooner/);
       fireEvent.click(toggle);
       await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/tts", body: { action: "shortSpoken", enabled: true } }));
       await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
@@ -711,7 +711,9 @@ describe("short spoken answers", () => {
         const value = desktopTranslations[locale][key];
         expect(value, `${locale}["${key}"]`).toEqual(expect.any(String));
         expect(value.trim().length, `${locale}["${key}"]`).toBeGreaterThan(0);
-        expect(translations[locale][key], `merged ${locale}["${key}"]`).toBe(value);
+        // English and Bulgarian say it in plainer words in Settings (settings-translations.ts).
+        if (locale === "en" || locale === "bg") expect(translations[locale][key].length).toBeGreaterThan(0);
+        else expect(translations[locale][key], `merged ${locale}["${key}"]`).toBe(value);
         if (locale !== "en") expect(value, `${locale}["${key}"] is still English`).not.toBe(desktopTranslations.en[key]);
       }
       // Beside the auto-play strings it mirrors, in the same table.
@@ -850,12 +852,12 @@ describe("waking the voice on the box", () => {
 
 describe("the cloud voice follows the ClawBox AI plan", () => {
   // A Free box: our token in the slot, no endpoint behind it — what the panel
-  // showed as "ClawBox cloud — not available" after an upgrade to Max, until
+  // showed as "Online voice — not available" after an upgrade to Max, until
   // the box restarted.
   const unarmed = () => {
     const s = status({ activeProviderId: "tts-local-cli", activeEngine: "local", preferredEngine: "local" });
     s.engines[1] = engine({
-      id: "cloud", providerId: "openai", label: "ClawBox cloud", configured: false,
+      id: "cloud", providerId: "openai", label: "Online voice", configured: false,
       detail: "The cloud voice comes with ClawBox AI Max, and this box is not set up to call one.",
     });
     return s;
@@ -875,20 +877,20 @@ describe("the cloud voice follows the ClawBox AI plan", () => {
     server = unarmed();
     stubBox();
     render(<VoiceOutputPanel active />);
-    await waitFor(() => expect(cloudOption()).toHaveTextContent("ClawBox cloud — not available"));
+    await waitFor(() => expect(cloudOption()).toHaveTextContent("Online voice — not available"));
     expect(cloudOption()).toBeDisabled();
 
     server = status();
     act(() => { window.dispatchEvent(new Event("clawbox:clawai-plan-changed")); });
     await waitFor(() => expect(cloudOption()).not.toBeDisabled());
-    expect(cloudOption()).toHaveTextContent(/^ClawBox cloud$/);
+    expect(cloudOption()).toHaveTextContent(/^Online voice$/);
   });
 
   it("says the box is setting the voice up while it follows the plan, and looks again until it has", async () => {
     server = unarmed();
     stubBox();
     render(<VoiceOutputPanel active />);
-    await waitFor(() => expect(cloudOption()).toHaveTextContent("ClawBox cloud — not available"));
+    await waitFor(() => expect(cloudOption()).toHaveTextContent("Online voice — not available"));
 
     vi.useFakeTimers();
     try {
@@ -898,14 +900,14 @@ describe("the cloud voice follows the ClawBox AI plan", () => {
         window.dispatchEvent(new Event("clawbox:clawai-plan-changed"));
         await vi.advanceTimersByTimeAsync(0);
       });
-      expect(cloudOption()).toHaveTextContent("ClawBox cloud — setting up for your plan…");
+      expect(cloudOption()).toHaveTextContent("Online voice — setting up for your plan…");
       expect(cloudOption()).toBeDisabled();
 
       // Armed: the next look finds the voice, with no event and no reopen.
       server = status();
       await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
       expect(cloudOption()).not.toBeDisabled();
-      expect(cloudOption()).toHaveTextContent(/^ClawBox cloud$/);
+      expect(cloudOption()).toHaveTextContent(/^Online voice$/);
 
       // And it stops looking once nothing is pending.
       const calls = vi.mocked(fetch).mock.calls.length;

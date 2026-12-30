@@ -5,12 +5,13 @@ import { artifactUrl, type CodingAgentActivity, type CodingTodo } from "@/lib/us
 import type { CodingRunStatus } from "@/lib/coding-agent-status";
 import type { RunCardStartStep } from "@/lib/coding-start-phase";
 import { describeProgressLine, estimateRunProgress, type ProgressDescription, type ProgressLabelKey } from "@/lib/coding-agent-progress";
-import { taskTitle } from "@/lib/task-title";
+import { useT } from "@/lib/i18n";
+import { taskTitle, workTitle } from "@/lib/task-title";
 import { runModelId } from "@/lib/coding-model-names";
 import { notifyCodingRunStarted } from "@/lib/ui-events";
 import { useCardClock } from "@/lib/use-card-clock";
 import RunProgressBar from "./RunProgressBar";
-import { ChatMark } from "./ChatStates";
+import { ChatSpinner } from "./ChatStates";
 import { RunModelChip } from "./CodingModelChip";
 
 /**
@@ -382,6 +383,7 @@ function CodingAgentActivityPill(
     pausedWhy?: string | null;
   },
 ) {
+  const { t } = useT();
   // The status the card draws: the record's, or the word a Pause/Resume just
   // bought until the record catches up (or 30 s pass — see the note at the
   // top).
@@ -487,7 +489,7 @@ function CodingAgentActivityPill(
         : status === "queued" ? (labels.queued ?? labels.draft)
           : status === "finishing" ? (labels.finishing ?? labels.completed) : labels[status];
   const startLine = startStep ? (labels.startSteps?.[startStep] ?? START_STEP_FALLBACK[startStep]) : null;
-  const title = firstLine(run.task) || run.projectId || label;
+  const title = workTitle(run, 64) || (run.task.trim() ? t("codingAgent.untitled") : run.projectId || label);
 
   // Tolerate a record from before these fields existed (or a test's stub).
   const subTotal = run.subagentsTotal ?? 0;
@@ -647,7 +649,7 @@ function CodingAgentActivityPill(
           style={{ display: "flex", alignItems: "center", gap: 8, flex: 1, minWidth: 0, outlineOffset: 2 }}
         >
           <span aria-hidden="true" data-testid="coding-agent-activity-glyph" style={{ color: tone.color, flexShrink: 0, display: "inline-flex" }}>
-            {live ? <ChatMark working size={18} /> : <span className="material-symbols-rounded" style={{ fontSize: 18 }}>{tone.icon}</span>}
+            {live ? <ChatSpinner size={16} /> : <span className="material-symbols-rounded" style={{ fontSize: 18 }}>{tone.icon}</span>}
           </span>
           <span className="chat-run-title" style={{
             fontWeight: 600,
@@ -822,6 +824,7 @@ function CodingAgentActivityPill(
           </button>
         ) : null}
       </div>
+      {expanded && run.subtitle ? <div role="presentation" data-testid="coding-agent-activity-subtitle" onClick={(e) => e.stopPropagation()} style={{ color: "var(--chat-ink-2)", fontSize: 12.5, overflowWrap: "anywhere" }}>{run.subtitle}</div> : null}
       {live && !startStep && <LiveRunProgressBar status={status} startedAt={run.startedAt} todos={todos} color={tone.color} timeLeft={labels.timeLeft} />}
       {startLine ? (
         // Which step of the start it is on, and the id the run goes by —
