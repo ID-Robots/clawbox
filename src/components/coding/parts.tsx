@@ -79,6 +79,12 @@ export function prWord(t: Translate, run: Pick<Run, "pr" | "review">): { says: s
   return { says: t("codingAgent.prOpening") };
 }
 
+/** The checks it must pass, and how many of them it has: "Checks 2/5". Nothing where it has none. */
+export function checksWord(t: Translate, run: Pick<Run, "acceptance">): string | null {
+  const { checks = [], results = [] } = run.acceptance ?? {};
+  return checks.length > 0 ? t("codingAgent.prWaiting", { done: checks.filter((x) => results.some((r) => r.id === x.id && r.result === "pass")).length, total: checks.length }) : null;
+}
+
 export function teamCount(team: TeamView): { done: number; total: number } {
   const tasks = team.tasks.filter((x) => x.status !== "retired");
   return { done: tasks.filter((x) => x.status === "complete" && (!x.review || x.review.verdict === "accepted")).length, total: tasks.length };
@@ -157,26 +163,35 @@ export function TeamDo({ team, stop, busy }: { team: TeamView; stop: (id: string
   return <Button small icon={active ? "stop_circle" : undefined} busy={busy} onClick={() => stop(team.id)} testId={`coding-team-row-stop-${team.id}`} aria-label={t(active ? "codingAgent.app.stopNamed" : "codingAgent.app.cancelNamed", { task: workName(t, team, 60) })}>{t(active ? "codingAgent.stop" : "codingAgent.cancelQueued")}</Button>;
 }
 
+/** A line that waits for the owner, with what is asked, or that is being checked: the first tab's Review. */
+export interface Look { waits: boolean; ask?: string | null }
+const LookStatus = ({ look, own }: { look?: Look; /** Its own word: how it ended, or that it goes on. */ own: ReactNode }) => {
+  const { t } = useT();
+  return !look ? own : look.waits ? <><Tag tone="warn">{t("codingAgent.app.waitsForYou")}</Tag>{own}</> : <Status tone="busy">{t("codingAgent.app.beingChecked")}</Status>;
+};
+const waits = (look?: Look) => (look?.waits ? "" : undefined);
+
 /** A run as a line of a list. */
-export function RunLine({ app, run, project }: { app: App; run: Run; /** Name the project it worked in. */ project?: boolean }) {
+export function RunLine({ app, run, project, brief, look }: { app: App; run: Run; /** Name the project it worked in. */ project?: boolean; /** Only where and when: who worked on it is on its page. */ brief?: boolean; look?: Look }) {
   const { t, locale } = useT();
   const { c, a, p } = app;
   const pr = prWord(t, run);
   const step = run.status === "running" && run.progress?.length > 0 ? describeStep(t, run.progress[run.progress.length - 1]).label : null;
   const over = run.status !== "draft" && run.status !== "queued" && !isLive(run.status);
   const where = project ? c.projects.find((x) => runBelongsTo(run, x))?.name : null;
-  const files = run.filesTouched?.length ?? 0;
+  const files = brief ? 0 : run.filesTouched?.length ?? 0;
   const all = [...c.runs, ...app.older.older], source = { kind: "run", run, runs: all } as const;
-  const shape = shapeName(t, source), started = run.status !== "draft" && run.status !== "queued", model = started ? runModelId(run) : null;
+  const shape = brief ? null : shapeName(t, source), started = !brief && run.status !== "draft" && run.status !== "queued", model = started ? runModelId(run) : null;
+  const checks = look && !pr && checksWord(t, run);
   return (
     <Job
-      mark={<AgentsMark source={source} />} title={runTitle(t, run, all)} sub={isBoxOwn(run) ? undefined : run.subtitle}
-      testId={`coding-agent-run-row-${run.id}`} openId={`coding-agent-details-${run.id}`} data={{ "data-item": run.id, "data-run-id": run.id, "data-status": run.status }}
-      tag={pr && <Tag tone={pr.tone}>{pr.says}</Tag>}
-      status={<RunStatus run={run} testId={`coding-agent-status-${run.id}`} />}
+      mark={<AgentsMark source={source} />} title={runTitle(t, run, all)} sub={look?.ask ?? (isBoxOwn(run) ? undefined : run.subtitle)}
+      testId={`coding-agent-run-row-${run.id}`} openId={`coding-agent-details-${run.id}`} data={{ "data-item": run.id, "data-run-id": run.id, "data-status": run.status, "data-waits": waits(look) }}
+      tag={pr && !(look?.waits && pr.tone === "warn") && <Tag tone={pr.tone}>{pr.says}</Tag>}
+      status={<LookStatus look={look} own={<RunStatus run={run} testId={`coding-agent-status-${run.id}`} />} />}
       says={
         <span data-testid={`coding-agent-run-meta-${run.id}`}>
-          {where && <>{where} · </>}
+          {where && <>{where} · </>}{checks && <>{checks} · </>}
           {shape && <span data-testid={`coding-agent-run-shape-${run.id}`}>{shape} · </span>}
           {step ? t("codingAgent.rowNow", { step })
             : over ? <>{timeAgo(run.completedAt ?? run.startedAt, t)} · {duration(run, locale)}{files > 0 && <> · {t("codingAgent.app.files", { n: files })}</>}</>
@@ -192,21 +207,21 @@ export function RunLine({ app, run, project }: { app: App; run: Run; /** Name th
 }
 
 /** A team as a line of a list. */
-export function TeamLine({ app, team, project }: { app: App; team: TeamView; project?: boolean }) {
+export function TeamLine({ app, team, project, brief, look }: { app: App; team: TeamView; project?: boolean; brief?: boolean; look?: Look }) {
   const { t, locale } = useT();
   const { c, a, p } = app;
   const { done, total } = teamCount(team);
   const where = project ? c.projects.find((x) => teamBelongsTo(team, x))?.name : null;
-  const runOf = (id: string) => c.runs.find((r) => r.id === id), models = teamModelIds(team, runOf);
+  const runOf = (id: string) => c.runs.find((r) => r.id === id), models = brief ? [] : teamModelIds(team, runOf);
   const wall = team.metrics?.wallMs ?? 0, over = !isTeamActive(team.status) && team.status !== "queued";
   return (
     <Job
-      mark={<AgentsMark source={{ kind: "team", team }} runOf={runOf} />} title={workName(t, team)} sub={team.subtitle} testId={`coding-team-row-${team.id}`} openId={`coding-team-row-open-${team.id}`} data={{ "data-item": team.id, "data-team-id": team.id, "data-status": team.status }}
+      mark={<AgentsMark source={{ kind: "team", team }} runOf={runOf} />} title={workName(t, team)} sub={look?.ask ?? team.subtitle} testId={`coding-team-row-${team.id}`} openId={`coding-team-row-open-${team.id}`} data={{ "data-item": team.id, "data-team-id": team.id, "data-status": team.status, "data-waits": waits(look) }}
       tag={team.pr && <Tag>{t("codingAgent.viewPr", { n: team.pr.number })}</Tag>}
-      status={<TeamStatus team={team} testId={`coding-team-row-status-${team.id}`} />}
+      status={<LookStatus look={look} own={<TeamStatus team={team} testId={`coding-team-row-status-${team.id}`} />} />}
       says={
         <>
-          {where && <>{where} · </>}<span data-testid={`coding-team-row-shape-${team.id}`}>{shapeName(t, { kind: "team", team }) ?? t("codingAgent.app.team")}</span>
+          {where && <>{where} · </>}<span data-testid={`coding-team-row-shape-${team.id}`}>{(!brief && shapeName(t, { kind: "team", team })) || t("codingAgent.app.team")}</span>
           {total > 0 && <span data-testid={`coding-team-row-tasks-${team.id}`}> · {t("codingAgent.app.parts", { done, total })}</span>}
           {over && <> · {timeAgo(team.updatedAt ?? team.createdAt, t)}{wall > 0 && <> · {spell(wall, locale)}</>}</>}
           {models.length > 0 && <> · <ModelName ids={models} testId={`coding-team-row-model-${team.id}`} /></>}

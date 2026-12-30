@@ -3,7 +3,8 @@
 /**
  * Coding agent (TASK-4029): give a coding job, watch it, get the result.
  *
- * It opens on the projects. A project is ONE conversation, where work is asked
+ * It opens on what goes on now, in all projects (`coding/Now.tsx`); the projects are
+ * the tab beside it (`coding/Projects.tsx`). A project is ONE conversation, where work is asked
  * for, with an overview beside it: what waits for you, what is ready, what
  * works, what is done (`coding/ProjectPage.tsx`). A run and a team open in that
  * pane, whole. What the assistant solved, and every question of all projects,
@@ -19,17 +20,18 @@
  * target (mcp/tools/desktop.ts). Read once, on mount.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { useMobileBack } from "@/lib/mobile-back";
 import { onStandaloneAppPage, openNewAppCard } from "@/lib/ui-events";
 import CodingAgentSetupWizard from "./CodingAgentSetupWizard";
 import CodingProjectDeleteDialog from "./CodingProjectDeleteDialog";
 import CodingTeamPage from "./CodingTeamPage";
-import { Button, Loading, Note, PageHeader, State, useNarrow, type NavGroup } from "./kit";
+import { Button, Loading, Note, PageHeader, State, tabPanel, Tabs, useNarrow, type NavGroup } from "./kit";
 import { AppFrame } from "./kit/app";
 import { itemOfDecision, projectOfRun, projectOfTeam, type Work } from "./coding/groups";
 import type { Project } from "./coding/model";
+import Now, { LAST_FEW } from "./coding/Now";
 import { Questions } from "./coding/Overview";
 import { runTitle, TroubleNote, workName, type App } from "./coding/parts";
 import ProjectPage, { type Opened } from "./coding/ProjectPage";
@@ -61,6 +63,8 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   const [removed, setRemoved] = useState<{ folder: string; trashPath: string } | null>(null);
   /** Whether the list of everything finished stands open: a task opened from it leads back to it as it was. */
   const [finished, setFinished] = useState(false);
+  /** As many of the finished ones as the first tab showed. */
+  const few = useState(LAST_FEW), tabs = useId();
   // What did not work is said at the top of whichever page is up, and brought on screen: a button far down a page is no closer to it.
   const said = useRef<HTMLDivElement>(null);
   useEffect(() => { if (a.trouble) said.current?.scrollIntoView?.({ block: "nearest" }); }, [a.trouble]);
@@ -81,7 +85,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
     ask: standalone ? undefined : (about) => { if (about) openNewAppCard(about); else openNewAppCard(); },
   };
   // One page needs no list beside it: the settings are its gear. Before setup they are the way back out.
-  const first = { id: "projects", label: t(fresh ? "codingAgent.app.start" : "codingAgent.app.projects"), icon: fresh ? "flag" : "folder" };
+  const first = { id: "projects", label: t(fresh ? "codingAgent.app.start" : p.first === "now" ? "codingAgent.app.now" : "codingAgent.app.projects"), icon: fresh ? "flag" : "folder" };
   const groups: NavGroup[] = [
     { id: "work", label: t("codingAgent.app.work"), items: [first] },
     ...(fresh ? [{ id: "set", label: t("codingAgent.openSettings"), items: [{ id: "settings", label: t("codingAgent.openSettings"), icon: "settings" }] }] : []),
@@ -91,7 +95,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   const open = at === "settings" || fresh || c.loading || !c.status ? null : p.openRunId ? "run" : p.openTeamId ? "team" : project ? "project" : null;
   const inTeam = open === "run" && p.openTeamId !== null, home = project?.directory ?? null;
   // One step back, whatever is open: out of a team's member to its team, out of a run or a team to what it stands over, out of the files to where they were opened from.
-  const under = !project ? first.label : narrow && !p.beside ? t("codingAgent.app.conversation") : t(p.tab === "overview" ? "codingAgent.app.overview" : p.files ? "codingAgent.app.filesAndChanges" : "codingAgent.app.context");
+  const under = !project || p.fromNow ? first.label : narrow && !p.beside ? t("codingAgent.app.conversation") : t(p.tab === "overview" ? "codingAgent.app.overview" : p.files ? "codingAgent.app.filesAndChanges" : "codingAgent.app.context");
   const step = open === "run" ? { label: inTeam ? t("codingAgent.app.team") : under, onBack: () => p.closeRun(home) }
     : open === "team" ? { label: under, onBack: () => p.closeTeam(home) }
       : open === "project" && p.files ? { label: t(p.files.back ? "codingAgent.app.backToTask" : "codingAgent.app.context"), onBack: p.closeFiles } : null;
@@ -120,6 +124,29 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
     ),
   } : null;
   const asks = opened ? c.decisions.filter((d) => d.runId === opened.id || itemOfDecision(d, work)?.id === opened.id) : [];
+  /** The first page, on either of its tabs. */
+  const atFirst = at === "projects" && !fresh && !project && !opened;
+  // Back on the first tab: the list where it stood, and the keyboard on the line that was pressed.
+  const left = useRef<{ top: number; item: string } | null>(null);
+  const leave = (item: string) => { left.current = { top: frame.current?.querySelector(".k-main")?.scrollTop ?? 0, item }; };
+  useLayoutEffect(() => {
+    const was = left.current, main = frame.current?.querySelector(".k-main");
+    // Gone on to the settings or a project from there: no way back to that line any more.
+    if (atFirst || !p.fromNow) left.current = null;
+    if (!atFirst || !was || !main) return;
+    main.querySelector<HTMLElement>(`[data-item="${CSS.escape(was.item)}"] button`)?.focus({ preventScroll: true });
+    main.scrollTop = was.top;
+  }, [atFirst, p.fromNow]);
+  // The settings read for themselves, and hold what is there without the status: GitHub, the rules, the secrets.
+  const page = at === "settings" ? <Settings app={app} onDelete={setDeleting} />
+    : c.loading ? <Loading label={t("codingAgent.app.reading")} rows={4} />
+      : !c.status ? <State alert icon="cloud_off" title={t("codingAgent.app.noAnswer")} testId="coding-agent-unread" action={<Button kind="main" icon="refresh" onClick={() => { void c.load(); }}>{t("codingAgent.app.again")}</Button>}>{t("codingAgent.app.noAnswerAbout")}</State>
+        : fresh ? <CodingAgentSetupWizard status={c.status} onDone={() => { void c.load(); }} />
+          : project ? <ProjectPage key={project.directory} app={app} project={project} work={work} opened={opened} back={step} narrow={narrow} />
+            : at === "solved" ? <Solved app={app} work={work} />
+              : opened ? <>{asks.length > 0 && <Questions app={app} decisions={asks} inItem />}{opened.page}</>
+                : p.first === "now" ? <Now app={{ ...app, p: { ...p, showRun: (id) => { leave(id); p.showRun(id); }, showTeam: (id) => { leave(id); p.showTeam(id); } } }} work={work} few={few} />
+                  : <Projects app={app} work={work} removed={removed} onSeen={() => setRemoved(null)} finished={finished} onFinished={setFinished} />;
   // With the delete question open, Back closes it rather than leaving the project underneath it.
   useMobileBack(deleting !== null, () => setDeleting(null));
 
@@ -129,16 +156,13 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
         {a.trouble && <div ref={said} className="co-trouble"><TroubleNote trouble={a.trouble} /></div>}
         {/* A later read that failed: what stands here may be old. The settings say so of themselves. */}
         {c.unread && c.status && at !== "settings" && <Note tone="warn" title={t("codingAgent.app.noAnswer")} testId="coding-agent-stale" action={<Button small icon="refresh" onClick={() => { void c.load(); }}>{t("codingAgent.app.again")}</Button>}>{t("codingAgent.app.noAnswerAbout")}</Note>}
-        {at !== "settings" && !fresh && !project && !opened && (at === "solved" ? <PageHeader title={t("codingAgent.app.solved")} about={t("codingAgent.app.solvedAbout")} /> : <Head app={app} />)}
-        {/* The settings read for themselves, and hold what is there without the status: GitHub, the rules, the secrets. */}
-        {at === "settings" ? <Settings app={app} onDelete={setDeleting} />
-          : c.loading ? <Loading label={t("codingAgent.app.reading")} rows={4} />
-            : !c.status ? <State alert icon="cloud_off" title={t("codingAgent.app.noAnswer")} testId="coding-agent-unread" action={<Button kind="main" icon="refresh" onClick={() => { void c.load(); }}>{t("codingAgent.app.again")}</Button>}>{t("codingAgent.app.noAnswerAbout")}</State>
-              : fresh ? <CodingAgentSetupWizard status={c.status} onDone={() => { void c.load(); }} />
-                : project ? <ProjectPage key={project.directory} app={app} project={project} work={work} opened={opened} back={step} narrow={narrow} />
-                  : at === "solved" ? <Solved app={app} work={work} />
-                  : opened ? <>{asks.length > 0 && <Questions app={app} decisions={asks} inItem />}{opened.page}</>
-                    : <Projects app={app} work={work} removed={removed} onSeen={() => setRemoved(null)} finished={finished} onFinished={setFinished} />}
+        {at === "solved" && !fresh && !project && !opened && <PageHeader title={t("codingAgent.app.solved")} about={t("codingAgent.app.solvedAbout")} />}
+        {!atFirst ? page : (
+          <>
+            <div className="co-tabs"><Tabs label={t("app.codingAgent")} base={tabs} value={p.first} onPick={p.showFirst} tabs={[{ id: "now", label: t("codingAgent.app.now"), testId: "coding-tab-now" }, { id: "projects", label: t("codingAgent.app.projects"), testId: "coding-tab-projects" }]} /></div>
+            <div {...tabPanel(tabs, p.first)} className="co-page"><Head app={app} />{page}</div>
+          </>
+        )}
       </AppFrame>
       {/* Beside the frame, not in its page: a removal shuts the project's page, and the dialog has yet to say where the folder went. */}
       {deleting && (
@@ -150,7 +174,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
             // the dialog that removed it, the second makes the list the box's answer rather than ours.
             c.setProjects((now) => now.filter((x) => x.directory !== deleting.directory));
             // Onto the projects, where the note says where the folder went.
-            p.go("projects");
+            p.go("projects"); p.showFirst("projects");
             void c.load();
           }}
         />

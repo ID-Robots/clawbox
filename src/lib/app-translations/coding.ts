@@ -62,6 +62,11 @@ export const codingWords = words({
   "codingAgent.app.start": ["Get started", "Първи стъпки"],
   "codingAgent.app.projects": ["Projects", "Проекти"],
   "codingAgent.app.projectsAbout": ["What your ClawBox has built. Open one to see how it went, or to ask for more.", "Какво е направила кутията ви. Отворете проект, за да видите как е минало или да поискате още."],
+  // ── The first tab: what goes on in all projects (TASK-4111) ──
+  "codingAgent.app.now": ["Running now", "Работи сега"],
+  "codingAgent.app.nowIdle": ["Nothing is running right now.", "В момента нищо не се изпълнява."],
+  "codingAgent.app.review": ["Review", "За преглед"],
+  "codingAgent.app.beingChecked": ["Being checked", "Проверява се"],
   "codingAgent.app.waits": ["{n} waiting for you", "{n} ви чакат"],
   "codingAgent.app.reading": ["Reading…", "Чета…"],
   "codingAgent.app.again": ["Try again", "Опитай пак"],

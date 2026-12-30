@@ -1,8 +1,9 @@
 import type { CodingStartView } from "@/lib/coding-start-phase";
 import type { DecisionEntry } from "@/lib/coding-decision-state";
 import { HELP_ROUNDS_BEFORE_OWNER, type HelpRound } from "@/lib/coding-help-rounds";
+import { isPrPending } from "@/lib/coding-pr-state";
 import { isReviewPending } from "@/lib/coding-review-state";
-import { isSettled } from "@/lib/coding-agent-status";
+import { isFinishing, isLive, isSettled } from "@/lib/coding-agent-status";
 import { isTeamActive, type TeamView } from "../CodingTeamPage";
 import { runBelongsTo, teamBelongsTo, type Project, type Run } from "./model";
 import { isBoxOwn } from "./parts";
@@ -30,7 +31,7 @@ export function projectOfRun(run: Run, { projects, teams }: Pick<Work, "projects
 }
 export const projectOfTeam = (team: TeamView, projects: readonly Project[]): Project | null => projects.find((x) => teamBelongsTo(team, x)) ?? null;
 
-function projectOfStart(start: CodingStartView, projects: readonly Project[]): Project | null {
+export function projectOfStart(start: CodingStartView, projects: readonly Project[]): Project | null {
   return projects.find((x) => (start.projectId ? x.kind === "codeProject" && x.folder === start.projectId : x.directory === start.directory)) ?? null;
 }
 
@@ -119,6 +120,73 @@ export const countOf = (groups: Groups, teams: readonly TeamView[] = []) => ({
   working: groups.working.runs.length + groups.working.teams.length + groups.working.starts.length,
   done: groups.done.teams.length + groups.done.runs.filter((run) => !isBoxOwn(run) && !run.team && !teamOfRun(run, teams)).length,
 });
+
+/** A line of the first tab's Review: it waits for the owner, or it is being checked. No `item`: the question is about something older than the lists. */
+export interface Reviewed { item: Item | null; waits: boolean; asks: DecisionEntry[] }
+/** The first tab: all projects at once, each run and each team in ONE of the four. */
+export interface Now {
+  running: Groups["working"];
+  /** What the box starts, or goes on with, by itself. */
+  queued: Groups["working"];
+  review: Reviewed[];
+  /** Over, however it ended, with the starts the box refused. */
+  done: Groups["working"];
+}
+
+/** Paused until an account is back: the box goes on with it by itself. */
+const resumesItself = (run: Run) => run.status === "paused" && run.pauseReason?.kind === "allowance" && run.pauseReason.meter === "anthropic";
+/** Nobody but the owner sets it going. */
+const isHeldBack = (run: Run) => run.status === "draft" || (run.status === "paused" && !resumesItself(run));
+
+export function groupNow(work: Work, now: number): Now {
+  const { runs, teams } = work;
+  /** What stands for a run: its team, the run it checks, or the run itself. Null: what it checks is on no list. */
+  const lineOf = (run: Run, from: readonly string[] = []): Item | null => {
+    const team = teamOfRun(run, teams), of = run.reviewOf ?? run.acceptanceOf ?? run.reviewLoopOf;
+    if (team) return { kind: "team", id: team.id, team };
+    if (!of) return { kind: "run", id: run.id, run };
+    const about = from.includes(of) ? undefined : runs.find((r) => r.id === of);
+    return about ? lineOf(about, [...from, run.id]) : null;
+  };
+  const out: Now = { running: { runs: [], teams: [], starts: [] }, queued: { runs: [], teams: [], starts: [] }, review: [], done: { runs: [], teams: [], starts: [] } };
+  const asks = new Map<string, DecisionEntry[]>();
+  for (const d of work.decisions.filter((x) => x.status === "open")) {
+    const about = itemOfDecision(d, work), line = about?.kind === "run" ? lineOf(about.run) ?? about : about;
+    if (line) asks.set(line.id, [...(asks.get(line.id) ?? []), d]); else out.review.push({ item: null, waits: true, asks: [d] });
+  }
+  // A checker at work, or one that waits for the owner, is told on the line of what it checks.
+  const checked = new Set<string>(), stuck = new Set<string>();
+  for (const run of runs) if (isBoxOwn(run) && !isSettled(run.status)) (isHeldBack(run) ? stuck : checked).add((lineOf(run) ?? run).id);
+  const look = (item: Item, waits: boolean) => out.review.push({ item, waits, asks: asks.get(item.id) ?? [] });
+  for (const run of runs) {
+    const line = lineOf(run), item: Item = { kind: "run", id: run.id, run };
+    if (line && line.id !== run.id) continue;
+    // What it checks, or its team, is off the lists: a line of its own only while it works or asks.
+    if ((!line || run.team) && isSettled(run.status) && !asks.has(run.id)) continue;
+    if (asks.has(run.id) || isHeldBack(run)) look(item, true);
+    else if (!line) look(item, false);
+    else if (run.status === "queued" || resumesItself(run)) out.queued.runs.push(run);
+    else if (isLive(run.status)) out.running.runs.push(run);
+    else if (stuck.has(run.id)) look(item, true);
+    else if (isFinishing(run.status) || checked.has(run.id) || (run.status === "completed" && (isReviewPending(run.review) || isPrPending(run.pr) || run.acceptance?.state === "checking" || run.acceptance?.state === "fixing"))) look(item, false);
+    // Finished, and its work is not in the project: merging it is the owner's.
+    else if (runReady(run, now) && (run.pr?.number || run.worktree?.result?.kind === "unmerged")) look(item, true);
+    else out.done.runs.push(run);
+  }
+  for (const team of teams) {
+    const item: Item = { kind: "team", id: team.id, team };
+    if (asks.has(team.id)) look(item, true);
+    else if (team.status === "queued") out.queued.teams.push(team);
+    else if (team.status === "reviewing") look(item, false);
+    else if (isTeamActive(team.status)) out.running.teams.push(team);
+    else if (team.pr && team.pr.phase !== "failed" && teamReady(team, now)) look(item, true);
+    else out.done.teams.push(team);
+  }
+  for (const start of work.starts) if (!runs.some((run) => run.id === start.id)) (start.failedAt === null ? out.running : out.done).starts.push(start);
+  const at = ({ item, asks: of }: Reviewed) => Math.max(item ? over(item) : 0, ...of.map((d) => d.createdAt));
+  out.review.sort((a, b) => Number(b.waits) - Number(a.waits) || at(b) - at(a));
+  return out;
+}
 
 /** A task that got stuck, once, however often the assistant helped it. */
 export interface Helped {
