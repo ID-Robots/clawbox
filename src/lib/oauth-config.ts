@@ -117,8 +117,8 @@ export function googleConnectOAuth(env: Env = process.env): GoogleConnectOAuthCo
 }
 
 // ── ClawBox's own apps at Microsoft and Slack (Settings → Connections) ──
-// Not leaked keys: both are the public ids of public clients (device code at
-// Microsoft, PKCE at Slack). Each is shown to whoever signs in, and there is no
+// Not leaked keys: both are the public ids of public clients (PKCE at both,
+// and a device code at Microsoft). Each is shown to whoever signs in, and there is no
 // secret that belongs to it. The box's .env can name another id, or `off`.
 const MICROSOFT_CONNECT_DEFAULT_CLIENT_ID = "abe52861-9f62-4b5c-8bc7-0a0cd43a62a2";
 const SLACK_CONNECT_DEFAULT_CLIENT_ID = "4295345919840.13013058614823";
@@ -129,31 +129,43 @@ function connectClientId(raw: string | undefined, builtIn: string): string | nul
   return id.toLowerCase() === "off" ? null : id;
 }
 
+/** The relay from .env, or the usual one when that is unset or not https. */
+function connectRelay(raw: string | undefined, usual: string): string {
+  const relay = raw?.trim() ?? "";
+  return relay.startsWith("https://") && URL.canParse(relay) ? relay : usual;
+}
+
 // ── Microsoft ──
-// The device code flow needs no relay. docs/agents/connections.md has the whole flow.
+// PKCE instead of a secret, and a device code where the relay cannot send the browser back. docs/agents/connections.md has the whole flow.
 
 /** All that is asked for: no Mail.Send, no Teams. `offline_access` is the refresh token. */
 export const MICROSOFT_CONNECT_SCOPES = ["User.Read", "Mail.Read", "Calendars.ReadWrite", "Files.Read", "offline_access"] as const;
+const MICROSOFT_CONNECT_DEFAULT_RELAY = "https://clawbox.com/oauth/microsoft/callback";
 
 export interface MicrosoftConnectConfig {
   clientId: string;
+  redirectUri: string;
   scopes: string;
+  authorizeUrl: string;
   deviceCodeEndpoint: string;
   tokenEndpoint: string;
   /** The origin of Microsoft Graph: mail, calendar and files. */
   graphOrigin: string;
 }
 
-/** ClawBox's app at Microsoft, or null when CLAWBOX_MICROSOFT_CLIENT_ID is `off`. CLAWBOX_MICROSOFT_API_ORIGIN is a loopback stand-in for every Microsoft host, for tests. */
+/** ClawBox's app at Microsoft, or null when CLAWBOX_MICROSOFT_CLIENT_ID is `off`. CLAWBOX_MICROSOFT_REDIRECT_URI names another relay (https), CLAWBOX_MICROSOFT_API_ORIGIN a loopback stand-in for every Microsoft host this box asks, for tests. */
 export function microsoftConnectOAuth(env: Env = process.env): MicrosoftConnectConfig | null {
   const clientId = connectClientId(env.CLAWBOX_MICROSOFT_CLIENT_ID, MICROSOFT_CONNECT_DEFAULT_CLIENT_ID);
   if (!clientId) return null;
   const stub = loopbackOrigin(env.CLAWBOX_MICROSOFT_API_ORIGIN);
   // `common`: work, school and personal accounts alike.
-  const login = `${stub ?? "https://login.microsoftonline.com"}/common/oauth2/v2.0`;
+  const page = "https://login.microsoftonline.com/common/oauth2/v2.0";
+  const login = stub ? `${stub}/common/oauth2/v2.0` : page;
   return {
     clientId,
+    redirectUri: connectRelay(env.CLAWBOX_MICROSOFT_REDIRECT_URI, MICROSOFT_CONNECT_DEFAULT_RELAY),
     scopes: MICROSOFT_CONNECT_SCOPES.join(" "),
+    authorizeUrl: `${page}/authorize`,
     deviceCodeEndpoint: `${login}/devicecode`,
     tokenEndpoint: `${login}/token`,
     graphOrigin: stub ?? "https://graph.microsoft.com",
@@ -180,10 +192,9 @@ export interface SlackConnectConfig {
 export function slackConnectOAuth(env: Env = process.env): SlackConnectConfig | null {
   const clientId = connectClientId(env.CLAWBOX_SLACK_CLIENT_ID, SLACK_CONNECT_DEFAULT_CLIENT_ID);
   if (!clientId) return null;
-  const relay = env.CLAWBOX_SLACK_REDIRECT_URI?.trim() ?? "";
   return {
     clientId,
-    redirectUri: relay.startsWith("https://") && URL.canParse(relay) ? relay : SLACK_CONNECT_DEFAULT_RELAY,
+    redirectUri: connectRelay(env.CLAWBOX_SLACK_REDIRECT_URI, SLACK_CONNECT_DEFAULT_RELAY),
     scopes: SLACK_CONNECT_SCOPES.join(","),
     authorizeUrl: "https://slack.com/oauth/v2/authorize",
     apiUrl: `${loopbackOrigin(env.CLAWBOX_SLACK_API_ORIGIN) ?? "https://slack.com"}/api`,

@@ -1,11 +1,14 @@
 /**
  * Microsoft in Settings → Connections (TASK-4097): the owner's Outlook mail,
- * calendar and OneDrive. Signed in with the device code flow, so there is no
- * secret, no relay and no address of the box in it: the owner types a short
- * code on Microsoft's own page and this box asks Microsoft whether they have.
- * docs/agents/connections.md names the pages of Microsoft's that say how.
+ * calendar and OneDrive, signed in through the clawbox.com relay (./relay.ts).
+ * Where the relay cannot send the browser back, the device code flow takes its
+ * place: the owner types a short code on Microsoft's own page and this box asks
+ * Microsoft whether they have. Many companies block that one, so it is only the
+ * fallback. docs/agents/connections.md names the pages of Microsoft's that say how.
  */
+import { isRelayReturnOrigin } from "@/lib/google-connect";
 import type { MicrosoftConnectConfig } from "@/lib/oauth-config";
+import { beginRelaySignIn, readRelaySignIn, takeRelaySignIn } from "./relay";
 import type { ConnectionStatus, SignInProblem } from "./status";
 import {
   askJson, endsAt, forgetSignIn, form, isAnother, isRecord, lookUp, nonEmpty, oneAtATime, pendingPath, readPrivate, readSignIn, saveSignIn, statusOf, tokensIn, tokensOf, withAccess, withoutTokens, writePrivate,
@@ -13,6 +16,7 @@ import {
 } from "./store";
 import fs from "fs/promises";
 
+/** A sign-in with a code; one through the relay is kept in the same file in its place. */
 interface Pending {
   deviceCode: string;
   userCode: string;
@@ -30,6 +34,7 @@ async function readPending(): Promise<Pending | null> {
 const clearPending = () => fs.rm(pendingPath("microsoft"), { force: true });
 
 export const microsoftStatus = (config: MicrosoftConnectConfig | null): Promise<ConnectionStatus> => statusOf("microsoft", config !== null, async () => {
+  if (await readRelaySignIn("microsoft")) return {};
   const pending = await readPending();
   if (!pending || pending.expiresAt <= Date.now()) return null;
   const { userCode, url, expiresAt, everyMs } = pending;
@@ -52,6 +57,7 @@ const PROBLEM_OF_NAME: Record<string, SignInProblem> = {
   authorization_declined: "declined", access_denied: "declined",
   expired_token: "code_expired", bad_verification_code: "code_expired",
   consent_required: "admin_needed",
+  temporarily_unavailable: "no_answer",
   invalid_client: "app_setup", unauthorized_client: "app_setup",
 };
 function problemOf(body: Record<string, unknown>): SignInProblem {
@@ -60,10 +66,16 @@ function problemOf(body: Record<string, unknown>): SignInProblem {
   return lookUp(PROBLEM_OF_NAME, body.error) ?? "failed";
 }
 
-/** Ask Microsoft for a code. "already_connected": disconnect first. */
-export function startMicrosoft(config: MicrosoftConnectConfig): Promise<"started" | "already_connected" | SignInProblem> {
+/** Microsoft's sign-in page for the owner's browser, or no `url`: then the state has a code to type. `origin`: the address they have this box open at, where the relay sends them back to if it may. "already_connected": disconnect first. */
+export function startMicrosoft(config: MicrosoftConnectConfig, origin: string): Promise<{ url?: string } | "already_connected" | SignInProblem> {
   return oneAtATime("microsoft", async () => {
     if ((await readSignIn("microsoft"))?.accessToken) return "already_connected";
+    if (isRelayReturnOrigin(origin)) {
+      return { url: `${config.authorizeUrl}?${new URLSearchParams({
+        client_id: config.clientId, response_type: "code", response_mode: "query", redirect_uri: config.redirectUri, scope: config.scopes, prompt: "select_account",
+        ...(await beginRelaySignIn("microsoft", origin)),
+      })}` };
+    }
     const answer = await askJson(config.deviceCodeEndpoint, form({ client_id: config.clientId, scope: config.scopes }));
     if (!answer) return "no_answer";
     const { device_code, user_code, verification_uri, expires_in, interval } = answer.body;
@@ -72,8 +84,32 @@ export function startMicrosoft(config: MicrosoftConnectConfig): Promise<"started
     if (answer.status !== 200 || !deviceCode || !userCode || !url?.startsWith("https://") || !expiresAt || `${userCode} ${url}`.includes(deviceCode)) return problemOf(answer.body);
     const everyMs = (typeof interval === "number" && interval > 0 ? interval : 5) * 1000;
     await writePrivate(pendingPath("microsoft"), { deviceCode, userCode, url, expiresAt, everyMs } satisfies Pending);
-    return "started";
+    return {};
   });
+}
+
+/** Microsoft's answer, brought by the relay: the account's name, or why there is none. What Microsoft wrote about it goes no further than its numbers. */
+export function finishMicrosoft(config: MicrosoftConnectConfig, query: URLSearchParams): Promise<{ account: string } | SignInProblem> {
+  return oneAtATime("microsoft", async () => {
+    const verifier = await takeRelaySignIn("microsoft", query);
+    if (!verifier) return "failed";
+    const code = query.get("code");
+    if (!code) return problemOf({ error: query.get("error"), error_codes: [...(query.get("error_description") ?? "").matchAll(/AADSTS(\d+)/g)].map(([, number]) => Number(number)) });
+    const answer = await askJson(config.tokenEndpoint, form({
+      grant_type: "authorization_code", client_id: config.clientId, scope: config.scopes, code, code_verifier: verifier, redirect_uri: config.redirectUri,
+    }));
+    if (!answer || answer.status === 429 || answer.status >= 500) return "no_answer";
+    const tokens = tokensOf(answer.body);
+    return answer.status === 200 && tokens ? { account: await keep(config, tokens) } : problemOf(answer.body);
+  });
+}
+
+/** Keep the tokens of a sign-in that is done, and say whose they are. */
+async function keep(config: MicrosoftConnectConfig, tokens: Renewed & { accessToken: string }): Promise<string> {
+  // Only for the name on the card. The sign-in is done and its code used up: it is not to be lost for that.
+  const account = withoutTokens(await accountOf(config, tokens.accessToken) ?? "Microsoft", tokensIn(tokens));
+  await saveSignIn("microsoft", { account, ...tokens });
+  return account;
 }
 
 // Microsoft says how often it may be asked. Every open page asks this box, and
@@ -105,9 +141,7 @@ export function pollMicrosoft(config: MicrosoftConnectConfig): Promise<SignInPro
     await clearPending();
     const tokens = tokensOf(answer.body);
     if (answer.status !== 200 || !tokens) return problemOf(answer.body);
-    // Only for the name on the card. The sign-in is done and its code used up: it is not to be lost for that.
-    const account = await accountOf(config, tokens.accessToken) ?? "Microsoft";
-    await saveSignIn("microsoft", { account: withoutTokens(account, tokensIn(tokens)), ...tokens });
+    await keep(config, tokens);
     return "connected";
   });
 }
