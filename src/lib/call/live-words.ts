@@ -46,8 +46,11 @@ const SILENT_MS = 100;
 const OVER_MS = 1_000;
 /** The same where no sound was measured at all: the words may be ahead of it. */
 const NEVER_HEARD_MS = 3_000;
-/** How far the two clocks may be out: a piece this close to where the meter went silent was still said. */
-const CLOCK_SLACK_MS = 100;
+/** A level this far below the loudest of the moment before is the meter's own fall, and no voice. */
+const FALLING = 0.4;
+const FALLING_OVER_MS = 160;
+/** How far the two clocks may be out: a piece this close to where the voice stopped was still said. */
+const CLOCK_SLACK_MS = 150;
 /** A piece whose time came this long ago while the voice was silent will not be said any more. */
 const PASSED_MS = 250;
 
@@ -72,6 +75,9 @@ export function createLiveWords() {
   /** When the voice had begun that was still heard as the row before ended. */
   let voiceBefore: number | null = null;
   let soundAt = 0;
+  /** When the voice itself was last heard: the meter reads on after it. */
+  let voiceAt = 0;
+  let levels: { at: number; level: number }[] = [];
 
   const open = () => (rows.at(-1)?.endedAt === null ? rows.at(-1)! : null);
   const publish = (next: readonly SpokenRow[], isListed: boolean) => {
@@ -90,7 +96,7 @@ export function createLiveWords() {
   };
 
   /** The first piece the voice had not come to when it stopped. */
-  const unsaid = () => pieces.find(({ startMs }) => startMs !== undefined && lag !== null && startMs + lag > soundAt + CLOCK_SLACK_MS);
+  const unsaid = () => pieces.find(({ startMs }) => startMs !== undefined && lag !== null && startMs + lag > voiceAt + CLOCK_SLACK_MS);
   const spokenPart = (text: string) => text.slice(0, unsaid()?.from).trim();
 
   /** The open row was broken off, and what comes now is the next answer: its time is before a piece that is here, or the voice let one pass. */
@@ -104,7 +110,12 @@ export function createLiveWords() {
     const row = open();
     if (!row || !call) return;
     const now = Date.now();
-    if (call.level() > LIVE_SPEAKING_LEVEL) soundAt = now;
+    const level = call.level();
+    levels = [...levels.filter(({ at }) => now - at <= FALLING_OVER_MS), { at: now, level }];
+    if (level > LIVE_SPEAKING_LEVEL) {
+      soundAt = now;
+      if (level >= FALLING * Math.max(...levels.map((one) => one.level))) voiceAt = now;
+    }
     if (voiceSince !== null && !placed) {
       placed = true;
       const first = pieces[0].startMs;
@@ -137,6 +148,7 @@ export function createLiveWords() {
       voiceSince = null;
       voiceBefore = null;
       soundAt = 0;
+      voiceAt = 0;
       publish([], true);
     },
     /** The next piece of what is being said. */

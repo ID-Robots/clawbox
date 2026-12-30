@@ -150,6 +150,20 @@ describe("the end of a row", () => {
     expect(row()).toMatchObject({ text: "One two" });
   });
 
+  it("does not take the meter that reads on for the voice", () => {
+    begin(true);
+    words.hear("One two ", 0);
+    words.hear("three", 750);
+    loud();
+    level = 0.4;
+    after(500);
+    // As Chrome reads after a voice that stopped: a quarter of it is left every 100 ms.
+    for (const next of [0.1, 0.025, 0.006, 0]) { level = next; after(100); }
+    words.voice(false);
+    after(1_200);
+    expect(row()).toMatchObject({ text: "One two" });
+  });
+
   // Interrupted after "One", with more of the text there already; the next answer comes before a second of silence is over.
   it.each([
     ["two ", 1_000, "three.", 2_000, 700],
