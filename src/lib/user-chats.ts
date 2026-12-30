@@ -31,9 +31,6 @@ import { removeUserInventory } from "@/lib/chat-tab-store";
 import { forgetMediaOwner } from "@/lib/chat-media-owners";
 import { clearTranscript, TRANSCRIPT_DIR } from "@/lib/harness/transcript-store";
 
-/** The native visibility that keeps a user's sessions to themselves. */
-export const USER_SESSION_TOOLS_VISIBILITY = "tree";
-
 /**
  * Narrow OpenClaw's session tools for a box that now has more than one
  * person. Best effort, never throws: the users exist either way, and a
@@ -42,7 +39,7 @@ export const USER_SESSION_TOOLS_VISIBILITY = "tree";
 export async function isolateUserChats(): Promise<void> {
   try {
     if ((await getActiveHarness()) !== "openclaw") return;
-    const { readConfig, runOpenclawConfigSet } = await import("@/lib/openclaw-config");
+    const { readConfig, runOpenclawConfigSet, USER_SESSION_TOOLS_VISIBILITY } = await import("@/lib/openclaw-config");
     const config = (await readConfig()) as { tools?: { sessions?: { visibility?: unknown } } };
     const current = config?.tools?.sessions?.visibility;
     if (current !== undefined && current !== "all") return;

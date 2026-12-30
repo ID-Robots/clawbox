@@ -52,6 +52,7 @@ interface Applied {
   /** `plugins.entries` after the block — the stale-enablement self-heal edits it. */
   entries: Record<string, Record<string, unknown>>;
   session?: Record<string, unknown>;
+  tools?: Record<string, unknown>;
   changed: boolean;
 }
 
@@ -66,7 +67,7 @@ function applyPolicy(config: Record<string, unknown>): Applied {
     "changed = False",
     POLICY,
     "print()",
-    "print(json.dumps({'session': cfg.get('session'), 'channels': cfg.get('channels') or {}, 'entries': ((cfg.get('plugins') or {}).get('entries') or {}), 'changed': changed}))",
+    "print(json.dumps({'session': cfg.get('session'), 'tools': cfg.get('tools'), 'channels': cfg.get('channels') or {}, 'entries': ((cfg.get('plugins') or {}).get('entries') or {}), 'changed': changed}))",
   ].join("\n");
   const lines = execFileSync("python3", ["-c", program, file], { encoding: "utf-8" }).trim().split("\n");
   return JSON.parse(lines[lines.length - 1]);
@@ -275,9 +276,9 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh channel security", () => {
     }
 
     it("leaves a box with no contact or one contact as it is", () => {
-      expect(applyPolicy({ channels: { telegram: { enabled: true } } })).toMatchObject({ session: null, changed: false });
+      expect(applyPolicy({ channels: { telegram: { enabled: true } } })).toMatchObject({ session: null, tools: null, changed: false });
       approve(["telegram", "default", "111"], ["telegram", "work", "111"]);
-      expect(applyPolicy({ channels: { telegram: { enabled: true } } })).toMatchObject({ session: null, changed: false });
+      expect(applyPolicy({ channels: { telegram: { enabled: true } } })).toMatchObject({ session: null, tools: null, changed: false });
     });
 
     it.each<[string, Array<[string, string, string]>]>([
@@ -289,8 +290,9 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh channel security", () => {
       const first = applyPolicy(config);
       expect(first).toMatchObject({ changed: true });
       expect(first.session).toEqual({ maintenance: { mode: "warn" }, dmScope: "per-channel-peer" });
-      const again = applyPolicy({ ...config, session: first.session });
-      expect(again).toMatchObject({ session: first.session, changed: false });
+      expect(first.tools).toEqual({ sessions: { visibility: "tree" } });
+      const again = applyPolicy({ ...config, session: first.session, tools: first.tools });
+      expect(again).toMatchObject({ session: first.session, tools: first.tools, changed: false });
     });
 
     it.each<[string, Record<string, unknown>]>([
@@ -317,7 +319,28 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh channel security", () => {
 
     it.each(["main", "per-peer"])("leaves a value somebody set alone: %s", (dmScope) => {
       approve(["telegram", "default", "111"], ["telegram", "default", "222"]);
-      expect(applyPolicy({ session: { dmScope } })).toMatchObject({ session: { dmScope }, changed: false });
+      const tools = { sessions: { visibility: "tree" } };
+      expect(applyPolicy({ session: { dmScope }, tools })).toMatchObject({ session: { dmScope }, changed: false });
+    });
+
+    it.each([
+      ["unset", { profile: "full", sessions: { allowThreadTargets: true } }],
+      ["all", { profile: "full", sessions: { visibility: "all" } }],
+    ])("sets the session tools' visibility when it is %s, with session.dmScope already there", (_name, tools) => {
+      const config = { session: { dmScope: "main" }, tools };
+      approve(["telegram", "default", "111"]);
+      expect(applyPolicy(config)).toMatchObject({ ...config, changed: false });
+      rmSync(path.join(dir, "state"), { recursive: true });
+      approve(["telegram", "default", "111"], ["telegram", "default", "222"]);
+      const out = applyPolicy(config);
+      expect(out).toMatchObject({ session: { dmScope: "main" }, changed: true });
+      expect(out.tools).toEqual({ ...tools, sessions: { ...tools.sessions, visibility: "tree" } });
+    });
+
+    it.each(["self", "tree", "agent"])("leaves a narrower visibility alone: %s", (visibility) => {
+      approve(["telegram", "default", "111"], ["telegram", "default", "222"]);
+      const out = applyPolicy({ tools: { sessions: { visibility } } });
+      expect(out).toMatchObject({ session: { dmScope: "per-channel-peer" }, tools: { sessions: { visibility } } });
     });
 
     it("reads the approvals of a box that has no state database yet", () => {

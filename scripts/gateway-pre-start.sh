@@ -2879,8 +2879,10 @@ if isinstance(channels, dict):
 # (needsContactConversations in src/lib/openclaw-config.ts, which counts the same
 # way); this is for boxes that have several already, and for contacts approved
 # with `openclaw pairing approve`. Counted after the channel cleanup above: what
-# it removed lets nobody in any more. A value already there is left alone, and it
-# is never set back.
+# it removed lets nobody in any more. A value already there is left alone.
+# With it goes `tools.sessions.visibility`: "tree" keeps the assistant's session
+# tools to the conversation they are used in. Set where it is unset or "all"; a
+# narrower value is left alone. Each of the two is decided by itself.
 def _several_contacts():
     import glob, shutil, sqlite3, tempfile, urllib.parse
     _contacts = set()
@@ -2961,11 +2963,19 @@ def _several_contacts():
             _contacts.add((_name, re.sub(r"^\+", "", re.sub(r"^(?:[a-z]+:)+", "", _id))))
     return _many or len(_contacts) > 1
 
-_session = cfg.get("session")
-if (_session is None or (isinstance(_session, dict) and _session.get("dmScope") is None)) and _several_contacts():
-    cfg["session"] = {**(_session or {}), "dmScope": "per-channel-peer"}
+_session = {} if cfg.get("session") is None else cfg["session"]
+_tools = {} if cfg.get("tools") is None else cfg["tools"]
+_session_tools = ({} if _tools.get("sessions") is None else _tools["sessions"]) if isinstance(_tools, dict) else None
+_set_scope = isinstance(_session, dict) and _session.get("dmScope") is None
+_set_visibility = isinstance(_session_tools, dict) and _session_tools.get("visibility") in (None, "all")
+if (_set_scope or _set_visibility) and _several_contacts():
+    if _set_scope:
+        cfg["session"] = {**_session, "dmScope": "per-channel-peer"}
+        print("  More than one contact can write to the assistant: each gets a conversation of their own (session.dmScope)")
+    if _set_visibility:
+        cfg["tools"] = {**_tools, "sessions": {**_session_tools, "visibility": "tree"}}
+        print("  More than one contact can write to the assistant: its session tools keep to the conversation they are used in (tools.sessions.visibility)")
     changed = True
-    print("  More than one contact can write to the assistant: each gets a conversation of their own (session.dmScope)")
 
 # OpenClaw 2 split some formerly bundled channels into consent-gated external
 # plugins. A legacy config can retain plugins.entries.<channel>.enabled=true

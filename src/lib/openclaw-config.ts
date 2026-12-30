@@ -2333,6 +2333,8 @@ export interface OpenClawConfig {
     /** OpenClaw's Tool Search; unset means on. Off while the primary is on the device (src/lib/local-tool-search.ts). */
     toolSearch?: boolean | { enabled?: boolean; mode?: string; [key: string]: unknown };
     web?: { search?: { enabled?: boolean } };
+    /** Which conversations the assistant's session tools reach; unset means "all". See {@link USER_SESSION_TOOLS_VISIBILITY}. */
+    sessions?: { visibility?: string; [key: string]: unknown };
     // Media understanding — the surface a channel voice note is transcribed
     // through. Not a models[] row: it has its own endpoint and its own ordered
     // list of engines (src/lib/stt-preference.ts builds the audio one).
@@ -3926,11 +3928,17 @@ async function writeDiscordToken(botToken: string, access: DiscordOpenclawAccess
 // writes to. Once more than one contact can write in private, ClawBox sets
 // "per-channel-peer", OpenClaw's own recommendation for that (concepts/session.md
 // in the pinned core), so each approved contact gets a conversation of their own.
-// A value somebody already set is left alone, and it is never set back.
+// A value somebody already set is left alone. With it goes
+// `tools.sessions.visibility`: "tree" keeps the assistant's session tools to the
+// conversation they are used in, for a box where it is unset or "all"; a
+// narrower value somebody set is left alone.
 // scripts/gateway-pre-start.sh does the same at every gateway start, for
 // contacts approved outside ClawBox; keep the two counts alike.
 
 const CONTACT_DM_SCOPE = "per-channel-peer";
+
+/** The native visibility that keeps a user's or a contact's sessions to themselves. Also set by user-chats.ts. */
+export const USER_SESSION_TOOLS_VISIBILITY = "tree";
 
 /**
  * Whatever lets a contact in, one at a time, from the count to the approval: two
@@ -3940,18 +3948,16 @@ const CONTACT_DM_SCOPE = "per-channel-peer";
 const withContactLock = processStore("openclaw-contacts.lock", createSerialLock);
 
 /**
- * Whether more than one contact can write to the assistant in private while
- * `session.dmScope` is unset. Counted: senders approved by pairing, on every
- * channel and account, the ids in a channel's or an account's `allowFrom`, and
- * `newcomer`, who is about to be approved. `"*"`, an access group and
- * `dmPolicy: "open"` count as many. The same person in two apps is two contacts:
- * nothing here can tell.
+ * Whether more than one contact can write to the assistant in private. Counted:
+ * senders approved by pairing, on every channel and account, the ids in a
+ * channel's or an account's `allowFrom`, and `newcomer`, who is about to be
+ * approved. `"*"`, an access group and `dmPolicy: "open"` count as many. The
+ * same person in two apps is two contacts: nothing here can tell.
  */
 async function needsContactConversations(
   config: OpenClawConfig,
   newcomer?: { channel: string; entry: string },
 ): Promise<boolean> {
-  if (config.session?.dmScope != null) return false;
   const contacts = new Set<string>();
   let many = false;
   const count = (channel: string, entry: unknown) => {
@@ -3976,10 +3982,24 @@ async function needsContactConversations(
   return many || contacts.size > 1;
 }
 
-/** {@link needsContactConversations}, set in a config its caller is about to write: one write carries both. */
+/** Which of the two settings are to be made for {@link needsContactConversations}; each is decided by itself. */
+async function missingContactSettings(
+  config: OpenClawConfig,
+  newcomer?: { channel: string; entry: string },
+): Promise<{ dmScope: boolean; visibility: boolean }> {
+  const dmScope = config.session?.dmScope == null;
+  const visibility = (config.tools?.sessions?.visibility ?? "all") === "all";
+  // Counted only when there is something to set.
+  const needed = (dmScope || visibility) && await needsContactConversations(config, newcomer);
+  return { dmScope: needed && dmScope, visibility: needed && visibility };
+}
+
+/** {@link missingContactSettings}, set in a config its caller is about to write: one write carries it all. */
 async function giveContactsConversations(config: OpenClawConfig): Promise<void> {
-  if (await needsContactConversations(config)) {
-    ensurePlainObject(asBag(config), "session").dmScope = CONTACT_DM_SCOPE;
+  const missing = await missingContactSettings(config);
+  if (missing.dmScope) ensurePlainObject(asBag(config), "session").dmScope = CONTACT_DM_SCOPE;
+  if (missing.visibility) {
+    ensurePlainObject(ensurePlainObject(asBag(config), "tools"), "sessions").visibility = USER_SESSION_TOOLS_VISIBILITY;
   }
 }
 
@@ -4120,7 +4140,7 @@ export async function readTelegramPairingRequests(account?: string): Promise<Tel
  * A second contact gets a conversation of their own BEFORE they are approved
  * (see {@link needsContactConversations}); when that cannot be set, nobody is
  * approved and this throws {@link ContactConversationError}. An approval that
- * then fails takes the setting back.
+ * then fails takes `session.dmScope` back.
  */
 export async function approveTelegramPairing(code: string): Promise<void> {
   const normalized = code.trim().toUpperCase();
@@ -4132,28 +4152,33 @@ export async function approveTelegramPairing(code: string): Promise<void> {
   const owner = coreVersionAtLeast(await installedOpenclawCoreVersion(), 2026, 12, 11) === false ? [] : ["--owner"];
   await withContactLock(async () => {
     let requester: string | undefined;
-    let needed: boolean;
+    let setScope: boolean;
     let hadSession: boolean;
+    const settings: OpenclawConfigSetArgs[] = [];
     try {
       requester = findPairingRequester(TELEGRAM_CHANNEL_ID, normalized)
         ?? (await readTelegramPairingRequests()).find((r) => r.code === normalized)?.id;
       const config = await readConfigStrict();
       hadSession = config.session !== undefined;
-      needed = await needsContactConversations(config, {
+      const missing = await missingContactSettings(config, {
         channel: TELEGRAM_CHANNEL_ID,
         entry: requester || normalized,
       });
-      if (needed && requester) await runOpenclawConfigSet(["session.dmScope", CONTACT_DM_SCOPE]);
+      setScope = missing.dmScope;
+      if (setScope) settings.push(["session.dmScope", CONTACT_DM_SCOPE]);
+      if (missing.visibility) settings.push(["tools.sessions.visibility", USER_SESSION_TOOLS_VISIBILITY]);
+      // In one write: both are set, or neither is.
+      if (requester) await runOpenclawConfigSetBatch(settings);
     } catch (err) {
       throw new ContactConversationError(err);
     }
     // Nobody is behind this code, so nobody is approved and nothing changes.
-    if (needed && !requester) throw new Error("No pending pairing request for that code");
+    if (settings.length > 0 && !requester) throw new Error("No pending pairing request for that code");
     try {
       await spawnOpenclaw(["pairing", "approve", "telegram", normalized, "--notify", ...owner]);
     } catch (err) {
       // One that ran out of time may still go through.
-      if (needed && !/timed? ?out/i.test(err instanceof Error ? err.message : String(err))) {
+      if (setScope && !/timed? ?out/i.test(err instanceof Error ? err.message : String(err))) {
         await undoContactConversations(hadSession);
       }
       throw err;

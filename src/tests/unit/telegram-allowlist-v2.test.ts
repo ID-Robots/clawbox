@@ -577,8 +577,8 @@ describe("the allowlist readers on a multi-account OpenClaw channel", () => {
 // the main conversation; with more than one contact each gets their own.
 describe("approveTelegramPairing gives each approved contact a conversation of their own", () => {
   const SECOND = "2222222222";
-  /** What the CLI was asked, in order, with `session` as openclaw.json had it at that moment. */
-  let asked: Array<{ args: string[]; session: unknown }>;
+  /** What the CLI was asked, in order, with `session` and `tools` as openclaw.json had them at that moment. */
+  let asked: Array<{ args: string[]; session: unknown; tools: unknown }>;
   let failConfigSet: boolean;
   let approvalError: Error | null;
   let duringApproval: (() => void) | null;
@@ -614,7 +614,7 @@ describe("approveTelegramPairing gives each approved contact a conversation of t
         });
         void (async () => {
           const config = await readConfig();
-          asked.push({ args, session: config.session });
+          asked.push({ args, session: config.session, tools: config.tools });
           let code = 0;
           if (args[0] === "config" && failConfigSet) code = 1;
           else if (args[1] === "unset") {
@@ -623,7 +623,15 @@ describe("approveTelegramPairing gives each approved contact a conversation of t
             else delete config.session;
             await writeConfig(config);
           } else if (args[0] === "config") {
-            await writeConfig({ ...config, session: { ...config.session, [args[2].split(".")[1]]: args[3] } });
+            const entries: Array<{ path: string; value: unknown }> = args[2] === "--batch-json"
+              ? JSON.parse(args[3])
+              : [{ path: args[2], value: args[3] }];
+            for (const { path: at, value } of entries) {
+              const keys = at.split(".");
+              const leaf = keys.pop()!;
+              keys.reduce((node, key) => (node[key] ??= {}), config)[leaf] = value;
+            }
+            await writeConfig(config);
           } else if (approvalError) {
             child.emit("error", approvalError);
             return;
@@ -684,6 +692,7 @@ describe("approveTelegramPairing gives each approved contact a conversation of t
     expect(commands()).toEqual(["config set", "pairing approve"]);
     // In the file already when the approval was asked for, beside the other keys.
     expect(asked[1].session).toEqual({ maintenance: { mode: "warn" }, dmScope: "per-channel-peer" });
+    expect(asked[1].tools).toEqual({ sessions: { visibility: "tree" } });
     expect(isApproved(SECOND)).toBe(true);
   });
 
@@ -691,8 +700,48 @@ describe("approveTelegramPairing gives each approved contact a conversation of t
     await writeConfig({ session: { dmScope } });
     await makeStateDb([["telegram", "default", OWNER_ID]], [request(SECOND, "AAAA2222")]);
     await approve();
-    expect(commands()).toEqual(["pairing approve"]);
     expect((await readConfig()).session).toEqual({ dmScope });
+  });
+
+  it.each<[string, string, { profile?: string; sessions?: Record<string, unknown> }]>([
+    ["unset", "main", { profile: "full" }],
+    ["unset", "per-channel-peer", { profile: "full", sessions: { allowThreadTargets: true } }],
+    ["all", "main", { sessions: { visibility: "all" } }],
+  ])("sets the session tools' visibility when it is %s, with session.dmScope already %s", async (_name, dmScope, tools) => {
+    await writeConfig({ session: { dmScope }, tools });
+    await makeStateDb([["telegram", "default", OWNER_ID]], [request(SECOND, "AAAA2222")]);
+    await approve();
+    expect(commands()).toEqual(["config set", "pairing approve"]);
+    expect(asked[1].tools).toEqual({ ...tools, sessions: { ...tools.sessions, visibility: "tree" } });
+    expect(asked[1].session).toEqual({ dmScope });
+  });
+
+  it.each(["self", "tree", "agent"])("leaves a narrower visibility alone: %s", async (visibility) => {
+    await writeConfig({ tools: { sessions: { visibility } } });
+    await makeStateDb([["telegram", "default", OWNER_ID]], [request(SECOND, "AAAA2222")]);
+    await approve();
+    expect(await readConfig()).toEqual({ session: { dmScope: "per-channel-peer" }, tools: { sessions: { visibility } } });
+  });
+
+  it("approves nobody when the visibility alone could not be set", async () => {
+    failConfigSet = true;
+    await writeConfig({ session: { dmScope: "per-channel-peer" } });
+    await makeStateDb([["telegram", "default", OWNER_ID]], [request(SECOND, "AAAA2222")]);
+    await expect(approve()).rejects.toMatchObject({ code: "contact_conversation_failed" });
+    expect(commands()).toEqual(["config set"]);
+    expect(isApproved(SECOND)).toBe(false);
+  });
+
+  it("does not take out a session.dmScope that was there before an approval that failed", async () => {
+    await writeConfig({ session: { dmScope: "per-channel-peer" }, channels: { discord: { allowFrom: ["111111111111111111"] } } });
+    await makeStateDb([], [request(SECOND, "AAAA2222")]);
+    approvalError = new Error("spawn EAGAIN");
+    await expect(approve()).rejects.toThrow("spawn EAGAIN");
+    expect(commands()).toEqual(["config set", "pairing approve"]);
+    expect(await readConfig()).toMatchObject({
+      session: { dmScope: "per-channel-peer" },
+      tools: { sessions: { visibility: "tree" } },
+    });
   });
 
   it.each([
@@ -731,14 +780,15 @@ describe("approveTelegramPairing gives each approved contact a conversation of t
   it.each<[string, Record<string, unknown>]>([
     ["no session key", {}],
     ["other session keys", { session: { maintenance: { mode: "warn" } } }],
-  ])("leaves a box with one contact as it was when the approval itself failed: %s", async (_name, rest) => {
+  ])("takes session.dmScope out again when the approval itself failed: %s", async (_name, rest) => {
     const config = { channels: { discord: { allowFrom: ["111111111111111111"] } }, ...rest };
     await writeConfig(config);
     await makeStateDb([], [request(SECOND, "AAAA2222")]);
     approvalError = Object.assign(new Error("spawn EAGAIN"), { code: "EAGAIN" });
     await expect(approve()).rejects.toThrow("spawn EAGAIN");
     expect(commands()).toEqual(["config set", "pairing approve", "config unset"]);
-    expect(await readConfig()).toEqual(config);
+    // The visibility is never set back.
+    expect(await readConfig()).toEqual({ ...config, tools: { sessions: { visibility: "tree" } } });
   });
 
   it.each<[string, AllowRow[], string]>([

@@ -173,19 +173,26 @@ describe("setDiscordToken (OpenClaw config generation)", () => {
     it.each<[string, (guilds: { id: string; ownerId: string }[]) => Promise<unknown>]>([
       ["setDiscordToken", (guilds) => openclawConfig.setDiscordToken(TOKEN, { guilds })],
       ["setDiscordAccess", (guilds) => openclawConfig.setDiscordAccess({ guilds })],
-    ])("%s sets session.dmScope with a second contact, not with the first", async (_name, save) => {
+    ])("%s sets session.dmScope and tools.sessions.visibility with a second contact, not with the first", async (_name, save) => {
       const channels = { discord: { enabled: true } };
       const second = { id: `${GUILD.slice(0, -1)}7`, ownerId: `${OWNER.slice(0, -1)}7` };
       mockFs.readFile.mockResolvedValue(JSON.stringify({ channels }));
       await save([{ id: GUILD, ownerId: OWNER }]);
       expect(writtenJsonConfig().session).toBeUndefined();
+      expect(writtenJsonConfig().tools).toBeUndefined();
       mockFs.writeFile.mockClear();
       await save([{ id: GUILD, ownerId: OWNER }, second]);
       expect(writtenJsonConfig().session).toEqual({ dmScope: "per-channel-peer" });
+      expect(writtenJsonConfig().tools).toEqual({ sessions: { visibility: "tree" } });
       mockFs.writeFile.mockClear();
       mockFs.readFile.mockResolvedValue(JSON.stringify({ channels, session: { dmScope: "main" } }));
       await save([{ id: GUILD, ownerId: OWNER }, second]);
       expect(writtenJsonConfig().session).toEqual({ dmScope: "main" });
+      expect(writtenJsonConfig().tools).toEqual({ sessions: { visibility: "tree" } });
+      mockFs.writeFile.mockClear();
+      mockFs.readFile.mockResolvedValue(JSON.stringify({ channels, tools: { sessions: { visibility: "self" } } }));
+      await save([{ id: GUILD, ownerId: OWNER }, second]);
+      expect(writtenJsonConfig().tools).toEqual({ sessions: { visibility: "self" } });
     });
 
     it("setDiscordAccess refuses to create a channel with no token behind it", async () => {
