@@ -18,6 +18,13 @@
  * the box's own re-send of the failed message. Never another one that day. A
  * question whose turn never said how it ended counts as asked.
  *
+ * WHAT THEY WERE ASKED STAYS WHAT IT WAS. The row keeps the page and the
+ * candidate, and every later word about it (the question again, how an answer
+ * goes back) is about that candidate while a page of this person's says it
+ * (question-owner.ts `sideAsked`). Once none does — its page was deleted or got
+ * another owner, or a side was removed or reworded — the chat is told to settle
+ * nothing with an answer to it, and the item goes to whoever it is for now.
+ *
  * WHO. Only a chat whose person is certain: the owner's own conversation and
  * tabs, and a ClawBox user's own ({@link personOfChat}). On an organisation
  * box only the owner: staff have no wiki. A channel, a group, a cron or coding
@@ -49,7 +56,7 @@ import { PREFERENCE_KEY_PREFIX } from "@/lib/preference-schema";
 import { languageFor } from "@/lib/user-language";
 import { DAILY_WORDING, DEFAULT_DAILY_LANGUAGE, fill, isDailyLanguage, MAX_DAILY_OPTIONS, pageOwner, quote, sameOwner, type DailyLanguage } from "./daily";
 import { vaultDir } from "./paths";
-import { LookOver, openPageLook, questionSide, type PageFacts, type PageLook } from "./question-owner";
+import { LookOver, openPageLook, questionSide, sideAsked, type PageFacts, type PageLook, type QuestionSide } from "./question-owner";
 import { getReviewItem, itemsForPeople, type ReviewItem } from "./review-store";
 import { readSettings, type PrimeRadiantSettings } from "./settings";
 import { stateDbExists, withStateDb } from "./state-db";
@@ -161,9 +168,11 @@ interface Asked {
   item: ReviewItem;
   page: string;
   title: string;
-  /** The candidate it quotes, which `page` holds; null: it is about the page. */
+  /** The candidate it quotes, which `page` says; null: it is about the page. */
   candidate: number | null;
   question: string;
+  /** The answers to choose from: the candidates some page still says. */
+  answers: Array<{ number: number; text: string }>;
 }
 
 const flat = (s: string) => quote(s.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim());
@@ -190,9 +199,17 @@ function personNamed(owner: string | null, { people, ownerName }: Pick<AskContex
 /** Whose page it is, by {@link personNamed}. */
 const whoseIn = (ctx: AskContext) => (page: Pick<PageFacts, "domain" | "owner">) => personNamed(pageOwner(page, ctx.settings.domains), ctx);
 
-/** The question `item` is for this person; null when it is somebody else's, or nobody's on this box. */
-async function questionFor(item: ReviewItem, person: ChatPerson, ctx: AskContext): Promise<Asked | null> {
+/** What `row` asked, as it is now; null when no page of that person's says it any more. */
+async function stillAsked(row: QuestionRow, item: ReviewItem, ctx: AskContext): Promise<QuestionSide | null> {
+  if (row.page !== null) return sideAsked(item, { person: row.person, page: row.page, candidate: row.candidate }, ctx.look, whoseIn(ctx));
+  // A row from before these were kept: which side it was about nobody knows, only which page an item without one is about.
   const side = await questionSide(item, ctx.look, whoseIn(ctx));
+  return side?.person === row.person && side.candidate === null ? side : null;
+}
+
+/** The question `item` is for this person, `asked` before or not yet; null when it is somebody else's, or nobody's on this box. */
+async function questionFor(item: ReviewItem, person: ChatPerson, ctx: AskContext, asked?: QuestionRow): Promise<Asked | null> {
+  const side = asked ? await stillAsked(asked, item, ctx) : await questionSide(item, ctx.look, whoseIn(ctx));
   if (side?.person !== person.username) return null;
   const file = await readPage(side.page, ctx.vault).catch(() => null);
   if (!file?.parsed.ok) return null;
@@ -202,7 +219,8 @@ async function questionFor(item: ReviewItem, person: ChatPerson, ctx: AskContext
   const words = DAILY_WORDING[set ?? ctx.own];
   const title = flat(fm.title);
   const question = side.candidate === null ? fill(words.keep, { title }) : fill(words.claim, { text: flat(item.candidates[side.candidate].text), title });
-  return { item, page: side.page, title, candidate: side.candidate, question };
+  const said = side.candidate === null ? [] : side.said.slice(0, MAX_DAILY_OPTIONS);
+  return { item, page: side.page, title, candidate: side.candidate, question, answers: said.map((i) => ({ number: i + 1, text: flat(item.candidates[i].text) })) };
 }
 
 /** How the answer goes back: the existing tools, on the person's own word. */
@@ -221,8 +239,7 @@ function howToAnswer({ item, candidate, page }: Pick<Asked, "item" | "candidate"
 
 /** `again`: a turn of this conversation had it before, and is not known to have asked it. */
 function askText(asked: Asked, again = false): string {
-  const { item, page, title, question } = asked;
-  const answers = item.claimId ? item.candidates.slice(0, MAX_DAILY_OPTIONS).map((c, i) => ({ number: i + 1, text: flat(c.text) })) : [];
+  const { item, page, title, question, answers } = asked;
   return [
     "## One question for the person in this conversation (from ClawBox, not from them)",
     "",
@@ -237,18 +254,24 @@ function askText(asked: Asked, again = false): string {
   ].join("\n");
 }
 
-async function followUpText(row: QuestionRow, item: ReviewItem, ctx: AskContext): Promise<string> {
-  // The page it was asked about, as long as there is one; else the one that has the fact now.
-  const stands = row.page !== null && (await ctx.look.facts(row.page)) !== null;
-  const now = stands ? null : await questionSide(item, ctx.look, whoseIn(ctx));
-  const about = now ?? { page: row.page ?? "", candidate: row.candidate };
+/** For a later turn of the chat a question was given in: how an answer to `side`, which is what it asked, goes back. */
+function followUpText(row: QuestionRow, item: ReviewItem, side: QuestionSide): string {
   return [
     "## The question you asked earlier in this conversation (from ClawBox, not from the person)",
     "",
     row.state === "asked"
       ? `You asked this person one yes/no question about the box's knowledge wiki (review item ${item.id}) and it is still open. Do not ask it again. Only if they answer it now:`
       : `An earlier turn was given one yes/no question about the box's knowledge wiki for this person (review item ${item.id}), and it is still open. If you asked it: Do not ask it again. If you did not, leave it. Only if they answer it now:`,
-    ...howToAnswer({ item, ...about }),
+    ...howToAnswer({ item, candidate: side.candidate, page: side.page }),
+  ].join("\n");
+}
+
+/** The same, once what it asked does not stand as it was asked: an answer to it would settle something else. */
+function withdrawnText(item: ReviewItem): string {
+  return [
+    "## The question from earlier in this conversation no longer stands (from ClawBox, not from the person)",
+    "",
+    `An earlier turn was given one yes/no question about the box's knowledge wiki for this person (review item ${item.id}). The wiki has changed since: the question does not fit it any more, or is no longer this person's to answer. Do not ask it again. If they answer it now, settle and change nothing with that answer, leave the item as it is, and tell them the page has changed since.`,
   ].join("\n");
 }
 
@@ -262,7 +285,7 @@ function languageOfPerson(person: ChatPerson, store: Record<string, unknown>): D
  * the turn's own id: built again (a retry), the same turn gets the same
  * question. `followUp`: also say, on the later turns of that chat, which
  * question is still open — for a harness whose context is not kept with the
- * conversation. `signal`: the asker's; once it stopped waiting, nobody's day is
+ * conversation; that one no longer stands is said on both. `signal`: the asker's; once it stopped waiting, nobody's day is
  * taken. Never throws: a fault costs the turn its question, never the turn.
  */
 export async function personQuestion(
@@ -299,13 +322,15 @@ export async function personQuestion(
     };
     const again = async (row: QuestionRow) => {
       const item = openStill(row);
-      return item && questionFor(item, person, ctx);
+      return item && questionFor(item, person, ctx, row);
     };
     const later = async (except?: string) => {
-      if (!input.followUp) return null;
       for (const row of rows) {
         const item = row.chat === chat && row.state !== "lost" && row.item_id !== except ? openStill(row) : null;
-        if (item) return followUpText(row, item, ctx);
+        if (!item) continue;
+        const side = await stillAsked(row, item, ctx);
+        if (!side) return withdrawnText(item);
+        return input.followUp ? followUpText(row, item, side) : null;
       }
       return null;
     };

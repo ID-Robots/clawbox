@@ -66,7 +66,7 @@ vi.mock("child_process", async (importOriginal) => {
 import { POST } from "@/app/setup-api/hermes/chat/route";
 import { createSessionCookie } from "@/lib/auth";
 import { DESKTOP_OWN_TURN } from "@/lib/chat-scope";
-import { MORNING, setOutbound, twoOpenQuestions, TWO_DAYS_LATER } from "../helpers/prime-radiant-person-story";
+import { deletePage, fileYes, MORNING, setOutbound, twoOpenQuestions, TWO_DAYS_LATER } from "../helpers/prime-radiant-person-story";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
@@ -140,6 +140,25 @@ describe("what the assistant could not settle, on Hermes", () => {
     setOutbound(true);
     expect(await turn()).toBeUndefined();
     expect(await turn({ who: "bob" })).toContain("Stimmt das noch? „The lamp needs two keys.“ (The lamp)");
+  });
+
+  it("is never turned into the other side's once its page is gone: the later turn settles nothing, and that side's owner is asked", async () => {
+    const { lamp } = await twoOpenQuestions("maria", "Bob");
+    setOutbound(true);
+    expect(await turn()).toContain(`"${lamp}", action pick, candidate 1, confirm true`);
+    expect(await turn()).toBeUndefined();
+    deletePage("lamp");
+    // The first note is in the conversation still: it is told to be void.
+    const later = await turn();
+    expect(later).toContain(`(review item ${lamp}). The wiki has changed since`);
+    expect(later).not.toMatch(/action pick|own_answer|confirm true/);
+    expect(await turn({ chat: "desktop-m1abc" })).toBeUndefined();
+    const bobs = await turn({ who: "bob" });
+    expect(bobs).toContain("Stimmt das noch? „The lamp needs three keys.“ (Notes on the lamp)");
+    expect(bobs).toContain(`"${lamp}", action pick, candidate 2, confirm true`);
+    expect((await fileYes(lamp, 2)).item).toMatchObject({ status: "resolved", resolution: { by: "owner", via: "assistant" } });
+    expect(await turn()).toBeUndefined();
+    expect(await turn({ who: "bob" })).toBeUndefined();
   });
 
   it("is not lost with a turn whose model failed: their next one asks the same, in any chat", async () => {

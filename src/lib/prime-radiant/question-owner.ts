@@ -3,15 +3,28 @@
  * is about (person-question.ts asks it).
  *
  * THE RULE ({@link questionSide}). An item about a disputed fact is asked about
- * one of its candidates, by the page that holds that candidate's fact: the side
- * a person verified first, then the disputed claim's own, then the others; the
- * first whose page stands and has an owner who is a person here. So the fact
- * quoted, the page named and the person asked always belong together. An item
- * about no fact is about the first such page.
+ * one of its candidates, by a page that stands and SAYS that candidate's fact,
+ * in the words the item quotes: the side a person verified first, then the
+ * disputed claim's own, then the others; the first with an owner who is a
+ * person here. So the fact quoted, the page named and the person asked always
+ * belong together, and a fact that was removed from its page is never quoted.
+ *
+ * ABOUT THE PAGE. The question is about a page of the item as it is now, and a
+ * yes only closes the item, when a yes could not be filed as one of its facts:
+ * - a page has one of its facts in other words by now. The dispute is not the
+ *   one the item quotes, and an answer would write over words nobody was asked
+ *   about. An item that has a fact only in part (an address taken out before a
+ *   model saw it, a text cut at its most) reads as this too;
+ * - the fact is longer than an answer may be;
+ * - the item is about no fact, or no page has any of its facts any more.
+ *
+ * ONCE ASKED ({@link sideAsked}). A person's yes is about what they were asked,
+ * so a question that was given stays about its own side: it is that side's on a
+ * page of that person's, or nothing. Never the other side.
  *
  * THE LOOK ({@link openPageLook}). A box can have a thousand open items, almost
  * all of them somebody else's, and the chat turn that looks for its person's
- * one waits. So what the rule needs of a page (its owner, its facts' ids) is
+ * one waits. So what the rule needs of a page (its owner, its facts) is
  * kept in the state database (`page_facts`) with the stamp of the file it was
  * read from: a page is read again only when its file changed, which is also how
  * a page that changed owner is found at once. A look has a time limit
@@ -21,22 +34,27 @@
  * SERVER ONLY.
  */
 
+import crypto from "crypto";
 import fs from "fs";
+import { claimTextKey } from "./claims";
 import type { PageFrontmatter } from "./schema";
 import { isKnowledgePage, pageAbsPath, safePagePath } from "./paths";
-import type { ReviewCandidate, ReviewItem } from "./review-store";
+import { candidateText, type ReviewItem } from "./review-store";
 import { ownerVerified } from "./schema";
 import { readClaimPages, runInTransaction, withStateDb } from "./state-db";
 import { readPage, type VaultPage } from "./vault";
+import { cleanVerifiedText } from "./verify";
 
 /** What the rule needs to know of a page. */
 export interface PageFacts extends Pick<PageFrontmatter, "domain" | "owner"> {
   /** It can be read and is not deprecated: a question may be about it. */
   live: boolean;
-  /** The ids of the facts on it, and of those a person verified. */
-  claims: string[];
-  verified: string[];
+  /** The facts on it: each one's id, the {@link printOf} its words, and whether a person verified it. */
+  claims: Array<{ id: string; said: string; verified: boolean }>;
 }
+
+/** A fact's words, short enough to keep for every page: the same for a claim's text and for a candidate raised from it. */
+const printOf = (text: string) => crypto.createHash("sha256").update(claimTextKey(candidateText(text))).digest("hex").slice(0, 16);
 
 /** The look's time is over: what it read is kept, the next one goes on from there. */
 export class LookOver extends Error {}
@@ -60,18 +78,17 @@ export interface PageLook {
 /** The file a page's facts were read from: any change to it changes this. Null when there is none. The number in front is the form of the facts kept. */
 function stampOf(vault: string, rel: string): string | null {
   const st = fs.lstatSync(pageAbsPath(vault, rel), { throwIfNoEntry: false });
-  return st?.isFile() ? `1:${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}` : null;
+  return st?.isFile() ? `2:${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}` : null;
 }
 
 function factsOf({ parsed }: VaultPage): PageFacts {
-  if (!parsed.ok) return { domain: "", owner: "", live: false, claims: [], verified: [] };
+  if (!parsed.ok) return { domain: "", owner: "", live: false, claims: [] };
   const fm = parsed.frontmatter;
   return {
     domain: fm.domain,
     owner: fm.owner,
     live: fm.status !== "deprecated",
-    claims: fm.claims.map((c) => c.id),
-    verified: fm.claims.filter((c) => ownerVerified(c, fm)).map((c) => c.id),
+    claims: fm.claims.map((c) => ({ id: c.id, said: printOf(c.text), verified: ownerVerified(c, fm) })),
   };
 }
 
@@ -143,50 +160,83 @@ export interface QuestionSide {
   /** The person of the box who answers for `page`. */
   person: string;
   page: string;
-  /** The candidate quoted, which `page` holds; null when the question is about the page itself. */
+  /** The candidate quoted, which `page` says; null when the question is about the page itself. */
   candidate: number | null;
+  /** Every candidate some page still says, when one is quoted: no other is told as what the wiki says. */
+  said: number[];
+}
+
+/** The username a page's owner is, when they are one. */
+type Whose = (page: PageFacts) => string | undefined;
+
+interface StandingPage {
+  page: string;
+  facts: PageFacts;
+}
+
+/** What the pages of an item say now. */
+interface ItemNow {
+  /** The pages of it that stand: those it names, and where its facts were last recorded (a rename, a merge). */
+  standing: StandingPage[];
+  /** Those of them that have one of its facts, in whatever words. */
+  having: StandingPage[];
+  /** The candidates a yes can be filed for: a page says them word for word. Each with those pages, the one it names first. None once a page has a fact of the item in other words. */
+  sides: Array<{ candidate: number; on: StandingPage[]; verified: boolean }>;
+}
+
+async function itemNow(item: ReviewItem, look: PageLook): Promise<ItemNow> {
+  const ids = new Set([item.claimId, ...item.candidates.map((c) => c.claimId)].filter((id): id is string => !!id));
+  const named = [...item.pages, ...item.candidates.map((c) => c.page), ...[...ids].map((id) => look.lastOn(id))];
+  const standing: StandingPage[] = [];
+  for (const page of new Set(named)) {
+    const facts = page ? await look.facts(page) : null;
+    if (page && facts?.live) standing.push({ page, facts });
+  }
+  const having = standing.filter(({ facts }) => facts.claims.some((f) => ids.has(f.id)));
+  const prints = item.candidates.map((c) => printOf(c.text));
+  const reworded = having.some(({ facts }) => facts.claims.some((f) => ids.has(f.id) && !prints.includes(f.said)));
+  // An answer is filed under the item's claim: with none, the question is about the page.
+  if (!item.claimId || reworded) return { standing, having, sides: [] };
+  const sides = item.candidates.flatMap((c, candidate) => {
+    if (!cleanVerifiedText(c.text)) return [];
+    const id = c.claimId ?? (c.page ? null : item.claimId);
+    const saying = standing.map((p) => ({ ...p, claim: p.facts.claims.find((f) => f.said === prints[candidate] && (id === null || f.id === id)) })).filter((p) => p.claim);
+    const on = [...saying.filter((p) => p.page === c.page), ...saying.filter((p) => p.page !== c.page)];
+    return on.length > 0 ? [{ candidate, on, verified: on.some((p) => p.claim?.verified) }] : [];
+  });
+  return { standing, having, sides };
+}
+
+/** Whose question `item` is and about what; null when no page of it is a person's here. */
+export async function questionSide(item: ReviewItem, look: PageLook, whose: Whose): Promise<QuestionSide | null> {
+  const { standing, having, sides } = await itemNow(item, look);
+  const rank = (s: ItemNow["sides"][number]) => (s.verified ? 0 : item.candidates[s.candidate].claimId === item.claimId ? 1 : 2);
+  for (const { candidate, on } of [...sides].sort((a, b) => rank(a) - rank(b) || a.candidate - b.candidate)) {
+    for (const { page, facts } of on) {
+      const person = whose(facts);
+      if (person) return { person, page, candidate, said: sides.map((s) => s.candidate) };
+    }
+  }
+  for (const { page, facts } of having.length > 0 || sides.length > 0 ? having : standing) {
+    const person = whose(facts);
+    if (person) return { person, page, candidate: null, said: [] };
+  }
+  return null;
 }
 
 /**
- * The pages a candidate's fact is on: the one it names while that page has the
- * fact, else the one that has it now (its page was renamed or merged). When
- * none has it any more (`gone`), the page it was raised about.
+ * The side `asked` was about, as it is now: the same candidate, on a page of
+ * that person's that says it (the one it was asked about, or the one the fact
+ * moved to), or the same page, still theirs. Null when that is no more.
  */
-async function pagesHolding(item: ReviewItem, c: ReviewCandidate, look: PageLook): Promise<{ pages: string[]; gone: boolean }> {
-  const id = c.claimId ?? (c.page ? null : item.claimId);
-  const named = c.page ? [c.page] : item.pages;
-  if (!id) return { pages: named, gone: false };
-  const last = look.lastOn(id);
-  const known = [...new Set([...named, ...(last ? [last] : []), ...item.pages])];
-  for (const page of known) if ((await look.facts(page))?.claims.includes(id)) return { pages: [page], gone: false };
-  return { pages: named.length > 0 ? named : known, gone: true };
-}
-
-/** The candidates in the order one is asked about: a person's verified side, the disputed claim's own, the others, then one no page says any more. */
-async function sidesInOrder(item: ReviewItem, look: PageLook): Promise<Array<{ candidate: number; pages: string[] }>> {
-  const sides = [];
-  for (const [candidate, c] of item.candidates.entries()) {
-    const { pages, gone } = await pagesHolding(item, c, look);
-    const verified = !gone && !!c.claimId && !!(await look.facts(pages[0]))?.verified.includes(c.claimId);
-    sides.push({ candidate, pages, rank: gone ? 3 : verified ? 0 : c.claimId === item.claimId ? 1 : 2 });
+export async function sideAsked(item: ReviewItem, asked: Pick<QuestionSide, "person" | "page" | "candidate">, look: PageLook, whose: Whose): Promise<QuestionSide | null> {
+  const { person, candidate } = asked;
+  if (candidate === null) {
+    const facts = await look.facts(asked.page);
+    return facts?.live && whose(facts) === person ? { person, page: asked.page, candidate, said: [] } : null;
   }
-  return sides.sort((a, b) => a.rank - b.rank || a.candidate - b.candidate);
-}
-
-/** Whose question `item` is and about what; null when no page of it is a person's here. `whose`: the username a page's owner is, when they are one. */
-export async function questionSide(item: ReviewItem, look: PageLook, whose: (page: PageFacts) => string | undefined): Promise<QuestionSide | null> {
-  const last = item.claimId ? look.lastOn(item.claimId) : undefined;
-  const sides: Array<{ candidate: number | null; pages: string[] }> =
-    // An answer is filed under the item's claim: with none, the question is about the page.
-    item.claimId && item.candidates.length > 0
-      ? await sidesInOrder(item, look)
-      : [{ candidate: null, pages: [...item.pages, ...item.candidates.flatMap((c) => (c.page ? [c.page] : [])), ...(last ? [last] : [])] }];
-  for (const { candidate, pages } of sides) {
-    for (const page of pages) {
-      const facts = await look.facts(page);
-      const person = facts?.live ? whose(facts) : undefined;
-      if (person) return { person, page, candidate };
-    }
-  }
-  return null;
+  const { sides } = await itemNow(item, look);
+  const theirs = sides.find((s) => s.candidate === candidate)?.on.filter(({ facts }) => whose(facts) === person) ?? [];
+  const page = (theirs.find((p) => p.page === asked.page) ?? theirs[0])?.page;
+  return page ? { person, page, candidate, said: sides.map((s) => s.candidate) } : null;
 }

@@ -6,6 +6,8 @@
  * disputed facts to the assistant, which is a stub: it answers one `cannot`,
  * the way its tool does, and leaves the other. Everything is made up.
  */
+import fs from "fs";
+import path from "path";
 import { expect } from "vitest";
 import { sendAssistantBatch } from "@/lib/prime-radiant/assistant-batch";
 import { vaultDir } from "@/lib/prime-radiant/paths";
@@ -22,8 +24,14 @@ export const TWO_DAYS_LATER = new Date(2026, 4, 20, 9, 0);
 
 export const setOutbound = (outbound: boolean) => writeSettings({ verification: { outbound } });
 
-/** The ids of the two items: `lamp` was answered `cannot`, `stove` was left. Both pages are `owner`'s. */
-export async function twoOpenQuestions(owner: string): Promise<{ lamp: string; stove: string }> {
+/** The page a question was asked about goes, by hand. */
+export const deletePage = (slug: string) => fs.rmSync(path.join(vaultDir(), `concepts/${slug}.md`));
+
+/** The answer of the person's the assistant files: yes to `candidate`, counted as the question counts them. */
+export const fileYes = (id: string, candidate: number) => resolveReviewItem(id, { action: "pick", candidate: candidate - 1 }, { by: "owner", via: "assistant" });
+
+/** The ids of the two items: `lamp` was answered `cannot`, `stove` was left. The disputed facts' pages are `owner`'s, the other sides' `other`'s. */
+export async function twoOpenQuestions(owner: string, other = "unassigned"): Promise<{ lamp: string; stove: string }> {
   await ensureVault();
   const raised: string[] = [];
   for (const [i, slug] of ["lamp", "stove"].entries()) {
@@ -31,7 +39,7 @@ export async function twoOpenQuestions(owner: string): Promise<{ lamp: string; s
     const b = claim(`acme-sales/${slug}/b`, `The ${slug} needs three keys.`);
     await vaultOperation("seed: pages", async (tx) => {
       await tx.write(`concepts/${slug}.md`, pageText({ title: `The ${slug}`, owner, claims: [a] }));
-      await tx.write(`concepts/${slug}-notes.md`, pageText({ title: `Notes on the ${slug}`, owner: "unassigned", claims: [b] }));
+      await tx.write(`concepts/${slug}-notes.md`, pageText({ title: `Notes on the ${slug}`, owner: other, claims: [b] }));
     });
     const pages = [`concepts/${slug}.md`, `concepts/${slug}-notes.md`];
     const candidates = [a, b].map((c, k) => ({ text: c.text, page: pages[k], claimId: c.id, evidence: [] }));
