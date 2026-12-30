@@ -28,7 +28,7 @@
 <h2 align="center">⭐ Like ClawBox? Give it a star</h2>
 
 <p align="center">
-  <a href="https://github.com/ID-Robots/clawbox"><img alt="Star ClawBox on GitHub" src="https://img.shields.io/github/stars/ID-Robots/clawbox?style=for-the-badge&logo=github&label=Star%20ClawBox%20on%20GitHub&labelColor=24292f&color=F26B21" height="44" /></a>
+  <a href="https://github.com/ID-Robots/clawbox"><img alt="Star ClawBox on GitHub" src="https://img.shields.io/github/stars/ID-Robots/clawbox?style=for-the-badge&logo=github&label=Star%20ClawBox%20on%20GitHub&labelColor=24292f&color=F26B21" width="380" /></a>
 </p>
 
 <p align="center">
@@ -295,25 +295,25 @@ Pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) has the setup, the
 
 ## ❓ FAQ
 
-**Is ClawBox the same as OpenClaw?**
+**Is ClawBox the same as OpenClaw?**<br/>
 No. [OpenClaw](https://github.com/openclaw/openclaw) is an open-source AI agent. ClawBox is the box and the system around it, with a desktop, setup, apps, backups and updates. ClawBox is made by ID Robots Ltd. It is not affiliated with, endorsed by or an official partner of the OpenClaw project.
 
-**Do I have to pay every month?**
+**Do I have to pay every month?**<br/>
 No plan is required. You can use the free ClawBox AI allowance, your own key or AI account, or local models. Pro and Max add usage and features.
 
-**Does it work without internet?**
+**Does it work without internet?**<br/>
 Yes, with a local model. Updates, messaging, web browsing and cloud AI need a connection.
 
-**Which AI answers by default?**
+**Which AI answers by default?**<br/>
 On ClawBox AI it is DeepSeek V4 Flash, on the Free, Pro and Max plan alike. You can change it in the chat, under the message box.
 
-**How do I reach my box when I am away?**
+**How do I reach my box when I am away?**<br/>
 Turn on Remote Access in **Settings → From anywhere**. The box gets an address on `clawbox.tech` that stays the same. You do not need a Cloudflare account.
 
-**Can I use it in my company?**
+**Can I use it in my company?**<br/>
 The [license](LICENSE) covers personal, non-commercial use. For commercial use of this software, write to yanko@idrobots.com.
 
-**How do I know my ClawBox is genuine?**
+**How do I know my ClawBox is genuine?**<br/>
 It comes from **[clawbox.com](https://clawbox.com)**, the only place that sells it. We ship to 108 countries with DHL Express. Products sold elsewhere under a similar name are not ours, and we cannot support them.
 
 ---
@@ -324,9 +324,7 @@ It comes from **[clawbox.com](https://clawbox.com)**, the only place that sells 
 
 ### Third-party software under its own licence
 
-| Component | Licence | How ClawBox uses it |
-|---|---|---|
-| [Sculta](https://github.com/wrong-nebula/sculta) (npm `sculta-3d`), 3D modelling for the assistant | GPL-3.0-or-later | Installed as its own npm package at a pinned version and run as a separate MCP server process; none of its source is copied into or linked with ClawBox. |
+**[Sculta](https://github.com/wrong-nebula/sculta)** (npm `sculta-3d`), 3D modelling for the assistant: **GPL-3.0-or-later**. Installed as its own npm package at a pinned version and run as a separate MCP server process; none of its source is copied into or linked with ClawBox.
 
 ---
 
@@ -337,7 +335,12 @@ It comes from **[clawbox.com](https://clawbox.com)**, the only place that sells 
 </p>
 
 <p align="center">
-  <a href="https://star-history.com/#ID-Robots/clawbox&Date"><img src="https://api.star-history.com/svg?repos=ID-Robots/clawbox&type=Date" alt="Star history of ID-Robots/clawbox" width="560" /></a>
+  <a href="https://star-history.com/#ID-Robots/clawbox&Date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=ID-Robots/clawbox&type=Date&theme=dark">
+      <img src="https://api.star-history.com/svg?repos=ID-Robots/clawbox&type=Date" alt="Star history of ID-Robots/clawbox" width="560" />
+    </picture>
+  </a>
 </p>
 
 <p align="center">
