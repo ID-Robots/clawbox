@@ -49,6 +49,8 @@ import { isConfigMutationConflict } from "@/lib/config-conflict";
 import { withOpenclawMaintenanceRetry } from "@/lib/openclaw-maintenance";
 import { doctorFixBudgetMs, openclawDatabaseBytes } from "@/lib/openclaw-migration-status";
 import { ConfigChangedWhileHeldError, cliWritesConfig, holdWhileGatewayStarts } from "@/lib/gateway-start-guard";
+import { processStore } from "@/lib/process-store";
+import { createSerialLock } from "@/lib/serial-lock";
 
 const exec = promisify(execFile);
 
@@ -3798,6 +3800,10 @@ function withDiscordAccess(
  * may create one without a token behind it.
  */
 export async function setDiscordAccess(access: DiscordOpenclawAccess): Promise<boolean> {
+  return withContactLock(() => writeDiscordAccess(access));
+}
+
+async function writeDiscordAccess(access: DiscordOpenclawAccess): Promise<boolean> {
   const config = await readConfigForWrite();
   const channels = ensurePlainObject(asBag(config), "channels");
   const existing = channels[DISCORD_CHANNEL_ID];
@@ -3877,6 +3883,10 @@ export async function setDiscordToken(
   botToken: string,
   access: DiscordOpenclawAccess = {},
 ): Promise<void> {
+  return withContactLock(() => writeDiscordToken(botToken, access));
+}
+
+async function writeDiscordToken(botToken: string, access: DiscordOpenclawAccess): Promise<void> {
   const config = await readConfigForWrite();
   const channels = ensurePlainObject(asBag(config), "channels");
   const {
@@ -3923,6 +3933,13 @@ export async function setDiscordToken(
 const CONTACT_DM_SCOPE = "per-channel-peer";
 
 /**
+ * Whatever lets a contact in, one at a time, from the count to the approval: two
+ * at once would each count only the contacts from before both. One lock for the
+ * process, as the Telegram and the Discord route each have a copy of this module.
+ */
+const withContactLock = processStore("openclaw-contacts.lock", createSerialLock);
+
+/**
  * Whether more than one contact can write to the assistant in private while
  * `session.dmScope` is unset. Counted: senders approved by pairing, on every
  * channel and account, the ids in a channel's or an account's `allowFrom`, and
@@ -3963,6 +3980,24 @@ async function needsContactConversations(
 async function giveContactsConversations(config: OpenClawConfig): Promise<void> {
   if (await needsContactConversations(config)) {
     ensurePlainObject(asBag(config), "session").dmScope = CONTACT_DM_SCOPE;
+  }
+}
+
+/**
+ * An approval failed after {@link CONTACT_DM_SCOPE} was set for it: take the
+ * setting out again when the box still has one contact. Kept when that cannot be
+ * told, or when somebody changed it meanwhile.
+ */
+async function undoContactConversations(hadSession: boolean): Promise<void> {
+  try {
+    const config = await readConfigStrict();
+    if (config.session?.dmScope !== CONTACT_DM_SCOPE) return;
+    const session = { ...config.session };
+    delete session.dmScope;
+    if (await needsContactConversations({ ...config, session })) return;
+    await runOpenclawConfigUnset(hadSession || Object.keys(session).length > 0 ? "session.dmScope" : "session");
+  } catch (err) {
+    console.warn("[openclaw-config] session.dmScope stays set after an approval that failed:", err instanceof Error ? err.message : err);
   }
 }
 
@@ -4070,9 +4105,6 @@ export async function readTelegramPairingRequests(account?: string): Promise<Tel
   }
 }
 
-/** The approval under way, which the next one waits for. */
-let telegramApprovals: Promise<void> = Promise.resolve();
-
 /**
  * Approve a pending pairing code and notify the requester on Telegram
  * (`openclaw pairing approve telegram <CODE> --notify`). The `--notify` flag
@@ -4086,8 +4118,8 @@ let telegramApprovals: Promise<void> = Promise.resolve();
  *
  * A second contact gets a conversation of their own BEFORE they are approved
  * (see {@link needsContactConversations}); when that cannot be set, nobody is
- * approved and this throws {@link ContactConversationError}. One approval at a
- * time: two at once would each count only the contacts from before both.
+ * approved and this throws {@link ContactConversationError}. An approval that
+ * then fails takes the setting back.
  */
 export async function approveTelegramPairing(code: string): Promise<void> {
   const normalized = code.trim().toUpperCase();
@@ -4097,13 +4129,16 @@ export async function approveTelegramPairing(code: string): Promise<void> {
   // Loaded here: openclaw-core-generation imports this module.
   const { coreVersionAtLeast, installedOpenclawCoreVersion } = await import("@/lib/openclaw-core-generation");
   const owner = coreVersionAtLeast(await installedOpenclawCoreVersion(), 2026, 12, 11) === false ? [] : ["--owner"];
-  const approval = telegramApprovals.then(async () => {
+  await withContactLock(async () => {
     let requester: string | undefined;
     let needed: boolean;
+    let hadSession: boolean;
     try {
       requester = findPairingRequester(TELEGRAM_CHANNEL_ID, normalized)
         ?? (await readTelegramPairingRequests()).find((r) => r.code === normalized)?.id;
-      needed = await needsContactConversations(await readConfigStrict(), {
+      const config = await readConfigStrict();
+      hadSession = config.session !== undefined;
+      needed = await needsContactConversations(config, {
         channel: TELEGRAM_CHANNEL_ID,
         entry: requester || normalized,
       });
@@ -4113,10 +4148,16 @@ export async function approveTelegramPairing(code: string): Promise<void> {
     }
     // Nobody is behind this code, so nobody is approved and nothing changes.
     if (needed && !requester) throw new Error("No pending pairing request for that code");
-    await spawnOpenclaw(["pairing", "approve", "telegram", normalized, "--notify", ...owner]);
+    try {
+      await spawnOpenclaw(["pairing", "approve", "telegram", normalized, "--notify", ...owner]);
+    } catch (err) {
+      // One that ran out of time may still go through.
+      if (needed && !/timed? ?out/i.test(err instanceof Error ? err.message : String(err))) {
+        await undoContactConversations(hadSession);
+      }
+      throw err;
+    }
   });
-  telegramApprovals = approval.catch(() => {});
-  await approval;
 }
 
 /**

@@ -2882,7 +2882,7 @@ if isinstance(channels, dict):
 # it removed lets nobody in any more. A value already there is left alone, and it
 # is never set back.
 def _several_contacts():
-    import glob, sqlite3, urllib.parse
+    import glob, shutil, sqlite3, tempfile, urllib.parse
     _contacts = set()
     _many = False
     _entries = []
@@ -2904,13 +2904,25 @@ def _several_contacts():
     _db_path = os.path.join(_home, "state", "openclaw.sqlite")
     try:
         if os.path.exists(_db_path):
-            _db = sqlite3.connect("file:" + urllib.parse.quote(_db_path) + "?mode=ro", uri=True, timeout=2)
+            def _approved(_path):
+                _db = sqlite3.connect("file:" + urllib.parse.quote(_path) + "?mode=ro", uri=True, timeout=2)
+                try:
+                    # As connect_ro in openclaw-db-maintenance.py: skip a schema entry this SQLite cannot parse.
+                    _db.execute("PRAGMA writable_schema = ON")
+                    return _db.execute("SELECT channel_key, entry FROM channel_pairing_allow_entries").fetchall()
+                finally:
+                    _db.close()
             try:
-                # As connect_ro in openclaw-db-maintenance.py: skip a schema entry this SQLite cannot parse.
-                _db.execute("PRAGMA writable_schema = ON")
-                _entries += _db.execute("SELECT channel_key, entry FROM channel_pairing_allow_entries").fetchall()
-            finally:
-                _db.close()
+                _entries += _approved(_db_path)
+            except sqlite3.OperationalError:
+                # Something holds it locked: read a copy. The log first, so a
+                # page moved into the database meanwhile is in one of the two.
+                with tempfile.TemporaryDirectory(dir=_home) as _copy_dir:
+                    _copy = os.path.join(_copy_dir, "openclaw.sqlite")
+                    for _suffix in ("-wal", ""):
+                        if os.path.exists(_db_path + _suffix):
+                            shutil.copyfile(_db_path + _suffix, _copy + _suffix)
+                    _entries += _approved(_copy)
         else:
             # Not migrated to the database yet: one `<channel>-<account>-allowFrom.json` each.
             for _file in glob.glob(os.path.join(glob.escape(_home), "credentials", "*-allowFrom.json")):

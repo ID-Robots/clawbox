@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
-import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -323,6 +324,29 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh channel security", () => {
       mkdirSync(path.join(dir, "credentials"));
       writeFileSync(path.join(dir, "credentials", "telegram-default-allowFrom.json"), JSON.stringify({ allowFrom: ["111", "222"] }));
       expect(applyPolicy({}).session).toEqual({ dmScope: "per-channel-peer" });
+    });
+
+    it("reads the approvals while something else holds the state database locked", async () => {
+      approve(["telegram", "default", "111"]);
+      // Holds it exclusively, with the second approval still in the write-ahead log.
+      const holder = spawn("python3", ["-c", [
+        "import sqlite3, sys",
+        "db = sqlite3.connect(sys.argv[1], isolation_level=None)",
+        "db.execute('PRAGMA journal_mode = WAL')",
+        "db.execute('PRAGMA locking_mode = EXCLUSIVE')",
+        "db.execute(\"INSERT INTO channel_pairing_allow_entries VALUES ('telegram', 'default', '222', 1, 0)\")",
+        "print('held', flush=True)",
+        "sys.stdin.read()",
+      ].join("\n"), path.join(dir, "state", "openclaw.sqlite")]);
+      try {
+        await once(holder.stdout, "data");
+        expect(applyPolicy({}).session).toEqual({ dmScope: "per-channel-peer" });
+        expect(readdirSync(dir).sort()).toEqual(["config.json", "state"]);
+      } finally {
+        const gone = once(holder, "close");
+        holder.stdin.end();
+        await gone;
+      }
     });
 
     it("still starts when the state database cannot be read", () => {
