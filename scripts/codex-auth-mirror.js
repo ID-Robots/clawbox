@@ -651,6 +651,14 @@ function accessExpiry(accessToken) {
   }
 }
 
+/** A copy of the same account whose token expires later: a pass that read the stores after a renewal wrote it. */
+function holdsNewerToken(copy, accessToken) {
+  const held = copy && copy.tokens && copy.tokens.access_token;
+  const account = accountIdFromAccessToken(held);
+  if (!account || account !== accountIdFromAccessToken(accessToken)) return false;
+  return (accessExpiry(held) ?? -Infinity) > (accessExpiry(accessToken) ?? Infinity);
+}
+
 function tempBeside(file, suffix) {
   return `${file}.${process.pid}.${require("node:crypto").randomBytes(4).toString("hex")}.${suffix}`;
 }
@@ -741,7 +749,8 @@ function syncCodingCopy(credential, accessToken) {
     if (fence[1] && exists) removeSharedCopy();
     return;
   }
-  if (existing && existing.tokens && existing.tokens.access_token === accessToken) {
+  const current = existing && existing.tokens && existing.tokens.access_token === accessToken;
+  if (current || holdsNewerToken(existing, accessToken)) {
     enforceMode(codingAuthPath, 0o600);
     return;
   }
@@ -767,14 +776,17 @@ function syncCodingCopy(credential, accessToken) {
       { mode: 0o600, flag: "wx" },
     );
     // Asked again at the last moment: a sign-out in Providers, or the owner's
-    // own `codex login`, may have landed while this pass read the stores.
+    // own `codex login`, may have landed while this pass read the stores — or
+    // another pass with a newer token. No lock: what lands between this look and
+    // the rename is still replaced, and the next pass brings the newer token back.
     const intent = readJson(configPath);
     if (!intent || !shareIsOn(intent)) return;
     // Replacing our own copy is a rename, so a run re-reading it on a 401 sees
     // the old file or the new one, never half of one. Creating is a link,
     // which fails rather than overwrite an own login that landed meanwhile.
     if (exists) {
-      if (!isSharedCopy(readJson(codingAuthPath))) return;
+      const there = readJson(codingAuthPath);
+      if (!isSharedCopy(there) || holdsNewerToken(there, accessToken)) return;
       fs.renameSync(temp, codingAuthPath);
     } else {
       fs.linkSync(temp, codingAuthPath);
