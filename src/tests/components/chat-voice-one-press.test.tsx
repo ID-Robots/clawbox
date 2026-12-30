@@ -251,9 +251,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // The spies first: one laid over the test clock's setInterval would put that dead
+  // clock's own back over the real one, and no interval would run in the tests after it.
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  vi.restoreAllMocks();
   resetHarnessCache();
   _resetSessionUserForTest();
 });
