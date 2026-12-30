@@ -993,6 +993,26 @@ describe("arguments the handler checks itself", () => {
     expect(call()[1].body).toEqual({ action: "new", text: "11 EUR.", confirm: true });
   });
 
+  it("offers no undo of a verification, and still offers it of every other change", async () => {
+    const reply = { item: { id: REV, status: "resolved", claimId: CLAIM }, claimId: CLAIM, id: CLAIM, page: "concepts/pricing.md", commit: SHA, retired: [] };
+    const said = async (tool: string, args: Record<string, unknown>) => {
+      api.mockResolvedValue(reply);
+      const out = await harness().call(tool, args);
+      return out.isError ? out.error.message : out.text;
+    };
+    for (const [tool, args] of [
+      ["prime_radiant_claim_verify", { id: CLAIM, confirm: true }],
+      ["prime_radiant_review_resolve", { id: REV, action: "pick", candidate: 1, confirm: true }],
+      ["prime_radiant_review_resolve", { id: REV, action: "own_answer", text: "11 EUR.", confirm: true }],
+      ["prime_radiant_review_answer", { id: REV, action: "pick", candidate: 1, reason: "x", source: "x" }],
+    ] as const) {
+      const text = await said(tool, args);
+      expect(text).toMatch(/Commit 0123456789ab — in the page's History\. A verification is never undone: to change the fact, verify the right answer\./);
+      expect(text).not.toMatch(/prime_radiant_undo|take it back/);
+    }
+    expect(await said("prime_radiant_claim_delete", { id: CLAIM, page: "concepts/pricing.md", confirm: true })).toMatch(/History; prime_radiant_undo can take it back\./);
+  });
+
   it("wants the candidate, the text and the source of an answer of its own, and never sends a confirm", async () => {
     const own = { id: REV, reason: "The catalogue is newer." };
     for (const args of [{ ...own, action: "pick", source: "x" }, { ...own, action: "own_answer", source: "x" }, { ...own, action: "pick", candidate: 1 }, { ...own, action: "dismiss" }]) {

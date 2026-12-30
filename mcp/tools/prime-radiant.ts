@@ -283,10 +283,10 @@ function findingsOut(list: unknown, max = 20): unknown[] {
   });
 }
 
-/** The line every change answers with: what happened, and that it can be undone. */
-function committed(commit: unknown, what: string): string {
+/** The line every change answers with: what happened, and that it can be undone — a verification (a `verify:` commit) never can. */
+function committed(commit: unknown, what: string, verification = false): string {
   return commit
-    ? `${what} Commit ${short(commit)} — in the page's History; prime_radiant_undo can take it back.`
+    ? `${what} Commit ${short(commit)} — in the page's History${verification ? ". A verification is never undone: to change the fact, verify the right answer." : "; prime_radiant_undo can take it back."}`
     : `${what} Nothing changed, so nothing was committed.`;
 }
 
@@ -1117,7 +1117,7 @@ function registerEditTools(reg: Registrar): void {
       const r = await pr<{ claimId: string; page: string; commit?: string | null; retired?: string[] }>("POST", "/claims/verify", {
         body: { id: a.id, ...(a.text ? { text: a.text } : {}), ...(a.page ? { page: a.page } : {}), confirm: true },
       });
-      return text(committed(r.commit, `Verified ${r.claimId} on ${r.page}, stamped as verified by the owner (via the assistant).`));
+      return text(committed(r.commit, `Verified ${r.claimId} on ${r.page}, stamped as verified by the owner (via the assistant).`, true));
     },
   );
 }
@@ -1153,7 +1153,7 @@ function registerReviewTools(reg: Registrar): void {
       const r = await pr<{ item?: { id?: string; status?: string; claimId?: string | null }; commit?: string | null; retired?: string[] }>("POST", `/review/${a.id}/resolve`, { body: { ...body, confirm: true } });
       if (a.action === "later" || a.action === "dismiss") return text(`Review item ${a.id} is now ${r.item?.status ?? a.action}.`);
       const retired = r.retired?.length ? ` Retired the other answers' ids: ${r.retired.join(", ")}.` : "";
-      return text(committed(r.commit, `Settled ${a.id}: verified under ${r.item?.claimId ?? "its claim"} by the owner (via the assistant).${retired}`));
+      return text(committed(r.commit, `Settled ${a.id}: verified under ${r.item?.claimId ?? "its claim"} by the owner (via the assistant).${retired}`, true));
     },
   );
 
@@ -1185,7 +1185,7 @@ function registerReviewTools(reg: Registrar): void {
       });
       if (a.action === "cannot") return text(`Noted. ${a.id} stays open, and a person is asked.`);
       if (a.action === "dismiss") return text(`Review item ${a.id} is now resolved, on your word.`);
-      return text(committed(r.commit, `Settled ${a.id}: under ${r.item?.claimId ?? "its claim"}, stamped as your own answer, not a person's.`));
+      return text(committed(r.commit, `Settled ${a.id}: under ${r.item?.claimId ?? "its claim"}, stamped as your own answer, not a person's.`, true));
     },
   );
 

@@ -1573,8 +1573,9 @@ which wins nothing). For a review item that own answer is a tool of its own,
 (`put_to_you` in `prime_radiant_review_list`, whose `ids` reads just those), with
 a reason and the source that proves it, or `cannot` with a reason, which leaves
 the item for a person for good. The route enforces it (409 `not_sent`, 409
-`person_verified` for an item with a side a person verified, 400 without a
-reason or a source). Undo is the owner's: the bearer may revert only a commit
+`person_verified` for an item with a side a person verified, 409 `reworded` for a
+pick when one of the item's answers reads otherwise on its page by now, 400
+without a reason or a source). Undo is the owner's: the bearer may revert only a commit
 whose author is the assistant (403 `owner_only` otherwise).
 
 **Stays the owner's, no tool:** `POST init` (it writes openclaw.json), the

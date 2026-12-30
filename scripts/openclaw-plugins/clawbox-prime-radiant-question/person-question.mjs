@@ -64,28 +64,49 @@ export function readBearer(env = process.env) {
   }
 }
 
-/** One POST to /setup-api/prime-radiant/person-question; its answer, or null when the box refuses it. Throws when the box does not answer in time. */
+/** One POST to /setup-api/prime-radiant/person-question; its response, or null when there is no bearer to send. Throws when the box does not answer in time. */
 async function postBox(body, env) {
   const token = readBearer(env);
   if (!token) return null;
-  const res = await fetch(`${env.CLAWBOX_API_BASE || "http://127.0.0.1:80"}/setup-api/prime-radiant/person-question`, {
+  return fetch(`${env.CLAWBOX_API_BASE || "http://127.0.0.1:80"}/setup-api/prime-radiant/person-question`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify(body),
     redirect: "manual",
     signal: AbortSignal.timeout(ASK_TIMEOUT_MS),
   });
-  return res.ok ? res.json() : null;
 }
 
 /** The question for this turn, or null. */
 export async function askBox(turn, env = process.env) {
-  return (await postBox(turn, env))?.context ?? null;
+  const res = await postBox(turn, env);
+  return (res?.ok ? await res.json() : null)?.context ?? null;
 }
 
-/** Tells the box how a turn it gave a question for ended: `{ sessionKey, turn, asked }`. */
+/** Tells the box how a turn it gave a question for ended: `{ sessionKey, turn, asked }`. Throws when the box did not take it; one it calls no report at all is done with. */
 export async function tellBox(ended, env = process.env) {
-  await postBox(ended, env);
+  const res = await postBox(ended, env);
+  if (!res?.ok && res?.status !== 400) throw new Error("the box did not take how the turn ended");
+}
+
+/** The most sessions whose turn's ending is kept for the box; past it the oldest goes, and its question waits for another day. */
+const MAX_OWED = 20;
+
+/**
+ * Tells the box every ending in `owed` (session key -> `{ sessionKey, turn,
+ * asked }`), and keeps the ones it does not take. Never throws.
+ */
+export async function tellOwed(tell, owed) {
+  await Promise.all(
+    [...owed].map(async ([key, ended]) => {
+      try {
+        await tell(ended);
+        if (owed.get(key) === ended) owed.delete(key);
+      } catch {
+        // Kept, for before the next question.
+      }
+    }),
+  );
 }
 
 /**
@@ -123,13 +144,17 @@ export function answered(event) {
  * The `agent_end` of a run: when it carried a question, the box hears whether
  * the person was asked it. A turn whose model failed, that was stopped, or that
  * never got the box's answer did not ask, and its question goes to their next one.
+ * What the box does not take stays in `owed`, one ending a session ({@link tellOwed}).
  */
-export async function turnEnded(event, ctx, tell, carried) {
+export async function turnEnded(event, ctx, tell, carried, owed = new Map()) {
   const sessionKey = typeof ctx?.sessionKey === "string" ? ctx.sessionKey.trim().toLowerCase() : "";
   const entry = carried.get(sessionKey);
   const runId = ctx?.runId ?? event?.runId;
   // Another run of the same session (a compaction, a memory flush) is not the turn.
   if (!entry || (entry.runId && runId && entry.runId !== runId)) return;
   carried.delete(sessionKey);
-  await tell({ sessionKey, turn: entry.turn, asked: entry.got && answered(event) });
+  owed.delete(sessionKey);
+  owed.set(sessionKey, { sessionKey, turn: entry.turn, asked: entry.got && answered(event) });
+  if (owed.size > MAX_OWED) owed.delete(owed.keys().next().value);
+  await tellOwed(tell, owed);
 }

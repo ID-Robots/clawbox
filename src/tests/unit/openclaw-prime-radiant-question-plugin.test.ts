@@ -6,7 +6,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import plugin from "../../../scripts/openclaw-plugins/clawbox-prime-radiant-question/index.mjs";
-import { answered, askBox, personsTurn, promptContext, turnEnded } from "../../../scripts/openclaw-plugins/clawbox-prime-radiant-question/person-question.mjs";
+import { answered, askBox, personsTurn, promptContext, tellBox, turnEnded } from "../../../scripts/openclaw-plugins/clawbox-prime-radiant-question/person-question.mjs";
 import { buildBatchMessage } from "@/lib/prime-radiant/assistant-batch";
 import { DESKTOP_OWN_TURN, openclawUserMainKey, userTabKeyFor } from "@/lib/chat-scope";
 
@@ -166,6 +166,87 @@ describe("how the turn that got a question ended", () => {
     expect(await told(async () => null, fine)).toEqual([]);
     expect(await told(async () => "One question", fine, { ...desktop, runId: "run-2" })).toEqual([]);
     expect(await told(async () => "One question", fine, { ...desktop, sessionKey: "agent:main:clawbox-m1abc" })).toEqual([]);
+  });
+
+  /** The plugin's two hooks over a box that takes a report as `take` says; what the box was sent, in order. */
+  function plugged(take: () => Response | Promise<Response>) {
+    const hooks = new Map<string, (event: unknown, ctx: unknown) => Promise<unknown>>();
+    plugin.register({ on: (name: string, fn: (event: unknown, ctx: unknown) => Promise<unknown>) => hooks.set(name, fn) });
+    vi.stubEnv("CLAWBOX_MCP_TOKEN", ENV.CLAWBOX_MCP_TOKEN);
+    vi.stubEnv("CLAWBOX_API_BASE", ENV.CLAWBOX_API_BASE);
+    const sent: Array<{ sessionKey: string; turn: string; asked?: boolean }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string);
+      sent.push(body);
+      return "asked" in body ? take() : Response.json({ context: "One question" });
+    }));
+    const turn = (n: number, extra = {}) => hooks.get("before_prompt_build")!({ ...said, currentUserMessageId: `msg-${n}` }, { ...desktop, runId: `run-${n}`, ...extra });
+    const failed = (n: number, extra = {}) => hooks.get("agent_end")!({ success: false, messages: [asked] }, { ...desktop, runId: `run-${n}`, ...extra });
+    return { sent, turn, failed };
+  }
+  const QUESTION = { appendSystemContext: "One question" };
+
+  it.each([
+    ["refuses it", () => new Response("busy", { status: 503 })],
+    ["does not answer in time", () => { throw new DOMException("timed out", "TimeoutError"); }],
+  ])("is kept when the box %s, and told again before the next question; the turn goes on", async (_what, refuse) => {
+    let take: () => Response = refuse;
+    const { sent, turn, failed } = plugged(() => take());
+    const key = desktop.sessionKey;
+    expect(await turn(1)).toEqual(QUESTION);
+    await expect(failed(1)).resolves.toBeUndefined();
+    // Not taken this time either: no question, for the box believes the last one asked.
+    await expect(turn(2)).resolves.toBeUndefined();
+    await expect(failed(2)).resolves.toBeUndefined();
+    take = () => Response.json({ noted: true });
+    expect(await turn(3)).toEqual(QUESTION);
+    expect(await turn(4)).toEqual(QUESTION);
+    const report = { sessionKey: key, turn: "msg-1", asked: false };
+    expect(sent).toEqual([{ sessionKey: key, turn: "msg-1" }, report, report, report, { sessionKey: key, turn: "msg-3" }, { sessionKey: key, turn: "msg-4" }]);
+    vi.unstubAllEnvs();
+  });
+
+  it("holds back no other chat's question while the box does not take one chat's", async () => {
+    const { sent, turn, failed } = plugged(() => new Response("busy", { status: 503 }));
+    const other = { sessionKey: "agent:main:clawbox-m1abc" };
+    await turn(1);
+    await failed(1);
+    expect(await turn(2, other)).toEqual(QUESTION);
+    expect(await turn(3)).toBeUndefined();
+    expect(sent.filter((x) => x.asked === undefined).map((x) => x.turn)).toEqual(["msg-1", "msg-2"]);
+    vi.unstubAllEnvs();
+  });
+
+  it("is kept once a session, for a few sessions at most, and not when the box calls it no report", async () => {
+    const owed = new Map();
+    const refuse = async () => { throw new Error("no box"); };
+    for (let i = 0; i < 30; i++) {
+      const ctx = { ...desktop, sessionKey: `agent:main:clawbox-tab${i}` };
+      for (const id of ["a", "b"]) {
+        const carried = new Map();
+        await promptContext({ ...said, currentUserMessageId: id }, ctx, async () => "One question", carried);
+        await turnEnded({ success: false }, ctx, refuse, carried, owed);
+      }
+    }
+    expect([...owed.values()]).toEqual(Array.from({ length: 20 }, (_, i) => ({ sessionKey: `agent:main:clawbox-tab${i + 10}`, turn: "b", asked: false })));
+    const report = { sessionKey: "agent:main:main", turn: "msg-1", asked: false };
+    for (const [status, taken] of [[200, true], [400, true], [403, false], [500, false]] as const) {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status })));
+      expect(await tellBox(report, ENV).then(() => true, () => false), String(status)).toBe(taken);
+    }
+    // Without a bearer nothing was told.
+    await expect(tellBox(report, { CLAWBOX_ROOT: "/nonexistent" } as unknown as NodeJS.ProcessEnv)).rejects.toThrow();
+  });
+
+  it("leaves nothing of the turns before it behind", async () => {
+    const settled = vi.spyOn(Promise, "allSettled");
+    const { failed } = plugged(() => Response.json({ noted: true }));
+    for (const n of [1, 2, 3]) await failed(n);
+    const over = { status: "fulfilled", value: undefined };
+    expect(settled.mock.results).toHaveLength(3);
+    for (const { value } of settled.mock.results) expect(await value).toEqual([over, over]);
+    settled.mockRestore();
+    vi.unstubAllEnvs();
   });
 
   it("is told to the box before it is asked for the next turn", async () => {
