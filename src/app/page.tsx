@@ -6070,7 +6070,7 @@ function ChromeDesktopInner() {
               )}
               {inFolder && (
                 <button onClick={() => removeFromPhoneFolder(ctxMenu.appId!)} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
-                  <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>drive_file_move_rtl</span></DeskGlyph> {t("desktop.folder.removeFrom")}
+                  <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>output</span></DeskGlyph> {t("desktop.folder.removeFrom")}
                 </button>
               )}
               {/* Nor has an app in a folder. */}
