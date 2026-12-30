@@ -723,8 +723,9 @@ export function ToolCallPills({ toolCalls, runningLabel }: { toolCalls: ChatTool
   const stepLabelFor = useToolStepLabel();
   if (toolCalls.length === 0) return null;
   // Grouped by the English label, drawn in the owner's language: the two are
-  // the same function of the call, so what groups is what reads alike.
-  const groups = groupConsecutiveBy(toolCalls, (tc) => `${tc.prettyName}${tc.failed ? " failed" : ""}`);
+  // the same function of the call, so what groups is what reads alike. The
+  // outcome comes first: a tool's own name may end in "failed".
+  const groups = groupConsecutiveBy(toolCalls, (tc) => `${tc.failed ? "failed" : "ok"} ${tc.prettyName}`);
   return (
     <div className="chat-steps">
       {groups.map((group) => {

@@ -55,6 +55,15 @@ describe("ToolCallPills", () => {
     expect(container.textContent).toContain("Running");
   });
 
+  it.each([false, true])("keeps a failed call apart from a tool named as if it had failed (that one first: %s)", (namedFirst) => {
+    const named = { ...call("1", "foo_failed"), prettyName: prettifyToolName("foo_failed") };
+    const failed = { ...call("2", "foo"), failed: true };
+    const { container } = render(<ToolCallPills toolCalls={namedFirst ? [named, failed] : [failed, named]} runningLabel="Running" />);
+    expect(container.querySelectorAll(".chat-steps > *")).toHaveLength(2);
+    expect(container.querySelectorAll(".chat-steps .sr-only")).toHaveLength(1);
+    expect(container.textContent).not.toContain("(2)");
+  });
+
   it("does not collapse the same tool across a different one in between", () => {
     const { container } = render(
       <ToolCallPills
