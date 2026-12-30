@@ -3,13 +3,14 @@
  * source is, how old it is, and whether a second, independent source says it.
  *
  * A SECOND SOURCE is counted only when nothing speaks against it
- * ({@link secondedClaims}), for a missed one costs a claim a little of its
+ * ({@link secondSources}), for a missed one costs a claim a little of its
  * rating and a false one misleads. Two documents are taken for one in doubt,
  * and a document says a fact only by the rule the night settles by (said.ts).
  *
  * Pure: no model, no I/O, and the clock is the caller's (`now`). It is worked
  * out when a page is read (service.ts) or the search vectors are loaded
- * (shard-index.ts), never written into a page: it changes as the claim ages.
+ * (shard-index.ts), never written into a page: it changes as the claim ages
+ * and as other pages come and go.
  * It is a hint about evidence, not a verification, so in search its lift stays
  * under a person's word (shard-index.ts `RATING_BOOST`).
  */
@@ -170,15 +171,22 @@ export function documentLinks(snapshot: Pick<VaultSnapshot, "pages">): (a: strin
   };
   // Read when two names first differ: most facts stand on one page alone.
   let vault: ReturnType<typeof read> | undefined;
+  /** Of each file asked about: what the ones named like it are tied to, each with the one that is, or null for several. */
+  const near = new Map<string, Map<string, string | null>>();
   return (a, b) => {
     if (sameSource(a, b)) return true;
     const { docs, node, root, wiki } = (vault ??= read());
     if (wiki.has(pathKey(a)) || wiki.has(pathKey(b))) return true;
-    const near = [a, b].map((label) => {
+    for (const label of [a, b]) {
+      if (near.has(label)) continue;
       const words = ownWords(label);
-      return [node(label), ...[...docs].filter(([, other]) => other.length > 0 && alike(words, other)).map(([key]) => key)];
-    });
-    return near[0].some((x) => near[1].some((y) => x !== y && root(x) === root(y)));
+      const own = node(label);
+      const ties = new Map<string, string | null>([[root(own), own]]);
+      for (const [key, other] of docs) if (key !== own && other.length > 0 && alike(words, other)) ties.set(root(key), ties.has(root(key)) ? null : key);
+      near.set(label, ties);
+    }
+    const theirs = near.get(b)!;
+    return [...near.get(a)!].some(([tie, x]) => theirs.has(tie) && (x === null || x !== theirs.get(tie)));
   };
 }
 
@@ -198,41 +206,56 @@ function backing(claim: Claim, page: Pick<PageFrontmatter, "status">): string[] 
 }
 
 /**
- * The claims of one page that a second, independent document says too, by id:
+ * The claims of a page that a second, independent document says too, by id:
  * another page has the same fact, in the same words and for the same dates,
  * about the same thing as far as the two titles tell, each fact is
  * {@link backing backed} by its own quotes, and no document of the one is a
  * document of the other ({@link documentLinks}). Two documents behind one claim
- * are never counted as two.
+ * are never counted as two. For any page of one snapshot: the search index asks
+ * for all of them.
  */
-export function secondedClaims(snapshot: Pick<VaultSnapshot, "pages">, path: string): Set<string> {
-  const seconded = new Set<string>();
-  const page = snapshot.pages.find((p) => p.path === path);
-  if (!page?.parsed.ok) return seconded;
-  const { title, claims } = page.parsed.frontmatter;
-  const mine = new Map<string, Array<{ claim: Claim; docs: string[] }>>();
-  for (const claim of claims) {
-    const docs = backing(claim, page.parsed.frontmatter);
-    if (docs.length > 0) mine.set(claimFactKey(claim), [...(mine.get(claimFactKey(claim)) ?? []), { claim, docs }]);
-  }
-  if (mine.size === 0) return seconded;
+export function secondSources(snapshot: Pick<VaultSnapshot, "pages">): (path: string) => Set<string> {
+  const pages = new Map(snapshot.pages.flatMap((p) => (p.parsed.ok ? [[p.path, p.parsed.frontmatter] as const] : [])));
+  const read = () => {
+    const facts = new Map<string, Array<{ path: string; claim: Claim }>>();
+    for (const [path, fm] of pages) {
+      for (const claim of fm.claims) {
+        const key = claimFactKey(claim);
+        const list = facts.get(key);
+        if (list) list.push({ path, claim });
+        else facts.set(key, [{ path, claim }]);
+      }
+    }
+    return facts;
+  };
+  /** Which pages state a fact, and as which of their claims. Read when a claim first needs it: most pages have none that could be seconded. */
+  let facts: ReturnType<typeof read> | undefined;
   const oneDocument = documentLinks(snapshot);
   const figures = (t: string) => String(t.match(/\d+/g));
-  for (const other of snapshot.pages) {
-    if (other.path === path || !other.parsed.ok) continue;
-    const fm = other.parsed.frontmatter;
-    for (const theirs of fm.claims) {
-      const same = mine.get(claimFactKey(theirs));
-      if (!same || figures(title) !== figures(fm.title) || !titlesAgree([title, fm.title], plain(readSaid(theirs.text).words))) continue;
-      const docs = backing(theirs, fm);
+  return (path) => {
+    const seconded = new Set<string>();
+    const page = pages.get(path);
+    for (const claim of page?.claims ?? []) {
+      if (!facts && backing(claim, page!).length === 0) continue;
+      const others = (facts ??= read()).get(claimFactKey(claim))!.filter((o) => o.path !== path);
+      const docs = others.length > 0 ? backing(claim, page!) : [];
       if (docs.length === 0) continue;
-      for (const m of same) if (!m.docs.some((a) => docs.some((b) => oneDocument(a, b)))) seconded.add(m.claim.id);
+      const second = others.some((o) => {
+        const fm = pages.get(o.path)!;
+        if (figures(page!.title) !== figures(fm.title) || !titlesAgree([page!.title, fm.title], plain(readSaid(o.claim.text).words))) return false;
+        const theirs = backing(o.claim, fm);
+        return theirs.length > 0 && !docs.some((a) => theirs.some((b) => oneDocument(a, b)));
+      });
+      if (second) seconded.add(claim.id);
     }
-  }
-  return seconded;
+    return seconded;
+  };
 }
 
-/** What the rating reads of a claim. `second`: whether another document says it too ({@link secondedClaims}); without a vault to ask, none does. */
+/** {@link secondSources} of one page, as the page view asks. */
+export const secondedClaims = (snapshot: Pick<VaultSnapshot, "pages">, path: string): Set<string> => secondSources(snapshot)(path);
+
+/** What the rating reads of a claim. `second`: whether another document says it too ({@link secondSources}); without a vault to ask, none does. */
 export function ratingFacts(claim: Claim, page?: Pick<PageFrontmatter, "verified">, second = false): RatingFacts {
   return {
     source: sourceKind(claim, page),

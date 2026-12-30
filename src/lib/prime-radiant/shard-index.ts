@@ -19,7 +19,7 @@
  * WHAT IS INDEXED IS `main`. Pages are read out of git (`ls-tree`, then the
  * blob), never the working tree, so a nightly pass working on a `dream/…`
  * branch cannot leak half-reviewed text into search, and the blob id is the
- * change key — an unchanged page costs nothing, not even a read.
+ * change key — an unchanged page is never embedded again.
  *
  * INCREMENTAL. {@link reindexPrimeRadiantPaths} re-embeds only the pages named
  * whose blob moved and drops the ones `main` no longer has.
@@ -29,6 +29,10 @@
  * one runs are taken together by the next. A run the embedder refused leaves a
  * `needs_full` mark, so the next run scans the whole tree instead of trusting
  * the paths it was told about.
+ *
+ * RATINGS FOLLOW THE WHOLE OF `main` ({@link rateStored}): a page that changed
+ * can give another page's claim a second source, or take it, so a run that finds
+ * `main` moved reads every page and rates every stored claim again.
  *
  * PAGE VECTORS FIRST. When the chunk budget is full, every page keeps its
  * page vectors and the claims share what is left ({@link planVaultChunks}):
@@ -77,13 +81,13 @@ import { stripRelatedBlock } from "./connect";
 import { parsePage } from "./frontmatter";
 import { currentBranch, git, VAULT_MAIN_BRANCH } from "./git";
 import { isKnowledgePage, safePagePath, vaultDir } from "./paths";
-import { rateClaim, ratingFacts, SOURCE_STRENGTH, type RatingFacts } from "./rating";
+import { rateClaim, ratingFacts, secondSources, SOURCE_STRENGTH, type RatingFacts } from "./rating";
 import { readRecordFrontmatter } from "./records";
 import { redactText } from "./redact";
 import { searchIndexLimitBytes } from "./settings";
 import { readInMemorySettings } from "./settings";
 import { stripRecordBlock } from "./structure";
-import { readVaultSnapshot, vaultInitialised } from "./vault";
+import { readVaultSnapshot, vaultInitialised, type VaultPage } from "./vault";
 import type { PageFrontmatter } from "./schema";
 import { decodeVectorBlob, dequantizeQ8, dotQ8, encodeQ8Blob, float32FromBlob, q8BlobBytes, vectorBlobDims } from "./vector-q8";
 
@@ -178,10 +182,8 @@ export const VERIFIED_BOOST = 0.1;
 /**
  * How far a claim rated 1 is lifted (rating.ts), the others by their share of
  * it. Far under {@link VERIFIED_BOOST}, and only for a claim nobody verified:
- * at an equal match a verified claim always comes first. Search rates by source
- * and age alone and never counts a second source: only the whole vault tells
- * whether two files are versions of one document, and an incremental run reads
- * just the pages that changed.
+ * at an equal match a verified claim always comes first. It is the rating the
+ * page view shows, a second source included.
  */
 export const RATING_BOOST = 0.03;
 
@@ -219,7 +221,7 @@ export interface VaultIndexUnit {
   verified: boolean;
   /** Redacted text: what is embedded and what a hit shows. */
   text: string;
-  /** What a claim's rating is worked out from (rating.ts); kept beside its vector, so it ages without a new index. Without a second source ({@link RATING_BOOST}). */
+  /** What a claim's rating is worked out from (rating.ts); kept beside its vector, so it ages without a new index. */
   rating?: RatingFacts;
 }
 
@@ -319,9 +321,11 @@ function redacted(text: string): string {
  * (each led by the title, so a chunk from the middle of a page still says what
  * it is about) and every claim on its own, so a hit can name the claim. Null
  * for a page whose frontmatter does not parse — lint keeps such pages out of
- * commits, and there is no type or id to report for one.
+ * commits, and there is no type or id to report for one. `seconded`: the ids of
+ * its claims that a second source says too (rating.ts `secondSources`), which
+ * only the whole vault tells.
  */
-export function pageIndexUnits(rel: string, text: string): VaultPageUnits | null {
+export function pageIndexUnits(rel: string, text: string, seconded: ReadonlySet<string> = new Set()): VaultPageUnits | null {
   const parsed = parsePage(text);
   if (!parsed.ok) return null;
   const fm = parsed.frontmatter;
@@ -341,7 +345,7 @@ export function pageIndexUnits(rel: string, text: string): VaultPageUnits | null
       kind: "claim",
       verified: pageVerified || claim.verified != null || claim.status === "verified",
       text: redacted(`${title}: ${claimText}`),
-      rating: ratingFacts(claim, fm),
+      rating: ratingFacts(claim, fm, seconded.has(claim.id)),
     });
   }
   // A page with neither body nor claims is still findable by its title.
@@ -583,24 +587,40 @@ function readRatingCell(cell: unknown): RatingFacts | null {
   }
 }
 
-/** A store from before ratings: every claim it holds gets its facts once, from the pages as they are. No vector moves. */
-async function fillRatings(db: DatabaseSync, vault: string): Promise<void> {
-  if (metaGet(db, "ratings") === "1") return;
-  if (countOf(db, "SELECT COUNT(*) AS n FROM chunks WHERE kind = 'claim' AND rating IS NULL") > 0) {
-    const { pages } = await readVaultSnapshot(vault);
-    const fill = db.prepare("UPDATE chunks SET rating = ? WHERE path = ? AND ref_id = ? AND kind = 'claim'");
-    db.exec("BEGIN");
-    try {
-      for (const p of pages) if (p.parsed.ok) for (const c of p.parsed.frontmatter.claims) fill.run(ratingCell(ratingFacts(c, p.parsed.frontmatter)), p.path, c.id);
-      metaSet(db, "generation", String(Number(metaGet(db, "generation") ?? 0) + 1));
-      db.exec("COMMIT");
-    } catch (err) {
-      db.exec("ROLLBACK");
-      throw err;
-    }
-    dropVectorCache(vaultIndexPathFor(vault));
+/**
+ * The stored claims' ratings follow `main` whenever it moved, on every page: one
+ * page that comes, changes or goes can give another page's claim its second
+ * source, or take it. `tree` names that `main`; a store from before ratings has
+ * none and gets them all. No vector moves. The event loop is let through every
+ * few pages (a large vault takes seconds). Answers whether a rating moved.
+ */
+async function rateStored(db: DatabaseSync, main: MainPages, tree: string, signal?: AbortSignal): Promise<boolean> {
+  const facts = new Map<string, string | null>();
+  for (const [i, { path: rel, parsed }] of main.pages.entries()) {
+    if (i % 20 === 19) await new Promise<void>((resolve) => setImmediate(resolve));
+    if (signal?.aborted) throw signal.reason ?? new Error("aborted");
+    if (!parsed.ok) continue;
+    const seconded = main.seconded(rel);
+    for (const c of parsed.frontmatter.claims) facts.set(`${rel}\n${c.id}`, ratingCell(ratingFacts(c, parsed.frontmatter, seconded.has(c.id))));
   }
-  metaSet(db, "ratings", "1");
+  const moved: Array<[id: number, cell: string]> = [];
+  for (const raw of db.prepare("SELECT id, path, ref_id, rating FROM chunks WHERE kind = 'claim'").iterate()) {
+    const row = raw as { id?: unknown; path?: unknown; ref_id?: unknown; rating?: unknown };
+    const cell = facts.get(`${row.path}\n${row.ref_id}`);
+    if (cell && cell !== row.rating) moved.push([Number(row.id), cell]);
+  }
+  const rate = db.prepare("UPDATE chunks SET rating = ? WHERE id = ?");
+  db.exec("BEGIN");
+  try {
+    for (const [id, cell] of moved) rate.run(cell, id);
+    if (moved.length > 0) nextGeneration(db);
+    metaSet(db, "ratings", tree);
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+  return moved.length > 0;
 }
 
 async function openForWrite(file: string): Promise<DatabaseSync> {
@@ -616,7 +636,7 @@ async function openForWrite(file: string): Promise<DatabaseSync> {
     db.exec(SCHEMA);
     // A store from before record hubs: the column is added in place (no rebuild; a row fills it when its page moves).
     if (!hasHubColumn(db)) db.exec("ALTER TABLE pages ADD COLUMN hub TEXT");
-    // And one from before ratings; fillRatings gives its rows theirs.
+    // And one from before ratings; rateStored gives its rows theirs.
     if (!hasRatingColumn(db)) db.exec("ALTER TABLE chunks ADD COLUMN rating TEXT");
   } catch (err) {
     try { db.close(); } catch { /* nothing more to do */ }
@@ -651,6 +671,13 @@ function metaGet(db: DatabaseSync, key: string): string | null {
 
 function metaSet(db: DatabaseSync, key: string, value: string): void {
   db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
+}
+
+/** What the store holds moved: readers with the old rows load again. Every row is 8-bit by then: {@link migrateVaultVectors} ran first, and a run writes no other kind. */
+function nextGeneration(db: DatabaseSync): void {
+  const generation = String(Number(metaGet(db, "generation") ?? 0) + 1);
+  metaSet(db, "generation", generation);
+  metaSet(db, "vec_q8", generation);
 }
 
 function countOf(db: DatabaseSync, sql: string): number {
@@ -786,6 +813,34 @@ async function readBlob(vault: string, blob: string): Promise<string | null> {
   return r.code === 0 ? r.stdout : null;
 }
 
+/** Every page of `main`, read whole. */
+interface MainPages {
+  pages: VaultPage[];
+  /** The claims of a page that a second source says too. */
+  seconded: (rel: string) => ReadonlySet<string>;
+}
+
+/** The pages `tree` lists: the vault's files where they are what it names, else out of git, for a file may be ahead of `main`. */
+async function readMain(vault: string, tree: ReadonlyMap<string, TreeEntry>): Promise<MainPages> {
+  const files = new Map((await readVaultSnapshot(vault)).pages.map((p) => [p.path, p]));
+  const pages: VaultPage[] = [];
+  for (const [rel, { blob, size }] of tree) {
+    const file = files.get(rel);
+    if (file && blobOf(file.text, blob.length) === blob) pages.push(file);
+    else if (size <= MAX_INDEXED_PAGE_BYTES) {
+      const text = await readBlob(vault, blob);
+      if (text !== null) pages.push({ path: rel, text, bytes: size, mtimeMs: 0, parsed: parsePage(text) });
+    }
+  }
+  return { pages, seconded: secondSources({ pages }) };
+}
+
+/** The id git gives a file's text, `digits` long (SHA-1 or SHA-256). */
+function blobOf(text: string, digits: number): string {
+  const bytes = Buffer.from(text, "utf8");
+  return crypto.createHash(digits === 40 ? "sha1" : "sha256").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+}
+
 /** Is `vault` a repository of its own (not a folder inside someone else's)? Read-only. */
 async function isVaultRepo(vault: string): Promise<boolean> {
   try {
@@ -847,7 +902,13 @@ async function syncOnce(vault: string, paths: ReadonlySet<string> | null, signal
     // first, so the budget below counts what the rows really take.
     if ((await migrateVaultVectors(db, signal)) > 0) dropVectorCache(vaultIndexPathFor(vault));
 
-    await fillRatings(db, vault);
+    // Before anything is embedded, so a run the embedder refuses leaves no claim a second source it lost.
+    let main: Promise<MainPages> | undefined;
+    const onMain = () => (main ??= readMain(vault, tree));
+    const treeId = crypto.createHash("sha256").update([...tree].map(([rel, { blob }]) => `${blob} ${rel}\n`).join("")).digest("hex");
+    const rated = metaGet(db, "ratings") !== treeId && (await rateStored(db, await onMain(), treeId, signal));
+    if (rated) dropVectorCache(vaultIndexPathFor(vault));
+    const unitsOf = async (rel: string, text: string | null) => (text === null ? null : pageIndexUnits(rel, text, (await onMain()).seconded(rel)));
 
     const stored = new Map<string, string>();
     for (const row of db.prepare("SELECT path, blob FROM pages").all() as { path?: unknown; blob?: unknown }[]) {
@@ -867,7 +928,6 @@ async function syncOnce(vault: string, paths: ReadonlySet<string> | null, signal
       chunksFor: db.prepare("SELECT COUNT(*) AS n FROM chunks WHERE path = ?"),
       chunksOf: db.prepare("SELECT ref_id, kind, verified, text FROM chunks WHERE path = ? ORDER BY id"),
       insertChunk: db.prepare("INSERT INTO chunks (path, ref_id, kind, verified, text, vec, rating) VALUES (?, ?, ?, ?, ?, ?, ?)"),
-      rateChunk: db.prepare("UPDATE chunks SET rating = ? WHERE path = ? AND ref_id = ? AND kind = 'claim'"),
       upsertPage: db.prepare(
         `INSERT INTO pages (path, blob, page_id, title, type, verified, chunks, indexed_at, hub)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -893,7 +953,7 @@ async function syncOnce(vault: string, paths: ReadonlySet<string> | null, signal
     let unchanged = 0;
     let capped = 0;
     let partial = 0;
-    let wrote = false;
+    let wrote = rated;
 
     // 1. The targets: a page `main` no longer has is dropped, one whose
     // embedded text did not move keeps its vectors; the rest is embedded in 3.
@@ -918,17 +978,14 @@ async function syncOnce(vault: string, paths: ReadonlySet<string> | null, signal
         continue;
       }
       const text = await readBlob(vault, entry.blob);
-      const page = text === null ? null : pageIndexUnits(rel, text);
+      const page = await unitsOf(rel, text);
       const units = page?.units ?? [];
       const existing = Number((sql.chunksFor.get(rel) as { n?: unknown } | undefined)?.n ?? 0) || 0;
       // What is embedded of the page did not move (its domain, owner, privacy
       // or status changed, say): its vectors stay, only its row follows the
       // new blob, and the embedder is not asked again.
       if (page && existing > 0 && existing === units.length && sameUnits(sql.chunksOf.all(rel), units)) {
-        tx(() => {
-          sql.upsertPage.run(rel, entry.blob, page.pageId, page.title, page.type, page.verified ? 1 : 0, units.length, Date.now(), page.hub);
-          for (const u of units) if (u.kind === "claim") sql.rateChunk.run(ratingCell(u.rating), rel, u.refId);
-        });
+        sql.upsertPage.run(rel, entry.blob, page.pageId, page.title, page.type, page.verified ? 1 : 0, units.length, Date.now(), page.hub);
         unchanged += 1;
         wrote = true;
         continue;
@@ -1014,11 +1071,13 @@ async function syncOnce(vault: string, paths: ReadonlySet<string> | null, signal
       if (signal?.aborted) throw signal.reason ?? new Error("aborted");
       const entry = tree.get(rel)!;
       const text = await readBlob(vault, entry.blob);
-      const page = text === null ? null : pageIndexUnits(rel, text);
+      const page = await unitsOf(rel, text);
       if (!page) continue;
       work.push({ rel, blob: entry.blob, page, units: page.units });
       unchanged -= 1;
     }
+    // Every unit has its rating: the vault's pages are not held while the embedder works.
+    main = undefined;
 
     // 3. Embed: each page its page chunks and the claims its share holds. The
     // plan counted every re-embedded page's old chunks as free at once: the
@@ -1089,12 +1148,7 @@ async function syncOnce(vault: string, paths: ReadonlySet<string> | null, signal
       // A capped page was never recorded; only a whole-tree run can pick it up.
       metaSet(db, "needs_full", capped > 0 ? "1" : "");
       if (dim?.vec) metaSet(db, "dim", String(vectorBlobDims(dim.vec)));
-      if (wrote) {
-        const generation = String(Number(metaGet(db, "generation") ?? 0) + 1);
-        metaSet(db, "generation", generation);
-        // Every row was 8-bit after the migration above, and a run writes no other kind.
-        metaSet(db, "vec_q8", generation);
-      }
+      if (wrote) nextGeneration(db);
     });
     if (wrote) dropVectorCache(vaultIndexPathFor(vault));
     // inMemory.searchVectors: the new vectors loaded again now, not by the next search.
