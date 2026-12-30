@@ -76,7 +76,8 @@ html[data-desk="classic"]:root {
   [data-testid="shelf-tooltip"] { border-radius: 9px; background: var(--now-menu); box-shadow: 0 8px 20px -6px rgba(0, 0, 0, 0.6); }
 
   /* ── Windows, the chat, the rest ── */
-  [data-desk-part="window"]:not([data-maximized]):not([data-snapped]), .chat-surface[data-chat-window] { border-radius: 14px !important; }
+  /* A chat docked at full height is square, as it says itself (TASK-4007): only one that floats and the halves of a split are round. */
+  [data-desk-part="window"]:not([data-maximized]):not([data-snapped]), .chat-surface[data-chat-window]:is([data-chat-resizable], [data-chat-split-part]) { border-radius: 14px !important; }
   [data-desk-part="window"], .chat-surface[data-chat-window] { box-shadow: 0 0 0 1px var(--now-frame), 0 14px 34px -12px rgba(0, 0, 0, 0.6) !important; }
   :is([data-desk-part="window"][data-active="true"], .chat-surface[data-chat-window]) { box-shadow: 0 0 0 1px var(--now-frame), 0 1px 1px rgba(0, 0, 0, 0.3), 0 12px 28px -8px rgba(0, 0, 0, 0.5), 0 40px 80px -20px rgba(0, 0, 0, 0.7) !important; }
   [data-desk-part="titlebar"] { height: 40px; background: var(--now-bar) !important; box-shadow: inset 0 1px 0 var(--dk-top); }
