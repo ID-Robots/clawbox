@@ -513,13 +513,15 @@ describe("the proof", () => {
     expect(survived).toEqual([]);
   });
 
-  it("two values stay open on two versions of one document, by their titles or by their files' names", () => {
+  it("two values stay open on two versions of one document, by their titles, by their files' names or by the original both name", () => {
     const pairs = CLEAR.filter((p) => p.label === "older-value" || p.label === "own-source");
     const versions: Pages[] = [["Rent register draft", "Rent register final"], ["Rent register", "Rent register copy"], ["Rent register", "Rent register"], ["Rent register v1", "Rent register v2"], ["Rent register pdf", "Rent register docx"], ["North office and South office draft", "North office and South office signed"]];
     expect(versions.flatMap((titles) => pairs.filter((p) => proofFor(p, titles)).map((p) => p.name))).toEqual([]);
     const files: Pages[] = [["docs/rents draft.pdf", "docs/rents final.pdf"], ["docs/rents version 001.pdf", "docs/rents version 002.pdf"], ["docs/rents.pdf", "old/Rents - Copy (2).docx"], ["docs/rents 2024.pdf", "docs/rents 2026.pdf"], ["docs/rents.pdf", "docs/rents.pdf"]];
     const from = (pair: SetPair, [a, b]: Pages) => withSide(withSide(pair, "a", { source: a }), "b", { source: b });
     expect(files.flatMap((paths) => pairs.filter((p) => proofFor(from(p, paths))).map((p) => p.name))).toEqual([]);
+    const revision = { version_of: "concepts/no-longer-there.md" };
+    expect(pairs.filter((p) => proofFor(withSide(withSide(p, "a", { page: { ...p.a.page, ...revision } }), "b", { page: { ...p.b.page, ...revision } }))).map((p) => p.name)).toEqual([]);
   });
 
   it("two versions that say the same are one document said twice, when the model agrees", () => {

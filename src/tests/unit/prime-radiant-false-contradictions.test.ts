@@ -344,6 +344,13 @@ describe("rule 3: a draft and its final are one document", () => {
     ]);
   });
 
+  it("groups the pages that name one original, also when it is gone and however its path is written", () => {
+    const named = (path: string, title: string, versionOf: string | null) => ({ path, title, claims: 1, versionOf });
+    const pages = [named("concepts/a.md", "Floor list", "concepts/gone.md"), named("concepts/b.md", "Permit letter", "./concepts/gone"), named("concepts/c.md", "Widget Pro", "concepts/other.md"), named("concepts/d.md", "Towers", null)];
+    expect(versionGroups(pages)).toEqual([{ winner: "concepts/a.md", pages: ["concepts/a.md", "concepts/b.md"] }]);
+    expect(versionGroups([...pages].reverse()).map((g) => [...g.pages].sort())).toEqual([["concepts/a.md", "concepts/b.md"]]);
+  });
+
   it("reads `version_of` from a page's frontmatter: two titles that say nothing alike are one document", () => {
     const pages = {
       "concepts/supply-agreement-contoso.md": page("Supply agreement Contoso", [c("legal/supply-agreement-contoso/term", "The Contoso supply term is 12 months.")]),

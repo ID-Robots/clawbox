@@ -4,8 +4,8 @@
  * are synthetic.
  */
 import { describe, expect, it } from "vitest";
-import { OLD_DAYS, otherSources, rateClaim, RECENT_DAYS, ratingFacts, sameSource, SOURCE_STRENGTH, type RatingFacts } from "@/lib/prime-radiant/rating";
-import { claim } from "../helpers/prime-radiant-fixtures";
+import { documentLinks, OLD_DAYS, otherSources, rateClaim, RECENT_DAYS, ratingFacts, sameSource, SOURCE_STRENGTH, type RatingFacts } from "@/lib/prime-radiant/rating";
+import { claim, pageText, snapshot } from "../helpers/prime-radiant-fixtures";
 
 const NOW = new Date("2026-05-20T00:00:00.000Z");
 const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000).toISOString();
@@ -131,8 +131,38 @@ describe("otherSources", () => {
   const says = (path: string, source: string, text = "Acme Widgets Ltd ships blue widgets.", extra = {}) => ({ path, claims: [claim(`acme/${path}/f`, text, { evidence: [quote(source)], ...extra })] });
   const page = says("a", "docs/catalogue.pdf");
 
-  it("finds the same fact on other pages, and leaves out this page's versions, disputed claims and other facts", () => {
-    const pages = [page, says("b", "mail/order.txt", "acme widgets ltd ships blue widgets"), says("c", "docs/x.pdf", "Acme Widgets Ltd ships red widgets."), says("d", "docs/y.pdf", undefined, { status: "contested" }), says("e", "docs/z.pdf")];
-    expect(otherSources(page, pages, new Map([["a", "a"], ["e", "a"]]))).toEqual(new Map([["acme/a/f", ["mail/order.txt"]]]));
+  it("finds the documents that quote the same fact on other pages, and leaves out disputed claims, other facts, other dates and what is no quote", () => {
+    const pages = [
+      page, says("b", "mail/order.txt", "acme widgets ltd ships blue widgets"), says("c", "docs/x.pdf", "Acme Widgets Ltd ships red widgets."), says("d", "docs/y.pdf", undefined, { status: "contested" }),
+      says("e", "docs/z.pdf", undefined, { as_of: "2019-01-01" }), says("f", "docs/w.pdf", undefined, { historical: true }), says("g", "docs/v.pdf", undefined, { evidence: [{ kind: "source", path: "docs/v.pdf" }] }),
+    ];
+    expect(otherSources(page, pages)).toEqual(new Map([["acme/a/f", ["mail/order.txt"]]]));
+  });
+});
+
+// Whole vaults, read as the page view reads them, are in routes/prime-radiant.test.ts.
+describe("documentLinks", () => {
+  const from = (title: string, sources: string[], extra = {}) => pageText({ title, sources, ...extra }, "A made-up page.\n");
+  const vault = snapshot({
+    "concepts/original.md": from("Tower survey", ["docs/plan.pdf"]),
+    "concepts/one.md": from("Floor list", ["docs/alpha.pdf"], { version_of: "concepts/original.md" }),
+    "concepts/two.md": from("Permit letter", ["mail/beta.txt"], { version_of: "concepts/original.md" }),
+    "concepts/hub.md": from("Towers", ["docs/alpha.pdf", "docs/gamma.pdf"]),
+    "concepts/minutes-1.md": from("Minutes 2026-05-01", ["docs/delta.pdf"]),
+    "concepts/minutes-2.md": from("Minutes 2026-05-08", ["docs/epsilon.pdf"]),
+  });
+  const labels = ["docs/plan.pdf", "docs/alpha.pdf", "mail/beta.txt", "docs/gamma.pdf", "docs/delta.pdf", "docs/epsilon.pdf", "docs/zeta.pdf"];
+
+  it("makes one document of what stands behind versions, whichever is asked first, and of nothing else", () => {
+    const one = documentLinks(vault);
+    const tied = labels.flatMap((a) => labels.filter((b) => a !== b && one(a, b)).map((b) => `${a} ${b}`));
+    const pairs = [["docs/plan.pdf", "docs/alpha.pdf"], ["docs/plan.pdf", "mail/beta.txt"], ["docs/alpha.pdf", "mail/beta.txt"], ["docs/delta.pdf", "docs/epsilon.pdf"]];
+    expect(tied.sort()).toEqual(pairs.flatMap(([a, b]) => [`${a} ${b}`, `${b} ${a}`]).sort());
+  });
+
+  it("knows a version's file by any copy of it, and no page of the wiki as a document", () => {
+    const one = documentLinks(vault);
+    expect(one("old/Alpha - Copy (2).docx", "beta v3.txt")).toBe(true);
+    expect(labels.filter((l) => !one(l, "concepts/hub.md") || !one("concepts/hub.md", l))).toEqual([]);
   });
 });
