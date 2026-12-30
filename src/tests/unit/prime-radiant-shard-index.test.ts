@@ -7,6 +7,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { execFileSync } from "child_process";
+import { createHash } from "crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { embed } = vi.hoisted(() => ({
@@ -407,6 +408,43 @@ describe("the rating's lift", () => {
     await reindexPrimeRadiantVault();
     expect(embed.texts).toEqual([]);
     expect(await found()).toEqual(["acme-sales/c/f", "acme-sales/b/f", "acme-sales/a/f"]);
+  });
+});
+
+describe("an index from before only a person's word was a verification", () => {
+  it("stops lifting what the assistant alone verified, though `main` did not move, and embeds nothing", async () => {
+    const said = (slug: string, claimExtra: object, page: object = {}) => pageText({ title: `Note ${slug}`, claims: [claim(`acme/${slug}`, "The widget warranty is two years.", claimExtra)], ...page }, "Nothing else.\n");
+    await commit({
+      "concepts/assistant.md": said("assistant", { status: "verified", verified: { ...VERIFIED, by: "assistant" } }),
+      "concepts/owner.md": said("owner", { status: "verified", verified: VERIFIED }),
+      "concepts/through.md": said("through", { status: "verified", verified: { ...VERIFIED, via: "assistant" } }),
+      "concepts/hand.md": said("hand", { status: "verified" }),
+      "concepts/page.md": said("page", {}, { verified: VERIFIED }),
+      "concepts/nobody.md": said("nobody", {}),
+    });
+    await reindexPrimeRadiantVault();
+    // The same store as it was written then: its claims by the old rule, under the old name of the very same `main`.
+    const tree = execFileSync("git", ["-C", vaultDir(), "ls-tree", "-r", "main", "--", "concepts"], { encoding: "utf8" }).trim().split("\n").map((l) => l.split(/\s+/));
+    const db = openSqlite(vaultIndexPathFor(vaultDir()), false);
+    db.exec("UPDATE chunks SET verified = 1 WHERE kind = 'claim' AND ref_id = 'acme/assistant'");
+    db.prepare("UPDATE meta SET value = ? WHERE key = 'ratings'").run(createHash("sha256").update(tree.map(([, , blob, rel]) => `${blob} ${rel}\n`).join("")).digest("hex"));
+    const vectors = () => db.prepare("SELECT ref_id, kind, text, hex(vec) AS vec FROM chunks ORDER BY id").all();
+    const before = vectors();
+    _resetVaultIndexCacheForTests();
+    const lifted = async () => (await searchPrimeRadiant("widget warranty", 20)).filter((h) => h.kind === "claim" && h.verified).map((h) => h.id).sort();
+    expect(await lifted()).toEqual(["acme/assistant", "acme/hand", "acme/owner", "acme/page", "acme/through"]);
+    // It says a run is owed, so the next search starts one.
+    expect(await vaultIndexStatus()).toMatchObject({ identity: "valid", needsFullScan: true });
+
+    embed.texts = [];
+    expect(await reindexPrimeRadiantVault()).toMatchObject({ indexed: 0, unchanged: 6 });
+    expect(embed.texts).toEqual([]);
+    const flags = db.prepare("SELECT ref_id, verified FROM chunks WHERE kind = 'claim' ORDER BY ref_id").all() as Array<{ ref_id: string; verified: number }>;
+    expect(flags.map((r) => [r.ref_id, r.verified])).toEqual([["acme/assistant", 0], ["acme/hand", 1], ["acme/nobody", 0], ["acme/owner", 1], ["acme/page", 1], ["acme/through", 1]]);
+    expect(vectors()).toEqual(before);
+    db.close();
+    expect(await lifted()).toEqual(["acme/hand", "acme/owner", "acme/page", "acme/through"]);
+    expect(await vaultIndexStatus()).toMatchObject({ needsFullScan: false });
   });
 });
 

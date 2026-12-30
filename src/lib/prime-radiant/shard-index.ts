@@ -32,7 +32,9 @@
  *
  * RATINGS FOLLOW THE WHOLE OF `main` ({@link rateStored}): a page that changed
  * can give another page's claim a second source, or take it, so a run that finds
- * `main` moved reads every page and rates every stored claim again.
+ * `main` moved reads every page and rates every stored claim again. It also
+ * takes the lift of a person's word from a claim no person verified, which an
+ * index from before that rule still gives to the assistant's own answers.
  *
  * PAGE VECTORS FIRST. When the chunk budget is full, every page keeps its
  * page vectors and the claims share what is left ({@link planVaultChunks}):
@@ -282,7 +284,7 @@ export interface VaultIndexStatus {
   chunks: number;
   /** `mismatched`: built with another embedder (or schema); search answers nothing until the next run rebuilds it. */
   identity: "valid" | "mismatched" | "missing";
-  /** The last run did not finish; the next run scans the whole tree. */
+  /** The last run did not finish, or rated the claims by older rules; the next run scans the whole tree. */
   needsFullScan: boolean;
   builtAt: number | null;
   /** Pages on `main` the last run left without a page vector; null before a run has counted them. */
@@ -587,32 +589,40 @@ function readRatingCell(cell: unknown): RatingFacts | null {
   }
 }
 
+/** The rules a store's claims were rated and marked verified by, before the `main` it was for: another one has every store gone over once more. */
+const RATED_BY = "2:";
+
 /**
  * The stored claims' ratings follow `main` whenever it moved, on every page: one
  * page that comes, changes or goes can give another page's claim its second
  * source, or take it. `tree` names that `main`; a store from before ratings has
- * none and gets them all. No vector moves. The event loop is let through every
- * few pages (a large vault takes seconds). Answers whether a rating moved.
+ * none and gets them all. A claim stored as verified that no person verified
+ * (`pageIndexUnits`' rule) stops being so. No vector moves. The event loop is
+ * let through every few pages (a large vault takes seconds). Answers whether a
+ * row moved.
  */
 async function rateStored(db: DatabaseSync, main: MainPages, tree: string, signal?: AbortSignal): Promise<boolean> {
-  const facts = new Map<string, string | null>();
+  const facts = new Map<string, { cell: string | null; verified: boolean }>();
   for (const [i, { path: rel, parsed }] of main.pages.entries()) {
     if (i % 20 === 19) await new Promise<void>((resolve) => setImmediate(resolve));
     if (signal?.aborted) throw signal.reason ?? new Error("aborted");
     if (!parsed.ok) continue;
     const seconded = main.seconded(rel);
-    for (const c of parsed.frontmatter.claims) facts.set(`${rel}\n${c.id}`, ratingCell(ratingFacts(c, parsed.frontmatter, seconded.has(c.id))));
+    const fm = parsed.frontmatter;
+    for (const c of fm.claims) facts.set(`${rel}\n${c.id}`, { cell: ratingCell(ratingFacts(c, fm, seconded.has(c.id))), verified: fm.verified != null || ownerVerified(c) });
   }
-  const moved: Array<[id: number, cell: string]> = [];
-  for (const raw of db.prepare("SELECT id, path, ref_id, rating FROM chunks WHERE kind = 'claim'").iterate()) {
-    const row = raw as { id?: unknown; path?: unknown; ref_id?: unknown; rating?: unknown };
-    const cell = facts.get(`${row.path}\n${row.ref_id}`);
-    if (cell && cell !== row.rating) moved.push([Number(row.id), cell]);
+  const moved: Array<[id: number, cell: string, verified: 0 | 1]> = [];
+  for (const raw of db.prepare("SELECT id, path, ref_id, rating, verified FROM chunks WHERE kind = 'claim'").iterate()) {
+    const row = raw as { id?: unknown; path?: unknown; ref_id?: unknown; rating?: unknown; verified?: unknown };
+    const { cell, verified } = facts.get(`${row.path}\n${row.ref_id}`) ?? {};
+    // Only ever taken away here: a claim a person has just verified is embedded again with its page.
+    const lifted = Number(row.verified) === 1 && verified;
+    if (cell && (cell !== row.rating || Number(row.verified) !== (lifted ? 1 : 0))) moved.push([Number(row.id), cell, lifted ? 1 : 0]);
   }
-  const rate = db.prepare("UPDATE chunks SET rating = ? WHERE id = ?");
+  const rate = db.prepare("UPDATE chunks SET rating = ?, verified = ? WHERE id = ?");
   db.exec("BEGIN");
   try {
-    for (const [id, cell] of moved) rate.run(cell, id);
+    for (const [id, cell, verified] of moved) rate.run(cell, verified, id);
     if (moved.length > 0) nextGeneration(db);
     metaSet(db, "ratings", tree);
     db.exec("COMMIT");
@@ -905,7 +915,7 @@ async function syncOnce(vault: string, paths: ReadonlySet<string> | null, signal
     // Before anything is embedded, so a run the embedder refuses leaves no claim a second source it lost.
     let main: Promise<MainPages> | undefined;
     const onMain = () => (main ??= readMain(vault, tree));
-    const treeId = crypto.createHash("sha256").update([...tree].map(([rel, { blob }]) => `${blob} ${rel}\n`).join("")).digest("hex");
+    const treeId = RATED_BY + crypto.createHash("sha256").update([...tree].map(([rel, { blob }]) => `${blob} ${rel}\n`).join("")).digest("hex");
     const rated = metaGet(db, "ratings") !== treeId && (await rateStored(db, await onMain(), treeId, signal));
     if (rated) dropVectorCache(vaultIndexPathFor(vault));
     const unitsOf = async (rel: string, text: string | null) => (text === null ? null : pageIndexUnits(rel, text, (await onMain()).seconded(rel)));
@@ -1293,7 +1303,7 @@ export async function vaultIndexStatus(vault: string = vaultDir()): Promise<Vaul
       pages: countOf(db, "SELECT COUNT(*) AS n FROM pages"),
       chunks,
       identity: stored === null ? "missing" : stored === now ? "valid" : "mismatched",
-      needsFullScan: metaGet(db, "needs_full") === "1",
+      needsFullScan: metaGet(db, "needs_full") === "1" || (chunks > 0 && !metaGet(db, "ratings")?.startsWith(RATED_BY)),
       builtAt: Number.isFinite(built) && built > 0 ? built : null,
       withoutPageVector: Number.isInteger(without) && without >= 0 ? without : null,
       usedBytes: chunks * perChunk,

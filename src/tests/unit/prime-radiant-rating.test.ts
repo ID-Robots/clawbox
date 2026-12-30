@@ -74,6 +74,19 @@ describe("ratingFacts", () => {
     expect(kind([], { checked: { at: daysAgo(1), by: "system", why: "same-fact" } })).toBe("none");
   });
 
+  it("takes the age from the claim's own day, then from its page's, then from the day it was written", () => {
+    const page = { verified: null, as_of: "2019-01-01" };
+    const at = (extra = {}, of: Pick<PageFrontmatter, "verified" | "as_of"> = page) => ratingFacts(claim("a/b/c", "x", { updatedAt: "2026-05-01T00:00:00.000Z", ...extra }), of).at;
+    expect(at()).toBe("2019-01-01");
+    expect(rateClaim(ratingFacts(claim("a/b/c", "x", { updatedAt: daysAgo(10), evidence: [quote("docs/a.md")] }), page), NOW).reasons).toContain("old");
+    expect(at({ as_of: "2026-04-01" })).toBe("2026-04-01");
+    // One that says since when it holds is not of the page's day.
+    expect(at({ valid_from: "2026-04-01" })).toBe("2026-05-01T00:00:00.000Z");
+    // A day nobody can read is none, on either side.
+    expect(at({ as_of: "last spring" })).toBe("2019-01-01");
+    for (const of of [{ verified: null, as_of: "last spring" }, { verified: null }]) expect(at({}, of)).toBe("2026-05-01T00:00:00.000Z");
+  });
+
   it("counts no second source by itself, whatever documents the claim names", () => {
     const two = claim("a/b/c", "x", { evidence: [quote("docs/survey.pdf"), quote("mail/permit.txt")] });
     expect(ratingFacts(two).second).toBe(false);
@@ -93,6 +106,8 @@ describe("sameSource", () => {
       ["flat 2 lease signed.pdf", "flat 3 lease signed.pdf"], ["flat A lease.pdf", "flat B lease.pdf"], ["part one.pdf", "part two.pdf"], ["annex II.pdf", "annex IV.pdf"], ["budget 2026 final.xlsx", "budget 2027 final.xlsx"],
       ["Blue tower.pdf", "Blue tower invoice.pdf"], ["Blue tower for Dana.pdf", "Blue tower for Lee.pdf"], ["Blue tower draft 2026-05-01.docx", "Blue tower final 2026-06-01.pdf"], ["Blue tower scanned 20260501 103045.pdf", "Blue tower scanned 2026-05-01.pdf"],
       ["417.pdf", "Blue tower.pdf"], ["scan (2).pdf", "Blue tower.pdf"],
+      // A word said twice is one word.
+      ["Bora Bora.pdf", "Bora permit.pdf"],
     ];
     expect(one.filter(([a, b]) => !sameSource(`docs/${a}`, `docs/${b}`) || !sameSource(`docs/${b}`, `docs/${a}`))).toEqual([]);
   });

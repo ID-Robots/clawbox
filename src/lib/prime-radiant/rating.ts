@@ -20,7 +20,7 @@ import { MONTH_NAMES } from "./identifiers";
 import { named, plain, readSaid, supports, titlesAgree, unsure, whenOf } from "./said";
 import { ownerVerified, type Claim, type PageFrontmatter } from "./schema";
 import { FORMAT_WORDS, normWord, VERSION_WORDS } from "./subject";
-import { isValidityDate, validityRange } from "./validity";
+import { fieldValidity, isValidityDate, validityRange } from "./validity";
 import type { VaultSnapshot } from "./vault";
 import { pathKey, versionGroups, versionIndex, versionPages } from "./versions";
 
@@ -61,7 +61,7 @@ export type SourceKind = keyof typeof SOURCE_STRENGTH;
 /** All of a claim the rating reads. */
 export interface RatingFacts {
   source: SourceKind;
-  /** The day it was true on, else the day it was written. */
+  /** The day it was true on, by its own word or its page's, else the day it was written. */
   at: string | null;
   /** The last day it holds, when it says so. */
   until: string | null;
@@ -118,10 +118,12 @@ export function sameSource(a: string, b: string): boolean {
 export const sameTitle = (a: string, b: string) => ownWords(a).join("") === ownWords(b).join("");
 
 function alike(x: readonly string[], y: readonly string[]): boolean {
-  const shared = x.filter((w) => y.includes(w)).length;
+  // Each word once, or "Bora Bora" and "Bora permit" would be one document from the one side alone.
+  const [ours, theirs] = [new Set(x), new Set(y)];
+  const shared = [...ours].filter((w) => theirs.has(w)).length;
   // "bluetowercopy" is "Blue tower copy"; a name with nothing left is within any other.
   const [short, long] = [x.join(""), y.join("")].sort((p, q) => p.length - q.length);
-  return shared * 2 > Math.min(x.length, y.length) || long.includes(short);
+  return shared * 2 > Math.min(ours.size, theirs.size) || long.includes(short);
 }
 
 /**
@@ -262,10 +264,12 @@ export function secondSources(snapshot: Pick<VaultSnapshot, "pages">): (path: st
 export const secondedClaims = (snapshot: Pick<VaultSnapshot, "pages">, path: string): Set<string> => secondSources(snapshot)(path);
 
 /** What the rating reads of a claim. `second`: whether another document says it too ({@link secondSources}); without a vault to ask, none does. */
-export function ratingFacts(claim: Claim, page?: Pick<PageFrontmatter, "verified">, second = false): RatingFacts {
+export function ratingFacts(claim: Claim, page?: Pick<PageFrontmatter, "verified" | "as_of">, second = false): RatingFacts {
+  // The page's day is that of its figures: for a claim that gives no day of its own.
+  const pageDay = isValidityDate(page?.as_of) && !fieldValidity(claim) ? page.as_of : null;
   return {
     source: sourceKind(claim, page),
-    at: isValidityDate(claim.as_of) ? claim.as_of : (claim.updatedAt ?? null),
+    at: isValidityDate(claim.as_of) ? claim.as_of : (pageDay ?? claim.updatedAt ?? null),
     until: isValidityDate(claim.valid_until) ? claim.valid_until : null,
     state: claim.status === "contested" ? "disputed" : claim.historical === true ? "past" : "current",
     second,
