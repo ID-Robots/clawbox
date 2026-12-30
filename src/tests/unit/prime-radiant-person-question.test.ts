@@ -217,6 +217,14 @@ describe("however many older questions are other people's", () => {
     expect(await ask(BOB)).toContain("The shelf-0 needs two keys.");
   });
 
+  it.skipIf(process.getuid?.() === 0)("gets past pages that cannot be opened, however slow the look", async () => {
+    await backlog("shelf", "bob", 15, 9);
+    const marias = await item("lamp", "maria", 1);
+    cannot(marias);
+    for (let i = 0; i < 15; i++) for (const rel of [`shelf-${i}`, `shelf-${i}-notes`]) fs.chmodSync(path.join(vaultDir(), "concepts", `${rel}.md`), 0);
+    expect(await ask(MAIN, { lookMs: 0 })).toContain(marias);
+  });
+
   it("goes on in the next turn where a look had to stop, also after a restart, and then reads no page again", async () => {
     await backlog("shelf", "bob", 45, 9);
     const marias = await item("lamp", "maria", 1);

@@ -391,6 +391,53 @@ describe("resolving review items", () => {
     expect((await resolveReviewItem(item.id, { action: "new", text: "A blue widget costs 11 EUR." }, { by: "owner" })).item.status).toBe("resolved");
   });
 
+  /** A file of the vault nobody can read as a page, put there by hand. */
+  const broken = async (rel: string, text: string) => {
+    fs.writeFileSync(path.join(vault, rel), `---\ntitle: [\n---\n${text}\n`);
+    await git(vault, ["add", rel]);
+    await git(vault, ["commit", "-m", "by hand"]);
+  };
+  it.each([
+    ["it is one of the item's", "concepts/shipping.md", "Nothing."],
+    ["it has one of the item's ids", "concepts/moved.md", `- id: ${PRICE_B.id}`],
+  ])("pick: refused while a page cannot be read and %s", async (_why, rel, text) => {
+    const item = await disputed();
+    await broken("concepts/other.md", "Nothing of it.");
+    await broken(rel, text);
+    const before = await facts();
+    await expect(resolveReviewItem(item.id, { action: "pick", candidate: 0 }, { by: "owner" })).rejects.toMatchObject({ code: "reworded" });
+    expect(await facts()).toEqual(before);
+    fs.rmSync(path.join(vault, rel));
+    await git(vault, ["commit", "-am", "by hand"]);
+    // A page that is gone has no words, and one with nothing of the item is none of its business.
+    expect((await resolveReviewItem(item.id, { action: "pick", candidate: 0 }, { by: "owner" })).item.status).toBe("resolved");
+  });
+
+  it("pick: refused where a page no candidate names has a fact raised in two wordings", async () => {
+    const other = "A blue widget costs 13 EUR.";
+    const page = (text: string) => pageText({ title: "Catalogue", claims: [{ ...PRICE_B, text }] });
+    await seed({ "concepts/pricing.md": pageText({ claims: [PRICE_A] }), "concepts/moved.md": page(other) });
+    const raise = (second: string) =>
+      addReviewItem(vault, {
+        kind: "contradiction",
+        claimId: PRICE_A.id,
+        pages: ["concepts/pricing.md"],
+        candidates: [
+          { text: PRICE_A.text, page: "concepts/pricing.md", claimId: PRICE_A.id, evidence: [] },
+          { text: PRICE_B.text, page: "concepts/shipping.md", claimId: PRICE_B.id, evidence: [] },
+          { text: second, page: "concepts/list.md", claimId: PRICE_B.id, evidence: [] },
+        ],
+        dedupeKey: second,
+      }).item;
+    const item = raise(other);
+    const before = (await readPage("concepts/moved.md"))?.text;
+    await expect(resolveReviewItem(item.id, { action: "pick", candidate: 0 }, { by: "owner" })).rejects.toMatchObject({ code: "reworded" });
+    expect((await readPage("concepts/moved.md"))?.text).toBe(before);
+    // Raised twice in the words it has, it is no other fact.
+    await seed({ "concepts/moved.md": page(PRICE_B.text) });
+    expect((await resolveReviewItem(raise(PRICE_B.text).id, { action: "pick", candidate: 0 }, { by: "owner" })).item.status).toBe("resolved");
+  });
+
   it("pick: refused also when the rewording was only being written as it came", async () => {
     const item = await disputed();
     const reword = seed({ "concepts/shipping.md": pageText({ title: "Catalogue", claims: [{ ...PRICE_B, text: "A blue widget costs 14 EUR." }] }) }, "edit: reworded");

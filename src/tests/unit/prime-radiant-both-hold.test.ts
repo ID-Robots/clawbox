@@ -328,6 +328,9 @@ describe("never sent to the model", () => {
     [false, "The shop opened on 9 February 2026.", "The shop opened on 8 February 2026.", { claim: { valid_from: "2026-02-09" } }, { claim: { valid_from: "2026-02-08" } }],
     [false, "The invite is https://x.example/a", "The current invite is x.example/b"],
     [false, "The invite is https://x.example/a", "The current invite is x.example/b", day("2026-04-03")],
+    // Behind the host a link's case counts, on the host it does not.
+    [false, "The menu is https://x.example/Lunch", "The current menu is x.example/lunch"],
+    [true, "The menu is https://X.example/Lunch", "Guests order at www.x.example/Lunch/ by phone."],
     [false, "The invite of order 4411 is https://x.example/a", "The invite of order 4412 is x.example/b"],
     [false, "Director is Dana.", "Director is Lee."],
     [false, "The manager is Dana.", "The manager is Lee."],

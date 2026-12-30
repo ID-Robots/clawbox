@@ -383,6 +383,33 @@ describe("the rating's lift", () => {
     expect(await seconded()).toEqual([]);
   });
 
+  it("keeps a row's rating while the embedder is down and the claim says something else by now", async () => {
+    const stored = () => {
+      const db = openSqlite(vaultIndexPathFor(vaultDir()), false);
+      const row = db.prepare("SELECT text, rating FROM chunks WHERE kind = 'claim'").get() as { text: string; rating: string };
+      db.close();
+      return row;
+    };
+    const bare = (text: string, extra = {}) => pageText({ title: "North office", claims: [claim("acme/survey", text, extra)] }, "Nothing else.\n");
+    await commit({ [SURVEY]: bare("The north office rent is 200 EUR.") });
+    await reindexPrimeRadiantVault();
+    const old = stored();
+    embed.fail = true;
+    // The same words with a source behind them: rated at once.
+    await commit({ [SURVEY]: bare("The north office rent is 200 EUR.", { evidence: [{ kind: "source", path: "docs/survey.pdf", note: "The north office rent is 200 EUR." }] }) });
+    await reindexPrimeRadiantPaths([SURVEY]).catch(() => undefined);
+    const backed = stored();
+    expect(backed.text).toBe(old.text);
+    expect(backed.rating).not.toBe(old.rating);
+    await commit({ [SURVEY]: survey });
+    await expect(reindexPrimeRadiantPaths([SURVEY])).rejects.toThrow("502");
+    expect(stored()).toEqual(backed);
+    embed.fail = false;
+    await reindexPrimeRadiantPaths([SURVEY]);
+    expect(stored().text).toContain("300 EUR");
+    expect(stored().rating).not.toBe(backed.rating);
+  });
+
   it("asks `main` for the second source, never a file that is ahead of it", async () => {
     const write = (rel: string, text: string) => fs.writeFileSync(path.join(vaultDir(), rel), text);
     const stored = async () => (await claimHits()).map((h) => [h.id, h.score > h.similarity + RATING_BOOST * 0.9]);

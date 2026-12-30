@@ -602,22 +602,25 @@ const RATED_BY = "3:";
  * row moved.
  */
 async function rateStored(db: DatabaseSync, main: MainPages, tree: string, signal?: AbortSignal): Promise<boolean> {
-  const facts = new Map<string, { cell: string | null; verified: boolean }>();
+  const facts = new Map<string, { cell: string | null; verified: boolean; text: string }>();
   for (const [i, { path: rel, parsed }] of main.pages.entries()) {
     if (i % 20 === 19) await new Promise<void>((resolve) => setImmediate(resolve));
     if (signal?.aborted) throw signal.reason ?? new Error("aborted");
     if (!parsed.ok) continue;
     const seconded = main.seconded(rel);
     const fm = parsed.frontmatter;
-    for (const c of fm.claims) facts.set(`${rel}\n${c.id}`, { cell: ratingCell(ratingFacts(c, fm, seconded.has(c.id))), verified: ownerVerified(c, fm) });
+    for (const c of fm.claims) facts.set(`${rel}\n${c.id}`, { cell: ratingCell(ratingFacts(c, fm, seconded.has(c.id))), verified: ownerVerified(c, fm), text: `${fm.title.trim()}: ${c.text.trim()}` });
   }
-  const moved: Array<[id: number, cell: string, verified: 0 | 1]> = [];
-  for (const raw of db.prepare("SELECT id, path, ref_id, rating, verified FROM chunks WHERE kind = 'claim'").iterate()) {
-    const row = raw as { id?: unknown; path?: unknown; ref_id?: unknown; rating?: unknown; verified?: unknown };
-    const { cell, verified } = facts.get(`${row.path}\n${row.ref_id}`) ?? {};
+  const moved: Array<[id: number, cell: string | null, verified: 0 | 1]> = [];
+  for (const raw of db.prepare("SELECT id, path, ref_id, rating, verified, text FROM chunks WHERE kind = 'claim'").iterate()) {
+    const row = raw as { id?: unknown; path?: unknown; ref_id?: unknown; rating?: unknown; verified?: unknown; text?: unknown };
+    const fact = facts.get(`${row.path}\n${row.ref_id}`);
+    if (!fact?.cell) continue;
     // Only ever taken away here: a claim a person has just verified is embedded again with its page.
-    const lifted = Number(row.verified) === 1 && verified;
-    if (cell && (cell !== row.rating || Number(row.verified) !== (lifted ? 1 : 0))) moved.push([Number(row.id), cell, lifted ? 1 : 0]);
+    const lifted = Number(row.verified) === 1 && fact.verified;
+    // Another text's rating is not this row's: it comes with that text, once its page is embedded.
+    const cell = fact.cell !== row.rating && redacted(fact.text) !== row.text ? ((row.rating as string | null) ?? null) : fact.cell;
+    if (cell !== row.rating || Number(row.verified) !== (lifted ? 1 : 0)) moved.push([Number(row.id), cell, lifted ? 1 : 0]);
   }
   const rate = db.prepare("UPDATE chunks SET rating = ?, verified = ? WHERE id = ?");
   db.exec("BEGIN");

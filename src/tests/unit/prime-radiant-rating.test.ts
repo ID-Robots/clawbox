@@ -149,6 +149,11 @@ describe("secondedClaims", () => {
   it("counts another document that says the fact in full, for both pages", () => {
     expect(seconded()).toBe("ab");
     expect(seconded({}, { quote: "North office rent: €300" })).toBe("ab");
+    // A fact without a day of its own is of its page's: two days are two facts.
+    const [may, june] = [{ page: { as_of: "2026-05-01" } }, { page: { as_of: "2026-06-01" } }];
+    expect([seconded(may, may), seconded(may, june), seconded(may)]).toEqual(["ab", "", ""]);
+    const dated = { text: "The north office rent is 300 EUR as of 1 April 2026.", quote: "north office rent is 300 EUR as of 1 April 2026" };
+    expect(seconded({ ...may, ...dated }, { ...june, ...dated })).toBe("ab");
     // Versions and documents of other things take nothing from it.
     expect(seconded({}, {}, { "concepts/lease.md": silent("Lease", "docs/lease.pdf"), "concepts/signed.md": silent("Contract", "docs/contract.pdf", revisionOf("concepts/lease.md")), "concepts/hub.md": silent("Offices", "docs/survey.pdf", { sources: ["docs/survey.pdf", "mail/permit.txt"] }) })).toBe("ab");
   });

@@ -148,9 +148,10 @@ export function openPageLook(vault: string): PageLook {
     }
     if (known?.stamp === stamp) return JSON.parse(known.facts) as PageFacts;
     if (until !== null && read >= MIN_PAGES_READ && performance.now() > until) throw new LookOver();
-    read += 1;
     const file = await readPage(page, vault).catch(() => null);
+    // Not counted: nothing of it is kept, so the same ones would use up every look.
     if (!file) return UNREAD;
+    read += 1;
     const facts = factsOf(file);
     fresh.set(page, { stamp, facts });
     return facts;
@@ -218,18 +219,17 @@ const PROPOSED: ReadonlySet<string> = new Set(["nightly-proposal", "golden-expec
  * read, spacing aside, as the item has it: words the person who picks was never
  * shown. So also one the item has only in part (an address masked, a text cut),
  * whether it changed or not: nobody can tell from the item. What no page had
- * when it was raised can have no other words.
+ * when it was raised can have no other words. A page that cannot be read and is
+ * one of the item's, or has one of its ids somewhere, may have it in any words.
  */
 export function pickRewords(item: ReviewItem, snapshot: Pick<VaultSnapshot, "pages">): boolean {
   const quoted = { ...item, candidates: item.candidates.filter((c) => (c.claimId || c.page) && !c.evidence.some((e) => PROPOSED.has(e.kind))) };
   const ids = factIds(item);
-  return snapshot.pages.some(({ path, parsed }) =>
-    (parsed.ok ? parsed.frontmatter.claims : []).some(({ id, text }) => {
-      if (!ids.includes(id)) return false;
-      const was = raisedAs(quoted, path, id).map((c) => printOf(c.text));
-      return was.length > 0 && !was.includes(printOf(text));
-    }),
-  );
+  const named = new Set([...item.pages, ...item.candidates.map((c) => c.page)]);
+  return snapshot.pages.some(({ path, parsed, text: file }) => {
+    if (!parsed.ok) return named.has(path) || ids.some((id) => file.includes(id));
+    return parsed.frontmatter.claims.some(({ id, text }) => ids.includes(id) && raisedAs(quoted, path, id).some((c) => printOf(c.text) !== printOf(text)));
+  });
 }
 
 /** How a yes to a side goes back: a `pick` of the item's candidate, or `verify` for its own claim alone. */

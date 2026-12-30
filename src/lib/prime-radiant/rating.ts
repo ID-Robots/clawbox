@@ -240,6 +240,8 @@ export function secondSources(snapshot: Pick<VaultSnapshot, "pages">): (path: st
   let facts: ReturnType<typeof read> | undefined;
   const oneDocument = documentLinks(snapshot);
   const figures = (t: string) => String(t.match(/\d+/g));
+  /** The day a claim that gives none, in its words or its fields, takes from its page. */
+  const pageDay = (claim: Claim, fm: PageFrontmatter) => (isValidityDate(fm.as_of) && !whenOf(claim, readSaid(claim.text)) ? fm.as_of : null);
   return (path) => {
     const seconded = new Set<string>();
     const page = pages.get(path);
@@ -251,6 +253,7 @@ export function secondSources(snapshot: Pick<VaultSnapshot, "pages">): (path: st
       const second = others.some((o) => {
         const fm = pages.get(o.path)!;
         if (figures(page!.title) !== figures(fm.title) || !titlesAgree([page!.title, fm.title], plain(readSaid(o.claim.text).words))) return false;
+        if (pageDay(claim, page!) !== pageDay(o.claim, fm)) return false;
         const theirs = backing(o.claim, fm);
         return theirs.length > 0 && !docs.some((a) => theirs.some((b) => oneDocument(a, b)));
       });

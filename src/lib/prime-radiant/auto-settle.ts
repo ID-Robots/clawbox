@@ -270,7 +270,8 @@ const LINK = /(?:https?:\/\/)?(?:www\.)?((?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:[
 
 /** The links a fact gives, and its figures: its days, and every other number. */
 function valuesOf(text: string): { links: string[]; figures: string[] } {
-  const links = [...text.matchAll(LINK)].map((m) => m[1].replace(/[/.,;:!?]+$/, "").toLowerCase());
+  // A host reads the same in any case; what follows it need not.
+  const links = [...text.matchAll(LINK)].map((m) => m[1].replace(/[/.,;:!?]+$/, "").replace(/^[^/?#]+/, (host) => host.toLowerCase()));
   const rest = text.replace(LINK, " ");
   return { links, figures: [...daysOf(rest), ...(withoutDates(rest).match(/\d(?:[\d.,]*\d)?/g) ?? []).map((n) => String(Number(n.replace(/,(?=\d{3}(?!\d))/g, "").replace(",", ".")) || n))] };
 }
@@ -721,7 +722,8 @@ async function settleBatch(vault: string, batch: readonly Plan[], judged: Settle
         const targets = proof.mark.map((i) => ({ page: pair[i].candidate.page!, claim: pair[i].claim! }));
         // A mark an earlier commit made stands. When every one of them does, one is dated again, so this commit can undo this item.
         const fresh = targets.filter((t) => !systemCheck(t.claim));
-        const write = fresh.length > 0 || targets.some((t) => marked.has(`${t.page}\n${t.claim.id}`)) ? fresh : targets.slice(0, 1);
+        // One that changes its claim's state is always written: an earlier item's mark did not.
+        const write = proof.target !== null ? targets : fresh.length > 0 || targets.some((t) => marked.has(`${t.page}\n${t.claim.id}`)) ? fresh : targets.slice(0, 1);
         for (const { page, claim } of write) {
           const fm = changed.get(page) ?? ctx.pages.get(page)!.frontmatter!;
           const checked = { at: at.toISOString(), by: SYSTEM_CHECKER, why: proof.reason };

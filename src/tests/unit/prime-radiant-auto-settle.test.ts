@@ -336,6 +336,23 @@ describe("marks and the undo", () => {
     expect(second.summary.settled).toMatchObject({ settled: 1, open: 0 });
     expect(getReviewItem(vaultDir(), item.id)!.resolution).toMatchObject({ settled: "same-fact", commit: second.summary.settled.commits[0] });
   });
+
+  it("dates an older value that an earlier night and an earlier item of this one had marked already", async () => {
+    const fee = pairOf("a fee as of two days");
+    const [newer, older] = [{ ...fee.a, title: "South hall" }, { ...fee.b, title: "South hall summary", source: "docs/hall.pdf" }];
+    const twice: SetPair = { name: "one line twice", label: "same-document", a: older, b: { ...older, text: "The south hall fee is 90 EUR as of 1 March 2025.", title: "South hall notes" } };
+    const set = [twice, { ...fee, a: newer, b: { ...fee.b, title: "South hall details" } }];
+    await seed(set);
+    expect((await night(stub(set))).summary.settled).toMatchObject({ settled: 2, open: 0 });
+    expect(await claimOf(sidePath(0, "b"))).toMatchObject({ checked: { why: "same-document" } });
+    const side = (i: number, s: "a" | "b") => ({ text: set[i][s].text, page: sidePath(i, s), claimId: sideClaim(i, s, set[i][s]).id, evidence: [] });
+    for (const [key, pair] of [["again", [side(0, "b"), side(0, "a")]], ["across", [side(1, "a"), side(0, "b")]]] as const) {
+      addReviewItem(vaultDir(), { kind: "contradiction", candidates: [...pair], dedupeKey: key }, `2026-01-0${key === "again" ? 1 : 2}T00:00:00.000Z`);
+    }
+    const next = await night(stub(set), {}, { now: () => new Date(NOW.getTime() + 86_400_000) });
+    expect(next.summary.settled).toMatchObject({ settled: 2, open: 0 });
+    expect(await claimOf(sidePath(0, "b"))).toMatchObject({ historical: true, checked: { why: "older-value" } });
+  });
 });
 
 describe("the night around it", () => {
