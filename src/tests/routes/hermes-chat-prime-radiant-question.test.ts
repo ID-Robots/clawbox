@@ -1,3 +1,4 @@
+import { EventEmitter } from "events";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -15,9 +16,10 @@ const who = vi.hoisted(() => ({
 const openTurnMock = vi.hoisted(() => vi.fn());
 const appendMock = vi.hoisted(() => vi.fn());
 const questionMock = vi.hoisted(() => vi.fn());
+const endedMock = vi.hoisted(() => vi.fn());
 const spawnMock = vi.hoisted(() => vi.fn());
 
-vi.mock("@/lib/prime-radiant/person-question", () => ({ personQuestion: questionMock }));
+vi.mock("@/lib/prime-radiant/person-question", () => ({ personQuestion: questionMock, noteQuestionTurn: endedMock }));
 vi.mock("@/lib/owner-session", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/owner-session")>()),
   personSession: async () => who.session,
@@ -82,6 +84,15 @@ const turn = async (body: Record<string, unknown>) => {
   await res.text();
   return res.status;
 };
+/** Hermes taking a turn: the message goes out as a prompt (unless it answers a clarify), and `run` is what comes back. */
+const hermesTurn = (run = async () => ({ text: "Hello.", reasoning: "", status: "complete" }), prompt = true) => async (req: { onPrompt?: () => void }) => ({
+  sessionId: "20261111_100000_abcdef", model: "", provider: "",
+  async run() {
+    if (prompt) req.onPrompt?.();
+    return run();
+  },
+  close() {},
+});
 const asked = () => openTurnMock.mock.lastCall?.[0] as { text: string; note?: string };
 const written = () => appendMock.mock.calls.map(([record]) => record as { role: string; text: string });
 
@@ -92,11 +103,8 @@ beforeEach(() => {
   appendMock.mockReset();
   spawnMock.mockReset();
   questionMock.mockReset().mockResolvedValue(QUESTION);
-  openTurnMock.mockReset().mockResolvedValue({
-    sessionId: "20261111_100000_abcdef", model: "", provider: "",
-    async run() { return { text: "Hello.", reasoning: "", status: "complete" }; },
-    close() {},
-  });
+  endedMock.mockReset();
+  openTurnMock.mockReset().mockImplementation(hermesTurn());
 });
 
 describe("a turn a person started", () => {
@@ -123,6 +131,52 @@ describe("a turn a person started", () => {
     expect(await turn({ message: "What is on for today?" })).toBe(200);
     expect(asked()).toMatchObject({ text: "What is on for today?" });
     expect(asked()).not.toHaveProperty("note");
+  });
+});
+
+describe("how the turn that carried the question ended", () => {
+  let mine = { message: "What is on for today?", turnId: "" };
+  const is = (asked: boolean) => [[{ sessionKey: "desktop", turn: mine.turnId, asked }]];
+  // The route takes a turn's id once.
+  beforeEach(() => { mine = { ...mine, turnId: crypto.randomUUID() }; });
+
+  it("is asked once the turn was answered", async () => {
+    await turn(mine);
+    expect(endedMock.mock.calls).toEqual(is(true));
+  });
+
+  it("is not asked when the answer never came", async () => {
+    spawnMock.mockImplementation(() => { throw new Error("no hermes here"); });
+    openTurnMock.mockImplementation(hermesTurn(async () => { throw new Error("429 the model is busy"); }));
+    await turn(mine);
+    expect(endedMock.mock.calls).toEqual(is(false));
+  });
+
+  it("is not asked when the message answered what the assistant was waiting for, which takes no note", async () => {
+    openTurnMock.mockImplementation(hermesTurn(undefined, false));
+    await turn(mine);
+    expect(endedMock.mock.calls).toEqual(is(false));
+  });
+
+  it("is asked when the command line answered it, which takes the note with the prompt", async () => {
+    openTurnMock.mockResolvedValue(null);
+    spawnMock.mockImplementation(() => {
+      const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill: () => true });
+      setImmediate(() => {
+        child.stdout.emit("data", Buffer.from("Hello."));
+        child.emit("close", 0);
+      });
+      return child;
+    });
+    await turn(mine);
+    expect(JSON.stringify(spawnMock.mock.lastCall?.[1])).toContain("One question for the person");
+    expect(endedMock.mock.calls).toEqual(is(true));
+  });
+
+  it("is told of no turn that carried none", async () => {
+    questionMock.mockResolvedValue(null);
+    await turn(mine);
+    expect(endedMock).not.toHaveBeenCalled();
   });
 });
 

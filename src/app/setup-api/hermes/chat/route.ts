@@ -2110,12 +2110,27 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
     // small on-device model, which runs without the tools an answer goes back
     // through. It is the box's note ahead of the prompt; the transcript above
     // keeps the person's words alone (src/lib/prime-radiant/person-question.ts).
+    //
+    // It is theirs only once the turn that carried it was answered: one that
+    // failed, was stopped, or whose message answered a pending clarify (which
+    // takes no note) gives it back, for the person's next turn that day.
+    let noteSent = false;
+    const onPrompt = () => {
+      noteSent = true;
+    };
     if (!role && !staff && !slimToolsets && !message.trim().startsWith("/") && (await personSession(request))) {
+      const asking = { sessionKey, turn: turnId || crypto.randomUUID() };
       // Whatever goes wrong here costs the turn its question, never the turn.
-      const question = await import("@/lib/prime-radiant/person-question")
-        .then(({ personQuestion }) => personQuestion({ sessionKey, turn: turnId || crypto.randomUUID() }))
-        .catch(() => null);
-      if (question) note = [`${question}\n\n[The person's own message follows.]`, note].filter(Boolean).join("\n\n");
+      const wiki = await import("@/lib/prime-radiant/person-question").catch(() => null);
+      const question = await wiki?.personQuestion(asking).catch(() => null);
+      if (wiki && question) {
+        note = [`${question}\n\n[The person's own message follows.]`, note].filter(Boolean).join("\n\n");
+        let answered = false;
+        live.attach((frame) => {
+          if (frame?.event === "done") answered = !!(frame.data as TurnPayload).text;
+          if (frame === null) wiki.noteQuestionTurn({ ...asking, asked: noteSent && answered });
+        });
+      }
     }
 
     // ── The fast path ───────────────────────────────────────────────────────
@@ -2188,6 +2203,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
           ...(rawSessionId ? { sessionId: rawSessionId } : {}),
           ...(staff ? { profile: staff.profile, cwd: staff.folder, denyApprovals: true } : role ? { profile: role.profile } : {}),
           signal: live.signal,
+          onPrompt,
           onOpenFailure: (failure) => {
             lastOpen.failure = failure;
           },
@@ -2316,6 +2332,8 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold, claim: { relea
       // A reload while the CLI is answering leaves the child running; its answer
       // is recorded below and handed to whoever re-attached.
       const { out: text, err } = await runHermes(args, live.signal);
+      // It took the note with the prompt. One it refused goes to the dashboard again, which says so itself.
+      onPrompt();
       // The child exited in the instant the owner stopped it: the same ending
       // as a Stop that caught it running.
       if (live.signal.aborted) throw new DOMException("aborted", "AbortError");

@@ -23,14 +23,15 @@ vi.mock("@/lib/mcp-token", () => ({
 }));
 
 import { POST as questionPOST } from "@/app/setup-api/prime-radiant/person-question/route";
-import { openclawUserMainKey, userTabKeyFor } from "@/lib/chat-scope";
+import { DESKTOP_OWN_TURN, openclawUserMainKey, userTabKeyFor } from "@/lib/chat-scope";
 import { DAILY_LANGUAGES, DAILY_WORDING } from "@/lib/prime-radiant/daily";
 import { vaultDir } from "@/lib/prime-radiant/paths";
-import { personQuestion } from "@/lib/prime-radiant/person-question";
+import { noteQuestionTurn, personQuestion } from "@/lib/prime-radiant/person-question";
+import { MIN_PAGES_READ } from "@/lib/prime-radiant/question-owner";
 import { resolveReviewItem } from "@/lib/prime-radiant/review";
-import { addReviewItem, markForPeople, markSentToAssistant, noteAssistantAnswer, settleReviewItem } from "@/lib/prime-radiant/review-store";
+import { addReviewItem, followMovedClaims, markForPeople, markSentToAssistant, noteAssistantAnswer, PEOPLE_AFTER_MS, settleReviewItem } from "@/lib/prime-radiant/review-store";
 import { defaultSettings, writeSettings, type PrimeRadiantSettings } from "@/lib/prime-radiant/settings";
-import { syncActiveClaims } from "@/lib/prime-radiant/state-db";
+import { syncActiveClaims, withStateDb } from "@/lib/prime-radiant/state-db";
 import { ensureVault, vaultOperation } from "@/lib/prime-radiant/vault";
 import { claim, pageText } from "../helpers/prime-radiant-fixtures";
 
@@ -58,8 +59,13 @@ const on = (extra: Partial<PrimeRadiantSettings> = {}): PrimeRadiantSettings => 
 
 let turnNo = 0;
 /** One turn of a chat; each its own unless `turn` names one. */
-const ask = (sessionKey: string, options: { now?: Date; settings?: PrimeRadiantSettings; turn?: string; followUp?: boolean } = {}) =>
-  personQuestion({ sessionKey, turn: options.turn ?? `turn-${++turnNo}`, followUp: options.followUp }, { now: options.now ?? NOON, settings: options.settings ?? on() });
+const ask = (sessionKey: string, options: { now?: Date; settings?: PrimeRadiantSettings; turn?: string; followUp?: boolean; signal?: AbortSignal; lookMs?: number } = {}) =>
+  personQuestion(
+    { sessionKey, turn: options.turn ?? `turn-${++turnNo}`, followUp: options.followUp, signal: options.signal },
+    { now: options.now ?? NOON, settings: options.settings ?? on(), lookMs: options.lookMs ?? 60_000 },
+  );
+/** The harness's word on how a turn ended. */
+const ended = (sessionKey: string, turn: string, asked: boolean) => noteQuestionTurn({ sessionKey, turn, asked });
 
 const sides = (slug: string) => [claim(`acme-sales/${slug}/a`, `The ${slug} needs two keys.`), claim(`acme-sales/${slug}/b`, `The ${slug} needs three keys.`)] as const;
 
@@ -170,12 +176,302 @@ describe("what becomes a question", () => {
   });
 });
 
+/** `count` disputed facts of `owner`'s, two pages each, raised one after another from `day` days before noon on, all for people. */
+async function backlog(name: string, owner: string, count: number, day: number): Promise<void> {
+  const slugs = Array.from({ length: count }, (_, i) => `${name}-${i}`);
+  await vaultOperation("seed: backlog", async (tx) => {
+    for (const slug of slugs) {
+      const [a, b] = sides(slug);
+      await tx.write(`concepts/${slug}.md`, pageText({ title: `The ${slug}`, owner, claims: [a] }));
+      await tx.write(`concepts/${slug}-notes.md`, pageText({ title: `Notes on the ${slug}`, owner: "unassigned", claims: [b] }));
+    }
+  });
+  const ids = slugs.map((slug, i) => {
+    const [a, b] = sides(slug);
+    const pages = [`concepts/${slug}.md`, `concepts/${slug}-notes.md`];
+    const candidates = [a, b].map((c, k) => ({ text: c.text, page: pages[k], claimId: c.id, evidence: [] }));
+    return addReviewItem(vaultDir(), { kind: "contradiction", claimId: a.id, pages, candidates }, at(-day * DAY + i * 1000).toISOString()).item.id;
+  });
+  markForPeople(vaultDir(), ids, LONG_AGO);
+}
+
+describe("however many older questions are other people's", () => {
+  beforeEach(() => {
+    users.names = ["bob"];
+  });
+
+  it("finds a person's own behind 65 of another user's and nobody's, over 100 pages of them", async () => {
+    await backlog("shelf", "bob", 45, 9);
+    await backlog("rack", "Sales team", 20, 8);
+    const marias = await item("lamp", "maria", 1);
+    cannot(marias);
+    expect(await ask(MAIN)).toContain(marias);
+    expect(await ask(BOB)).toContain("The shelf-0 needs two keys.");
+  });
+
+  it("goes on in the next turn where a look had to stop, also after a restart, and then reads no page again", async () => {
+    await backlog("shelf", "bob", 45, 9);
+    const marias = await item("lamp", "maria", 1);
+    cannot(marias);
+    // A box so slow that every look is over at once: each reads only the least it always reads.
+    const kept = () => Number((withStateDb(vaultDir(), (db) => db.prepare("SELECT COUNT(*) AS n FROM page_facts").get()) as { n: number }).n);
+    for (let turn = 1; turn <= 4; turn++) {
+      vi.resetModules();
+      const { personQuestion: afterRestart } = await import("@/lib/prime-radiant/person-question");
+      expect(await afterRestart({ sessionKey: MAIN, turn: `slow-${turn}` }, { now: NOON, settings: on(), lookMs: 0 })).toBeNull();
+      expect(kept()).toBe(turn * MIN_PAGES_READ);
+    }
+    expect(await ask(MAIN, { lookMs: 0 })).toContain(marias);
+    expect(kept()).toBe(92);
+    // Every page before it is known now: the next one is reached in one turn, though a look at its least reads 20.
+    const next = await item("stove", "maria", 0);
+    cannot(next);
+    expect(await ask(MAIN, { lookMs: 0, now: at(DAY) })).toContain(next);
+  });
+
+  it("goes by a page's owner of now, who may have changed since it was read", async () => {
+    await backlog("shelf", "bob", 3, 9);
+    expect(await ask(MAIN)).toBeNull();
+    const [a] = sides("shelf-1");
+    await vaultOperation("seed: owner", (tx) => tx.write("concepts/shelf-1.md", pageText({ title: "The shelf-1", owner: "maria", claims: [a] })));
+    expect(await ask(MAIN)).toContain("The shelf-1 needs two keys.");
+    const [first] = sides("shelf-0");
+    await vaultOperation("seed: owner", (tx) => tx.write("concepts/shelf-0.md", pageText({ title: "The shelf-0", owner: "nobody here", claims: [first] })));
+    expect(await ask(BOB)).toContain("The shelf-2 needs two keys.");
+  });
+});
+
+describe("which page the question is about", () => {
+  beforeEach(() => {
+    users.names = ["bob"];
+  });
+  const pageOf = (text: string | null) => (JSON.parse(/^About: (.*)$/m.exec(text ?? "")?.[1] ?? "{}") as { page?: string; title?: string });
+  /** The disputed fact's page of one owner, the other side's of another. */
+  const twoOwners = async (slug: string, own: Record<string, unknown>, other: Record<string, unknown>) => {
+    const id = await item(slug, "x");
+    const [a, b] = sides(slug);
+    await vaultOperation("seed: owners", async (tx) => {
+      await tx.write(`concepts/${slug}.md`, pageText({ title: `The ${slug}`, claims: [a], ...own }));
+      await tx.write(`concepts/${slug}-notes.md`, pageText({ title: `Notes on the ${slug}`, claims: [b], ...other }));
+    });
+    cannot(id);
+    return id;
+  };
+
+  it("is the one that holds the fact it quotes, with that page's owner: the disputed fact's own first", async () => {
+    await twoOwners("lamp", { owner: "maria" }, { owner: "bob" });
+    expect(await ask(BOB)).toBeNull();
+    const text = await ask(MAIN);
+    expect(text).toContain(JSON.stringify("Still true? “The lamp needs two keys.” (The lamp)"));
+    expect(pageOf(text)).toMatchObject({ page: "concepts/lamp.md", title: "The lamp" });
+  });
+
+  it.each([
+    ["the disputed fact's page is nobody's here", { owner: "unassigned" }],
+    ["the disputed fact's page is deprecated", { owner: "maria", status: "deprecated" }],
+  ])("is the other side's when %s, and quotes that side", async (_why, own) => {
+    const id = await twoOwners("lamp", own, { owner: "bob" });
+    expect(await ask(MAIN)).toBeNull();
+    const text = await ask(BOB, { turn: "t", followUp: true });
+    expect(text).toContain(JSON.stringify("Still true? “The lamp needs three keys.” (Notes on the lamp)"));
+    expect(text).toContain("action pick, candidate 2, confirm true");
+    expect(pageOf(text)).toMatchObject({ page: "concepts/lamp-notes.md", title: "Notes on the lamp" });
+    ended(BOB, "t", true);
+    expect(await ask(BOB, { followUp: true })).toContain(`"${id}", action pick, candidate 2, confirm true`);
+  });
+
+  it("is the other side's when the disputed fact's page was deleted by hand, and nobody's when both are gone", async () => {
+    await twoOwners("lamp", { owner: "maria" }, { owner: "bob" });
+    fs.rmSync(path.join(vaultDir(), "concepts/lamp.md"));
+    expect(await ask(MAIN)).toBeNull();
+    expect(pageOf(await ask(BOB)).page).toBe("concepts/lamp-notes.md");
+    await vaultReset();
+    await twoOwners("stove", { owner: "maria" }, { owner: "bob" });
+    for (const page of ["stove", "stove-notes"]) fs.rmSync(path.join(vaultDir(), `concepts/${page}.md`));
+    expect(await ask(MAIN)).toBeNull();
+    expect(await ask(BOB)).toBeNull();
+  });
+
+  it("is the page a fact moved to, also when the item still names the old one", async () => {
+    await twoOwners("lamp", { owner: "maria" }, { owner: "unassigned" });
+    fs.renameSync(path.join(vaultDir(), "concepts/lamp.md"), path.join(vaultDir(), "concepts/desk-lamp.md"));
+    syncActiveClaims(vaultDir(), [{ id: "acme-sales/lamp/a", page: "concepts/desk-lamp.md", updatedAt: LONG_AGO }]);
+    expect(pageOf(await ask(MAIN)).page).toBe("concepts/desk-lamp.md");
+  });
+
+  it("follows a page renamed in the app when the item names the page alone", async () => {
+    await item("lamp", "maria");
+    const id = addReviewItem(vaultDir(), { kind: "lint", pages: ["concepts/lamp.md"] }).item.id;
+    markForPeople(vaultDir(), [id], LONG_AGO);
+    fs.renameSync(path.join(vaultDir(), "concepts/lamp.md"), path.join(vaultDir(), "concepts/desk-lamp.md"));
+    expect(await ask(MAIN)).toBeNull();
+    const moved = new Map([["concepts/lamp.md", "concepts/desk-lamp.md"]]);
+    // A merge puts the page's facts on another page: the item about the page itself is no question about that one.
+    expect(followMovedClaims(vaultDir(), ["acme-sales/lamp/z"], moved)).toBe(0);
+    expect(followMovedClaims(vaultDir(), [], moved, { renamed: true })).toBe(1);
+    expect(pageOf(await ask(MAIN)).page).toBe("concepts/desk-lamp.md");
+  });
+
+  it("stays the same on the later turns, whichever of the item's pages it was", async () => {
+    await item("lamp", "bob");
+    const id = addReviewItem(vaultDir(), { kind: "lint", pages: ["concepts/lamp-notes.md", "concepts/lamp.md"] }).item.id;
+    markForPeople(vaultDir(), [id], LONG_AGO);
+    const text = await ask(BOB, { turn: "t" });
+    expect(pageOf(text).page).toBe("concepts/lamp.md");
+    expect(text).toContain('prime_radiant_page_edit (path "concepts/lamp.md")');
+    ended(BOB, "t", true);
+    expect(await ask(BOB, { followUp: true })).toContain('prime_radiant_page_edit (path "concepts/lamp.md")');
+  });
+});
+
 describe("only with the owner's switch on", () => {
   it("asks nobody with it off, as it is by default, and takes no one's day", async () => {
     cannot(await item("lamp", "maria"));
     expect(defaultSettings().verification.outbound).toBe(false);
     expect(await ask(MAIN, { settings: defaultSettings() })).toBeNull();
     expect(await ask(MAIN)).not.toBeNull();
+  });
+
+  it("says nothing more once it is turned off, not even about the one asked; on again it is no new day", async () => {
+    cannot(await item("lamp", "maria", 6));
+    cannot(await item("stove", "maria", 5));
+    expect(await ask(MAIN, { turn: "t", followUp: true })).not.toBeNull();
+    ended(MAIN, "t", true);
+    const off = defaultSettings();
+    for (const turn of ["t", "next"]) expect(await ask(MAIN, { turn, followUp: true, settings: off })).toBeNull();
+    expect(await ask(TAB)).toBeNull();
+    expect(await ask(MAIN, { followUp: true })).toMatch(/Do not ask it again/);
+  });
+
+  it("asks nothing when it is turned off, or the asker stops waiting, while a turn looks, and takes no one's day", async () => {
+    const id = await item("lamp", "maria");
+    cannot(id);
+    writeSettings({ verification: { outbound: true } });
+    const off = { get aborted() { writeSettings({ verification: { outbound: false } }); return false; } } as AbortSignal;
+    expect(await personQuestion({ sessionKey: MAIN, turn: "a", signal: off }, { now: NOON })).toBeNull();
+    expect(await ask(MAIN, { signal: AbortSignal.abort() })).toBeNull();
+    expect(await ask(TAB)).toContain(id);
+  });
+});
+
+describe("a question that was given and not asked", () => {
+  it("goes, the same one, to the person's next turn that day, in whichever chat; once asked it is the day's", async () => {
+    const lamp = await item("lamp", "maria", 6);
+    cannot(lamp);
+    cannot(await item("stove", "maria", 5));
+    expect(await ask(MAIN, { turn: "one" })).toContain(lamp);
+    // While that turn runs nobody else gets it, nor another.
+    expect(await ask(TAB)).toBeNull();
+    expect(ended(MAIN, "one", false)).toBe(true);
+    const second = await ask(MAIN, { turn: "two", now: at(HOUR), followUp: true });
+    expect(second).toContain(`Question: ${JSON.stringify("Still true? “The lamp needs two keys.” (The lamp)")}`);
+    expect(second).toMatch(/If an answer of yours above asked it already, do not ask it again/);
+    expect(second).not.toContain("## The question you asked earlier");
+    ended(MAIN, "two", false);
+    const third = await ask(TAB, { turn: "three", now: at(2 * HOUR) });
+    expect(third).toContain(lamp);
+    expect(third).not.toMatch(/An earlier turn/);
+    // A word about a turn that has it no more changes nothing.
+    expect(ended(MAIN, "one", true)).toBe(false);
+    expect(ended(TAB, "three", true)).toBe(true);
+    for (const chat of [MAIN, TAB, "desktop"]) expect(await ask(chat, { now: at(3 * HOUR) })).toBeNull();
+    expect(await ask(MAIN, { now: at(DAY) })).toContain("The stove needs two keys.");
+  });
+
+  it("goes to one of two chats that write at the same moment", async () => {
+    cannot(await item("lamp", "maria"));
+    await ask(MAIN, { turn: "one" });
+    ended(MAIN, "one", false);
+    expect((await Promise.all([ask(MAIN), ask(TAB), ask("desktop")])).filter(Boolean)).toHaveLength(1);
+  });
+
+  it("gives no other one that day when it was settled meanwhile, and none twice in a week once its turn never said how it ended", async () => {
+    const lamp = await item("lamp", "maria", 6);
+    cannot(lamp);
+    cannot(await item("stove", "maria", 5));
+    await ask(MAIN, { turn: "one" });
+    ended(MAIN, "one", false);
+    settleReviewItem(vaultDir(), lamp, "resolved", { action: "dismiss", by: "owner" });
+    expect(await ask(MAIN)).toBeNull();
+    expect(await ask(MAIN, { now: at(DAY) })).toContain("The stove needs two keys.");
+    expect(await ask(MAIN, { now: at(2 * DAY) })).toBeNull();
+  });
+
+  it("the box's own re-send of the failed message carries it on, also before the failure was told, and starts none", async () => {
+    const lamp = await item("lamp", "maria");
+    cannot(lamp);
+    const resent = ["clawbox-swap-0123456789abcdef:user", "clawbox-model-fallback-0123456789abcdef:user"];
+    for (const turn of resent) expect(await ask(MAIN, { turn, followUp: true })).toBeNull();
+    await ask(MAIN, { turn: "one" });
+    expect(await ask(TAB, { turn: resent[0] })).toBeNull();
+    const again = await ask(MAIN, { turn: resent[0], followUp: true });
+    expect(again).toContain(`Question: ${JSON.stringify("Still true? “The lamp needs two keys.” (The lamp)")}`);
+    ended(MAIN, resent[0], false);
+    expect(await ask(MAIN, { turn: resent[1] })).toContain(lamp);
+    ended(MAIN, resent[1], true);
+    expect(await ask(MAIN, { turn: "clawbox-swap-fedcba9876543210:user", followUp: true })).toMatch(/You asked this person one yes\/no question/);
+  });
+
+  it("the same turn, tried again and then answered, has asked", async () => {
+    const lamp = await item("lamp", "maria");
+    cannot(lamp);
+    const first = await ask(MAIN, { turn: "one" });
+    ended(MAIN, "one", false);
+    expect(await ask(MAIN, { turn: "one" })).toBe(first);
+    expect(ended(MAIN, "one", true)).toBe(true);
+    expect(ended(MAIN, "one", false)).toBe(false);
+    expect(await ask(TAB)).toBeNull();
+  });
+});
+
+describe("around midnight, where the box is", () => {
+  const LATE = new Date(2026, 4, 20, 23, 59, 30);
+  const EARLY = new Date(2026, 4, 21, 0, 0, 30);
+  it("a turn built again past it keeps its question, and one still being answered is put nowhere else", async () => {
+    const lamp = await item("lamp", "maria", 6);
+    cannot(lamp);
+    cannot(await item("stove", "maria", 5));
+    const first = await ask(MAIN, { turn: "one", now: LATE });
+    expect(first).toContain(lamp);
+    expect(await ask(MAIN, { turn: "one", now: EARLY })).toBe(first);
+    expect(await ask(TAB, { now: EARLY })).toContain("The stove needs two keys.");
+  });
+
+  it("one that was lost before it is the next day's one question", async () => {
+    const lamp = await item("lamp", "maria", 6);
+    cannot(lamp);
+    cannot(await item("stove", "maria", 5));
+    await ask(MAIN, { turn: "one", now: LATE });
+    ended(MAIN, "one", false);
+    // Tried again under its own id it takes the new day with it.
+    expect(await ask(MAIN, { turn: "one", now: EARLY })).toContain(lamp);
+    expect(await ask(TAB, { now: EARLY })).toBeNull();
+    await vaultReset();
+    const next = await item("bench", "maria", 6);
+    cannot(next);
+    cannot(await item("stove", "maria", 5));
+    await ask(MAIN, { turn: "one", now: LATE });
+    ended(MAIN, "one", false);
+    expect(await ask(TAB, { now: EARLY })).toContain(next);
+    // Its first turn is too late now: the day has its question.
+    expect(await ask(MAIN, { turn: "one", now: EARLY })).toBeNull();
+  });
+});
+
+describe("two days with the assistant", () => {
+  it("are two whole days, to the millisecond", async () => {
+    const id = await item("lamp", "maria");
+    markSentToAssistant(vaultDir(), [id], at(-PEOPLE_AFTER_MS + 1).toISOString());
+    expect(await ask(MAIN)).toBeNull();
+    expect(await ask(MAIN, { now: at(1) })).toContain(id);
+  });
+
+  it("are not waited for once it answered cannot, given the way it gives it", async () => {
+    const id = await item("lamp", "maria");
+    markSentToAssistant(vaultDir(), [id], at(-HOUR).toISOString());
+    expect(await ask(MAIN)).toBeNull();
+    await resolveReviewItem(id, { action: "cannot", reason: "No date on either page." }, { by: "assistant", person: false, now: at(-60_000) });
+    expect(await ask(MAIN)).toContain(id);
   });
 });
 
@@ -320,6 +616,33 @@ describe("whose question it is", () => {
   });
 });
 
+describe("a turn nobody started", () => {
+  it("the desktop's own carries no question and none it asked before, and takes nobody's day", async () => {
+    const id = await item("lamp", "maria");
+    cannot(id);
+    for (const turn of [`${DESKTOP_OWN_TURN}0123`, `${DESKTOP_OWN_TURN}0123:user`]) expect(await ask(MAIN, { turn, followUp: true })).toBeNull();
+    expect(await ask(MAIN, { turn: "0123" })).toContain(id);
+  });
+});
+
+describe("a box that asked people before how a turn ended was kept", () => {
+  it("counts what it put to them as asked, and still names its page", async () => {
+    users.names = ["bob"];
+    await item("lamp", "bob");
+    const id = addReviewItem(vaultDir(), { kind: "lint", pages: ["concepts/lamp-notes.md", "concepts/lamp.md"] }).item.id;
+    markForPeople(vaultDir(), [id], LONG_AGO);
+    withStateDb(vaultDir(), (db) => {
+      db.exec("DROP TABLE page_facts");
+      for (const column of ["state", "page", "candidate"]) db.exec(`ALTER TABLE person_questions DROP COLUMN ${column}`);
+      db.exec("PRAGMA user_version = 10");
+      db.prepare("INSERT INTO person_questions (person, day, item_id, chat, turn, asked_at) VALUES ('bob', '2026-05-20', ?, ?, 'old', ?)").run(id, BOB, at(-HOUR).toISOString());
+    });
+    const later = await ask(BOB, { followUp: true });
+    expect(later).toMatch(/You asked this person one yes\/no question/);
+    expect(later).toContain('prime_radiant_page_edit (path "concepts/lamp.md")');
+  });
+});
+
 describe("whose chat it is", () => {
   it.each([
     ["a group", "agent:main:telegram:group:-1001"],
@@ -368,6 +691,19 @@ describe("POST person-question", () => {
     expect((await post({ sessionKey: MAIN })).status).toBe(400);
     expect((await post({ sessionKey: MAIN, turn: "a" })).body.context).toContain(id);
     expect((await post({ sessionKey: MAIN, turn: "b" })).body.context).toMatch(/Do not ask it again/);
+  });
+
+  it("hears from the assistant alone how a turn ended, and gives a lost question to the next one", async () => {
+    const id = await item("lamp", "maria");
+    markForPeople(vaultDir(), [id], LONG_AGO);
+    writeSettings({ verification: { outbound: true } });
+    await post({ sessionKey: MAIN, turn: "a" });
+    expect((await post({ sessionKey: MAIN, turn: "a", asked: false }, "Bearer coding-run")).status).toBe(403);
+    expect((await post({ sessionKey: MAIN, turn: "a", asked: "no" })).status).toBe(400);
+    expect(await post({ sessionKey: MAIN, turn: "a", asked: false })).toEqual({ status: 200, body: { noted: true } });
+    expect((await post({ sessionKey: MAIN, turn: "b" })).body.context).toContain("## One question");
+    expect(await post({ sessionKey: MAIN, turn: "b", asked: true })).toEqual({ status: 200, body: { noted: true } });
+    expect((await post({ sessionKey: MAIN, turn: "c" })).body.context).toMatch(/^## The question you asked earlier/);
   });
 });
 

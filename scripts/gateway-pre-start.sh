@@ -10940,7 +10940,8 @@ fi
 # may carry one: a person's own, on the desktop, never a messaging channel, a
 # group, a cron run or a coding session. HARNESS FIRST: the same
 # `before_prompt_build` + `appendSystemContext` seam as the language plugin
-# above, with the same `hooks.allowConversationAccess` grant.
+# above, with the same `hooks.allowConversationAccess` grant, and `agent_end`
+# for how the turn ended: a question whose turn failed was not asked.
 CLAWBOX_PR_QUESTION_ID="clawbox-prime-radiant-question"
 CLAWBOX_PR_QUESTION_SRC="$CLAWBOX_ROOT/scripts/openclaw-plugins/$CLAWBOX_PR_QUESTION_ID"
 CLAWBOX_PR_QUESTION_DST="$OPENCLAW_HOME_DIR/extensions/$CLAWBOX_PR_QUESTION_ID"
@@ -10960,7 +10961,7 @@ if [ "$CLAWBOX_HOOK_PLUGIN_READY" = "1" ] && [ -n "$CLAWBOX_PR_QUESTION_NODE" ];
     const plugin = (await import(`${dir}/index.mjs`)).default;
     const hooks = [];
     plugin.register({ on: (name) => hooks.push(name), config: {} });
-    if (!hooks.includes("before_prompt_build")) throw new Error("no before_prompt_build hook");
+    for (const name of ["before_prompt_build", "agent_end"]) if (!hooks.includes(name)) throw new Error(`no ${name} hook`);
     const { personsTurn } = await import(`${dir}/person-question.mjs`);
     const message = { currentUserMessage: "hello", currentUserMessageId: "m1" };
     const ctx = { trigger: "user", channel: "webchat", sessionKey: "agent:main:main" };

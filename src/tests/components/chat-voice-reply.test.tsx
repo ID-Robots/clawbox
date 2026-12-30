@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import ChatPopup, { speakFailureIsNewest } from "@/components/ChatPopup";
+import { DESKTOP_OWN_TURN } from "@/lib/chat-scope";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { VOICE_SETTINGS_CHANGED_EVENT } from "@/lib/ui-events";
 import { _resetSpokenReplyPlaybackForTests } from "@/lib/spoken-reply-playback";
@@ -467,6 +468,9 @@ describe("spoken replies in the desktop chat", () => {
     await waitFor(() => expect(screen.queryByTestId("chat-turn-status")).toBeNull());
     expect(speakBodies).toEqual([]);
     expect(screen.queryByTestId("chat-audio")).not.toBeInTheDocument();
+    // Its id says nobody wrote it: no question for the person rides along in it.
+    const [greeting] = sentFrames.filter((f) => f.method === "chat.send");
+    expect(String((greeting.params as Record<string, unknown>).idempotencyKey).startsWith(DESKTOP_OWN_TURN)).toBe(true);
   });
 
   /**

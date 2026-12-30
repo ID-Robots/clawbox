@@ -518,8 +518,11 @@ export const PEOPLE_AFTER_MS = 2 * 86_400_000;
 
 /** The open items only people can answer now, the oldest first: marked for them, or sent {@link PEOPLE_AFTER_MS} ago. */
 export function itemsForPeople(vault: string, now: Date): ReviewItem[] {
+  if (!stateDbExists(vault)) return [];
   const before = new Date(now.getTime() - PEOPLE_AFTER_MS).toISOString();
-  return openReviewItems(vault).filter((item) => item.peopleAt !== null || (item.sentAt !== null && item.sentAt <= before));
+  return withStateDb(vault, (db) =>
+    (db.prepare(`SELECT ${COLUMNS} FROM review_items WHERE status = 'open' AND (people_at IS NOT NULL OR sent_at <= ?) ORDER BY created_at, id`).all(before) as unknown as Row[]).map(fromRow),
+  );
 }
 
 /**
@@ -640,23 +643,26 @@ export function closeRunContradictions(vault: string, runId: string, gone: (side
  * Let the still-waiting items about `claimIds` follow those claims to the page
  * they moved to (a page merge: `moved` maps each old page to its new one).
  * The page names change, in `pages` and in the candidates; the claim ids,
- * the status and everything else stay — nothing is resolved. Answers how
- * many items changed (with `dryRun`, would change).
+ * the status and everything else stay — nothing is resolved. With `renamed`
+ * the pages are the same ones under a new name, so an item that names a page
+ * and no fact follows it too. Answers how many items changed (with `dryRun`,
+ * would change).
  */
 export function followMovedClaims(
   vault: string,
   claimIds: readonly string[],
   moved: ReadonlyMap<string, string>,
-  options: { dryRun?: boolean } = {},
+  options: { dryRun?: boolean; renamed?: boolean } = {},
 ): number {
-  if (claimIds.length === 0 || moved.size === 0 || !stateDbExists(vault)) return 0;
+  if ((claimIds.length === 0 && !options.renamed) || moved.size === 0 || !stateDbExists(vault)) return 0;
   const ids = new Set(claimIds);
   return withStateDb(vault, (db) => {
     const rows = db.prepare(`SELECT ${COLUMNS} FROM review_items WHERE status IN ('open', 'later')`).all() as unknown as Row[];
     const update = db.prepare("UPDATE review_items SET pages = ?, candidates = ? WHERE id = ? AND status IN ('open', 'later')");
     let n = 0;
     for (const item of rows.map(fromRow)) {
-      if (!(item.claimId && ids.has(item.claimId)) && !item.candidates.some((c) => c.claimId && ids.has(c.claimId))) continue;
+      const named = [item.claimId, ...item.candidates.map((c) => c.claimId)].filter((id): id is string => !!id);
+      if (named.length > 0 ? !named.some((id) => ids.has(id)) : !options.renamed) continue;
       const pages = [...new Set(item.pages.map((p) => moved.get(p) ?? p))];
       const candidates = item.candidates.map((c) => (c.page && moved.has(c.page) ? { ...c, page: moved.get(c.page) ?? c.page } : c));
       if (JSON.stringify(pages) === JSON.stringify(item.pages) && JSON.stringify(candidates) === JSON.stringify(item.candidates)) continue;

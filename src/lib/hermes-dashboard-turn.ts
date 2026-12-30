@@ -426,6 +426,8 @@ export interface DashboardTurnRequest {
   readonly text: string;
   /** What the assistant has to know about the message: ahead of it in a prompt, and no part of the answer when the message answers a pending clarify. */
   readonly note?: string;
+  /** The prompt went out, the note with it; never called for a message that answered a pending clarify. */
+  readonly onPrompt?: () => void;
   readonly model?: string;
   readonly provider?: string;
   /** Lend the model, which the config names too: a resumed session gets its own back after the turn. */
@@ -1486,6 +1488,7 @@ export async function openDashboardTurn(request: DashboardTurnRequest): Promise<
               params: { session_id: transportSid, text: req.note ? `${req.note}\n\n${req.text}` : req.text, ...(queued ? { queued: true } : {}) },
             }),
           );
+          req.onPrompt?.();
           // The line is up the moment the turn is in, as OpenClaw's is.
           if (onActivity) onActivity({ kind: "status", text: THINKING_STATUS });
         };

@@ -110,7 +110,7 @@ import { shouldPatchSessionDefaults } from '@/lib/harness/capabilities'
 // and now lives with the rest of the media helpers.
 import { extractText, type GatewayLink } from '@/lib/harness/openclaw-gateway-adapter'
 import { advanceChatStream, createChatStreamCursor } from '@/lib/chat-stream-message'
-import { chatKeyUser, defaultTranscriptKeyFor } from '@/lib/chat-scope'
+import { chatKeyUser, defaultTranscriptKeyFor, DESKTOP_OWN_TURN } from '@/lib/chat-scope'
 import { useSessionUser } from '@/lib/use-session-user'
 import { CallButton, mayCallFrom, useChatCall } from '@/components/ChatCall'
 import { isCallLineTaken, watchCallLine } from '@/lib/call/call-state'
@@ -7381,7 +7381,8 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       .map(a => `📎 ${a.name}`)
       .join('\n')
     const displayText = [fileNames, text].filter(Boolean).join('\n')
-    const idempotencyKey = uuid()
+    // Its id says so when nobody wrote it: no question for the person rides along in it.
+    const idempotencyKey = `${origin.background ? DESKTOP_OWN_TURN : ''}${uuid()}`
     // Stamped onto the bubble, not just sent with the request: it is how the
     // reconcile recognises the server's copy of this exact turn. Text cannot
     // do that job here — `displayText` carries the 📎 filenames while the
@@ -7624,7 +7625,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     // Nobody pressed Send on it: it waits out a reconnect until the open questions are read again.
     if (next.background && caps.hasLiveConnection && (status !== 'connected' || !questionsRead)) return
     setQueuedSends(rest)
-    startRun(next.text, next.attachments, { voice: next.voice === true, asked: next.asked === true })
+    startRun(next.text, next.attachments, { voice: next.voice === true, asked: next.asked === true, background: next.background === true })
   }, [sending, queuedSends, questions, openQuestion, startRun, goneRole, caps.hasLiveConnection, status, questionsRead])
 
   const cancelQueuedSend = useCallback((id: string) => {
@@ -8416,7 +8417,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     if (sendingRef.current) return
     sendingRef.current = true
     setSending(true)
-    const idempotencyKey = uuid()
+    const idempotencyKey = `${DESKTOP_OWN_TURN}${uuid()}`
     runIdRef.current = idempotencyKey
     void dispatchTurnRef.current(FIRST_CONVERSATION_OPENER, [], idempotencyKey)
   }, [caps.shouldOpenFirstConversation, caps.hasLiveConnection, status, transcriptReads])

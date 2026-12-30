@@ -11,15 +11,24 @@
  * person: the row of {@link claimQuestion} is the lock, so two chats and a
  * restart cannot ask twice.
  *
+ * ASKED, OR ONLY GIVEN. A turn can take the question and never ask it: its model
+ * failed, the person stopped it, the plugin had stopped waiting. So the harness
+ * says how the turn ended ({@link noteQuestionTurn}), and a question whose turn
+ * failed (`lost`) goes, the same one, to that person's next turn that day, or to
+ * the box's own re-send of the failed message. Never another one that day. A
+ * question whose turn never said how it ended counts as asked.
+ *
  * WHO. Only a chat whose person is certain: the owner's own conversation and
  * tabs, and a ClawBox user's own ({@link personOfChat}). On an organisation
  * box only the owner: staff have no wiki. A channel, a group, a cron or coding
- * session, an agent role and a guest are none of these and are never asked.
+ * session, an agent role and a guest are none of these and are never asked, nor
+ * is a turn the desktop sends by itself (chat-scope.ts `isDesktopOwnTurn`).
  *
  * WHOSE. A page's owner is free text (daily.ts `pageOwner`): it is a person of
  * the box when it is their username, or the box owner's name, whatever the
  * case ({@link personNamed}). On a box with no other users every page is the
- * box owner's. A question whose owner matches nobody stays in the app.
+ * box owner's. A question whose owner matches nobody stays in the app. Which of
+ * an item's pages it is about: question-owner.ts.
  *
  * What the page says is quoted short, as data; the answer comes back through
  * the existing tools with `confirm: true`, as any word of a person's does.
@@ -27,7 +36,7 @@
  * SERVER ONLY.
  */
 
-import { agentIdOfKey, chatKeyUser } from "@/lib/chat-scope";
+import { agentIdOfKey, chatKeyUser, isDesktopOwnTurn } from "@/lib/chat-scope";
 import { isOwnerChatTabKey } from "@/lib/chat-tabs";
 import { listUsersStrict } from "@/lib/clawbox-users";
 import { getAll } from "@/lib/config-store";
@@ -40,11 +49,11 @@ import { PREFERENCE_KEY_PREFIX } from "@/lib/preference-schema";
 import { languageFor } from "@/lib/user-language";
 import { DAILY_WORDING, DEFAULT_DAILY_LANGUAGE, fill, isDailyLanguage, MAX_DAILY_OPTIONS, pageOwner, quote, sameOwner, type DailyLanguage } from "./daily";
 import { vaultDir } from "./paths";
+import { LookOver, openPageLook, questionSide, type PageFacts, type PageLook } from "./question-owner";
 import { getReviewItem, itemsForPeople, type ReviewItem } from "./review-store";
-import { ownerVerified } from "./schema";
 import { readSettings, type PrimeRadiantSettings } from "./settings";
-import { readClaimPages, stateDbExists, withStateDb } from "./state-db";
-import { readPage, type VaultPage } from "./vault";
+import { stateDbExists, withStateDb } from "./state-db";
+import { readPage } from "./vault";
 
 export interface ChatPerson {
   username: string;
@@ -53,8 +62,10 @@ export interface ChatPerson {
 
 /** The same item is put to a person again no sooner than this, and what it was asked in keeps knowing of it as long. */
 export const ASK_AGAIN_MS = 7 * 86_400_000;
-/** Pages one turn reads at most to find whose question it is. */
-const MAX_PAGES_READ = 60;
+/** How long one turn looks for its person's question; the next one goes on from there. The plugin waits two seconds. */
+const LOOK_MS = 1_000;
+/** The box's own re-send of a message whose model failed (provider-model-fallback.ts, anthropic-gateway.ts), under an id of its own. */
+const RESENT_RE = /^clawbox-(?:swap|model-fallback)-/;
 const OPENCLAW_MAIN_RE = /^agent:[a-z0-9][a-z0-9_-]{0,63}:main$/;
 
 /** The person whose own chat `key` is; null when that is not certain. */
@@ -71,30 +82,86 @@ export async function personOfChat(key: string): Promise<ChatPerson | null> {
 /** `YYYY-MM-DD` where the box is: the person's day, not UTC's. */
 const localDay = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 
-interface AskedRow {
+interface QuestionRow {
+  person: string;
   day: string;
   item_id: string;
   chat: string;
   turn: string;
+  asked_at: string;
+  /** `given` to a turn whose end is not known, `asked` in one that was answered, `lost` with one that was not. */
+  state: "given" | "asked" | "lost";
+  /** What it was about; null in a row from before these were kept. */
+  page: string | null;
+  candidate: number | null;
 }
 
-const askedOn = (vault: string, person: string, day: string) =>
-  withStateDb(vault, (db) => db.prepare("SELECT day, item_id, chat, turn FROM person_questions WHERE person = ? AND day = ?").get(person, day) as AskedRow | undefined);
+/** What was put to this person since `since`, the newest first. */
+const rowsSince = (vault: string, person: string, since: string) =>
+  withStateDb(vault, (db) => db.prepare("SELECT person, day, item_id, chat, turn, asked_at, state, page, candidate FROM person_questions WHERE person = ? AND asked_at > ? ORDER BY day DESC").all(person, since) as unknown as QuestionRow[]);
+
+interface Taking {
+  day: string;
+  chat: string;
+  turn: string;
+  at: string;
+}
 
 /** The day's one question for this person, taken: false when some other turn took it first. */
-function claimQuestion(vault: string, person: string, day: string, itemId: string, chat: string, turn: string, at: string): boolean {
-  return withStateDb(vault, (db) => Number(db.prepare("INSERT OR IGNORE INTO person_questions (person, day, item_id, chat, turn, asked_at) VALUES (?, ?, ?, ?, ?, ?)").run(person, day, itemId, chat, turn, at).changes) === 1);
+function claimQuestion(vault: string, person: string, { item, page, candidate }: Asked, { day, chat, turn, at }: Taking): boolean {
+  return withStateDb(
+    vault,
+    (db) =>
+      Number(
+        db
+          .prepare("INSERT OR IGNORE INTO person_questions (person, day, item_id, chat, turn, asked_at, state, page, candidate) VALUES (?, ?, ?, ?, ?, ?, 'given', ?, ?)")
+          .run(person, day, item.id, chat, turn, at, page, candidate).changes,
+      ) === 1,
+  );
 }
 
-/** The items put to this person since `since`, the newest first. */
-const askedSince = (vault: string, person: string, since: string) =>
-  withStateDb(vault, (db) => db.prepare("SELECT day, item_id, chat, turn FROM person_questions WHERE person = ? AND asked_at > ? ORDER BY day DESC").all(person, since) as unknown as AskedRow[]);
+/** A question that was not asked, taken by another turn: false when one took it first, or the day has a question already. */
+function takeAgain(vault: string, row: QuestionRow, { page, candidate }: Asked, { day, chat, turn, at }: Taking): boolean {
+  return withStateDb(
+    vault,
+    (db) =>
+      Number(
+        db
+          .prepare("UPDATE OR IGNORE person_questions SET day = ?, chat = ?, turn = ?, asked_at = ?, state = 'given', page = ?, candidate = ? WHERE person = ? AND day = ? AND chat = ? AND turn = ? AND state = ?")
+          .run(day, chat, turn, at, page, candidate, row.person, row.day, row.chat, row.turn, row.state).changes,
+      ) === 1,
+  );
+}
+
+/**
+ * How a turn that was given a question ended: answered (`asked`), or not, and
+ * then the question goes to the person's next turn that day. Answers whether a
+ * question of that turn's was waiting to hear it. Never throws.
+ */
+export function noteQuestionTurn(input: { sessionKey: string; turn: string; asked: boolean }, vault: string = vaultDir()): boolean {
+  try {
+    if (!stateDbExists(vault)) return false;
+    // A turn tries again under its own id: one that failed first and answered then has asked.
+    return withStateDb(
+      vault,
+      (db) =>
+        Number(
+          db
+            .prepare("UPDATE person_questions SET state = ? WHERE chat = ? AND turn = ? AND state IN ('given', ?)")
+            .run(input.asked ? "asked" : "lost", input.sessionKey, input.turn, input.asked ? "lost" : "given").changes,
+        ) > 0,
+    );
+  } catch (err) {
+    console.warn("[prime-radiant] how a question's turn ended could not be kept:", err instanceof Error ? err.message : err);
+    return false;
+  }
+}
 
 interface Asked {
   item: ReviewItem;
   page: string;
   title: string;
-  /** {@link candidateAsked}. */
+  /** The candidate it quotes, which `page` holds; null: it is about the page. */
   candidate: number | null;
   question: string;
 }
@@ -110,7 +177,7 @@ interface AskContext {
   /** The language this person's desktop is in. */
   own: DailyLanguage;
   vault: string;
-  read: (rel: string) => Promise<VaultPage | null>;
+  look: PageLook;
 }
 
 /** The username a page's owner is: a username first, then the box owner's own name; undefined for nobody here. */
@@ -120,45 +187,22 @@ function personNamed(owner: string | null, { people, ownerName }: Pick<AskContex
   return people.find((name) => sameOwner(owner, name)) ?? (ownerName && sameOwner(owner, ownerName) ? people[0] : undefined);
 }
 
-/** The pages an item is about, the ones it names first; one that names its fact alone is about the page last known to hold it. */
-function pagesOf(item: ReviewItem, vault: string): string[] {
-  const named = [...item.pages, ...item.candidates.flatMap((c) => (c.page ? [c.page] : []))];
-  return named.length > 0 || !item.claimId ? named : [...readClaimPages(vault, [item.claimId]).values()];
-}
-
-/**
- * The candidate a yes/no question is about: the side a person verified, when
- * there is one, else the disputed claim's own. Null when the item is about no
- * claim (an answer is filed under one): the question is about the page then.
- */
-async function candidateAsked(item: ReviewItem, read: AskContext["read"]): Promise<number | null> {
-  if (!item.claimId || item.candidates.length === 0) return null;
-  for (const [i, c] of item.candidates.entries()) {
-    const page = c.page && c.claimId ? await read(c.page) : null;
-    const claim = page?.parsed.ok ? page.parsed.frontmatter.claims.find((x) => x.id === c.claimId) : undefined;
-    if (claim && page?.parsed.ok && ownerVerified(claim, page.parsed.frontmatter)) return i;
-  }
-  return Math.max(0, item.candidates.findIndex((c) => c.claimId === item.claimId));
-}
+/** Whose page it is, by {@link personNamed}. */
+const whoseIn = (ctx: AskContext) => (page: Pick<PageFacts, "domain" | "owner">) => personNamed(pageOwner(page, ctx.settings.domains), ctx);
 
 /** The question `item` is for this person; null when it is somebody else's, or nobody's on this box. */
 async function questionFor(item: ReviewItem, person: ChatPerson, ctx: AskContext): Promise<Asked | null> {
-  const candidate = await candidateAsked(item, ctx.read);
-  const chosen = candidate === null ? null : item.candidates[candidate];
-  for (const rel of new Set([...(chosen?.page ? [chosen.page] : []), ...pagesOf(item, ctx.vault)])) {
-    const page = await ctx.read(rel);
-    if (!page?.parsed.ok || page.parsed.frontmatter.status === "deprecated") continue;
-    const owner = pageOwner(page.parsed.frontmatter, ctx.settings.domains);
-    // One person answers for an item: the first of its pages somebody here owns.
-    const whose = personNamed(owner, ctx);
-    if (!whose) continue;
-    if (whose !== person.username) return null;
-    const set = owner ? ctx.settings.verification.languages.find((l) => sameOwner(l.owner, owner))?.language : undefined;
-    const words = DAILY_WORDING[set ?? ctx.own];
-    const title = flat(page.parsed.frontmatter.title);
-    return { item, page: rel, title, candidate, question: chosen ? fill(words.claim, { text: flat(chosen.text), title }) : fill(words.keep, { title }) };
-  }
-  return null;
+  const side = await questionSide(item, ctx.look, whoseIn(ctx));
+  if (side?.person !== person.username) return null;
+  const file = await readPage(side.page, ctx.vault).catch(() => null);
+  if (!file?.parsed.ok) return null;
+  const fm = file.parsed.frontmatter;
+  const owner = pageOwner(fm, ctx.settings.domains);
+  const set = owner ? ctx.settings.verification.languages.find((l) => sameOwner(l.owner, owner))?.language : undefined;
+  const words = DAILY_WORDING[set ?? ctx.own];
+  const title = flat(fm.title);
+  const question = side.candidate === null ? fill(words.keep, { title }) : fill(words.claim, { text: flat(item.candidates[side.candidate].text), title });
+  return { item, page: side.page, title, candidate: side.candidate, question };
 }
 
 /** How the answer goes back: the existing tools, on the person's own word. */
@@ -175,7 +219,8 @@ function howToAnswer({ item, candidate, page }: Pick<Asked, "item" | "candidate"
       ];
 }
 
-function askText(asked: Asked): string {
+/** `again`: a turn of this conversation had it before, and is not known to have asked it. */
+function askText(asked: Asked, again = false): string {
   const { item, page, title, question } = asked;
   const answers = item.claimId ? item.candidates.slice(0, MAX_DAILY_OPTIONS).map((c, i) => ({ number: i + 1, text: flat(c.text) })) : [];
   return [
@@ -188,15 +233,22 @@ function askText(asked: Asked): string {
     "When they answer, in this turn or a later one:",
     ...howToAnswer(asked),
     "Only their own words count as the answer. If they are not sure or do not answer, leave the item as it is and do not ask again.",
+    ...(again ? ["An earlier turn of this conversation had this question and may have failed. If an answer of yours above asked it already, do not ask it again: only take their answer."] : []),
   ].join("\n");
 }
 
-async function followUpText(item: ReviewItem, { read, vault }: Pick<AskContext, "read" | "vault">): Promise<string> {
+async function followUpText(row: QuestionRow, item: ReviewItem, ctx: AskContext): Promise<string> {
+  // The page it was asked about, as long as there is one; else the one that has the fact now.
+  const stands = row.page !== null && (await ctx.look.facts(row.page)) !== null;
+  const now = stands ? null : await questionSide(item, ctx.look, whoseIn(ctx));
+  const about = now ?? { page: row.page ?? "", candidate: row.candidate };
   return [
     "## The question you asked earlier in this conversation (from ClawBox, not from the person)",
     "",
-    `You asked this person one yes/no question about the box's knowledge wiki (review item ${item.id}) and it is still open. Do not ask it again. Only if they answer it now:`,
-    ...howToAnswer({ item, candidate: await candidateAsked(item, read), page: pagesOf(item, vault)[0] ?? "" }),
+    row.state === "asked"
+      ? `You asked this person one yes/no question about the box's knowledge wiki (review item ${item.id}) and it is still open. Do not ask it again. Only if they answer it now:`
+      : `An earlier turn was given one yes/no question about the box's knowledge wiki for this person (review item ${item.id}), and it is still open. If you asked it: Do not ask it again. If you did not, leave it. Only if they answer it now:`,
+    ...howToAnswer({ item, ...about }),
   ].join("\n");
 }
 
@@ -210,41 +262,25 @@ function languageOfPerson(person: ChatPerson, store: Record<string, unknown>): D
  * the turn's own id: built again (a retry), the same turn gets the same
  * question. `followUp`: also say, on the later turns of that chat, which
  * question is still open — for a harness whose context is not kept with the
- * conversation. Never throws: a fault costs the turn its question, never the
- * turn.
+ * conversation. `signal`: the asker's; once it stopped waiting, nobody's day is
+ * taken. Never throws: a fault costs the turn its question, never the turn.
  */
 export async function personQuestion(
-  input: { sessionKey: string; turn: string; followUp?: boolean },
-  options: { vault?: string; now?: Date; settings?: PrimeRadiantSettings } = {},
+  input: { sessionKey: string; turn: string; followUp?: boolean; signal?: AbortSignal },
+  options: { vault?: string; now?: Date; settings?: PrimeRadiantSettings; lookMs?: number } = {},
 ): Promise<string | null> {
+  let look: PageLook | null = null;
   try {
+    const until = performance.now() + (options.lookMs ?? LOOK_MS);
     const settings = options.settings ?? readSettings();
     const vault = options.vault ?? vaultDir();
-    if (!settings.verification.outbound || !input.turn || !stateDbExists(vault)) return null;
-    const person = await personOfChat(input.sessionKey);
+    const { sessionKey: chat, turn } = input;
+    if (!settings.verification.outbound || !turn || isDesktopOwnTurn(turn) || !stateDbExists(vault)) return null;
+    const person = await personOfChat(chat);
     if (!person) return null;
     const now = options.now ?? new Date();
-    const day = localDay(now);
-    const since = new Date(now.getTime() - ASK_AGAIN_MS).toISOString();
-    const recent = askedSince(vault, person.username, since);
-    const openStill = (id: string) => {
-      const item = getReviewItem(vault, id);
-      return item?.status === "open" ? item : null;
-    };
-
-    const seen = new Map<string, Promise<VaultPage | null>>();
-    const read = (rel: string) => {
-      const known = seen.get(rel);
-      if (known) return known;
-      const page = seen.size >= MAX_PAGES_READ ? Promise.resolve(null) : readPage(rel, vault).catch(() => null);
-      seen.set(rel, page);
-      return page;
-    };
-    const later = async (except?: string) => {
-      if (!input.followUp) return null;
-      const item = recent.filter((r) => r.chat === input.sessionKey && r.item_id !== except).map((r) => openStill(r.item_id)).find((i) => i !== null);
-      return item ? followUpText(item, { read, vault }) : null;
-    };
+    const taking: Taking = { day: localDay(now), chat, turn, at: now.toISOString() };
+    const rows = rowsSince(vault, person.username, new Date(now.getTime() - ASK_AGAIN_MS).toISOString());
     const store = await getAll();
     const ctx: AskContext = {
       settings,
@@ -252,27 +288,71 @@ export async function personQuestion(
       ownerName: personaOwnerName(store[`${PREFERENCE_KEY_PREFIX}ui_user_name`]),
       own: languageOfPerson(person, store),
       vault,
-      read,
+      look: (look = openPageLook(vault)),
     };
 
-    const today = askedOn(vault, person.username, day);
+    const openStill = (row: QuestionRow) => {
+      const item = getReviewItem(vault, row.item_id);
+      if (item?.status !== "open") return null;
+      ctx.look.about([item]);
+      return item;
+    };
+    const again = async (row: QuestionRow) => {
+      const item = openStill(row);
+      return item && questionFor(item, person, ctx);
+    };
+    const later = async (except?: string) => {
+      if (!input.followUp) return null;
+      for (const row of rows) {
+        const item = row.chat === chat && row.state !== "lost" && row.item_id !== except ? openStill(row) : null;
+        if (item) return followUpText(row, item, ctx);
+      }
+      return null;
+    };
+    const withLater = async (asked: Asked, before = false) => [askText(asked, before), await later(asked.item.id)].filter(Boolean).join("\n\n");
+
+    // The same turn, built again: the same question, also when midnight fell in between.
+    const same = rows.find((r) => r.chat === chat && r.turn === turn);
+    if (same) {
+      const asked = await again(same);
+      if (!asked) return null;
+      return same.state !== "lost" || takeAgain(vault, same, asked, taking) ? askText(asked) : later();
+    }
+    // Sent by the box, not by the person: it carries on what their own turn had, and starts nothing.
+    const resent = RESENT_RE.test(turn);
+    const today = rows.find((r) => r.day === taking.day);
     if (today) {
-      if (today.chat !== input.sessionKey || today.turn !== input.turn) return later();
-      const item = openStill(today.item_id);
-      const asked = item && (await questionFor(item, person, ctx));
-      return asked ? askText(asked) : null;
+      const here = today.chat === chat;
+      // Its turn failed; or it is the very message the box sends again, and the word of the failure has not come.
+      const free = resent ? here && today.state !== "asked" : today.state === "lost";
+      const asked = free ? await again(today) : null;
+      return asked && takeAgain(vault, today, asked, taking) ? withLater(asked, here) : later();
     }
-    const put = new Set(recent.map((r) => r.item_id));
-    for (const item of itemsForPeople(vault, now)) {
-      if (put.has(item.id)) continue;
-      const asked = await questionFor(item, person, ctx);
-      if (!asked) continue;
-      if (!claimQuestion(vault, person.username, day, item.id, input.sessionKey, input.turn, now.toISOString())) return later();
-      return [askText(asked), await later(item.id)].filter(Boolean).join("\n\n");
+    if (resent) return later();
+
+    const put = new Set(rows.filter((r) => r.state !== "lost").map((r) => r.item_id));
+    const items = itemsForPeople(vault, now).filter((item) => !put.has(item.id));
+    look.about(items);
+    look.limit(until);
+    let found: Asked | null = null;
+    try {
+      for (const item of items) if ((found = await questionFor(item, person, ctx))) break;
+    } catch (err) {
+      if (!(err instanceof LookOver)) throw err;
     }
-    return later();
+    look.limit(null);
+    if (!found) return later();
+    // The look took a moment: the asker may have stopped waiting by now, or the owner turned this off.
+    if (input.signal?.aborted || !(options.settings ?? readSettings()).verification.outbound) return null;
+    return claimQuestion(vault, person.username, found, taking) ? withLater(found) : later();
   } catch (err) {
     console.warn("[prime-radiant] no question for this chat:", err instanceof Error ? err.message : err);
     return null;
+  } finally {
+    try {
+      look?.keep();
+    } catch (err) {
+      console.warn("[prime-radiant] what a look for a question read was not kept:", err instanceof Error ? err.message : err);
+    }
   }
 }

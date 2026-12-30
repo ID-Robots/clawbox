@@ -281,6 +281,26 @@ CREATE TABLE IF NOT EXISTS person_questions (
 `;
 
 /**
+ * v11: a person's question is theirs only once a turn that carried it was
+ * answered (person-question.ts). `state`: `given` to a turn whose end is not
+ * known, `asked` in one that was answered, `lost` with one that failed or never
+ * got it; a row from before counts as asked. `page` and `candidate`: what the
+ * question was about. `page_facts`: whose page it is and which facts it holds,
+ * as last read, so that a turn reads only the pages that changed since
+ * (question-owner.ts; `stamp` is the file it was read from).
+ */
+const SCHEMA_V11 = `
+ALTER TABLE person_questions ADD COLUMN state TEXT NOT NULL DEFAULT 'asked' CHECK (state IN ('given', 'asked', 'lost'));
+ALTER TABLE person_questions ADD COLUMN page TEXT;
+ALTER TABLE person_questions ADD COLUMN candidate INTEGER;
+CREATE TABLE IF NOT EXISTS page_facts (
+  page   TEXT PRIMARY KEY,
+  stamp  TEXT NOT NULL,
+  facts  TEXT NOT NULL
+);
+`;
+
+/**
  * Run `fn` in one transaction. A failed ROLLBACK (SQLite may already have
  * ended the transaction after an I/O or disk-full error) is logged and never
  * replaces the error that caused it.
@@ -321,6 +341,7 @@ export function openStateDb(vault: string): DatabaseSync {
       [8, SCHEMA_V8],
       [9, SCHEMA_V9],
       [10, SCHEMA_V10],
+      [11, SCHEMA_V11],
     ];
     for (const [target, sql] of steps) {
       if (version >= target) continue;
