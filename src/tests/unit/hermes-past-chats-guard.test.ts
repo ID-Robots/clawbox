@@ -18,11 +18,18 @@ const SESSION_CONTEXT = `
 import os
 from contextvars import ContextVar
 _UNSET = object()
-_VARS = {name: ContextVar(name, default=_UNSET) for name in ("HERMES_SESSION_PLATFORM", "HERMES_SESSION_SOURCE")}
+_VARS = {name: ContextVar(name, default=_UNSET) for name in ("HERMES_SESSION_PLATFORM", "HERMES_SESSION_SOURCE", "HERMES_CRON_SESSION")}
 NON_MESSAGING_SESSION_SURFACES = frozenset({"", "api_server", "cli", "codex", "desktop", "gateway", "kanban", "local", "msgraph_webhook", "tool", "tui", "webhook"})
 def get_session_env(name, default=""):
     value = _VARS[name].get()
     return os.environ.get(name, default) if value is _UNSET else value
+`;
+
+const SESSION_CRON = `
+from contextvars import ContextVar
+_execution = ContextVar("cron_owner_execution", default=None)
+def current_execution():
+    return _execution.get()
 `;
 
 const PROGRAM = `
@@ -34,9 +41,12 @@ if a["session"] is not None:
     from gateway import session_context
     for key, value in a["session"].items():
         session_context._VARS[key].set(value)
+if a["job"]:
+    from gateway import session_cron
+    session_cron._execution.set((None, a["sessionId"], a["job"], "e1"))
 out = []
 def run():
-    out.append(pre_tool_call(tool_name=a["tool"], args=a["args"], session_id=a["sessionId"], task_id="t"))
+    out.append(pre_tool_call(tool_name=a["tool"], args=a["args"], session_id=a["sessionId"], task_id=a["taskId"]))
 if a["helper"]:
     # A helper agent: Hermes' pool runs it in a copy of the turn's context.
     worker = threading.Thread(target=contextvars.copy_context().run, args=(run,))
@@ -58,14 +68,17 @@ interface Turn {
   args?: unknown;
   session?: Record<string, string> | null;
   sessionId?: string;
+  taskId?: string;
+  /** The scheduled job Hermes says this turn runs. */
+  job?: string | null;
   helper?: boolean;
   home?: string;
   env?: Record<string, string>;
 }
 
-function call({ tool = "session_search", args = { query: "x" }, session = TELEGRAM, sessionId = "20261231_100000_abcdef", helper = false, home: at = home, env = {} }: Turn = {}) {
+function call({ tool = "session_search", args = { query: "x" }, session = TELEGRAM, sessionId = "20261231_100000_abcdef", taskId = "t", job = null, helper = false, home: at = home, env = {} }: Turn = {}) {
   return JSON.parse(execFileSync("python3", ["-I", "-c", PROGRAM, PLUGINS_ROOT, stubs], {
-    input: JSON.stringify({ tool, args, session, sessionId, helper }),
+    input: JSON.stringify({ tool, args, session, sessionId, taskId, job, helper }),
     encoding: "utf-8",
     stdio: ["pipe", "pipe", "ignore"],
     env: { PATH: process.env.PATH ?? "", PYTHONDONTWRITEBYTECODE: "1", TEST_HERMES_HOME: at, ...env } as unknown as NodeJS.ProcessEnv,
@@ -87,6 +100,7 @@ beforeEach(() => {
   fs.mkdirSync(path.join(stubs, "gateway"), { recursive: true });
   fs.writeFileSync(path.join(stubs, "gateway", "__init__.py"), "");
   fs.writeFileSync(path.join(stubs, "gateway", "session_context.py"), SESSION_CONTEXT);
+  fs.writeFileSync(path.join(stubs, "gateway", "session_cron.py"), SESSION_CRON);
   fs.writeFileSync(path.join(stubs, "hermes_constants.py"), "import os\ndef get_hermes_home():\n    return os.environ['TEST_HERMES_HOME']\n");
 });
 
@@ -125,7 +139,7 @@ afterEach(() => {
     expect(call({ helper: true })).toEqual(REFUSED);
   });
 
-  it("keeps it for the desktop chat, the CLI and scheduled jobs", () => {
+  it("keeps it for the desktop chat and the CLI", () => {
     approve("telegram", ["1001", "1002"]);
     for (const session of [
       { HERMES_SESSION_PLATFORM: "tui", HERMES_SESSION_SOURCE: "clawbox-chat" },
@@ -135,9 +149,53 @@ afterEach(() => {
     ]) {
       expect(call({ session })).toBeNull();
     }
-    // A job made in a chat may carry that chat's platform.
-    expect(call({ sessionId: "cron_a1b2_20261231_100000" })).toBeNull();
-    expect(call({ session: { HERMES_SESSION_PLATFORM: "cron" } })).toBeNull();
+  });
+
+  describe("scheduled jobs", () => {
+    // Hermes runs a job without the platform of the chat it was made in.
+    const IN_JOB = { HERMES_SESSION_PLATFORM: "", HERMES_SESSION_SOURCE: "", HERMES_CRON_SESSION: "1" };
+    const jobs = (dir = "cron") => write(`${dir}/jobs.json`, JSON.stringify({ jobs: [
+      { id: "aaaaaaaaaaaa", origin: { platform: "telegram", chat_id: "1002" } },
+      { id: "bbbbbbbbbbbb", origin: null },
+      { id: "cccccccccccc", origin: { platform: "local", chat_id: "x" } },
+    ] }));
+    const NAMED: [string, (id: string) => Turn][] = [
+      ["by the running job", (job) => ({ job, sessionId: "local-a18b8c" })],
+      ["by its task", (id) => ({ taskId: `cron:${id}:e1`, sessionId: "local-a18b8c" })],
+      ["by its session", (id) => ({ sessionId: `cron_${id}_20261231_100000` })],
+    ];
+
+    it.each(NAMED)("refuses one made in a chat app and keeps the others, told %s", (_how, turn) => {
+      approve("telegram", ["1001", "1002"]);
+      jobs();
+      expect(call({ session: IN_JOB, ...turn("aaaaaaaaaaaa") })).toEqual(REFUSED);
+      expect(call({ session: IN_JOB, ...turn("bbbbbbbbbbbb") })).toBeNull();
+      expect(call({ session: IN_JOB, ...turn("cccccccccccc") })).toBeNull();
+    });
+
+    it("refuses a helper agent of such a job, and finds a job of another profile", () => {
+      approve("telegram", ["1001", "1002"]);
+      jobs("profiles/work/cron");
+      expect(call({ session: IN_JOB, job: "aaaaaaaaaaaa", helper: true })).toEqual(REFUSED);
+      expect(call({ session: IN_JOB, job: "bbbbbbbbbbbb", helper: true })).toBeNull();
+    });
+
+    it("keeps it for a sole contact's job", () => {
+      approve("telegram", ["1001"]);
+      jobs();
+      expect(call({ session: IN_JOB, job: "aaaaaaaaaaaa" })).toBeNull();
+    });
+
+    it("refuses a job whose origin cannot be told", () => {
+      approve("telegram", ["1001", "1002"]);
+      expect(call({ session: IN_JOB, job: "bbbbbbbbbbbb" })).toEqual(REFUSED);
+      jobs();
+      expect(call({ session: IN_JOB, job: "dddddddddddd" })).toEqual(REFUSED);
+      expect(call({ session: IN_JOB })).toEqual(REFUSED);
+      write("cron/jobs.json", "{ not json");
+      expect(call({ session: IN_JOB, job: "bbbbbbbbbbbb" })).toEqual(REFUSED);
+      expect(call({ session: IN_JOB, job: "bbbbbbbbbbbb", tool: "web_search" })).toBeNull();
+    });
   });
 
   it("keeps it for a sole contact, and counts one approved a moment later", () => {

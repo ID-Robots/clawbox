@@ -24,8 +24,8 @@ is the second lock, and the part toolsets cannot say:
 
 Every other profile — the owner's — gets no opinion, except that it never
 calls a member's relay entry (it carries that member's relay token), and that a
-turn from a chat app never searches past chats while more than one contact can
-write to the box (``only_one_contact`` below).
+turn from a chat app, or a scheduled job made in one, never searches past chats
+while more than one contact can write to the box (``only_one_contact`` below).
 """
 
 from __future__ import annotations
@@ -439,6 +439,30 @@ def _whatsapp_lids(homes: list) -> dict:
     return lids
 
 
+def _homes(hermes_home: Any) -> list:
+    """The main home and every profile's."""
+    if not hermes_home:
+        raise ValueError("no Hermes home")
+    root = Path(str(hermes_home))
+    if root.parent.name == "profiles":
+        root = root.parent.parent
+    return [root, *(root / "profiles" / name for name in _listed(root / "profiles"))]
+
+
+def job_made_in(hermes_home: Any, job_id: str) -> str:
+    """The app a scheduled job was made in, "" for one made outside a chat.
+    Raises when the job is not in Hermes' store or the store cannot be read."""
+    for home in _homes(hermes_home):
+        try:
+            text = (home / "cron" / "jobs.json").read_text(encoding="utf-8")
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        for job in json.loads(text)["jobs"]:
+            if job_id and job.get("id") == job_id:
+                return str((job.get("origin") or {}).get("platform") or "")
+    raise ValueError("no such scheduled job")
+
+
 def only_one_contact(hermes_home: Any, environ: Any) -> bool:
     """Can exactly one contact write to this box from a chat app? Read afresh at
     every call, so a contact approved a moment ago counts: the approved senders
@@ -446,12 +470,7 @@ def only_one_contact(hermes_home: Any, environ: Any) -> bool:
     ``.env``), over the main home and every profile. Raises when a list is there
     but cannot be read; no contact at all is not one either (the way in is
     unknown)."""
-    if not hermes_home:
-        raise ValueError("no Hermes home")
-    root = Path(str(hermes_home))
-    if root.parent.name == "profiles":
-        root = root.parent.parent
-    homes = [root, *(root / "profiles" / name for name in _listed(root / "profiles"))]
+    homes = _homes(hermes_home)
 
     people = set()
     channels = False

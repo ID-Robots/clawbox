@@ -20,7 +20,8 @@ pool copies the context into its workers (tools/daemon_pool.py).
 PAST CHATS (TASK-4152). Hermes limits ``session_search`` only in groups, so in a
 private chat with the bot one approved contact could read another's. A turn from
 a chat app is refused it while more than one contact can write to the box, or
-when that cannot be told; the desktop chat, the CLI and scheduled jobs are not.
+when that cannot be told; the desktop chat and the CLI are not. A scheduled job
+counts as the place it was made in: a contact can approve a job of their own.
 
 Hook failures never block in Hermes, so this one judges defensively: a call it
 cannot judge on a staff profile is refused.
@@ -30,8 +31,17 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 
-from .staff_guard import PAST_CHATS_REFUSAL, block, judge, only_one_contact, searches_past_chats, staff_member_of
+from .staff_guard import (
+    PAST_CHATS_REFUSAL,
+    block,
+    job_made_in,
+    judge,
+    only_one_contact,
+    searches_past_chats,
+    staff_member_of,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -50,41 +60,61 @@ def _current_home():
         return None
 
 
-def _from_chat_app():
-    """Does this turn come from a chat app? Yes when Hermes cannot say."""
+def _scheduled_job(session_id, task_id):
+    """The id of the scheduled job this turn runs, "" when it cannot be told, None in any other turn."""
     try:
-        from gateway import session_context
+        from gateway.session_cron import current_execution
 
-        surfaces = (
-            os.environ.get("HERMES_PLATFORM"),
-            session_context.get_session_env("HERMES_SESSION_PLATFORM"),
-            session_context.get_session_env("HERMES_SESSION_SOURCE"),
-        )
-        others = _NOT_CHAT_APPS | frozenset(getattr(session_context, "NON_MESSAGING_SESSION_SURFACES", ()))
-        return any(str(surface or "").strip().lower() not in others for surface in surfaces)
+        # (authority, session, job, execution); a helper agent of the job has it too.
+        running = current_execution()
+        if running:
+            return str(running[2] or "")
     except Exception:
-        return True
-
-
-def _refuses_past_chats(tool_name, args, home, session_id):
-    # A scheduled job may carry the chat it was made in; its session is named cron_…
-    if str(session_id or "").startswith("cron_") or not _from_chat_app():
-        return False
+        pass
+    named = re.match(r"cron:([^:]+):", str(task_id or "")) or re.match(r"cron_(.+)_\d{8}_\d{6}$", str(session_id or ""))
+    if named:
+        return named.group(1)
     try:
-        return (
-            searches_past_chats(tool_name, args)
-            and staff_member_of(home) is None
-            and not only_one_contact(home, os.environ)
-        )
+        from gateway.session_context import get_session_env
+
+        in_job = bool(get_session_env("HERMES_CRON_SESSION"))
+    except Exception:
+        in_job = False
+    return "" if in_job or str(session_id or "").startswith("cron_") else None
+
+
+def _from_chat_app(home, session_id, task_id):
+    """Does this turn, or the job it runs, come from a chat app? Raises when Hermes cannot say."""
+    from gateway import session_context
+
+    job = _scheduled_job(session_id, task_id)
+    surfaces = (
+        os.environ.get("HERMES_PLATFORM"),
+        session_context.get_session_env("HERMES_SESSION_PLATFORM"),
+        session_context.get_session_env("HERMES_SESSION_SOURCE"),
+    ) if job is None else (job_made_in(home, job),)
+    others = _NOT_CHAT_APPS | frozenset(getattr(session_context, "NON_MESSAGING_SESSION_SURFACES", ()))
+    return any(str(surface or "").strip().lower() not in others for surface in surfaces)
+
+
+def _refuses_past_chats(tool_name, args, home, session_id, task_id):
+    try:
+        if not searches_past_chats(tool_name, args) or staff_member_of(home) is not None:
+            return False
+        try:
+            asked_in_chat_app = _from_chat_app(home, session_id, task_id)
+        except Exception:
+            asked_in_chat_app = True
+        return asked_in_chat_app and not only_one_contact(home, os.environ)
     except Exception as err:
         # The kind only: these files name the people who may write.
         logger.warning("clawbox_staff_guard: could not count the contacts (%s)", type(err).__name__)
         return True
 
 
-def pre_tool_call(tool_name=None, args=None, session_id=None, **kwargs):
+def pre_tool_call(tool_name=None, args=None, session_id=None, task_id=None, **kwargs):
     home = _current_home()
-    if _refuses_past_chats(str(tool_name or ""), args, home, session_id):
+    if _refuses_past_chats(str(tool_name or ""), args, home, session_id, task_id):
         return PAST_CHATS_REFUSAL
     try:
         return judge(str(tool_name or ""), args, home)
