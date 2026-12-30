@@ -3995,7 +3995,8 @@ async function undoContactConversations(hadSession: boolean): Promise<void> {
     const session = { ...config.session };
     delete session.dmScope;
     if (await needsContactConversations({ ...config, session })) return;
-    await runOpenclawConfigUnset(hadSession || Object.keys(session).length > 0 ? "session.dmScope" : "session");
+    if (hadSession || Object.keys(session).length > 0) await runOpenclawConfigUnset("session.dmScope");
+    else await runOpenclawConfigUnset("session");
   } catch (err) {
     console.warn("[openclaw-config] session.dmScope stays set after an approval that failed:", err instanceof Error ? err.message : err);
   }
