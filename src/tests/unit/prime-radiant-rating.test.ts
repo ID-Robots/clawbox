@@ -85,6 +85,24 @@ describe("ratingFacts", () => {
     expect(second([], ["docs/lease.pdf"])).toBe(false);
     expect(sameSource("a/notes.md", "b/NOTES.txt")).toBe(true);
   });
+
+  it.each([
+    "Blue tower - Copy (2).pdf", "Blue tower version 2.pdf", "Blue tower - Copy.pdf", "Blue tower (1).pdf", "Blue tower (copy 3).pdf", "Copy of Blue tower.pdf", "Copy (2) of Blue tower.pdf", "Blue tower copy 2.pdf", "Blue tower 2.pdf", "Blue tower v2.pdf", "Blue tower V2.1.pdf",
+    "Blue_tower_v3_final.docx", "BlueTowerV2.pdf", "Blue tower rev 4.pdf", "Blue tower 2nd version.pdf", "Blue tower, version two.pdf", "Blue tower draft 3.pdf", "Blue tower (final) (2).pdf", "Blue tower 2026-05-01.pdf", "Blue tower - Kopie.pdf", "Blue tower - копие (2).pdf",
+    "Blue tower.docx.pdf", "Blue tower.pdf.bak", "Blue tower scan.pdf", "blue%20tower.pdf", "Blue tower.pdf#page=3", "Fwd Blue tower.eml", "Blue tower (Dana's conflicted copy 2026-05-01).pdf", "Kopie von Blue tower.pdf", "Blue tower - Entwurf.pdf", "Blue tower Rev B.pdf", "bluetowercopy.pdf", "Blue tower-LINDEN-PC.pdf", "Blue tower - countersigned.pdf",
+  ])("never counts %s as a second source beside Blue tower.pdf", (name) => {
+    const rate = (a: string, b: string) => rateClaim(ratingFacts(claim("a/b/c", "x", { updatedAt: daysAgo(10), evidence: [quote(a), quote(b)] })), NOW);
+    for (const [a, b] of [["docs/Blue tower.pdf", `docs/${name}`], [`docs/${name}`, "docs/Blue tower.pdf"], [`docs/${name}`, "old/Blue tower version 7.pdf"]]) {
+      expect(rate(a, b)).toEqual({ score: 0.75, level: "fair", reasons: ["quoted", "recent", "single"] });
+    }
+  });
+
+  it("still tells two documents apart: another name, or a number or a day of their own", () => {
+    const pairs = [["Blue tower.pdf", "Red tower.pdf"], ["Blue tower.pdf", "Blue tower invoice.pdf"], ["invoice-00417.pdf", "invoice-00418 copy.pdf"], ["2026-05-01.md", "2026-05-08.md"], ["report 2026-05-01.md", "report 2026-05-08.md"], ["flat 2 lease signed.pdf", "flat 3 lease signed.pdf"], ["part one.pdf", "part two.pdf"], ["budget 2026 final.xlsx", "budget 2027 final.xlsx"], ["invoice 418.pdf", "invoice copy 417.pdf"]];
+    expect(pairs.filter(([a, b]) => sameSource(`docs/${a}`, `docs/${b}`))).toEqual([]);
+    expect(sameSource("docs/Blue tower draft 2026-05-01.docx", "docs/Blue tower final 2026-06-01.pdf")).toBe(true);
+    expect(sameSource("docs/Blue tower scanned 20260501 103045.pdf", "docs/Blue tower scanned 2026-05-01.pdf")).toBe(true);
+  });
 });
 
 describe("otherSources", () => {

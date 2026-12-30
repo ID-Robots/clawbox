@@ -24,7 +24,7 @@ import type { Claim } from "@/lib/prime-radiant/schema";
 import { defaultSettings, type SettleSettings } from "@/lib/prime-radiant/settings";
 import { ensureVault, readVaultSnapshot, vaultOperation } from "@/lib/prime-radiant/vault";
 import { pageText, vaultPage } from "../helpers/prime-radiant-fixtures";
-import { CLEAR, LOOKALIKES, NOT_AGREED, OTHER_SUBJECTS, SAME_NOTATION, sideClaim, sidePath, UNCLEAR, type SetPair } from "../helpers/prime-radiant-settle-set";
+import { CLEAR, LOOKALIKES, NOT_AGREED, OTHER_SUBJECTS, SAME_NOTATION, SEVERAL_THINGS, sideClaim, sidePath, UNCLEAR, type SetPair } from "../helpers/prime-radiant-settle-set";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 });
 
@@ -68,13 +68,16 @@ function stub(pairs: readonly SetPair[], asked: Ask[] = []): FlashClient {
   };
 }
 
+/** A page about one thing, unless the pair names its own: so what holds an unclear pair open is what its name says, not a page that names nothing. */
+const pageTitle = (i: number, side: "a" | "b") => `Quince office ${i} ${side === "a" ? "overview" : "notes"}`;
+
 async function seed(pairs: readonly SetPair[]): Promise<ReviewItem[]> {
   await ensureVault();
   await vaultOperation("seed: the set", async (tx) => {
     for (const [i, pair] of pairs.entries()) {
       for (const side of ["a", "b"] as const) {
         const x = pair[side];
-        await tx.write(sidePath(i, side), pageText({ title: x.title ?? `${side === "a" ? "Overview" : "Register"} ${i}`, claims: [sideClaim(i, side, x)], ...x.page }, `A made-up page.\n`));
+        await tx.write(sidePath(i, side), pageText({ title: x.title ?? pageTitle(i, side), claims: [sideClaim(i, side, x)], ...x.page }, `A made-up page.\n`));
       }
     }
   });
@@ -135,18 +138,17 @@ describe("the labelled set", () => {
     const { run, summary } = await night(stub(set, asked));
     expect(run.status).toBe("nothing");
 
-    const rows = await Promise.all(
-      set.map(async (pair, i) => {
-        const item = getReviewItem(vaultDir(), items[i].id)!;
-        const settled = item.status === "resolved" ? (item.resolution?.settled ?? `closed by an older rule (${item.resolution?.note})`) : null;
-        const changed = [];
-        for (const side of ["a", "b"] as const) {
-          const c = await claimOf(sidePath(i, side));
-          if (c.historical || c.status === "contested") changed.push(side);
-        }
-        return { pair, settled, changed: changed.join("") };
-      }),
-    );
+    const claims = new Map((await readVaultSnapshot(vaultDir())).pages.flatMap((p) => (p.parsed.ok ? [[p.path, p.parsed.frontmatter.claims[0]] as const] : [])));
+    const rows = set.map((pair, i) => {
+      const item = getReviewItem(vaultDir(), items[i].id)!;
+      const settled = item.status === "resolved" ? (item.resolution?.settled ?? `closed by an older rule (${item.resolution?.note})`) : null;
+      const changed = [];
+      for (const side of ["a", "b"] as const) {
+        const c = claims.get(sidePath(i, side))!;
+        if (c.historical || c.status === "contested") changed.push(side);
+      }
+      return { pair, settled, changed: changed.join("") };
+    });
     const right = rows.filter((r) => r.settled !== null && r.settled === r.pair.label && r.changed === (r.pair.changes ?? ""));
     const wrong = rows.filter((r) => r.settled !== null && !right.includes(r));
     const open = rows.filter((r) => r.settled === null);
@@ -157,7 +159,7 @@ describe("the labelled set", () => {
     expect(wrong.map((r) => `${r.pair.name}: ${r.settled}, changed "${r.changed}"`)).toEqual([]);
     expect(open.map((r) => r.pair.name)).toEqual([...NOT_AGREED, ...UNCLEAR].map((p) => p.name));
     expect(right).toHaveLength(CLEAR.length);
-    expect(summary.settled).toMatchObject({ checked: set.length, settled: CLEAR.length, open: NOT_AGREED.length + UNCLEAR.length, byReason: { "same-fact": 6, "older-value": 9, "same-document": 6, "own-source": 6 } });
+    expect(summary.settled).toMatchObject({ checked: set.length, settled: CLEAR.length, open: NOT_AGREED.length + UNCLEAR.length, byReason: { "same-fact": 6, "older-value": 10, "same-document": 6, "own-source": 6 } });
     expect(summary.settled.skipped).toBeUndefined();
     // The model was only asked about pairs the code had proof for.
     expect(asked).toHaveLength(6 + 6 + NOT_AGREED.length);
@@ -264,8 +266,8 @@ describe("marks and the undo", () => {
   });
 
   it("three wordings of one fact are three items and all settle; a later pair of marked claims still gets a commit of its own", async () => {
-    const third = { ...pairs[0].b, text: "The rent for the north office is 300 EUR per month.", quote: "rent for the north office 300 EUR per month", title: "Summary 0" };
-    const trio: SetPair[] = [pairs[0], { ...pairs[0], name: "third", a: third, b: { ...third, text: "The north office rent: 300 EUR monthly.", quote: "north office rent 300 EUR monthly", title: "Record 0" } }];
+    const third = { ...pairs[0].b, text: "The rent for the north office is 300 EUR per month.", quote: "rent for the north office 300 EUR per month", title: "Quince office 0 summary" };
+    const trio: SetPair[] = [pairs[0], { ...pairs[0], name: "third", a: third, b: { ...third, text: "The north office rent: 300 EUR monthly.", quote: "north office rent 300 EUR monthly", title: "Quince office 0 details" } }];
     await seed(trio);
     const first = await night(stub(trio));
     expect(first.summary.settled).toMatchObject({ settled: 2, open: 0 });
@@ -405,7 +407,7 @@ describe("the proof", () => {
         if (swap(pair.a.text) === pair.a.text) continue;
         tried += 1;
         const a = { ...pair.a, text: swap(pair.a.text), quote: swap(pair.a.quote!) };
-        const text = pageText({ title: `Overview ${i}`, claims: [sideClaim(i, "a", a)] }, "A made-up page.\n");
+        const text = pageText({ title: pair.a.title ?? pageTitle(i, "a"), claims: [sideClaim(i, "a", a)] }, "A made-up page.\n");
         const pages = snapshot.pages.map((p) => (p.path === sidePath(i, "a") ? vaultPage(p.path, text) : p));
         const item = { ...items[i], candidates: items[i].candidates.map((c, k) => (k === 0 ? { ...c, text: a.text } : c)) };
         if (settleProof(item, settleContext({ pages }, NOW))) survived.push(`${a.text} / ${pair.b.text}`);
@@ -415,22 +417,26 @@ describe("the proof", () => {
     expect(survived).toEqual([]);
   });
 
-  /** The proof for two texts that are their own quotes, on two pages or on a page and its copy. */
-  const proofOf = (a: string, b: string, titles: readonly [string, string]) => {
-    const page = (s: "a" | "b", text: string, title: string) => vaultPage(sidePath(0, s), pageText({ title, claims: [sideClaim(0, s, { text, quote: text })] }, "A made-up page.\n"));
+  /** The proof for two texts, their own quotes unless given, on two pages or on a page and its copy. */
+  const proofOf = (a: string, b: string, titles: readonly [string, string], quotes: readonly [string, string] = [a, b]) => {
+    const page = (s: "a" | "b", text: string, title: string) => vaultPage(sidePath(0, s), pageText({ title, claims: [sideClaim(0, s, { text, quote: quotes[s === "a" ? 0 : 1] })] }, "A made-up page.\n"));
     const candidates = ([["a", a], ["b", b]] as const).map(([s, text]) => ({ text, page: sidePath(0, s), claimId: `acme-sales/set-0-${s}/fact`, evidence: [] }));
     const pages = [page("a", a, titles[0]), page("b", b, titles[1])];
     return settleProof({ kind: "contradiction", candidates, createdAt: "2026-05-01T00:00:00.000Z", evidence: [], resolution: null }, settleContext({ pages }, NOW));
   };
-  const TWO_PAGES = ["Overview", "Register"] as const;
+  /** The same said of one office by name, so that nothing but the difference holds the pair open. */
+  const ofNorth = (text: string) => text.replace(/(^|, )(?:The|the) /, "$1The north office ").replace(/, The /, ", the ");
+  const TWO_PAGES = ["Quince office overview", "Quince office notes"] as const;
   const TWO_COPIES = ["Blue widget data sheet", "Blue widget data sheet copy"] as const;
 
   it.each([["two pages", TWO_PAGES], ["a page and its copy", TWO_COPIES]] as const)("never takes one sign, limit, figure or small word for another, on %s", (_, titles) => {
-    expect(LOOKALIKES.filter(([a, b]) => proofOf(a, b, titles) !== null || proofOf(b, a, titles) !== null)).toEqual([]);
+    const pairs = LOOKALIKES.flatMap(([a, b]) => [[a, b], [ofNorth(a), ofNorth(b)]]);
+    expect(pairs.filter(([a, b]) => proofOf(a, b, titles) !== null || proofOf(b, a, titles) !== null)).toEqual([]);
   });
 
   it("never takes the number of an apartment, a warehouse or an age for a value that changed", () => {
-    expect(OTHER_SUBJECTS.filter(([a, b]) => proofOf(a, b, TWO_PAGES) !== null || proofOf(b, a, TWO_PAGES) !== null)).toEqual([]);
+    const pairs = OTHER_SUBJECTS.flatMap(([a, b]) => [[a, b], [ofNorth(a), ofNorth(b)]]);
+    expect(pairs.filter(([a, b]) => proofOf(a, b, TWO_PAGES) !== null || proofOf(b, a, TWO_PAGES) !== null)).toEqual([]);
   });
 
   it("finds the same wherever in the sentence that number stands, and still settles the value of the one thing", () => {
@@ -451,7 +457,49 @@ describe("the proof", () => {
       }
     }
     expect(wrong).toEqual([]);
-    expect(same).toBeGreaterThan(25);
+    // Not "customers over 62": a word for many people says which only with more than an age.
+    expect(same).toBeGreaterThan(20);
+  });
+
+  /** Two dated values, one value twice, and one that its own source contradicts. */
+  const about = (subject: string, title: string) => {
+    const [one, two] = [`The ${subject} is 300 EUR`, `The ${subject} is 350 EUR`];
+    return [
+      proofOf(`${one} since 2023.`, `${two} since 2025.`, [title, title]),
+      proofOf(`${one}.`, `The ${subject} is EUR 300.`, [title, `${title} overview`]),
+      proofOf(`${one}.`, `${two}.`, [title, title], [two, two]),
+      proofOf(`${one}.`, `${two}.`, [`${title} draft`, `${title} final`]),
+      proofOf(`${one}.`, `The ${subject} is 300.00 EUR.`, [title, `${title} copy`]),
+      proofOf(`${one}.`, `The ${subject} is 300.00 EUR.`, [title, title]),
+    ].map((p) => p?.reason ?? null);
+  };
+
+  it("never takes a word that several things share for the name of one of them", () => {
+    const subjects = ["office rent", "office cleaning fee", "rent", "parking fee", "scanner price", "rent of the office"];
+    const versions = [3, 4];
+    const wrong = SEVERAL_THINGS.flatMap((title) => subjects.flatMap((subject) => about(subject, title).flatMap((reason, i) => (reason === null || versions.includes(i) ? [] : [`${title}: ${subject}, ${reason}`]))));
+    expect(wrong.join("\n")).toBe("");
+    // A draft and a copy of such a document say no more than it does.
+    const listed = SEVERAL_THINGS.filter((title) => /office.*office|offices/i.test(title) && !/overview/.test(title));
+    expect(listed.length).toBeGreaterThan(20);
+    expect(listed.flatMap((title) => ["office rent", "rent"].filter((subject) => about(subject, title).some((r) => r !== null)).map((subject) => `${title}: ${subject}`)).join("\n")).toBe("");
+  });
+
+  it("still settles a claim that says which one, by a name, a number, a direction or a colour", () => {
+    const all = ["older-value", "same-fact", "own-source"];
+    const cases: Array<[subject: string, title: string]> = [
+      ["north office rent", "North office and South office"], ["north office rent", "North and South office"], ["rent of office 1", "Office 1 and office 2"], ["north office rent", "Globex offices"], ["red scanner price", "Red scanner and blue scanner"],
+      ["north office rent", "Globex"], ["rent of flat 2", "Flat 2"], ["rent of flat B", "Vandelay"], ["rent of the Linden office", "Linden office"], ["Linden office cleaning fee", "Vandelay"], ["Hooli shipping fee", "Hooli"],
+    ];
+    expect(cases.flatMap(([subject, title]) => all.flatMap((reason, i) => (about(subject, title)[i] === reason ? [] : [`${title}: ${subject}, no ${reason}`]))).join("\n")).toBe("");
+  });
+
+  it("leaves every fact open that has its subject from the page's title alone, or from a word for a kind of thing", () => {
+    const cases: Array<[subject: string, title: string]> = [
+      ...["Quince office", "Flat 2", "Front office", "Head office", "Board room", "Ground floor", "Office of Globex", "Q&P office", "Office, Quince"].map((title): [string, string] => ["rent", title]),
+      ...["office rent", "scanner price", "sales office rent", "board room rent", "Head Office rent", "Parking Space rent", "Globex rent", "Globex lease", "Globex contract price", "north office scanner price", "north rent", "scanner price of the north office", "rent of a north office", "north offices rent", "North South office rent"].map((subject): [string, string] => [subject, "Globex"]),
+    ];
+    expect(cases.flatMap(([subject, title]) => about(subject, title).slice(0, 3).flatMap((reason) => (reason === null ? [] : [`${title}: ${subject}, ${reason}`]))).join("\n")).toBe("");
   });
 
   it("still reads one statement in two notations as the same", () => {

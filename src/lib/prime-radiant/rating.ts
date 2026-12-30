@@ -11,8 +11,8 @@
 
 import { claimTextKey } from "./claims";
 import { ownerVerified, type Claim, type PageFrontmatter } from "./schema";
+import { FORMAT_WORDS, normWord, VERSION_WORDS } from "./subject";
 import { isValidityDate, validityRange } from "./validity";
-import { documentName, sameDocument } from "./versions";
 
 export interface SourceQuote {
   path: string;
@@ -69,13 +69,73 @@ function sourceKind(claim: Pick<Claim, "evidence" | "verified" | "status">, page
   return claim.evidence.length > 0 ? "derived" : "none";
 }
 
-/** Whether two source labels name one document: the same path, or by its file name a copy or a version of it. */
+/** File-name words that say which copy or version this is, beside subject.ts's: other systems' words for a copy, and for a sending or a scan of it. */
+const COPY_WORDS: ReadonlySet<string> = new Set(
+  ("v r edition ed new old latest current clean edited amended approved annotated redline scan scanned ocr backup bak orig print printed export exported compressed attachment update conflict conflicted conflicting " +
+    "countersigned executed first fourth fifth of на von de del di da do la re fw fwd aw wg tr rv sv entwurf borrador bozza brouillon rascunho ontwerp versie versión versione versão wersja gescannt escaneado másolat αντίγραφο 副本 コピー 사본 " +
+    "kopie kopia copie copia cópia kopi kopio kópia kopya копия копія версия редакция").split(" "),
+);
+const isCopyWord = (w: string) => COPY_WORDS.has(w) || VERSION_WORDS.has(normWord(w)) || FORMAT_WORDS.has(w);
+/** "2026-05-01", "01-05-2026" */
+const A_DAY = /^(?:(?:19|20)\d{2}-\d{1,2}-\d{1,2}|\d{1,2}-\d{1,2}-(?:19|20)\d{2})$/;
+
+/**
+ * A source label's file name as a document's: its words with every copy,
+ * version and format word out, and its numbers. A short number in brackets or
+ * behind such a word is the copy's, not the document's: "Copy (2)", "version
+ * 2", "v2.1".
+ */
+function sourceName(label: string): { words: string; numbers: string; marks: string } {
+  let path = label.replace(/(\.\p{L}{1,5})[?#].*$/u, "$1");
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // A "%" that is no escape: the name as it is.
+  }
+  const file = path
+    .normalize("NFKC")
+    .replace(/^.*[/\\](?=.)/, "")
+    .replace(/\.(?=[^.]*\p{L})[\p{L}\p{N}]{1,5}$/u, "")
+    // "(2)", "(Dana's conflicted copy 2026-05-01)", and the computer a synced copy came from
+    .replace(/\(([^()]*)\)/g, (all, inside: string) => (/^\s*\d{1,3}\s*$/.test(inside) || inside.toLowerCase().split(/[^\p{L}]+/u).some((w) => w.length > 2 && isCopyWord(w)) ? " copy " : all))
+    .replace(/-(?:[A-Z0-9]+-PC|(?:DESKTOP|LAPTOP)-[A-Z0-9]+)$/, " copy ")
+    // One day in two spellings; the time of day behind it says when it was scanned or saved.
+    .replace(/(?<!\d)((?:19|20)\d{2})[-_. ]?(0[1-9]|1[0-2])[-_. ]?(0[1-9]|[12]\d|3[01])(?:[-_ T]+\d{2}[-_.: ]?\d{2}[-_.: ]?\d{2})?(?!\d)/g, "$1-$2-$3");
+  // "BlueTowerV2" is "Blue Tower V 2".
+  const parts = file.replace(/(?<=\p{Ll})(?=\p{Lu})|(?<=\p{L})(?=\p{N})|(?<=\p{N})(?=\p{L})/gu, " ").toLowerCase().match(/\p{L}+|\p{N}+/gu) ?? [];
+  const out = { words: "", numbers: [] as string[], marks: "" };
+  let behindCopy = false;
+  for (const part of parts) {
+    if (/^\p{N}/u.test(part)) {
+      if (behindCopy && part.length <= 2) continue;
+      behindCopy = false;
+      out.numbers.push(part);
+    } else if (/^(?:st|nd|rd|th)$/.test(part)) out.numbers.pop(); // "2nd version"
+    else if (isCopyWord(part)) {
+      behindCopy = true;
+      out.marks += ` ${part}`;
+    } else if (!behindCopy || !/^(?:one|two|three|four|five|[a-h])$/.test(part)) {
+      behindCopy = false;
+      out.words += part;
+    }
+  }
+  return { ...out, numbers: out.numbers.join("-") };
+}
+
+/**
+ * Whether two source labels name one document: the same path, or by its file
+ * name a copy or a version of it, in any folder and any format. In doubt they
+ * are one, for a second source must surely be another. They are two when both
+ * have a number or a day of their own ("invoice 417" and "invoice 418"), but
+ * for the days of two versions ("draft 2026-05-01", "final 2026-06-01").
+ */
 export function sameSource(a: string, b: string): boolean {
   if (a === b) return true;
-  const file = (p: string) => p.replace(/^.*[/\\]/, "").replace(/\.[A-Za-z0-9]{1,5}$/, "");
-  const [x, y] = [file(a), file(b)];
-  // The same name in two folders is a copy, however little the name says.
-  return x.toLowerCase() === y.toLowerCase() || sameDocument(documentName(`${x} copy`), documentName(y));
+  const [x, y] = [sourceName(a), sourceName(b)].sort((p, q) => p.words.length - q.words.length);
+  // "leasecopy" is "lease copy"
+  if (x.words !== y.words && !(x.words !== "" && y.words.startsWith(x.words) && y.words.length > x.words.length + 3 && isCopyWord(y.words.slice(x.words.length)))) return false;
+  if (x.numbers === y.numbers) return true;
+  return x.words !== "" && (x.numbers === "" || y.numbers === "" || (x.marks !== y.marks && A_DAY.test(x.numbers) && A_DAY.test(y.numbers)));
 }
 
 /**

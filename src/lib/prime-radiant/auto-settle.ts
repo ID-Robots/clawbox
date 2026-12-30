@@ -603,52 +603,133 @@ function titleName(title: string, kinds: ReadonlySet<string> = PAGE_WORDS): stri
   return words;
 }
 
-/** Whether a claim says which one it means where its page's title names several: "the north office" under "Globex offices", never "the office" there or under "North and south office". */
-function saysWhich(name: readonly string[], text: string): boolean {
-  const nouns = name.map(normWord);
-  const [last, written] = [nouns[nouns.length - 1], name[name.length - 1] ?? ""];
-  const said = readSaid(text);
-  const words = inOrder(said.words, said.values).flatMap((w) => (/^\p{L}[^=]*$/u.test(w) ? [normWord(w)] : []));
-  if (name.some((w) => ["and", "or", "vs", "&", "/", ",", ";", "~plus", "и", "или"].includes(w))) return nouns.slice(0, -1).some((w) => words.includes(w) && namesIn([w]).length > 0);
-  const plural = /^\p{L}[^=]*$/u.test(written) && (last !== written.toLowerCase() || /\p{Script=Cyrillic}(?:и|ове)$/u.test(last));
-  return !plural || (words.includes(last) && namesIn(words).some((w) => !nouns.includes(w)));
+/** Things there may be several of: "the office" or "the scanner" alone does not say which. */
+const THINGS: ReadonlySet<string> = new Set([
+  ...LET,
+  ...set(
+    "floor desk site branch plant factory workshop barn shed hut villa hotel cafe restaurant bar farm field plot land property space gate door window lift elevator car van truck lorry bus bike boat trailer vehicle " +
+      "machine device tool printer scanner laptop computer server phone tablet camera router screen pump boiler engine crane tank robot battery widget account card contract agreement order invoice loan policy plan package " +
+      "subscription tariff project product item model unit course client customer partner member supplier vendor tenant landlord contractor employee worker driver manager guest " +
+      "офис офиса офисът склад склада складът апартамент апартамента магазин магазина стая стаята къща къщата сграда сградата гараж гаража етаж етажа кола колата бус буса договор договора клиент клиента",
+  ),
+]);
+/** Things a company or a person has many of, so their name does not say which: "the Globex contract". */
+const PAPERS = set("contract agreement lease order invoice loan policy account card project product item model unit client customer partner member supplier vendor tenant landlord contractor employee worker driver manager guest договор договора клиент клиента");
+/** What kind of one it is, never which, also with a capital: "a Meeting Room", "the Head Office". */
+const TYPES = set(
+  "spare guest staff company hotel conference meeting storage delivery rental visitor customer client partner member tenant employee public private shared own typical sample example template generic " +
+    "head board front back rear side ground upper lower top middle corner reception dining living sales central regional local branch home corporate business executive",
+);
+/** Words that say there are several. */
+const SEVERAL = set("each every any all both some several many various multiple different two three four five six seven eight nine ten pair couple всеки всяка всички двата двете две три няколко различни");
+/** Words whose use is to tell one from the next. Two of them in one name are two things: "North South office". */
+const CONTRASTS = set("north south east west northern southern eastern western red blue green yellow orange purple brown pink black white grey gray");
+const isContrast = (w: string) => CONTRASTS.has(w) || /^(?:север|южн|южен|източ|запад|червен|син|зелен|жълт|бял|черн|черен)\p{L}{0,3}$/u.test(w);
+const LISTS = set("and or nor vs versus with without to plus between и или с със без");
+/** Work, not a thing: "the parking fee"; behind a thing's word it is about that thing: "the scanner repair fee". */
+const WORK = /(?:ing|hire|repair|setup|service|maintenance|support|installation|inspection|insurance|не)$/u;
+
+const isWord = (w: string) => /^\p{L}[^=]*$/u.test(w);
+const isList = (w: string) => LISTS.has(w) || (!isWord(w) && !w.includes("="));
+/** A number or a letter behind a thing's word that says which: "flat 2", "gate B12", "plan C"; no year, no "1-3" and no amount. */
+const isNumber = (w: string | undefined) => w !== undefined && (/^(?:code)?=(?!(?:19|20)\d{2}$)[\p{L}\p{N}]+$/u.test(w) || /^[b-z]$/.test(w));
+/** Whether a word can be a name's: none of the words this file knows. */
+const isName = (w: string | undefined) => w !== undefined && namesIn([w], QUALIFIERS, TYPES, SEVERAL, RELATIVE, PAGE_WORDS, KIND_WORDS).length > 0 && !THINGS.has(normWord(w));
+const holds = (words: readonly string[], part: readonly string[]) => words.some((_, i) => sameList(words.slice(i, i + part.length), part));
+
+/**
+ * Whether a claim says itself which thing it is about, and in `asks` each noun
+ * that leaves that open ("the office", "the scanner repair"). A thing is told
+ * from its like by a number behind it ("flat 2"), or by a name or one of
+ * {@link CONTRASTS} right before it ("the Linden office", "the north office",
+ * "the blue widget"), with nothing between them but its work ("the north
+ * packing team") and nothing behind it but the work on it ("the Linden kiosk
+ * setup fee"). Any other word before it may be what kind of one it is, "the
+ * sales office", and one more noun behind it another thing, "the north office
+ * scanner". A name alone needs such work ("the Hooli shipping fee"): "the
+ * Globex rent" is that of any office they rent.
+ */
+function ownName(said: Said): { named: boolean; asks: string[] } {
+  const raw = said.words.filter((w) => w !== ":?");
+  const words = inOrder(said.words, said.values);
+  const verb = raw.findIndex((w, i) => i > 0 && (w.startsWith(":") || EDGES.has(w) || VERBS.has(w)));
+  const out = { named: false, asks: [] as string[] };
+  const isNoun = (w: string | undefined) => w !== undefined && w.length > 1 && isWord(w) && namesIn([w], QUALIFIERS).length > 0;
+  /** A name has a capital inside the sentence and a small letter: "VAT" and "IT" are none, nor is the "Parking" of "Parking Space". */
+  const proper = (i: number) => /^\p{Lu}.*\p{Ll}/u.test(raw[i]) && isName(words[i]) && !WORK.test(words[i]);
+  const work = (w: string) => WORK.test(w) && !THINGS.has(w);
+  for (let i = 0; i < words.length; i++) {
+    // Behind the verb only "for the north office" says what it is about.
+    if (!isNoun(words[i]) || (verb >= 0 && i > verb && !LINKS.has(words[i - 1]))) continue;
+    const from = i;
+    while (isNoun(words[i + 1])) i += 1;
+    let at = from;
+    while (at <= i && (proper(at) || isContrast(words[at]))) at += 1;
+    const [before, names] = [words.slice(from, at), at > from && raw.slice(from, at).some((_, k) => proper(from + k) && !isContrast(words[from + k]))];
+    while (at < i && /ing$/.test(words[at])) at += 1;
+    const noun = at <= i && !work(words[at]) ? words[at] : null;
+    const behind = words.slice(noun === null ? at : at + 1, i + 1);
+    const numbered = noun !== null && behind.length === 0 && THINGS.has(noun) && isNumber(words[i + 1]);
+    const told = before.length > 0 && before.filter(isContrast).length < 2 && (noun !== null ? noun === normWord(noun) && !(names && PAPERS.has(noun)) : names && (behind.length > 0 || work(words[at - 1])));
+    // "For a north office", "per north office": any of them.
+    const any = ["a", "an", "per"].includes(words[from - 1]);
+    if ((numbered || told) && behind.every(work) && !any) out.named = true;
+    else if (before.length > 0 || noun !== null) out.asks.push(...words.slice(from, i + 1).map(normWord));
+  }
+  return out;
 }
 
 /**
- * Whether two claims are about one thing. A page's title often carries the half
- * its claims leave out ("The rent is 300 EUR" on "North office" and on "South
- * office"), so the two titles must be one name, word for word and in one order
+ * Whether a claim says which one it means where its page's title names
+ * several: "the north office" under "North office and South office" or under
+ * "Globex offices", never "the office", which is a word of both.
+ */
+function saysWhich(name: readonly string[], said: Said): boolean {
+  const ends = (i: number) => i === name.length - 1 || isList(name[i + 1]) || LINKS.has(name[i + 1]) || NOT_NAMES.has(name[i + 1]) || name[i + 1].includes("=");
+  const plural = (w: string, i: number) => isWord(w) && !KIND_WORDS.has(w) && ((w !== normWord(w) && (THINGS.has(normWord(w)) || ends(i))) || (ends(i) && /\p{Script=Cyrillic}(?:и|ове|ета)$/u.test(w)));
+  const nouns = name.map((w) => (isWord(w) ? normWord(w) : w));
+  const names = nouns.filter((w) => isWord(w) && namesIn([w]).length > 0);
+  const several =
+    names.length > new Set(names).size || name.some((w) => SEVERAL.has(w) || /=\p{L}?\d{1,3}[-/,&]\p{L}?\d{1,3}$/u.test(w)) || name.filter((w) => w.includes("=")).length > 1 || names.filter(isContrast).length > 1;
+  const listed = name.some(isList);
+  if (!several && !listed && !name.some(plural)) return true;
+  const claims = forms(said).map((words) => inOrder(words, said.values).map((w) => (isWord(w) ? normWord(w) : w)));
+  if (listed) {
+    const parts = nouns.reduce<string[][]>((all, w) => (isList(w) ? [...all, []] : [...all.slice(0, -1), [...all[all.length - 1], w]]), [[]]).filter((part) => part.length > 0);
+    const head = nouns.findLast(isWord) ?? "";
+    return parts.some((part, i) => {
+      // "Mint and lemon office": the mint one is "the mint office".
+      const whole = part.some((w) => w === head || THINGS.has(w)) ? part : [...part, head];
+      return part.some((w) => (isName(w) || isNumber(w)) && !parts.some((other, k) => k !== i && other.includes(w))) && claims.some((words) => holds(words, whole));
+    });
+  }
+  return !several && claims.some((words) => words.some((w, i) => name.some((x, k) => plural(x, k) && normWord(x) === w) && ((isName(words[i - 1]) && !nouns.includes(words[i - 1])) || isNumber(words[i + 1]))));
+}
+
+/**
+ * Whether two claims are about one thing: each says itself which one
+ * ({@link ownName}), for a page's title is no source text, and nothing in the
+ * titles speaks against it. They are one name, word for word and in one order
  * ("Fare from North to South" is not "Fare from South to North"), or both
- * claims must say all that each of them says, in its order. A claim that opens
- * with "They" or "These", or says "the other one" on another page, is about no
- * one in particular, and one that names nothing itself ("The rent is 300 EUR")
- * is about what both titles name, so they must name one thing.
+ * claims hold all that each title says. "The rent is 300 EUR", "It weighs 12
+ * kg" and "the other office" are for a person, whatever page they stand on.
  */
 function sameThing(pair: readonly ContradictionSide[]): boolean {
   const openers = pair.map((s) => claimOpener(s.text).kind);
-  if (pair.some((s) => !s.title) || openers.includes("other")) return false;
-  const texts = pair.map((s) => {
-    const said = readSaid(s.text);
-    return forms(said).map((words) => inOrder(words, said.values));
-  });
+  if (pair.some((s) => !s.title) || openers.some((kind) => kind !== "named")) return false;
+  const said = pair.map((s) => readSaid(s.text));
+  const texts = said.map((x) => forms(x).map((words) => inOrder(words, x.values)));
   if (pair[0].candidate.page !== pair[1].candidate.page && texts.some(([words]) => words.some((w) => RELATIVE.has(w)))) return false;
-  const names = pair.map((s) => titleName(s.title!));
-  if (!pair.every((s, i) => saysWhich(names[i], s.text))) return false;
   // "North office rent" is the north office too, for what both claims say of its rent.
   const told = texts[0][0].filter((w) => [ATTRIBUTES, PRICES, RULES].some((known) => known.has(w)) && texts[1][0].includes(w));
   const [x, y] = pair.map((s) => titleName(s.title!, new Set([...PLAIN_PAGE_WORDS, ...told])));
-  const isWord = (w: string) => /^\p{L}[^=]*$/u.test(w);
-  const named = (words: readonly string[], ...more: ReadonlyArray<ReadonlySet<string>>) => namesIn(words, ...more).length > 0 || words.some((w, i) => w.includes("=") && LET.has(words[i - 1]));
-  const unnamed = texts.map(([words]) => !named(words, LET));
-  // "The office" is the one its page is about, and one of several on a page about a company or about nothing. "Office 2" is one.
-  if (unnamed.some((no, i) => no && texts[i][0].some((w) => LET.has(w) && !names[i].includes(w)))) return false;
-  if (unnamed.includes(true) || openers.includes("page")) return sameList(x, y) && named(x, PAGE_WORDS, KIND_WORDS, LET);
+  if (said.map(ownName).some((own) => !own.named || own.asks.length > 0)) return false;
+  const names = pair.map((s) => titleName(s.title!));
   // "Overview 7" and "Register 7" name nothing themselves.
-  if (sameList(x, y) || (sameList(names[0], names[1]) && !names[0].some(isWord))) return true;
+  if (sameList(x, y) || (sameList(names[0], names[1]) && !names[0].some(isWord))) return said.every((s) => saysWhich(x, s));
   // "Red widget manual" is about the red widget; "Guest list" and "Register: guest" are not about the guest.
   const whole = names.map((name, i) => (name.length === 1 && namesIn(name).length > 0 ? titleName(pair[i].title!, PLAIN_PAGE_WORDS) : name));
-  const holds = (words: readonly string[], name: readonly string[]) => name.length === 0 || words.some((_, i) => sameList(words.slice(i, i + name.length), name));
-  return whole.every((name) => texts.every((said) => said.some((words) => holds(words, name))));
+  return whole.every((name) => texts.every((forms) => name.length === 0 || forms.some((words) => holds(words, name))));
 }
 
 const DRAFT_WORDS = set("draft чернова");
@@ -679,7 +760,8 @@ function draftAndFinal(pair: readonly ContradictionSide[]): boolean {
     const { name, marks } = versionName(title ?? "");
     const [draft, final] = [marks.some((w) => DRAFT_WORDS.has(w)), marks.some((w) => FINAL_WORDS.has(w))];
     const words = name.split(" ");
-    const named = words.length > 1 && words.some((w) => !KIND_WORDS.has(w) && !PAGE_WORDS.has(normWord(w)));
+    // "Globex agreement" may be any of theirs, "Globex service agreement" is one.
+    const named = words.filter((w) => !KIND_WORDS.has(w) && !PAGE_WORDS.has(normWord(w))).length > 1;
     return draft === final || !named || words.some((w) => DRAFT_WORDS.has(w) || FINAL_WORDS.has(w)) ? null : draft;
   });
   return a !== null && b !== null && a !== b;
@@ -850,13 +932,20 @@ export function settleProof(item: Pick<ReviewItem, "kind" | "candidates" | "crea
   const why = noPairReason(a, b);
 
   if (why?.code === "same-document") {
-    // A copy that gives another figure is a question; only a draft gives way, to its final, and only on the same thing.
-    const which = () => pair.every((s) => saysWhich(titleName(versionName(s.title ?? "").name), s.text));
+    // A copy that gives another figure is a question; only a draft gives way, to its final. Of a document about several things it must say which.
+    // "Meeting room" twice is one title, not yet one document: that takes a word or a number that says so.
+    const named = pair.map((s) => versionName(s.title ?? ""));
+    const oneDocument = named.some(({ marks }) => marks.length > 0) || titleName(named[0].name).some((w) => w.startsWith("code=")) || sameThing(pair);
+    const which = oneDocument && pair.every((_, i) => {
+      const words = titleName(named[i].name);
+      // Two files named "Lease" may be two leases.
+      return words.some((w) => w.includes("=") || !(KIND_WORDS.has(w) || PAGE_WORDS.has(normWord(w)))) && saysWhich(words, said[i]) && ownName(said[i]).asks.every((w) => !THINGS.has(w) || words.includes(w));
+    });
     // The draft of 2024 and the final of 2026 are two contracts.
     const [years, others] = quotes.map((list) => list.flatMap((q) => q.path.match(/(?<!\d)(?:19|20)\d{2}(?!\d)/g) ?? []));
     const oneYear = years.length === 0 || others.length === 0 || years.some((y) => others.includes(y));
-    const alike = sameValues(said[0], said[1]) || (draftAndFinal(pair) && onlyDifference(said[0], said[1]) !== null && oneYear && which());
-    if (alike && oneName(pair) && claimOpener(a.text).kind !== "other" && sameWording(said[0], said[1]) && bothSaid()) return { reason: "same-document", target: null, mark, ask: false };
+    const alike = sameValues(said[0], said[1]) || (draftAndFinal(pair) && onlyDifference(said[0], said[1]) !== null && oneYear);
+    if (alike && which && oneName(pair) && claimOpener(a.text).kind !== "other" && sameWording(said[0], said[1]) && bothSaid()) return { reason: "same-document", target: null, mark, ask: false };
   }
   // Two copies that give two values may still give each its day, or one of them misread its source.
   if ((why && why.code !== "superseded-period" && why.code !== "same-document") || !sameThing(pair)) return null;
