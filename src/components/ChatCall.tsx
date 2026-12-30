@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import CallCard from "@/components/CallCard";
 import CallEndedCard from "@/components/CallEndedCard";
 import { PhoneIcon, useMinutesLeft } from "@/components/CallParts";
-import CallScreen from "@/components/CallScreen";
+import CallScreen, { CALL_BAR_SPACE } from "@/components/CallScreen";
 import CallWords from "@/components/CallWords";
 import IncomingCall from "@/components/IncomingCall";
 import { useCall, type CallHost } from "@/hooks/useCall";
@@ -443,6 +443,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     ),
     cardsAfter: (index) => (
       <>
+        {index === -1 && phone && phase !== "idle" && call.state.minimised && <div aria-hidden="true" data-testid="call-bar-space" style={{ height: CALL_BAR_SPACE }} />}
         {places.get(index)?.map((one) => <CallEndedCard key={one.startedAt} call={one} name={one.name} loadTranscript={loadTranscript} />)}
         {wordPlaces.get(index)?.map((id) => <CallWords key={id} words={words} id={id} />)}
       </>

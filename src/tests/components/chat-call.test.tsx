@@ -230,7 +230,10 @@ describe.each([["phone", true, "call-screen"], ["desktop", false, "call-card"]])
     const smaller = screen.getByTestId(small ? "call-bar" : "call-pill");
     expect(smaller.textContent).toContain("Nova");
     expect(screen.getByTestId("call-end")).toBeTruthy();
+    // A phone's bar hangs over the chat: the first line of a new conversation starts below it.
+    expect(screen.queryByTestId("call-bar-space") !== null).toBe(small);
     fireEvent.click(screen.getByTestId("call-restore"));
+    expect(screen.queryByTestId("call-bar-space")).toBeNull();
     expect(screen.getByTestId(testId)).toBeTruthy();
     expect(mics[0].tracks[0].readyState).toBe("live");
   });
