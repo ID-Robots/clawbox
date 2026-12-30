@@ -2904,25 +2904,47 @@ def _several_contacts():
     _db_path = os.path.join(_home, "state", "openclaw.sqlite")
     try:
         if os.path.exists(_db_path):
-            def _approved(_path):
-                _db = sqlite3.connect("file:" + urllib.parse.quote(_path) + "?mode=ro", uri=True, timeout=2)
+            def _approved(_path, _mode):
+                _db = sqlite3.connect("file:" + urllib.parse.quote(_path) + "?mode=" + _mode, uri=True, timeout=2)
                 try:
                     # As connect_ro in openclaw-db-maintenance.py: skip a schema entry this SQLite cannot parse.
                     _db.execute("PRAGMA writable_schema = ON")
                     return _db.execute("SELECT channel_key, entry FROM channel_pairing_allow_entries").fetchall()
                 finally:
                     _db.close()
-            try:
-                _entries += _approved(_db_path)
-            except sqlite3.OperationalError:
-                # Something holds it locked: read a copy. The log first, so a
-                # page moved into the database meanwhile is in one of the two.
+
+            def _files():
+                _seen = {}
+                for _suffix in ("", "-wal", "-journal"):
+                    try:
+                        _stat = os.stat(_db_path + _suffix)
+                        _seen[_suffix] = (_stat.st_ino, _stat.st_size, _stat.st_mtime_ns)
+                    except FileNotFoundError:
+                        pass
+                return _seen
+
+            for _try in range(4):
+                try:
+                    _entries += _approved(_db_path, "ro")
+                    break
+                except sqlite3.OperationalError as _err:
+                    _locked = _err
+                # Something holds it locked: read a copy, with its log or its
+                # journal, taken while none of them changed. SQLite recovers that
+                # as after a crash, to what is committed; hence opened for writing.
                 with tempfile.TemporaryDirectory(dir=_home) as _copy_dir:
                     _copy = os.path.join(_copy_dir, "openclaw.sqlite")
-                    for _suffix in ("-wal", ""):
-                        if os.path.exists(_db_path + _suffix):
+                    _before = _files()
+                    try:
+                        for _suffix in _before:
                             shutil.copyfile(_db_path + _suffix, _copy + _suffix)
-                    _entries += _approved(_copy)
+                    except FileNotFoundError:
+                        continue
+                    if _files() == _before:
+                        _entries += _approved(_copy, "rw")
+                        break
+            else:
+                raise _locked
         else:
             # Not migrated to the database yet: one `<channel>-<account>-allowFrom.json` each.
             for _file in glob.glob(os.path.join(glob.escape(_home), "credentials", "*-allowFrom.json")):

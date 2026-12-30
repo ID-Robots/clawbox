@@ -326,21 +326,30 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh channel security", () => {
       expect(applyPolicy({}).session).toEqual({ dmScope: "per-channel-peer" });
     });
 
-    it("reads the approvals while something else holds the state database locked", async () => {
-      approve(["telegram", "default", "111"]);
-      // Holds it exclusively, with the second approval still in the write-ahead log.
+    // Another process holds the database in the middle of a change. What is
+    // committed counts, in its write-ahead log too; what is not does not.
+    const ADD = "INSERT INTO channel_pairing_allow_entries VALUES ('telegram', 'default', '222', 1, 0)";
+    // More than fits in SQLite's cache, so the change is in the file already.
+    const SPILL = "INSERT INTO filler VALUES (zeroblob(5000000))";
+    const TWO: Array<[string, string, string]> = [["telegram", "default", "111"], ["telegram", "default", "222"]];
+    it.each<[string, Array<[string, string, string]>, string[], unknown]>([
+      ["a second contact committed to the log", [TWO[0]], ["PRAGMA journal_mode = WAL", "PRAGMA locking_mode = EXCLUSIVE", ADD], { dmScope: "per-channel-peer" }],
+      ["a second contact not committed to the log", [TWO[0]], ["PRAGMA journal_mode = WAL", "PRAGMA locking_mode = EXCLUSIVE", "BEGIN EXCLUSIVE", ADD, SPILL], null],
+      ["a second contact not committed", [TWO[0]], ["PRAGMA cache_size = 5", "BEGIN EXCLUSIVE", ADD, SPILL], null],
+      ["a removal not committed", TWO, ["PRAGMA cache_size = 5", "BEGIN EXCLUSIVE", "DELETE FROM channel_pairing_allow_entries", SPILL], { dmScope: "per-channel-peer" }],
+    ])("reads a locked state database: %s", async (_name, rows, statements, session) => {
+      approve(...rows);
       const holder = spawn("python3", ["-c", [
-        "import sqlite3, sys",
+        "import json, sqlite3, sys",
         "db = sqlite3.connect(sys.argv[1], isolation_level=None)",
-        "db.execute('PRAGMA journal_mode = WAL')",
-        "db.execute('PRAGMA locking_mode = EXCLUSIVE')",
-        "db.execute(\"INSERT INTO channel_pairing_allow_entries VALUES ('telegram', 'default', '222', 1, 0)\")",
+        "db.execute('CREATE TABLE filler (b BLOB)')",
+        "for sql in json.loads(sys.argv[2]): db.execute(sql).fetchall()",
         "print('held', flush=True)",
         "sys.stdin.read()",
-      ].join("\n"), path.join(dir, "state", "openclaw.sqlite")]);
+      ].join("\n"), path.join(dir, "state", "openclaw.sqlite"), JSON.stringify(statements)]);
       try {
         await once(holder.stdout, "data");
-        expect(applyPolicy({}).session).toEqual({ dmScope: "per-channel-peer" });
+        expect(applyPolicy({})).toMatchObject({ session, changed: session !== null });
         expect(readdirSync(dir).sort()).toEqual(["config.json", "state"]);
       } finally {
         const gone = once(holder, "close");
