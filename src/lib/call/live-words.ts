@@ -41,12 +41,12 @@ interface CallOfWords {
  * reads on for about a third of a second after a voice that stopped, and so
  * bridges the breath between two words by itself.
  */
-const SILENT_MS = 100;
+const SILENT_MS = 150;
 /** And this long is the end of a sentence nobody declares over. */
 const OVER_MS = 1_000;
 /** The same where no sound was measured at all: the words may be ahead of it. */
 const NEVER_HEARD_MS = 3_000;
-/** A voice and not a crackle on the line, which is over the limit for sound too: the clock is set by it. */
+/** A voice, and not a crackle on the line: those are over the engine's own limit for a tenth of a second at times. */
 const VOICE_LEVEL = 3 * LIVE_SPEAKING_LEVEL;
 /** A level this far below the loudest of the moment before is the meter's own fall, and no voice. */
 const FALLING = 0.4;
@@ -116,12 +116,12 @@ export function createLiveWords() {
     const now = Date.now();
     const level = call.level();
     levels = [...levels.filter(({ at }) => now - at <= FALLING_OVER_MS), { at: now, level }];
-    if (level > LIVE_SPEAKING_LEVEL) {
+    if (level > VOICE_LEVEL) {
       if (now - soundAt >= SILENT_MS) soundSince = now;
       soundAt = now;
       if (level >= FALLING * Math.max(...levels.map((one) => one.level))) voiceAt = now;
     }
-    if (voiceSince !== null && !placed && level > VOICE_LEVEL) {
+    if (voiceSince !== null && !placed && soundAt === now) {
       placed = true;
       const first = pieces[0].startMs;
       // The voice was there before its words, or its beginning was heard here.

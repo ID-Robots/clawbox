@@ -168,6 +168,23 @@ describe("the end of a row", () => {
     expect(row()).toMatchObject({ text: "One two" });
   });
 
+  it("does not take a crackle on the line for the voice", () => {
+    begin(true);
+    words.hear("One two ", 0);
+    words.hear("three", 1_000);
+    loud();
+    after(600);
+    level = 0;
+    after(450);
+    level = 0.015;
+    after(100);
+    expect(lit()).toBeNull();
+    level = 0;
+    words.voice(false);
+    after(1_200);
+    expect(row()).toMatchObject({ text: "One two" });
+  });
+
   it("does not take the meter that reads on for the voice", () => {
     begin(true);
     words.hear("One two ", 0);
