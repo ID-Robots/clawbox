@@ -16,6 +16,7 @@ import { useTr } from "@/lib/i18n-floor";
 import { useMobileBack, usePhoneLayout } from "@/lib/mobile-back";
 import { isOrgMember, ORG_USER_SETTINGS_SECTIONS } from "@/lib/org-mode";
 import { useLinkedBoxesFlag } from "@/lib/use-box-switcher";
+import { useGoogleConnectShown } from "@/lib/use-google-connect-shown";
 import { useSettledSessionUser } from "@/lib/use-session-user";
 
 /* ── What the desktop hands over ── */
@@ -186,9 +187,10 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   useMobileBack(usePhoneLayout() && narrow && !atList, () => setAtList(true));
 
   // ── The search ──
+  const googleShown = useGoogleConnectShown(query.trim() !== "" && shown("connections"));
   const entries = useMemo(() => FINDINGS
-    .filter((one) => shown(one.page) && (!one.owner || !nonOwner) && !(one.notOn && one.notOn === links.edition))
-    .map((finding) => ({ finding, label: t(finding.label), text: `${t(finding.find)} ${t(PAGE_NAME[finding.page])}` })), [t, shown, nonOwner, links.edition]);
+    .filter((one) => shown(one.page) && (one.id !== "google" || googleShown) && (!one.owner || !nonOwner) && !(one.notOn && one.notOn === links.edition))
+    .map((finding) => ({ finding, label: t(finding.label), text: `${t(finding.find)} ${t(PAGE_NAME[finding.page])}` })), [t, shown, googleShown, nonOwner, links.edition]);
   const found = query.trim() ? search(query, entries) : null;
   const open = (one: Finding) => go(one.page, one.at);
   // What was looked for is brought into view and shines once.
