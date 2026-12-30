@@ -259,6 +259,32 @@ describe("createSpeechWatch", () => {
       .toEqual({ verdict: "send", at: 13_000 - LEVEL_EVERY_MS + SEND_AFTER_QUIET_MS });
   });
 
+  it("listens on through steady talk after one loud word, wherever it falls", () => {
+    for (const talk of [
+      [[0.07, 7000], [0.18, 300], [0.07, 12_700]],
+      [[0.07, 7000], [0.3, 1000], [0.07, 12_000]],
+      [[0.18, 300], [0.07, 19_700]],
+    ] as [number, number][][]) {
+      expect(run([[0.001, 1000], ...talk])).toBeNull();
+      expect(run([[0.001, 1000], ...talk, [0.001, 5000]]))
+        .toEqual({ verdict: "send", at: 21_000 - LEVEL_EVERY_MS + SEND_AFTER_QUIET_MS });
+    }
+  });
+
+  it("sends when a hum half as loud as the talk is left, however long the talk was", () => {
+    for (const [talk, ms] of [[0.04, 1000], [0.04, 3000], [0.04, 7000], [0.04, 20_000], [0.07, 3000]]) {
+      const ended = run([[0.001, 1000], [talk, ms], [0.02, 20_000]]);
+      expect(ended?.verdict).toBe("send");
+      // Not before the last word, and at the latest once the quiet from before is forgotten.
+      expect(ended!.at).toBeGreaterThanOrEqual(1000 + ms - LEVEL_EVERY_MS + SEND_AFTER_QUIET_MS);
+      expect(ended!.at).toBeLessThanOrEqual(1000 + Math.max(ms, 5000) + SEND_AFTER_QUIET_MS);
+    }
+  });
+
+  it("does not take a hum that was there before the talk for more of it", () => {
+    expect(run([[0.001, 1000], [0.02, 2000], [0.12, 2000], [0.02, 20_000]])?.verdict).toBe("send");
+  });
+
   it("does not take a fan that starts while someone talks for more of it", () => {
     expect(run([[0.001, 1000], [0.1, 3000], [0.02, 20_000]])?.verdict).toBe("send");
     // Nor after a last word that was said softly.

@@ -225,6 +225,11 @@ const MIN_SPEECH_LEVEL = 0.006;
 const SPEECH_OVER_NOISE = 2.5;
 /** Loud readings in a row that make speech (150 ms); a click or a knock is shorter. */
 const MIN_LOUD_RUN = 3;
+/** Speech goes on while the level stays over this much of its usual level: a hum that is left when it ends is softer. */
+const GOES_ON_OVER_USUAL = 0.6;
+/** The readings of speech it takes to know its usual level (0.75 s), and the most it is judged from (10 s). */
+const USUAL_MIN_READINGS = 15;
+const USUAL_MAX_READINGS = 200;
 /**
  * A word ends within this. The browser's noise suppression takes a second or
  * more to learn a room, and until then lets its noise through: set against a
@@ -246,10 +251,10 @@ export function createSpeechWatch(): (level: number, at: number) => SpeechVerdic
   let quietSince: number | null = null;
   let roomFrom = Infinity;
   let spoke = false;
-  // Speech can outlast the window, and with it the quiet it stood over. It goes on
-  // while the level stays above this: near the loudest that was heard of it, where
-  // a hum that is left when it ends is not.
-  let goesOnOver = 0;
+  // Speech can outlast the window, and with it the quiet it stood over: then it is
+  // held against its own usual level, which one loud word hardly moves.
+  let usual = 0;
+  let heard = 0;
   return (level, at) => {
     const last = readings[readings.length - 1];
     if (quietSince === null || (last && at - last.at > MAX_READING_GAP_MS)) {
@@ -261,19 +266,21 @@ export function createSpeechWatch(): (level: number, at: number) => SpeechVerdic
     readings = readings.filter((r) => at - r.at <= LEVEL_WINDOW_MS);
     // Judged over the whole window each time, so a first word spoken before
     // there was any quiet to compare it with still counts once it has ended.
+    const goesOnOver = heard >= USUAL_MIN_READINGS ? usual * GOES_ON_OVER_USUAL : Infinity;
     let run = 0;
     let before = Infinity;
     readings.forEach((reading, i) => {
       let floor = before;
       for (let j = i; j < readings.length && readings[j].at - reading.at <= WORD_END_MS; j++) floor = Math.min(floor, readings[j].level);
       if (reading.at >= roomFrom) before = Math.min(before, reading.level);
-      const speechOver = Math.max(MIN_SPEECH_LEVEL, floor * SPEECH_OVER_NOISE);
-      run = reading.level > Math.min(speechOver, goesOnOver || Infinity) ? run + 1 : 0;
+      run = reading.level > Math.min(goesOnOver, Math.max(MIN_SPEECH_LEVEL, floor * SPEECH_OVER_NOISE)) ? run + 1 : 0;
       if (run < MIN_LOUD_RUN || reading.at < roomFrom) return;
       spoke = true;
-      quietSince = Math.max(quietSince ?? at, reading.at);
-      const held = Math.min(...readings.slice(i + 1 - MIN_LOUD_RUN, i + 1).map((r) => r.level));
-      if (held > speechOver) goesOnOver = Math.max(goesOnOver, speechOver, held / SPEECH_OVER_NOISE);
+      if (reading.at <= (quietSince ?? at)) return;
+      quietSince = reading.at;
+      if (goesOnOver !== Infinity && reading.level <= goesOnOver) return;
+      heard = Math.min(heard + 1, USUAL_MAX_READINGS);
+      usual += (reading.level - usual) / heard;
     });
     const quiet = at - quietSince;
     if (spoke) return quiet >= SEND_AFTER_QUIET_MS ? "send" : "listening";
