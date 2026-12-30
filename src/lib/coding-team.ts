@@ -677,8 +677,8 @@ function closeOnMachine(board: TeamBoard, machine: PlacedMachine, checkout: { pa
     .catch((err: unknown): CloseResult => ({ reached: false, commits: 0, detail: err instanceof Error ? firstLine(err.message, 200) : "the machine could not be closed" }));
 }
 
-/** The holder of a worker's checkout on a machine (remoteHolder): the team, `<task>-<attempt>`, and the task. */
-const KEPT_HOLDER_RE = /^coding-team:(team-[a-z0-9]{8})-((t[1-9][0-9]{0,2})-[1-9][0-9]*)$/;
+/** The holder of a worker's checkout on a machine (remoteHolder): the team, `<task>-<attempt>`, the task, and what a taken folder name added (addWorkerWorktree). */
+const KEPT_HOLDER_RE = /^coding-team:(team-[a-z0-9]{8})-((t[1-9][0-9]{0,2})-[1-9][0-9]*)(-[a-z0-9]{8})?$/;
 
 /**
  * Go back for the work EC2 instances keep because it could not be brought home
@@ -724,7 +724,7 @@ function noteOfKept(holder: string, text: string): void {
 
 /** One try at one workspace's kept work — see `fetchKeptWork`. */
 async function fetchKept(kept: ReturnType<typeof ec2KeptWork>[number]): Promise<void> {
-  const [, teamId, attempt, taskId] = KEPT_HOLDER_RE.exec(kept.holder) ?? [];
+  const [, teamId, attempt, taskId, own = ""] = KEPT_HOLDER_RE.exec(kept.holder) ?? [];
   const machine = (await listMachines()).find((m) => m.id === kept.machineId);
   // Asked again for each: the one before it may have taken minutes. A machine in use is left to its run.
   if (!teamId || !machine || !(await getMachinesEnabled()) || placing.has(machine.id) || !isMachineFree(machine.id, machine.kind)) return;
@@ -744,7 +744,7 @@ async function fetchKept(kept: ReturnType<typeof ec2KeptWork>[number]): Promise<
     // Nowhere to bring it: no instance is started for that.
     let detail = "its project or its branch is no longer on this ClawBox";
     if (repo && base?.code === 0) {
-      const closed = await fetchKeptCheckout({ machine: { id: machine.id, name: machine.name }, teamId, checkout: { path: path.join(repo, WORKTREES_DIR, attempt), branch }, kept: { repo, base: base.stdout.trim() } })
+      const closed = await fetchKeptCheckout({ machine: { id: machine.id, name: machine.name }, teamId, checkout: { path: path.join(repo, WORKTREES_DIR, attempt + own), branch }, kept: { repo, base: base.stdout.trim() } })
         .catch((err: unknown): Awaited<ReturnType<typeof fetchKeptCheckout>> => ({ reached: false, commits: 0, detail: err instanceof Error ? firstLine(err.message, 200) : "the machine could not be closed" }));
       if (closed.refused === "busy" || closed.refused === "budget_capped" || closed.refused === "machines_off") {
         // Not a try: as it was before.

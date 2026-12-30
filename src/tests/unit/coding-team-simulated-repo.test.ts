@@ -638,6 +638,19 @@ describe("a team picked back up after a restart, and its worker's uncommitted wo
     expect(fs.readFileSync(path.join(out.worktree, "draft.js"), "utf8")).toBe("export const draft = 1;\n");
   });
 
+  it("leaves a kept folder alone and gives the next team's worker one of its own", async () => {
+    const out = await workerOut({ locked: true });
+    script = { "t1#1": { when: () => false } };
+    await pickUp(out.id);
+    team.stopTeam(out.id);
+    await finished(out.id);
+    script = { "planner#1": plan([{ task_description: "Write up.js", files_hint: ["src/up.js"] }, { task_description: "Write down.js", files_hint: ["src/down.js"] }]), "t1#2": { summary: "up", writes: { "src/up.js": "export const up = 1;\n" } }, "t2#1": { summary: "down", writes: { "src/down.js": "export const down = 1;\n" } } };
+    const next = await finished((await team.startTeam({ goal: "Two other parts", source: "owner" })).id);
+    expect([next.status, next.alerts]).toEqual(["done", 0]);
+    expect(fs.readFileSync(path.join(out.worktree, "draft.js"), "utf8")).toBe("export const draft = 1;\n");
+    expect(fs.readdirSync(path.dirname(out.worktree))).toEqual(["t1-1"]);
+  });
+
   it("puts what a stopped worker left uncommitted on its branch, and then removes its folder", async () => {
     const out = await workerOut({});
     script = { "t1#1": { when: () => false } };
