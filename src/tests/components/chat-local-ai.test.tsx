@@ -7,6 +7,7 @@ import {
   chatOnLocalAi,
   LOCAL_AI_BANNER_DISMISSED_KEY,
 } from "@/components/LocalAiChatBanner";
+import { DESKTOP_OWN_TURN } from "@/lib/chat-scope";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { installHermesBox, mountHermesChat } from "@/tests/helpers/hermes-chat-box";
 
@@ -701,6 +702,26 @@ describe("a long conversation switched to Local AI (TASK-2127)", () => {
     await waitFor(() => expect(sends()).toHaveLength(1));
     expect(sends()[0].params).toMatchObject({ sessionKey: "agent:main:main", message: "Колко е 17 × 23?" });
     expect(screen.queryByTestId("chat-local-ai-long-chat")).toBeNull();
+  });
+
+  it.each([
+    ["new", "goes to a new chat"],
+    ["shorten", "is sent here after the summary"],
+  ])("a question nobody wrote that waited here still says so in its id: it %s", async (choice) => {
+    await mount();
+    await screen.findByTestId("chat-local-ai-long-chat");
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent("clawbox-skill-installed", { detail: { action: "install", name: "Weather Forecast" } }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await screen.findByTestId("chat-local-ai-long-chat-pending");
+    expect(sends()).toHaveLength(0);
+    fireEvent.click(screen.getByTestId(`chat-local-ai-long-chat-${choice}`));
+    await act(async () => { releaseCompact(); });
+    await waitFor(() => expect(sends()).toHaveLength(1));
+    const { message, idempotencyKey } = sends()[0].params as Record<string, unknown>;
+    expect(message).toContain('"Weather Forecast"');
+    expect(String(idempotencyKey).startsWith(DESKTOP_OWN_TURN)).toBe(true);
   });
 
   it("the × puts the waiting message back in the composer, and the conversation goes on as it is", async () => {

@@ -25,6 +25,9 @@ function recheckLabel(fm: Parameters<typeof recheckOf>[0], t: T): string {
 }
 
 const sure = (c: number): Tone => (c >= 0.8 ? "good" : c >= 0.5 ? "warn" : "bad");
+/** Why the night settled a fact by itself (auto-settle.ts); a reason this app does not know is left out. */
+const SYSTEM_REASONS: Readonly<Record<string, string>> = { "same-fact": "sameFact", "older-value": "olderValue", "same-document": "sameDocument", "own-source": "ownSource" };
+const systemReason = (t: T, why: string) => (SYSTEM_REASONS[why] ? t(`primeRadiant.page.systemWhy.${SYSTEM_REASONS[why]}`) : "");
 /** So many facts at once; the rest when asked. */
 const FACTS = 12;
 
@@ -104,6 +107,19 @@ export default function PageView({ path, revision, onOpen, onHistory, onTitle }:
                     : <span>{t(`primeRadiant.claimStatus.${c.status}`)}</span>}
                   <Status tone={sure(c.confidence)}>{t("primeRadiant.page.confidence", { value: percent(c.confidence) })}</Status>
                 </p>
+                {/* Not a person's word: its own sign, its own colour, and its reason beside it. An older server sends neither. */}
+                {page.systemChecks?.[c.id] && (
+                  <p className="k-small pr-system" data-testid="prime-radiant-claim-system">
+                    <Icon name="settings" />
+                    <span><strong>{t("primeRadiant.page.systemChecked", { at: formatWhen(page.systemChecks[c.id].at, locale) })}</strong> {systemReason(t, page.systemChecks[c.id].why)}</span>
+                  </p>
+                )}
+                {page.ratings?.[c.id] && (
+                  <p className="k-small pr-rating" data-testid="prime-radiant-claim-rating" data-level={page.ratings[c.id].level}>
+                    <span className="pr-rate" aria-hidden="true"><i /><i /><i /></span>
+                    <span><strong>{t(`primeRadiant.rating.${page.ratings[c.id].level}`)}</strong> {page.ratings[c.id].reasons.map((r) => t(`primeRadiant.rating.why.${r}`)).join(", ")}</span>
+                  </p>
+                )}
                 {c.evidence.length > 0 && <ul className="k-small pr-from">{c.evidence.map((e, i) => <li key={i}>{evidenceLine(t, e, ["kind", "where", "lines", "note"])}</li>)}</ul>}
               </div>
             </div>

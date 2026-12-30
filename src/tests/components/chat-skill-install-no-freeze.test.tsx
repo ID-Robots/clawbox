@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import ChatPopup from "@/components/ChatPopup";
+import { DESKTOP_OWN_TURN } from "@/lib/chat-scope";
 import { resetHarnessCache } from "@/lib/client-harness";
 
 // A jsdom mount of `ChatPopup` — the fake gateway handshake, the model seed,
@@ -152,6 +153,8 @@ describe("a skill change does not freeze the chat", () => {
     await waitFor(() => expect(sendFrames().length).toBe(before + 1));
     const params = sendFrames()[before].params as Record<string, unknown>;
     expect(String(params.message)).toContain('"Weather Forecast"');
+    // Its id says nobody wrote it: no question for the person rides along in it.
+    expect(String(params.idempotencyKey)).toMatch(new RegExp(`^${DESKTOP_OWN_TURN}`));
     // The transcript the owner was reading is still there. The old flow wiped
     // it, on the theory that the gateway had restarted underneath — it had not.
     expect(screen.queryByText(SEED_TEXT)).not.toBeNull();
@@ -191,6 +194,8 @@ describe("a skill change does not freeze the chat", () => {
     });
     const duringTurn = sendFrames().length;
     expect(duringTurn).toBeGreaterThan(0);
+    const idOf = (i: number) => String((sendFrames()[i].params as Record<string, unknown>).idempotencyKey);
+    expect(idOf(duringTurn - 1).startsWith(DESKTOP_OWN_TURN)).toBe(false);
 
     await fireSkillEvent({ action: "install", name: "Weather Forecast" });
     // Nothing extra went out while the first turn is still running.
@@ -217,6 +222,8 @@ describe("a skill change does not freeze the chat", () => {
     await waitFor(() => expect(sendFrames().length).toBe(duringTurn + 1));
     expect(String((sendFrames()[duringTurn].params as Record<string, unknown>).message))
       .toContain('"Weather Forecast"');
+    // It waited in the queue and still says that nobody wrote it.
+    expect(idOf(duringTurn).startsWith(DESKTOP_OWN_TURN)).toBe(true);
   });
 
   it("handles an uninstall the same way", async () => {

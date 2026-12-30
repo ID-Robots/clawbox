@@ -12,6 +12,7 @@
  * moves the vault's main branch, and the assistant's own tool says so. Never
  * another site.
  */
+import { askBoxAssistant } from "@/lib/prime-radiant/assistant-ask";
 import { HeldNightError, mergeHeldNight, NightlyBusyError, NightlyNotReadyError, startNightly } from "@/lib/prime-radiant/nightly";
 import { fail, json, readJsonBody, vaultFailure, writerGuard } from "@/lib/prime-radiant/route-helpers";
 
@@ -32,7 +33,7 @@ export async function POST(req: Request) {
     }
   }
   try {
-    const { run } = await startNightly("manual");
+    const { run } = await startNightly("manual", { askAssistant: askBoxAssistant });
     return json({ run }, 202);
   } catch (err) {
     if (err instanceof NightlyBusyError) return json({ error: "A nightly pass is already running.", code: "busy", runningId: err.runningId }, 409);

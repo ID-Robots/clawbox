@@ -21,6 +21,7 @@ import { historicalClaim, isValidityDate, textValidity, validityRange } from "./
 import {
   PAGE_TYPES,
   SLUG_RE,
+  claimVerified,
   folderForType,
   hasVerification,
   isIsoDate,
@@ -582,7 +583,7 @@ export function buildPage(draft: PageDraft, source: string, ctx: BuildContext): 
     // The page's own previous claims stop holding their ids; they are replaced, not retired. A verified one stays.
     if (fm) {
       for (const c of fm.claims) {
-        if (c.verified) continue;
+        if (claimVerified(c)) continue;
         const list = (ctx.claimIndex.active.get(c.id) ?? []).filter((loc) => loc.page !== path);
         if (list.length > 0) ctx.claimIndex.active.set(c.id, list);
         else ctx.claimIndex.active.delete(c.id);
@@ -599,7 +600,7 @@ export function buildPage(draft: PageDraft, source: string, ctx: BuildContext): 
   const decided = verifiedPage ? previous : null;
   const title = decided?.title ?? draft.title;
   const domain = decided?.domain ?? draft.domain;
-  const kept = decided?.claims.filter((c) => !!c.verified) ?? [];
+  const kept = decided?.claims.filter(claimVerified) ?? [];
   const keptText = new Set(kept.map((c) => claimTextKey(c.text)));
   const room = Math.max(0, LIMITS.maxClaims - kept.length);
   const entity = slugify(title, 48);

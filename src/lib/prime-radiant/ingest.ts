@@ -781,7 +781,7 @@ async function runJob(
     const rewritten = verifiedDocs.filter((d) => d.updated);
     if (rewritten.length > 0) {
       job.notes.push(
-        `${rewritten.length} page(s) you verified were updated from their changed documents, their verified facts kept as they are; the change waits for your answer in Review before it reaches the wiki (${pageList(rewritten)}).`,
+        `${rewritten.length} page(s) you verified were updated from their changed documents, their verified facts kept as they are, on the night's copy only; the wiki keeps each page as you verified it, and Review says what the change was (${pageList(rewritten)}).`,
       );
     }
 
@@ -906,14 +906,13 @@ function pageList(docs: readonly VerifiedDocument[]): string {
  * the document says now. One item per page and document version — a later
  * import of the same version asks nothing new, and a dismissed one is not
  * asked again until the document changes once more. A folder's document is
- * one the nightly pass can take, once its folder is read each night (the
- * import left its file unread, so the night reads it, writes the change aside
- * and asks first); a dropped one is not kept to be read again. Answers how
- * many wait in Review.
+ * one the owner can still read where it is, so the item says how to take the
+ * change; a dropped one is not kept to be read again. Answers how many wait in
+ * Review.
  */
 function askAboutVerifiedPages(vault: string, docs: readonly VerifiedDocument[], at: string, inFolder: boolean): number {
   const take = inFolder
-    ? " To take what it says now, add its folder to the folders read each night: the nightly pass writes the change aside and asks you here before it lands."
+    ? " To take what it says now, edit the page, or add the new facts to it and verify them."
     : "";
   let waiting = 0;
   for (const d of docs) {

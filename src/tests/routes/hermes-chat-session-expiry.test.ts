@@ -184,7 +184,7 @@ afterEach(() => {
 describe("a Hermes answer streaming past the session that asked for it", () => {
   it("ends the stream once the session has expired, and the turn still records its answer", async () => {
     const turn = gatedTurn();
-    const res = await POST(post(mint(nowS() + 1)));
+    const res = await POST(post(mint(nowS() + 2)));
     const reader = res.body!.getReader();
     expect(new TextDecoder().decode((await reader.read()).value)).toContain("The first half");
 

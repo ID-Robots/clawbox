@@ -746,6 +746,39 @@ describe("PrimeRadiantApp", () => {
     expect(screen.getByTestId("prime-radiant-page")).toHaveTextContent("entities/acme-widgets.md");
   });
 
+  it("shows each fact's rating with its reasons, and the system's own check apart from a person's word", async () => {
+    const fact = (id: string, extra: Record<string, unknown> = {}) => ({ ...FM.claims[0], id, text: `Fact ${id}.`, status: "supported", verified: null, ...extra });
+    pageOverride = {
+      ...PAGE,
+      frontmatter: { ...FM, claims: [FM.claims[0], fact("sales/acme-widgets/rent", { historical: true, checked: { at: "2026-05-20T03:00:00.000Z", by: "system", why: "older-value" } }), fact("sales/acme-widgets/plain")] },
+      ratings: {
+        "sales/acme-widgets/hq-city": { score: 1, level: "strong", reasons: ["confirmed", "recent"] },
+        "sales/acme-widgets/rent": { score: 0.5, level: "fair", reasons: ["quoted", "past", "single"] },
+        "sales/acme-widgets/plain": { score: 0.2, level: "weak", reasons: ["none", "recent"] },
+      },
+      systemChecks: { "sales/acme-widgets/rent": { at: "2026-05-20T03:00:00.000Z", why: "older-value" } },
+    };
+    await mount();
+    await openTab("browse");
+    fireEvent.click(await screen.findByTestId("prime-radiant-page-row"));
+    const [person, system, plain] = await screen.findAllByTestId("prime-radiant-claim");
+    const part = (row: HTMLElement, id: string) => row.querySelector(`[data-testid="${id}"]`);
+    // A person's word: the filled sign and "Confirmed by"; no system line.
+    expect(part(person, "prime-radiant-claim-verified")).toHaveTextContent("Confirmed by the owner,");
+    expect(person.querySelector(".k-i")).toHaveTextContent("verified");
+    expect(part(person, "prime-radiant-claim-system")).toBeNull();
+    expect(part(person, "prime-radiant-claim-rating")).toHaveTextContent("Well backed: a person confirmed it, recent");
+    // The system's: its own words and sign, the reason, and still not confirmed.
+    expect(part(system, "prime-radiant-claim-system")).toHaveTextContent(/Checked by the system, .*2026.*This is an older value\. A newer document gives the new one\./);
+    expect(part(system, "prime-radiant-claim-verified")).toBeNull();
+    expect(system).not.toHaveTextContent("Confirmed");
+    expect(system.querySelector(".k-i")).toHaveTextContent("radio_button_unchecked");
+    expect(part(system, "prime-radiant-claim-rating")).toHaveTextContent("Partly backed: quoted from its document, no longer current, one document only");
+    expect(part(plain, "prime-radiant-claim-system")).toBeNull();
+    expect(part(plain, "prime-radiant-claim-rating")).toHaveAttribute("data-level", "weak");
+    pageOverride = null;
+  });
+
   it("says who verified a fact: the owner, the owner via the assistant, or the assistant", async () => {
     const stamp = (verified: Record<string, string>) => ({ ...PAGE, frontmatter: { ...FM, claims: [{ ...FM.claims[0], verified }] } });
     for (const [verified, words] of [
@@ -900,6 +933,24 @@ describe("PrimeRadiantApp", () => {
     await act(async () => { release(); await new Promise((r) => setTimeout(r, 20)); });
     expect(screen.queryByTestId("prime-radiant-review-item")).toBeNull();
     expect(screen.getByTestId("prime-radiant-review-empty")).toBeInTheDocument();
+  });
+
+  it("opens again a question the night closed as no contradiction, and offers that for no other settled one", async () => {
+    const closed = { ...REVIEW_ITEM, status: "resolved", resolvedAt: "2026-01-05T03:00:00.000Z" };
+    reviewItems = [
+      { ...closed, resolution: { action: "dismiss", by: "auto", settled: "both-hold" } },
+      { ...closed, id: "rev-0123456789ac", resolution: { action: "dismiss", by: "auto", settled: "same-fact", commit: "0123456789ab" } },
+      { ...closed, id: "rev-0123456789ad", resolution: { action: "dismiss", by: "owner" } },
+    ];
+    await mount();
+    await openTab("review");
+    fireEvent.click(screen.getByTestId("prime-radiant-review-status-resolved"));
+    const items = await screen.findAllByTestId("prime-radiant-review-item");
+    expect(items.map((x) => within(x).queryByTestId("prime-radiant-review-reopen") !== null)).toEqual([true, false, false]);
+    expect(items[0]).toHaveTextContent("No contradiction: both can be true.");
+    fireEvent.click(within(items[0]).getByTestId("prime-radiant-review-reopen"));
+    await waitFor(() => expect(calls.find((c) => c.url.includes("/review/rev-0123456789ab/resolve"))?.body).toEqual({ action: "reopen" }));
+    expect(await screen.findByTestId("prime-radiant-review-said")).toHaveTextContent("Open again.");
   });
 
   it("writes a new answer, and sets an item aside for later", async () => {
@@ -1065,6 +1116,19 @@ describe("PrimeRadiantApp", () => {
     expect(within(screen.getByTestId("prime-radiant-history")).queryByText(/The history shows it as change/)).toBeNull();
   });
 
+  it("says so when a change was undone but the questions it had settled did not open again", async () => {
+    revertRefusal = { status: 200, body: { reverted: "a".repeat(40), commit: "b".repeat(40), changed: [], reopened: 0, reopenPending: true } };
+    await mount();
+    await openTab("browse");
+    fireEvent.click(await screen.findByTestId("prime-radiant-page-row"));
+    fireEvent.click(await screen.findByTestId("prime-radiant-page-history"));
+    fireEvent.click(within(await screen.findByTestId("prime-radiant-commit")).getByTestId("prime-radiant-revert"));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getAllByRole("button").at(-1) as HTMLElement);
+    const note = await screen.findByText(/the questions this change had settled did not open again/);
+    expect(note.closest("[data-tone]")).toHaveAttribute("data-tone", "warn");
+    expect(within(screen.getByTestId("prime-radiant-history")).queryByText(/The history shows it as change/)).toBeNull();
+  });
+
   it("sends one undo however fast Confirm is pressed twice", async () => {
     await mount();
     await openTab("browse");
@@ -1163,6 +1227,36 @@ describe("PrimeRadiantApp", () => {
     await waitFor(() => {
       expect(calls.find((c) => c.url.endsWith("/nightly/run"))?.body).toEqual({ merge: "dream/2026-01-05" });
     });
+  });
+
+  it("says what each night came to in five counts, and nothing of it for a night from before they were counted", async () => {
+    const night = (id: string, status: string, summary: unknown) => ({ id, kind: "nightly", branch: null, status, trigger: "schedule", startedAt: "2026-01-05T03:00:00.000Z", finishedAt: "2026-01-05T03:10:00.000Z", usdEstimate: 0, summary });
+    const putBack = [{ path: "concepts/a.md", reason: "lint", rule: "atomic-too-long" }];
+    nightlyRuns = [
+      night("run-0123456789ab", "merged", { mergedPages: 12, putBack, settled: { settled: 3 }, assistant: { sent: 10 }, people: { waiting: 2 } }),
+      night("run-0123456789ac", "merged", { putBack, settled: { settled: 3 } }),
+      night("run-0123456789ad", "failed", { mergedPages: 0, putBack: [], settled: { settled: 0 }, assistant: { sent: 0 }, people: null }),
+      night("run-0123456789ae", "interrupted", null),
+    ];
+    await mount();
+    await openTab("settings");
+    const rows = await screen.findAllByTestId("prime-radiant-nightly-run-row");
+    expect(rows).toHaveLength(4);
+    expect(within(rows[0]).getAllByRole("listitem", { hidden: true }).map((li) => li.textContent)).toEqual([
+      "Merged: 12", "Put back: 1", "Settled alone: 3", "Sent to the assistant: 10", "Waiting for people: 2",
+    ]);
+    for (const old of rows.slice(1)) expect(within(old).queryByTestId("prime-radiant-nightly-counts")).toBeNull();
+  });
+
+  it("counts apart what was no contradiction at all", async () => {
+    nightlyRuns = [{
+      id: "run-0123456789ab", kind: "nightly", branch: null, status: "merged", trigger: "schedule", startedAt: "2026-01-05T03:00:00.000Z", finishedAt: "2026-01-05T03:10:00.000Z", usdEstimate: 0,
+      summary: { mergedPages: 1, putBack: [], settled: { settled: 9, byReason: { "same-fact": 2, "both-hold": 7 } }, assistant: { sent: 0 }, people: { waiting: 0 } },
+    }];
+    await mount();
+    await openTab("settings");
+    const counts = await screen.findByTestId("prime-radiant-nightly-counts");
+    expect(within(counts).getAllByRole("listitem", { hidden: true }).map((li) => li.textContent).slice(2, 4)).toEqual(["Settled alone: 9", "Of these, no contradiction: 7"]);
   });
 
   it("says a started nightly pass has started only while it runs, and no longer once it has ended (B9)", async () => {
@@ -2045,7 +2139,7 @@ describe("PrimeRadiantApp — Questions", () => {
     expect(screen.getByTestId("prime-radiant-daily-language")).toHaveValue("bg");
     const outbound = screen.getByTestId("prime-radiant-daily-outbound");
     expect(outbound).not.toBeChecked();
-    expect(screen.getByTestId("prime-radiant-daily")).toHaveTextContent("Nothing is sent by itself.");
+    expect(screen.getByTestId("prime-radiant-daily")).toHaveTextContent("Nobody is asked in the chat.");
     fireEvent.click(outbound);
     await waitFor(() => expect(calls.find((c) => c.method === "PUT" && c.url.endsWith("/settings"))?.body).toEqual({ verification: { outbound: true } }));
   });

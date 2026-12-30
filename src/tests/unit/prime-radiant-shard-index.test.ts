@@ -7,6 +7,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { execFileSync } from "child_process";
+import { createHash } from "crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { embed } = vi.hoisted(() => ({
@@ -59,7 +60,9 @@ vi.mock("@/lib/memory-shard", () => ({ getMemoryShardEnabled: async () => shardS
 
 import { vaultOperation, ensureVault } from "@/lib/prime-radiant/vault";
 import {
+  HUB_BOOST,
   MAX_SCORE,
+  RATING_BOOST,
   VAULT_INDEX_BUDGET_BYTES,
   VERIFIED_BOOST,
   _resetVaultIndexCacheForTests,
@@ -90,6 +93,8 @@ import { vaultDir } from "@/lib/prime-radiant/paths";
 import { writeSettings } from "@/lib/prime-radiant/settings";
 import { encodeQ8Blob, q8BlobBytes } from "@/lib/prime-radiant/vector-q8";
 import { openSqlite } from "@/lib/openclaw-session-store";
+import { rateClaim, type RatingFacts } from "@/lib/prime-radiant/rating";
+import { getPage } from "@/lib/prime-radiant/service";
 import { claim, pageText } from "../helpers/prime-radiant-fixtures";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
@@ -235,6 +240,248 @@ describe("ranking", () => {
     ], 5);
     expect(hits).toHaveLength(2);
     expect(hits[0]).toMatchObject({ id: "concepts/a", kind: "page", snippet: "better" });
+  });
+});
+
+describe("the rating's lift", () => {
+  const NOW = new Date("2026-05-20T00:00:00.000Z");
+  const best: RatingFacts = { source: "quoted", at: "2026-05-01", until: null, state: "current", second: true };
+  const weak: RatingFacts = { ...best, source: "none", second: false, at: "2020-01-01" };
+  const row = (refId: string, extra: Partial<RankCandidate> = {}): RankCandidate => ({ path: `concepts/${refId}.md`, refId, kind: "claim", type: "concept", title: "T", text: refId, verified: false, similarity: 0.6, ...extra });
+
+  it("puts a person-verified claim above the best rated one at an equal match, and a better rated one above a worse", () => {
+    expect(RATING_BOOST).toBeLessThan(VERIFIED_BOOST);
+    expect(RATING_BOOST).toBeLessThan(HUB_BOOST);
+    const order = rankVaultHits([row("weak", { rating: weak }), row("best", { rating: best }), row("person", { verified: true, rating: weak }), row("unrated")], 10, NOW).map((h) => h.id);
+    expect(order).toEqual(["person", "best", "unrated", "weak"]);
+  });
+
+  it("never lifts a verified claim or a page, and never past a clearly closer match", () => {
+    const [only] = rankVaultHits([row("v", { verified: true, rating: best })], 1, NOW);
+    expect(only.score).toBeCloseTo(0.6 + VERIFIED_BOOST, 6);
+    expect(rankVaultHits([row("p", { kind: "page", rating: best })], 1, NOW)[0].score).toBeCloseTo(0.6, 6);
+    expect(rankVaultHits([row("best", { rating: best }), row("closer", { similarity: 0.65 })], 2, NOW)[0].id).toBe("closer");
+  });
+
+  const backed = (path: string) => ({ evidence: [{ kind: "source", path, note: "widget warranty is two years" }, { kind: "source", path: "mail/order.txt", note: "warranty two years" }], updatedAt: new Date().toISOString() });
+  const three = {
+    "concepts/a.md": pageText({ title: "Note a", claims: [claim("acme-sales/a/f", "The widget warranty is two years.", { evidence: [], updatedAt: "2019-01-01T00:00:00.000Z" })] }, "Nothing else.\n"),
+    "concepts/b.md": pageText({ title: "Note b", claims: [claim("acme-sales/b/f", "The widget warranty is two years.", backed("docs/warranty.pdf"))] }, "Nothing else.\n"),
+    "concepts/c.md": pageText({ title: "Note c", claims: [claim("acme-sales/c/f", "The widget warranty is two years.", { evidence: [], updatedAt: "2019-01-01T00:00:00.000Z", verified: VERIFIED, status: "verified" })] }, "Nothing else.\n"),
+  };
+  const found = async () => (await searchPrimeRadiant("widget warranty", 10)).filter((h) => h.kind === "claim").map((h) => h.id);
+
+  it("orders a real index the same way: verified, then well backed, then the rest", async () => {
+    await commit(three);
+    await reindexPrimeRadiantVault();
+    expect(await found()).toEqual(["acme-sales/c/f", "acme-sales/b/f", "acme-sales/a/f"]);
+  });
+
+  it("follows a claim's evidence without embedding it again", async () => {
+    await commit(three);
+    await reindexPrimeRadiantVault();
+    embed.texts = [];
+    await commit({
+      "concepts/a.md": pageText({ title: "Note a", claims: [claim("acme-sales/a/f", "The widget warranty is two years.", backed("docs/terms.pdf"))] }, "Nothing else.\n"),
+      "concepts/b.md": pageText({ title: "Note b", claims: [claim("acme-sales/b/f", "The widget warranty is two years.", { ...backed("docs/warranty.pdf"), status: "contested" })] }, "Nothing else.\n"),
+    });
+    await reindexPrimeRadiantPaths(["concepts/a.md", "concepts/b.md"]);
+    expect(embed.texts).toEqual([]);
+    expect(await found()).toEqual(["acme-sales/c/f", "acme-sales/a/f", "acme-sales/b/f"]);
+  });
+
+  // One fact, quoted in full. No text holds a marker word, so the stub finds them all equally close and only the lift orders them.
+  const AT = new Date().toISOString();
+  const fact = (slug: string, title: string, source: string, extra: { text?: string; page?: object; claim?: object } = {}) => {
+    const text = extra.text ?? "The north office rent is 300 EUR.";
+    return pageText({ title, sources: [source], claims: [claim(`acme/${slug}`, text, { updatedAt: AT, evidence: [{ kind: "source", path: source, note: text }], ...extra.claim })], ...extra.page }, "Nothing else.\n");
+  };
+  const SURVEY = "concepts/survey.md";
+  const PERMIT = "concepts/permit.md";
+  const survey = fact("survey", "North office", "docs/survey.pdf");
+  const permit = (page = {}, source = "mail/permit.txt") => fact("permit", "North office notes", source, { page });
+  const silent = (title: string, source: string, extra = {}) => pageText({ title, sources: [source], ...extra }, "Nothing else.\n");
+  const claimHits = async (limit = 20) => (await searchPrimeRadiant("widget", limit)).filter((h) => h.kind === "claim");
+  /** The claims with a second source, by their pages; search lifts every claim by the very rating its page shows. */
+  const seconded = async () => {
+    const found = await claimHits();
+    const shown = await Promise.all(found.map(async (h) => (await getPage(h.path))!.ratings[h.id]));
+    found.forEach((h, i) => expect(Math.abs(h.score - h.similarity - (h.verified ? VERIFIED_BOOST : RATING_BOOST * shown[i].score)), h.id).toBeLessThan(0.002));
+    return found.filter((_, i) => shown[i].reasons.includes("second")).map((h) => h.id).sort();
+  };
+  const BOTH = ["acme/permit", "acme/survey"];
+
+  it("counts a second, independent source: under a person's word, above a claim with one source", async () => {
+    await commit({
+      [SURVEY]: survey,
+      [PERMIT]: permit(),
+      "concepts/alone.md": fact("alone", "South office", "docs/list.pdf", { text: "The south office rent is 300 EUR." }),
+      "concepts/copy.md": fact("copy", "East office", "docs/plan.pdf", { text: "The east office rent is 300 EUR." }),
+      "concepts/copy-2.md": fact("copy-2", "East office notes", "docs/plan - Copy (2).pdf", { text: "The east office rent is 300 EUR." }),
+      "concepts/person.md": fact("person", "West office", "docs/west.pdf", { text: "The west office rent is 300 EUR.", claim: { updatedAt: "2019-01-01T00:00:00.000Z", verified: VERIFIED, status: "verified" } }),
+    });
+    await reindexPrimeRadiantVault();
+    expect(await seconded()).toEqual(BOTH);
+    expect((await claimHits()).map((h) => h.id)).toEqual(["acme/person", ...BOTH, "acme/alone", "acme/copy", "acme/copy-2"]);
+    // The candidates are cut by the same lift as they are ranked by.
+    expect((await searchPrimeRadiant("widget", 3)).map((h) => h.id)).toEqual(["acme/person", ...BOTH]);
+    expect(pageIndexUnits(SURVEY, survey, new Set(["acme/survey"]))!.units.map((u) => u.rating?.second)).toEqual([undefined, true]);
+    expect(pageIndexUnits(SURVEY, survey)!.units.map((u) => u.rating?.second)).toEqual([undefined, false]);
+  });
+
+  it("never lifts one size by another whose unit differs in the case of a letter, as the page view", async () => {
+    const disks = (a: string, b: string) => ({
+      "concepts/disk.md": fact("disk", "North server", "docs/order.pdf", { text: `The north server disk is ${a}.` }),
+      "concepts/disk-2.md": fact("disk-2", "North server notes", "mail/setup.txt", { text: `The north server disk is ${b}.` }),
+    });
+    await commit(disks("100 MB", "100 Mb"));
+    await reindexPrimeRadiantVault();
+    expect((await claimHits()).map((h) => h.id).sort()).toEqual(["acme/disk", "acme/disk-2"]);
+    expect(await seconded()).toEqual([]);
+    await commit(disks("100 MB", "100 MB"));
+    await reindexPrimeRadiantVault();
+    expect(await seconded()).toEqual(["acme/disk", "acme/disk-2"]);
+  });
+
+  it("gives and takes a second source as other pages come, change and go, and embeds only what changed", async () => {
+    const step = async (pages: Record<string, string | null>, embedded: number): Promise<string[]> => {
+      embed.texts = [];
+      await commit(pages);
+      await reindexPrimeRadiantPaths(Object.keys(pages));
+      expect(embed.texts).toHaveLength(embedded);
+      expect(await vaultIndexStatus()).toMatchObject({ migrationPending: false, needsFullScan: false });
+      const now = await seconded();
+      // Built anew, the index says the same.
+      const lifts = (await claimHits()).map((h) => [h.id, h.score]);
+      fs.rmSync(vaultIndexPathFor(vaultDir()));
+      _resetVaultIndexCacheForTests();
+      await reindexPrimeRadiantVault();
+      expect((await claimHits()).map((h) => [h.id, h.score])).toEqual(lifts);
+      return now;
+    };
+    expect(await step({ [SURVEY]: survey }, 2)).toEqual([]);
+    expect(await step({ [PERMIT]: permit() }, 2)).toEqual(BOTH);
+    // A page that does not say the fact ties the two files: a revision with the one file of a page with the other.
+    expect(await step({ "concepts/plan.md": silent("Plan", "mail/permit.txt", { version_of: SURVEY }) }, 1)).toEqual([]);
+    expect(await step({ "concepts/plan.md": null }, 0)).toEqual(BOTH);
+    // The page itself becomes a version of the other: nothing that is embedded moved.
+    expect(await step({ [PERMIT]: permit({ version_of: SURVEY }) }, 0)).toEqual([]);
+    expect(await step({ [PERMIT]: permit() }, 0)).toEqual(BOTH);
+    expect(await step({ [PERMIT]: permit({}, "docs/survey version 002.pdf") }, 0)).toEqual([]);
+    expect(await step({ [PERMIT]: null, "concepts/letter.md": fact("letter", "North office details", "mail/letter.txt") }, 2)).toEqual(["acme/letter", "acme/survey"]);
+    expect(await step({ "concepts/letter.md": null }, 0)).toEqual([]);
+  });
+
+  it("takes a second source away also when the embedder is down", async () => {
+    await commit({ [SURVEY]: survey, [PERMIT]: permit() });
+    await reindexPrimeRadiantVault();
+    expect(await seconded()).toEqual(BOTH);
+    await commit({ "concepts/plan.md": silent("Plan", "mail/permit.txt", { version_of: SURVEY }) });
+    embed.fail = true;
+    await expect(reindexPrimeRadiantPaths(["concepts/plan.md"])).rejects.toThrow("502");
+    embed.fail = false;
+    expect(await seconded()).toEqual([]);
+  });
+
+  it("keeps a row's rating while the embedder is down and the claim says something else by now", async () => {
+    const stored = () => {
+      const db = openSqlite(vaultIndexPathFor(vaultDir()), false);
+      const row = db.prepare("SELECT text, rating FROM chunks WHERE kind = 'claim'").get() as { text: string; rating: string };
+      db.close();
+      return row;
+    };
+    const bare = (text: string, extra = {}) => pageText({ title: "North office", claims: [claim("acme/survey", text, extra)] }, "Nothing else.\n");
+    await commit({ [SURVEY]: bare("The north office rent is 200 EUR.") });
+    await reindexPrimeRadiantVault();
+    const old = stored();
+    embed.fail = true;
+    // The same words with a source behind them: rated at once.
+    await commit({ [SURVEY]: bare("The north office rent is 200 EUR.", { evidence: [{ kind: "source", path: "docs/survey.pdf", note: "The north office rent is 200 EUR." }] }) });
+    await reindexPrimeRadiantPaths([SURVEY]).catch(() => undefined);
+    const backed = stored();
+    expect(backed.text).toBe(old.text);
+    expect(backed.rating).not.toBe(old.rating);
+    await commit({ [SURVEY]: survey });
+    await expect(reindexPrimeRadiantPaths([SURVEY])).rejects.toThrow("502");
+    expect(stored()).toEqual(backed);
+    embed.fail = false;
+    await reindexPrimeRadiantPaths([SURVEY]);
+    expect(stored().text).toContain("300 EUR");
+    expect(stored().rating).not.toBe(backed.rating);
+  });
+
+  it("asks `main` for the second source, never a file that is ahead of it", async () => {
+    const write = (rel: string, text: string) => fs.writeFileSync(path.join(vaultDir(), rel), text);
+    const stored = async () => (await claimHits()).map((h) => [h.id, h.score > h.similarity + RATING_BOOST * 0.9]);
+    await commit({ [SURVEY]: survey });
+    write(PERMIT, permit());
+    await reindexPrimeRadiantVault();
+    expect(await stored()).toEqual([["acme/survey", false]]);
+    await commit({ [PERMIT]: permit() });
+    write(PERMIT, permit({ version_of: SURVEY }));
+    await reindexPrimeRadiantPaths([PERMIT]);
+    expect(await stored()).toEqual(BOTH.map((id) => [id, true]));
+  });
+
+  it("an index from before ratings answers as it is, and gets them at the next run without a new vector", async () => {
+    await commit(three);
+    await reindexPrimeRadiantVault();
+    const db = openSqlite(vaultIndexPathFor(vaultDir()), false);
+    db.exec("ALTER TABLE chunks DROP COLUMN rating; DELETE FROM meta WHERE key = 'ratings'");
+    db.close();
+    _resetVaultIndexCacheForTests();
+    expect((await found())[0]).toBe("acme-sales/c/f");
+    embed.texts = [];
+    await reindexPrimeRadiantVault();
+    expect(embed.texts).toEqual([]);
+    expect(await found()).toEqual(["acme-sales/c/f", "acme-sales/b/f", "acme-sales/a/f"]);
+  });
+});
+
+describe("an index from before only a person's word was a verification", () => {
+  const BY_ASSISTANT = { ...VERIFIED, by: "assistant" };
+
+  // Its claims by the first rule, or by the one that took any stamp on the page for a person's.
+  it.each([["", "from before"], ["2:", "gone over once, by the page's stamp whoever's it was"]])("stops lifting what the assistant alone verified, though `main` did not move, and embeds nothing (%j: %s)", async (ratedBy) => {
+    const said = (slug: string, claimExtra: object, page: object = {}) => pageText({ title: `Note ${slug}`, claims: [claim(`acme/${slug}`, "The widget warranty is two years.", claimExtra)], ...page }, "Nothing else.\n");
+    await commit({
+      "concepts/assistant.md": said("assistant", { status: "verified", verified: BY_ASSISTANT }),
+      // The page is stamped too: by the assistant alone, over its claim and over one nobody stamped, or by a person over the assistant's.
+      "concepts/both.md": said("both", { status: "verified", verified: BY_ASSISTANT }, { verified: BY_ASSISTANT }),
+      "concepts/under.md": said("under", {}, { verified: BY_ASSISTANT }),
+      "concepts/over.md": said("over", { status: "verified", verified: BY_ASSISTANT }, { verified: VERIFIED }),
+      "concepts/owner.md": said("owner", { status: "verified", verified: VERIFIED }),
+      "concepts/through.md": said("through", { status: "verified", verified: { ...VERIFIED, via: "assistant" } }),
+      "concepts/hand.md": said("hand", { status: "verified" }),
+      "concepts/page.md": said("page", {}, { verified: VERIFIED }),
+      "concepts/nobody.md": said("nobody", {}),
+    });
+    await reindexPrimeRadiantVault();
+    // The same store as it was written then: its claims by the old rule, under the old name of the very same `main`.
+    const tree = execFileSync("git", ["-C", vaultDir(), "ls-tree", "-r", "main", "--", "concepts"], { encoding: "utf8" }).trim().split("\n").map((l) => l.split(/\s+/));
+    const db = openSqlite(vaultIndexPathFor(vaultDir()), false);
+    const flags = () => Object.fromEntries((db.prepare("SELECT ref_id, verified FROM chunks WHERE kind = 'claim' ORDER BY ref_id").all() as Array<{ ref_id: string; verified: number }>).map((r) => [r.ref_id, r.verified]));
+    const now = { "acme/assistant": 0, "acme/both": 0, "acme/hand": 1, "acme/nobody": 0, "acme/over": 0, "acme/owner": 1, "acme/page": 1, "acme/through": 1, "acme/under": 0 };
+    // A page embedded today is marked by the same rule.
+    expect(flags()).toEqual(now);
+    db.exec("UPDATE chunks SET verified = 1 WHERE kind = 'claim' AND ref_id IN ('acme/assistant', 'acme/both', 'acme/over', 'acme/under')");
+    db.prepare("UPDATE meta SET value = ? WHERE key = 'ratings'").run(ratedBy + createHash("sha256").update(tree.map(([, , blob, rel]) => `${blob} ${rel}\n`).join("")).digest("hex"));
+    const vectors = () => db.prepare("SELECT ref_id, kind, text, hex(vec) AS vec FROM chunks ORDER BY id").all();
+    const before = vectors();
+    _resetVaultIndexCacheForTests();
+    const lifted = async () => (await searchPrimeRadiant("widget warranty", 20)).filter((h) => h.kind === "claim" && h.verified).map((h) => h.id).sort();
+    expect(await lifted()).toEqual(["acme/assistant", "acme/both", "acme/hand", "acme/over", "acme/owner", "acme/page", "acme/through", "acme/under"]);
+    // It says a run is owed, so the next search starts one.
+    expect(await vaultIndexStatus()).toMatchObject({ identity: "valid", needsFullScan: true });
+
+    embed.texts = [];
+    expect(await reindexPrimeRadiantVault()).toMatchObject({ indexed: 0, unchanged: 9 });
+    expect(embed.texts).toEqual([]);
+    expect(flags()).toEqual(now);
+    expect(vectors()).toEqual(before);
+    db.close();
+    expect(await lifted()).toEqual(["acme/hand", "acme/owner", "acme/page", "acme/through"]);
+    expect(await vaultIndexStatus()).toMatchObject({ needsFullScan: false });
   });
 });
 

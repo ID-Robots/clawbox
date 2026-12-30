@@ -259,6 +259,58 @@ CREATE INDEX IF NOT EXISTS golden_results_question ON golden_results (question_i
 `;
 
 /**
+ * v10: the questions the night cannot settle (assistant-batch.ts,
+ * person-question.ts). On a review item: when it went to the box's assistant,
+ * what came back (JSON), and since when it is for people. And one row a person
+ * and day for the question put to them in their own chat: the key is what
+ * keeps it to one a day, across chats and restarts.
+ */
+const SCHEMA_V10 = `
+ALTER TABLE review_items ADD COLUMN sent_at TEXT;
+ALTER TABLE review_items ADD COLUMN came_back TEXT;
+ALTER TABLE review_items ADD COLUMN people_at TEXT;
+CREATE TABLE IF NOT EXISTS person_questions (
+  person   TEXT NOT NULL,
+  day      TEXT NOT NULL,
+  item_id  TEXT NOT NULL,
+  chat     TEXT NOT NULL,
+  turn     TEXT NOT NULL,
+  asked_at TEXT NOT NULL,
+  PRIMARY KEY (person, day)
+);
+`;
+
+/**
+ * v11: a person's question is theirs only once a turn that carried it was
+ * answered (person-question.ts). `state`: `given` to a turn whose end is not
+ * known, `asked` in one that was answered, `lost` with one that failed or never
+ * got it; a row from before counts as asked. `page` and `candidate`: what the
+ * question was about. `page_facts`: whose page it is and which facts it holds,
+ * as last read, so that a turn reads only the pages that changed since
+ * (question-owner.ts; `stamp` is the file it was read from).
+ */
+const SCHEMA_V11 = `
+ALTER TABLE person_questions ADD COLUMN state TEXT NOT NULL DEFAULT 'asked' CHECK (state IN ('given', 'asked', 'lost'));
+ALTER TABLE person_questions ADD COLUMN page TEXT;
+ALTER TABLE person_questions ADD COLUMN candidate INTEGER;
+CREATE TABLE IF NOT EXISTS page_facts (
+  page   TEXT PRIMARY KEY,
+  stamp  TEXT NOT NULL,
+  facts  TEXT NOT NULL
+);
+`;
+
+/**
+ * v12: how the chat was told to file a yes to a person's question
+ * (question-owner.ts `Filing`): `pick`, or `verify` for one given after another
+ * side was reworded. Null in a row about a page, and in one from before this,
+ * which was a `pick`.
+ */
+const SCHEMA_V12 = `
+ALTER TABLE person_questions ADD COLUMN filing TEXT;
+`;
+
+/**
  * Run `fn` in one transaction. A failed ROLLBACK (SQLite may already have
  * ended the transaction after an I/O or disk-full error) is logged and never
  * replaces the error that caused it.
@@ -298,6 +350,9 @@ export function openStateDb(vault: string): DatabaseSync {
       [7, SCHEMA_V7],
       [8, SCHEMA_V8],
       [9, SCHEMA_V9],
+      [10, SCHEMA_V10],
+      [11, SCHEMA_V11],
+      [12, SCHEMA_V12],
     ];
     for (const [target, sql] of steps) {
       if (version >= target) continue;
@@ -355,7 +410,7 @@ export function readClaimPages(vault: string, ids: readonly string[]): Map<strin
   return out;
 }
 
-/** Record retirements. A retired id stays retired whatever is recorded later. */
+/** Record retirements. A retired id stays retired whatever is recorded later (but see {@link takeBackRetired}). */
 export function recordRetired(vault: string, ids: ReadonlyArray<{ id: string; page: string }>, at: string = new Date().toISOString()): void {
   if (ids.length === 0) return;
   withStateDb(vault, (db) => {
@@ -366,6 +421,21 @@ export function recordRetired(vault: string, ids: ReadonlyArray<{ id: string; pa
     );
     runInTransaction(db, () => {
       for (const { id, page } of ids) stmt.run(id, page, at, at);
+    });
+  });
+}
+
+/**
+ * Take back retirements that never reached `main` (a night's page put back
+ * before the merge): the claims stand there, so the ledger says active again.
+ * For no other retirement — a retired id is otherwise never reused.
+ */
+export function takeBackRetired(vault: string, ids: readonly string[], at: string = new Date().toISOString()): void {
+  if (ids.length === 0) return;
+  withStateDb(vault, (db) => {
+    const stmt = db.prepare("UPDATE claim_registry SET state = 'active', retired_at = NULL, updated_at = ? WHERE id = ? AND state = 'retired'");
+    runInTransaction(db, () => {
+      for (const id of ids) stmt.run(at, id);
     });
   });
 }

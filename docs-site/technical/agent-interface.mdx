@@ -248,11 +248,11 @@ buttons for, through the same routes the app uses:
 | `prime_radiant_page_create` · `prime_radiant_page_edit` · `prime_radiant_page_delete` · `prime_radiant_page_merge` | Create a page, edit its summary, body or fields, delete it, merge duplicates into one (claims, aliases and links follow) |
 | `prime_radiant_pages_bulk_edit` | Set the domain, owner, privacy or status of up to 500 pages in one commit; a page that cannot change is listed with the reason and the rest still change |
 | `prime_radiant_claim_add` · `prime_radiant_claim_edit` · `prime_radiant_claim_delete` · `prime_radiant_claim_verify` | Add, edit, delete or verify one fact |
-| `prime_radiant_review_resolve` · `prime_radiant_review_raise` · `prime_radiant_undo` | Settle or raise a review item, undo a change |
+| `prime_radiant_review_resolve` · `prime_radiant_review_answer` · `prime_radiant_review_raise` · `prime_radiant_undo` | Settle a review item on your word, answer one the night put to the assistant, raise one, undo a change |
 | `prime_radiant_ingest_preview` · `prime_radiant_ingest_start` · `prime_radiant_ingest_stop` · `prime_radiant_ingest_retry` | Import folders or files from your Files, stop an import, retry what failed |
 | `prime_radiant_nightly_run` · `prime_radiant_nightly_merge` · `prime_radiant_connect_run` · `prime_radiant_settings_update` | Run the nightly or connect pass now, merge a held night, change settings |
 | `prime_radiant_golden_list` · `prime_radiant_golden_add` · `prime_radiant_golden_edit` · `prime_radiant_golden_delete` | The wiki's golden questions and their last verdicts; add, edit or delete one |
-| `prime_radiant_daily_questions` | Today's verification questions for an owner, and whether the assistant may send them over chat (off by default) — it never sends anything itself |
+| `prime_radiant_daily_questions` | Today's verification questions for an owner, and whether people may be asked in the chat (off by default; at most one question a day each, inside a chat they already have) — it never sends anything itself |
 
 Every change the assistant makes is one commit in the page's **History**, authored
 **ClawBox assistant**, and a fact it verifies is stamped as verified by the assistant —

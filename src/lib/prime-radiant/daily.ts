@@ -21,9 +21,10 @@
  * edit and the `recheck_after` its type gives it from today (`nextRecheck`).
  * A review item with no claim to verify (a lint finding, a golden question
  * gone wrong with no claim named) is answered by putting the page right and
- * dismissing the item. Nothing here sends anything: delivery is the
- * assistant's, and only when the owner turned it on (`verification.outbound`,
- * off by default).
+ * dismissing the item. Nothing here sends anything, and nothing sends these:
+ * they are shown. What a person is ASKED in chat is person-question.ts's, at
+ * most one a day inside a chat they already have, and only when the owner
+ * turned it on (`verification.outbound`, off by default).
  */
 
 import { recheckOf, recheckPassed } from "./recheck";
@@ -121,7 +122,8 @@ export function pageOwner(fm: Pick<PageFrontmatter, "domain" | "owner">, domains
   return o === "" || o === NO_OWNER ? null : o;
 }
 
-function sameOwner(a: string, b: string): boolean {
+/** Two owners' names are one person's: the letters, whatever their case. */
+export function sameOwner(a: string, b: string): boolean {
   return a.localeCompare(b, undefined, { sensitivity: "accent" }) === 0;
 }
 
@@ -133,7 +135,7 @@ function unverified(c: PageFrontmatter["claims"][number]): boolean {
   return !c.verified && c.status !== "verified" && c.historical !== true;
 }
 
-const quote = (s: string) => (s.length > MAX_QUOTED ? `${s.slice(0, MAX_QUOTED - 1)}…` : s);
+export const quote = (s: string) => (s.length > MAX_QUOTED ? `${s.slice(0, MAX_QUOTED - 1)}…` : s);
 
 // ── wording ────────────────────────────────────────────────────────────────
 
@@ -142,6 +144,8 @@ interface Wording {
   reviewOpen: string;
   claim: string;
   recheck: string;
+  /** Yes or no, about a whole page (person-question.ts). */
+  keep: string;
 }
 
 /** Short on purpose: one line each, for a chat message. `{title}`, `{text}`, `{date}` are filled in. */
@@ -151,60 +155,70 @@ export const DAILY_WORDING: Readonly<Record<DailyLanguage, Wording>> = Object.fr
     reviewOpen: "A question about “{title}” is waiting for you.",
     claim: "Still true? “{text}” ({title})",
     recheck: "Is “{title}” still current? Its re-check was due {date}.",
+    keep: "Is “{title}” right as it is now?",
   },
   bg: {
     review: "Кое е вярно за „{title}“?",
     reviewOpen: "Чака ви въпрос за „{title}“.",
     claim: "Още ли е вярно? „{text}“ ({title})",
     recheck: "Актуално ли е още „{title}“? Проверката беше за {date}.",
+    keep: "Вярна ли е страницата „{title}“, както е сега?",
   },
   de: {
     review: "Was stimmt bei „{title}“?",
     reviewOpen: "Eine Frage zu „{title}“ wartet auf Sie.",
     claim: "Stimmt das noch? „{text}“ ({title})",
     recheck: "Ist „{title}“ noch aktuell? Die Prüfung war am {date} fällig.",
+    keep: "Ist „{title}“ so richtig, wie es jetzt ist?",
   },
   es: {
     review: "¿Qué es correcto sobre «{title}»?",
     reviewOpen: "Hay una pregunta sobre «{title}» esperándote.",
     claim: "¿Sigue siendo cierto? «{text}» ({title})",
     recheck: "¿Sigue vigente «{title}»? Su revisión vencía el {date}.",
+    keep: "¿Es correcta «{title}» tal como está ahora?",
   },
   fr: {
     review: "Qu’est-ce qui est juste pour « {title} » ?",
     reviewOpen: "Une question sur « {title} » vous attend.",
     claim: "Toujours vrai ? « {text} » ({title})",
     recheck: "« {title} » est-il encore à jour ? Sa vérification était prévue le {date}.",
+    keep: "La page « {title} » est-elle juste telle qu’elle est ?",
   },
   it: {
     review: "Cosa è giusto su «{title}»?",
     reviewOpen: "Una domanda su «{title}» ti aspetta.",
     claim: "È ancora vero? «{text}» ({title})",
     recheck: "«{title}» è ancora attuale? La verifica era prevista il {date}.",
+    keep: "La pagina «{title}» è giusta così com’è?",
   },
   ja: {
     review: "「{title}」について正しいのはどれですか？",
     reviewOpen: "「{title}」についての質問があります。",
     claim: "今も正しいですか？「{text}」（{title}）",
     recheck: "「{title}」は今も最新ですか？再確認の期限は{date}でした。",
+    keep: "「{title}」は今のままで正しいですか？",
   },
   nl: {
     review: "Wat klopt er bij ‘{title}’?",
     reviewOpen: "Er wacht een vraag over ‘{title}’ op je.",
     claim: "Klopt dit nog? ‘{text}’ ({title})",
     recheck: "Is ‘{title}’ nog actueel? De controle stond op {date}.",
+    keep: "Klopt ‘{title}’ zoals het nu is?",
   },
   sv: {
     review: "Vad stämmer om ”{title}”?",
     reviewOpen: "En fråga om ”{title}” väntar på dig.",
     claim: "Stämmer det fortfarande? ”{text}” ({title})",
     recheck: "Är ”{title}” fortfarande aktuell? Kontrollen skulle göras {date}.",
+    keep: "Stämmer ”{title}” som den är nu?",
   },
   zh: {
     review: "关于“{title}”，哪个是对的？",
     reviewOpen: "有一个关于“{title}”的问题等你回答。",
     claim: "仍然正确吗？“{text}”（{title}）",
     recheck: "“{title}”仍然是最新的吗？复查日期是{date}。",
+    keep: "“{title}”现在的内容正确吗？",
   },
 });
 
@@ -212,7 +226,8 @@ export function isDailyLanguage(v: unknown): v is DailyLanguage {
   return typeof v === "string" && (DAILY_LANGUAGES as readonly string[]).includes(v);
 }
 
-function fill(template: string, values: Record<string, string>): string {
+/** A wording with its `{names}` filled in. */
+export function fill(template: string, values: Record<string, string>): string {
   return template.replace(/\{(\w+)\}/g, (m, key: string) => values[key] ?? m);
 }
 

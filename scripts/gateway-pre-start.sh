@@ -10930,6 +10930,48 @@ if [ "$CLAWBOX_HOOK_PLUGIN_READY" = "1" ] && [ -n "$CLAWBOX_LOCAL_LEAN_NODE" ]; 
   fi
 fi
 
+# ── Prime Radiant's one question for the person who is chatting ─────────────
+#
+# What neither the night nor the assistant could settle in the box's wiki is
+# asked of the page's owner, at most one question a day, inside a chat they
+# already have and are writing in — only while the owner's switch in Prime
+# Radiant → Test questions is on (off by default). ClawBox decides
+# (src/lib/prime-radiant/person-question.ts); this plugin names the turns that
+# may carry one: a person's own, on the desktop, never a messaging channel, a
+# group, a cron run or a coding session. HARNESS FIRST: the same
+# `before_prompt_build` + `appendSystemContext` seam as the language plugin
+# above, with the same `hooks.allowConversationAccess` grant, and `agent_end`
+# for how the turn ended: a question whose turn failed was not asked.
+CLAWBOX_PR_QUESTION_ID="clawbox-prime-radiant-question"
+CLAWBOX_PR_QUESTION_SRC="$CLAWBOX_ROOT/scripts/openclaw-plugins/$CLAWBOX_PR_QUESTION_ID"
+CLAWBOX_PR_QUESTION_DST="$OPENCLAW_HOME_DIR/extensions/$CLAWBOX_PR_QUESTION_ID"
+CLAWBOX_HOOK_PLUGIN_CONVERSATION_ACCESS=1 install_clawbox_hook_plugin "$CLAWBOX_PR_QUESTION_ID" "$CLAWBOX_PR_QUESTION_DST" \
+  "Prime Radiant's questions stay in its app and are not asked in chat" \
+  "$CLAWBOX_PR_QUESTION_SRC/openclaw.plugin.json" \
+  "$CLAWBOX_PR_QUESTION_SRC/package.json" \
+  "$CLAWBOX_PR_QUESTION_SRC/index.mjs" \
+  "$CLAWBOX_PR_QUESTION_SRC/person-question.mjs"
+
+# Cheap proof the installed copy loads, registers its hook, and keeps to a
+# person's own desktop chat — one `node` start, no CLI.
+CLAWBOX_PR_QUESTION_NODE="$(command -v node 2>/dev/null || true)"
+if [ "$CLAWBOX_HOOK_PLUGIN_READY" = "1" ] && [ -n "$CLAWBOX_PR_QUESTION_NODE" ]; then
+  if ! CLAWBOX_PR_QUESTION_DST="$CLAWBOX_PR_QUESTION_DST" "$CLAWBOX_PR_QUESTION_NODE" --input-type=module -e '
+    const dir = process.env.CLAWBOX_PR_QUESTION_DST;
+    const plugin = (await import(`${dir}/index.mjs`)).default;
+    const hooks = [];
+    plugin.register({ on: (name) => hooks.push(name), config: {} });
+    for (const name of ["before_prompt_build", "agent_end"]) if (!hooks.includes(name)) throw new Error(`no ${name} hook`);
+    const { personsTurn } = await import(`${dir}/person-question.mjs`);
+    const message = { currentUserMessage: "hello", currentUserMessageId: "m1" };
+    const ctx = { trigger: "user", channel: "webchat", sessionKey: "agent:main:main" };
+    if (!personsTurn(message, ctx)) throw new Error("the desktop chat would never be asked");
+    if (personsTurn(message, { ...ctx, channel: "telegram" })) throw new Error("a messaging channel would be asked");
+  ' 2>&1; then
+    echo "  WARNING: the installed $CLAWBOX_PR_QUESTION_ID plugin did not load or did not register its hook — Prime Radiant's questions stay in its app and are not asked in chat" >&2
+  fi
+fi
+
 # ── Per-agent spending caps (TASK-3706) ─────────────────────────────────────
 #
 # scripts/openclaw-plugins/clawbox-spend-cap: once an agent the owner capped in
