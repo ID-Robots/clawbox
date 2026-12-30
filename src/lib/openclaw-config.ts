@@ -8,7 +8,7 @@ import {
 } from "@/lib/openclaw-gateway-ws";
 import { listAgentIds, readSessionEntries, sessionStorePath } from "./openclaw-session-store";
 import { isPatchableSession, patchSessionModels, type GatewayRpcCall } from "./openclaw-session-model";
-import { clearPairingState, readPairingAllowEntries, readPairingRequests } from "./openclaw-state-store";
+import { clearPairingState, findPairingRequester, readAllPairingAllowEntries, readPairingAllowEntries, readPairingRequests } from "./openclaw-state-store";
 import { defaultTelegramAccount, telegramAccountAllowFrom, telegramAccountDmPolicy } from "./openclaw-telegram-account";
 import fsSync from "fs";
 import path, { untraced } from "@/lib/runtime-path";
@@ -2289,6 +2289,11 @@ export interface OpenClawConfig {
     providers?: Record<string, unknown>;
     [key: string]: unknown;
   };
+  session?: {
+    /** How direct messages are grouped into conversations. See {@link needsContactConversations}. */
+    dmScope?: string;
+    [key: string]: unknown;
+  };
   channels?: {
     [name: string]: {
       enabled?: boolean;
@@ -3802,6 +3807,7 @@ export async function setDiscordAccess(access: DiscordOpenclawAccess): Promise<b
   if (isDeepStrictEqual(next, existing)) return false;
   channels[DISCORD_CHANNEL_ID] = next;
   trustChannelPlugin(config, DISCORD_CHANNEL_ID);
+  await giveContactsConversations(config);
   await writeConfig(config);
   return true;
 }
@@ -3894,12 +3900,80 @@ export async function setDiscordToken(
   // the gateway refuses, and leaving the entry to survive on its own is what
   // let a later read-modify-write silently take Discord back down.
   trustChannelPlugin(config, DISCORD_CHANNEL_ID);
+  await giveContactsConversations(config);
   await writeConfig(config);
   // Config first, secret second: a half-applied save that has the reference but
   // not the value is a bot that does not log in, which the status route reports
   // honestly. The reverse — a token on disk for a channel nothing reads — is
   // the failure mode that made the Hermes Telegram bug so hard to see.
   await writeDiscordGatewayEnv(botToken);
+}
+
+// === One conversation per contact ===========================================
+//
+// OpenClaw's `session.dmScope` default, "main", keeps the direct messages of
+// every contact in the agent's main conversation: right for a box only its owner
+// writes to. Once more than one contact can write in private, ClawBox sets
+// "per-channel-peer", OpenClaw's own recommendation for that (concepts/session.md
+// in the pinned core), so each approved contact gets a conversation of their own.
+// A value somebody already set is left alone, and it is never set back.
+// scripts/gateway-pre-start.sh does the same at every gateway start, for
+// contacts approved outside ClawBox; keep the two counts alike.
+
+const CONTACT_DM_SCOPE = "per-channel-peer";
+
+/**
+ * Whether more than one contact can write to the assistant in private while
+ * `session.dmScope` is unset. Counted: senders approved by pairing, on every
+ * channel and account, the ids in a channel's or an account's `allowFrom`, and
+ * `newcomer`, who is about to be approved. `"*"`, an access group and
+ * `dmPolicy: "open"` count as many. The same person in two apps is two contacts:
+ * nothing here can tell.
+ */
+async function needsContactConversations(
+  config: OpenClawConfig,
+  newcomer?: { channel: string; entry: string },
+): Promise<boolean> {
+  if (config.session?.dmScope != null) return false;
+  const contacts = new Set<string>();
+  let many = false;
+  const count = (channel: string, entry: unknown) => {
+    const id = String(entry ?? "").trim().toLowerCase();
+    if (id === "*" || id.startsWith("accessgroup:")) many = true;
+    // `tg:123`, `telegram:123` and `123` are one sender, as are `+359…` and `359…`.
+    else if (id) contacts.add(`${channel}:${id.replace(/^(?:[a-z]+:)+/, "").replace(/^\+/, "")}`);
+  };
+  for (const [channel, root] of Object.entries(config.channels ?? {})) {
+    if (!isPlainObject(root)) continue;
+    const accounts = isPlainObject(root.accounts) ? Object.values(root.accounts) : [];
+    // `dm` is where older configs keep `policy` and `allowFrom`; OpenClaw still reads it.
+    for (const block of [root, ...accounts].filter(isPlainObject).flatMap((b) => [b, b.dm]).filter(isPlainObject)) {
+      if (block.dmPolicy === "open" || block.policy === "open") many = true;
+      if (Array.isArray(block.allowFrom)) block.allowFrom.forEach((entry) => count(channel, entry));
+    }
+  }
+  const approved = readAllPairingAllowEntries()
+    ?? (await readTelegramAllowFrom()).map((entry) => ({ channel: TELEGRAM_CHANNEL_ID, entry }));
+  for (const { channel, entry } of approved) count(channel, entry);
+  if (newcomer) count(newcomer.channel, newcomer.entry);
+  return many || contacts.size > 1;
+}
+
+/** {@link needsContactConversations}, set in a config its caller is about to write: one write carries both. */
+async function giveContactsConversations(config: OpenClawConfig): Promise<void> {
+  if (await needsContactConversations(config)) {
+    ensurePlainObject(asBag(config), "session").dmScope = CONTACT_DM_SCOPE;
+  }
+}
+
+/** The contact was not approved, because a conversation of their own could not be set up first. */
+export class ContactConversationError extends Error {
+  readonly code = "contact_conversation_failed";
+
+  constructor(cause: unknown) {
+    super("Couldn't give this contact a conversation of their own, so they were not approved. Try again in a moment.", { cause });
+    this.name = "ContactConversationError";
+  }
 }
 
 // === Telegram pairing (DM sender approval) ===
@@ -3996,6 +4070,9 @@ export async function readTelegramPairingRequests(account?: string): Promise<Tel
   }
 }
 
+/** The approval under way, which the next one waits for. */
+let telegramApprovals: Promise<void> = Promise.resolve();
+
 /**
  * Approve a pending pairing code and notify the requester on Telegram
  * (`openclaw pairing approve telegram <CODE> --notify`). The `--notify` flag
@@ -4006,6 +4083,11 @@ export async function readTelegramPairingRequests(account?: string): Promise<Tel
  * core whose version cannot be read is asked too: a refusal is shown and leaves
  * the code pending, an approval without the flag would use it up with no owner.
  * Throws on an invalid format or a non-zero CLI exit (e.g. expired/unknown code).
+ *
+ * A second contact gets a conversation of their own BEFORE they are approved
+ * (see {@link needsContactConversations}); when that cannot be set, nobody is
+ * approved and this throws {@link ContactConversationError}. One approval at a
+ * time: two at once would each count only the contacts from before both.
  */
 export async function approveTelegramPairing(code: string): Promise<void> {
   const normalized = code.trim().toUpperCase();
@@ -4015,7 +4097,26 @@ export async function approveTelegramPairing(code: string): Promise<void> {
   // Loaded here: openclaw-core-generation imports this module.
   const { coreVersionAtLeast, installedOpenclawCoreVersion } = await import("@/lib/openclaw-core-generation");
   const owner = coreVersionAtLeast(await installedOpenclawCoreVersion(), 2026, 12, 11) === false ? [] : ["--owner"];
-  await spawnOpenclaw(["pairing", "approve", "telegram", normalized, "--notify", ...owner]);
+  const approval = telegramApprovals.then(async () => {
+    let requester: string | undefined;
+    let needed: boolean;
+    try {
+      requester = findPairingRequester(TELEGRAM_CHANNEL_ID, normalized)
+        ?? (await readTelegramPairingRequests()).find((r) => r.code === normalized)?.id;
+      needed = await needsContactConversations(await readConfigStrict(), {
+        channel: TELEGRAM_CHANNEL_ID,
+        entry: requester || normalized,
+      });
+      if (needed && requester) await runOpenclawConfigSet(["session.dmScope", CONTACT_DM_SCOPE]);
+    } catch (err) {
+      throw new ContactConversationError(err);
+    }
+    // Nobody is behind this code, so nobody is approved and nothing changes.
+    if (needed && !requester) throw new Error("No pending pairing request for that code");
+    await spawnOpenclaw(["pairing", "approve", "telegram", normalized, "--notify", ...owner]);
+  });
+  telegramApprovals = approval.catch(() => {});
+  await approval;
 }
 
 /**

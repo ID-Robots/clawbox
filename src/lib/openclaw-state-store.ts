@@ -269,6 +269,19 @@ export function readPairingAllowEntries(channel: string, account = "default"): s
   });
 }
 
+/**
+ * Approved senders of every channel and account. Null when there is no v2
+ * store. Throws when there is one that could not be read: a caller that counts
+ * people must not take that for nobody.
+ */
+export function readAllPairingAllowEntries(): Array<{ channel: string; entry: string }> | null {
+  if (!statePath()) return null;
+  const rows = withStateDb(true, "approved senders read", (db) =>
+    db.prepare("SELECT channel_key AS channel, entry FROM channel_pairing_allow_entries").all());
+  if (!rows) throw new Error("OpenClaw's approved senders could not be read");
+  return rows as Array<{ channel: string; entry: string }>;
+}
+
 /** The sender metadata OpenClaw attached to a request, or undefined when absent or malformed. */
 function parseMeta(metaJson: string | null): Record<string, unknown> | undefined {
   if (typeof metaJson !== "string") return undefined;
@@ -316,6 +329,23 @@ export function readPairingRequests(channel: string, account = "default"): Pairi
       requests.push(meta ? { ...row, meta } : row);
     }
     return requests;
+  });
+}
+
+/** How long a pairing code is good for, docs/channels/pairing.md in the pinned core. */
+const PAIRING_CODE_MS = 60 * 60_000;
+
+/**
+ * The sender whose pairing code this is, on any of the channel's accounts, as
+ * `pairing approve` without an account looks for it. `""` when no code like it
+ * is good any more; null when there is no v2 store to read.
+ */
+export function findPairingRequester(channel: string, code: string): string | null {
+  return withStateDb(true, `${channel} pairing-code lookup`, (db) => {
+    const rows = db
+      .prepare("SELECT request_id AS id, created_at AS createdAt FROM channel_pairing_requests WHERE channel_key = ? AND code = ?")
+      .all(channel, code) as Array<{ id: string; createdAt: string }>;
+    return rows.find((row) => Date.now() - Date.parse(row.createdAt) < PAIRING_CODE_MS)?.id ?? "";
   });
 }
 

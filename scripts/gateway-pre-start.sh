@@ -2871,6 +2871,68 @@ if isinstance(channels, dict):
             _channel["groupPolicy"] = "disabled"
             changed = True
 
+# One conversation per contact. OpenClaw's `session.dmScope` default, "main",
+# keeps the direct messages of every contact in the agent's main conversation:
+# right for a box only its owner writes to. With more than one contact it is set
+# to "per-channel-peer", so each approved contact gets a conversation of their
+# own. ClawBox sets it before it approves a second contact
+# (needsContactConversations in src/lib/openclaw-config.ts, which counts the same
+# way); this is for boxes that have several already, and for contacts approved
+# with `openclaw pairing approve`. Counted after the channel cleanup above: what
+# it removed lets nobody in any more. A value already there is left alone, and it
+# is never set back.
+def _several_contacts():
+    import glob, sqlite3, urllib.parse
+    _contacts = set()
+    _many = False
+    _entries = []
+    for _name, _root in (channels.items() if isinstance(channels, dict) else ()):
+        if not isinstance(_root, dict):
+            continue
+        _accounts = _root.get("accounts")
+        _blocks = [_root] + (list(_accounts.values()) if isinstance(_accounts, dict) else [])
+        # `dm` is where older configs keep `policy` and `allowFrom`; OpenClaw still reads it.
+        _blocks += [_b.get("dm") for _b in _blocks if isinstance(_b, dict)]
+        for _block in _blocks:
+            if not isinstance(_block, dict):
+                continue
+            if "open" in (_block.get("dmPolicy"), _block.get("policy")):
+                _many = True
+            if isinstance(_block.get("allowFrom"), list):
+                _entries += [(_name, _entry) for _entry in _block["allowFrom"]]
+    _home = os.path.dirname(cfg_path)
+    _db_path = os.path.join(_home, "state", "openclaw.sqlite")
+    try:
+        if os.path.exists(_db_path):
+            _db = sqlite3.connect("file:" + urllib.parse.quote(_db_path) + "?mode=ro", uri=True, timeout=2)
+            try:
+                # As connect_ro in openclaw-db-maintenance.py: skip a schema entry this SQLite cannot parse.
+                _db.execute("PRAGMA writable_schema = ON")
+                _entries += _db.execute("SELECT channel_key, entry FROM channel_pairing_allow_entries").fetchall()
+            finally:
+                _db.close()
+        else:
+            # Not migrated to the database yet: one `<channel>-<account>-allowFrom.json` each.
+            for _file in glob.glob(os.path.join(glob.escape(_home), "credentials", "*-allowFrom.json")):
+                with open(_file) as _fh:
+                    _entries += [(os.path.basename(_file).split("-")[0], _entry) for _entry in json.load(_fh).get("allowFrom") or []]
+    except Exception as _err:
+        print(f"  WARN: the approved contacts could not be read ({type(_err).__name__}); counting the configured ones alone")
+    for _name, _entry in _entries:
+        _id = str(_entry or "").strip().lower()
+        if _id == "*" or _id.startswith("accessgroup:"):
+            _many = True
+        elif _id:
+            # `tg:123`, `telegram:123` and `123` are one sender, as are `+359…` and `359…`.
+            _contacts.add((_name, re.sub(r"^\+", "", re.sub(r"^(?:[a-z]+:)+", "", _id))))
+    return _many or len(_contacts) > 1
+
+_session = cfg.get("session")
+if (_session is None or (isinstance(_session, dict) and _session.get("dmScope") is None)) and _several_contacts():
+    cfg["session"] = {**(_session or {}), "dmScope": "per-channel-peer"}
+    changed = True
+    print("  More than one contact can write to the assistant: each gets a conversation of their own (session.dmScope)")
+
 # OpenClaw 2 split some formerly bundled channels into consent-gated external
 # plugins. A legacy config can retain plugins.entries.<channel>.enabled=true
 # even when that channel is explicitly disabled; core then tries to repair the

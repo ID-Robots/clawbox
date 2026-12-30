@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { EventEmitter } from "events";
 import { createRequire } from "module";
 import os from "os";
 import path from "path";
@@ -569,5 +570,153 @@ describe("the allowlist readers on a multi-account OpenClaw channel", () => {
     expect(res.status).toBe(200);
     expect(body.configured).toBe(true);
     expect(body.approved).toEqual([{ id: OWNER_ID }]);
+  });
+});
+
+// OpenClaw's `session.dmScope` default keeps every contact's direct messages in
+// the main conversation; with more than one contact each gets their own.
+describe("approveTelegramPairing gives each approved contact a conversation of their own", () => {
+  const SECOND = "2222222222";
+  /** What the CLI was asked, in order, with `session` as openclaw.json had it at that moment. */
+  let asked: Array<{ args: string[]; session: unknown }>;
+  let failConfigSet: boolean;
+
+  async function writeConfig(config: Record<string, unknown>): Promise<void> {
+    await fs.writeFile(path.join(tmpHome, "openclaw.json"), JSON.stringify(config), "utf-8");
+  }
+  const readConfig = async () => JSON.parse(await fs.readFile(path.join(tmpHome, "openclaw.json"), "utf-8"));
+  const commands = () => asked.map(({ args }) => args.slice(0, 2).join(" "));
+
+  beforeEach(async () => {
+    asked = [];
+    failConfigSet = false;
+    await writeConfig({ channels: { telegram: { enabled: true } } });
+    vi.doMock("@/lib/gateway-start-guard", async (importOriginal) => ({
+      ...(await importOriginal<typeof import("@/lib/gateway-start-guard")>()),
+      holdWhileGatewayStarts: async () => false,
+    }));
+    vi.doMock("@/lib/openclaw-core-generation", async (importOriginal) => ({
+      ...(await importOriginal<typeof import("@/lib/openclaw-core-generation")>()),
+      installedOpenclawCoreVersion: async () => "2026.12.22",
+    }));
+    vi.doMock("child_process", async (importOriginal) => ({
+      ...(await importOriginal<typeof import("child_process")>()),
+      // The two commands an approval runs, as the CLI carries them out.
+      spawn: (_bin: string, args: string[]) => {
+        const child = Object.assign(new EventEmitter(), {
+          stdout: new EventEmitter(),
+          stderr: new EventEmitter(),
+          kill: () => true,
+        });
+        void (async () => {
+          const config = await readConfig();
+          asked.push({ args, session: config.session });
+          let code = 0;
+          if (args[0] === "config" && failConfigSet) code = 1;
+          else if (args[0] === "config") {
+            await writeConfig({ ...config, session: { ...config.session, [args[2].split(".")[1]]: args[3] } });
+          } else {
+            withDb((db) => {
+              const row = db.prepare("SELECT request_id AS id FROM channel_pairing_requests WHERE code = ?").get(args[3]) as { id: string };
+              db.prepare("INSERT OR REPLACE INTO channel_pairing_allow_entries VALUES ('telegram', 'default', ?, 9, 9)").run(row.id);
+            });
+          }
+          child.emit("close", code);
+        })();
+        return child;
+      },
+    }));
+  });
+
+  afterEach(() => {
+    vi.doUnmock("@/lib/gateway-start-guard");
+    vi.doUnmock("@/lib/openclaw-core-generation");
+    vi.doUnmock("child_process");
+  });
+
+  const request = (id: string, code: string, minutesAgo = 1): RequestRow =>
+    ({ id, code, createdAt: new Date(Date.now() - minutesAgo * 60_000).toISOString() });
+  const approve = async (code = "AAAA2222") => (await import("@/lib/openclaw-config")).approveTelegramPairing(code);
+  const isApproved = (id: string) => withDb(
+    (db) => db.prepare("SELECT 1 FROM channel_pairing_allow_entries WHERE entry = ?").get(id) !== undefined,
+    true,
+  );
+
+  it.each<[string, AllowRow[], Record<string, unknown>]>([
+    ["no contact yet", [], {}],
+    ["the same contact again", [["telegram", "default", SECOND]], {}],
+    ["the same contact on another account and in allowFrom", [["telegram", "work", SECOND]], { telegram: { allowFrom: [`tg:${SECOND}`] } }],
+  ])("leaves a box with one contact as it is: %s", async (_name, allow, channels) => {
+    await writeConfig({ channels });
+    await makeStateDb(allow, [request(SECOND, "AAAA2222")]);
+    await approve();
+    expect(commands()).toEqual(["pairing approve"]);
+    expect(await readConfig()).toEqual({ channels });
+  });
+
+  it.each<[string, AllowRow[], Record<string, unknown>]>([
+    ["a second one in the same app", [["telegram", "default", OWNER_ID]], {}],
+    ["one each in two apps", [["whatsapp", "default", "+359888000000"]], {}],
+    ["an id in a channel's allowFrom", [], { discord: { allowFrom: ["111111111111111111"] } }],
+    ["an id in an account's allowFrom", [], { slack: { accounts: { work: { allowFrom: ["U1"] } } } }],
+    ["anybody, by allowFrom", [], { slack: { allowFrom: ["*"] } }],
+    ["anybody, by dmPolicy", [], { slack: { dmPolicy: "open" } }],
+    ["an older config's dm block", [], { slack: { dm: { policy: "open" } } }],
+    ["an access group", [], { slack: { allowFrom: ["accessGroup:team"] } }],
+  ])("sets it before the approval: %s", async (_name, allow, channels) => {
+    await writeConfig({ channels, session: { maintenance: { mode: "warn" } } });
+    await makeStateDb(allow, [request(SECOND, "AAAA2222")]);
+    await approve();
+    expect(commands()).toEqual(["config set", "pairing approve"]);
+    // In the file already when the approval was asked for, beside the other keys.
+    expect(asked[1].session).toEqual({ maintenance: { mode: "warn" }, dmScope: "per-channel-peer" });
+    expect(isApproved(SECOND)).toBe(true);
+  });
+
+  it.each(["main", "per-peer", "per-account-channel-peer"])("leaves a value somebody set alone: %s", async (dmScope) => {
+    await writeConfig({ session: { dmScope } });
+    await makeStateDb([["telegram", "default", OWNER_ID]], [request(SECOND, "AAAA2222")]);
+    await approve();
+    expect(commands()).toEqual(["pairing approve"]);
+    expect((await readConfig()).session).toEqual({ dmScope });
+  });
+
+  it.each([
+    ["nobody was given", "ZZZZ9999", 1],
+    ["ran out", "AAAA2222", 61],
+  ])("changes nothing for a code that %s", async (_name, code, minutesAgo) => {
+    await makeStateDb([["telegram", "default", OWNER_ID]], [request(SECOND, "AAAA2222", minutesAgo)]);
+    const before = await readConfig();
+    await expect(approve(code)).rejects.toThrow("No pending pairing request");
+    expect(commands()).toEqual([]);
+    expect(await readConfig()).toEqual(before);
+  });
+
+  it("finds who asked on another account of the channel", async () => {
+    await makeStateDb([["telegram", "default", OWNER_ID]], [{ ...request(SECOND, "AAAA2222"), account: "work" }]);
+    await approve();
+    expect(commands()).toEqual(["config set", "pairing approve"]);
+  });
+
+  it("approves nobody when it could not be set", async () => {
+    failConfigSet = true;
+    await makeStateDb([["telegram", "default", OWNER_ID]], [request(SECOND, "AAAA2222")]);
+    await expect(approve()).rejects.toMatchObject({ code: "contact_conversation_failed" });
+    expect(commands()).toEqual(["config set"]);
+    expect(isApproved(SECOND)).toBe(false);
+  });
+
+  it("approves nobody when the contacts could not be counted", async () => {
+    await fs.mkdir(path.dirname(statePath()), { recursive: true });
+    await fs.writeFile(statePath(), "not a database");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await expect(approve()).rejects.toMatchObject({ code: "contact_conversation_failed" });
+    expect(commands()).toEqual([]);
+  });
+
+  it("counts the first of two approvals asked for at once before the second", async () => {
+    await makeStateDb([], [request(OWNER_ID, "AAAA1111"), request(SECOND, "AAAA2222")]);
+    await Promise.all([approve("AAAA1111"), approve("AAAA2222")]);
+    expect(commands()).toEqual(["pairing approve", "config set", "pairing approve"]);
   });
 });

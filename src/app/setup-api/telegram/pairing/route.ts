@@ -222,6 +222,11 @@ export async function POST(request: Request) {
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      // The code is still good: this failed before the approval was asked for.
+      if ((err as { code?: unknown } | null)?.code === "contact_conversation_failed") {
+        console.error("[telegram/pairing] session.dmScope could not be set, nobody approved:", (err as Error).cause);
+        return NextResponse.json({ error: message, code: "contact_conversation_failed" }, { status: 500 });
+      }
       // A spawn/timeout failure is an infrastructure problem (500); anything
       // else is almost always a user-recoverable expired/unknown code (400).
       if (/timed out|ENOENT|spawn|not installed|cancelled/i.test(message)) {

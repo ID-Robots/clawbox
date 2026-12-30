@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -50,6 +50,7 @@ interface Applied {
   channels: Record<string, Record<string, unknown>>;
   /** `plugins.entries` after the block — the stale-enablement self-heal edits it. */
   entries: Record<string, Record<string, unknown>>;
+  session?: Record<string, unknown>;
   changed: boolean;
 }
 
@@ -58,13 +59,16 @@ function applyPolicy(config: Record<string, unknown>): Applied {
   const file = path.join(dir, "config.json");
   writeFileSync(file, JSON.stringify(config));
   const program = [
-    "import json, re, sys",
-    "cfg = json.load(open(sys.argv[1]))",
+    "import json, os, re, sys",
+    "cfg_path = sys.argv[1]",
+    "cfg = json.load(open(cfg_path))",
     "changed = False",
     POLICY,
-    "print(json.dumps({'channels': cfg.get('channels') or {}, 'entries': ((cfg.get('plugins') or {}).get('entries') or {}), 'changed': changed}))",
+    "print()",
+    "print(json.dumps({'session': cfg.get('session'), 'channels': cfg.get('channels') or {}, 'entries': ((cfg.get('plugins') or {}).get('entries') or {}), 'changed': changed}))",
   ].join("\n");
-  return JSON.parse(execFileSync("python3", ["-c", program, file], { encoding: "utf-8" }).trim());
+  const lines = execFileSync("python3", ["-c", program, file], { encoding: "utf-8" }).trim().split("\n");
+  return JSON.parse(lines[lines.length - 1]);
 }
 
 describe.skipIf(!hasPython3)("gateway-pre-start.sh channel security", () => {
@@ -253,6 +257,78 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh channel security", () => {
       });
       expect(out.entries.telegram).toEqual({ enabled: true });
       expect(out.entries.discord).toEqual({ enabled: true });
+    });
+  });
+
+  describe("one conversation per contact", () => {
+    /** Approved senders, as OpenClaw's state database beside the config keeps them. */
+    function approve(...rows: Array<[channel: string, account: string, entry: string]>): void {
+      mkdirSync(path.join(dir, "state"));
+      execFileSync("python3", ["-c", [
+        "import json, sqlite3, sys",
+        "db = sqlite3.connect(sys.argv[1])",
+        "db.execute('CREATE TABLE channel_pairing_allow_entries (channel_key TEXT, account_id TEXT, entry TEXT, sort_order INTEGER, updated_at INTEGER)')",
+        "db.executemany('INSERT INTO channel_pairing_allow_entries VALUES (?, ?, ?, 0, 0)', json.loads(sys.argv[2]))",
+        "db.commit()",
+      ].join("\n"), path.join(dir, "state", "openclaw.sqlite"), JSON.stringify(rows)]);
+    }
+
+    it("leaves a box with no contact or one contact as it is", () => {
+      expect(applyPolicy({ channels: { telegram: { enabled: true } } })).toMatchObject({ session: null, changed: false });
+      approve(["telegram", "default", "111"], ["telegram", "work", "111"]);
+      expect(applyPolicy({ channels: { telegram: { enabled: true } } })).toMatchObject({ session: null, changed: false });
+    });
+
+    it.each<[string, Array<[string, string, string]>]>([
+      ["two in one app", [["telegram", "default", "111"], ["telegram", "default", "222"]]],
+      ["one each in two apps", [["telegram", "default", "111"], ["whatsapp", "default", "+359888000000"]]],
+    ])("sets it for %s, keeps the other session keys, and changes nothing when run again", (_name, rows) => {
+      approve(...rows);
+      const config = { channels: { telegram: { enabled: true } }, session: { maintenance: { mode: "warn" } } };
+      const first = applyPolicy(config);
+      expect(first).toMatchObject({ changed: true });
+      expect(first.session).toEqual({ maintenance: { mode: "warn" }, dmScope: "per-channel-peer" });
+      const again = applyPolicy({ ...config, session: first.session });
+      expect(again).toMatchObject({ session: first.session, changed: false });
+    });
+
+    it.each<[string, Record<string, unknown>]>([
+      ["two ids in allowFrom", { discord: { allowFrom: ["111111111111111111", "222222222222222222"] } }],
+      ["an id in each of two channels", { discord: { allowFrom: ["111111111111111111"] }, whatsapp: { allowFrom: ["+359888000000"] } }],
+      ["ids on two accounts", { slack: { accounts: { a: { allowFrom: ["U1"] }, b: { allowFrom: ["U2"] } } } }],
+      ["\"*\"", { whatsapp: { allowFrom: ["*"] } }],
+      ["dmPolicy open", { whatsapp: { dmPolicy: "open" } }],
+      ["an older config's dm block", { slack: { dm: { allowFrom: ["U1", "U2"] } } }],
+      ["an access group", { slack: { allowFrom: ["accessGroup:team"] } }],
+    ])("counts %s", (_name, channels) => {
+      expect(applyPolicy({ channels }).session).toEqual({ dmScope: "per-channel-peer" });
+    });
+
+    it("counts one sender written in several ways once", () => {
+      approve(["whatsapp", "default", "+359888000000"]);
+      expect(applyPolicy({ channels: { whatsapp: { allowFrom: ["whatsapp:359888000000"] } } }).session).toBeNull();
+    });
+
+    it("does not count an open Telegram bot that this same start closed", () => {
+      approve(["telegram", "default", "111"]);
+      expect(applyPolicy({ channels: { telegram: { dmPolicy: "open", allowFrom: ["*"] } } }).session).toBeNull();
+    });
+
+    it.each(["main", "per-peer"])("leaves a value somebody set alone: %s", (dmScope) => {
+      approve(["telegram", "default", "111"], ["telegram", "default", "222"]);
+      expect(applyPolicy({ session: { dmScope } })).toMatchObject({ session: { dmScope }, changed: false });
+    });
+
+    it("reads the approvals of a box that has no state database yet", () => {
+      mkdirSync(path.join(dir, "credentials"));
+      writeFileSync(path.join(dir, "credentials", "telegram-default-allowFrom.json"), JSON.stringify({ allowFrom: ["111", "222"] }));
+      expect(applyPolicy({}).session).toEqual({ dmScope: "per-channel-peer" });
+    });
+
+    it("still starts when the state database cannot be read", () => {
+      mkdirSync(path.join(dir, "state"));
+      writeFileSync(path.join(dir, "state", "openclaw.sqlite"), "not a database");
+      expect(applyPolicy({ channels: { telegram: { enabled: true } } })).toMatchObject({ session: null, changed: false });
     });
   });
 });
