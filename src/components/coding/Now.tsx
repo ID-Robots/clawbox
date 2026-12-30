@@ -67,7 +67,7 @@ export default function Now({ app, work, few }: { app: App; work: Work; /** How 
     return (
       <Job
         key={d.id} icon="inbox" title={name || look.ask!} sub={name ? look.ask : undefined} says={projectOfDecision(d, work)?.name} status={<Tag tone="warn">{t("codingAgent.app.waitsForYou")}</Tag>} testId={`coding-now-ask-${d.id}`}
-        data={{ "data-item": (name && about) || d.id, "data-waits": "" }} onOpen={() => (d.teamId ? p.showTeam(d.teamId) : d.runId ? p.showRun(d.runId) : p.go("solved"))}
+        data={{ "data-item": about ?? d.id, "data-waits": "" }} onOpen={() => (d.teamId ? p.showTeam(d.teamId) : d.runId ? p.showRun(d.runId) : p.go("solved"))}
       />
     );
   };

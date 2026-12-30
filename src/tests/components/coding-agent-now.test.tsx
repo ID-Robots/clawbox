@@ -276,6 +276,9 @@ describe("a question of a team that is older than the list", () => {
     fireEvent.click(within(await screen.findByTestId(`coding-now-ask-${DECISION.id}`)).getAllByRole("button")[0]);
     await screen.findByTestId("coding-agent-team-page");
     expect(screen.getByTestId("coding-decision-entry")).toHaveTextContent("Should the prices include tax?");
+    fireEvent.click(screen.getByTestId("coding-agent-panel-back"));
+    await page();
+    expect(document.activeElement?.closest("[data-item]")).toHaveAttribute("data-item", TEAM.id);
   });
 });
 

@@ -291,7 +291,9 @@ describe("groupNow: all projects at once, each run and team in one of four", () 
   /** Which group each stands in, as the page counts them; a waiting one with a `!`. */
   const where = (more: Partial<Work>) => {
     const g = groupNow(work(more), NOW), part = (name: string, of: typeof g.done) => [...of.runs, ...of.teams, ...of.starts].map((x) => [x.id, name]);
-    return Object.fromEntries([...part("running", g.running), ...part("queued", g.queued), ...part("done", g.done), ...g.review.map((x) => [x.item?.id ?? x.asks[0].id, x.waits ? "review!" : "review"])]);
+    const all = [...part("running", g.running), ...part("queued", g.queued), ...part("done", g.done), ...g.review.map((x) => [x.item?.id ?? x.asks[0].id, x.waits ? "review!" : "review"])];
+    expect(new Set(all.map(([id]) => id)).size).toBe(all.length);
+    return Object.fromEntries(all);
   };
 
   it("puts a running, a queued, a being-checked and a finished run each where it belongs, once", () => {
@@ -347,6 +349,10 @@ describe("groupNow: all projects at once, each run and team in one of four", () 
     // This one the box goes on with by itself.
     expect(is({ status: "paused", pauseReason: { kind: "allowance", meter: "anthropic", resetsAt: null, message: "" } })).toBe("queued");
     expect(is({ status: "paused", pauseReason: { kind: "allowance", meter: "weekly", resetsAt: null, message: "" } })).toBe("review!");
+    // So does a team at work with a member the owner has to set going; one that is over does not.
+    const held = [run("run-m", { status: "paused", team: { id: "team-a", role: "worker", taskId: null } })];
+    expect(where({ teams: [team("team-a", { status: "working" })], runs: held })).toEqual({ "team-a": "review!" });
+    expect(where({ teams: [team("team-a", { status: "failed" })], runs: held })).toEqual({ "team-a": "done" });
     // Finished, and not in the project: a pull request or a branch the owner merges. For a week, as on the project's page.
     expect(is({ pr: { phase: "blocked", number: 7 } as never })).toBe("review!");
     expect(is({ worktree: { result: { kind: "unmerged" } } as never })).toBe("review!");

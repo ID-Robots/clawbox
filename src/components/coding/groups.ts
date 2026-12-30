@@ -162,10 +162,10 @@ export function groupNow(work: Work, now: number): Now {
     const line = lineOfDecision(d, work);
     if (line) asks.set(line.id, [...(asks.get(line.id) ?? []), d]); else out.review.push({ item: null, waits: true, asks: [d] });
   }
-  // A checker at work, or one that waits for the owner, is told on the line of what it checks (the box lists the two together), and has none of its own.
+  // A checker at work, or one that waits for the owner, is told on the line of what it checks (the box lists the two together), and has none of its own. So is a team's member that waits.
   const checked = new Set<string>(), stuck = new Set<string>();
   for (const run of runs) {
-    const about = isBoxOwn(run) && !isSettled(run.status) && lineOf(run, work);
+    const about = (isBoxOwn(run) || run.team) && !isSettled(run.status) && lineOf(run, work);
     if (about) (isHeldBack(run) ? stuck : checked).add(about.id);
   }
   const look = (item: Item, waits: boolean) => out.review.push({ item, waits, asks: asks.get(item.id) ?? [] });
@@ -185,7 +185,7 @@ export function groupNow(work: Work, now: number): Now {
   }
   for (const team of teams) {
     const item: Item = { kind: "team", id: team.id, team };
-    if (asks.has(team.id)) look(item, true);
+    if (asks.has(team.id) || (stuck.has(team.id) && isTeamActive(team.status))) look(item, true);
     else if (team.status === "queued") out.queued.teams.push(team);
     else if (team.status === "reviewing") look(item, false);
     else if (isTeamActive(team.status)) out.running.teams.push(team);
