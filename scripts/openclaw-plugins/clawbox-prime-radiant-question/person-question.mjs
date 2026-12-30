@@ -21,7 +21,7 @@ const PERSON_CHAT_RE = new RegExp(`^agent:[a-z0-9][a-z0-9_-]{0,63}:(?:main|clawb
 /** What the id of a turn begins with that the desktop sends by itself, its greeting for one (src/lib/chat-scope.ts, DESKTOP_OWN_TURN). */
 const DESKTOP_OWN_TURN = "clawbox-auto-";
 /** A command, or a notice the box itself posts into a chat (coding-agent-notify.ts, coding-team.ts), on whichever line of a prompt it stands. */
-const NOT_A_PERSON_RE = /^\s*\/|(?:^|\n)\s*\[(?:Coding run|Coding team|Prime Radiant review)\b/;
+const NOT_A_PERSON_RE = /(?:^\s*\/)|(?:(?:^|\n)[^\S\n]*\[(?:Coding run|Coding team|Prime Radiant review)\b)/;
 
 /**
  * `{ sessionKey, turn }` of a turn a person started in their own desktop chat;
