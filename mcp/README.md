@@ -440,7 +440,7 @@ the same way the shelf shield publishes no verdict for one.
 with no `DISPLAY`, and the desktop is the VNC Xvfb, not `:0`.
 
 ### Desktop, apps and building
-`ui_open_app` · `ui_desktop_state` · `ui_desktop_arrange` · `prime_radiant_window` · `prime_radiant_window_look` · `ui_list_apps` · `ui_notify` · `call_end` · `call_ring` ·
+`ui_open_app` · `ui_desktop_state` · `ui_desktop_arrange` · `prime_radiant_window` · `prime_radiant_window_look` · `ui_list_apps` · `ui_notify` · `call_end` · `call_pause` · `call_ring` ·
 `call_state` · `ui_mascot_move` · `app_search`* · `app_install`* ·
 `app_uninstall` · `webapp_create` · `webapp_update` · `code_project_init` ·
 `code_project_list` · `code_project_build` · `code_project_delete` (needs
@@ -481,6 +481,10 @@ asking several questions.
 the call has ended. No call, calls on two screens, nobody certain to have asked, or no word from the page is an
 error that names the call's End button. After nothing but a goodbye the page
 keeps its call, and the error has the assistant ask the user.
+
+`call_pause` pauses that call instead (TASK-4112), by the same rules, through
+`/setup-api/call/pause`: the microphone is off and nothing is said until the
+person presses Continue. No tool continues a call.
 
 `call_ring({ about, kind, topic })` rings the owner (TASK-4064): their open
 ClawBox pages show an incoming call with that one line, and Answer, Later and
@@ -1672,7 +1676,7 @@ takes a `canvas` parameter that defaults to the server's `current` canvas
 | Toolbar / action | Route | Tool |
 |---|---|---|
 | (canvases) | `GET clawdle` | `clawdle_list` (read-only) |
-| show it: window, mini window, chat card; a new blank canvas | `POST clawdle` + `POST clawdle/<id>/present {surface}` | `clawdle_open(mode, new, title, width, height)` — the last three for `new: true` only; `state`, `side`, `monitor` as on `ui_open_app`. A window is opened by `askDesktop`, on the user's own desktop, and the tool returns that desktop's word; `present` is posted with `ask: false`, so the ring opens no second one |
+| show it: window, mini window, chat card, present mode; a new blank canvas | `POST clawdle` + `POST clawdle/<id>/present {surface}` | `clawdle_open(mode, new, title, width, height)` — the last three for `new: true` only; `state`, `side`, `monitor` as on `ui_open_app`. A window is opened by `askDesktop`, on the user's own desktop, and the tool returns that desktop's word; `present` is posted with `ask: false`, so the ring opens no second one. `mode: "present"` is the drawing alone over the whole desktop, `point` (object ids or areas) with `point_style` (`dim`, `frame`) points at a part of it, `mode: "window"` ends it: a view: both ways the post only makes the canvas current, and its saved file stays as it was |
 | see it | `GET clawdle/<id>` + `GET clawdle/<id>/snapshot?max=` | `clawdle_view(max, image)` (read-only): a PNG image part (`max` px on its long side, default 1024; `image: false` for the list alone) (asked smaller while over the 1 MiB base64 cap) plus the object list in the drawing notation; the list alone, saying why, when the box cannot render |
 | pen, line, arrow, rectangle, ellipse, text; blur, pixelate; highlighter, callout, step, emoji | `POST clawdle/<id>/ops [{op: add}]` | `clawdle_draw(shapes[], color, stroke_width)` — one shape per POST, 100 ms apart, so they arrive one by one and each is an undo step |
 | select (move, resize), colour, width; restack | `ops [{op: update}, {op: reorder}]` | `clawdle_update(ids, dx/dy, x/y, width/height, color, stroke_width, size, text, index)` |

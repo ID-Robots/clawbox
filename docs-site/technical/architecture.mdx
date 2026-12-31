@@ -76,7 +76,7 @@ Most of those ports are **not** exposed. The box ships a default-deny inbound fi
 
 The GNOME desktop is **shipped and on by default**. Turning it off is a setting, not a different image — nothing is uninstalled, so it is one switch away from coming back.
 
-**Settings → System → Desktop environment** posts to `/setup-api/system/desktop`, which runs the root-owned `clawbox-desktop-mode.sh`. Off sets the boot target to `multi-user.target` and disables the display manager; on sets it back to `graphical.target`. **The change applies at the next reboot**, and the UI says so: tearing the graphical session down under a logged-in user would kill their Remote Desktop view and any Chromium the agent is driving. Running headless gives back roughly 700 MB.
+**Settings → Advanced → Power and storage → A desktop on the box's own screen** posts to `/setup-api/system/desktop`, which runs the root-owned `clawbox-desktop-mode.sh`. Off sets the boot target to `multi-user.target` and disables the display manager; on sets it back to `graphical.target`. **The change applies at the next reboot**, and the UI says so: tearing the graphical session down under a logged-in user would kill their Remote Desktop view and any Chromium the agent is driving. Running headless gives back roughly 700 MB.
 
 The browser is unaffected either way. `clawbox-browser.service` has no `[Install]` section: the web server (`clawbox-setup`) starts it after boot and keeps it running, because it is the one browser the owner and the assistant share (see [The desktop browser](/technical/filesystem#the-desktop-browser)).
 
@@ -84,7 +84,7 @@ The browser is unaffected either way. `clawbox-browser.service` has no `[Install
 
 **Performance is the default.** `clawbox-performance.service` applies whatever profile is persisted in the root-owned `/etc/clawbox/power-mode`, defaulting to the pinned performance profile; Balanced (a `nvpmodel` cap with `jetson_clocks` **off** and the cpuidle states on) is the opt-out. Earlier releases ran `nvpmodel -m MAXN_SUPER && jetson_clocks` unconditionally at every boot, which pinned all six CPU cores to 1,728 MHz and the GPU to 1,020 MHz at 4% load — 7.2 W and ~58 °C doing nothing, and 74.8 °C median Tj under sustained 3B inference, just over the 74 °C passive-cooling trip.
 
-**Settings → System → Performance mode** (on by default) is that pinned behaviour; turn it off if the box runs warm or has no airflow. It applies immediately — no reboot.
+**Settings → Advanced → Power and storage → Always at full speed** (on by default) is that pinned behaviour; turn it off if the box runs warm or has no airflow. It applies immediately — no reboot.
 
 Three cgroup v2 memory guards ship as `50-clawbox-memory.conf` drop-ins, written by `clawbox-resource-limits.sh` from **`config/clawbox-resource-limits.env`** — the single place every one of these numbers is defined, with the measurement behind it:
 
@@ -142,7 +142,7 @@ Three cgroup v2 memory guards ship as `50-clawbox-memory.conf` drop-ins, written
 
 **On every edition — the protected paths**
 
-**Settings → Harness → Protect ClawBox files from the agent** (on by default) stops the assistant's own file and shell tools from deleting, overwriting, truncating or moving ClawBox's own files and the local AI models. The one list of those paths and commands is `config/protected-paths.json`, read by a `before_tool_call` hook on OpenClaw (`scripts/openclaw-plugins/clawbox-path-guard`) and turned into `approvals.deny` in `~/.hermes/config.yaml` on Hermes. On OpenClaw, changing the switch restarts the assistant.
+**Settings → Advanced → Engine and permissions → Keep ClawBox's own files safe from it** (on by default) stops the assistant's own file and shell tools from deleting, overwriting, truncating or moving ClawBox's own files and the local AI models. The one list of those paths and commands is `config/protected-paths.json`, read by a `before_tool_call` hook on OpenClaw (`scripts/openclaw-plugins/clawbox-path-guard`) and turned into `approvals.deny` in `~/.hermes/config.yaml` on Hermes. On OpenClaw, changing the switch restarts the assistant.
 
 ## Stack
 

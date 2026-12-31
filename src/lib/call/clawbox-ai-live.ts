@@ -280,6 +280,8 @@ export type StartResult =
 export async function startClawboxAiCall(offer: string, gone: AbortSignal, user: string): Promise<StartResult> {
   const mine = memory();
   if (mine.lostStart) await Promise.race([mine.lostStart, sleep(LOST_START_WAIT_MS)]);
+  // One of the box's calls is just being closed, as after a pause that was short: the service has one at a time.
+  for (const until = Date.now() + LOST_START_WAIT_MS; mine.ending.size > 0 && Date.now() < until;) await sleep(200);
   const token = await boxToken();
   if (!token) return { ok: false, code: "clawai_sign_in" };
   // Again, after those waits: under the lock not even the offer goes out.

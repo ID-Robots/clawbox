@@ -1,7 +1,7 @@
 import { createRequire } from "module";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CallEvent } from "@/lib/call/engine";
-import { createOpenclawLiveEngine, LIVE_GOODBYE_LEAD_MS, LIVE_LEVEL_POLL_MS, LIVE_SPEAKING_HOLD_MS, liveErrorCode } from "@/lib/call/engine-openclaw-live";
+import { createOpenclawLiveEngine, inPieces, LIVE_GOODBYE_LEAD_MS, LIVE_LEVEL_POLL_MS, LIVE_SPEAKING_HOLD_MS, liveErrorCode } from "@/lib/call/engine-openclaw-live";
 import { gatewayFromSocket } from "@/hooks/useCall";
 import { FakeGatewaySocket, FakeMic, FakePeer, fakeTalkGateway } from "@/tests/helpers/fake-call";
 
@@ -43,6 +43,14 @@ beforeEach(() => {
   vi.stubGlobal("window", { location: { href: "https://box.example/", origin: "https://box.example" } });
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+it("hands the voice a result in pieces of 500 bytes, whole characters and all (TASK-4112)", () => {
+  const text = "Готово: 進捗 90 %. 🎉 ".repeat(60);
+  const pieces = inPieces(text);
+  expect(pieces.join("")).toBe(text);
+  expect(Math.max(...pieces.map((piece) => new TextEncoder().encode(piece).length))).toBeLessThanOrEqual(500);
+  expect(pieces.length).toBeGreaterThan(3);
+});
 
 describe("opening the line", () => {
   it("asks for the owner's model, voice and session, holds the control channel itself, and posts the offer with the one-use secret", async () => {

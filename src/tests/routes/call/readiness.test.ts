@@ -167,7 +167,7 @@ describe("readiness", () => {
     const res = await ask();
     expect(res.headers.get("cache-control")).toBe("no-store");
     expect(await res.json()).toEqual({
-      engine: "openclaw-live", reason: null, pending: false, preference: "auto", voice: "juniper",
+      engine: "openclaw-live", reason: null, pending: false, preference: "auto", voice: "juniper", silenceMinutes: 5,
       available: { "openclaw-live": true, simple: true }, liveSupported: true, assistantName: "Pixel",
     });
     expect(asked("talk.catalog")[0][1]).toEqual({ provider: "openai", model: "gpt-live-1.1-codex", sessionKey: "agent:main:main" });
@@ -541,9 +541,18 @@ describe("live calls through ClawBox AI", () => {
 
 describe("settings", () => {
   it("keeps the engine and the voice", async () => {
-    expect(await (await save({ engine: "simple" })).json()).toEqual({ preference: "simple", voice: "cove" });
-    expect(await (await save({ voice: "maple" })).json()).toEqual({ preference: "simple", voice: "maple" });
+    expect(await (await save({ engine: "simple" })).json()).toEqual({ preference: "simple", voice: "cove", silenceMinutes: 5 });
+    expect(await (await save({ voice: "maple" })).json()).toEqual({ preference: "simple", voice: "maple", silenceMinutes: 5 });
     expect([...store]).toEqual([["call_engine", "simple"], ["call_voice", "maple"]]);
+  });
+
+  it("keeps the pause after silence, off too, and tells every page that may call (TASK-4114)", async () => {
+    for (const silenceMinutes of [0, 10, 5]) {
+      expect(await (await save({ silenceMinutes })).json()).toMatchObject({ silenceMinutes });
+      expect(await (await ask()).json()).toMatchObject({ silenceMinutes });
+    }
+    for (const silenceMinutes of [1, "5", null, -5]) expect((await save({ silenceMinutes })).status).toBe(400);
+    expect([...store]).toEqual([["call_silence_minutes", 5]]);
   });
 
   it.each(["write", "read"] as const)("says so when the box cannot %s its settings", async (what) => {

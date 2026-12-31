@@ -288,10 +288,10 @@ describe("helpLog: what the assistant helped with, one entry for each task", () 
 });
 
 describe("groupNow: all projects at once, each run and team in one of four", () => {
-  /** Which group each stands in, as the page counts them; a waiting one with a `!`. */
+  /** Which group each stands in, as the page counts them: never in two. */
   const where = (more: Partial<Work>) => {
-    const g = groupNow(work(more), NOW), part = (name: string, of: typeof g.done) => [...of.runs, ...of.teams, ...of.starts].map((x) => [x.id, name]);
-    const all = [...part("running", g.running), ...part("queued", g.queued), ...part("done", g.done), ...g.review.map((x) => [x.item?.id ?? x.asks[0].id, x.waits ? "review!" : "review"])];
+    const g = groupNow(work(more)), part = (name: string, of: typeof g.done) => [...of.runs, ...of.teams, ...of.starts].map((x) => [x.id, name]);
+    const all = [...g.waiting.map((x) => [x.item?.id ?? x.asks[0].id, "waiting"]), ...part("running", g.running), ...g.running.checked.map((x) => [x.id, "running"]), ...part("queued", g.queued), ...part("done", g.done)];
     expect(new Set(all.map(([id]) => id)).size).toBe(all.length);
     return Object.fromEntries(all);
   };
@@ -302,71 +302,74 @@ describe("groupNow: all projects at once, each run and team in one of four", () 
       run("run-checked", { acceptance: { state: "checking" } as never }), run("run-looked"), run("run-look", { status: "running", reviewOf: "run-looked" }),
       run("run-steps", { status: "finishing" }), run("run-ci", { pr: { phase: "waiting", number: 7 } as never }), run("run-loop", { review: { state: "polling" } as never }),
     ];
-    const g = groupNow(work({ runs }), NOW);
+    const g = groupNow(work({ runs }));
     expect(ids(g.running.runs)).toEqual(["run-live"]);
     expect(ids(g.queued.runs)).toEqual(["run-wait"]);
     expect(ids(g.done.runs)).toEqual(["run-done"]);
-    expect(g.review.map((x) => x.item?.id).sort()).toEqual(["run-checked", "run-ci", "run-looked", "run-loop", "run-steps"]);
-    expect(g.review.some((x) => x.waits)).toBe(false);
+    // What the box checks by itself is still at work, and says so on its line.
+    expect(ids(g.running.checked).sort()).toEqual(["run-checked", "run-ci", "run-looked", "run-loop", "run-steps"]);
+    expect(g.waiting).toEqual([]);
   });
 
   it("gives what checks a run no line of its own, at work or over, whatever it checks", () => {
     const own = ["reviewOf", "acceptanceOf", "reviewLoopOf"] as const;
     for (const of of own) for (const status of ["running", "queued", "completed", "failed"] as const) {
       const is = where({ runs: [run("run-a"), run("run-b", { status, [of]: "run-a" })] });
-      expect(is, `${of} ${status}`).toEqual({ "run-a": status === "running" || status === "queued" ? "review" : "done" });
+      expect(is, `${of} ${status}`).toEqual({ "run-a": status === "running" || status === "queued" ? "running" : "done" });
     }
     // Between its end and its checker's start.
-    expect(where({ runs: [run("run-a", { chainOpen: true })] })).toEqual({ "run-a": "review" });
+    expect(where({ runs: [run("run-a", { chainOpen: true })] })).toEqual({ "run-a": "running" });
     // Sent back to be fixed, it is at work again. A look at a look is the first one's too.
     expect(where({ runs: [run("run-a", { status: "running" }), run("run-b", { status: "running", acceptanceOf: "run-a" })] })).toEqual({ "run-a": "running" });
-    expect(where({ runs: [run("run-a"), run("run-b", { reviewOf: "run-a" }), run("run-c", { status: "running", acceptanceOf: "run-b" })] })).toEqual({ "run-a": "review" });
+    expect(where({ runs: [run("run-a"), run("run-b", { reviewOf: "run-a" }), run("run-c", { status: "running", acceptanceOf: "run-b" })] })).toEqual({ "run-a": "running" });
     // What it checks was cleared, or names itself: still none.
     for (const status of ["running", "queued", "paused", "completed"] as const) {
       expect(where({ runs: [run("run-b", { status, reviewLoopOf: "run-old" })] }), status).toEqual({});
       expect(where({ runs: [run("run-b", { status, reviewOf: "run-b" })] }), status).toEqual({});
     }
     // What such a one asks is not lost with it: the question stands for itself.
-    expect(where({ runs: [run("run-b", { status: "running", reviewOf: "run-old" })], decisions: [asked("dec-a", { runId: "run-b" })] })).toEqual({ "dec-a": "review!" });
+    expect(where({ runs: [run("run-b", { status: "running", reviewOf: "run-old" })], decisions: [asked("dec-a", { runId: "run-b" })] })).toEqual({ "dec-a": "waiting" });
   });
 
   it("makes a team one line, with nobody in it a line beside it", () => {
     const member = run("run-m", { status: "running", team: { id: "team-a", role: "worker", taskId: "t1" } }), checker = run("run-c", { status: "running", acceptanceOf: "run-m" });
-    for (const [status, group] of [["queued", "queued"], ["planning", "running"], ["working", "running"], ["reviewing", "review"], ["done", "done"], ["failed", "done"], ["stopped", "done"]] as const) {
+    for (const [status, group] of [["queued", "queued"], ["planning", "running"], ["working", "running"], ["reviewing", "running"], ["done", "done"], ["failed", "done"], ["stopped", "done"]] as const) {
       expect(where({ teams: [team("team-a", { status })], runs: [member, checker] }), status).toEqual({ "team-a": group });
     }
-    expect(where({ teams: [team("team-a", { status: "done", pr: { phase: "left_open", number: 7 } as never })] })).toEqual({ "team-a": "review!" });
-    expect(where({ teams: [team("team-a", { status: "done", pr: { phase: "merged", number: 7 } as never })] })).toEqual({ "team-a": "done" });
     // Its team is off the list: it stands for itself while it works.
     expect(where({ runs: [member] })).toEqual({ "run-m": "running" });
     expect(where({ runs: [{ ...member, status: "completed" }] })).toEqual({});
   });
 
-  it("says what waits for the owner, and puts it first", () => {
+  it("makes only a question, a stuck one and what the owner alone sets going wait for the owner", () => {
     const is = (more: Partial<Run>) => where({ runs: [run("run-a", more)] })["run-a"];
-    expect(is({ status: "draft" })).toBe("review!");
-    expect(is({ status: "paused", pauseReason: { kind: "owner" } })).toBe("review!");
+    expect(is({ status: "draft" })).toBe("waiting");
+    expect(is({ status: "paused", pauseReason: { kind: "owner" } })).toBe("waiting");
     // This one the box goes on with by itself.
     expect(is({ status: "paused", pauseReason: { kind: "allowance", meter: "anthropic", resetsAt: null, message: "" } })).toBe("queued");
-    expect(is({ status: "paused", pauseReason: { kind: "allowance", meter: "weekly", resetsAt: null, message: "" } })).toBe("review!");
+    expect(is({ status: "paused", pauseReason: { kind: "allowance", meter: "weekly", resetsAt: null, message: "" } })).toBe("waiting");
     // So does a team at work with a member the owner has to set going; one that is over does not.
     const held = [run("run-m", { status: "paused", team: { id: "team-a", role: "worker", taskId: null } })];
-    expect(where({ teams: [team("team-a", { status: "working" })], runs: held })).toEqual({ "team-a": "review!" });
+    expect(where({ teams: [team("team-a", { status: "working" })], runs: held })).toEqual({ "team-a": "waiting" });
     expect(where({ teams: [team("team-a", { status: "failed" })], runs: held })).toEqual({ "team-a": "done" });
-    // Finished, and not in the project: a pull request or a branch the owner merges. For a week, as on the project's page.
-    expect(is({ pr: { phase: "blocked", number: 7 } as never })).toBe("review!");
-    expect(is({ worktree: { result: { kind: "unmerged" } } as never })).toBe("review!");
-    expect(is({ pr: { phase: "blocked", number: 7 } as never, completedAt: NOW - REVIEW_MS })).toBe("done");
-    expect(is({ pr: { phase: "merged", number: 7 } as never })).toBe("done");
-    expect(is({ acceptance: { state: "passed" } as never })).toBe("done");
     // A checker that is held waits for the owner too.
-    expect(where({ runs: [run("run-a"), run("run-b", { status: "paused", reviewOf: "run-a" })] })).toEqual({ "run-a": "review!" });
-    const g = groupNow(work({ runs: [run("run-new", { acceptance: { state: "checking" } as never, completedAt: NOW }), run("run-ask", { status: "gave_up" }), run("run-live", { status: "running" })], decisions: [asked("dec-a", { runId: "run-ask" }), asked("dec-b", { runId: "run-live" }), asked("dec-x", { runId: "run-gone" }), asked("dec-old", { runId: "run-new", status: "closed" })] }), NOW);
-    expect(g.review.map((x) => [x.item?.id, x.waits, x.asks.map((d) => d.id)])).toEqual([[undefined, true, ["dec-x"]], ["run-ask", true, ["dec-a"]], ["run-live", true, ["dec-b"]], ["run-new", false, []]]);
-    expect([g.running.runs, g.done.runs]).toEqual([[], []]);
+    expect(where({ runs: [run("run-a"), run("run-b", { status: "paused", reviewOf: "run-a" })] })).toEqual({ "run-a": "waiting" });
+    const g = groupNow(work({ runs: [run("run-new", { acceptance: { state: "checking" } as never, completedAt: NOW }), run("run-ask", { status: "gave_up" }), run("run-live", { status: "running" })], decisions: [asked("dec-a", { runId: "run-ask" }), asked("dec-b", { runId: "run-live" }), asked("dec-x", { runId: "run-gone" }), asked("dec-old", { runId: "run-new", status: "closed" })] }));
+    expect(g.waiting.map((x) => [x.item?.id, x.asks.map((d) => d.id)])).toEqual([[undefined, ["dec-x"]], ["run-ask", ["dec-a"]], ["run-live", ["dec-b"]]]);
+    expect([g.running.runs, ids(g.running.checked), g.done.runs]).toEqual([[], ["run-new"], []]);
     // A question of a checker, or of a member, is its run's or its team's.
-    expect(where({ runs: [run("run-a"), run("run-b", { reviewOf: "run-a" })], decisions: [asked("dec-a", { runId: "run-b" })] })).toEqual({ "run-a": "review!" });
-    expect(where({ teams: [team("team-a", { status: "failed" })], runs: [run("run-m", { team: { id: "team-a", role: "worker", taskId: null } })], decisions: [asked("dec-a", { runId: "run-m" })] })).toEqual({ "team-a": "review!" });
+    expect(where({ runs: [run("run-a"), run("run-b", { reviewOf: "run-a" })], decisions: [asked("dec-a", { runId: "run-b" })] })).toEqual({ "run-a": "waiting" });
+    expect(where({ teams: [team("team-a", { status: "failed" })], runs: [run("run-m", { team: { id: "team-a", role: "worker", taskId: null } })], decisions: [asked("dec-a", { runId: "run-m" })] })).toEqual({ "team-a": "waiting" });
+  });
+
+  it("puts finished work under Done, merged or not: nothing of it waits for the owner", () => {
+    const pr = (phase: string) => ({ phase, number: 7 }) as never;
+    for (const more of [{ pr: pr("blocked") }, { pr: pr("merged") }, { worktree: { result: { kind: "unmerged" } } as never }, { acceptance: { state: "passed" } as never }, { pr: pr("blocked"), completedAt: NOW - REVIEW_MS }]) {
+      expect(where({ runs: [run("run-a", more)] }), JSON.stringify(more)).toEqual({ "run-a": "done" });
+    }
+    for (const phase of ["left_open", "green", "merged", "failed"]) expect(where({ teams: [team("team-a", { status: "done", pr: pr(phase) })] }), phase).toEqual({ "team-a": "done" });
+    // The project's own page still calls it ready to be looked at.
+    expect(ids(groups({ runs: [run("run-a", { worktree: { result: { kind: "unmerged" } } as never })], teams: [team("team-a", { status: "done", pr: pr("left_open") })] }).ready).sort()).toEqual(["run-a", "team-a"]);
   });
 
   it("keeps what failed, gave up or was stopped with what is over, and a refused start with it", () => {

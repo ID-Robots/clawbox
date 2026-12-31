@@ -170,7 +170,9 @@ chat=$(cd "$REPO" && USER_COOKIE="$USER_COOKIE" USER_NAME="$USER_NAME" timeout 3
     if (f.id === "c") {
       main = f.ok && f.payload && f.payload.snapshot && f.payload.snapshot.sessionDefaults && f.payload.snapshot.sessionDefaults.mainSessionKey;
       out(main === mine ? "ok - the hello names the user\u2019s own main key" : "not ok - the hello named " + main);
-      out(f.payload && f.payload.auth ? "not ok - the hello carried the relay\u2019s device token" : "ok - the hello carries no device token");
+      const auth = (f.payload && f.payload.auth) || {}, extra = Object.keys(auth).filter((k) => k !== "scopes");
+      out(extra.length ? "not ok - the hello carried more of the relay\u2019s auth than the scope names: " + extra.join() : "ok - the hello carries no device token, only scope names");
+      out(Array.isArray(auth.scopes) && auth.scopes.includes("operator.write") && !auth.scopes.includes("operator.admin") ? "ok - the user is granted no admin scope" : "not ok - the scopes named to the user: " + JSON.stringify(auth.scopes));
       ws.send(JSON.stringify({ type: "req", id: "peek", method: "chat.history", params: { sessionKey: "agent:main:main", limit: 5 } }));
       return;
     }

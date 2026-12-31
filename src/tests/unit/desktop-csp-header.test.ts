@@ -197,3 +197,19 @@ describe("the ClawBox app styles' tree (TASK-3482)", () => {
     expect((await directives()).get("font-src")).toBe("'self'");
   });
 });
+
+describe("the page of a live wallpaper the AI wrote (TASK-4163)", () => {
+  const SOURCE = "/setup-api/live-wallpapers{/}?";
+
+  it("has its own policy in place of the desktop's: no network, no origin", async () => {
+    const groups = (await nextConfig.headers!()) as HeaderGroup[];
+    expect(groups.findIndex((g) => g.source === SOURCE)).toBeGreaterThan(groups.findIndex((g) => g.source === DESKTOP_SOURCE));
+    for (const path of ["/setup-api/live-wallpapers", "/setup-api/live-wallpapers/"]) expect(covers(SOURCE, path)).toBe(true);
+    const d = await directivesOf(SOURCE);
+    expect(d.get("default-src")).toBe("'none'");
+    expect(d.get("sandbox")).toBe("allow-scripts");
+    expect([...d.keys()].sort()).toEqual(["base-uri", "default-src", "form-action", "frame-ancestors", "sandbox", "script-src", "style-src", "worker-src"]);
+    expect([d.get("script-src"), d.get("style-src"), d.get("worker-src")]).toEqual(["'unsafe-inline'", "'unsafe-inline'", "blob:"]);
+    expect(d.get("frame-ancestors")).toBe((await directives()).get("frame-ancestors"));
+  });
+});

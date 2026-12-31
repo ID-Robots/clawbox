@@ -345,8 +345,9 @@ fi
 # scripts/hermes-plugins/clawbox_staff_guard: a `pre_tool_call` hook that, on a
 # member of staff's own profile (~/.hermes/profiles/clawbox-staff-<name>,
 # src/lib/hermes-staff-profile.ts), refuses every tool config/org-staff-policy.json
-# does not allow and holds the file tools to that member's folder. Every other
-# profile — the owner's — is never judged. Installed on every box, so turning
+# does not allow and holds the file tools to that member's folder. On every other
+# profile — the owner's — it only keeps one chat-app contact from searching
+# another's chats (TASK-4152). Installed on every box, so turning
 # the organisation switch on needs no restart; the policy table is copied in
 # beside it, and the chat's staging directory and attachment owner record
 # (src/lib/chat-media-owners.ts) are recorded for it, because the dashboard

@@ -82,6 +82,7 @@ import { desktopNoticePolicy, isOrgMember, orgHiddenAppIds } from "@/lib/org-mod
 import { customWallpaperId, customWallpaperIndex, wallpaperIdAfterDelete } from "@/lib/custom-wallpapers";
 import { isShowableCustomWallpaper, readWallpaperFile, useUndecodableImage } from "@/lib/wallpaper-image";
 import LiveWallpaper, { coveredByMaximized } from "@/components/LiveWallpaper";
+import { liveWallpaperUrl } from "@/lib/live-wallpapers";
 import {
   brandingHarness,
   brandWallpaperId,
@@ -605,6 +606,8 @@ interface WindowContentProps {
   settingsUi?: UISettings;
   /** App Store windows only. */
   installedApps?: string[];
+  /** Clawdle windows on a desktop only: no other window is in front. */
+  front?: boolean;
   actions: WindowActions;
 }
 
@@ -615,7 +618,7 @@ interface WindowContentProps {
  * Files, the Coding Agent and every Terminal used to re-render whole whenever
  * the clock turned, a poll answered or an icon was dragged.
  */
-const WindowContent = memo(function WindowContent({ app, meta, windowId, terminal, settingsUi, installedApps, actions }: WindowContentProps) {
+const WindowContent = memo(function WindowContent({ app, meta, windowId, terminal, settingsUi, installedApps, front, actions }: WindowContentProps) {
   const { t } = useT();
   const resolveAppName = (a: AppDef) => t(a.name) || a.name;
   const onTerminalState = useCallback(
@@ -690,8 +693,9 @@ const WindowContent = memo(function WindowContent({ app, meta, windowId, termina
       return <ApprovalsApp />;
     case "clawdle":
       // `meta` names the canvas (`canvasId`) and `mode: "mini"` the small
-      // live view, whose expand control closes it for a full window.
-      return <ClawdleApp meta={meta} onClose={() => actions.close(windowId)} />;
+      // live view, whose expand control closes it for a full window;
+      // `present` (and `point`) is the assistant's present mode.
+      return <ClawdleApp meta={meta} front={front} onClose={() => actions.close(windowId)} />;
     case "webapp": {
       let webappSrc = "about:blank";
       try { const u = new URL(app.url || "", window.location.origin); if (["http:", "https:"].includes(u.protocol)) webappSrc = u.href; } catch {}
@@ -758,6 +762,8 @@ interface DesktopWindowProps {
   app: AppDef;
   title: string;
   isActive: boolean;
+  /** Clawdle windows only: a chat stands in front of it. */
+  chatInFront?: boolean;
   rightInset: number;
   leftInset: number;
   settingsUi?: UISettings;
@@ -774,7 +780,7 @@ interface DesktopWindowProps {
  * on every desktop render, and every ChromeWindow removed and re-added its
  * window listeners for each one.
  */
-const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, rightInset, leftInset, settingsUi, installedApps, actions }: DesktopWindowProps) {
+const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, chatInFront, rightInset, leftInset, settingsUi, installedApps, actions }: DesktopWindowProps) {
   const id = win.id;
   const onClose = useCallback(() => actions.close(id), [actions, id]);
   const onFocus = useCallback(() => actions.focus(id), [actions, id]);
@@ -786,6 +792,8 @@ const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, r
   // Clawdle's mini mode is a small window of its own size, remembered apart
   // from the full window's (ChromeWindow keeps a size per `appId`).
   const clawdleMini = app.type === "clawdle" && meta?.mode === "mini";
+  // Its present mode covers the desktop, so it ends when another window or a chat comes in front.
+  const clawdleFront = app.type === "clawdle" ? isActive && !chatInFront : undefined;
   const initialPosition = useMemo(() => (x !== undefined && y !== undefined ? { x, y } : undefined), [x, y]);
   const initialSize = useMemo(() => (width !== undefined && height !== undefined ? { width, height } : undefined), [width, height]);
   const content = useMemo(
@@ -797,10 +805,11 @@ const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, r
         terminal={terminal}
         settingsUi={settingsUi}
         installedApps={installedApps}
+        front={clawdleFront}
         actions={actions}
       />
     ),
-    [app, meta, id, terminal, settingsUi, installedApps, actions],
+    [app, meta, id, terminal, settingsUi, installedApps, clawdleFront, actions],
   );
   return (
     <ChromeWindow
@@ -944,8 +953,8 @@ function ChromeDesktopInner() {
   // that opens AI Settings instead of ClawKeep.
   const clawboxLogin = useClawboxLogin(undefined, ownerApis);
   const clawAiAuthenticated = clawboxLogin.loggedIn;
-  // "What's new in 4.5" (TASK-1059, TASK-1195): a dialog shown after the box
-  // lands on 4.5 until the owner dismisses it, which the box records for every
+  // "What's new in 4.6" (TASK-1059, TASK-1195): a dialog shown after the box
+  // lands on 4.6 until the owner dismisses it, which the box records for every
   // browser. Asked again when the ClawBox AI tier changes, so an upgrade made
   // in the portal drops the plan section without a reload.
   const whatsNew = useWhatsNew(clawboxLogin.tier, ownerApis && viewerKnown && noticePolicy.whatsNew);
@@ -1300,9 +1309,9 @@ function ChromeDesktopInner() {
   // the appearance write below leaves the key out, so the default never
   // becomes the owner's saved value.
   const [wpOpacity, setWpOpacity] = useState<number | null>(null);
-  // The live wallpaper's app id (`wp_live`, src/components/LiveWallpaper.tsx);
-  // "" is off. Null while the box holds none — off, and never written, so an
-  // existing box stays off until the owner picks one.
+  // The live wallpaper (`wp_live`, src/lib/live-wallpapers.ts); "" is off.
+  // Null while the box holds none, or the app it could be before 4.6 — off, and
+  // never written, so such a box stays off until the owner picks one.
   const [liveWallpaper, setLiveWallpaper] = useState<string | null>(null);
   // ─── Unified SQLite load on mount ───
   const prefsLoaded = useRef(false);
@@ -1358,7 +1367,7 @@ function ChromeDesktopInner() {
           const opacity = parseInt(String(data.wp_opacity), 10);
           if (Number.isFinite(opacity)) setWpOpacity(opacity);
         }
-        if (typeof data.wp_live === "string") setLiveWallpaper(data.wp_live);
+        if (typeof data.wp_live === "string" && liveWallpaperUrl(data.wp_live)) setLiveWallpaper(data.wp_live);
         // Installed apps
         if (Array.isArray(data.installed_apps)) setInstalledApps(data.installed_apps as string[]);
         if (data.installed_meta && typeof data.installed_meta === "object") setInstalledMeta(data.installed_meta as Record<string, InstalledMeta>);
@@ -3498,10 +3507,15 @@ function ChromeDesktopInner() {
       if (typeof target.runId === "string" && target.runId) { handoffCodingRun(target.runId); meta.runId = target.runId; }
       else if (typeof target.teamId === "string" && target.teamId) { handoffCodingTeam(target.teamId); meta.teamId = target.teamId; }
       else if (typeof target.projectId === "string" && target.projectId) meta.projectId = target.projectId;
-      // `clawdle_open` (TASK-2881): which canvas, in a window or the mini mode.
+      // `clawdle_open` (TASK-2881): which canvas, in a window, the mini mode or
+      // present mode, there with the part to point at and how.
       if (appId === "clawdle") {
         if (typeof target.canvasId === "string" && target.canvasId) meta.canvasId = target.canvasId;
         if (target.mode === "mini") meta.mode = "mini";
+        if (target.mode === "present") {
+          meta.present = target.way === "frame" ? "frame" : "dim";
+          if (typeof target.point === "string" && target.point) meta.point = target.point;
+        }
       }
     }
     openAppRef.current(appId, false, Object.keys(meta).length ? meta : undefined);
@@ -4292,16 +4306,6 @@ function ChromeDesktopInner() {
 
   const pinnedApps = allApps.filter((a) => isAppPinned(a.id));
 
-  // What a live wallpaper can be: an installed app with a `webappUrl`, as the
-  // launcher lists them (`allApps` holds them by its visibility rules). A
-  // saved id whose app is gone draws nothing and reads as Off.
-  const liveWallpaperApps = useMemo(
-    () => allApps.flatMap((a) => (a.type === "webapp" && a.url && a.id.startsWith("installed-")
-      ? [{ id: a.id.slice("installed-".length), name: a.name, url: a.url }]
-      : [])),
-    [allApps],
-  );
-  const liveWallpaperApp = (liveWallpaper && liveWallpaperApps.find((a) => a.id === liveWallpaper)) || null;
   // The desktop's appearance as Settings shows and changes it, as ONE value per
   // change of it. Handed to Settings windows only (see DesktopWindow): built
   // inline on every desktop render, it was a new object each time, and the
@@ -4321,8 +4325,7 @@ function ChromeDesktopInner() {
     onWpBgColorChange: setWpBgColor,
     onWpOpacityChange: setWpOpacity,
     onMascotToggle: setMascotHidden,
-    liveWallpaperId: liveWallpaperApp?.id ?? "",
-    liveWallpaperApps,
+    liveWallpaperId: liveWallpaper ?? "",
     onLiveWallpaperChange: setLiveWallpaper,
     onWallpaperUpload: () => wallpaperInputRef.current?.click(),
     onCustomWallpaperDelete: (idx: number) => {
@@ -4353,7 +4356,7 @@ function ChromeDesktopInner() {
       if (wallpaperId === null) return;
       setWallpaperId(wallpaperIdAfterDelete(wallpaperId, idx, before, persistableFallbackWallpaperId));
     },
-  }), [renderedWallpaperId, wpFit, wpBgColor, paintedWpOpacity, mascotHidden, wallpapers, customWallpapers, storeCustomWallpapers, wallpaperId, persistableFallbackWallpaperId, liveWallpaperApp, liveWallpaperApps, setLiveWallpaper]);
+  }), [renderedWallpaperId, wpFit, wpBgColor, paintedWpOpacity, mascotHidden, wallpapers, customWallpapers, storeCustomWallpapers, wallpaperId, persistableFallbackWallpaperId, liveWallpaper]);
 
   // The desktop's side of every window, one value for the page's life — every
   // member is a callback with one identity — so a window's memo (DesktopWindow,
@@ -4759,7 +4762,7 @@ function ChromeDesktopInner() {
           closable. Nothing until /users/me has answered, so a physical box
           never draws it, not even for a moment. */}
       {settledSessionUser?.trial === true && <TrialBanner />}
-      {/* "What's new in 4.5": a dialog over the desktop and the chat, with the
+      {/* "What's new in 4.6": a dialog over the desktop and the chat, with the
           notice column held back while it is up. */}
       {whatsNew.visible && whatsNew.state && (
         <WhatsNewCard state={whatsNew.state} onDismiss={whatsNew.dismiss} onEngage={engageWhatsNew} />
@@ -5054,7 +5057,7 @@ function ChromeDesktopInner() {
           while maximized windows (on a phone: any window, or the chat) cover
           the desktop. */}
       <LiveWallpaper
-        url={liveWallpaperApp?.url ?? null}
+        url={liveWallpaperUrl(liveWallpaper)}
         covered={isMobile ? homeCovered : coveredByMaximized(openWindows.filter((w) => allApps.some((a) => a.id === w.appId)), deskScreens)}
         opacity={paintedWpOpacity}
         bgColor={wpBgColor}
@@ -5439,6 +5442,7 @@ function ChromeDesktopInner() {
               app={app}
               title={resolveAppName(app)}
               isActive={win.id === activeWindowId}
+              chatInFront={app.type === "clawdle" && ((chatOpen && chatZIndex > win.zIndex) || (!isMobile && chatWindows.some((w) => w.zIndex > win.zIndex)))}
               rightInset={chatRightInset}
               leftInset={chatLeftInset}
               settingsUi={app.type === "settings" ? settingsUi : undefined}

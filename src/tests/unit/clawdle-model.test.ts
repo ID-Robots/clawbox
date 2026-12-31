@@ -8,10 +8,12 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_OBJECTS,
   MAX_OPS_PER_CALL,
+  areaOf,
   applyOps,
   blankDoc,
   canRedo,
   canUndo,
+  pointedPart,
   cleanDoc,
   replayOps,
   safeAssetId,
@@ -361,5 +363,27 @@ describe("cleanDoc", () => {
     expect(cleanDoc({ ...s.doc, rev: -1 })).toBeNull();
     expect(cleanDoc({ ...s.doc, objects: [{ type: "rect" }] })).toBeNull();
     expect(cleanDoc("nope")).toBeNull();
+  });
+});
+
+describe("what present mode points at", () => {
+  const page = { width: 1600, height: 1000, objects: [{ id: "o1", type: "blur", color: "#111827", strokeWidth: 4, rect: { x: 100, y: 100, width: 200, height: 100 } }] } as CanvasContent;
+
+  it("is the box round the objects and areas named, with a little air, inside the page", () => {
+    expect(pointedPart(page, "o1")).toEqual({ x: 84, y: 84, width: 232, height: 132 });
+    expect(pointedPart(page, "o1,1500 900 200 200")).toEqual({ x: 84, y: 84, width: 1516, height: 916 });
+    // One that is gone is left out; with none left there is nothing to point at.
+    expect(pointedPart(page, "o1,gone")).toEqual(pointedPart(page, "o1"));
+    expect(pointedPart(page, "gone")).toBeNull();
+    expect(pointedPart(page, "3000 3000 10 10")).toBeNull();
+    // Just past the edge, and two past opposite edges: the air and the union reach the page, the parts do not.
+    expect(pointedPart(page, "1601 100 10 10")).toBeNull();
+    expect(pointedPart(page, "-100 100 50 50,1700 100 50 50")).toBeNull();
+    expect(pointedPart(page, "o1,1700 900 50 50")).toEqual(pointedPart(page, "o1"));
+  });
+
+  it("reads an area as four numbers with a size, and nothing else", () => {
+    expect(areaOf("10 20 30.5 40")).toEqual({ x: 10, y: 20, width: 30.5, height: 40 });
+    for (const entry of ["", "o1", "10 20 30", "10 20 0 40", "10 20 30 forty", "1 2 3 4 5"]) expect(areaOf(entry)).toBeNull();
   });
 });

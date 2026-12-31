@@ -31,6 +31,8 @@ export const TRIAL_ENV_PATH = "/etc/clawbox/trial.env";
 export const TRIAL_CLAIM_DIR = "/run/clawbox-trial";
 export const TRIAL_CLAIM_FILE = "claim.json";
 export const TRIAL_BOX_TUNNEL_FILE = "box-tunnel.json";
+/** The pool agent's own record of the claim (`claimedMarker`), which a factory reset leaves in place. */
+export const TRIAL_CLAIMED_MARKER_PATH = "/var/lib/clawbox/trial-claimed";
 /** The owner's first desktop, left for the pool agent to report (it holds the bearer). */
 export function trialDesktopMarkerPath(): string {
   return path.join(DATA_DIR, "trial-desktop-reached");
@@ -276,6 +278,23 @@ function asTrialRecord(value: unknown): TrialRecord | null {
   const r = value as Partial<TrialRecord>;
   if (typeof r.claimId !== "string" || typeof r.loginTokenSha256 !== "string" || typeof r.loginTokenExpiresAt !== "string") return null;
   return r as TrialRecord;
+}
+
+/**
+ * Is this POSITIVELY a trial box nobody has claimed? No claim in the store and
+ * no claimed marker of the pool agent's. Anything that cannot be read, a
+ * malformed claim record included, answers false.
+ */
+export async function isUnclaimedTrialBox(): Promise<boolean> {
+  if (!(await isTrialBox())) return false;
+  const { value, known } = await getKnown(TRIAL_RECORD_KEY);
+  if (!known || value !== undefined) return false;
+  try {
+    await fs.stat(TRIAL_CLAIMED_MARKER_PATH);
+    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code === "ENOENT";
+  }
 }
 
 /**

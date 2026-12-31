@@ -27,11 +27,11 @@
  * worse than none:
  *
  *  - THE HARNESS'S OWN TRANSCRIPT. Claude Code writes its own JSONL under the
- *    owner's home; ClawBox does not author it and does not rewrite it, so
- *    `scripts/coding-run-preview` — which tails that file in the owner's own
- *    terminal — shows what the harness wrote. That terminal already runs as the
- *    account that owns both the store and its key, so this is not a widening;
- *    it is the reason the guarantee is scoped to what the web server writes.
+ *    owner's home; ClawBox does not author it and does not rewrite it, which
+ *    is why the guarantee is scoped to what the web server writes.
+ *    `scripts/coding-run-preview`, which draws that file in the owner's own
+ *    terminal, masks it itself: the same values, under the same names, and
+ *    anything shaped like a credential.
  *  - A TRANSFORMED VALUE. A token the run base64-encodes, splits over two lines
  *    or prints one character per line is not the same bytes and is not matched.
  *    Redaction is a hygiene measure over accidental echoes, never a containment
@@ -45,8 +45,13 @@
  *    over has it rebuilt from the store, by the names on its record, before a
  *    line of its log is read (`restoreSecretsAfterRestart` in coding-agent.ts);
  *    a run whose values cannot all be had back — a one-run secret is never
- *    read back — has nothing more of its output read at all. There is no path
- *    where output is recorded with the table gone.
+ *    read back — has nothing more of its output read at all. The credentials
+ *    beside the owner's secrets (its account's, its MCP servers', a coding
+ *    machine's) come back from a copy sealed under the store's key for as long
+ *    as the run is not over (`keepRunCredentials`). So do the owner's secrets
+ *    of a run that gave up, for its Resume — never a one-run one, whose Resume
+ *    is refused then. There is no path where output is recorded with the table
+ *    gone.
  */
 
 /**

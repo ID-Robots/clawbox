@@ -112,6 +112,8 @@ export interface CallReadiness {
   pending: boolean;
   preference: CallEnginePreference;
   voice: CallVoice;
+  /** After how long without a word of the caller's a call pauses by itself; 0 for never. */
+  silenceMinutes: number;
   /** What each engine could do right now, for the choice in Settings. */
   available: { "openclaw-live": boolean; simple: boolean };
   /** Whether live calls through ChatGPT can exist here at all: OpenClaw only. */

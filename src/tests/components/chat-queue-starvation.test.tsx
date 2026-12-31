@@ -71,7 +71,7 @@ class FakeGatewayWs {
     sent.push(frame);
     const id = frame.id as string;
     if (frame.method === "connect") {
-      this.respond(id, { snapshot: { sessionDefaults: { mainSessionKey: SESSION } } });
+      this.respond(id, { snapshot: { sessionDefaults: { mainSessionKey: SESSION } }, auth: { scopes: ["operator.admin"] } });
       return;
     }
     if (frame.method === "chat.history") {
@@ -199,19 +199,20 @@ describe("chat send queue under a race with the drain", () => {
     await flush();
 
     // Strict serialization: B went out, D must NOT have — it belongs behind C.
-    expect(sentChatTexts()).toEqual(["msg A", "msg B"]);
+    await waitFor(() => expect(sentChatTexts()).toEqual(["msg A", "msg B"]));
 
-    // Each final releases exactly the next queued turn, in FIFO order.
+    // Each final releases exactly the next queued turn, in FIFO order — once
+    // the gateway has said that the turn before it is gone.
     await act(async () => { emitFinal("answer B"); });
-    await flush();
-    expect(sentChatTexts()).toEqual(["msg A", "msg B", "msg C"]);
+    await waitFor(() => expect(sentChatTexts()).toEqual(["msg A", "msg B", "msg C"]));
 
     await act(async () => { emitFinal("answer C"); });
-    await flush();
-    expect(sentChatTexts()).toEqual(["msg A", "msg B", "msg C", "msg D"]);
+    await waitFor(() => expect(sentChatTexts()).toEqual(["msg A", "msg B", "msg C", "msg D"]));
 
     await act(async () => { emitFinal("answer D"); });
     await flush();
+    // The hello granted operator.admin, so B, C and D each asked about the turn before.
+    expect(sent.filter((frame) => frame.method === "chat.history" && (frame.params as { limit?: number }).limit === 1)).toHaveLength(3);
     // Nothing extra ever went out, and every user turn reached the gateway.
     expect(sentChatTexts()).toEqual(["msg A", "msg B", "msg C", "msg D"]);
   });

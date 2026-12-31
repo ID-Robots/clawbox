@@ -11,7 +11,7 @@ import { useCall, type CallHost } from "@/hooks/useCall";
 import { askCallReadiness, useCallReadiness } from "@/hooks/useCallReadiness";
 import { ringNotOpened, useIncomingCall } from "@/hooks/useIncomingCall";
 import { callLinesFromHistory, type CallLine, type EndedCall } from "@/lib/call/ended-call";
-import { CALL_LIVE_AGAIN_EVERY_MS, CALL_LIVE_AGAIN_MS, isCallLive } from "@/lib/call/call-state";
+import { CALL_LIVE_AGAIN_EVERY_MS, CALL_LIVE_AGAIN_MS, isCallLive, resumePausedCall } from "@/lib/call/call-state";
 import { DEFAULT_CALL_VOICE, type CallEngineId } from "@/lib/call/engine";
 import { holdCallLine } from "@/lib/call/hold-line";
 import type { SpokenRow } from "@/lib/call/live-words";
@@ -140,8 +140,16 @@ export function isInChat(row: SpokenRow, messages: readonly Pick<ChatMessage, "r
     && (message.timestamp === row.filedAt || (message.timestamp >= from && message.text.trim() === row.text)));
 }
 
+/** The line a call leaves that paused by itself. It took no time, and has its place in the chat as a finished call does. */
+interface SilenceLine {
+  sessionKey: string;
+  startedAt: number;
+  durationMs: 0;
+  silentMinutes: number;
+}
+
 /** Which message each finished call comes after, by the clock. */
-export function placeEndedCalls<Call extends EndedCall>(messages: readonly Pick<ChatMessage, "timestamp">[], calls: readonly Call[]): Map<number, Call[]> {
+export function placeEndedCalls<Call extends Pick<EndedCall, "startedAt" | "durationMs">>(messages: readonly Pick<ChatMessage, "timestamp">[], calls: readonly Call[]): Map<number, Call[]> {
   const places = new Map<number, Call[]>();
   for (const call of calls) {
     const endedAt = call.startedAt + call.durationMs;
@@ -205,7 +213,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
   const readinessRef = useRef(readiness);
   useLayoutEffect(() => { readinessRef.current = readiness; });
   /** With the name the call was placed to: another tab may belong to another assistant. */
-  const [ended, setEnded] = useState<(EndedCall & { name: string })[]>([]);
+  const [ended, setEnded] = useState<((EndedCall & { name: string }) | SilenceLine)[]>([]);
   const [called, setCalled] = useState("ClawBox");
   const calledRef = useRef(called);
   const calledIn = useRef(new Set<string>());
@@ -235,7 +243,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
       // Still asking its gateway: an engine chosen by name is the one to try.
       const engine = now?.engine ?? (known.preference === "auto" ? undefined : known.preference);
       return {
-        engine, voice: known.voice, clears: now?.clears, missing: now ? now.liveMissing : known.liveMissing && "no_answer",
+        engine, voice: known.voice, silenceMinutes: known.silenceMinutes, clears: now?.clears, missing: now ? now.liveMissing : known.liveMissing && "no_answer",
         ...(engine === "clawbox-ai-live" && now?.clawboxAi ? { left: now.clawboxAi.nextCallSeconds } : {}),
         ...(known.preference === "auto" ? { automatic: { simple: known.available.simple } } : {}),
       };
@@ -256,6 +264,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     spokenHere: saySpokenHere,
     // Only the conversation on screen is read again; another one is read when it is opened.
     onTurnSettled: (key) => { if (optionsRef.current.sessionKey() === key) optionsRef.current.reload(); },
+    onSilence: (sessionKey, silentMinutes) => setEnded((prev) => [...prev, { sessionKey, startedAt: Date.now(), durationMs: 0, silentMinutes }]),
     onEnded: (call) => {
       setEnded((prev) => [...prev, { ...call, name: calledRef.current }]);
       if (optionsRef.current.sessionKey() === call.sessionKey) optionsRef.current.scrollToBottom();
@@ -273,6 +282,9 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     reasonDetail: readiness?.clawboxAi?.resetsAt,
     voice: readiness?.voice ?? DEFAULT_CALL_VOICE,
     goodbye: tr("call.goodbye", "Goodbye!"),
+    pausedWord: tr("call.status.paused", "Paused"),
+    requestFailed: tr("call.requestFailed", "The assistant could not take this request."),
+    silenceMinutes: readiness?.silenceMinutes,
     host,
   });
 
@@ -356,7 +368,12 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
   const waits = useRef(false);
   useEffect(() => {
     if (!answersRequests) return;
-    const onRequest = () => { waits.current = true; setRequestedAt((at) => at ?? Date.now()); };
+    const onRequest = () => {
+      // Said during a pause it is the press on Continue, whichever chat the call is in.
+      if (resumePausedCall()) return;
+      waits.current = true;
+      setRequestedAt((at) => at ?? Date.now());
+    };
     window.addEventListener(CALL_REQUEST_EVENT, onRequest);
     return () => window.removeEventListener(CALL_REQUEST_EVENT, onRequest);
   }, [answersRequests]);
@@ -444,8 +461,16 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     cardsAfter: (index) => (
       <>
         {index === -1 && phone && phase !== "idle" && call.state.minimised && <div aria-hidden="true" data-testid="call-bar-space" style={{ height: CALL_BAR_SPACE }} />}
-        {places.get(index)?.map((one) => <CallEndedCard key={one.startedAt} call={one} name={one.name} loadTranscript={loadTranscript} />)}
-        {wordPlaces.get(index)?.map((id) => <CallWords key={id} words={words} id={id} />)}
+        {[
+          ...(places.get(index) ?? []).map((one) => ({
+            at: one.startedAt + one.durationMs,
+            shown: "silentMinutes" in one
+              ? <p key={one.startedAt} data-testid="call-silence-line" style={{ marginBlock: 0, textAlign: "center", fontSize: 12.5, color: "var(--chat-ink-3)" }}>{tr("call.silencePaused", "Paused after {minutes} minutes of silence", { minutes: one.silentMinutes })}</p>
+              : <CallEndedCard key={one.startedAt} call={one} name={one.name} loadTranscript={loadTranscript} />,
+          })),
+          // What was said before such a pause stands above its line.
+          ...(wordPlaces.get(index) ?? []).map((id) => ({ at: words.row(id)?.startedAt ?? 0, shown: <CallWords key={id} words={words} id={id} /> })),
+        ].sort((a, b) => a.at - b.at).map((one) => one.shown)}
       </>
     ),
     hasWords: wordPlaces.size > 0,

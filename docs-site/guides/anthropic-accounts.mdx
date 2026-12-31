@@ -18,17 +18,17 @@ of their own. When the active account hits its limit, everything on it moves to 
 account together, and interrupted work continues where it was. A coding run already
 working on an account that can still answer stays there until it needs to move.
 
-<Frame caption="Settings → Providers → Anthropic accounts, in the order the box tries them">
+<Frame caption="Settings → AI → Claude accounts, in the order the box tries them">
   <img src="/images/4.0/settings-anthropic-accounts.png" alt="The Anthropic accounts card badged 2 of 3 ready: a Claude Max account marked In use, a Claude Pro account marked Limited until a time later today, and an API key marked Ready, with a button to connect another account." />
 </Frame>
 
 <Note>
 The accounts do not choose **which** AI answers in the chat by themselves. That is still
-the provider at the top of **Settings → Providers** (see
+the provider at the top of **Settings → AI** (see
 [Choose Your AI Provider](/setup/choose-ai-provider)). **Use these accounts for the chat
 too** is the one switch that moves the chat to Claude, and it does that through the same
 setting. While the chat runs on a Claude model, it holds every Claude account on this
-list. A sign-in you made for the chat yourself in **Settings → Providers** is kept: it is
+list. A sign-in you made for the chat yourself in **Settings → AI** is kept: it is
 tried last, after the accounts on this list.
 </Note>
 
@@ -68,10 +68,10 @@ tried last, after the accounts on this list.
   model again at the earlier of the two resets.
 - **A refused sign-in moves everything too.** If Anthropic refuses an account (a 401,
   a revoked sign-in or key), the box first checks with Anthropic. If the sign-in really
-  is dead, the account is marked **Needs re-authentication** and everything moves on. If
+  is dead, the account is marked **Sign in again** and everything moves on. If
   it was only a stale token, the account stays in use. If the account's organization has
   switched off Claude subscription access for Claude Code, there is nothing to check: the
-  account is marked **Needs re-authentication** straight away.
+  account is marked **Sign in again** straight away.
 - **A sign-in that cannot be renewed right now is left alone.** When the box cannot reach
   Anthropic to renew a sign-in (no network yet after a restart, a timeout, a page from a
   network filter in Anthropic's place), the account keeps its state and the box tries
@@ -106,7 +106,7 @@ length of a session window.
 
 <Steps>
   <Step title="Open the list">
-    Go to **Settings → Providers** and press **Anthropic accounts** on the Anthropic row:
+    Go to **Settings → AI** and press **Claude accounts** on the Anthropic row:
     the card opens under it.
   </Step>
   <Step title="Connect a Claude account">
@@ -158,21 +158,21 @@ or **All limited · back at 22:50**.
 | **In use** | The active account: new coding runs start on it, and the chat tries it first once it runs on these accounts. |
 | **Ready** | Can answer; waiting its turn. |
 | **Limited until 22:50** | At its usage limit: a run or the chat hit it, or Anthropic's usage reading shows its session or week used up. The time is in your clock, with the weekday when it is not today. |
-| **Sign-in expired** | The box could not renew the sign-in. Re-authenticate it, or for the Claude Code sign-in, run `claude` in the Terminal app again. |
-| **Needs re-authentication** | Anthropic refused the credential, for example after a revoked key or a password change. |
+| **Sign-in expired** | The box could not renew the sign-in. Press **Sign in again** on it, or for the Claude Code sign-in, run `claude` in the Terminal app again. |
+| **Sign in again** | Anthropic refused the credential, for example after a revoked key or a password change. |
 
 | Control | What it does |
 |---|---|
 | ↑ / ↓ | Move the account up or down in the order. The first account that can answer after the move becomes the active one. |
 | Rename | Change the name. It is only a label for you. |
-| Re-authenticate | Sign in again or paste a new key. The account keeps its place, and a limit it is under stays until its reset. Sign in as the same Claude account: a sign-in for a different one, including another account on the list, is refused and nothing changes. To add that account, use **Connect another account** instead. |
+| Sign in again | Sign in again or paste a new key. The account keeps its place, and a limit it is under stays until its reset. Sign in as the same Claude account: a sign-in for a different one, including another account on the list, is refused and nothing changes. To add that account, use **Connect another account** instead. |
 | Remove | Tap once to arm it and again to remove the account. Its credential is deleted from the box. |
 
 ## What you see when a limit hits
 
 - **On the card:** a line naming the account new coding runs start on and the one the
   chat is on (or that the chat does not use these accounts yet, with the button to put it
-  on them), and a **Last swap**
+  on them), and a **Last change**
   panel: when it happened, from which account to which, why (*Usage limit, back at
   22:50*, *Anthropic refused the sign-in*, *Your change*…), and what each part of the box
   did: *Coding runs: 2 carried on*, *Chat and scheduled tasks: switched*, *Failed turns:
@@ -186,7 +186,7 @@ or **All limited · back at 22:50**.
 - **A notice** on the desktop, and in your Telegram chat if you connected a bot. There
   are two kinds: one when an account is set aside (limited or refused) and the box
   switches, and one when no account is left. Pressing the desktop notice opens
-  **Settings → Providers**. You get no notice when the box goes back to your first
+  **Settings → AI**. You get no notice when the box goes back to your first
   account, or when you switch by hand.
 - **On a waiting run's card:** *Waiting: every Anthropic account on this box is at its
   usage limit. It carries on by itself at 22:50.* You don't need to press **Resume**.
@@ -197,7 +197,7 @@ or **All limited · back at 22:50**.
 2. Press **Use these accounts for the chat too** on the card. The chat switches to
    Claude on these accounts, with no sign-in of its own.
 3. Start a coding run and send a chat message.
-4. Move account #2 to the top of the list. The **Last swap** panel shows *Your change*,
+4. Move account #2 to the top of the list. The **Last change** panel shows *Your change*,
    and new chat conversations start on account #2, with no restart. A conversation or a
    run already working on account #1 stays there while that account can still answer.
 5. To see a real limit's path without waiting for one, the owner-only test hook
