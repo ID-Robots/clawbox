@@ -52,12 +52,12 @@ export async function connectionsBox(env: Record<string, string>, originVar: str
   people([ALICE]);
 
   const asked: Asked[] = [];
-  const answers = new Map<string, (request: Asked) => Answer>();
-  const service = await listen((req, body, res) => {
+  const answers = new Map<string, (request: Asked) => Answer | Promise<Answer>>();
+  const service = await listen(async (req, body, res) => {
     const url = new URL(req.url ?? "/", ORIGIN);
     const request: Asked = { method: req.method ?? "", path: decodeURIComponent(url.pathname), query: url.searchParams, headers: req.headers, body };
     asked.push(request);
-    const answer = answers.get(request.path)?.(request) ?? { status: 404, json: { error: { code: "itemNotFound" } } };
+    const answer = (await answers.get(request.path)?.(request)) ?? { status: 404, json: { error: { code: "itemNotFound" } } };
     const whole = typeof answer.status === "number" ? answer as Extract<Answer, { status: number }> : { status: 200, json: answer };
     res.writeHead(whole.status, { "Content-Type": "application/json", ...whole.headers }).end(whole.text ?? JSON.stringify(whole.json ?? {}));
   });

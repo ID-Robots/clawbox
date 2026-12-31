@@ -7,7 +7,7 @@ import fs from "fs/promises";
 
 import { isRelayReturnOrigin } from "@/lib/google-connect";
 import type { SlackConnectConfig } from "@/lib/oauth-config";
-import { beginRelaySignIn, readRelaySignIn, takeRelaySignIn } from "./relay";
+import { beginRelaySignIn, isRelaySignInOut, takeRelaySignIn } from "./relay";
 import type { ConnectionStatus, SignInProblem } from "./status";
 import {
   askJson, forgetSignIn, form, isAnother, isRecord, lookUp, nonEmpty, oneAtATime, pendingPath, readSignIn, saveSignIn, statusOf, tokensIn, tokensOf, withAccess, withoutTokens,
@@ -15,7 +15,7 @@ import {
 } from "./store";
 
 export const slackStatus = (config: SlackConnectConfig | null): Promise<ConnectionStatus> =>
-  statusOf("slack", config !== null, async () => ((await readRelaySignIn("slack")) ? {} : null));
+  statusOf("slack", config !== null, async () => ((await isRelaySignInOut("slack")) ? {} : null));
 
 /** Slack's sign-in page for the owner's browser. `origin`: the address they have this box open at, where the relay sends them back to. */
 export async function startSlack(config: SlackConnectConfig, origin: string): Promise<{ url: string } | "already_connected" | SignInProblem> {
@@ -40,22 +40,22 @@ const PROBLEM_OF: Record<string, SignInProblem> = {
 /** Slack's answer, brought by the relay: the account's name, or why there is none. */
 export function finishSlack(config: SlackConnectConfig, query: URLSearchParams): Promise<{ account: string } | SignInProblem> {
   return oneAtATime("slack", async () => {
-    const verifier = await takeRelaySignIn("slack", query);
-    if (!verifier) return "failed";
-    const code = query.get("code");
-    if (!code) return lookUp(PROBLEM_OF, query.get("error")) ?? "failed";
-    const answer = await askJson(`${config.apiUrl}/oauth.v2.access`, form({ client_id: config.clientId, code, code_verifier: verifier, redirect_uri: config.redirectUri }));
-    if (!answer) return "no_answer";
-    const tokens = answer.body.ok === true ? tokensOf(answer.body.authed_user) : null;
-    if (!tokens) return lookUp(PROBLEM_OF, answer.body.error) ?? "failed";
-    // Only for the name on the card. Without it the ids Slack has just given do: the permission is there, and is not to be lost.
-    const me = (await askJson(`${config.apiUrl}/auth.test`, withToken(tokens.accessToken)))?.body ?? {};
-    const { authed_user, team: given } = answer.body;
-    const user = nonEmpty(me.user) ?? (isRecord(authed_user) ? nonEmpty(authed_user.id) : null) ?? "Slack";
-    const team = nonEmpty(me.team) ?? (isRecord(given) ? nonEmpty(given.name) : null);
-    const account = withoutTokens(team ? `${user} (${team})` : user, tokensIn(tokens));
-    await saveSignIn("slack", { account, ...tokens });
-    return { account };
+    return await takeRelaySignIn("slack", query, async (verifier) => {
+      const code = query.get("code");
+      if (!code) return lookUp(PROBLEM_OF, query.get("error")) ?? "failed";
+      const answer = await askJson(`${config.apiUrl}/oauth.v2.access`, form({ client_id: config.clientId, code, code_verifier: verifier, redirect_uri: config.redirectUri }));
+      if (!answer) return "no_answer";
+      const tokens = answer.body.ok === true ? tokensOf(answer.body.authed_user) : null;
+      if (!tokens) return lookUp(PROBLEM_OF, answer.body.error) ?? "failed";
+      // Only for the name on the card. Without it the ids Slack has just given do: the permission is there, and is not to be lost.
+      const me = (await askJson(`${config.apiUrl}/auth.test`, withToken(tokens.accessToken)))?.body ?? {};
+      const { authed_user, team: given } = answer.body;
+      const user = nonEmpty(me.user) ?? (isRecord(authed_user) ? nonEmpty(authed_user.id) : null) ?? "Slack";
+      const team = nonEmpty(me.team) ?? (isRecord(given) ? nonEmpty(given.name) : null);
+      const account = withoutTokens(team ? `${user} (${team})` : user, tokensIn(tokens));
+      await saveSignIn("slack", { account, ...tokens });
+      return { account };
+    }) ?? "failed";
   });
 }
 

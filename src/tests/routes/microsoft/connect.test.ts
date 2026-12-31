@@ -177,6 +177,23 @@ describe("signing in through the relay", () => {
     expect(box.files("microsoft")).toEqual([]);
   });
 
+  it("still says waiting while the answer is being exchanged, for a card told otherwise stops looking", async () => {
+    const seen: unknown[] = [];
+    const look = async () => { seen.push((await box.ask(status, "owner")).body); };
+    box.answers.set(`${LOGIN}/token`, async () => { await look(); return tokens(1); });
+    box.answers.set("/v1.0/me", async () => { await look(); return { mail: "owner@example.com" }; });
+    const url = await begin();
+    expect((await answered(url, { code: "c" })).status).toBe(200);
+    expect(seen).toEqual(Array(2).fill({ configured: true, state: "waiting", account: null }));
+    expect((await box.ask(status, "owner")).body).toMatchObject({ state: "connected" });
+    expect(box.files("microsoft")).toEqual(["microsoft-connect.json"]);
+  });
+
+  it("does not wait for ever for an exchange that a restart cut off", async () => {
+    fs.writeFileSync(box.file("microsoft-connect-state.json"), JSON.stringify({ finishing: true, expiresAt: Date.now() - 1 }));
+    expect((await box.ask(status, "owner")).body.state).toBe("none");
+  });
+
   it("counts the last of two clicks alone", async () => {
     box.answers.set(`${LOGIN}/token`, () => tokens(1));
     const urls = await Promise.all([begin(), begin()]);

@@ -8,7 +8,7 @@
  */
 import { isRelayReturnOrigin } from "@/lib/google-connect";
 import type { MicrosoftConnectConfig } from "@/lib/oauth-config";
-import { beginRelaySignIn, readRelaySignIn, takeRelaySignIn } from "./relay";
+import { beginRelaySignIn, isRelaySignInOut, takeRelaySignIn } from "./relay";
 import type { ConnectionStatus, SignInProblem } from "./status";
 import {
   askJson, endsAt, forgetSignIn, form, isAnother, isRecord, lookUp, nonEmpty, oneAtATime, pendingPath, readPrivate, readSignIn, saveSignIn, statusOf, tokensIn, tokensOf, withAccess, withoutTokens, writePrivate,
@@ -34,7 +34,7 @@ async function readPending(): Promise<Pending | null> {
 const clearPending = () => fs.rm(pendingPath("microsoft"), { force: true });
 
 export const microsoftStatus = (config: MicrosoftConnectConfig | null): Promise<ConnectionStatus> => statusOf("microsoft", config !== null, async () => {
-  if (await readRelaySignIn("microsoft")) return {};
+  if (await isRelaySignInOut("microsoft")) return {};
   const pending = await readPending();
   if (!pending || pending.expiresAt <= Date.now()) return null;
   const { userCode, url, expiresAt, everyMs } = pending;
@@ -91,16 +91,16 @@ export function startMicrosoft(config: MicrosoftConnectConfig, origin: string): 
 /** Microsoft's answer, brought by the relay: the account's name, or why there is none. What Microsoft wrote about it goes no further than its numbers. */
 export function finishMicrosoft(config: MicrosoftConnectConfig, query: URLSearchParams): Promise<{ account: string } | SignInProblem> {
   return oneAtATime("microsoft", async () => {
-    const verifier = await takeRelaySignIn("microsoft", query);
-    if (!verifier) return "failed";
-    const code = query.get("code");
-    if (!code) return problemOf({ error: query.get("error"), error_codes: [...(query.get("error_description") ?? "").matchAll(/AADSTS(\d+)/g)].map(([, number]) => Number(number)) });
-    const answer = await askJson(config.tokenEndpoint, form({
-      grant_type: "authorization_code", client_id: config.clientId, scope: config.scopes, code, code_verifier: verifier, redirect_uri: config.redirectUri,
-    }));
-    if (!answer || answer.status === 429 || answer.status >= 500) return "no_answer";
-    const tokens = tokensOf(answer.body);
-    return answer.status === 200 && tokens ? { account: await keep(config, tokens) } : problemOf(answer.body);
+    return await takeRelaySignIn("microsoft", query, async (verifier) => {
+      const code = query.get("code");
+      if (!code) return problemOf({ error: query.get("error"), error_codes: [...(query.get("error_description") ?? "").matchAll(/AADSTS(\d+)/g)].map(([, number]) => Number(number)) });
+      const answer = await askJson(config.tokenEndpoint, form({
+        grant_type: "authorization_code", client_id: config.clientId, scope: config.scopes, code, code_verifier: verifier, redirect_uri: config.redirectUri,
+      }));
+      if (!answer || answer.status === 429 || answer.status >= 500) return "no_answer";
+      const tokens = tokensOf(answer.body);
+      return answer.status === 200 && tokens ? { account: await keep(config, tokens) } : problemOf(answer.body);
+    }) ?? "failed";
   });
 }
 

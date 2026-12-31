@@ -13,6 +13,8 @@ import { nonEmpty, pendingPath, readPrivate, writePrivate, type Service } from "
 
 /** How long the owner has at the service. */
 const SIGN_IN_MS = 10 * 60 * 1000;
+/** Longer than the exchange and the look at the account can take. */
+const FINISH_MS = 2 * 60 * 1000;
 
 interface Pending { state: string; verifier: string; expiresAt: number }
 
@@ -21,6 +23,13 @@ export async function readRelaySignIn(service: Service): Promise<Pending | null>
   const raw = await readPrivate(pendingPath(service));
   const [state, verifier] = [nonEmpty(raw?.state), nonEmpty(raw?.verifier)];
   return state && verifier && typeof raw?.expiresAt === "number" && raw.expiresAt > Date.now() ? { state, verifier, expiresAt: raw.expiresAt } : null;
+}
+
+/** Whether the card is to say `waiting`: one is out at the service, or its answer is here and is being exchanged. */
+export async function isRelaySignInOut(service: Service): Promise<boolean> {
+  if (await readRelaySignIn(service)) return true;
+  const raw = await readPrivate(pendingPath(service));
+  return raw?.finishing === true && typeof raw.expiresAt === "number" && raw.expiresAt > Date.now();
 }
 
 /** Start one, in place of any before it: what the service's page is asked with. `origin`: where the relay sends the browser back to. */
@@ -36,10 +45,15 @@ function sameText(a: string, b: string): boolean {
   return one.length === two.length && crypto.timingSafeEqual(one, two);
 }
 
-/** The verifier for the answer the relay brought, once: whatever comes of it, this state opens nothing again. null, and the one that is waiting stays, for an answer to another sign-in. */
-export async function takeRelaySignIn(service: Service, query: URLSearchParams): Promise<string | null> {
+/** `finish` with the verifier for the answer the relay brought, once: whatever comes of it, this state opens nothing again. null, and the one that is waiting stays, for an answer to another sign-in. */
+export async function takeRelaySignIn<T>(service: Service, query: URLSearchParams, finish: (verifier: string) => Promise<T>): Promise<T | null> {
   const pending = await readRelaySignIn(service);
   if (!pending || !sameText(query.get("state") ?? "", pending.state)) return null;
-  await fs.rm(pendingPath(service), { force: true });
-  return pending.verifier;
+  // A page that looks during the exchange is told to keep looking: at `none` it stops, and would never show the connection.
+  await writePrivate(pendingPath(service), { finishing: true, expiresAt: Date.now() + FINISH_MS });
+  try {
+    return await finish(pending.verifier);
+  } finally {
+    await fs.rm(pendingPath(service), { force: true });
+  }
 }
