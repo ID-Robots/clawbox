@@ -405,7 +405,18 @@ describe.each(["openclaw", "hermes"])("an upload on %s", (active) => {
     expect(await listed()).toMatchObject([{ store: { slug: "our-week", version: "1.0.0", newer: false } }]);
     const screen = await screenOf(idOf("weekly-report"));
     expect(screen).toMatchObject({ slug: "our-week", version: "1.0.1" });
+    store.answer = "none";
+    expect(await (await upload(screen)).json()).toMatchObject({ code: "unreachable" });
+    store.answer = "full";
+    expect(await screenOf(idOf("weekly-report"))).toMatchObject({ slug: "our-week", version: "1.0.1" });
     expect((await upload(screen)).status).toBe(200);
+  });
+
+  it("takes a new address for a skill that is in the Store already, with the version on the screen", async () => {
+    store.apps = [{ slug: "weekly-report", kind: "skill", version: "1.0.0" }];
+    write(made("weekly-report"), { "SKILL.md": skill("Weekly report") });
+    expect((await upload(await screenOf(idOf("weekly-report")), [], "our-week")).status).toBe(201);
+    expect(store.uploads.map((one) => [one.metadata.slug, one.metadata.version])).toEqual([["our-week", "1.0.1"]]);
   });
 
   it("never replaces an app of the owner's that is no skill", async () => {

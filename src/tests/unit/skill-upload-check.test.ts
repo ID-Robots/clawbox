@@ -253,6 +253,11 @@ it("takes a flag for curl's own only up to the end of its command", () => {
   expect(kinds("curl https://example.com/?a=1\\&b=2; echo -u report:Run2026x")).toEqual(new Set());
 });
 
+it("asks about a password in an address that looks like a variable", () => {
+  expect(kinds("amqp://bot:$ecret2026@localhost:5672")).toEqual(new Set(["maybe"]));
+  expect(kinds("amqp://bot:$DB_PASS2@localhost:5672")).toEqual(new Set());
+});
+
 it("asks about a generated value right after an equals sign, whatever its name", () => {
   for (const text of [`WEBHOOK_SIG=${HEX}`, `SESSION=${HEX}`, `https://example.com/x?sig=${HEX}`]) expect([text, [...kinds(text)]]).toEqual([text, ["maybe"]]);
   expect(kinds("REPORT=weekly_report_for_the_whole_team_2")).toEqual(new Set());

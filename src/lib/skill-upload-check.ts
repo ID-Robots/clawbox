@@ -262,7 +262,7 @@ function secretIn(line: string, known: KnownHere, start = ""): "secret" | "maybe
   }
   for (const m of line.matchAll(BEARER_RE)) if ((/\d/.test(m[1]) ? !wordy(m[1]) : randomLetters(m[1])) && !REFERENCE_RE.test(m[1])) return "secret";
   for (const m of line.matchAll(URL_PASSWORD_RE)) {
-    if (REFERENCE_RE.test(m[1])) continue;
+    if (REFERENCE_RE.test(m[1])) { if (MAYBE_NO_REFERENCE_RE.test(m[1])) worst = "maybe"; continue; }
     if (!NOT_A_VALUE.has(m[1].toLowerCase()) && !PLACEHOLDER_RE.test(m[1])) return "secret";
     worst = "maybe";
   }
