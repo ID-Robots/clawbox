@@ -266,7 +266,8 @@ function secretIn(line: string, known: KnownHere, start = ""): "secret" | "maybe
   for (const m of line.matchAll(BEARER_RE)) if ((/\d/.test(m[1]) ? !wordy(m[1]) : randomLetters(m[1])) && !REFERENCE_RE.test(m[1])) return "secret";
   // Shorter, or without a digit: `Basic` is a user and a password in base64, and what makes no words is no word after "Bearer".
   for (const m of line.matchAll(BEARER_RE)) {
-    const pair = /^basic/i.test(m[0]) && /^[\x20-\x7e]+:[\x20-\x7e]+$/.test(Buffer.from(m[1], "base64").toString("latin1"));
+    const said = /^basic/i.test(m[0]) ? Buffer.from(m[1], "base64").toString("latin1") : "";
+    const pair = /^[\x20-\x7e]+$/.test(said) && said.slice(1, -1).includes(":");
     if (pair || (!madeOfWords(m[1]) && !PLACEHOLDER_RE.test(m[1]) && !REFERENCE_RE.test(m[1]))) worst = "maybe";
   }
   for (const m of line.matchAll(URL_PASSWORD_RE)) {

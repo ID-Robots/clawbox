@@ -59,7 +59,8 @@ const MAX_DEPTH = 6;
 /** Where what was uploaded is kept: skill id → {@link Receipt}. */
 const RECEIPTS_KEY = "skill_uploads";
 
-interface Receipt { slug: string; version: string; digest: string }
+/** `by`: the account it went to, by its id in the Store, or by the box's link while the Store has not said the id. */
+interface Receipt { slug: string; version: string; digest: string; by?: string }
 /** `unanswered`: sent, and the Store's answer was lost. Its own list tells whether it has it. */
 type Kept = Partial<Receipt> & { unanswered?: Receipt };
 
@@ -355,8 +356,18 @@ async function receipts(): Promise<Record<string, Kept>> {
   return recordIn(await get(RECEIPTS_KEY)) as Record<string, Kept>;
 }
 
-/** What was sent without an answer counts once the Store lists it, unless another skill of this box has that address. */
-function settled(kept: Record<string, Kept>, apps: PublishStatus["apps"]): Record<string, Kept> {
+const accountOf = (apps: PublishStatus["apps"]) => apps.map((app) => app.ownerUserId).find((id): id is string => typeof id === "string" && id !== "");
+const linkOf = (token: string) => crypto.createHash("sha256").update(token).digest("hex").slice(0, 16);
+
+/**
+ * What was sent without an answer counts once the Store lists it, unless
+ * another skill of this box has that address. What went to another account
+ * than the linked one says nothing about this one's list.
+ */
+async function settled(all: Record<string, Kept>, apps: PublishStatus["apps"]): Promise<Record<string, Kept>> {
+  const [account, token] = [accountOf(apps), await portalToken()];
+  const ours = (one?: Partial<Receipt>) => !account || !one?.by || one.by === account || (token !== null && one.by === linkOf(token));
+  const kept = Object.fromEntries(Object.entries(all).map(([id, { unanswered, ...one }]): [string, Kept] => [id, { ...(ours(one) ? one : {}), ...(unanswered && ours(unanswered) ? { unanswered } : {}) }]));
   return Object.fromEntries(Object.entries(kept).map(([id, one]) => {
     const sent = one.unanswered;
     const there = sent && apps.some((app) => app.kind === "skill" && app.slug === sent.slug && app.version === sent.version)
@@ -387,7 +398,7 @@ const versionOf = (app: Record<string, unknown> | null): string | null => (typeo
 /** The skills made on this box, and which of them are in the Store. */
 export async function listMySkills(): Promise<MySkills> {
   const [found, status, all] = await Promise.all([foundSkills(), storePublishStatus(), receipts()]);
-  const kept = settled(all, status.apps);
+  const kept = await settled(all, status.apps);
   const asked = status.linked && status.canPublish !== null;
   const named = await Promise.all(found.map(async (one) => ({ ...one, ...labels(await readMaybe(path.join(one.dir, "SKILL.md")) ?? "", one.dir) })));
   const skills = await Promise.all(named.map(async ({ id, dir, root, name, description }): Promise<MySkill> => {
@@ -421,8 +432,9 @@ const stopsUpload = (one: SkillFinding) => one.kind === "secret";
 let remembering: Promise<unknown> = Promise.resolve();
 function remember(id: string, receipt: Kept): Promise<unknown> {
   remembering = remembering.then(async () => {
+    const sentTo = (receipt.unanswered ?? receipt).slug;
     const others = Object.entries(await receipts()).map(([other, { unanswered, ...one }]): [string, Kept] => [other, {
-      ...(one.slug === receipt.slug ? {} : one), ...(unanswered && unanswered.slug !== (receipt.unanswered ?? receipt).slug ? { unanswered } : {}),
+      ...(one.slug === receipt.slug || one.slug === sentTo ? {} : one), ...(unanswered && unanswered.slug !== sentTo ? { unanswered } : {}),
     }]);
     await set(RECEIPTS_KEY, { ...Object.fromEntries(others), [id]: receipt });
   })
@@ -434,7 +446,7 @@ async function screenOf(id: string, found: readonly Found[], asked?: string): Pr
   const one = found.find((candidate) => candidate.id === id);
   if (!one) throw new SkillError({ code: "not_found" });
   const [skill, known, status, all] = await Promise.all([readSkill(one), knownHere(), storePublishStatus(), receipts()]);
-  const kept = settled(all, status.apps);
+  const kept = await settled(all, status.apps);
   const files: SkillFile[] = [];
   for (const { path: rel, bytes } of skill.files) {
     const text = skillFileText(bytes);
@@ -491,7 +503,7 @@ async function sendSkill(asked: SkillUpload): Promise<{ created: boolean; versio
   // This very upload is in the Store: its answer was lost, or the button was pressed twice.
   if (last?.digest === skill.digest && last.slug === at.slug && last.version === asked.version && versionOf(at.app) === asked.version) {
     const there = mapPublishResponse(200, { app: at.app });
-    await remember(asked.id, { slug: last.slug, version: last.version, digest: last.digest });
+    await remember(asked.id, { slug: last.slug, version: last.version, digest: last.digest, by: last.by });
     if (there.ok) return { created: false, version: asked.version, storeUrl: there.storeUrl };
   }
   const yes = new Set(asked.confirmed);
@@ -510,7 +522,7 @@ async function sendSkill(asked: SkillUpload): Promise<{ created: boolean; versio
   // No time of a file: it is nobody's business when the owner worked on it.
   const buffer = await packTarGz(skill.files.map((file) => ({ path: file.path, type: "file" as const, mode: file.executable ? 0o755 : 0o644, mtime: 0, data: file.bytes })), { maxBytes: SKILL_MAX_BYTES * 2 });
   const outcome = await sendPackage({ slug: at.slug, name: skill.name, description: skill.description, kind: "skill", version, iconUrl: "" }, { buffer, size: buffer.length }, token);
-  const receipt: Receipt = { slug: at.slug, version, digest: skill.digest };
+  const receipt: Receipt = { slug: at.slug, version, digest: skill.digest, by: accountOf(outcome.ok ? [outcome.app] : status.apps) ?? linkOf(token) };
   if (!outcome.ok) {
     console.warn(`[my-skills] upload refused: ${outcome.code}`);
     if (outcome.retryable) await remember(asked.id, { ...last, unanswered: receipt });

@@ -15,9 +15,10 @@ import type { SkillScreen } from "@/lib/my-skills";
 import { saveEnv } from "@/tests/helpers/env";
 import { installSessionFixture, type SessionFixture } from "@/tests/helpers/session";
 
-const harness = vi.hoisted(() => ({ active: "openclaw" }));
+const TOKEN = "claw_test_0123456789abcdef";
+const harness = vi.hoisted(() => ({ active: "openclaw", token: "" }));
 vi.mock("@/lib/harness", async (importOriginal) => ({ ...(await importOriginal<object>()), getActiveHarness: async () => harness.active }));
-vi.mock("@/lib/harness/credentials", () => ({ resolveClawaiEntitlementToken: async () => "claw_test_0123456789abcdef", CLAWBOX_AI_PROXY_URL: "http://127.0.0.1:1/api/ai" }));
+vi.mock("@/lib/harness/credentials", () => ({ resolveClawaiEntitlementToken: async () => harness.token, CLAWBOX_AI_PROXY_URL: "http://127.0.0.1:1/api/ai" }));
 
 const MCP_TOKEN = "mcp-bearer-token-for-the-agent-0123456789";
 /** Made up, in the shape of a real one. */
@@ -94,7 +95,7 @@ beforeEach(async () => {
   server = http.createServer((req, res) => { void standIn(req, res); });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   process.env.PORTAL_WEB = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  harness.active = "openclaw";
+  Object.assign(harness, { active: "openclaw", token: TOKEN });
   vi.resetModules();
   route = await import("@/app/setup-api/apps/my-skills/route");
 });
@@ -474,6 +475,55 @@ describe.each(["openclaw", "hermes"])("an upload on %s", (active) => {
     expect(stores).toMatchObject({ [idOf("our-plan")]: { slug: "our-plan", version: "1.0.0" }, [idOf("weekly-report")]: null });
     expect(await (await upload(await screenOf(idOf("weekly-report")), [], "our-plan")).json()).toMatchObject({ code: "slug_taken" });
     expect((await upload(await screenOf(idOf("our-plan")))).status).toBe(200);
+  });
+
+  it("gives the address on too when the one before had also been uploaded there before", async () => {
+    write(made("weekly-report"), { "SKILL.md": skill("Weekly report") });
+    expect((await upload(await screenOf(idOf("weekly-report")), [], "our-plan")).status).toBe(201);
+    store.answer = "none";
+    expect(await (await upload(await screenOf(idOf("weekly-report")))).json()).toMatchObject({ code: "unanswered" });
+    fs.renameSync(made("weekly-report"), path.join(home, "away"));
+    write(made("our-plan"), { "SKILL.md": skill("Our plan") });
+    store.answer = "lost";
+    expect(await (await upload(await screenOf(idOf("our-plan")))).json()).toMatchObject({ code: "unanswered" });
+    store.answer = "full";
+    fs.renameSync(path.join(home, "away"), made("weekly-report"));
+    const stores = Object.fromEntries((await listed()).map((row) => [row.id, row.store]));
+    expect(stores).toMatchObject({ [idOf("our-plan")]: { slug: "our-plan", version: "1.0.1", newer: false }, [idOf("weekly-report")]: null });
+    expect(await (await upload(await screenOf(idOf("weekly-report")), [], "our-plan")).json()).toMatchObject({ code: "slug_taken" });
+    expect(store.uploads).toHaveLength(2);
+  });
+
+  it.each(["full", "lost"] as const)("does not take an entry of another account for the upload of this one (answer: %s)", async (answer) => {
+    write(made("weekly-report"), { "SKILL.md": skill("Weekly report") });
+    const screen = await screenOf(idOf("weekly-report"));
+    store.answer = answer;
+    await upload(screen);
+    store.answer = "full";
+    const entry = store.apps[0];
+    // The Store's list says whose it is.
+    store.apps = [{ ...entry, ownerUserId: "one" }];
+    expect(await (await upload(screen)).json()).toMatchObject({ ok: true, version: "1.0.0" });
+    expect(store.uploads).toHaveLength(1);
+    // Another account, with a skill of its own at that address and version.
+    harness.token = `${TOKEN}2`;
+    store.apps = [{ ...entry, ownerUserId: "two", updatedAt: "2020-01-01T00:00:00.000Z" }];
+    expect((await listed())[0]).toMatchObject({ store: { version: "1.0.0", newer: true } });
+    const stale = await upload(screen);
+    expect(stale.status).not.toBe(200);
+    expect(await stale.json()).toMatchObject({ code: "changed", screen: { version: "1.0.1" } });
+    expect(store.uploads).toHaveLength(1);
+  });
+
+  it("keeps a typed address when the same account is linked again with another token", async () => {
+    write(made("weekly-report"), { "SKILL.md": skill("Weekly report") });
+    store.apps = [{ slug: "other", kind: "tool", version: "1.0.0", ownerUserId: "one" }];
+    store.answer = "lost";
+    await upload(await screenOf(idOf("weekly-report")), [], "our-week");
+    store.answer = "full";
+    store.apps = store.apps.map((app) => ({ ...app, ownerUserId: "one" }));
+    harness.token = `${TOKEN}2`;
+    expect((await listed())[0]).toMatchObject({ store: { slug: "our-week", version: "1.0.0", newer: false } });
   });
 
   it("takes a new address for a skill that is in the Store already, with the version on the screen", async () => {
