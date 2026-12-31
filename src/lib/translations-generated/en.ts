@@ -6781,7 +6781,7 @@ const table: Record<string, string> = {
   "st.own.e.tooLarge": "It is too large. A skill can have up to 256 files and 4 MB, each file up to 1 MB.",
   "st.own.failed": "Your skills could not be read",
   "st.own.files": "All of its files ({n})",
-  "st.own.filesAbout": "Each one is sent whole, as you see it here.",
+  "st.own.filesAbout": "Each one is sent whole. Its text is shown here; a file that is not text is sent too, and not shown.",
   "st.own.goes": "This is exactly what everyone would see. Nothing is sent until you press the button at the end.",
   "st.own.in": "In the Store, {version}",
   "st.own.k.account": "Account or card number",

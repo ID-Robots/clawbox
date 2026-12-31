@@ -6781,7 +6781,7 @@ const table: Record<string, string> = {
   "st.own.e.tooLarge": "È troppo grande. Una competenza può avere fino a 256 file e 4 MB, ogni file fino a 1 MB.",
   "st.own.failed": "Non è stato possibile leggere le tue competenze",
   "st.own.files": "Tutti i suoi file ({n})",
-  "st.own.filesAbout": "Ognuno viene inviato per intero, così come lo vedi qui.",
+  "st.own.filesAbout": "Ognuno viene inviato per intero. Il testo è mostrato qui; un file che non è testo viene inviato lo stesso, ma non mostrato.",
   "st.own.goes": "Questo è esattamente ciò che vedrebbero tutti. Non viene inviato nulla finché non premi il pulsante alla fine.",
   "st.own.in": "Nello Store, {version}",
   "st.own.k.account": "Numero di conto o di carta",

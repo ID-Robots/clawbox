@@ -453,7 +453,7 @@ export const nl: Record<string, string> = {
   "st.own.address": "Zijn adres in de Winkel",
   "st.own.addressHint": "Kleine Latijnse letters, cijfers en losse streepjes.",
   "st.own.files": "Al zijn bestanden ({n})",
-  "st.own.filesAbout": "Elk bestand wordt in zijn geheel verstuurd, zoals je het hier ziet.",
+  "st.own.filesAbout": "Elk bestand wordt in zijn geheel verstuurd. De tekst staat hier; een bestand dat geen tekst is, wordt ook verstuurd maar niet getoond.",
   "st.own.clean": "Er is niets in gevonden.",
   "st.own.look": "Bekijk wat er gevonden is en geef dan toestemming.",
   "st.own.stopped": "Dit houdt het uploaden tegen.",

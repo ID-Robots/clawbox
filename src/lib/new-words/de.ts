@@ -453,7 +453,7 @@ export const de: Record<string, string> = {
   "st.own.address": "Seine Adresse im Store",
   "st.own.addressHint": "Kleine lateinische Buchstaben, Ziffern und einzelne Bindestriche.",
   "st.own.files": "Alle seine Dateien ({n})",
-  "st.own.filesAbout": "Jede wird ganz gesendet, so wie Sie sie hier sehen.",
+  "st.own.filesAbout": "Jede wird ganz gesendet. Ihr Text steht hier; eine Datei, die kein Text ist, wird auch gesendet, aber nicht angezeigt.",
   "st.own.clean": "Darin wurde nichts gefunden.",
   "st.own.look": "Sehen Sie sich an, was gefunden wurde, und stimmen Sie dann zu.",
   "st.own.stopped": "Das verhindert das Hochladen.",

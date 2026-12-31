@@ -128,7 +128,7 @@ const COMMANDS: readonly { value: RegExp; program?: RegExp; pair?: string }[] = 
   flagOf("mysql(?:dump|admin|import|check|show)?|mariadb(?:-dump|-admin)?", "p"),
   flagOf(String.raw`(?:docker|podman)\s+login|mongo(?:sh|dump|restore|export|import)?`, String.raw`p\s*`),
   flagOf("redis-cli", String.raw`a\s*`),
-  { ...flagOf("curl", String.raw`(?:\w{0,8}[uU]\s*|-(?:proxy-)?user[\s=]+)`, "[^|]"), pair: ":" },
+  { ...flagOf("curl", String.raw`(?:\w{0,8}[uU]\s*|-(?:proxy-)?user[\s=]+)`, String.raw`(?:"[^"\n]*"|'[^'\n]*'|[^|;&"'])`), pair: ":" },
   { ...flagOf("smbclient|smbget|rpcclient", String.raw`(?:U\s*|-user[\s=]+)`), pair: "%" },
   echoedTo(String.raw`sudo(?![\w-])[^|;&]{0,80}?\s(?:-\w*S|--stdin)`),
   { ...echoedTo(String.raw`(?:[\w./-]+\s+){0,4}chpasswd`), pair: ":" },

@@ -312,7 +312,7 @@ const secretNameOf = (name: string): SecretName =>
  * Credential values this box holds, for the literal pass: string values under
  * a credential-shaped name in data/config.json (nested too) and in the
  * environment. Only values that look like one — no space, a letter and a
- * digit — so a setting such as `"auth_mode": "password"` never turns a word
+ * digit, or 20 letters and more in one piece — so a setting such as `"auth_mode": "password"` never turns a word
  * into a hole in every line. Under a PASSWORD name any value of that length
  * goes in, spaces and all, and once more without them: an email app password
  * is `abcd efgh ijkl mnop`, letters only, and is sent either way.
@@ -326,7 +326,7 @@ export async function boxSecrets(): Promise<string[]> {
       out.add(v);
       const joined = v.replace(/\s+/g, "");
       if (joined.length >= 10) out.add(joined);
-    } else if (/^\S{10,4096}$/.test(v) && /\d/.test(v) && /[A-Za-z]/.test(v)) {
+    } else if (/^\S{10,4096}$/.test(v) && ((/\d/.test(v) && /[A-Za-z]/.test(v)) || /^[A-Za-z]{20,}$/.test(v))) {
       out.add(v);
     }
   };

@@ -6781,7 +6781,7 @@ const table: Record<string, string> = {
   "st.own.e.tooLarge": "Er ist zu groß. Ein Skill darf bis zu 256 Dateien und 4 MB haben, jede Datei bis zu 1 MB.",
   "st.own.failed": "Ihre Skills konnten nicht gelesen werden",
   "st.own.files": "Alle seine Dateien ({n})",
-  "st.own.filesAbout": "Jede wird ganz gesendet, so wie Sie sie hier sehen.",
+  "st.own.filesAbout": "Jede wird ganz gesendet. Ihr Text steht hier; eine Datei, die kein Text ist, wird auch gesendet, aber nicht angezeigt.",
   "st.own.goes": "Genau das würden alle sehen. Es wird nichts gesendet, bis Sie am Ende auf den Knopf drücken.",
   "st.own.in": "Im Store, {version}",
   "st.own.k.account": "Konto- oder Kartennummer",

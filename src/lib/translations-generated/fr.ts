@@ -6781,7 +6781,7 @@ const table: Record<string, string> = {
   "st.own.e.tooLarge": "Elle est trop volumineuse. Une compétence peut avoir jusqu'à 256 fichiers et 4 Mo, chaque fichier jusqu'à 1 Mo.",
   "st.own.failed": "Vos compétences n'ont pas pu être lues",
   "st.own.files": "Tous ses fichiers ({n})",
-  "st.own.filesAbout": "Chacun est envoyé en entier, tel que vous le voyez ici.",
+  "st.own.filesAbout": "Chacun est envoyé en entier. Son texte est affiché ici ; un fichier qui n’est pas du texte est envoyé aussi, sans être affiché.",
   "st.own.goes": "C'est exactement ce que tout le monde verrait. Rien n'est envoyé avant que vous appuyiez sur le bouton à la fin.",
   "st.own.in": "Dans la boutique, {version}",
   "st.own.k.account": "Numéro de compte ou de carte",

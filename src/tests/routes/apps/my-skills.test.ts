@@ -144,8 +144,8 @@ describe("which skills are listed", () => {
     expect((await listed()).map((one) => one.id)).toEqual(["hermes/weekly-report"]);
   });
 
-  it("lists nothing when the record of what was installed cannot be read", async () => {
-    write(workspace(), { "skills/weekly-report/SKILL.md": skill("Weekly report"), ".clawhub/lock.json": "{ half" });
+  it.each(["{ half", '{"version":1,"skills":[]}', '{"skills":null}'])("lists nothing when the record of what was installed cannot be read: %s", async (record) => {
+    write(workspace(), { "skills/weekly-report/SKILL.md": skill("Weekly report"), ".clawhub/lock.json": record });
     const res = await get();
     expect(res.status).toBe(503);
     expect(await res.json()).toEqual({ ok: false, code: "unreadable" });
@@ -354,6 +354,30 @@ describe.each(["openclaw", "hermes"])("an upload on %s", (active) => {
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ ok: false, code: "skills_not_taken" });
     expect(store.uploads).toEqual([]);
+  });
+
+  it("refuses a token of this box that is letters only, under no name", async () => {
+    const token = ["qzvkwtbnxrjlm", "hsycpdfgqeuaio"].join("");
+    process.env.ACME_SERVICE_TOKEN = token;
+    try {
+      write(made("weekly-report"), { "SKILL.md": skill("Weekly report", `Say ${token} at the door.`) });
+      const res = await upload(await screenOf(idOf("weekly-report")), ["SKILL.md"]);
+      expect(res.status).toBe(422);
+      expect(await res.json()).toMatchObject({ code: "secret" });
+      expect(store.uploads).toEqual([]);
+    } finally {
+      delete process.env.ACME_SERVICE_TOKEN;
+    }
+  });
+
+  it("lets one of two skills through when both ask for the same address at once", async () => {
+    write(made("weekly-report"), { "SKILL.md": skill("Weekly report") });
+    write(made("shift-plan"), { "SKILL.md": skill("Shift plan") });
+    const [one, two] = [await screenOf(idOf("weekly-report")), await screenOf(idOf("shift-plan"))];
+    const said = await Promise.all([upload(one, [], "our-plan"), upload(two, [], "our-plan")]);
+    expect(said.map((res) => res.status)).toEqual([201, 409]);
+    expect(await said[1].json()).toMatchObject({ code: "slug_taken" });
+    expect(store.uploads).toHaveLength(1);
   });
 
   it("never replaces an app of the owner's that is no skill", async () => {

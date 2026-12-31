@@ -42,6 +42,7 @@ import { OPENCLAW_HOME, openclawSkillRoot, readConfigStrict, resolveWorkspaceVal
 import { resolveDefaultAgentId, rosterWorkspace } from "./openclaw-default-agent";
 import { ownerUsername } from "./owner-username";
 import { PREFERENCE_KEY_PREFIX } from "./preference-schema";
+import { createSerialLock } from "./serial-lock";
 import { checkSkillFile, checkSkillText, skillFileText, type KnownHere, type SkillFinding } from "./skill-upload-check";
 import { bumpVersion, isExcludedFromPackage, portalToken, publishFailure, sendPackage, storePublishStatus, type PublishCode, type PublishStatus } from "./store-publish";
 import { packTarGz } from "./tar-gz";
@@ -190,6 +191,7 @@ async function openclawSkills(): Promise<Found[]> {
   const root = named ? path.join(resolveWorkspaceValue(named), "skills") : openclawSkillRoot();
   if (!root) return [];
   const [lock, shipped] = await Promise.all([jsonRecord(path.join(path.dirname(root), ".clawhub", "lock.json")), clawboxSkillNames()]);
+  if (lock?.skills !== undefined && (!lock.skills || typeof lock.skills !== "object" || Array.isArray(lock.skills))) throw new SkillError({ code: "unreadable" });
   const installed = new Set(Object.keys(recordIn(lock?.skills)).map((key) => key.split("/").pop()));
   const out: Found[] = [];
   for (const rel of await skillFolders(root)) {
@@ -447,8 +449,12 @@ export interface SkillUpload {
   confirmed: readonly string[];
 }
 
+/** One at a time: the receipt of the one before says which addresses are taken. */
+const oneUpload = createSerialLock();
 /** Upload one skill, as the owner saw it. Throws {@link SkillError} with the reason for anything else. */
-export async function uploadSkill(asked: SkillUpload): Promise<{ created: boolean; version: string; storeUrl: string }> {
+export const uploadSkill = (asked: SkillUpload) => oneUpload(() => sendSkill(asked));
+
+async function sendSkill(asked: SkillUpload): Promise<{ created: boolean; version: string; storeUrl: string }> {
   const { screen, skill, at, status } = await screenOf(asked.id, await foundSkills(), asked.slug);
   if (screen.files.some((file) => file.findings.some(stopsUpload))) throw new SkillError({ code: "secret", screen });
   if (screen.digest !== asked.digest) throw new SkillError({ code: "changed", screen });

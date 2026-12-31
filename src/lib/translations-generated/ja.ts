@@ -6781,7 +6781,7 @@ const table: Record<string, string> = {
   "st.own.e.tooLarge": "大きすぎます。スキルは 256 ファイル、4 MB まで、1 ファイルは 1 MB までです。",
   "st.own.failed": "スキルを読み込めませんでした",
   "st.own.files": "すべてのファイル（{n}）",
-  "st.own.filesAbout": "どれもここに見えるとおり、全体が送信されます。",
+  "st.own.filesAbout": "どれも全体が送信されます。テキストはここに表示されます。テキストでないファイルも送信されますが、表示されません。",
   "st.own.goes": "誰にでも見えるようになるのは、ここにあるものがすべてです。最後のボタンを押すまで何も送信されません。",
   "st.own.in": "ストアに公開中、{version}",
   "st.own.k.account": "口座番号またはカード番号",

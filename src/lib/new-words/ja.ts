@@ -453,7 +453,7 @@ export const ja: Record<string, string> = {
   "st.own.address": "ストアでのアドレス",
   "st.own.addressHint": "半角の英小文字、数字、連続しないハイフンが使えます。",
   "st.own.files": "すべてのファイル（{n}）",
-  "st.own.filesAbout": "どれもここに見えるとおり、全体が送信されます。",
+  "st.own.filesAbout": "どれも全体が送信されます。テキストはここに表示されます。テキストでないファイルも送信されますが、表示されません。",
   "st.own.clean": "何も見つかりませんでした。",
   "st.own.look": "見つかったものを確認してから、許可してください。",
   "st.own.stopped": "これがあるためアップロードできません。",

@@ -65,7 +65,7 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 const open = async (name = "my-skill-workspace/weekly") => { await userEvent.click(await screen.findByTestId(name)); await screen.findByTestId("my-skill-screen"); };
-const button = () => screen.getByTestId("my-skill-upload");
+const button = () => screen.getByRole("button", { name: /^upload\s*Upload (?:to the Store|version )|^Upload (?:to the Store|version )/ });
 
 describe("My skills", () => {
   it.each([

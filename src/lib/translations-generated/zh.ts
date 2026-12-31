@@ -6781,7 +6781,7 @@ const table: Record<string, string> = {
   "st.own.e.tooLarge": "它太大了。一个技能最多 256 个文件、4 MB，每个文件最多 1 MB。",
   "st.own.failed": "无法读取你的技能",
   "st.own.files": "它的全部文件（{n}）",
-  "st.own.filesAbout": "每个文件都会完整发送，与你在这里看到的一样。",
+  "st.own.filesAbout": "每个文件都会完整发送。文本内容显示在这里；非文本文件也会发送，但不显示。",
   "st.own.goes": "所有人会看到的正是这些内容。在你按下最后的按钮之前，不会发送任何东西。",
   "st.own.in": "已在应用商店，{version}",
   "st.own.k.account": "账号或卡号",

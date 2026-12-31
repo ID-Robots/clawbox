@@ -6781,7 +6781,7 @@ const table: Record<string, string> = {
   "st.own.e.tooLarge": "Den är för stor. En skill får ha upp till 256 filer och 4 MB, varje fil upp till 1 MB.",
   "st.own.failed": "Dina skills kunde inte läsas",
   "st.own.files": "Alla dess filer ({n})",
-  "st.own.filesAbout": "Var och en skickas i sin helhet, så som du ser den här.",
+  "st.own.filesAbout": "Var och en skickas i sin helhet. Texten visas här; en fil som inte är text skickas också, men visas inte.",
   "st.own.goes": "Det här är exakt vad alla skulle se. Inget skickas förrän du trycker på knappen i slutet.",
   "st.own.in": "I Butiken, {version}",
   "st.own.k.account": "Konto- eller kortnummer",

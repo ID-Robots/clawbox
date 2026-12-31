@@ -453,7 +453,7 @@ export const sv: Record<string, string> = {
   "st.own.address": "Dess adress i Butiken",
   "st.own.addressHint": "Små latinska bokstäver, siffror och enstaka bindestreck.",
   "st.own.files": "Alla dess filer ({n})",
-  "st.own.filesAbout": "Var och en skickas i sin helhet, så som du ser den här.",
+  "st.own.filesAbout": "Var och en skickas i sin helhet. Texten visas här; en fil som inte är text skickas också, men visas inte.",
   "st.own.clean": "Inget hittades i den.",
   "st.own.look": "Titta på det som hittades och ge sedan ditt ja.",
   "st.own.stopped": "Det här stoppar uppladdningen.",

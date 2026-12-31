@@ -453,7 +453,7 @@ export const zh: Record<string, string> = {
   "st.own.address": "它在应用商店中的地址",
   "st.own.addressHint": "小写拉丁字母、数字和单个连字符。",
   "st.own.files": "它的全部文件（{n}）",
-  "st.own.filesAbout": "每个文件都会完整发送，与你在这里看到的一样。",
+  "st.own.filesAbout": "每个文件都会完整发送。文本内容显示在这里；非文本文件也会发送，但不显示。",
   "st.own.clean": "没有发现任何问题。",
   "st.own.look": "请查看发现的内容，然后确认。",
   "st.own.stopped": "这会阻止上传。",

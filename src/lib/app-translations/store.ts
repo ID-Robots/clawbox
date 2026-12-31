@@ -83,7 +83,7 @@ export const storeWords = words({
   "st.own.address": ["Its address in the Store", "Адресът му в магазина"],
   "st.own.addressHint": ["Small Latin letters, digits and single dashes.", "Малки латински букви, цифри и единични тирета."],
   "st.own.files": ["All of its files ({n})", "Всичките му файлове ({n})"],
-  "st.own.filesAbout": ["Each one is sent whole, as you see it here.", "Всеки се изпраща цял, както го виждате тук."],
+  "st.own.filesAbout": ["Each one is sent whole. Its text is shown here; a file that is not text is sent too, and not shown.", "Всеки се изпраща цял. Текстът му се вижда тук; файл, който не е текст, също се изпраща, но не се показва."],
   "st.own.clean": ["Nothing was found in it.", "Нищо не е намерено в него."],
   "st.own.look": ["Look at what was found, then say yes.", "Вижте какво е намерено и потвърдете."],
   "st.own.stopped": ["This stops the upload.", "Това спира качването."],
