@@ -1,6 +1,7 @@
 /**
  * The voice calls that are up on this box, as the pages holding them say, and
- * the two things the box may ask of such a page: to end its call, or to pause it.
+ * what the box may ask of such a page: to end its call, to pause it, and for a
+ * picture of the screen its person shares in it, or to stop that.
  *
  * A call lives in one browser page. That page keeps one request open here for
  * as long as the call is up (`holdCall`), so a call exists for the box exactly
@@ -14,7 +15,8 @@
  * Each call is its caller's own (TASK-4077): `user` is a ClawBox user's name,
  * null for the owner, and nobody's page or assistant sees or ends another's.
  *
- * In memory only: a restarted web server has no open request either.
+ * In memory only: a restarted web server has no open request either. A picture
+ * passes through on its way to whoever asked, and is kept nowhere.
  */
 
 /** How long one request of a page is kept before it is answered "still up": under every proxy's patience. */
@@ -30,12 +32,16 @@ export const CALL_END_WAIT_MS = 8_000;
  * call's confirmed end must not cover.
  */
 export const CALL_JUST_ENDED_MS = 60_000;
+/** A picture is taken at once, and has to come up a slow line. */
+export const CALL_LOOK_WAIT_MS = 15_000;
 /** One person with a few screens; more is a page gone wrong. */
 const MAX_OPEN = 8;
 
-type Asked = "end" | "pause";
+type Asked = "end" | "pause" | "look" | "stop";
+/** The page on the screen that is shared in its call: a picture of it (JPEG, base64), that it is shared no more, or why there is none. */
+export type ScreenWord = { picture: string } | "stopped" | "not_sharing" | "paused" | "no_picture";
 /** The page's word on what it was asked for: its call is over, is paused, or goes on as it was. */
-type Word = "over" | "paused" | "stays";
+type Word = "over" | "paused" | "stays" | { screen: ScreenWord };
 
 interface OpenCall {
   user: string | null;
@@ -76,10 +82,11 @@ function openCalls(user: string | null): OpenCall[] {
 export const hasOpenCall = (user: string | null): boolean => openCalls(user).length > 0;
 export const lastCallOverAt = (user: string | null): number | null => book.overAt.get(user) ?? null;
 
-const answerWith = (asked: Asked | null) => ({ end: asked === "end", ...(asked === "pause" ? { pause: true } : {}) });
+interface Held { end: boolean; pause?: boolean; screen?: "look" | "stop" }
+const answerWith = (asked: Asked | null): Held => ({ end: asked === "end", ...(asked === "pause" ? { pause: true } : {}), ...(asked === "look" || asked === "stop" ? { screen: asked } : {}) });
 
-/** The page's word that its call is up. Resolves when the call should end or pause, or after `waitMs` for the page to ask again. */
-export function holdCall(callId: string, sessionKey: string, user: string | null, signal: AbortSignal, waitMs = CALL_HOLD_MS): Promise<{ end: boolean; pause?: boolean }> {
+/** The page's word that its call is up. Resolves when the page is asked for something, or after `waitMs` for it to ask again. */
+export function holdCall(callId: string, sessionKey: string, user: string | null, signal: AbortSignal, waitMs = CALL_HOLD_MS): Promise<Held> {
   const up = openCalls(user).length;
   let call = book.open.get(callId);
   if (call && call.user !== user) return Promise.resolve({ end: false });
@@ -122,11 +129,14 @@ export function callOver(callId: string, user: string | null): void {
 export const callStays = (callId: string, user: string | null): void => callGoesOn(callId, user, "stays");
 /** The page's word that its call is paused: nobody is heard in it. */
 export const callPaused = (callId: string, user: string | null): void => callGoesOn(callId, user, "paused");
+/** The page's word on the screen shared in its call, asked to look at it or to stop. Dropped when nobody waits for it. */
+export const callScreen = (callId: string, user: string | null, screen: ScreenWord): void => callGoesOn(callId, user, { screen });
 
 function callGoesOn(callId: string, user: string | null, word: Word): void {
   const call = book.open.get(callId);
   if (!call || call.user !== user) return;
-  call.asked = null;
+  // A word about the screen leaves an end or a pause that was asked for since as it is.
+  if (typeof word === "string" || call.asked === "look" || call.asked === "stop") call.asked = null;
   for (const heard of call.onWord) heard(word);
 }
 
@@ -139,11 +149,22 @@ export type PauseCallAnswer =
   | { paused: true }
   | { paused: false; reason: "no_call" | "several_calls" | "not_confirmed" | "not_now" | "asker_unknown" };
 
-/** Ask a page for one of the two, and wait for its word on it; null when none comes in time. */
+export type ScreenRefusal = "no_call" | "several_calls" | "not_confirmed" | "not_now" | "asker_unknown" | "other_chat" | Exclude<ScreenWord, "stopped" | { picture: string }>;
+
+/** The answer to the assistant's `call_screen`. `seen`: what is on the screen, in words. `why`: what the vision model said when it could not look. */
+export type ScreenAnswer = { seen: string } | { stopped: true } | { refused: ScreenRefusal | "not_seen"; why?: string };
+
+/** Ask a page for one of these, and wait for its word on it; null when none comes in time. */
 async function askPage(call: OpenCall, what: Asked, waitMs: number): Promise<Word | null> {
   call.asked = what;
   const word = await new Promise<Word | null>((resolve) => {
-    const heard = (said: Word | null) => { clearTimeout(timer); call.onWord.delete(heard); resolve(said); };
+    const heard = (said: Word | null) => {
+      // A picture somebody asked for a moment before is no answer to this.
+      if ((what === "end" || what === "pause") && said !== null && typeof said !== "string") return;
+      clearTimeout(timer);
+      call.onWord.delete(heard);
+      resolve(said);
+    };
     const timer = setTimeout(() => heard(null), waitMs);
     call.onWord.add(heard);
     call.answer?.(what);
@@ -176,4 +197,37 @@ export async function pauseCall(user: string | null, waitMs = CALL_END_WAIT_MS):
   const word = await askPage(call, "pause", waitMs);
   if (word === "paused") return { paused: true };
   return { paused: false, reason: word === "over" ? "no_call" : word === "stays" ? "not_now" : "not_confirmed" };
+}
+
+/**
+ * Ask the page that holds that person's call for one picture of the screen they
+ * share in it. Only for the call's own conversation, `from`: another chat of
+ * theirs, a channel or a schedule gets none. Nothing here starts a sharing.
+ */
+export async function lookAtScreen(user: string | null, from: readonly string[], waitMs = CALL_LOOK_WAIT_MS): Promise<{ picture: string } | { refused: ScreenRefusal }> {
+  const up = openCalls(user);
+  if (up.length === 0) return { refused: "no_call" };
+  // Every one of them: with two chats asking at once it is not known which one gets the answer.
+  const [call, another] = from.length === 0 ? [] : up.filter((one) => from.every((key) => key === one.sessionKey));
+  if (!call) return { refused: "other_chat" };
+  if (another) return { refused: "several_calls" };
+  if (call.asked === "end" || call.asked === "pause") return { refused: "not_now" };
+  const word = await askPage(call, "look", waitMs);
+  if (word !== null && typeof word === "object") {
+    if (typeof word.screen === "object") return word.screen;
+    return { refused: word.screen === "stopped" ? "not_sharing" : word.screen };
+  }
+  return { refused: word === "over" ? "no_call" : word === "paused" ? "paused" : "not_confirmed" };
+}
+
+/** Ask that person's page to stop sharing the screen, and wait for its word that it has. */
+export async function stopScreen(user: string | null, waitMs = CALL_END_WAIT_MS): Promise<{ stopped: true } | { refused: ScreenRefusal }> {
+  const [call, another] = openCalls(user);
+  if (!call) return { refused: "no_call" };
+  if (another) return { refused: "several_calls" };
+  if (call.asked === "end" || call.asked === "pause") return { refused: "not_now" };
+  const word = await askPage(call, "stop", waitMs);
+  if (word === "over") return { stopped: true };
+  if (word === null || typeof word === "string" || typeof word.screen === "object") return { refused: "not_confirmed" };
+  return word.screen === "stopped" ? { stopped: true } : { refused: word.screen };
 }

@@ -293,6 +293,8 @@ export interface TurnRequest {
   readonly callerSpeaks?: boolean;
   /** With `callerSpeaks`: the call is one the assistant rang for, and this is what about. */
   readonly rangAbout?: string;
+  /** With `callerSpeaks`: the user shares their screen in the call, and the assistant can look at it (`call_screen`). */
+  readonly sharesScreen?: boolean;
   /**
    * How often the conversation had been cleared when the caller began
    * (`CallReadiness.clears`): Hermes refuses the turn with `cleared` when it has

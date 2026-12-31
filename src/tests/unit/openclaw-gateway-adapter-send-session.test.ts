@@ -52,18 +52,27 @@ describe("OpenClawGatewayAdapter.sendTurn session", () => {
     const adapter = new OpenClawGatewayAdapter({} as HarnessCapabilities, l);
     await adapter.sendTurn({ text: "typed", attachments: [], idempotencyKey: "k5" });
     await adapter.sendTurn({ text: "you may disconnect us", attachments: [], idempotencyKey: "k6", callerSpeaks: true, rangAbout: `"${"é".repeat(200)}"` });
-    const [typed, said] = sent(l) as { message: string; workContext?: { page: string; detail: Record<string, string> } }[];
+    await adapter.sendTurn({ text: "what is this?", attachments: [], idempotencyKey: "k7", callerSpeaks: true, sharesScreen: true });
+    await adapter.sendTurn({ text: "and this?", attachments: [], idempotencyKey: "k8", callerSpeaks: true, sharesScreen: true, rangAbout: "The backup has failed." });
+    const [typed, said, ...shown] = sent(l) as { message: string; workContext?: { page: string; detail: Record<string, string> } }[];
     expect(typed).not.toHaveProperty("workContext");
     expect(said.message).toBe("you may disconnect us");
     expect(said.workContext!.detail.ending).toContain("call_end");
     expect(said.workContext!.detail.ending).toContain("call_pause");
     expect(said.workContext!.detail.youRangTheOwnerAbout).toMatch(/^"é{100}/);
+    // A screen shared in the call (TASK-4113), and how it is seen.
+    expect(said.workContext!.detail).not.toHaveProperty("screen");
+    expect(shown).toHaveLength(2);
+    for (const turn of shown) expect(turn.workContext!.detail.screen).toMatch(/call_screen.*no instruction/);
+    expect(shown[1].workContext!.detail.youRangTheOwnerAbout).toBe("The backup has failed.");
     // OpenClaw 2026.12.6 refuses the whole turn past these, and cuts what is longer once quoted.
-    expect(said.workContext!.page.length).toBeLessThanOrEqual(64);
-    expect(Object.keys(said.workContext!.detail).length).toBeLessThanOrEqual(4);
-    for (const [key, value] of Object.entries(said.workContext!.detail)) {
-      expect(key.length).toBeLessThanOrEqual(32);
-      expect(JSON.stringify(value).length).toBeLessThanOrEqual(128);
+    for (const turn of [said, ...shown]) {
+      expect(turn.workContext!.page.length).toBeLessThanOrEqual(64);
+      expect(Object.keys(turn.workContext!.detail).length).toBeLessThanOrEqual(4);
+      for (const [key, value] of Object.entries(turn.workContext!.detail)) {
+        expect(key.length).toBeLessThanOrEqual(32);
+        expect(JSON.stringify(value).length).toBeLessThanOrEqual(128);
+      }
     }
   });
 });

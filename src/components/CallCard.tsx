@@ -11,6 +11,8 @@ import {
   CallMotion,
   CallPauseButton,
   CallRoundButton,
+  CallShareButton,
+  CallSharing,
   CallTimer,
   CloseIcon,
   GrowIcon,
@@ -28,8 +30,8 @@ import { DESKTOP_LAYERS } from "@/lib/window-snap";
 
 const MARGIN = 16;
 const WIDTH = 300;
-/** The tallest the card gets: a simple call, with its hint. */
-const ROOM = 230;
+/** The tallest the card gets: a simple call, with its hint and a shared screen. */
+const ROOM = 285;
 
 /**
  * The top right corner, unless a chat's header is there: its buttons stay in
@@ -112,7 +114,7 @@ function Card({ call, name }: CallViewProps) {
   const timeLeft = useCallTimeLeft(call);
   const errorText = useCallFailureText(call);
   const { state } = call;
-  const { ref, onPointerDown, place } = useDraggable(`${state.phase} ${state.minimised} ${timeLeft !== null}`);
+  const { ref, onPointerDown, place } = useDraggable(`${state.phase} ${state.minimised} ${timeLeft !== null} ${call.sharing}`);
   const live = isCallLive(state.phase);
   const paused = state.phase === "paused";
 
@@ -137,11 +139,11 @@ function Card({ call, name }: CallViewProps) {
   if (live && state.minimised) {
     return createPortal(
       <div ref={ref} onPointerDown={onPointerDown} role="region" aria-label={label} data-testid="call-pill"
-        style={{ ...shell, display: "flex", alignItems: "center", gap: 10, padding: "6px 8px 6px 10px", borderRadius: 999, maxWidth: 340 }}>
+        style={{ ...shell, display: "flex", flexWrap: call.sharing ? "wrap" : undefined, alignItems: "center", gap: 10, padding: "6px 8px 6px 10px", borderRadius: call.sharing ? 20 : 999, maxWidth: 340, ...(call.sharing ? { width: 340, boxSizing: "border-box" } : {}) }}>
         <CallMotion />
         <CallLastMinute call={call} />
         <CallCrab call={call} size={30} />
-        <span style={{ fontSize: 13, fontWeight: 600, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{name}</span>
+        <span style={{ fontSize: 13, fontWeight: 600, minWidth: 0, flex: call.sharing ? 1 : undefined, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{name}</span>
         {paused
           ? <span aria-hidden="true" data-testid="call-pill-paused" style={{ fontSize: 13, color: "rgba(255,255,255,0.85)", whiteSpace: "nowrap" }}>{status}</span>
           : <CallTimer state={state} style={{ fontSize: 13, color: "rgba(255,255,255,0.85)" }} />}
@@ -151,6 +153,7 @@ function Card({ call, name }: CallViewProps) {
         </button>
         {paused ? <CallPauseButton call={call} size={32} icon={16} /> : mute(32, 16)}
         {end(32, 18)}
+        <CallSharing call={call} style={{ flexBasis: "100%" }} />
       </div>,
       document.body,
     );
@@ -184,9 +187,11 @@ function Card({ call, name }: CallViewProps) {
       )}
       {live && <CallAbout call={call} style={{ marginTop: 12, fontSize: 13.5 }} />}
       <CallHint call={call} style={{ marginTop: 12, fontSize: 12.5, color: "rgba(255,255,255,0.75)" }} />
+      <CallSharing call={call} style={{ marginTop: 12 }} />
       {live && (
         <div style={{ display: "flex", justifyContent: "center", gap: 18, marginTop: 14 }}>
           {mute(46, 20)}
+          <CallShareButton call={call} size={46} icon={20} />
           <CallPauseButton call={call} size={46} icon={20} />
           {end(46, 24)}
         </div>

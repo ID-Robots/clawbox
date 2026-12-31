@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import CallCard from "@/components/CallCard";
 import CallEndedCard from "@/components/CallEndedCard";
 import { PhoneIcon, useMinutesLeft } from "@/components/CallParts";
-import CallScreen, { CALL_BAR_SPACE } from "@/components/CallScreen";
+import CallScreen, { CALL_BAR_SHARING_SPACE, CALL_BAR_SPACE } from "@/components/CallScreen";
 import CallWords from "@/components/CallWords";
 import IncomingCall from "@/components/IncomingCall";
 import { useCall, type CallHost } from "@/hooks/useCall";
@@ -215,13 +215,13 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     isMain: (sessionKey) => optionsRef.current.isMain?.(sessionKey) ?? false,
     socket: () => optionsRef.current.socket(),
     request: (method, params) => optionsRef.current.request(method, params),
-    sendTurn: async ({ text, idempotencyKey, sessionKey, clears, rangAbout }) => {
+    sendTurn: async ({ text, idempotencyKey, sessionKey, clears, rangAbout, sharesScreen }) => {
       // The header's picks are the conversation's on screen: once the owner has
       // moved on, the call's own goes by what its session already holds.
       const onScreen = optionsRef.current.sessionKey() === sessionKey;
       const picks = onScreen ? optionsRef.current.turnOptions?.() : undefined;
       if (onScreen) optionsRef.current.scrollToBottom();
-      const result = await optionsRef.current.adapter.sendTurn({ text, attachments: [], idempotencyKey, sessionKey, ownRun: true, callerSpeaks: true, rangAbout, clears, ...picks });
+      const result = await optionsRef.current.adapter.sendTurn({ text, attachments: [], idempotencyKey, sessionKey, ownRun: true, callerSpeaks: true, rangAbout, sharesScreen, clears, ...picks });
       return result.acknowledgedOnly ? { acknowledged: true } : { acknowledged: false, text: result.text };
     },
     engineNow: async (sessionKey, { engine: onButton, signal }) => {
@@ -449,7 +449,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     ),
     cardsAfter: (index) => (
       <>
-        {index === -1 && phone && phase !== "idle" && call.state.minimised && <div aria-hidden="true" data-testid="call-bar-space" style={{ height: CALL_BAR_SPACE }} />}
+        {index === -1 && phone && phase !== "idle" && call.state.minimised && <div aria-hidden="true" data-testid="call-bar-space" style={{ height: CALL_BAR_SPACE + (call.sharing ? CALL_BAR_SHARING_SPACE : 0) }} />}
         {places.get(index)?.map((one) => <CallEndedCard key={one.startedAt} call={one} name={one.name} loadTranscript={loadTranscript} />)}
         {wordPlaces.get(index)?.map((id) => <CallWords key={id} words={words} id={id} />)}
       </>

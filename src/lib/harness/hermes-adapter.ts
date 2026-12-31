@@ -689,7 +689,7 @@ export class HermesAdapter implements HarnessAdapter {
           // agent with no idea what "it" is.
           ...(resumed ? { sessionId: resumed } : {}),
           ...(turnId ? { turnId } : {}),
-          ...(req.callerSpeaks ? { callerSpeaks: true, ...(req.rangAbout ? { rangAbout: req.rangAbout } : {}) } : {}),
+          ...(req.callerSpeaks ? { callerSpeaks: true, ...(req.rangAbout ? { rangAbout: req.rangAbout } : {}), ...(req.sharesScreen ? { sharesScreen: true } : {}) } : {}),
           ...(req.clears !== undefined ? { clears: req.clears } : {}),
           // An agent role's tab: the turn runs on that role's profile. Read
           // from the context captured above, like the key, so a reply never

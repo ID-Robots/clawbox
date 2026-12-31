@@ -335,8 +335,8 @@ export function withTurnNote(toolName, params, call) {
 }
 
 /** The tools about voice calls, those that reach the asker's own desktop (TASK-4107) and those of a connected account (TASK-4097, TASK-4098), as the ClawBox MCP server names them. The last two with its prefix: an MCP server the owner added may name its own tools `slack_…` or `ui_open_app` too, and gets no conversation of ours. */
-const PERSON_TOOL = /(?:^|__)(?:call_(?:end|pause|ring|state)|clawbox__(?:ui_open_app|ui_desktop_(?:state|arrange)|clawdle_open|prime_radiant_window(?:_look)?|(?:microsoft|slack)_[a-z_]+))$/;
-const DESKTOP_TOOL = /(?:^|__)clawbox__(?:ui_|clawdle_|prime_radiant_)[a-z_]+$/;
+const PERSON_TOOL = /(?:^|__)(?:call_(?:end|pause|ring|screen|state)|clawbox__(?:ui_open_app|ui_desktop_(?:state|arrange)|clawdle_open|prime_radiant_window(?:_look)?|(?:microsoft|slack)_[a-z_]+))$/;
+const DESKTOP_TOOL = /(?:^|__)clawbox__(?:(?:ui_|clawdle_|prime_radiant_)[a-z_]+|call_screen)$/;
 const ACCOUNT_TOOL = /(?:^|__)clawbox__(?:microsoft|slack)_[a-z_]+$/;
 /** Tool Search's dispatcher, the core's own: it alone names the tool it calls in `id`. */
 const DISPATCHER = /^(?:dispatch_action|tool_call)$/;

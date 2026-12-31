@@ -38,7 +38,7 @@ of them kept failing.
     `prime_radiant_window` and `prime_radiant_window_look` (the open Prime Radiant window worked and
     seen, the Map too; same page; `ui_open_app` takes its `tab`), `ui_open_card` (`new_app`: the chat's Create card, an
     `open_card` ring action `page.tsx` opens the chat for), `ui_list_apps`,
-    `ui_notify`, `call_end` and `call_pause` (end or pause the asker's own voice call), `call_ring` (rings the
+    `ui_notify`, `call_end` and `call_pause` (end or pause the asker's own voice call), `call_screen` (one look at the screen they share in it), `call_ring` (rings the
     owner, for the owner only) and `call_state` (how the asker's own call stands),
     see [voice.md](voice.md), `ui_mascot_move` (left, right, middle, stop: a `mascot_move`
     ring action; the desktop's answer comes back on the ring as `mascot_moved`,

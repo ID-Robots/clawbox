@@ -383,6 +383,12 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
       expect(await by("clawbox__microsoft_mail_search", requester)).toEqual({ params: { conversation: mark("guest") } });
       expect(await by("clawbox__call_end", requester)).toEqual({ params: { conversation } });
     }
+    // The screen shared in a call (TASK-4113) is seen in that call alone: a message from a channel in the same chat is named as one.
+    for (const params of [{}, { conversation: "agent:main:main" }]) {
+      expect(await handlers.before_tool_call({ toolName: "clawbox__call_screen", params: { action: "look", ...params } }, asker)).toEqual({ params: { action: "look", conversation } });
+    }
+    expect(await by("clawbox__call_screen", { channel: "telegram", senderId: "6", senderIsOwner: true })).toEqual({ params: { conversation: mark(`${asker.sessionKey} telegram`) } });
+    expect(await by("clawbox__call_screen", { channel: "webchat", senderId: "x" })).toEqual({ params: { conversation } });
     for (const requester of [{ channel: "telegram", senderId: "6", senderIsOwner: true }, { channel: "webchat", senderId: "x" }]) {
       expect(await by("clawbox__slack_post", requester)).toEqual({ params: { conversation } });
     }

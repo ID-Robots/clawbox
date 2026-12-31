@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CallCard from "@/components/CallCard";
+import CallScreen from "@/components/CallScreen";
 import CallSettings from "@/components/CallSettings";
 import accessLog from "../../../scripts/access-log.js";
 import { CallButton, mayCallFrom, placeEndedCalls, useChatCall, type ChatCall, type ChatCallOptions } from "@/components/ChatCall";
@@ -556,6 +557,7 @@ it("the desktop card stays in the window when the line with the minutes makes it
   const call: CallControls = {
     state: { ...IDLE_CALL, phase: "listening" }, engine: "clawbox-ai-live", fullDuplex: true, sayHello: false, about: null, secondsLeft: null, failure: null, words: createLiveWords(),
     dismissFailure() {}, start() {}, hangUp() {}, hangUpIn() {}, toggleMute() {}, pause() {}, resume() {}, setMinimised() {}, interrupt() {}, outputLevel: () => 0, output: () => null,
+    sharing: false, shareScreen() {}, stopSharing() {},
   };
   const { rerender } = render(<CallCard call={call} name="Nova" />);
   const card = screen.getByTestId("call-card");
@@ -597,6 +599,61 @@ describe("the phone's buttons", () => {
       expect(shown()).toEqual(["call-speaker", "call-pause", "call-end", "call-mute"]);
       expect(row().style.justifyContent).toBe("center");
     } finally { delete (HTMLMediaElement.prototype as { setSinkId?: unknown }).setSinkId; }
+  });
+});
+
+describe("Share screen (TASK-4113)", () => {
+  const track = () => Object.assign(new FakeMic().tracks[0], { kind: "video" });
+  let shown: ReturnType<typeof track>[];
+  const canShare = () => {
+    shown = [];
+    const getDisplayMedia = async () => { shown.push(track()); const own = [shown.at(-1)]; return { getTracks: () => own, getVideoTracks: () => own }; };
+    Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia, getDisplayMedia }, configurable: true });
+  };
+
+  it.each([["the desktop", false], ["a phone", true]])("on %s: a button after Mute, and for as long as it is on a clear line with Stop, large and small", async (_where, isPhone) => {
+    phone = isPhone;
+    canShare();
+    await mountChat().call();
+    const buttons = () => Array.from(screen.getByTestId(isPhone ? "call-screen" : "call-card").querySelectorAll("button"), (button) => button.dataset.testid);
+    expect(buttons()[buttons().indexOf("call-mute") + 1]).toBe("call-share");
+    expect(screen.getByTestId("call-share").getAttribute("aria-label")).toBe("Share screen");
+    expect(screen.queryByTestId("call-sharing")).toBeNull();
+    fireEvent.click(screen.getByTestId("call-share"));
+    expect((await screen.findByTestId("call-sharing")).textContent).toBe("You are sharing your screenStop");
+    expect(screen.getByTestId("call-share").getAttribute("aria-label")).toBe("Stop sharing");
+    fireEvent.click(screen.getByTestId("call-pause"));
+    expect(screen.getByTestId("call-sharing").textContent).toContain("Your screen is not seen during the pause");
+    fireEvent.click(screen.getByTestId("call-minimise"));
+    const small = screen.getByTestId(isPhone ? "call-bar" : "call-pill");
+    expect(small.querySelector('[data-testid="call-sharing"]')).toBeTruthy();
+    expect(shown[0].readyState).toBe("live");
+    fireEvent.click(screen.getByTestId("call-sharing-stop"));
+    expect(shown[0].readyState).toBe("ended");
+    expect(screen.queryByTestId("call-sharing")).toBeNull();
+    expect(screen.getByTestId(isPhone ? "call-bar" : "call-pill")).toBeTruthy();
+  });
+
+  it.each<[string, boolean, () => void]>([
+    ["a page that is not secure", false, () => { Object.defineProperty(window, "isSecureContext", { value: false, configurable: true }); }],
+    ["a phone's browser that has no screen capture", true, () => { Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia }, configurable: true }); }],
+    ["a desktop browser that has none", false, () => { Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia }, configurable: true }); }],
+  ])("is not there on %s", async (_where, isPhone, without) => {
+    phone = isPhone;
+    canShare();
+    const call: CallControls = {
+      state: { ...IDLE_CALL, phase: "listening" }, engine: "simple", fullDuplex: false, sayHello: false, about: null, secondsLeft: null, failure: null, words: createLiveWords(),
+      dismissFailure() {}, start() {}, hangUp() {}, hangUpIn() {}, toggleMute() {}, pause() {}, resume() {}, setMinimised() {}, interrupt() {}, outputLevel: () => 0, output: () => null,
+      sharing: false, shareScreen() {}, stopSharing() {},
+    };
+    const View = isPhone ? CallScreen : CallCard;
+    render(<View call={call} name="Nova" />);
+    expect(screen.getByTestId("call-share")).toBeTruthy();
+    cleanup();
+    without();
+    render(<View call={call} name="Nova" />);
+    expect(screen.getByTestId("call-mute")).toBeTruthy();
+    expect(screen.queryByTestId("call-share")).toBeNull();
   });
 });
 

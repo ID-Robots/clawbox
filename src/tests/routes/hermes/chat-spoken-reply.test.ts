@@ -303,6 +303,10 @@ describe("a Hermes reply in a voice call", () => {
     expect(transcript().filter((m) => m.role === "user").pop().text).toBe("you may disconnect us");
     await post({ message: "and now?", callerSpeaks: true, rangAbout: "The backup has failed." });
     expect(prompt()).toMatch(/^\[Said aloud .*\]\n\n\[You rang the owner.*"The backup has failed\."\. Asked what the call is about, answer from that line at once.*\]\n\nand now\?$/);
+    // A screen shared in the call (TASK-4113), and how it is seen.
+    await post({ message: "what is this?", callerSpeaks: true, sharesScreen: true });
+    expect(prompt()).toMatch(/^\[Said aloud .*\]\n\n\[.*call_screen.*\]\n\nwhat is this\?$/);
+    expect(transcript().filter((m) => m.role === "user").pop().text).toBe("what is this?");
     await post({ message: "you may disconnect us" });
     expect(prompt()).toBe("you may disconnect us");
   });

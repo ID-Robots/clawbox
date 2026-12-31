@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import CrabWaitMark from "@/components/CrabWaitMark";
+import { displayCaptureSupported } from "@/components/screenshot/display-capture";
 import type { CallControls } from "@/hooks/useCall";
 import { CALL_PAUSE_MAX_MS, callDurationMs, canPauseCall, formatCallTimer, isCallLive, type CallState } from "@/lib/call/call-state";
 import type { CallErrorCode } from "@/lib/call/engine";
@@ -260,6 +261,13 @@ export const ContinueIcon = ({ size }: IconProps) => (
   </svg>
 );
 
+export const ShareScreenIcon = ({ size, on }: IconProps & { on: boolean }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="2.5" y="4" width="19" height="13" rx="2" />
+    <path d={on ? "M9.5 8l5 5M14.5 8l-5 5M8 21h8" : "M12 14V8M9.2 10.4 12 7.6l2.8 2.8M8 21h8"} />
+  </svg>
+);
+
 export const SpeakerIcon = ({ size }: IconProps) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor" />
@@ -365,6 +373,43 @@ export function CallPauseButton({ call, size, icon, showLabel }: { call: CallCon
     >
       {paused ? <ContinueIcon size={icon} /> : <PauseIcon size={icon} />}
     </CallRoundButton>
+  );
+}
+
+/** Beside Mute. Not there where the browser can share no screen: on a page that is not secure, and on most phones. */
+export function CallShareButton({ call, size, icon, showLabel }: { call: CallControls; size: number; icon: number; showLabel?: boolean }) {
+  const tr = useTr();
+  if (!displayCaptureSupported()) return null;
+  return (
+    <CallRoundButton
+      label={call.sharing ? tr("call.stopSharing", "Stop sharing") : tr("call.shareScreen", "Share screen")}
+      size={size}
+      tone={call.sharing ? "on" : "glass"}
+      off={!call.sharing && !canPauseCall(call.state.phase)}
+      showLabel={showLabel}
+      onClick={call.sharing ? call.stopSharing : call.shareScreen}
+      testId="call-share"
+    >
+      <ShareScreenIcon size={icon} on={call.sharing} />
+    </CallRoundButton>
+  );
+}
+
+/** For as long as a screen is shared, on every face of the call. */
+export function CallSharing({ call, style }: { call: Pick<CallControls, "sharing" | "state" | "stopSharing">; style?: React.CSSProperties }) {
+  const tr = useTr();
+  if (!call.sharing) return null;
+  return (
+    <div data-testid="call-sharing" style={{ display: "flex", alignItems: "center", gap: 10, boxSizing: "border-box", padding: "6px 6px 6px 12px", borderRadius: 12, background: "#fff", color: "#111827", fontSize: 13.5, lineHeight: 1.35, ...style }}>
+      <span aria-hidden="true" style={{ width: 9, height: 9, borderRadius: "50%", background: END_RED, flexShrink: 0 }} />
+      <span role="status" style={{ flex: 1, minWidth: 0, fontWeight: 600, textAlign: "left" }}>
+        {call.state.phase === "paused" ? tr("call.sharingPaused", "Your screen is not seen during the pause") : tr("call.sharing", "You are sharing your screen")}
+      </span>
+      <button type="button" onClick={call.stopSharing} aria-label={tr("call.stopSharing", "Stop sharing")} data-testid="call-sharing-stop"
+        style={{ minHeight: 32, padding: "0 14px", borderRadius: 9, border: "none", background: END_RED, color: "#fff", fontSize: 13.5, fontWeight: 600, cursor: "pointer", flexShrink: 0 }}>
+        {tr("call.sharingStop", "Stop")}
+      </button>
+    </div>
   );
 }
 

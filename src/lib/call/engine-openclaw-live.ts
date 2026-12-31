@@ -9,6 +9,7 @@ import {
   type CallGateway,
   type CallStartOptions,
   type CallVoice,
+  screenNote,
   toldAfterPause,
 } from "./engine";
 import { userChatLimitSentence } from "@/lib/chat-error-text";
@@ -171,6 +172,15 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
       refuseLine?.(cause);
       fail(cause.code, cause.detail);
     } else emit({ t: "closed" });
+  };
+
+  /** Told to the voice as the gateway tells it things: to be said (`speakable`), or only to be known. */
+  const append = (to: "speakable" | "commentary", said: string) => {
+    try {
+      for (const text of inPieces(said)) {
+        channel?.send(JSON.stringify({ type: "session.context.append", channel: to, content: [{ type: "input_text", text }] }));
+      }
+    } catch { /* the line has just gone: its own event says so */ }
   };
 
   /** The gateway hears nothing of this call unless the page files it. */
@@ -435,13 +445,8 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     outputLevel: () => (speaking ? loudness : 0),
     goodbye: () => { deaf = true; return voiceFinished(() => speaking, () => stopped); },
     // It is in the conversation as well, which the gateway gives the new session to begin with.
-    tell(answer) {
-      try {
-        for (const text of inPieces(toldAfterPause(speechTextFor(answer, TOLD_CHARS)))) {
-          channel?.send(JSON.stringify({ type: "session.context.append", channel: "speakable", content: [{ type: "input_text", text }] }));
-        }
-      } catch { /* the line has just gone: its own event says so */ }
-    },
+    tell: (answer) => append("speakable", toldAfterPause(speechTextFor(answer, TOLD_CHARS))),
+    screenShared: (on) => append("commentary", screenNote(on)),
     stop(reason) {
       if (stopping) return stopping;
       stopped = true;

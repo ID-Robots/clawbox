@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { asksToEndCall, asksToPauseCall, saysOnlyGoodbye, speaksOfEndingCall, speaksOfPausingCall, withoutPauseWord } from "@/lib/call/end-request";
+import { asksToEndCall, asksToPauseCall, asksToStopSharing, saysOnlyGoodbye, speaksOfEndingCall, speaksOfPausingCall, speaksOfStoppingShare, withoutPauseWord } from "@/lib/call/end-request";
 
 /** "Close the call" in the owner's finished sentence: the request itself, in every language of the interface, and nothing near it. */
 
@@ -185,5 +185,40 @@ describe("saysOnlyGoodbye", () => {
       "Adiós, corta la comunicación.", "Au revoir, coupe la communication.", "Ciao, chiudi pure.", "Doei, verbreek de verbinding.", "Hej då, koppla ner.",
       "さようなら、通話を終わりにして。", "再见，结束吧。", "What does goodbyes mean?",
     ]) expect(saysOnlyGoodbye(line), line).toBe(false);
+  });
+});
+
+describe("the end of a shared screen (TASK-4113)", () => {
+  it("is heard in every language of the interface, and is no end or pause of the call", () => {
+    for (const line of [
+      "Stop sharing.", "Stop sharing my screen, please.", "Okay, stop the screen sharing now.", "Can you stop sharing my screen?",
+      "Turn off screen sharing.", "Please stop screen sharing", "Stop looking at my screen.", "Don't share my screen anymore.", "Спри споделянето.",
+      "Спри споделянето на екрана.", "Спри да споделяш екрана.", "Моля, спри да споделяш екрана ми.", "Искам да спра споделянето.",
+      "Изключи споделянето на екрана, моля.", "Край на споделянето.", "Можеш ли да спреш споделянето?", "Прекрати споделянето на екрана.",
+      "Не споделяй повече екрана.", "Hör auf, meinen Bildschirm zu teilen.", "Beende die Bildschirmfreigabe.", "Teilen beenden.",
+      "Bitte die Freigabe beenden.", "Stopp das Teilen.", "Kannst du die Bildschirmfreigabe beenden?", "Deja de compartir la pantalla.",
+      "Deja de compartir.", "Quiero dejar de compartir mi pantalla.", "Arrête le partage d'écran.", "Arrête de partager mon écran, s'il te plaît.",
+      "Stop le partage.", "Smetti di condividere lo schermo.", "Interrompi la condivisione dello schermo.", "Basta condividere.", "画面の共有を停止して。",
+      "画面共有をやめてください。", "共有を終了", "Stop met delen.", "Stop met het delen van mijn scherm.", "Beëindig het schermdelen", "Sluta dela skärmen.",
+      "Avsluta skärmdelningen, tack.", "停止共享屏幕。", "别再共享屏幕了", "关闭屏幕共享吧", "結束螢幕分享",
+    ]) {
+      expect(asksToStopSharing(line), line).toBe(true);
+      expect(asksToEndCall(line) || asksToPauseCall(line), line).toBe(false);
+    }
+  });
+
+  it("is not heard in anything near it", () => {
+    for (const line of [
+      "How do I stop sharing this document?", "The mail says: stop sharing.", "Share my screen.", "Start sharing.", "Don't stop sharing.",
+      "Can you see my screen?", "Stop.", "Stop sharing the document with Peter.", "Споделям екрана си.", "Сподели екрана.",
+      "Как да спра споделянето на документа?", "Не спирай споделянето.", "Спри.", "Спри музиката.", "Teile meinen Bildschirm.",
+      "Comparte mi pantalla.", "Partage mon écran.", "Condividi lo schermo.", "画面を共有して", "Deel mijn scherm.", "Dela skärmen.", "共享屏幕",
+      "Hör nicht auf zu teilen.", "不要停止共享", "They stopped sharing last week.",
+    ]) expect(asksToStopSharing(line), line).toBe(false);
+  });
+
+  it("is noticed in other words too, and a wish to share is not", () => {
+    for (const line of ["You can stop having a look at what I share now.", "I think I no longer want to share this.", "Ich möchte das nicht mehr teilen."]) expect(speaksOfStoppingShare(line), line).toBe(true);
+    for (const line of ["Share my screen.", "Сподели екрана ми.", "画面を共有して。", "What does it say about sharing?", "Stop."]) expect(speaksOfStoppingShare(line), line).toBe(false);
   });
 });

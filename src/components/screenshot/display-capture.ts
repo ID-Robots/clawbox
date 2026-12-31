@@ -152,3 +152,61 @@ export async function captureDisplay(): Promise<DisplayCaptureResult> {
     for (const track of stream.getTracks()) track.stop();
   }
 }
+
+/** The longest side of a picture of a shared screen: small print stays readable, and it goes up a slow line in a moment. */
+const PICTURE_SIDE = 1920;
+
+/** A screen, window or tab that stays shared, for pictures taken one at a time. */
+export interface DisplayShare {
+  /** What is on it now, as a JPEG in base64; null when there is nothing to see, as on a window that is minimised. */
+  picture(): string | null;
+  stop(): void;
+}
+
+/**
+ * Asks the browser for a screen, window or tab, and keeps it shared until
+ * `stop`. Call it straight from the click: the browser wants to see that. The
+ * stream never leaves the page. `onStopped`: the person ended it in the
+ * browser, or what they shared is gone; not called after `stop`.
+ */
+export async function shareDisplay(onStopped: () => void): Promise<DisplayShare> {
+  const stream = await navigator.mediaDevices.getDisplayMedia({
+    // Nothing is filmed: a few frames a second are enough for a picture of now.
+    video: { frameRate: { max: 5 } },
+    audio: false,
+    selfBrowserSurface: "include",
+    surfaceSwitching: "include",
+    systemAudio: "exclude",
+    monitorTypeSurfaces: "include",
+  } as DisplayMediaStreamOptions);
+  const track = stream.getVideoTracks()[0] as MediaStreamTrack | undefined;
+  // It draws also while its page is hidden, behind the very window that is shared.
+  const video = document.createElement("video");
+  let over = false;
+  const stop = () => {
+    over = true;
+    for (const one of stream.getTracks()) one.stop();
+    video.srcObject = null;
+  };
+  track?.addEventListener("ended", () => { if (!over) { stop(); onStopped(); } });
+  video.muted = true;
+  video.playsInline = true;
+  video.srcObject = stream;
+  void video.play()?.catch?.(() => { /* stopped before its first frame */ });
+  return {
+    picture() {
+      const { videoWidth, videoHeight } = video;
+      // Muted: the browser gets no picture of it now, and the last one is old.
+      if (over || !track || track.muted || !videoWidth || !videoHeight) return null;
+      const scale = Math.min(1, PICTURE_SIDE / Math.max(videoWidth, videoHeight));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(videoWidth * scale);
+      canvas.height = Math.round(videoHeight * scale);
+      const context = canvas.getContext("2d");
+      if (!context) return null;
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/jpeg", 0.85).split(",")[1] || null;
+    },
+    stop,
+  };
+}
