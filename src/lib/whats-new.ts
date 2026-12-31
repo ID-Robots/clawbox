@@ -65,6 +65,8 @@ export const WHATS_NEW_HIGHLIGHTS: readonly WhatsNewHighlight[] = [
     summary: "whatsNew.lookSummary",
     image: "/whats-new/4.6/look.webp",
     fullImage: "/whats-new/4.6/look-full.webp",
+    video: "/whats-new/4.6/look.mp4",
+    captions: "/whats-new/4.6/look.vtt",
   },
   {
     icon: "record_voice_over",
@@ -73,6 +75,8 @@ export const WHATS_NEW_HIGHLIGHTS: readonly WhatsNewHighlight[] = [
     summary: "whatsNew.callSummary",
     image: "/whats-new/4.6/call.webp",
     fullImage: "/whats-new/4.6/call-full.webp",
+    video: "/whats-new/4.6/call.mp4",
+    captions: "/whats-new/4.6/call.vtt",
   },
   {
     icon: "subtitles",
@@ -82,6 +86,7 @@ export const WHATS_NEW_HIGHLIGHTS: readonly WhatsNewHighlight[] = [
     image: "/whats-new/4.6/live-words.webp",
     fullImage: "/whats-new/4.6/live-words-full.webp",
     video: "/whats-new/4.6/live-words.mp4",
+    captions: "/whats-new/4.6/live-words.vtt",
   },
   {
     icon: "groups",
@@ -91,6 +96,7 @@ export const WHATS_NEW_HIGHLIGHTS: readonly WhatsNewHighlight[] = [
     image: "/whats-new/4.6/roles.webp",
     fullImage: "/whats-new/4.6/roles-full.webp",
     video: "/whats-new/4.6/roles.mp4",
+    captions: "/whats-new/4.6/roles.vtt",
   },
   {
     icon: "qr_code_2",
@@ -99,6 +105,8 @@ export const WHATS_NEW_HIGHLIGHTS: readonly WhatsNewHighlight[] = [
     summary: "whatsNew.pairSummary",
     image: "/whats-new/4.6/phone.webp",
     fullImage: "/whats-new/4.6/phone-full.webp",
+    video: "/whats-new/4.6/phone.mp4",
+    captions: "/whats-new/4.6/phone.vtt",
   },
   {
     icon: "wallpaper",
@@ -108,6 +116,7 @@ export const WHATS_NEW_HIGHLIGHTS: readonly WhatsNewHighlight[] = [
     image: "/whats-new/4.6/desktop.webp",
     fullImage: "/whats-new/4.6/desktop-full.webp",
     video: "/whats-new/4.6/desktop.mp4",
+    captions: "/whats-new/4.6/desktop.vtt",
   },
   {
     icon: "fact_check",

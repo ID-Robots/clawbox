@@ -69,6 +69,7 @@ The clips live on this site, one folder per release:
 ```
 docs-site/whats-new/<version>/<slug>.webm   # or .mp4: the clip
 docs-site/whats-new/<version>/<slug>.webp   # its poster: the clip's first frame, a still
+docs-site/whats-new/<version>/<slug>.vtt    # its English captions, when it has a voice
 ```
 
 served as `https://docs.clawbox.com/whats-new/<version>/<slug>.webm`.

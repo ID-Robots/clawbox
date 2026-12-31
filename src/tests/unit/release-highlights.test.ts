@@ -222,8 +222,11 @@ describe("parseReleaseHighlights on the releases this repo shipped", () => {
     // The docs page lists the same highlights, over the same pictures and clips.
     const docs = fs.readFileSync(path.join(process.cwd(), "docs-site/whats-new.mdx"), "utf8");
     const section = docs.slice(docs.indexOf("\n## ClawBox 4.6\n"), docs.indexOf("\n## ClawBox 4.5.1\n"));
+    for (const [, captions] of section.matchAll(/<track [^>]*src="([^"]+)"/g)) {
+      expect(fs.existsSync(path.join(process.cwd(), "docs-site", captions)), captions).toBe(true);
+    }
     const shown = section
-      .replace(/<video controls playsInline [^>]*poster="([^"]+)" src="([^"]+)"[^>]*><\/video>/g, "![]($2) ![]($1)")
+      .replace(/<video controls playsInline [^>]*poster="([^"]+)" src="([^"]+)"[^>]*>(?:<track [^>]*>)?<\/video>/g, "![]($2) ![]($1)")
       .replaceAll("](/whats-new/", "](https://docs.clawbox.com/whats-new/");
     expect(parseReleaseHighlights(shown, 100)).toEqual(
       parseReleaseHighlights(notes("4.6.0"), 100),

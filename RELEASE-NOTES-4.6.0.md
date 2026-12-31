@@ -18,12 +18,12 @@ card.
   Settings → Look and language, and the desktop, the apps and the chat follow
   at once. Settings is sorted by what you want to do and has a search, and
   Health says in plain words how the box is doing.
-  ![A new look, dark or light](https://docs.clawbox.com/whats-new/4.6.0/look.webp)
+  ![A new look, dark or light](https://docs.clawbox.com/whats-new/4.6.0/look.mp4) ![](https://docs.clawbox.com/whats-new/4.6.0/look.webp)
 - **Call your assistant.** Press the call button beside the microphone in the
   chat and talk. The assistant answers out loud and can work on the box during
   the call, on OpenClaw and on Hermes. Two switches, both off at first, let the
   assistant call you and let you start a call by saying Hey Mycroft.
-  ![Call your assistant](https://docs.clawbox.com/whats-new/4.6.0/call.webp)
+  ![Call your assistant](https://docs.clawbox.com/whats-new/4.6.0/call.mp4) ![](https://docs.clawbox.com/whats-new/4.6.0/call.webp)
 - **Read along while it talks.** In a live call, what the assistant says appears
   in the chat while it says it, with the part it is at highlighted. So you can
   read along, or look back at a name or a time. Afterwards the Call ended card
@@ -39,7 +39,7 @@ card.
   and ClawBox opens on your phone, signed in as you. The phone stays signed in
   while you use it, and can tell you when the Coding Agent needs you or has
   finished. You can take it off the list at any time.
-  ![Your phone, paired with a scan](https://docs.clawbox.com/whats-new/4.6.0/phone.webp)
+  ![Your phone, paired with a scan](https://docs.clawbox.com/whats-new/4.6.0/phone.mp4) ![](https://docs.clawbox.com/whats-new/4.6.0/phone.webp)
 - **A desktop of your own.** Live wallpaper puts one of your installed apps
   behind the icons. It is off until you choose one in Settings → Look and
   language. Right-click an icon and choose Change icon, and ClawBox AI draws a
