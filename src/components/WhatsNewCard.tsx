@@ -68,7 +68,9 @@ export default function WhatsNewCard({ state, onDismiss, onEngage }: WhatsNewCar
   const touchStartX = useRef<number | null>(null);
   const last = index === total - 1;
   const item = HIGHLIGHTS[index];
-  const reduced = useMediaQuery(REDUCED_MOTION);
+  /** The browser starts no clip by itself: they wait for a press, as with motion off. */
+  const [refused, setRefused] = useState(false);
+  const reduced = useMediaQuery(REDUCED_MOTION) || refused;
   const sound = useClipSound(index, reduced);
   /** The slide whose clip has spoken to its end: it goes on silently, and a press on the speaker plays it with its voice again. */
   const [said, setSaid] = useState<number | null>(null);
@@ -293,6 +295,7 @@ export default function WhatsNewCard({ state, onDismiss, onEngage }: WhatsNewCar
                     loop={!speaking}
                     onFailed={() => clipFailed(clip)}
                     onEnded={() => { if (reduced) sound.set(false); else setSaid(index); }}
+                    onRefused={() => setRefused(true)}
                     onSoundRefused={() => sound.set(false)}
                     className="pointer-events-none absolute inset-0 h-full w-full bg-black object-contain opacity-0 data-ready:opacity-100"
                     data-testid="whats-new-video"

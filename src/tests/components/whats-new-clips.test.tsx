@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, within } from "@/tests/helpers/test-uti
 import UpdateWhatsNewPanel from "@/components/UpdateWhatsNewPanel";
 import WhatsNewCard from "@/components/WhatsNewCard";
 import { CLIP_TIMEOUT_MS } from "@/components/WhatsNewClip";
+import { SHOWCASE_ADVANCE_MS } from "@/components/UpdateWhatsNewShowcase";
 import { claimCallLine } from "@/lib/call/call-state";
 import { _resetSpokenReplyPlaybackForTests, claimSpokenReply, releaseSpokenReply } from "@/lib/spoken-reply-playback";
 import { releasePageUrl, updateWhatsNewPanel } from "@/lib/update-whats-new";
@@ -205,6 +206,21 @@ describe("a highlight's clip on the What's new card", () => {
     expect(screen.getByTestId("whats-new-lightbox-image")).toHaveAttribute("src", ONE.fullImage);
   });
 
+  it("waits for a press where the browser plays nothing by itself: the picture, its speaker button, and the controls full screen", async () => {
+    play.mockRejectedValueOnce(new DOMException("no", "NotAllowedError"));
+    mountCard();
+    await act(async () => {});
+    expect(slideVideo()).toBeNull();
+    fireEvent.click(speaker());
+    expect(slideVideo()!.muted).toBe(false);
+    fireEvent.ended(slideVideo()!);
+    expect(slideVideo()).toBeNull();
+    play.mockClear();
+    fireEvent.click(screen.getByTestId("whats-new-expand"));
+    expect(screen.getByTestId<HTMLVideoElement>("whats-new-lightbox-video").controls).toBe(true);
+    expect(play).not.toHaveBeenCalled();
+  });
+
   it("shows the clip full screen with the browser's controls, the card's own one silent under it", () => {
     mountCard();
     fireEvent.click(speaker());
@@ -375,6 +391,18 @@ describe("a highlight's clip on the update screen", () => {
     expect(stageVideo()).toBe(first);
     advance(1);
     expect(stageVideo()).toBeNull();
+  });
+
+  it("goes on turning over the screenshots where the browser plays nothing by itself, and plays a clip on a press", async () => {
+    play.mockRejectedValueOnce(new DOMException("no", "NotAllowedError"));
+    const show = mountShow();
+    await act(async () => {});
+    expect(stageVideo()).toBeNull();
+    expect(within(show).getByTestId("update-whats-new-image")).toHaveAttribute("src", ONE.fullImage);
+    advance(SHOWCASE_ADVANCE_MS);
+    expect(show).toHaveAttribute("data-index", "1");
+    fireEvent.click(speaker());
+    expect(stageVideo()!.muted).toBe(false);
   });
 
   it("with reduced motion loads and plays nothing before a press, and goes back to the screenshot at the end", () => {

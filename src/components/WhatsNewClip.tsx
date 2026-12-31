@@ -36,7 +36,7 @@ export function ClipCaptions({ src }: { src: string }) {
  * One that waits its turn (`active` false) only loads. It fails, by
  * `onFailed`, when it cannot be loaded or played, or stops moving.
  */
-export function ClipVideo({ src, poster, captions, active, playing, sound = false, loop = false, onShown, onFailed, onStarted, onEnded, onSoundRefused, ...marks }: {
+export function ClipVideo({ src, poster, captions, active, playing, sound = false, loop = false, onShown, onFailed, onStarted, onEnded, onRefused, onSoundRefused, ...marks }: {
   src: string;
   poster?: string;
   captions?: string;
@@ -48,6 +48,8 @@ export function ClipVideo({ src, poster, captions, active, playing, sound = fals
   onFailed: () => void;
   onStarted?: () => void;
   onEnded?: () => void;
+  /** The browser plays nothing by itself, not even silently (an iPhone in Low Power Mode): the clip waits for a press. */
+  onRefused: () => void;
   /** The browser wants a press on this very clip before it lets it speak (Safari), or the owner's media key paused it. */
   onSoundRefused?: () => void;
   className?: string;
@@ -56,8 +58,8 @@ export function ClipVideo({ src, poster, captions, active, playing, sound = fals
   const video = useRef<HTMLVideoElement | null>(null);
   const [shown, setShown] = useState(false);
   const wasPlaying = useRef(false);
-  const told = useRef({ onFailed, onSoundRefused });
-  useLayoutEffect(() => { told.current = { onFailed, onSoundRefused }; });
+  const told = useRef({ onFailed, onRefused, onSoundRefused });
+  useLayoutEffect(() => { told.current = { onFailed, onRefused, onSoundRefused }; });
 
   // Before the effect that plays it, which needs the address back.
   useLayoutEffect(() => {
@@ -91,7 +93,7 @@ export function ClipVideo({ src, poster, captions, active, playing, sound = fals
     element.play()?.catch((reason: unknown) => {
       if ((reason as { name?: string } | null)?.name !== "NotAllowedError") return;
       if (sound) told.current.onSoundRefused?.();
-      else told.current.onFailed();
+      else told.current.onRefused();
     });
   }, [playing, sound, src]);
 

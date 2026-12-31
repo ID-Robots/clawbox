@@ -811,7 +811,7 @@ function videoOf(item: ShowcaseItem, failed: ReadonlySet<string>): { src: string
   return video && !failed.has(video.src) ? video : null;
 }
 
-function Stage({ item, view, feature, active, next, video, sound, loop, tr, reduced, onFailed, onShown, onStarted, onEnded }: {
+function Stage({ item, view, feature, active, next, video, sound, loop, tr, reduced, onFailed, onRefused, onShown, onStarted, onEnded }: {
   item: ShowcaseItem;
   view: StageView;
   feature: Feature;
@@ -824,6 +824,7 @@ function Stage({ item, view, feature, active, next, video, sound, loop, tr, redu
   tr: Floor;
   reduced: boolean;
   onFailed: (src: string) => void;
+  onRefused: () => void;
   onShown: (src: string) => void;
   onStarted: () => void;
   onEnded: () => void;
@@ -885,7 +886,7 @@ function Stage({ item, view, feature, active, next, video, sound, loop, tr, redu
             ) : active && view.kind === "clip" && view.media.kind === "image" ? (
               <MovingPicture src={view.media.src} onFailed={() => onFailed(view.media.src)} onShown={() => onShown(view.media.src)} />
             ) : active && view.kind === "frame" && !drawn && (
-              <ClipVideo src={view.media.src} active playing={false} onFailed={() => onFailed(view.media.src)} onShown={() => onShown(view.media.src)} data-showcase-clip="frame" />
+              <ClipVideo src={view.media.src} active playing={false} onRefused={onRefused} onFailed={() => onFailed(view.media.src)} onShown={() => onShown(view.media.src)} data-showcase-clip="frame" />
             )}
           </div>
         )}
@@ -902,6 +903,7 @@ function Stage({ item, view, feature, active, next, video, sound, loop, tr, redu
             onFailed={() => onFailed(video.src)}
             onStarted={onStarted}
             onEnded={onEnded}
+            onRefused={onRefused}
             onSoundRefused={() => sound.set(false)}
             data-showcase-clip="video"
           />
@@ -961,6 +963,9 @@ export default function UpdateWhatsNewShowcase({
   /** The clip on show (`kind:src`) once it showed its first frame — this visit only: moving to another slide clears it. */
   const [shownClip, setShownClip] = useState<string | null>(null);
   const reduced = useMediaQuery(REDUCED_MOTION);
+  /** The browser starts no clip by itself: they wait for a press, as with motion off. */
+  const [refused, setRefused] = useState(false);
+  const waits = reduced || refused;
   const compactViewport = useMediaQuery(SHOWCASE_COMPACT_VIEWPORT);
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const width = useOwnWidth(root);
@@ -971,17 +976,17 @@ export default function UpdateWhatsNewShowcase({
   const touch = useRef<{ x: number; y: number; at: number } | null>(null);
   const touchedAt = useRef(Number.NEGATIVE_INFINITY);
   const current = Math.max(0, Math.min(index, count - 1));
-  const sound = useClipSound(current, reduced);
+  const sound = useClipSound(current, waits);
   const paused = held || focused || (hovered && !sound.sound);
   const item = items[current] as ShowcaseItem | undefined;
   const feature = featureOf(item?.key ?? "");
-  const views = items.map((entry) => stageView(entry, failed, reduced));
+  const views = items.map((entry) => stageView(entry, failed, waits));
   const activeView = views[current];
   const video = item && activeView ? videoOf(item, failed) : null;
   /** The feature on show is told as points in its stage: its body is said there, and only read out here. */
   const pointed = activeView?.kind === "points" && !video;
   /** The feature's video plays: the show moves on when it has ended, never in the middle of it. */
-  const playing = video !== null && (!reduced || sound.sound);
+  const playing = video !== null && (!waits || sound.sound);
   /** Whether it had its sound on as it ended; null while it plays: a press on the speaker plays it again. */
   const [endedWith, setEndedWith] = useState<boolean | null>(null);
   const ended = endedWith === sound.sound;
@@ -1169,11 +1174,12 @@ export default function UpdateWhatsNewShowcase({
                   sound={sound}
                   loop={at === current && !sound.sound && (paused || count < 2)}
                   tr={tr}
-                  reduced={reduced}
+                  reduced={waits}
+                  onRefused={() => setRefused(true)}
                   onFailed={markFailed}
                   onShown={markShown}
                   onStarted={() => setEndedWith(null)}
-                  onEnded={() => { if (reduced) sound.set(false); else setEndedWith(sound.sound); }}
+                  onEnded={() => { if (waits) sound.set(false); else setEndedWith(sound.sound); }}
                 />
               );
             })}
