@@ -237,6 +237,7 @@ class Secrets:
     def __init__(self):
         self.values = {}
         self.pairs = []
+        self.by_line = False    # whether what is masked now keeps its number of lines
         self.missing = False
         self.seen = None        # the files as they were at the last good read
         self.retry_at = 0
