@@ -14,7 +14,7 @@ import { useInClawBoxApp } from "@/lib/use-in-clawbox-app";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
 import { isEditable, keysAreOurs, trapTab } from "@/lib/modal-keys";
 import { useClipSound } from "@/lib/use-clip-sound";
-import { ClipSoundButton, ClipVideo, REDUCED_MOTION, useMediaQuery } from "@/components/WhatsNewClip";
+import { ClipPauseButton, ClipSoundButton, ClipVideo, REDUCED_MOTION, useMediaQuery } from "@/components/WhatsNewClip";
 import WhatsNewLightbox from "@/components/WhatsNewLightbox";
 
 interface WhatsNewCardProps {
@@ -76,6 +76,8 @@ export default function WhatsNewCard({ state, onDismiss, onEngage }: WhatsNewCar
   const [said, setSaid] = useState<number | null>(null);
   if (said !== null && said !== index) setSaid(null);
   const speaking = sound.sound && said !== index;
+  /** The owner paused the clips: this one stays where it is and the next ones wait too, until they press play. */
+  const [paused, setPaused] = useState(false);
   /** Clips that could not be played: their slides are their screenshots. */
   const [failed, setFailed] = useState<readonly string[]>([]);
   const clip = item.video && !failed.includes(item.video) ? item.video : null;
@@ -291,9 +293,11 @@ export default function WhatsNewCard({ state, onDismiss, onEngage }: WhatsNewCar
                     captions={item.captions}
                     active={!fullscreen}
                     playing={!fullscreen}
+                    paused={paused && !reduced}
                     sound={speaking}
                     loop={!speaking}
                     onFailed={() => clipFailed(clip)}
+                    onStarted={() => setPaused(false)}
                     onEnded={() => { if (reduced) sound.set(false); else setSaid(index); }}
                     onRefused={() => setRefused(true)}
                     onSoundRefused={() => sound.set(false)}
@@ -312,6 +316,7 @@ export default function WhatsNewCard({ state, onDismiss, onEngage }: WhatsNewCar
                 >
                   <span className="material-symbols-rounded" style={{ fontSize: 18 }} aria-hidden="true">open_in_full</span>
                 </button>
+                {clip && !reduced && <ClipPauseButton clip={sound} paused={paused} onPaused={setPaused} pauseLabel={t("whatsNew.clipPause")} playLabel={t("whatsNew.clipPlay")} />}
                 {clip && <ClipSoundButton clip={{ ...sound, sound: speaking, set: (on) => { setSaid(null); sound.set(on); } }} label={t("whatsNew.clipSound")} takenLabel={t("whatsNew.clipSoundTaken")} />}
               </div>
               <h3 className="mt-3.5 mb-0 text-center text-[15px] font-semibold leading-snug text-white">
@@ -419,7 +424,7 @@ export default function WhatsNewCard({ state, onDismiss, onEngage }: WhatsNewCar
           </div>
         </div>
       </div>
-      {fullscreen && <WhatsNewLightbox index={index} clip={clip} onClipFailed={clipFailed} reduced={reduced} onStep={step} onClose={closeFullscreen} />}
+      {fullscreen && <WhatsNewLightbox index={index} clip={clip} onClipFailed={clipFailed} reduced={reduced || paused} onStep={step} onClose={closeFullscreen} />}
     </div>
   );
 }

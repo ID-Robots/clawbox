@@ -2010,6 +2010,8 @@ export const es: Record<string, string> = {
   "whatsNew.nextScreenshot": "Captura siguiente",
   "whatsNew.clipSound": "Reproducir con sonido",
   "whatsNew.clipSoundTaken": "Sin sonido durante una llamada o mientras habla el asistente",
+  "whatsNew.clipPause": "Pausar el vídeo",
+  "whatsNew.clipPlay": "Reproducir el vídeo",
   // Chat while Local AI answers: the first-reply note and the waiting line.
   "localModels.chatBannerTitle": "Funciona en esta ClawBox.",
   "localModels.chatBannerBody": "La primera respuesta puede tardar hasta un minuto mientras se carga el modelo local. Después es más rápido.",

@@ -7567,6 +7567,8 @@ const table: Record<string, string> = {
   "whatsNew.checkedBody": "较大的编程运行结束后，会有一个独立的检查者逐项核对您的要求，并把不合格的退回。编程助手打开时显示正在运行的内容，一个项目就是一个带概览的对话；运行卡住时，助手会先帮忙，最后才来问您。",
   "whatsNew.checkedSummary": "独立的检查者逐项核对您的要求，运行卡住时助手会先帮忙。",
   "whatsNew.checkedTitle": "会检查自己工作的编程运行",
+  "whatsNew.clipPause": "暂停视频",
+  "whatsNew.clipPlay": "播放视频",
   "whatsNew.clipSound": "播放并开启声音",
   "whatsNew.clipSoundTaken": "通话中或助手说话时不播放声音",
   "whatsNew.closeFullscreen": "关闭全屏",

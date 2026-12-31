@@ -7567,6 +7567,8 @@ const table: Record<string, string> = {
   "whatsNew.checkedBody": "After a larger coding run, a separate checker goes through what you asked for and sends back what fails. The Coding Agent opens on what runs now, a project is one conversation with an overview, and when a run is stuck the assistant helps first and asks you last.",
   "whatsNew.checkedSummary": "A separate checker goes through what you asked for, and the assistant helps a stuck run first.",
   "whatsNew.checkedTitle": "Coding runs that check their own work",
+  "whatsNew.clipPause": "Pause the video",
+  "whatsNew.clipPlay": "Play the video",
   "whatsNew.clipSound": "Play with sound",
   "whatsNew.clipSoundTaken": "No sound during a call or while the assistant speaks",
   "whatsNew.closeFullscreen": "Close full screen",
