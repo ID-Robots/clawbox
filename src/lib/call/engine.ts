@@ -146,7 +146,7 @@ export interface CallTurn {
  */
 export const SPOKEN_TURN_FACTS = {
   spoken: "The user said this aloud in a voice call that is open now. The answer is read out to them.",
-  ending: "Only if the user asks to end or pause the call: use the tool call_end or call_pause first (tool_search), words do not do it.",
+  ending: "Only if asked to end or pause the call or wait a moment: use call_end or call_pause first (tool_search), words do not do it.",
   goodbye: "A bye is not such a request, it may be meant for somebody in the room: the call stays open. If unsure, ask the user.",
 } as const;
 export const SPOKEN_TURN_NOTE = "[Said aloud by the user in a voice call that is open now; the answer is read out. Only if the user asks you to end the call: use the call_end tool first, words do not close it; to pause it: call_pause. A bye is not such a request, it may be meant for somebody in the room: the call stays open. If unsure, ask the user.]";
