@@ -858,12 +858,12 @@ class View:
             if t == "text" and str(b.get("text", "")).strip():
                 if kind == "user":
                     self.prompt(str(b["text"]))
-                elif not msg.get("id") or self.once("text", msg["id"], b["text"]):
+                elif not msg.get("id") or self.once("text", msg["id"], hash(b["text"])):
                     self.add("text", b["text"])
             elif t == "thinking":
                 thought = str(b.get("thinking") or b.get("text") or "")
                 # A thought with no words says nothing the status line does not.
-                if thought.strip() and (not msg.get("id") or self.once("thought", msg["id"], thought)):
+                if thought.strip() and (not msg.get("id") or self.once("thought", msg["id"], hash(thought))):
                     self.add("thought", thought)
             elif t == "tool_use" and (not b.get("id") or self.once("call", b["id"])):
                 self.call(b, d, msg)
