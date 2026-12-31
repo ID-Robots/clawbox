@@ -33,6 +33,9 @@ export default function LiveWallpapers({ chosen, onPick }: { chosen: string; onP
   // Null until the box has answered, and for good for somebody who is not the owner: then there is nothing of one's own.
   const [own, setOwn] = useState<OwnLiveWallpaper[] | null>(null);
   const [making, setMaking] = useState(false);
+  // What is on NOW: another one may be picked while a delete is still under way.
+  const on = useRef(chosen);
+  useEffect(() => { on.current = chosen; }, [chosen]);
   useEffect(() => {
     let here = true;
     void ask("GET").then(({ wallpapers }) => { if (here && wallpapers) setOwn(wallpapers); });
@@ -43,7 +46,7 @@ export default function LiveWallpapers({ chosen, onPick }: { chosen: string; onP
     const { wallpapers } = await ask("DELETE", { id: one.id });
     if (!wallpapers) { window.dispatchEvent(new CustomEvent("clawbox:toast", { detail: { message: t("set.live.deleteFailed") } })); return; }
     setOwn(wallpapers);
-    if (chosen === `own:${one.id}`) onPick("");
+    if (on.current === `own:${one.id}`) onPick("");
   };
   const tile = (choice: string, name: string, inside: ReactNode, one?: OwnLiveWallpaper) => (
     <div key={choice}>
@@ -99,7 +102,8 @@ function MakeYourOwn({ full, onClose, onKept }: { full: boolean; onClose: () => 
     if (!made || picture) return;
     const failed = () => { setMade(null); setFailure("set.live.broken"); };
     const onMessage = (event: MessageEvent) => {
-      if (!event.source || event.source !== frame.current?.contentWindow) return;
+      // From the preview only, whose sandbox gives it no origin of its own.
+      if (event.origin !== "null" || !event.source || event.source !== frame.current?.contentWindow) return;
       const said = (event.data as { clawboxWallpaper?: { picture?: unknown; failed?: unknown } } | null)?.clawboxWallpaper;
       if (typeof said?.picture === "string") setPicture(said.picture);
       else if (said?.failed) failed();

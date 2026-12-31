@@ -32,7 +32,7 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 const by = (name: string) => screen.getByTestId(`make-live-${name}`) as HTMLButtonElement;
-const says = (data: unknown, source: unknown = by("preview").querySelector("iframe")!.contentWindow) => act(() => { window.dispatchEvent(new MessageEvent("message", { data, source: source as Window })); });
+const says = (data: unknown, source: unknown = by("preview").querySelector("iframe")!.contentWindow) => act(() => { window.dispatchEvent(new MessageEvent("message", { data, origin: "null", source: source as Window })); });
 async function open() {
   render(<I18nProvider><LiveWallpapers chosen="live:aurora" onPick={onPick} /></I18nProvider>);
   // The words come a moment after the first paint.

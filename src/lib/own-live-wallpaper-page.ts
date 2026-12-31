@@ -72,5 +72,5 @@ setTimeout(look, 800);`;
 export function ownLiveWallpaperPage(drawing: string): string {
   // As a string in the page: "<" escaped, so no drawing can close the script it is in.
   const code = JSON.stringify(drawing + WORKER).replace(/</g, "\\u003c");
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;height:100%;overflow:hidden}canvas{width:100%;height:100%;display:block}</style></head><body><canvas></canvas><script>\nconst code = ${code};${PAGE}\n</script></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;height:100%;overflow:hidden}canvas{width:100%;height:100%;display:block}</style></head><body><canvas></canvas><script>\nconst code = ${code};${PAGE}\n</script></body></html>`;
 }
