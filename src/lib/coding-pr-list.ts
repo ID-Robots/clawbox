@@ -19,7 +19,7 @@
  */
 import fs from "fs";
 import { untraced } from "@/lib/runtime-path";
-import { getHistoryPolicy, getRun, listProjects, listRuns } from "@/lib/coding-agent";
+import { getHistoryPolicy, getRun, listProjects, listRuns, projectDirectoryOf } from "@/lib/coding-agent";
 import { githubStatus } from "@/lib/coding-github";
 import { originUrl } from "@/lib/coding-git";
 import { runBranchName, runGh } from "@/lib/coding-pr";
@@ -102,8 +102,11 @@ interface Fact {
   commits?: string[];
 }
 
-interface RepoRead { repo: string; facts: Fact[]; cut: boolean }
+/** `asked`: the name the project's remote has, which may be an old one. */
+interface RepoRead { repo: string; asked: string; facts: Fact[]; cut: boolean }
 type Refusal = PrUnread | "signedOut";
+/** `hung`: not a word within ASK_TIMEOUT_MS, where GitHub itself gives up sooner. */
+interface Refused { refusal: Refusal; hung?: boolean }
 
 const FIELDS = "number,title,state,isDraft,reviewDecision,createdAt,updatedAt,mergedAt,closedAt,headRefName,baseRefName,headRefOid";
 const CHECKS = "head:commits(last:1){nodes{commit{statusCheckRollup{state}}}}";
@@ -164,17 +167,17 @@ const ms = (iso: string | null | undefined): number => (iso ? Date.parse(iso) ||
 const endedAt = (is: Pick<Fact, "mergedAt" | "closedAt">): number => ms(is.mergedAt ?? is.closedAt);
 
 /** `repository` of GitHub's answer, or why there is none. `partly`: an answer that lacks something asked for is one too. */
-async function ask(query: string, repo: string, args: string[] = [], partly = false): Promise<{ repository: Json } | { refusal: Refusal }> {
+async function ask(query: string, repo: string, args: string[] = [], partly = false): Promise<{ repository: Json } | Refused> {
   const [owner, name] = repo.split("/");
   const r = await runGh(["api", "graphql", "-f", `query=${query}`, "-f", `owner=${owner}`, "-f", `repo=${name}`, ...args], ASK_TIMEOUT_MS);
-  if (r.code !== 0 && !partly) return { refusal: refusalOf(r) };
+  if (r.code !== 0 && !partly) return { refusal: refusalOf(r), hung: r.timedOut };
   let repository: unknown = null;
   try { repository = obj(obj(JSON.parse(r.stdout)).data).repository; } catch { if (r.code === 0) return { refusal: "noAnswer" }; }
   return repository ? { repository: obj(repository) } : { refusal: r.code === 0 ? "refused" : refusalOf(r) };
 }
 
 /** Every open one, and the ended ones back to `since`. One question, and one more per further page. */
-async function readRepo(asked: string, since: number): Promise<RepoRead | { refusal: Refusal }> {
+async function readRepo(asked: string, since: number): Promise<RepoRead | Refused> {
   const facts = new Map<number, Fact>();
   let repo = asked;
   const at: Record<"open" | "ended", string | null> = { open: null, ended: null };
@@ -199,7 +202,7 @@ async function readRepo(asked: string, since: number): Promise<RepoRead | { refu
       if (want[side] && page === MAX_PAGES[side]) { want[side] = false; cut = true; }
     }
   }
-  return { repo, facts: [...facts.values()], cut };
+  return { repo, asked, facts: [...facts.values()], cut };
 }
 
 /** These, by number, with what they changed. Null for one GitHub does not know; nothing at all for the ones it gave no answer about. */
@@ -280,12 +283,13 @@ async function readNow(): Promise<PullRequestRead> {
   const since = store.askedAt - MERGED_DAYS * DAY_MS;
   const { repos, unread } = await projectRepos();
   const reads = new Map<string, RepoRead>();
-  // An answer about the account is the answer for every repository after it.
-  let stop: "rate" | "signedOut" | null = null;
+  // An answer about the account is the answer for every repository after it, and so is none at all: each would wait as long.
+  let stop: Refusal | null = null;
   await each(repos, async (repo) => {
-    const read = stop ? { refusal: stop } : await readRepo(repo, since);
+    const read: RepoRead | Refused = stop ? { refusal: stop } : await readRepo(repo, since);
     if (!("refusal" in read)) { reads.set(read.repo, read); return; }
-    if (read.refusal === "rate" || read.refusal === "signedOut") stop = read.refusal;
+    // Signed out is the one to say, whichever of those asked together answers first.
+    if (read.refusal === "signedOut" || (!stop && (read.refusal === "rate" || read.hung))) stop = read.refusal;
     if (read.refusal !== "signedOut") unread.push({ name: repo, why: read.refusal });
   });
   let signedOut = (stop as Refusal | null) === "signedOut";
@@ -350,20 +354,34 @@ const idOf = (is: { repo: string; number: number }) => `${is.repo}#${is.number}`
 const changeOf = (is: Fact | PrHistoryLine): string =>
   JSON.stringify(is.state === "open" ? [is.state, is.draft, is.checks, is.review, is.head, is.branch, is.base] : [is.state, is.mergedAt, is.closedAt]);
 
+type Maker = { run: string; team: string | null } | { run: null; team: string };
+
 /** The run or the team a pull request came from: by its own record of it, by its branch, or by a commit of its own that is in it. */
-function madeBy(): (is: Fact) => { run: string; team: string | null } | { run: null; team: string } | null {
+function madeBy(): (is: Fact, asked: string) => Promise<Maker | null> {
   const runs = listRuns(), teams = listBoards();
   const itself = (pr: { number: number | null; url: string | null } | null, is: Fact) =>
     pr?.number === is.number && pr.url?.toLowerCase() === `https://github.com/${is.repo}/pull/${is.number}`.toLowerCase();
-  return (is) => {
+  const origins = new Map<string, Promise<string | null>>();
+  // Another repository may have a branch of the same name: its maker's project has to be this one's.
+  const inThis = async <T>(all: readonly T[], directoryOf: (one: T) => string, names: readonly string[]): Promise<T | undefined> => {
+    for (const one of all) {
+      const directory = directoryOf(one);
+      if (!origins.has(directory)) origins.set(directory, originUrl(directory).then(githubRepoName));
+      const repo = await origins.get(directory);
+      if (repo && names.includes(repo.toLowerCase())) return one;
+    }
+  };
+  return async (is, asked) => {
+    const names = [is.repo.toLowerCase(), asked.toLowerCase()];
     const shas = [...(is.commits ?? []), ...(is.head ? [is.head] : [])];
     // A run that has left the list is still known by the branch the box gave it.
     const named = is.branch?.startsWith(runBranchName("")) ? is.branch.slice(runBranchName("").length) : null;
+    const byName = named ? getRun(named) : null;
     const run = runs.find((r) => itself(r.pr, is))
-      ?? (is.branch ? runs.find((r) => r.worktree?.branch === is.branch) : undefined)
-      ?? (named ? getRun(named) : null);
+      ?? await inThis([...(is.branch ? runs.filter((r) => r.worktree?.branch === is.branch) : []), ...(byName ? [byName] : [])], projectDirectoryOf, names);
     if (run) return { run: run.id, team: run.team?.id ?? null };
-    const team = teams.find((b) => itself(b.pr, is) || (is.branch !== null && b.pr?.branch === is.branch));
+    const team = teams.find((b) => itself(b.pr, is))
+      ?? await inThis(is.branch ? teams.filter((b) => b.pr?.branch === is.branch) : [], (b) => b.directory, names);
     if (team) return { run: null, team: team.id };
     const by = runs.find((r) => r.commit && r.commit.length >= 7 && shas.some((sha) => sha.startsWith(r.commit!)));
     // A worker's commit is its team's, also when the team is on no list any more.
@@ -392,7 +410,7 @@ async function keep(reads: readonly RepoRead[], since: number, clears: number): 
   const last = new Map(old.map(({ line }) => [idOf(line), line]));
   const added: string[] = [];
   let who: ReturnType<typeof madeBy> | null = null;
-  for (const { repo, facts } of reads) {
+  for (const { repo, asked, facts } of reads) {
     const seen = new Set(facts.map((f) => f.number));
     const due = facts.filter((f) => {
       const was = last.get(idOf(f));
@@ -422,7 +440,7 @@ async function keep(reads: readonly RepoRead[], since: number, clears: number): 
     for (const f of now) {
       const was = last.get(idOf(f));
       if (was && changeOf(was) === changeOf(f)) continue;
-      const by = (who ??= madeBy())(f);
+      const by = await (who ??= madeBy())(f, asked);
       const line: PrHistoryLine = {
         seenAt: new Date().toISOString(), repo, number: f.number, branch: f.branch, base: f.base, head: f.head,
         state: f.state, draft: f.draft, checks: f.checks ?? null, review: f.review,

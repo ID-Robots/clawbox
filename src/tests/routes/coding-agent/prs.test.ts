@@ -169,9 +169,10 @@ describe("the list", () => {
 
   it("ends at 2000 open ones, and says that there are more", async () => {
     github["acme/shop"] = Array.from({ length: 2001 }, (_, i) => pr(i + 1));
-    const { list } = await lib.readPullRequests();
+    const { list, kept } = await lib.readPullRequests();
     expect(list.open).toHaveLength(2000);
     expect(list.cut).toEqual(["acme/shop"]);
+    await kept;
   });
 
   it("names a repository that cannot be read and shows the others", async () => {
@@ -219,6 +220,26 @@ describe("the list", () => {
   ])("never takes %s for an empty list", async (_what, result, why) => {
     gh.mockResolvedValue(result);
     expect(await readAgain()).toMatchObject({ signedOut: false, open: [], unread: [{ name: "acme/shop", why }] });
+  });
+
+  it("says signed out, also when the answer about the rate comes after it", async () => {
+    project("other", "https://github.com/globex/other");
+    gh.mockImplementation(async (args) => {
+      if (varOf(args, "owner") === "acme") return { code: 1, stderr: "gh: Bad credentials (HTTP 401)" };
+      await new Promise((done) => setTimeout(done, 60));
+      return { code: 1, stderr: "gh: API rate limit exceeded for user ID 1." };
+    });
+    expect((await readAgain()).signedOut).toBe(true);
+  });
+
+  it("does not wait on every repository in turn when GitHub does not say a word", async () => {
+    for (const n of [1, 2, 3, 4, 5, 6]) project(`p${n}`, `https://github.com/globex/p${n}`);
+    gh.mockResolvedValue({ code: null, timedOut: true, signal: "SIGKILL" as const });
+    const list = await readAgain();
+    // Three are asked at the same time; the others are named without another wait.
+    expect(gh.mock.calls.length).toBeLessThanOrEqual(3);
+    expect(list.unread).toHaveLength(7);
+    expect(list.unread.every((u) => u.why === "noAnswer")).toBe(true);
   });
 
   it("does not go on asking once GitHub says it is too much", async () => {
@@ -417,6 +438,16 @@ describe("the history", () => {
     gh.mockImplementation(answer);
     await readAgain();
     expect(lines().map((l) => l.number)).toEqual([1, 2]);
+  });
+
+  it("does not take a run for the maker because another repository has a branch of the same name", async () => {
+    project("other", "https://github.com/globex/other");
+    fs.writeFileSync(path.join(data, "coding-agent-runs.json"), JSON.stringify([
+      { id: "run-aaaaaaa2", task: "x", directory: path.join(session.root, "projects", "shop"), projectId: null, source: "owner", status: "completed", startedAt: Date.now(), completedAt: Date.now() },
+    ]));
+    github = { "acme/shop": [pr(1, { headRefName: "clawbox/run-aaaaaaa2" })], "globex/other": [pr(1, { headRefName: "clawbox/run-aaaaaaa2" })] };
+    await readAgain();
+    expect(Object.fromEntries(lines().map((l) => [l.repo, l.run]))).toEqual({ "acme/shop": "run-aaaaaaa2", "globex/other": null });
   });
 
   it("names the run or the team it came from, by record, branch or commit", async () => {
