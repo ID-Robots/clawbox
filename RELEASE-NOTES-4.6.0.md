@@ -1,6 +1,6 @@
 # ClawBox 4.6.0
 
-Previous release: v4.5.1, 16 December 2026. 2075 commits.
+Previous release: v4.5.1, 16 December 2026. 2091 commits.
 
 4.6.0 gives ClawBox a new look, dark or light, and Settings in a new order
 with a search. You can call your assistant from the chat and talk, install a
@@ -114,6 +114,13 @@ card.
   window.
 - **Apps in a style.** Every app it builds comes out in one of 20 ClawBox app
   styles. Name one, or let it choose.
+- **Connect Microsoft and Slack.** In **Settings → Connections** you sign in, and
+  the assistant can read your Outlook mail and OneDrive files, read your calendar
+  and add events, and search, read and post in Slack as you. It cannot send mail.
+  The sign-ins stay on the box. Many companies do not allow the way of signing in
+  that the Microsoft card uses, and then it does not connect. On Hermes, a contact
+  you approved in a chat app can reach these accounts too, so approve only people
+  you trust.
 
 ## Improvements
 
@@ -256,8 +263,7 @@ card.
 
 ## Not available yet
 
-- **Settings → Connections** is where Google, Microsoft and Slack will connect.
-  In 4.6.0 each of them says **Not available on this ClawBox yet**.
+- Connecting Google in **Settings → Connections** is not offered in 4.6.0.
 
 ## Breaking changes
 
