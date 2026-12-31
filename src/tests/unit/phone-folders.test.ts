@@ -16,6 +16,7 @@ import {
 } from "@/lib/phone-folders";
 import {
   MAX_PHONE_FOLDER_NAME_CHARS,
+  MAX_PHONE_ROWS,
   isPhoneFolderId,
   parsePhoneCells,
   phoneCellsKey,
@@ -72,6 +73,35 @@ describe("where a drop goes", () => {
     expect(freePhoneCell({ ...full, last: at(0, 0) }, at(2, 1), COLS, ROWS)).toEqual(at(ROWS, 0));
     // The scrolling grid has no page to stay on.
     expect(freePhoneCell(full, at(ROWS - 1, COLS - 1), COLS)).toEqual(at(ROWS, 0));
+  });
+
+  describe("at the last row there is", () => {
+    const LAST = MAX_PHONE_ROWS - 1;
+    const row = (from: number, to: number) => Object.fromEntries(Array.from({ length: (to - from + 1) * COLS }, (_, i) => [`x${from}-${i}`, at(from + Math.floor(i / COLS), i % COLS)]));
+    const folders = { [F1]: { apps: ["notes", "todo", "chess"] } };
+
+    // 200 rows are no whole number of pages of 6: the last page is rows 198 to 203.
+    it("an app out of a folder stays above it, on the page or on one before", () => {
+      const corner: PhoneHome = { layout: { [F1]: at(LAST, 2), held: at(LAST, 3) }, folders };
+      const drop = phoneDropAt(corner.layout, "notes", at(LAST, 3), false, COLS, ROWS)!;
+      expect(drop).toEqual({ cell: at(198, 0) });
+      const dropped = dropOnPhoneHome(corner, "notes", drop, COLS, ROWS);
+      expect(dropped.layout.notes).toEqual(at(198, 0));
+      expect(parsePhoneCells(JSON.stringify({ cols: COLS, rows: ROWS, cells: phoneCellsOf(dropped), folders: dropped.folders }))?.cells.notes).toEqual(at(198, 0));
+      // The last page is full: the nearest free cell before it, in the scrolling grid too.
+      const { "x198-7": _corner, ...rest } = row(198, LAST);
+      const full: PhoneHome = { layout: { ...rest, [F1]: at(LAST, 3), before: at(197, 3) }, folders };
+      for (const pageRows of [ROWS, undefined]) expect(leavePhoneFolder(full, "notes", at(LAST, 3), COLS, pageRows).layout.notes).toEqual(at(197, 2));
+    });
+
+    it("with no cell free at all, a drop and a removal leave everything as it was", () => {
+      const { "x0-799": _corner, ...rest } = row(0, LAST);
+      const full: PhoneHome = { layout: { ...rest, [F1]: at(LAST, 3) }, folders };
+      expect(freePhoneCell(full.layout, at(3, 1), COLS, ROWS)).toBeNull();
+      expect(phoneDropAt(full.layout, "notes", at(LAST, 0), false, COLS, ROWS)).toBeNull();
+      expect(dropOnPhoneHome(full, "notes", { cell: at(LAST, 0) }, COLS, ROWS)).toBe(full);
+      for (const pageRows of [ROWS, undefined]) expect(leavePhoneFolder(full, "notes", at(LAST, 3), COLS, pageRows)).toBe(full);
+    });
   });
 
   it("swaps and moves exactly as before, a folder too", () => {

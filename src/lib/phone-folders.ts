@@ -21,6 +21,7 @@
 import type { IconLayout, IconSlot } from "@/lib/desktop-icon-layout";
 import {
   MAX_PHONE_FOLDER_NAME_CHARS,
+  MAX_PHONE_ROWS,
   dropPhoneIcon,
   isPhoneFolderId,
   placePhoneIcons,
@@ -99,19 +100,26 @@ export function onPhoneCellMiddle(across: number, down: number): boolean {
 /**
  * The free cell nearest after `near` (itself, if free): the rest of its page,
  * the page's cells before it, then the pages after. With no `pageRows` (the
- * scrolling grid) simply the next one down.
+ * scrolling grid) simply the next one down. With none left down to the last row
+ * a stored cell can have, the nearest one before; null when every cell is held.
  */
-export function freePhoneCell(layout: IconLayout, near: IconSlot, cols: number, pageRows?: number): IconSlot {
+export function freePhoneCell(layout: IconLayout, near: IconSlot, cols: number, pageRows?: number): IconSlot | null {
   const width = Math.max(1, Math.floor(cols) || 1);
   const held = new Set(Object.values(layout).map((slot) => slot.row * width + slot.col));
   const at = near.row * width + near.col;
   const start = pageRows ? Math.floor(at / (pageRows * width)) * pageRows * width : at;
-  const end = pageRows ? start + pageRows * width : Number.POSITIVE_INFINITY;
+  const limit = MAX_PHONE_ROWS * width;
+  const end = pageRows ? Math.min(limit, start + pageRows * width) : limit;
   let index = at;
   while (index < end && held.has(index)) index++;
   if (index === end) {
     index = start;
     while (held.has(index)) index++;
+  }
+  if (index >= limit) {
+    index = Math.min(start, limit) - 1;
+    while (held.has(index)) index--;
+    if (index < 0) return null;
   }
   return { row: Math.floor(index / width), col: index % width };
 }
@@ -119,12 +127,16 @@ export function freePhoneCell(layout: IconLayout, near: IconSlot, cols: number, 
 /**
  * What letting `id` go on `cell` would do. `middle`: the finger is on the
  * cell's middle. An app carried out of a folder has no cell to swap, so on the
- * edge of a held cell it takes the nearest free one and nobody else moves.
+ * edge of a held cell it takes the nearest free one and nobody else moves; null
+ * when there is none, and it stays where it is.
  */
-export function phoneDropAt(layout: IconLayout, id: string, cell: IconSlot, middle: boolean, cols: number, pageRows?: number): PhoneDrop {
+export function phoneDropAt(layout: IconLayout, id: string, cell: IconSlot, middle: boolean, cols: number, pageRows?: number): PhoneDrop | null {
   const there = Object.keys(layout).find((key) => key !== id && layout[key].row === cell.row && layout[key].col === cell.col);
   if (there && middle && !isPhoneFolderId(id)) return { cell, onto: there };
-  if (there && !has(layout, id)) return { cell: freePhoneCell(layout, cell, cols, pageRows) };
+  if (there && !has(layout, id)) {
+    const free = freePhoneCell(layout, cell, cols, pageRows);
+    return free && { cell: free };
+  }
   return { cell };
 }
 
@@ -163,11 +175,13 @@ export function joinPhoneFolder(home: PhoneHome, app: string, onto: string): Pho
   return { layout, folders: { ...folders, [id]: target ? { ...folders[target], apps: [...folders[target].apps, app] } : { apps: [onto, app] } } };
 }
 
-/** `app` out of its folder and onto the page, in the free cell nearest `near`. */
+/** `app` out of its folder and onto the page, in the free cell nearest `near`. The same object comes back when there is none. */
 export function leavePhoneFolder(home: PhoneHome, app: string, near: IconSlot, cols: number, pageRows?: number): PhoneHome {
   if (!phoneFolderOf(home.folders, app)) return home;
   const { layout, folders } = lift(home, app);
-  layout[app] = freePhoneCell(layout, near, cols, pageRows);
+  const cell = freePhoneCell(layout, near, cols, pageRows);
+  if (!cell) return home;
+  layout[app] = cell;
   return { layout, folders };
 }
 
