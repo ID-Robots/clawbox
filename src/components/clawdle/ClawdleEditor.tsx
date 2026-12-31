@@ -5,6 +5,7 @@ import { Button, Icon, Note, State } from "@/components/kit";
 import { TEXT_FONT_FAMILY, bitmapToBlob, createBitmap, renderPage, sharedMeasurer } from "@/components/screenshot/render";
 import { loadCanvasImages, useCanvasImages } from "@/components/clawdle/assets";
 import { useDrawIn } from "@/components/clawdle/draw-in";
+import ClawdlePresent, { type ClawdlePresenting } from "@/components/clawdle/ClawdlePresent";
 import { imageOp, prepareBlob, uploadAsset } from "@/components/clawdle/open-image";
 import ClawdleToolbar, { type DrawTool, type ExportKind } from "@/components/clawdle/toolbar";
 import { useT } from "@/lib/i18n";
@@ -150,9 +151,11 @@ export interface ClawdleEditorProps {
   trailing?: ReactNode | ((shownId: string | null) => ReactNode);
   /** The canvas is gone: show the current one instead. */
   onMissing?: () => void;
+  /** Present mode: the drawing alone over the whole desktop, on this editor's own live copy. */
+  presenting?: ClawdlePresenting | null;
 }
 
-export default function ClawdleEditor({ canvasId, trailing, onMissing }: ClawdleEditorProps) {
+export default function ClawdleEditor({ canvasId, trailing, onMissing, presenting }: ClawdleEditorProps) {
   const { t } = useT();
   const measure = useMemo(() => sharedMeasurer(), []);
   const drawIn = useDrawIn();
@@ -776,6 +779,8 @@ export default function ClawdleEditor({ canvasId, trailing, onMissing }: Clawdle
           >{shownStatus.text}</Note>
         </div>
       )}
+
+      {presenting && <ClawdlePresent {...presenting} canvasId={canvasId} canvas={canvas} drawIn={drawIn} imageFor={imageFor} />}
     </div>
     </div>
   );

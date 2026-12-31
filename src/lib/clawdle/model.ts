@@ -49,6 +49,7 @@ import {
   scaleAnnotation,
   stepRadiusFor,
   type Annotation,
+  type TextMeasurer,
 } from "../screenshot/annotations";
 import {
   HISTORY_LIMIT,
@@ -61,7 +62,7 @@ import {
   undo as historyUndo,
   type History,
 } from "../screenshot/history";
-import { MAX_IMAGE_SIDE, clampRect, normalizeRect, rectsIntersect, type Point, type Rect } from "../screenshot/geometry";
+import { MAX_IMAGE_SIDE, clampRect, expandRect, normalizeRect, rectsIntersect, unionRects, type Point, type Rect } from "../screenshot/geometry";
 
 export type { Annotation, History, Point, Rect };
 
@@ -499,8 +500,37 @@ export function cleanDoc(raw: unknown): ClawdleDoc | null {
 // ── geometry of any object ──────────────────────────────────────────────────
 
 /** The box that holds everything the object paints. */
-export function objectBounds(o: ClawdleObject): Rect {
-  return o.type === "image" ? normalizeRect(o.rect) : annotationBounds(o);
+export function objectBounds(o: ClawdleObject, measure?: TextMeasurer): Rect {
+  return o.type === "image" ? normalizeRect(o.rect) : annotationBounds(o, measure);
+}
+
+/** How present mode points: the rest of the page dimmed, or a frame round the part. View state only, never an op. */
+export const POINT_WAYS = ["dim", "frame"] as const;
+export type PointWay = (typeof POINT_WAYS)[number];
+
+/** `120 80 300 200` as an area of the page (x, y, width, height), or null: an object id holds no space. */
+export function areaOf(entry: string): Rect | null {
+  const n = entry.trim().split(/\s+/).map(Number);
+  if (n.length !== 4 || !n.every(Number.isFinite) || n[2] <= 0 || n[3] <= 0) return null;
+  return { x: n[0], y: n[1], width: n[2], height: n[3] };
+}
+
+/**
+ * The box round what is pointed at — object ids and areas, split by commas —
+ * with a little air, inside the page; null when none of it is on the page (any
+ * more).
+ */
+export function pointedPart(content: CanvasContent, point: string, measure?: TextMeasurer): Rect | null {
+  const boxes = point.split(",").flatMap((raw) => {
+    const entry = raw.trim();
+    const o = content.objects.find((one) => one.id === entry);
+    const box = o ? objectBounds(o, measure) : areaOf(entry);
+    return box ? [box] : [];
+  });
+  const all = unionRects(boxes);
+  if (!all) return null;
+  const part = clampRect(expandRect(all, Math.max(content.width, content.height) / 100), content);
+  return part.width > 0 && part.height > 0 ? part : null;
 }
 
 function moveObject(o: ClawdleObject, dx: number, dy: number): ClawdleObject {

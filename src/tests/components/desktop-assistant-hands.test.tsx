@@ -222,6 +222,31 @@ describe("Prime Radiant, from the assistant", () => {
   });
 });
 
+describe("Clawdle's present mode, from the assistant", () => {
+  it("covers the desktop, points, ends for another window, and is never saved with the desktop", async () => {
+    // jsdom draws nothing: a context whose every call does nothing.
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ measureText: () => ({ width: 0 }) } as never);
+    await desktop();
+    const open = (inside: Record<string, string>) => did({ action: "open", target: "clawdle", inside: { canvasId: "c1", ...inside } });
+    const stage = () => screen.queryByTestId("clawdle-presenting");
+    expect(await open({ mode: "present" })).toBe("Clawdle is open and in front.");
+    await waitFor(() => expect(stage()).toBeInTheDocument());
+    await open({ mode: "present", point: "10 20 30 40", way: "frame" });
+    expect(stage()).toBeInTheDocument();
+    await open({ mode: "window" });
+    await waitFor(() => expect(stage()).toBeNull());
+    expect((await look()).windows.filter((one) => one.app === "clawdle")).toHaveLength(1);
+
+    await open({ mode: "present" });
+    await waitFor(() => expect(stage()).toBeInTheDocument());
+    await did({ action: "open", target: "files" });
+    await waitFor(() => expect(stage()).toBeNull());
+
+    const kept = snapshotDesktop([{ id: "w1", appId: "clawdle", zIndex: 1, minimized: false, meta: { canvasId: "c1", present: "frame", point: "o1" } }], { savedAt: 1 });
+    expect(kept.windows[0].meta).toEqual({ canvasId: "c1" });
+  });
+});
+
 describe("the chat, from the assistant", () => {
   it("opens, pins left and right, resizes, floats in the middle and a corner, and closes", async () => {
     await desktop();

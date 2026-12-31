@@ -18,7 +18,7 @@ The shared scratchpad canvas (TASK-2881): a built-in desktop app (`clawdle`) whe
 
 | Route | Does |
 |---|---|
-| `GET /setup-api/clawdle` | `{current, canvases: [{id, title, rev, updatedAt, presented}]}`, newest first |
+| `GET /setup-api/clawdle` | `{current, canvases: [{id, title, rev, createdAt, updatedAt, presented}]}`, newest first |
 | `POST /setup-api/clawdle` | a blank white canvas `{title?, width?, height?}`, 201, and it becomes current |
 | `GET`, `DELETE …/<id>` | the canvas `{doc, canUndo, canRedo, createdAt, updatedAt, presented}`; delete removes its files and ends its streams |
 | `POST …/<id>/ops` | `{ops, clientId?}` — the ONE way a canvas changes; `200 {rev, applied, canUndo, canRedo}` or `4xx {error, code, index?}` with nothing applied |
@@ -50,6 +50,26 @@ Server-Sent Events: `event: doc {doc, canUndo, canRedo, presented}` first, alway
 - **The toolbar manifest** `src/lib/clawdle/tools.ts` (`CLAWDLE_TOOLS`) is plain data both sides import. `essential` is the one row, in order: select, pen, line, arrow, rectangle, ellipse, text, eraser, image, colour, width, undo, redo, export. `picture` (blur, pixelate, crop) shows ONLY while the canvas holds an image object (`toolsShown(hasImage)`). `more` (highlighter, callout, step, emoji) sits behind the overflow button. Each entry's `does` names its op (or the `snapshot` read).
 - **The agent-parity test** `src/tests/unit/mcp-clawdle-parity.test.ts` holds every manifest id to `CLAWDLE_TOOLBAR_PARITY` in `mcp/tools/clawdle.ts` (the agent tool and parameter that do the same) in both directions and checks that each entry does what `does` says: a toolbar tool with no agent equivalent fails it.
 
+## Present mode (TASK-4063)
+
+Only the drawing, as large as it fits, on a plain ground over the whole desktop: the window, the bar, the chat, the notices and the mascot are covered (`ClawdlePresent.tsx`, a dialog on `<body>` at z-index 99999, on the main monitor of several). Sign-in, upgrade and power dialogs still come over it.
+
+- **On**: the Present button (`clawdle-present`), or the assistant's `clawdle_open(mode: "present")`. The button is a person's click, so it also asks the browser for full screen (not in a monitor session's window, which fills its monitors already); the assistant's fills the ClawBox desktop. **Off**: Escape, the corner button (`clawdle-present-leave`), Back on a phone, the end of full screen, `clawdle_open(mode: "window")`, or another window that comes in front. Minimizing or closing the window ends it too.
+- **Next and back**: the arrow keys, Page Down and Page Up, a sideways swipe, or the buttons that show when the pointer or the keyboard is at the left or right edge. Canvases go in the order they were MADE (`createdAt` in the list), so drawing on one does not move it. The box's `current` does not follow, as with the switcher: the assistant names the canvas it means, or asks which one is on screen.
+- **Live**: it paints the editor's own copy (one stream), so what anyone draws meanwhile appears, the agent's drawing in.
+- **Pointing**: `point` names object ids and areas (`X Y WIDTH HEIGHT` in page pixels); `pointedPart` (`model.ts`) is the box round them with a little air, and it follows the objects as they change. `dim` darkens the rest, `frame` moves a frame there. It is one element laid over the canvas.
+- **View state only**: no op, no object, no undo step, and nothing saved. It travels on the window's `meta` (`present: "dim" | "frame"`, `point`), which `ONE_SHOT_META` (`desktop-state.ts`) keeps out of the saved desktop and `carriedOut` (`ClawdleApp.tsx`) carries out once, so neither a reload nor a window brought back returns to it.
+
+The parameters of `clawdle_open` for it:
+
+| Parameter | Means |
+|---|---|
+| `mode: "present"` | on; called again, it moves on: to another `canvas`, another `point`, or to none with `point` left out. `mode: "window"` is off |
+| `point` | 1 to 10 entries, each an object id from `clawdle_view` or an area `X Y WIDTH HEIGHT`. An id that is not on the canvas and an area outside the page are refused by name before the desktop is asked; so is `point` without `mode: "present"` or with `new: true` |
+| `point_style` | `dim` (default) or `frame` |
+
+`…/<id>/present` is posted for it only when the canvas shown is not the current one yet (as `surface: "window"`): pointing writes nothing on the box. `state`, `side` and `monitor` place the window underneath; `state: "minimized"` is refused.
+
 ## Split out of Screenshot
 
 The image editing that was `ScreenshotEditor.tsx` is Clawdle's now. Screenshot still captures (`ScreenshotApp.tsx`, `src/lib/screenshot/session.ts` unchanged) and its preview keeps save, download and copy; **Edit** (`screenshot-edit`) calls `openImageInClawdle` (`src/components/clawdle/open-image.ts`): a canvas the size of the picture, the picture uploaded as an asset and added as an image object, and the Clawdle window opened on it — so the picture tools show. Files' **Annotate** goes the same way. The shared pieces (the Annotation union, `render.ts`'s renderer, geometry, history) stay in `src/lib/screenshot/` and `src/components/screenshot/`.
@@ -65,7 +85,7 @@ Three hooks, on the planner's Clawdle bar and from the window: **attach** a canv
 
 ## The agent's tools
 
-`mcp/tools/clawdle.ts`, ten `clawdle_*` tools on BOTH harnesses (registered with no edition or probe gate; full profile, and the two reads in a run's `run-read`). Never a tool named `canvas`: the harness owns that name. Open (window, mini, chat card), view (the PNG plus the object list in the drawing notation), draw (one shape per POST, 100 ms apart, so the owner watches it appear), update, erase, undo/redo, crop/resize/rename, place an existing or generated picture, export to Files → Screenshots — all over the routes above. The table, the notation and the parity guard: `mcp/README.md` (Clawdle section); the profile notes: docs/agents/mcp.md.
+`mcp/tools/clawdle.ts`, ten `clawdle_*` tools on BOTH harnesses (registered with no edition or probe gate; full profile, and the two reads in a run's `run-read`). Never a tool named `canvas`: the harness owns that name. Open (window, mini, chat card, present mode), view (the PNG plus the object list in the drawing notation), draw (one shape per POST, 100 ms apart, so the owner watches it appear), update, erase, undo/redo, crop/resize/rename, place an existing or generated picture, export to Files → Screenshots — all over the routes above. The table, the notation and the parity guard: `mcp/README.md` (Clawdle section); the profile notes: docs/agents/mcp.md.
 
 ## Tests
 

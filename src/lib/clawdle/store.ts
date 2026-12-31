@@ -88,6 +88,7 @@ export interface CanvasSummary {
   id: string;
   title: string;
   rev: number;
+  createdAt: number;
   updatedAt: number;
   presented: Presented | null;
 }
@@ -303,7 +304,7 @@ async function summariesUnlocked(): Promise<CanvasSummary[]> {
       file = text ? parseCanvasFile(text, id) : null;
     }
     if (!file) continue;
-    out.push({ id, title: file.doc.title, rev: file.doc.rev, updatedAt: file.updatedAt, presented: file.presented });
+    out.push({ id, title: file.doc.title, rev: file.doc.rev, createdAt: file.createdAt, updatedAt: file.updatedAt, presented: file.presented });
   }
   return out.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
 }

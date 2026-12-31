@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import ClawdleCanvasView from "@/components/clawdle/ClawdleCanvasView";
 import ClawdleEditor from "@/components/clawdle/ClawdleEditor";
 import { ToolButton } from "@/components/clawdle/toolbar";
 import { Select } from "@/components/kit";
+import { isMonitorSessionWindow } from "@/lib/desktop-screens";
 import { useT } from "@/lib/i18n";
-import { CLAWDLE_APP_ID, safeCanvasId } from "@/lib/clawdle/model";
+import { CLAWDLE_APP_ID, safeCanvasId, type PointWay } from "@/lib/clawdle/model";
 import { CLAWDLE_API } from "@/lib/clawdle/use-clawdle-canvas";
 import { stageCanvasForChat } from "@/lib/clawdle/use-clawdle-chat-cards";
 import "@/components/clawdle/clawdle.css";
@@ -23,7 +24,8 @@ import { STANDALONE_CANVAS_PARAM, dispatchChatAttachment, dispatchOpenApp, onSta
  * On the standalone page (`/app/clawdle`, no desktop and so no `meta`) the
  * address's `?canvas=` names it instead: where a chat card's Open goes there.
  * `mode: "mini"` draws the same canvas small and live, with a button that
- * opens it in a full window.
+ * opens it in a full window. `present` is present mode (the assistant's; the
+ * owner's is the Present button), `point` what it points at there.
  */
 
 export { ClawdleCanvasView };
@@ -31,12 +33,24 @@ export { ClawdleCanvasView };
 interface CanvasSummary {
   id: string;
   title: string;
+  createdAt?: number;
   updatedAt: number;
 }
 
 interface CanvasList {
   current: string;
   canvases: CanvasSummary[];
+}
+
+async function readCanvasList(): Promise<CanvasList | null> {
+  try {
+    const res = await fetch(CLAWDLE_API, { cache: "no-store" });
+    const body = (await res.json().catch(() => null)) as CanvasList | null;
+    return res.ok && body && Array.isArray(body.canvases) ? body : null;
+  } catch {
+    /* the list is a convenience: the canvas itself still draws */
+    return null;
+  }
 }
 
 /** The canvas switcher and the New canvas button, at the toolbar's far end. */
@@ -47,13 +61,8 @@ function CanvasSwitcher({ canvasId, onPick }: { canvasId: string; onPick: (id: s
   const [creating, setCreating] = useState(false);
 
   const load = useCallback(async () => {
-    try {
-      const res = await fetch(CLAWDLE_API, { cache: "no-store" });
-      const body = (await res.json().catch(() => null)) as CanvasList | null;
-      if (res.ok && body && Array.isArray(body.canvases)) setList(body);
-    } catch {
-      /* the list is a convenience: the canvas itself still draws */
-    }
+    const body = await readCanvasList();
+    if (body) setList(body);
   }, []);
 
   // Read when the window opens and whenever it moves to another canvas.
@@ -154,9 +163,88 @@ function ClawdleMini({ canvasId, onClose }: { canvasId: string; onClose?: () => 
   );
 }
 
+/** What present mode points at: object ids and areas (`pointedPart` in model.ts), or nothing. */
+interface Shown {
+  point: string | null;
+  way: PointWay;
+}
+
+const NOTHING_POINTED: Shown = { point: null, way: "dim" };
+
+/**
+ * The window records whose present mode was carried out: it is asked for once.
+ * A window put away and brought back keeps its record, and must not come back
+ * over the whole desktop with it.
+ */
+const carriedOut = new WeakSet<Record<string, string>>();
+
+function presentAsked(meta: Record<string, string> | undefined): Shown | null {
+  if (!meta?.present || carriedOut.has(meta)) return null;
+  return { point: meta.point ?? null, way: meta.present === "frame" ? "frame" : "dim" };
+}
+
+/** Present mode: whether it is on and what it points at, and the browser's full screen where the owner's click may ask for it. */
+function usePresent(meta: Record<string, string> | undefined) {
+  const [shown, setShown] = useState(() => presentAsked(meta));
+  const on = shown !== null;
+  /** The full screen is this window's to give back. */
+  const fullScreen = useRef(false);
+  const leave = useCallback(() => setShown(null), []);
+
+  useEffect(() => {
+    if (meta) carriedOut.add(meta);
+  }, [meta]);
+
+  useEffect(() => {
+    if (!on) return;
+    // Escape in full screen goes to the browser, which only says that it ended.
+    const onChange = () => {
+      if (document.fullscreenElement || !fullScreen.current) return;
+      fullScreen.current = false;
+      leave();
+    };
+    document.addEventListener("fullscreenchange", onChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onChange);
+      if (fullScreen.current && document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+      fullScreen.current = false;
+    };
+  }, [on, leave]);
+
+  const byHand = () => {
+    setShown(NOTHING_POINTED);
+    // A window laid over a row of monitors fills them already; full screen would fold it onto one.
+    if (document.fullscreenElement || isMonitorSessionWindow()) return;
+    fullScreen.current = true;
+    document.documentElement.requestFullscreen?.().then(
+      // Left before the browser got there.
+      () => { if (!fullScreen.current) void document.exitFullscreen().catch(() => {}); },
+      () => { fullScreen.current = false; },
+    );
+  };
+
+  return { shown, setShown, leave, byHand };
+}
+
+/** The canvases in the order they were made, for present mode's next and back: drawing on one does not move it. */
+function useCanvasOrder(on: boolean, canvasId: string): string[] {
+  const [order, setOrder] = useState<string[]>([]);
+  useEffect(() => {
+    if (!on) return;
+    let gone = false;
+    void readCanvasList().then((list) => {
+      if (list && !gone) setOrder([...list.canvases].sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0)).map((c) => c.id));
+    });
+    return () => { gone = true; };
+  }, [on, canvasId]);
+  return order;
+}
+
 export interface ClawdleAppProps {
-  /** The window's record: `canvasId`, and `mode: "mini"` for the small live view. */
+  /** The window's record: `canvasId`, `mode: "mini"` for the small live view, `present` and `point` for present mode. */
   meta?: Record<string, string>;
+  /** On a desktop: whether this is the window in front. */
+  front?: boolean;
   /** Closes the window (the mini's expand replaces it with a full one). */
   onClose?: () => void;
 }
@@ -167,7 +255,8 @@ function standaloneCanvas(): string | null {
   return safeCanvasId(new URLSearchParams(window.location.search).get(STANDALONE_CANVAS_PARAM));
 }
 
-export default function ClawdleApp({ meta, onClose }: ClawdleAppProps) {
+export default function ClawdleApp({ meta, front, onClose }: ClawdleAppProps) {
+  const { t } = useT();
   const asked = safeCanvasId(meta?.canvasId) ?? "current";
   const [canvasId, setCanvasId] = useState(() => (meta ? asked : (standaloneCanvas() ?? asked)));
   // A window asked for a canvas (Screenshot's Edit, a chat card, the agent)
@@ -175,10 +264,19 @@ export default function ClawdleApp({ meta, onClose }: ClawdleAppProps) {
   // picked another: the desktop makes a new `meta` for every request and
   // keeps it while the window is only raised.
   const [seen, setSeen] = useState(meta);
+  const { shown, setShown, leave, byHand } = usePresent(meta);
   if (seen !== meta) {
     setSeen(meta);
     setCanvasId(asked);
+    setShown(presentAsked(meta));
   }
+  // Another window was brought in front: present mode would hide it.
+  const [wasFront, setWasFront] = useState(front);
+  if (wasFront !== front) {
+    setWasFront(front);
+    if (front === false) leave();
+  }
+  const order = useCanvasOrder(shown !== null, canvasId);
 
   if (meta?.mode === "mini") return <ClawdleMini canvasId={canvasId} onClose={onClose} />;
   return (
@@ -189,10 +287,12 @@ export default function ClawdleApp({ meta, onClose }: ClawdleAppProps) {
         <div className="cd-end">
           {/* The canvas on screen, not `current`: that may name another one by now. */}
           <CanvasSwitcher canvasId={shownId ?? canvasId} onPick={setCanvasId} />
+          <ToolButton icon="slideshow" label={t("clawdle.present")} onClick={byHand} testId="clawdle-present" />
           <CanvasHandoffs canvasId={shownId ?? canvasId} />
         </div>
       )}
       onMissing={() => setCanvasId("current")}
+      presenting={shown && { ...shown, order, onPick: (id) => { setShown(NOTHING_POINTED); setCanvasId(id); }, onLeave: leave }}
     />
   );
 }
