@@ -265,6 +265,9 @@ it("connects a secret's name with its value in the field beside it", () => {
   expect(at('{\n  "key": "DB_PASSWORD",\n  "type": "text",\n  "value": "Robots2026!"\n}')).toEqual([["secret", 4]]);
   expect(at('- name: DB_PASSWORD\n  value: "$(DB_PASSWORD)"\n- name: GREETING\n  value: "Robots2026!"')).toEqual([]);
   expect(at('- name: DB_PASSWORD\n- name: GREETING\n  value: "Robots2026!"')).toEqual([]);
+  expect(at('- name: DB_PASSWORD\n- value: "Robots2026!"')).toEqual([]);
+  expect(at('  - name: DB_PASSWORD\n  - value: "Robots2026!"')).toEqual([]);
+  expect(at('{"name": "  DB_PASSWORD  ", "value": "Robots2026!"}')).toEqual([["secret", 1]]);
 });
 
 it("takes a quoted value for a placeholder only when it is nothing else", () => {
@@ -276,5 +279,9 @@ it("reads a long table cell that looks like a call, and a long run of spaces, in
   const start = performance.now();
   checkSkillText(`| password | a(${"1".repeat(60_000)} |`, known);
   checkSkillText(`password name${" ".repeat(60_000)}x`, known);
+  checkSkillText(`password${" ".repeat(60_000)}x`, known);
+  checkSkillText(`password name: ${" ".repeat(60_000)}x`, known);
+  checkSkillText(`password:${" ".repeat(60_000)}x`, known);
+  for (const mark of [".", ";", ">"]) checkSkillText(`| password | ${mark.repeat(60_000)}x`, known);
   expect(performance.now() - start).toBeLessThan(2_000);
 });

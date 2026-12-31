@@ -97,11 +97,11 @@ const SIGN_RE = /(?::=|=>|={1,3}|[:＝：](?!\/\/))(?=\s*(?:[bfru]?"([^"\n]{1,30
 /** Worth a closer look at all. */
 const SECRET_WORD_RE = new RegExp(`${PASSWORD_WORDS}|${KEY_WORDS}`, "iu");
 /** A name alone on its line, whose value is on the next: a heading, a list item, YAML's `key: >`. */
-const NAME_ALONE_RE = new RegExp(String.raw`^[\s#>|-]*(?:[\p{L}\p{N}_ .-]{0,40})(?:${PASSWORD_WORDS}|${KEY_WORDS})\s*[:=：]?\s*(?:[>|][+-]?)?\s*$`, "iu");
+const NAME_ALONE_RE = new RegExp(String.raw`^[\s#>|-]*(?![\s-])[\p{L}\p{N}_ .-]{0,40}(?:${PASSWORD_WORDS}|${KEY_WORDS})(?:\s*[:=：])?(?:\s*[>|][+-]?)?$`, "iu");
 
 /** A name and its value in two fields of one entry: `- name: DB_PASSWORD` and `value: …`, `{"key": "…", "value": "…"}`. */
 const NAME_FIELD = String.raw`(?<![\p{L}\p{N}_-])(?:name|key)["']?\s*[:=]`;
-const NAME_AND_VALUE_RE = new RegExp(String.raw`${NAME_FIELD}\s*["']?([\p{L}\p{N}_ .-]{2,60})(?:(?!${NAME_FIELD})[^{}]){0,200}?(?<![\p{L}\p{N}_-])value["']?\s*[:=]\s*(?:"([^"\n]{1,200})"|'([^'\n]{1,200})'|([^\s"',;}]{1,200}))`, "giu");
+const NAME_AND_VALUE_RE = new RegExp(String.raw`${NAME_FIELD}\s*(?:["']\s*)?(?!\s)([\p{L}\p{N}_ .-]{2,60})(?:(?!${NAME_FIELD}|\n[ \t]*-\s)[^{}]){0,200}?(?<![\p{L}\p{N}_-])value["']?\s{0,40}[:=]\s{0,40}(?:"([^"\n]{1,200})"|'([^'\n]{1,200})'|([^\s"',;}]{1,200}))`, "giu");
 
 /** The words that make a name a secret's, wherever they stand in it. Group 1: a password's; "pass" is one after a user or a service only ("backward pass"), and 1Password is a product. */
 const SECRET_NAME_RE = new RegExp(String.raw`((?:(?<!1)(?:${PASSWORD_NAMES})|(?<!\p{L})(?:db|database|user|admin|root|sudo|ssh|s?ftp|smtp|imap|mail|mysql|pg|postgres|redis|mongo|vpn|nas|wifi|login|account|app|auth|http|proxy|my) (?:pass|pwd))s?(?!\p{L}))|(?:${KEY_NAMES}|(?<!\p{L})(?:secret|(?:api|access) (?:ключ(?:ът|а)?|токен|schlüssel|sleutel|nyckel|キー|密钥|令牌)|(?:clé|clave|chiave|ключ(?:ът|а)?) (?:de |за |di )?api))s?(?!\p{L})`, "giu");
@@ -176,7 +176,7 @@ function randomLetters(value: string): boolean {
 
 /** What a value under a secret's name is: a secret, maybe one, or nothing. */
 function judge(value: string, how: { password: boolean; weak: boolean; quoted: boolean; prose: boolean }): "secret" | "maybe" | null {
-  const v = value.replace(/^[(<]+|[)>.]+$/g, "").trim();
+  const v = value.replace(/^[(<]+|(?<![)>.])[)>.]+$/g, "").trim();
   if (v.length < 4 || NOT_A_VALUE.has(v.toLowerCase())) return null;
   if (REFERENCE_RE.test(value)) return !how.weak && MAYBE_NO_REFERENCE_RE.test(value) ? "maybe" : null;
   const digit = /\d/.test(v);
@@ -225,11 +225,11 @@ const pointsToOne = (v: string) => /^[{([]/.test(v) || (/^[A-Za-z_$][\w$]*(?:\??
  * not made of words is one; all the rest needs a yes.
  */
 function underName(kind: "password" | "key", value: string, how: { quoted: boolean; sentence: boolean }): "secret" | "maybe" | null {
-  if (!how.quoted) value = value.replace(/[)\]};?:]+$/, "");
+  if (!how.quoted) value = value.replace(/(?<![)\]};?:])[)\]};?:]+$/, "");
   const of = (one: string) => judge(one, { password: kind === "password", weak: false, quoted: how.quoted, prose: false });
   if (!how.quoted && /\s/.test(value)) return value.split(/\s+/).some((word) => of(word) === "secret" || (word.length >= 12 && !madeOfWords(word))) ? "maybe" : null;
   const now = of(value);
-  const v = value.replace(/^[(<]+|[)>.]+$/g, "").trim();
+  const v = value.replace(/^[(<]+|(?<![)>.])[)>.]+$/g, "").trim();
   if (now === null && how.quoted && /^[A-Za-z]\w*\(\d+\)$/.test(value)) return "maybe";
   const words = madeOfWords(v);
   if (words && PLACE_RE.test(v)) return now === "secret" && kind === "password" ? "maybe" : null;
@@ -498,13 +498,14 @@ export function checkSkillText(text: string, known: KnownHere): SkillFinding[] {
     // `password:` here and its value on the next line.
     if (!named || /^\s*pass\s*$/.test(full)) return; // Python's
     const alone = flat.replace(/#/g, "").replace(/(?<![\s:=：|>+-])[\s:=：|>+-]+$/, "").trim();
-    const ends = NAME_ALONE_RE.test(flat);
-    const says = ends || /[:：]\s*[>|]?[+-]?\s*$/.test(flat);
+    const trimmed = flat.trimEnd();
+    const ends = NAME_ALONE_RE.test(trimmed);
+    const says = ends || /[:：]\s*[>|]?[+-]?$/.test(trimmed);
     if (ends || (/^[\p{L}\p{N}_ .()"'<-]{2,60}$/u.test(alone) && !/=\s*$/.test(flat) && secretName(alone))) {
       const at = [i + 1, i + 2, i + 3].find((n) => lines[n]?.trim() && !/^\s*(?:```|~~~)/.test(lines[n])) ?? -1;
       const value = at < 0 ? "" : lines[at].replace(/[*`]/g, "").replace(/^\s*(?:[-+]\s+)?/, "").trim();
       if (value && !/\s/.test(value)) {
-        const verdict = secretIn(`${full.replace(/[\s:=：>|+*`-]+$/, "")}: ${value}`, known);
+        const verdict = secretIn(`${full.replace(/(?<![\s:=：>|+*`-])[\s:=：>|+*`-]+$/, "")}: ${value}`, known);
         if (verdict === "secret" || (verdict && says)) add(verdict, at + 1, null);
       }
     }
