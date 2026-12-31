@@ -161,7 +161,7 @@ process.stdout.write(JSON.stringify({ held: held.filter((s) => s && s.value), ow
 
 
 class Secrets:
-    """The run's own secret values, longest first, and whether any is missing."""
+    """The run's own secret values, longest first, and whether one may be missing."""
 
     def __init__(self):
         self.values = {}
@@ -191,7 +191,13 @@ class Secrets:
         except Exception:
             pass
         # credentialsCopy null: they could not be sealed. No such field: an older run.
-        self.missing = not self.names.issuperset(names) or ("credentialsCopy" in record and not own)
+        lost = "credentialsCopy" in record and not own
+        if lost and record.get("status") not in ("running", "paused"):
+            # The copy goes when the run is over. What it held then has a known
+            # shape, but for the keys of the project's own MCP servers and of a
+            # coding machine.
+            lost = bool(record.get("machine")) or any(str(p).startswith("MCP servers in this run:") for p in record.get("progress") or [])
+        self.missing = lost or not self.names.issuperset(names)
         pairs = dict(self.values)
         for value, name in self.values.items():
             for line in value.splitlines():  # a key file shown line by line, as in a diff

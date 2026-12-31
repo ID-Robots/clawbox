@@ -19,6 +19,7 @@ import { spawn } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { RUNNER_STEP } from "@/lib/coding-agent-progress";
 
 // Starts a real process (bash / python3 / node / git): vitest's 5 s test and
 // 10 s hook defaults are not enough on a loaded CI runner. See
@@ -482,6 +483,13 @@ describe("coding-run-preview, in Claude Code's form", () => {
     // Nor when what is missing is the sealed copy its record names.
     runsFile(elsewhere, { id: "run-k3x9q2ab", sessionId: SESSION, status: "running", credentialsCopy: "c1" });
     expect((await plain({ CLAWBOX_ROOT: elsewhere })).out).not.toContain(SEALED);
+    // That copy is gone once a run is over: only one with MCP servers of its own held a key no rule knows.
+    const over = { id: "run-k3x9q2ab", sessionId: SESSION, status: "completed", credentialsCopy: "c1" };
+    const settled = (env: Record<string, string>) => watch([file], env, CEILING_MS, { until: (o) => o.includes("Run completed") });
+    runsFile(elsewhere, { ...over, progress: [RUNNER_STEP.mcpServers(["mail"])] });
+    expect((await settled({ CLAWBOX_ROOT: elsewhere })).out).not.toContain(SEALED);
+    runsFile(elsewhere, { ...over, progress: ["Thinking…"] });
+    expect((await settled({ CLAWBOX_ROOT: elsewhere })).out).toContain("row 3");
   });
 
   it("masks what the box has stored for a transcript no record names, and counts a repeated entry once", async () => {
