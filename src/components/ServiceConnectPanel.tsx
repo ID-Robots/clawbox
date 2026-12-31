@@ -40,7 +40,7 @@ export default function ServiceConnectPanel({ service }: { service: Service }) {
   /** The key of the sentence that says what went wrong. */
   const [problem, setProblem] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
-  /** Slack's sign-in page, kept only when the browser did not let this page open it. */
+  /** The service's sign-in page, kept only when the browser did not let this page open it. */
   const [signInUrl, setSignInUrl] = useState<string | null>(null);
 
   /** Goes up when a button's request goes out and when it is answered: a look from before that says how it was. */
@@ -71,23 +71,24 @@ export default function ServiceConnectPanel({ service }: { service: Service }) {
   useEffect(() => { void ask().finally(() => setAsked(true)); }, [ask]);
 
   const waiting = status?.state === "waiting";
+  const withCode = !!status?.code;
   const everyMs = status?.code?.everyMs ?? LOOK_MS;
   useEffect(() => {
     if (!waiting) return;
     let over = false;
     let timer: ReturnType<typeof setTimeout>;
     // Counted from the last answer, as the box counts for Microsoft: a look that comes sooner is one it does not pass on.
-    const next = () => { timer = setTimeout(() => { void ask(service === "microsoft" ? "poll" : undefined).finally(() => { if (!over) next(); }); }, everyMs); };
+    const next = () => { timer = setTimeout(() => { void ask(withCode ? "poll" : undefined).finally(() => { if (!over) next(); }); }, everyMs); };
     next();
     return () => { over = true; clearTimeout(timer); };
-  }, [waiting, everyMs, ask, service]);
+  }, [waiting, withCode, everyMs, ask]);
 
   async function press(what: "start" | "disconnect", shown?: string | null) {
     setBusy(true);
     setProblem(null);
     setSignInUrl(null);
-    // Slack's page opens in a tab of its own, which a browser allows only inside the click.
-    const tab = what === "start" && service === "slack" ? window.open("", "_blank") : null;
+    // The service's page opens in a tab of its own, which a browser allows only inside the click. It closes again when there is a code to type instead.
+    const tab = what === "start" ? window.open("", "_blank") : null;
     if (tab) tab.opener = null;
     const url = (await ask(what, shown))?.url;
     if (typeof url !== "string") tab?.close();
@@ -125,8 +126,8 @@ export default function ServiceConnectPanel({ service }: { service: Service }) {
       )}
       {waiting && !code && (
         <Pad>
-          <p>{t("set.connections.slackStep")}</p>
-          {signInUrl && <Buttons><ButtonLink small icon="open_in_new" href={signInUrl} testId={`${service}-connect-open`}>{t("set.connections.slackOpen")}</ButtonLink></Buttons>}
+          <p>{t(service === "microsoft" ? "set.connections.microsoftTab" : "set.connections.slackStep")}</p>
+          {signInUrl && <Buttons><ButtonLink small icon="open_in_new" href={signInUrl} testId={`${service}-connect-open`}>{t(`set.connections.${service}Open`)}</ButtonLink></Buttons>}
         </Pad>
       )}
       {problem && <Pad><Note tone="bad" testId={`${service}-connect-problem`}>{t(problem)}</Note></Pad>}

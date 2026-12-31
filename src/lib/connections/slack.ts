@@ -1,54 +1,32 @@
 /**
  * Slack in Settings → Connections (TASK-4098): the owner's own Slack, through a
- * user token. OAuth with PKCE and without a client secret: Slack sends the
- * owner's browser to the clawbox.com relay, the relay sends it on to this box,
- * and this box exchanges the code with the verifier that only it has.
- * docs/agents/connections.md has the relay's contract and names the pages of
- * Slack's that say how.
+ * user token, signed in through the clawbox.com relay (./relay.ts).
+ * docs/agents/connections.md names the pages of Slack's that say how.
  */
-import crypto from "crypto";
 import fs from "fs/promises";
 
-import { encodeState, isRelayReturnOrigin } from "@/lib/google-connect";
+import { isRelayReturnOrigin } from "@/lib/google-connect";
 import type { SlackConnectConfig } from "@/lib/oauth-config";
+import { beginRelaySignIn, isRelaySignInOut, takeRelaySignIn } from "./relay";
 import type { ConnectionStatus, SignInProblem } from "./status";
 import {
-  askJson, forgetSignIn, form, isAnother, isRecord, lookUp, nonEmpty, oneAtATime, pendingPath, readPrivate, readSignIn, saveSignIn, statusOf, tokensIn, tokensOf, withAccess, withoutTokens, writePrivate,
+  askJson, forgetSignIn, form, isAnother, isRecord, lookUp, nonEmpty, oneAtATime, pendingPath, readSignIn, saveSignIn, statusOf, tokensIn, tokensOf, withAccess, withoutTokens,
   ConnectionError, NOT_ACCEPTED, type ConnectionErrorCode, type Renewed,
 } from "./store";
 
-/** How long the owner has at Slack. */
-const SIGN_IN_MS = 10 * 60 * 1000;
-
-interface Pending { state: string; verifier: string; expiresAt: number }
-
-async function readPending(): Promise<Pending | null> {
-  const raw = await readPrivate(pendingPath("slack"));
-  const [state, verifier] = [nonEmpty(raw?.state), nonEmpty(raw?.verifier)];
-  return state && verifier && typeof raw?.expiresAt === "number" && raw.expiresAt > Date.now() ? { state, verifier, expiresAt: raw.expiresAt } : null;
-}
-
 export const slackStatus = (config: SlackConnectConfig | null): Promise<ConnectionStatus> =>
-  statusOf("slack", config !== null, async () => ((await readPending()) ? {} : null));
+  statusOf("slack", config !== null, async () => ((await isRelaySignInOut("slack")) ? {} : null));
 
 /** Slack's sign-in page for the owner's browser. `origin`: the address they have this box open at, where the relay sends them back to. */
 export async function startSlack(config: SlackConnectConfig, origin: string): Promise<{ url: string } | "already_connected" | SignInProblem> {
   if (!isRelayReturnOrigin(origin)) return "unsupported_address";
   return oneAtATime("slack", async () => {
     if ((await readSignIn("slack"))?.accessToken) return "already_connected";
-    const verifier = crypto.randomBytes(32).toString("base64url");
-    const state = encodeState(origin, crypto.randomBytes(32).toString("base64url"));
-    await writePrivate(pendingPath("slack"), { state, verifier, expiresAt: Date.now() + SIGN_IN_MS } satisfies Pending);
     return { url: `${config.authorizeUrl}?${new URLSearchParams({
-      client_id: config.clientId, scope: "", user_scope: config.scopes, redirect_uri: config.redirectUri, state,
-      code_challenge: crypto.createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256",
+      client_id: config.clientId, scope: "", user_scope: config.scopes, redirect_uri: config.redirectUri,
+      ...(await beginRelaySignIn("slack", origin)),
     })}` };
   });
-}
-
-function sameText(a: string, b: string): boolean {
-  const [one, two] = [Buffer.from(a), Buffer.from(b)];
-  return one.length === two.length && crypto.timingSafeEqual(one, two);
 }
 
 const PROBLEM_OF: Record<string, SignInProblem> = {
@@ -62,25 +40,22 @@ const PROBLEM_OF: Record<string, SignInProblem> = {
 /** Slack's answer, brought by the relay: the account's name, or why there is none. */
 export function finishSlack(config: SlackConnectConfig, query: URLSearchParams): Promise<{ account: string } | SignInProblem> {
   return oneAtATime("slack", async () => {
-    const pending = await readPending();
-    // An answer to another sign-in leaves the one that is waiting alone.
-    if (!pending || !sameText(query.get("state") ?? "", pending.state)) return "failed";
-    // Once: whatever comes now, this state opens nothing again.
-    await fs.rm(pendingPath("slack"), { force: true });
-    const code = query.get("code");
-    if (!code) return lookUp(PROBLEM_OF, query.get("error")) ?? "failed";
-    const answer = await askJson(`${config.apiUrl}/oauth.v2.access`, form({ client_id: config.clientId, code, code_verifier: pending.verifier, redirect_uri: config.redirectUri }));
-    if (!answer) return "no_answer";
-    const tokens = answer.body.ok === true ? tokensOf(answer.body.authed_user) : null;
-    if (!tokens) return lookUp(PROBLEM_OF, answer.body.error) ?? "failed";
-    // Only for the name on the card. Without it the ids Slack has just given do: the permission is there, and is not to be lost.
-    const me = (await askJson(`${config.apiUrl}/auth.test`, withToken(tokens.accessToken)))?.body ?? {};
-    const { authed_user, team: given } = answer.body;
-    const user = nonEmpty(me.user) ?? (isRecord(authed_user) ? nonEmpty(authed_user.id) : null) ?? "Slack";
-    const team = nonEmpty(me.team) ?? (isRecord(given) ? nonEmpty(given.name) : null);
-    const account = withoutTokens(team ? `${user} (${team})` : user, tokensIn(tokens));
-    await saveSignIn("slack", { account, ...tokens });
-    return { account };
+    return await takeRelaySignIn("slack", query, async (verifier) => {
+      const code = query.get("code");
+      if (!code) return lookUp(PROBLEM_OF, query.get("error")) ?? "failed";
+      const answer = await askJson(`${config.apiUrl}/oauth.v2.access`, form({ client_id: config.clientId, code, code_verifier: verifier, redirect_uri: config.redirectUri }));
+      if (!answer) return "no_answer";
+      const tokens = answer.body.ok === true ? tokensOf(answer.body.authed_user) : null;
+      if (!tokens) return lookUp(PROBLEM_OF, answer.body.error) ?? "failed";
+      // Only for the name on the card. Without it the ids Slack has just given do: the permission is there, and is not to be lost.
+      const me = (await askJson(`${config.apiUrl}/auth.test`, withToken(tokens.accessToken)))?.body ?? {};
+      const { authed_user, team: given } = answer.body;
+      const user = nonEmpty(me.user) ?? (isRecord(authed_user) ? nonEmpty(authed_user.id) : null) ?? "Slack";
+      const team = nonEmpty(me.team) ?? (isRecord(given) ? nonEmpty(given.name) : null);
+      const account = withoutTokens(team ? `${user} (${team})` : user, tokensIn(tokens));
+      await saveSignIn("slack", { account, ...tokens });
+      return { account };
+    }) ?? "failed";
   });
 }
 

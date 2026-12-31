@@ -179,11 +179,41 @@ describe("Settings → Connections", () => {
     });
   });
 
+  it("opens Microsoft's page in a tab from the click, and is connected once that came back", async () => {
+    const url = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?state=v1";
+    const tab = { location: { href: "" }, opener: window, close: vi.fn() };
+    vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    answers["/setup-api/microsoft/connect/start"] = { ...NOTHING, state: "waiting", url };
+    await openPage();
+    fireEvent.click(await screen.findByTestId("microsoft-connect-connect"));
+    await says("microsoft", "Waiting for your sign-in");
+    await waitFor(() => expect(tab.location.href).toBe(url));
+    expect(tab.opener).toBeNull();
+    expect(tab.close).not.toHaveBeenCalled();
+    expect(card("microsoft").getByText(/Finish the sign-in in the Microsoft tab/)).toBeInTheDocument();
+    expect(card("microsoft").queryByRole("link")).toBeNull();
+    answers["/setup-api/microsoft/connect"] = { ...NOTHING, state: "connected", account: "owner@example.com" };
+    await waitFor(() => expect(card("microsoft").getByTestId("microsoft-connect-state")).toHaveTextContent("Connected as owner@example.com"), { timeout: 6_000 });
+  });
+
+  it("gives a link when the browser does not let it open Microsoft's page", async () => {
+    vi.spyOn(window, "open").mockReturnValue(null);
+    answers["/setup-api/microsoft/connect/start"] = { ...NOTHING, state: "waiting", url: "https://login.microsoftonline.com/x" };
+    await openPage();
+    fireEvent.click(await screen.findByTestId("microsoft-connect-connect"));
+    const link = await screen.findByTestId("microsoft-connect-open");
+    expect(link).toHaveAttribute("href", "https://login.microsoftonline.com/x");
+    expect(link).toHaveTextContent("Open Microsoft's page");
+  });
+
   it("signs in to Microsoft with a code: shown to copy, Microsoft's page beside it, and connected without a reload", async () => {
+    const tab = { location: { href: "" }, opener: window, close: vi.fn() };
+    vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
     answers["/setup-api/microsoft/connect/start"] = answers["/setup-api/microsoft/connect/poll"] = { ...NOTHING, state: "waiting", code: CODE };
     await openPage();
     fireEvent.click(await screen.findByTestId("microsoft-connect-connect"));
     await says("microsoft", "Waiting for your sign-in");
+    expect(tab.close).toHaveBeenCalled();
     expect(card("microsoft").getByText("ABCD-EFGH")).toBeInTheDocument();
     expect(card("microsoft").getByRole("button", { name: /Copy$/ })).toBeInTheDocument();
     expect(card("microsoft").getByRole("button", { name: "Cancel" })).toBeInTheDocument();

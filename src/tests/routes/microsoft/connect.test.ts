@@ -1,15 +1,17 @@
 /**
  * Microsoft in Settings → Connections (TASK-4097) against a stand-in on
- * loopback: the device code sign-in, renewal, disconnect, what the assistant
+ * loopback: the sign-in through the relay, the one with a code where the relay
+ * cannot send the browser back, renewal, disconnect, what the assistant
  * may do, and who is refused. `box.close()` fails a test in which a token was
  * answered or logged anywhere.
  */
+import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { hermesUserMainKey } from "@/lib/chat-scope";
-import { ALICE, connectionsBox, SECRET, type Asked, type ConnectionsBox } from "@/tests/helpers/connections-box";
+import { ALICE, connectionsBox, ORIGIN, SECRET, type Asked, type ConnectionsBox } from "@/tests/helpers/connections-box";
 
 vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
 
@@ -25,10 +27,16 @@ const OWNER = "agent:main:main";
 const CODE = { device_code: `${SECRET}device`, user_code: "ABCD-EFGH", verification_uri: "https://microsoft.com/devicelogin", expires_in: 900, interval: 0.02 };
 const PENDING = { status: 400, json: { error: "authorization_pending", error_codes: [70016] } };
 
+/** The page is open at an address the relay may not send a browser to: the browser names it as Origin and as Host. */
+const AWAY = { origin: "https://box.example.com", host: "box.example.com", "x-forwarded-proto": "https" };
+const RELAY = "https://clawbox.com/oauth/microsoft/callback";
+const SCOPES = "User.Read Mail.Read Calendars.ReadWrite Files.Read offline_access";
+
 let box: ConnectionsBox;
 let status: (req: Request) => Promise<Response>;
 let start: (req: Request) => Promise<Response>;
 let poll: (req: Request) => Promise<Response>;
+let callback: (req: Request) => Promise<Response>;
 let disconnect: (req: Request) => Promise<Response>;
 let assistant: (req: Request) => Promise<Response>;
 let connections: (req: Request) => Promise<Response>;
@@ -39,14 +47,15 @@ const params = (request: Asked) => Object.fromEntries(new URLSearchParams(reques
 const pause = () => new Promise((resolve) => setTimeout(resolve, 30));
 const use = (action: string, more: Record<string, unknown> = {}, conversation = box.named(OWNER)) => box.ask(assistant, "assistant", { action, conversation, ...more }, {});
 
-async function open(clientId = "test-client") {
+async function open(clientId = "test-client", more: Record<string, string> = {}) {
   h.harness = "openclaw";
   h.talking = [];
   h.desktopTool = [];
-  box = await connectionsBox({ CLAWBOX_MICROSOFT_CLIENT_ID: clientId }, "CLAWBOX_MICROSOFT_API_ORIGIN");
+  box = await connectionsBox({ CLAWBOX_MICROSOFT_CLIENT_ID: clientId, ...more }, "CLAWBOX_MICROSOFT_API_ORIGIN");
   ({ GET: status } = await import("@/app/setup-api/microsoft/connect/route"));
   ({ POST: start } = await import("@/app/setup-api/microsoft/connect/start/route"));
   ({ POST: poll } = await import("@/app/setup-api/microsoft/connect/poll/route"));
+  ({ GET: callback } = await import("@/app/setup-api/microsoft/connect/callback/route"));
   ({ POST: disconnect } = await import("@/app/setup-api/microsoft/connect/disconnect/route"));
   ({ POST: assistant } = await import("@/app/setup-api/microsoft/assistant/route"));
   ({ GET: connections } = await import("@/app/setup-api/connections/route"));
@@ -54,20 +63,203 @@ async function open(clientId = "test-client") {
   box.answers.set(`${LOGIN}/devicecode`, () => CODE);
   box.answers.set("/v1.0/me", () => ({ mail: null, userPrincipalName: "owner@example.com" }));
 }
+const startCode = () => box.ask(start, "owner", {}, AWAY);
+/** Press Connect at the box's own address; what Microsoft's own page is asked for. */
+async function begin() {
+  const started = await box.ask(start, "owner", {});
+  expect(started, started.text).toMatchObject({ status: 200, body: { state: "waiting" } });
+  return new URL(String(started.body.url));
+}
+/** Microsoft's answer as the relay hands it on: to the address in the state, with Microsoft's query. */
+function answered(url: URL, query: Record<string, string>, by: "owner" | "alice" | "nobody" | "assistant" = "owner") {
+  const state = url.searchParams.get("state")!;
+  expect(Buffer.from(state.split(".")[1], "base64url").toString()).toBe(ORIGIN);
+  return box.ask(callback, by, undefined, {}, `/setup-api/microsoft/connect/callback?${new URLSearchParams({ ...query, state })}`);
+}
 async function connect(seconds?: number) {
   box.answers.set(`${LOGIN}/token`, () => tokens(1, seconds));
-  await box.ask(start, "owner", {});
+  await startCode();
   expect((await box.ask(poll, "owner", {})).body).toMatchObject({ state: "connected", account: "owner@example.com" });
 }
 
 beforeEach(() => open());
 afterEach(() => box.close());
 
+describe("signing in through the relay", () => {
+  it("asks Microsoft's page with PKCE, exchanges the code without a secret, and is connected", async () => {
+    const url = await begin();
+    expect(url.origin + url.pathname).toBe("https://login.microsoftonline.com/common/oauth2/v2.0/authorize");
+    const asked = Object.fromEntries(url.searchParams);
+    expect(asked).toEqual({
+      client_id: "test-client", response_type: "code", response_mode: "query", redirect_uri: RELAY, scope: SCOPES, prompt: "select_account",
+      state: expect.stringMatching(/^v1\.[\w-]+\.[\w-]{43}$/), code_challenge: expect.stringMatching(/^[\w-]{43}$/), code_challenge_method: "S256",
+    });
+    // Nothing was asked for a code, and the card has none to show.
+    expect(box.asked).toEqual([]);
+    expect((await box.ask(status, "owner")).body).toEqual({ configured: true, state: "waiting", account: null });
+    expect(box.mode("microsoft-connect-state.json")).toBe(0o600);
+    const { verifier, expiresAt } = box.kept("microsoft-connect-state.json") as { verifier: string; expiresAt: number };
+    expect(Math.abs(expiresAt - Date.now() - 600_000)).toBeLessThan(30_000);
+    expect(crypto.createHash("sha256").update(verifier).digest("base64url")).toBe(asked.code_challenge);
+
+    box.answers.set(`${LOGIN}/token`, () => tokens(1));
+    const done = await answered(url, { code: `${SECRET}code`, session_state: "s" });
+    expect(done).toMatchObject({ status: 200, text: expect.stringContaining('data-result="connected"') });
+    for (const text of ["Microsoft is connected", "owner@example.com"]) expect(done.text).toContain(text);
+    expect(done.text).not.toContain(asked.state);
+    const [exchange, ...more] = box.asksFor(`${LOGIN}/token`);
+    expect(more).toEqual([]);
+    // No client_secret, and no Origin: Microsoft takes one for a page's own exchange, which this app is not registered for.
+    expect(params(exchange)).toEqual({ grant_type: "authorization_code", client_id: "test-client", scope: SCOPES, code: `${SECRET}code`, code_verifier: verifier, redirect_uri: RELAY });
+    expect(exchange.headers).not.toHaveProperty("origin");
+    expect(exchange.headers).not.toHaveProperty("authorization");
+    expect(box.said.join("\n")).not.toContain(verifier);
+
+    expect((await box.ask(status, "owner")).body).toEqual({ configured: true, state: "connected", account: "owner@example.com" });
+    expect(box.files("microsoft")).toEqual(["microsoft-connect.json"]);
+    expect(box.mode("microsoft-connect.json")).toBe(0o600);
+    expect(box.kept("microsoft-connect.json")).toMatchObject({ accessToken: `${SECRET}access-1`, refreshToken: `${SECRET}refresh-1` });
+    expect((await box.ask(connections, "assistant")).body).toEqual({ microsoft: true, slack: false });
+    expect(await box.ask(start, "owner", {})).toMatchObject({ status: 409, body: { code: "already_connected" } });
+  });
+
+  it("takes a state once, only its own, and only in time", async () => {
+    box.answers.set(`${LOGIN}/token`, () => ({ status: 400, json: { error: "invalid_grant", error_codes: [70000] } }));
+    const url = await begin();
+    const other = new URL(url);
+    other.searchParams.set("state", `${url.searchParams.get("state")!.slice(0, -1)}!`);
+    expect((await answered(other, { code: "c" })).text).toContain('data-result="failed"');
+    // That was not the answer it waits for: it still waits.
+    expect((await box.ask(status, "owner")).body.state).toBe("waiting");
+    expect(box.asked).toEqual([]);
+
+    expect((await answered(url, { code: "c" })).status).toBe(400);
+    expect((await answered(url, { code: "c" })).status).toBe(400);
+    expect(box.asksFor(`${LOGIN}/token`)).toHaveLength(1);
+
+    const late = await begin();
+    fs.writeFileSync(box.file("microsoft-connect-state.json"), JSON.stringify({ ...box.kept("microsoft-connect-state.json"), expiresAt: Date.now() - 1 }));
+    expect((await answered(late, { code: "c" })).status).toBe(400);
+    expect(box.asksFor(`${LOGIN}/token`)).toHaveLength(1);
+    expect((await box.ask(status, "owner")).body).toEqual({ configured: true, state: "none", account: null });
+  });
+
+  it.each([
+    ["the owner went back", "access_denied", "the user canceled the authentication", "declined", "The sign-in was declined"],
+    ["the owner did not consent", "access_denied", "AADSTS65004", "declined", "The sign-in was declined"],
+    ["consent is missing", "consent_required", "", "admin_needed", "wants an administrator to approve"],
+    ["nobody has approved the app", "invalid_grant", "AADSTS65001", "admin_needed", "wants an administrator to approve"],
+    ["an administrator has to approve", "access_denied", "AADSTS90094", "admin_needed", "wants an administrator to approve"],
+    ["the owner asked the administrator", "access_denied", "AADSTS90095", "admin_needed", "wants an administrator to approve"],
+    ["a rule of the organisation says no", "access_denied", "AADSTS53003", "blocked", "does not allow this sign-in"],
+    ["the security defaults say no", "access_denied", "AADSTS530035", "blocked", "does not allow this sign-in"],
+    ["Microsoft is busy", "temporarily_unavailable", "", "no_answer", "did not answer"],
+    ["Microsoft says anything else", "constructor", "AADSTS1", "failed", "That did not work"],
+  ])("says so when %s: %s %s", async (_what, error, number, problem, sentence) => {
+    const url = await begin();
+    const page = await answered(url, { error, error_description: `${number}: ${SECRET}said <b>` });
+    expect(page.status).toBe(400);
+    for (const text of ["Microsoft was not connected", `data-result="${problem}"`, sentence]) expect(page.text).toContain(text);
+    expect(box.asked).toEqual([]);
+    expect((await box.ask(status, "owner")).body).toEqual({ configured: true, state: "none", account: null });
+    expect(box.files("microsoft")).toEqual([]);
+  });
+
+  it.each([
+    ["a rule of the organisation says no", { status: 400, json: { error: "invalid_grant", error_codes: [53003], error_description: `${SECRET}said` } }, "blocked"],
+    ["the app is not set up for this", { status: 401, json: { error: "invalid_client", error_codes: [7000218] } }, "app_setup"],
+    ["Microsoft is down", { status: 503, json: { error: "server_error" } }, "no_answer"],
+    ["Microsoft was asked too often", { status: 429, json: { error: "x" } }, "no_answer"],
+    ["no token came", { token_type: "Bearer" }, "failed"],
+  ])("connects nothing when at the exchange %s", async (_what, answer, problem) => {
+    box.answers.set(`${LOGIN}/token`, () => answer);
+    expect((await answered(await begin(), { code: `${SECRET}code` })).text).toContain(`data-result="${problem}"`);
+    expect(box.files("microsoft")).toEqual([]);
+  });
+
+  it("still says waiting while the answer is being exchanged, for a card told otherwise stops looking", async () => {
+    const seen: unknown[] = [];
+    const look = async () => { seen.push((await box.ask(status, "owner")).body); };
+    box.answers.set(`${LOGIN}/token`, async () => { await look(); return tokens(1); });
+    box.answers.set("/v1.0/me", async () => { await look(); return { mail: "owner@example.com" }; });
+    const url = await begin();
+    expect((await answered(url, { code: "c" })).status).toBe(200);
+    expect(seen).toEqual(Array(2).fill({ configured: true, state: "waiting", account: null }));
+    expect((await box.ask(status, "owner")).body).toMatchObject({ state: "connected" });
+    expect(box.files("microsoft")).toEqual(["microsoft-connect.json"]);
+  });
+
+  it("does not wait for ever for an exchange that a restart cut off", async () => {
+    fs.writeFileSync(box.file("microsoft-connect-state.json"), JSON.stringify({ finishing: true, expiresAt: Date.now() - 1 }));
+    expect((await box.ask(status, "owner")).body.state).toBe("none");
+  });
+
+  it("counts the last of two clicks alone", async () => {
+    box.answers.set(`${LOGIN}/token`, () => tokens(1));
+    const urls = await Promise.all([begin(), begin()]);
+    const { state } = box.kept("microsoft-connect-state.json");
+    const [last, first] = urls[0].searchParams.get("state") === state ? urls : [urls[1], urls[0]];
+    expect((await answered(first, { code: "c" })).status).toBe(400);
+    expect(box.asked).toEqual([]);
+    expect((await answered(last, { code: "c" })).status).toBe(200);
+  });
+
+  it("keeps nothing when the owner cancels or disconnects during the exchange, or before it", async () => {
+    let gone: ReturnType<ConnectionsBox["ask"]> | undefined;
+    box.answers.set(`${LOGIN}/token`, () => {
+      gone = box.ask(disconnect, "owner", {});
+      return tokens(1);
+    });
+    await answered(await begin(), { code: "c" });
+    expect((await gone)?.body).toEqual({ configured: true, state: "none", account: null });
+    expect(box.files("microsoft")).toEqual([]);
+
+    const url = await begin();
+    await box.ask(disconnect, "owner", {});
+    expect((await answered(url, { code: "c" })).status).toBe(400);
+    expect(box.asksFor(`${LOGIN}/token`)).toHaveLength(1);
+    expect(box.files("microsoft")).toEqual([]);
+  });
+
+  it("needs the owner's session, and another's answer does not use the state up", async () => {
+    box.answers.set(`${LOGIN}/token`, () => tokens(1));
+    const url = await begin();
+    expect(await answered(url, { code: "c" }, "alice")).toMatchObject({ status: 403, body: { code: "owner_only" } });
+    expect((await answered(url, { code: "c" }, "nobody")).status).toBe(401);
+    expect([401, 403]).toContain((await answered(url, { code: "c" }, "assistant")).status);
+    expect(box.asked).toEqual([]);
+    expect(box.files("microsoft")).toEqual(["microsoft-connect-state.json"]);
+    expect((await answered(url, { code: "c" })).status).toBe(200);
+  });
+
+  it("gives a code where the relay may not send the browser back to, and the later of the two ways counts", async () => {
+    const url = await begin();
+    const started = await startCode();
+    expect(started).toMatchObject({ status: 200, body: { state: "waiting", code: { userCode: "ABCD-EFGH" } } });
+    expect(started.body).not.toHaveProperty("url");
+    expect((await answered(url, { code: "c" })).status).toBe(400);
+    expect((await box.ask(status, "owner")).body).toMatchObject({ state: "waiting", code: { userCode: "ABCD-EFGH" } });
+    await begin();
+    expect((await box.ask(poll, "owner", {})).body).toEqual({ configured: true, state: "waiting", account: null });
+    expect(box.asksFor(`${LOGIN}/token`)).toEqual([]);
+  });
+
+  it.each([["https://relay.example/ms", "https://relay.example/ms"], ["http://relay.example/ms", RELAY], ["https://", RELAY]])("sends the browser back through %s as %s", async (named, used) => {
+    await box.close();
+    await open("test-client", { CLAWBOX_MICROSOFT_REDIRECT_URI: named });
+    const url = await begin();
+    expect(url.searchParams.get("redirect_uri")).toBe(used);
+    box.answers.set(`${LOGIN}/token`, () => tokens(1));
+    await answered(url, { code: "c" });
+    expect(params(box.asksFor(`${LOGIN}/token`)[0]).redirect_uri).toBe(used);
+  });
+});
+
 describe("signing in with a code", () => {
   it("shows the code, waits as long as Microsoft says, and is connected once the owner has signed in there", async () => {
     box.answers.set(`${LOGIN}/token`, () => PENDING);
     expect((await box.ask(status, "owner")).body).toEqual({ configured: true, state: "none", account: null });
-    const started = await box.ask(start, "owner", {});
+    const started = await startCode();
     expect(started.body).toMatchObject({ state: "waiting", code: { userCode: "ABCD-EFGH", url: CODE.verification_uri } });
     expect(params(box.asksFor(`${LOGIN}/devicecode`)[0])).toEqual({ client_id: "test-client", scope: "User.Read Mail.Read Calendars.ReadWrite Files.Read offline_access" });
     expect(box.mode("microsoft-connect-state.json")).toBe(0o600);
@@ -85,7 +277,7 @@ describe("signing in with a code", () => {
     expect(box.mode("microsoft-connect.json")).toBe(0o600);
     expect(box.kept("microsoft-connect.json")).toMatchObject({ accessToken: `${SECRET}access-1`, refreshToken: `${SECRET}refresh-1` });
     expect((await box.ask(connections, "assistant")).body).toEqual({ microsoft: true, slack: false });
-    expect((await box.ask(start, "owner", {})).body).toMatchObject({ code: "already_connected" });
+    expect((await startCode()).body).toMatchObject({ code: "already_connected" });
   });
 
   it.each([
@@ -97,14 +289,14 @@ describe("signing in with a code", () => {
     ["anything else", "server_said_no", [1], "failed"],
   ])("says so when %s, and the code is gone", async (_what, error, error_codes, problem) => {
     box.answers.set(`${LOGIN}/token`, () => ({ status: 400, json: { error, error_codes, error_description: `AADSTS: ${SECRET}said` } }));
-    await box.ask(start, "owner", {});
+    await startCode();
     expect((await box.ask(poll, "owner", {})).body).toEqual({ configured: true, state: "none", account: null, problem });
     expect(box.files("microsoft")).toEqual([]);
   });
 
   it.each([[429, "too_many_requests"], [400, "temporarily_unavailable"]])("keeps the code when Microsoft is only busy: %i %s", async (code, error) => {
     box.answers.set(`${LOGIN}/token`, () => ({ status: code, json: { error } }));
-    await box.ask(start, "owner", {});
+    await startCode();
     expect((await box.ask(poll, "owner", {})).body).toMatchObject({ state: "waiting", code: { userCode: "ABCD-EFGH" } });
     await pause();
     box.answers.set(`${LOGIN}/token`, () => tokens(1));
@@ -114,14 +306,14 @@ describe("signing in with a code", () => {
   it("keeps a sign-in that is done when only the account's name cannot be had", async () => {
     box.answers.set("/v1.0/me", () => ({ status: 503, text: "busy" }));
     box.answers.set(`${LOGIN}/token`, () => tokens(1));
-    await box.ask(start, "owner", {});
+    await startCode();
     expect((await box.ask(poll, "owner", {})).body).toEqual({ configured: true, state: "connected", account: "Microsoft" });
     expect(box.kept("microsoft-connect.json")).toMatchObject({ accessToken: `${SECRET}access-1`, refreshToken: `${SECRET}refresh-1` });
   });
 
   it("keeps waiting while Microsoft does not answer, and asks less often when told to slow down", async () => {
     box.answers.set(`${LOGIN}/token`, () => ({ status: 503, text: "busy" }));
-    await box.ask(start, "owner", {});
+    await startCode();
     expect((await box.ask(poll, "owner", {})).body.state).toBe("waiting");
     await pause();
     box.answers.set(`${LOGIN}/token`, () => ({ status: 400, json: { error: "slow_down" } }));
@@ -134,7 +326,7 @@ describe("signing in with a code", () => {
   it("says that the code ran out, also when it is too early to ask Microsoft again", async () => {
     box.answers.set(`${LOGIN}/devicecode`, () => ({ ...CODE, expires_in: 0.5, interval: 60 }));
     box.answers.set(`${LOGIN}/token`, () => PENDING);
-    await box.ask(start, "owner", {});
+    await startCode();
     expect((await box.ask(poll, "owner", {})).body.state).toBe("waiting");
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect((await box.ask(poll, "owner", {})).body).toEqual({ configured: true, state: "none", account: null, problem: "code_expired" });
@@ -143,16 +335,16 @@ describe("signing in with a code", () => {
 
   it("says why no code came", async () => {
     box.answers.set(`${LOGIN}/devicecode`, () => ({ status: 400, json: { error: "unauthorized_client", error_codes: [700016] } }));
-    expect(await box.ask(start, "owner", {})).toMatchObject({ status: 502, body: { state: "none", problem: "app_setup" } });
+    expect(await startCode()).toMatchObject({ status: 502, body: { state: "none", problem: "app_setup" } });
     box.answers.set(`${LOGIN}/devicecode`, () => ({ ...CODE, verification_uri: "javascript:alert(1)" }));
-    expect((await box.ask(start, "owner", {})).body).toMatchObject({ state: "none", problem: "failed" });
+    expect((await startCode()).body).toMatchObject({ state: "none", problem: "failed" });
   });
 
   it("signs in with the built-in id when the box names none", async () => {
     await box.close();
     await open("");
     expect((await box.ask(status, "owner")).body).toEqual({ configured: true, state: "none", account: null });
-    await box.ask(start, "owner", {});
+    await startCode();
     expect(box.asksFor(`${LOGIN}/devicecode`).map((request) => params(request).client_id)).toEqual(["abe52861-9f62-4b5c-8bc7-0a0cd43a62a2"]);
   });
 
@@ -160,7 +352,7 @@ describe("signing in with a code", () => {
     await box.close();
     await open("off");
     expect((await box.ask(status, "owner")).body).toEqual({ configured: false, state: "none", account: null });
-    expect(await box.ask(start, "owner", {})).toMatchObject({ status: 404, body: { code: "not_configured" } });
+    expect(await startCode()).toMatchObject({ status: 404, body: { code: "not_configured" } });
     expect(await use("mail_search")).toMatchObject({ status: 409, body: { code: "not_connected" } });
     expect(box.asked).toEqual([]);
   });
@@ -222,7 +414,7 @@ describe("keeping the sign-in", () => {
   });
 
   it("forgets a sign-in under way when the owner cancels it", async () => {
-    await box.ask(start, "owner", {});
+    await startCode();
     expect((await box.ask(disconnect, "owner", {})).body.state).toBe("none");
     expect(box.files("microsoft")).toEqual([]);
   });
@@ -251,7 +443,7 @@ describe("keeping the sign-in", () => {
       box.answers.set("/v1.0/me", () => ({ mail: "second@example.com" }));
       box.answers.set(`${LOGIN}/token`, () => tokens(2));
       await pause();
-      await box.ask(start, "owner", {});
+      await startCode();
       expect((await box.ask(poll, "owner", {})).body.account).toBe("second@example.com");
     };
     const real = globalThis.fetch;
@@ -608,12 +800,12 @@ describe("a service that repeats the token it was given", () => {
   it("as the owner's name, and as the code to type", async () => {
     box.answers.set("/v1.0/me", () => ({ mail: `${SECRET}access-1@example.com` }));
     box.answers.set(`${LOGIN}/token`, () => tokens(1));
-    await box.ask(start, "owner", {});
+    await startCode();
     expect((await box.ask(poll, "owner", {})).body).toMatchObject({ state: "connected", account: "[removed]@example.com" });
     await box.ask(disconnect, "owner", {});
     for (const more of [{ user_code: CODE.device_code }, { verification_uri: `https://microsoft.com/?c=${CODE.device_code}` }]) {
       box.answers.set(`${LOGIN}/devicecode`, () => ({ ...CODE, ...more }));
-      expect((await box.ask(start, "owner", {})).body).toMatchObject({ state: "none", problem: "failed" });
+      expect((await startCode()).body).toMatchObject({ state: "none", problem: "failed" });
     }
   });
 
@@ -627,7 +819,7 @@ describe("a service that repeats the token it was given", () => {
     await everything();
     await pause();
     box.answers.set(`${LOGIN}/token`, () => ({ status: 400, json: { error: CODE.device_code } }));
-    await box.ask(start, "owner", {});
+    await startCode();
     expect((await box.ask(poll, "owner", {})).body.problem).toBe("failed");
   });
 });
