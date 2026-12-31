@@ -4983,7 +4983,11 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       // this read says otherwise, and only now may what is queued behind it go.
       const handedRun = handedRunRef.current
       handedRunRef.current = null
-      if (handedRun && activeRun !== false && !adapter.attachLiveTurn && !sendingRef.current) resumeRun(handedRun)
+      if (handedRun && activeRun !== false && !adapter.attachLiveTurn && !sendingRef.current) {
+        // The gateway took it before it came here: a drop is settled as for a run of this chat's own.
+        if (handedRun.runId) ackedRunsRef.current.add(handedRun.runId)
+        resumeRun(handedRun)
+      }
       setQueueHeld(false)
 
       // Open the FIRST conversation, but only on a box that actually has an
