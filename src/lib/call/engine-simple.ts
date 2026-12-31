@@ -287,23 +287,29 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
   const untold: string[] = [];
   /** The one of them that is being made into sound, until the first of it is heard. */
   let unheard: string | null = null;
+  /** An answer that is on the screen already, until the first of it is heard. */
+  let owing: string | null = null;
 
   const emit = (event: CallEvent) => { if (!stopped) call?.on(event); };
 
   /** On the screen as its sound begins, or when there will be none. */
   const showUnheard = () => {
     if (unheard === null) return;
-    const text = firstSentences(unheard);
+    const answer = unheard;
     unheard = null;
-    emit({ t: "transcript", role: "assistant", text, final: true });
+    // One that was on the screen before the pause is not written down twice.
+    if (call?.before?.some((line) => line.role === "assistant" && line.text === answer)) return;
+    emit({ t: "transcript", role: "assistant", text: firstSentences(answer), final: true });
   };
+
+  const begun = () => { owing = null; showUnheard(); };
 
   const dropRecording = () => { recording?.discard(); recording = null; };
 
   const listen = () => {
     if (stopped) return;
     ears = "listening";
-    showUnheard();
+    begun();
     vad.setStartMs(VAD_START_MS);
     emit({ t: "state", s: "listening" });
     sayUntold();
@@ -364,9 +370,9 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
         vad.setStartMs(VAD_BARGE_IN_MS);
         emit({ t: "state", s: "speaking" });
       }
-      await media.play(output, clip, signal, (level) => { loudness = level; }, showUnheard);
+      await media.play(output, clip, signal, (level) => { loudness = level; }, begun);
       if (signal.aborted) return;
-      showUnheard();
+      begun();
     }
   };
 
@@ -393,6 +399,7 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
         if (signal.aborted || exchange !== mine) return;
         if (answer.trim() && !isSentinel(answer)) {
           emit({ t: "transcript", role: "assistant", text: answer.trim(), final: true });
+          owing = answer.trim();
           await speak(speechTextFor(answer), signal);
         }
       }
@@ -528,7 +535,7 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
         call?.signal.addEventListener("abort", () => owed.abort(), { once: true });
       } else owed?.abort();
       // Not said yet: the shell keeps them until the call goes on again.
-      if (reason === "paused") for (const answer of [unheard, ...untold.splice(0)]) if (answer) call?.onLateAnswer?.(answer);
+      if (reason === "paused") for (const answer of [owing, unheard, ...untold.splice(0)]) if (answer) call?.onLateAnswer?.(answer);
       if (exchange !== owed) exchange?.abort();
       exchange = null;
     },

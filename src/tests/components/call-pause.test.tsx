@@ -598,6 +598,42 @@ describe.each(ENGINES)("a pause of a %s call", (id) => {
     expect(rig.ended[0].lines.filter((line) => line.role === "assistant").map((line) => line.text)).toEqual(["They open at ten.", "It costs nine euros."]);
   });
 
+  it.runIf(id === "simple").each<["making" | "starting" | "saying", string[]]>([
+    ["making", ["They open at ten."]],
+    ["starting", ["They open at ten."]],
+    ["saying", []],
+  ])("over an answer to a question of just now (%s it): said after Continue unless it was heard, and written down once", async (stage, said) => {
+    const rig = await placed();
+    rig.slowVoice(stage);
+    await rig.say("When does the museum open?");
+    await rig.answer("They open at ten.");
+    const before = rig.spoken.length;
+    rig.pause();
+    await pass(5_000);
+    rig.slowVoice(null);
+    await rig.goOn();
+    await pass(5_000);
+    expect(rig.spoken.slice(before)).toEqual(said);
+    act(() => rig.now().hangUp());
+    expect(rig.ended[0].lines.map((line) => line.text)).toEqual(["When does the museum open?", "They open at ten."]);
+  });
+
+  it.runIf(id !== "openclaw-live")("that the assistant made is not told as news, even when its \"Paused.\" comes only after a second pause", async () => {
+    const rig = await placed();
+    await rig.say("Could you hold on for me while I get the door");
+    await rig.handOver();
+    expect(rig.turns).toHaveLength(1);
+    expect(rig.pauseByTool()).toBe(true);
+    await lastWord();
+    await rig.goOn();
+    rig.pause();
+    const before = rig.told();
+    await rig.answer("Paused.");
+    await rig.goOn();
+    await pass(5_000);
+    expect(rig.told()).toEqual(before);
+  });
+
   it.runIf(id === "simple")("a tap that skips an answer before its first sound leaves it on the screen, and it is not said later", async () => {
     const rig = await placed();
     await rig.say("When does the museum open?");

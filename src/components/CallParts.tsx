@@ -5,6 +5,7 @@ import CrabWaitMark from "@/components/CrabWaitMark";
 import type { CallControls } from "@/hooks/useCall";
 import { CALL_PAUSE_MAX_MS, callDurationMs, canPauseCall, formatCallTimer, isCallLive, type CallState } from "@/lib/call/call-state";
 import type { CallErrorCode } from "@/lib/call/engine";
+import { useWakePage } from "@/lib/call/wake-listen";
 import { userChatLimitSentence } from "@/lib/chat-error-text";
 import { CLAWBOX_CRAB_DATA_URI } from "@/lib/clawbox-crab-inline";
 import { useT } from "@/lib/i18n";
@@ -372,8 +373,14 @@ export function CallPauseButton({ call, size, icon, showLabel }: { call: CallCon
 export function CallHint({ call, style }: { call: Pick<CallControls, "state" | "fullDuplex">; style?: React.CSSProperties }) {
   const tr = useTr();
   const { phase } = call.state;
+  const { listening, phrase } = useWakePage();
   if (phase === "paused") {
-    return <p data-testid="call-paused-hint" style={{ margin: 0, lineHeight: 1.45, ...style }}>{tr("call.pausedHint", "Your microphone is off. After a pause of {minutes} minutes the call ends.", { minutes: CALL_PAUSE_MAX_MS / 60_000 })}</p>;
+    const minutes = { minutes: CALL_PAUSE_MAX_MS / 60_000 };
+    // The wake phrase has the microphone of its own: it is not off then.
+    const said = listening === "listening" || listening === "press"
+      ? `${tr("call.wake.listening", "Listening for “{phrase}”", { phrase })} · ${tr("call.pausedEnds", "After a pause of {minutes} minutes the call ends.", minutes)}`
+      : tr("call.pausedHint", "Your microphone is off. After a pause of {minutes} minutes the call ends.", minutes);
+    return <p data-testid="call-paused-hint" style={{ margin: 0, lineHeight: 1.45, ...style }}>{said}</p>;
   }
   if (call.fullDuplex || !canPauseCall(phase)) return null;
   return <p data-testid="call-slow-mode" style={{ margin: 0, lineHeight: 1.45, ...style }}>{tr("call.slowMode", "Simple call: a little slower. Tap the crab to interrupt.")}</p>;

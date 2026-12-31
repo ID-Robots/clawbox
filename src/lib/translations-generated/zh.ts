@@ -481,6 +481,7 @@ const table: Record<string, string> = {
   "call.minutesLeft": "剩余 {minutes} 分钟",
   "call.mute": "静音",
   "call.pause": "暂停",
+  "call.pausedEnds": "暂停满 {minutes} 分钟，通话将结束。",
   "call.pausedHint": "麦克风已关闭。暂停满 {minutes} 分钟，通话将结束。",
   "call.restore": "返回通话",
   "call.resume": "继续",

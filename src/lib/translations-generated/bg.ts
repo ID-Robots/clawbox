@@ -481,6 +481,7 @@ const table: Record<string, string> = {
   "call.minutesLeft": "Остават {minutes} мин",
   "call.mute": "Без звук",
   "call.pause": "Пауза",
+  "call.pausedEnds": "След {minutes} минути пауза разговорът приключва.",
   "call.pausedHint": "Микрофонът ти е изключен. След {minutes} минути пауза разговорът приключва.",
   "call.restore": "Обратно към разговора",
   "call.resume": "Продължи",

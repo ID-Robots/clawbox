@@ -232,8 +232,8 @@ interface LiveCall {
   up: boolean;
   /** Since when it is paused. */
   pausedAt: number | null;
-  /** The engine whose turn asked for the pause: that it is paused is no news once the call goes on. */
-  pausedBy: CallEngine | null;
+  /** The engines whose turn asked for a pause: that it is paused is no news once the call goes on, however late it is said. */
+  pausedBy: Set<CallEngine | null>;
   /** What was said before the last pause. */
   before: EndedCall["lines"];
   /** What the assistant answered while nobody listened. */
@@ -403,7 +403,7 @@ export function useCall(options: UseCallOptions): CallControls {
     const at = Date.now();
     call.pausedAt = at;
     call.pausedIn = optionsRef.current.host.conversationNow?.(call.sessionKey).catch(() => null) ?? null;
-    call.pausedBy = asked === "assistant" ? call.engine : null;
+    if (asked === "assistant") call.pausedBy.add(call.engine);
     setSayHello(false);
     dispatch({ type: "pause" });
     const overdue = setTimeout(() => { if (callRef.current === call && call.pausedAt === at) finish({ reason: "pause_limit" }); }, CALL_PAUSE_MAX_MS);
@@ -450,7 +450,7 @@ export function useCall(options: UseCallOptions): CallControls {
       connected: false,
       up: false,
       pausedAt: null,
-      pausedBy: null,
+      pausedBy: new Set(),
       before: [],
       results: [],
       answered: new Set(),
@@ -714,7 +714,7 @@ export function useCall(options: UseCallOptions): CallControls {
             onLateAnswer: (text, run) => {
               if (!mine() || call.leaving) return false;
               // By what it says and never by when it comes: whatever else is in it is a result.
-              const result = call.pausedBy === engine ? withoutPauseWord(text) : text.trim();
+              const result = call.pausedBy.has(engine) ? withoutPauseWord(text) : text.trim();
               if (!result && text.trim()) return false;
               // Work that goes on over a second pause is heard by the engines of both.
               if (result && !(run && call.answered.has(run))) {

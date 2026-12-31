@@ -481,6 +481,7 @@ const table: Record<string, string> = {
   "call.minutesLeft": "Il reste {minutes} min",
   "call.mute": "Couper le micro",
   "call.pause": "Pause",
+  "call.pausedEnds": "Après {minutes} minutes de pause, l'appel se termine.",
   "call.pausedHint": "Ton micro est coupé. Après {minutes} minutes de pause, l'appel se termine.",
   "call.restore": "Revenir à l'appel",
   "call.resume": "Reprendre",
