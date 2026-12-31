@@ -277,6 +277,12 @@ export interface ClawKeepMemoryStatus {
    * from the raw probe readings it is built on.
    */
   reindex?: MemoryReindexAdvice;
+  /**
+   * No automatic keyword-only rebuild on this reading: no embedder is set, or
+   * its own probe did not pass. For `rebuildKeywordOnlyIndex` alone;
+   * `getMemoryStatus` leaves it out of its answer.
+   */
+  autoRebuildHeld?: boolean;
 }
 
 export const DEFAULT_MEMORY_SCHEDULE: MemoryIndexSchedule = {
@@ -1075,8 +1081,16 @@ async function memoryStatusFromGateway(agentId: string): Promise<unknown | null>
   const onlyPending = !ready && noVerdict && embeddingsOnlyPending(legacy);
   const available = ready || promoted || onlyPending;
   const reason = verdict?.ok === false && verdict.error ? verdict.error : message;
+  // A not-ok, and an ask that got no answer, both count as a probe that did not
+  // pass, until it is due again. Past that, a verdict still held is the one of
+  // an on-box embedder that is asleep: it cannot be asked without waking it, so
+  // it stands for this reading no more than an embedder never asked (null).
+  const probeNotPassed = gateFailed
+    || (verdict !== null && (verdict.ok !== true || verdict.lastAskFailed) && Date.now() < verdict.nextAskAtMs);
   return [{
     agentId,
+    // Where the CLI's own `--deep` row carries it.
+    ...(probeNotPassed ? { embeddingProbe: { ok: false } } : {}),
     status: {
       ...legacy,
       dbPath: openclawAgentDbPath(agentId),
@@ -1655,6 +1669,12 @@ export async function parseMemoryStatus(
   const keywordOnly = chunks > 0
     && Boolean(provider) && provider !== "none"
     && cleanString(asRecord(vector.index).state) === "empty";
+  // Is an embedder really set? By openclaw.json, or by the core for a setting
+  // that file read does not cover (one agent's own) — but never by the core's
+  // default, which it reports when nothing is configured.
+  const embedderSet = Boolean(remoteBaseUrl)
+    || [configuredProvider ?? "", requestedProvider.toLowerCase() === CORE_DEFAULT_PROVIDER ? "" : requestedProvider]
+      .some((named) => !PROVIDER_UNSPECIFIED.has(named.toLowerCase()));
   const sources = Array.isArray(status.sources) ? status.sources.filter((v) => typeof v === "string") as string[] : [];
   const sourceCounts = Array.isArray(status.sourceCounts) ? status.sourceCounts : [];
   const sourceCount = sourceCounts.length || sources.length;
@@ -1751,6 +1771,7 @@ export async function parseMemoryStatus(
     run,
     schedule,
     nextRunAtMs: computeNextMemoryRunMs(schedule, now),
+    autoRebuildHeld: !embedderSet || asRecord(row.embeddingProbe).ok === false,
   };
 }
 
@@ -2110,6 +2131,7 @@ function reloadMemoryStatus(): Promise<ClawKeepMemoryStatus> {
  */
 export async function getMemoryStatus(): Promise<ClawKeepMemoryStatus> {
   let base = cachedStatus;
+  let stale = false;
   if (!base) {
     base = await reloadMemoryStatus();
   } else if (base.agentId !== await openclawDefaultAgentId()) {
@@ -2124,7 +2146,10 @@ export async function getMemoryStatus(): Promise<ClawKeepMemoryStatus> {
     // flagged unsettled still — and the NEXT read pays one more probe.
     base = await reloadMemoryStatus();
   } else if (Date.now() - cachedStatusAtMs >= STATUS_CACHE_MS) {
-    reloadMemoryStatus().catch(() => { /* the next read tries again */ });
+    // The refresh decides on the keyword-only rebuild, not the reading served:
+    // that one's embedder probe may be hours old.
+    stale = true;
+    reloadMemoryStatus().then(rebuildKeywordOnlyIndex).catch(() => { /* the next read tries again */ });
   }
   const [live, enabled, setupComplete, planGate] = await Promise.all([
     withLiveRunState(base),
@@ -2137,7 +2162,7 @@ export async function getMemoryStatus(): Promise<ClawKeepMemoryStatus> {
   // number every surface prints. The schedule itself is left as the owner saved
   // it, so switching back on restores the hour they chose.
   // A keyword-only index read here is rebuilt behind the answer, not before it.
-  rebuildKeywordOnlyIndex(live).catch(() => { /* a later read asks again */ });
+  if (!stale) rebuildKeywordOnlyIndex(live).catch(() => { /* a later read asks again */ });
   return {
     ...live,
     enabled,
@@ -2145,6 +2170,7 @@ export async function getMemoryStatus(): Promise<ClawKeepMemoryStatus> {
     planGate,
     nextRunAtMs: enabled ? live.nextRunAtMs : 0,
     reindex: memoryReindexAdvice(live, openclawIsAbsent() ? "local" : "openclaw"),
+    autoRebuildHeld: undefined,
   };
 }
 
@@ -2224,9 +2250,10 @@ const KEYWORD_ONLY_RETRY_MS = 10 * 60_000;
  * does not govern on this arm — the index is the agent's own memory files),
  * through the same `openclaw memory index --agent <default agent> --force`.
  *
- * Only when it can work and only once: a verdict of `index_keyword_only`,
- * which means the core STARTED the configured embedder (one that does not
- * answer is `embedder_unavailable`, where a pass could only fail); no pass
+ * Only when it can work and only once: a verdict of `index_keyword_only` in a
+ * reading that does not hold it back (`autoRebuildHeld`: no embedder is set, or
+ * its own probe did not pass, so the pass would stop the assistant for
+ * nothing; a held reading claims nothing, so the next good one asks); no pass
  * running; the lock the gateway's own rebuild and the embeddings check hold
  * free (a pass that met it would end as a failure on the owner's card); no
  * update owning the box; and once per agent and embedder setting per process — a pass
@@ -2237,7 +2264,7 @@ const KEYWORD_ONLY_RETRY_MS = 10 * 60_000;
  * OpenClaw, whose index is ClawBox's own and never holds text without vectors.
  */
 export async function rebuildKeywordOnlyIndex(status: ClawKeepMemoryStatus): Promise<boolean> {
-  if (status.errorCode !== "index_keyword_only" || openclawIsAbsent()) return false;
+  if (status.errorCode !== "index_keyword_only" || status.autoRebuildHeld || openclawIsAbsent()) return false;
   // Per agent too: a renamed agent's index is a different index, and one
   // rebuilt for the old name says nothing about it.
   const setting = `${status.agentId}/${status.provider}/${status.model}/${status.location}`;
@@ -2269,8 +2296,8 @@ export async function rebuildKeywordOnlyIndex(status: ClawKeepMemoryStatus): Pro
     const { updateInFlight } = await import("@/lib/updater");
     if (await updateInFlight()) return false;
     console.warn(
-      `[clawkeep-memory] the memory index is keyword-only while "${status.provider}" (${status.model || "no model named"}) `
-      + "answers; asking OpenClaw for one full rebuild (memory index --force)",
+      `[clawkeep-memory] the memory index is keyword-only while memory search uses "${status.provider}" `
+      + `(${status.model || "no model named"}); asking OpenClaw for one full rebuild (memory index --force)`,
     );
     askedAtMs = Date.now();
     const result = await startMemoryIndex("full", "manual", { embedderChanged: true, forAgent: status.agentId });
