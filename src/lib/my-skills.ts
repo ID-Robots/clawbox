@@ -125,13 +125,13 @@ export class SkillError extends Error {
 
 // ── Which skills are the box's own ──────────────────────────────────────────
 
-/** Every folder with a SKILL.md under `root`, never through a link. A skill is a leaf. */
+/** Every folder with a SKILL.md under `root`, never through a link. A skill is a leaf; one with a store's mark in it was installed. */
 async function skillFolders(root: string): Promise<string[]> {
   const out: string[] = [];
   async function walk(rel: string, depth: number): Promise<void> {
     const entries = await fs.promises.readdir(path.join(root, rel), { withFileTypes: true }).catch(() => []);
     if (rel && entries.some((entry) => entry.isFile() && entry.name === "SKILL.md")) {
-      out.push(rel);
+      if (!entries.some((entry) => entry.name === ".clawhub" || entry.name === ".clawdhub")) out.push(rel);
       return;
     }
     if (depth >= MAX_DEPTH) return;
@@ -195,7 +195,6 @@ async function openclawSkills(): Promise<Found[]> {
   for (const rel of await skillFolders(root)) {
     const dir = path.join(root, rel);
     if (installed.has(path.basename(rel)) || shipped.has(path.basename(rel))) continue;
-    if (await isThere(path.join(dir, ".clawhub")) || await isThere(path.join(dir, ".clawdhub"))) continue;
     out.push({ id: `workspace/${rel}`, dir, root });
   }
   const entry = recordIn(recordIn(recordIn(config.agents).entries)[agent]);

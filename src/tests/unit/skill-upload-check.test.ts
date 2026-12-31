@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { checkSkillFile, checkSkillText, skillFileText, type SkillFindingKind } from "@/lib/skill-upload-check";
 
 const known = { names: ["Иван Иванов"], hosts: ["acme-box"], secrets: ["Tr0ubadour-literal"] };
+const LETTERS = ["vKqTzWbNxRjLmHsY", "cPdFgQeUaIoXkBtM"].join("");
 const kinds = (text: string) => new Set(checkSkillText(text, known).map((one) => one.kind));
 
 describe("what stops an upload", () => {
@@ -13,6 +14,9 @@ describe("what stops an upload", () => {
     ["a private key", ["-----BEGIN OPENSSH", "PRIVATE KEY-----"].join(" ")],
     ["a sign-in header", "Authorization: Bearer abcDEF123456ghiJKL"],
     ["a password in an address", "postgres://bot:s3cretpw@db/orders"],
+    ["a sign-in header without a digit", `Authorization: Bearer ${LETTERS}`],
+    ["letters alone under a key's name, in quotes", `API_KEY = "${LETTERS}"`],
+    ["letters alone under a key's name, bare", `client_secret: ${LETTERS.slice(0, 20)}`],
     ["a password under its name", "DB_PASSWORD=S3cr3t!x"],
     ["a password in a sentence", "Паролата е Zima2026!"],
     ["a password in a table", "| password | Hunter2! |"],
@@ -23,12 +27,68 @@ describe("what stops an upload", () => {
   });
 });
 
+describe("a password that stands under no name", () => {
+  it.each([
+    "sshpass -p Robots2026 ssh a",
+    "sshpass -pRobots2026 ssh a",
+    "sshpass -p 'Robots 2026!' ssh a",
+    "curl -u admin:Robots2026! https://x.io",
+    "curl --user admin:Robots2026 https://x.io",
+    "curl -u 'admin:Robots2026' https://x.io",
+    "mysql -u root -pRobots2026 db",
+    "docker login -u me -p Robots2026",
+    "redis-cli -a Robots2026",
+    "smbclient //h/s -U admin%Robots2026",
+    "tool --password Robots2026!",
+    "echo Robots2026 | sudo -S ls",
+    "echo 'root:Robots2026' | chpasswd",
+    "curl https://x.io \\\n  -X POST \\\n  -u admin:Robots2026",
+  ])("on a command line stops the upload: %j", (text) => {
+    expect(kinds(text)).toEqual(new Set(["secret"]));
+  });
+
+  it.each([
+    "Login: admin / Robots2026!",
+    "Вход: admin / Robots2026!",
+    "user admin password Robots2026",
+    "с парола Robots2026",
+    "Message PIN is 4512",
+    "ПИН: 4512",
+    "Cookie: session=a8f3k2m9x7q1w5e8r4t6",
+    "| User | Password |\n|---|---|\n| admin | Robots2026! |",
+  ])("in a sentence needs a yes: %j", (text) => {
+    expect(kinds(text)).toEqual(new Set(["maybe"]));
+  });
+
+  it.each([
+    "sshpass -e ssh root@host",
+    'curl -u "$USER:$PASS" https://x.io',
+    "mysql -p mydb",
+    "mkdir -p build/out2026",
+    "docker run -p 8080:80 nginx1",
+    "cp -a src2 dst2",
+    "nmap -p 8000 x",
+    "ps -p 12345a",
+    "If the password doesn’t match, enter it again, then press OK.",
+    "docker login -u me --password-stdin && docker run -p 8080:80 nginx1",
+  ])("is not seen where there is none: %j", (text) => {
+    expect(kinds(text)).toEqual(new Set());
+  });
+
+  it.each(["token = myTokenProviderFromSettings", "api_key = readMyApiKeyFromTheEnvironment"])("joined words do not stop the upload: %j", (text) => {
+    expect(kinds(text)).not.toContain("secret");
+  });
+});
+
 it.each<[string, SkillFindingKind, string]>([
   ["ivan@acme.example", "email", "ivan@acme.example"],
   ["Clone git@git.acme.example:orders.", "email", "git@git.acme.example"],
   ["Попитай Мария Петрова за това.", "name", "Мария Петрова"],
   ["Call +359 88 123 4567.", "phone", "+359 88 123 4567"],
   ["The printer is at 192.0.2.7.", "address", "192.0.2.7"],
+  ["Open <http://intranet> first.", "address", "http://intranet"],
+  ["Ask ivan@acme.example or see <http://intranet>.", "address", "http://intranet"],
+  ["The start page is http://intranet.", "address", "http://intranet"],
   ["Copy it from /home/maria/reports.", "path", "/home/maria"], // public-hygiene: allow a made-up person
 ])("points out %j", (text, kind, said) => {
   const found = checkSkillText(text, known);

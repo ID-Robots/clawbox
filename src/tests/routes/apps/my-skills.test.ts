@@ -22,6 +22,7 @@ vi.mock("@/lib/harness/credentials", () => ({ resolveClawaiEntitlementToken: asy
 const MCP_TOKEN = "mcp-bearer-token-for-the-agent-0123456789";
 /** Made up, in the shape of a real one. */
 const KEY = ["sk", "proj", "Zq8vT3nL0pXw7RbK2mYc"].join("-");
+const LETTERS_KEY = ["vKqTzWbNxRjLmHsY", "cPdFgQeUaIoXkBtM"].join("");
 
 interface Upload { metadata: Record<string, unknown>; files: { path: string; text: string }[] }
 /** The stand-in Store: what it lists, whether it takes skills, and every upload it got. */
@@ -117,7 +118,11 @@ describe("which skills are listed", () => {
     write(workspace(), { ".clawhub/lock.json": JSON.stringify({ version: 1, skills: { "@maker/from-lock": { version: "1.0.0" } } }) });
     write(path.join(session.root, "data"), { "default-skills.json": JSON.stringify({ skills: { reminders: { sha256: "0" }, "docs-maker": { sha256: null, owner: true } } }) });
     write(session.root, { "config/default-skills/inbox-triage/SKILL.md": skill("inbox-triage", "Today's.") });
-    write(path.join(home, ".openclaw/agents/main/agent/workshop-skills"), { "close-the-month/SKILL.md": skill("Close the month"), ".archive/old/1/SKILL.md": skill("old") });
+    write(path.join(home, ".openclaw/agents/main/agent/workshop-skills"), {
+      "close-the-month/SKILL.md": skill("Close the month"), ".archive/old/1/SKILL.md": skill("old"),
+      "market-item/SKILL.md": skill("market-item"), "market-item/.clawhub/origin.json": "{}",
+      "older-item/SKILL.md": skill("older-item"), "older-item/.clawdhub/origin.json": "{}",
+    });
     expect((await listed()).map((one) => one.id)).toEqual(["learned/close-the-month", "workspace/team/shift-plan", "workspace/weekly-report"]);
   });
 
@@ -131,6 +136,8 @@ describe("which skills are listed", () => {
       "skills/new-in-hermes/SKILL.md": skill("new-in-hermes"), "hermes-agent/skills/new-in-hermes/SKILL.md": skill("new-in-hermes"),
       "skills/from-hub/SKILL.md": skill("from-hub"), "skills/.hub/lock.json": JSON.stringify({ installed: { "from-hub": { install_path: "from-hub" } } }),
       "skills/from-usage/SKILL.md": skill("from-usage"), "skills/.usage.json": JSON.stringify({ "from-usage": { created_by: "installed" }, "Weekly report": { created_by: "agent" } }),
+      "skills/market-item/SKILL.md": skill("market-item"), "skills/market-item/.clawhub/origin.json": "{}",
+      "skills/older-item/SKILL.md": skill("older-item"), "skills/older-item/.clawdhub/origin.json": "{}",
       "skills/from-catalogue/SKILL.md": skill("from-catalogue"), "skills/from-catalogue/.hermes-catalog.json": "{}",
     });
     expect((await listed()).map((one) => one.id)).toEqual(["hermes/weekly-report"]);
@@ -214,6 +221,21 @@ describe.each(["openclaw", "hermes"])("an upload on %s", (active) => {
     expect(store.uploads).toEqual([]);
   });
 
+  it.each([
+    ["a key of letters alone", `API_KEY = "${LETTERS_KEY}"\n`],
+    ["a password on a command line", "sshpass -p Robots2026 ssh root@host\n"],
+  ])("refuses %s written after the screen, whatever was confirmed", async (_, text) => {
+    const dir = write(made("weekly-report"), { "SKILL.md": skill("Weekly report") });
+    const clean = await screenOf(idOf("weekly-report"));
+    fs.writeFileSync(path.join(dir, "setup.md"), text);
+    const late = await upload(clean, ["SKILL.md", "setup.md"]);
+    expect(late.status).toBe(422);
+    const said = (await late.json()) as { code: string; screen: SkillScreen };
+    expect(said.code).toBe("secret");
+    expect((await upload(said.screen, ["SKILL.md", "setup.md"])).status).toBe(422);
+    expect(store.uploads).toEqual([]);
+  });
+
   it("shows the screen again when a file changed after it", async () => {
     const dir = write(made("weekly-report"), { "SKILL.md": skill("Weekly report") });
     const seen = await screenOf(idOf("weekly-report"));
@@ -243,6 +265,20 @@ describe.each(["openclaw", "hermes"])("an upload on %s", (active) => {
     expect(await (await upload(screen, ["SKILL.md"])).json()).toEqual({ ok: false, code: "confirm", files: ["where.md"] });
     expect(store.uploads).toEqual([]);
     expect((await upload(screen, ["SKILL.md", "where.md"])).status).toBe(201);
+  });
+
+  it.each([
+    ["alone", "Open <http://intranet> first.", ["address"]],
+    ["beside a mail address", "Ask ivan@acme.example or see <http://intranet>.", ["email", "address"]],
+  ])("waits for a yes to an address in Markdown's angle brackets, %s", async (_, text, kinds) => {
+    write(made("weekly-report"), { "SKILL.md": skill("Weekly report", text) });
+    const screen = await screenOf(idOf("weekly-report"));
+    expect(kindsIn(screen, "SKILL.md")).toEqual(new Set(kinds));
+    const none = await upload(screen);
+    expect(none.status).toBe(409);
+    expect(await none.json()).toEqual({ ok: false, code: "confirm", files: ["SKILL.md"] });
+    expect(store.uploads).toEqual([]);
+    expect((await upload(screen, ["SKILL.md"])).status).toBe(201);
   });
 
   it("does not follow a link out of the skill's folder, to a file or to a folder", async () => {

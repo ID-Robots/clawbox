@@ -4,7 +4,8 @@
  * about to send (src/lib/my-skills.ts).
  *
  * TWO ANSWERS. `secret` stops the upload: a password, a key or a token, by its
- * shape, by the name it stands under, or because this box itself holds it.
+ * shape, by the name it stands under, by the command it is given to, or because
+ * this box itself holds it.
  * Everything else is pointed out and needs the owner's yes for that file: what
  * only might be a secret (`maybe`), names, mail addresses, phone numbers,
  * internal addresses, paths, account numbers, and a file that is not text
@@ -75,10 +76,12 @@ const TOKEN_RES: readonly RegExp[] = [
 const BEARER_RE = /\b(?:Bearer|Basic|Token)\s+([A-Za-z0-9._~+/-]{12,}={0,2})/gi;
 const URL_PASSWORD_RE = /\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s/?#@:]{0,120}:([^\s/?#@]{1,200})@/gi;
 
-const PASSWORD_WORDS = "password|passwd|passphrase|passcode|passwort|kennwort|contraseña|mot de passe|wachtwoord|lösenord|парола(?:та)?|пароль|パスワード|密码|口令|pass|pwd|pin";
+const PASSWORD_NAMES = "password|passwd|passphrase|passcode|passwort|kennwort|contraseña|mot de passe|wachtwoord|lösenord|парола(?:та)?|пароль|パスワード|密码|口令";
+const PIN_WORDS = "(?:pin|пин)(?:[ -]?(?:code|код(?:ът|а)?))?";
+const PASSWORD_WORDS = `${PASSWORD_NAMES}|pass|pwd|${PIN_WORDS}`;
 const KEY_WORDS = "(?:api|access|secret|private|auth|licen[cs]e|client|app|bot|service|account)[ _-]?(?:key|token|secret)|credentials?|secret|token|key|токен|ключ(?:ът|а)?|schlüssel|clé|clave|chiave|sleutel|nyckel|トークン|キー|密钥|令牌";
 /** Short words that also end ordinary ones ("monkey", "compass"): written small, they count only standing on their own. */
-const SHORT_WORD = /^(?:pass|pwd|pin|key|token|secret)$/;
+const SHORT_WORD = /^(?:pass|pwd|pin|пин|key|token|secret)$/;
 /** A bare "key" is as often a column or a setting as a secret. */
 const WEAK_WORD = /^(?:key|ключ(?:ът|а)?|schlüssel|clé|clave|chiave|sleutel|nyckel|キー)$/i;
 /** `name: value`, `name = "value"`, `| name | value |`, `name is value`, in the languages the box speaks. What stands before the word is looked up from the match: a prefix in the pattern would be tried at every letter. */
@@ -90,6 +93,31 @@ const NAMED_VALUE_RE = new RegExp(
 );
 /** A name alone on its line, whose value is on the next: a heading, a list item, YAML's `key: >`. */
 const NAME_ALONE_RE = new RegExp(String.raw`^[\s#>|-]*(?:[\p{L}\p{N}_ .-]{0,40})(?:${PASSWORD_WORDS}|${KEY_WORDS})\s*[:=：]?\s*(?:[>|][+-]?)?\s*$`, "iu");
+/** The head of a table's column that holds passwords or keys. A column of tokens or pins is as often about words and wires. */
+const COLUMN_RE = new RegExp(String.raw`(?:^|[^\p{L}])(?:${PASSWORD_NAMES}|pass|pwd|api[ _-]?(?:key|token))$`, "iu");
+
+/** One word of a command, or a value in a sentence: in quotes, or up to the next space. */
+const ARG = String.raw`(?:"([^"\n]{1,200})"|'([^'\n]{1,200})'|((?!-)[^\s"'|;&]{1,200}))`;
+/** A flag that carries a password, after its own program only: "-p" is a port to one, a folder or a process to the next. */
+const flagOf = (program: string, flag: string, between = "[^|;&]") => ({ value: new RegExp(String.raw`\s-${flag}${ARG}`, "g"), program: new RegExp(String.raw`(?<![\w-])(?:${program})(?![\w-])${between}*$`) });
+const echoedTo = (program: string) => ({ value: new RegExp(String.raw`(?<![\w-])(?:echo|printf)\s+(?:-\w+\s+|["']%s(?:\\n)?["']\s+){0,2}${ARG}\s*\|\s*${program}(?![\w-])`, "g") });
+/** Passwords on a command line; `pair` is what stands between the user and the password where one word holds both. */
+const COMMANDS: readonly { value: RegExp; program?: RegExp; pair?: string }[] = [
+  { value: new RegExp(String.raw`(?<![\w-])sshpass(?:\s+-(?:P\s*)?[^\sp]\S*){0,4}\s+-v?p\s*${ARG}`, "g") },
+  flagOf("mysql(?:dump|admin|import|check|show)?|mariadb(?:-dump|-admin)?", "p"),
+  flagOf(String.raw`(?:docker|podman)\s+login|mongo(?:sh|dump|restore|export|import)?`, String.raw`p\s*`),
+  flagOf("redis-cli", String.raw`a\s*`),
+  { ...flagOf("curl", String.raw`(?:\w{0,8}[uU]\s*|-(?:proxy-)?user[\s=]+)`, "[^|]"), pair: ":" },
+  { ...flagOf("smbclient|smbget|rpcclient", String.raw`(?:U\s*|-user[\s=]+)`), pair: "%" },
+  echoedTo(String.raw`sudo(?![\w-])[^|;&]{0,80}?\s(?:-\w*S|--stdin)`),
+  { ...echoedTo(String.raw`(?:[\w./-]+\s+){0,4}chpasswd`), pair: ":" },
+];
+/** The ways people write it down: "Login: admin / …", "with password …", "PIN 4512". */
+const SAID_RES: readonly RegExp[] = [
+  new RegExp(String.raw`(?<![\p{L}\p{N}])(?:log[ -]?in|sign[ -]?in|user(?:name)?|account|credentials?|вход|потребител|акаунт|anmeldung|benutzer(?:name)?|konto|connexion|identifiants?|utilisateur|compte|acceso|usuario|cuenta|accesso|utente|inloggen|gebruiker|inloggning|användare|ログイン|ユーザー|登录|用户|账号)(?:\s*[:=：]\s*|\s+)[^\s/|,:]{1,80}\s*[/|,:]\s*(?!/)${ARG}`, "giu"),
+  new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${PASSWORD_NAMES}|${PIN_WORDS}(?=\s+\d{4,8}(?!\d)))\s+(?!https?:)${ARG}`, "giu"),
+];
+const COOKIE_RE = /(?<![\p{L}\p{N}])cookies?["']?\s*[:=]\s*(.{1,400})/giu;
 
 /** A value that only says where the secret is: a variable, a call, a template. */
 const REFERENCE_RE = /^(?:\$|%|\{\{|\$\{|<|\[|@)|^(?:os|process|env|environ|self|this|config|settings|args|opts|options|params|secrets|vars|ctx|context|import|getpass|request|req|data|vault|keyring|op)\b[.([:]|^[A-Za-z_$][\w$.]*[([]|\$\{|\{\{/i;
@@ -102,6 +130,16 @@ function wordy(value: string): boolean {
   return value.split(/[^\p{L}\p{N}]+/u).filter(Boolean).every((part) => /^(?:\p{Lu}?\p{Ll}{1,20}|\p{Lu}{1,20}|\d{1,4}|v\d{1,3})$/u.test(part));
 }
 
+/** Pairs of letters that make up most of what words are made of. */
+const WORD_PAIRS = new Set("ab ac ad ag ai al am an ap ar as at au ay bl bo ca ce ch ck cl co cr ct da de di ds ea ec ed ee ef el em en ep er es et ev ew ex fe fi fo ge gi gr ha he ho ic id ie ig il im in io ir is it ke la le li ll lo ls lu ma me mi mo mp na nc nd ne nf ng ni no ns nt nv oa oc od ol om on op or ot ou ov ow pa pe pl po pp pr pt qu ra rc rd re ri rm rn ro rr rs rt sa sc se sh si so sp ss st su ta tc te th ti to tr ts tt tu ue ul un ur us ut va ve vi wa".split(" "));
+/** A generated value without a digit: 20 letters or more, large and small, that make no words. `myApiKeyFromTheSettings` makes some. */
+function randomLetters(value: string): boolean {
+  if (!/^[A-Za-z+/=_-]+$/.test(value) || !/[a-z]/.test(value) || !/[A-Z]/.test(value)) return false;
+  const letters = value.replace(/[^A-Za-z]/g, "").toLowerCase();
+  const pairs = Array.from({ length: Math.max(0, letters.length - 1) }, (_, i) => letters.slice(i, i + 2));
+  return letters.length >= 20 && pairs.filter((pair) => WORD_PAIRS.has(pair)).length < pairs.length / 2;
+}
+
 /** What a value under a secret's name is: a secret, maybe one, or nothing. */
 function judge(value: string, how: { password: boolean; weak: boolean; quoted: boolean; prose: boolean }): "secret" | "maybe" | null {
   const v = value.replace(/^[(<]+|[)>.]+$/g, "").trim();
@@ -110,11 +148,12 @@ function judge(value: string, how: { password: boolean; weak: boolean; quoted: b
   const digit = /\d/.test(v);
   const letter = /\p{L}/u.test(v);
   if (PLACEHOLDER_RE.test(v) && !digit) return how.quoted || how.prose ? null : "maybe";
+  if (!how.weak && randomLetters(v)) return "secret";
   if (how.password) {
     const symbol = /[^\p{L}\p{N}\s_./:-]/u.test(v);
     // "the password is 12-character" is prose; "password: hunter22" is not.
     if (v.length >= 5 && ((digit && letter) || symbol) && !(how.prose && wordy(v))) return "secret";
-    if (how.prose) return null;
+    if (how.prose) return /^\d{4,12}$/.test(v) ? "maybe" : null;
     // Letters alone: a passphrase, or the words on a form.
     return how.quoted || digit || v.length >= 12 || /[_/-]/.test(v) ? "maybe" : null;
   }
@@ -129,7 +168,8 @@ function judge(value: string, how: { password: boolean; weak: boolean; quoted: b
 /** A token by its shape is a secret whatever stands around it, unless it says itself that it is an example. */
 const exampleToken = (token: string) => !/\d/.test(token) && PLACEHOLDER_RE.test(token.replace(/[_-]/g, " "));
 
-function secretIn(line: string, known: KnownHere): "secret" | "maybe" | null {
+/** `start` is the command that `line` goes on with, when the line before ended with "\". */
+function secretIn(line: string, known: KnownHere, start = ""): "secret" | "maybe" | null {
   if (known.secrets.some((value) => value.length >= 8 && line.includes(value))) return "secret";
   let worst: "maybe" | null = null;
   for (const re of [API_KEY_RE, PRIVATE_KEY_RE, ...TOKEN_RES]) {
@@ -138,7 +178,7 @@ function secretIn(line: string, known: KnownHere): "secret" | "maybe" | null {
       worst = "maybe";
     }
   }
-  for (const m of line.matchAll(BEARER_RE)) if (/\d/.test(m[1]) && !wordy(m[1]) && !REFERENCE_RE.test(m[1])) return "secret";
+  for (const m of line.matchAll(BEARER_RE)) if ((/\d/.test(m[1]) ? !wordy(m[1]) : randomLetters(m[1])) && !REFERENCE_RE.test(m[1])) return "secret";
   for (const m of line.matchAll(URL_PASSWORD_RE)) {
     if (REFERENCE_RE.test(m[1])) continue;
     if (!NOT_A_VALUE.has(m[1].toLowerCase()) && !PLACEHOLDER_RE.test(m[1])) return "secret";
@@ -146,19 +186,41 @@ function secretIn(line: string, known: KnownHere): "secret" | "maybe" | null {
   }
   // Markdown's own marks would hide a value: **Password:** `hunter22`
   const plain = line.replace(/[*`]/g, "");
-  for (const m of plain.matchAll(NAMED_VALUE_RE)) {
+  // `--password hunter22` says the same as `--password=hunter22`.
+  const named = plain.replace(/(?<![\w-])(--[\w-]+)[ \t]+(?=[^\s|-])/g, "$1=");
+  const command = `${start}${plain}`;
+  for (const { value, program, pair } of COMMANDS) {
+    for (const m of command.matchAll(value)) {
+      const word = m[1] ?? m[2] ?? m[3];
+      if (m.index + m[0].length <= start.length || (pair && !word.includes(pair))) continue;
+      if (program && !program.test(command.slice(Math.max(0, m.index - 1_000), m.index))) continue;
+      const verdict = judge(pair ? word.slice(word.indexOf(pair) + 1) : word, { password: true, weak: false, quoted: true, prose: false });
+      if (verdict === "secret") return "secret";
+      worst = verdict ?? worst;
+    }
+  }
+  for (const re of SAID_RES) {
+    for (const m of plain.matchAll(re)) {
+      const value = (m[1] ?? m[2] ?? m[3]).replace(/[,.:!?)…。，]+$/, "");
+      if (/[\d!@#$%^&+=]/.test(value) && judge(value, { password: true, weak: false, quoted: false, prose: true })) worst = "maybe";
+    }
+  }
+  for (const m of named.matchAll(COOKIE_RE)) {
+    for (const one of m[1].matchAll(/=([^\s;,"']{12,})/g)) if (judge(one[1], { password: false, weak: false, quoted: false, prose: true })) worst = "maybe";
+  }
+  for (const m of named.matchAll(NAMED_VALUE_RE)) {
     const [whole, word, dq, sq, bare] = m;
-    const before = /[\p{L}\p{N}_.-]*$/u.exec(plain.slice(Math.max(0, m.index - 40), m.index))?.[0] ?? "";
+    const before = /[\p{L}\p{N}_.-]*$/u.exec(named.slice(Math.max(0, m.index - 40), m.index))?.[0] ?? "";
     if (SHORT_WORD.test(word) && /\p{L}$/u.test(before)) continue;
     const password = new RegExp(`^(?:${PASSWORD_WORDS})$`, "iu").test(word);
-    const verdict = judge(dq ?? sq ?? bare ?? "", { password, weak: before === "" && WEAK_WORD.test(word), quoted: bare === undefined, prose: !/[:=|：＝]/.test(whole.slice(word.length, word.length + 6)) });
+    const verdict = judge(dq ?? sq ?? bare ?? "", { password, weak: /^-*$/.test(before) && WEAK_WORD.test(word), quoted: bare === undefined, prose: !/[:=|：＝]/.test(whole.slice(word.length, word.length + 6)) });
     if (verdict === "secret") return "secret";
     worst = verdict ?? worst;
   }
   if (worst) return worst;
   // Nothing says what it is, but nobody types it by hand.
   for (const m of plain.matchAll(/(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/_-]{24,}={0,2}(?![A-Za-z0-9+/=_-])/g)) {
-    if (looksLikeGeneratedSecret(m[0]) && !wordy(m[0]) && !m[0].includes("//")) return "maybe";
+    if ((looksLikeGeneratedSecret(m[0]) || (randomLetters(m[0]) && !m[0].includes("/"))) && !wordy(m[0]) && !m[0].includes("//")) return "maybe";
   }
   return null;
 }
@@ -221,7 +283,8 @@ const PATH_RES: readonly RegExp[] = [
 const ADDRESS_RES: readonly RegExp[] = [
   LAN_NAME_RE,
   /(?<![\w.@-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:internal|intranet|intra|corp|private|home|ts\.net|trycloudflare\.com|ngrok(?:-free)?\.(?:app|io|dev)|clawbox\.tech)(?![\w-]|\.\w)/gi,
-  /\b(?:https?|ssh|ftp|wss?|postgres(?:ql)?|mysql|redis|mongodb):\/\/(?:[^\s/@]+@)?(?!localhost\b)[a-z][a-z0-9-]*(?=[:/\s"'`)]|$)(?::\d+)?/gi,
+  // One word for a host, whatever ends it: <http://intranet>, "http://nas:5000/x".
+  /\b(?:https?|ssh|ftp|wss?|postgres(?:ql)?|mysql|redis|mongodb):\/\/(?:[^\s/@]+@)?(?!localhost\b)[a-z0-9][\w-]*(?![\p{L}\p{N}_@-]|\.[\p{L}\p{N}_])(?::\d+)?/giu,
 ];
 
 /** One octet over 255, the loopback and the placeholders tell nothing about anybody's network. */
@@ -257,11 +320,20 @@ export function checkSkillText(text: string, known: KnownHere): SkillFinding[] {
     found.push({ kind, line, text: value === null ? null : value.slice(0, 200) });
   };
   const lines = text.normalize("NFKC").replace(INVISIBLE_RE, "").split(/\r\n|\r|\n/);
+  let start = "";
+  let columns: string[] | null = null;
   lines.forEach((full, i) => {
     const line = i + 1;
+    const goesOn = i > 0 && lines[i - 1].endsWith("\\");
+    if (!goesOn) start = `${full.slice(0, 200).replace(/\\$/, "")} `;
+    // A table says once, on top, what stands in its columns.
+    const cells = full.replace(/[*`]/g, "").split("|").map((cell) => cell.trim());
+    if (cells.length < 2) columns = null;
+    else if (columns?.some((name, n) => name && cells[n] && secretIn(`${name}: ${cells[n]}`, known))) add("maybe", line, null);
+    else if (/^[\s|:-]*$/.test(lines[i + 1] ?? "") && lines[i + 1]?.includes("--")) columns = cells.map((cell) => (COLUMN_RE.test(cell) ? cell : ""));
     if (!full.trim()) return;
     for (const piece of pieces(full)) {
-      const secret = secretIn(piece, known);
+      const secret = secretIn(piece, known, goesOn ? start : "");
       if (secret) add(secret, line, null);
       // Only what could be one goes to redactText: its rules for keys are slow on a long run of joined words.
       for (const m of piece.matchAll(ACCOUNT_LIKE_RE)) {
@@ -289,11 +361,11 @@ export function checkSkillText(text: string, known: KnownHere): SkillFinding[] {
       for (const name of namesIn(piece)) add("name", line, name);
     }
     // `password:` here and its value on the next line.
-    if (NAME_ALONE_RE.test(full)) {
+    if (NAME_ALONE_RE.test(full.replace(/[*`]/g, ""))) {
       const at = [i + 1, i + 2].find((n) => lines[n]?.trim()) ?? -1;
       const value = at < 0 ? "" : lines[at].replace(/[*`]/g, "").replace(/^\s*(?:[-+]\s+)?/, "").trim();
       if (value && !/\s/.test(value)) {
-        const verdict = secretIn(`${full.replace(/[\s:=：>|+-]+$/, "")}: ${value}`, known);
+        const verdict = secretIn(`${full.replace(/[\s:=：>|+*`-]+$/, "")}: ${value}`, known);
         if (verdict) add(verdict, at + 1, null);
       }
     }
