@@ -640,7 +640,7 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
           throw new ToolError("ENDPOINT_DOWN", `The picture of the screen could not be read: ${answer.why || "the vision model did not answer"}.`, "Say so in plain words. Do not guess what is on the screen.");
         case "other_chat":
         case "asker_unknown":
-          throw new ToolError("CONFLICT", "You see nothing: no screen is shared for this request. A shared screen is seen only for what is asked in the very call it is shared in, by the person who is in that call.", "Tell the user to ask in the call itself.");
+          throw new ToolError("CONFLICT", "You see nothing: no screen is shared for this request. A shared screen is seen only for what is asked in the very call it is shared in, by the person who is in that call.", "Tell the user to ask in the call itself. If they just did, it may have come too soon after something asked before the call: tell them to wait about ten seconds after your answer and to ask again. Do not look again by yourself.");
         case "several_calls":
           throw new ToolError("CONFLICT", "You see nothing: calls are open on more than one screen, and which one is meant is not known.", "Ask the user to end the call they do not need.");
         default:
