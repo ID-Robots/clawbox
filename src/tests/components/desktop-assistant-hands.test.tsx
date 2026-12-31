@@ -242,6 +242,12 @@ describe("Clawdle's present mode, from the assistant", () => {
     await did({ action: "open", target: "files" });
     await waitFor(() => expect(stage()).toBeNull());
 
+    // The chat is no window of the list, and comes in front all the same.
+    await open({ mode: "present" });
+    await waitFor(() => expect(stage()).toBeInTheDocument());
+    act(() => { window.dispatchEvent(new CustomEvent("clawbox:open-chat")); });
+    await waitFor(() => expect(stage()).toBeNull());
+
     const kept = snapshotDesktop([{ id: "w1", appId: "clawdle", zIndex: 1, minimized: false, meta: { canvasId: "c1", present: "frame", point: "o1" } }], { savedAt: 1 });
     expect(kept.windows[0].meta).toEqual({ canvasId: "c1" });
   });

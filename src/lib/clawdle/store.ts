@@ -119,8 +119,8 @@ interface StoreState {
   live: Map<string, Live>;
   locks: Map<string, Promise<unknown>>;
   listeners: Map<string, Set<CanvasListener>>;
-  /** The canvas present mode was asked for: the next window on that one is the way out of it. */
-  presenting: string | null;
+  /** The canvases present mode was asked for: the next window on one of them is the way out of it. */
+  presenting: Set<string>;
 }
 
 const notFound = () => new ClawdleError(404, "not_found", "No such canvas.");
@@ -133,7 +133,7 @@ function root(): string {
 }
 
 function state(): StoreState {
-  return processStore<StoreState>(`clawdle:${root()}`, () => ({ live: new Map(), locks: new Map(), listeners: new Map(), presenting: null }));
+  return processStore<StoreState>(`clawdle:${root()}`, () => ({ live: new Map(), locks: new Map(), listeners: new Map(), presenting: new Set() }));
 }
 
 function canvasPaths(id: string): { dir: string; file: string; assets: string } | null {
@@ -498,9 +498,10 @@ export async function presentCanvas(id: string, surface: (typeof PRESENT_ASKS)[n
       const live = await loadLive(safe);
       if (!live) throw notFound();
       const st = state();
-      if (surface === "present" || (surface === "window" && st.presenting === safe)) {
+      if (surface === "present" || (surface === "window" && st.presenting.has(safe))) {
         if ((await readPointer()) !== safe) await writeAtomic(pointerFile(), JSON.stringify({ id: safe }));
-        st.presenting = surface === "present" ? safe : null;
+        if (surface === "present") st.presenting.add(safe);
+        else st.presenting.delete(safe);
         return live.file.presented;
       }
       const presented: Presented = { surface, ts: Date.now() };
@@ -508,7 +509,7 @@ export async function presentCanvas(id: string, surface: (typeof PRESENT_ASKS)[n
       await writeAtomic(canvasPaths(safe)!.file, JSON.stringify(file));
       live.file = file;
       await writeAtomic(pointerFile(), JSON.stringify({ id: safe }));
-      st.presenting = null;
+      st.presenting.delete(safe);
       return presented;
     }),
   );

@@ -290,6 +290,12 @@ export function useModalDialog<T extends HTMLElement = HTMLDivElement>({
       const at = openPanels.lastIndexOf(panel);
       if (at !== -1) openPanels.splice(at, 1);
       undoHide();
+      // Closed under a newer dialog: the focus is that one's, not the page's behind it.
+      const newer = at !== -1 && at < openPanels.length ? openPanels[openPanels.length - 1] : null;
+      if (newer) {
+        if (!newer.contains(document.activeElement)) (focusableWithin(newer)[0] ?? newer).focus();
+        return;
+      }
       // Restore focus to whatever opened the dialog. `isConnected` guards the
       // case where the trigger itself was removed by the action just taken.
       if (restoreTarget && restoreTarget.isConnected) restoreTarget.focus?.();

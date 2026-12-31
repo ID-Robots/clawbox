@@ -52,7 +52,7 @@ Server-Sent Events: `event: doc {doc, canUndo, canRedo, presented}` first, alway
 
 ## Present mode (TASK-4063)
 
-Only the drawing, as large as it fits, on a plain ground over the whole desktop: the window, the bar, the chat, the notices and the mascot are covered (`ClawdlePresent.tsx`, a dialog on `<body>` at z-index 99999, on the main monitor of several). Sign-in, upgrade and power dialogs still come over it.
+Only the drawing, as large as it fits, on a plain ground over the whole desktop: the window, the bar, the chat, the notices and the mascot are covered (`ClawdlePresent.tsx`, a dialog on `<body>` at z-index 99999, on the main monitor of several). A sign-in or upgrade dialog that opens over it ends it, and so does a chat that is opened: both could not be used under it.
 
 - **On**: the Present button (`clawdle-present`), or the assistant's `clawdle_open(mode: "present")`. The button is a person's click, so it also asks the browser for full screen (not in a monitor session's window, which fills its monitors already); the assistant's fills the ClawBox desktop. **Off**: Escape, the corner button (`clawdle-present-leave`), Back on a phone, the end of full screen, `clawdle_open(mode: "window")`, or another window that comes in front. Minimizing or closing the window ends it too.
 - **Next and back**: the arrow keys, Page Down and Page Up, a sideways swipe, or the buttons that show when the pointer or the keyboard is at the left or right edge. Canvases go in the order they were MADE (`createdAt` in the list), so drawing on one does not move it. The box's `current` does not follow, as with the switcher: the assistant names the canvas it means, or asks which one is on screen.
@@ -68,7 +68,7 @@ The parameters of `clawdle_open` for it:
 | `point` | 1 to 10 entries, each an object id from `clawdle_view` or an area `X Y WIDTH HEIGHT`. An id that is not on the canvas and an area outside the page are refused by name before the desktop is asked; so is `point` without `mode: "present"` or with `new: true` |
 | `point_style` | `dim` (default) or `frame` |
 
-`…/<id>/present` is posted for it as `surface: "present"`. That makes the canvas current and leaves its `canvas.json` byte for byte as it was, `presented` included; so does the `surface: "window"` that follows, the way out. The server keeps that one bit in memory (`presenting`, `store.ts`): after a restart in between, or when the user went in with the button and the assistant only leaves, the window is recorded in `presented` like any other. The drawing and its undo history are never touched. `state`, `side` and `monitor` place the window underneath; `state: "minimized"` is refused.
+`…/<id>/present` is posted for it as `surface: "present"`. That makes the canvas current and leaves its `canvas.json` byte for byte as it was, `presented` included; so does the `surface: "window"` that follows, the way out. The server keeps which canvases it was asked for in memory (`presenting`, `store.ts`): after a restart in between, or when the user went in with the button and the assistant only leaves, the window is recorded in `presented` like any other. The drawing and its undo history are never touched. `state`, `side` and `monitor` place the window underneath; `state: "minimized"` is refused.
 
 ## Split out of Screenshot
 

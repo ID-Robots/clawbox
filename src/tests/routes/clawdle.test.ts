@@ -584,6 +584,13 @@ describe("POST present", () => {
     expect((await getDoc(second)).presented).toMatchObject({ surface: "window" });
   });
 
+  it("leaves both records alone when two desktops present two canvases at once", async () => {
+    const { current: first } = await list();
+    const second = (await create({ title: "Two" })).doc.id;
+    for (const surface of ["present", "window"]) for (const id of [first, second]) await present(id, { surface, ask: false }, AGENT);
+    for (const id of [first, second]) expect((await getDoc(id)).presented).toBeNull();
+  });
+
   it("refuses a surface it does not know", async () => {
     const { current } = await list();
     const res = await present(current, { surface: "fullscreen" });

@@ -761,6 +761,8 @@ interface DesktopWindowProps {
   app: AppDef;
   title: string;
   isActive: boolean;
+  /** Clawdle windows only: a chat stands in front of it. */
+  chatInFront?: boolean;
   rightInset: number;
   leftInset: number;
   settingsUi?: UISettings;
@@ -777,7 +779,7 @@ interface DesktopWindowProps {
  * on every desktop render, and every ChromeWindow removed and re-added its
  * window listeners for each one.
  */
-const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, rightInset, leftInset, settingsUi, installedApps, actions }: DesktopWindowProps) {
+const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, chatInFront, rightInset, leftInset, settingsUi, installedApps, actions }: DesktopWindowProps) {
   const id = win.id;
   const onClose = useCallback(() => actions.close(id), [actions, id]);
   const onFocus = useCallback(() => actions.focus(id), [actions, id]);
@@ -789,8 +791,8 @@ const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, r
   // Clawdle's mini mode is a small window of its own size, remembered apart
   // from the full window's (ChromeWindow keeps a size per `appId`).
   const clawdleMini = app.type === "clawdle" && meta?.mode === "mini";
-  // Its present mode covers the desktop, so it ends when another window comes in front.
-  const clawdleFront = app.type === "clawdle" ? isActive : undefined;
+  // Its present mode covers the desktop, so it ends when another window or a chat comes in front.
+  const clawdleFront = app.type === "clawdle" ? isActive && !chatInFront : undefined;
   const initialPosition = useMemo(() => (x !== undefined && y !== undefined ? { x, y } : undefined), [x, y]);
   const initialSize = useMemo(() => (width !== undefined && height !== undefined ? { width, height } : undefined), [width, height]);
   const content = useMemo(
@@ -5450,6 +5452,7 @@ function ChromeDesktopInner() {
               app={app}
               title={resolveAppName(app)}
               isActive={win.id === activeWindowId}
+              chatInFront={app.type === "clawdle" && ((chatOpen && chatZIndex > win.zIndex) || (!isMobile && chatWindows.some((w) => w.zIndex > win.zIndex)))}
               rightInset={chatRightInset}
               leftInset={chatLeftInset}
               settingsUi={app.type === "settings" ? settingsUi : undefined}

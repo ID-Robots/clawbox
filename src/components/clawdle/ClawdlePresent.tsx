@@ -50,6 +50,15 @@ export default function ClawdlePresent({ point, way, order, onPick, onLeave, can
   // On the page itself, not on its first button: no ring and no name over the drawing.
   useEffect(() => { panel.current?.focus({ preventScroll: true }); }, [panel]);
 
+  // A dialog that opens meanwhile makes this one inert, and stands on the page this one made inert: it goes, so that dialog can be answered.
+  useEffect(() => {
+    const el = panel.current;
+    if (!el) return;
+    const covered = new MutationObserver(() => { if (el.hasAttribute("inert")) onLeave(); });
+    covered.observe(el, { attributes: true, attributeFilter: ["inert"] });
+    return () => covered.disconnect();
+  }, [panel, onLeave]);
+
   useEffect(() => {
     const el = canvasRef.current;
     if (!el || !doc) return;

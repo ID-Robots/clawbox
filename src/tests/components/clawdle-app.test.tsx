@@ -12,6 +12,7 @@ import { renderHook } from "@testing-library/react";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import { stubLocation } from "@/tests/helpers/session-switch";
 import ClawdleApp from "@/components/ClawdleApp";
+import { useModalDialog } from "@/hooks/useModalDialog";
 import { ASSET_RETRY_MS, loadCanvasImages, useCanvasImages } from "@/components/clawdle/assets";
 import { DRAW_IN_MS, MAX_LAG_MS, drawnSoFar, useDrawIn } from "@/components/clawdle/draw-in";
 import { apps } from "@/lib/desktop-apps";
@@ -387,6 +388,22 @@ describe("present mode", () => {
     expect(stage()).toBeInTheDocument();
     rerender(<ClawdleApp meta={meta} front={false} />);
     expect(stage()).toBeNull();
+  });
+
+  it("ends for a dialog that opens over it, which can then be answered", async () => {
+    function Upgrade() {
+      const ref = useModalDialog<HTMLDivElement>({ onClose: () => {} });
+      return <div ref={ref} role="dialog" aria-label="Upgrade"><button type="button">Not now</button></div>;
+    }
+    const page = (dialog: boolean) => <div><ClawdleApp meta={meta} front />{dialog && <Upgrade />}</div>;
+    const meta = { canvasId: "c1", present: "dim" };
+    const { rerender } = render(page(false));
+    expect(stage()).toBeInTheDocument();
+    rerender(page(true));
+    await waitFor(() => expect(stage()).toBeNull());
+    // By role: nothing round the dialog is inert any more.
+    expect(screen.getByRole("button", { name: "Not now" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Upgrade" })).toContainElement(document.activeElement as HTMLElement);
   });
 
   it("asks for the whole screen on the owner's click alone, gives it back, and ends with it", async () => {
