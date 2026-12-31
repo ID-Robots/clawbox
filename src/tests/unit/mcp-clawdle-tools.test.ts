@@ -18,6 +18,7 @@ vi.mock("../../../mcp/lib/api", () => ({
 }));
 
 import { ApiError, matchRule, ToolError, type ErrorRule } from "../../../mcp/lib/errors";
+import { readCommand } from "../../../src/lib/desktop-command";
 import { MAX_OBJECTS, applyOps, type AppliedOp, type ClawdleDoc, type ClawdleObject } from "../../../src/lib/clawdle/model";
 import { contractViolations, MAX_IMAGE_BASE64, paramDescriptionViolations } from "../../../mcp/lib/register";
 import { CLAWDLE_AGENT_TOOLS, describeObject, parseShape, pictureSources, registerClawdleTools } from "../../../mcp/tools/clawdle";
@@ -250,6 +251,45 @@ describe("clawdle_open", () => {
     const error = failed(await run("clawdle_open", { canvas: "nope" }));
     expect(error.code).toBe("NOT_FOUND");
     expect(error.next).toContain("clawdle_list");
+  });
+});
+
+describe("clawdle_open's present mode", () => {
+  const DID = { ok: true, did: "Clawdle is open and in front.", desktop: "Chrome on Linux", others: [] };
+  const asked = () => posted("/setup-api/desktop/act").map((body) => body?.inside);
+
+  it("switches it on, points at one part after the other and switches it off", async () => {
+    routes({ "GET /setup-api/clawdle/current": VIEW, "POST /setup-api/clawdle/c1/present": { ok: true }, "POST /setup-api/desktop/act": DID });
+    const { text } = ok(await run("clawdle_open", { mode: "present" }));
+    expect(text).toContain('canvas "Sketch" (c1) in present mode');
+    expect(ok(await run("clawdle_open", { mode: "present", point: ["o1", "o3"] })).text).toContain("pointing at o1, o3 (the rest dimmed)");
+    ok(await run("clawdle_open", { mode: "present", point: ["100, 100, 300, 160"], point_style: "frame" }));
+    ok(await run("clawdle_open", { mode: "window" }));
+    // A view and no more: the box hears that it is one, and nothing goes to the canvas or its ops.
+    expect(api.mock.calls.filter(([p, o]) => (o as Opts | undefined)?.method === "POST" && p !== "/setup-api/desktop/act").map(([p]) => p))
+      .toEqual(Array(4).fill("/setup-api/clawdle/c1/present"));
+    expect(posted("/setup-api/clawdle/c1/present").map((body) => body?.surface)).toEqual(["present", "present", "present", "window"]);
+    expect(asked()).toEqual([
+      { canvasId: "c1", mode: "present" },
+      { canvasId: "c1", mode: "present", point: "o1,o3", way: "dim" },
+      { canvasId: "c1", mode: "present", point: "100 100 300 160", way: "frame" },
+      { canvasId: "c1", mode: "window" },
+    ]);
+    // What the desktop takes: the act route's own reader.
+    for (const body of posted("/setup-api/desktop/act")) expect(readCommand(body)?.inside).toEqual(body?.inside);
+  });
+
+  it("refuses a part that is not there, in words, and leaves the desktop alone", async () => {
+    routes({ "GET /setup-api/clawdle/current": VIEW });
+    const unknown = failed(await run("clawdle_open", { mode: "present", point: ["o1", "door"] }));
+    expect(unknown).toMatchObject({ code: "NOT_FOUND", message: expect.stringContaining('nothing to point at called "door" on "Sketch" (c1)') });
+    expect(unknown.next).toContain("clawdle_view");
+    expect(failed(await run("clawdle_open", { mode: "present", point: ["5000 5000 100 100"] })))
+      .toMatchObject({ code: "BAD_ARGUMENT", message: expect.stringContaining("outside the page") });
+    for (const args of [{ point: ["o1"] }, { mode: "present", new: true, point: ["o1"] }, { mode: "present", state: "minimized" }]) {
+      expect(failed(await run("clawdle_open", args)).code).toBe("BAD_ARGUMENT");
+    }
+    expect(asked()).toEqual([]);
   });
 });
 

@@ -63,6 +63,27 @@
 .cd-said .k-note .k-btns { margin: 0; }
 .cd-view.cd-view { flex: 1; min-height: 0; padding: 10px; background: var(--k-well); }
 
+/* Present mode: the paper alone over the desktop and its notices, on the main monitor of several (`main-screen-scrim`). */
+.k.cd-show { position: fixed; inset: 0; z-index: 99999; overflow: hidden; background: var(--k-ground), var(--k-solid); outline: none; touch-action: pinch-zoom; user-select: none; }
+.cd-stage { position: absolute; inset: calc(24px + env(safe-area-inset-top)) calc(24px + env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) calc(24px + env(safe-area-inset-left)); display: grid; place-items: center; container-type: size; }
+.cd-shown { width: min(100cqw, 100cqh * var(--cd-ratio)); aspect-ratio: var(--cd-ratio); overflow: hidden; }
+/* What is pointed at: the whole page while nothing is, so it closes in on the first part and moves on to the next. */
+.cd-point { position: absolute; border-radius: 8px; opacity: 0; pointer-events: none; transition: left 450ms, top 450ms, width 450ms, height 450ms, opacity 250ms; }
+.cd-point[data-way] { opacity: 1; }
+.cd-point[data-way="dim"] { box-shadow: 0 0 0 100000px rgb(10 12 16 / 0.62); }
+.cd-point[data-way="frame"] { border: 4px solid var(--k-ring); box-shadow: 0 0 0 2px rgb(255 255 255 / 0.9), inset 0 0 0 2px rgb(255 255 255 / 0.9); }
+.cd-leave { position: absolute; inset-block-start: calc(12px + env(safe-area-inset-top)); inset-inline-end: calc(12px + env(safe-area-inset-right)); }
+.cd-show .cd-tool { background: var(--k-pop); box-shadow: 0 0 0 1px var(--k-edge); }
+.cd-leave .cd-word, .cd-side[data-end] .cd-word { inset-inline: auto 0; translate: none; }
+/* Next and back stand at the edges once the pointer or the keyboard is there; a finger swipes. */
+.cd-side { position: absolute; inset-block: 25%; inset-inline-start: 0; width: 72px; display: grid; place-items: center; opacity: 0; transition: opacity 120ms; }
+.cd-side[data-end] { inset-inline: auto 0; }
+.cd-side:is(:hover, :has(:focus-visible)) { opacity: 1; }
+.cd-side:not([data-end]) .cd-word { inset-inline-start: 0; translate: none; }
+@media (hover: none) { .cd-side { pointer-events: none; } }
+@media (max-width: 767px) { .cd-stage { inset-inline: 8px; } }
+@media (prefers-reduced-motion: reduce) { .cd-point { transition: none; } }
+
 /* A usual window: closer together, so no tool stands alone on a second line. */
 @container cd (max-width: 1040px) { .cd-tool { width: 36px; } .cd-line { margin: 0 2px; } .cd-which { width: 132px; } }
 @container cd (max-width: 920px) {
