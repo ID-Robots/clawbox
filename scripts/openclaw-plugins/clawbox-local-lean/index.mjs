@@ -88,8 +88,8 @@ function noteBegan(runId, sessionKey) {
   for (const queue of queues) { lastRuns.delete(queue); lastRuns.set(queue, run); }
   if (live) talkBegan.set(runId, run.began);
   if (talkBegan.size > 200) talkBegan.delete(talkBegan.keys().next().value);
-  // One that is still going goes last: another may be waiting for it.
-  if (lastRuns.size > 200) lastRuns.delete(([...lastRuns].find(([, one]) => one.ended !== undefined) ?? [lastRuns.keys().next().value])[0]);
+  // Never one that is still going: another may be waiting for it.
+  if (lastRuns.size > 200) lastRuns.delete([...lastRuns].find(([, one]) => one.ended !== undefined)?.[0]);
 }
 function noteEnded(runId) {
   for (const run of lastRuns.values()) if (run.runId === runId) run.ended = Date.now();
