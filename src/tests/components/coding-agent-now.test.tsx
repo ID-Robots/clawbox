@@ -221,18 +221,20 @@ describe("what goes on now", () => {
     // Stopped by its owner: what it had done is on its branch, and one that had done nothing has no result.
     const halted = run("run-halt0001", "Draw the logo", { status: "stopped", worktree: { branchRemoved: false, result: { kind: "unmerged", reason: "stopped" } } }), empty = run("run-empt0001", "Pick a font", { status: "stopped", worktree: { branchRemoved: false, result: null } });
     const team = (id: string, phase: string) => ({ ...TEAM, id, status: "done", runs: [], tasks: [], pr: pr(phase) });
-    stubBox({ runs: [branch, open, merged, plain, older, gone, halted, empty], teams: [team("team-open0001", "left_open"), team("team-mrgd0001", "merged"), { ...team("team-brch0001", ""), pr: null, branch: "clawbox/team-brch0001" }, { ...team("team-plac0001", ""), pr: null }] });
+    // Stopped on its own branch: with a finished task there is work on it, with none there is not.
+    const cut = (id: string, task: string) => ({ ...team(id, ""), status: "stopped", pr: null, branch: `clawbox/${id}`, tasks: [{ ...TEAM.tasks[0], status: task }] });
+    stubBox({ runs: [branch, open, merged, plain, older, gone, halted, empty], teams: [team("team-open0001", "left_open"), team("team-mrgd0001", "merged"), { ...team("team-brch0001", ""), pr: null, branch: "clawbox/team-brch0001" }, { ...team("team-plac0001", ""), pr: null }, cut("team-half0001", "complete"), cut("team-none0001", "failed")] });
     render(<CodingAgentApp />);
     await page();
     expect(screen.getByTestId("coding-now-idle")).toBeInTheDocument();
     for (const id of ["waiting", "running", "queued"]) expect(screen.queryByTestId(`coding-now-${id}`)).toBeNull();
     expect(screen.queryByText("Waiting for you")).toBeNull();
-    expect(screen.getByTestId("coding-now-done-open")).toHaveTextContent("Done 12");
+    expect(screen.getByTestId("coding-now-done-open")).toHaveTextContent("Done 14");
     openDone();
     fireEvent.click(group("done").getByTestId("coding-agent-runs-more"));
     const says = (id: string) => screen.getByTestId("coding-now-done").querySelector(`[data-item="${id}"]`)!.textContent!;
-    for (const id of [branch.id, open.id, older.id, halted.id, "team-open0001", "team-brch0001"]) expect(says(id), id).toContain("Not merged");
-    for (const id of [merged.id, plain.id, gone.id, empty.id, "team-mrgd0001", "team-plac0001"]) expect(says(id), id).not.toContain("Not merged");
+    for (const id of [branch.id, open.id, older.id, halted.id, "team-open0001", "team-brch0001", "team-half0001"]) expect(says(id), id).toContain("Not merged");
+    for (const id of [merged.id, plain.id, gone.id, empty.id, "team-mrgd0001", "team-plac0001", "team-none0001"]) expect(says(id), id).not.toContain("Not merged");
     expect(says(open.id)).not.toContain("Needs you");
     expect(document.querySelector("[data-waits]")).toBeNull();
   });

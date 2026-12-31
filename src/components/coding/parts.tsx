@@ -83,8 +83,8 @@ export function prWord(t: Translate, run: Pick<Run, "pr" | "review">): { says: s
 
 /** Over, and its work is not in the project: on a pull request or a branch nobody merged, as far as the box knows. A finished one with no result on record says the same as on its page: not in it. */
 const runUnmerged = (run: Run) => run.pr?.phase !== "merged" && ((run.pr?.number && run.pr.phase !== "failed") || (run.worktree && !run.worktree.branchRemoved && (run.worktree.result ? run.worktree.result.kind === "unmerged" : run.status === "completed")));
-/** The same of a team: with no pull request, its finished work is on the team's own branch, where it has one. */
-const teamUnmerged = (team: TeamView) => (team.pr ? team.pr.phase !== "merged" : team.status === "done" && Boolean(team.branch));
+/** The same of a team: with no pull request, its finished work is on the team's own branch, where it has one. One that was stopped or failed left there what its finished tasks made. */
+const teamUnmerged = (team: TeamView) => (team.pr ? team.pr.phase !== "merged" : Boolean(team.branch) && (team.status === "done" || team.tasks.some((x) => x.status === "complete")));
 
 /** The checks it must pass, and how many of them it has: "Checks 2/5". Nothing where it has none. */
 export function checksWord(t: Translate, run: Pick<Run, "acceptance">): string | null {
