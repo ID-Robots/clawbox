@@ -525,7 +525,9 @@ export function pointedPart(content: CanvasContent, point: string, measure?: Tex
     const entry = raw.trim();
     const o = content.objects.find((one) => one.id === entry);
     const box = o ? objectBounds(o, measure) : areaOf(entry);
-    return box ? [box] : [];
+    // Each on its own, before the air and the union: two parts past opposite edges have the page between them.
+    const onPage = box && box.x < content.width && box.y < content.height && box.x + box.width > 0 && box.y + box.height > 0;
+    return onPage ? [clampRect(box, content)] : [];
   });
   const all = unionRects(boxes);
   if (!all) return null;

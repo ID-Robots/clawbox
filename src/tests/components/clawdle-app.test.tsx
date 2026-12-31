@@ -12,6 +12,7 @@ import { renderHook } from "@testing-library/react";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import { stubLocation } from "@/tests/helpers/session-switch";
 import ClawdleApp from "@/components/ClawdleApp";
+import PopoutWindow from "@/components/PopoutWindow";
 import { useModalDialog } from "@/hooks/useModalDialog";
 import { ASSET_RETRY_MS, loadCanvasImages, useCanvasImages } from "@/components/clawdle/assets";
 import { DRAW_IN_MS, MAX_LAG_MS, drawnSoFar, useDrawIn } from "@/components/clawdle/draw-in";
@@ -404,6 +405,52 @@ describe("present mode", () => {
     // By role: nothing round the dialog is inert any more.
     expect(screen.getByRole("button", { name: "Not now" })).toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Upgrade" })).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it("ends for a pop-out window that opens over the desktop", async () => {
+    await openWindow(drawn);
+    fireEvent.click(screen.getByTestId("clawdle-present"));
+    expect(stage()).toBeInTheDocument();
+    render(<PopoutWindow title="Planner" appId="planner" onClose={() => {}}>plan</PopoutWindow>);
+    await waitFor(() => expect(stage()).toBeNull());
+  });
+
+  it("leaves the covered editor unpainted, and paints it again on the way out", async () => {
+    const painted: HTMLCanvasElement[] = [];
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) { painted.push(this); return fakeContext() as never; });
+    const { canvas } = await openWindow(drawn);
+    await waitFor(() => expect(painted).toContain(canvas));
+    fireEvent.click(screen.getByTestId("clawdle-present"));
+    painted.length = 0;
+    act(() => last().emit("op", frame(2, { op: "add", object: box("b2") })));
+    await act(async () => { await new Promise((done) => setTimeout(done, 60)); });
+    expect(painted).toContain(screen.getByTestId("clawdle-present-canvas"));
+    expect(painted).not.toContain(canvas);
+    fireEvent.click(screen.getByTestId("clawdle-present-leave"));
+    await waitFor(() => expect(painted).toContain(canvas));
+  });
+
+  it("does not end another window's full screen with an answer that comes late", async () => {
+    let full: Element | null = null;
+    const answers: Array<() => void> = [];
+    const change = () => document.dispatchEvent(new Event("fullscreenchange"));
+    const exit = vi.fn(async () => { full = null; change(); });
+    Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => full });
+    Object.assign(document.documentElement, { requestFullscreen: () => new Promise<void>((done) => { answers.push(() => { full = document.documentElement; change(); done(); }); }) });
+    Object.assign(document, { exitFullscreen: exit });
+    try {
+      const first = await openWindow(drawn);
+      fireEvent.click(screen.getByTestId("clawdle-present"));
+      first.unmount();
+      await openWindow(drawn);
+      fireEvent.click(screen.getByTestId("clawdle-present"));
+      await act(async () => { answers[1](); });
+      await act(async () => { answers[0](); });
+      expect(exit).not.toHaveBeenCalled();
+      expect(stage()).toBeInTheDocument();
+    } finally {
+      for (const [on, key] of [[document, "fullscreenElement"], [document, "exitFullscreen"], [document.documentElement, "requestFullscreen"]] as const) Reflect.deleteProperty(on, key);
+    }
   });
 
   it("asks for the whole screen on the owner's click alone, gives it back, and ends with it", async () => {

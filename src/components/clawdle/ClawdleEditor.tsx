@@ -248,9 +248,11 @@ export default function ClawdleEditor({ canvasId, trailing, onMissing, presentin
   // What is painted: the canvas as the hook holds it (the agent's newest
   // objects drawing in), with the gesture in flight laid over it.
   const { frame, tick } = drawIn;
+  // Under present mode, which paints the same page itself.
+  const covered = !!presenting;
   useEffect(() => {
     const el = canvasRef.current;
-    if (!el || !doc) return;
+    if (!el || !doc || covered) return;
     const handle = requestAnimationFrame(() => {
       const shown = frame(doc.objects, performance.now());
       let list = shown.objects;
@@ -264,7 +266,7 @@ export default function ClawdleEditor({ canvasId, trailing, onMissing, presentin
       if (target && ctx) drawFrame(ctx, target.type === "image" ? normalizeRect(target.rect) : annotationBounds(target, measure), zoom);
     });
     return () => cancelAnimationFrame(handle);
-  }, [doc, frame, tick, imageFor, moving, textEdit, erasing, draft, selectedId, zoom, measure]);
+  }, [doc, frame, tick, imageFor, moving, textEdit, erasing, draft, selectedId, zoom, measure, covered]);
 
   const editing = textEdit !== null;
   useEffect(() => {

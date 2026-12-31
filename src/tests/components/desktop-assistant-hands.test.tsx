@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import ChromeDesktop from "@/app/page";
+import { blankDoc } from "@/lib/clawdle/model";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { ARRANGE_ACTIONS, type DesktopAction, type DesktopCommand, type DesktopLook } from "@/lib/desktop-command";
 import { runDesktopCommand, type DeskControls } from "@/lib/desktop-hands";
@@ -225,14 +226,26 @@ describe("Prime Radiant, from the assistant", () => {
 describe("Clawdle's present mode, from the assistant", () => {
   it("covers the desktop, points, ends for another window, and is never saved with the desktop", async () => {
     // jsdom draws nothing: a context whose every call does nothing.
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ measureText: () => ({ width: 0 }) } as never);
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(new Proxy({}, { get: () => () => ({ width: 0 }), set: () => true }) as never);
+    // The canvas's own stream, with an empty page on it.
+    vi.stubGlobal("EventSource", class {
+      constructor(readonly url: string) {}
+      addEventListener(type: string, fn: (e: MessageEvent) => void) {
+        if (type === "doc" && this.url.includes("/clawdle/")) setTimeout(() => fn(new MessageEvent("doc", { data: JSON.stringify({ doc: blankDoc("c1"), canUndo: false, canRedo: false }) })), 0);
+      }
+      close() {}
+    });
     await desktop();
     const open = (inside: Record<string, string>) => did({ action: "open", target: "clawdle", inside: { canvasId: "c1", ...inside } });
     const stage = () => screen.queryByTestId("clawdle-presenting");
     expect(await open({ mode: "present" })).toBe("Clawdle is open and in front.");
     await waitFor(() => expect(stage()).toBeInTheDocument());
-    await open({ mode: "present", point: "10 20 30 40", way: "frame" });
+    await open({ mode: "present", point: "160 100 160 100", way: "frame" });
     expect(stage()).toBeInTheDocument();
+    // The part asked for, with its air, of a page of 1600 x 1000.
+    await waitFor(() => expect(screen.getByTestId("clawdle-point")).toHaveAttribute("data-way", "frame"));
+    const part = box(screen.getByTestId("clawdle-point"));
+    for (const [side, percent] of [["x", 9], ["y", 8.4], ["width", 12], ["height", 13.2]] as const) expect(part[side]).toBeCloseTo(percent, 3);
     await open({ mode: "window" });
     await waitFor(() => expect(stage()).toBeNull());
     expect((await look()).windows.filter((one) => one.app === "clawdle")).toHaveLength(1);

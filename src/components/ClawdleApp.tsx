@@ -5,6 +5,7 @@ import ClawdleCanvasView from "@/components/clawdle/ClawdleCanvasView";
 import ClawdleEditor from "@/components/clawdle/ClawdleEditor";
 import { ToolButton } from "@/components/clawdle/toolbar";
 import { Select } from "@/components/kit";
+import { onPopoutPress } from "@/components/PopoutWindow";
 import { isMonitorSessionWindow } from "@/lib/desktop-screens";
 import { useT } from "@/lib/i18n";
 import { CLAWDLE_APP_ID, safeCanvasId, type PointWay } from "@/lib/clawdle/model";
@@ -183,6 +184,9 @@ function presentAsked(meta: Record<string, string> | undefined): Shown | null {
   return { point: meta.point ?? null, way: meta.present === "frame" ? "frame" : "dim" };
 }
 
+/** The window that asked for the document's one full screen last: only its own late answer may end it. */
+let fullScreenAskedBy: object | null = null;
+
 /** Present mode: whether it is on and what it points at, and the browser's full screen where the owner's click may ask for it. */
 function usePresent(meta: Record<string, string> | undefined) {
   const [shown, setShown] = useState(() => presentAsked(meta));
@@ -211,14 +215,18 @@ function usePresent(meta: Record<string, string> | undefined) {
     };
   }, [on, leave]);
 
+  // A pop-out (the Create planner) opens in front of the windows, and present mode would hide it.
+  useEffect(() => (on ? onPopoutPress(leave) : undefined), [on, leave]);
+
   const byHand = () => {
     setShown(NOTHING_POINTED);
     // A window laid over a row of monitors fills them already; full screen would fold it onto one.
     if (document.fullscreenElement || isMonitorSessionWindow()) return;
     fullScreen.current = true;
+    fullScreenAskedBy = fullScreen;
     document.documentElement.requestFullscreen?.().then(
       // Left before the browser got there.
-      () => { if (!fullScreen.current) void document.exitFullscreen().catch(() => {}); },
+      () => { if (!fullScreen.current && fullScreenAskedBy === fullScreen) void document.exitFullscreen().catch(() => {}); },
       // Refused: the desktop is filled all the same. The flag stays: a later click may have asked again.
       () => {},
     );

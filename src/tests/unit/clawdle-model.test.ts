@@ -376,6 +376,10 @@ describe("what present mode points at", () => {
     expect(pointedPart(page, "o1,gone")).toEqual(pointedPart(page, "o1"));
     expect(pointedPart(page, "gone")).toBeNull();
     expect(pointedPart(page, "3000 3000 10 10")).toBeNull();
+    // Just past the edge, and two past opposite edges: the air and the union reach the page, the parts do not.
+    expect(pointedPart(page, "1601 100 10 10")).toBeNull();
+    expect(pointedPart(page, "-100 100 50 50,1700 100 50 50")).toBeNull();
+    expect(pointedPart(page, "o1,1700 900 50 50")).toEqual(pointedPart(page, "o1"));
   });
 
   it("reads an area as four numbers with a size, and nothing else", () => {
