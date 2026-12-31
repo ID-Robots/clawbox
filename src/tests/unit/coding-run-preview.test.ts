@@ -21,6 +21,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { RUNNER_STEP } from "@/lib/coding-agent-progress";
+import { VALUE_PATTERNS } from "../../../mcp/lib/redact-credentials";
 
 // Starts a real process (bash / python3 / node / git): vitest's 5 s test and
 // 10 s hook defaults are not enough on a loaded CI runner. See
@@ -596,6 +597,22 @@ describe("coding-run-preview, in Claude Code's form", () => {
     }
   });
 
+  it("masks every token shape mcp/lib/redact-credentials.ts knows", async () => {
+    const long = "a1B2".repeat(9);
+    const samples = [
+      `sk-ant-${long}`, `sk-proj-${long}`, `eyJ${long}.${long}.${long}`, `ghp_${long}`, `github_pat_${long}`,
+      `xoxb-${long}`, `ya29.${long}`, `1//0${long}`, `hf_${long}`, `claw_${long}`, `123456789:AA${long}`,
+    ];
+    // A shape added there needs its sample here, and its rule in the script.
+    for (const shape of VALUE_PATTERNS) expect(samples.filter((s) => s.search(shape) === 0), String(shape)).not.toEqual([]);
+    const at = session("shapes", samples.map((s, i) => ["Bash", { command: `cat ${i}` }, `line ${i} ${s} end`]));
+    const { out } = await read(at);
+    for (const [i, s] of samples.entries()) {
+      expect(out).toContain(`line ${i} [REDACTED] end`);
+      expect(out).not.toContain(s);
+    }
+  });
+
   it("masks a stored value the store counts as long enough, an emoji as two", async () => {
     const value = "abc123\u{1F511}"; // eight as the store counts, seven characters
     const elsewhere = workdir();
@@ -1017,7 +1034,7 @@ describe("coding-run-preview, in Claude Code's form", () => {
       expect(out).toContain("● words after");
     }, 15_000);
 
-    it.skipIf(process.getuid?.() === 0)("goes on when the folder of the older files cannot be listed", async () => {
+    it.skipIf(process.getuid?.() === 0)("goes on with the text held back when the folder of the older files cannot be listed", async () => {
       const older = path.join(own, "data", "coding-agent-history");
       fs.mkdirSync(older, { recursive: true });
       fs.writeFileSync(path.join(own, "data", "coding-agent-runs.json"), JSON.stringify([{ id: "run-first1", sessionId: "replaced", status: "running", secretNames: [] }]));
@@ -1026,10 +1043,35 @@ describe("coding-run-preview, in Claude Code's form", () => {
         const { out } = await watch([at], { CLAWBOX_ROOT: own }, CEILING_MS, { until: beat });
         expect(out).toContain("Still working");
         expect(out).not.toContain("The view stopped");
+        expect(out).toContain("not shown");
+        expect(out).not.toContain("deploy words");
       } finally {
         fs.chmodSync(older, 0o755);
       }
     });
+
+    it("holds new text back while the runs file, read before, cannot be read", async () => {
+      const runs = path.join(own, "data", "coding-agent-runs.json");
+      const first = path.join(root, "projects", "first.jsonl");
+      const say = (id: string, text: string) => JSON.stringify({ type: "assistant", message: { id, content: [{ type: "text", text }] } }) + "\n";
+      fs.mkdirSync(path.dirname(runs), { recursive: true });
+      const whole = JSON.stringify([{ id: "run-first1", sessionId: "first", status: "running", secretNames: [] }]);
+      fs.writeFileSync(runs, whole);
+      fs.writeFileSync(first, say("m1", "words before"));
+      let cut = false;
+      const { out } = await watch([first], { CLAWBOX_ROOT: own }, CEILING_MS, {
+        until: (o) => o.includes("not shown") || o.includes("deploy words"),
+        onOutput: (o) => {
+          if (cut || !o.includes("words before")) return;
+          cut = true;
+          fs.writeFileSync(runs, whole.slice(0, -9));
+          fs.appendFileSync(first, say("m2", `say ${OLD}`));
+        },
+      });
+      expect(out).toContain("● words before");
+      expect(out).toContain("not shown");
+      expect(out).not.toContain("deploy words");
+    }, 15_000);
 
     it.each([true, false])("a list of names that was cut short counts as whole only when the record has it (it has: %s)", async (has) => {
       const names = Array.from({ length: 9 }, (_, i) => `SOME_LONG_NAME_${i}`);
