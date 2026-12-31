@@ -51,10 +51,14 @@ type Hook = (event: object, ctx: object) => Promise<{ params: { conversation: st
 const openclaw = () => {
   const hooks: Record<string, Hook> = {};
   openclawPlugin.register({ config: {}, on: (name: string, hook: Hook) => { hooks[name] = hook; } });
-  return async (runId: string) => {
+  return async (runId: string, behind = false) => {
+    // Not right behind the run before it, as one that waited for that begins.
+    if (!behind) await pass(10_000);
     const ctx = { runId, sessionKey: MAIN, channelId: MAIN, requester: { channel: "webchat", senderIsOwner: true } };
     await hooks.before_prompt_build({ prompt: "What is this?" }, ctx);
-    return (await hooks.before_tool_call({ toolName: "clawbox__call_screen", params: { action: "look" } }, ctx))!.params.conversation;
+    const called = (await hooks.before_tool_call({ toolName: "clawbox__call_screen", params: { action: "look" } }, ctx))!.params.conversation;
+    await hooks.agent_end({}, ctx);
+    return called;
   };
 };
 /** Hermes says in a turn that a look begins, under the mark its plugin put on it (`hermes-dashboard-turn.ts`). */
@@ -257,6 +261,20 @@ describe("a look belongs to the call it was asked in", () => {
     // And what is asked in the second one is answered.
     expect((await look(await ask("call-second"))).answer).toEqual({ seen: expect.any(String) });
     expect([first.asked, second.asked]).toEqual([["look"], ["look"]]);
+  });
+
+  it("a live call on OpenClaw: what was asked in an earlier call and waited behind another run until the next one was open sees nothing of that", async () => {
+    const ask = openclaw();
+    page({ picture: PICTURE }, { callId: "call-first" });
+    await pass();
+    await ask("talk-realtime-consult-at-work");
+    await word({}, "call-first");
+    await pass(1_000);
+    const second = page({ picture: PICTURE }, { callId: "call-second" });
+    await pass(1_000);
+    expect((await look(await ask("talk-realtime-consult-waited", true))).answer).toEqual({ refused: "other_chat" });
+    expect(second.asked, "its page is not even asked").toEqual([]);
+    expect((await look(await ask("talk-realtime-consult-later"))).answer).toEqual({ seen: expect.any(String) });
   });
 
   it("a page that was away for a moment comes back to the same call, and what was asked in it is answered", async () => {

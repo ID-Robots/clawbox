@@ -68,12 +68,29 @@ function requesterOf(ctx) {
   return requester;
 }
 
-/** When each run of a live call (`talk-…`) was first heard of, by run id. Bounded: the oldest go first. */
+/**
+ * When each run of a live call (`talk-…`) began, by run id. One that began right behind another may have waited for it since an
+ * earlier call, and nothing says so: it counts from when that other one did. Bounded: the oldest go first.
+ */
 const talkBegan = new Map();
-function noteTalk(runId) {
-  if (!String(runId).startsWith("talk-") || talkBegan.has(runId)) return;
-  talkBegan.set(runId, Date.now());
-  if (talkBegan.size > 200) talkBegan.delete(talkBegan.keys().next().value);
+/** The last run of each conversation, and of all live calls (`talk-`): the two queues a live call's run waits in. */
+const lastRuns = new Map();
+/** Longer than a run that waited takes to begin once the one before it is over. */
+const WAITED_MS = 10_000;
+function noteBegan(runId, sessionKey) {
+  if (!runId || talkBegan.has(runId)) return;
+  const live = String(runId).startsWith("talk-");
+  const queues = [sessionKey, live && "talk-"].filter(Boolean);
+  const now = Date.now();
+  const before = queues.map((queue) => lastRuns.get(queue)).filter((run) => run && (run.ended === undefined || now - run.ended < WAITED_MS));
+  // `before` has the run itself when a fallback begins it anew.
+  const run = { runId, began: Math.min(now, ...before.map((one) => one.began)), ended: undefined };
+  for (const queue of queues) { lastRuns.delete(queue); lastRuns.set(queue, run); }
+  if (live) talkBegan.set(runId, run.began);
+  for (const kept of [talkBegan, lastRuns]) if (kept.size > 200) kept.delete(kept.keys().next().value);
+}
+function noteEnded(runId) {
+  for (const run of lastRuns.values()) if (run.runId === runId) run.ended = Date.now();
 }
 
 /** A conversation's name with the box's own mark on it, as `call/end` checks it; empty, and so unnamed, without the bearer. */
@@ -187,7 +204,7 @@ const clawboxLocalLeanPlugin = {
     // OpenClaw's full one), never the turn.
     api.on("before_prompt_build", async (event, ctx) => {
       try {
-        noteTalk(ctx?.runId);
+        noteBegan(ctx?.runId, ctx?.sessionKey);
         const cfg = currentConfig(api);
         noteAttempt(ctx?.runId ?? ctx?.sessionKey, turnProvider(ctx, cfg), ctx?.modelId, attemptThinking(api, ctx, cfg));
         const coding = isLeanTurn(ctx, cfg) ? await codingToolsOffered() : false;
@@ -205,6 +222,11 @@ const clawboxLocalLeanPlugin = {
       });
     } catch {
       // A core without the hook: such a message then shows the conversation's level.
+    }
+    try {
+      api.on("agent_end", (event, ctx) => noteEnded(ctx?.runId ?? event?.runId));
+    } catch {
+      // A core without the hook: a live call's run then counts from the first one in its queue, and may see nothing.
     }
     // The note of which model calls the Coding Agent's run tool (TASK-3660 P2) or tells a run something, bound to the call: the
     // hook's `params` rewrite (docs/plugins/hooks/tool-policy.md) sets the note's id in the call's

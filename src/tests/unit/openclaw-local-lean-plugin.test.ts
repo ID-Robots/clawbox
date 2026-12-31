@@ -220,7 +220,7 @@ describe("the plugin as the gateway loads it", () => {
   it("registers one before_prompt_build hook that answers for local turns only", async () => {
     const handlers = registered();
     // And two that note which model calls the Coding Agent's run tool (TASK-3660 P2).
-    expect(Object.keys(handlers)).toEqual(["before_prompt_build", "message_received", "before_tool_call"]);
+    expect(Object.keys(handlers)).toEqual(["before_prompt_build", "message_received", "agent_end", "before_tool_call"]);
     const local = await handlers.before_prompt_build({ prompt: "hi" }, { modelProviderId: "llamacpp" }) as { systemPrompt?: string };
     expect(local?.systemPrompt).toBeTruthy();
     await expect(Promise.resolve(handlers.before_prompt_build({ prompt: "hi" }, { modelProviderId: "deepseek" }))).resolves.toBeUndefined();
@@ -400,6 +400,26 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
     clock.mockReturnValue(9_000);
     await handlers.before_prompt_build({ prompt: "hi" }, { runId: "talk-realtime-consult-9" });
     expect(await looks("talk-realtime-consult-9")).toEqual({ params: { conversation: mark(`run=talk-realtime-consult-9@5000 ${asker.sessionKey}`) } });
+    // One that began right behind another may have been asked in an earlier call, and waited: it counts from when that one began.
+    const begins = async (at: number, runId: string, sessionKey: string) => {
+      clock.mockReturnValue(at);
+      await handlers.before_prompt_build({ prompt: "hi" }, { runId, sessionKey });
+      return /@(\d+) /.exec(((await looks(runId)) as { params: { conversation: string } }).params.conversation)?.[1];
+    };
+    const ends = (at: number, runId: string) => { clock.mockReturnValue(at); return handlers.agent_end({ messages: [], success: true }, { runId }); };
+    await ends(20_000, "talk-realtime-consult-9");
+    expect(await begins(40_000, "talk-1", "agent:main:main"), "nothing was before it").toBe("40000");
+    expect(await begins(50_000, "talk-2", "agent:main:main"), "the one before is not over").toBe("40000");
+    await ends(60_000, "talk-2");
+    expect(await begins(63_000, "talk-3", "agent:main:main"), "through a whole queue").toBe("40000");
+    await ends(70_000, "talk-3");
+    expect(await begins(73_000, "talk-4", "agent:main:clawbox-u-ann"), "all live calls wait in one queue").toBe("40000");
+    await ends(80_000, "talk-4");
+    expect(await begins(90_000, "talk-5", "agent:main:main"), "long enough after").toBe("90000");
+    await ends(91_000, "talk-5");
+    await begins(200_000, "call-1-9", "agent:main:main");
+    await ends(230_000, "call-1-9");
+    expect(await begins(231_000, "talk-6", "agent:main:main"), "behind a typed or spoken turn of the conversation").toBe("200000");
     clock.mockRestore();
     expect(await looks("talk-never-heard-of")).toEqual({ params: { conversation: mark(`run=talk-never-heard-of ${asker.sessionKey}`) } });
     for (const requester of [{ channel: "telegram", senderId: "6", senderIsOwner: true }, { channel: "webchat", senderId: "x" }]) {
