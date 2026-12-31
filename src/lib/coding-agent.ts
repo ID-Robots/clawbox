@@ -4478,10 +4478,11 @@ export function allowRuleContext(): AllowRuleContext {
  * `softProjectDir` anchors a soft path at the home, so a validator given NO
  * context treats nothing as soft and drops every harness-project rule on the
  * floor. That is the safe default for an unknown box and the wrong answer for
- * this one, which knows its own home: the three readers that cannot afford
- * `allowRuleContext()`'s two readdirs — the status (read on a polled route), a
- * run record read back off disk, and `buildRunArgs`, where asking for the deny
- * rules would be circular — pass this instead. `denyRules` is empty on
+ * this one, which knows its own home: the readers that cannot afford
+ * `allowRuleContext()`'s two readdirs — the status (read on a polled route), the
+ * owner's list (`getAllowRules`' default), a run record read back off disk, and
+ * `buildRunArgs`, where asking for the deny rules would be circular — pass this
+ * instead. `denyRules` is empty on
  * purpose: the deny half is either applied elsewhere (the status only
  * displays) or computed from the very list being validated (`buildRunArgs`).
  */
@@ -4493,13 +4494,14 @@ export function allowRuleHomeContext(): AllowRuleContext {
  * The owner's saved permission rules, re-validated on the way out.
  *
  * `context` is what makes that re-validation complete: without it a stored rule
- * clears the textual floor alone, with it the rule is judged against what this
+ * clears the textual floor and the home alone (`allowRuleHomeContext`, which
+ * the harness-project rules need), with it the rule is judged against what this
  * box denies RIGHT NOW. Optional because it costs two directory walks
  * (`allowRuleContext`) and the status route is polled every few seconds, where
  * a rule that has gone inert is only ever displayed. Every path that puts rules
  * on a run's command line passes one.
  */
-export async function getAllowRules(context?: AllowRuleContext): Promise<string[]> {
+export async function getAllowRules(context: AllowRuleContext = allowRuleHomeContext()): Promise<string[]> {
   return normalizeAllowRules(await configGet(CODING_AGENT_ALLOW_RULES_CONFIG_KEY), context);
 }
 
@@ -4517,16 +4519,16 @@ export async function getAllowRules(context?: AllowRuleContext): Promise<string[
  * @throws AllowRuleError carrying the rule-level code on anything refused
  */
 export async function addAllowRule(raw: unknown): Promise<string[]> {
-  // One context for both halves: the list on disk is re-judged against the same
-  // box the new rule is judged against, so a rule cannot be refused as a
-  // duplicate of one that would itself no longer be accepted.
-  const context = allowRuleContext();
-  const rules = await getAllowRules(context);
-  const verdict = validateAllowRule(raw, rules, context);
+  // The duplicate and the cap are judged against the list the owner sees, the
+  // rule itself against everything this box denies. Appended to the list as it
+  // is STORED, for `removeAllowRule`'s reason: an entry this box would not
+  // accept today is not lost by adding another one.
+  const saved = await configGet(CODING_AGENT_ALLOW_RULES_CONFIG_KEY);
+  const rules = normalizeAllowRules(saved, allowRuleHomeContext());
+  const verdict = validateAllowRule(raw, rules, allowRuleContext());
   if (!verdict.ok) throw new AllowRuleError(verdict.code, verdict.message);
-  const next = [...rules, verdict.rule];
-  await configSet(CODING_AGENT_ALLOW_RULES_CONFIG_KEY, next);
-  return next;
+  await configSet(CODING_AGENT_ALLOW_RULES_CONFIG_KEY, [...(Array.isArray(saved) ? saved : []), verdict.rule]);
+  return [...rules, verdict.rule];
 }
 
 /**
@@ -4537,20 +4539,27 @@ export async function addAllowRule(raw: unknown): Promise<string[]> {
  * the first one already took off is the owner asking for a state the box is
  * already in. Narrowing what a run may do is never the request this device
  * refuses on a technicality.
+ *
+ * The list is filtered as it is STORED, not as it is shown: an entry this box
+ * would not accept today is still the owner's, and is not theirs to lose by
+ * removing another one. An entry matches by its shown form too, because that is
+ * the text the owner pressed Remove on.
  */
 export async function removeAllowRule(raw: unknown): Promise<string[]> {
   if (typeof raw !== "string") {
     throw new AllowRuleError("malformed", "A permission rule must be text.");
   }
   const wanted = raw.trim();
-  const rules = await getAllowRules();
-  const next = rules.filter((rule) => rule !== wanted);
+  const saved = await configGet(CODING_AGENT_ALLOW_RULES_CONFIG_KEY);
+  const stored: unknown[] = Array.isArray(saved) ? saved : [];
+  const context = allowRuleHomeContext();
+  const next = stored.filter((entry) => entry !== wanted && normalizeAllowRules([entry], context)[0] !== wanted);
   // Nothing to write when nothing changed — the answer is still the list, so
   // the caller re-renders from the truth either way.
-  if (next.length !== rules.length) {
+  if (next.length !== stored.length) {
     await configSet(CODING_AGENT_ALLOW_RULES_CONFIG_KEY, next);
   }
-  return next;
+  return normalizeAllowRules(next, context);
 }
 
 /** Record that the owner finished (or re-entered) the setup wizard. */

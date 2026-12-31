@@ -157,6 +157,16 @@ describe("GET", () => {
     });
   });
 
+  it("lists the rules for the harness's project folders beside an ordinary one", async () => {
+    const { homedir } = await import("os");
+    const rules = [RULE, `Read(/${homedir()}/.claude/projects/app/**)`, `Read(/${homedir()}/.claude-ds/projects/app/**)`];
+    const store = await import("@/lib/config-store");
+    vi.mocked(store.get).mockImplementation(async (key) => (key === "coding_agent_allow_rules" ? rules : undefined));
+    getRules.mockImplementation((await vi.importActual<typeof import("@/lib/coding-agent")>("@/lib/coding-agent")).getAllowRules);
+    const res = await route.GET(request({ cookie: ownerCookie() }));
+    expect((await res.json()).allowRules).toEqual(rules);
+  });
+
   it("reports a store it could not read rather than an empty list", async () => {
     // An empty list would invite the owner to re-add a rule already in force.
     getRules.mockRejectedValue(new Error("config.json is unreadable"));
