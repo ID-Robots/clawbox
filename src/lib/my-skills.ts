@@ -1,0 +1,464 @@
+/**
+ * "My skills" in the Store app (TASK-4110): the skills made on this box, and
+ * the way of one of them into the ClawBox Store.
+ *
+ * WHICH ONES. OpenClaw: `<workspace>/skills` and what the owner's agent learned
+ * (`<agentDir>/workshop-skills`). Hermes: `~/.hermes/skills`. Never one that
+ * came with the assistant or with ClawBox, nor one installed from a store:
+ * each harness's own records say which those are ({@link openclawSkills},
+ * {@link hermesSkills}). A record that is there and cannot be read lists
+ * nothing rather than everything.
+ *
+ * WHAT GOES PUBLIC. A skill is read ONCE into memory ({@link readSkill}): the
+ * owner's screen, the check (skill-upload-check.ts) and the package are all
+ * made from those bytes, so the screen names every file that is sent and no
+ * other. `digest` stands for all of it. The upload reads the skill again and
+ * goes on only when the digest is still the one the owner saw, nothing in it is
+ * a password, key or token, and every file with something to look at has its
+ * yes; otherwise the answer carries the new screen.
+ *
+ * Links are never followed, neither a link to a file nor one to a folder, and
+ * no hidden file is sent.
+ *
+ * WHETHER THE STORE TAKES IT is the Store's to say: `takesSkills` in
+ * store-publish.ts. Until it does, the list and the check work and the upload
+ * is off.
+ *
+ * SERVER ONLY. The owner's alone: see the route, apps/my-skills.
+ */
+import crypto from "crypto";
+import fs from "fs";
+import os from "os";
+import path from "./runtime-path";
+import { CONFIG_ROOT, DATA_DIR, get, set } from "./config-store";
+import { MANIFEST_SLUG_RE, slugFromName } from "./clawbox-manifest";
+import { listUsers } from "./clawbox-users";
+import { boxSecrets } from "./diagnostics-bundle";
+import { getActiveHarness } from "./harness";
+import { parseSkillFrontmatter } from "./hermes-skill-frontmatter";
+import { HERMES_HOME, SKILLS_DIR, readBundledManifestNames, readHubLockState } from "./hermes-skills-server";
+import { personaOwnerName } from "./language-persona";
+import { OPENCLAW_HOME, openclawSkillRoot, readConfigStrict, resolveWorkspaceValue } from "./openclaw-config";
+import { resolveDefaultAgentId, rosterWorkspace } from "./openclaw-default-agent";
+import { ownerUsername } from "./owner-username";
+import { PREFERENCE_KEY_PREFIX } from "./preference-schema";
+import { checkSkillFile, checkSkillText, skillFileText, type KnownHere, type SkillFinding } from "./skill-upload-check";
+import { bumpVersion, isExcludedFromPackage, portalToken, publishFailure, sendPackage, storePublishStatus, type PublishCode, type PublishStatus } from "./store-publish";
+import { packTarGz } from "./tar-gz";
+
+/** As the Store takes them. */
+const NAME_MAX = 80;
+const DESCRIPTION_MAX = 2000;
+const SLUG_MIN = 3;
+/** One skill: documentation and a handful of scripts. The screen shows all of it. */
+export const SKILL_MAX_FILES = 256;
+export const SKILL_MAX_FILE_BYTES = 1024 * 1024;
+export const SKILL_MAX_BYTES = 4 * 1024 * 1024;
+const MAX_DEPTH = 6;
+/** Where what was uploaded is kept: skill id → {@link Receipt}. */
+const RECEIPTS_KEY = "skill_uploads";
+
+interface Receipt { slug: string; version: string; digest: string }
+
+/** One skill made here. `id` is what the browser names it by; it is only ever looked up in the list. */
+interface Found { id: string; dir: string }
+
+export interface MySkill {
+  id: string;
+  name: string;
+  description: string;
+  /** Null: not in the Store. Absent: the Store could not be asked. `newer`: what is here changed after the upload. */
+  store?: { slug: string; version: string; newer: boolean } | null;
+}
+
+/** Why uploading is off, for the page's one sentence. `skills_not_taken`: this Store has no place for a skill yet. */
+export type UploadOff = PublishCode | "skills_not_taken";
+
+export interface MySkills {
+  skills: MySkill[];
+  off: UploadOff | null;
+  /** For `coming_soon`. */
+  upgradeUrl?: string;
+}
+
+export interface SkillFile {
+  path: string;
+  size: number;
+  /** Null: not text. */
+  text: string | null;
+  findings: SkillFinding[];
+}
+
+/** Exactly what an upload would make public. */
+export interface SkillScreen {
+  id: string;
+  name: string;
+  description: string;
+  /** The address in the Store; null when the name gives none and the owner has to say one. */
+  slug: string | null;
+  version: string;
+  /** True for the first upload of it. */
+  isNew: boolean;
+  digest: string;
+  files: SkillFile[];
+  /** What is in the folder and is not sent. */
+  left: { path: string; why: "link" | "hidden" | "never" }[];
+  off: UploadOff | null;
+}
+
+export type SkillRefusal =
+  | { code: "not_found" | "too_large" | "unreadable" | "no_description" | "name_too_long" | "slug" | "slug_taken" }
+  /** A password, key or token is in it. */
+  | { code: "secret"; screen: SkillScreen }
+  /** It is not what the owner saw. */
+  | { code: "changed"; screen: SkillScreen }
+  /** These files need a yes. */
+  | { code: "confirm"; files: string[] }
+  | { code: UploadOff; message?: string };
+
+export class SkillError extends Error {
+  constructor(readonly refusal: SkillRefusal) {
+    super(refusal.code);
+    this.name = "SkillError";
+  }
+}
+
+// ── Which skills are the box's own ──────────────────────────────────────────
+
+/** Every folder with a SKILL.md under `root`, never through a link. A skill is a leaf. */
+async function skillFolders(root: string): Promise<string[]> {
+  const out: string[] = [];
+  async function walk(rel: string, depth: number): Promise<void> {
+    const entries = await fs.promises.readdir(path.join(root, rel), { withFileTypes: true }).catch(() => []);
+    if (rel && entries.some((entry) => entry.isFile() && entry.name === "SKILL.md")) {
+      out.push(rel);
+      return;
+    }
+    if (depth >= MAX_DEPTH) return;
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.isDirectory() && !entry.name.startsWith(".") && entry.name !== "node_modules") await walk(rel ? `${rel}/${entry.name}` : entry.name, depth + 1);
+    }
+  }
+  await walk("", 0);
+  return out;
+}
+
+const isThere = (file: string): Promise<boolean> => fs.promises.lstat(file).then(() => true, () => false);
+const readMaybe = (file: string): Promise<string | null> => fs.promises.readFile(file, "utf-8").catch(() => null);
+
+/** A JSON file's object; null when there is no file. Throws `unreadable` for one that is there and says nothing. */
+async function jsonRecord(file: string): Promise<Record<string, unknown> | null> {
+  let raw: string;
+  try {
+    raw = await fs.promises.readFile(file, "utf-8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return null;
+    throw new SkillError({ code: "unreadable" });
+  }
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+  } catch { /* below */ }
+  throw new SkillError({ code: "unreadable" });
+}
+const recordIn = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
+
+/** True when the skill is one ClawBox ships (config/default-skills, config/hermes-skills), word for word. */
+async function shippedByClawbox(dir: string): Promise<boolean> {
+  const name = path.basename(dir);
+  const own = await readMaybe(path.join(dir, "SKILL.md"));
+  for (const from of ["default-skills", "hermes-skills"]) {
+    const shipped = await readMaybe(path.join(CONFIG_ROOT, "config", from, name, "SKILL.md"));
+    if (shipped !== null && shipped === own) return true;
+  }
+  return false;
+}
+
+/**
+ * OpenClaw's. Installed ones carry `.clawhub/origin.json` and stand in the
+ * workspace's `.clawhub/lock.json`; the ones ClawBox seeded stand in
+ * data/default-skills.json (scripts/gateway-pre-start.sh), as `owner` when the
+ * folder was the owner's already. A skill installed straight from Git leaves no
+ * mark in OpenClaw, so it reads as one of the owner's.
+ */
+async function openclawSkills(): Promise<Found[]> {
+  const config = await readConfigStrict().catch(() => { throw new SkillError({ code: "unreadable" }); });
+  const agent = resolveDefaultAgentId(config);
+  const named = rosterWorkspace(config, agent);
+  const root = named ? path.join(resolveWorkspaceValue(named), "skills") : openclawSkillRoot();
+  if (!root) return [];
+  const [lock, seeded] = await Promise.all([
+    jsonRecord(path.join(path.dirname(root), ".clawhub", "lock.json")),
+    jsonRecord(path.join(DATA_DIR, "default-skills.json")),
+  ]);
+  const installed = new Set(Object.keys(recordIn(lock?.skills)).map((key) => key.split("/").pop()));
+  const shipped = new Set(Object.entries(recordIn(seeded?.skills)).filter(([, row]) => recordIn(row).owner !== true).map(([id]) => id));
+  const out: Found[] = [];
+  for (const rel of await skillFolders(root)) {
+    const dir = path.join(root, rel);
+    if (installed.has(path.basename(rel)) || shipped.has(rel)) continue;
+    if (await isThere(path.join(dir, ".clawhub")) || await isThere(path.join(dir, ".clawdhub")) || await shippedByClawbox(dir)) continue;
+    out.push({ id: `workspace/${rel}`, dir });
+  }
+  const entry = recordIn(recordIn(recordIn(config.agents).entries)[agent]);
+  const agentDir = typeof entry.agentDir === "string" && entry.agentDir.trim() ? resolveWorkspaceValue(entry.agentDir.trim()) : path.join(OPENCLAW_HOME, "agents", agent, "agent");
+  const learned = path.join(agentDir, "workshop-skills");
+  for (const rel of await skillFolders(learned)) out.push({ id: `learned/${rel}`, dir: path.join(learned, rel) });
+  return out;
+}
+
+/**
+ * Hermes'. Shipped ones stand in `.bundled_manifest` and in the agent's own
+ * `skills/`; installed ones in the hub's lock, in `.usage.json` as
+ * `created_by: "installed"`, or carry a catalogue provider's marker.
+ */
+async function hermesSkills(): Promise<Found[]> {
+  const [lock, bundled, usage] = await Promise.all([readHubLockState(), readBundledManifestNames(), jsonRecord(path.join(SKILLS_DIR, ".usage.json"))]);
+  if (!lock.ok) throw new SkillError({ code: "unreadable" });
+  const installed = new Set<string>();
+  for (const [key, row] of Object.entries(lock.installed)) {
+    installed.add(key);
+    if (row?.name) installed.add(row.name);
+    if (row?.install_path) installed.add(path.basename(row.install_path));
+  }
+  const out: Found[] = [];
+  for (const rel of await skillFolders(SKILLS_DIR)) {
+    const dir = path.join(SKILLS_DIR, rel);
+    const names = [path.basename(rel), parseSkillFrontmatter(await readMaybe(path.join(dir, "SKILL.md")) ?? "").name ?? ""];
+    if (names.some((name) => installed.has(name) || bundled.has(name) || recordIn(usage?.[name]).created_by === "installed")) continue;
+    if (await isThere(path.join(HERMES_HOME, "hermes-agent", "skills", rel, "SKILL.md")) || await isThere(path.join(dir, ".hermes-catalog.json")) || await shippedByClawbox(dir)) continue;
+    out.push({ id: `hermes/${rel}`, dir });
+  }
+  return out;
+}
+
+const foundSkills = async (): Promise<Found[]> => ((await getActiveHarness()) === "hermes" ? hermesSkills() : openclawSkills());
+
+// ── One skill, read once ────────────────────────────────────────────────────
+
+interface ReadSkill {
+  name: string;
+  description: string;
+  digest: string;
+  files: { path: string; bytes: Buffer; executable: boolean }[];
+  left: SkillScreen["left"];
+  /** When anything in it was last written. */
+  changedAt: number;
+}
+
+/**
+ * One file's bytes, or null for what is not a file inside the skill any more.
+ * Opened without following a link, and its folder must still be the real one:
+ * a link swapped in after the walk would be read from wherever it points.
+ */
+async function readInside(realRoot: string, rel: string): Promise<{ bytes: Buffer; executable: boolean; changedAt: number } | null> {
+  const abs = path.join(realRoot, ...rel.split("/"));
+  const folder = path.dirname(abs);
+  if ((await fs.promises.realpath(folder).catch(() => null)) !== folder) return null;
+  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+  const handle = await fs.promises.open(abs, O_RDONLY | O_NOFOLLOW | O_NONBLOCK).catch(() => null);
+  if (!handle) return null;
+  try {
+    const stat = await handle.stat();
+    const there = await fs.promises.lstat(abs).catch(() => null);
+    if (!stat.isFile() || !there || there.ino !== stat.ino || there.dev !== stat.dev) return null;
+    if (stat.size > SKILL_MAX_FILE_BYTES) throw new SkillError({ code: "too_large" });
+    const bytes = await handle.readFile();
+    if (bytes.length > SKILL_MAX_FILE_BYTES) throw new SkillError({ code: "too_large" });
+    return { bytes, executable: (stat.mode & 0o111) !== 0, changedAt: stat.mtimeMs };
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+}
+
+async function readSkill(dir: string): Promise<ReadSkill> {
+  const realRoot = await fs.promises.realpath(dir).catch(() => null);
+  if (!realRoot) throw new SkillError({ code: "not_found" });
+  const files: ReadSkill["files"] = [];
+  const left: ReadSkill["left"] = [];
+  let total = 0;
+  let changedAt = 0;
+  async function walk(relDir: string, depth: number): Promise<void> {
+    const entries = await fs.promises.readdir(path.join(realRoot!, relDir), { withFileTypes: true }).catch(() => { throw new SkillError({ code: "unreadable" }); });
+    for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
+      if (files.length + left.length >= SKILL_MAX_FILES * 4) throw new SkillError({ code: "too_large" });
+      if (entry.isSymbolicLink()) left.push({ path: rel, why: "link" });
+      else if (entry.name.startsWith(".")) left.push({ path: rel, why: "hidden" });
+      else if (isExcludedFromPackage(rel)) left.push({ path: rel, why: "never" });
+      else if (entry.isDirectory()) {
+        if (depth >= MAX_DEPTH * 2) throw new SkillError({ code: "too_large" });
+        await walk(rel, depth + 1);
+      } else if (entry.isFile()) {
+        const read = await readInside(realRoot!, rel);
+        if (!read) throw new SkillError({ code: "unreadable" });
+        total += read.bytes.length;
+        if (total > SKILL_MAX_BYTES || files.length >= SKILL_MAX_FILES) throw new SkillError({ code: "too_large" });
+        files.push({ path: rel, bytes: read.bytes, executable: read.executable });
+        changedAt = Math.max(changedAt, read.changedAt);
+      } else left.push({ path: rel, why: "never" });
+    }
+  }
+  await walk("", 0);
+  const doc = files.find((file) => file.path === "SKILL.md");
+  if (!doc) throw new SkillError({ code: "not_found" });
+  const { name, description } = labels(doc.bytes.toString("utf-8"), dir);
+  const hash = crypto.createHash("sha256").update(JSON.stringify([name, description]));
+  for (const file of files) hash.update(JSON.stringify([file.path, file.executable, crypto.createHash("sha256").update(file.bytes).digest("hex")]));
+  return { name, description, digest: hash.digest("hex"), files, left, changedAt };
+}
+
+/** What the Store calls it: its own name and description, on one line each. */
+function labels(markdown: string, dir: string): { name: string; description: string } {
+  const front = parseSkillFrontmatter(markdown);
+  const oneLine = (value: string | undefined) => (value ?? "").replace(/[\s\u0000-\u001f\u007f]+/g, " ").trim();
+  return { name: oneLine(front.name) || path.basename(dir), description: oneLine(front.description) };
+}
+
+/** What this box knows and a skill should not tell: its people, its names, its own secrets. */
+async function knownHere(): Promise<KnownHere> {
+  const [owner, users, secrets] = await Promise.all([
+    get(`${PREFERENCE_KEY_PREFIX}ui_user_name`).then(personaOwnerName, () => null),
+    listUsers().catch(() => []),
+    boxSecrets(),
+  ]);
+  const people = [owner, ...(owner?.split(" ") ?? []), ownerUsername(), ...users.map((user) => user.username)];
+  const host = os.hostname();
+  return {
+    // The account every box ships with names nobody.
+    names: people.filter((name): name is string => !!name && !/^(?:clawbox|root|admin|user|ubuntu|owner)$/i.test(name)),
+    hosts: [host, host.split(".")[0]].filter((name) => name.length >= 4 && !/^(?:clawbox|ubuntu|debian|jetson|localhost|desktop|server)$/i.test(name)),
+    secrets,
+  };
+}
+
+// ── In the Store or not ─────────────────────────────────────────────────────
+
+/** Why an upload cannot go now, or null when it can. */
+function offBecause(status: PublishStatus): UploadOff | null {
+  if (!status.linked || status.canPublish === null) return status.code ?? "unreachable";
+  if (!status.takesSkills) return "skills_not_taken";
+  return status.canPublish ? null : "coming_soon";
+}
+
+async function receipts(): Promise<Record<string, Receipt>> {
+  return recordIn(await get(RECEIPTS_KEY)) as Record<string, Receipt>;
+}
+
+interface InStore { slug: string | null; app: Record<string, unknown> | null; taken: boolean }
+
+/**
+ * The skill's address and what the Store has there. An address another skill
+ * of this box uploaded to, or an app of the owner's that is no skill, is taken:
+ * publishing there would replace it.
+ */
+function inStore(skill: { id: string; name: string }, all: readonly { id: string }[], kept: Record<string, Receipt>, status: PublishStatus, asked?: string): InStore {
+  const slug = asked ?? kept[skill.id]?.slug ?? slugFromName(skill.name) ?? slugFromName(skill.id.split("/").pop() ?? "");
+  if (!slug) return { slug: null, app: null, taken: false };
+  const others = all.some((other) => other.id !== skill.id && kept[other.id]?.slug === slug);
+  const app = status.apps.find((one) => one.slug === slug) ?? null;
+  return others || (app && app.kind !== "skill") ? { slug, app: null, taken: true } : { slug, app, taken: false };
+}
+
+const versionOf = (app: Record<string, unknown> | null): string | null => (typeof app?.version === "string" ? app.version : null);
+
+/** The skills made on this box, and which of them are in the Store. */
+export async function listMySkills(): Promise<MySkills> {
+  const [found, status, kept] = await Promise.all([foundSkills(), storePublishStatus(), receipts()]);
+  const asked = status.linked && status.canPublish !== null;
+  const named = await Promise.all(found.map(async (one) => ({ ...one, ...labels(await readMaybe(path.join(one.dir, "SKILL.md")) ?? "", one.dir) })));
+  const skills = await Promise.all(named.map(async ({ id, dir, name, description }): Promise<MySkill> => {
+    if (!asked) return { id, name, description };
+    const { slug, app } = inStore({ id, name }, found, kept, status);
+    const version = versionOf(app);
+    if (!slug || !version) return { id, name, description, store: null };
+    return { id, name, description, store: { slug, version, newer: await isNewer(dir, app!, kept[id]) } };
+  }));
+  return { skills: skills.sort((a, b) => a.name.localeCompare(b.name)), off: offBecause(status), upgradeUrl: status.upgradeUrl };
+}
+
+/** Whether what is here changed after what the Store has. Uploaded from here: by its content. From elsewhere: by the clock. */
+async function isNewer(dir: string, app: Record<string, unknown>, receipt: Receipt | undefined): Promise<boolean> {
+  const skill = await readSkill(dir).catch(() => null);
+  if (!skill) return false;
+  if (receipt && receipt.version === app.version) return receipt.digest !== skill.digest;
+  const at = Date.parse(String(app.updatedAt ?? ""));
+  return Number.isFinite(at) && skill.changedAt > at;
+}
+
+// ── The screen and the upload ───────────────────────────────────────────────
+
+async function screenOf(id: string, found: readonly Found[], asked?: string): Promise<{ screen: SkillScreen; skill: ReadSkill; at: InStore; status: PublishStatus }> {
+  const one = found.find((candidate) => candidate.id === id);
+  if (!one) throw new SkillError({ code: "not_found" });
+  const [skill, known, status, kept] = await Promise.all([readSkill(one.dir), knownHere(), storePublishStatus(), receipts()]);
+  const files: SkillFile[] = [];
+  for (const { path: rel, bytes } of skill.files) {
+    const text = skillFileText(bytes);
+    const findings = checkSkillFile({ path: rel, bytes, text }, known);
+    if (rel === "SKILL.md") {
+      // The name and the description go public by themselves too, read out of their YAML.
+      for (const extra of checkSkillText(`${skill.name}\n${skill.description}`, known)) {
+        if (!findings.some((other) => other.kind === extra.kind && (extra.text === null || other.text === extra.text))) findings.push({ ...extra, line: null });
+      }
+    }
+    files.push({ path: rel, size: bytes.length, text, findings });
+    // The check is work for the processor; other requests get their turn between two files.
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  const at = inStore({ id, name: skill.name }, found, kept, status, asked);
+  const version = versionOf(at.app);
+  return {
+    skill, at, status,
+    screen: {
+      id, name: skill.name, description: skill.description, slug: at.slug, version: version ? bumpVersion(version) : "1.0.0", isNew: version === null,
+      digest: skill.digest, files, left: skill.left, off: offBecause(status),
+    },
+  };
+}
+
+/** What would go public, with everything the check found. */
+export async function previewSkill(id: string): Promise<SkillScreen> {
+  return (await screenOf(id, await foundSkills())).screen;
+}
+
+export interface SkillUpload {
+  id: string;
+  /** What the owner's screen said. */
+  digest: string;
+  version: string;
+  slug: string;
+  /** The files the owner said yes to. */
+  confirmed: readonly string[];
+}
+
+const stopsUpload = (one: SkillFinding) => one.kind === "secret";
+
+/** Upload one skill, as the owner saw it. Throws {@link SkillError} with the reason for anything else. */
+export async function uploadSkill(asked: SkillUpload): Promise<{ created: boolean; version: string; storeUrl: string }> {
+  const { screen, skill, at, status } = await screenOf(asked.id, await foundSkills(), asked.slug);
+  if (screen.files.some((file) => file.findings.some(stopsUpload))) throw new SkillError({ code: "secret", screen });
+  if (screen.digest !== asked.digest) throw new SkillError({ code: "changed", screen });
+  const yes = new Set(asked.confirmed);
+  const waiting = screen.files.filter((file) => file.findings.length > 0 && !yes.has(file.path)).map((file) => file.path);
+  if (waiting.length) throw new SkillError({ code: "confirm", files: waiting });
+  if (screen.off) throw new SkillError({ code: screen.off, message: status.message });
+  if (!skill.description || skill.description.length > DESCRIPTION_MAX) throw new SkillError({ code: "no_description" });
+  if (skill.name.length > NAME_MAX) throw new SkillError({ code: "name_too_long" });
+  if (!at.slug || at.slug.length < SLUG_MIN || !MANIFEST_SLUG_RE.test(at.slug) || at.slug.includes("--")) throw new SkillError({ code: "slug" });
+  if (at.taken) throw new SkillError({ code: "slug_taken" });
+  if (screen.version !== asked.version) throw new SkillError({ code: "changed", screen });
+
+  const token = await portalToken();
+  if (!token) throw new SkillError({ code: "not_linked" });
+  // No time of a file: it is nobody's business when the owner worked on it.
+  const buffer = await packTarGz(skill.files.map((file) => ({ path: file.path, type: "file" as const, mode: file.executable ? 0o755 : 0o644, mtime: 0, data: file.bytes })), { maxBytes: SKILL_MAX_BYTES * 2 });
+  const outcome = await sendPackage({ slug: at.slug, name: skill.name, description: skill.description, kind: "skill", version: screen.version, iconUrl: "" }, { buffer, size: buffer.length }, token);
+  if (!outcome.ok) {
+    console.warn(`[my-skills] upload refused: ${outcome.code}`);
+    throw new SkillError({ code: outcome.code, message: publishFailure(outcome.code, outcome.message).message });
+  }
+  await set(RECEIPTS_KEY, { ...(await receipts()), [asked.id]: { slug: at.slug, version: screen.version, digest: skill.digest } satisfies Receipt })
+    .catch((err) => console.warn("[my-skills] uploaded, but not remembered:", err instanceof Error ? err.message : err));
+  return { created: outcome.created, version: screen.version, storeUrl: outcome.storeUrl };
+}

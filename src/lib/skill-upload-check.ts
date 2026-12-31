@@ -1,0 +1,321 @@
+/**
+ * What must not go public with a skill (TASK-4110): the check the server runs
+ * over every file before the owner's screen, and again over the bytes it is
+ * about to send (src/lib/my-skills.ts).
+ *
+ * TWO ANSWERS. `secret` stops the upload: a password, a key or a token, by its
+ * shape, by the name it stands under, or because this box itself holds it.
+ * Everything else is pointed out and needs the owner's yes for that file: what
+ * only might be a secret (`maybe`), names, mail addresses, phone numbers,
+ * internal addresses, paths, account numbers, and a file that is not text
+ * (`unreadable`), which nobody can check.
+ *
+ * It leans towards pointing out. A blocked line can only be fixed by editing
+ * the skill, so what is most likely code (`password = os.environ["X"]`) or a
+ * placeholder (`<your token>`) is not a `secret`; a yes costs one press.
+ *
+ * The shapes are the repo's own (prime-radiant/redact.ts, publish-redaction.ts)
+ * plus what a skill adds: it is prose and tables in any language, so "Парола: …"
+ * and "| password | … |" count as much as `DB_PASSWORD=…`.
+ *
+ * Pure: no fs, no network. What this box knows (its people, its own names, its
+ * own secrets) comes from the caller.
+ */
+import { API_KEY_RE, EMAIL_RE, PHONE_RES, PRIVATE_KEY_RE, looksLikeGeneratedSecret, redactText } from "./prime-radiant/redact";
+import { HOME_PATH_RE, IPV4_RE, IPV6_CANDIDATE_RE, LAN_NAME_RE, isPrivateIpv6 } from "./publish-redaction";
+
+export const SKILL_FINDING_KINDS = ["secret", "maybe", "name", "email", "phone", "address", "path", "account", "unreadable"] as const;
+export type SkillFindingKind = (typeof SKILL_FINDING_KINDS)[number];
+
+export interface SkillFinding {
+  kind: SkillFindingKind;
+  /** 1-based; null when it is in the file's name, or in no one line. */
+  line: number | null;
+  /** What was found. Never said for a secret, nor for what might be one. */
+  text: string | null;
+}
+
+/** What the box itself knows, matched word for word. */
+export interface KnownHere {
+  /** People: the owner's name, the box's users. */
+  names: readonly string[];
+  /** What this box is called on its network. */
+  hosts: readonly string[];
+  /** Values this box holds as secrets. */
+  secrets: readonly string[];
+}
+
+/** Of one kind in one file: past this the owner reads the file, not a list. */
+const MAX_PER_KIND = 40;
+/** A longer line (minified code) is looked at in pieces, each with the end of the one before. */
+const PIECE = 8_000;
+const PIECE_OVERLAP = 400;
+
+// ── Secrets ─────────────────────────────────────────────────────────────────
+
+/** Token shapes beside the ones in {@link API_KEY_RE}. */
+const TOKEN_RES: readonly RegExp[] = [
+  /\bclaw_[A-Za-z0-9._~-]{8,}/g,
+  /\bhf_[A-Za-z0-9]{20,}/g,
+  /\bnpm_[A-Za-z0-9]{30,}/g,
+  /\bpypi-[A-Za-z0-9_-]{20,}/g,
+  /\b(?:nvapi|gsk|xai|dop_v1|shpat|shpss|shpca|sq0atp|sq0csp|lin_api|ntn|secret|sbp|dapi|r8|tvly|pplx|fc)[-_][A-Za-z0-9_-]{20,}/g,
+  /\bGOCSPX-[A-Za-z0-9_-]{20,}/g,
+  /\bya29\.[A-Za-z0-9_-]{20,}/g,
+  /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g,
+  /\bkey-[0-9a-f]{32}\b/g,
+  /\bxoxe[.-][A-Za-z0-9.-]{10,}/g,
+  /\bAGE-SECRET-KEY-1[0-9A-Z]{20,}/g,
+  /\bPuTTY-User-Key-File-\d/g,
+  // A Telegram bot's token, and the addresses that are a token themselves.
+  /(?<!\d)\d{8,10}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])/g,
+  /hooks\.slack\.com\/services\/[A-Za-z0-9_/-]{20,}/g,
+  /discord(?:app)?\.com\/api\/webhooks\/\d+\/[A-Za-z0-9_-]{20,}/g,
+];
+const BEARER_RE = /\b(?:Bearer|Basic|Token)\s+([A-Za-z0-9._~+/-]{12,}={0,2})/gi;
+const URL_PASSWORD_RE = /\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s/?#@:]{0,120}:([^\s/?#@]{1,200})@/gi;
+
+const PASSWORD_WORDS = "password|passwd|passphrase|passcode|passwort|kennwort|contraseña|mot de passe|wachtwoord|lösenord|парола(?:та)?|пароль|パスワード|密码|口令|pass|pwd|pin";
+const KEY_WORDS = "(?:api|access|secret|private|auth|licen[cs]e|client|app|bot|service|account)[ _-]?(?:key|token|secret)|credentials?|secret|token|key|токен|ключ(?:ът|а)?|schlüssel|clé|clave|chiave|sleutel|nyckel|トークン|キー|密钥|令牌";
+/** Short words that also end ordinary ones ("monkey", "compass"): written small, they count only standing on their own. */
+const SHORT_WORD = /^(?:pass|pwd|pin|key|token|secret)$/;
+/** A bare "key" is as often a column or a setting as a secret. */
+const WEAK_WORD = /^(?:key|ключ(?:ът|а)?|schlüssel|clé|clave|chiave|sleutel|nyckel|キー)$/i;
+/** `name: value`, `name = "value"`, `| name | value |`, `name is value`, in the languages the box speaks. What stands before the word is looked up from the match: a prefix in the pattern would be tried at every letter. */
+const NAMED_VALUE_RE = new RegExp(
+  String.raw`(${PASSWORD_WORDS}|${KEY_WORDS})(?!\p{L})(?:[_ -]?\d{1,3})?["']?` +
+  String.raw`(?:\s*(?::=|=>|[:=|：＝])\s*|\s+(?:is|are|е|са|ist|lautet|es|est|è|är)\s*:?\s+|\s*(?:は|是)\s*)` +
+  String.raw`(?:"([^"\n]{1,200})"|'([^'\n]{1,200})'|([^\s"'|,;，。]{1,300}))`,
+  "giu",
+);
+/** A name alone on its line, whose value is on the next: a heading, a list item, YAML's `key: >`. */
+const NAME_ALONE_RE = new RegExp(String.raw`^[\s#>|-]*(?:[\p{L}\p{N}_ .-]{0,40})(?:${PASSWORD_WORDS}|${KEY_WORDS})\s*[:=：]?\s*(?:[>|][+-]?)?\s*$`, "iu");
+
+/** A value that only says where the secret is: a variable, a call, a template. */
+const REFERENCE_RE = /^(?:\$|%|\{\{|\$\{|<|\[|@)|^(?:os|process|env|environ|self|this|config|settings|args|opts|options|params|secrets|vars|ctx|context|import|getpass|request|req|data|vault|keyring|op)\b[.([:]|^[A-Za-z_$][\w$.]*[([]|\$\{|\{\{/i;
+/** Words a made-up example is written with. */
+const PLACEHOLDER_RE = /(?:^|[^a-z])(?:your|my|example|sample|placeholder|dummy|insert|replace|change[-_ ]?me|todo|here|enter|paste|xxx+)(?:$|[^a-z])|^[x*•.…_-]+$|x{4,}|\*{3,}/i;
+const NOT_A_VALUE = new Set(["required", "optional", "none", "null", "nil", "true", "false", "unset", "empty", "string", "str", "text", "number", "bool", "boolean", "undefined", "any", "yes", "no", "password", "secret", "token", "key"]);
+
+/** Ordinary words and small numbers joined up (`weekly_report_2`), as an identifier is, and no generated value. */
+function wordy(value: string): boolean {
+  return value.split(/[^\p{L}\p{N}]+/u).filter(Boolean).every((part) => /^(?:\p{Lu}?\p{Ll}{1,20}|\p{Lu}{1,20}|\d{1,4}|v\d{1,3})$/u.test(part));
+}
+
+/** What a value under a secret's name is: a secret, maybe one, or nothing. */
+function judge(value: string, how: { password: boolean; weak: boolean; quoted: boolean; prose: boolean }): "secret" | "maybe" | null {
+  const v = value.replace(/^[(<]+|[)>.]+$/g, "").trim();
+  if (v.length < 4 || NOT_A_VALUE.has(v.toLowerCase())) return null;
+  if (REFERENCE_RE.test(value)) return null;
+  const digit = /\d/.test(v);
+  const letter = /\p{L}/u.test(v);
+  if (PLACEHOLDER_RE.test(v) && !digit) return how.quoted || how.prose ? null : "maybe";
+  if (how.password) {
+    const symbol = /[^\p{L}\p{N}\s_./:-]/u.test(v);
+    // "the password is 12-character" is prose; "password: hunter22" is not.
+    if (v.length >= 5 && ((digit && letter) || symbol) && !(how.prose && wordy(v))) return "secret";
+    if (how.prose) return null;
+    // Letters alone: a passphrase, or the words on a form.
+    return how.quoted || digit || v.length >= 12 || /[_/-]/.test(v) ? "maybe" : null;
+  }
+  if (/\s/.test(v)) return null;
+  if (!wordy(v)) {
+    if (looksLikeGeneratedSecret(v)) return "secret";
+    if (v.length >= 8 && digit && letter) return how.weak ? "maybe" : "secret";
+  }
+  return v.length >= 16 && (digit || !wordy(v)) && !how.prose ? "maybe" : null;
+}
+
+/** A token by its shape is a secret whatever stands around it, unless it says itself that it is an example. */
+const exampleToken = (token: string) => !/\d/.test(token) && PLACEHOLDER_RE.test(token.replace(/[_-]/g, " "));
+
+function secretIn(line: string, known: KnownHere): "secret" | "maybe" | null {
+  if (known.secrets.some((value) => value.length >= 8 && line.includes(value))) return "secret";
+  let worst: "maybe" | null = null;
+  for (const re of [API_KEY_RE, PRIVATE_KEY_RE, ...TOKEN_RES]) {
+    for (const m of line.matchAll(re)) {
+      if (!exampleToken(m[0]) && !(TOKEN_RES.includes(re) && wordy(m[0]))) return "secret";
+      worst = "maybe";
+    }
+  }
+  for (const m of line.matchAll(BEARER_RE)) if (/\d/.test(m[1]) && !wordy(m[1]) && !REFERENCE_RE.test(m[1])) return "secret";
+  for (const m of line.matchAll(URL_PASSWORD_RE)) {
+    if (REFERENCE_RE.test(m[1])) continue;
+    if (!NOT_A_VALUE.has(m[1].toLowerCase()) && !PLACEHOLDER_RE.test(m[1])) return "secret";
+    worst = "maybe";
+  }
+  // Markdown's own marks would hide a value: **Password:** `hunter22`
+  const plain = line.replace(/[*`]/g, "");
+  for (const m of plain.matchAll(NAMED_VALUE_RE)) {
+    const [whole, word, dq, sq, bare] = m;
+    const before = /[\p{L}\p{N}_.-]*$/u.exec(plain.slice(Math.max(0, m.index - 40), m.index))?.[0] ?? "";
+    if (SHORT_WORD.test(word) && /\p{L}$/u.test(before)) continue;
+    const password = new RegExp(`^(?:${PASSWORD_WORDS})$`, "iu").test(word);
+    const verdict = judge(dq ?? sq ?? bare ?? "", { password, weak: before === "" && WEAK_WORD.test(word), quoted: bare === undefined, prose: !/[:=|：＝]/.test(whole.slice(word.length, word.length + 6)) });
+    if (verdict === "secret") return "secret";
+    worst = verdict ?? worst;
+  }
+  if (worst) return worst;
+  // Nothing says what it is, but nobody types it by hand.
+  for (const m of plain.matchAll(/(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/_-]{24,}={0,2}(?![A-Za-z0-9+/=_-])/g)) {
+    if (looksLikeGeneratedSecret(m[0]) && !wordy(m[0]) && !m[0].includes("//")) return "maybe";
+  }
+  return null;
+}
+
+// ── People ──────────────────────────────────────────────────────────────────
+
+/**
+ * Words that are written with a capital and name nobody: how sentences and
+ * headings begin, and the products a skill works with. They split a run of
+ * capitalised words, so "Ask Ivan Ivanov" still finds the person.
+ */
+const NOT_A_NAME = new Set((
+  "a an and any all are ask as at before after be by call can check click create do each edit every example find first for from get go good how i if in is it its keep last let list look make mark may never new next no not note notes now of on once one only open or our out put read run save see send set she he show so some start step stop such take tell that the their then there these they this those to today two use used using we what when where which while who why with write you your yes " +
+  "about access account action activity address agent agents ai alert api app apps area article assistant audio base basic best block board body book bot box browser budget build button calendar card case channel chart chat code command company config content context control copy core cost credit current custom customer daily dashboard data database date day days default deep delivery demo description desktop design desk detail details dev device digital direct doc docs document documents drive drop edge email end engine english error event events excel export fast feature field file files final fix folder form format free full function general group guide header health help high history home hook html hub icon id image import inbox index info input install intelligence interface internal internet invoice issue item items job json key kit lab language learning level library license light limit line link live local log low mac machine mail main manager map market marketing markdown master meeting memory menu message messages meta method mobile mode model models module month monthly more name network news node number office offer online open option order output overview owner page pages parameter part path pay payment pdf people person phone photo plan platform play please plugin point policy pool post power pre price pro process product products profile program project prompt public purchase python quality query quick question quote rate raw reference region release reminder reply report request research response result results return review role root rule rules sales sample schedule script search section security sender server service services session settings setup sheet sheets shop short sign simple site skill skills slide slides smart social software source space speech staff standard state status storage store story studio style subject summary super support system table tag target task tasks team template templates terminal test text time title to tone tool tools top topic total track translate trigger type unit update upload url user users value version video view virtual voice warning web website week weekly white window windows wizard word words work workflow workspace world yaml year zip " +
+  "january february march april june july august september october november december monday tuesday wednesday thursday friday saturday sunday " +
+  "adobe amazon android anthropic apple azure bing bulgaria bulgarian chrome claude clawbox clawhub cloudflare discord docker dropbox europe european facebook figma firefox french german germany github gitlab gmail google hermes hubspot instagram ios japanese javascript jetson jira kubernetes linkedin linux meet meta microsoft mongo nano north notion nvidia ollama openai openclaw oracle orin outlook paypal playwright postgres powerpoint react reddit safari salesforce shopify signal slack south spanish spotify stripe swedish telegram trello twitter typescript ubuntu united states kingdom union vercel visual vs whatsapp wikipedia wordpress xero youtube zapier zoom east west"
+).split(" "));
+const CAPITALISED_RUN_RE = /(?<![\p{L}\p{N}_@/#.-])\p{Lu}(?:\p{Ll}+|\.)(?:-\p{Lu}\p{Ll}+)?(?:[ \u00a0]\p{Lu}(?:\p{Ll}+|\.)(?:-\p{Lu}\p{Ll}+)?){1,5}(?![\p{L}\p{N}_/(])/gu;
+/** A name with what companies are written with, and a name with a title or an honorific. */
+const COMPANY_RE = /(?<![\p{L}\p{N}])\p{Lu}[\p{L}\p{N}&.-]*(?:[ \u00a0]\p{Lu}[\p{L}\p{N}&.-]*){0,3},?[ \u00a0](?:Ltd|LLC|Inc|Corp|GmbH|AG|KG|SARL|SAS|SRL|SpA|BV|NV|AB|Oy|EOOD|OOD|EAD|ООД|ЕООД|ЕАД|АД|ЕТ)(?![\p{L}\p{N}])/gu;
+const TITLED_RE = /(?<![\p{L}\p{N}])(?:Mr|Mrs|Ms|Dr|Prof|Herr|Frau|г-н|г-жа|д-р|проф|инж|M|Mme|Sr|Sra|Sig)\.?[ \u00a0]\p{Lu}\p{Ll}+/gu;
+const CJK_TITLED_RE = /[\p{sc=Han}\p{sc=Katakana}ー]{1,8}(?:さん|様|氏|先生|女士|经理|社長)/gu;
+
+/** How a heading's own words end; in one, every word may be written with a capital. */
+const HEADING_WORD_RE = /(?:ing|tion|sion|ment|ness|ity|list|ance|ence|ship|able|ful|less|ous|ive|ical|ally|ware|sheet|line|ers|ies|ts|ns)$/;
+
+function namesIn(line: string): string[] {
+  const out: string[] = [];
+  const heading = /^\s{0,3}#{1,6}\s/.test(line);
+  for (const re of [COMPANY_RE, TITLED_RE, CJK_TITLED_RE]) for (const m of line.matchAll(re)) out.push(m[0]);
+  for (const m of line.matchAll(CAPITALISED_RUN_RE)) {
+    let run: string[] = [];
+    const end = () => { if (run.filter((word) => !word.endsWith(".")).length > 1 || run.length > 2) out.push(run.join(" ")); run = []; };
+    for (const word of m[0].split(/[ \u00a0]/)) if (NOT_A_NAME.has(word.toLowerCase()) || (heading && HEADING_WORD_RE.test(word))) end(); else run.push(word);
+    end();
+  }
+  return out;
+}
+
+const literal = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function wordsRe(words: readonly string[]): RegExp | null {
+  const kept = [...new Set(words.map((word) => word.trim()).filter((word) => [...word].length >= 3))].sort((a, b) => b.length - a.length);
+  return kept.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${kept.map(literal).join("|")})(?![\\p{L}\\p{N}])`, "giu") : null;
+}
+
+// ── Where things are ────────────────────────────────────────────────────────
+
+/** A folder only this box, this account or this office has. */
+const PATH_RES: readonly RegExp[] = [
+  HOME_PATH_RE,
+  /(?<![\w.~:/-])\/(?:root|mnt|media|srv|nfs|nas|volume\d|Volumes)\/[^\s"'`)<>,;]+/g,
+  /(?<![A-Za-z])[A-Za-z]:\\+[^\s"'`<>|]+/g,
+  /(?<![\\\w])\\\\[A-Za-z0-9._-]+\\[^\s"'`<>|]+/g,
+  /\b(?:smb|nfs|afp|file):\/\/[^\s"'`)<>]+/gi,
+];
+/** A name only a local network answers for, or the outside address of one box. */
+const ADDRESS_RES: readonly RegExp[] = [
+  LAN_NAME_RE,
+  /(?<![\w.@-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:internal|intranet|intra|corp|private|home|ts\.net|trycloudflare\.com|ngrok(?:-free)?\.(?:app|io|dev)|clawbox\.tech)(?![\w-]|\.\w)/gi,
+  /\b(?:https?|ssh|ftp|wss?|postgres(?:ql)?|mysql|redis|mongodb):\/\/(?:[^\s/@]+@)?(?!localhost\b)[a-z][a-z0-9-]*(?=[:/\s"'`)]|$)(?::\d+)?/gi,
+];
+
+/** One octet over 255, the loopback and the placeholders tell nothing about anybody's network. */
+function tellsAnAddress(ip: string): boolean {
+  const parts = ip.split(".").map(Number);
+  return parts.every((n) => n <= 255) && parts[0] !== 127 && !/^0\.0\.0\.0$|^255\.255\.255\./.test(ip);
+}
+
+// ── One file ────────────────────────────────────────────────────────────────
+
+/** A run that could be an IBAN or a card number. */
+const ACCOUNT_LIKE_RE = /[A-Z]{2}\d{2}[A-Z0-9 \u00a0]{11,50}|(?<!\d)\d[\d -]{11,40}\d/g;
+/** Marks that are not seen on a screen and would split what a rule looks for. */
+const INVISIBLE_RE = /[\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
+
+function* pieces(line: string): Generator<string> {
+  if (line.length <= PIECE) { yield line; return; }
+  for (let at = 0; at < line.length; at += PIECE - PIECE_OVERLAP) yield line.slice(at, at + PIECE);
+}
+
+/** Everything in one text that stops the upload or needs a yes, in the order of its lines. */
+export function checkSkillText(text: string, known: KnownHere): SkillFinding[] {
+  const found: SkillFinding[] = [];
+  const said = new Map<SkillFindingKind, Set<string>>();
+  const people = wordsRe(known.names);
+  const hosts = wordsRe(known.hosts.filter((host) => !/^(?:localhost|clawbox)$/i.test(host)));
+  const add = (kind: SkillFindingKind, line: number, value: string | null) => {
+    const seen = said.get(kind) ?? new Set<string>();
+    said.set(kind, seen);
+    const key = value ?? `line ${line}`;
+    if (seen.has(key) || seen.size >= MAX_PER_KIND) return;
+    seen.add(key);
+    found.push({ kind, line, text: value === null ? null : value.slice(0, 200) });
+  };
+  const lines = text.normalize("NFKC").replace(INVISIBLE_RE, "").split(/\r\n|\r|\n/);
+  lines.forEach((full, i) => {
+    const line = i + 1;
+    if (!full.trim()) return;
+    for (const piece of pieces(full)) {
+      const secret = secretIn(piece, known);
+      if (secret) add(secret, line, null);
+      // Only what could be one goes to redactText: its rules for keys are slow on a long run of joined words.
+      for (const m of piece.matchAll(ACCOUNT_LIKE_RE)) {
+        const { kinds } = redactText(piece.slice(Math.max(0, m.index - 2), m.index + m[0].length + 2), { maskEmails: false, maskPhones: false });
+        if (kinds.includes("IBAN") || kinds.includes("CARD")) add("account", line, null);
+      }
+      for (const m of piece.matchAll(EMAIL_RE)) if (!/^git@|@\dx\.\w+$/i.test(m[0])) add("email", line, m[0]);
+      for (const re of PHONE_RES) {
+        for (const m of piece.matchAll(re)) {
+          const digits = m[0].replace(/\D/g, "");
+          if (digits.length >= 8 && digits.length <= 15) add("phone", line, m[0].trim());
+        }
+      }
+      // Written the way it is at home: 0888 123 456, 089 1234567.
+      for (const m of piece.matchAll(/(?<![\p{L}\p{N}.,:/-])0\d{1,4}[ /-]?\d{2,4}(?:[ -]?\d{2,4}){1,3}(?![\p{L}\p{N}.,:/-]\d|[\p{L}\p{N}])/gu)) {
+        const digits = m[0].replace(/\D/g, "");
+        if (digits.length >= 9 && digits.length <= 12) add("phone", line, m[0]);
+      }
+      for (const re of PATH_RES) for (const m of piece.matchAll(re)) add("path", line, m[0]);
+      for (const re of ADDRESS_RES) for (const m of piece.matchAll(re)) add("address", line, m[0]);
+      for (const m of piece.matchAll(IPV4_RE)) if (tellsAnAddress(m[0])) add("address", line, m[0]);
+      for (const m of piece.matchAll(IPV6_CANDIDATE_RE)) if (isPrivateIpv6(m[0].replace(/(?<!:):$/, ""))) add("address", line, m[0]);
+      if (hosts) for (const m of piece.matchAll(hosts)) add("address", line, m[0]);
+      if (people) for (const m of piece.matchAll(people)) add("name", line, m[0]);
+      for (const name of namesIn(piece)) add("name", line, name);
+    }
+    // `password:` here and its value on the next line.
+    if (NAME_ALONE_RE.test(full)) {
+      const at = [i + 1, i + 2].find((n) => lines[n]?.trim()) ?? -1;
+      const value = at < 0 ? "" : lines[at].replace(/[*`]/g, "").replace(/^\s*(?:[-+]\s+)?/, "").trim();
+      if (value && !/\s/.test(value)) {
+        const verdict = secretIn(`${full.replace(/[\s:=：>|+-]+$/, "")}: ${value}`, known);
+        if (verdict) add(verdict, at + 1, null);
+      }
+    }
+  });
+  return found;
+}
+
+/** The text of a file, or null when it is not one. */
+export function skillFileText(bytes: Uint8Array): string | null {
+  const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : "utf-8";
+  try {
+    const text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
+    return text.includes("\0") ? null : text;
+  } catch {
+    return null;
+  }
+}
+
+/** One file as it would go public: its name counts as much as what is in it. */
+export function checkSkillFile(file: { path: string; bytes: Uint8Array; text: string | null }, known: KnownHere): SkillFinding[] {
+  const inName = checkSkillText(file.path, known).map((one) => ({ ...one, line: null }));
+  if (file.text !== null) return [...inName, ...checkSkillText(file.text, known)];
+  // A picture or an archive: only what stands in it as it is can be seen, so it always needs a yes too.
+  const raw = Buffer.from(file.bytes).toString("latin1");
+  const plainSecret = known.secrets.some((value) => value.length >= 8 && raw.includes(value))
+    || [API_KEY_RE, PRIVATE_KEY_RE].some((re) => [...raw.matchAll(re)].some((m) => !exampleToken(m[0])));
+  return [...inName, { kind: "unreadable", line: null, text: null }, ...(plainSecret ? [{ kind: "secret" as const, line: null, text: null }] : [])];
+}

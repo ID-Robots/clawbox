@@ -136,7 +136,7 @@ const URL_PASSWORD_RE = /\b([a-z][a-z0-9+.-]*:\/\/[^\s/?#@:]+):([^\s/?#]+)@(?=[^
  * slash is a word character) and not a folder called `home` somewhere below
  * `~`. The user name never ends in a dot, so a sentence's full stop survives.
  */
-const HOME_PATH_RE = /(?<![\w.~-])\/(?:home|Users)\/[A-Za-z0-9_-](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?/g;
+export const HOME_PATH_RE = /(?<![\w.~-])\/(?:home|Users)\/[A-Za-z0-9_-](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?/g;
 
 const EMAIL_RE = /(?<![\w.%+-])([A-Za-z0-9._%+-]+)@((?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+([A-Za-z]{2,24}))(?![\w-])/g;
 
@@ -155,7 +155,7 @@ const IMAGE_TLDS = new Set(["png", "jpg", "jpeg", "gif", "svg", "webp", "avif", 
  * the second half of a range, `10.0.0.5-10.0.0.9`. The range decides the rest public-hygiene: allow documents the redaction rule with example values
  * — see isPrivateIpv4.
  */
-const IPV4_RE = /(?<![\w.]|[A-Za-z]-)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?!\w|\.\w)/g;
+export const IPV4_RE = /(?<![\w.]|[A-Za-z]-)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?!\w|\.\w)/g;
 
 /**
  * A LOOSE candidate for IPv6, judged by `isIpv6` and the range in the
@@ -163,7 +163,7 @@ const IPV4_RE = /(?<![\w.]|[A-Za-z]-)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(
  * loose enough to stand alone matches `10:30:45` out of every timestamp. An
  * optional zone (`%eth0`) goes with the address.
  */
-const IPV6_CANDIDATE_RE = /(?<![\w:])[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?:%[A-Za-z0-9_.-]+)?(?![\w:]|\.\d)/g;
+export const IPV6_CANDIDATE_RE = /(?<![\w:])[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?:%[A-Za-z0-9_.-]+)?(?![\w:]|\.\d)/g;
 
 /**
  * A LAN name: dotted labels ending in a suffix only a local network answers
@@ -171,7 +171,7 @@ const IPV6_CANDIDATE_RE = /(?<![\w:])[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{0,4}){2,7}(
  * `settings.local.json`, `docker-compose.local.yml` — which is why neither a
  * dot before it nor a dot-and-word after it is allowed.
  */
-const LAN_NAME_RE = /(?<![\w.@-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+(?:localdomain|local|lan|home\.arpa)(?![\w-]|\.[\w-])/gi;
+export const LAN_NAME_RE = /(?<![\w.@-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+(?:localdomain|local|lan|home\.arpa)(?![\w-]|\.[\w-])/gi;
 
 /** A host name shorter than this is a word, not a name worth hiding. */
 const MIN_HOST_NAME_CHARS = 4;

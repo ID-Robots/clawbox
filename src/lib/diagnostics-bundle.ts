@@ -317,7 +317,7 @@ const secretNameOf = (name: string): SecretName =>
  * goes in, spaces and all, and once more without them: an email app password
  * is `abcd efgh ijkl mnop`, letters only, and is sent either way.
  */
-async function boxSecrets(): Promise<string[]> {
+export async function boxSecrets(): Promise<string[]> {
   const out = new Set<string>();
   const take = (value: unknown, name: SecretName) => {
     if (typeof value !== "string") return;

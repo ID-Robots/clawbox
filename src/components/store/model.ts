@@ -66,6 +66,8 @@ export interface ApiApp {
 // The "Agent roles" page (TASK-3711): like "Installed", a view of the box's own
 // rather than a ClawHub category, so it never fetches the catalogue.
 export const AGENT_ROLES_PAGE = "AgentRoles";
+/** The page of the skills made on this box, the owner's only (TASK-4110). */
+export const MY_SKILLS_PAGE = "MySkills";
 
 // ClawHub has no ratings, so there is no rating sort: "popular" is the
 // portal's own order (sort=downloads), "name" is A–Z.

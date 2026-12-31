@@ -73,3 +73,9 @@
 @container k-main (max-width: 460px) { .st-head { gap: 14px; } .st-icon[data-big] { width: 58px; height: 58px; border-radius: var(--k-r-box); } .st-goals { grid-template-columns: 1fr 1fr; } }
 @container k-main (max-width: 330px) { .st-goals { grid-template-columns: 1fr; } }
 @media (pointer: coarse) { .st-name > button { min-height: 0 !important; } }
+/* My skills: what was found in a file, and all of its text. */
+.st-own-where { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px 12px; }
+.st-own-finds { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; font-size: 13px; overflow-wrap: anywhere; }
+.st-own-finds > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.st-own-finds > [data-tone="bad"] > strong { color: var(--k-bad); } .st-own-finds > [data-tone="warn"] > strong { color: var(--k-warn); }
+.k .st-own-text { max-height: 420px; min-height: 0; }
