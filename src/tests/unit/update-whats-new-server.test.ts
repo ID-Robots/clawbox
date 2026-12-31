@@ -237,15 +237,22 @@ describe("readUpdateWhatsNew — the cache across the restart", () => {
     expect(readCacheFile()).toEqual({ version: "4.2.0", channel: "main", highlights: HIGHLIGHTS_42, savedAt: fakes.now });
   });
 
-  it("answers the same version from the cache without reading notes or the network again", async () => {
+  it("answers the same version from the cache, without the network, when its notes cannot be read", async () => {
     await readUpdateWhatsNew(sources());
-    gitShow.mockClear();
+    delete fakes.refs["origin/main:RELEASE-NOTES-4.2.0.md"];
     releaseBody.mockClear();
 
     expect(await readUpdateWhatsNew(sources())).toMatchObject({ version: "4.2.0", source: "notes", highlights: HIGHLIGHTS_42 });
-    expect(gitShow).toHaveBeenCalledTimes(1);
-    expect(gitShow).toHaveBeenCalledWith("origin/main", "package.json");
     expect(releaseBody).not.toHaveBeenCalled();
+  });
+
+  it("shows the notes as they are now, not an earlier beta's highlights of the same version", async () => {
+    await readUpdateWhatsNew(sources());
+    fakes.refs["origin/main:RELEASE-NOTES-4.2.0.md"] = "## Highlights\n\n- **Newer.** Written since.\n";
+
+    const newer = [{ title: "Newer", body: "Written since.", media: null }];
+    expect(await readUpdateWhatsNew(sources())).toMatchObject({ version: "4.2.0", source: "notes", highlights: newer });
+    expect(readCacheFile()).toMatchObject({ version: "4.2.0", highlights: newer });
   });
 
   it("stands in for a target git cannot name right now — within the update's own span", async () => {
@@ -316,10 +323,9 @@ describe("readUpdateWhatsNew — the highlights' clips", () => {
     const answer = await readUpdateWhatsNew(sources());
     expect(answer.highlights.map((h) => h.media)).toEqual([CLIP, null]);
     expect((readCacheFile()?.highlights as Array<{ media: unknown }>).map((h) => h.media)).toEqual([CLIP, null]);
-    // The server that comes back after the rebuild answers it from the cache.
-    gitShow.mockClear();
+    // The server that comes back after the rebuild answers it from the cache when git cannot.
+    delete fakes.refs["origin/main:RELEASE-NOTES-4.4.3.md"];
     expect((await readUpdateWhatsNew(sources())).highlights.map((h) => h.media)).toEqual([CLIP, null]);
-    expect(gitShow).not.toHaveBeenCalledWith("origin/main", "RELEASE-NOTES-4.4.3.md");
   });
 
   it("reads a cache written before clips: still valid, every highlight without one", async () => {

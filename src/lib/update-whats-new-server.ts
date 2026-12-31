@@ -28,7 +28,8 @@
  * `data/update-whats-new.json`, keyed by the version it describes. The screen
  * keeps what it was given in memory across the outage; the file is for the
  * server that comes back (a reload, a second device) and for a moment when git
- * cannot be read at all.
+ * cannot be read at all. It never outranks the notes themselves: a beta's
+ * highlights change while its version stays the same.
  *
  * CLIPS (TASK-3164). A highlight's clip is taken from `MEDIA_BASE` only.
  * `CLAWBOX_WHATS_NEW_MEDIA_BASE` names another base for a hardware test, and
@@ -313,6 +314,7 @@ async function readHighlights(
   target: Target & { version: string },
   sources: UpdateWhatsNewSources,
   mediaBase: string,
+  localOnly: boolean,
 ): Promise<ReleaseHighlight[]> {
   const file = `RELEASE-NOTES-${target.version}.md`;
   const local: Array<() => Promise<string | null>> = [
@@ -323,6 +325,7 @@ async function readHighlights(
     const highlights = parseReleaseHighlights(await read().catch(() => null), MAX_HIGHLIGHTS, mediaBase);
     if (highlights.length) return highlights;
   }
+  if (localOnly) return [];
   const missedAt = githubMisses.get(target.version);
   if (missedAt !== undefined && sources.now() - missedAt < GITHUB_MISS_RETRY_MS) return [];
   const highlights = parseReleaseHighlights(
@@ -408,10 +411,13 @@ async function compute(sources: UpdateWhatsNewSources): Promise<UpdateWhatsNew> 
     if (cached && sources.now() - cached.savedAt < CACHE_FALLBACK_MAX_AGE_MS) return fromCache(cached, mediaBase);
     return unknownUpdateWhatsNew(null, target.channel);
   }
-  if (cached?.version === target.version) return fromCache({ ...cached, channel: target.channel ?? cached.channel }, mediaBase);
-
-  const highlights = await readHighlights({ ...target, version: target.version }, sources, mediaBase);
-  if (!highlights.length) return unknownUpdateWhatsNew(target.version, target.channel);
+  const same = cached?.version === target.version ? cached : null;
+  const highlights = await readHighlights({ ...target, version: target.version }, sources, mediaBase, same !== null);
+  if (!highlights.length) {
+    return same
+      ? fromCache({ ...same, channel: target.channel ?? same.channel }, mediaBase)
+      : unknownUpdateWhatsNew(target.version, target.channel);
+  }
 
   const answer: CachedAnswer = {
     version: target.version,
