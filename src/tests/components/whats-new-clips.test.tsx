@@ -93,7 +93,7 @@ describe("a highlight's clip on the What's new card", () => {
     expect([video.muted, video.loop]).toEqual([true, true]);
     expect(play).toHaveBeenCalledTimes(1);
     const track = video.querySelector("track")!;
-    expect([track.getAttribute("src"), track.getAttribute("kind"), track.getAttribute("srclang")]).toEqual([ONE.captions, "captions", "en"]);
+    expect([track.getAttribute("src"), track.getAttribute("kind"), track.getAttribute("srclang"), track.getAttribute("label")]).toEqual([ONE.captions, "captions", "en", "English"]);
     expect(screen.getByTestId("whats-new-image")).toHaveAttribute("src", ONE.image);
 
     fireEvent.click(screen.getAllByTestId("whats-new-dot")[2]);

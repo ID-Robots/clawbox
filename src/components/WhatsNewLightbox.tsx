@@ -6,6 +6,7 @@ import { useT } from "@/lib/i18n";
 import { keysAreOurs, trapTab } from "@/lib/modal-keys";
 import { WHATS_NEW_HIGHLIGHTS as HIGHLIGHTS } from "@/lib/whats-new";
 import { useClipSound } from "@/lib/use-clip-sound";
+import { ClipCaptions } from "@/components/WhatsNewClip";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
 
 interface WhatsNewLightboxProps {
@@ -179,7 +180,7 @@ export default function WhatsNewLightbox({ index, clip, onClipFailed, reduced, o
             className="block aspect-[16/10] min-h-0 landscape:h-[50rem] portrait:w-[80rem] max-w-full max-h-[calc(100%-4.25rem)] sm:max-h-[calc(100%-2.25rem)] rounded-lg bg-black object-contain shadow-2xl"
             data-testid="whats-new-lightbox-video"
           >
-            {item.captions && <track kind="captions" src={item.captions} srcLang="en" label="English" default />}
+            {item.captions && <ClipCaptions src={item.captions} />}
           </video>
         ) : (
           // eslint-disable-next-line @next/next/no-img-element -- a fixed asset from public/, drawn at its own size

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { LANGUAGES } from "@/lib/i18n";
 import type { ClipSound } from "@/lib/use-clip-sound";
 
 /* The short videos of the "What's new" card and of the update screen's showcase (TASK-4182). */
@@ -23,6 +24,11 @@ export function useMediaQuery(query: string): boolean {
 
 /** A clip that has shown no first frame by now, or has stood still this long, gives way to its still. */
 export const CLIP_TIMEOUT_MS = 8000;
+
+/** A clip's English captions, named in the browser's menu as the language is in Settings. */
+export function ClipCaptions({ src }: { src: string }) {
+  return <track kind="captions" src={src} srcLang="en" label={LANGUAGES.find(({ code }) => code === "en")?.label} default />;
+}
 
 /**
  * One clip, drawn over its slide's still. `playing` starts it from the top,
@@ -133,7 +139,7 @@ export function ClipVideo({ src, poster, captions, active, playing, sound = fals
       data-ready={shown ? "" : undefined}
       {...marks}
     >
-      {captions && <track kind="captions" src={captions} srcLang="en" label="English" default />}
+      {captions && <ClipCaptions src={captions} />}
     </video>
   );
 }
