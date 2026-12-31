@@ -22,3 +22,18 @@ async function scenario(pickWhilePending: boolean) {
 }
 it("control: deleting the one that is on goes to Off", async () => { expect(await scenario(false)).toEqual({ picks: [""], on: [""] }); });
 it("a wallpaper picked while the delete is pending stays", async () => { expect(await scenario(true)).toEqual({ picks: ["live:lava"], on: ["live:lava"] }); });
+it("of two deleted quickly neither comes back when the first answer arrives last", async () => {
+  const finish: Record<string, (r: Response) => void> = {};
+  const a = { id: "a1", name: "One" }, b = { id: "b2", name: "Two" };
+  vi.stubGlobal("fetch", vi.fn((_u: string, init: RequestInit) => init.method === "DELETE"
+    ? new Promise<Response>((r) => { finish[(JSON.parse(init.body as string) as { id: string }).id] = r; })
+    : Promise.resolve(json({ wallpapers: [a, b] }))));
+  const { container, unmount } = render(<LiveWallpapers chosen="" onPick={() => {}} />);
+  await act(async () => {});
+  for (const button of container.querySelectorAll(".set-picture-off")) fireEvent.click(button);
+  await act(async () => finish.b2(json({ wallpapers: [] })));
+  await act(async () => finish.a1(json({ wallpapers: [b] })));
+  const left = screen.getAllByTestId("live-wallpaper-tile").filter((e) => e.dataset.live?.startsWith("own:")).map((e) => e.dataset.live);
+  unmount();
+  expect(left).toEqual([]);
+});

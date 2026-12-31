@@ -45,7 +45,8 @@ export default function LiveWallpapers({ chosen, onPick }: { chosen: string; onP
   const remove = async (one: OwnLiveWallpaper) => {
     const { wallpapers } = await ask("DELETE", { id: one.id });
     if (!wallpapers) { window.dispatchEvent(new CustomEvent("clawbox:toast", { detail: { message: t("set.live.deleteFailed") } })); return; }
-    setOwn(wallpapers);
+    // Only this one: the answers of two deletes may arrive in either order.
+    setOwn((now) => now && now.filter(({ id }) => id !== one.id));
     if (on.current === `own:${one.id}`) onPick("");
   };
   const tile = (choice: string, name: string, inside: ReactNode, one?: OwnLiveWallpaper) => (
