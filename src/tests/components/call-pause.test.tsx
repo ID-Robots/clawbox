@@ -315,6 +315,37 @@ describe.each(ENGINES)("a pause of a %s call", (id) => {
     expect(rig.told().join("")).toContain("They open at ten.");
   });
 
+  // The simple engine hears nobody while an answer is owed: there only the button pauses.
+  it.skipIf(id === "simple")("keeps an answer that comes while its last word is still being said", async () => {
+    const rig = await placed();
+    await rig.say("Check whether the backup has run.");
+    await rig.handOver();
+    await rig.say("Pause.");
+    expect(rig.phase()).toBe("paused");
+    expect(open()).toHaveLength(1);
+    await rig.answer("The backup ran at two.");
+    expect(rig.told()).toEqual([]);
+    await lastWord();
+    expect(open()).toHaveLength(0);
+    await rig.goOn();
+    expect(rig.told().join("")).toContain("The backup ran at two.");
+  });
+
+  it.skipIf(id !== "clawbox-ai-live")("says the assistant's own words as the last one, and does not take the next answer for them", async () => {
+    const rig = await placed();
+    await rig.say("There is somebody at the door, let us stop here for a moment.");
+    await rig.handOver();
+    await rig.say("And check the backup.");
+    await rig.handOver();
+    expect(rig.pauseByTool()).toBe(true);
+    await rig.answer("Okay, it is paused.");
+    expect(rig.told()).toEqual(["Okay, it is paused."]);
+    await lastWord();
+    await rig.answer("The backup ran at two.");
+    await rig.goOn();
+    expect(rig.told().join("")).toContain("The backup ran at two.");
+  });
+
   it("can be ended while its last word is still being said, and gives each part of the call its full time", async () => {
     const rig = await placed();
     await pass(CALL_MAX_MS - 60_000);

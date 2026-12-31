@@ -256,6 +256,8 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
   };
   const say = (delegationId: string | null, content: string) => { if (delegationId) append("commentary", delegationId, content); };
 
+  const kept = (spoken: string) => (paused || deaf) && call?.onLateAnswer?.(spoken);
+
   const answer = async (delegationId: string | null, asked: string | null) => {
     // A wish nobody handed over is about this call alone: over, there is nothing left to end, and the owner may be in the next one.
     if (!call || cleared || asked === null || (stopped && !delegationId)) return;
@@ -265,11 +267,9 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     try {
       const reply = await askAssistant(options, call.sessionKey, asked, call.signal, DELEGATION_ANSWER_MAX_MS, () => paused);
       const spoken = isSentinel(reply) ? "" : speechTextFor(reply, Infinity);
-      if (paused) call.onLateAnswer?.(spoken);
-      else say(delegationId, spoken ? fitAppend(spoken) : NO_ANSWER);
+      if (!kept(spoken)) say(delegationId, spoken ? fitAppend(spoken) : NO_ANSWER);
     } catch {
-      if (paused) call.onLateAnswer?.("");
-      else say(delegationId, FAILED);
+      if (!kept("")) say(delegationId, FAILED);
     }
   };
 

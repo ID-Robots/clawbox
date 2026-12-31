@@ -234,11 +234,11 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     }
   };
 
-  /** The gateway tells a run's answer to the session that asked for it. Once that is closed for a pause, the shell keeps it. */
+  /** The gateway tells a run's answer to the session that asked for it. Once that is closing for a pause, the shell keeps it. */
   const watchRun = (name: string, payload: Record<string, unknown>) => {
     const { runId, state } = payload;
     if (typeof runId !== "string" || !runId.startsWith(CALL_RUN)) return;
-    const settle = (said: string) => { if (running.delete(runId) && pausedAt !== null) call?.onLateAnswer?.(isSentinel(said) ? "" : said); };
+    const settle = (said: string) => { if (running.delete(runId) && (deaf || pausedAt !== null)) call?.onLateAnswer?.(isSentinel(said) ? "" : said); };
     if (name === "chat") {
       if (state === "final") settle(payload.message ? readLiveReply(payload.message).text : "");
       else if (state === "error" || state === "aborted") settle("");

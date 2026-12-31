@@ -514,7 +514,7 @@ export function useCall(options: UseCallOptions): CallControls {
       return true;
     }, () => mine() && (call.pausedAt !== null || putOnPause("assistant")));
     if (letGo) call.cleanups.push(letGo);
-    const tellResults = () => { if (call.up) for (const result of call.results.splice(0)) call.engine?.tell?.(result); };
+    const tellResults = () => { if (call.up && call.pausedAt === null) for (const result of call.results.splice(0)) call.engine?.tell?.(result); };
     /** What it rang about goes along with the first turn that is sent. */
     let untold = rangAbout;
     /** As the box said it first: a conversation cleared during a pause is not the call's any more. */
@@ -672,14 +672,15 @@ export function useCall(options: UseCallOptions): CallControls {
             openingInChat: host.isMain?.(call.sessionKey),
             before: call.before,
             onLateAnswer: (text) => {
-              if (!mine()) return;
+              if (!mine() || call.leaving) return false;
               const { pausedBy } = call;
               if (pausedBy?.engine === engine) {
                 call.pausedBy = null;
-                if (Date.now() - pausedBy.at < SAYS_PAUSED_MS) return;
+                if (Date.now() - pausedBy.at < SAYS_PAUSED_MS) return false;
               }
               if (text.trim()) call.results.push(text);
               tellResults();
+              return true;
             },
             on: (event) => {
               if (given) return;
