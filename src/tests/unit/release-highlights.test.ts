@@ -56,10 +56,10 @@ describe("parseReleaseHighlights on the releases this repo shipped", () => {
     }
   });
 
-  it("reads the five 4.6.0 highlights, title and body, in order, word for word the card's English copy", () => {
+  it("reads the seven 4.6.0 highlights, title and body, in order, word for word the card's English copy", () => {
     const highlights = parseReleaseHighlights(notes("4.6.0"));
-    // Five, and nothing past the panel's cap was cut to get there.
-    expect(highlights).toHaveLength(5);
+    // Seven, and nothing past the panel's cap was cut to get there.
+    expect(highlights).toHaveLength(7);
     expect(parseReleaseHighlights(notes("4.6.0"), 100)).toEqual(highlights);
     expect(highlights.map((h) => ({ title: h.title, body: h.body }))).toEqual(
       WHATS_NEW_HIGHLIGHTS.map((item) => ({ title: whatsNewEn[item.title], body: whatsNewEn[item.body] })),
@@ -206,17 +206,23 @@ describe("parseReleaseHighlights on the releases this repo shipped", () => {
     // and its fallback (the card's keys) must say the same thing.
     const { whatsNewEn } = await import("@/lib/edition-translations/en-whats-new");
     const { WHATS_NEW_HIGHLIGHTS } = await import("@/lib/whats-new");
-    // The call and the coding highlights carry a picture; the others carry none yet.
+    // Every highlight carries its picture.
     const picture = (slug: string) => ({ src: `https://docs.clawbox.com/whats-new/4.6.0/${slug}.webp`, kind: "image" });
-    const media = [null, picture("call"), null, null, picture("coding-agent")];
+    const media = ["look", "call", "live-words", "roles", "phone", "desktop", "coding-agent"].map(picture);
     expect(parseReleaseHighlights(notes("4.6.0"), 100)).toEqual(
       WHATS_NEW_HIGHLIGHTS.map((item, i) => ({ title: whatsNewEn[item.title], body: whatsNewEn[item.body], media: media[i] })),
     );
     // docs.clawbox.com is docs-site/'s static export: each file is in the repo, small.
-    for (const url of media.flatMap((m) => (m ? [m.src] : []))) {
+    for (const url of media.map((m) => m.src)) {
       const file = path.join(process.cwd(), "docs-site", new URL(url).pathname);
       expect(fs.statSync(file).size, url).toBeLessThan(1.5 * 1024 * 1024);
     }
+    // The docs page lists the same highlights, over the same pictures.
+    const docs = fs.readFileSync(path.join(process.cwd(), "docs-site/whats-new.mdx"), "utf8");
+    const section = docs.slice(docs.indexOf("\n## ClawBox 4.6\n"), docs.indexOf("\n## ClawBox 4.5.1\n"));
+    expect(parseReleaseHighlights(section.replaceAll("](/whats-new/", "](https://docs.clawbox.com/whats-new/"), 100)).toEqual(
+      parseReleaseHighlights(notes("4.6.0"), 100),
+    );
   });
 
   it("caps the 4.0.0 notes' eight highlights at the panel's handful, and strips the code span", () => {

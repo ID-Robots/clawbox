@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { CloseIcon } from "@/components/CallParts";
 import { useModalDialog } from "@/hooks/useModalDialog";
 import { formatRecordingClock } from "@/lib/chat-voice-input";
+import { CALL_PAUSE_MAX_MS } from "@/lib/call/call-state";
 import type { CallEngineId } from "@/lib/call/engine";
 import { callSummary, type CallLine, type EndedCall } from "@/lib/call/ended-call";
 import { CLAWBOX_CRAB_DATA_URI } from "@/lib/clawbox-crab-inline";
@@ -100,6 +101,7 @@ export default function CallEndedCard({ call, name, loadTranscript }: {
         <span style={{ flex: 1, minWidth: 0 }}>
           <span style={{ display: "block", fontSize: 13.5, fontWeight: 600 }}>{title}</span>
           <span style={{ display: "block", fontSize: 12, color: "var(--chat-ink-3)" }}>{engine}</span>
+          {call.pausedOut && <span data-testid="call-paused-out" style={{ display: "block", marginTop: 3, fontSize: 12.5, color: "var(--chat-ink-2)" }}>{tr("call.endedPaused", "It was paused for {minutes} minutes, so the call ended.", { minutes: CALL_PAUSE_MAX_MS / 60_000 })}</span>}
           {summary && <span data-testid="call-summary" style={{ display: "block", marginTop: 3, fontSize: 12.5, color: "var(--chat-ink-2)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{summary}</span>}
         </span>
         <span style={{ color: "var(--chat-ink-3)", flexShrink: 0 }}>{chevron}</span>

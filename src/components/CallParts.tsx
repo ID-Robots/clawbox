@@ -3,8 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import CrabWaitMark from "@/components/CrabWaitMark";
 import type { CallControls } from "@/hooks/useCall";
-import { callDurationMs, formatCallTimer, isCallLive, type CallState } from "@/lib/call/call-state";
+import { CALL_PAUSE_MAX_MS, callDurationMs, canPauseCall, formatCallTimer, isCallLive, type CallState } from "@/lib/call/call-state";
 import type { CallErrorCode } from "@/lib/call/engine";
+import { useWakePage } from "@/lib/call/wake-listen";
 import { userChatLimitSentence } from "@/lib/chat-error-text";
 import { CLAWBOX_CRAB_DATA_URI } from "@/lib/clawbox-crab-inline";
 import { useT } from "@/lib/i18n";
@@ -88,6 +89,7 @@ export function useCallStatus({ state, sayHello }: Pick<CallControls, "state" | 
   if (state.phase === "ended") return tr("call.status.ended", "Call ended");
   if (state.phase === "error" || state.phase === "idle") return "";
   if (state.phase === "connecting") return tr("call.status.connecting", "Connecting…");
+  if (state.phase === "paused") return tr("call.status.paused", "Paused");
   if (state.muted) return tr("call.status.muted", "Muted");
   if (state.phase === "working") return tr("call.status.working", "Working on it…");
   if (state.phase === "speaking") return tr("call.status.speaking", "Speaking");
@@ -122,7 +124,7 @@ const CLAWLESS = polygon([...CLAW_EDGE, [0, 100], [100, 100], ...[...MIRRORED].r
 /**
  * The crab, doing what the call does: breathing while it listens, waving its
  * claws with its own voice while it speaks, in its rings while it works, eyes
- * closed while the owner is muted.
+ * closed while the owner is muted or the call is paused.
  *
  * The claws follow the sound through a CSS variable written straight onto the
  * element: twenty times a second is no rate to render React at.
@@ -130,7 +132,7 @@ const CLAWLESS = polygon([...CLAW_EDGE, [0, 100], [100, 100], ...[...MIRRORED].r
 export function CallCrab({ call, size }: { call: Pick<CallControls, "state" | "outputLevel">; size: number }) {
   const { state, outputLevel } = call;
   const ref = useRef<HTMLDivElement>(null);
-  const pose = state.muted && isCallLive(state.phase) ? "muted" : state.phase;
+  const pose = state.muted && isCallLive(state.phase) && state.phase !== "paused" ? "muted" : state.phase;
   useEffect(() => {
     const el = ref.current;
     if (pose !== "speaking" || !el) return;
@@ -157,7 +159,7 @@ export function CallCrab({ call, size }: { call: Pick<CallControls, "state" | "o
       </div>
     );
   }
-  const src = pose === "muted" ? "/clawbox-crab-sleep.png" : CLAWBOX_CRAB_DATA_URI;
+  const src = pose === "muted" || pose === "paused" ? "/clawbox-crab-sleep.png" : CLAWBOX_CRAB_DATA_URI;
   const layer = (clip: string | undefined, extra?: React.CSSProperties) => (
     // eslint-disable-next-line @next/next/no-img-element
     <img
@@ -208,7 +210,7 @@ export function CallMotion() {
 export function CallCrabButton({ call, name, size }: CallViewProps & { size: number }) {
   const tr = useTr();
   const crab = <CallCrab call={call} size={size} />;
-  if (call.fullDuplex || !isCallLive(call.state.phase) || call.state.phase === "connecting") return crab;
+  if (call.fullDuplex || !canPauseCall(call.state.phase)) return crab;
   return (
     <button
       type="button"
@@ -243,6 +245,19 @@ export const MicIcon = ({ size, off }: IconProps & { off: boolean }) => (
     <rect x="9" y="2" width="6" height="12" rx="3" fill={off ? "none" : "currentColor"} />
     <path d="M5 11a7 7 0 0 0 14 0M12 18v4" />
     {off && <path d="M3 3l18 18" />}
+  </svg>
+);
+
+export const PauseIcon = ({ size }: IconProps) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <rect x="5.5" y="4" width="4.5" height="16" rx="1.5" />
+    <rect x="14" y="4" width="4.5" height="16" rx="1.5" />
+  </svg>
+);
+
+export const ContinueIcon = ({ size }: IconProps) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M8 4.8v14.4a1 1 0 0 0 1.53.85l11.3-7.2a1 1 0 0 0 0-1.7L9.53 3.95A1 1 0 0 0 8 4.8z" />
   </svg>
 );
 
@@ -284,12 +299,14 @@ export function CallAbout({ call, style }: { call: Pick<CallControls, "about">; 
 }
 
 /** One round button of a call: the red End, Mute, Speaker. */
-export function CallRoundButton({ label, size, tone, pressed, showLabel, onClick, testId, children }: {
+export function CallRoundButton({ label, size, tone, pressed, off = false, showLabel, onClick, testId, children }: {
   label: string;
   size: number;
   /** `end` red, `answer` green, `glass` quiet, `on` lit white, `off` white with a red sign: a microphone that is shut. */
   tone: "end" | "answer" | "glass" | "on" | "off";
   pressed?: boolean;
+  /** It does nothing now, and keeps its place and the focus. */
+  off?: boolean;
   /** The word under it, as on a phone. */
   showLabel?: boolean;
   onClick: () => void;
@@ -311,12 +328,13 @@ export function CallRoundButton({ label, size, tone, pressed, showLabel, onClick
       onClick={onClick}
       aria-label={label}
       aria-pressed={pressed}
+      aria-disabled={off || undefined}
       title={showLabel ? undefined : label}
       data-testid={testId}
       className="call-focus"
       style={{
-        width: size, height: size, borderRadius: "50%", border: "none", padding: 0, cursor: "pointer", flexShrink: 0,
-        display: "flex", alignItems: "center", justifyContent: "center", ...look,
+        width: size, height: size, borderRadius: "50%", border: "none", padding: 0, cursor: off ? "default" : "pointer", flexShrink: 0,
+        display: "flex", alignItems: "center", justifyContent: "center", ...look, ...(off ? { opacity: 0.4 } : {}),
       }}
     >
       {children}
@@ -330,4 +348,41 @@ export function CallRoundButton({ label, size, tone, pressed, showLabel, onClick
       <span aria-hidden="true" style={{ height: 18, lineHeight: "18px", fontSize: 14, textAlign: "center", color: "#fff" }}>{label}</span>
     </div>
   );
+}
+
+/** Pause, and in its place Continue: the thumb that pressed the one finds the other. */
+export function CallPauseButton({ call, size, icon, showLabel }: { call: CallControls; size: number; icon: number; showLabel?: boolean }) {
+  const tr = useTr();
+  const paused = call.state.phase === "paused";
+  return (
+    <CallRoundButton
+      label={paused ? tr("call.resume", "Continue") : tr("call.pause", "Pause")}
+      size={size}
+      tone={paused ? "answer" : "glass"}
+      off={!paused && !canPauseCall(call.state.phase)}
+      showLabel={showLabel}
+      onClick={paused ? call.resume : call.pause}
+      testId={paused ? "call-resume" : "call-pause"}
+    >
+      {paused ? <ContinueIcon size={icon} /> : <PauseIcon size={icon} />}
+    </CallRoundButton>
+  );
+}
+
+/** What to know about the call as it is: that a pause is silent and does not last for ever, or how a simple call is interrupted. */
+export function CallHint({ call, style }: { call: Pick<CallControls, "state" | "fullDuplex">; style?: React.CSSProperties }) {
+  const tr = useTr();
+  const { phase } = call.state;
+  const { listening, phrase } = useWakePage();
+  if (phase === "paused") {
+    const minutes = { minutes: CALL_PAUSE_MAX_MS / 60_000 };
+    const ends = tr("call.pausedEnds", "After a pause of {minutes} minutes the call ends.", minutes);
+    // The wake phrase has a microphone of its own, which may be on already while it is starting.
+    const said = listening === "starting" ? ends
+      : listening === "listening" || listening === "press" ? `${tr("call.wake.listening", "Listening for “{phrase}”", { phrase })} · ${ends}`
+      : tr("call.pausedHint", "Your microphone is off. After a pause of {minutes} minutes the call ends.", minutes);
+    return <p data-testid="call-paused-hint" style={{ margin: 0, lineHeight: 1.45, ...style }}>{said}</p>;
+  }
+  if (call.fullDuplex || !canPauseCall(phase)) return null;
+  return <p data-testid="call-slow-mode" style={{ margin: 0, lineHeight: 1.45, ...style }}>{tr("call.slowMode", "Simple call: a little slower. Tap the crab to interrupt.")}</p>;
 }

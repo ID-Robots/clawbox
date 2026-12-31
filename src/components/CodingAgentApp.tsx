@@ -63,8 +63,8 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   const [removed, setRemoved] = useState<{ folder: string; trashPath: string } | null>(null);
   /** Whether the list of everything finished stands open: a task opened from it leads back to it as it was. */
   const [finished, setFinished] = useState(false);
-  /** As many of the finished ones as the first tab showed. */
-  const few = useState(LAST_FEW), tabs = useId();
+  /** The first tab's own such list, open or shut, and as many as it showed. */
+  const done = useState(false), few = useState(LAST_FEW), tabs = useId();
   // What did not work is said at the top of whichever page is up, and brought on screen: a button far down a page is no closer to it.
   const said = useRef<HTMLDivElement>(null);
   useEffect(() => { if (a.trouble) said.current?.scrollIntoView?.({ block: "nearest" }); }, [a.trouble]);
@@ -145,7 +145,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
           : project ? <ProjectPage key={project.directory} app={app} project={project} work={work} opened={opened} back={step} narrow={narrow} />
             : at === "solved" ? <Solved app={app} work={work} />
               : opened ? <>{asks.length > 0 && <Questions app={app} decisions={asks} inItem />}{opened.page}</>
-                : p.first === "now" ? <Now app={{ ...app, p: { ...p, showRun: (id) => { leave(id); p.showRun(id); }, showTeam: (id) => { leave(id); p.showTeam(id); } } }} work={work} few={few} />
+                : p.first === "now" ? <Now app={{ ...app, p: { ...p, showRun: (id) => { leave(id); p.showRun(id); }, showTeam: (id) => { leave(id); p.showTeam(id); } } }} work={work} few={few} finished={done} />
                   : <Projects app={app} work={work} removed={removed} onSeen={() => setRemoved(null)} finished={finished} onFinished={setFinished} />;
   // With the delete question open, Back closes it rather than leaving the project underneath it.
   useMobileBack(deleting !== null, () => setDeleting(null));

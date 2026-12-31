@@ -13,8 +13,8 @@
 #   - OpenClaw: with no chat recorded for the run the message goes to the
 #     owner's main conversation, and the gateway's store must hold it under
 #     the run's fixed frame "[Coding run <id> · milestone]";
-#   - Hermes: a run no Hermes chat asked for has no chat to tell, so the tool
-#     must refuse in words that say so, and the run still completes.
+#   - Hermes: with no chat recorded the message goes to the owner's desktop
+#     conversation, whose transcript must hold it under the same frame.
 #
 # Authenticated with the board's MCP bearer, read on the board (lib.sh `api`).
 # shellcheck source=scripts/nano-tests/lib.sh
@@ -63,39 +63,33 @@ RESULT=$(board '
 ' "$PROJECT_DIR" "$RUN_ID" 2>/dev/null)
 note "result.txt: $(printf '%s' "$RESULT" | tr '\n' ' ' | head -c 300)"
 
-if [ "$EDITION" = hermes ]; then
-  if printf '%s' "$RESULT" | grep -qi "not started from a ClawBox chat\|UNSUPPORTED"; then
-    ok "Hermes, no chat asked for the run: the tool refused in words that say there is no chat to tell"
-  else
-    not_ok "Hermes: expected the no-chat refusal in result.txt"
-  fi
+if printf '%s' "$PROGRESS" | grep -qF "Message to the assistant (milestone): $TOKEN"; then
+  ok "the run's page shows its message to the assistant"
 else
-  if printf '%s' "$PROGRESS" | grep -qF "Message to the assistant (milestone): $TOKEN"; then
-    ok "the run's page shows its message to the assistant"
-  else
-    not_ok "no 'Message to the assistant (milestone): $TOKEN' line on the run's page"
-  fi
-  if printf '%s' "$RESULT" | grep -qi "Posted into the assistant's chat"; then
-    ok "the tool answered that the message was posted into the assistant's chat"
-  else
-    not_ok "the tool did not say the message was posted into the assistant's chat"
-  fi
-  # The gateway keeps its sessions under the agent's state dir (files or its
-  # sqlite store); the frame and the token must be there, together.
-  # shellcheck disable=SC2016  # expanded on the board
-  SEEN=$(board '
-    d="$HOME/.openclaw/agents/main"
-    for i in $(seq 1 12); do
-      if grep -raF -- "[Coding run $1 · milestone] $2" "$d" >/dev/null 2>&1; then echo yes; exit 0; fi
-      sleep 5
-    done
-    echo no
-  ' "$RUN_ID" "$TOKEN")
-  if [ "$SEEN" = yes ]; then
-    ok "the assistant's conversation holds the message under the run's frame"
-  else
-    not_ok "the message is not in the assistant's conversation"
-  fi
+  not_ok "no 'Message to the assistant (milestone): $TOKEN' line on the run's page"
+fi
+if printf '%s' "$RESULT" | grep -qi "\(Posted\|Queued\) into the assistant's chat"; then
+  ok "the tool answered that the message went into the assistant's chat"
+else
+  not_ok "the tool did not say the message went into the assistant's chat"
+fi
+# OpenClaw's gateway keeps its sessions under the agent's state dir (files or
+# its sqlite store), Hermes' desktop chat is a transcript in the data dir; the
+# frame and the token must be there, together.
+# shellcheck disable=SC2016  # expanded on the board
+SEEN=$(board '
+  d="$HOME/.openclaw/agents/main"
+  [ "$3" = hermes ] && d="$REPO/data/chat-transcripts/desktop.jsonl"
+  for i in $(seq 1 12); do
+    if grep -raF -- "[Coding run $1 · milestone] $2" "$d" >/dev/null 2>&1; then echo yes; exit 0; fi
+    sleep 5
+  done
+  echo no
+' "$RUN_ID" "$TOKEN" "$EDITION")
+if [ "$SEEN" = yes ]; then
+  ok "the assistant's conversation holds the message under the run's frame"
+else
+  not_ok "the message is not in the assistant's conversation"
 fi
 
 remove_project_dir

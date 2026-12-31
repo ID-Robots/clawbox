@@ -7,7 +7,6 @@ import { translations } from "@/lib/translations";
 import { useWhatsNew, WHATS_NEW_SETTLE_MS } from "@/lib/use-whats-new";
 import {
   WHATS_NEW_DOCS_URL,
-  WHATS_NEW_GENERIC_IMAGE,
   WHATS_NEW_HIGHLIGHTS,
   WHATS_NEW_PLANS_URL,
   type WhatsNewPlanCta,
@@ -47,7 +46,7 @@ const PREVIOUS_HIGHLIGHTS = ["multiUser", "monitorMode", "githubBackup", "kiosk"
 const OLDER_HIGHLIGHTS = ["phoneFullscreen", "chatRestore", "webappData", "autoMerge", "codingAgent", "hostname", "phoneChat", "modelPills"];
 /** The 4.4 and 4.5 cards' highlight keys, which the cards after them replaced. */
 const REPLACED_HIGHLIGHTS = ["vault", "orgMode", "externalEngine", "weeklyUpdate", "officeFiles", "phone", "oneClaudeSignIn", "makeAnApp"];
-/** The highlights' pictures, as strings: a release may show the generic one on every slide. */
+/** The highlights' pictures, as strings. */
 const PICTURES: readonly { image: string; fullImage: string }[] = WHATS_NEW_HIGHLIGHTS;
 
 function stateWith(cta: WhatsNewPlanCta, overrides: Partial<WhatsNewState> = {}): WhatsNewState {
@@ -88,13 +87,13 @@ describe("WhatsNewCard", () => {
     expect(within(dialog).getByRole("region", { name: "Highlights of ClawBox 4.6" })).toBeInTheDocument();
   });
 
-  it("pages through the five 4.6 highlights, one per slide, each over its picture", () => {
+  it("pages through the seven 4.6 highlights, one per slide, each over its picture", () => {
     render(<WhatsNewCard state={MAX} onDismiss={() => {}} />);
-    expect(WHATS_NEW_HIGHLIGHTS).toHaveLength(5);
+    expect(WHATS_NEW_HIGHLIGHTS).toHaveLength(7);
     WHATS_NEW_HIGHLIGHTS.forEach((item, i) => {
       const current = slide();
       expect(current).toHaveAttribute("aria-roledescription", "slide");
-      expect(current).toHaveAccessibleName(`${i + 1} of 5`);
+      expect(current).toHaveAccessibleName(`${i + 1} of 7`);
       expect(within(current).getByRole("heading", { level: 3 })).toHaveTextContent(en[item.title]);
       expect(within(current).getByText(en[item.summary])).toBeInTheDocument();
       expect(within(current).getByTestId("whats-new-image")).toHaveAttribute("src", item.image);
@@ -109,8 +108,10 @@ describe("WhatsNewCard", () => {
     expect(WHATS_NEW_HIGHLIGHTS.map((item) => en[item.title])).toEqual([
       "A new look, dark or light",
       "Call your assistant",
+      "Read along while it talks",
       "Ready assistants, one click to install",
       "Your phone, paired with a scan",
+      "A desktop of your own",
       "Coding runs that check their own work",
     ]);
     for (const item of WHATS_NEW_HIGHLIGHTS) {
@@ -122,13 +123,9 @@ describe("WhatsNewCard", () => {
     }
   });
 
-  it("every picture ships in public/: a small WebP screenshot of its own, or the generic picture", () => {
-    // The generic picture is a real JPEG, the ClawBox wallpaper: no feature
-    // in it, so a highlight without a screenshot never shows another one.
-    expect(readFileSync(path.join(process.cwd(), "public", WHATS_NEW_GENERIC_IMAGE)).subarray(0, 3)).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
+  it("every picture ships in public/: a small WebP screenshot of its own", () => {
     const seen = new Set<string>();
     for (const { image } of PICTURES) {
-      if (image === WHATS_NEW_GENERIC_IMAGE) continue;
       expect(image, image).toMatch(/^\/whats-new\/4\.6\/[a-z-]+\.webp$/);
       expect(seen.has(image), `${image} is used twice`).toBe(false);
       seen.add(image);
@@ -156,7 +153,7 @@ describe("WhatsNewCard", () => {
     expect(slide()).toHaveAttribute("data-slide", "0");
 
     const dots = screen.getAllByTestId("whats-new-dot");
-    expect(dots).toHaveLength(5);
+    expect(dots).toHaveLength(7);
     expect(dots[0]).toHaveAttribute("aria-current", "step");
     fireEvent.click(screen.getByRole("button", { name: "Show highlight 3" }));
     expect(slide()).toHaveAttribute("data-slide", "2");
@@ -301,7 +298,7 @@ describe("WhatsNewCard", () => {
     expect(screen.getByTestId("whats-new-backdrop").className).toMatch(/\bfixed\b.*\binset-0\b/);
     expect(screen.getByRole("dialog").className).toContain("max-h-full");
     expect(screen.getByTestId("whats-new-slides").className).toMatch(/min-h-0.*overflow-y-auto/);
-    expect(screen.getByTestId("whats-new-image").parentElement?.className).toMatch(/max-h-\[\d+dvh\]/);
+    expect(screen.getByTestId("whats-new-image").parentElement?.className).toMatch(/max-w-\[[\d.]+dvh\] aspect-\[16\/10\]/);
   });
 
   it("no longer carries the 4.4, 4.2, 4.1 or 4.0 card's highlights", () => {
@@ -433,7 +430,7 @@ describe("WhatsNewCard", () => {
       expect(dialog).toHaveAttribute("aria-modal", "true");
       expect(viewImage()).toHaveAttribute("src", WHATS_NEW_HIGHLIGHTS[1].fullImage);
       expect(viewImage()).toHaveAttribute("alt", en[WHATS_NEW_HIGHLIGHTS[1].title]);
-      expect(within(dialog).getByText("2 of 5", { exact: false })).toBeInTheDocument();
+      expect(within(dialog).getByText("2 of 7", { exact: false })).toBeInTheDocument();
       expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Close full screen" }));
       // Drawn over the card: in the body, one layer above it.
       expect(dialog.parentElement).toBe(document.body);
@@ -549,11 +546,6 @@ describe("WhatsNewCard", () => {
     it("every full-resolution screenshot is a real WebP of at most 1920x1200, in 16:10, kept small", () => {
       const seen = new Set<string>();
       for (const { image, fullImage } of PICTURES) {
-        // No screenshot yet: the generic picture, full screen as well.
-        if (image === WHATS_NEW_GENERIC_IMAGE) {
-          expect(fullImage, fullImage).toBe(WHATS_NEW_GENERIC_IMAGE);
-          continue;
-        }
         expect(fullImage, fullImage).toBe(image.replace(/\.webp$/, "-full.webp"));
         expect(seen.has(fullImage)).toBe(false);
         seen.add(fullImage);

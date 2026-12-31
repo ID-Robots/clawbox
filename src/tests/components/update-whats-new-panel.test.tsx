@@ -120,7 +120,7 @@ describe("UpdateWhatsNewPanel", () => {
     expect(panel).toHaveAttribute("data-kind", "bundled");
     const list = within(panel).getByRole("list");
     expect(list).not.toHaveAttribute("lang");
-    expect(within(list).getAllByRole("listitem")).toHaveLength(5);
+    expect(within(list).getAllByRole("listitem")).toHaveLength(7);
     expect(within(list).getByText(de["whatsNew.lookTitle"])).toBeInTheDocument();
     expect(within(list).getByText(de["whatsNew.callBody"])).toBeInTheDocument();
     expect(within(list).getByText(de["whatsNew.checkedTitle"])).toBeInTheDocument();

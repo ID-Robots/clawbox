@@ -10,6 +10,7 @@ import UpdateWhatsNewShowcase, {
   SHOWCASE_NARROW_PX,
   SHOWCASE_TYPE_MS,
   type Floor,
+  type ShowcaseItem,
 } from "@/components/UpdateWhatsNewShowcase";
 import { whatsNewEn } from "@/lib/edition-translations/en-whats-new";
 import { translations } from "@/lib/translations";
@@ -872,6 +873,29 @@ describe("UpdateWhatsNewShowcase — the target release's clips", () => {
     pick(showcase, 3);
     expect(showcase.querySelectorAll("video")).toHaveLength(0);
     expect(stage(showcase).querySelector("img[data-showcase-clip]")).toHaveAttribute("src", NOTES[3].media!.src);
+  });
+
+  it("puts the narrow camera over the feature on the notes' picture too, as on this build's own, and leaves other clips centred", () => {
+    const item = (key: string, media: ShowcaseItem["media"]): ShowcaseItem =>
+      ({ key, title: key, body: "Words.", image: "/own.webp", media });
+    const image = { src: `${DOCS}/call.webp`, kind: "image" as const };
+    render(
+      <UpdateWhatsNewShowcase
+        items={[item("whatsNew.callTitle", image), item("whatsNew.callTitle", null), item("Moving tiles", image)]}
+        release="9.9" tr={(_key, english) => english} headingLevel="h4" releaseLink={null}
+      />,
+    );
+    const showcase = screen.getByTestId("whats-new-showcase");
+    const camera = () => stage(showcase).querySelector("img")!.parentElement!;
+    const notes = camera();
+    expect(stage(showcase)).toHaveAttribute("data-view", "clip");
+    expect(notes).toHaveClass("wns-cam");
+    pick(showcase, 1);
+    expect(stage(showcase)).toHaveAttribute("data-view", "image");
+    expect(notes.style.getPropertyValue("--wns-fx")).not.toBe("");
+    for (const at of ["--wns-fx", "--wns-fy"]) expect(notes.style.getPropertyValue(at)).toBe(camera().style.getPropertyValue(at));
+    pick(showcase, 2);
+    expect(camera()).toHaveClass("wns-clip");
   });
 
   it("falls back, per slide, from the clip to this build's screenshot of the same highlight, then to points", () => {
