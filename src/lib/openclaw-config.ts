@@ -8,7 +8,7 @@ import {
 } from "@/lib/openclaw-gateway-ws";
 import { listAgentIds, readSessionEntries, sessionStorePath } from "./openclaw-session-store";
 import { isPatchableSession, patchSessionModels, type GatewayRpcCall } from "./openclaw-session-model";
-import { clearPairingState, findPairingRequester, readAllPairingAllowEntries, readPairingAllowEntries, readPairingRequests } from "./openclaw-state-store";
+import { PAIRING_CODE_MS, clearPairingState, findPairingRequester, readAllPairingAllowEntries, readPairingAllowEntries, readPairingRequests } from "./openclaw-state-store";
 import { defaultTelegramAccount, telegramAccountAllowFrom, telegramAccountDmPolicy } from "./openclaw-telegram-account";
 import fsSync from "fs";
 import path, { untraced } from "@/lib/runtime-path";
@@ -4174,7 +4174,8 @@ export async function approveTelegramPairing(code: string): Promise<void> {
     const settings: OpenclawConfigSetArgs[] = [];
     try {
       requester = findPairingRequester(TELEGRAM_CHANNEL_ID, normalized)
-        ?? (await readTelegramPairingRequests()).find((r) => r.code === normalized)?.id;
+        ?? (await readTelegramPairingRequests()).find((r) =>
+          r.code === normalized && Date.now() - Date.parse(r.createdAt ?? "") < PAIRING_CODE_MS)?.id;
       const config = await readConfigStrict();
       hadSession = config.session !== undefined;
       const missing = await missingContactSettings(config, {

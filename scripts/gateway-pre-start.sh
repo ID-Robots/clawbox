@@ -2930,6 +2930,8 @@ def _several_contacts():
                     _entries += _approved(_db_path, "ro")
                     break
                 except sqlite3.OperationalError as _err:
+                    if "no such table" in str(_err):
+                        raise
                     _locked = _err
                 # Something holds it locked: read a copy, with its log or its
                 # journal, taken while none of them changed. SQLite recovers that
@@ -2950,8 +2952,11 @@ def _several_contacts():
         else:
             # Not migrated to the database yet: one `<channel>-<account>-allowFrom.json` each.
             for _file in glob.glob(os.path.join(glob.escape(_home), "credentials", "*-allowFrom.json")):
-                with open(_file) as _fh:
-                    _entries += [(os.path.basename(_file).split("-")[0], _entry) for _entry in json.load(_fh).get("allowFrom") or []]
+                try:
+                    with open(_file) as _fh:
+                        _entries += [(os.path.basename(_file).split("-")[0], _entry) for _entry in json.load(_fh).get("allowFrom") or []]
+                except Exception as _err:
+                    print(f"  WARN: {os.path.basename(_file)} could not be read ({type(_err).__name__}); counting the other contacts")
     except Exception as _err:
         print(f"  WARN: the approved contacts could not be read ({type(_err).__name__}); counting the configured ones alone")
     for _name, _entry in _entries:

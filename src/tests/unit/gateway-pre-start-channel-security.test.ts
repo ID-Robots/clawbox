@@ -381,6 +381,15 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh channel security", () => {
       }
     });
 
+    // Each in turn: the order the files are listed in is the file system's.
+    it.each(["signal", "telegram", "whatsapp"])("counts the other approval files when %s's cannot be read", (broken) => {
+      mkdirSync(path.join(dir, "credentials"));
+      for (const app of ["signal", "telegram", "whatsapp"]) {
+        writeFileSync(path.join(dir, "credentials", `${app}-default-allowFrom.json`), app === broken ? "{" : JSON.stringify({ allowFrom: ["111"] }));
+      }
+      expect(applyPolicy({})).toMatchObject({ session: { dmScope: "per-channel-peer" }, changed: true });
+    });
+
     it("still starts when the state database cannot be read", () => {
       mkdirSync(path.join(dir, "state"));
       writeFileSync(path.join(dir, "state", "openclaw.sqlite"), "not a database");

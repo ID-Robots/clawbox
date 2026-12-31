@@ -802,6 +802,15 @@ describe("approveTelegramPairing gives each approved contact a conversation of t
       expect(commands()).toEqual(["pairing approve"]);
     });
 
+    it("changes nothing for a code that ran out", async () => {
+      await writeCredentials("telegram-pairing.json", JSON.stringify({ version: 1, requests: [request(SECOND, "AAAA2222", 61)] }));
+      await writeCredentials("telegram-default-allowFrom.json", JSON.stringify({ version: 1, allowFrom: [OWNER_ID] }));
+      const before = await readConfig();
+      await expect(approve()).rejects.toThrow("No pending pairing request");
+      expect(commands()).toEqual([]);
+      expect(await readConfig()).toEqual(before);
+    });
+
     it("approves nobody when a list cannot be read", async () => {
       await writeCredentials("whatsapp-default-allowFrom.json", "{");
       await expect(approve()).rejects.toMatchObject({ code: "contact_conversation_failed" });

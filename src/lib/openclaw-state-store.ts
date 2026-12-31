@@ -333,7 +333,7 @@ export function readPairingRequests(channel: string, account = "default"): Pairi
 }
 
 /** How long a pairing code is good for, docs/channels/pairing.md in the pinned core. */
-const PAIRING_CODE_MS = 60 * 60_000;
+export const PAIRING_CODE_MS = 60 * 60_000;
 
 /**
  * The sender whose pairing code this is, on any of the channel's accounts, as
