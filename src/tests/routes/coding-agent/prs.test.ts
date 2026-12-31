@@ -192,7 +192,9 @@ describe("the list", () => {
     expect(await readAgain()).toMatchObject({ signedOut: true, open: [] });
     // Signing in is seen at once, not when the answer has grown old.
     gh.mockImplementation(answer);
-    expect((await lib.readPullRequests()).list.signedOut).toBe(false);
+    const { list, kept } = await lib.readPullRequests();
+    await kept;
+    expect(list.signedOut).toBe(false);
   });
 
   it("names a project whose own git cannot be read, and never takes the repository around it for its own", async () => {
@@ -274,7 +276,9 @@ describe("the list", () => {
     vi.setSystemTime(Date.now() - DAY);
     github["acme/shop"] = [pr(1), pr(2)];
     vi.advanceTimersByTime(5 * 60_000);
-    expect((await lib.readPullRequests()).list.open).toHaveLength(2);
+    const { list, kept } = await lib.readPullRequests();
+    await kept;
+    expect(list.open).toHaveLength(2);
   });
 
   it("goes on under the new name of a repository, and knows its runs by the old one", async () => {
@@ -311,7 +315,7 @@ describe("the list", () => {
     expect(asked).toHaveLength(1);
     expect(gh.mock.calls[0][1]).toBeLessThanOrEqual(20_000);
     vi.advanceTimersByTime(61_000);
-    await lib.readPullRequests();
+    await (await lib.readPullRequests()).kept;
     expect(asked).toHaveLength(2);
   });
 
