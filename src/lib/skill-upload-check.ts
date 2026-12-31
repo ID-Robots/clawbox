@@ -79,7 +79,8 @@ const URL_PASSWORD_RE = /\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s/?#@:]{0,120}:([^\s/?#
 const PASSWORD_NAMES = "password|passwd|passphrase|passcode|passwort|kennwort|contraseña|mot de passe|wachtwoord|lösenord|парола(?:та)?|пароль|パスワード|密码|口令";
 const PIN_WORDS = "(?:pin|пин)(?:[ -]?(?:code|код(?:ът|а)?))?";
 const PASSWORD_WORDS = `${PASSWORD_NAMES}|pass|pwd|${PIN_WORDS}`;
-const KEY_WORDS = "(?:api|access|secret|private|auth|licen[cs]e|client|app|bot|service|account)[ _-]?(?:key|token|secret)|credentials?|secret|token|key|токен|ключ(?:ът|а)?|schlüssel|clé|clave|chiave|sleutel|nyckel|トークン|キー|密钥|令牌";
+const KEY_NAMES = "(?:api|access|secret|private|auth|licen[cs]e|client|app|bot|service|account)[ _-]?(?:key|token|secret)";
+const KEY_WORDS = `${KEY_NAMES}|credentials?|secret|token|key|токен|ключ(?:ът|а)?|schlüssel|clé|clave|chiave|sleutel|nyckel|トークン|キー|密钥|令牌`;
 /** Short words that also end ordinary ones ("monkey", "compass"): written small, they count only standing on their own. */
 const SHORT_WORD = /^(?:pass|pwd|pin|пин|key|token|secret)$/;
 /** A bare "key" is as often a column or a setting as a secret. */
@@ -94,7 +95,7 @@ const NAMED_VALUE_RE = new RegExp(
 /** A name alone on its line, whose value is on the next: a heading, a list item, YAML's `key: >`. */
 const NAME_ALONE_RE = new RegExp(String.raw`^[\s#>|-]*(?:[\p{L}\p{N}_ .-]{0,40})(?:${PASSWORD_WORDS}|${KEY_WORDS})\s*[:=：]?\s*(?:[>|][+-]?)?\s*$`, "iu");
 /** The head of a table's column that holds passwords or keys. A column of tokens or pins is as often about words and wires. */
-const COLUMN_RE = new RegExp(String.raw`(?:^|[^\p{L}])(?:${PASSWORD_NAMES}|pass|pwd|api[ _-]?(?:key|token))$`, "iu");
+const COLUMN_RE = new RegExp(String.raw`(?:^|[^\p{L}])(?:${PASSWORD_NAMES}|pass|pwd|${KEY_NAMES})$`, "iu");
 
 /** One word of a command, or a value in a sentence: in quotes, or up to the next space. */
 const ARG = String.raw`(?:"([^"\n]{1,200})"|'([^'\n]{1,200})'|((?!-)[^\s"'|;&]{1,200}))`;
@@ -132,10 +133,15 @@ function wordy(value: string): boolean {
 
 /** Pairs of letters that make up most of what words are made of. */
 const WORD_PAIRS = new Set("ab ac ad ag ai al am an ap ar as at au ay bl bo ca ce ch ck cl co cr ct da de di ds ea ec ed ee ef el em en ep er es et ev ew ex fe fi fo ge gi gr ha he ho ic id ie ig il im in io ir is it ke la le li ll lo ls lu ma me mi mo mp na nc nd ne nf ng ni no ns nt nv oa oc od ol om on op or ot ou ov ow pa pe pl po pp pr pt qu ra rc rd re ri rm rn ro rr rs rt sa sc se sh si so sp ss st su ta tc te th ti to tr ts tt tu ue ul un ur us ut va ve vi wa".split(" "));
-/** A generated value without a digit: 20 letters or more, large and small, that make no words. `myApiKeyFromTheSettings` makes some. */
+/**
+ * A generated value without a digit: 20 letters or more that make no words.
+ * `myApiKeyFromTheSettings` makes some. In one case it has to be one unbroken
+ * word: `MAX_RUN_CPU_MS` is a name.
+ */
 function randomLetters(value: string): boolean {
-  if (!/^[A-Za-z+/=_-]+$/.test(value) || !/[a-z]/.test(value) || !/[A-Z]/.test(value)) return false;
+  if (!/^(?:[a-z]+|[A-Z]+|(?=.*[a-z])(?=.*[A-Z])[A-Za-z+/=_-]+)$/.test(value)) return false;
   const letters = value.replace(/[^A-Za-z]/g, "").toLowerCase();
+  if (new Set(letters).size < 8) return false; // "aaaaaaaa…"
   const pairs = Array.from({ length: Math.max(0, letters.length - 1) }, (_, i) => letters.slice(i, i + 2));
   return letters.length >= 20 && pairs.filter((pair) => WORD_PAIRS.has(pair)).length < pairs.length / 2;
 }
@@ -328,12 +334,20 @@ export function checkSkillText(text: string, known: KnownHere): SkillFinding[] {
     if (!goesOn) start = `${full.slice(0, 200).replace(/\\$/, "")} `;
     // A table says once, on top, what stands in its columns.
     const cells = full.replace(/[*`]/g, "").split("|").map((cell) => cell.trim());
+    let inTable: "secret" | "maybe" | null = null;
     if (cells.length < 2) columns = null;
-    else if (columns?.some((name, n) => name && cells[n] && secretIn(`${name}: ${cells[n]}`, known))) add("maybe", line, null);
-    else if (/^[\s|:-]*$/.test(lines[i + 1] ?? "") && lines[i + 1]?.includes("--")) columns = cells.map((cell) => (COLUMN_RE.test(cell) ? cell : ""));
+    else if (columns) {
+      for (const [n, name] of columns.entries()) {
+        const cell = cells[n];
+        if (!name || !cell || /^[:-]+$/.test(cell)) continue;
+        const verdict = secretIn(`${name}: ${cell}`, known);
+        // Several words are a sentence about the key as often as a key.
+        if (verdict && inTable !== "secret") inTable = /\s/.test(cell) ? "maybe" : verdict;
+      }
+    } else if (/^[\s|:-]*$/.test(lines[i + 1] ?? "") && lines[i + 1]?.includes("--")) columns = cells.map((cell) => (COLUMN_RE.test(cell) ? cell : ""));
     if (!full.trim()) return;
     for (const piece of pieces(full)) {
-      const secret = secretIn(piece, known, goesOn ? start : "");
+      const secret = inTable === "secret" ? inTable : secretIn(piece, known, goesOn ? start : "") ?? inTable;
       if (secret) add(secret, line, null);
       // Only what could be one goes to redactText: its rules for keys are slow on a long run of joined words.
       for (const m of piece.matchAll(ACCOUNT_LIKE_RE)) {

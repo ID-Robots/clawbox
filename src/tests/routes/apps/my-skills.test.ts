@@ -23,6 +23,7 @@ const MCP_TOKEN = "mcp-bearer-token-for-the-agent-0123456789";
 /** Made up, in the shape of a real one. */
 const KEY = ["sk", "proj", "Zq8vT3nL0pXw7RbK2mYc"].join("-");
 const LETTERS_KEY = ["vKqTzWbNxRjLmHsY", "cPdFgQeUaIoXkBtM"].join("");
+const HEX_KEY = ["9f8a7b6c5d4e3f2a", "1b0c9d8e7f6a5b4c"].join("");
 
 interface Upload { metadata: Record<string, unknown>; files: { path: string; text: string }[] }
 /** The stand-in Store: what it lists, whether it takes skills, and every upload it got. */
@@ -223,6 +224,10 @@ describe.each(["openclaw", "hermes"])("an upload on %s", (active) => {
 
   it.each([
     ["a key of letters alone", `API_KEY = "${LETTERS_KEY}"\n`],
+    ["a key of small letters alone", `API_KEY="${LETTERS_KEY.toLowerCase()}"\n`],
+    ["a key of capitals alone", `API_KEY=${LETTERS_KEY.toUpperCase()}\n`],
+    ["a key in a table's column", `| Name | API_KEY |\n|---|---|\n| Acme | ${HEX_KEY} |\n\nThen read on.\n`],
+    ["a password in a table's column", "| User | Password |\n|---|---|\n| admin | Robots2026! |\n"],
     ["a password on a command line", "sshpass -p Robots2026 ssh root@host\n"],
   ])("refuses %s written after the screen, whatever was confirmed", async (_, text) => {
     const dir = write(made("weekly-report"), { "SKILL.md": skill("Weekly report") });

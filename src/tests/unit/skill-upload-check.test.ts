@@ -4,6 +4,8 @@ import { checkSkillFile, checkSkillText, skillFileText, type SkillFindingKind } 
 
 const known = { names: ["Иван Иванов"], hosts: ["acme-box"], secrets: ["Tr0ubadour-literal"] };
 const LETTERS = ["vKqTzWbNxRjLmHsY", "cPdFgQeUaIoXkBtM"].join("");
+const SMALL_LETTERS = ["qzvkwtbnxrjlmhsy", "cpdfgqeuaioxkbtm"].join("");
+const HEX = ["9f8a7b6c5d4e3f2a", "1b0c9d8e7f6a5b4c"].join("");
 const kinds = (text: string) => new Set(checkSkillText(text, known).map((one) => one.kind));
 
 describe("what stops an upload", () => {
@@ -17,6 +19,10 @@ describe("what stops an upload", () => {
     ["a sign-in header without a digit", `Authorization: Bearer ${LETTERS}`],
     ["letters alone under a key's name, in quotes", `API_KEY = "${LETTERS}"`],
     ["letters alone under a key's name, bare", `client_secret: ${LETTERS.slice(0, 20)}`],
+    ["small letters alone, in quotes", `API_KEY="${SMALL_LETTERS}"`],
+    ["small letters alone, bare", `auth_token: ${SMALL_LETTERS.slice(0, 20)}`],
+    ["capitals alone, in quotes", `API_KEY="${SMALL_LETTERS.toUpperCase()}"`],
+    ["capitals alone, bare", `DB_PASSWORD=${SMALL_LETTERS.toUpperCase()}`],
     ["a password under its name", "DB_PASSWORD=S3cr3t!x"],
     ["a password in a sentence", "Паролата е Zima2026!"],
     ["a password in a table", "| password | Hunter2! |"],
@@ -55,7 +61,8 @@ describe("a password that stands under no name", () => {
     "Message PIN is 4512",
     "ПИН: 4512",
     "Cookie: session=a8f3k2m9x7q1w5e8r4t6",
-    "| User | Password |\n|---|---|\n| admin | Robots2026! |",
+    "| User | Password |\n|---|---|\n| admin | Robots2026! or Robots2027! |",
+    SMALL_LETTERS,
   ])("in a sentence needs a yes: %j", (text) => {
     expect(kinds(text)).toEqual(new Set(["maybe"]));
   });
@@ -75,8 +82,37 @@ describe("a password that stands under no name", () => {
     expect(kinds(text)).toEqual(new Set());
   });
 
-  it.each(["token = myTokenProviderFromSettings", "api_key = readMyApiKeyFromTheEnvironment"])("joined words do not stop the upload: %j", (text) => {
+  it.each([
+    "token = myTokenProviderFromSettings",
+    "api_key = readMyApiKeyFromTheEnvironment",
+    "API_KEY=CLAWBOX_RUN_CPU_BUDGET",
+    "secret: correcthorsebatterystaple",
+    "Passwort: datenschutzgrundverordnung",
+    "token: aaaaaaaaaaaaaaaaaaaaaaaa",
+  ])("joined words do not stop the upload: %j", (text) => {
     expect(kinds(text)).not.toContain("secret");
+  });
+});
+
+describe("a table with a column of keys or passwords", () => {
+  const table = (head: string, cell: string) => `| Name | ${head} | Note |\n|:-----|---------|------|\n| Acme | ${cell} | live |\n\nThen run cat orders2026 | sort9backwards and read on.\n`;
+
+  it.each([
+    ["API_KEY", HEX],
+    ["**API key**", `\`${SMALL_LETTERS}\``],
+    ["Client secret", HEX],
+    ["Password", "Robots2026!"],
+    ["Парола", "Robots2026!"],
+  ])("under %s a value of one word stops the upload, in its own line only", (head, cell) => {
+    expect(checkSkillText(table(head, cell), known)).toEqual([{ kind: "secret", line: 3, text: null }]);
+  });
+
+  it("several words need a yes at most", () => {
+    expect(checkSkillText(table("API_KEY", `${HEX} until May`), known)).toEqual([{ kind: "maybe", line: 3, text: null }]);
+  });
+
+  it.each([["API_KEY", "required"], ["Password", "at least 8 characters"], ["Password", "$DB_PASSWORD"], ["Token", "UINT16_BE"]])("under %s %j is not one", (head, cell) => {
+    expect(kinds(table(head, cell))).toEqual(new Set());
   });
 });
 
