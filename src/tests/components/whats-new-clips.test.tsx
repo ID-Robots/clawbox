@@ -206,6 +206,24 @@ describe("a highlight's clip on the What's new card", () => {
     expect(screen.getByTestId("whats-new-lightbox-image")).toHaveAttribute("src", ONE.fullImage);
   });
 
+  it("gives a clip its whole time again when the owner comes back to the page, on the card and full screen", () => {
+    vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockReturnValue(false);
+    const backJustBeforeTheTimer = () => {
+      hidePage();
+      advance(CLIP_TIMEOUT_MS - 1);
+      hidden = false;
+      act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+      advance(CLIP_TIMEOUT_MS - 1);
+    };
+    mountCard();
+    loads(slideVideo());
+    backJustBeforeTheTimer();
+    expect(slideVideo()).not.toBeNull();
+    fireEvent.click(screen.getByTestId("whats-new-expand"));
+    backJustBeforeTheTimer();
+    expect(screen.getByTestId("whats-new-lightbox-video")).toBeInTheDocument();
+  });
+
   it("waits for a press where the browser plays nothing by itself: the picture, its speaker button, and the controls full screen", async () => {
     play.mockRejectedValueOnce(new DOMException("no", "NotAllowedError"));
     mountCard();

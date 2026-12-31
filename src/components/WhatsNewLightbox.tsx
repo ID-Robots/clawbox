@@ -82,8 +82,10 @@ export default function WhatsNewLightbox({ index, clip, onClipFailed, reduced, o
     };
     wait();
     for (const moved of ["timeupdate", "play"]) video.addEventListener(moved, wait);
+    document.addEventListener("visibilitychange", wait);
     return () => {
       window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", wait);
       for (const moved of ["timeupdate", "play"]) video.removeEventListener(moved, wait);
     };
   }, [clip, onClipFailed]);

@@ -116,9 +116,12 @@ export function ClipVideo({ src, poster, captions, active, playing, sound = fals
     };
     wait();
     element.addEventListener("timeupdate", wait);
+    // Back on the page, a clip has its whole time again to go on.
+    document.addEventListener("visibilitychange", wait);
     return () => {
       window.clearTimeout(timer);
       element.removeEventListener("timeupdate", wait);
+      document.removeEventListener("visibilitychange", wait);
     };
   }, [active, playing, shown]);
 
