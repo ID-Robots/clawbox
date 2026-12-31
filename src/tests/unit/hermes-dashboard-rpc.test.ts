@@ -144,6 +144,21 @@ describe("dashboardRpc", () => {
     expect(socket.closed).toBe(true);
   });
 
+  it("mints no ticket for a caller who has already gone", async () => {
+    expect(await dashboardRpc("llm.oneshot", {}, { signal: AbortSignal.abort() })).toBeNull();
+    expect(ticketMock).not.toHaveBeenCalled();
+  });
+
+  it("returns null at once when the caller aborts while the ticket is being minted, and stops that request", async () => {
+    ticketMock.mockImplementation(() => new Promise(() => {}));
+    const cancel = new AbortController();
+    const call = dashboardRpc("llm.oneshot", {}, { signal: cancel.signal });
+    cancel.abort();
+    expect(await call).toBeNull();
+    expect((ticketMock.mock.calls[0][0] as AbortSignal).aborted).toBe(true);
+    expect(fake.made).toHaveLength(0);
+  });
+
   it("returns null when the socket errors", async () => {
     const call = dashboardRpc("reload.mcp", { confirm: true });
     const socket = await latest();

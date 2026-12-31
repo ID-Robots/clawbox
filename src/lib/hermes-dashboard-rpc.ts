@@ -94,7 +94,10 @@ export async function dashboardRpc(
   // that the stored password still opens it, and that the socket endpoints are
   // enabled. Nothing weaker tests all three, and on an edition with no
   // dashboard it is the call that fails first and cheapest.
-  const ticket = await dashboardWsTicket().catch(() => null);
+  // A caller who leaves waits for none of it, the sign-in it may need included.
+  if (opts.signal?.aborted) return null;
+  const left = new Promise<null>((resolve) => opts.signal?.addEventListener("abort", () => resolve(null), { once: true }));
+  const ticket = await Promise.race([dashboardWsTicket(opts.signal).catch(() => null), left]);
   if (!ticket || opts.signal?.aborted) return null;
 
   let socket: WebSocket;
