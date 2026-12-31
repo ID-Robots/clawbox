@@ -1,6 +1,6 @@
 # ClawBox 4.6.0
 
-Previous release: v4.5.1, 16 December 2026. 2091 commits.
+Previous release: v4.5.1, 16 December 2026. 2130 commits.
 
 4.6.0 gives ClawBox a new look, dark or light, and Settings in a new order
 with a search. You can call your assistant from the chat and talk, install a
@@ -112,6 +112,9 @@ card.
 - **Arrange the desktop.** Ask it to open, move, close or snap windows, dock the
   chat, move icons, send the crab left or right, or work the Prime Radiant
   window.
+- **Present a drawing.** **Present** in Clawdle shows only the drawing, over the
+  whole desktop. The assistant can switch it on too, and point at a part while
+  it explains.
 - **Apps in a style.** Every app it builds comes out in one of 20 ClawBox app
   styles. Name one, or let it choose.
 - **Connect Microsoft and Slack.** In **Settings → Connections** you sign in, and
@@ -222,6 +225,8 @@ card.
 - The first chat on a new box no longer hangs on its first message.
 - On OpenClaw, Telegram voice notes are transcribed by the ClawBox cloud again.
 - Coding runs keep their secrets hidden in logs after the web server restarts.
+- A coding run that gave up and is resumed keeps an old secret hidden, also when
+  you have replaced it since.
 - When a coding team stops or continues after a restart, work a helper had not
   saved yet is kept. Before, its folder could be deleted.
 - Coding Agent settings: every saved "Allow next time" rule is listed, and
@@ -230,6 +235,9 @@ card.
   words exactly as you wrote them, also when they hold a `$NAME`.
 - A coding run moves on to the next Claude account when a subscription has ended
   or is unpaid.
+- On OpenClaw, the box no longer starts a full memory rebuild by itself while the
+  memory search engine does not answer. Such a rebuild could only fail, and could
+  break off an app install.
 - An Android app downloaded from Files keeps its .apk name.
 - **Settings → Health** shows the disk also when one mounted drive does not
   answer.
