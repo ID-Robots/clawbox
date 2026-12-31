@@ -275,7 +275,7 @@ beforeAll(async () => {
   restoreEnv = saveEnv(
     "CLAWBOX_ROOT", "HOME", "PATH", "HERMES_HOME", "HERMES_CONFIG", "HERMES_BIN", "BUN_BIN", "CLAWBOX_OPENCLAW_HOME",
     "CLAWBOX_EDITION", "CLAWBOX_EDITION_FILE", "CLAWBOX_GOOGLE_CLIENT_ID", "CLAWBOX_GOOGLE_CLIENT_SECRET",
-    "CLAWBOX_GOOGLE_REDIRECT_URI", "CLAWBOX_GOOGLE_API_ORIGIN",
+    "CLAWBOX_GOOGLE_REDIRECT_URI", "CLAWBOX_GOOGLE_API_ORIGIN", "CLAWBOX_GOOGLE_CONNECT_ENABLED",
   );
   root = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-google-connect-root-"));
   home = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-google-connect-home-"));
@@ -343,6 +343,7 @@ beforeEach(() => {
   process.env.CLAWBOX_GOOGLE_CLIENT_SECRET = CLIENT_SECRET;
   delete process.env.CLAWBOX_GOOGLE_REDIRECT_URI;
   delete process.env.CLAWBOX_GOOGLE_API_ORIGIN;
+  delete process.env.CLAWBOX_GOOGLE_CONNECT_ENABLED;
   h.denied = null;
   h.sameOrigin.mockReturnValue(true);
   h.restart.mockReset();
@@ -354,11 +355,32 @@ describe("before the box has ClawBox's Google client", () => {
   it("reports it unconfigured (the card stays hidden) and refuses to start", async () => {
     delete process.env.CLAWBOX_GOOGLE_CLIENT_ID;
     const status = await (await GET(getReq())).json();
-    expect(status).toMatchObject({ configured: false, connected: false, pending: false });
+    expect(status).toMatchObject({ configured: false, connected: false, pending: false, shown: false });
     const res = await START(startReq());
     expect(res.status).toBe(404);
     expect((await res.json()).code).toBe("not_configured");
     expect(fs.existsSync(statePath())).toBe(false);
+  });
+});
+
+describe("whether Settings shows the card", () => {
+  const shown = async () => (await (await GET(getReq())).json()).shown;
+
+  it("shows it with the flag on, and with the flag off once the box has the client", async () => {
+    expect(await shown()).toBe(true);
+    delete process.env.CLAWBOX_GOOGLE_CLIENT_ID;
+    expect(await shown()).toBe(false);
+    process.env.CLAWBOX_GOOGLE_CONNECT_ENABLED = "1";
+    expect(await shown()).toBe(true);
+  });
+
+  it("keeps it with the flag off and the client gone while an account is connected, and disconnects it", async () => {
+    expect((await connect()).status).toBe(200);
+    delete process.env.CLAWBOX_GOOGLE_CLIENT_ID;
+    expect(await (await GET(getReq())).json()).toMatchObject({ configured: false, connected: true, shown: true });
+    const res = await DISCONNECT(disconnectReq());
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ connected: false, shown: false });
   });
 });
 

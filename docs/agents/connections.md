@@ -1,14 +1,14 @@
 # Connections (Microsoft and Slack)
 
-The owner's Microsoft and Slack accounts for the assistant: how each is signed in, what it may do, who may use it, the clawbox.com relay's contract for Slack, and what has to be registered at Microsoft and at Slack. Read it when you touch `src/lib/connections/*`, the `microsoft/*`, `slack/*` and `connections` routes, `ServiceConnectPanel.tsx`, `mcp/tools/connections.ts`, or `microsoftConnectOAuth` and `slackConnectOAuth` in `src/lib/oauth-config.ts`. Google is on the same page and works another way: [google-connect.md](google-connect.md).
+The owner's Microsoft and Slack accounts for the assistant: how each is signed in, what it may do, who may use it, the clawbox.com relay's contract for Slack, and what has to be registered at Microsoft and at Slack. Read it when you touch `src/lib/connections/*`, the `microsoft/*`, `slack/*` and `connections` routes, `ServiceConnectPanel.tsx`, `mcp/tools/connections.ts`, or `microsoftConnectOAuth` and `slackConnectOAuth` in `src/lib/oauth-config.ts`. Google's card is behind a flag that is off by default (`CLAWBOX_GOOGLE_CONNECT_ENABLED`) and works another way: [google-connect.md](google-connect.md).
 
-Settings → Connections (TASK-3709) has one card a service. Everything is kept on the box: no connector company stands between, and no clawbox.com service ever sees a token.
+Settings → Connections (TASK-3709) has one card a service: Microsoft and Slack on every box, Google only where its flag or an account asks for it. Everything is kept on the box: no connector company stands between, and no clawbox.com service ever sees a token.
 
 ## The state on the card
 
 | The card says | When |
 |---|---|
-| Not available on this ClawBox yet | The box has no client id for the service. No button. |
+| Not available on this ClawBox yet | The service is switched off on this box (`off`, see [Configuration](#configuration)). No button. |
 | Not connected | Nothing is kept. Connect. |
 | Waiting for your sign-in | A sign-in was started and has not ended. |
 | Connected as `<account>` | An access token is kept. Disconnect. |
@@ -72,7 +72,7 @@ The owner, and nobody else.
 
 **Disconnect** removes everything from the box. Microsoft gives an app no way to take its own permission back, so the card says where the owner does it: `https://myapplications.microsoft.com` (work and school: the app, then Revoke Permissions) or `https://account.microsoft.com` (personal).
 
-### To be registered at Microsoft (by a person, once)
+### The app at Microsoft (registered by a person, once)
 
 [entra.microsoft.com](https://entra.microsoft.com) → App registrations → New registration.
 
@@ -87,7 +87,7 @@ The owner, and nobody else.
 | Branding & properties | Logo, home page, terms and privacy addresses on clawbox.com |
 | Publisher verification | Wanted: without it people in many organisations cannot approve the app themselves |
 
-Then put the Application (client) ID in the box's `.env` as `CLAWBOX_MICROSOFT_CLIENT_ID`. It is not a secret, and it still does not belong in the repo.
+Its Application (client) ID is built in (`MICROSOFT_CONNECT_DEFAULT_CLIENT_ID` in `src/lib/oauth-config.ts`), so every box has it with the normal update. It is the public id of a public client, not a secret.
 
 ## Slack (TASK-4098)
 
@@ -133,7 +133,7 @@ One stateless address. It never sees a token or a PKCE verifier, and it stores n
 
 The code is of no use without the verifier, which never leaves the box.
 
-### To be registered at Slack (by a person, once)
+### The app at Slack (registered by a person, once)
 
 [api.slack.com/apps](https://api.slack.com/apps) → Create New App → From scratch.
 
@@ -148,23 +148,25 @@ The code is of no use without the verifier, which never leaves the box.
 | Manage Distribution | Public distribution on, so that workspaces other than the app's own can connect |
 | Event Subscriptions, Interactivity, Slash Commands | off |
 
-Then put the Client ID in the box's `.env` as `CLAWBOX_SLACK_CLIENT_ID`. The client secret is not used and belongs nowhere on a box.
+Its Client ID is built in (`SLACK_CONNECT_DEFAULT_CLIENT_ID` in `src/lib/oauth-config.ts`), as for Microsoft. The client secret is not used and belongs neither in the repo nor on a box.
 
 A workspace can require that an administrator approves apps. Slack then shows the request on its own page and does not send the owner back, so the card goes on waiting for 10 minutes; after the approval the owner presses Connect again.
 
 ## Configuration
 
+A box needs none of these. An `.env` is read when the web server starts.
+
 | Name in `.env` | What it is |
 |---|---|
-| `CLAWBOX_MICROSOFT_CLIENT_ID` | ClawBox's app at Microsoft. Unset: not available |
+| `CLAWBOX_MICROSOFT_CLIENT_ID` | Another app at Microsoft. Unset or empty: the built-in id. `off`: Microsoft is not available on this box |
 | `CLAWBOX_MICROSOFT_API_ORIGIN` | Tests only: a stand-in for every Microsoft host. Loopback or ignored |
-| `CLAWBOX_SLACK_CLIENT_ID` | ClawBox's app at Slack. Unset: not available |
+| `CLAWBOX_SLACK_CLIENT_ID` | Another app at Slack. Unset or empty: the built-in id. `off`: Slack is not available on this box |
 | `CLAWBOX_SLACK_REDIRECT_URI` | Another relay, https only. Usual: `https://clawbox.com/oauth/slack/callback` |
 | `CLAWBOX_SLACK_API_ORIGIN` | Tests only: a stand-in for Slack's API. Loopback or ignored |
 
 ## Tests
 
-`src/tests/routes/microsoft/` and `src/tests/routes/slack/` (the real routes against a stand-in on loopback), `src/tests/unit/mcp-connection-tools.test.ts` (the real tools asking the real routes) and `src/tests/components/settings-connections.test.tsx` (the page). `src/tests/helpers/connections-box.ts` is the box they run on; its `close()` fails a test in which a token was answered or logged anywhere. No test has signed in to the real Microsoft or the real Slack.
+`src/tests/unit/connect-client-ids.test.ts` (which id a box uses), `src/tests/routes/microsoft/` and `src/tests/routes/slack/` (the real routes against a stand-in on loopback), `src/tests/unit/mcp-connection-tools.test.ts` (the real tools asking the real routes) and `src/tests/components/settings-connections.test.tsx` (the page). `src/tests/helpers/connections-box.ts` is the box they run on; its `close()` fails a test in which a token was answered or logged anywhere. No test has signed in to the real Microsoft or the real Slack.
 
 ## The pages this was written from (read 29.12.2026)
 

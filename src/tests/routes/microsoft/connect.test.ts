@@ -148,9 +148,17 @@ describe("signing in with a code", () => {
     expect((await box.ask(start, "owner", {})).body).toMatchObject({ state: "none", problem: "failed" });
   });
 
-  it("asks Microsoft nothing and offers nothing without a client id", async () => {
+  it("signs in with the built-in id when the box names none", async () => {
     await box.close();
     await open("");
+    expect((await box.ask(status, "owner")).body).toEqual({ configured: true, state: "none", account: null });
+    await box.ask(start, "owner", {});
+    expect(box.asksFor(`${LOGIN}/devicecode`).map((request) => params(request).client_id)).toEqual(["abe52861-9f62-4b5c-8bc7-0a0cd43a62a2"]);
+  });
+
+  it("asks Microsoft nothing and offers nothing when it is switched off", async () => {
+    await box.close();
+    await open("off");
     expect((await box.ask(status, "owner")).body).toEqual({ configured: false, state: "none", account: null });
     expect(await box.ask(start, "owner", {})).toMatchObject({ status: 404, body: { code: "not_configured" } });
     expect(await use("mail_search")).toMatchObject({ status: 409, body: { code: "not_connected" } });

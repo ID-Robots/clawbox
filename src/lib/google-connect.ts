@@ -47,6 +47,7 @@ import os from "os";
 
 import { harnessesHere, restartHermesGatewayIfRunning } from "@/lib/clawbox-mcp-registration";
 import { DATA_DIR, resolveConfigRoot } from "@/lib/config-store";
+import { googleConnectEnabled } from "@/lib/google-connect-switch";
 import { hermesHome } from "@/lib/hermes-env";
 import { GOOGLE_CONNECT_SCOPES, type GoogleConnectOAuthConfig } from "@/lib/oauth-config";
 import {
@@ -590,6 +591,8 @@ export interface GoogleConnectStatus {
   runtimes: { openclaw: boolean; hermes: boolean };
   /** Hermes holds a Google sign-in the owner made with a client of their own. */
   ownClient: boolean;
+  /** Settings shows the card: the flag is on, or there is something here to connect with or to disconnect. */
+  shown: boolean;
 }
 
 export async function readGoogleConnectStatus(config: GoogleConnectOAuthConfig | null): Promise<GoogleConnectStatus> {
@@ -622,6 +625,7 @@ export async function readGoogleConnectStatus(config: GoogleConnectOAuthConfig |
       || (record === null && pending !== null && isFresh(pending) && pending.clientId === config?.clientId),
     runtimes: here,
     ownClient: !finishing && record === null && hermesClient !== null,
+    shown: googleConnectEnabled() || config !== null || stored !== null,
   };
 }
 
