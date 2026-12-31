@@ -113,15 +113,22 @@ export function withEmptyRunNote<T extends ChatMessage>(transcript: T[], note: T
 /**
  * The transcript once a turn is known to have ended while the chat was cut
  * off. The box's reply, when it stored one, is already here from the read; if
- * the turn has nothing under it, what had streamed before the cut is kept, and
- * a turn with nothing at all says so. One a restart `interrupted` says so under
- * what had streamed too: half an answer does not look like one.
+ * the turn has none, what had streamed before the cut is kept, beside the box's
+ * own note of the failure where it stored that, and a turn with nothing at all
+ * says so. One a restart `interrupted` says so under what had streamed too:
+ * half an answer does not look like one.
  */
 export function withMissedTurnEnd<T extends ChatMessage>(
   transcript: T[], partial: T | null, note: T & { failedRun: string }, interrupted = false,
 ): T[] {
   const noted = withEmptyRunNote(transcript, note);
-  return partial && noted !== transcript ? [...transcript, partial, ...(interrupted ? [note] : [])] : noted;
+  if (!partial) return noted;
+  if (noted !== transcript) return [...transcript, partial, ...(interrupted ? [note] : [])];
+  // A note is no reply. Under it, where the next read puts an unconfirmed one.
+  const asked = transcript.findLastIndex((m) => m.role === "user") + 1;
+  const bare = transcript.slice(0, asked);
+  const answered = transcript.slice(asked).some((m) => m.role === "assistant");
+  return answered || withEmptyRunNote(bare, note) === bare ? transcript : [...transcript, partial];
 }
 
 /**
