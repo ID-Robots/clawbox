@@ -777,6 +777,38 @@ describe("approveTelegramPairing gives each approved contact a conversation of t
     expect(commands()).toEqual([]);
   });
 
+  describe("on a box without the state database", () => {
+    const writeCredentials = (file: string, content: string) =>
+      fs.writeFile(path.join(tmpHome, "credentials", file), content, "utf-8");
+    beforeEach(async () => {
+      await writeCredentials("telegram-pairing.json", JSON.stringify({ version: 1, requests: [request(SECOND, "AAAA2222")] }));
+      // The approval itself is not carried out here: the CLI stand-in only knows the database.
+      approvalError = new Error("spawn EAGAIN");
+    });
+
+    it.each([
+      ["another channel", "whatsapp-default-allowFrom.json", "+359888000000"],
+      ["another account", "telegram-work-allowFrom.json", OWNER_ID],
+    ])("counts a contact approved on %s", async (_name, file, id) => {
+      await writeCredentials(file, JSON.stringify({ version: 1, allowFrom: [id] }));
+      await expect(approve()).rejects.toThrow("spawn EAGAIN");
+      expect(commands().slice(0, 2)).toEqual(["config set", "pairing approve"]);
+      expect(asked[1].session).toEqual({ dmScope: "per-channel-peer" });
+      expect(asked[1].tools).toEqual({ sessions: { visibility: "tree" } });
+    });
+
+    it("sets nothing for the first contact", async () => {
+      await expect(approve()).rejects.toThrow("spawn EAGAIN");
+      expect(commands()).toEqual(["pairing approve"]);
+    });
+
+    it("approves nobody when a list cannot be read", async () => {
+      await writeCredentials("whatsapp-default-allowFrom.json", "{");
+      await expect(approve()).rejects.toMatchObject({ code: "contact_conversation_failed" });
+      expect(commands()).toEqual([]);
+    });
+  });
+
   it.each<[string, Record<string, unknown>]>([
     ["no session key", {}],
     ["other session keys", { session: { maintenance: { mode: "warn" } } }],

@@ -3975,11 +3975,28 @@ async function needsContactConversations(
       if (Array.isArray(block.allowFrom)) block.allowFrom.forEach((entry) => count(channel, entry));
     }
   }
-  const approved = readAllPairingAllowEntries()
-    ?? (await readTelegramAllowFrom()).map((entry) => ({ channel: TELEGRAM_CHANNEL_ID, entry }));
+  const approved = readAllPairingAllowEntries() ?? await readAllLegacyAllowEntries();
   for (const { channel, entry } of approved) count(channel, entry);
   if (newcomer) count(newcomer.channel, newcomer.entry);
   return many || contacts.size > 1;
+}
+
+/**
+ * The approved senders of every channel and account on a box without the state
+ * database: one `<channel>-<account>-allowFrom.json` each. Throws when one
+ * cannot be read: a contact that was not counted would share a conversation.
+ */
+async function readAllLegacyAllowEntries(): Promise<Array<{ channel: string; entry: unknown }>> {
+  const files = await fs.readdir(CREDENTIALS_DIR).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === "ENOENT") return [];
+    throw err;
+  });
+  const entries: Array<{ channel: string; entry: unknown }> = [];
+  for (const file of files.filter((name) => name.endsWith("-allowFrom.json"))) {
+    const { allowFrom } = JSON.parse(await fs.readFile(path.join(CREDENTIALS_DIR, file), "utf-8")) as { allowFrom?: unknown };
+    if (Array.isArray(allowFrom)) entries.push(...allowFrom.map((entry) => ({ channel: file.split("-")[0], entry })));
+  }
+  return entries;
 }
 
 /** Which of the two settings are to be made for {@link needsContactConversations}; each is decided by itself. */
