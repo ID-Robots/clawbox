@@ -1254,10 +1254,7 @@ describe("the status from the running gateway, and the embedder's own probe", ()
       const { memoryPassSettled, startMemoryIndex } = await lib();
       const rebuilds = async () => {
         await memoryPassSettled();
-        const lines = (await fs.readFile(argv, "utf8").catch(() => "")).split("\n").filter((line) => line.startsWith("memory index"));
-        // A pass that started since then has to end before the test does.
-        await memoryPassSettled();
-        return lines;
+        return (await fs.readFile(argv, "utf8").catch(() => "")).split("\n").filter((line) => line.startsWith("memory index"));
       };
       return { ...at, stops, rebuilds, startMemoryIndex };
     }
@@ -1384,7 +1381,7 @@ describe("the status from the running gateway, and the embedder's own probe", ()
       expect(await rebuilds()).toEqual([FORCED]);
       gateway.probe = FAILED;
       vi.setSystemTime(t0 + 31 * MINUTE);
-      const { getMemoryStatus, warmMemoryStatusCache } = await lib();
+      const { getMemoryStatus, readMemoryRunState, warmMemoryStatusCache } = await lib();
       expect((await getMemoryStatus()).errorCode).toBe("index_keyword_only");
       await warmMemoryStatusCache();
       // The status read asks behind its answer: time for a wrong ask to start.
@@ -1394,7 +1391,14 @@ describe("the status from the running gateway, and the embedder's own probe", ()
       gateway.probe = OK;
       vi.setSystemTime(t0 + 42 * MINUTE);
       await getMemoryStatus();
-      await vi.waitFor(async () => expect(await rebuilds()).toEqual([FORCED, FORCED]), { timeout: 5_000 });
+      // Nothing awaits that pass, and its process runs before it is registered:
+      // its own record says when it has ended, and `rebuilds` waits for the rest.
+      await vi.waitFor(async () => {
+        const run = await readMemoryRunState();
+        expect(run.startedAtMs).toBeGreaterThanOrEqual(t0 + 42 * MINUTE);
+        expect(run.status).toBe("failed");
+      }, { timeout: 10_000 });
+      expect(await rebuilds()).toEqual([FORCED, FORCED]);
     });
 
     it("leaves the owner's Full reindex and the rebuild after an embedder change alone", async () => {
