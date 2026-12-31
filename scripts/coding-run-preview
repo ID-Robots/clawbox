@@ -1065,17 +1065,31 @@ def find_runs():
     except Exception:
         return [], 0
     found = [r for r in runs if (r.get("id") == RUN_ID if RUN_ID else r.get("sessionId") == SESSION)][:1]
-    found += [b for r in found for b in runs if b is not r and (b.get("sessionId") == SESSION or r.get("acceptanceOf") and b.get("id") == r["acceptanceOf"])]
-    # A run that carries another one on has a record of its own, and writes on in the same transcript.
+    if RUN_ID and not found:
+        return [], 0
+    # A run that carries another one on has a record of its own, and writes on in
+    # the same transcript: before its session is on that record, too.
+    record = lambda run_id: next((r for r in runs if r.get("id") == run_id), None) or older_run(run_id)
+
+    def writes_here(run):
+        met = []
+        while run and run not in met:
+            if run.get("sessionId") == SESSION or run in found[:1]:
+                return True
+            met.append(run)
+            run = run.get("resumedFrom") and record(run["resumedFrom"])
+        return False
+
+    found += [b for b in runs if b not in found and (writes_here(b) or found and found[0].get("acceptanceOf") and b.get("id") == found[0]["acceptanceOf"])]
     at, met = found[0] if found else {}, set()
     while at.get("resumedFrom") and at["resumedFrom"] not in met:
         met.add(at["resumedFrom"])
-        earlier = next((r for r in runs if r.get("id") == at["resumedFrom"]), None) or older_run(at["resumedFrom"])
+        earlier = record(at["resumedFrom"])
         if not earlier:
             # `startedAt` moves on with every pause; the first attempt's does not.
             begun = [at.get("startedAt"), *(a.get("startedAt") for a in (at.get("attempts") or [])[:1])]
             return found, min(filter(number, begun), default=float("inf")) / 1000
-        found += [earlier] * all(r is not earlier for r in found)
+        found += [earlier] * (earlier not in found)
         at = earlier
     return found, 0
 

@@ -928,6 +928,28 @@ describe("coding-run-preview, in Claude Code's form", () => {
       expect((await inTerminal(carried, own, 120, { until })).bytes).not.toContain("deploy words");
     }, 15_000);
 
+    it.each([true, false])("knows what a resumed run got before its record has the session (by id: %s)", async (byId) => {
+      await began({ value: OLD, own: "stored" }, { status: "completed" });
+      const runs = path.join(own, "data", "coding-agent-runs.json");
+      const [first] = JSON.parse(fs.readFileSync(runs, "utf8")) as Record<string, unknown>[];
+      const next = { id: "run-second2", sessionId: null, status: "running", resumedFrom: first.id, startedAt: Date.now(), credentialsCopy: "c2", secretNames: [] };
+      const copy = await store.sealText(next.id, JSON.stringify({ copy: "c2", at: 1, values: [{ name: "MAIL_KEY", value: NEW }] }));
+      let begun = false;
+      const { out } = await watch([at, byId ? String(first.id) : ""], { CLAWBOX_ROOT: own }, CEILING_MS, {
+        until: (o) => o.includes("it is now"),
+        onOutput: (o) => {
+          if (begun || !o.includes("I ran it with")) return;
+          begun = true;
+          fs.writeFileSync(path.join(own, "data", "coding-agent-streams", `${next.id}.credentials`), copy);
+          fs.writeFileSync(`${runs}.new`, JSON.stringify([next, first]));
+          fs.renameSync(`${runs}.new`, runs);
+          say("r1", `it is now ${NEW}`);
+        },
+      });
+      expect(out).toContain("it is now <secret:MAIL_KEY>");
+      expect(out).not.toContain(NEW);
+    });
+
     it.each(["its own", "its builder's"])("holds new text back when %s copy goes while the record says running, until the record follows", async (whose) => {
       await store.setSecret({ name: "CHECK_DEPLOY", value: OLD, inject: true });
       await began({ value: OLD, own: "stored" });
