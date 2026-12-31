@@ -150,7 +150,8 @@ describe("the page of a wallpaper the AI wrote", () => {
     page.frame(1000);
     page.looks();
     expect(page.said).toEqual([{ clawboxWallpaper: { failed: true } }]);
-    page.frame(2000);
+    // The page rests by the real clock after each painting.
+    page.frame(performance.now() + 2000);
     expect(page.drawn).toEqual(["setup 1440x900", "draw", "draw"]);
   });
 });
