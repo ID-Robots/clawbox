@@ -219,7 +219,8 @@ function usePresent(meta: Record<string, string> | undefined) {
     document.documentElement.requestFullscreen?.().then(
       // Left before the browser got there.
       () => { if (!fullScreen.current) void document.exitFullscreen().catch(() => {}); },
-      () => { fullScreen.current = false; },
+      // Refused: the desktop is filled all the same. The flag stays: a later click may have asked again.
+      () => {},
     );
   };
 
