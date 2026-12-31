@@ -173,7 +173,7 @@ async function ask(query: string, repo: string, args: string[] = [], partly = fa
   if (r.code !== 0 && !partly) return { refusal: refusalOf(r), hung: r.timedOut };
   let repository: unknown = null;
   try { repository = obj(obj(JSON.parse(r.stdout)).data).repository; } catch { if (r.code === 0) return { refusal: "noAnswer" }; }
-  return repository ? { repository: obj(repository) } : { refusal: r.code === 0 ? "refused" : refusalOf(r) };
+  return repository ? { repository: obj(repository) } : { refusal: r.code === 0 ? "refused" : refusalOf(r), hung: r.timedOut };
 }
 
 /** Every open one, and the ended ones back to `since`. One question, and one more per further page. */
@@ -205,18 +205,22 @@ async function readRepo(asked: string, since: number): Promise<RepoRead | Refuse
   return { repo, asked, facts: [...facts.values()], cut };
 }
 
-/** These, by number, with what they changed. Null for one GitHub does not know; nothing at all for the ones it gave no answer about. */
-async function readByNumber(repo: string, numbers: readonly number[]): Promise<Map<number, Fact | null>> {
-  const out = new Map<number, Fact | null>();
+/** These, by number, with what they changed. Null for one GitHub does not know; nothing at all for the ones it gave no answer about. `hung`: it did not say a word, so nothing more was asked. */
+async function readByNumber(repo: string, numbers: readonly number[]): Promise<{ found: Map<number, Fact | null>; hung: boolean }> {
+  const found = new Map<number, Fact | null>();
   for (let i = 0; i < numbers.length; i += BATCH) {
     const some = numbers.slice(i, i + BATCH);
     const each = some.map((n) => `p${n}:pullRequest(number:${n}){${FIELDS},changedFiles,additions,deletions,${CHECKS},commits(last:50){nodes{commit{oid}}}}`);
     // `gh` calls it a failure when one of them is gone from GitHub: the others are in the answer all the same.
     const answer = await ask(`query($owner:String!,$repo:String!){repository(owner:$owner,name:$repo){${each.join(",")}}}`, repo, [], true);
-    if ("refusal" in answer) { if (answer.refusal === "noAnswer") continue; break; }
-    for (const n of some) out.set(n, factOf(repo, obj(answer.repository[`p${n}`])));
+    if ("refusal" in answer) {
+      if (answer.hung) return { found, hung: true };
+      if (answer.refusal === "noAnswer") continue;
+      break;
+    }
+    for (const n of some) found.set(n, factOf(repo, obj(answer.repository[`p${n}`])));
   }
-  return out;
+  return { found, hung: false };
 }
 
 /** The repositories the projects belong to, each once, and the projects that could not be asked. */
@@ -424,7 +428,7 @@ async function keep(reads: readonly RepoRead[], since: number, clears: number): 
     store.goneAt.set(repo, gone.at(-1) ?? 0);
     // While it is open, the same commit on the same base changed the same lines: they are asked for once.
     const known = (f: Fact) => { const was = last.get(idOf(f)); return f.state === "open" && was && was.head === f.head && was.base === f.base && was.files !== null ? was : null; };
-    const read = await readByNumber(repo, [...due.filter((f) => !known(f)).map((f) => f.number), ...gone]);
+    const { found: read, hung } = await readByNumber(repo, [...due.filter((f) => !known(f)).map((f) => f.number), ...gone]);
     const now = [
       ...due.flatMap((f): Fact[] => {
         const was = known(f), more = read.get(f.number);
@@ -451,6 +455,8 @@ async function keep(reads: readonly RepoRead[], since: number, clears: number): 
       last.set(idOf(line), line);
       added.push(`${JSON.stringify(line)}\n`);
     }
+    // The other repositories would each wait as long: they are the next read's.
+    if (hung) break;
   }
   const leaving = new Set(everything ? [] : [...last.values()].filter((l) => l.state !== "open" && endedAt(l) < since)
     .sort((a, b) => endedAt(b) - endedAt(a)).slice(HISTORY_LIVE_RUNS_KEPT).map(idOf));

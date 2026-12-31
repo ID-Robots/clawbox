@@ -242,6 +242,18 @@ describe("the list", () => {
     expect(list.unread.every((u) => u.why === "noAnswer")).toBe(true);
   });
 
+  it("does not wait on every question of the history in turn either, and has them all the next time", async () => {
+    project("other", "https://github.com/globex/other");
+    github = { "acme/shop": Array.from({ length: 60 }, (_, i) => pr(i + 1)), "globex/other": [pr(1)] };
+    const byNumber = (args: string[]) => varOf(args, "query")?.includes("pullRequest(") === true;
+    gh.mockImplementation(async (args) => (byNumber(args) ? { code: null, timedOut: true } : answer(args)));
+    await readAgain();
+    expect(gh.mock.calls.filter(([args]) => byNumber(args))).toHaveLength(1);
+    gh.mockImplementation(answer);
+    await readAgain();
+    expect(lines()).toHaveLength(61);
+  });
+
   it("does not go on asking once GitHub says it is too much", async () => {
     for (const n of [1, 2, 3, 4, 5, 6]) project(`p${n}`, `https://github.com/globex/p${n}`);
     gh.mockResolvedValue({ code: 1, stderr: "gh: API rate limit exceeded for user ID 1." });
