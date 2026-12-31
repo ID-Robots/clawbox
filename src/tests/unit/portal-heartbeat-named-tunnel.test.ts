@@ -511,6 +511,14 @@ describe("a trial box waiting for its claim", () => {
     await expectDropped();
   });
 
+  it("drops it when the claim's time on file is damaged", async () => {
+    box("there", "there");
+    await configStore.set("trial", { ...CLAIM, claimedAt: { toString: null } });
+    await configStore.set("trial_clawai_pending", CLAIM.claimId);
+    await beat(`https://${HOST}`);
+    await expectDropped();
+  });
+
   it("drops it when the token still to come is another claim's", async () => {
     box("there", "there");
     await configStore.set("trial", CLAIM);
