@@ -131,10 +131,10 @@ function secretName(name: string): "password" | "key" | null {
 /** One word of a command, or a value in a sentence: in quotes, or up to the next space. */
 const ARG = String.raw`(?:"([^"\n]{1,200})"|'([^'\n]{1,200})'|((?!-)[^\s"'|;&]{1,200}))`;
 /** A flag that carries a password, after its own program only: "-p" is a port to one, a folder or a process to the next. */
-const flagOf = (program: string, flag: string, between = "[^|;&]") => ({ value: new RegExp(String.raw`\s-${flag}${ARG}`, "g"), program: new RegExp(String.raw`(?<![\w-])(?:${program})(?![\w-])${between}*$`) });
+const flagOf = (program: string, flag: string, between = "[^|;&]") => ({ value: new RegExp(String.raw`\s-${flag}${ARG}`, "g"), program: new RegExp(String.raw`(?<![\w-])(?:${program})(?![\w-])${between}*$`), name: new RegExp(String.raw`(?<![\w-])(?:${program})(?![\w-])`) });
 const echoedTo = (program: string) => ({ value: new RegExp(String.raw`(?<![\w-])(?:echo|printf)\s+(?:-\w+\s+|["']%s(?:\\n)?["']\s+){0,2}${ARG}\s*\|\s*${program}(?![\w-])`, "g") });
 /** Passwords on a command line; `pair` is what stands between the user and the password where one word holds both. */
-const COMMANDS: readonly { value: RegExp; program?: RegExp; pair?: string }[] = [
+const COMMANDS: readonly { value: RegExp; program?: RegExp; name?: RegExp; pair?: string }[] = [
   { value: new RegExp(String.raw`(?<![\w-])sshpass(?:\s+-(?:P\s*)?[^\sp]\S*){0,4}\s+-v?p\s*${ARG}`, "g") },
   flagOf("mysql(?:dump|admin|import|check|show)?|mariadb(?:-dump|-admin)?", "p"),
   flagOf(String.raw`(?:docker|podman)\s+login|mongo(?:sh|dump|restore|export|import)?`, String.raw`p\s*`),
@@ -286,13 +286,14 @@ function secretIn(line: string, known: KnownHere, startOf: (program?: RegExp) =>
   const plain = line.replace(/[*`]/g, "");
   // `--password hunter22` says the same as `--password=hunter22`.
   const named = plain.replace(/(?<![\w-])(--[\w-]+)[ \t]+(?=[^\s|-])/g, "$1=");
-  for (const { value, program, pair } of COMMANDS) {
+  // Also as it is written: backticks can be the shell's.
+  for (const text of new Set([plain, line])) for (const { value, program, name, pair } of COMMANDS) {
     const start = startOf(program);
-    const command = `${start}${plain}`;
+    const command = `${start}${text}`;
     for (const m of command.matchAll(value)) {
       const word = m[1] ?? m[2] ?? m[3];
       if (m.index + m[0].length <= start.length || (pair && !word.includes(pair))) continue;
-      if (program && !program.test(command.slice(Math.max(0, m.index - 1_000), m.index))) continue;
+      if (program && !stillOpen({ program, name }, command.slice(Math.max(0, m.index - 1_000), m.index))) continue;
       const verdict = judge(pair ? word.slice(word.indexOf(pair) + 1) : word, { password: true, weak: false, quoted: true, prose: false });
       if (verdict === "secret") return "secret";
       worst = verdict ?? worst;
@@ -428,20 +429,36 @@ function tellsAnAddress(ip: string): boolean {
 
 /** A run that could be an IBAN or a card number. */
 const ACCOUNT_LIKE_RE = /[A-Z]{2}\d{2}[A-Z0-9 \u00a0]{11,50}|(?<!\d)\d[\d -]{11,40}\d/g;
-/** Where the last command of a line starts, as the shell splits it: after `;`, `|` or `&`, not in quotes or brackets, escaped, in `2>&1` or in an address. Quotes and brackets stay open over lines. */
-function commandStarts(line: string, open: { quote: string; depth: number }): number {
+/** Where the last command of a line starts, as the shell splits it: after `;`, `|` or `&`, not escaped, in `2>&1`, in an address, or inside what is `open`: quotes, `$(…)`, `${…}` and backticks, each in the other, also over lines. */
+function commandStarts(line: string, open: string[]): number {
   let at = 0;
   for (let n = 0; n < line.length; n++) {
     const c = line[n];
-    if (c === "\\" && open.quote !== "'") n++;
-    else if (open.quote) { if (c === open.quote) open.quote = ""; }
-    else if (c === '"' || c === "'" || c === "`") open.quote = c;
-    else if (c === "(") open.depth++;
-    else if (c === ")") open.depth = Math.max(0, open.depth - 1);
-    else if (open.depth) continue;
-    else if (c === ";" || c === "|" || (c === "&" && line[n - 1] !== ">" && !/[\w>]/.test(line[n + 1] ?? ""))) at = n + 1;
+    const last = open[open.length - 1];
+    if (last === "'") { if (c === "'") open.pop(); }
+    else if (c === "\\") n++;
+    else if (last === "$'") { if (c === "'") open.pop(); }
+    else if (c === "`") {
+      const from = open.lastIndexOf("`");
+      if (from < 0) open.push(c);
+      else open.length = from;
+    }
+    else if (c === "$" && (line[n + 1] === "(" || line[n + 1] === "{")) open.push(line[++n]);
+    else if (c === '"') { if (last === c) open.pop(); else open.push(c); }
+    else if (last === '"') continue;
+    // In `"${name:-it's}"` it is a letter.
+    else if (c === "'") { if (last !== "{" || open[open.length - 2] !== '"') open.push(line[n - 1] === "$" ? "$'" : c); }
+    else if (c === "(") open.push(c);
+    else if ((c === ")" && last === "(") || (c === "}" && last === "{")) open.pop();
+    else if (open.length) continue;
+    else if (c === ";" || c === "|" || (c === "&" && !/[<>]/.test(line[n - 1] ?? "") && line[n + 1] !== ">" && (/^\s?$/.test(line[n - 1] ?? "") || !/\w/.test(line[n + 1] ?? "")))) at = n + 1;
   }
   return at;
+}
+
+/** Whether a program's command is still open where `before` ends: no sign of the shell after it, or only one that ends no command (`2>&1`, `"$(a; b)"`). */
+function stillOpen({ program, name }: { program: RegExp; name?: RegExp }, before: string): boolean {
+  return program.test(before) || (!!name?.test(before) && name.test(before.slice(commandStarts(before, []))));
 }
 
 /** Marks that are not seen on a screen and would split what a rule looks for. */
@@ -481,7 +498,7 @@ export function checkSkillText(text: string, here: KnownHere): SkillFinding[] {
   // The same two for the command that is still open: `first` and `start` go on over a pipe.
   let ownFirst = "";
   let ownStart = "";
-  const open = { quote: "", depth: 0 };
+  const open: string[] = [];
   // The last line on which each program is still open: another one's name in an argument (`-H 'User-Agent: redis-cli' \`) ends no command.
   const opened = new Map<RegExp, string>();
   const startOf = (program?: RegExp) => (program ? opened.get(program) ?? ownStart : start);
@@ -494,8 +511,7 @@ export function checkSkillText(text: string, here: KnownHere): SkillFinding[] {
     if (!goesOn) {
       first = headOf(full);
       ownFirst = "";
-      open.quote = "";
-      open.depth = 0;
+      open.length = 0;
       opened.clear();
     } else {
       // `cd /srv && \`, `curl https://… \`, `-u name:password`: the command starts where its program stands.
@@ -507,7 +523,7 @@ export function checkSkillText(text: string, here: KnownHere): SkillFinding[] {
       const own = headOf(lines[i - 1].slice(at));
       if (at || !ownFirst) ownFirst = ownStart = own;
       else ownStart = ownFirst + own;
-      for (const { program } of COMMANDS) if (program?.test(own)) opened.set(program, own);
+      for (const { program, name } of COMMANDS) if (program && stillOpen({ program, name }, own)) opened.set(program, own);
     }
     // A table, and a CSV file, says once, on top, what stands in its columns; a row can say it itself.
     const flat = full.replace(/[*`]/g, "");

@@ -60,6 +60,18 @@ describe("a password that stands under no name", () => {
     "curl https://x.io \\\n  -d a\\;b \\\n  -X POST 2>&1 \\\n  -u admin:Robots2026",
     "curl https://x.io -d '{ \\\n  a; b }' \\\n  -u admin:Robots2026",
     "curl https://x.io \\\n  -d $(cat a; cat b) \\\n  -T `ls | head -1` \\\n  -u admin:Robots2026",
+    'curl https://x.io \\\n  -d "$(printf "%s;" body)" \\\n  -u admin:Robots2026',
+    'curl https://x.io \\\n  -d "`printf "%s;" body`; x" \\\n  -u admin:Robots2026',
+    'curl https://x.io \\\n  -d "$(echo "${NOTE:-a;b}" \\\n  | jq .; date)" \\\n  -u admin:Robots2026',
+    "curl https://x.io \\\n  -d ${BODY:-a;b} \\\n  -u admin:Robots2026",
+    'curl https://x.io \\\n  -d "${BODY:-it\'s a;b}" \\\n  -u admin:Robots2026',
+    "curl https://x.io \\\n  -d $'it\\'s; a' \\\n  -u admin:Robots2026",
+    "curl \\\n  https://x.io/?a=1&b=2 \\\n  -u admin:Robots2026",
+    "curl https://x.io 2>&1 -u admin:Robots2026",
+    "curl https://x.io 2>&1 \\\n  -u admin:Robots2026",
+    'curl https://x.io -d "$(printf "%s;" body)" -u admin:Robots2026',
+    "mysql -e 'select 1; select 2' -pRobots2026",
+    "curl https://x.io -d `cat a; cat b` -u admin:Robots2026",
     "echo ok; \\\n  curl https://x.io \\\n  -X POST \\\n  -u admin:Robots2026",
     "tool login --password \\\n  Robots2026!",
     "tool login --password \\\n  'Robots2026!' \\\n  --host db",
@@ -270,6 +282,8 @@ it("takes a flag for curl's own only up to the end of its command", () => {
   for (const sign of ["&&", ";", "|", "||", "&"]) {
     expect(kinds(`curl https://example.com \\\n  ${sign} echo status \\\n  -u report:Run2026x`)).toEqual(new Set());
     expect(kinds(`curl https://example.com ${sign} \\\n  echo status \\\n  -n \\\n  -u report:Run2026x`)).toEqual(new Set());
+    expect(kinds(`curl https://example.com \\\n  ${sign}echo status \\\n  -u report:Run2026x`)).toEqual(new Set());
+    expect(kinds(`curl https://example.com \\\n  -d "$(printf "%s;" a)" -H "\${A:-b;c}" ${sign} echo status \\\n  -u report:Run2026x`)).toEqual(new Set());
   }
 });
 
@@ -362,6 +376,7 @@ it("reads a long table cell that looks like a call, and a long run of spaces, in
   checkSkillText("I-".repeat(30_000), known);
   for (const name of ["color", "DB_PASSWORD"]) checkSkillText(`[${`{"value":"Robots2026","name":"${name}"},`.repeat(10_000)}{"key":"x"}]`, known);
   checkSkillText("curl x \\\n  --password \\\n  && a \\\n".repeat(1_000), known);
+  for (const mark of ["(", "(`", '"$(', "${"]) checkSkillText(`curl x \\\n${mark.repeat(30_000)} \\\n  -u a:b`, known);
   checkSkillText(`${"x ".repeat(100_000)}${"value=a name=password ".repeat(10_000)}`, known);
   expect(performance.now() - start).toBeLessThan(2_000);
 });
