@@ -1062,8 +1062,9 @@ def older_run(run_id):
 
 def older_here():
     """The older runs that wrote in this transcript, newest first, and whether
-    one may be missing. Each file is opened once, a bad one again each time."""
-    bad = False
+    one may be missing (1) or is (2). Each file is opened once, a bad one again
+    each time."""
+    bad = 0
     for name in set(os.listdir(OLDER_RUNS) if os.path.isdir(OLDER_RUNS) else []) - set(OLDER):
         if not re.fullmatch(r"run-[a-z0-9]+\.json", name):
             continue
@@ -1072,11 +1073,11 @@ def older_here():
                 ours = SESSION.encode() in fh.read()
             run = older_run(name[:-5]) if ours else None
             if ours and not run:
-                bad = True
+                bad = 2
             else:
                 OLDER[name] = run
         except OSError:
-            bad = True
+            bad = bad or 1
     here = [r for r in OLDER.values() if r and r.get("sessionId") == SESSION]
     return sorted(here, key=lambda r: number(r.get("startedAt")) or 0, reverse=True), bad
 
@@ -1097,8 +1098,8 @@ def find_runs():
     found = [r for r in runs if (r.get("id") == RUN_ID if RUN_ID else r.get("sessionId") == SESSION)][:1]
     if RUN_ID and not found:
         return [], 0
-    if bad and not found:  # it can be this one's, with secrets nobody can name
-        return [{"id": "run-", "credentialsCopy": None, "secretNames": ["?"]}], 0
+    if bad == 2 or bad and not found:  # it had secrets nobody can name
+        return [*found, {"id": "run-", "credentialsCopy": None, "secretNames": ["?"]}], 0
     # A run that carries another one on has a record of its own, and writes on in
     # the same transcript: before its session is on that record, too.
     record = lambda run_id: next((r for r in runs if r.get("id") == run_id), None) or older_run(run_id)

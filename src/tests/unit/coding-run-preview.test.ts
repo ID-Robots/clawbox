@@ -967,12 +967,12 @@ describe("coding-run-preview, in Claude Code's form", () => {
       }
     }, 15_000);
 
-    it.each(["cannot be opened", "is damaged"])("holds the text back when an older file %s and no record is found", async (how) => {
+    it.each([["cannot be opened", "no"], ["is damaged", "no"], ["is damaged", "another"]])("holds the text back when an older file %s and %s record is found", async (how, found) => {
       const older = path.join(own, "data", "coding-agent-history");
       fs.mkdirSync(older, { recursive: true });
-      if (how === "is damaged") fs.writeFileSync(path.join(older, "run-first1.json"), '{"id":"run-first1","sessionId":"replaced"');
-      else fs.mkdirSync(path.join(older, "run-first1.json"));
-      fs.writeFileSync(path.join(own, "data", "coding-agent-runs.json"), "[]");
+      if (how === "is damaged") fs.writeFileSync(path.join(older, "run-later1.json"), '{"id":"run-later1","sessionId":"replaced"');
+      else fs.mkdirSync(path.join(older, "run-later1.json"));
+      fs.writeFileSync(path.join(own, "data", "coding-agent-runs.json"), JSON.stringify(found === "no" ? [] : [{ id: "run-first1", sessionId: "replaced", status: "running", secretNames: [] }]));
       const { out } = await watch([at], { CLAWBOX_ROOT: own }, CEILING_MS, { until: beat });
       expect(out).toContain("not shown");
       expect(out).not.toContain("deploy words");
@@ -1151,8 +1151,8 @@ describe("coding-run-preview, in Claude Code's form", () => {
     ]);
     runsFile(elsewhere, { id: "run-k3x9q2ab", sessionId: "cut-short", status: "stopped", startedAt: 1 });
     const until = (o: string) => o.includes("Write") && times(o, "No result") >= 3;
-    const { bytes, rows } = await inTerminal(at, elsewhere, 120, { until });
-    for (const text of [(await watch([at], { CLAWBOX_ROOT: elsewhere }, CEILING_MS, { until, heartbeatS: 5 })).out, rows.join("\n")]) {
+    const { bytes, rows } = await inTerminal(at, elsewhere, 120, { until, settleMs: POLL_MS });
+    for (const text of [(await watch([at], { CLAWBOX_ROOT: elsewhere }, CEILING_MS, { until, settleMs: POLL_MS, heartbeatS: 5 })).out, rows.join("\n")]) {
       for (const head of ["Update(/a.txt)", "Update Todos", "Write(/b.txt)"]) expect(text.replace(/\n+/g, "\n")).toContain(`● ${head}\n  ⎿  No result`);
       expect(times(text, "◼ The plan so far"), text).toBe(1);
       for (const part of ["never written", "A plan nobody took", "Added", "Wrote"]) expect(text).not.toContain(part);
