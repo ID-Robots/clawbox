@@ -458,6 +458,7 @@ describe("spawning", () => {
   it("hands the run its instructions as they were written, where systemd-run would replace $NAME in them", async () => {
     installExpandingSystemdRun(shimDir, "echo 'systemd 258 (258.1-2)'");
     installSystemctl("active");
+    withUserManager();
     writeConfig({ clawai_token: "claw_test_token", coding_agent_enabled: true });
     const argv = path.join(base, "harness-argv");
     installWrapper(`printf '%s\\n' "$@" > ${JSON.stringify(argv)}\necho '${RESULT}'\nexit 0`);
