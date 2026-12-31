@@ -483,6 +483,7 @@ const table: Record<string, string> = {
   "call.pause": "Pausa",
   "call.pausedEnds": "Dopo {minutes} minuti di pausa la chiamata termina.",
   "call.pausedHint": "Il tuo microfono è spento. Dopo {minutes} minuti di pausa la chiamata termina.",
+  "call.requestFailed": "L'assistente non ha potuto accettare questa richiesta.",
   "call.restore": "Torna alla chiamata",
   "call.resume": "Riprendi",
   "call.ring.answer": "Rispondi",

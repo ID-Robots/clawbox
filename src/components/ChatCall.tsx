@@ -274,6 +274,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     voice: readiness?.voice ?? DEFAULT_CALL_VOICE,
     goodbye: tr("call.goodbye", "Goodbye!"),
     pausedWord: tr("call.status.paused", "Paused"),
+    requestFailed: tr("call.requestFailed", "The assistant could not take this request."),
     host,
   });
 

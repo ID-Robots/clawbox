@@ -28,6 +28,7 @@ import {
   type CallTurn,
   type CallTurnAnswer,
   type CallVoice,
+  REQUEST_FAILED,
 } from "@/lib/call/engine";
 import { createClawboxAiLiveEngine } from "@/lib/call/engine-clawbox-ai-live";
 import { createOpenclawLiveEngine, liveMayRecover } from "@/lib/call/engine-openclaw-live";
@@ -124,6 +125,8 @@ export interface UseCallOptions {
   goodbye?: string;
   /** And when they asked for a pause. */
   pausedWord?: string;
+  /** What is said once the call goes on when a request failed during a pause, in the owner's language. */
+  requestFailed?: string;
   host: CallHost;
   /** Test seam. */
   createEngine?: (id: CallEngineId, parts: EngineParts) => CallEngine;
@@ -711,8 +714,9 @@ export function useCall(options: UseCallOptions): CallControls {
             opening: resumed ? undefined : rangAbout,
             openingInChat: host.isMain?.(call.sessionKey),
             before: call.before,
-            onLateAnswer: (text, run) => {
+            onLateAnswer: (answer, run) => {
               if (!mine() || call.leaving) return false;
+              const text = answer === REQUEST_FAILED ? optionsRef.current.requestFailed ?? answer : answer;
               // By what it says and never by when it comes: whatever else is in it is a result.
               const result = call.pausedBy.has(engine) ? withoutPauseWord(text) : text.trim();
               if (!result && text.trim()) return false;

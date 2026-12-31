@@ -545,17 +545,17 @@ describe.each(ENGINES)("a pause of a %s call", (id) => {
     ["during it", async (rig) => { rig.pause(); await pass(5_000); }],
     ["while its last word is said", (rig) => rig.pauseByTool()],
   ])("says afterwards that a request did not work when it failed %s", async (_when, pauseIt) => {
-    const rig = await placed();
+    const rig = await placed({ requestFailed: "Das ging leider nicht." });
     await rig.say("Check whether the backup has run.");
     await rig.handOver();
     await pauseIt(rig);
     await rig.refuse("Failed to fetch");
     expect(rig.phase()).toBe("paused");
     await lastWord();
-    expect(rig.told().join("")).not.toContain("could not take this request");
+    expect(rig.told().join("")).not.toContain("ging leider nicht");
     await rig.goOn();
     await pass(5_000);
-    expect(rig.told().join("").split("The assistant could not take this request.")).toHaveLength(2);
+    expect(rig.told().join("").split("Das ging leider nicht.")).toHaveLength(2);
   });
 
   it.skipIf(id === "openclaw-live")("is over, with nothing told, when the box says that the conversation of a question was cleared", async () => {
