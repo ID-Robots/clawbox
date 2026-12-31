@@ -18,6 +18,7 @@
  * list up nor break it.
  */
 import fs from "fs";
+import { monotonicNow } from "@/lib/monotonic-clock";
 import { untraced } from "@/lib/runtime-path";
 import { getHistoryPolicy, getRun, listProjects, listRuns, projectDirectoryOf } from "@/lib/coding-agent";
 import { githubStatus } from "@/lib/coding-github";
@@ -102,8 +103,8 @@ interface Fact {
   commits?: string[];
 }
 
-/** `asked`: the name the project's remote has, which may be an old one. */
-interface RepoRead { repo: string; asked: string; facts: Fact[]; cut: boolean }
+/** `names`: the ones the projects' remotes have for it, which may be old, and its own. */
+interface RepoRead { repo: string; names: string[]; facts: Fact[]; cut: boolean }
 type Refusal = PrUnread | "signedOut";
 /** `hung`: not a word within ASK_TIMEOUT_MS, where GitHub itself gives up sooner. */
 interface Refused { refusal: Refusal; hung?: boolean }
@@ -202,19 +203,24 @@ async function readRepo(asked: string, since: number): Promise<RepoRead | Refuse
       if (want[side] && page === MAX_PAGES[side]) { want[side] = false; cut = true; }
     }
   }
-  return { repo, asked, facts: [...facts.values()], cut };
+  return { repo, names: [asked.toLowerCase(), repo.toLowerCase()], facts: [...facts.values()], cut };
 }
 
 /** These, by number, with what they changed. Null for one GitHub does not know; nothing at all for the ones it gave no answer about. `hung`: it did not say a word, so nothing more was asked. */
 async function readByNumber(repo: string, numbers: readonly number[]): Promise<{ found: Map<number, Fact | null>; hung: boolean }> {
   const found = new Map<number, Fact | null>();
-  for (let i = 0; i < numbers.length; i += BATCH) {
-    const some = numbers.slice(i, i + BATCH);
+  // What it did not say a word about last time comes last, and apart: it holds up nothing else.
+  const late = [...store.hung].flatMap((id) => numbers.filter((n) => idOf({ repo, number: n }) === id));
+  const batches = [numbers.filter((n) => !late.includes(n)), late]
+    .flatMap((all) => Array.from({ length: Math.ceil(all.length / BATCH) }, (_, i) => all.slice(i * BATCH, (i + 1) * BATCH)));
+  for (const some of batches) {
     const each = some.map((n) => `p${n}:pullRequest(number:${n}){${FIELDS},changedFiles,additions,deletions,${CHECKS},commits(last:50){nodes{commit{oid}}}}`);
     // `gh` calls it a failure when one of them is gone from GitHub: the others are in the answer all the same.
     const answer = await ask(`query($owner:String!,$repo:String!){repository(owner:$owner,name:$repo){${each.join(",")}}}`, repo, [], true);
+    const ids = some.map((n) => idOf({ repo, number: n }));
+    for (const id of ids) store.hung.delete(id);
     if ("refusal" in answer) {
-      if (answer.hung) return { found, hung: true };
+      if (answer.hung) { for (const id of ids) store.hung.add(id); return { found, hung: true }; }
       if (answer.refusal === "noAnswer") continue;
       break;
     }
@@ -271,27 +277,29 @@ interface Store {
   keeping: Promise<void>;
   /** By repository, the last of the vanished ones asked about: the next question goes on after it. */
   goneAt: Map<string, number>;
+  /** The pull requests GitHub did not say a word about when asked by number, the latest last. */
+  hung: Set<string>;
 }
-const store = processStore<Store>("clawbox.coding-pr-list", () => ({ last: null, reading: null, askedAt: Date.now(), keeping: Promise.resolve(), goneAt: new Map() }));
+const store = processStore<Store>("clawbox.coding-pr-list", () => ({ last: null, reading: null, askedAt: monotonicNow(), keeping: Promise.resolve(), goneAt: new Map(), hung: new Set() }));
 
 /** The list, from GitHub or as it was read a moment ago. Rejects only when the box could not name its own projects. */
 export function readPullRequests(): Promise<PullRequestRead> {
-  if (store.last && Date.now() < store.last.until) return Promise.resolve(store.last);
+  if (store.last && monotonicNow() < store.last.until) return Promise.resolve(store.last);
   store.reading ??= readNow().finally(() => { store.reading = null; });
   return store.reading;
 }
 
 async function readNow(): Promise<PullRequestRead> {
-  store.askedAt = Date.now();
+  store.askedAt = monotonicNow();
   const clears = prHistoryClears();
-  const since = store.askedAt - MERGED_DAYS * DAY_MS;
+  const since = Date.now() - MERGED_DAYS * DAY_MS;
   const { repos, unread } = await projectRepos();
   const reads = new Map<string, RepoRead>();
   // An answer about the account is the answer for every repository after it, and so is none at all: each would wait as long.
   let stop: Refusal | null = null;
   await each(repos, async (repo) => {
     const read: RepoRead | Refused = stop ? { refusal: stop } : await readRepo(repo, since);
-    if (!("refusal" in read)) { reads.set(read.repo, read); return; }
+    if (!("refusal" in read)) { reads.set(read.repo, { ...read, names: [...read.names, ...(reads.get(read.repo)?.names ?? [])] }); return; }
     // Signed out is the one to say, whichever of those asked together answers first.
     if (read.refusal === "signedOut" || (!stop && (read.refusal === "rate" || read.hung))) stop = read.refusal;
     if (read.refusal !== "signedOut") unread.push({ name: repo, why: read.refusal });
@@ -314,7 +322,7 @@ async function readNow(): Promise<PullRequestRead> {
   const read = { list, kept: store.keeping };
   // Somebody who signs in now is not told for another minute that they have not.
   const keepMs = signedOut ? 0 : unread.some((u) => u.why === "noAnswer") ? KEEP_UNANSWERED_MS : Math.max(KEEP_MS, repos.length * KEEP_PER_REPO_MS);
-  store.last = { ...read, until: Date.now() + keepMs };
+  store.last = { ...read, until: monotonicNow() + keepMs };
   return read;
 }
 
@@ -324,7 +332,7 @@ async function readNow(): Promise<PullRequestRead> {
  * of the server. Signed out, it is one `gh` call that never leaves the box.
  */
 export async function keepPullRequestHistory(): Promise<void> {
-  if (Date.now() - store.askedAt < HISTORY_EVERY_MS) return;
+  if (monotonicNow() - store.askedAt < HISTORY_EVERY_MS) return;
   await (await readPullRequests()).kept;
 }
 
@@ -361,10 +369,10 @@ const changeOf = (is: Fact | PrHistoryLine): string =>
 type Maker = { run: string; team: string | null } | { run: null; team: string };
 
 /** The run or the team a pull request came from: by its own record of it, by its branch, or by a commit of its own that is in it. */
-function madeBy(): (is: Fact, asked: string) => Promise<Maker | null> {
+function madeBy(): (is: Fact, names: readonly string[]) => Promise<Maker | null> {
   const runs = listRuns(), teams = listBoards();
-  const itself = (pr: { number: number | null; url: string | null } | null, is: Fact) =>
-    pr?.number === is.number && pr.url?.toLowerCase() === `https://github.com/${is.repo}/pull/${is.number}`.toLowerCase();
+  const itself = (pr: { number: number | null; url: string | null } | null, is: Fact, names: readonly string[]) =>
+    pr?.number === is.number && names.some((name) => pr.url?.toLowerCase() === `https://github.com/${name}/pull/${is.number}`);
   const origins = new Map<string, Promise<string | null>>();
   // Another repository may have a branch of the same name: its maker's project has to be this one's.
   const inThis = async <T>(all: readonly T[], directoryOf: (one: T) => string, names: readonly string[]): Promise<T | undefined> => {
@@ -375,16 +383,15 @@ function madeBy(): (is: Fact, asked: string) => Promise<Maker | null> {
       if (repo && names.includes(repo.toLowerCase())) return one;
     }
   };
-  return async (is, asked) => {
-    const names = [is.repo.toLowerCase(), asked.toLowerCase()];
+  return async (is, names) => {
     const shas = [...(is.commits ?? []), ...(is.head ? [is.head] : [])];
     // A run that has left the list is still known by the branch the box gave it.
     const named = is.branch?.startsWith(runBranchName("")) ? is.branch.slice(runBranchName("").length) : null;
     const byName = named ? getRun(named) : null;
-    const run = runs.find((r) => itself(r.pr, is))
+    const run = runs.find((r) => itself(r.pr, is, names))
       ?? await inThis([...(is.branch ? runs.filter((r) => r.worktree?.branch === is.branch) : []), ...(byName ? [byName] : [])], projectDirectoryOf, names);
     if (run) return { run: run.id, team: run.team?.id ?? null };
-    const team = teams.find((b) => itself(b.pr, is))
+    const team = teams.find((b) => itself(b.pr, is, names))
       ?? await inThis(is.branch ? teams.filter((b) => b.pr?.branch === is.branch) : [], (b) => b.directory, names);
     if (team) return { run: null, team: team.id };
     const by = runs.find((r) => r.commit && r.commit.length >= 7 && shas.some((sha) => sha.startsWith(r.commit!)));
@@ -407,14 +414,22 @@ async function keep(reads: readonly RepoRead[], since: number, clears: number): 
   if (everything && isDiskLow(diskSpace())) return;
   const file = prHistoryPath();
   const before = await fs.promises.readFile(file, "utf8").catch((err: NodeJS.ErrnoException) => { if (err.code === "ENOENT") return ""; throw err; });
+  const nameNow = new Map(reads.flatMap((r) => r.names.map((name) => [name, r.repo] as const)));
   const old = before.split("\n").flatMap((raw): { raw: string; line: PrHistoryLine }[] => {
-    // A line the power went out on is no line.
-    try { const line = JSON.parse(raw) as PrHistoryLine; return line?.repo && line.number ? [{ raw, line }] : []; } catch { return []; }
+    try {
+      const line = JSON.parse(raw) as PrHistoryLine;
+      if (!line?.repo || !line.number) return [];
+      // Its repository has another name on GitHub by now: the line goes on under that one.
+      const repo = nameNow.get(line.repo.toLowerCase()) ?? line.repo;
+      return [repo === line.repo ? { raw, line } : { raw: JSON.stringify({ ...line, repo }), line: { ...line, repo } }];
+    } catch { return []; } // A line the power went out on is no line.
   });
   const last = new Map(old.map(({ line }) => [idOf(line), line]));
   const added: string[] = [];
   let who: ReturnType<typeof madeBy> | null = null;
-  for (const { repo, asked, facts } of reads) {
+  // The ones that wait for an answer it did not give come last, for the same reason as in `readByNumber`.
+  const waiting = [...store.hung].map((id) => id.slice(0, id.lastIndexOf("#")));
+  for (const { repo, names, facts } of [...reads].sort((a, b) => waiting.lastIndexOf(a.repo) - waiting.lastIndexOf(b.repo))) {
     const seen = new Set(facts.map((f) => f.number));
     const due = facts.filter((f) => {
       const was = last.get(idOf(f));
@@ -444,7 +459,7 @@ async function keep(reads: readonly RepoRead[], since: number, clears: number): 
     for (const f of now) {
       const was = last.get(idOf(f));
       if (was && changeOf(was) === changeOf(f)) continue;
-      const by = await (who ??= madeBy())(f, asked);
+      const by = await (who ??= madeBy())(f, names);
       const line: PrHistoryLine = {
         seenAt: new Date().toISOString(), repo, number: f.number, branch: f.branch, base: f.base, head: f.head,
         state: f.state, draft: f.draft, checks: f.checks ?? null, review: f.review,
@@ -462,7 +477,7 @@ async function keep(reads: readonly RepoRead[], since: number, clears: number): 
     .sort((a, b) => endedAt(b) - endedAt(a)).slice(HISTORY_LIVE_RUNS_KEPT).map(idOf));
   // Cleared by the owner since GitHub was asked: what was there does not come back. From here on nothing waits, so no Clear comes in between.
   if (clears !== prHistoryClears()) return;
-  // Not the same when the power went out on a line: the file is written anew without it.
+  // Not the same when the power went out on a line, or a repository has a new name: the file is written anew.
   const whole = old.map(({ raw }) => `${raw}\n`).join("") === before;
   if (leaving.size > 0 || !whole) {
     const tmp = untraced(`${file}.tmp`);

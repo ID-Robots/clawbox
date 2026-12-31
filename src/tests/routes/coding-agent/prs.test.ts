@@ -88,7 +88,7 @@ function project(name: string, repo: string | null) {
 }
 /** A read that comes late enough to ask GitHub again, and its history written. */
 async function readAgain() {
-  vi.setSystemTime(Date.now() + 5 * 60_000);
+  vi.advanceTimersByTime(5 * 60_000);
   const read = await lib.readPullRequests();
   await read.kept;
   return read.list;
@@ -104,7 +104,7 @@ beforeEach(async () => {
   github = { "acme/shop": [] };
   asked = [];
   gh.mockReset().mockImplementation(answer);
-  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.useFakeTimers({ toFake: ["Date", "performance"] });
   (globalThis as unknown as Record<symbol, Map<string, unknown> | undefined>)[Symbol.for("clawbox.process-store")]?.clear();
   vi.resetModules();
   lib = await import("@/lib/coding-pr-list");
@@ -254,6 +254,48 @@ describe("the list", () => {
     expect(lines()).toHaveLength(61);
   });
 
+  it("gets on with the others when GitHub never answers about some of them", async () => {
+    project("other", "https://github.com/globex/other");
+    github = { "acme/shop": Array.from({ length: 60 }, (_, i) => pr(i + 1)), "globex/other": [pr(1)] };
+    // About number 1 of the shop it never says a word.
+    gh.mockImplementation(async (args) => (varOf(args, "repo") === "shop" && varOf(args, "query")?.includes("p1:") ? { code: null, timedOut: true } : answer(args)));
+    for (let i = 0; i < 3; i += 1) await readAgain();
+    expect(lines().filter((l) => l.repo === "globex/other")).toHaveLength(1);
+    // The rest of the shop, without the twenty-five that were asked about together with it.
+    expect(lines().filter((l) => l.repo === "acme/shop")).toHaveLength(35);
+    gh.mockImplementation(answer);
+    await readAgain();
+    expect(lines()).toHaveLength(61);
+  });
+
+  it("goes on when the clock of the box is put back", async () => {
+    github["acme/shop"] = [pr(1)];
+    await readAgain();
+    vi.setSystemTime(Date.now() - DAY);
+    github["acme/shop"] = [pr(1), pr(2)];
+    vi.advanceTimersByTime(5 * 60_000);
+    expect((await lib.readPullRequests()).list.open).toHaveLength(2);
+  });
+
+  it("goes on under the new name of a repository, and knows its runs by the old one", async () => {
+    fs.writeFileSync(path.join(data, "coding-agent-runs.json"), JSON.stringify([
+      { id: "run-aaaaaaa3", task: "x", directory: path.join(session.root, "projects", "shop"), projectId: null, source: "owner", status: "completed", startedAt: Date.now(), completedAt: Date.now() },
+    ]));
+    github["acme/shop"] = [pr(1), pr(2)];
+    await readAgain();
+    // Renamed on GitHub: one project still has the old name, another the new one, which answers last.
+    project("again", "https://github.com/acme/store");
+    github = { "acme/store": [merged(1, HOUR), pr(2), pr(3, { headRefName: "clawbox/run-aaaaaaa3" })] };
+    gh.mockImplementation(async (args) => {
+      if (varOf(args, "repo") === "store") await new Promise((done) => setTimeout(done, 60));
+      return answer(args.map((a) => (a === "repo=shop" ? "repo=store" : a)));
+    });
+    await readAgain();
+    expect(lines().map((l) => `${l.repo} ${l.number} ${l.state} ${l.run}`).sort()).toEqual([
+      "acme/store 1 merged null", "acme/store 1 open null", "acme/store 2 open null", "acme/store 3 open run-aaaaaaa3",
+    ]);
+  });
+
   it("does not go on asking once GitHub says it is too much", async () => {
     for (const n of [1, 2, 3, 4, 5, 6]) project(`p${n}`, `https://github.com/globex/p${n}`);
     gh.mockResolvedValue({ code: 1, stderr: "gh: API rate limit exceeded for user ID 1." });
@@ -268,7 +310,7 @@ describe("the list", () => {
     await lib.readPullRequests();
     expect(asked).toHaveLength(1);
     expect(gh.mock.calls[0][1]).toBeLessThanOrEqual(20_000);
-    vi.setSystemTime(Date.now() + 61_000);
+    vi.advanceTimersByTime(61_000);
     await lib.readPullRequests();
     expect(asked).toHaveLength(2);
   });
@@ -427,9 +469,9 @@ describe("the history", () => {
     let goOn = () => {};
     const held = new Promise<void>((done) => { goOn = done; });
     gh.mockImplementation(async (args) => { if (varOf(args, "query")?.includes("pullRequest(")) await held; return answer(args); });
-    vi.setSystemTime(Date.now() + 5 * 60_000);
+    vi.advanceTimersByTime(5 * 60_000);
     const first = await lib.readPullRequests();
-    vi.setSystemTime(Date.now() + 5 * 60_000);
+    vi.advanceTimersByTime(5 * 60_000);
     const second = await lib.readPullRequests();
     clearPrHistory();
     goOn();
@@ -537,11 +579,11 @@ describe("the history", () => {
     github["acme/shop"] = [pr(1)];
     await lib.keepPullRequestHistory();
     expect(asked).toHaveLength(0);
-    vi.setSystemTime(Date.now() + HOUR);
+    vi.advanceTimersByTime(HOUR);
     await lib.keepPullRequestHistory();
     expect(lines()).toHaveLength(1);
     const before = asked.length;
-    vi.setSystemTime(Date.now() + HOUR - 60_000);
+    vi.advanceTimersByTime(HOUR - 60_000);
     await lib.keepPullRequestHistory();
     expect(asked).toHaveLength(before);
   });
