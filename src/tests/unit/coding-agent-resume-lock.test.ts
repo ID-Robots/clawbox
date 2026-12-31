@@ -344,7 +344,7 @@ describe("a run the owner stops while the preparation is running", () => {
       lib.stopRun(id);
       await vi.waitFor(() => { expect(copies()).toEqual([]); }, { timeout: 10_000 });
       // Its settle chain ends too: nothing of the Stop is left to remove a later copy.
-      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      expect(await lib.waitForRunSettled(id)).toBe(true);
     };
 
     expect((await lib.resumeRun(id)).status).toBe("stopped");

@@ -3677,7 +3677,7 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
     const brought = harvested.ok ? await adoptOwnBranchWork(worktree.path, worktree.branch) : harvested;
     if (!brought.ok) {
       kept = true;
-      const said = `Could not put what ${run.id} left uncommitted on ${worktree.branch}, so its worktree is kept at ${worktree.path}: ${firstLine(brought.detail, 200)}`;
+      const said = `Worktree kept at ${worktree.path}: could not put what ${run.id} left uncommitted on ${worktree.branch}: ${firstLine(brought.detail, 200)}`;
       if (type === "note") {
         bus.send(SYSTEM, { type, task_id: task.task_id, text: said });
       } else {

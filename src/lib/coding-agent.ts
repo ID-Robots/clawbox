@@ -9588,7 +9588,8 @@ function isRunGoing(runId: string): boolean {
  * mask with. `withFolder`: one that gave up, only while its folder is there.
  */
 function carriesOnWithCredentials(runId: string, withFolder = false): boolean {
-  if (runChainOpen(runId)) return true;
+  // One more round of a run that gave up: a launch that fails puts it back as it waited (launchOrPutBack).
+  if (runChainOpen(runId) || capAnswerLaunching.has(runId)) return true;
   const run = loadRuns().find((r) => r.id === runId) ?? readOlderRun(runId);
   return run?.status === "gave_up" && (!withFolder || folderPresent(run.directory));
 }
@@ -9727,8 +9728,8 @@ async function prepareRunSecrets(run: CodingRun): Promise<ResolvedRunSecrets> {
   // what this resolve claimed goes back, as for a resume the lock refuses.
   // The credentials beside them the same: a run paused by an earlier server, of
   // which this one holds none (keepRunCredentials), has them back or is refused.
-  // One that gave up too, unless its record is of an earlier version, which kept no copy.
-  const credentials = (run.status === "paused" || (run.status === "gave_up" && run.credentialsCopy !== undefined)) && !runCredentialScrub.has(run.id)
+  // So is one whose next round the restart cut off, or that waited for a free slot. One that gave up too, unless its record is of an earlier version, which kept no copy.
+  const credentials = (run.status === "paused" || runChainOpen(run.id) || (run.status === "gave_up" && run.credentialsCopy !== undefined)) && !runCredentialScrub.has(run.id)
     ? await credentialsAfterRestart(run, undefined)
     : { values: (await readRunCredentials(run)).values, missing: [] };
   const lost = credentials.missing.length > 0 ? credentials.missing : await keepSecretsAfterRestart(run, resolved);
@@ -14862,6 +14863,8 @@ async function launchOrPutBack(run: CodingRun, resume: () => Promise<CodingRun>)
     throw err;
   } finally {
     capAnswerLaunching.delete(runId);
+    // Over meanwhile, and not put back: what was held for that goes now.
+    if (!isRunGoing(runId) && !carriesOnWithCredentials(runId)) forgetRunCredentials(runId);
   }
 }
 

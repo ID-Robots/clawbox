@@ -1895,7 +1895,8 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
     vi.resetModules();
     lib = await import("@/lib/coding-agent");
     await lib.reconcileAfterRestart();
-    expect(lib.getRun(id)?.status).toBe("gave_up");
+    if (as.status === "queued") await lib.pumpRunQueue();
+    else if (as.status !== "completed") expect(lib.getRun(id)?.status).toBe("gave_up");
   }
 
   describe.each(["without", "with"])("a run that gave up, resumed %s a web server restart after its credential was replaced", (restarted) => {
@@ -1914,6 +1915,27 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
       // It ended for good: nothing of it is kept.
       await vi.waitFor(() => expect(copies()).toEqual([]), { timeout: 10_000, interval: 20 });
     });
+  });
+
+  it.each([
+    ["an account's key", "waited for a free slot"],
+    ["an MCP server's value", "waited for a free slot"],
+    ["an account's key", "was not handed back yet"],
+    ["an MCP server's value", "was not handed back yet"],
+  ] as const)("%s replaced since: a run whose copy is gone and whose fix round %s at the restart does not start that round", async (what, round) => {
+    const { id, held } = await gaveUp(what);
+    await held.replace();
+    const before = turns("builder");
+    fs.writeFileSync(path.join(base, `builder-${before + 1}.jsonl`), stream(quotes));
+    // As it stood before that round: its check had failed.
+    const acceptance = { ...(onDisk().find((r) => r.id === id)!.acceptance as object), fixRounds: 0 };
+    const waits = { status: "queued", completedAt: null, queued: { at: Date.now(), start: { kind: "round", round: { round: 1, max: 1 }, roundsBefore: null } } };
+    await restartGaveUp(id, () => ({}), { acceptance, ...(round === "waited for a free slot" ? waits : { status: "completed" }) });
+    await vi.waitFor(() => expect(["queued", "completed"]).not.toContain(lib.getRun(id)?.status), { timeout: 20_000, interval: 20 });
+    await settled(id);
+    expect(await kept(id)).not.toContain(OLD);
+    expect(turns("builder")).toBe(before);
+    expect(lib.getRun(id)?.acceptance?.note).toMatch(/The fix round could not start.*Not resumed/);
   });
 
   it.each(["an account's key", "an MCP server's value"])("a run that gave up whose copy could not be written, %s replaced since, is not resumed after a restart", async (what) => {
