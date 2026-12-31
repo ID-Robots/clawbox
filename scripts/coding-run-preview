@@ -47,7 +47,7 @@ if [ ! -f "$FILE" ]; then
   exit 1
 fi
 SCRIPT=$(cat <<'PY'
-import collections, datetime, difflib, itertools, json, os, re, signal, struct, subprocess, sys, termios, time, unicodedata
+import collections, datetime, difflib, errno, itertools, json, os, re, signal, struct, subprocess, sys, termios, time, unicodedata
 
 FILE = sys.argv[1]
 RUN_ID = sys.argv[2] if len(sys.argv) > 2 else ""
@@ -214,7 +214,8 @@ def value_lost(run, sealed, store):
         told = re.match(r"Secrets in this run's environment: (.+)", str(line))
         if told:
             names.update(n for n in told[1].split(", ") if not n.endswith("…"))
-    began = min(filter(None, [run.get("startedAt"), run.get("secretsResolvedAt"), *(run.get("progressAt") or [])[:1]]), default=0)
+    began = min(filter(None, [run.get("startedAt"), run.get("secretsResolvedAt"), *(run.get("progressAt") or [])[:1],
+                             *(a.get("startedAt") for a in (run.get("attempts") or [])[:1])]), default=0)
     for name in names - {v["name"] for v in own if v["value"]} | {v["name"] for v in own if not v["value"]}:
         entry = store.get((name, (run.get("secretScopes") or {}).get(name)))
         if not entry or entry["updatedAt"] > began or (entry.get("expiresAt") == "run" and entry.get("usedBy") != run.get("id")):
@@ -900,6 +901,8 @@ class View:
             return  # of a call this file does not hold
         if error is None:
             self.given_up[key] = call
+            if len(self.given_up) > KEEP:
+                del self.given_up[next(iter(self.given_up))]
         shown = call.pop("shown", False)
         last = self.last_call is call
         call.update(result=content, extra=extra, error=error, read=call["read"] + (self.read_in if error is not None else []))
@@ -1258,8 +1261,11 @@ def main():
 
 try:
     main()
-except (BrokenPipeError, OSError):
+except BrokenPipeError:
     pass
+except OSError as e:
+    if e.errno != errno.EIO:  # the terminal itself was closed
+        sys.exit(f"The view stopped: {e.strerror}")
 PY
 )
 exec python3 -u -c "$SCRIPT" "$FILE" "$RUN_ID"

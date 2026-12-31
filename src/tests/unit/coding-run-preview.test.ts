@@ -481,6 +481,14 @@ describe("coding-run-preview, in Claude Code's form", () => {
     expect(terminal.bytes).not.toContain("\u001b[2J");
   });
 
+  it.skipIf(process.getuid?.() === 0)("says so when the transcript cannot be read", async () => {
+    const file = path.join(root, "locked.jsonl");
+    fs.writeFileSync(file, "{}\n", { mode: 0o000 });
+    const { out, code } = await watch([file], { CLAWBOX_ROOT: root }, CEILING_MS);
+    expect(out).toContain("The view stopped: Permission denied");
+    expect(code).toBe(1);
+  });
+
   it("keeps a result back when the run's own secrets cannot be read", async () => {
     const elsewhere = workdir();
     runsFile(elsewhere, { id: "run-k3x9q2ab", sessionId: SESSION, status: "running", secretNames: ["DEPLOY_WORDS"] });
@@ -950,6 +958,19 @@ describe("coding-run-preview, in Claude Code's form", () => {
         expect(out).not.toContain("deploy words");
       }
     }, 15_000);
+
+    it.each([true, false])("a secret replaced before a resume is not the one the run began with (replaced: %s)", async (replaced) => {
+      await store.setSecret({ name: "CHECK_DEPLOY", value: OLD, inject: true });
+      const first = Date.now();
+      await new Promise((r) => setTimeout(r, 5));
+      if (replaced) await store.setSecret({ name: "CHECK_DEPLOY", value: NEW });
+      await began({ value: OLD, own: "stored" }, { status: "completed", startedAt: Date.now() + 1000, secretsResolvedAt: Date.now() + 1000, attempts: [{ startedAt: first }] });
+      fs.rmSync(path.join(own, "data", "coding-agent-streams", "run-k3x9q2ab.credentials"));
+      const out = await pipe();
+      expect(out).toContain("Run completed");
+      expect(out).not.toContain("deploy words");
+      expect(out.includes("<secret:CHECK_DEPLOY>")).toBe(!replaced);
+    });
 
     it.each([true, false])("knows what a resumed run got before its record has the session (by id: %s)", async (byId) => {
       await began({ value: OLD, own: "stored" }, { status: "completed" });
