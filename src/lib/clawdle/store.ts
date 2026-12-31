@@ -54,6 +54,8 @@ export const ASSET_GRACE_MS = 10 * 60_000;
 
 export const PRESENT_SURFACES = ["window", "mini", "chat"] as const;
 export type PresentSurface = (typeof PRESENT_SURFACES)[number];
+/** What can be asked for: a surface to record, or present mode, which is a view and never recorded. */
+export const PRESENT_ASKS = [...PRESENT_SURFACES, "present"] as const;
 export interface Presented {
   surface: PresentSurface;
   ts: number;
@@ -88,6 +90,7 @@ export interface CanvasSummary {
   id: string;
   title: string;
   rev: number;
+  createdAt: number;
   updatedAt: number;
   presented: Presented | null;
 }
@@ -116,6 +119,8 @@ interface StoreState {
   live: Map<string, Live>;
   locks: Map<string, Promise<unknown>>;
   listeners: Map<string, Set<CanvasListener>>;
+  /** The canvases present mode was asked for: the next window on one of them is the way out of it. */
+  presenting: Set<string>;
 }
 
 const notFound = () => new ClawdleError(404, "not_found", "No such canvas.");
@@ -128,7 +133,7 @@ function root(): string {
 }
 
 function state(): StoreState {
-  return processStore<StoreState>(`clawdle:${root()}`, () => ({ live: new Map(), locks: new Map(), listeners: new Map() }));
+  return processStore<StoreState>(`clawdle:${root()}`, () => ({ live: new Map(), locks: new Map(), listeners: new Map(), presenting: new Set() }));
 }
 
 function canvasPaths(id: string): { dir: string; file: string; assets: string } | null {
@@ -303,7 +308,7 @@ async function summariesUnlocked(): Promise<CanvasSummary[]> {
       file = text ? parseCanvasFile(text, id) : null;
     }
     if (!file) continue;
-    out.push({ id, title: file.doc.title, rev: file.doc.rev, updatedAt: file.updatedAt, presented: file.presented });
+    out.push({ id, title: file.doc.title, rev: file.doc.rev, createdAt: file.createdAt, updatedAt: file.updatedAt, presented: file.presented });
   }
   return out.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
 }
@@ -481,19 +486,30 @@ export async function applyCanvasOps(
   });
 }
 
-/** Records where the canvas is being shown and makes it current. */
-export async function presentCanvas(id: string, surface: PresentSurface): Promise<Presented> {
+/**
+ * Makes the canvas current and records where it is being shown. Going into
+ * present mode, and out of it to the window, leaves the canvas's file alone.
+ */
+export async function presentCanvas(id: string, surface: (typeof PRESENT_ASKS)[number]): Promise<Presented | null> {
   const safe = safeCanvasId(id);
   if (!safe) throw notFound();
   return withLock(ROOT_LOCK, () =>
     withLock(canvasLock(safe), async () => {
       const live = await loadLive(safe);
       if (!live) throw notFound();
+      const st = state();
+      if (surface === "present" || (surface === "window" && st.presenting.has(safe))) {
+        if ((await readPointer()) !== safe) await writeAtomic(pointerFile(), JSON.stringify({ id: safe }));
+        if (surface === "present") st.presenting.add(safe);
+        else st.presenting.delete(safe);
+        return live.file.presented;
+      }
       const presented: Presented = { surface, ts: Date.now() };
       const file: CanvasFile = { ...live.file, presented };
       await writeAtomic(canvasPaths(safe)!.file, JSON.stringify(file));
       live.file = file;
       await writeAtomic(pointerFile(), JSON.stringify({ id: safe }));
+      st.presenting.delete(safe);
       return presented;
     }),
   );

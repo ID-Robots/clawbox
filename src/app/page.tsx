@@ -605,6 +605,8 @@ interface WindowContentProps {
   settingsUi?: UISettings;
   /** App Store windows only. */
   installedApps?: string[];
+  /** Clawdle windows on a desktop only: no other window is in front. */
+  front?: boolean;
   actions: WindowActions;
 }
 
@@ -615,7 +617,7 @@ interface WindowContentProps {
  * Files, the Coding Agent and every Terminal used to re-render whole whenever
  * the clock turned, a poll answered or an icon was dragged.
  */
-const WindowContent = memo(function WindowContent({ app, meta, windowId, terminal, settingsUi, installedApps, actions }: WindowContentProps) {
+const WindowContent = memo(function WindowContent({ app, meta, windowId, terminal, settingsUi, installedApps, front, actions }: WindowContentProps) {
   const { t } = useT();
   const resolveAppName = (a: AppDef) => t(a.name) || a.name;
   const onTerminalState = useCallback(
@@ -690,8 +692,9 @@ const WindowContent = memo(function WindowContent({ app, meta, windowId, termina
       return <ApprovalsApp />;
     case "clawdle":
       // `meta` names the canvas (`canvasId`) and `mode: "mini"` the small
-      // live view, whose expand control closes it for a full window.
-      return <ClawdleApp meta={meta} onClose={() => actions.close(windowId)} />;
+      // live view, whose expand control closes it for a full window;
+      // `present` (and `point`) is the assistant's present mode.
+      return <ClawdleApp meta={meta} front={front} onClose={() => actions.close(windowId)} />;
     case "webapp": {
       let webappSrc = "about:blank";
       try { const u = new URL(app.url || "", window.location.origin); if (["http:", "https:"].includes(u.protocol)) webappSrc = u.href; } catch {}
@@ -758,6 +761,8 @@ interface DesktopWindowProps {
   app: AppDef;
   title: string;
   isActive: boolean;
+  /** Clawdle windows only: a chat stands in front of it. */
+  chatInFront?: boolean;
   rightInset: number;
   leftInset: number;
   settingsUi?: UISettings;
@@ -774,7 +779,7 @@ interface DesktopWindowProps {
  * on every desktop render, and every ChromeWindow removed and re-added its
  * window listeners for each one.
  */
-const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, rightInset, leftInset, settingsUi, installedApps, actions }: DesktopWindowProps) {
+const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, chatInFront, rightInset, leftInset, settingsUi, installedApps, actions }: DesktopWindowProps) {
   const id = win.id;
   const onClose = useCallback(() => actions.close(id), [actions, id]);
   const onFocus = useCallback(() => actions.focus(id), [actions, id]);
@@ -786,6 +791,8 @@ const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, r
   // Clawdle's mini mode is a small window of its own size, remembered apart
   // from the full window's (ChromeWindow keeps a size per `appId`).
   const clawdleMini = app.type === "clawdle" && meta?.mode === "mini";
+  // Its present mode covers the desktop, so it ends when another window or a chat comes in front.
+  const clawdleFront = app.type === "clawdle" ? isActive && !chatInFront : undefined;
   const initialPosition = useMemo(() => (x !== undefined && y !== undefined ? { x, y } : undefined), [x, y]);
   const initialSize = useMemo(() => (width !== undefined && height !== undefined ? { width, height } : undefined), [width, height]);
   const content = useMemo(
@@ -797,10 +804,11 @@ const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, r
         terminal={terminal}
         settingsUi={settingsUi}
         installedApps={installedApps}
+        front={clawdleFront}
         actions={actions}
       />
     ),
-    [app, meta, id, terminal, settingsUi, installedApps, actions],
+    [app, meta, id, terminal, settingsUi, installedApps, clawdleFront, actions],
   );
   return (
     <ChromeWindow
@@ -3498,10 +3506,15 @@ function ChromeDesktopInner() {
       if (typeof target.runId === "string" && target.runId) { handoffCodingRun(target.runId); meta.runId = target.runId; }
       else if (typeof target.teamId === "string" && target.teamId) { handoffCodingTeam(target.teamId); meta.teamId = target.teamId; }
       else if (typeof target.projectId === "string" && target.projectId) meta.projectId = target.projectId;
-      // `clawdle_open` (TASK-2881): which canvas, in a window or the mini mode.
+      // `clawdle_open` (TASK-2881): which canvas, in a window, the mini mode or
+      // present mode, there with the part to point at and how.
       if (appId === "clawdle") {
         if (typeof target.canvasId === "string" && target.canvasId) meta.canvasId = target.canvasId;
         if (target.mode === "mini") meta.mode = "mini";
+        if (target.mode === "present") {
+          meta.present = target.way === "frame" ? "frame" : "dim";
+          if (typeof target.point === "string" && target.point) meta.point = target.point;
+        }
       }
     }
     openAppRef.current(appId, false, Object.keys(meta).length ? meta : undefined);
@@ -5439,6 +5452,7 @@ function ChromeDesktopInner() {
               app={app}
               title={resolveAppName(app)}
               isActive={win.id === activeWindowId}
+              chatInFront={app.type === "clawdle" && ((chatOpen && chatZIndex > win.zIndex) || (!isMobile && chatWindows.some((w) => w.zIndex > win.zIndex)))}
               rightInset={chatRightInset}
               leftInset={chatLeftInset}
               settingsUi={app.type === "settings" ? settingsUi : undefined}

@@ -48,8 +48,10 @@
  *    read back — has nothing more of its output read at all. The credentials
  *    beside the owner's secrets (its account's, its MCP servers', a coding
  *    machine's) come back from a copy sealed under the store's key for as long
- *    as the run is not over (`keepRunCredentials`). There is no path
- *    where output is recorded with the table gone.
+ *    as the run is not over (`keepRunCredentials`). So do the owner's secrets
+ *    of a run that gave up, for its Resume — never a one-run one, whose Resume
+ *    is refused then. There is no path where output is recorded with the table
+ *    gone.
  */
 
 /**

@@ -113,7 +113,8 @@ of them kept failing.
     `clawdle_*` family (`mcp/tools/clawdle.ts`, 10 tools) — list, open (a
     window or mini window goes through `askDesktop`, so it says what the desktop
     then shows, and "not known" when no desktop answers; a chat card is only
-    recorded, and opens no window), view (a PNG image part plus the object list, the list alone when
+    recorded, and opens no window; present mode, with a part to point at, is a view
+    that writes nothing on the canvas), view (a PNG image part plus the object list, the list alone when
     the box cannot render), draw (a one-line shape notation, posted one shape at
     a time so the owner watches it appear), update, erase, undo/redo, crop /
     resize / rename, place an existing or generated picture, export to Files →
