@@ -172,7 +172,7 @@ function randomLetters(value: string): boolean {
 function judge(value: string, how: { password: boolean; weak: boolean; quoted: boolean; prose: boolean }): "secret" | "maybe" | null {
   const v = value.replace(/^[(<]+|[)>.]+$/g, "").trim();
   if (v.length < 4 || NOT_A_VALUE.has(v.toLowerCase())) return null;
-  if (REFERENCE_RE.test(value)) return null;
+  if (REFERENCE_RE.test(value)) return !how.weak && MAYBE_NO_REFERENCE_RE.test(value) ? "maybe" : null;
   const digit = /\d/.test(v);
   const letter = /\p{L}/u.test(v);
   if (PLACEHOLDER_RE.test(v) && !digit) return how.quoted || how.prose ? null : "maybe";
@@ -224,7 +224,7 @@ function underName(kind: "password" | "key", value: string, how: { quoted: boole
   if (!how.quoted && /\s/.test(value)) return value.split(/\s+/).some((word) => of(word) === "secret" || (word.length >= 12 && !madeOfWords(word))) ? "maybe" : null;
   const now = of(value);
   const v = value.replace(/^[(<]+|[)>.]+$/g, "").trim();
-  if (now === null && (MAYBE_NO_REFERENCE_RE.test(value) || (how.quoted && /^[A-Za-z]\w*\(\d+\)$/.test(value)))) return "maybe";
+  if (now === null && how.quoted && /^[A-Za-z]\w*\(\d+\)$/.test(value)) return "maybe";
   const words = madeOfWords(v);
   if (words && PLACE_RE.test(v)) return now === "secret" && kind === "password" ? "maybe" : null;
   if (now === "secret" || v.length < 4 || NOT_A_VALUE.has(v.toLowerCase()) || REFERENCE_RE.test(value) || (PLACEHOLDER_RE.test(v) && !/\d/.test(v))) return now;

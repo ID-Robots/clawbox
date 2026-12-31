@@ -354,15 +354,16 @@ interface InStore { slug: string | null; app: Record<string, unknown> | null; ta
 
 /**
  * The skill's address and what the Store has there. An address another skill
- * of this box uploaded to, or an app of the owner's that is no skill, is taken:
- * publishing there would replace it.
+ * of this box uploaded to, an app of the owner's that is no skill, or whatever
+ * stands at one the owner typed is taken: publishing there would replace it.
  */
 function inStore(skill: { id: string; name: string }, all: readonly { id: string }[], kept: Record<string, Receipt>, status: PublishStatus, asked?: string): InStore {
-  const slug = asked ?? kept[skill.id]?.slug ?? slugFromName(skill.name) ?? slugFromName(skill.id.split("/").pop() ?? "");
+  const own = kept[skill.id]?.slug ?? slugFromName(skill.name) ?? slugFromName(skill.id.split("/").pop() ?? "");
+  const slug = asked ?? own;
   if (!slug) return { slug: null, app: null, taken: false };
   const others = all.some((other) => other.id !== skill.id && kept[other.id]?.slug === slug);
   const app = status.apps.find((one) => one.slug === slug) ?? null;
-  return others || (app && app.kind !== "skill") ? { slug, app: null, taken: true } : { slug, app, taken: false };
+  return others || (app && (app.kind !== "skill" || slug !== own)) ? { slug, app: null, taken: true } : { slug, app, taken: false };
 }
 
 const versionOf = (app: Record<string, unknown> | null): string | null => (typeof app?.version === "string" ? app.version : null);

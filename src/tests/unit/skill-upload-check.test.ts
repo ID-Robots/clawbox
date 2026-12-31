@@ -226,12 +226,13 @@ it("finds a password and a token in text of an older encoding", () => {
   const found = (bytes: Uint8Array) => checkSkillFile({ path: "notes.txt", bytes, text: skillFileText(bytes) }, known).map((one) => one.kind);
   expect(found(Buffer.from("Gr\u00fc\u00dfe\nPassword: Zima2026!\n", "latin1"))).toEqual(["unreadable", "secret"]);
   expect(found(Buffer.from(`Gr\u00fc\u00dfe ${token}\n`, "latin1"))).toEqual(["unreadable", "secret"]);
+  expect(found(Buffer.from(`\0\u0001 ${token} \0`, "latin1"))).toEqual(["unreadable", "secret"]);
   expect(found(Buffer.concat([cyrillic, Buffer.from(": Zima2026!\n")]))).toEqual(["unreadable", "secret"]);
   expect(found(Buffer.from("Gr\u00fc\u00dfe aus K\u00f6ln\n", "latin1"))).toEqual(["unreadable"]);
 });
 
 it("asks about a password that is written like a variable or a call, and not about a real one", () => {
-  for (const text of ['password: "$ecret2026"', 'DB_PASSWORD="Summer(2026)x"', 'DB_PASSWORD="Summer(2026)"', "DB_PASSWORD=Summer(2026)x"]) expect([text, [...kinds(text)]]).toEqual([text, ["maybe"]]);
+  for (const text of ['password: "$ecret2026"', 'DB_PASSWORD="Summer(2026)x"', 'DB_PASSWORD="Summer(2026)"', "DB_PASSWORD=Summer(2026)x", "The password is $ecret2026", "sshpass -p '$ecret2026' ssh a@host", "mysql -u root -p'$ecret2026' db", "Login: admin / $ecret2026"]) expect([text, [...kinds(text)]]).toEqual([text, ["maybe"]]);
   for (const text of ['password: "$DB_PASSWORD"', 'DB_PASSWORD="$DB_PASSWORD_2"', "password = args[1]", 'password = getpass("Password: ")', "API_KEY=$(cat key.txt)"]) expect([text, [...kinds(text)]]).toEqual([text, []]);
 });
 

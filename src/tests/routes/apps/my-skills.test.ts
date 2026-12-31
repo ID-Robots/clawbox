@@ -380,6 +380,18 @@ describe.each(["openclaw", "hermes"])("an upload on %s", (active) => {
     expect(store.uploads).toHaveLength(1);
   });
 
+  it("never replaces another skill of the owner's at an address that was typed", async () => {
+    store.apps = [{ slug: "weekly-report", kind: "skill", version: "1.0.0" }, { slug: "shift-plan", kind: "skill", version: "1.0.0" }];
+    write(made("weekly-report"), { "SKILL.md": skill("Weekly report") });
+    const screen = await screenOf(idOf("weekly-report"));
+    expect(screen.version).toBe("1.0.1");
+    const res = await upload(screen, [], "shift-plan");
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "slug_taken" });
+    expect(store.uploads).toEqual([]);
+    expect((await upload(screen)).status).toBe(200);
+  });
+
   it("never replaces an app of the owner's that is no skill", async () => {
     store.apps = [{ slug: "weekly-report", kind: "webapp", version: "3.0.0" }];
     write(made("weekly-report"), { "SKILL.md": skill("Weekly report") });
