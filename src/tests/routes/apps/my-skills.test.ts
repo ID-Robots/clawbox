@@ -111,17 +111,21 @@ describe("which skills are listed", () => {
       "reminders/SKILL.md": skill("reminders", "Edited by the owner, and still ClawBox's."),
       "from-hub/SKILL.md": skill("from-hub"), "from-hub/.clawhub/origin.json": "{}",
       "from-lock/SKILL.md": skill("from-lock"),
-      "docs-maker/SKILL.md": skill("docs-maker", "The owner's own, older than ClawBox's of that name."),
+      "docs-maker/SKILL.md": skill("docs-maker", "From an older ClawBox, before it kept a record."),
+      "inbox-triage/SKILL.md": skill("inbox-triage", "From an older ClawBox, and not in the record."),
     });
     write(workspace(), { ".clawhub/lock.json": JSON.stringify({ version: 1, skills: { "@maker/from-lock": { version: "1.0.0" } } }) });
     write(path.join(session.root, "data"), { "default-skills.json": JSON.stringify({ skills: { reminders: { sha256: "0" }, "docs-maker": { sha256: null, owner: true } } }) });
+    write(session.root, { "config/default-skills/inbox-triage/SKILL.md": skill("inbox-triage", "Today's.") });
     write(path.join(home, ".openclaw/agents/main/agent/workshop-skills"), { "close-the-month/SKILL.md": skill("Close the month"), ".archive/old/1/SKILL.md": skill("old") });
-    expect((await listed()).map((one) => one.id)).toEqual(["learned/close-the-month", "workspace/docs-maker", "workspace/team/shift-plan", "workspace/weekly-report"]);
+    expect((await listed()).map((one) => one.id)).toEqual(["learned/close-the-month", "workspace/team/shift-plan", "workspace/weekly-report"]);
   });
 
   it("Hermes: the local ones, not the shipped, not the installed", async () => {
     harness.active = "hermes";
+    write(session.root, { "config/hermes-skills/clawbox/SKILL.md": skill("clawbox", "Today's.") });
     write(path.join(home, ".hermes"), {
+      "skills/clawbox/SKILL.md": skill("clawbox", "From an older ClawBox."),
       "skills/weekly-report/SKILL.md": skill("Weekly report"),
       "skills/productivity/pdf/SKILL.md": skill("pdf"), "skills/.bundled_manifest": "pdf:abc\n",
       "skills/new-in-hermes/SKILL.md": skill("new-in-hermes"), "hermes-agent/skills/new-in-hermes/SKILL.md": skill("new-in-hermes"),

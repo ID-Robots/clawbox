@@ -163,22 +163,24 @@ async function jsonRecord(file: string): Promise<Record<string, unknown> | null>
 }
 const recordIn = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
 
-/** True when the skill is one ClawBox ships (config/default-skills, config/hermes-skills), word for word. */
-async function shippedByClawbox(dir: string): Promise<boolean> {
-  const name = path.basename(dir);
-  const own = await readMaybe(path.join(dir, "SKILL.md"));
-  for (const from of ["default-skills", "hermes-skills"]) {
-    const shipped = await readMaybe(path.join(CONFIG_ROOT, "config", from, name, "SKILL.md"));
-    if (shipped !== null && shipped === own) return true;
-  }
-  return false;
+/**
+ * What ClawBox ships or once shipped, by name: config/default-skills and
+ * config/hermes-skills, and every row of data/default-skills.json. The name and
+ * not the text, and a row's `owner` counts for nothing: a skill an older
+ * ClawBox left there differs from today's and stands in the record as `owner`.
+ */
+async function clawboxSkillNames(): Promise<Set<string>> {
+  const [seeded, ...folders] = await Promise.all([
+    jsonRecord(path.join(DATA_DIR, "default-skills.json")),
+    ...["default-skills", "hermes-skills"].map((from) => fs.promises.readdir(path.join(CONFIG_ROOT, "config", from)).catch(() => [])),
+  ]);
+  return new Set([...Object.keys(recordIn(seeded?.skills)), ...folders.flat()]);
 }
 
 /**
  * OpenClaw's. Installed ones carry `.clawhub/origin.json` and stand in the
- * workspace's `.clawhub/lock.json`; the ones ClawBox seeded stand in
- * data/default-skills.json (scripts/gateway-pre-start.sh), as `owner` when the
- * folder was the owner's already. A skill installed straight from Git leaves no
+ * workspace's `.clawhub/lock.json`; ClawBox's own go by {@link clawboxSkillNames}.
+ * A skill installed straight from Git leaves no
  * mark in OpenClaw, so it reads as one of the owner's.
  */
 async function openclawSkills(): Promise<Found[]> {
@@ -187,17 +189,13 @@ async function openclawSkills(): Promise<Found[]> {
   const named = rosterWorkspace(config, agent);
   const root = named ? path.join(resolveWorkspaceValue(named), "skills") : openclawSkillRoot();
   if (!root) return [];
-  const [lock, seeded] = await Promise.all([
-    jsonRecord(path.join(path.dirname(root), ".clawhub", "lock.json")),
-    jsonRecord(path.join(DATA_DIR, "default-skills.json")),
-  ]);
+  const [lock, shipped] = await Promise.all([jsonRecord(path.join(path.dirname(root), ".clawhub", "lock.json")), clawboxSkillNames()]);
   const installed = new Set(Object.keys(recordIn(lock?.skills)).map((key) => key.split("/").pop()));
-  const shipped = new Set(Object.entries(recordIn(seeded?.skills)).filter(([, row]) => recordIn(row).owner !== true).map(([id]) => id));
   const out: Found[] = [];
   for (const rel of await skillFolders(root)) {
     const dir = path.join(root, rel);
-    if (installed.has(path.basename(rel)) || shipped.has(rel)) continue;
-    if (await isThere(path.join(dir, ".clawhub")) || await isThere(path.join(dir, ".clawdhub")) || await shippedByClawbox(dir)) continue;
+    if (installed.has(path.basename(rel)) || shipped.has(path.basename(rel))) continue;
+    if (await isThere(path.join(dir, ".clawhub")) || await isThere(path.join(dir, ".clawdhub"))) continue;
     out.push({ id: `workspace/${rel}`, dir, root });
   }
   const entry = recordIn(recordIn(recordIn(config.agents).entries)[agent]);
@@ -213,7 +211,7 @@ async function openclawSkills(): Promise<Found[]> {
  * `created_by: "installed"`, or carry a catalogue provider's marker.
  */
 async function hermesSkills(): Promise<Found[]> {
-  const [lock, bundled, usage] = await Promise.all([readHubLockState(), readBundledManifestNames(), jsonRecord(path.join(SKILLS_DIR, ".usage.json"))]);
+  const [lock, bundled, usage, shipped] = await Promise.all([readHubLockState(), readBundledManifestNames(), jsonRecord(path.join(SKILLS_DIR, ".usage.json")), clawboxSkillNames()]);
   if (!lock.ok) throw new SkillError({ code: "unreadable" });
   const installed = new Set<string>();
   for (const [key, row] of Object.entries(lock.installed)) {
@@ -224,9 +222,10 @@ async function hermesSkills(): Promise<Found[]> {
   const out: Found[] = [];
   for (const rel of await skillFolders(SKILLS_DIR)) {
     const dir = path.join(SKILLS_DIR, rel);
+    if (shipped.has(path.basename(rel))) continue;
     const names = [path.basename(rel), parseSkillFrontmatter(await readMaybe(path.join(dir, "SKILL.md")) ?? "").name ?? ""];
     if (names.some((name) => installed.has(name) || bundled.has(name) || recordIn(usage?.[name]).created_by === "installed")) continue;
-    if (await isThere(path.join(HERMES_HOME, "hermes-agent", "skills", rel, "SKILL.md")) || await isThere(path.join(dir, ".hermes-catalog.json")) || await shippedByClawbox(dir)) continue;
+    if (await isThere(path.join(HERMES_HOME, "hermes-agent", "skills", rel, "SKILL.md")) || await isThere(path.join(dir, ".hermes-catalog.json"))) continue;
     out.push({ id: `hermes/${rel}`, dir, root: SKILLS_DIR });
   }
   return out;
