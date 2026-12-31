@@ -397,15 +397,17 @@ export async function gitInfo(dir: string): Promise<GitInfo> {
 }
 
 /**
- * origin's URL alone, or null where there is none. Undefined when git gave no
- * answer. Only of a folder with a `.git` of its own: asked in any other, git
- * walks up and answers for the repository around it.
+ * origin's URL alone, or null where there is none. Undefined when git could not
+ * tell. Only by the folder's own `.git`, named: left to look for one, git walks
+ * up and answers for the repository around it.
  */
 export async function originUrl(dir: string): Promise<string | null | undefined> {
   const d = path.resolve(dir);
   if (!(await fsp.stat(path.join(d, ".git")).catch(() => null))) return null;
-  const r = await git(d, ["remote", "get-url", "origin"]);
-  return inconclusive(r) ? undefined : r.code === 0 && r.stdout ? r.stdout : null;
+  const r = await git(d, ["--git-dir=.git", "remote", "get-url", "origin"]);
+  if (r.code === 0) return r.stdout || null;
+  // 2 is git's own "no such remote" (since 2.30); a config it cannot read is 128.
+  return r.code === 2 ? null : undefined;
 }
 
 /** Subject, then the commit time in Unix seconds — what parseLastCommit reads. */

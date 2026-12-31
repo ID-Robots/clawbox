@@ -194,6 +194,16 @@ describe("the list", () => {
     expect((await lib.readPullRequests()).list.signedOut).toBe(false);
   });
 
+  it("names a project whose own git cannot be read, and never takes the repository around it for its own", async () => {
+    project("shop/inner", "https://github.com/globex/inner");
+    fs.rmSync(path.join(session.root, "projects", "shop", "inner", ".git", "HEAD"));
+    project("broken", "https://github.com/globex/broken");
+    fs.appendFileSync(path.join(session.root, "projects", "broken", ".git", "config"), "[remote");
+    const { originUrl } = await import("@/lib/coding-git");
+    expect(await originUrl(path.join(session.root, "projects", "shop", "inner"))).toBeUndefined();
+    expect(await readAgain()).toMatchObject({ repos: 1, unread: [{ name: "broken", why: "noAnswer" }] });
+  });
+
   it("asks who is signed in when no project is on GitHub", async () => {
     execFileSync("git", ["-C", path.join(session.root, "projects", "shop"), "remote", "remove", "origin"]);
     expect(await readAgain()).toMatchObject({ repos: 0, signedOut: false, unread: [] });
@@ -365,6 +375,37 @@ describe("the history", () => {
     expect(lines().map((l) => l.number)).toEqual([1, 2]);
   });
 
+  it("asks about the vanished ones in turn, so that none waits behind those GitHub no longer knows", async () => {
+    github["acme/shop"] = Array.from({ length: 101 }, (_, i) => pr(i + 1));
+    await readAgain();
+    // All are gone from the open list: 100 for good, the last one was closed long ago.
+    github["acme/shop"] = [pr(101, { state: "CLOSED", closedAt: ago(8 * DAY), updatedAt: ago(8 * DAY) }), ...Array.from({ length: 50 }, (_, i) => pr(200 + i, { state: "CLOSED", closedAt: ago(8 * DAY), updatedAt: ago(7.5 * DAY) }))];
+    await readAgain();
+    expect(lines()).toHaveLength(101);
+    await readAgain();
+    expect(lines().slice(101)).toMatchObject([{ number: 101, state: "closed" }]);
+  });
+
+  it("does not write after a Clear what was read before it, a write still waiting its turn included", async () => {
+    github["acme/shop"] = [pr(1)];
+    await readAgain();
+    const { clearPrHistory } = await import("@/lib/coding-run-history");
+    github["acme/shop"] = [pr(1), pr(2)];
+    let goOn = () => {};
+    const held = new Promise<void>((done) => { goOn = done; });
+    gh.mockImplementation(async (args) => { if (varOf(args, "query")?.includes("pullRequest(")) await held; return answer(args); });
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    const first = await lib.readPullRequests();
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    const second = await lib.readPullRequests();
+    clearPrHistory();
+    goOn();
+    await Promise.all([first.kept, second.kept]);
+    expect(fs.existsSync(historyFile())).toBe(false);
+    await readAgain();
+    expect(lines().map((l) => l.number).sort()).toEqual([1, 2]);
+  });
+
   it("does not bring back what the owner cleared meanwhile", async () => {
     github["acme/shop"] = [pr(1)];
     await readAgain();
@@ -407,8 +448,8 @@ describe("the history", () => {
     fs.writeFileSync(historyFile(), `${many}\n{"seenAt":"20`, { mode: 0o600 });
     github["acme/shop"] = [pr(900)];
     await readAgain();
-    expect(fs.readFileSync(historyFile(), "utf8").trim().split("\n")).toHaveLength(42);
-    expect(JSON.parse(fs.readFileSync(historyFile(), "utf8").trim().split("\n").at(-1)!)).toMatchObject({ number: 900 });
+    // That piece is gone, and every line there is can be read.
+    expect(lines().map((l) => l.number)).toEqual([...Array.from({ length: 40 }, (_, i) => i + 1), 900]);
 
     config({ coding_agent_history_retention: "standard" });
     await readAgain();

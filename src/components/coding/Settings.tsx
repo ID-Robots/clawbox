@@ -20,12 +20,18 @@ export default function Settings({ app, onDelete }: { app: App; onDelete: (proje
   // A history of pull requests is there to clear too, finished tasks or not, signed in to GitHub or not.
   const [prHistory, setPrHistory] = useState(false);
   useEffect(() => {
-    const look = () => void fetch("/setup-api/coding-agent/history", { cache: "no-store" })
-      .then((res) => res.json())
-      .then((is: { usage?: { pullRequests?: number } | null }) => setPrHistory((is.usage?.pullRequests ?? 0) > 0))
-      .catch(() => {});
-    look();
-    return onCodingAgentChanged(look);
+    let latest = 0;
+    const look = async () => {
+      const mine = ++latest;
+      const bytes = await fetch("/setup-api/coding-agent/history", { cache: "no-store" })
+        .then((res) => res.json())
+        .then((is: { usage?: { pullRequests?: number } | null }) => is.usage?.pullRequests)
+        .catch(() => undefined);
+      // Not told is not "none": Clear is offered then too.
+      if (mine === latest) setPrHistory(bytes !== 0);
+    };
+    void look();
+    return onCodingAgentChanged(() => void look());
   }, []);
   const nothing = !c.runs.some((r) => isSettled(r.status)) && !prHistory;
   const more = (

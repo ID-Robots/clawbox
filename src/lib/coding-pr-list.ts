@@ -23,7 +23,7 @@ import { getHistoryPolicy, getRun, listProjects, listRuns } from "@/lib/coding-a
 import { githubStatus } from "@/lib/coding-github";
 import { originUrl } from "@/lib/coding-git";
 import { runBranchName, runGh } from "@/lib/coding-pr";
-import { diskSpace, HISTORY_LIVE_RUNS_KEPT, invalidateUsage, isDiskLow, keepsOlderRuns, prHistoryPath } from "@/lib/coding-run-history";
+import { diskSpace, HISTORY_LIVE_RUNS_KEPT, invalidateUsage, isDiskLow, keepsOlderRuns, prHistoryClears, prHistoryPath } from "@/lib/coding-run-history";
 import { listBoards } from "@/lib/coding-team-board";
 import type { ChildResult } from "@/lib/child-run";
 import { githubRepoName } from "@/lib/github-url";
@@ -262,8 +262,10 @@ interface Store {
   /** When GitHub was last asked, by the page or by the clock. */
   askedAt: number;
   keeping: Promise<void>;
+  /** By repository, the last of the vanished ones asked about: the next question goes on after it. */
+  goneAt: Map<string, number>;
 }
-const store = processStore<Store>("clawbox.coding-pr-list", () => ({ last: null, reading: null, askedAt: Date.now(), keeping: Promise.resolve() }));
+const store = processStore<Store>("clawbox.coding-pr-list", () => ({ last: null, reading: null, askedAt: Date.now(), keeping: Promise.resolve(), goneAt: new Map() }));
 
 /** The list, from GitHub or as it was read a moment ago. Rejects only when the box could not name its own projects. */
 export function readPullRequests(): Promise<PullRequestRead> {
@@ -274,6 +276,7 @@ export function readPullRequests(): Promise<PullRequestRead> {
 
 async function readNow(): Promise<PullRequestRead> {
   store.askedAt = Date.now();
+  const clears = prHistoryClears();
   const since = store.askedAt - MERGED_DAYS * DAY_MS;
   const { repos, unread } = await projectRepos();
   const reads = new Map<string, RepoRead>();
@@ -297,7 +300,7 @@ async function readNow(): Promise<PullRequestRead> {
     unread: unread.sort((a, b) => a.name.localeCompare(b.name)),
     cut: [...reads.values()].filter((r) => r.cut).map((r) => r.repo).sort((a, b) => a.localeCompare(b)),
   };
-  store.keeping = store.keeping.then(() => keep([...reads.values()], since)).catch((err) => {
+  store.keeping = store.keeping.then(() => keep([...reads.values()], since, clears)).catch((err) => {
     console.error("[coding-agent] could not keep the pull request history:", err instanceof Error ? err.message : err);
   });
   const read = { list, kept: store.keeping };
@@ -377,7 +380,7 @@ function madeBy(): (is: Fact) => { run: string; team: string | null } | { run: n
  * ones and the last week's, the newest HISTORY_LIVE_RUNS_KEPT that ended.
  * Under "everything" nothing goes, and on a nearly full disk nothing is added.
  */
-async function keep(reads: readonly RepoRead[], since: number): Promise<void> {
+async function keep(reads: readonly RepoRead[], since: number, clears: number): Promise<void> {
   const everything = keepsOlderRuns(await getHistoryPolicy());
   if (everything && isDiskLow(diskSpace())) return;
   const file = prHistoryPath();
@@ -396,7 +399,11 @@ async function keep(reads: readonly RepoRead[], since: number): Promise<void> {
       return was ? changeOf(was) !== changeOf(f) : f.state === "open" || endedAt(f) >= since;
     });
     // Open when last seen and on neither list now: it ended longer ago than this read looked back.
-    const gone = [...last.values()].filter((l) => l.repo === repo && l.state === "open" && !seen.has(l.number)).map((l) => l.number).slice(0, 4 * BATCH);
+    // So many at a time, each in its turn: one GitHub no longer knows stays among them for good.
+    const vanished = [...last.values()].filter((l) => l.repo === repo && l.state === "open" && !seen.has(l.number)).map((l) => l.number).sort((a, b) => a - b);
+    const from = store.goneAt.get(repo) ?? 0;
+    const gone = [...vanished.filter((n) => n > from), ...vanished.filter((n) => n <= from)].slice(0, 4 * BATCH);
+    store.goneAt.set(repo, gone.at(-1) ?? 0);
     // While it is open, the same commit on the same base changed the same lines: they are asked for once.
     const known = (f: Fact) => { const was = last.get(idOf(f)); return f.state === "open" && was && was.head === f.head && was.base === f.base && was.files !== null ? was : null; };
     const read = await readByNumber(repo, [...due.filter((f) => !known(f)).map((f) => f.number), ...gone]);
@@ -429,15 +436,17 @@ async function keep(reads: readonly RepoRead[], since: number): Promise<void> {
   }
   const leaving = new Set(everything ? [] : [...last.values()].filter((l) => l.state !== "open" && endedAt(l) < since)
     .sort((a, b) => endedAt(b) - endedAt(a)).slice(HISTORY_LIVE_RUNS_KEPT).map(idOf));
-  // Cleared by the owner while GitHub was asked: what was there does not come back. From here on nothing waits, so no Clear comes in between.
-  if (before && !fs.existsSync(file)) return;
-  if (leaving.size > 0) {
+  // Cleared by the owner since GitHub was asked: what was there does not come back. From here on nothing waits, so no Clear comes in between.
+  if (clears !== prHistoryClears()) return;
+  // Not the same when the power went out on a line: the file is written anew without it.
+  const whole = old.map(({ raw }) => `${raw}\n`).join("") === before;
+  if (leaving.size > 0 || !whole) {
     const tmp = untraced(`${file}.tmp`);
     const kept = [...old.map(({ raw }) => `${raw}\n`), ...added].filter((raw) => !leaving.has(idOf(JSON.parse(raw) as PrHistoryLine)));
     fs.writeFileSync(tmp, kept.join(""), { mode: 0o600 });
     fs.renameSync(tmp, file);
   } else if (added.length > 0) {
-    fs.appendFileSync(file, `${before && !before.endsWith("\n") ? "\n" : ""}${added.join("")}`, { mode: 0o600 });
+    fs.appendFileSync(file, added.join(""), { mode: 0o600 });
     // The mode above is for a file this call made.
     fs.chmodSync(file, 0o600);
   } else return;

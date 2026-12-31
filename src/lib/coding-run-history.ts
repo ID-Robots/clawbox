@@ -427,8 +427,12 @@ export function prHistoryPath(): string {
   return path.join(DATA_DIR, PR_HISTORY_FILE);
 }
 
+/** Another number after every Clear: what was read from GitHub before one is not written after it. */
+export const prHistoryClears = (): number => cache.prClears;
+
 /** The owner's Clear takes it with the finished runs. Throws when it cannot go, so that Clear never says it did. */
 export function clearPrHistory(): void {
+  cache.prClears += 1;
   fs.rmSync(prHistoryPath(), { force: true });
   invalidateUsage();
 }
@@ -627,9 +631,11 @@ export interface HistoryUsage {
 interface HistoryCache {
   usage: HistoryUsage | null;
   pending: Promise<HistoryUsage> | null;
+  /** How often the pull request history was cleared. */
+  prClears: number;
 }
 
-const cache = processStore<HistoryCache>("clawbox.coding-run-history", () => ({ usage: null, pending: null }));
+const cache = processStore<HistoryCache>("clawbox.coding-run-history", () => ({ usage: null, pending: null, prClears: 0 }));
 
 /** Measured at most this often: a walk of a large history is seconds of disk on a Nano. */
 const USAGE_TTL_MS = 30_000;
