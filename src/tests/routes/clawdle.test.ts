@@ -575,6 +575,15 @@ describe("POST present", () => {
     expect((await getDoc(first)).presented).toMatchObject({ surface: "window" });
   });
 
+  it("records a window opened on another canvas after present mode was left by hand", async () => {
+    const { current: first } = await list();
+    const second = (await create({ title: "Two" })).doc.id;
+    await present(second, { surface: "chat" });
+    await present(first, { surface: "present", ask: false }, AGENT);
+    await present(second, { surface: "window", ask: false }, AGENT);
+    expect((await getDoc(second)).presented).toMatchObject({ surface: "window" });
+  });
+
   it("refuses a surface it does not know", async () => {
     const { current } = await list();
     const res = await present(current, { surface: "fullscreen" });
