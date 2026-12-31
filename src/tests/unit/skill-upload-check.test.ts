@@ -282,6 +282,7 @@ it("reads a long table cell that looks like a call, and a long run of spaces, in
   checkSkillText(`password${" ".repeat(60_000)}x`, known);
   checkSkillText(`password name: ${" ".repeat(60_000)}x`, known);
   checkSkillText(`password:${" ".repeat(60_000)}x`, known);
+  checkSkillText(`password is ${" ".repeat(7_900)}`.repeat(8), known);
   for (const mark of [".", ";", ">"]) checkSkillText(`| password | ${mark.repeat(60_000)}x`, known);
   expect(performance.now() - start).toBeLessThan(2_000);
 });

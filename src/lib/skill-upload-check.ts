@@ -88,7 +88,7 @@ const WEAK_WORD = /^(?:key|ключ(?:ът|а)?|schlüssel|clé|clave|chiave|sle
 /** `name: value`, `name = "value"`, `| name | value |`, `name is value`, in the languages the box speaks. What stands before the word is looked up from the match: a prefix in the pattern would be tried at every letter. */
 const NAMED_VALUE_RE = new RegExp(
   String.raw`(${PASSWORD_WORDS}|${KEY_WORDS})(?!\p{L})(?:[_ -]?\d{1,3})?["']?` +
-  String.raw`(?:\s*(?::=|=>|[:=|：＝])\s*|\s+(?:is|are|е|са|ist|lautet|es|est|è|är)\s*:?\s+|\s*(?:は|是)\s*)` +
+  String.raw`(?:\s*(?::=|=>|[:=|：＝])\s*|\s+(?:is|are|е|са|ist|lautet|es|est|è|är)(?:\s*:)?\s+|\s*(?:は|是)\s*)` +
   String.raw`(?:"([^"\n]{1,200})"|'([^'\n]{1,200})'|([^\s"'|,;，。]{1,300}))`,
   "giu",
 );
