@@ -978,6 +978,39 @@ describe("coding-run-preview, in Claude Code's form", () => {
       expect(out).not.toContain("deploy words");
     });
 
+    it("shows what comes once a damaged older file is whole again", async () => {
+      const later = path.join(own, "data", "coding-agent-history", "run-later1.json");
+      fs.mkdirSync(path.dirname(later), { recursive: true });
+      fs.writeFileSync(later, '{"id":"run-later1","sessionId":"replaced"');
+      fs.writeFileSync(path.join(own, "data", "coding-agent-runs.json"), JSON.stringify([{ id: "run-first1", sessionId: "replaced", status: "running", secretNames: [] }]));
+      let mended = false;
+      const { out } = await watch([at], { CLAWBOX_ROOT: own }, CEILING_MS, {
+        until: (o) => o.includes("words after"),
+        onOutput: (o) => {
+          if (mended || !o.includes("not shown")) return;
+          mended = true;
+          fs.writeFileSync(later, JSON.stringify({ id: "run-later1", sessionId: "replaced", status: "completed", secretNames: [] }));
+          setTimeout(() => fs.appendFileSync(at, JSON.stringify({ type: "assistant", message: { id: "after", content: [{ type: "text", text: "words after" }] } }) + "\n"), 2500);
+        },
+      });
+      expect(out).toContain("not shown");
+      expect(out).toContain("● words after");
+    }, 15_000);
+
+    it.skipIf(process.getuid?.() === 0)("goes on when the folder of the older files cannot be listed", async () => {
+      const older = path.join(own, "data", "coding-agent-history");
+      fs.mkdirSync(older, { recursive: true });
+      fs.writeFileSync(path.join(own, "data", "coding-agent-runs.json"), JSON.stringify([{ id: "run-first1", sessionId: "replaced", status: "running", secretNames: [] }]));
+      fs.chmodSync(older, 0o000);
+      try {
+        const { out } = await watch([at], { CLAWBOX_ROOT: own }, CEILING_MS, { until: beat });
+        expect(out).toContain("Still working");
+        expect(out).not.toContain("The view stopped");
+      } finally {
+        fs.chmodSync(older, 0o755);
+      }
+    });
+
     it.each([true, false])("a list of names that was cut short counts as whole only when the record has it (it has: %s)", async (has) => {
       const names = Array.from({ length: 9 }, (_, i) => `SOME_LONG_NAME_${i}`);
       for (const name of names) await store.setSecret({ name, value: `value of ${name}`, inject: true });

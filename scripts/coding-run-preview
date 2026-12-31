@@ -1064,8 +1064,14 @@ def older_here():
     """The older runs that wrote in this transcript, newest first, and whether
     one may be missing (1) or is (2). Each file is opened once, a bad one again
     each time."""
-    bad = 0
-    for name in set(os.listdir(OLDER_RUNS) if os.path.isdir(OLDER_RUNS) else []) - set(OLDER):
+    names, bad = [], 0
+    try:
+        names = os.listdir(OLDER_RUNS)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        bad = 1
+    for name in set(names) - set(OLDER):
         if not re.fullmatch(r"run-[a-z0-9]+\.json", name):
             continue
         try:
@@ -1087,19 +1093,20 @@ def find_runs():
     the other runs the transcript holds, or none: by id when the app passed one,
     by session otherwise. A missing or half-written file is none too — the
     runner rewrites it every second while a run is busy. And the time in seconds
-    before which the text is of a run whose record is gone, or 0."""
+    before which the text is of a run whose record is gone, or 0. And whether an
+    older file could not be read, which is worth another look."""
     try:
         with open(RUNS, encoding="utf-8") as fh:
             runs = [r for r in json.load(fh) if isinstance(r, dict)]
     except Exception:
-        return [], 0
+        return [], 0, True
     older, bad = older_here()
     runs += [r for r in older if all(r["id"] != n.get("id") for n in runs)]
     found = [r for r in runs if (r.get("id") == RUN_ID if RUN_ID else r.get("sessionId") == SESSION)][:1]
     if RUN_ID and not found:
-        return [], 0
+        return [], 0, True
     if bad == 2 or bad and not found:  # it had secrets nobody can name
-        return [*found, {"id": "run-", "credentialsCopy": None, "secretNames": ["?"]}], 0
+        return [*found, {"id": "run-", "credentialsCopy": None, "secretNames": ["?"]}], 0, True
     # A run that carries another one on has a record of its own, and writes on in
     # the same transcript: before its session is on that record, too.
     record = lambda run_id: next((r for r in runs if r.get("id") == run_id), None) or older_run(run_id)
@@ -1123,10 +1130,10 @@ def find_runs():
         if not earlier:
             # `startedAt` moves on with every pause; the first attempt's does not.
             begun = [at.get("startedAt"), *(a.get("startedAt") for a in (at.get("attempts") or [])[:1])]
-            return found, min(filter(number, begun), default=float("inf")) / 1000
+            return found, min(filter(number, begun), default=float("inf")) / 1000, bool(bad)
         found += [earlier] * (earlier not in found)
         at = earlier
-    return found, 0
+    return found, 0, bool(bad)
 
 
 class Status:
@@ -1146,10 +1153,10 @@ class Status:
             stamp = file_stamp(RUNS)
             if stamp != self.stamp or not self.runs:
                 # A record that cannot be read this once is not a run that is gone.
-                found, since = find_runs()
+                found, since, again = find_runs()
                 if found:
                     self.runs, SECRETS.since = found, since
-                self.stamp = stamp if found else None
+                self.stamp = stamp if found and not again else None
             self.record = self.runs[0] if self.runs else None
         return SECRETS.update(self.runs)
 
