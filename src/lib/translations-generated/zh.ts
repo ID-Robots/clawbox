@@ -3227,6 +3227,7 @@ const table: Record<string, string> = {
   "codingAgent.stepStartedWithOn": "已在 {provider} 上使用 {model} 启动",
   "codingAgent.stepStartedWithRole": "已在 {provider} 上使用 {model} 启动（{role}）",
   "codingAgent.stepStartingFresh": "重新开始：{id} 无法直接继续",
+  "codingAgent.stepStartingFreshSecrets": "重新开始：{id} 用过的密钥已更改或已不存在",
   "codingAgent.stepStopRequested": "已要求停止",
   "codingAgent.stepSubagentFinished": "帮手已完成",
   "codingAgent.stepSubagentRefused": "帮手被拒绝",

@@ -51,7 +51,9 @@
  *    as the run is not over (`keepRunCredentials`). So do the owner's secrets
  *    of a run that gave up, for its Resume — never a one-run one, whose Resume
  *    is refused then. There is no path where output is recorded with the table
- *    gone.
+ *    gone. A NEW run that continues the session of an earlier one hides what
+ *    that one held too, and leaves that session behind when the box no longer
+ *    has all of it (`heldByEarlierRun`).
  */
 
 /**

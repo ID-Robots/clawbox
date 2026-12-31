@@ -1476,6 +1476,20 @@ describe("a round whose run can no longer be resumed", () => {
     expect(review.pushBranch).toHaveBeenCalledWith(expect.any(String), runBranchName(RUN_ID));
   });
 
+  it("says the round took a fresh run when a secret its session knew is gone, though that session was there to resume (TASK-4156)", async () => {
+    const file = path.join(root, "data", "coding-agent-runs.json");
+    const [record] = JSON.parse(fs.readFileSync(file, "utf-8"));
+    fs.writeFileSync(file, JSON.stringify([{ ...record, status: "completed", error: null, secretNames: ["DEPLOY_TOKEN"], secretScopes: { DEPLOY_TOKEN: "@box" } }]));
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    lib.resumePullRequestWatches();
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("clean"); }, { timeout: 20_000 });
+
+    expect(fs.readFileSync(path.join(base, "last-argv.txt"), "utf-8")).not.toContain("--resume");
+    expect(lib.getRun(RUN_ID)?.review).toMatchObject({ round: 1, fixMode: "fresh", fixDetail: expect.stringMatching(/^A secret run \S+ used has changed or is gone/) });
+    expect(fs.readFileSync(path.join(base, "last-task.txt"), "utf-8")).toMatch(/You start in a new session.*What was asked there:.*build the thing/);
+  });
+
   it("seeds the round from the ORIGIN when the previous round's record is gone", async () => {
     // `review.fixRunId` names a run the owner cleared out of the history. The
     // seed has to fall back to the origin, which is the record the loop is

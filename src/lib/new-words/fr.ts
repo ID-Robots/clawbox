@@ -1001,6 +1001,7 @@ export const fr: Record<string, string> = {
   "codingAgent.stepWorkflowRefused": "Les aides ont été refusées",
   "codingAgent.stepResuming": "Reprend là où il s'est arrêté",
   "codingAgent.stepStartingFresh": "Repart de zéro : {id} ne pouvait pas simplement continuer",
+  "codingAgent.stepStartingFreshSecrets": "Repart de zéro : un secret utilisé par {id} a changé ou n'est plus là",
   "codingAgent.stepNoRepository": "Le dossier n'a pas encore d'historique des changements (git)",
   "codingAgent.stepNotRepositoryRoot": "Partie du dépôt dans {root}, pas un dépôt à part",
   "codingAgent.stepWorktree": "Travaille dans sa propre copie du projet, sur {branch} depuis {base}",

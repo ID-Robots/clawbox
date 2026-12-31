@@ -55,6 +55,7 @@ export type ProgressLabelKey =
   | "reattached"
   | "outputUnread"
   | "startingFresh"
+  | "startingFreshSecrets"
   | "noRepository"
   | "notRepositoryRoot"
   | "worktree"
@@ -328,6 +329,8 @@ export const RUNNER_STEP = {
   /** On the ORIGIN run: the cap stopped the change, which now waits for help: the assistant's first (TASK-4088). */
   fixCapStopped: (rounds: number, max: number) => `Stopped at the fix-round cap (${rounds} of ${max}): waiting for help`,
   startingFresh: (id: string) => `Starting fresh: ${id} did not fail in a way a resume can fix`,
+  /** The session was there, but the box can no longer hide everything it knows (startRun). */
+  startingFreshSecrets: (id: string) => `Starting fresh: a secret ${id} used has changed or is gone, so its session was left behind`,
   workingOnBranch: (branch: string, base: string) => `Working on ${branch}, for a pull request into ${base}`,
   /** The run has a working tree of its own — which is what lets another run work in this project at the same time. */
   worktree: (branch: string, base: string) => `Working in its own copy of the project on ${branch}, forked from ${base}`,
@@ -553,6 +556,7 @@ const RUNNER_PATTERNS: RunnerPattern[] = [
   { re: /^The web server restarted; this run kept going and was picked back up$/, labelKey: "reattached", icon: "link" },
   { re: /^The web server restarted without every secret value this run holds, so the rest of its output is not read$/, labelKey: "outputUnread", icon: "visibility_off" },
   { re: /^Starting fresh: (\S+) did not fail in a way a resume can fix$/, labelKey: "startingFresh", icon: "restart_alt", params: (m) => ({ id: m[1] }) },
+  { re: /^Starting fresh: a secret (\S+) used has changed or is gone, so its session was left behind$/, labelKey: "startingFreshSecrets", icon: "restart_alt", params: (m) => ({ id: m[1] }) },
   { re: /^Not a git repository yet: .*$/, labelKey: "noRepository", icon: "folder_off" },
   { re: /^Part of the repository at (.+), not a repository of its own: .*$/, labelKey: "notRepositoryRoot", icon: "folder_off", params: (m) => ({ root: m[1] }) },
   { re: /^Working in its own copy of the project on (.+), forked from (.+)$/, labelKey: "worktree", icon: "account_tree", params: (m) => ({ branch: m[1], base: m[2] }) },

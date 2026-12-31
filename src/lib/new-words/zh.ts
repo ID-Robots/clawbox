@@ -1001,6 +1001,7 @@ export const zh: Record<string, string> = {
   "codingAgent.stepWorkflowRefused": "帮手们被拒绝",
   "codingAgent.stepResuming": "从停下的地方继续",
   "codingAgent.stepStartingFresh": "重新开始：{id} 无法直接继续",
+  "codingAgent.stepStartingFreshSecrets": "重新开始：{id} 用过的密钥已更改或已不存在",
   "codingAgent.stepNoRepository": "这个文件夹还没有更改历史（git）",
   "codingAgent.stepNotRepositoryRoot": "属于 {root} 的仓库，不是独立的仓库",
   "codingAgent.stepWorktree": "在项目的独立副本中工作，分支 {branch}，基于 {base}",

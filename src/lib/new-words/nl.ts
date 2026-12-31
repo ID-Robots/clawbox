@@ -1001,6 +1001,7 @@ export const nl: Record<string, string> = {
   "codingAgent.stepWorkflowRefused": "De helpers zijn geweigerd",
   "codingAgent.stepResuming": "Gaat verder waar het stopte",
   "codingAgent.stepStartingFresh": "Begint opnieuw: {id} kon niet gewoon verdergaan",
+  "codingAgent.stepStartingFreshSecrets": "Begint opnieuw: een geheim dat {id} gebruikte is gewijzigd of er niet meer",
   "codingAgent.stepNoRepository": "De map heeft nog geen wijzigingsgeschiedenis (git)",
   "codingAgent.stepNotRepositoryRoot": "Onderdeel van de repository in {root}, geen eigen repository",
   "codingAgent.stepWorktree": "Werkt in een eigen kopie van het project, op {branch} vanaf {base}",

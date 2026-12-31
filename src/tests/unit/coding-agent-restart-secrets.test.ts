@@ -2139,6 +2139,256 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
     await lib.resumeRun(id);
     expect(await settled(id)).toMatchObject({ status: "completed", summary: "Done." });
   });
+
+  describe("a new run that continues one that is over, what that one held replaced since (TASK-4156)", () => {
+    const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+    const token = async (value: string, name: string) => (await import("@/lib/project-secrets")).setSecret({ name, value, scope: "site", inject: true });
+    const KINDS: Record<string, Held> = {
+      ...Object.fromEntries(["an account's key", "an account's renewed token", "an MCP server's value"].map((what) => [what, HELD[what]])),
+      "the project's secret": { provider: "clawbox-ai", masked: "<secret:DEPLOY_TOKEN>", arm: async () => void (await token(OLD, "DEPLOY_TOKEN")), replace: async (by = NEW) => void (await token(by, "DEPLOY_TOKEN")) },
+      "a one-run secret": {
+        provider: "clawbox-ai",
+        masked: "<secret:ONE_RUN_TOKEN>",
+        arm: async () => {
+          const secrets = await import("@/lib/project-secrets");
+          await secrets.importSecret({ name: "ONE_RUN_TOKEN", value: OLD, scope: "site", source: "hermes", expiresAt: "run" });
+          await secrets.setSecretInject({ name: "ONE_RUN_TOKEN", scope: "site", inject: true });
+        },
+        replace: async (by = NEW) => void (await token(by, "ONE_RUN_TOKEN")),
+      },
+    };
+    const ONE_RUN_KIND = "a one-run secret";
+    const HOW = ["completed", "gave_up"] as const;
+    type How = (typeof HOW)[number];
+    const cases = Object.keys(KINDS).flatMap((what) => HOW.map((how) => [what, how] as const));
+    const STARTS_FRESH = (id: string) => `Starting fresh: a secret ${id} used has changed or is gone, so its session was left behind`;
+
+    /** Turn `n` in the old session quotes `values`; in a new one the harness knows none of them, as a real one. */
+    function knows(n: number, ...values: string[]): void {
+      fs.writeFileSync(path.join(base, `old-session-${n}.jsonl`), stream([init("sess-builder"), said(`the environment held ${values.join(" and ")}`), result(`Done with ${values.join(", then ")}.`)]));
+      fs.writeFileSync(path.join(base, `builder-${n}.sh`), `case "$*" in *"--resume sess-builder"*) echo old > "$B/session-${n}"; cat "$B/old-session-${n}.jsonl"; exit 0 ;; esac\necho new > "$B/session-${n}"\n`);
+      fs.writeFileSync(path.join(base, `builder-${n}.jsonl`), stream([init("sess-new"), result("Read the folder and went on.")]));
+    }
+    const sessionOf = (n: number) => fs.readFileSync(path.join(base, `session-${n}`), "utf-8").trim();
+    /** A run that held `what`, over as `how`: it said nothing of it. */
+    async function over(what: string | null, how: How): Promise<string> {
+      await (what ? KINDS[what].arm() : undefined);
+      const config = path.join(root, "data", "config.json");
+      fs.writeFileSync(config, JSON.stringify({ ...JSON.parse(fs.readFileSync(config, "utf-8")), coding_agent_inject_secrets: true, coding_agent_acceptance_checks: false }));
+      if (!fs.existsSync(secretsFile())) fs.writeFileSync(secretsFile(), "[]");
+      const { id } = await lib.startRun({ task: "build the invoice page", projectId: "site", source: "owner", provider: what ? KINDS[what].provider : "clawbox-ai", ...(how === "gave_up" ? { deliverable: { kind: "paths", paths: ["app.js"] } } : {}) });
+      await leftOnDisk(id, (r) => r.status === how);
+      await settled(id);
+      return id;
+    }
+    /** The web server restarts with every run over; `as`: what the record of `id` is made to say. */
+    async function restartOver(id: string, as: Record<string, unknown> = {}): Promise<void> {
+      const files = streamFiles();
+      const { runs, secrets } = await leftOnDisk(id, () => true);
+      await lib._resetCodingAgentStateForTests();
+      fs.writeFileSync(runsFile(), JSON.stringify(runs.map((r) => (r.id === id ? { ...r, ...as } : r))));
+      fs.writeFileSync(secretsFile(), secrets);
+      putBackStreamFiles(files);
+      vi.resetModules();
+      lib = await import("@/lib/coding-agent");
+      expect(await lib.reconcileAfterRestart()).toBe(0);
+    }
+    /** The new run that continues `id`, played to its end: its turn quotes `values` when it is given the old session. */
+    async function goOn(id: string, values: string[], more: Record<string, unknown> = {}): Promise<{ next: Run; turn: number }> {
+      const turn = turns("builder") + 1;
+      knows(turn, ...values);
+      const { id: nextId } = await lib.startRun({ task: "go on", projectId: "site", source: "owner", resumeRunId: id, ...more });
+      expect(nextId).not.toBe(id);
+      return { next: await settled(nextId), turn };
+    }
+    /** None of `values` in the run's record, log, summary or report, nor anywhere in the runs file. */
+    async function expectNowhere(id: string, ...values: string[]): Promise<void> {
+      const text = `${await kept(id)}\n${fs.readFileSync(runsFile(), "utf-8")}`;
+      for (const value of values) expect(text).not.toContain(value);
+    }
+    function expectOldSessionMasked({ next, turn }: { next: Run; turn: number }, masked: string): void {
+      expect(sessionOf(turn)).toBe("old");
+      expect(next.progress.join("\n")).toContain(`the environment held ${masked} and ${masked}`);
+      expect(next).toMatchObject({ status: "completed", summary: `Done with ${masked}, then ${masked}.` });
+    }
+    function expectFresh({ next, turn }: { next: Run; turn: number }, id: string): void {
+      expect(sessionOf(turn)).toBe("new");
+      expect(next).toMatchObject({ status: "completed", summary: "Read the folder and went on.", resumedFrom: id });
+      expect(next.progress).toContain(STARTS_FRESH(id));
+      expect(next.progress).not.toContain("Resuming the previous session");
+    }
+
+    it.each(cases)("with no restart, goes on in the old session with both values hidden: %s, %s", async (what, how) => {
+      const id = await over(what, how);
+      await KINDS[what].replace();
+      const went = await goOn(id, [OLD, NEW]);
+      await expectNowhere(went.next.id, OLD, NEW);
+      expectOldSessionMasked(went, KINDS[what].masked);
+    });
+
+    it.each(cases)("after a web server restart, never shows the old value: %s, %s", async (what, how) => {
+      const id = await over(what, how);
+      await KINDS[what].replace();
+      await restartOver(id);
+      const went = await goOn(id, [OLD, NEW]);
+      await expectNowhere(went.next.id, OLD, NEW);
+      // Only a run that gave up left a copy to hide with, and never of a one-run secret.
+      if (how === "gave_up" && what !== ONE_RUN_KIND) expectOldSessionMasked(went, KINDS[what].masked);
+      else expectFresh(went, id);
+    });
+
+    it.each(cases.filter(([what]) => what !== ONE_RUN_KIND).flatMap(([what, how]) => [[what, how, "with no restart"], [what, how, "after a web server restart"]] as const))("not replaced, goes on in the old session as before: %s, %s, %s", async (what, how, when) => {
+      const id = await over(what, how);
+      if (when !== "with no restart") await restartOver(id);
+      const went = await goOn(id, [OLD, OLD]);
+      await expectNowhere(went.next.id, OLD);
+      expectOldSessionMasked(went, KINDS[what].masked);
+      expect(went.next.progress).toContain("Resuming the previous session");
+      expect(went.next.task).toBe("go on");
+    });
+
+    it.each(HOW)("goes on in the old session of a %s run that held nothing, after a restart as before", async (how) => {
+      const id = await over(null, how);
+      await restartOver(id);
+      const went = await goOn(id, ["nothing", "nothing"]);
+      expectOldSessionMasked(went, "nothing");
+    });
+
+    it("goes on in the old session after a restart when an account's token was renewed after it had ended by itself", async () => {
+      const id = await over("an account's renewed token", "completed");
+      await restartOver(id);
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 11 * 60 * 60_000 });
+      try {
+        await KINDS["an account's renewed token"].replace();
+        const went = await goOn(id, [NEW, NEW]);
+        expectOldSessionMasked(went, "<secret:ANTHROPIC_ACCOUNT>");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("goes on in the old session after a restart when the work had moved to another account and neither key was replaced", async () => {
+      const id = await over("an account's key", "completed");
+      const pool = await import("@/lib/anthropic-accounts");
+      const second = await pool.addApiKeyAccount({ label: "Personal", key: NEW });
+      await pool.markLimited((await pool.readAccounts()).find((a) => a.id !== second.id)!.id, Date.now() + 60 * 60_000, "session");
+      const moved = await goOn(id, [OLD, NEW]);
+      expect(moved.next.anthropicAccount).toBe(second.id);
+      expectOldSessionMasked(moved, "<secret:ANTHROPIC_ACCOUNT>");
+      await restartOver(moved.next.id);
+      const went = await goOn(moved.next.id, [OLD, NEW]);
+      await expectNowhere(went.next.id, OLD, NEW);
+      expectOldSessionMasked(went, "<secret:ANTHROPIC_ACCOUNT>");
+    });
+
+    it("tells the run that starts fresh what the first one was asked and how the last one ended", async () => {
+      const first = await over("the project's secret", "completed");
+      const { next: second } = await goOn(first, ["nothing", "nothing"]);
+      await token(NEW, "DEPLOY_TOKEN");
+      await restartOver(second.id);
+      const went = await goOn(second.id, [OLD, NEW]);
+      expectFresh(went, second.id);
+      expect(went.next.task).toMatch(/^go on\n\nYou start in a new session: /);
+      expect(went.next.task).toContain("What was asked there:\nbuild the invoice page");
+      expect(went.next.task).toContain(`How ${second.id} ended:\nDone with nothing, then nothing.`);
+    });
+
+    it.each(["the project's secret", "an account's key", "an MCP server's value", ONE_RUN_KIND])("hides the first run's value two runs on, and starts fresh there after a restart: %s", async (what) => {
+      const first = await over(what, "completed");
+      await KINDS[what].replace();
+      const { next: second } = await goOn(first, [OLD, NEW]);
+      const third = await goOn(second.id, [OLD, NEW]);
+      await expectNowhere(third.next.id, OLD, NEW);
+      expectOldSessionMasked(third, KINDS[what].masked);
+      await restartOver(third.next.id);
+      // Nothing was replaced since the third started: what its session knows is the first one's.
+      const fourth = await goOn(third.next.id, [OLD, NEW]);
+      await expectNowhere(fourth.next.id, OLD, NEW);
+      expectFresh(fourth, third.next.id);
+    });
+
+    it.each([
+      ["cannot be opened", { credentialMarks: "not what was sealed" }],
+      ["were not written when the server died", { credentialMarks: undefined, credentialsCopy: null }],
+    ])("starts fresh after a restart when the marks of a run that continued another %s: the first one's key is not known then", async (_how, as) => {
+      const first = await over("an account's key", "completed");
+      await KINDS["an account's key"].replace();
+      const { next: second } = await goOn(first, [OLD, NEW]);
+      await restartOver(second.id, as);
+      const went = await goOn(second.id, [OLD, NEW]);
+      await expectNowhere(went.next.id, OLD, NEW);
+      expectFresh(went, second.id);
+    });
+
+    it("does not hand a key pasted into the first task on to the run that starts fresh", async () => {
+      const pasted = `sk-proj-${"madeup0123".repeat(4)}`;
+      const { id } = await lib.startRun({ task: `build it with ${pasted}`, projectId: "site", source: "owner" });
+      await settled(id);
+      if (!fs.existsSync(secretsFile())) fs.writeFileSync(secretsFile(), "[]");
+      await restartOver(id, { secretNames: ["DEPLOY_TOKEN"], secretScopes: { DEPLOY_TOKEN: "site" } });
+      const went = await goOn(id, [OLD]);
+      expectFresh(went, id);
+      expect(went.next.task).toContain("What was asked there:\nbuild it with ");
+      expect(JSON.stringify(went.next)).not.toContain(pasted);
+    });
+
+    it("does not read on what a run that continues another prints when the web server restarts under it", async () => {
+      const first = await over("the project's secret", "completed");
+      await KINDS["the project's secret"].replace();
+      hold("builder", 2);
+      const { id } = await lib.startRun({ task: "go on", projectId: "site", source: "owner", resumeRunId: first });
+      const left = { ...(await leftOnDisk(id, (r) => r.status === "running" && turns("builder") === 2)), files: streamFiles() };
+      fs.writeFileSync(path.join(base, "release-builder-2"), "");
+      await restart(left, id);
+      await printsThenEnds(id, quotes);
+      expect((await settled(id)).outputUnread).toBe(true);
+      await expectNowhere(id, OLD);
+    });
+
+    it.each(HOW)("leaves a one-run secret in no file once the run is over, nor once another continued it: %s", async (how) => {
+      const id = await over(ONE_RUN_KIND, how);
+      const { openText } = await import("@/lib/project-secrets");
+      const everyFile = async () => {
+        const data = path.join(root, "data");
+        const texts = (fs.readdirSync(data, { recursive: true }) as string[]).map((n) => path.join(data, n)).filter((f) => fs.statSync(f).isFile()).map((f) => fs.readFileSync(f, "latin1"));
+        // And what is sealed in them, opened: the copies, and the marks on the records.
+        for (const n of copies()) texts.push((await openText(n.replace(".credentials", ""), fs.readFileSync(path.join(streamDir(), n), "utf-8")))!);
+        for (const r of onDisk()) texts.push((await openText(`${r.id}.marks`, String(r.credentialMarks)))!);
+        return texts.join("\n");
+      };
+      await vi.waitFor(() => expect(fs.readFileSync(secretsFile(), "utf-8")).not.toContain("ONE_RUN_TOKEN"), { timeout: 10_000, interval: 20 });
+      expect(copies()).toHaveLength(how === "gave_up" ? 1 : 0);
+      for (const value of [OLD, hash(OLD)]) expect(await everyFile()).not.toContain(value);
+      const went = await goOn(id, [OLD, OLD], { deliverable: { kind: "paths", paths: ["app.js"] } });
+      expect(went.next.status).toBe("gave_up");
+      expect(copies()).toContain(`${went.next.id}.credentials`);
+      for (const value of [OLD, hash(OLD)]) expect(await everyFile()).not.toContain(value);
+    });
+
+    it("leaves no copy of a completed run's credentials, only sealed marks that give no value back", async () => {
+      const id = await over("an account's key", "completed");
+      expect(copies()).toEqual([]);
+      const record = JSON.stringify(onDisk().find((r) => r.id === id));
+      for (const value of [OLD, hash(OLD)]) expect(record).not.toContain(value);
+      const { openText } = await import("@/lib/project-secrets");
+      expect(JSON.parse((await openText(`${id}.marks`, lib.getRun(id)!.credentialMarks!))!)).toEqual([{ name: "ANTHROPIC_ACCOUNT", mark: hash(OLD), until: null }]);
+    });
+
+    it.each([
+      ["the project's secret", "replaced", "new"],
+      ["the project's secret", "the same", "old"],
+      ["an account's key", "replaced", "new"],
+      ["an account's key", "the same", "old"],
+      [null, "the same", "old"],
+    ] as const)("a completed run of an earlier version, with no marks on its record, holding %s, %s: goes on in the %s session", async (what, since, session) => {
+      const id = await over(what, "completed");
+      if (since === "replaced") await KINDS[what!].replace();
+      await restartOver(id, { credentialMarks: undefined });
+      const { next, turn } = await goOn(id, [OLD]);
+      expect(sessionOf(turn)).toBe(session);
+      if (what) await expectNowhere(next.id, OLD);
+    });
+  });
 });
 
 describe("a run paused with acceptance checks off, its own secret replaced in the pause (TASK-4067)", () => {
