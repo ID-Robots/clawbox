@@ -1133,7 +1133,7 @@ def follow(view, status):
             missed = status.look(0 if grown or SECRETS.wait else 1 if SECRETS.missing else RECORD_EVERY)
             if missed is not None:
                 view.moment[0], view.moment = missed, [False]
-            if SECRETS.wait and not first:
+            if SECRETS.wait:
                 time.sleep(POLL)
                 continue
             if status.over() and time.time() - status.last_line > 2 * POLL:
@@ -1165,6 +1165,9 @@ def main():
     signal.signal(signal.SIGHUP, stop)
     keys = None
     try:
+        # Before the transcript, which can take seconds to read: what is saved meanwhile is noticed.
+        status = Status()
+        status.look(0)
         if TTY:
             try:
                 keys = termios.tcgetattr(0)
@@ -1174,7 +1177,7 @@ def main():
             except termios.error:
                 keys = None  # drawn on a terminal, but not read from one
             sys.stdout.write("\x1b[?25l")
-        follow(View(), Status())
+        follow(View(), status)
     except KeyboardInterrupt:
         pass
     finally:

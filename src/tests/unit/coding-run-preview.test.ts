@@ -862,6 +862,33 @@ describe("coding-run-preview, in Claude Code's form", () => {
       for (const part of [GONE, HERE]) expect(text).not.toContain(part);
     });
 
+    it("holds back a value saved and replaced while the view opens on a long transcript", async () => {
+      await store.setSecret({ name: "CHECK_DEPLOY", value: OLD });
+      const [GONE, HERE] = ["words of a moment", "words that stayed"];
+      fs.appendFileSync(at, `${JSON.stringify({ type: "progress" })}\n`.repeat(200_000)); // slow to read, nothing to draw
+      let step = 0;
+      const { bytes } = await inTerminal(at, own, 120, {
+        until: (o) => o.includes("later <secret"),
+        onOutput: (o) => {
+          if (step === 0) { // it has begun, and has drawn nothing yet
+            step = 1;
+            expect(o).not.toContain("Claude Code");
+            void (async () => {
+              await store.setSecret({ name: "CHECK_DEPLOY", value: GONE });
+              say("s1", `first ${GONE}`);
+              await store.setSecret({ name: "CHECK_DEPLOY", value: HERE });
+            })();
+          } else if (step === 1 && o.includes("Still working")) {
+            step = 2;
+            say("s2", `later ${HERE}`);
+          }
+        },
+      });
+      expect(bytes).toContain("1 line, not shown");
+      expect(bytes).toContain("later <secret:CHECK_DEPLOY>");
+      for (const part of [GONE, HERE]) expect(bytes).not.toContain(part);
+    }, 15_000);
+
     it.each(["its own", "its builder's"])("holds new text back when %s copy goes while the record says running, until the record follows", async (whose) => {
       await store.setSecret({ name: "CHECK_DEPLOY", value: OLD, inject: true });
       await began({ value: OLD, own: "stored" });
