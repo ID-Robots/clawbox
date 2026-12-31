@@ -15,7 +15,7 @@
  */
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal } from "@xterm/xterm";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawn } from "child_process";
 import fs from "fs";
 import os from "os";
@@ -379,7 +379,7 @@ function madeUpRun(dir: string): string {
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${SESSION}.jsonl`);
   let n = 0;
-  const entry = (type: string, message: Record<string, unknown>, more = {}) => ({ type, uuid: `u${++n}`, timestamp: new Date().toISOString(), cwd: "/work/timer", message, ...more });
+  const entry = (type: string, message: Record<string, unknown>, more = {}) => ({ type, uuid: `u${++n}`, cwd: "/work/timer", message, ...more });
   const call = (id: string, name: string, input: Record<string, unknown>) =>
     entry("assistant", { id: `msg_${id}`, role: "assistant", content: [{ type: "tool_use", id, name, input }] });
   const result = (id: string, content: string, more = {}, is_error = false) =>
@@ -423,21 +423,21 @@ describe("coding-run-preview, in Claude Code's form", () => {
   let file: string;
   beforeAll(async () => {
     root = workdir();
+    file = madeUpRun(path.join(root, "projects"));
     // The real store seals the secrets, so its format and the script's reading of it cannot drift apart.
     vi.stubEnv("CLAWBOX_ROOT", root);
     vi.resetModules();
     const { sealText, setSecret } = await import("@/lib/project-secrets");
     await setSecret({ name: "DEPLOY_WORDS", value: STORED });
-    const sealed = await sealText("run-k3x9q2ab", JSON.stringify({ copy: "c1", at: 1, values: [{ name: "ACCOUNT", value: SEALED }] }));
+    const sealed = await sealText("run-k3x9q2ab", JSON.stringify({ copy: "c1", at: 1, values: [{ name: "ACCOUNT", value: SEALED }, { name: "DEPLOY_WORDS", value: STORED, own: "stored" }] }));
     vi.unstubAllEnvs();
     fs.mkdirSync(path.join(root, "data", "coding-agent-streams"), { recursive: true });
     fs.writeFileSync(path.join(root, "data", "coding-agent-streams", "run-k3x9q2ab.credentials"), sealed);
     const now = Date.now();
     runsFile(root, {
-      id: "run-k3x9q2ab", sessionId: SESSION, status: "running", startedAt: now, lastActivityAt: now,
-      secretNames: ["DEPLOY_WORDS"], secretScopes: { DEPLOY_WORDS: "@box" }, secretsResolvedAt: now, credentialsCopy: "c1",
+      id: "run-k3x9q2ab", sessionId: SESSION, status: "running", startedAt: now - 30_000, lastActivityAt: now,
+      secretNames: ["DEPLOY_WORDS"], credentialsCopy: "c1",
     });
-    file = madeUpRun(path.join(root, "projects"));
   });
 
   const plain = (env = {}) => watch([file], { CLAWBOX_ROOT: root, ...env }, CEILING_MS, { until: beat });
@@ -592,55 +592,83 @@ describe("coding-run-preview, in Claude Code's form", () => {
     expect(out).not.toContain(value);
   });
 
-  it("shows nothing a run said while it held a secret value the store no longer has", async () => {
-    const elsewhere = workdir();
-    vi.stubEnv("CLAWBOX_ROOT", elsewhere);
-    vi.resetModules();
-    const { readRunSecretsBack, setSecret } = await import("@/lib/project-secrets");
-    const [first, second] = ["the first deploy words", "the second deploy words"];
-    const run = {
-      id: "run-k3x9q2ab", sessionId: "rotated", status: "running", startedAt: 0, secretsResolvedAt: 0,
-      secretNames: ["CHECK_DEPLOY"], secretScopes: { CHECK_DEPLOY: "@box" }, progress: [RUNNER_STEP.secretsInjected(["CHECK_DEPLOY"])],
-    };
-    const missing = async () => (await readRunSecretsBack({ project: null, scopes: run.secretScopes, runId: run.id, names: run.secretNames, since: run.secretsResolvedAt })).missing;
-    const pause = () => new Promise((r) => setTimeout(r, 5));
-    const at = path.join(root, "projects", "rotated.jsonl");
-    const turn = (id: string, value: string) => {
-      const entry = (type: string, content: unknown[]) => JSON.stringify({ type, timestamp: new Date().toISOString(), message: { id: `m-${id}`, content } }) + "\n";
-      fs.appendFileSync(at, entry("assistant", [{ type: "text", text: `${id} says ${value}` }, { type: "tool_use", id, name: "Bash", input: { command: `echo ${id} ${value}` } }])
-        + entry("user", [{ type: "tool_result", tool_use_id: id, content: `${id} got ${value}` }]));
-    };
-    await setSecret({ name: "CHECK_DEPLOY", value: first, inject: true });
-    run.startedAt = run.secretsResolvedAt = Date.now();
-    turn("one", first);
-    runsFile(elsewhere, run);
-    const pipe = async () => (await watch([at, run.id], { CLAWBOX_ROOT: elsewhere }, CEILING_MS, { until: beat })).out;
-    expect(await missing()).toEqual([]);
-    expect(await pipe()).toContain("one got <secret:CHECK_DEPLOY>");
+  describe("a secret the store changed since the run got it", () => {
+    const [OLD, NEW] = ["the first deploy words", "the second deploy words"];
+    const HELD = "1 line, not shown: this run's secrets could not be read here";
+    let own: string;
+    let at: string;
+    let store: typeof import("@/lib/project-secrets");
+    beforeEach(async () => {
+      own = workdir();
+      vi.stubEnv("CLAWBOX_ROOT", own);
+      vi.resetModules();
+      store = await import("@/lib/project-secrets");
+      at = session("replaced", [["Bash", { command: "./deploy" }, `it says ${OLD} here`]]);
+    });
+    afterEach(() => vi.unstubAllEnvs());
 
-    // Saved again while the run works: what it holds is known to nobody here.
-    await pause();
-    await setSecret({ name: "CHECK_DEPLOY", value: second });
-    expect(await missing()).toEqual(["CHECK_DEPLOY"]);
-    const shown = [await pipe()];
-    for (const cols of [40, 120]) shown.push((await inTerminal(at, elsewhere, cols, { until: (o) => o.includes("not shown:") })).bytes);
-    for (const text of shown) {
-      expect(text).toContain("Bash");
-      expect(text).toContain("1 line, not shown");
-      for (const word of ["deploy words", "one says", "echo one", "one got"]) expect(text).not.toContain(word);
+    /** The record and the sealed copy of a run that began now, as the runner keeps them (keepRunCredentials). */
+    async function began(sealed: { value: string; own: "stored" | "run" }, more = {}): Promise<void> {
+      const now = Date.now();
+      fs.mkdirSync(path.join(own, "data", "coding-agent-streams"), { recursive: true });
+      fs.writeFileSync(path.join(own, "data", "coding-agent-streams", "run-k3x9q2ab.credentials"),
+        await store.sealText("run-k3x9q2ab", JSON.stringify({ copy: "c1", at: now, values: [{ name: "CHECK_DEPLOY", ...sealed }] })));
+      runsFile(own, {
+        id: "run-k3x9q2ab", sessionId: "replaced", status: "running", startedAt: now, secretsResolvedAt: now, credentialsCopy: "c1",
+        secretNames: ["CHECK_DEPLOY"], secretScopes: { CHECK_DEPLOY: "@box" }, ...more,
+      });
+      await new Promise((r) => setTimeout(r, 5)); // what the store does next is later than this
     }
+    const pipe = async () => (await watch([at, "run-k3x9q2ab"], { CLAWBOX_ROOT: own }, CEILING_MS, { until: (o) => beat(o) || o.includes("Run completed") })).out;
 
-    // Resumed, it holds the new one: that turn is shown, the one before it is not.
-    await pause();
-    run.secretsResolvedAt = Date.now();
-    run.progress.push(...run.progress);
-    turn("two", second);
-    runsFile(elsewhere, run);
-    vi.unstubAllEnvs();
-    const resumed = await pipe();
-    for (const part of ["two says <secret:CHECK_DEPLOY>", "echo two <secret:CHECK_DEPLOY>", "two got <secret:CHECK_DEPLOY>"]) expect(resumed).toContain(part);
-    expect(resumed).not.toContain("deploy words");
-    expect(resumed).not.toContain("one got");
+    it.each(["replaced", "removed"])("masks the old value when it was %s while the run works", async (how) => {
+      await store.setSecret({ name: "CHECK_DEPLOY", value: OLD, inject: true });
+      await began({ value: OLD, own: "stored" });
+      if (how === "replaced") await store.setSecret({ name: "CHECK_DEPLOY", value: NEW });
+      else await store.deleteSecret({ name: "CHECK_DEPLOY" });
+      const shown = [await pipe()];
+      for (const cols of [40, 120]) shown.push((await inTerminal(at, own, cols, { until: (o) => o.includes("here") })).bytes);
+      for (const text of shown) {
+        expect(text).toContain("it says <secret:CHECK_DEPLOY>");
+        expect(text).not.toContain("deploy words");
+      }
+    });
+
+    it("holds results back when the sealed copy is not the one the record names", async () => {
+      await store.setSecret({ name: "CHECK_DEPLOY", value: NEW, inject: true });
+      await began({ value: NEW, own: "stored" }, { credentialsCopy: "c2" });
+      const out = await pipe();
+      expect(out).toContain(HELD);
+      expect(out).not.toContain(OLD);
+    });
+
+    it("holds results back once a one-run value is not in the store any more, or is another", async () => {
+      await store.setInjectSecrets(true);
+      await store.importSecret({ name: "CHECK_DEPLOY", value: OLD, expiresAt: "run", source: "paste" });
+      await store.setSecretInject({ name: "CHECK_DEPLOY", inject: true });
+      expect((await store.resolveSecretsForRun({ project: null, runId: "run-k3x9q2ab" })).names).toEqual(["CHECK_DEPLOY"]);
+      await began({ value: "", own: "run" }); // it is in the copy by name only
+      expect(await pipe()).toContain("it says <secret:CHECK_DEPLOY> here");
+      await store.setSecret({ name: "CHECK_DEPLOY", value: NEW });
+      expect(await pipe()).toContain(HELD);
+      await store.freeRunSecrets("run-k3x9q2ab");
+      const out = await pipe();
+      expect(out).toContain(HELD);
+      expect(out).not.toContain(OLD);
+    });
+
+    it("holds a finished run's results back when a secret was replaced: its copy went with its end", async () => {
+      await store.setSecret({ name: "CHECK_DEPLOY", value: OLD, inject: true });
+      await began({ value: OLD, own: "stored" }, { status: "completed" });
+      fs.rmSync(path.join(own, "data", "coding-agent-streams", "run-k3x9q2ab.credentials"));
+      expect(await pipe()).toContain("it says <secret:CHECK_DEPLOY> here");
+      await store.setSecret({ name: "CHECK_DEPLOY", value: NEW });
+      expect(await pipe()).toContain(HELD);
+      // Nor when a resume without it took its name off the record: its feed still has it.
+      await began({ value: OLD, own: "stored" }, { status: "completed", secretNames: [], secretScopes: {}, progress: [RUNNER_STEP.secretsInjected(["CHECK_DEPLOY"])] });
+      fs.rmSync(path.join(own, "data", "coding-agent-streams", "run-k3x9q2ab.credentials"));
+      expect(await pipe()).toContain(HELD);
+    });
   });
 
   it("shows a refused to-do list as a refusal, once, and keeps the plan it had", async () => {
