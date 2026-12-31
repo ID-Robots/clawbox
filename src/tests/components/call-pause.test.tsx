@@ -46,6 +46,7 @@ function call(id: CallEngineId, overrides: Partial<UseCallOptions> = {}) {
   const clips = new Map<Blob, string>();
   const spoken: string[] = [];
   let voice = Promise.resolve();
+  let starting = Promise.resolve();
   let playing = Promise.resolve();
 
   const doFetch = (async (url: URL | string, init?: RequestInit) => {
@@ -72,7 +73,7 @@ function call(id: CallEngineId, overrides: Partial<UseCallOptions> = {}) {
   const media: SimpleCallMedia = {
     watchLevel: (_mic, listener) => { onLevel = listener; return () => { onLevel = null; }; },
     record: () => { recorded++; return { finish: async () => new Blob(["utterance"]), discard: () => {} }; },
-    play: async (_output, clip) => { spoken.push(clips.get(clip)!); await playing; },
+    play: async (_output, clip, _signal, _onLevel, onBegin) => { await starting; onBegin?.(); spoken.push(clips.get(clip)!); await playing; },
   };
   const host: CallHost = {
     sessionKey: () => KEY,
@@ -101,9 +102,10 @@ function call(id: CallEngineId, overrides: Partial<UseCallOptions> = {}) {
 
   return {
     host, turns, ended, gateway, peers, now, spoken,
-    /** The box's own voice is slow: to make a clip, or to come to its end. */
-    slowVoice: (what: "making" | "saying" | null) => {
+    /** The box's own voice is slow: to make a clip, to begin with it, or to come to its end. */
+    slowVoice: (what: "making" | "starting" | "saying" | null) => {
       voice = what === "making" ? new Promise(() => {}) : Promise.resolve();
+      starting = what === "starting" ? new Promise(() => {}) : Promise.resolve();
       playing = what === "saying" ? new Promise(() => {}) : Promise.resolve();
     },
     phase: () => now().state.phase,
@@ -567,8 +569,10 @@ describe.each(ENGINES)("a pause of a %s call", (id) => {
     expect(rig.told()).toEqual([]);
   });
 
-  it.runIf(id === "simple").each<["making" | "saying", string[]]>([
+  it.runIf(id === "simple").each<["making" | "starting" | "saying", string[]]>([
     ["making", ["They open at ten.", "It costs nine euros."]],
+    // Handed to the browser, which has not begun to play it.
+    ["starting", ["They open at ten.", "It costs nine euros."]],
     // Heard in part: not said again.
     ["saying", ["It costs nine euros."]],
   ])("again before all the answers are said (%s the first): the rest follow after the next Continue, once", async (first, rest) => {

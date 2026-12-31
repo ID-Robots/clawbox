@@ -49,8 +49,8 @@ export interface SimpleCallMedia {
   /** Reads the microphone's level on every frame until the returned function is called. */
   watchLevel(mic: MediaStream, onLevel: (rms: number, at: number) => void): () => void;
   record(mic: MediaStream): CallRecording;
-  /** Resolves when the clip has played to its end or `signal` aborts; rejects when it cannot play. */
-  play(output: HTMLAudioElement, clip: Blob, signal: AbortSignal, onLevel?: (level: number) => void): Promise<void>;
+  /** Resolves when the clip has played to its end or `signal` aborts; rejects when it cannot play. `onBegin`: it is heard now, not only asked for. */
+  play(output: HTMLAudioElement, clip: Blob, signal: AbortSignal, onLevel?: (level: number) => void, onBegin?: () => void): Promise<void>;
 }
 
 export interface SimpleCallOptions {
@@ -160,7 +160,7 @@ export const browserCallMedia: SimpleCallMedia = {
       discard() { recorder.ondataavailable = null; stop(); },
     };
   },
-  play(output, clip, signal, onLevel) {
+  play(output, clip, signal, onLevel, onBegin) {
     return new Promise<void>((resolve, reject) => {
       if (signal.aborted) { resolve(); return; }
       const url = URL.createObjectURL(clip);
@@ -188,7 +188,7 @@ export const browserCallMedia: SimpleCallMedia = {
       output.onended = () => settle(resolve);
       output.onerror = () => settle(() => reject(new Error("The spoken answer could not be played.")));
       output.src = url;
-      Promise.resolve(output.play()).catch((err) => { if (!signal.aborted) settle(() => reject(err)); });
+      Promise.resolve(output.play()).then(() => { if (!over) onBegin?.(); }).catch((err) => { if (!signal.aborted) settle(() => reject(err)); });
     });
   },
 };
@@ -362,11 +362,11 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
         ears = "speaking";
         vad.reset();
         vad.setStartMs(VAD_BARGE_IN_MS);
-        showUnheard();
         emit({ t: "state", s: "speaking" });
       }
-      await media.play(output, clip, signal, (level) => { loudness = level; });
+      await media.play(output, clip, signal, (level) => { loudness = level; }, showUnheard);
       if (signal.aborted) return;
+      showUnheard();
     }
   };
 
