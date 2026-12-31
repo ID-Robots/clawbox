@@ -6,8 +6,10 @@ import {
   CallAbout,
   CallCrab,
   CallCrabButton,
+  CallHint,
   CallLastMinute,
   CallMotion,
+  CallPauseButton,
   CallRoundButton,
   CallTimer,
   CloseIcon,
@@ -112,6 +114,7 @@ function Card({ call, name }: CallViewProps) {
   const { state } = call;
   const { ref, onPointerDown, place } = useDraggable(`${state.phase} ${state.minimised} ${timeLeft !== null}`);
   const live = isCallLive(state.phase);
+  const paused = state.phase === "paused";
 
   const shell: React.CSSProperties = {
     position: "fixed", zIndex: DESKTOP_LAYERS.overlay, ...place,
@@ -120,7 +123,7 @@ function Card({ call, name }: CallViewProps) {
     cursor: "grab", touchAction: "none", userSelect: "none",
   };
   const mute = (size: number, icon: number) => (
-    <CallRoundButton label={state.muted ? tr("call.unmute", "Unmute") : tr("call.mute", "Mute")} size={size} tone={state.muted ? "off" : "glass"} pressed={state.muted} onClick={call.toggleMute} testId="call-mute">
+    <CallRoundButton label={state.muted ? tr("call.unmute", "Unmute") : tr("call.mute", "Mute")} size={size} tone={state.muted ? "off" : "glass"} pressed={state.muted} off={paused} onClick={call.toggleMute} testId="call-mute">
       <MicIcon size={icon} off={state.muted} />
     </CallRoundButton>
   );
@@ -139,12 +142,14 @@ function Card({ call, name }: CallViewProps) {
         <CallLastMinute call={call} />
         <CallCrab call={call} size={30} />
         <span style={{ fontSize: 13, fontWeight: 600, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{name}</span>
-        <CallTimer state={state} style={{ fontSize: 13, color: "rgba(255,255,255,0.85)" }} />
+        {paused
+          ? <span aria-hidden="true" data-testid="call-pill-paused" style={{ fontSize: 13, color: "rgba(255,255,255,0.85)", whiteSpace: "nowrap" }}>{status}</span>
+          : <CallTimer state={state} style={{ fontSize: 13, color: "rgba(255,255,255,0.85)" }} />}
         <span role="status" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clipPath: "inset(50%)" }}>{status}</span>
         <button type="button" onClick={() => call.setMinimised(false)} aria-label={tr("call.restore", "Back to the call")} title={tr("call.restore", "Back to the call")} className="call-focus" data-testid="call-restore" style={SMALL_BUTTON}>
           <GrowIcon size={16} />
         </button>
-        {mute(32, 16)}
+        {paused ? <CallPauseButton call={call} size={32} icon={16} /> : mute(32, 16)}
         {end(32, 18)}
       </div>,
       document.body,
@@ -178,14 +183,11 @@ function Card({ call, name }: CallViewProps) {
         <p role="alert" data-testid="call-error" style={{ margin: "12px 0 0", fontSize: 13.5, lineHeight: 1.5 }}>{errorText}</p>
       )}
       {live && <CallAbout call={call} style={{ marginTop: 12, fontSize: 13.5 }} />}
-      {live && !call.fullDuplex && state.phase !== "connecting" && (
-        <p data-testid="call-slow-mode" style={{ margin: "12px 0 0", fontSize: 12.5, lineHeight: 1.45, color: "rgba(255,255,255,0.75)" }}>
-          {tr("call.slowMode", "Simple call: a little slower. Tap the crab to interrupt.")}
-        </p>
-      )}
+      <CallHint call={call} style={{ marginTop: 12, fontSize: 12.5, color: "rgba(255,255,255,0.75)" }} />
       {live && (
         <div style={{ display: "flex", justifyContent: "center", gap: 18, marginTop: 14 }}>
           {mute(46, 20)}
+          <CallPauseButton call={call} size={46} icon={20} />
           {end(46, 24)}
         </div>
       )}

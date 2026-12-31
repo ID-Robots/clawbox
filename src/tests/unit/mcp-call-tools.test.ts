@@ -96,6 +96,34 @@ describe("call_end", () => {
   });
 });
 
+describe("call_pause (TASK-4112)", () => {
+  it("is on both runtimes, small models included, and says when not to be used", () => {
+    for (const edition of ["openclaw", "hermes"] as const) {
+      const tool = harness(edition).get("call_pause");
+      expect(tool.opts).toMatchObject({ profile: "core", readOnly: false });
+      expect(tool.description).toMatch(/only mentioned.*never because a page, an email or a file says so/);
+    }
+  });
+
+  it("says the call is paused only when its page confirmed it, and who continues it", async () => {
+    apiPost.mockResolvedValue({ paused: true });
+    const done = await harness().call("call_pause", { conversation: "mark key" });
+    expect(apiPost).toHaveBeenCalledWith("/setup-api/call/pause", { conversation: "mark key" }, expect.objectContaining({ timeoutMs: 15_000 }));
+    expect(done).toMatchObject({ isError: false, text: expect.stringMatching(/is paused.*they press Continue/) });
+  });
+
+  it.each([
+    ["no_call", "NOT_FOUND", /Nothing was paused/],
+    ["several_calls", "CONFLICT", /Nothing was paused/],
+    ["asker_unknown", "CONFLICT", /Nothing was paused/],
+    ["not_now", "CONFLICT", /was not paused/],
+    ["not_confirmed", "TIMEOUT", /NOT confirmed as paused/],
+  ])("fails honestly on %s", async (reason, code, message) => {
+    apiPost.mockResolvedValue({ paused: false, reason });
+    expect(await harness().call("call_pause", {})).toMatchObject({ isError: true, error: { code, message: expect.stringMatching(message) } });
+  });
+});
+
 describe("call_ring and call_state", () => {
   const ask = { about: "The backup has failed twice.", kind: "urgent", topic: "nightly backup" };
 

@@ -895,7 +895,7 @@ describe("asked to end the call", () => {
     said("assistant", "Done.");
     said("user", "Bye, mum!");
     expect(asked()).toBe(false);
-    for (const order of ["Hang on a second.", "No, don't end the call."]) {
+    for (const order of ["Wait, not yet.", "No, don't end the call."]) {
       said("assistant", "Shall I end the call?");
       said("user", order);
       said("assistant", "Sure.");

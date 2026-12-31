@@ -2,11 +2,14 @@
 
 import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { CALL_ERROR_TEXTS } from "@/components/CallParts";
-import { isCallLineTaken, watchCallLine } from "@/lib/call/call-state";
+import { isCallLineTaken, isCallPaused, watchCallLine } from "@/lib/call/call-state";
 import { listenForPhrase, setWakePage, switchWakeWord, useWakePage, WAKE_COOLDOWN_MS, type WakeListening } from "@/lib/call/wake-listen";
 import { useTr } from "@/lib/i18n-floor";
 import { CALL_REQUEST_EVENT } from "@/lib/ui-events";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
+
+/** A call has the microphone. One that is paused has none, and the phrase goes on with it. */
+const isCallHearing = () => isCallLineTaken() && !isCallPaused();
 
 /** What went wrong may be over by then: the box was restarting. */
 const RETRY_MS = 60_000;
@@ -44,7 +47,7 @@ export default function WakeWord() {
   const tr = useTr();
   const { on, listening, phrase } = useWakePage();
   const trouble = useWakeTrouble();
-  const taken = useSyncExternalStore(watchCallLine, isCallLineTaken, () => false);
+  const taken = useSyncExternalStore(watchCallLine, isCallHearing, () => false);
   const [resting, setResting] = useState(false);
   const [attempt, retry] = useReducer((n: number) => n + 1, 0);
   /** The press on the sign is the one the browser waited for: it starts the listening and does not switch it off. */

@@ -290,6 +290,27 @@ describe("the end of a row", () => {
     expect(row().endedAt).not.toBeNull();
   });
 
+  it("is a pause of the call, on either kind of engine; the next session's clock is its own", () => {
+    for (const endsInSilence of [false, true]) {
+      begin(endsInSilence);
+      words.hear("One moment", 90_000);
+      loud();
+      after(100);
+      words.pause();
+      expect(row()).toMatchObject({ text: "One moment", now: null });
+      expect(row().endedAt).not.toBeNull();
+      level = 0;
+      after(5_000);
+      words.hear("Back", 0);
+      loud();
+      after(100);
+      expect(words.list()).toHaveLength(2);
+      expect(lit()).toBe("Back");
+      level = 0;
+      words.voice(false);
+    }
+  });
+
   it("leaves only a line on its way into the history once the call is over", () => {
     words.hear("Filed.", 0);
     words.finish("Filed.", 77);

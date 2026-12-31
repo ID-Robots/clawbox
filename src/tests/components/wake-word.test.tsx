@@ -240,6 +240,26 @@ describe("the wake phrase", () => {
     await listening(3);
   });
 
+  it("goes on with a call that is paused, in this tab and not with a new one", async () => {
+    render(<Desktop />);
+    act(() => switchWakeWord(true));
+    await listening();
+    act(() => chatCall.start());
+    await inCall();
+    // Another tab waits for the call to be over: it would answer the phrase with a call of its own.
+    const other = vi.fn();
+    void navigator.locks.request(WAKE_LOCK, {}, () => navigator.locks.request(CALL_LOCK, {}, other)).catch(() => {});
+    fireEvent.click(screen.getByTestId("call-pause"));
+    expect(callMics.map((mic) => mic.tracks[0].readyState)).toEqual(["ended"]);
+    (await listening(2)).hear();
+    await inCall();
+    expect(wakeMics.map((mic) => mic.live)).toEqual([false, false]);
+    expect(engineStarts).toHaveBeenCalledTimes(2);
+    expect(callMics.map((mic) => mic.tracks[0].readyState)).toEqual(["ended", "live"]);
+    expect(screen.queryByTestId("call-ended-card")).toBeNull();
+    expect(other).not.toHaveBeenCalled();
+  });
+
   it("waits for the last of several calls, whichever of them ends first", async () => {
     render(<Desktop />);
     act(() => switchWakeWord(true));

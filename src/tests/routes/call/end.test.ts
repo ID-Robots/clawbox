@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/** GET and POST /setup-api/call/live, the page's side of an open call, and POST /setup-api/call/end, the assistant's. */
+/** GET and POST /setup-api/call/live, the page's side of an open call, and POST /setup-api/call/end and /pause, the assistant's. */
 
 type Person = { username: string; isOwner: boolean };
 const OWNER: Person = { username: "clawbox", isOwner: true };
@@ -25,6 +25,7 @@ vi.mock("@/lib/mcp-token", () => ({ verifyAssistantMcpBearer: (header: string | 
 
 import { POST as END } from "@/app/setup-api/call/end/route";
 import { GET, POST } from "@/app/setup-api/call/live/route";
+import { POST as PAUSE } from "@/app/setup-api/call/pause/route";
 import { CALL_END_WAIT_MS, CALL_GRACE_MS, CALL_HOLD_MS, CALL_JUST_ENDED_MS, resetOpenCalls } from "@/lib/call/open-calls";
 
 const LAPTOP = "call-laptop-1";
@@ -34,7 +35,7 @@ const SITE = { host: "box.example", origin: "https://box.example" };
 /** One request of a page that is in a call; `answer` once the box has answered it. */
 function hold(callId: string, headers: Record<string, string> = {}, sessionKey = "agent:main:main") {
   const page = new AbortController();
-  const asked = { answer: undefined as { end?: boolean; code?: string } | undefined, leave: () => page.abort() };
+  const asked = { answer: undefined as { end?: boolean; pause?: boolean; code?: string } | undefined, leave: () => page.abort() };
   void GET(new Request(`https://box.example/setup-api/call/live?callId=${callId}&sessionKey=${encodeURIComponent(sessionKey)}`, { headers: { ...SITE, ...headers }, signal: page.signal }))
     .then(async (res) => { asked.answer = await res.json(); });
   return asked;
@@ -48,6 +49,13 @@ function end(authorization = "Bearer assistant", conversation = named("agent:mai
     .then(async (res) => { asked.status = res.status; asked.answer = await res.json(); });
   return asked;
 }
+function pause(authorization = "Bearer assistant", conversation = named("agent:main:main")) {
+  const asked = { status: 0, answer: undefined as Record<string, unknown> | undefined };
+  void PAUSE(new Request("https://box.example/setup-api/call/pause", { method: "POST", headers: { host: "box.example", authorization }, body: JSON.stringify({ conversation }) }))
+    .then(async (res) => { asked.status = res.status; asked.answer = await res.json(); });
+  return asked;
+}
+const says = (callId: string, word: Record<string, unknown>) => POST(new Request("https://box.example/setup-api/call/live", { method: "POST", headers: SITE, body: JSON.stringify({ callId, ...word }) }));
 const pass = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 
 beforeEach(() => {
@@ -172,6 +180,100 @@ describe("ending the call that is up", () => {
     end();
     await pass();
     expect(laptop.answer).toEqual({ end: true });
+  });
+});
+
+describe("pausing the call that is up (TASK-4112)", () => {
+  it("asks its page at once, says so after the page's own word, and leaves the call to be ended", async () => {
+    const page = hold(LAPTOP);
+    await pass();
+    const asked = pause();
+    await pass();
+    expect(page.answer).toEqual({ end: false, pause: true });
+    expect(asked.answer).toBeUndefined();
+    for (const paused of ["true", false, 1]) expect((await says(LAPTOP, { paused })).status).toBe(400);
+    expect((await says(LAPTOP, { paused: true })).status).toBe(200);
+    const held = hold(LAPTOP);
+    await pass();
+    expect(asked.answer).toEqual({ paused: true });
+    expect(held.answer, "still up, and not asked twice").toBeUndefined();
+    const ended = end();
+    await pass();
+    expect(held.answer).toEqual({ end: true });
+    await over(LAPTOP);
+    await pass();
+    expect(ended.answer).toEqual({ ended: true, already: false });
+  });
+
+  it.each<[string, () => Promise<unknown>, string]>([
+    ["a page that has nothing to pause yet", () => says(LAPTOP, { stays: true }), "not_now"],
+    ["a call that ends instead", () => over(LAPTOP), "no_call"],
+    ["a page that says nothing", () => pass(CALL_END_WAIT_MS), "not_confirmed"],
+  ])("does not claim a pause of %s", async (_what, word, reason) => {
+    hold(LAPTOP);
+    await pass();
+    const asked = pause();
+    await pass();
+    await word();
+    await pass();
+    expect(asked.answer).toEqual({ paused: false, reason });
+  });
+
+  it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
+    ["paused", { paused: true }, { paused: true }],
+    ["not paused", { stays: true }, { paused: false, reason: "not_now" }],
+  ])("leaves an end that is asked for before the page's word on the pause (%s) to be brought to the page", async (_what, word, answer) => {
+    const page = hold(LAPTOP);
+    await pass();
+    const asked = pause();
+    await pass();
+    expect(page.answer).toEqual({ end: false, pause: true });
+    const ended = end();
+    await pass(200);
+    await says(LAPTOP, word);
+    await pass();
+    expect(asked.answer).toEqual(answer);
+    expect(ended.answer, "nothing is confirmed yet").toBeUndefined();
+    const next = hold(LAPTOP);
+    await pass();
+    expect(next.answer).toEqual({ end: true });
+    await over(LAPTOP);
+    await pass();
+    expect(ended.answer).toEqual({ ended: true, already: false });
+  });
+
+  it("asked for again does not take the place of an end the page has not got yet", async () => {
+    hold(LAPTOP);
+    await pass();
+    pause();
+    await pass();
+    const ended = end();
+    const again = pause();
+    await pass();
+    await says(LAPTOP, { paused: true });
+    const next = hold(LAPTOP);
+    await pass();
+    expect(next.answer).toEqual({ end: true });
+    // The end refused, for the owner had only said goodbye: no answer to a pause.
+    await over(LAPTOP, true);
+    await pass();
+    expect(ended.answer).toEqual({ ended: false, reason: "only_goodbye" });
+    expect(again.answer).toEqual({ paused: true });
+  });
+
+  it("is for the assistant's own bearer, one call, and the call of who asks", async () => {
+    const stranger = pause("Bearer run");
+    const none = pause();
+    await pass();
+    expect([stranger.status, none.answer]).toEqual([403, { paused: false, reason: "no_call" }]);
+    const laptop = hold(LAPTOP);
+    const phone = hold(PHONE);
+    await pass();
+    const several = pause();
+    const alices = pause("Bearer assistant", named("agent:main:clawbox-user-alice"));
+    await pass();
+    expect([several.answer, alices.answer]).toEqual([{ paused: false, reason: "several_calls" }, { paused: false, reason: "no_call" }]);
+    expect([laptop.answer, phone.answer]).toEqual([undefined, undefined]);
   });
 });
 

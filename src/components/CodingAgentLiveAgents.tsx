@@ -75,7 +75,7 @@ export function RunAgentsDiagram({ run, runs = [], listed, onOpenRun, onChanged,
   );
 }
 
-export default function CodingAgentLiveAgents({ runs, all = runs, teams, starts = [], now, title, onOpenRun, onOpenTeam, runDo, teamDo, runTitle, whereRun, whereTeam, whereStart, detail }: {
+export default function CodingAgentLiveAgents({ runs, all = runs, teams, starts = [], now, title, onOpenRun, onOpenTeam, runDo, teamDo, runTitle, whereRun, whereTeam, whereStart, detail, children }: {
   runs: LiveRun[];
   /** Every run on record, where `runs` is only the ones to list: whoever came after a run is among them. */
   all?: readonly LiveRun[];
@@ -100,6 +100,8 @@ export default function CodingAgentLiveAgents({ runs, all = runs, teams, starts 
   whereStart?: (start: CodingStartView) => string | null | undefined;
   /** A line more on each: where it works, for how long, its checks, and what a team is at. */
   detail?: boolean;
+  /** Lines of the page's own, under these. */
+  children?: ReactNode;
 }) {
   const { t, locale } = useT();
   const runOf = (id: string) => all.find((r) => r.id === id);
@@ -206,11 +208,11 @@ export default function CodingAgentLiveAgents({ runs, all = runs, teams, starts 
     );
   };
 
-  if (atWork + waiting + startsFailed.length + heldRuns.length === 0) return null;
+  if (atWork + waiting + startsFailed.length + heldRuns.length === 0 && !children) return null;
   return (
     <div data-testid="coding-agent-live-agents" data-live={atWork} data-queued={waiting || undefined}>
       <Section title={title ?? t("codingAgent.app.working")}>
-        <ul className="co-jobs">{[...startsOnWay, ...startsFailed].map(startLine)}{liveTeams.map(teamLine)}{liveRuns.map(runLine)}{heldRuns.map(runLine)}{queuedTeams.map(teamLine)}{queuedRuns.map(runLine)}</ul>
+        <ul className="co-jobs">{[...startsOnWay, ...startsFailed].map(startLine)}{liveTeams.map(teamLine)}{liveRuns.map(runLine)}{heldRuns.map(runLine)}{queuedTeams.map(teamLine)}{queuedRuns.map(runLine)}{children}</ul>
       </Section>
     </div>
   );

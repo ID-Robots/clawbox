@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type FocusEvent, type KeyboardEvent, type ReactNode, type TouchEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactNode, type TouchEvent } from "react";
 import type { ReleaseMedia } from "@/lib/release-highlights";
 
 /** The panel's `tr`: the catalogue's text, else the English floor — never the raw key. */
@@ -455,6 +455,17 @@ export const SHOWCASE_FEATURES: Readonly<Record<string, Feature>> = {
 /** A highlight a later catalogue adds before it has a demo: its screenshot, still, and its title as the chip. */
 const PLAIN: Feature = { id: "plain", glow: "#f97316", chip: null, icon: ICONS.sparkle };
 
+/** Where the narrow camera stands over the picture of a highlight without a demo: on its feature, not the picture's middle. */
+const PLAIN_FOCUS: Readonly<Record<string, readonly [x: number, y: number]>> = {
+  "whatsNew.lookTitle": [0.5, 0.74],
+  "whatsNew.callTitle": [0.38, 0.2],
+  "whatsNew.wordsTitle": [0.65, 0.26],
+  "whatsNew.rolesTitle": [0.37, 0.42],
+  "whatsNew.pairTitle": [0.43, 0.5],
+  "whatsNew.desktopTitle": [0.16, 0.3],
+  "whatsNew.checkedTitle": [0.38, 0.32],
+};
+
 function featureOf(key: string): Feature {
   return SHOWCASE_FEATURES[key] ?? PLAIN;
 }
@@ -845,14 +856,18 @@ function Clip({ media, still, onFailed, onShown }: { media: ReleaseMedia; still:
 
 function Stage({ item, view, feature, active, tr, reduced, onFailed, onShown }: { item: ShowcaseItem; view: StageView; feature: Feature; active: boolean; tr: Floor; reduced: boolean; onFailed: (src: string) => void; onShown: (src: string) => void }) {
   const { Cam, Frame } = feature;
+  const focus = PLAIN_FOCUS[item.key];
   const demo = view.kind === "image";
   // Waiting its turn, a clip's stage holds only its poster: no other slide's clip is fetched before it is on show.
   const still = view.kind === "poster" ? view.src : view.kind === "clip" && !active ? view.media.poster : undefined;
+  const focusStyle = focus && ({ "--wns-fx": focus[0], "--wns-fy": focus[1] } as CSSProperties);
+  // The notes' own picture of such a highlight is the same screenshot: the narrow camera stands over it the same way.
+  const focused = focus && view.kind === "clip" && view.media.kind === "image";
   return (
     <div className="wns-float" aria-hidden="true" hidden={!active}>
       <div className={`wns-scr wns-${demo ? feature.id : "media"}`} data-testid={active ? "whats-new-showcase-stage" : undefined} data-feature={feature.id} data-view={view.kind}>
         {view.kind === "image" ? (
-          <div className="wns-cam">
+          <div className="wns-cam" style={focusStyle}>
             {/* eslint-disable-next-line @next/next/no-img-element -- a fixed asset from public/, kept loaded for the whole show */}
             <img
               src={view.src}
@@ -873,7 +888,7 @@ function Stage({ item, view, feature, active, tr, reduced, onFailed, onShown }: 
             {bulletPoints(item.body, item.title).map((point, at) => <li key={at}>{point}</li>)}
           </ul>
         ) : (
-          <div className="wns-clip">
+          <div className={focused ? "wns-cam" : "wns-clip"} style={focused ? focusStyle : undefined}>
             {still ? (
               // eslint-disable-next-line @next/next/no-img-element -- the clip's poster, from its one allowed host
               <img
