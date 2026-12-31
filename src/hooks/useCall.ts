@@ -235,12 +235,14 @@ interface LiveCall {
   up: boolean;
   /** Since when it is paused. */
   pausedAt: number | null;
+  /** The engine that was up as the last pause began. */
+  pausedEngine: CallEngine | null;
   /** The engines whose turn asked for a pause: that it is paused is no news once the call goes on, however late it is said. */
   pausedBy: Set<CallEngine | null>;
   /** What was said before the last pause. */
   before: EndedCall["lines"];
   /** What the assistant answered while nobody listened. */
-  results: { text: string }[];
+  results: { text: string; shown?: boolean }[];
   /** The runs whose answer is or was among them: engines of earlier pauses can still hear it once it is told. */
   answered: Set<string>;
   /** Which conversation it was in as the pause began (`conversationNow`). */
@@ -406,6 +408,7 @@ export function useCall(options: UseCallOptions): CallControls {
     const at = Date.now();
     call.pausedAt = at;
     call.pausedIn = optionsRef.current.host.conversationNow?.(call.sessionKey).catch(() => null) ?? null;
+    call.pausedEngine = call.engine;
     if (asked === "assistant") call.pausedBy.add(call.engine);
     setSayHello(false);
     dispatch({ type: "pause" });
@@ -453,6 +456,7 @@ export function useCall(options: UseCallOptions): CallControls {
       connected: false,
       up: false,
       pausedAt: null,
+      pausedEngine: null,
       pausedBy: new Set(),
       before: [],
       results: [],
@@ -539,9 +543,15 @@ export function useCall(options: UseCallOptions): CallControls {
       }
       leave();
       return true;
-    }, () => mine() && (call.pausedAt !== null || putOnPause("assistant")));
+    }, () => {
+      if (!mine()) return false;
+      if (call.pausedAt === null) return putOnPause("assistant");
+      // The owner was quicker: that it is paused is no news from this turn either.
+      call.pausedBy.add(call.pausedEngine);
+      return true;
+    });
     if (letGo) call.cleanups.push(letGo);
-    const tellResults = () => { if (call.up && call.pausedAt === null) for (const { text } of call.results.splice(0)) call.engine?.tell?.(text); };
+    const tellResults = () => { if (call.up && call.pausedAt === null) for (const { text, shown } of call.results.splice(0)) call.engine?.tell?.(text, shown); };
     /** What it rang about goes along with the first turn that is sent. */
     let untold = rangAbout;
     /** As the box said it first: a conversation cleared during a pause is not the call's any more. */
@@ -714,7 +724,7 @@ export function useCall(options: UseCallOptions): CallControls {
             opening: resumed ? undefined : rangAbout,
             openingInChat: host.isMain?.(call.sessionKey),
             before: call.before,
-            onLateAnswer: (answer, run) => {
+            onLateAnswer: (answer, run, shown) => {
               if (!mine() || call.leaving) return false;
               const text = answer === REQUEST_FAILED ? optionsRef.current.requestFailed ?? answer : answer;
               // By what it says and never by when it comes: whatever else is in it is a result.
@@ -722,7 +732,7 @@ export function useCall(options: UseCallOptions): CallControls {
               if (!result && text.trim()) return false;
               // Work that goes on over a second pause is heard by the engines of both.
               if (result && !(run && call.answered.has(run))) {
-                call.results.push({ text: result });
+                call.results.push({ text: result, shown });
                 if (run) call.answered.add(run);
               }
               tellResults();

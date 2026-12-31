@@ -284,9 +284,9 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
   /** The owner has asked for the end or a pause: an answer that comes now is the shell's too. */
   let deaf = false;
   /** What came of the work of a pause, to be said while nobody speaks. */
-  const untold: string[] = [];
+  const untold: { text: string; shown: boolean }[] = [];
   /** The one of them that is being made into sound, until the first of it is heard. */
-  let unheard: string | null = null;
+  let unheard: { text: string; shown: boolean } | null = null;
   /** An answer that is on the screen already, until the first of it is heard. */
   let owing: string | null = null;
 
@@ -295,11 +295,10 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
   /** On the screen as its sound begins, or when there will be none. */
   const showUnheard = () => {
     if (unheard === null) return;
-    const answer = unheard;
+    const { text, shown } = unheard;
     unheard = null;
     // One that was on the screen before the pause is not written down twice.
-    if (call?.before?.some((line) => line.role === "assistant" && line.text === answer)) return;
-    emit({ t: "transcript", role: "assistant", text: firstSentences(answer), final: true });
+    if (!shown) emit({ t: "transcript", role: "assistant", text: firstSentences(text), final: true });
   };
 
   const begun = () => { owing = null; showUnheard(); };
@@ -428,7 +427,7 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
   const sayUntold = () => {
     if (stopped || ears !== "listening" || recording || !untold.length) return;
     unheard = untold.shift()!;
-    void sayOpening(firstSentences(unheard));
+    void sayOpening(firstSentences(unheard.text));
   };
 
   /** The assistant's own first words, when it was the one that rang, or an answer it still had to tell. The owner may talk over them. */
@@ -519,8 +518,8 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
       emit({ t: "state", s: "speaking" });
       await media.play(call.output, clip, mine.signal, (level) => { loudness = level; });
     },
-    tell(answer) {
-      untold.push(answer);
+    tell(text, shown = false) {
+      untold.push({ text, shown });
       sayUntold();
     },
     async stop(reason) {
@@ -535,7 +534,7 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
         call?.signal.addEventListener("abort", () => owed.abort(), { once: true });
       } else owed?.abort();
       // Not said yet: the shell keeps them until the call goes on again.
-      if (reason === "paused") for (const answer of [owing, unheard, ...untold.splice(0)]) if (answer) call?.onLateAnswer?.(answer);
+      if (reason === "paused") for (const answer of [owing === null ? null : { text: owing, shown: true }, unheard, ...untold.splice(0)]) if (answer) call?.onLateAnswer?.(answer.text, undefined, answer.shown);
       if (exchange !== owed) exchange?.abort();
       exchange = null;
     },

@@ -421,6 +421,26 @@ describe.each(ENGINES)("a pause of a %s call", (id) => {
     expect(rig.told().join("")).toContain("They open at ten.");
   });
 
+  const quicker: [string, (rig: ReturnType<typeof call>) => unknown][] = [
+    ["the button", (rig) => rig.pause()],
+    ["words", (rig) => rig.say("Pause.")],
+  ];
+  // `simple` hears nobody while the assistant works.
+  it.each(id === "simple" ? quicker.slice(0, 1) : quicker)("by %s, a moment before the assistant's tool: its own \"it is paused\" is no news then either", async (_way, pauseIt) => {
+    const rig = await placed();
+    await rig.say("There is somebody at the door, let us stop here for a moment.");
+    await rig.handOver();
+    await pauseIt(rig);
+    expect(rig.phase()).toBe("paused");
+    await lastWord();
+    expect(rig.pauseByTool()).toBe(true);
+    await rig.answer("Okay, it is paused. They open at ten.", 1);
+    await rig.goOn();
+    await pass(5_000);
+    expect(rig.told().join("")).not.toContain("it is paused");
+    expect(rig.told().join("")).toContain("They open at ten.");
+  });
+
   it.each([
     ["while the last word is said", 100, "They open at ten."],
     ["5 s later", 5_000, "They open at ten."],
@@ -508,6 +528,34 @@ describe.each(ENGINES)("a pause of a %s call", (id) => {
     await rig.goOn();
     await pass(5_000);
     expect(rig.told().join("").split("Ten o'clock.")).toHaveLength(3);
+  });
+
+  it.runIf(id === "simple")("an answer in the words of an earlier one is on the screen too, and one that was there before the pause is not there twice", async () => {
+    const rig = await placed();
+    await rig.say("When does the library open?");
+    await rig.handOver();
+    await rig.answer("They open at ten.");
+    await pass(2_000);
+    await rig.say("When does the museum open?");
+    await rig.handOver();
+    rig.pause();
+    await rig.answer("They open at ten.");
+    await rig.goOn();
+    await pass(2_000);
+    rig.slowVoice("making");
+    await rig.say("And the pool?");
+    await rig.handOver();
+    await rig.answer("They open at ten.");
+    // Twice, before its sound has come.
+    for (const what of ["making", null] as const) {
+      rig.pause();
+      rig.slowVoice(what);
+      await rig.goOn();
+      await pass(2_000);
+    }
+    expect(rig.spoken).toEqual(["They open at ten.", "They open at ten.", "They open at ten."]);
+    act(() => rig.now().hangUp());
+    expect(rig.ended[0].lines.map((line) => line.text)).toEqual(["When does the library open?", "When does the museum open?", "And the pool?"].flatMap((asked) => [asked, "They open at ten."]));
   });
 
   it.each<[string, (rig: ReturnType<typeof call>) => unknown]>([

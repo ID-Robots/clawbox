@@ -76,8 +76,9 @@ export interface CallStartOptions {
    * could not be asked, what was not said yet of an earlier pause. True: the shell keeps it
    * until the call goes on. False: it is the last word itself, or nobody waits.
    * `run` is the work it comes from, where the engines of two pauses can hear the same.
+   * `shown`: it is on the screen already, and only its sound is still owed.
    */
-  onLateAnswer?: (text: string, run?: string) => boolean;
+  onLateAnswer?: (text: string, run?: string, shown?: boolean) => boolean;
 }
 
 export interface CallEngine {
@@ -101,8 +102,8 @@ export interface CallEngine {
    * it has been said, or when there will be none; the shell does not wait for long.
    */
   goodbye?(words: string): Promise<void>;
-  /** The call goes on after a pause: say in a sentence or two what came of the work meanwhile (`onLateAnswer`). */
-  tell?(answer: string): void;
+  /** The call goes on after a pause: say in a sentence or two what came of the work meanwhile (`onLateAnswer`, also for `shown`). */
+  tell?(answer: string, shown?: boolean): void;
   /**
    * Idempotent. Everything the ENGINE opened is closed before this returns;
    * the promise only covers the goodbye to the other side. Never touches the
