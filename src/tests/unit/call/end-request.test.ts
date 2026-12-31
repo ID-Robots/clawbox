@@ -91,6 +91,8 @@ describe("withoutPauseWord", () => {
       "L’appel est en pause. Appuyez sur Continuer quand vous êtes prêt.", "La chiamata è in pausa. Premi Continua quando sei pronto.",
       "通話を一時停止しました。準備ができたら「続ける」を押してください。", "Het gesprek staat op pauze. Druk op Doorgaan als je klaar bent.",
       "Samtalet är pausat. Tryck på Fortsätt när du är redo.", "通话已暂停。准备好后请按继续。",
+      // The app's own word for it, which the tool asks for.
+      "На пауза.", "Pausiert.", "En pausa.", "En pause.", "In pausa.", "一時停止中", "Gepauzeerd.", "Pausat.", "已暂停。",
     ]) expect(withoutPauseWord(answer), answer).toBe("");
   });
 
@@ -100,6 +102,12 @@ describe("withoutPauseWord", () => {
       ["The backup is paused because the disk is full."], ["The call with John is on hold."], ["You can continue."], ["Okay."],
       ["Разговорът е на пауза. Отварят в десет.", "Отварят в десет."], ["Архивът е на пауза."], ["Das Gespräch ist pausiert. Sie öffnen um zehn.", "Sie öffnen um zehn."],
       ["通話を一時停止しました。十時に開きます。", "十時に開きます。"], ["バックアップは一時停止中です。"], ["会议已暂停。"],
+      ["Of course! Got it. The call is paused. Your flight leaves at nine.", "Your flight leaves at nine."], ["Paused. Press Continue when you're ready. They open at ten.", "They open at ten."],
+      // A pause as a thing is a break.
+      ["Die Pause ist jetzt."], ["Jetzt ist die Pause."], ["Der Anruf ist pausiert. Die Pause ist jetzt.", "Die Pause ist jetzt."], ["Der Anruf ist pausiert, die Pause ist jetzt."],
+      ["The pause is now."], ["Пауза е сега."], ["La pausa es ahora."], ["La pause est maintenant."], ["La pausa è adesso."], ["De pauze is nu."], ["Paus är nu."], ["一時停止は今です。"],
+      // Paused, but who or what?
+      ["Nothing is paused."], ["You are on hold."], ["Je suis en pause."], ["On hold."], ["I checked the print job. Paused."], ["The call is paused, it's on now."],
     ]) expect(withoutPauseWord(answer), answer).toBe(kept ?? answer);
   });
 });
