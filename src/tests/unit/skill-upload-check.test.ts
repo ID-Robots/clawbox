@@ -236,6 +236,14 @@ it("asks about a password that is written like a variable or a call, and not abo
   for (const text of ['password: "$DB_PASSWORD"', 'DB_PASSWORD="$DB_PASSWORD_2"', "password = args[1]", 'password = getpass("Password: ")', "API_KEY=$(cat key.txt)"]) expect([text, [...kinds(text)]]).toEqual([text, []]);
 });
 
+it("asks when such a password has punctuation in it, and when one made of a word stands in a sentence", () => {
+  for (const value of ["$ecret-2026", "$ecret.2026", "$ecret@2026", "Summer(2026)!", "Summer(2026)-x", "Zima(2026!)"]) {
+    for (const text of [`password: "${value}"`, `DB_PASSWORD=${value}`, `The password is ${value}`, `sshpass -p '${value}' ssh a@host`]) expect([text, [...kinds(text)]]).toEqual([text, ["maybe"]]);
+  }
+  for (const text of ["The password is Welcome!2026", "The password is Summer-2026!"]) expect([text, [...kinds(text)]]).toEqual([text, ["maybe"]]);
+  for (const text of ['password: "$DB_PASS2-old"', "password = load(p1)[0]", 'password = cfg.get("x1").strip()', 'PASSWORD="$PASS1:$PASS2"', "The password is 12-character"]) expect([text, [...kinds(text)]]).toEqual([text, []]);
+});
+
 it("takes a flag for curl's own only up to the end of its command", () => {
   expect(kinds("curl https://example.com; echo -u report:Run2026")).toEqual(new Set());
   expect(kinds("curl https://example.com && echo -u report:Run2026")).toEqual(new Set());

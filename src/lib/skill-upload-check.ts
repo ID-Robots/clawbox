@@ -142,8 +142,8 @@ const COOKIE_RE = /(?<![\p{L}\p{N}])cookies?["']?\s*[:=]\s*(.{1,400})/giu;
 
 /** A value that only says where the secret is: a variable, a call, a template. */
 const REFERENCE_RE = /^(?:\$(?:[{(]|\w+(?![\w!^*]))|%(?:\w+%|[({sd])|\{\{|<|\[|@[\w./-]+(?:$|\())|^(?:os|process|env|environ|self|this|config|settings|args|opts|options|params|secrets|vars|ctx|context|import|getpass|request|req|data|vault|keyring|op)\b[.([:]|^[A-Za-z_$][\w$.]*[([]|\$\{|\{\{/i;
-/** Written like a variable or a call, and as well a password: `$ecret2026`, `Summer(2026)x`. */
-const MAYBE_NO_REFERENCE_RE = /^\$(?=\w*\d)(?=\w*[a-z])\w+$|^[A-Za-z]\w*[([]\w*\d\w*[)\]]\w+$/;
+/** Written like a variable or a call, and as well a password: `$ecret-2026`, `Summer(2026)x`, and with a digit and a sign of a password `Summer(2026)!`, `$ecret@2026`. */
+const MAYBE_NO_REFERENCE_RE = /^\$(?=\w*[a-z])(?=.*\d)[\w.-]+$|^[A-Za-z]\w*[([]\w*\d\w*[)\]][\w-]+$|^(?=.*\d)(?=.*[A-Za-z])(?=.*[!@#^&*~])\$?[^\s"'`{}/,;$]+$/;
 /** Words a made-up example is written with. */
 const PLACEHOLDER_RE = /(?:^|[^a-z])(?:your|my|example|sample|placeholder|dummy|insert|replace|change[-_ ]?me|todo|here|enter|paste|xxx+)(?:$|[^a-z])|^[x*•.…_-]+$|x{4,}|\*{3,}/i;
 const NOT_A_VALUE = new Set(["required", "optional", "none", "null", "nil", "true", "false", "unset", "empty", "string", "str", "text", "number", "bool", "boolean", "undefined", "any", "yes", "no", "password", "pass", "secret", "token", "key"]);
@@ -181,7 +181,7 @@ function judge(value: string, how: { password: boolean; weak: boolean; quoted: b
     const symbol = /[^\p{L}\p{N}\s_./:-]/u.test(v);
     // "the password is 12-character" is prose; "password: hunter22" is not.
     if (v.length >= 5 && ((digit && letter) || symbol) && !(how.prose && wordy(v))) return "secret";
-    if (how.prose) return /^\d{4,12}$/.test(v) ? "maybe" : null;
+    if (how.prose) return /^\d{4,12}$/.test(v) || (digit && letter && symbol) ? "maybe" : null;
     // Letters alone: a passphrase, or the words on a form.
     return how.quoted || digit || v.length >= 12 || /[_/-]/.test(v) ? "maybe" : null;
   }
