@@ -860,6 +860,31 @@ describe("coding-run-preview, in Claude Code's form", () => {
       expect(bytes).not.toContain("deploy words");
     }, 15_000);
 
+    it.each([true, false])("keeps the last words of a run that ends readable: its copy goes a moment before the record says so (terminal: %s)", async (terminal) => {
+      await store.setSecret({ name: "CHECK_DEPLOY", value: OLD, inject: true });
+      await began({ value: OLD, own: "stored" });
+      const runs = path.join(own, "data", "coding-agent-runs.json");
+      let ended = false;
+      const onOutput = (o: string) => {
+        if (ended || !o.includes("I ran it with")) return;
+        ended = true;
+        say("end", `the last word is ${OLD}`);
+        fs.rmSync(path.join(own, "data", "coding-agent-streams", "run-k3x9q2ab.credentials"));
+        setTimeout(() => {
+          fs.writeFileSync(`${runs}.new`, fs.readFileSync(runs, "utf8").replace('"running"', '"completed"'));
+          fs.renameSync(`${runs}.new`, runs);
+        }, 1400); // between two looks, later than the runner takes
+      };
+      const until = (o: string) => o.includes("the last word is") && o.includes("Run completed");
+      const text = terminal
+        ? (await inTerminal(at, own, 120, { until, onOutput })).bytes
+        : (await watch([at, "run-k3x9q2ab"], { CLAWBOX_ROOT: own }, CEILING_MS, { until, onOutput })).out;
+      expect(text).toContain("the last word is <secret:CHECK_DEPLOY>");
+      expect(text).toContain("Run completed");
+      expect(text).not.toContain("not shown");
+      expect(text).not.toContain("deploy words");
+    });
+
     it("masks a value of 8 characters that is shorter without its line marks, and no short line of it alone", async () => {
       await store.setSecret({ name: "CHECK_LINES", value: "k3\r\nZ\r\n7" });
       const patch = path.join(root, "projects", "marks.jsonl");
