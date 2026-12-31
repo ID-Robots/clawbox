@@ -8,6 +8,10 @@
 # and follows the file while the run works. VIEW ONLY: it reads files, sends
 # nothing to the run and opens no session on it, so closing it changes nothing.
 #
+# An OpenAI run is Codex, which writes no such transcript. Given the file of its
+# events instead (data/coding-agent-streams/<run-id>.jsonl, there while the run
+# works), the same view is drawn in Codex's own form.
+#
 # IN A TERMINAL the steps that are over scroll up, each written once, and the
 # rows under them are redrawn in place: the calls still running, the status
 # line and the to-do list. A change of width draws everything again. WITHOUT
@@ -47,7 +51,7 @@ if [ ! -f "$FILE" ]; then
   exit 1
 fi
 SCRIPT=$(cat <<'PY'
-import collections, datetime, difflib, errno, itertools, json, os, re, signal, struct, subprocess, sys, termios, time, unicodedata
+import collections, datetime, difflib, errno, glob, itertools, json, os, re, signal, struct, subprocess, sys, termios, time, unicodedata
 
 FILE = sys.argv[1]
 RUN_ID = sys.argv[2] if len(sys.argv) > 2 else ""
@@ -64,6 +68,10 @@ except ValueError:
 SESSION = os.path.basename(FILE)
 if SESSION.endswith(".jsonl"):
     SESSION = SESSION[: -len(".jsonl")]
+# A Codex run has no transcript: its events are followed, in a file named after the run.
+CODEX = bool(re.fullmatch(r"run-[a-z0-9]+", SESSION))
+if CODEX:
+    RUN_ID = SESSION
 KEEP = 200            # steps kept: shown when the view opens, drawn again on a new width
 POLL = 0.5            # how often the file and the width are checked
 RECORD_EVERY = 5      # seconds between two looks at the run record
@@ -795,6 +803,9 @@ def todo_rows(todos, width, short=False, told=True):
 
 
 class View:
+    draw = staticmethod(draw)
+    title = ("claude", "✻ "), ("bold", "Claude Code")
+
     def __init__(self):
         self.blocks = collections.deque(maxlen=KEEP)
         self.total = 0
@@ -930,14 +941,14 @@ class View:
         if isinstance(data, str) and untold(read_in):
             kind, data = "note", f"{many(len(data.strip().splitlines()), 'line')}, not shown"
         try:
-            rows = draw(kind, data, self.size[0])
+            rows = self.draw(kind, data, self.size[0])
         except Exception:
             return []
         return [[]] + rows if rows else []
 
     def opening(self):
         width = self.size[0]
-        rows = rows_of([("claude", "✻ "), ("bold", "Claude Code"), ("dim", " · coding run, view only")], width)
+        rows = rows_of([*self.title, ("dim", " · coding run, view only")], width)
         rows += hang(("", "  "), ("", "  "), rows_of([("dim", "Ctrl-C closes this view; the run goes on.")], width - 2))
         gone = self.total - len(self.blocks)
         if gone:
@@ -1197,11 +1208,415 @@ class Status:
         return hang(("claude", mark + " "), ("", "  "), rows_of([("claude", verb + "… "), ("dim", f"({' · '.join(parts)})")], width - 2))
 
 
+# ── a Codex run ───────────────────────────────────────────────────────────────
+# An OpenAI run is the Codex CLI. What is followed is its `codex exec --json`
+# events, the file the box itself reads the run from (STREAM_DIR in
+# coding-agent.ts), in the form Codex draws in its own terminal (codex-rs/tui at
+# the version config/codex-target.txt pins). Nothing here starts a Codex.
+
+THREADS = os.path.join(DATA, "coding-agent-codex", "sessions")  # CODEX_HOME_DIR in coding-codex.ts
+OUTPUT_ROWS = 3
+if CODEX:
+    STYLE.update({
+        "accent": shade("99;168;248", 75), "code": shade("99;168;248", 75),
+        "ok": "32;1", "error": "31", "failed": "31;1", "warn": "33", "plus": "32", "minus": "31",
+        "dim": "2", "thought": "2;3", "done": "2;9",
+        "prompt": shade("238;238;238", 255) + ";" + shade("68;68;68", 238, True),
+        "added": "92;" + shade("33;58;43", 22, True), "added-at": "2;" + shade("33;58;43", 22, True),
+        "removed": "91;" + shade("74;34;29", 52, True), "removed-at": "2;" + shade("74;34;29", 52, True),
+    })
+
+
+class Stream:
+    """The run's event file. A new attempt of the run writes it anew, so at its
+    end it is looked at again: another file, or a shorter one, is read from its start."""
+
+    def __enter__(self):
+        self.fh, self.ended = open(FILE, "rb"), True
+        return self
+
+    def __exit__(self, *_):
+        self.fh.close()
+
+    def readline(self):
+        line = self.fh.readline()
+        if not line:
+            try:
+                now, was = os.stat(FILE), os.fstat(self.fh.fileno())
+                fresh = open(FILE, "rb") if now.st_ino != was.st_ino or now.st_size < self.fh.tell() else None
+            except OSError:
+                fresh = None  # it goes with the run's end
+            if not fresh:
+                return b""
+            self.fh.close()
+            self.fh = fresh
+            if not self.ended:  # the half line the old one ended in
+                self.ended = True
+                return b"\n"
+            line = fresh.readline()
+        self.ended = line.endswith(b"\n") or not line and self.ended
+        return line
+
+
+class Patches:
+    """The diffs of the turn at work. The events only name the files; Codex
+    keeps each change with its diff in the thread's own file, which is read here
+    and never written."""
+
+    def __init__(self, thread):
+        self.thread = thread if re.fullmatch(r"[0-9a-fA-F-]{36}", str(thread), re.A) else None
+        self.path = None
+        self.at = 0
+        self.kept = []  # (whether it was applied, {path: change}) not asked for yet
+        self.waits = 5  # a change is written in the same moment as its event: how often one may be waited for
+
+    def look(self):
+        if not self.path and self.thread:
+            self.path = max(glob.glob(os.path.join(glob.escape(THREADS), "*", "*", "*", f"rollout-*-{self.thread}*.jsonl")), default=None)
+        if not self.path:
+            return
+        with open(self.path, "rb") as fh:
+            fh.seek(self.at)
+            for raw in fh:
+                if not raw.endswith(b"\n"):
+                    break
+                self.at += len(raw)
+                if not re.search(rb'"(?:task_started|turn_started|patch_apply_end|FileChange)"', raw):
+                    continue
+                d = parse(raw.decode("utf-8", "replace")) or {}
+                said = d.get("payload") if d.get("type") == "event_msg" else None
+                if not isinstance(said, dict):
+                    continue
+                if said.get("type") in ("task_started", "turn_started"):
+                    self.kept = []  # those before are of an earlier run of the thread
+                item = said.get("item") if said.get("type") == "item_completed" else said
+                if isinstance(item, dict) and item.get("type") in ("patch_apply_end", "FileChange") and isinstance(item.get("changes"), dict):
+                    self.kept.append((item.get("status", "completed") == "completed", item["changes"]))
+
+    def take(self, paths, applied):
+        """The change of these files, or {} when its diff cannot be had."""
+        while True:
+            try:
+                self.look()
+                late = self.path and time.time() - os.stat(self.path).st_mtime < 5
+            except OSError:
+                return {}
+            for n, (done, changes) in enumerate(self.kept):
+                if done == applied and set(changes) == paths:
+                    return self.kept.pop(n)[1]
+            if not late or not self.waits:
+                return {}
+            self.waits -= 1
+            time.sleep(0.1)
+
+
+def unwrapped(command):
+    """The command itself, out of the `bash -lc '…'` Codex puts around each one."""
+    if isinstance(command, list):
+        command = [str(word) for word in command]
+        shell = len(command) == 3 and re.fullmatch(r"(?:/\S*/)?(?:ba|z)?sh", command[0]) and command[1] in ("-lc", "-c")
+        return command[2] if shell else " ".join(command)
+    command = str(command or "")
+    lead = re.match(r"(?:/\S*/)?(?:ba|z)?sh\s+-l?c\s+", command)
+    words, at = [], lead.end() if lead else 0
+    while lead and at < len(command):
+        part = re.compile(r"""'([^']*)'|"((?:\\.|[^"\\])*)"|\\(.)|([^\s'"\\]+)""", re.S).match(command, at)
+        if not part:
+            return command  # more than the one word
+        words.append(re.sub(r'\\([$`"\\])', r"\1", part[2]) if part[2] is not None else part[part.lastindex])
+        at = part.end()
+    return "".join(words) or command
+
+
+def hidden(read_in):
+    return SECRETS.missing or untold(read_in)
+
+
+def codex_head(call, width):
+    """"• Ran npm test", its further rows on Codex's bar."""
+    done, item = "result" in call, call.get("result") or call["input"]
+    name, code = "", item.get("exit_code")
+    if call["name"] == "command_execution":
+        verb, words = "Ran" if done else "Running", unwrapped(item.get("command"))
+    elif call["name"] == "web_search":
+        verb, words = "Searched the web" if done else "Searching the web", str(item.get("query") or "")
+        words = words and f"for {words}"
+    else:
+        verb, words = "Called" if done else "Calling", ""
+        name = squash(".".join(str(item[k]) for k in ("server", "tool") if item.get(k)), 60)
+        if item.get("arguments"):
+            words = json.dumps(tidy(item["arguments"]), ensure_ascii=False)
+    words = "not shown" if words and hidden(call["read"]) else clean(words).strip()
+    if name:
+        words = f"{name}({words})"
+    rows, cut = clip(f"{verb} {words}", width - 4, 3)
+    # The verb in bold, the tool in Codex's blue: on the first row, or on the first few of a very narrow screen.
+    marks = [["bold", len(verb) + 1], ["accent", len(name)]]
+    for row in rows:
+        text, row[:] = "".join(t for _, t in row), []
+        for mark in marks:
+            row.append((mark[0], text[:mark[1]]))
+            text, mark[1] = text[mark[1]:], max(0, mark[1] - len(text))
+        row.append(("", text))
+    if cut:
+        rows += rows_of([("dim", cut)], width - 4)
+    if call.get("error") and number(code) is not None:
+        told = f" (exit {code})"
+        if sum(cells(ch) for _, text in rows[-1] for ch in text) + len(told) > width - 4:
+            rows.append([])
+        rows[-1].append(("error", told if rows[-1] else told[1:]))
+    bullet = "dim" if not done or call["error"] is None else "failed" if call["error"] else "ok"
+    return hang((bullet, "• "), ("dim", "  │ "), rows)
+
+
+def codex_result(call, width):
+    item, kind = call["result"], call["name"]
+    if call["error"] is None:
+        return rows_of([("dim", "No result")], width)
+    if kind == "command_execution":
+        text = str(item.get("aggregated_output") or "")
+    else:
+        result, error = item.get("result"), item.get("error")
+        text = text_of(result.get("content")) if isinstance(result, dict) else ""
+        if isinstance(error, dict) and error.get("message"):
+            text = f"Error: {error['message']}"
+    if hidden(call["read"]) and text.strip():
+        return rows_of([("dim", f"{many(len(text.strip().splitlines()), 'line')}, not shown: this run's secrets could not be read here to mask them")], width)
+    text = "\n".join(line.rstrip() for line in clean(text).strip("\n").split("\n"))
+    if not text.strip():
+        return rows_of([("dim", "(no output)")], width) if kind == "command_execution" else []
+    rows, cut = clip(text, width, OUTPUT_ROWS, "dim")
+    return rows + (rows_of([("dim", cut)], width) if cut else [])
+
+
+def on_corner(rows):
+    """What stands under a step, on Codex's corner."""
+    return hang(("dim", "  └ "), ("", "    "), rows)
+
+
+def change_rows(change):
+    """One file's change as patch_of() gives it."""
+    if not isinstance(change, dict):
+        return []
+    if change.get("type") == "update":
+        hunks = []
+        for line in str(change.get("unified_diff") or "").removesuffix("\n").split("\n"):
+            head = re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@", line)
+            if head:
+                hunks.append({"oldStart": int(head[1]), "newStart": int(head[2]), "lines": []})
+            elif hunks:
+                hunks[-1]["lines"].append(line)
+    else:
+        sign, text = "-" if change.get("type") == "delete" else "+", str(change.get("content") or "")
+        hunks = [{"oldStart": 1, "newStart": 1, "lines": [sign + line for line in text.removesuffix("\n").split("\n")]}] if text else []
+    return patch_of({"input": {"edits": []}, "extra": {"structuredPatch": hunks}})
+
+
+def codex_files(call, width):
+    """"• Edited timer.js (+1 -1)" and the diff under it."""
+    item, secret = call["result"], hidden(call["read"])
+    asked = {str(c.get("path")): c.get("kind") for c in item.get("changes") or [] if isinstance(c, dict)}
+    files = []
+    for path, kind in sorted(asked.items()):
+        change = call["extra"].get(path)
+        moved = change.get("move_path") if isinstance(change, dict) else None
+        name = " → ".join(clean(relative(p, call["cwd"])).replace("\n", " ") for p in (path, moved) if p)
+        files.append(("a file, not shown" if secret else name, kind, change_rows(change)))
+    if call["error"]:
+        rows = hang(("failed", "✘ "), ("", "  "), rows_of([("failed", "Failed to apply patch")], width - 2))
+        return rows + on_corner([row for name, _, _ in files for row in rows_of([("dim", name)], width - 4)])
+
+    def counts(of):
+        lines = [c for _, _, changes in of for c in changes if c]
+        if not lines:
+            return []
+        added = sum(1 for c in lines if c[2] == "+")
+        return [("", " ("), ("plus", f"+{added}"), ("", " "), ("minus", f"-{sum(1 for c in lines if c[2] == '-')}"), ("", ")")]
+
+    one = len(files) == 1
+    verb = {"add": "Added", "delete": "Deleted"}.get(files[0][1], "Edited") if one else "Edited"
+    out = hang(("dim", "• "), ("", "  "), rows_of([("bold", verb), ("", f" {files[0][0]}" if one else f" {many(len(files), 'file')}"), *counts(files)], width - 2))
+    drawn = 0
+    for n, (name, _, changes) in enumerate(files):
+        if not one:
+            out += [[]] * bool(n and not secret and files[n - 1][2]) + on_corner(rows_of([("", name), *counts([files[n]])], width - 4))
+        if secret:
+            continue
+        digits = max([len(str(c[1] or c[0] or "")) for c in changes if c] or [1])
+        for at, change in enumerate(changes):
+            if drawn >= DIFF_ROWS:
+                out += hang(("", "    "), ("", "    "), rows_of([("dim", f"… +{many(sum(1 for c in changes[at:] if c), 'line')}")], width - 4))
+                break
+            if change is None:
+                out.append([("dim", " " * (digits + 5) + "⋮")])
+                continue
+            old, new, sign, text = change
+            style = {"+": "added", "-": "removed"}.get(sign, "")
+            room = max(2, width - 6 - digits)
+            lines, cut = clip(text, room, RESULT_ROWS, style)
+            if cut:
+                lines += rows_of([(style or "dim", cut)], room)
+            gutter = style and style + "-at" or "dim"
+            for row in hang((style, sign), (style, " "), lines or [[(style, "")]]):
+                row = [(gutter, f"{new or old or '':>{digits}} "), *row]
+                new = old = None
+                out.append([("", "    ")] + (fill(row, style, width - 4) if style and COLOR else row))
+                drawn += 1
+    return out
+
+
+def plan_rows(todos, width, short=False, told=True):
+    """"• Updated Plan" and its steps. Codex's events say which are done, and not which is at work."""
+    out = []
+    for status, words, _ in todos:
+        done = status == "completed"
+        rows = rows_of([("done" if done else "dim", squash(words, EXCERPT) if told and not SECRETS.missing else "not shown")], width - 6)
+        if short and len(rows) > 1:
+            rows = [rows_of(rows[0], width - 7)[0] + [("dim", "…")]]
+        out += hang(("", "✔ ") if done else ("dim", "□ "), ("", "  "), rows)
+    return hang(("dim", "• "), ("", "  "), rows_of([("bold", "Updated Plan")], width - 2)) + on_corner(out)
+
+
+def codex_draw(kind, data, width):
+    if SECRETS.missing and isinstance(data, str) or kind == "note":
+        said = squash(data, EXCERPT) if kind == "note" else f"{many(len(data.strip().splitlines()), 'line')}, not shown"
+        return hang(("dim", "› " if kind == "prompt" else "• "), ("", "  "), rows_of([("dim", said)], width - 2))
+    if kind == "prompt":
+        rows, cut = clip(clean(data).strip(), width - 2, PROMPT_ROWS, "prompt")
+        if cut:
+            rows += rows_of([("prompt", cut)], width - 2)
+        rows = hang(("prompt", "› "), ("prompt", "  "), rows)
+        return [fill(row, "prompt", width) for row in [[], *rows, []]] if COLOR else rows
+    if kind == "text":
+        text = clean(data).strip()
+        return hang(("dim", "• "), ("", "  "), rows_of(markdown(text) if COLOR else [("", text)], width - 2))
+    if kind == "thought":
+        return hang(("dim", "• "), ("", "  "), rows_of([("thought", clean(data).strip())], width - 2))
+    if kind in ("warn", "error"):
+        return hang((kind, "⚠ " if kind == "warn" else "■ "), ("", "  "), rows_of([(kind, squash(data, 4 * EXCERPT))], width - 2))
+    if kind == "plan":
+        return plan_rows(data[0], width, told=not untold(data[1]))
+    if kind == "result":  # of a call already on screen
+        call, tag = data
+        item = call["input"]
+        name = "an earlier step" if hidden(call["read"]) else squash(unwrapped(item.get("command")) or item.get("tool") or item.get("query") or "", 30)
+        return on_corner(rows_of([("dim", f"{name}:")], width - 4) * tag + codex_result(call, width - 4))
+    if data["name"] == "file_change":
+        return codex_files(data, width)
+    return codex_head(data, width) + (on_corner(codex_result(data, width - 4)) if "result" in data else [])
+
+
+class CodexView(View):
+    draw = staticmethod(codex_draw)
+    title = ("accent", ">_ "), ("bold", "OpenAI Codex")
+
+    def __init__(self, status):
+        super().__init__()
+        self.status = status
+        self.spawn = 0          # each attempt counts its items from 0 again
+        self.patches = Patches(None)
+        self.heading = None     # what the run says it is thinking about, and its `read_in`
+        self.trouble = None     # the last error said: the end of the turn says it again
+
+    def read(self, d):
+        """One event of `codex exec --json` (codexEventActions in coding-codex.ts)."""
+        # The file is this run's alone, so its text is never of a run nothing is known of.
+        self.read_in = [(moment, float("inf")) for moment in self.moments]
+        kind, item = d.get("type"), d.get("item")
+        if kind == "thread.started":
+            for key in list(self.pending):
+                self.settle(key, "", {}, None)
+            self.spawn += 1
+            self.patches, self.heading = Patches(d.get("thread_id")), None
+            task = (self.status.record or {}).get("task")
+            if isinstance(task, str) and self.once("task", hash(task)):
+                self.prompt(task)
+        elif kind in ("error", "turn.failed"):
+            said = str((d.get("error") or {}).get("message") or "Codex stopped with an error.") if kind == "turn.failed" else str(d.get("message") or "")
+            if said.strip() and said != self.trouble:
+                self.add("error" if kind == "turn.failed" else "warn", said)
+            self.trouble = said
+        elif str(kind).startswith("item.") and isinstance(item, dict):
+            self.item(kind, item, (self.spawn, str(item.get("id"))))
+
+    def item(self, phase, item, key):
+        kind, over = item.get("type"), phase == "item.completed"
+        if kind == "todo_list":
+            todos = [("completed" if t.get("completed") is True else "pending", str(t["text"]), "") for t in item.get("items") or [] if isinstance(t, dict) and t.get("text")]
+            changed = [t for t in todos if t not in self.todos]
+            self.todos, self.plan_read = todos, self.read_in
+            # In a terminal the plan stands over the status line; without one
+            # it is printed once, and then only what changed in it.
+            if changed and not TTY:
+                self.add("plan", (changed, self.read_in))
+        elif kind in ("agent_message", "reasoning", "error"):
+            text = str(item.get("message" if kind == "error" else "text") or "")
+            if not over or not text.strip() or not self.once("said", key):
+                return
+            if kind == "reasoning":
+                # Its headings are for the status line, as in Codex.
+                heads = re.findall(r"(?m)^\s*\*\*(.+?)\*\*\s*$", text)
+                self.heading = (heads[-1], self.read_in) if heads else self.heading
+                text = re.sub(r"(?m)^\s*\*\*.+?\*\*\s*$", "", text)
+            if text.strip():
+                self.add({"agent_message": "text", "reasoning": "thought"}.get(kind, "warn"), text)
+        elif kind in ("command_execution", "mcp_tool_call", "web_search", "collab_tool_call", "file_change"):
+            if (over or kind != "file_change") and self.once("call", key):
+                cwd = (self.status.record or {}).get("directory")
+                self.pending[key] = {"name": kind, "input": item, "cwd": str(cwd or ""), "turn": None, "at": 0, "read": self.read_in}
+            if over and self.once("result", key):
+                patch = {}
+                if kind == "file_change":
+                    patch = self.patches.take({str(c.get("path")) for c in item.get("changes") or [] if isinstance(c, dict)}, item.get("status") == "completed")
+                self.settle(key, item, patch, item.get("status") in ("failed", "declined") or item.get("exit_code") not in (None, 0))
+
+    def under(self, status):
+        """The commands at work, the plan, and the status line under all of it."""
+        width, height = self.size
+        rows, calls, room = [], list(self.pending.values()), max(1, height // 8)
+        for call in calls[:room]:
+            rows += [[]] + codex_head(call, width)
+        if len(calls) > room:
+            rows += [[]] + rows_of([("dim", f"… +{len(calls) - room} more running")], width)
+        # Taller than the screen, its first rows could not be reached to redraw.
+        said = ([[]] + status(self, width))[:height - 1]
+        told, plan = not untold(self.plan_read), []
+        room = min(max(4, height // 3), height - 2 - len(said))
+        if self.todos and room > 1:
+            plan = plan_rows(self.todos, width, told=told)
+            if len(plan) > room:
+                # The next step, and of the others as many as fit.
+                most = max(1, room - 2)
+                at = next((n for n, t in enumerate(self.todos) if t[0] != "completed"), len(self.todos))
+                at = max(0, min(at - (most > 1), len(self.todos) - most))
+                left = " · ".join(filter(None, [at and f"{at} above", len(self.todos) - at - most > 0 and f"{len(self.todos) - at - most} below"]))
+                plan = plan_rows(self.todos[at:at + most], width, short=True, told=told) + hang(("", "    "), ("", "    "), rows_of([("dim", f"… {left}")], width - 4))
+            plan = [[]] + plan[:room]
+        return rows[:height - 1 - len(said) - len(plan)] + plan + said
+
+
+class CodexStatus(Status):
+    def __call__(self, view, width):
+        r, now, over = self.record or {}, time.time(), self.over()
+        started, ended, last = (number(r.get(k)) for k in ("startedAt", "completedAt", "lastActivityAt"))
+        if over:
+            took = f" • Worked for {span((ended - started) / 1000)}" if started and ended else ""
+            return hang(("", "  "), ("", "  "), rows_of([("bold", f"Run {squash(over, 40).replace('_', ' ')}"), ("dim", took)], width - 2))
+        said = [span(now - started / 1000)] if started else []
+        if last and last > 0:
+            said.append(f"last activity {span(now - last / 1000)} ago")
+        elif not self.record:
+            said.append(f"{span(now - self.last_line)} without output")
+        doing = squash(view.heading[0], min(60, width)) if view.heading and not hidden(view.heading[1]) else ""
+        mark = ("dim", "◦ ") if TTY and int(now) % 2 else ("", "• ")
+        return hang(mark, ("", "  "), rows_of([("bold", doing or "Working"), ("dim", f" ({' • '.join(said)})" if said else "")], width - 2))
+
+
 def follow(view, status):
     """Read what is there, show it, and go on reading."""
     first, pending, said = True, b"", None
     # Bytes, not text: a half-written line stays in `pending` until its end is there.
-    with open(FILE, "rb") as fh:
+    with Stream() if CODEX else open(FILE, "rb") as fh:
         while True:
             grown = False
             for raw in iter(fh.readline, b""):  # line by line: the file can be hundreds of megabytes
@@ -1265,7 +1680,7 @@ def main():
     keys = None
     try:
         # Before the transcript, which can take seconds to read: what is saved meanwhile is noticed.
-        status = Status()
+        status = CodexStatus() if CODEX else Status()
         status.look(0)
         if TTY:
             try:
@@ -1276,7 +1691,7 @@ def main():
             except termios.error:
                 keys = None  # drawn on a terminal, but not read from one
             sys.stdout.write("\x1b[?25l")
-        follow(View(), status)
+        follow(CodexView(status) if CODEX else View(), status)
     except KeyboardInterrupt:
         pass
     finally:

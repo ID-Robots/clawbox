@@ -94,7 +94,7 @@ describe("resuming a settled run on its own provider", () => {
       .toBe("cd '/home/clawbox/Projects/x' && CODEX_HOME='/home/clawbox/clawbox/data/coding-agent-codex' \"$HOME/.local/bin/codex\" resume '1dd8db8b-5c1e-4f0a-9d2b-3e4f5a6b7c8d'");
   });
 
-  it("opens nothing for a LIVE OpenAI run: its thread is still being written, and there is no transcript to tail", async () => {
+  it("opens nothing for a LIVE OpenAI run with no event to follow yet: its thread is still being written", async () => {
     const { livePreviewCommand } = await load();
     expect(livePreviewCommand({ ...settled, live: true, provider: "openai" })).toBeNull();
     // Nor a Claude resume of a Codex thread, settled or not.

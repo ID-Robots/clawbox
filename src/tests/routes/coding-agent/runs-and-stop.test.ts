@@ -94,6 +94,20 @@ describe("GET runs", () => {
     expect((await (await GET(new Request("http://localhost/setup-api/coding-agent/runs?id=run-k3x9q2ab&slim=1"))).json()).run.progress).toEqual(["Read index.html"]);
   });
 
+  it("points a working OpenAI run's terminal at the live view, a checker's and a review's too, and a finished one's at codex resume", async () => {
+    const { livePreviewCommand } = await import("@/lib/coding-run-preview");
+    const settled = { ...RUN, provider: "openai", sessionId: "0199a1b2-0000-7000-8000-00000000c0de", directory: "/work/timer" };
+    const own = { "run-c0dex123": {}, "run-check123": { acceptanceOf: "run-claude12" }, "run-review12": { reviewOf: "run-claude12" } };
+    listRuns.mockReturnValue([...Object.entries(own).map(([id, more]) => ({ ...settled, ...more, id, status: "running" })), settled, { ...settled, provider: "anthropic", status: "running" }]);
+    const { runs } = await (await GET(new Request("http://localhost/setup-api/coding-agent/runs"))).json();
+    const commands = runs.map((r: Parameters<typeof livePreviewCommand>[0] & { status: string }) => livePreviewCommand({ ...r, live: r.status === "running" }));
+    Object.keys(own).forEach((id, i) => expect(commands[i]).toMatch(new RegExp(`/scripts/coding-run-preview '/.*/data/coding-agent-streams/${id}\\.jsonl'$`)));
+    expect(runs[3].transcriptPath).toBeNull();
+    expect(commands[3]).toMatch(/^cd '\/work\/timer' && CODEX_HOME='.*\/coding-agent-codex' "\$HOME\/\.local\/bin\/codex" resume '0199a1b2-0000-7000-8000-00000000c0de'$/);
+    // A checker on Claude, of an OpenAI run or not, is followed in its own transcript.
+    expect(commands[4]).toMatch(/\/\.claude\/projects\/-work-timer\/0199a1b2-0000-7000-8000-00000000c0de\.jsonl'$/);
+  });
+
   it("returns one run by id without waiting when wait is absent", async () => {
     const res = await GET(new Request("http://localhost/setup-api/coding-agent/runs?id=run-k3x9q2ab"));
     // A read by id carries the settled run's proof pack: here none on disk, and why.
