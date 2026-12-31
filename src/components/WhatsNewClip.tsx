@@ -68,6 +68,7 @@ export function ClipVideo({ src, poster, captions, active, playing, paused = fal
   const [shown, setShown] = useState(false);
   const wasPlaying = useRef(false);
   const hadSound = useRef(false);
+  const leftPlaying = useRef(false);
   const told = useRef({ onFailed, onRefused, onSoundRefused });
   useLayoutEffect(() => { told.current = { onFailed, onRefused, onSoundRefused }; });
 
@@ -94,6 +95,9 @@ export function ClipVideo({ src, poster, captions, active, playing, paused = fal
     const element = video.current;
     if (!element) return;
     const starts = (playing && !wasPlaying.current) || (sound && !hadSound.current);
+    // Left while it played, it is back at its top, paused or not; left paused, it is where it was.
+    if (!playing && wasPlaying.current) leftPlaying.current = !paused;
+    if (playing && !wasPlaying.current && leftPlaying.current) element.currentTime = 0;
     wasPlaying.current = playing;
     hadSound.current = sound;
     if (!playing || paused) {

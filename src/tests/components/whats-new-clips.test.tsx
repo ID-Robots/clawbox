@@ -449,6 +449,28 @@ describe("the pause button on the update screen", () => {
     noPauseButton();
   });
 
+  it("has a clip left while it played back at its top, and one left paused where it was", () => {
+    const show = mountShow();
+    const tab = (at: number) => fireEvent.click(within(show).getAllByRole("tab")[at]);
+    const video = loads(stageVideo());
+    video.currentTime = 4;
+    tab(1);
+    fireEvent.click(pauseButton());
+    play.mockClear();
+    tab(0);
+    expect(stageVideo()).toBe(video);
+    expect(play).not.toHaveBeenCalled();
+    expect(video.currentTime).toBe(0);
+
+    video.currentTime = 3;
+    tab(1);
+    tab(0);
+    expect(video.currentTime).toBe(3);
+    fireEvent.click(playButton());
+    expect(play.mock.contexts).toEqual([video]);
+    expect(video.currentTime).toBe(3);
+  });
+
   it("is not there with reduced motion", () => {
     reduceMotion();
     mountShow();
