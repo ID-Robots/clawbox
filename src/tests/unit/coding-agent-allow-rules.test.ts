@@ -15,6 +15,7 @@ import fsSync from "fs";
 import osMod from "os";
 import pathMod from "path";
 import { saveEnv } from "@/tests/helpers/env";
+import { normalizeAllowRules } from "@/lib/coding-permission-rules";
 
 const configGet = vi.hoisted(() => vi.fn());
 const configGetAll = vi.hoisted(() => vi.fn());
@@ -469,6 +470,104 @@ describe("the stored list", () => {
     // ...and removing one that IS there writes the shorter list.
     expect(await lib.removeAllowRule(rule)).toEqual([]);
     expect(configSet).toHaveBeenCalledWith(KEY, []);
+  });
+
+  describe("with a rule for a folder of each harness's projects beside an ordinary one", () => {
+    let ordinary = "";
+    let claude = "";
+    let claudeDs = "";
+    /** What the config store holds, through the same `get` and `set` the lib calls. */
+    let stored: unknown;
+
+    beforeEach(() => {
+      ordinary = `Read(/${pathMod.join(home, "Projects", "notes")}/**)`;
+      claude = `Read(/${pathMod.join(home, ".claude", "projects", "app", "memory")}/**)`;
+      claudeDs = `Read(/${pathMod.join(home, ".claude-ds", "projects", "app", "memory")}/**)`;
+      stored = [ordinary, claude, claudeDs];
+      configGet.mockImplementation(async (key: string) => (key === KEY ? stored : undefined));
+      configSet.mockImplementation(async (key: string, value: unknown) => {
+        if (key === KEY) stored = value;
+      });
+    });
+
+    it("lists all three without walking the denied folders", async () => {
+      const lib = await import("@/lib/coding-agent");
+      const readdir = vi.spyOn(fsSync, "readdirSync");
+      try {
+        expect(await lib.getAllowRules()).toEqual([ordinary, claude, claudeDs]);
+        expect(readdir).not.toHaveBeenCalled();
+      } finally {
+        readdir.mockRestore();
+      }
+    });
+
+    it("removing the ordinary rule leaves the two others stored", async () => {
+      const lib = await import("@/lib/coding-agent");
+      expect(await lib.removeAllowRule(ordinary)).toEqual([claude, claudeDs]);
+      expect(stored).toEqual([claude, claudeDs]);
+    });
+
+    it("removes each project-folder rule by itself", async () => {
+      const lib = await import("@/lib/coding-agent");
+      expect(await lib.removeAllowRule(claude)).toEqual([ordinary, claudeDs]);
+      expect(stored).toEqual([ordinary, claudeDs]);
+      expect(await lib.removeAllowRule(claudeDs)).toEqual([ordinary]);
+      expect(stored).toEqual([ordinary]);
+    });
+
+    it("removing a rule that is not there writes nothing and answers all three", async () => {
+      const lib = await import("@/lib/coding-agent");
+      expect(await lib.removeAllowRule("Read(//nowhere/at/all/**)")).toEqual([ordinary, claude, claudeDs]);
+      expect(configSet).not.toHaveBeenCalled();
+    });
+
+    it("keeps a stored rule that does nothing on this box, and still does not list it", async () => {
+      const lib = await import("@/lib/coding-agent");
+      const elsewhere = "Read(//opt/another-box/.claude/projects/app/**)";
+      stored = [elsewhere, ordinary, claude];
+      expect(await lib.removeAllowRule(ordinary)).toEqual([claude]);
+      expect(stored).toEqual([elsewhere, claude]);
+    });
+
+    it("adding a rule keeps a stored rule that does nothing on this box", async () => {
+      const lib = await import("@/lib/coding-agent");
+      const elsewhere = "Read(//opt/another-box/.claude/projects/app/**)";
+      stored = [elsewhere, claude];
+      expect(await lib.addAllowRule(ordinary)).toEqual([claude, ordinary]);
+      expect(stored).toEqual([elsewhere, claude, ordinary]);
+    });
+
+    it("adding a rule keeps one the list shows but this box denies today", async () => {
+      const lib = await import("@/lib/coding-agent");
+      const context = lib.allowRuleContext();
+      const denied = context.denyRules
+        .filter((rule) => rule.startsWith("Read(//"))
+        .find((rule) => normalizeAllowRules([rule], lib.allowRuleHomeContext()).length && !normalizeAllowRules([rule], context).length);
+      expect(denied).toBeDefined();
+      stored = [denied!, claude];
+      expect(await lib.addAllowRule(ordinary)).toEqual([denied, claude, ordinary]);
+      expect(stored).toEqual([denied, claude, ordinary]);
+      expect(await lib.getAllowRules(context)).toEqual([claude, ordinary]);
+    });
+
+    it("removes an entry stored with other spacing by the text the list shows", async () => {
+      const lib = await import("@/lib/coding-agent");
+      stored = [` ${claude.replace("(", "( ")} `, ordinary];
+      expect(await lib.getAllowRules()).toEqual([claude, ordinary]);
+      expect(await lib.removeAllowRule(claude)).toEqual([ordinary]);
+      expect(stored).toEqual([ordinary]);
+    });
+
+    it("puts the same rules on a run's command line as before", async () => {
+      // Not a changed behaviour: the pin that showing more never grants more.
+      const lib = await import("@/lib/coding-agent");
+      const forged = `Read(/${pathMod.join(home, ".ssh")}/**)`;
+      const args = lib.buildRunArgs({ allowRules: [ordinary, claude, claudeDs] });
+      stored = [forged, ordinary, claude, "Read(//opt/another-box/.claude/projects/app/**)", claudeDs];
+      const allowRules = await lib.getAllowRules(lib.allowRuleContext());
+      expect(allowRules).toEqual([ordinary, claude, claudeDs]);
+      expect(lib.buildRunArgs({ allowRules })).toEqual(args);
+    });
   });
 
   it("refuses to remove anything that is not text", async () => {
