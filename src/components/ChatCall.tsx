@@ -465,7 +465,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
           ...(places.get(index) ?? []).map((one) => ({
             at: one.startedAt + one.durationMs,
             shown: "silentMinutes" in one
-              ? <p key={one.startedAt} data-testid="call-silence-line" style={{ width: "100%", margin: 0, textAlign: "center", fontSize: 12.5, color: "var(--chat-ink-3)" }}>{tr("call.silencePaused", "Paused after {minutes} minutes of silence", { minutes: one.silentMinutes })}</p>
+              ? <p key={one.startedAt} data-testid="call-silence-line" style={{ marginBlock: 0, textAlign: "center", fontSize: 12.5, color: "var(--chat-ink-3)" }}>{tr("call.silencePaused", "Paused after {minutes} minutes of silence", { minutes: one.silentMinutes })}</p>
               : <CallEndedCard key={one.startedAt} call={one} name={one.name} loadTranscript={loadTranscript} />,
           })),
           // What was said before such a pause stands above its line.
