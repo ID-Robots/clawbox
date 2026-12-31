@@ -1,6 +1,6 @@
 # ClawBox 4.6.0
 
-Previous release: v4.5.1, 16 December 2026. 2050 commits.
+Previous release: v4.5.1, 16 December 2026. 2075 commits.
 
 4.6.0 gives ClawBox a new look, dark or light, and Settings in a new order
 with a search. You can call your assistant from the chat and talk, install a
@@ -187,6 +187,16 @@ card.
   change the box's OpenClaw settings, so give this only to people you trust with
   them.
 
+### Chat apps
+
+- On OpenClaw, once more than one contact can write to your assistant, each of
+  them gets a conversation of their own, and the assistant can no longer look
+  up your other chats for them. The assistant's memory is still shared, so
+  approve only people you trust.
+- On Hermes, once more than one contact is approved, the assistant no longer
+  searches past chats for anyone who writes from a chat app. The desktop chat
+  keeps the search.
+
 ### Updates
 
 - **Settings → Updates** can install Ubuntu's waiting updates on a ClawBox. NVIDIA,
@@ -198,6 +208,8 @@ card.
 - After an update that failed, password changes and other system steps work
   again without a successful update first.
 - An owner's own Discord allowlist is kept when the box restarts.
+- Installing ClawBox on a new PC works again: the installer no longer stops while
+  it builds the local AI.
 - A ChatGPT, Claude or Google sign-in is no longer undone by another part of the
   box restarting the assistant in the middle of it.
 - The first chat on a new box no longer hangs on its first message.
@@ -230,6 +242,9 @@ card.
 - On the Hermes edition, Hermes Agent is updated from v1.0.0 to v1.1.2. This is
   one-way too: a switch back to a release with an older Hermes Agent is refused
   the same way, and **Back up and switch anyway** is offered there as well.
+- On OpenClaw, if more than one contact can write to your assistant, your own
+  chats in Telegram and other chat apps no longer continue the desktop
+  conversation. A box with one contact stays as it was.
 - If you never touched the **Agent Browser** switch, the update turns it on. If
   you turned it off, it stays off. The update does not change which browser the
   box uses.
