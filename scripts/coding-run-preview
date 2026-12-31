@@ -55,6 +55,7 @@ ROOT = os.environ.get("CLAWBOX_ROOT") or "/home/clawbox/clawbox"
 DATA = os.path.join(ROOT, "data")
 RUNS = os.path.join(DATA, "coding-agent-runs.json")
 OLDER_RUNS = os.path.join(DATA, "coding-agent-history")  # one file per run past the newest thirty (coding-run-history.ts)
+OLDER = {}  # those files by name, opened once: the run when it is one of this transcript
 try:
     HEARTBEAT = max(0.2, float(os.environ.get("CLAWBOX_PREVIEW_HEARTBEAT", "20")))
 except ValueError:
@@ -1053,6 +1054,18 @@ def older_run(run_id):
         return None
 
 
+def older_here():
+    """The older runs that wrote in this transcript, newest first. Each file is opened once."""
+    try:
+        for name in set(os.listdir(OLDER_RUNS)) - set(OLDER):
+            with open(os.path.join(OLDER_RUNS, name), "rb") as fh:
+                OLDER[name] = older_run(name[:-5]) if SESSION.encode() in fh.read() else None
+    except OSError:
+        pass
+    here = [r for r in OLDER.values() if r and r.get("sessionId") == SESSION]
+    return sorted(here, key=lambda r: number(r.get("startedAt")) or 0, reverse=True)
+
+
 def find_runs():
     """The record for this transcript, its builder's for a checker, and those of
     the other runs the transcript holds, or none: by id when the app passed one,
@@ -1064,6 +1077,7 @@ def find_runs():
             runs = [r for r in json.load(fh) if isinstance(r, dict)]
     except Exception:
         return [], 0
+    runs += [r for r in older_here() if all(r["id"] != n.get("id") for n in runs)]
     found = [r for r in runs if (r.get("id") == RUN_ID if RUN_ID else r.get("sessionId") == SESSION)][:1]
     if RUN_ID and not found:
         return [], 0
@@ -1080,7 +1094,9 @@ def find_runs():
             run = run.get("resumedFrom") and record(run["resumedFrom"])
         return False
 
-    found += [b for b in runs if b not in found and (writes_here(b) or found and found[0].get("acceptanceOf") and b.get("id") == found[0]["acceptanceOf"])]
+    found += [b for b in runs if b not in found and writes_here(b)]
+    builder = found and found[0].get("acceptanceOf") and record(found[0]["acceptanceOf"])
+    found += [builder] * bool(builder and builder not in found)
     at, met = found[0] if found else {}, set()
     while at.get("resumedFrom") and at["resumedFrom"] not in met:
         met.add(at["resumedFrom"])

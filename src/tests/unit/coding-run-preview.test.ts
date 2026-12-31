@@ -928,6 +928,29 @@ describe("coding-run-preview, in Claude Code's form", () => {
       expect((await inTerminal(carried, own, 120, { until })).bytes).not.toContain("deploy words");
     }, 15_000);
 
+    it.each([["the run", false], ["the run", true], ["a later run in the same transcript", false], ["a later run in the same transcript", true], ["the checker's builder", false], ["the checker's builder", true]])("finds %s in the older files (its secret replaced since: %s)", async (whose, replaced) => {
+      await store.setSecret({ name: "CHECK_DEPLOY", value: OLD, inject: true });
+      const had = { status: "completed", startedAt: Date.now(), credentialsCopy: "c1", secretNames: ["CHECK_DEPLOY"], secretScopes: { CHECK_DEPLOY: "@box" } };
+      const none = { sessionId: "older", status: "completed", startedAt: Date.now() - 1000, credentialsCopy: "c0", secretNames: [] };
+      const runs = whose === "the run" ? [{ ...had, id: "run-first1", sessionId: "older" }]
+        : whose === "the checker's builder" ? [{ ...none, id: "run-first1", acceptanceOf: "run-builder1" }, { ...had, id: "run-builder1", sessionId: "its-own" }]
+        : [{ ...none, id: "run-first1" }, { ...had, id: "run-second2", sessionId: "older", resumedFrom: "run-first1" }];
+      const data = path.join(own, "data");
+      fs.writeFileSync(path.join(data, "coding-agent-runs.json"), JSON.stringify([{ id: "run-newer1", sessionId: "another", status: "completed" }]));
+      fs.mkdirSync(path.join(data, "coding-agent-history"));
+      for (const run of runs) fs.writeFileSync(path.join(data, "coding-agent-history", `${run.id}.json`), JSON.stringify(run));
+      await new Promise((r) => setTimeout(r, 5));
+      if (replaced) await store.setSecret({ name: "CHECK_DEPLOY", value: NEW });
+      const older = path.join(root, "projects", "older.jsonl");
+      fs.writeFileSync(older, JSON.stringify({ type: "assistant", message: { id: "m1", content: [{ type: "text", text: `say ${OLD}` }] } }) + "\n");
+      for (const id of ["run-first1", ""]) {
+        const { out } = await watch([older, id], { CLAWBOX_ROOT: own }, CEILING_MS, { until: (o) => o.includes("Run completed") });
+        expect(out).toContain("Run completed");
+        expect(out).toContain(replaced ? "1 line, not shown" : "● say <secret:CHECK_DEPLOY>");
+        expect(out).not.toContain("deploy words");
+      }
+    }, 15_000);
+
     it.each([true, false])("knows what a resumed run got before its record has the session (by id: %s)", async (byId) => {
       await began({ value: OLD, own: "stored" }, { status: "completed" });
       const runs = path.join(own, "data", "coding-agent-runs.json");
