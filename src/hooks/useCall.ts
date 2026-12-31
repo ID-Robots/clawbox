@@ -515,6 +515,8 @@ export function useCall(options: UseCallOptions): CallControls {
 
     host.spokenHere?.(call.sessionKey);
     let speaking = false;
+    /** The owner's, in pieces, that is no word so far. */
+    let wordless = "";
     const on = (event: CallEvent) => {
       if (!mine()) return;
       switch (event.t) {
@@ -530,7 +532,10 @@ export function useCall(options: UseCallOptions): CallControls {
           setSayHello(false);
           if (event.role === "user") {
             words.owner(event.startMs);
-            if (hasWords(event.text)) call.silence?.heard();
+            wordless = event.final ? event.text : wordless + event.text;
+            const word = hasWords(wordless, event.final);
+            if (word) call.silence?.heard();
+            if (word || event.final) wordless = "";
             if (event.final || !speaking) host.spokenHere?.(call.sessionKey);
             speaking = !event.final;
           } else if (event.final) words.finish(event.text, event.at);

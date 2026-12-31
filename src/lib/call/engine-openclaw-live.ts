@@ -248,7 +248,8 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     if (typeof runId !== "string" || !runId.startsWith(CALL_RUN)) return;
     const settle = (said: string) => { if (running.delete(runId) && (deaf || pausedAt !== null)) call?.onLateAnswer?.(isSentinel(said) ? "" : said, runId); };
     if (name === "chat") {
-      atWork.delete(runId);
+      // Any other is a part of the answer: the owner still waits for the rest.
+      if (state === "final" || state === "error" || state === "aborted") atWork.delete(runId);
       if (state === "final") settle(payload.message ? readLiveReply(payload.message).text : "");
       else if (state === "error") settle(REQUEST_FAILED);
       else if (state === "aborted") settle("");

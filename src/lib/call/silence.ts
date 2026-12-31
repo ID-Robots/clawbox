@@ -27,7 +27,13 @@ const LOOK_MS = 1_000;
 
 /** How a transcription writes down what was no speech: "[Music]", "(wind blowing)", "*coughs*". */
 const SOUNDS = /\[[^\]]*\]|\([^)]*\)|（[^）]*）|【[^】]*】|\*[^*]*\*/g;
-export const hasWords = (text: string): boolean => WORD.test(text.replace(SOUNDS, ""));
+/** One that has only begun: "[Mus". */
+const SOUND_BEGUN = /[[(（【*][\s\S]*$/;
+/** `whole`: false while more of the text may come. */
+export const hasWords = (text: string, whole = true): boolean => {
+  const said = text.replace(SOUNDS, "");
+  return WORD.test(whole ? said : said.replace(SOUND_BEGUN, ""));
+};
 
 export interface SilenceWatch {
   /** The assistant begins to speak, or has stopped. */

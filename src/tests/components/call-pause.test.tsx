@@ -145,6 +145,8 @@ function call(id: CallEngineId, overrides: Partial<UseCallOptions> = {}) {
     elsewhere: () => run({ phase: "start" }, "lifecycle", "schedule-1"),
     /** A run of the call's that is over, and nobody says with what. */
     endsWordless: () => run({ phase: "end" }),
+    /** The first words of its answer are there, and it works on. */
+    answersPartly: () => act(() => socket.frame("chat", { sessionKey: KEY, runId: `talk-realtime-consult-${runs}`, state: "delta", message: { role: "assistant", content: [{ type: "text", text: "They" }] } })),
     delegates: () => act(() => peers.at(-1)!.event({ type: "delegation.created" })),
     /** The box's own voice is slow: to make a clip, to begin with it, or to come to its end. */
     slowVoice: (what: "making" | "starting" | "saying" | null) => {
@@ -984,6 +986,22 @@ describe.each(ENGINES)("a silent %s call", (id) => {
     isOver(rig);
   });
 
+  it.runIf(id === "openclaw-live")("waits for the whole answer, not for its first words", async () => {
+    const rig = await placed();
+    await rig.say("When do they open?");
+    await rig.handOver();
+    rig.pause();
+    await pass(1_000);
+    await rig.goOn();
+    await pass(5_000);
+    rig.answersPartly();
+    await pass(7 * MINUTE);
+    expect(rig.phase()).toBe("listening");
+    await rig.answer("They open at ten.");
+    await pass(5 * MINUTE + 5_000);
+    isOver(rig);
+  });
+
   it.runIf(id === "openclaw-live")("does not wait for work nobody asked for in the call", async () => {
     const rig = await placed();
     rig.elsewhere();
@@ -1043,6 +1061,16 @@ describe.each(ENGINES)("a silent %s call", (id) => {
     expect(rig.now().pausesSoon).toBe(true);
     await pass(20_000);
     isOver(rig);
+  });
+
+  it.runIf(id === "clawbox-ai-live")("is not broken by a noise whose name comes in pieces, but by a word behind it", async () => {
+    const rig = await placed();
+    await pass(4.7 * MINUTE);
+    expect(rig.now().pausesSoon).toBe(true);
+    await rig.hesitate("[Mus", 300, "ic]", false);
+    expect(rig.now().pausesSoon).toBe(true);
+    await rig.hesitate("(wind ", 300, "blowing) Hello", false);
+    expect(rig.now().pausesSoon).toBe(false);
   });
 
   it.runIf(id === "clawbox-ai-live")("is not broken by a noise the voice hands over", async () => {
