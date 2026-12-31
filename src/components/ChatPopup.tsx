@@ -5470,16 +5470,20 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
   }, [pinned])
   useEffect(() => {
     const handed = handedRequestRef.current
-    if (!handed || !isOpen || status !== 'connected' || !mainSessionKey) return
-    if (handed.chatKey === mainSessionKey || tabKeys.includes(handed.chatKey)) {
+    if (!handed || !isOpen) return
+    const here = handed.chatKey === mainSessionKey || tabKeys.includes(handed.chatKey)
+    const connected = status === 'connected' && Boolean(mainSessionKey)
+    if (here && !connected) return
+    if (here) {
       handedRequestRef.current = null
       openRequest(handed)
       return
     }
     // Opened on another device: it is there once this chat has the box's list.
-    // One closed meanwhile never is, and a person who carries on is not moved.
+    // One closed meanwhile never is, and a person who carries on, before the
+    // chat has connected too, is not moved.
     const drop = () => { handedRequestRef.current = null }
-    const timer = window.setTimeout(drop, TAB_SYNC_TIMEOUT_MS)
+    const timer = connected ? window.setTimeout(drop, TAB_SYNC_TIMEOUT_MS) : undefined
     window.addEventListener('pointerdown', drop, true)
     window.addEventListener('keydown', drop, true)
     return () => {

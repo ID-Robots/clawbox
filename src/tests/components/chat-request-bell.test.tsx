@@ -60,6 +60,8 @@ let slowAnswers: Array<() => void> = [];
 let refusedChat = "";
 let heldChat = "";
 let heldReads: Array<(pending: unknown[]) => void> = [];
+/** The gateway is there and does not greet yet. */
+let greet: ((go: () => void) => void) = (go) => { setTimeout(go, 0); };
 
 class FakeGatewayWs {
   static readonly OPEN = 1;
@@ -69,7 +71,7 @@ class FakeGatewayWs {
   onerror: (() => void) | null = null;
   constructor(public url: string) {
     sockets.push(this);
-    setTimeout(() => this.emit({ type: "event", event: "connect.challenge", payload: { nonce: "n" } }), 0);
+    greet(() => this.emit({ type: "event", event: "connect.challenge", payload: { nonce: "n" } }));
   }
   send(raw: string) {
     const { id, method, params = {} } = JSON.parse(raw) as { id: string; method: string; params?: Record<string, unknown> };
@@ -148,6 +150,7 @@ beforeEach(() => {
   refusedChat = "";
   heldChat = "";
   heldReads = [];
+  greet = (go) => { setTimeout(go, 0); };
   mainKey = MAIN;
   boxTabs = TABS;
   chimes = 0;
@@ -579,6 +582,39 @@ describe("the bell and the chat that comes on screen", () => {
       render(<I18nProvider>{SURFACES.popup()}</I18nProvider>);
       await screen.findByText(`Transcript of ${fresh}`);
       await waitFor(() => expect(document.activeElement?.getAttribute("data-question-id")).toBe(record.id), { timeout: 5000 });
+    });
+
+    it.each([["a key", () => fireEvent.keyDown(document.body, { key: "a" })], ["a press", () => fireEvent.pointerDown(document.body)]])("stays in the main chat after %s while it was still connecting", async (_what, act_) => {
+      const record = question(fresh);
+      listed = [record];
+      handOver(record);
+      boxTabs = [...TABS, { key: fresh, label: "From the phone", createdAt: 2 }];
+      const waiting: Array<() => void> = [];
+      greet = (go) => { waiting.push(go); };
+      render(<I18nProvider>{SURFACES.popup()}</I18nProvider>);
+      await waitFor(() => expect(waiting).toHaveLength(1));
+      await settle(30);
+      act_();
+      act(() => waiting[0]());
+      await screen.findByText(`Transcript of ${MAIN}`);
+      // The box's list is there by now, with that chat on it.
+      await screen.findByText("From the phone");
+      await settle(300);
+      expect(sent.filter((frame) => frame.method === "chat.history" && frame.params.sessionKey === fresh)).toHaveLength(0);
+    });
+
+    it("opens a chat this browser has, whatever was pressed while it was connecting", async () => {
+      const record = question(TAB);
+      listed = [record];
+      window.sessionStorage.setItem("clawbox-chat-open-request", JSON.stringify({ id: record.id, kind: "question", chatKey: TAB }));
+      const waiting: Array<() => void> = [];
+      greet = (go) => { waiting.push(go); };
+      render(<I18nProvider>{SURFACES.popup()}</I18nProvider>);
+      await waitFor(() => expect(waiting).toHaveLength(1));
+      await settle(30);
+      fireEvent.keyDown(document.body, { key: "a" });
+      act(() => waiting[0]());
+      await screen.findByText(`Transcript of ${TAB}`);
     });
 
     it("stays in the main chat when that one was closed meanwhile", async () => {
