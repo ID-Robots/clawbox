@@ -67,7 +67,7 @@ export default function LiveWallpapers({ chosen, onPick }: { chosen: string; onP
       <p className="k-row-help">{t("settings.liveWallpaperHint")}</p>
       <div className="set-pictures">
         {tile("", t("settings.liveWallpaperOff"), <span className="set-live-off"><Icon name="motion_photos_off" /></span>)}
-        {LIVE_WALLPAPERS.map((id) => tile(`live:${id}`, t(`set.live.${id}`), still(`/live-wallpapers/${id}.webp`)))}
+        {LIVE_WALLPAPERS.map((id) => tile(`live:${id}`, t(`set.live.${id.replace(/-(.)/, (_, letter: string) => letter.toUpperCase())}`), still(`/live-wallpapers/${id}.webp`)))}
         {own?.map((one) => tile(`own:${one.id}`, one.name, still(`${ROUTE}?id=${one.id}&picture=1`), one))}
         {own && (
           <div>

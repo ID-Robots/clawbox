@@ -1,4 +1,7 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Rain on glass</title><style>html,body{margin:0;height:100%;background:#0a1220;overflow:hidden}canvas{width:100%;height:100%;display:block}</style></head><body><canvas id="c"></canvas><script>
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+// Run again from the start when the browser lost its graphics (after sleep, say): every picture kept in a canvas is gone then.
+function run() {
 const c = document.getElementById("c"), x = c.getContext("2d", { alpha: false }), T = 40;
 let W, H, seed = 7;
 // The same picture every time it is drawn.
@@ -74,10 +77,12 @@ function frame(t) {
   x.globalAlpha = 1;
 }
 // At most 30 frames a second and 1920 by 1080 pixels; one still frame where motion is not wanted.
-const still = matchMedia("(prefers-reduced-motion: reduce)");
 let due = 0, at = T, asked = 0;
 function tick(now) { asked = requestAnimationFrame(tick); if (now < due - 4) return; due = Math.max(due + 1000 / 30, now); frame(at = now / 1000 + T); }
 function start() { cancelAnimationFrame(asked); frame(at); if (!still.matches) asked = requestAnimationFrame(tick); }
-function size() { const d = Math.min(devicePixelRatio || 1, 2), k = d * Math.min(1, Math.sqrt(2073600 / Math.max(1, innerWidth * innerHeight * d * d))); W = c.width = Math.max(1, Math.round(innerWidth * k)); H = c.height = Math.max(1, Math.round(innerHeight * k)); seed = 7; make(); start(); }
-addEventListener("resize", size); still.addEventListener("change", start); size();
+// A frame can start before it has a size, and is not told when it gets one.
+function size() { if (!innerWidth || !innerHeight) { asked = requestAnimationFrame(size); return; } const d = Math.min(devicePixelRatio || 1, 2), k = d * Math.min(1, Math.sqrt(2073600 / Math.max(1, innerWidth * innerHeight * d * d))); W = c.width = Math.max(1, Math.round(innerWidth * k)); H = c.height = Math.max(1, Math.round(innerHeight * k)); seed = 7; make(); start(); }
+onresize = size; still.onchange = start; c.oncontextrestored = () => { cancelAnimationFrame(asked); run(); }; size();
+}
+run();
 </script></body></html>

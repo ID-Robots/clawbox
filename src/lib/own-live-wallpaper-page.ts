@@ -15,13 +15,13 @@
  * `{ clawboxWallpaper: { failed: true } }`: "Use" waits for that picture.
  */
 
-/** Joined behind the drawing, whose `draw` and `setup` it calls. */
+/** Joined behind the drawing, whose `draw` and `setup` it calls: `setup` again when the browser lost its graphics, and the layers with them. */
 const WORKER = String.raw`
 ;(() => {
   const paint = draw, begin = typeof setup === "function" ? setup : null;
   let canvas, ctx, w = 0, h = 0;
   self.onmessage = ({ data }) => {
-    if (data.canvas) { canvas = data.canvas; ctx = canvas.getContext("2d"); }
+    if (data.canvas) { canvas = data.canvas; ctx = canvas.getContext("2d"); canvas.oncontextrestored = () => { w = 0; }; }
     const from = performance.now();
     if (data.w !== w || data.h !== h) { w = canvas.width = data.w; h = canvas.height = data.h; if (begin) begin(w, h); }
     if (ctx.reset) ctx.reset(); else canvas.width = w;
