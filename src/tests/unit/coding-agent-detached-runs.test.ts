@@ -20,6 +20,7 @@ import net from "net";
 import os from "os";
 import path from "path";
 import { saveEnv } from "@/tests/helpers/env";
+import { installExpandingSystemdRun } from "@/tests/helpers/expanding-systemd-run";
 import { readFirstTurn } from "@/tests/helpers/fake-harness";
 
 // Starts real processes (bash, setpriv, git): vitest's 5 s test default is not
@@ -186,10 +187,11 @@ function shimCalls(file: string): string[] {
 
 /**
  * The systemd-run calls that SPAWNED something, with the readiness probe's own
- * throwaway scope left out — it names `clawbox-run-probe-…` and runs /bin/true.
+ * throwaway scope left out — it names `clawbox-run-probe-…` and runs /bin/true —
+ * and the question which version it is.
  */
 function spawnCalls(): string[] {
-  return shimCalls(systemdRunLog()).filter((line) => !line.includes("clawbox-run-probe-"));
+  return shimCalls(systemdRunLog()).filter((line) => !line.includes("clawbox-run-probe-") && line !== "--version");
 }
 
 const RESULT = JSON.stringify({
@@ -451,6 +453,18 @@ describe("spawning", () => {
     // And the plumbing is cleared up: a log kept past the settle is disk
     // nobody asked to spend.
     expect(fs.existsSync(streamLog(started.id))).toBe(false);
+  });
+
+  it("hands the run its instructions as they were written, where systemd-run would replace $NAME in them", async () => {
+    installExpandingSystemdRun(shimDir, "echo 'systemd 258 (258.1-2)'");
+    installSystemctl("active");
+    writeConfig({ clawai_token: "claw_test_token", coding_agent_enabled: true });
+    const argv = path.join(base, "harness-argv");
+    installWrapper(`printf '%s\\n' "$@" > ${JSON.stringify(argv)}\necho '${RESULT}'\nexit 0`);
+    const text = "Put the file in $HOME/out and name it after ${USER}.";
+    const started = await lib.startRun({ task: "Build it", directory: path.join(home, "Projects", "site"), source: "owner", extraBrief: text });
+    expect((await lib.waitForRun(started.id, 25_000))?.status).toBe("completed");
+    expect(fs.readFileSync(argv, "utf-8")).toContain(text);
   });
 
   it("writes a read-only team run's stream — the planner's — to its log exactly as any run's, and clears it the same way", async () => {

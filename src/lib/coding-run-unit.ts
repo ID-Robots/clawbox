@@ -72,6 +72,10 @@ const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 /** How long a systemd question is given before it counts as unanswered. */
 const SYSTEMD_TIMEOUT_MS = 5_000;
+/** The same for `systemd-run --version`, which a start waits for once. */
+const VERSION_TIMEOUT_MS = 2_000;
+/** The first systemd whose `systemd-run` knows `--expand-environment`. */
+const EXPAND_ENVIRONMENT_SINCE = 254;
 /** How long a probe answer is reused. It costs two `stat`s, so this is only to
  *  keep a tight polling loop off the filesystem. */
 const PROBE_TTL_MS = 30_000;
@@ -110,16 +114,25 @@ export function isRunScopeUnit(value: unknown): value is string {
 }
 
 /**
+ * Hands the command to the program as it was written. Without it systemd-run
+ * replaces `$NAME` and `${NAME}` in a scope's command from systemd 258 on, so a
+ * run's instructions and an app's start command arrived changed.
+ */
+export const KEEP_TEXT_OPTION = "--expand-environment=no";
+
+/**
  * `systemd-run`'s own prefix, in front of whatever the caller was going to
  * spawn. Pure and exported for the contract test: the capability drop
  * (`buildSpawnArgv`) has to stay intact on the far side of the `--`, because
  * that prefix is a security boundary and this one is only a cgroup.
+ * `keepsText` is `systemdRunKeepsText()`'s answer for this systemd-run.
  */
 export function buildScopeArgv(
   systemdRunPath: string,
   unit: string,
   bin: string,
   argv: readonly string[],
+  keepsText = false,
 ): { bin: string; argv: string[] } {
   return {
     bin: systemdRunPath,
@@ -144,6 +157,7 @@ export function buildScopeArgv(
       // the priority on its own process before exec'ing the harness, so every
       // child the run forks inherits it.
       `--nice=${RUN_NICE}`,
+      ...(keepsText ? [KEEP_TEXT_OPTION] : []),
       "--",
       bin,
       ...argv,
@@ -269,6 +283,34 @@ export async function probeSystemdRun(): Promise<SystemdRunProbe> {
   }
 }
 
+let keepsTextAnswer: Promise<boolean | null> | null = null;
+
+/**
+ * Does this systemd-run know `KEEP_TEXT_OPTION`? An older one refuses an option
+ * it does not know, so anything but a readable, new enough version is a no.
+ *
+ * Asked where something is about to START in a scope, never by
+ * `probeSystemdRun`: this is a spawn, and readiness may not wait for one. The
+ * answer holds for the life of the server process; a question that failed or ran
+ * out of time is not an answer, and the next start asks again.
+ */
+export async function systemdRunKeepsText(systemdRunPath: string): Promise<boolean> {
+  keepsTextAnswer ??= askKeepsText(systemdRunPath);
+  const answer = await keepsTextAnswer;
+  if (answer === null) keepsTextAnswer = null;
+  return answer === true;
+}
+
+function askKeepsText(systemdRunPath: string): Promise<boolean | null> {
+  const asked = execFileAsync(systemdRunPath, ["--version"], { timeout: VERSION_TIMEOUT_MS, killSignal: "SIGKILL" })
+    .then(({ stdout }) => Number(/^systemd (\d+)/.exec(stdout)?.[1] ?? 0) >= EXPAND_ENVIRONMENT_SINCE)
+    .catch(() => null);
+  // A limit of our own beside execFile's, which only ends the wait once the
+  // killed process has closed.
+  const late = new Promise<null>((resolve) => { setTimeout(() => resolve(null), VERSION_TIMEOUT_MS).unref(); });
+  return Promise.race([asked, late]);
+}
+
 /** Does this read like systemd turning a transient unit away, rather than the harness failing? */
 export const SCOPE_REFUSED = /Failed to (connect to bus|start transient|create bus)|transient scope unit|Interactive authentication required|Unit .* already exists/i;
 
@@ -304,6 +346,7 @@ export function _resetSystemdRunProbeForTests(): void {
   probeCache = null;
   probeInFlight = null;
   refusal = null;
+  keepsTextAnswer = null;
 }
 
 /**
@@ -514,7 +557,7 @@ export async function finishStepLauncher(token: string | null): Promise<{ prefix
   const unit = token && low.length ? runScopeUnit(token) : null;
   const probe = unit ? await probeSystemdRun() : null;
   if (!unit || !probe?.available || !probe.path) return { prefix: low, unit: null };
-  const { bin, argv } = buildScopeArgv(probe.path, unit, low[0], low.slice(1));
+  const { bin, argv } = buildScopeArgv(probe.path, unit, low[0], low.slice(1), await systemdRunKeepsText(probe.path));
   return { prefix: [bin, ...argv], unit };
 }
 
