@@ -1843,13 +1843,36 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
     expect([lib.getRun(id)?.status, turns("builder")]).toEqual(["paused", 2]);
   });
 
+  it.each([
+    ["masks all three values, the first from the older copy that could not be removed", { write: "EIO", remove: "EIO" }],
+    ["does not read on, the first value being in no copy", { write: "ENOSPC" }],
+  ])("a run at its second turn when the server restarts, its copy not written, an MCP server's value replaced in the pause and since: %s", async (_what, disk) => {
+    const { id, held } = await holding("an MCP server's value");
+    await pauseNow(id);
+    await held.replace(BETWEEN);
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-builder")]));
+    hold("builder", 2);
+    await lib.resumeRun(id).finally(copyFails(disk));
+    await leftOnDisk(id, (r) => r.status === "running" && turns("builder") === 2);
+    await held.replace();
+    const left = await leftNow(id);
+    fs.writeFileSync(path.join(base, "release-builder-2"), "");
+    await restart(left, id);
+    await printsThenEnds(id, [init("sess-builder"), said(`the environment held ${OLD}, ${BETWEEN}, ${NEW}`), result(`Done with ${OLD}, ${BETWEEN}, ${NEW}.`)]);
+    const done = await settled(id);
+    const text = await kept(id);
+    for (const value of [OLD, BETWEEN, NEW]) expect(text).not.toContain(value);
+    if ("remove" in disk) expect(done.summary).toBe(`Done with ${held.masked}, ${held.masked}, ${held.masked}.`);
+    else expect(done.outputUnread).toBe(true);
+  });
+
   const copies = () => Object.keys(streamFiles()).filter((n) => n.endsWith(".credentials"));
   const failed = stream([init("sess-checker"), result(verdict("it fails").replace('"result":"pass"', '"result":"fail"'))]);
   /** A run that held `what` and gave up: its acceptance check failed again after its one fix round, or it never left its deliverable. */
-  async function gaveUp(what: string, over: "a failed check" | "a missed deliverable" = "a failed check"): Promise<{ id: string; held: Held }> {
+  async function gaveUp(what: string, over: "a failed check" | "a missed deliverable" = "a failed check", diskAgain = () => {}): Promise<{ id: string; held: Held }> {
     for (const n of [1, 2]) fs.writeFileSync(path.join(base, `checker-${n}.jsonl`), failed);
     fs.writeFileSync(path.join(base, "checker.jsonl"), stream([init("sess-checker"), result(verdict("ran it"))]));
-    const run = await holding(what, over === "a failed check" ? { acceptance: GIVEN } : { deliverable: { kind: "paths", paths: ["app.js"] } });
+    const run = await holding(what, over === "a failed check" ? { acceptance: GIVEN } : { deliverable: { kind: "paths", paths: ["app.js"] } }).finally(diskAgain);
     fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([result("Done.")]));
     letGo();
     // Between a look that failed and its fix round the record reads completed: wait for the end.
@@ -1891,6 +1914,38 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
       // It ended for good: nothing of it is kept.
       await vi.waitFor(() => expect(copies()).toEqual([]), { timeout: 10_000, interval: 20 });
     });
+  });
+
+  it.each(["an account's key", "an MCP server's value"])("a run that gave up whose copy could not be written, %s replaced since, is not resumed after a restart", async (what) => {
+    const { id, held } = await gaveUp(what, "a missed deliverable", copyFails({ write: "ENOSPC" }));
+    await held.replace();
+    const before = turns("builder");
+    await restartGaveUp(id);
+    fs.writeFileSync(path.join(base, `builder-${before + 1}.jsonl`), stream(quotes));
+    const refused = await lib.resumeRun(id).then(() => null, (err: unknown) => err);
+    if (refused === null) await settled(id);
+    expect(await kept(id)).not.toContain(OLD);
+    expect(String(refused)).toMatch(/Not resumed: .*It stays given up/);
+    expect(lib.getRun(id)).toMatchObject({ status: "gave_up", resumable: true });
+    expect(turns("builder")).toBe(before);
+  });
+
+  it.each(["an account's key", "an MCP server's value"])("a run that gave up whose copy could not be written, %s replaced since, is resumed by the same server, masked", async (what) => {
+    const { id, held } = await gaveUp(what, "a missed deliverable", copyFails({ write: "ENOSPC" }));
+    await held.replace();
+    fs.writeFileSync(path.join(lib.getRun(id)!.directory, "app.js"), "1\n");
+    await resumedQuoting(id);
+    await expectMasked(id, held.masked);
+  });
+
+  it("still resumes a run that gave up whose copy could not be written when its account's key is the same: what it prints is masked", async () => {
+    const { id, held } = await gaveUp("an account's key", "a missed deliverable", copyFails({ write: "ENOSPC" }));
+    await restartGaveUp(id);
+    fs.writeFileSync(path.join(lib.getRun(id)!.directory, "app.js"), "1\n");
+    fs.writeFileSync(path.join(base, `builder-${turns("builder") + 1}.jsonl`), stream([init("sess-builder"), result(`Done with ${OLD}.`)]));
+    await lib.resumeRun(id);
+    expect(await settled(id)).toMatchObject({ status: "completed", summary: `Done with ${held.masked}.` });
+    expect(await kept(id)).not.toContain(OLD);
   });
 
   it("masks a machine's token, the old and the new one, in a run on record as given up that is resumed after a restart", async () => {

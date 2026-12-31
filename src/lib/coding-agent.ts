@@ -2333,7 +2333,7 @@ export interface CodingRun {
   /**
    * The sealed copy of its credentials that is this run's now (keepRunCredentials);
    * null when the last one could not be written. A copy on disk under any other
-   * id is an older one that could not be removed, and is not opened.
+   * id is an older one that could not be removed: not all the run was handed.
    */
   credentialsCopy?: string | null;
   /**
@@ -6020,7 +6020,8 @@ function normalizeRun(raw: CodingRun): CodingRun {
         .slice(0, MAX_SECRETS));
     })(),
     ...(Number.isFinite((raw as { secretsResolvedAt?: unknown }).secretsResolvedAt) ? { secretsResolvedAt: (raw as { secretsResolvedAt: number }).secretsResolvedAt } : {}),
-    ...(typeof (raw as { credentialsCopy?: unknown }).credentialsCopy === "string" ? { credentialsCopy: (raw as { credentialsCopy: string }).credentialsCopy } : {}),
+    // Null is kept: a copy that failed is not a run of an earlier version, which has none.
+    ...((raw as { credentialsCopy?: unknown }).credentialsCopy === null || typeof (raw as { credentialsCopy?: unknown }).credentialsCopy === "string" ? { credentialsCopy: (raw as { credentialsCopy: string | null }).credentialsCopy } : {}),
     ...((raw as { outputUnread?: unknown }).outputUnread === true ? { outputUnread: true } : {}),
     effort: isEffort(raw.effort) ? raw.effort : DEFAULT_EFFORT,
     // A record written before this field existed, or one left by a restart,
@@ -7505,15 +7506,17 @@ async function restoreSecretsAfterRestart(run: CodingRun, mcpFile: RunSecret[] |
  */
 async function credentialsAfterRestart(run: CodingRun, mcpFile: RunSecret[] | null | undefined): Promise<{ values: RunSecret[]; missing: string[] }> {
   const sealed = await readRunCredentials(run);
-  const values: RunSecret[] = [...(sealed ?? []), ...(mcpFile ?? [])];
+  const values: RunSecret[] = [...sealed.values, ...(mcpFile ?? [])];
   const missing: string[] = [];
   const unsure = (what: string) => {
-    if (!sealed) missing.push(`(${what})`);
+    if (!sealed.current) missing.push(`(${what})`);
   };
   // Its first line: a resume moves the other two on, and what it held before that one is still in its session.
   const since = Math.min(run.progressAt[0] ?? run.startedAt, run.secretsResolvedAt ?? run.startedAt);
-  const harnessServers = run.progress.some((l) => l.startsWith(RUNNER_STEP.mcpServers([])) && l !== RUNNER_STEP.mcpServers([mcpEntryLabel(CLAWBOX_READ_ONLY_ENTRY)]));
-  if (mcpFile === null || (mcpFile === undefined && harnessServers)) unsure("its MCP servers");
+  const harnessServers = (lines: readonly string[]) => lines.some((l) => l.startsWith(RUNNER_STEP.mcpServers([])) && l !== RUNNER_STEP.mcpServers([mcpEntryLabel(CLAWBOX_READ_ONLY_ENTRY)]));
+  // The config file is this turn's, an out of date copy the turns' before it was sealed: one in between, or of no known time, may have had another value.
+  const uncovered = run.progress.filter((_, i) => !(run.progressAt[i] <= sealed.at) && !(run.progressAt[i] >= (run.secretsResolvedAt ?? Infinity)));
+  if (mcpFile === null || harnessServers(mcpFile === undefined ? run.progress : uncovered)) unsure("its MCP servers");
   try {
     if (run.provider === "anthropic" && run.anthropicAccount) {
       const now = await readHeldCredential(run.anthropicAccount, since);
@@ -9722,13 +9725,14 @@ async function prepareRunSecrets(run: CodingRun): Promise<ResolvedRunSecrets> {
   // what this resolve claimed goes back, as for a resume the lock refuses.
   // The credentials beside them the same: a run paused by an earlier server, of
   // which this one holds none (keepRunCredentials), has them back or is refused.
-  const credentials = run.status === "paused" && !runCredentialScrub.has(run.id)
+  // One that gave up too, when its record says that its copy could not be written.
+  const credentials = (run.status === "paused" || (run.status === "gave_up" && run.credentialsCopy === null)) && !runCredentialScrub.has(run.id)
     ? await credentialsAfterRestart(run, undefined)
-    : { values: (await readRunCredentials(run)) ?? [], missing: [] };
+    : { values: (await readRunCredentials(run)).values, missing: [] };
   const lost = credentials.missing.length > 0 ? credentials.missing : await keepSecretsAfterRestart(run, resolved);
   if (lost.length > 0) {
     trackSettleWork(releaseRunSecretNames(run.id, resolved.claimed));
-    throw new CodingAgentError("invalid", `Not resumed: the box no longer keeps what hides the secret values this run or its builder held (${lost.join(", ")}), as after a web server restart, and they cannot be read back for certain (a one-run secret, or one changed or removed since), so what it prints could reach its record in plain text.${run.status === "paused" ? ` It stays paused; Stop ends ${typeof run.acceptanceOf === "string" ? "the check" : "the run"}.` : ""}`);
+    throw new CodingAgentError("invalid", `Not resumed: the box no longer keeps what hides the secret values this run or its builder held (${lost.join(", ")}), as after a web server restart, and they cannot be read back for certain (a one-run secret, or one changed or removed since), so what it prints could reach its record in plain text.${run.status === "paused" ? ` It stays paused; Stop ends ${typeof run.acceptanceOf === "string" ? "the check" : "the run"}.` : run.status === "gave_up" ? " It stays given up." : ""}`);
   }
   runSecretEnv.set(run.id, resolved.env);
   runSecretScopes.set(run.id, resolved.scopes);
@@ -10018,7 +10022,7 @@ async function keepRunCredentials(run: CodingRun, more: readonly RunSecret[]): P
   run.credentialsCopy = null;
   const copy = randomBytes(8).toString("hex");
   try {
-    const sealed = await sealText(`${runId}:${copy}`, JSON.stringify([...byValue.values()]));
+    const sealed = await sealText(runId, JSON.stringify({ copy, at: Date.now(), values: [...byValue.values()] }));
     fs.mkdirSync(STREAM_DIR, { recursive: true, mode: 0o700 });
     fs.writeFileSync(runCredentialsPath(runId), sealed, { mode: 0o600 });
     run.credentialsCopy = copy;
@@ -10031,15 +10035,18 @@ async function keepRunCredentials(run: CodingRun, more: readonly RunSecret[]): P
   persist();
 }
 
-/** What keepRunCredentials sealed for a run, or null when there is no copy of its record's that this box can open. */
-async function readRunCredentials(run: CodingRun): Promise<RunSecret[] | null> {
-  if (!run.credentialsCopy) return null;
+/**
+ * What keepRunCredentials sealed for a run. `current`: the copy its record
+ * names, so it is all the run was handed. An older one that could not be
+ * removed still has values to mask, and says nothing of the later ones.
+ */
+async function readRunCredentials(run: CodingRun): Promise<{ values: RunSecret[]; at: number; current: boolean }> {
   try {
-    const text = await openText(`${run.id}:${run.credentialsCopy}`, fs.readFileSync(runCredentialsPath(run.id), "utf-8"));
-    return text === null ? null : JSON.parse(text) as RunSecret[];
-  } catch {
-    return null;
-  }
+    const text = await openText(run.id, fs.readFileSync(runCredentialsPath(run.id), "utf-8"));
+    const sealed = JSON.parse(text ?? "null") as { copy: string; at: number; values: RunSecret[] } | null;
+    if (Array.isArray(sealed?.values)) return { values: sealed.values, at: sealed.at, current: sealed.copy === run.credentialsCopy };
+  } catch { /* no copy, or none this box can open */ }
+  return { values: [], at: 0, current: false };
 }
 
 /** The run is over: its credentials go, from memory and from disk. */
