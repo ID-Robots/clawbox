@@ -6809,7 +6809,7 @@ interface RunStore {
   /** A builder's values kept for its checker's redaction table — see acceptanceScrub. Optional: a store from an older module. */
   acceptanceScrub?: Map<string, readonly RunSecret[]>;
   /** Every credential a run was handed since it started — see runCredentialScrub. Optional: a store from an older module. */
-  runCredentialScrub?: Map<string, readonly RunSecret[]>;
+  runCredentialScrub?: Map<string, readonly KeptSecret[]>;
   /** Runs whose record says settled while their commit is still being made — see waitForRun. */
   unannounced: Set<string>;
   /** Runs whose proof pack is being written, and how many writes — see heldOn. Optional: a store from an older module. */
@@ -7075,6 +7075,10 @@ export async function reconcileAfterRestart(): Promise<number> {
     }
   }
   sweepRunSkills();
+  // The one-run copy of a run the last server ended — given up, say — and died before it was let go (endRunSecrets).
+  await releaseRunSecrets((runId) => !isRunGoing(runId)).catch((err) => {
+    console.error("[coding-agent] could not clear spent one-run secrets:", err instanceof Error ? err.message : err);
+  });
   if (changed) {
     try {
       writeAll(list);
@@ -7479,7 +7483,10 @@ async function restoreSecretsAfterRestart(run: CodingRun, mcpFile: RunSecret[] |
   const credentials = await credentialsAfterRestart(run, mcpFile);
   missing.push(...credentials.missing);
   // Kept as a spawn keeps them, whether the run is read on now or by a later server: its MCP config file is gone by then.
-  if (credentials.missing.length === 0) await keepRunCredentials(run, credentials.values);
+  if (credentials.missing.length === 0) {
+    const held = await heldSecretsKept(run);
+    await keepRunCredentials(run, [...credentials.values, ...held.values, ...held.missing.map((name) => ({ name, value: "", own: "run" as const }))]);
+  }
   // The account credential of a checker that holds secrets, or whose builder
   // does: its answer is not read on the copy kept of it.
   if (origin && [run, origin].some((r) => heldNamesOf(r).length > 0) && (run.provider === "anthropic" || runsOnCodex(run.provider))) missing.push(`(its ${run.provider} account)`);
@@ -7514,9 +7521,9 @@ async function restoreSecretsAfterRestart(run: CodingRun, mcpFile: RunSecret[] |
  * one only its feed still tells of: an account it was on before, an MCP server
  * whose config file is gone. Never throws.
  */
-async function credentialsAfterRestart(run: CodingRun, mcpFile: RunSecret[] | null | undefined): Promise<{ values: RunSecret[]; missing: string[] }> {
+async function credentialsAfterRestart(run: CodingRun, mcpFile: RunSecret[] | null | undefined): Promise<{ values: KeptSecret[]; missing: string[] }> {
   const sealed = await readRunCredentials(run);
-  const values: RunSecret[] = [...sealed.values, ...(mcpFile ?? [])];
+  const values: KeptSecret[] = [...sealed.values, ...(mcpFile ?? [])];
   const missing: string[] = [];
   const unsure = (what: string) => {
     if (!sealed.current) missing.push(`(${what})`);
@@ -9742,7 +9749,10 @@ async function prepareRunSecrets(run: CodingRun): Promise<ResolvedRunSecrets> {
   const credentials = (run.status === "paused" || runChainOpen(run.id) || (run.status === "gave_up" && run.credentialsCopy !== undefined)) && !runCredentialScrub.has(run.id)
     ? await credentialsAfterRestart(run, undefined)
     : { values: (await readRunCredentials(run)).values, missing: [] };
-  const lost = credentials.missing.length > 0 ? credentials.missing : await keepSecretsAfterRestart(run, resolved);
+  // Its own secrets the same way, when it gave up or its next round is due: a paused run's, and a waiting round's, are keepSecretsAfterRestart's.
+  const held = run.status === "gave_up" || (runChainOpen(run.id) && run.status !== "paused" && !waitsForSlot(run)) ? await heldSecretsKept(run) : { values: [], missing: [] };
+  const missing = [...credentials.missing, ...held.missing];
+  const lost = missing.length > 0 ? missing : await keepSecretsAfterRestart(run, resolved);
   if (lost.length > 0) {
     trackSettleWork(releaseRunSecretNames(run.id, resolved.claimed));
     throw new CodingAgentError("invalid", `Not resumed: the box no longer keeps what hides the secret values this run or its builder held (${lost.join(", ")}), as after a web server restart, and they cannot be read back for certain (a one-run secret, or one changed or removed since), so what it prints could reach its record in plain text.${run.status === "paused" ? ` It stays paused; Stop ends ${typeof run.acceptanceOf === "string" ? "the check" : "the run"}.` : run.status === "gave_up" ? " It stays given up." : ""}`);
@@ -9768,19 +9778,27 @@ async function prepareRunSecrets(run: CodingRun): Promise<ResolvedRunSecrets> {
   await prepareRemoteSpawn(run);
   // …and what its earlier stretches were handed: resumed, it may quote a
   // credential that was renewed or replaced while it was paused.
-  await keepRunCredentials(run, credentials.values);
+  // Its own secrets with them, those a restart had put back for its Resume too:
+  // it may give up, and be resumed with others. None is lost any more, or this was refused above.
+  runCredentialScrub.set(run.id, (runCredentialScrub.get(run.id) ?? []).filter((s) => s.value));
+  await keepRunCredentials(run, [
+    ...credentials.values.filter((s) => s.value),
+    ...held.values,
+    ...Object.entries(resolved.env).map(([name, value]) => ({ name, value, own: resolved.oneRun?.includes(name) ? "run" as const : "stored" as const })),
+    ...(acceptanceScrub.get(run.id) ?? []).map((s) => ({ ...s, own: "stored" as const })),
+  ]);
   registerRunRedaction(run.id, run.acceptanceOf);
   run.secretNames = resolved.names;
   run.secretsResolvedAt = resolvedAt;
   // A name an earlier turn held, whose value still masks this run and its
-  // checker (acceptanceScrub: a draft round's builder), stays on the record
+  // checker (acceptanceScrub: a draft round's builder; ownKept), stays on the record
   // under no scope when this turn does not have it from the same one, or not
   // with the same value (saved again in the pause, which the shifted start can
   // hide from the read back): a server that takes either over after a restart
   // cannot read that value back, and fails closed (restoreSecretsAfterRestart).
-  const earlier = acceptanceScrub.has(run.id) ? run.secretScopes ?? {} : {};
-  const held = acceptanceScrub.get(run.id) ?? [];
-  const unsure = Object.keys(earlier).filter((n) => earlier[n] !== resolved.scopes[n] || held.some((s) => s.name === n && s.value !== resolved.env[n]));
+  const masked = [...(acceptanceScrub.get(run.id) ?? []), ...ownKept(run.id)];
+  const earlier = masked.length > 0 ? run.secretScopes ?? {} : {};
+  const unsure = Object.keys(earlier).filter((n) => earlier[n] !== resolved.scopes[n] || masked.some((s) => s.name === n && s.value !== resolved.env[n]));
   // Those first: the record's cap on load (normalizeRun) drops a name this
   // turn has (read back then as on a record without scopes) before one of them.
   run.secretScopes = Object.fromEntries([...unsure.map((n) => [n, ""]), ...Object.entries(resolved.scopes).filter(([n]) => !unsure.includes(n))]);
@@ -10007,12 +10025,42 @@ function credentialsOf(runId: string): RunSecret[] {
 }
 
 /**
- * Every credential a run was handed since it started (credentialsOf), until it
- * is over: masked in all it says, whatever a renewal, an account switch or a
- * pause put in its place since. Never handed to a process.
+ * A value kept to mask a run with. `own`: one of the owner's secrets, "run"
+ * for one lent to this run alone — its value never goes on disk, sealed or
+ * not, so the next server finds the name with an empty value: lost.
  */
-const runCredentialScrub: Map<string, readonly RunSecret[]> =
-  store.runCredentialScrub ?? (store.runCredentialScrub = new Map<string, readonly RunSecret[]>());
+type KeptSecret = RunSecret & { own?: "stored" | "run" };
+
+/**
+ * Every credential a run was handed since it started (credentialsOf), and
+ * every secret of the owner's, until it is over: masked in all it says,
+ * whatever a renewal, an account switch, a pause or the owner's Resume of a
+ * run that gave up put in its place since. Never handed to a process.
+ */
+const runCredentialScrub: Map<string, readonly KeptSecret[]> =
+  store.runCredentialScrub ?? (store.runCredentialScrub = new Map<string, readonly KeptSecret[]>());
+
+/** The owner's secrets among them, those whose value is still known. */
+const ownKept = (runId: string): RunSecret[] =>
+  (runCredentialScrub.get(runId) ?? []).filter((s) => s.own && s.value).map(({ name, value }) => ({ name, value }));
+
+/**
+ * The owner's secrets a run held that keepRunCredentials does not hold for it
+ * — in memory, or in the sealed copy its record names: one an earlier version
+ * started, a copy that failed — read back from the store. `missing`: the ones
+ * that cannot be, and the one-run ones a restart lost. Never throws.
+ */
+async function heldSecretsKept(run: CodingRun): Promise<{ values: KeptSecret[]; missing: string[] }> {
+  const sealed = await readRunCredentials(run);
+  const kept = runCredentialScrub.get(run.id) ?? (sealed.current ? sealed.values : []);
+  const lost = kept.filter((s) => s.own && !s.value).map((s) => s.name);
+  const unkept = heldNamesOf(run).filter((n) => !kept.some((s) => s.own && s.name === n));
+  const back = unkept.length > 0 ? await readSecretsBackOf(run) : { env: {} as Record<string, string>, missing: [] as string[] };
+  return {
+    values: unkept.filter((n) => n in back.env).map((name) => ({ name, value: back.env[name], own: "stored" })),
+    missing: [...new Set([...lost, ...unkept.filter((n) => back.missing.includes(n))])],
+  };
+}
 
 /** The same values for the next server, SEALED under the secret store's key (sealText) — beside the stream logs, which no run may read. */
 const RUN_CREDENTIALS_RE = /^(run-[A-Za-z0-9_-]+)\.credentials$/;
@@ -10024,18 +10072,23 @@ const runCredentialsPath = (runId: string): string => path.join(STREAM_DIR, `${r
  * A run that holds none has a copy that says so: no copy is not knowing.
  * Never throws: a copy that cannot be written is no copy, never an older one.
  */
-async function keepRunCredentials(run: CodingRun, more: readonly RunSecret[]): Promise<void> {
+async function keepRunCredentials(run: CodingRun, more: readonly KeptSecret[]): Promise<void> {
   const runId = run.id;
-  const byValue = new Map<string, RunSecret>();
-  for (const { name, value } of [...credentialsOf(runId), ...more, ...(runCredentialScrub.get(runId) ?? [])]) {
-    if (value.length >= MIN_REDACT_CHARS && !byValue.has(value)) byValue.set(value, { name, value });
+  const all: KeptSecret[] = [...credentialsOf(runId), ...more, ...(runCredentialScrub.get(runId) ?? [])];
+  // A value lent for one run is that wherever else it is named: no other entry may take it to the file.
+  const lent = new Set(all.filter((s) => s.own === "run" && s.value).map((s) => s.value));
+  const byValue = new Map<string, KeptSecret>();
+  for (const s of all) {
+    // One with no value is kept by its name.
+    const key = `${s.own ? s.name : ""}\0${s.value}`;
+    if ((s.value.length >= MIN_REDACT_CHARS || s.own === "run") && !byValue.has(key)) byValue.set(key, { ...s, ...(lent.has(s.value) ? { own: "run" as const } : {}) });
   }
   runCredentialScrub.set(runId, [...byValue.values()]);
   // Named on the record only once it is there: until then, and when it fails, the one on disk is not this run's any more.
   run.credentialsCopy = null;
   const copy = randomBytes(8).toString("hex");
   try {
-    const sealed = await sealText(runId, JSON.stringify({ copy, at: Date.now(), values: [...byValue.values()] }));
+    const sealed = await sealText(runId, JSON.stringify({ copy, at: Date.now(), values: [...byValue.values()].map((s) => (s.own === "run" ? { ...s, value: "" } : s)) }));
     fs.mkdirSync(STREAM_DIR, { recursive: true, mode: 0o700 });
     fs.writeFileSync(runCredentialsPath(runId), sealed, { mode: 0o600 });
     run.credentialsCopy = copy;
@@ -10053,10 +10106,10 @@ async function keepRunCredentials(run: CodingRun, more: readonly RunSecret[]): P
  * names, so it is all the run was handed. An older one that could not be
  * removed still has values to mask, and says nothing of the later ones.
  */
-async function readRunCredentials(run: CodingRun): Promise<{ values: RunSecret[]; at: number; current: boolean }> {
+async function readRunCredentials(run: CodingRun): Promise<{ values: KeptSecret[]; at: number; current: boolean }> {
   try {
     const text = await openText(run.id, fs.readFileSync(runCredentialsPath(run.id), "utf-8"));
-    const sealed = JSON.parse(text ?? "null") as { copy: string; at: number; values: RunSecret[] } | null;
+    const sealed = JSON.parse(text ?? "null") as { copy: string; at: number; values: KeptSecret[] } | null;
     if (Array.isArray(sealed?.values)) return { values: sealed.values, at: sealed.at, current: sealed.copy === run.credentialsCopy };
   } catch { /* no copy, or none this box can open */ }
   return { values: [], at: 0, current: false };
@@ -18214,9 +18267,10 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
       // request is opened — the project's own checks, run by the box.
       // A builder held to acceptance checks: its values outlive its redaction
       // table, until its checker's answer is scrubbed (acceptanceScrub). Any
-      // paused run's own too: its Resume may be handed others.
+      // paused run's own too: its Resume may be handed others. With them what
+      // it held before it gave up and was resumed (ownKept).
       if ((settled === "paused" || (run.acceptanceOf === null && run.acceptance)) && carriedSecrets) {
-        acceptanceScrub.set(run.id, [...(acceptanceScrub.get(run.id) ?? []), ...Object.entries(carriedSecrets).map(([name, value]) => ({ name, value }))]);
+        acceptanceScrub.set(run.id, [...(acceptanceScrub.get(run.id) ?? []), ...Object.entries(carriedSecrets).map(([name, value]) => ({ name, value })), ...ownKept(run.id)]);
       }
       if (finishStepsApply(run, state.endRequested)) {
         const carried = Object.entries(carriedSecrets ?? {}).map(([name, value]) => ({ name, value }));
