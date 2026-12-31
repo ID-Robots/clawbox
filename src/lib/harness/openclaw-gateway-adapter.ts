@@ -32,6 +32,7 @@ import {
 } from "./transport";
 import { spokenTurnFacts } from "@/lib/call/engine";
 import { saySpokenHere } from "@/lib/this-desktop";
+import { isSessionPreparationRefusal } from "@/lib/chat-gateway-starting";
 import { isOfficeDocumentName, isSpreadsheetName, officeTextPath } from "@/lib/office-documents";
 
 /**
@@ -407,6 +408,14 @@ export interface GatewayLink {
   close(): void;
   /** Report status changes to a listener; returns the unsubscribe. */
   onStatus(cb: (status: HarnessStatus, detail?: string) => void): () => void;
+  /** The scopes the gateway GRANTED the open connection (its hello, not what the page asked for); undefined when not known. */
+  grantedScopes?(): readonly string[] | undefined;
+}
+
+/** The granted scopes a hello names, if it names any. */
+export function helloScopes(hello: unknown): string[] | undefined {
+  const scopes = (hello as { auth?: { scopes?: unknown } | null } | null | undefined)?.auth?.scopes;
+  return Array.isArray(scopes) ? scopes.filter((scope): scope is string => typeof scope === "string") : undefined;
 }
 
 /** Turn a gateway rejection into the shared error vocabulary. */
@@ -426,6 +435,13 @@ function turnAlreadyEnded(ack: unknown): boolean {
   const status = (ack as { status?: unknown } | null | undefined)?.status;
   return status === "ok" || status === "timeout" || status === "error";
 }
+
+/** How long a turn waits for the one before it to leave the gateway, and how often it asks. */
+const CLOSING_TURN_MAX_MS = 15_000;
+const CLOSING_TURN_POLL_MS = 250;
+
+/** A turn the gateway has not answered for yet; `sent` once it was handed over, `left` resolves then or when it is given up. */
+interface UnsentTurn { sessionKey: string; turnId: string; until: number; stopped: boolean; sent: boolean; left: Promise<void>; leave: () => void; halt?: () => void }
 
 /** The refusal a multi-agent gateway gives a call that names no agent. */
 const AGENT_SELECTION_REQUIRED = "AGENT_SELECTION_REQUIRED";
@@ -544,10 +560,73 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     return this.link.onStatus(cb);
   }
 
-  /** Turns that wait for the box to have heard which desktop they are sent from: the gateway has no run of them to stop yet. */
-  private readonly unsent = new Set<{ sessionKey: string; turnId: string; stopped: boolean }>();
+  /** Turns the gateway has not taken yet, in order: they wait for the box to hear which desktop they are sent from, and for the turn before them. */
+  private readonly unsent = new Set<UnsentTurn>();
   private stopUnsent(sessionKey: string, turnId?: string): void {
-    for (const turn of this.unsent) if (turn.sessionKey === sessionKey && (!turnId || turn.turnId === turnId)) turn.stopped = true;
+    for (const turn of this.unsent) {
+      if (turn.sessionKey !== sessionKey || (turnId && turn.turnId !== turnId)) continue;
+      turn.stopped = true;
+      turn.halt?.();
+    }
+  }
+
+  /**
+   * The last turns the gateway took from this page, per session, newest last.
+   * More than one: a turn that joined a working run is gone from
+   * `activeRunIds` before that run is.
+   */
+  private readonly lastTurns = new Map<string, string[]>();
+
+  /**
+   * Hold a turn until the one before it has left the gateway.
+   *
+   * The gateway says a turn's `final` before it lets go of the session (six
+   * seconds before, on a gateway that had just started). A message that arrives
+   * in between is queued, and the pinned core (2026.12.22,
+   * `bindQueuedPersonalCronEditor`) runs a queued message with less than its
+   * sender has: it may edit automations, never plan or create one, and the
+   * assistant tells the owner that the session's tool policy does not allow it.
+   *
+   * Only a connection the gateway granted `operator.admin` waits. Any other, or
+   * one whose scopes are not known, is sent to at once and gets no more there
+   * than it did. Nothing about the request changes.
+   *
+   * CLOSING_TURN_MAX_MS is all a turn waits, also for a gateway slow to say:
+   * then it goes as before, after those said before it. A Stop ends the wait at
+   * once, and the turn never goes.
+   */
+  private async previousTurnGone(turn: UnsentTurn, signal?: AbortSignal): Promise<void> {
+    const admin = () => this.link.grantedScopes?.()?.includes("operator.admin") === true;
+    if (!admin()) return;
+    const halted = new Promise<void>((resolve) => {
+      turn.halt = resolve;
+      signal?.addEventListener("abort", () => resolve(), { once: true });
+    });
+    const pause = (ms: number) => Promise.race([halted, new Promise<void>((resolve) => { setTimeout(resolve, ms); })]);
+    while (!turn.stopped && !signal?.aborted) {
+      // Reconnected without it meanwhile: the wait is over.
+      const over = !admin() || Date.now() >= turn.until;
+      // Two questions of a call can wait at once: they go out in order.
+      const line = [...this.unsent].filter((other) => other.sessionKey === turn.sessionKey && (other.sent || !other.stopped));
+      const ahead = line.slice(0, line.indexOf(turn));
+      if (over) {
+        if (ahead.every((other) => other.sent)) return;
+        await Promise.race([halted, Promise.all(ahead.map((other) => other.left))]);
+        continue;
+      }
+      if (ahead.length === 0) {
+        const previous = this.lastTurns.get(turn.sessionKey);
+        if (!previous || previous.at(-1) === turn.turnId) return;
+        const gone = this.requestHistory(turn.sessionKey, 1, null).then(({ sessionInfo }) => {
+          const active = (sessionInfo as { activeRunIds?: unknown } | null | undefined)?.activeRunIds;
+          return !Array.isArray(active) || !previous.some((id) => active.includes(id));
+          // A session that is just closing may answer "retry": that is not a no.
+        }, (err) => !isSessionPreparationRefusal(err));
+        if (await Promise.race([gone, pause(turn.until - Date.now())])) return;
+        if (Date.now() >= turn.until) continue;
+      }
+      await pause(Math.min(CLOSING_TURN_POLL_MS, turn.until - Date.now()));
+    }
   }
 
   /**
@@ -571,13 +650,17 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     // does, and then a Stop would have looked like a hung send.
     if (req.signal?.aborted) throw new HarnessError("aborted", "Stopped.");
     const sessionKey = req.sessionKey ?? this.link.sessionKey();
-    const turn = { sessionKey, turnId: req.idempotencyKey, stopped: false };
+    let leave = () => {};
+    const left = new Promise<void>((resolve) => { leave = resolve; });
+    const turn: UnsentTurn = { sessionKey, turnId: req.idempotencyKey, until: Date.now() + CLOSING_TURN_MAX_MS, stopped: false, sent: false, left, leave };
     this.unsent.add(turn);
-    await saySpokenHere(sessionKey);
-    this.unsent.delete(turn);
-    if (turn.stopped || req.signal?.aborted) throw new HarnessError("aborted", "Stopped.");
     let ack: unknown;
     try {
+      await saySpokenHere(sessionKey);
+      await this.previousTurnGone(turn, req.signal);
+      if (turn.stopped || req.signal?.aborted) throw new HarnessError("aborted", "Stopped.");
+      turn.sent = true;
+      turn.leave();
       ack = await this.link.request("chat.send", {
         sessionKey,
         message: messageText || "(file attached)",
@@ -586,8 +669,12 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
         ...(req.ownRun ? { queueMode: "followup" } : {}),
         ...(req.callerSpeaks ? { workContext: { page: "voice call", detail: spokenTurnFacts(req.rangAbout) } } : {}),
       });
+      this.lastTurns.set(sessionKey, [...(this.lastTurns.get(sessionKey) ?? []), req.idempotencyKey].slice(-8));
     } catch (err) {
-      throw gatewayError(err);
+      throw err instanceof HarnessError ? err : gatewayError(err);
+    } finally {
+      this.unsent.delete(turn);
+      turn.leave();
     }
     // A Stop that landed while the ack was in flight still ends the run here:
     // the turn is on the gateway, and `abortTurn` is what calls it back.
