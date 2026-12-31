@@ -494,7 +494,7 @@ export function useChatRequests({ mainKey, tabKeys, enabled = true, refreshTabs 
       const pending = replay.cards.filter((card) => card.status === "pending");
       setHeld((prev) => pending.reduce<ChatRequest[]>(
         (list, card) => put(list, requestOfApproval(card, [sessionKey], false)),
-        replay.truncated ? prev : prev.filter((request) => request.kind !== "approval" || !request.sessionKeys.includes(sessionKey) || pending.some((card) => card.id === request.id)),
+        replay.truncated ? prev : prev.filter((request) => request.kind !== "approval" || ownChatOf(request, [sessionKey]) === null || pending.some((card) => card.id === request.id)),
       ));
     }, []),
     drop,

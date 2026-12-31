@@ -222,6 +222,16 @@ describe.each(["popup", "page"] as const)("the bell in the %s", (surface) => {
     await waitFor(() => expect(count()).toBe(1));
   });
 
+  it("drops an approval that ended while it was away, on a gateway that names no main chat", async () => {
+    mainKey = "";
+    await mount(SURFACES[surface](), "main");
+    event("session.approval", { sessionKey: MAIN, phase: "pending", approval: approval("ap_1") });
+    expect(count()).toBe(1);
+    act(() => sockets[0].onclose?.());
+    await waitFor(() => expect(sockets.length).toBeGreaterThan(1), { timeout: 8000 });
+    await waitFor(() => expect(count()).toBe(0));
+  });
+
   it("never lists or counts a request of another person's chat, or one of no known chat", async () => {
     listed = [question(ANNA_MAIN), question(ANNA_TAB)];
     await mountSurface();
