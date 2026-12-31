@@ -258,6 +258,13 @@ it("finds a secret of this box with a letter that has another plain form", () =>
   expect(checkSkillText(`Use ${secret} at the door`, { ...known, secrets: [secret] }).map((one) => one.kind)).toEqual(["secret"]);
 });
 
+it("reads Japanese and Chinese, which put no space between words", () => {
+  for (const text of ["パスワードはZima2026!", "密码是Zima2026!"]) expect([text, [...kinds(text)]]).toEqual([text, ["secret"]]);
+  expect(kinds("密码是否正确")).toEqual(new Set());
+  const people = { ...known, names: ["田中太郎", "李明"] };
+  for (const text of ["田中太郎に確認する", "请联系李明。"]) expect(checkSkillText(text, people).map((one) => one.kind)).toEqual(["name"]);
+});
+
 it("asks about an app password written in groups of letters", () => {
   for (const text of ["App password: abcd efgh ijkl mnop", "| Password | abcd efgh ijkl mnop |", "| Mail | Password |\n|---|---|\n| office | xkqz jwvp hbtr mdfs |"]) expect([text, [...kinds(text)]]).toEqual([text, ["maybe"]]);
   for (const text of ["Password: must have more than 8 letters", "The password must have more than that"]) expect([text, [...kinds(text)]]).toEqual([text, []]);

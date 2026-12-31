@@ -87,7 +87,7 @@ const SHORT_WORD = /^(?:pass|pwd|pin|пин|key|token|secret)$/;
 const WEAK_WORD = /^(?:key|ключ(?:ът|а)?|schlüssel|clé|clave|chiave|sleutel|nyckel|キー)$/i;
 /** `name: value`, `name = "value"`, `| name | value |`, `name is value`, in the languages the box speaks. What stands before the word is looked up from the match: a prefix in the pattern would be tried at every letter. */
 const NAMED_VALUE_RE = new RegExp(
-  String.raw`(${PASSWORD_WORDS}|${KEY_WORDS})(?!\p{L})(?:[_ -]?\d{1,3})?["']?` +
+  String.raw`(${PASSWORD_WORDS}|${KEY_WORDS})(?!(?!は|是)\p{L})(?:[_ -]?\d{1,3})?["']?` +
   String.raw`(?:\s*(?::=|=>|[:=|：＝])\s*|\s+(?:is|are|е|са|ist|lautet|es|est|è|är)(?:\s*:)?\s+|\s*(?:は|是)\s*)` +
   String.raw`(?:"([^"\n]{1,200})"|'([^'\n]{1,200})'|([^\s"'|,;，。]{1,300}))`,
   "giu",
@@ -369,9 +369,11 @@ function namesIn(line: string): string[] {
 }
 
 const literal = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Written without spaces between the words. */
+const CJK_WORD_RE = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]{2,}$/u;
 function wordsRe(words: readonly string[]): RegExp | null {
-  const kept = [...new Set(words.map((word) => word.trim()).filter((word) => [...word].length >= 3))].sort((a, b) => b.length - a.length);
-  return kept.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${kept.map(literal).join("|")})(?![\\p{L}\\p{N}])`, "giu") : null;
+  const kept = [...new Set(words.map((word) => word.trim()).filter((word) => [...word].length >= 3 || CJK_WORD_RE.test(word)))].sort((a, b) => b.length - a.length);
+  return kept.length ? new RegExp(kept.map((word) => (CJK_WORD_RE.test(word) ? word : `(?<![\\p{L}\\p{N}])${literal(word)}(?![\\p{L}\\p{N}])`)).join("|"), "giu") : null;
 }
 
 // ── Where things are ────────────────────────────────────────────────────────
