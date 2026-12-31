@@ -109,7 +109,7 @@ import { shouldPatchSessionDefaults } from '@/lib/harness/capabilities'
 // `extractText` stays with the gateway adapter: it strips that gateway's own
 // wrapper tags, which is genuinely OpenClaw-specific. `boundedAudio` is not,
 // and now lives with the rest of the media helpers.
-import { extractText, type GatewayLink } from '@/lib/harness/openclaw-gateway-adapter'
+import { extractText, helloScopes, type GatewayLink } from '@/lib/harness/openclaw-gateway-adapter'
 import { advanceChatStream, createChatStreamCursor } from '@/lib/chat-stream-message'
 import { chatKeyUser, defaultTranscriptKeyFor, DESKTOP_OWN_TURN } from '@/lib/chat-scope'
 import { CallButton, mayCallFrom, useChatCall } from '@/components/ChatCall'
@@ -2307,6 +2307,8 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
   const wsRef = useRef<WebSocket | null>(null)
   const pendingRef = useRef<Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>>(new Map())
   const sessionKeyRef = useRef<string>('')
+  /** What the hello of `ws` granted; it says nothing about the socket after it. */
+  const grantedRef = useRef<{ ws: WebSocket | null; scopes?: string[] } | null>(null)
   // ── Tabs ──
   // `activeTabKeyRef` is what the hello handler binds the socket to on every
   // (re)connect — a gateway bounce or a provider switch must bring the owner
@@ -2816,6 +2818,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
   const gatewayLink = useMemo<GatewayLink>(() => ({
     request: (method, params) => wsRequest(method, params),
     sessionKey: () => sessionKeyRef.current,
+    grantedScopes: () => (wsRef.current && grantedRef.current?.ws === wsRef.current ? grantedRef.current.scopes : undefined),
     open: async () => { await connectRef.current() },
     close: () => { wsRef.current?.close(); wsRef.current = null; failPending('Not connected') },
     onStatus: (cb) => {
@@ -3446,6 +3449,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
           hasEverConnectedRef.current = true
 
           retryCountRef.current = 0
+          grantedRef.current = { ws, scopes: helloScopes(hello) }
           const h = hello as Record<string, unknown>
           const snapshot = h.snapshot as Record<string, unknown> | undefined
           const sessionDefaults = snapshot?.sessionDefaults as Record<string, unknown> | undefined
