@@ -241,4 +241,6 @@ it("takes a flag for curl's own only up to the end of its command", () => {
   expect(kinds("curl https://example.com && echo -u report:Run2026")).toEqual(new Set());
   expect(kinds('curl "https://example.com/?a=1&b=2" -u report:Run2026x')).toEqual(new Set(["secret"]));
   expect(kinds("curl -H 'Accept: a;b' -u report:Run2026x https://example.com")).toEqual(new Set(["secret"]));
+  expect(kinds("curl https://example.com/?a=1\\&b=2 -u report:Run2026x")).toEqual(new Set(["secret"]));
+  expect(kinds("curl https://example.com/?a=1\\&b=2; echo -u report:Run2026x")).toEqual(new Set());
 });
