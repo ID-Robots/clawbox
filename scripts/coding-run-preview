@@ -30,7 +30,7 @@
 # called and how long each text was, and none of the text.
 #
 # One python process does all of it; no tail, no spawn per beat (node is asked
-# once for the secrets, python has no AES). Ctrl-C ends it.
+# for the secrets, python has no AES, and again only when their files change). Ctrl-C ends it.
 #
 # Usage: coding-run-preview <transcript.jsonl> [<run-id>]
 #   CLAWBOX_PREVIEW_HEARTBEAT  without a terminal: seconds of silence before a status line (20)
@@ -179,7 +179,8 @@ OPEN_SECRETS = r"""
 const fs = require("fs"), c = require("crypto"), [, data, ...runs] = process.argv;
 const key = Buffer.from(c.hkdfSync("sha256", fs.readFileSync(data + "/.session-secret", "utf8").trim(),
   "clawbox/secret-store/v1", "clawbox-project-secrets-aes-256-gcm", 32));
-const read = (f) => { try { return JSON.parse(fs.readFileSync(data + "/" + f, "utf8")); } catch { return null; } };
+// No such file is nothing held; one that is there and cannot be read ends this with an error.
+const read = (f) => { try { return fs.readFileSync(data + "/" + f, "utf8"); } catch (e) { if (e.code === "ENOENT") return null; throw e; } };
 const open = (e, name, scope) => {
   try {
     const d = c.createDecipheriv("aes-256-gcm", key, Buffer.from(e.iv, "base64"));
@@ -187,10 +188,13 @@ const open = (e, name, scope) => {
     return Buffer.concat([d.update(Buffer.from(e.value, "base64")), d.final()]).toString("utf8");
   } catch { return null; }
 };
-const store = (read("secrets.json") || []).map((e) => ({ ...e, value: open(e, e.name, e.scope) })).filter((e) => e.value);
+// A row that is no entry is passed over, as the store itself does.
+const entry = (e) => e && ["name", "scope", "iv", "tag", "value"].every((k) => typeof e[k] === "string") && typeof e.updatedAt === "number";
+const store = JSON.parse(read("secrets.json") ?? "[]").filter(entry).map((e) => ({ ...e, value: open(e, e.name, e.scope) }));
 const sealed = runs.map((run) => {
-  const kept = /^run-[\w-]+$/.test(run) && read("coding-agent-streams/" + run + ".credentials");
-  return JSON.parse((kept && open(kept, run, "@sealed-text")) || "{}");
+  const kept = read("coding-agent-streams/" + run + ".credentials");
+  // One that is half written, or sealed under another key, is a copy with no id.
+  try { return kept === null ? {} : JSON.parse(open(JSON.parse(kept), run, "@sealed-text")) || { copy: null }; } catch { return { copy: null }; }
 });
 process.stdout.write(JSON.stringify({ store, sealed }));
 """
@@ -216,6 +220,17 @@ def value_lost(run, sealed, store):
     return False
 
 
+def file_stamp(path):
+    """What changes when a file is written again; None when there is none."""
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return "?"
+    return st.st_ino, st.st_mtime_ns, st.st_size
+
+
 class Secrets:
     """The run's own secret values, longest first, and whether one may be missing."""
 
@@ -223,42 +238,65 @@ class Secrets:
         self.values = {}
         self.pairs = []
         self.missing = False
-        self.seen = None
+        self.seen = None        # the files as they were at the last good read
+        self.retry_at = 0
+        self.store = {}
+        self.sealed = []        # each record's copy, {} when there is none
+        self.known = set()      # what records said a run was handed, once all of it was had
 
     def update(self, runs):
-        """Read them again when the record says the run was handed others. `runs`:
-        its record, and its builder's for a checker, which reads what that wrote.
-        With no record they are the store's, all this box can say of it."""
-        stamp = [[r.get(k) for k in ("id", "secretNames", "secretScopes", "credentialsCopy", "secretsResolvedAt")] for r in runs]
-        if stamp == self.seen:
-            return
-        self.seen, store, sealed = stamp, {}, [{} for _ in runs]
-        try:
-            done = subprocess.run(
-                ["node", "-e", OPEN_SECRETS, DATA, *(str(r.get("id")) for r in runs)],
-                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20,
-            )
-            got = json.loads(done.stdout)
-            store, sealed = {(e["name"], e["scope"]): e for e in got["store"]}, got["sealed"]
-        except Exception:
-            pass
-        for s in [*store.values(), *(v for kept in sealed for v in kept.get("values") or [])]:
+        """Know what the run holds as of now. `runs`: its record, and its
+        builder's for a checker, which reads what that wrote. With no record it
+        is the store's, all this box can say of it. The files are read again
+        only when one of them changed."""
+        ids = [i if re.fullmatch(r"run-[\w-]+", i, re.A) else "run-" for i in (str(r.get("id")) for r in runs)]
+        files = [file_stamp(os.path.join(DATA, f)) for f in ("secrets.json", *(f"coding-agent-streams/{i}.credentials" for i in ids))]
+        if self.seen != (ids, files) and time.monotonic() >= self.retry_at:
+            try:
+                self.read(ids if any(files) else None, len(ids))
+                self.seen = ids, files
+            except Exception:
+                self.seen, self.retry_at = None, time.monotonic() + RECORD_EVERY
+        # Not read, or a value in the store that does not open: it can be any.
+        # An id with no record, or a checker with no builder's: what it got is not known.
+        self.missing = self.seen != (ids, files) or any(e["value"] is None for e in self.store.values()) or bool(RUN_ID and not runs) \
+            or (bool(runs) and isinstance(runs[0].get("acceptanceOf"), str) and len(runs) < 2) \
+            or any([self.unknown(r, kept) for r, kept in zip(runs, self.sealed)])
+
+    def unknown(self, run, sealed):
+        """Whether this run may hold a value that is not known here."""
+        # A copy under another id than the record's: an older one, or that of a
+        # resume the record does not tell of yet. It is written before the record.
+        if sealed and not (sealed.get("copy") and sealed["copy"] == run.get("credentialsCopy")):
+            return True
+        # Had once, it is had: the copy, and a one-run secret, go with the run's end.
+        handed = json.dumps([run.get(k) for k in ("id", "secretNames", "secretScopes", "credentialsCopy", "secretsResolvedAt")])
+        if handed in self.known:
+            return False
+        # credentialsCopy null: they could not be sealed. No such field: an older run.
+        # The copy goes when the run is over. What it held then has a known
+        # shape, but for the keys of the project's own MCP servers and of a
+        # coding machine.
+        if "credentialsCopy" in run and not sealed and (run.get("status") in ("running", "paused") or run.get("machine")
+                or any(str(p).startswith("MCP servers in this run:") for p in run.get("progress") or [])):
+            return True
+        if value_lost(run, sealed, self.store):
+            return True
+        self.known.add(handed)
+        return False
+
+    def read(self, ids, count):
+        """Ask node for them; nothing to open (None) is no question. Raises when it cannot say."""
+        got = {"store": [], "sealed": [{}] * count}
+        if ids is not None:
+            got = json.loads(subprocess.run(
+                ["node", "-e", OPEN_SECRETS, DATA, *ids],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20, check=True,
+            ).stdout)
+        self.store, self.sealed = {(e["name"], e["scope"]): e for e in got["store"]}, got["sealed"]
+        for s in [*self.store.values(), *(v for kept in self.sealed for v in kept.get("values") or [])]:
             if s["value"]:
                 self.values[s["value"]] = s["name"]
-        # A copy under another id than the record's is an older one: not all the run got.
-        older = [bool(kept) and kept.get("copy") != r.get("credentialsCopy") for r, kept in zip(runs, sealed)]
-        sealed = [{} if old else kept for old, kept in zip(older, sealed)]
-        # An id with no record, or a checker with no builder's: what it got is not known.
-        run = runs[0] if runs else {}
-        lost = any(older) or bool(RUN_ID and not runs) or (isinstance(run.get("acceptanceOf"), str) and len(runs) < 2)
-        # credentialsCopy null: they could not be sealed. No such field: an older run.
-        if "credentialsCopy" in run and not sealed[0]:
-            # The copy goes when the run is over. What it held then has a known
-            # shape, but for the keys of the project's own MCP servers and of a
-            # coding machine.
-            lost = lost or run.get("status") in ("running", "paused") or bool(run.get("machine")) \
-                or any(str(p).startswith("MCP servers in this run:") for p in run.get("progress") or [])
-        self.missing = lost or any(value_lost(r, kept, store) for r, kept in zip(runs, sealed))
         pairs = {}
         for value, name in self.values.items():
             # As it is held, as it reads once codes and marks are out of it, and
@@ -269,11 +307,13 @@ class Secrets:
 
     def held(self, s):
         for value, name in self.pairs:
-            s = s.replace(value, f"<secret:{name}>")
+            s = s.replace(value, f"<secret:{name}>" + "\n" * value.count("\n") * self.by_line)
         return s
 
-    def mask(self, s):
-        s = SHAPES.sub(MASK, self.held(strip_codes(self.held(s))))
+    def mask(self, s, by_line=False):
+        """`by_line`: the text keeps its number of lines."""
+        self.by_line = by_line
+        s = SHAPES.sub(lambda m: MASK + "\n" * m[0].count("\n") * by_line, self.held(strip_codes(self.held(s))))
         for rule in KEYED:
             s = rule.sub(lambda m: m.group(1) + MASK, s)
         s = UNQUOTED.sub(lambda m: m[0] if reads_as_code(m) else m[1] + MASK, s)
@@ -283,11 +323,13 @@ class Secrets:
 SECRETS = Secrets()
 
 
-def clean(s):
+def clean(s, by_line=False):
     """Transcript text as it may be drawn: no codes, no secrets. Every string
-    of the transcript goes through here, whole, before anything is cut off it."""
-    s = SECRETS.mask(units(str(s)))
-    return s.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace").expandtabs(4)
+    of the transcript goes through here, whole, before anything is cut off it.
+    `by_line`: it keeps its number of lines, and its tabs."""
+    s = SECRETS.mask(units(str(s)), by_line)
+    s = s.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+    return s if by_line else s.expandtabs(4)
 
 
 def squash(s, n):
@@ -502,6 +544,26 @@ def call_head(call, width, bullet, limit=COMMAND_ROWS):
     return hang((bullet, "● "), ("", "  "), rows)
 
 
+def clean_patch(lines):
+    """clean() for the lines of a hunk, with their signs. Each side is masked as
+    the text it is in the file: here a value of several lines has a sign in
+    front of each."""
+    lines = [line.replace("\r", "") for line in lines]
+    sides = []
+    for signs in " -", " +":
+        at = [n for n, line in enumerate(lines) if line[:1] in signs]
+        text = clean("\n".join(lines[n][1:] for n in at), by_line=True).split("\n")
+        sides.append(dict(zip(at, text if len(text) == len(at) else [MASK] * len(at))))
+    out = []
+    for n, line in enumerate(lines):
+        old, new = (side.get(n, sides[1 - k].get(n, "")) for k, side in enumerate(sides))
+        if old != new:  # a line of both sides, in a value of one of them
+            alone = clean(line[1:], by_line=True)
+            old = new if old == alone else old if new == alone else MASK
+        out.append((line[:1] + old).expandtabs(4))
+    return out
+
+
 def patch_of(call):
     """A file change as (old line, new line, sign, text) rows, None between two
     hunks. Claude Code's own patch when the entry has one, else what the call
@@ -514,7 +576,7 @@ def patch_of(call):
             if rows:
                 rows.append(None)
             old, new = h["oldStart"], h["newStart"]
-            for line in clean("\n".join(h["lines"])).split("\n"):
+            for line in clean_patch(h["lines"]):
                 sign = line[:1]
                 if sign == "\\":
                     continue  # "\ No newline at end of file"
@@ -576,6 +638,8 @@ def result_rows(call, width):
     """What stands under a call once it is over."""
     name, extra, content = call["name"], call["extra"], call["result"]
     text = re.sub(r"</?tool_use_error>", "", text_of(content)).strip("\n")
+    if call["error"] is None:
+        return rows_of([("dim", "No result")], width)
     if call["error"]:
         text = text.strip() or "failed"
         if not re.match(r"(?i)error", text):
@@ -644,7 +708,7 @@ def draw(kind, data, width):
         below = result_rows(call, width - 5)
     except Exception:
         below = [[("dim", "(a result this view cannot draw)")]]
-    return call_head(call, width, "error" if call["error"] else "ok") + under(below)
+    return call_head(call, width, "dim" if call["error"] is None else "error" if call["error"] else "ok") + under(below)
 
 
 def todo_rows(todos, width, short=False):
@@ -665,7 +729,8 @@ class View:
         self.blocks = collections.deque(maxlen=KEEP)
         self.total = 0
         self.task = None        # the first prompt, for a view that opens after it scrolled off
-        self.fresh = []         # blocks not on screen yet
+        self.fresh = None       # blocks not on screen yet; None before the first draw, which is of `blocks`
+        self.held = False       # whether text was held back in what is on screen
         self.pending = {}       # calls with no result yet, by id, in order
         self.seen = set()       # what was read already: an entry can stand in the file twice
         self.todos = []         # (status, words, words while it is worked on)
@@ -691,7 +756,8 @@ class View:
     def add(self, kind, data):
         self.total += 1
         self.blocks.append((kind, data))
-        self.fresh.append((kind, data))
+        if self.fresh is not None:
+            self.fresh.append((kind, data))
         self.last_call = data if kind == "call" else None
 
     def once(self, *key):
@@ -745,7 +811,7 @@ class View:
         # A call of an earlier turn that never got its result was cut short.
         for key, old in list(self.pending.items()):
             if msg.get("id") and old["turn"] and old["turn"] != msg["id"]:
-                self.settle(key, "No result", {}, False)
+                self.settle(key, "", {}, None)
         i = b.get("input") if isinstance(b.get("input"), dict) else {}
         call = {"name": str(b.get("name") or "tool"), "input": i, "cwd": str(d.get("cwd") or ""), "turn": msg.get("id"), "since": when(d)}
         if call["name"] == "TodoWrite":
@@ -754,13 +820,14 @@ class View:
         self.pending[b.get("id") or object()] = call
 
     def settle(self, key, content, extra, error):
+        """`error` None: it never got a result, and may not have been done."""
         call = self.pending.pop(key, None)
         if call is None:
             return  # of a call this file does not hold
         shown = call.pop("shown", False)
         last = self.last_call is call
         call.update(result=content, extra=extra, error=error)
-        if "todos" in call and not error:
+        if "todos" in call and error is False:
             # The list stands under the status line in a terminal; without one
             # it is printed once, and then only what changed in it.
             call["changed"] = [t for t in call["todos"] if t not in self.todos]
@@ -807,6 +874,7 @@ class View:
             rows += self.rows(kind, data)
         self.fresh = []
         lines = "".join(paint(row) + "\n" for row in rows)
+        self.held = SECRETS.missing and bool(lines) or self.held and not everything
         if not TTY:
             sys.stdout.write(lines)
             sys.stdout.flush()
@@ -900,8 +968,9 @@ class Turns:
 
 def find_runs():
     """The record for this transcript, and its builder's for a checker, or
-    none: by id when the app passed one, by session otherwise. A missing or half-written file is none too —
-    the runner rewrites it every second while a run is busy."""
+    none: by id when the app passed one, by session otherwise. A missing or
+    half-written file is none too — the runner rewrites it every second while a
+    run is busy."""
     try:
         with open(RUNS, encoding="utf-8") as fh:
             runs = [r for r in json.load(fh) if isinstance(r, dict)]
@@ -917,15 +986,19 @@ class Status:
     def __init__(self):
         self.record = None
         self.runs = []
+        self.stamp = None
         self.read_at = 0
         self.turns = Turns()
         self.last_line = time.time()
 
-    def look(self, every=RECORD_EVERY):
+    def look(self, every):
         if time.monotonic() - self.read_at >= every or not self.read_at:
             self.read_at = time.monotonic()
-            # A record that cannot be read this once is not a run that is gone.
-            self.runs = find_runs() or self.runs
+            stamp = file_stamp(RUNS)
+            if stamp != self.stamp or not self.runs:
+                # A record that cannot be read this once is not a run that is gone.
+                found = find_runs()
+                self.runs, self.stamp = found or self.runs, stamp if found else None
             self.record = self.runs[0] if self.runs else None
             SECRETS.update(self.runs)
 
@@ -967,30 +1040,30 @@ def follow(view, status):
     # Bytes, not text: a half-written line stays in `pending` until its end is there.
     with open(FILE, "rb") as fh:
         while True:
-            chunk = fh.read()
-            if chunk:
-                # Before its text is drawn: a resumed run may hold other secrets.
-                status.look(1)
-                lines = (pending + chunk).split(b"\n")
-                pending = lines.pop()  # b"" after a complete line, else a partial one
-                for raw in lines:
-                    d = parse(raw.decode("utf-8", "replace"))
-                    if d is None:
-                        continue
-                    status.last_line, said = time.time(), None
-                    if d.get("uuid") and not view.once("entry", d["uuid"]):
-                        continue  # a resumed session can hold its past twice
-                    status.turns.add(d)
-                    try:
-                        view.read(d)
-                    except Exception:
-                        pass  # one odd entry never ends the view
-            status.look()
+            grown = False
+            for raw in iter(fh.readline, b""):  # line by line: the file can be hundreds of megabytes
+                pending += raw
+                if not raw.endswith(b"\n"):
+                    break
+                d, pending, grown = parse(pending.decode("utf-8", "replace")), b"", True
+                if d is None:
+                    continue
+                status.last_line, said = time.time(), None
+                if d.get("uuid") and not view.once("entry", d["uuid"]):
+                    continue  # a resumed session can hold its past twice
+                status.turns.add(d)
+                try:
+                    view.read(d)
+                except Exception:
+                    pass  # one odd entry never ends the view
+            # After the text was read and before it is drawn: what a resume or
+            # the owner put in place was written before any text that has it.
+            status.look(0 if grown else 1 if SECRETS.missing else RECORD_EVERY)
             if status.over() and time.time() - status.last_line > 2 * POLL:
                 for key in list(view.pending):
-                    view.settle(key, "No result", {}, False)
+                    view.settle(key, "", {}, None)
             size = view.measure()
-            again = size[0] != view.size[0] or size[1] <= view.region
+            again = size[0] != view.size[0] or size[1] <= view.region or (view.held and not SECRETS.missing)
             view.size = size
             if TTY:
                 view.show(status, everything=first or again)

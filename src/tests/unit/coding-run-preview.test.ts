@@ -64,6 +64,7 @@ function transcript(dir: string): string {
       { content: "Scaffold", status: "completed" },
       { content: "Wire the loop", status: "in_progress", activeForm: "Wiring the game loop" },
     ] } }),
+    { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1", content: "Todos have been modified" }] } },
     { type: "assistant", message: "weird" },
     block("msg_02", { type: "thinking", thinking: "   " }),
     { type: "user", message: ["not", "a", "message"] },
@@ -104,7 +105,7 @@ interface WatchOptions {
    * transcript AFTER the view has replayed it: appending on a timer raced the
    * view's own start, and the beat then counted the wrong turn.
    */
-  onOutput?: (out: string) => void;
+  onOutput?: (out: string, pid: number) => void;
   /** Seconds of silence before a beat; the script's floor unless a case needs more. */
   heartbeatS?: number;
 }
@@ -138,7 +139,7 @@ function watch(
     let ctrlC = setTimeout(interrupt, ceilingMs);
     const onData = (d: Buffer) => {
       out += String(d);
-      onOutput?.(out);
+      onOutput?.(out, child.pid!);
       if (!done && until?.(out)) {
         done = true;
         clearTimeout(ctrlC);
@@ -332,13 +333,13 @@ async function screenOf(bytes: string, cols: number, height: number, laterCols =
 
 async function inTerminal(
   file: string, root: string, cols: number,
-  { until, resize, settleMs = 0, height = 50 }: { until: (out: string) => boolean; resize?: { cols: number; until: (out: string) => boolean }; settleMs?: number; height?: number },
+  { until, resize, settleMs = 0, height = 50, env = {}, onOutput }: { until: (out: string) => boolean; resize?: { cols: number; until: (out: string) => boolean }; settleMs?: number; height?: number; env?: Record<string, string>; onOutput?: (out: string) => void },
 ): Promise<{ bytes: string; code: number | null; rows: string[]; ranOver: number }> {
   let bytes = "";
   let resizeAt = -1;
   const code = await new Promise<number | null>((resolve, reject) => {
     const child = spawn("python3", ["-c", PTY_HOST, String(cols), SCRIPT, file], {
-      env: { ...process.env, CLAWBOX_ROOT: root, TERM: "xterm-256color", COLORTERM: "truecolor", NO_COLOR: "", PTY_ROWS: String(height) },
+      env: { ...process.env, CLAWBOX_ROOT: root, TERM: "xterm-256color", COLORTERM: "truecolor", NO_COLOR: "", PTY_ROWS: String(height), ...env },
       stdio: ["pipe", "pipe", "inherit"],
     });
     child.stdout.setEncoding("utf8");
@@ -351,6 +352,7 @@ async function inTerminal(
     const ceiling = setTimeout(close, CEILING_MS);
     child.stdout.on("data", (d: string) => {
       bytes += d;
+      onOutput?.(bytes);
       if (resizeAt >= 0) {
         if (resize!.until(bytes.slice(resizeAt))) close();
       } else if (until(bytes)) {
@@ -678,6 +680,130 @@ describe("coding-run-preview, in Claude Code's form", () => {
       await expectHeld();
     });
 
+    /** A `node` for the view that notes each call, and fails while `broken` is there. */
+    function nodeOf(broken: boolean): { env: Record<string, string>; calls: () => number; mend: () => void } {
+      const dir = workdir();
+      fs.writeFileSync(path.join(dir, "node"), `#!/bin/sh\necho x >> ${dir}/calls\n[ -e ${dir}/broken ] && exit 1\nexec ${process.execPath} "$@"\n`, { mode: 0o755 });
+      if (broken) fs.writeFileSync(path.join(dir, "broken"), "");
+      return {
+        env: { PATH: `${dir}:${process.env.PATH}` },
+        calls: () => (fs.existsSync(path.join(dir, "calls")) ? times(fs.readFileSync(path.join(dir, "calls"), "utf8"), "x") : 0),
+        mend: () => fs.rmSync(path.join(dir, "broken")),
+      };
+    }
+    const say = (id: string, text: string) => fs.appendFileSync(at, JSON.stringify({ type: "assistant", message: { id, content: [{ type: "text", text }] } }) + "\n");
+
+    it.each(["the helper fails", "the store is no list", "a value does not open"])("holds all text back when %s, with no record at all", async (how) => {
+      await store.setSecret({ name: "CHECK_DEPLOY", value: OLD });
+      if (how === "the store is no list") fs.writeFileSync(path.join(own, "data", "secrets.json"), "[{");
+      if (how === "a value does not open") fs.writeFileSync(path.join(own, "data", ".session-secret"), "f".repeat(64));
+      const { env } = nodeOf(how === "the helper fails");
+      const { out } = await watch([at], { CLAWBOX_ROOT: own, ...env }, CEILING_MS, { until: beat });
+      expect(out).toContain(HELD);
+      for (const part of ["deploy words", "I ran it"]) expect(out).not.toContain(part);
+    });
+
+    it("stays readable on a box that has no store, whatever the helper does", async () => {
+      const node = nodeOf(true);
+      const { out } = await watch([at], { CLAWBOX_ROOT: workdir(), ...node.env }, CEILING_MS, { until: beat });
+      expect(out).toContain(`it says ${OLD} here`);
+      expect(out).not.toContain("not shown");
+    });
+
+    it("reads the secrets again after a failure, draws all of it then, and asks no more while nothing changes", async () => {
+      await store.setSecret({ name: "CHECK_DEPLOY", value: OLD, inject: true });
+      await began({ value: OLD, own: "stored" });
+      const node = nodeOf(true);
+      let asked = 0;
+      const { rows, bytes } = await inTerminal(at, own, 120, {
+        env: node.env,
+        settleMs: 1500, // three more looks at the files, with new text
+        until: (o) => o.includes("I ran it with"),
+        onOutput: (o) => {
+          if (o.includes("not shown") && node.calls() === 1 && !asked) { asked = 1; node.mend(); }
+          if (o.includes("I ran it with") && asked === 1) { asked = node.calls(); say("more", "one more word"); }
+        },
+      });
+      const screen = rows.join("\n");
+      expect(screen).toContain("it says <secret:CHECK_DEPLOY> here");
+      expect(screen).toContain("one more word");
+      expect(screen).not.toContain("not shown");
+      expect(bytes).not.toContain("deploy words");
+      expect([asked, node.calls()]).toEqual([2, 2]);
+    }, 15_000);
+
+    it.each(["a resume", "the owner's save"])("knows a new value before the first text after %s is drawn", async (how) => {
+      await store.setSecret({ name: "CHECK_DEPLOY", value: OLD, inject: true });
+      const streams = path.join(own, "data", "coding-agent-streams", "run-k3x9q2ab.credentials");
+      const copy = await store.sealText("run-k3x9q2ab", JSON.stringify({ copy: "c2", at: 1, values: [OLD, NEW].map((value) => ({ name: "CHECK_DEPLOY", value, own: "stored" })) }));
+      for (const terminal of [true, false]) {
+        if (how === "a resume") await began({ value: OLD, own: "stored" });
+        else await store.setSecret({ name: "CHECK_DEPLOY", value: OLD });
+        const before = fs.readFileSync(at, "utf8");
+        let changed = false;
+        let record: NodeJS.Timeout | undefined;
+        const onOutput = (o: string) => {
+          if (changed || !o.includes("I ran it with")) return;
+          changed = true; // the view has drawn: the value and the first text with it come between two of its looks
+          void (async () => {
+            if (how === "a resume") {
+              fs.writeFileSync(streams, copy);
+              say("new", `it is now ${NEW}`);
+              // The runner writes the record up to a second later.
+              record = setTimeout(() => {
+                const runs = path.join(own, "data", "coding-agent-runs.json");
+                fs.writeFileSync(runs, fs.readFileSync(runs, "utf8").replace('"c1"', '"c2"'));
+              }, 1000);
+            } else {
+              await store.setSecret({ name: "CHECK_DEPLOY", value: NEW });
+              say("new", `it is now ${NEW}`);
+            }
+          })();
+        };
+        const until = (o: string) => o.includes("it is now") || (!terminal && how === "a resume" && o.includes("1 line, not shown"));
+        const text = terminal
+          ? (await inTerminal(at, own, 120, { until, onOutput })).bytes
+          : (await watch([at], { CLAWBOX_ROOT: own }, CEILING_MS, { until, onOutput, heartbeatS: 20 })).out;
+        clearTimeout(record);
+        expect(changed).toBe(true);
+        expect(text).not.toContain(NEW);
+        if (how === "a resume") expect(text).toContain("1 line, not shown");
+        if (terminal || how !== "a resume") expect(text).toContain("it is now <secret:CHECK_DEPLOY>");
+        fs.writeFileSync(at, before);
+      }
+    }, 20_000);
+
+    it("holds a checker's text back when its builder's copy is gone and no rule knows its keys", async () => {
+      const builder = { id: "run-builder1", status: "completed", startedAt: 1, credentialsCopy: "c9", progress: ["Thinking…"] };
+      const checker = { id: "run-checker1", sessionId: "replaced", status: "completed", startedAt: 1, acceptanceOf: builder.id };
+      const write = (progress: string[]) => fs.writeFileSync(path.join(own, "data", "coding-agent-runs.json"), JSON.stringify([checker, { ...builder, progress }]));
+      fs.mkdirSync(path.join(own, "data"), { recursive: true });
+      const shown = async () => (await watch([at, checker.id], { CLAWBOX_ROOT: own }, CEILING_MS, { until: (o) => o.includes("Run completed") })).out;
+      write(["Thinking…"]);
+      expect(await shown()).toContain(`it says ${OLD} here`);
+      write([RUNNER_STEP.mcpServers(["mail"])]);
+      const out = await shown();
+      expect(out).toContain(HELD);
+      expect(out).not.toContain("deploy words");
+    });
+
+    it("masks a value of short lines in a diff, on the side that has it", async () => {
+      await store.setSecret({ name: "CHECK_LINES", value: "ab12\ncd34\nef56\ngh78" });
+      const patch = path.join(root, "projects", "short-lines.jsonl");
+      fs.writeFileSync(patch, [
+        { type: "assistant", message: { id: "m1", content: [{ type: "tool_use", id: "c1", name: "Edit", input: { file_path: "/k" } }] } },
+        { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "c1", content: "ok" }] }, toolUseResult: { structuredPatch: [
+          { oldStart: 1, newStart: 1, lines: [" first", " ab12", "-cd34", "+zz99", " ef56", " gh78", " last"] },
+          { oldStart: 20, newStart: 20, lines: ["+ab12", "+cd34", "+ef56", "+gh78", "+after", "-\tgone"] },
+        ] } },
+      ].map((l) => JSON.stringify(l) + "\n").join(""));
+      const { out } = await watch([patch], { CLAWBOX_ROOT: own }, CEILING_MS, { until: beat });
+      for (const part of ["ab12", "cd34", "ef56", "gh78"]) expect(out, out).not.toContain(part);
+      // Line numbers and the lines beside it are as they were.
+      for (const row of [" 1   first", " 2   <secret:CHECK_LINES>", " 3 + zz99", " 6   last", "20 + <secret:CHECK_LINES>", "24 + after", "20 -    gone"]) expect(out).toContain(`     ${row}\n`);
+      expect(out).toContain("Added 6 lines, removed 2 lines");
+    });
+
     it("holds a finished run's text back when a secret was replaced: its copy went with its end", async () => {
       await store.setSecret({ name: "CHECK_DEPLOY", value: OLD, inject: true });
       await began({ value: OLD, own: "stored" }, { status: "completed" });
@@ -691,6 +817,50 @@ describe("coding-run-preview, in Claude Code's form", () => {
       await expectHeld();
     });
   });
+
+  it("shows a call that never got a result as that, not as done", async () => {
+    const elsewhere = workdir();
+    const at = session("cut-short", [
+      ["TodoWrite", { todos: [{ content: "The plan so far", status: "in_progress" }] }, "ok"],
+      ["Edit", { file_path: "/a.txt", old_string: "a", new_string: "never written" }],
+      ["TodoWrite", { todos: [{ content: "A plan nobody took", status: "in_progress" }] }],
+      ["Write", { file_path: "/b.txt", content: "never written" }], // the last call of a run that is over
+    ]);
+    runsFile(elsewhere, { id: "run-k3x9q2ab", sessionId: "cut-short", status: "stopped", startedAt: 1 });
+    const until = (o: string) => o.includes("Write") && times(o, "No result") >= 3;
+    const { bytes, rows } = await inTerminal(at, elsewhere, 120, { until });
+    for (const text of [(await watch([at], { CLAWBOX_ROOT: elsewhere }, CEILING_MS, { until, heartbeatS: 5 })).out, rows.join("\n")]) {
+      for (const head of ["Update(/a.txt)", "Update Todos", "Write(/b.txt)"]) expect(text.replace(/\n+/g, "\n")).toContain(`● ${head}\n  ⎿  No result`);
+      expect(times(text, "◼ The plan so far"), text).toBe(1);
+      for (const part of ["never written", "A plan nobody took", "Added", "Wrote"]) expect(text).not.toContain(part);
+    }
+    expect(bytes).not.toContain("\u001b[38;2;78;186;101m● "); // the green of a call that went well
+  });
+
+  it("opens a very long transcript on its last steps, without holding all of it in memory", async () => {
+    const steps = 1200;
+    const at = path.join(root, "projects", "long.jsonl");
+    const file = fs.openSync(at, "w");
+    fs.writeSync(file, JSON.stringify({ type: "user", message: { content: "The task" } }) + "\n");
+    for (let i = 0; i < steps; i++) {
+      fs.writeSync(file, [
+        { type: "assistant", message: { id: `m${i}`, content: [{ type: "tool_use", id: `c${i}`, name: "Bash", input: { command: `echo ${i}` } }] } },
+        { type: "user", message: { content: [{ type: "tool_result", tool_use_id: `c${i}`, content: `out ${i}\n${"x".repeat(50_000)}` }] } },
+      ].map((l) => JSON.stringify(l) + "\n").join(""));
+    }
+    fs.closeSync(file);
+    let peak = 0;
+    const { out } = await watch([at], { CLAWBOX_ROOT: root }, 25_000, {
+      until: beat,
+      onOutput: (o, pid) => { if (beat(o)) peak = Number(/VmHWM:\s+(\d+)/.exec(fs.readFileSync(`/proc/${pid}/status`, "utf8"))![1]) * 1024; },
+    });
+    expect(out).toContain("❯ The task\n\n… 1001 earlier steps not shown\n\n● Bash(echo 1000)\n  ⎿  out 1000\n");
+    expect(out).toContain(`● Bash(echo ${steps - 1})`);
+    expect(times(out, "● Bash(")).toBe(200);
+    expect(peak).toBeGreaterThan(0);
+    expect(peak).toBeLessThan(fs.statSync(at).size);
+    fs.rmSync(at);
+  }, 40_000);
 
   it("shows a refused to-do list as a refusal, once, and keeps the plan it had", async () => {
     const at = session("refused", [
