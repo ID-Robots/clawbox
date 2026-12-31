@@ -16,6 +16,7 @@ import { userChatLimitSentence } from "@/lib/chat-error-text";
 import { isSentinel } from "@/lib/chat-sentinels";
 import { readLiveReply } from "@/lib/chat-transcript-reconcile";
 import { speechTextFor } from "@/lib/speech-text";
+import { createHearing } from "./vad";
 
 /**
  * GPT-Live through OpenClaw Talk: the gateway opens the session on the owner's
@@ -142,6 +143,8 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
   let pausedAt: number | null = null;
   /** The call's runs that have not answered yet. */
   const running = new Set<string>();
+  /** Those of them still at work: one that has ended may never say its words. */
+  const atWork = new Set<string>();
 
   // What the crab shows. `working` is remembered under `speaking`: "let me
   // look" is said while the work it announces has only begun.
@@ -149,6 +152,9 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
   let working = false;
   let speaking = false;
   let loudness = 0;
+  const microphone = createHearing();
+  /** The voice has handed something over whose run has not begun yet. */
+  let delegated = false;
   let shown: "listening" | "speaking" | "working" | null = null;
 
   const emit = (event: CallEvent) => { if (!stopped) call?.on(event); };
@@ -159,7 +165,7 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     shown = next;
     emit({ t: "state", s: next });
   };
-  const setWorking = (on: boolean) => { working = on; show(); };
+  const setWorking = (on: boolean) => { working = on; if (!on) delegated = false; show(); };
   const fail = (code: CallErrorCode, detail?: string) => emit({ t: "error", code, ...(detail ? { detail } : {}) });
 
   const closedByProvider = () => {
@@ -217,6 +223,7 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
         return;
       }
       case "delegation.created":
+        delegated = true;
         setWorking(true);
         return;
       case "delegation.context.appended":
@@ -241,6 +248,7 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     if (typeof runId !== "string" || !runId.startsWith(CALL_RUN)) return;
     const settle = (said: string) => { if (running.delete(runId) && (deaf || pausedAt !== null)) call?.onLateAnswer?.(isSentinel(said) ? "" : said, runId); };
     if (name === "chat") {
+      atWork.delete(runId);
       if (state === "final") settle(payload.message ? readLiveReply(payload.message).text : "");
       else if (state === "error") settle(REQUEST_FAILED);
       else if (state === "aborted") settle("");
@@ -248,8 +256,8 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
       const { phase, terminalReply } = record(payload.data);
       const atEnd = words(record(terminalReply).text);
       // One that ends without its words has them in its `final`.
-      if (payload.stream === "lifecycle" && (phase === "end" || phase === "error")) { if (atEnd) settle(atEnd); }
-      else if (pausedAt === null || Date.now() - pausedAt < LAST_RUN_MS) running.add(runId);
+      if (payload.stream === "lifecycle" && (phase === "end" || phase === "error")) { atWork.delete(runId); if (atEnd) settle(atEnd); }
+      else if (pausedAt === null || Date.now() - pausedAt < LAST_RUN_MS) { running.add(runId); atWork.add(runId); }
     }
   };
 
@@ -294,11 +302,12 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
       void pc.getStats().then((stats) => {
         if (peer !== pc) return;
         let level = 0;
+        const now = Date.now();
         stats.forEach((entry: { type?: string; kind?: string; audioLevel?: number }) => {
           if (entry.type === "inbound-rtp" && entry.kind === "audio") level = Math.max(level, entry.audioLevel ?? 0);
+          if (entry.type === "media-source" && entry.kind === "audio") microphone.push(entry.audioLevel ?? 0, now);
         });
         loudness = level;
-        const now = Date.now();
         if (level > LIVE_SPEAKING_LEVEL) {
           quietSince = null;
           speaking = true;
@@ -435,6 +444,9 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     setMuted() { /* the shell switches the track off, and that is all the provider needs */ },
     interrupt() { /* the provider hears the owner talk over it */ },
     outputLevel: () => (speaking ? loudness : 0),
+    // `working` is also a schedule's run, or a typed question's, in the same conversation.
+    awaited: () => (delegated && !stopped) || atWork.size > 0,
+    hearing: () => microphone.hears(Date.now()),
     goodbye: () => { deaf = true; return voiceFinished(() => speaking, () => stopped); },
     // It is in the conversation as well, which the gateway gives the new session to begin with.
     tell(answer) {

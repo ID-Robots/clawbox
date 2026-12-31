@@ -13,6 +13,7 @@
     { "key": "app.memoryShard", "locales": ["bg"], "reason": "Memory Shard is the name of a ClawBox app." },
     { "key": "browser.isOpen", "locales": ["nl"], "reason": "\"Open\" is the Dutch word too." },
     { "key": "call.pause", "locales": ["de", "fr"], "reason": "\"Pause\" is the German and French word." },
+    { "key": "call.settings.silenceMinutes", "locales": ["fr"], "reason": "\"Minutes\" is the French word too." },
     { "key": "ck.details", "locales": ["de", "nl"], "reason": "\"Details\" is the German and Dutch word too." },
     { "key": "ck.fact.account", "locales": ["it", "nl"], "reason": "\"Account\" is the Italian and Dutch word too." },
     { "key": "ck.nav.account", "locales": ["it", "nl"], "reason": "\"Account\" is the Italian and Dutch word too." },
