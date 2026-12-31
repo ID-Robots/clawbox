@@ -30,8 +30,8 @@ export const whatsNewEn: Record<string, string> = {
   "whatsNew.callSummary": "Press the call button in the chat and talk. The assistant answers out loud and can work during the call.",
   "whatsNew.wordsTitle": "Read along while it talks",
   "whatsNew.wordsBody":
-    "In a live call, what the assistant says appears in the chat while it says it, with the part it is at highlighted. So you can read along, or look back at a name or a time. Afterwards the Call ended card keeps the transcript. Live calls need OpenClaw and a ChatGPT sign-in.",
-  "whatsNew.wordsSummary": "In a live call, what the assistant says appears in the chat while it says it. Needs OpenClaw and a ChatGPT sign-in.",
+    "In a live call, what the assistant says appears in the chat while it says it, with the part it is at highlighted. So you can read along, or look back at a name or a time. Afterwards the Call ended card keeps the transcript. Live calls need OpenClaw with a ChatGPT sign-in, or a ClawBox AI account that offers them.",
+  "whatsNew.wordsSummary": "In a live call, what the assistant says appears in the chat while it says it, with the part it is at highlighted.",
   "whatsNew.rolesTitle": "Ready assistants, one click to install",
   "whatsNew.rolesBody":
     "Agent roles in the store are ready assistants for one kind of work: customer support, inbox triage, research, bookkeeping help, meeting notes and ten more. Install one and chat with it in its own tab. Your own assistant stays as it is.",
