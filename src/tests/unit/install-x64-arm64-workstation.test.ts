@@ -175,7 +175,25 @@ describe("install-x64.sh on an arm64 workstation (DGX Spark)", () => {
         "llamacpp_cmake_args",
       ].join("\n"));
       expect(r.status).toBe(0);
-      expect(r.out.trim()).toBe("-DCMAKE_BUILD_TYPE=Release");
+      expect(r.out.trim()).toBe("-DCMAKE_BUILD_TYPE=Release -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF");
+    });
+
+    it.each([["with", true], ["without", false]] as const)("never builds or downloads llama.cpp's web UI, %s nvcc", (_, cuda) => {
+      // The build fetches the newest published UI, which no longer has the files
+      // the pinned commit requires: every new PC stopped on "UI: missing
+      // required asset(s)" (TASK-4145).
+      stub("nvidia-smi", "echo '8.9'");
+      const nvcc = cuda ? stub("nvcc-real", "true") : path.join(dir, "no-such-nvcc");
+      const r = runBash([
+        HIDE_HOST_NVCC,
+        `LLAMACPP_NVCC_CANDIDATES=("${nvcc}")`,
+        sliceFunction("llamacpp_cmake_args"),
+        "llamacpp_cmake_args",
+      ].join("\n"));
+      const args = r.out.trim().split(" ");
+      expect(args.includes("-DGGML_CUDA=ON")).toBe(cuda);
+      expect(args).toContain("-DLLAMA_BUILD_UI=OFF");
+      expect(args).toContain("-DLLAMA_USE_PREBUILT_UI=OFF");
     });
 
     it("builds the pinned llama.cpp, in a directory of ClawBox's own", () => {
@@ -211,7 +229,8 @@ describe("install-x64.sh on an arm64 workstation (DGX Spark)", () => {
 
     it("uses that decision in the build step instead of `command -v nvcc`", () => {
       const step = sliceFunction("step_llamacpp_install");
-      expect(step).toContain("llamacpp_cmake_args");
+      expect(step).toContain('CMAKE_ARGS="$(llamacpp_cmake_args)"');
+      expect(step).toContain("cmake -S . -B build $CMAKE_ARGS");
       expect(step).not.toMatch(/if command -v nvcc/);
     });
   });
