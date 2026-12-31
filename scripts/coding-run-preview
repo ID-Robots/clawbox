@@ -1229,10 +1229,12 @@ if CODEX:
 
 class Stream:
     """The run's event file. A new attempt of the run writes it anew, so at its
-    end it is looked at again: another file, or a shorter one, is read from its start."""
+    end it is looked at again: another file, a shorter one, or one that no longer
+    holds what was read last, is read from its start."""
 
     def __enter__(self):
         self.fh, self.ended = open(FILE, "rb"), True
+        self.last, self.idle = b"", False
         return self
 
     def __exit__(self, *_):
@@ -1240,21 +1242,24 @@ class Stream:
 
     def readline(self):
         line = self.fh.readline()
-        if not line:
+        anew = line and self.idle and os.pread(self.fh.fileno(), len(self.last), self.fh.tell() - len(line) - len(self.last)) != self.last
+        self.idle = not line.endswith(b"\n")  # all there is was read: until more comes the file can be another
+        if not line or anew:
             try:
                 now, was = os.stat(FILE), os.fstat(self.fh.fileno())
-                fresh = open(FILE, "rb") if now.st_ino != was.st_ino or now.st_size < self.fh.tell() else None
+                fresh = open(FILE, "rb") if anew or now.st_ino != was.st_ino or now.st_size < self.fh.tell() else None
             except OSError:
                 fresh = None  # it goes with the run's end
             if not fresh:
                 return b""
             self.fh.close()
-            self.fh = fresh
+            self.fh, self.last, self.idle = fresh, b"", False
             if not self.ended:  # the half line the old one ended in
                 self.ended = True
                 return b"\n"
             line = fresh.readline()
         self.ended = line.endswith(b"\n") or not line and self.ended
+        self.last, self.idle = line or self.last, not line.endswith(b"\n")
         return line
 
 
@@ -1268,7 +1273,7 @@ class Patches:
         self.path = None
         self.at = 0
         self.kept = []  # (whether it was applied, {path: change}) not asked for yet
-        self.waits = 5  # a change is written in the same moment as its event: how often one may be waited for
+        self.waits = 5  # a change is written in the same moment as its event: how often one is waited for in vain
 
     def look(self):
         if not self.path and self.thread:
@@ -1303,6 +1308,7 @@ class Patches:
                 return {}
             for n, (done, changes) in enumerate(self.kept):
                 if done == applied and set(changes) == paths:
+                    self.waits = 5
                     return self.kept.pop(n)[1]
             if not late or not self.waits:
                 return {}

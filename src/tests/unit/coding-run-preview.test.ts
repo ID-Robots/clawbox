@@ -1508,7 +1508,10 @@ describe("coding-run-preview, an OpenAI run in Codex's form", () => {
     expect((await plain(at, box)).out).toContain("• Edited 2 files\n  └ a.js\n  └ b.js\n\n");
   });
 
-  it("goes on with the run's next attempt, which writes the file anew and counts from 0 again", async () => {
+  it.each([
+    ["in a new file", []],
+    ["over the old one, already past its length", ran(1, "true", "x".repeat(2000))],
+  ] as const)("goes on with the run's next attempt, which counts from 0 again: %s", async (_, more) => {
     const box = workdir();
     const at = codexBox(box, [...ran(0, "ls one", "first"), { type: "error", message: "Out of tokens" }, { type: "turn.failed", error: { message: "Out of tokens" } }]);
     fs.appendFileSync(at, '{"type":"item.st'); // it ended in the middle of a line
@@ -1518,8 +1521,8 @@ describe("coding-run-preview, an OpenAI run in Codex's form", () => {
       onOutput: (o) => {
         if (again || !o.includes("first")) return;
         again = true;
-        fs.rmSync(at);
-        fs.writeFileSync(at, jsonl([...opened, ...ran(0, "ls two", "second")]));
+        if (!more.length) fs.rmSync(at);
+        fs.writeFileSync(at, jsonl([...opened, ...ran(0, "ls two", "second"), ...more]));
       },
       until: (o) => o.includes("second") && working(o),
     });

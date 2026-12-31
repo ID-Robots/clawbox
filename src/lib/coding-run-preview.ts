@@ -4,9 +4,10 @@
  * Live: `scripts/coding-run-preview <file>` follows the run's transcript as it
  * is written — for an OpenAI run, the events Codex writes (`liveViewPath` in
  * coding-agent.ts) — and draws it as that run's own tool does.
- * Settled with a session: `claude-ds --resume` in the run's folder, on the run's own provider, so the owner continues the
- * conversation — or, for an OpenAI run, `codex resume` in the coding agent's
- * own Codex home, where that run's thread is. Settled with
+ * Settled with a session: `claude-ds --resume` in the run's folder, on the
+ * run's own provider, so the owner continues the conversation — or, for an
+ * OpenAI run, `codex resume` in the coding agent's own Codex home, where that
+ * run's thread is. Settled with
  * only a transcript: the tail again, which prints what happened and stops.
  * Null when the run has none of that yet (a run that has not written its
  * first line).
