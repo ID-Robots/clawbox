@@ -73,6 +73,13 @@ export async function openclawCli(args: string[], timeoutMs: number): Promise<Cl
 
 /** What the CLI says when the gateway it is a client of is stopped under its request. */
 const GATEWAY_RESTARTED = "gateway closed (1012): service restart";
+/**
+ * That error and no other: the CLI's own error is its last stderr line, with
+ * the connection details after an escaped line break. `config set` names the
+ * request in front of it. A restart notice on an earlier line is not the error.
+ */
+const RESTART_ERROR =
+  /^(?:Gateway owning \S+ on local port \d+ could not complete config\.\w+ for \S+: )?gateway closed \(1012\): service restart(?:\\n|$)/;
 
 /** Is systemd still stopping the gateway? */
 async function gatewayStopping(): Promise<boolean> {
@@ -103,7 +110,7 @@ export async function mainSetupCli(
   const left = () => Math.max(1, deadline - deps.now());
   for (let attempt = 1; ; attempt += 1) {
     const result = await deps.cli(args, left());
-    const restarted = result.exit !== 0 && (result.stdout + result.stderr).includes(GATEWAY_RESTARTED);
+    const restarted = result.exit !== 0 && RESTART_ERROR.test(result.stderr.trim().split("\n").pop() ?? "");
     if (!restarted || attempt === 3 || deps.now() >= deadline) return result;
     const command = `openclaw ${args.slice(0, 3).join(" ")}`;
     deps.log(`[TASK-4154] main's build restarted its gateway during "${command}" (${GATEWAY_RESTARTED}); try ${attempt + 1} of 3`);
@@ -111,6 +118,7 @@ export async function mainSetupCli(
     // the port is all the readiness wait asks for: let the old one go first.
     while (deps.now() < deadline && await deps.gatewayStopping()) await deps.sleep(1_000);
     await deps.gatewayReady({ timeoutMs: left(), context: `repeating "${command}" after ${GATEWAY_RESTARTED}, TASK-4154` });
+    if (deps.now() >= deadline) return result;
   }
 }
 

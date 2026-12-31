@@ -11,17 +11,19 @@ import { mainSetupCli, type CliResult } from "../../../e2e-install/helpers/openc
 
 const OK: CliResult = { stdout: "Installed plugin: codex", stderr: "", exit: 0 };
 const failed = (stderr: string): CliResult => ({ stdout: "", stderr, exit: 1 });
-// As core 2026.12.6 prints it: escaped line breaks for `plugins install`, inside a sentence for `config set`.
-const RESTARTED = failed("gateway closed (1012): service restart\\nGateway target: ws://127.0.0.1:18789");
+// As core 2026.12.6 prints it: one line with escaped line breaks; `config set` names its request first.
+const RESTARTED_TEXT = "gateway closed (1012): service restart\\nGateway target: ws://127.0.0.1:18789\\nBind: lan";
+const CONFIG_PREFIX =
+  "Gateway owning /state/.openclaw on local port 18789 could not complete config.patch for auth.profiles.openai:chatgpt: ";
+const RESTARTED = failed(`${RESTARTED_TEXT}\n`);
 const RESTARTED_CONFIG = failed(
-  "Gateway owning the state could not complete config.patch for x: gateway closed (1012): service restart\nGateway target",
+  `gateway connect failed: some notice\n${CONFIG_PREFIX}${RESTARTED_TEXT}. The outcome may be partial. | 1012\n`,
 );
 
 const LIMIT = 100_000;
-const READY_MS = 20_000;
 
 /** Runs one command against scripted answers; each call and each wait costs clock time. */
-async function run(answers: CliResult[], cliMs = 10_000) {
+async function run(answers: CliResult[], cliMs = 10_000, readyMs = 20_000) {
   let clock = 0;
   let stopping = 2;
   const steps: string[] = [];
@@ -39,7 +41,7 @@ async function run(answers: CliResult[], cliMs = 10_000) {
     },
     gatewayReady: async (opts) => {
       steps.push(`ready ${opts?.timeoutMs}`);
-      clock += READY_MS;
+      clock += readyMs;
     },
     now: () => clock,
     log,
@@ -77,6 +79,11 @@ describe("mainSetupCli", () => {
   it.each([
     "gateway closed (1006 abnormal closure (no close frame)): no close reason",
     "gateway closed (1012): no close reason",
+    "gateway closed (1012): service restart cancelled",
+    "gateway closed (1012): service restarting",
+    `${CONFIG_PREFIX}gateway closed (1012): service restart cancelled`,
+    `${CONFIG_PREFIX}invalid config: ${RESTARTED_TEXT}`,
+    `${RESTARTED_TEXT}\ninvalid config`,
     "agent run aborted for restart",
     "gateway rejected websocket upgrade (HTTP 503)",
     "invalid config",
@@ -85,6 +92,19 @@ describe("mainSetupCli", () => {
     expect(result.exit).toBe(1);
     expect(steps).toEqual(["cli 100000"]);
     expect(log).not.toHaveBeenCalled();
+  });
+
+  it("starts no other try when the waits use up the time limit", async () => {
+    const { result, steps } = await run([RESTARTED, OK], 10_000, 88_000);
+    expect(result).toBe(RESTARTED);
+    expect(steps.filter((step) => step.startsWith("cli"))).toEqual(["cli 100000"]);
+    expect(steps.at(-1)).toBe("ready 88000");
+  });
+
+  it("does not take a restart notice on stdout for the error", async () => {
+    const { result, steps } = await run([{ ...failed("invalid config"), stdout: RESTARTED_TEXT }, OK]);
+    expect(result.exit).toBe(1);
+    expect(steps).toEqual(["cli 100000"]);
   });
 
   it("is used only by the fixture that runs before the upgrade", () => {
