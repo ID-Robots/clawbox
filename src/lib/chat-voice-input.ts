@@ -284,6 +284,8 @@ export function createSpeechWatch(): (level: number, at: number) => SpeechVerdic
       heard = Math.min(heard + 1, USUAL_MAX_READINGS);
       usual += (reading.level - usual) / heard;
     });
+    // Loud right now, and too short yet to be a word or a knock: the next readings say.
+    if (run > 0) return "listening";
     const quiet = at - quietSince;
     if (spoke) return quiet >= SEND_AFTER_QUIET_MS ? "send" : "listening";
     return quiet >= NO_SPEECH_MS ? "noSpeech" : "listening";

@@ -297,6 +297,18 @@ describe("createSpeechWatch", () => {
     expect(run([[0.02, 1000], [0.12, 1000], [0.02, 5000]])?.verdict).toBe("send");
   });
 
+  it("does not end in the first moments of a word, before it can tell that it is one", () => {
+    // Speech again just before the quiet has lasted, and a first word just before it gives up.
+    for (const late of [LEVEL_EVERY_MS, 2 * LEVEL_EVERY_MS]) {
+      const pause = SEND_AFTER_QUIET_MS - LEVEL_EVERY_MS;
+      expect(run([[0.001, 500], [0.1, 1000], [0.001, pause - late + LEVEL_EVERY_MS], [0.1, 1000], [0.001, 5000]]))
+        .toEqual({ verdict: "send", at: 2500 + pause - late + SEND_AFTER_QUIET_MS });
+      expect(run([[0.001, NO_SPEECH_MS - late + LEVEL_EVERY_MS], [0.1, 1000], [0.001, 5000]])?.verdict).toBe("send");
+    }
+    // A knock there is none: it ends right after it.
+    expect(run([[0.001, NO_SPEECH_MS], [0.3, 2 * LEVEL_EVERY_MS], [0.001, 5000]])).toEqual({ verdict: "noSpeech", at: NO_SPEECH_MS + 2 * LEVEL_EVERY_MS });
+  });
+
   it("takes readings it missed for neither silence nor a pause", () => {
     expect(run([[0.001, 60_000]], 1000)).toBeNull();
   });
