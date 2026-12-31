@@ -312,6 +312,10 @@ export function skillFileText(bytes: Uint8Array): string | null {
 /** One file as it would go public: its name counts as much as what is in it. */
 export function checkSkillFile(file: { path: string; bytes: Uint8Array; text: string | null }, known: KnownHere): SkillFinding[] {
   const inName = checkSkillText(file.path, known).map((one) => ({ ...one, line: null }));
+  // "clients/Ivan_Petrov/contract.md" names somebody as much as a sentence does.
+  for (const name of file.path.split("/").flatMap((part) => namesIn(part.replace(/[_-]+/g, " ")))) {
+    if (!inName.some((one) => one.kind === "name" && one.text === name)) inName.push({ kind: "name", line: null, text: name });
+  }
   if (file.text !== null) return [...inName, ...checkSkillText(file.text, known)];
   // A picture or an archive: only what stands in it as it is can be seen, so it always needs a yes too.
   const raw = Buffer.from(file.bytes).toString("latin1");

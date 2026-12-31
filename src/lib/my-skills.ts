@@ -60,8 +60,8 @@ const RECEIPTS_KEY = "skill_uploads";
 
 interface Receipt { slug: string; version: string; digest: string }
 
-/** One skill made here. `id` is what the browser names it by; it is only ever looked up in the list. */
-interface Found { id: string; dir: string }
+/** One skill made here. `id` is what the browser names it by; it is only ever looked up in the list. `dir` is a folder under `root`. */
+interface Found { id: string; dir: string; root: string }
 
 export interface MySkill {
   id: string;
@@ -198,12 +198,12 @@ async function openclawSkills(): Promise<Found[]> {
     const dir = path.join(root, rel);
     if (installed.has(path.basename(rel)) || shipped.has(rel)) continue;
     if (await isThere(path.join(dir, ".clawhub")) || await isThere(path.join(dir, ".clawdhub")) || await shippedByClawbox(dir)) continue;
-    out.push({ id: `workspace/${rel}`, dir });
+    out.push({ id: `workspace/${rel}`, dir, root });
   }
   const entry = recordIn(recordIn(recordIn(config.agents).entries)[agent]);
   const agentDir = typeof entry.agentDir === "string" && entry.agentDir.trim() ? resolveWorkspaceValue(entry.agentDir.trim()) : path.join(OPENCLAW_HOME, "agents", agent, "agent");
   const learned = path.join(agentDir, "workshop-skills");
-  for (const rel of await skillFolders(learned)) out.push({ id: `learned/${rel}`, dir: path.join(learned, rel) });
+  for (const rel of await skillFolders(learned)) out.push({ id: `learned/${rel}`, dir: path.join(learned, rel), root: learned });
   return out;
 }
 
@@ -227,7 +227,7 @@ async function hermesSkills(): Promise<Found[]> {
     const names = [path.basename(rel), parseSkillFrontmatter(await readMaybe(path.join(dir, "SKILL.md")) ?? "").name ?? ""];
     if (names.some((name) => installed.has(name) || bundled.has(name) || recordIn(usage?.[name]).created_by === "installed")) continue;
     if (await isThere(path.join(HERMES_HOME, "hermes-agent", "skills", rel, "SKILL.md")) || await isThere(path.join(dir, ".hermes-catalog.json")) || await shippedByClawbox(dir)) continue;
-    out.push({ id: `hermes/${rel}`, dir });
+    out.push({ id: `hermes/${rel}`, dir, root: SKILLS_DIR });
   }
   return out;
 }
@@ -248,20 +248,17 @@ interface ReadSkill {
 
 /**
  * One file's bytes, or null for what is not a file inside the skill any more.
- * Opened without following a link, and its folder must still be the real one:
- * a link swapped in after the walk would be read from wherever it points.
+ * The kernel says which file was opened: a link put in place of the skill's
+ * folder, or of one inside it, after the walk opens another one.
  */
 async function readInside(realRoot: string, rel: string): Promise<{ bytes: Buffer; executable: boolean; changedAt: number } | null> {
   const abs = path.join(realRoot, ...rel.split("/"));
-  const folder = path.dirname(abs);
-  if ((await fs.promises.realpath(folder).catch(() => null)) !== folder) return null;
   const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
   const handle = await fs.promises.open(abs, O_RDONLY | O_NOFOLLOW | O_NONBLOCK).catch(() => null);
   if (!handle) return null;
   try {
     const stat = await handle.stat();
-    const there = await fs.promises.lstat(abs).catch(() => null);
-    if (!stat.isFile() || !there || there.ino !== stat.ino || there.dev !== stat.dev) return null;
+    if (!stat.isFile() || (await fs.promises.readlink(`/proc/self/fd/${handle.fd}`).catch(() => null)) !== abs) return null;
     if (stat.size > SKILL_MAX_FILE_BYTES) throw new SkillError({ code: "too_large" });
     const bytes = await handle.readFile();
     if (bytes.length > SKILL_MAX_FILE_BYTES) throw new SkillError({ code: "too_large" });
@@ -271,15 +268,17 @@ async function readInside(realRoot: string, rel: string): Promise<{ bytes: Buffe
   }
 }
 
-async function readSkill(dir: string): Promise<ReadSkill> {
-  const realRoot = await fs.promises.realpath(dir).catch(() => null);
-  if (!realRoot) throw new SkillError({ code: "not_found" });
+async function readSkill({ dir, root }: Pick<Found, "dir" | "root">): Promise<ReadSkill> {
+  // The folder all skills stand in may be behind a link of the owner's; the skill itself may not.
+  const realSkills = await fs.promises.realpath(root).catch(() => null);
+  if (!realSkills) throw new SkillError({ code: "not_found" });
+  const realRoot = path.join(realSkills, path.relative(root, dir));
   const files: ReadSkill["files"] = [];
   const left: ReadSkill["left"] = [];
   let total = 0;
   let changedAt = 0;
   async function walk(relDir: string, depth: number): Promise<void> {
-    const entries = await fs.promises.readdir(path.join(realRoot!, relDir), { withFileTypes: true }).catch(() => { throw new SkillError({ code: "unreadable" }); });
+    const entries = await fs.promises.readdir(path.join(realRoot, relDir), { withFileTypes: true }).catch(() => { throw new SkillError({ code: "unreadable" }); });
     for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
       if (files.length + left.length >= SKILL_MAX_FILES * 4) throw new SkillError({ code: "too_large" });
@@ -290,7 +289,7 @@ async function readSkill(dir: string): Promise<ReadSkill> {
         if (depth >= MAX_DEPTH * 2) throw new SkillError({ code: "too_large" });
         await walk(rel, depth + 1);
       } else if (entry.isFile()) {
-        const read = await readInside(realRoot!, rel);
+        const read = await readInside(realRoot, rel);
         if (!read) throw new SkillError({ code: "unreadable" });
         total += read.bytes.length;
         if (total > SKILL_MAX_BYTES || files.length >= SKILL_MAX_FILES) throw new SkillError({ code: "too_large" });
@@ -367,31 +366,41 @@ export async function listMySkills(): Promise<MySkills> {
   const [found, status, kept] = await Promise.all([foundSkills(), storePublishStatus(), receipts()]);
   const asked = status.linked && status.canPublish !== null;
   const named = await Promise.all(found.map(async (one) => ({ ...one, ...labels(await readMaybe(path.join(one.dir, "SKILL.md")) ?? "", one.dir) })));
-  const skills = await Promise.all(named.map(async ({ id, dir, name, description }): Promise<MySkill> => {
+  const skills = await Promise.all(named.map(async ({ id, dir, root, name, description }): Promise<MySkill> => {
     if (!asked) return { id, name, description };
     const { slug, app } = inStore({ id, name }, found, kept, status);
     const version = versionOf(app);
     if (!slug || !version) return { id, name, description, store: null };
-    return { id, name, description, store: { slug, version, newer: await isNewer(dir, app!, kept[id]) } };
+    return { id, name, description, store: { slug, version, newer: await isNewer({ dir, root }, app!, kept[id]) } };
   }));
   return { skills: skills.sort((a, b) => a.name.localeCompare(b.name)), off: offBecause(status), upgradeUrl: status.upgradeUrl };
 }
 
 /** Whether what is here changed after what the Store has. Uploaded from here: by its content. From elsewhere: by the clock. */
-async function isNewer(dir: string, app: Record<string, unknown>, receipt: Receipt | undefined): Promise<boolean> {
-  const skill = await readSkill(dir).catch(() => null);
+async function isNewer(at: Pick<Found, "dir" | "root">, app: Record<string, unknown>, receipt: Receipt | undefined): Promise<boolean> {
+  const skill = await readSkill(at).catch(() => null);
   if (!skill) return false;
   if (receipt && receipt.version === app.version) return receipt.digest !== skill.digest;
-  const at = Date.parse(String(app.updatedAt ?? ""));
-  return Number.isFinite(at) && skill.changedAt > at;
+  const published = Date.parse(String(app.updatedAt ?? ""));
+  return Number.isFinite(published) && skill.changedAt > published;
 }
 
 // ── The screen and the upload ───────────────────────────────────────────────
 
+const stopsUpload = (one: SkillFinding) => one.kind === "secret";
+
+/** One at a time: of two uploads that end together, each would write the other's receipt away. */
+let remembering: Promise<unknown> = Promise.resolve();
+function remember(id: string, receipt: Receipt): Promise<unknown> {
+  remembering = remembering.then(async () => set(RECEIPTS_KEY, { ...(await receipts()), [id]: receipt }))
+    .catch((err) => console.warn("[my-skills] uploaded, but not remembered:", err instanceof Error ? err.message : err));
+  return remembering;
+}
+
 async function screenOf(id: string, found: readonly Found[], asked?: string): Promise<{ screen: SkillScreen; skill: ReadSkill; at: InStore; status: PublishStatus }> {
   const one = found.find((candidate) => candidate.id === id);
   if (!one) throw new SkillError({ code: "not_found" });
-  const [skill, known, status, kept] = await Promise.all([readSkill(one.dir), knownHere(), storePublishStatus(), receipts()]);
+  const [skill, known, status, kept] = await Promise.all([readSkill(one), knownHere(), storePublishStatus(), receipts()]);
   const files: SkillFile[] = [];
   for (const { path: rel, bytes } of skill.files) {
     const text = skillFileText(bytes);
@@ -406,6 +415,8 @@ async function screenOf(id: string, found: readonly Found[], asked?: string): Pr
     // The check is work for the processor; other requests get their turn between two files.
     await new Promise((resolve) => setImmediate(resolve));
   }
+  // The owner's own word on the screen, so only a key pasted there is refused.
+  if (asked && checkSkillText(asked, known).some(stopsUpload)) throw new SkillError({ code: "slug" });
   const at = inStore({ id, name: skill.name }, found, kept, status, asked);
   const version = versionOf(at.app);
   return {
@@ -432,8 +443,6 @@ export interface SkillUpload {
   confirmed: readonly string[];
 }
 
-const stopsUpload = (one: SkillFinding) => one.kind === "secret";
-
 /** Upload one skill, as the owner saw it. Throws {@link SkillError} with the reason for anything else. */
 export async function uploadSkill(asked: SkillUpload): Promise<{ created: boolean; version: string; storeUrl: string }> {
   const { screen, skill, at, status } = await screenOf(asked.id, await foundSkills(), asked.slug);
@@ -458,7 +467,6 @@ export async function uploadSkill(asked: SkillUpload): Promise<{ created: boolea
     console.warn(`[my-skills] upload refused: ${outcome.code}`);
     throw new SkillError({ code: outcome.code, message: publishFailure(outcome.code, outcome.message).message });
   }
-  await set(RECEIPTS_KEY, { ...(await receipts()), [asked.id]: { slug: at.slug, version: screen.version, digest: skill.digest } satisfies Receipt })
-    .catch((err) => console.warn("[my-skills] uploaded, but not remembered:", err instanceof Error ? err.message : err));
+  await remember(asked.id, { slug: at.slug, version: screen.version, digest: skill.digest });
   return { created: outcome.created, version: screen.version, storeUrl: outcome.storeUrl };
 }

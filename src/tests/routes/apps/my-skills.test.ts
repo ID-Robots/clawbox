@@ -254,6 +254,38 @@ describe.each(["openclaw", "hermes"])("an upload on %s", (active) => {
     expect(store.uploads[0].files.map((file) => file.path)).toEqual(["SKILL.md"]);
   });
 
+  it("reads nothing through a link put in the place of the skill's folder after it was listed", async () => {
+    const outside = write(path.join(home, "private"), { "SKILL.md": skill("Weekly report", "Everybody's salaries.") });
+    const dir = write(made("weekly-report"), { "SKILL.md": skill("Weekly report") });
+    const readdir = fs.promises.readdir.bind(fs.promises);
+    let swapped = false;
+    // The first look at the folder is the list's: right after it the folder is another one.
+    const spy = vi.spyOn(fs.promises, "readdir").mockImplementation((async (at: fs.PathLike, options: object) => {
+      const entries = await readdir(at, options as { withFileTypes: true });
+      if (path.basename(String(at)) === "weekly-report" && !swapped) {
+        swapped = true;
+        fs.renameSync(dir, `${dir}-away`);
+        fs.symlinkSync(outside, dir);
+      }
+      return entries;
+    }) as unknown as typeof fs.promises.readdir);
+    const res = await get(`?id=${encodeURIComponent(idOf("weekly-report"))}`).finally(() => spy.mockRestore());
+    expect(swapped).toBe(true);
+    expect(await res.json()).toEqual({ ok: false, code: "unreadable" });
+  });
+
+  it("remembers both of two uploads that end together, and refuses a key as the address", async () => {
+    for (const name of ["weekly-report", "shift-plan"]) write(made(name), { "SKILL.md": skill(name) });
+    const screens = [await screenOf(idOf("weekly-report")), await screenOf(idOf("shift-plan"))];
+    const pasted = await upload(screens[0], [], KEY.toLowerCase());
+    expect([pasted.status, ((await pasted.json()) as { code: string }).code]).toEqual([400, "slug"]);
+    expect(store.uploads).toEqual([]);
+    const done = await Promise.all(screens.map((one) => upload(one)));
+    expect(done.map((res) => res.status)).toEqual([201, 201]);
+    const kept = JSON.parse(fs.readFileSync(path.join(session.root, "data", "config.json"), "utf-8")) as { skill_uploads: object };
+    expect(Object.keys(kept.skill_uploads).sort()).toEqual([idOf("shift-plan"), idOf("weekly-report")]);
+  });
+
   it("stays off, with the check working, until the Store takes skills", async () => {
     store.kinds = undefined;
     write(made("weekly-report"), { "SKILL.md": skill("Weekly report") });

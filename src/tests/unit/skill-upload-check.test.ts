@@ -39,6 +39,10 @@ it.each(['password = os.environ["DB_PASSWORD"]', "api_key: <your key>", "passwor
   expect(kinds(text)).toEqual(new Set());
 });
 
+it.each(["clients/Ivan Petrov/contract.md", "clients/Ivan_Petrov.md", "Ivan-Petrov/notes.md"])("points out the person in the path %j", (path) => {
+  expect(checkSkillFile({ path, bytes: Buffer.from("x"), text: "x" }, known)).toEqual([{ kind: "name", line: null, text: "Ivan Petrov" }]);
+});
+
 it("asks for a look at a file that is no text", () => {
   const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3]);
   expect(skillFileText(bytes)).toBeNull();
