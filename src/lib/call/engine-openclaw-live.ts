@@ -10,6 +10,7 @@ import {
   type CallStartOptions,
   type CallVoice,
   toldAfterPause,
+  REQUEST_FAILED,
 } from "./engine";
 import { userChatLimitSentence } from "@/lib/chat-error-text";
 import { isSentinel } from "@/lib/chat-sentinels";
@@ -241,7 +242,8 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     const settle = (said: string) => { if (running.delete(runId) && (deaf || pausedAt !== null)) call?.onLateAnswer?.(isSentinel(said) ? "" : said, runId); };
     if (name === "chat") {
       if (state === "final") settle(payload.message ? readLiveReply(payload.message).text : "");
-      else if (state === "error" || state === "aborted") settle("");
+      else if (state === "error") settle(REQUEST_FAILED);
+      else if (state === "aborted") settle("");
     } else if (name === "agent") {
       const { phase, terminalReply } = record(payload.data);
       const atEnd = words(record(terminalReply).text);

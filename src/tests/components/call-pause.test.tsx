@@ -155,7 +155,11 @@ function call(id: CallEngineId, overrides: Partial<UseCallOptions> = {}) {
       await pass(0);
     },
     /** Or it is not taken at all. */
-    refuse: async (why: string | Error) => { act(() => answers.shift()!(Promise.reject(typeof why === "string" ? new Error(why) : why))); await pass(0); },
+    refuse: async (why: string | Error) => {
+      if (id === "openclaw-live") act(() => socket.frame("chat", { sessionKey: KEY, runId: `talk-realtime-consult-${runs}`, state: "error", errorMessage: String(why) }));
+      else act(() => answers.shift()!(Promise.reject(typeof why === "string" ? new Error(why) : why)));
+      await pass(0);
+    },
     /** What the page has put into the conversation. */
     inChat: () => (id === "openclaw-live" ? gateway.of("talk.client.transcript").map((row) => row.text as string) : turns.map((turn) => turn.text)),
     /** What the voice of the call that is up was given to say. */
@@ -608,7 +612,7 @@ describe.each(ENGINES)("a pause of a %s call", (id) => {
     expect(rig.told().join("")).not.toContain("could not take this request");
   });
 
-  it.skipIf(id === "openclaw-live").each<[string, (rig: ReturnType<typeof call>) => unknown]>([
+  it.each<[string, (rig: ReturnType<typeof call>) => unknown]>([
     ["during it", async (rig) => { rig.pause(); await pass(5_000); }],
     ["while its last word is said", (rig) => rig.pauseByTool()],
   ])("says afterwards that a request did not work when it failed %s", async (_when, pauseIt) => {

@@ -412,7 +412,7 @@ export function useCall(options: UseCallOptions): CallControls {
     call.pausedIn = optionsRef.current.host.conversationNow?.(call.sessionKey).catch(() => null) ?? null;
     call.pausedEngines.add(call.engine);
     // Nobody says which turn it was.
-    if (asked === "assistant") call.pausedBy = new Set(call.pausedEngines);
+    if (asked === "assistant") for (const engine of call.pausedEngines) call.pausedBy.add(engine);
     setSayHello(false);
     dispatch({ type: "pause" });
     const overdue = setTimeout(() => { if (callRef.current === call && call.pausedAt === at) finish({ reason: "pause_limit" }); }, CALL_PAUSE_MAX_MS);
@@ -550,7 +550,7 @@ export function useCall(options: UseCallOptions): CallControls {
       if (!mine()) return false;
       if (call.pausedAt === null) return putOnPause("assistant");
       // The owner was quicker: that it is paused is no news from this turn either.
-      call.pausedBy = new Set(call.pausedEngines);
+      for (const engine of call.pausedEngines) call.pausedBy.add(engine);
       return true;
     });
     if (letGo) call.cleanups.push(letGo);
