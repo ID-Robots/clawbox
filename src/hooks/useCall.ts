@@ -192,10 +192,12 @@ export function gatewayFromSocket(socket: WebSocket, request: CallHost["request"
       let looking: ReturnType<typeof setInterval> | undefined;
       const hear = (line: WebSocket) => {
         clearInterval(looking);
+        const look = () => { const now = next(); if (now && now !== line) hear(now); };
+        const lost = () => { looking = setInterval(look, NEXT_SOCKET_MS); };
+        // Closed before anybody listened, as for a question that waited behind another: it says so no more.
+        if (line.readyState === WebSocket.CLOSED) { lost(); look(); return; }
         line.addEventListener("message", onMessage, { signal: over.signal });
-        line.addEventListener("close", () => {
-          looking = setInterval(() => { const now = next(); if (now && now !== line) hear(now); }, NEXT_SOCKET_MS);
-        }, { signal: over.signal, once: true });
+        line.addEventListener("close", lost, { signal: over.signal, once: true });
       };
       hear(socket);
       return () => { over.abort(); clearInterval(looking); };
@@ -235,9 +237,9 @@ interface LiveCall {
   up: boolean;
   /** Since when it is paused. */
   pausedAt: number | null;
-  /** The engine that was up as the last pause began. */
-  pausedEngine: CallEngine | null;
-  /** The engines whose turn asked for a pause: that it is paused is no news once the call goes on, however late it is said. */
+  /** The engines that were up as a pause began: work of any of them can still go on. */
+  pausedEngines: Set<CallEngine | null>;
+  /** The ones of them whose turn may have asked for a pause: that it is paused is no news once the call goes on, however late it is said. */
   pausedBy: Set<CallEngine | null>;
   /** What was said before the last pause. */
   before: EndedCall["lines"];
@@ -408,8 +410,9 @@ export function useCall(options: UseCallOptions): CallControls {
     const at = Date.now();
     call.pausedAt = at;
     call.pausedIn = optionsRef.current.host.conversationNow?.(call.sessionKey).catch(() => null) ?? null;
-    call.pausedEngine = call.engine;
-    if (asked === "assistant") call.pausedBy.add(call.engine);
+    call.pausedEngines.add(call.engine);
+    // Nobody says which turn it was.
+    if (asked === "assistant") call.pausedBy = new Set(call.pausedEngines);
     setSayHello(false);
     dispatch({ type: "pause" });
     const overdue = setTimeout(() => { if (callRef.current === call && call.pausedAt === at) finish({ reason: "pause_limit" }); }, CALL_PAUSE_MAX_MS);
@@ -456,7 +459,7 @@ export function useCall(options: UseCallOptions): CallControls {
       connected: false,
       up: false,
       pausedAt: null,
-      pausedEngine: null,
+      pausedEngines: new Set(),
       pausedBy: new Set(),
       before: [],
       results: [],
@@ -547,7 +550,7 @@ export function useCall(options: UseCallOptions): CallControls {
       if (!mine()) return false;
       if (call.pausedAt === null) return putOnPause("assistant");
       // The owner was quicker: that it is paused is no news from this turn either.
-      call.pausedBy.add(call.pausedEngine);
+      call.pausedBy = new Set(call.pausedEngines);
       return true;
     });
     if (letGo) call.cleanups.push(letGo);

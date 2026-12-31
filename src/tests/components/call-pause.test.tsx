@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useCall, type CallHost, type UseCallOptions } from "@/hooks/useCall";
+import { gatewayFromSocket, useCall, type CallHost, type UseCallOptions } from "@/hooks/useCall";
 import { CALL_GOODBYE_MS, CALL_MAX_MS, CALL_PAUSE_MAX_MS } from "@/lib/call/call-state";
 import type { CallEngineId, CallTurn, CallTurnAnswer } from "@/lib/call/engine";
 import { createOpenclawLiveEngine } from "@/lib/call/engine-openclaw-live";
@@ -441,6 +441,25 @@ describe.each(ENGINES)("a pause of a %s call", (id) => {
     expect(rig.told().join("")).toContain("They open at ten.");
   });
 
+  it.each([["by the button again", true], ["by the tool itself", false]])("by the assistant's tool, for work from before an earlier pause, and %s: its own \"it is paused\" is no news either", async (_way, pressed) => {
+    const rig = await placed();
+    await rig.say("Look up the opening hours, and let us stop here meanwhile.");
+    await rig.handOver();
+    rig.pause();
+    await lastWord();
+    await rig.goOn();
+    rig.stillWorks();
+    if (pressed) rig.pause();
+    expect(rig.pauseByTool()).toBe(true);
+    await lastWord();
+    expect(rig.phase()).toBe("paused");
+    await rig.answer("Okay, it is paused. They open at ten.", 1);
+    await rig.goOn();
+    await pass(5_000);
+    expect(rig.told().join("")).not.toContain("it is paused");
+    expect(rig.told().join("").split("They open at ten.")).toHaveLength(2);
+  });
+
   it.each([
     ["while the last word is said", 100, "They open at ten."],
     ["5 s later", 5_000, "They open at ten."],
@@ -838,4 +857,30 @@ it("does not pause a call that is still connecting, and a mute outlives a pause"
   expect(rig.now().state.muted).toBe(true);
   expect(open()).toHaveLength(1);
   expect(sending()).toHaveLength(0);
+});
+
+// A question of a paused call that waited behind another is sent when the first is answered: the chat's line may be a new one by then.
+it("somebody who begins to listen on a line that has closed already hears the chat's next one, once", async () => {
+  const [gone, first, second] = [new FakeGatewaySocket(), new FakeGatewaySocket(), new FakeGatewaySocket()];
+  let now: FakeGatewaySocket | null = null;
+  gone.lose();
+  const heard: unknown[] = [];
+  const off = gatewayFromSocket(gone as unknown as WebSocket, vi.fn(), () => now as unknown as WebSocket | null).onEvent((_name, { nr }) => heard.push(nr));
+  await pass(1_000);
+  now = first;
+  await pass(100);
+  first.frame("chat", { nr: 1 });
+  first.lose();
+  now = second;
+  await pass(100);
+  second.frame("chat", { nr: 2 });
+  // There already: not a moment later.
+  const offToo = gatewayFromSocket(gone as unknown as WebSocket, vi.fn(), () => now as unknown as WebSocket | null).onEvent((_name, { nr }) => heard.push(nr));
+  second.frame("chat", { nr: 3 });
+  off();
+  offToo();
+  second.frame("chat", { nr: 4 });
+  await pass(1_000);
+  expect(heard).toEqual([1, 2, 3, 3]);
+  expect(vi.getTimerCount()).toBe(0);
 });
