@@ -1999,6 +1999,8 @@ export const bg: Record<string, string> = {
   "whatsNew.closeFullscreen": "Затворете цял екран",
   "whatsNew.previousScreenshot": "Предишна екранна снимка",
   "whatsNew.nextScreenshot": "Следваща екранна снимка",
+  "whatsNew.clipSound": "Пуснете със звук",
+  "whatsNew.clipSoundTaken": "Без звук по време на разговор или докато асистентът говори",
   // Chat while Local AI answers: the first-reply note and the waiting line.
   "localModels.chatBannerTitle": "Работи на тази ClawBox.",
   "localModels.chatBannerBody": "Първият отговор може да отнеме до минута, докато локалният модел се зареди. След това е по-бързо.",

@@ -75,7 +75,7 @@ function requesterOf(ctx) {
 const talkBegan = new Map();
 /** The last run of each conversation, and of all live calls (`talk-`): the two queues a live call's run waits in. */
 const lastRuns = new Map();
-/** Longer than a run that waited takes to begin once the one before it is over. */
+/** Ten times what a run that waited takes to begin once the one before it is over, as measured on a device: OpenClaw promises no limit. */
 const WAITED_MS = 10_000;
 function noteBegan(runId, sessionKey) {
   if (!runId || talkBegan.has(runId)) return;

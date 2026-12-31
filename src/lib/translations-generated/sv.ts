@@ -7572,6 +7572,8 @@ const table: Record<string, string> = {
   "whatsNew.checkedBody": "Efter en större kodkörning går en separat granskare igenom vad du bad om och skickar tillbaka det som inte stämmer. Kodagenten öppnas med det som körs nu, ett projekt är ett enda samtal med en översikt, och när en körning fastnar hjälper assistenten först och frågar dig sist.",
   "whatsNew.checkedSummary": "En separat granskare går igenom vad du bad om, och assistenten hjälper först när en körning fastnar.",
   "whatsNew.checkedTitle": "Kodkörningar som kontrollerar sitt arbete",
+  "whatsNew.clipSound": "Spela med ljud",
+  "whatsNew.clipSoundTaken": "Inget ljud under ett samtal eller medan assistenten talar",
   "whatsNew.closeFullscreen": "Stäng helskärm",
   "whatsNew.desktopBody": "Levande bakgrund lägger en långsamt rörlig scen bakom ikonerna: en av tio, eller en som din AI skapar efter din beskrivning. Den är av tills du väljer en under Inställningar → Utseende och språk. Högerklicka på en ikon och välj ”Byt ikon”, så ritar ClawBox AI en ny efter din beskrivning. ”Återställ originalet” tar tillbaka den gamla.",
   "whatsNew.desktopSummary": "Lägg en rörlig scen bakom ikonerna, en av tio eller din egen, och låt ClawBox AI rita om en ikon efter din beskrivning.",

@@ -414,6 +414,14 @@ const nextConfig: NextConfig = {
         source: "/fonts/app-styles/:path*",
         headers: [{ key: "Access-Control-Allow-Origin", value: "*" }],
       },
+      {
+        // The What's new clips and their pictures (TASK-4182). Chrome lets go
+        // of a video that has stood hidden for a while and asks for it again
+        // on its next turn, which on the update screen comes while this server
+        // is down: with public/'s default `max-age=0` the clip was gone then.
+        source: "/whats-new/:path*",
+        headers: [{ key: "Cache-Control", value: "private, max-age=3600" }],
+      },
     ];
   },
 };

@@ -25,6 +25,22 @@ import { PORTAL_PLANS_URL } from "@/lib/clawai-usage";
  */
 export const WHATS_NEW_RELEASE = "4.6";
 
+interface WhatsNewHighlight {
+  icon: string;
+  title: string;
+  body: string;
+  summary: string;
+  image: string;
+  fullImage: string;
+  /**
+   * The highlight as a short clip with a voice, from `public/`, played over
+   * its picture (TASK-4182). A later clip is its file and this line.
+   */
+  video?: string;
+  /** The clip's English captions, when there is a `.vtt` beside it. */
+  captions?: string;
+}
+
 /**
  * The highlights of the release {@link WHATS_NEW_RELEASE} names, in the order
  * its release notes list them — catalogue keys, so they read in the owner's
@@ -41,7 +57,7 @@ export const WHATS_NEW_RELEASE = "4.6";
  * `fullImage` (up to 1920x1200), fitted to the screen. Every highlight has a
  * picture of its own, never a stand-in: whats-new.test.ts holds the list to it.
  */
-export const WHATS_NEW_HIGHLIGHTS = [
+export const WHATS_NEW_HIGHLIGHTS: readonly WhatsNewHighlight[] = [
   {
     icon: "palette",
     title: "whatsNew.lookTitle",
@@ -49,6 +65,8 @@ export const WHATS_NEW_HIGHLIGHTS = [
     summary: "whatsNew.lookSummary",
     image: "/whats-new/4.6/look.webp",
     fullImage: "/whats-new/4.6/look-full.webp",
+    video: "/whats-new/4.6/look.mp4",
+    captions: "/whats-new/4.6/look.vtt",
   },
   {
     icon: "record_voice_over",
@@ -57,6 +75,8 @@ export const WHATS_NEW_HIGHLIGHTS = [
     summary: "whatsNew.callSummary",
     image: "/whats-new/4.6/call.webp",
     fullImage: "/whats-new/4.6/call-full.webp",
+    video: "/whats-new/4.6/call.mp4",
+    captions: "/whats-new/4.6/call.vtt",
   },
   {
     icon: "subtitles",
@@ -65,6 +85,8 @@ export const WHATS_NEW_HIGHLIGHTS = [
     summary: "whatsNew.wordsSummary",
     image: "/whats-new/4.6/live-words.webp",
     fullImage: "/whats-new/4.6/live-words-full.webp",
+    video: "/whats-new/4.6/live-words.mp4",
+    captions: "/whats-new/4.6/live-words.vtt",
   },
   {
     icon: "groups",
@@ -73,6 +95,8 @@ export const WHATS_NEW_HIGHLIGHTS = [
     summary: "whatsNew.rolesSummary",
     image: "/whats-new/4.6/roles.webp",
     fullImage: "/whats-new/4.6/roles-full.webp",
+    video: "/whats-new/4.6/roles.mp4",
+    captions: "/whats-new/4.6/roles.vtt",
   },
   {
     icon: "qr_code_2",
@@ -81,6 +105,8 @@ export const WHATS_NEW_HIGHLIGHTS = [
     summary: "whatsNew.pairSummary",
     image: "/whats-new/4.6/phone.webp",
     fullImage: "/whats-new/4.6/phone-full.webp",
+    video: "/whats-new/4.6/phone.mp4",
+    captions: "/whats-new/4.6/phone.vtt",
   },
   {
     icon: "wallpaper",
@@ -89,6 +115,8 @@ export const WHATS_NEW_HIGHLIGHTS = [
     summary: "whatsNew.desktopSummary",
     image: "/whats-new/4.6/desktop.webp",
     fullImage: "/whats-new/4.6/desktop-full.webp",
+    video: "/whats-new/4.6/desktop.mp4",
+    captions: "/whats-new/4.6/desktop.vtt",
   },
   {
     icon: "fact_check",
@@ -98,7 +126,7 @@ export const WHATS_NEW_HIGHLIGHTS = [
     image: "/whats-new/4.6/coding-agent.webp",
     fullImage: "/whats-new/4.6/coding-agent-full.webp",
   },
-] as const;
+];
 
 /**
  * The docs page the card links to: `docs-site/whats-new.mdx`, whose newest
