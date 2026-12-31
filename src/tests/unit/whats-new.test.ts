@@ -110,6 +110,7 @@ describe("which versions the card is about", () => {
       if (!video) continue;
       const bytes = readFileSync(path.join(process.cwd(), "public", video));
       expect(bytes.length, video).toBeLessThan(1.5 * 1024 * 1024);
+      expect(bytes.indexOf("moov"), video).toBeGreaterThan(0);
       expect(bytes.indexOf("moov"), video).toBeLessThan(bytes.indexOf("mdat"));
     }
   });

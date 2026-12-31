@@ -998,6 +998,19 @@ export default function UpdateWhatsNewShowcase({
   const clipKey = activeView?.kind === "clip" || activeView?.kind === "frame" ? `${activeView.kind}:${activeView.media.src}` : null;
   const loading = !playing && clipKey !== null && shownClip !== clipKey;
 
+  // The speaker button had the focus and this feature has none to take it over: the panel does, and holds nothing by it.
+  const panel = useRef<HTMLDivElement>(null);
+  const handing = useRef(false);
+  const speaker = video !== null;
+  const { refocusRef } = sound;
+  useLayoutEffect(() => {
+    if (speaker || !refocusRef.current || document.activeElement !== document.body) return;
+    refocusRef.current = false;
+    handing.current = true;
+    panel.current?.focus({ preventScroll: true });
+    handing.current = false;
+  }, [current, speaker, refocusRef]);
+
   const turn = useCallback(() => {
     setIndex((current + 1) % count);
     setShownClip(null);
@@ -1102,7 +1115,7 @@ export default function UpdateWhatsNewShowcase({
         onMouseEnter={onMouseEnter}
         onMouseLeave={() => setHovered(false)}
         // Not by the speaker button: it is pressed to hear the show go on.
-        onFocus={(event) => setFocused(!event.target.hasAttribute("data-clip-sound"))}
+        onFocus={(event) => setFocused(!handing.current && !event.target.hasAttribute("data-clip-sound"))}
         onBlur={onBlur}
         onKeyDown={onKeyDown}
         onTouchStart={narrow ? onTouchStart : undefined}
@@ -1124,6 +1137,7 @@ export default function UpdateWhatsNewShowcase({
         </div>
 
         <div
+          ref={panel}
           role="tabpanel"
           id={`${id}-panel`}
           aria-labelledby={`${id}-tab-${current}`}

@@ -370,6 +370,21 @@ describe("a highlight's clip on the update screen", () => {
     expect(show.querySelector(".wns-body")).not.toHaveClass("sr-only");
   });
 
+  it("keeps the focus in the show when it goes on to a highlight without a speaker button, and still goes on", () => {
+    const show = mountShow();
+    fireEvent.click(within(show).getAllByRole("tab")[1]);
+    const second = loads(stageVideo());
+    act(() => speaker().focus());
+    fireEvent.click(speaker());
+    fireEvent.ended(second);
+    advance(0);
+    expect(show).toHaveAttribute("data-index", "2");
+    noSpeaker();
+    expect(document.activeElement).toBe(within(show).getByRole("tabpanel"));
+    advance(SHOWCASE_ADVANCE_MS);
+    expect(show).toHaveAttribute("data-index", "0");
+  });
+
   it("starts a clip the system paused again, and gives way to the screenshot when it may not", async () => {
     mountShow();
     const first = loads(stageVideo());
