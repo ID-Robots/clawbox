@@ -295,9 +295,9 @@ let keepsTextAnswer: Promise<boolean | null> | null = null;
  * out of time is not an answer, and the next start asks again.
  */
 export async function systemdRunKeepsText(systemdRunPath: string): Promise<boolean> {
-  keepsTextAnswer ??= askKeepsText(systemdRunPath);
-  const answer = await keepsTextAnswer;
-  if (answer === null) keepsTextAnswer = null;
+  const asked = (keepsTextAnswer ??= askKeepsText(systemdRunPath));
+  const answer = await asked;
+  if (answer === null && keepsTextAnswer === asked) keepsTextAnswer = null;
   return answer === true;
 }
 
