@@ -545,6 +545,9 @@ import {
   buildScopeArgv,
   RUN_NICE,
   stopFinishStepScopes,
+  systemdRunKeepsText,
+  systemdRunKeepsTextNow,
+  type SystemdRunProbe,
 } from "@/lib/coding-run-unit";
 import { cpuBudgetBrief, hostCpuCount, MAX_CPU_BUDGET, onBatteryPower, RUN_CPU_BUDGET_ENV, runCpuBudget } from "@/lib/coding-run-cpu";
 import { LESSON_CHANNEL_BRIEF, readRunNotes, runNotesBlock, runNotesHaveRoom, settleRunNotes } from "@/lib/coding-run-notes";
@@ -6397,6 +6400,13 @@ interface SpawnTools {
   scopePath: string | null;
 }
 
+/** SpawnTools.scopePath from what the probe said. Its version is asked here, where a start may still wait: spawnRun may not. */
+async function scopePathOf(scope: SystemdRunProbe): Promise<string | null> {
+  const scopePath = scope.available ? scope.path : null;
+  if (scopePath) await systemdRunKeepsText(scopePath);
+  return scopePath;
+}
+
 /** The tail of a run's stream log, and where this process has read up to. */
 interface StreamFollower {
   path: string;
@@ -7203,7 +7213,7 @@ async function reattachTools(): Promise<SpawnTools> {
   // An empty setpriv path is not a hole in the capability fence: it never
   // reaches argv, because the only spawn that could use it — the one automatic
   // retry — fails at `spawn` and is reported as "Retry could not start".
-  return { setprivPath: setprivPath ?? "", scopePath: scope.available ? scope.path : null };
+  return { setprivPath: setprivPath ?? "", scopePath: await scopePathOf(scope) };
 }
 
 /** The minimum LiveRun for a run this process did not spawn. */
@@ -18496,7 +18506,7 @@ function spawnRun(
   // never refused the name of a scope systemd is still collecting.
   const unit = tools.scopePath ? runScopeUnit(`${run.id}-${spawnToken}`) : null;
   const { bin, argv } = unit && tools.scopePath
-    ? buildScopeArgv(tools.scopePath, unit, dropped.bin, dropped.argv)
+    ? buildScopeArgv(tools.scopePath, unit, dropped.bin, dropped.argv, systemdRunKeepsTextNow(tools.scopePath))
     : dropped;
   // Output to FILES, not pipes: a run whose parent has died would be killed by
   // the first line it printed down a closed pipe, which would undo the scope.
@@ -22059,7 +22069,7 @@ async function requireSpawnTools(): Promise<SpawnTools> {
   // A box that cannot detach a run still runs: the run is a plain child again
   // and readiness says so (`detachedRuns`). Refusing to start over it would turn
   // a run that dies at the next restart into a run that never happens.
-  return { setprivPath, scopePath: scope.available ? scope.path : null };
+  return { setprivPath, scopePath: await scopePathOf(scope) };
 }
 
 async function requireSetpriv(): Promise<string> {
