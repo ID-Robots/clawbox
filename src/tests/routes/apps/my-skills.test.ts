@@ -120,7 +120,7 @@ describe("which skills are listed", () => {
     write(path.join(session.root, "data"), { "default-skills.json": JSON.stringify({ skills: { reminders: { sha256: "0" }, "docs-maker": { sha256: null, owner: true } } }) });
     write(session.root, { "config/default-skills/inbox-triage/SKILL.md": skill("inbox-triage", "Today's.") });
     write(path.join(home, ".openclaw/agents/main/agent/workshop-skills"), {
-      "close-the-month/SKILL.md": skill("Close the month"), ".archive/old/1/SKILL.md": skill("old"),
+      "close-the-month/SKILL.md": skill("Close the month"), "inbox-triage/SKILL.md": skill("inbox-triage"), ".archive/old/1/SKILL.md": skill("old"),
       "market-item/SKILL.md": skill("market-item"), "market-item/.clawhub/origin.json": "{}",
       "older-item/SKILL.md": skill("older-item"), "older-item/.clawdhub/origin.json": "{}",
     });
@@ -146,6 +146,15 @@ describe("which skills are listed", () => {
 
   it("lists nothing when the record of what was installed cannot be read", async () => {
     write(workspace(), { "skills/weekly-report/SKILL.md": skill("Weekly report"), ".clawhub/lock.json": "{ half" });
+    const res = await get();
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ ok: false, code: "unreadable" });
+  });
+
+  it("Hermes: lists nothing when the names of the shipped ones cannot be read", async () => {
+    harness.active = "hermes";
+    fs.rmSync(path.join(home, ".hermes/skills/.bundled_manifest"));
+    write(path.join(home, ".hermes/skills"), { "weekly-report/SKILL.md": skill("Weekly report"), ".bundled_manifest/x": "a folder in its place" });
     const res = await get();
     expect(res.status).toBe(503);
     expect(await res.json()).toEqual({ ok: false, code: "unreadable" });
@@ -270,8 +279,8 @@ describe.each(["openclaw", "hermes"])("an upload on %s", (active) => {
     expect(kindsIn(screen, "plain.md").size).toBe(0);
     const none = await upload(screen);
     expect(none.status).toBe(409);
-    expect(await none.json()).toEqual({ ok: false, code: "confirm", files: ["SKILL.md", "where.md"] });
-    expect(await (await upload(screen, ["SKILL.md"])).json()).toEqual({ ok: false, code: "confirm", files: ["where.md"] });
+    expect(await none.json()).toEqual({ ok: false, code: "confirm", files: ["SKILL.md", "where.md"], screen: expect.objectContaining({ digest: screen.digest }) });
+    expect(await (await upload(screen, ["SKILL.md"])).json()).toEqual({ ok: false, code: "confirm", files: ["where.md"], screen: expect.objectContaining({ digest: screen.digest }) });
     expect(store.uploads).toEqual([]);
     expect((await upload(screen, ["SKILL.md", "where.md"])).status).toBe(201);
   });
@@ -285,7 +294,7 @@ describe.each(["openclaw", "hermes"])("an upload on %s", (active) => {
     expect(kindsIn(screen, "SKILL.md")).toEqual(new Set(kinds));
     const none = await upload(screen);
     expect(none.status).toBe(409);
-    expect(await none.json()).toEqual({ ok: false, code: "confirm", files: ["SKILL.md"] });
+    expect(await none.json()).toEqual({ ok: false, code: "confirm", files: ["SKILL.md"], screen: expect.objectContaining({ digest: screen.digest }) });
     expect(store.uploads).toEqual([]);
     expect((await upload(screen, ["SKILL.md"])).status).toBe(201);
   });

@@ -142,6 +142,8 @@ const COOKIE_RE = /(?<![\p{L}\p{N}])cookies?["']?\s*[:=]\s*(.{1,400})/giu;
 
 /** A value that only says where the secret is: a variable, a call, a template. */
 const REFERENCE_RE = /^(?:\$(?:[{(]|\w+(?![\w!^*]))|%(?:\w+%|[({sd])|\{\{|<|\[|@[\w./-]+(?:$|\())|^(?:os|process|env|environ|self|this|config|settings|args|opts|options|params|secrets|vars|ctx|context|import|getpass|request|req|data|vault|keyring|op)\b[.([:]|^[A-Za-z_$][\w$.]*[([]|\$\{|\{\{/i;
+/** Written like a variable or a call, and as well a password: `$ecret2026`, `Summer(2026)x`. */
+const MAYBE_NO_REFERENCE_RE = /^\$(?=\w*\d)(?=\w*[a-z])\w+$|^[A-Za-z]\w*[([]\w*\d\w*[)\]]\w+$/;
 /** Words a made-up example is written with. */
 const PLACEHOLDER_RE = /(?:^|[^a-z])(?:your|my|example|sample|placeholder|dummy|insert|replace|change[-_ ]?me|todo|here|enter|paste|xxx+)(?:$|[^a-z])|^[x*•.…_-]+$|x{4,}|\*{3,}/i;
 const NOT_A_VALUE = new Set(["required", "optional", "none", "null", "nil", "true", "false", "unset", "empty", "string", "str", "text", "number", "bool", "boolean", "undefined", "any", "yes", "no", "password", "pass", "secret", "token", "key"]);
@@ -222,6 +224,7 @@ function underName(kind: "password" | "key", value: string, how: { quoted: boole
   if (!how.quoted && /\s/.test(value)) return value.split(/\s+/).some((word) => of(word) === "secret" || (word.length >= 12 && !madeOfWords(word))) ? "maybe" : null;
   const now = of(value);
   const v = value.replace(/^[(<]+|[)>.]+$/g, "").trim();
+  if (now === null && (MAYBE_NO_REFERENCE_RE.test(value) || (how.quoted && /^[A-Za-z]\w*\(\d+\)$/.test(value)))) return "maybe";
   const words = madeOfWords(v);
   if (words && PLACE_RE.test(v)) return now === "secret" && kind === "password" ? "maybe" : null;
   if (now === "secret" || v.length < 4 || NOT_A_VALUE.has(v.toLowerCase()) || REFERENCE_RE.test(value) || (PLACEHOLDER_RE.test(v) && !/\d/.test(v))) return now;
@@ -395,7 +398,7 @@ const INVISIBLE_RE = /[\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
 
 /** The cells of a table's row, or of a line of CSV. */
 function cellsOf(row: string, sep: string): string[] {
-  const cells = sep === "|" ? row.split("|") : [...row.matchAll(sep === "\t" ? /(?:^|\t)("[^"]*"|[^\t]*)/g : sep === ";" ? /(?:^|;)("[^"]*"|[^;]*)/g : /(?:^|,)("[^"]*"|[^,]*)/g)].map((m) => m[1]);
+  const cells = sep === "|" ? row.split("|") : [...`${sep}${row}`.matchAll(sep === "\t" ? /\t("[^"]*"|[^\t]*)/g : sep === ";" ? /;("[^"]*"|[^;]*)/g : /,("[^"]*"|[^,]*)/g)].map((m) => m[1]);
   return cells.map((cell) => cell.trim().replace(/^"(.*)"$/, "$1"));
 }
 
@@ -517,6 +520,8 @@ export function checkSkillFile(file: { path: string; bytes: Uint8Array; text: st
   // A picture or an archive: only what stands in it as it is can be seen, so it always needs a yes too.
   const raw = Buffer.from(file.bytes).toString("latin1");
   const plainSecret = known.secrets.some((value) => value.length >= 8 && raw.includes(value))
-    || [API_KEY_RE, PRIVATE_KEY_RE].some((re) => [...raw.matchAll(re)].some((m) => !exampleToken(m[0])));
+    || [API_KEY_RE, PRIVATE_KEY_RE, ...TOKEN_RES].some((re) => [...raw.matchAll(re)].some((m) => !exampleToken(m[0]) && !(TOKEN_RES.includes(re) && wordy(m[0]))))
+    // Text in an older encoding: Latin-1 as it is, and windows-1251, whose letters stand in one block. Bun has no decoder for it.
+    || (!raw.includes("\0") && [raw, raw.replace(/[\xc0-\xff]/g, (one) => String.fromCharCode(one.charCodeAt(0) + 0x350))].some((text) => checkSkillText(text, known).some((one) => one.kind === "secret")));
   return [...inName, { kind: "unreadable", line: null, text: null }, ...(plainSecret ? [{ kind: "secret" as const, line: null, text: null }] : [])];
 }

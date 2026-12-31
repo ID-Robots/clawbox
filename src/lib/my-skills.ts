@@ -113,7 +113,7 @@ export type SkillRefusal =
   /** It is not what the owner saw. */
   | { code: "changed"; screen: SkillScreen }
   /** These files need a yes. */
-  | { code: "confirm"; files: string[] }
+  | { code: "confirm"; files: string[]; screen: SkillScreen }
   | { code: UploadOff; message?: string };
 
 export class SkillError extends Error {
@@ -200,7 +200,9 @@ async function openclawSkills(): Promise<Found[]> {
   const entry = recordIn(recordIn(recordIn(config.agents).entries)[agent]);
   const agentDir = typeof entry.agentDir === "string" && entry.agentDir.trim() ? resolveWorkspaceValue(entry.agentDir.trim()) : path.join(OPENCLAW_HOME, "agents", agent, "agent");
   const learned = path.join(agentDir, "workshop-skills");
-  for (const rel of await skillFolders(learned)) out.push({ id: `learned/${rel}`, dir: path.join(learned, rel), root: learned });
+  for (const rel of await skillFolders(learned)) {
+    if (!shipped.has(path.basename(rel))) out.push({ id: `learned/${rel}`, dir: path.join(learned, rel), root: learned });
+  }
   return out;
 }
 
@@ -210,6 +212,10 @@ async function openclawSkills(): Promise<Found[]> {
  * `created_by: "installed"`, or carry a catalogue provider's marker.
  */
 async function hermesSkills(): Promise<Found[]> {
+  // The reader below takes a manifest it cannot read for none at all.
+  await fs.promises.readFile(path.join(SKILLS_DIR, ".bundled_manifest")).catch((err: NodeJS.ErrnoException) => {
+    if (err.code !== "ENOENT") throw new SkillError({ code: "unreadable" });
+  });
   const [lock, bundled, usage, shipped] = await Promise.all([readHubLockState(), readBundledManifestNames(), jsonRecord(path.join(SKILLS_DIR, ".usage.json")), clawboxSkillNames()]);
   if (!lock.ok) throw new SkillError({ code: "unreadable" });
   const installed = new Set<string>();
@@ -448,7 +454,7 @@ export async function uploadSkill(asked: SkillUpload): Promise<{ created: boolea
   if (screen.digest !== asked.digest) throw new SkillError({ code: "changed", screen });
   const yes = new Set(asked.confirmed);
   const waiting = screen.files.filter((file) => file.findings.length > 0 && !yes.has(file.path)).map((file) => file.path);
-  if (waiting.length) throw new SkillError({ code: "confirm", files: waiting });
+  if (waiting.length) throw new SkillError({ code: "confirm", files: waiting, screen });
   if (screen.off) throw new SkillError({ code: screen.off, message: status.message });
   if (!skill.description || skill.description.length > DESCRIPTION_MAX) throw new SkillError({ code: "no_description" });
   if (skill.name.length > NAME_MAX) throw new SkillError({ code: "name_too_long" });

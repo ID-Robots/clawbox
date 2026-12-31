@@ -120,6 +120,16 @@ describe("My skills", () => {
     expect(button()).toBeDisabled();
   });
 
+  it("shows what else needs a yes when the box finds more than the screen did", async () => {
+    answer = { status: 409, body: { ok: false, code: "confirm", files: ["scripts/sum.py"], screen: { ...SCREEN, files: SCREEN.files.map((file) => ({ ...file, findings: [{ kind: "name", line: 1, text: "Maria" }] })) } } };
+    render(<MySkills />);
+    await open();
+    await userEvent.click(screen.getByTestId("my-skill-yes-SKILL.md"));
+    await userEvent.click(button());
+    expect(await screen.findByTestId("my-skill-refusal")).toHaveTextContent("here it is again");
+    for (const file of SCREEN.files) expect(screen.getByTestId(`my-skill-yes-${file.path}`)).not.toBeChecked();
+  });
+
   it("names the files a password, key or token is in, and offers no yes for them", async () => {
     first = { ...SCREEN, files: [{ ...SCREEN.files[0], findings: [{ kind: "secret", line: 3, text: null }] }] };
     render(<MySkills />);

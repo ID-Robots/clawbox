@@ -42,7 +42,7 @@ function offKey(off: UploadOff): string {
 }
 /** The refusals with a sentence of their own; any other gets the plain one. */
 const REFUSALS: Record<string, string> = {
-  changed: "st.own.e.changed", slug: "st.own.e.slug", slug_taken: "st.own.e.slugTaken", no_description: "st.own.e.noDescription", name_too_long: "st.own.e.nameTooLong",
+  changed: "st.own.e.changed", confirm: "st.own.e.changed", slug: "st.own.e.slug", slug_taken: "st.own.e.slugTaken", no_description: "st.own.e.noDescription", name_too_long: "st.own.e.nameTooLong",
   too_large: "st.own.e.tooLarge", package_too_large: "st.own.e.tooLarge", not_found: "st.own.e.notFound",
 };
 const refusalKey = (code: string | undefined) => REFUSALS[code ?? ""] ?? "st.own.e.failed";

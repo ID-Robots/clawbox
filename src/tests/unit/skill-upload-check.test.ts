@@ -212,3 +212,25 @@ describe("a long value on a line, or in a table, that speaks of a key", () => {
     expect(kinds(text)).toEqual(new Set());
   });
 });
+
+it("reads a CSV row whose first cell is empty", () => {
+  for (const sep of [",", ";", "\t"]) {
+    const text = `service${sep}password\n${sep}Robots2026!\nnas${sep}Robots2027!\n`;
+    expect(checkSkillText(text, known).filter((one) => one.kind === "secret").map((one) => one.line)).toEqual([2, 3]);
+  }
+});
+
+it("finds a password and a token in text of an older encoding", () => {
+  const token = `hf_${["aB3dE5gH7jK9", "mN1pQ3sT5v"].join("")}`;
+  const cyrillic = Buffer.from([0xcf, 0xe0, 0xf0, 0xee, 0xeb, 0xe0]); // "Парола" in windows-1251
+  const found = (bytes: Uint8Array) => checkSkillFile({ path: "notes.txt", bytes, text: skillFileText(bytes) }, known).map((one) => one.kind);
+  expect(found(Buffer.from("Gr\u00fc\u00dfe\nPassword: Zima2026!\n", "latin1"))).toEqual(["unreadable", "secret"]);
+  expect(found(Buffer.from(`Gr\u00fc\u00dfe ${token}\n`, "latin1"))).toEqual(["unreadable", "secret"]);
+  expect(found(Buffer.concat([cyrillic, Buffer.from(": Zima2026!\n")]))).toEqual(["unreadable", "secret"]);
+  expect(found(Buffer.from("Gr\u00fc\u00dfe aus K\u00f6ln\n", "latin1"))).toEqual(["unreadable"]);
+});
+
+it("asks about a password that is written like a variable or a call, and not about a real one", () => {
+  for (const text of ['password: "$ecret2026"', 'DB_PASSWORD="Summer(2026)x"', 'DB_PASSWORD="Summer(2026)"', "DB_PASSWORD=Summer(2026)x"]) expect([text, [...kinds(text)]]).toEqual([text, ["maybe"]]);
+  for (const text of ['password: "$DB_PASSWORD"', 'DB_PASSWORD="$DB_PASSWORD_2"', "password = args[1]", 'password = getpass("Password: ")', "API_KEY=$(cat key.txt)"]) expect([text, [...kinds(text)]]).toEqual([text, []]);
+});
