@@ -840,7 +840,8 @@ export function useCall(options: UseCallOptions): CallControls {
   useEffect(() => {
     if (!pausesSoon) return;
     const onPress = () => callRef.current?.silence?.heard();
-    const presses = ["pointerdown", "keydown", "click"] as const;
+    // Not as it goes down: without the sign the card's buttons move, and the click would miss the one pressed.
+    const presses = ["keydown", "click"] as const;
     for (const press of presses) window.addEventListener(press, onPress, true);
     return () => { for (const press of presses) window.removeEventListener(press, onPress, true); };
   }, [pausesSoon]);

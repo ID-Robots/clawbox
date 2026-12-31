@@ -1026,7 +1026,7 @@ describe.each(ENGINES)("a silent %s call", (id) => {
 
   it.each<[string, (rig: Rig) => unknown]>([
     ["a word", (rig) => rig.say("Yes.")],
-    ["a click anywhere", () => act(() => { document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })); })],
+    ["a click anywhere", () => act(() => { document.body.dispatchEvent(new MouseEvent("click", { bubbles: true })); })],
     ["a key", () => act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true })); })],
   ])("is counted anew from %s after the sign", async (_what, breaks) => {
     const rig = await placed();
@@ -1042,10 +1042,20 @@ describe.each(ENGINES)("a silent %s call", (id) => {
     isOver(rig);
   });
 
+  // The sign takes a line of the card along, and the buttons under it move: with the finger still down, the click would be lost.
+  it("keeps the sign until a press is let go", async () => {
+    const rig = await placed();
+    await pass(4.8 * MINUTE);
+    act(() => { document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })); });
+    expect(rig.now().pausesSoon).toBe(true);
+    act(() => { document.body.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+    expect(rig.now().pausesSoon).toBe(false);
+  });
+
   it("is still a silence when the owner only presses things before the sign", async () => {
     const rig = await placed();
     await pass(4 * MINUTE);
-    act(() => { document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })); });
+    act(() => { document.body.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
     await pass(MINUTE + 1_000);
     isOver(rig);
   });
