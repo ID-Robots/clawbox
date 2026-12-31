@@ -1635,13 +1635,13 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
   });
 
   /** A run that holds `what`, at work: its session is open and it has said nothing. */
-  async function holding(what: string): Promise<{ id: string; held: Held }> {
+  async function holding(what: string, on: Record<string, unknown> = {}): Promise<{ id: string; held: Held }> {
     const held = HELD[what];
     await held.arm();
     holdAfterInit();
     // Let go (`letGo`), it ends without a word of its own.
     fs.writeFileSync(path.join(base, "builder-1.jsonl"), "");
-    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: held.provider, ...held.on });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: held.provider, ...held.on, ...on });
     if (!fs.existsSync(secretsFile())) fs.writeFileSync(secretsFile(), "[]");
     await leftOnDisk(started.id, (r) => r.status === "running" && r.sessionId === "sess-builder" && turns("builder") === 1);
     return { id: started.id, held };
@@ -1841,6 +1841,124 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
     expect(await kept(id)).not.toContain(BETWEEN);
     expect(String(refused)).toMatch(/Not resumed: .*It stays paused; Stop ends the run/);
     expect([lib.getRun(id)?.status, turns("builder")]).toEqual(["paused", 2]);
+  });
+
+  const copies = () => Object.keys(streamFiles()).filter((n) => n.endsWith(".credentials"));
+  const failed = stream([init("sess-checker"), result(verdict("it fails").replace('"result":"pass"', '"result":"fail"'))]);
+  /** A run that held `what` and gave up: its acceptance check failed again after its one fix round, or it never left its deliverable. */
+  async function gaveUp(what: string, over: "a failed check" | "a missed deliverable" = "a failed check"): Promise<{ id: string; held: Held }> {
+    for (const n of [1, 2]) fs.writeFileSync(path.join(base, `checker-${n}.jsonl`), failed);
+    fs.writeFileSync(path.join(base, "checker.jsonl"), stream([init("sess-checker"), result(verdict("ran it"))]));
+    const run = await holding(what, over === "a failed check" ? { acceptance: GIVEN } : { deliverable: { kind: "paths", paths: ["app.js"] } });
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([result("Done.")]));
+    letGo();
+    // Between a look that failed and its fix round the record reads completed: wait for the end.
+    await leftOnDisk(run.id, (r) => r.status === "gave_up");
+    await settled(run.id);
+    return run;
+  }
+  /** Resumed in the session that knows them, it quotes both values; its check passes now. */
+  async function resumedQuoting(id: string): Promise<Run> {
+    fs.writeFileSync(path.join(base, `builder-${turns("builder") + 1}.jsonl`), stream(quotes));
+    await lib.resumeRun(id);
+    return await settled(id);
+  }
+  async function restartGaveUp(id: string, files = (left: Record<string, string>) => left, as: Record<string, unknown> = {}): Promise<void> {
+    const left = { ...(await leftOnDisk(id, (r) => as.status !== undefined || r.status === "gave_up")), files: files(streamFiles()) };
+    await lib._resetCodingAgentStateForTests();
+    fs.rmSync(streamDir(), { recursive: true, force: true });
+    fs.writeFileSync(runsFile(), JSON.stringify(left.runs.map((r) => (r.id === id ? { ...r, ...as } : r))));
+    putBackStreamFiles(left.files);
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    await lib.reconcileAfterRestart();
+    expect(lib.getRun(id)?.status).toBe("gave_up");
+  }
+
+  describe.each(["without", "with"])("a run that gave up, resumed %s a web server restart after its credential was replaced", (restarted) => {
+    it.each([
+      ["an account's key", "a failed check"],
+      ["an MCP server's value", "a failed check"],
+      ["an account's key", "a missed deliverable"],
+      ["an MCP server's value", "a missed deliverable"],
+    ] as const)("masks the old value and the new one: %s, after %s", async (what, over) => {
+      const { id, held } = await gaveUp(what, over);
+      await held.replace();
+      if (restarted === "with") await restartGaveUp(id);
+      if (over === "a missed deliverable") fs.writeFileSync(path.join(lib.getRun(id)!.directory, "app.js"), "1\n");
+      await resumedQuoting(id);
+      await expectMasked(id, held.masked);
+      // It ended for good: nothing of it is kept.
+      await vi.waitFor(() => expect(copies()).toEqual([]), { timeout: 10_000, interval: 20 });
+    });
+  });
+
+  it("masks a machine's token, the old and the new one, in a run on record as given up that is resumed after a restart", async () => {
+    // No gate makes a team's run give up today, and only a team's run is handed that token: the record is made to say so.
+    const { id, held } = await holding("a coding machine's token");
+    await pauseNow(id);
+    await held.replace();
+    await restartGaveUp(id, undefined, { status: "gave_up", completedAt: Date.now(), resumable: true });
+    await resumedQuoting(id);
+    await expectMasked(id, held.masked);
+    expect(copies()).toEqual([]);
+  });
+
+  it.each(["an account's key", "an MCP server's value"])("still resumes a run that gave up with no copy kept: %s replaced since", async (what) => {
+    const { id, held } = await gaveUp(what);
+    await held.replace();
+    await restartGaveUp(id, () => ({}));
+    await lib.resumeRun(id);
+    expect(await settled(id)).toMatchObject({ status: "completed", summary: "Done." });
+  });
+
+  it("masks the old key and the new one in the fix round of a completed run, its key replaced while its checker looked", async () => {
+    fs.writeFileSync(path.join(base, "checker-1.jsonl"), failed);
+    fs.writeFileSync(path.join(base, "checker.jsonl"), stream([init("sess-checker"), result(verdict("ran it"))]));
+    hold("checker", 1);
+    const { id, held } = await holding("an account's key", { acceptance: GIVEN });
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([result("Done.")]));
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream(quotes));
+    letGo();
+    await leftOnDisk(id, (r) => (r.acceptance as { state?: string }).state === "checking" && turns("checker") === 1);
+    await held.replace();
+    fs.writeFileSync(path.join(base, "release-checker-1"), "");
+    await vi.waitFor(() => expect(turns("builder")).toBe(2), { timeout: 10_000, interval: 20 });
+    await leftOnDisk(id, (r) => (r.acceptance as { state?: string }).state === "passed");
+    await settled(id);
+    await expectMasked(id, held.masked);
+    await vi.waitFor(() => expect(copies()).toEqual([]), { timeout: 10_000, interval: 20 });
+  });
+
+  it("keeps no copy of a run that gave up once it is stopped after its resume", async () => {
+    const stopped = await gaveUp("an account's key");
+    expect(copies()).toEqual([`${stopped.id}.credentials`]);
+    hold("builder", 3);
+    await lib.resumeRun(stopped.id);
+    await leftOnDisk(stopped.id, (r) => r.status === "running" && turns("builder") === 3);
+    lib.stopRun(stopped.id);
+    fs.writeFileSync(path.join(base, "release-builder-3"), "");
+    expect((await settled(stopped.id)).status).toBe("stopped");
+    expect(copies()).toEqual([]);
+  });
+
+  it("keeps no copy of a run that gave up once the owner accepts it as it is", async () => {
+    const accepted = await gaveUp("an account's key");
+    lib.acceptRun(accepted.id, "owner", null);
+    expect(copies()).toEqual([]);
+  });
+
+  it("deletes the copy with the record of a run that gave up, and at the next boot when its folder is gone", async () => {
+    const { id } = await gaveUp("an account's key");
+    const left = streamFiles();
+    fs.renameSync(lib.getRun(id)!.directory, path.join(base, "moved-away"));
+    await restartGaveUp(id);
+    expect(copies()).toEqual([]);
+    putBackStreamFiles(left);
+    expect(copies()).toEqual([`${id}.credentials`]);
+    lib.clearFinishedRuns();
+    expect(lib.getRun(id)).toBeNull();
+    expect(copies()).toEqual([]);
   });
 
   it("starts a run all the same when its copy can be neither written nor removed", async () => {

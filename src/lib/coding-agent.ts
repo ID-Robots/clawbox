@@ -1468,9 +1468,9 @@ function sweepRunSkills(): void {
   for (const name of namesIn(STREAM_DIR)) {
     const id = RUN_SKILLS_RE.exec(name)?.[1];
     if (id && !live.has(id)) removeRunMcpConfigFile(name);
-    // The sealed credentials of a run that is over (keepRunCredentials): a paused run keeps its own.
+    // The sealed credentials of a run that is over (keepRunCredentials): a paused run keeps its own, and one that gave up while its folder is there.
     const holder = RUN_CREDENTIALS_RE.exec(name)?.[1];
-    if (holder && !isRunGoing(holder)) forgetRunCredentials(holder);
+    if (holder && !isRunGoing(holder) && !carriesOnWithCredentials(holder, true)) forgetRunCredentials(holder);
   }
   for (const id of namesIn(artifactsRoot())) if (ARTIFACT_RUN_ID_RE.test(id) && !live.has(id)) removeRunMemory(id);
 }
@@ -9577,6 +9577,26 @@ function isRunGoing(runId: string): boolean {
 }
 
 /**
+ * True while a settled run may still be carried on in the session that knows
+ * what it was handed: it gave up (its Resume), or its chain can still hand its
+ * failed checks back. Its credentials stay until then (keepRunCredentials), to
+ * mask with. `withFolder`: one that gave up, only while its folder is there.
+ */
+function carriesOnWithCredentials(runId: string, withFolder = false): boolean {
+  if (runChainOpen(runId)) return true;
+  const run = loadRuns().find((r) => r.id === runId) ?? readOlderRun(runId);
+  return run?.status === "gave_up" && (!withFolder || folderPresent(run.directory));
+}
+
+/** A settle chain has ended: the credentials of its run, and of the run it reviewed or checked, go with it when that one is over too. */
+function endChainCredentials(runId: string): void {
+  const run = loadRuns().find((r) => r.id === runId);
+  for (const id of [runId, run?.reviewOf, run?.acceptanceOf]) {
+    if (id && !isRunGoing(id) && !carriesOnWithCredentials(id)) forgetRunCredentials(id);
+  }
+}
+
+/**
  * The run is over — finished, failed, stopped, or never started — so the copies
  * the owner limited to it go from the store, with their audit line. Tracked
  * settle work: the store write is asynchronous and must not be lost to a reset.
@@ -9589,7 +9609,7 @@ function endRunSecrets(run: CodingRun, neverStarted = false): void {
   // token) goes with it. Kept until here so a respawn of the same stretch —
   // the transient retry, an account switch — still reaches the machine.
   forgetRemoteSpawn(run.id);
-  forgetRunCredentials(run.id);
+  if (!carriesOnWithCredentials(run.id)) forgetRunCredentials(run.id);
   // The values a pause kept: where acceptance checks run, their chain lets them go.
   if (!run.acceptance && run.acceptanceOf === null) acceptanceScrub.delete(run.id);
   trackSettleWork(neverStarted ? freeRunSecrets(run.id) : releaseRunSecrets((runId) => runId === run.id));
@@ -16446,6 +16466,7 @@ export function acceptRun(id: string, by: AcceptedAsIs["by"], rawReason: unknown
   run.status = "completed";
   run.error = null;
   run.resumable = false;
+  forgetRunCredentials(run.id);
   // Answered: the stop at the cap, and whoever was still to be asked about it (settleCapWake).
   if (run.fixRounds?.stop) run.fixRounds = { ...run.fixRounds, stop: null };
   run.capWake = null;
@@ -16755,7 +16776,9 @@ function trackSettleWork(work: Promise<unknown>, runId?: string): void {
     const all = before ? Promise.all([before, done]).then(() => undefined) : done;
     settleChains.set(runId, all);
     void all.finally(() => {
-      if (settleChains.get(runId) === all) settleChains.delete(runId);
+      if (settleChains.get(runId) !== all) return;
+      settleChains.delete(runId);
+      endChainCredentials(runId);
     });
   }
 }
@@ -20653,6 +20676,7 @@ function dropRun(run: CodingRun): void {
   removeRunInputs(run.id);
   removeStreamLogs(run.id);
   removeRunInbox(run.id);
+  forgetRunCredentials(run.id);
   // Nothing waits on a run that is gone.
   supersedeDecisions({ runId: run.id });
 }
@@ -20666,6 +20690,7 @@ function dropOlderRun(entry: OlderRunEntry): void {
     // so nothing is left on the flash that nothing lists.
     removeArtifacts(entry.id);
     removeRunInputs(entry.id);
+    forgetRunCredentials(entry.id);
   }
   removeOlderRun(entry.id);
 }
