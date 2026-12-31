@@ -1579,6 +1579,24 @@ describe("coding-run-preview, an OpenAI run in Codex's form", () => {
     for (const once of ["› Build a countdown timer", "• Ran ls one\n  └ first\n", "Out of tokens", "• Ran ls two\n  └ second\n"]) expect(times(out, once), `${once}\n---\n${out}`).toBe(1);
   });
 
+  it("shows the error of each attempt, also when the second fails with the same words", async () => {
+    const box = workdir();
+    const failed = [...opened, { type: "error", message: "Out of tokens" }, { type: "turn.failed", error: { message: "Out of tokens" } }];
+    const at = codexBox(box, failed.slice(2));
+    let again = false;
+    const { out } = await watch([at], { CLAWBOX_ROOT: box }, CEILING_MS, {
+      heartbeatS: 1,
+      onOutput: (o) => {
+        if (again || !o.includes("Out of tokens")) return;
+        again = true;
+        fs.rmSync(at);
+        fs.writeFileSync(at, jsonl([...failed, said(1, LAST)]));
+      },
+      until: (o) => o.includes(LAST) && working(o),
+    });
+    expect(times(out, "Out of tokens"), out).toBe(2);
+  });
+
   it("keeps one live status line under the command at work, says how the run ended, and leaves its files alone", async () => {
     const box = workdir();
     const at = codexBox(box, [...steps, ran(8, "npm run build", "")[0]], diffs);

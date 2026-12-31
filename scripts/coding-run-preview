@@ -1566,7 +1566,7 @@ class CodexView(View):
             for key in list(self.pending):
                 self.settle(key, "", {}, None)
             self.spawn += 1
-            self.patches, self.heading = Patches(d.get("thread_id")), None
+            self.patches, self.heading, self.trouble = Patches(d.get("thread_id")), None, None
             task = (self.status.record or {}).get("task")
             if isinstance(task, str) and self.once("task", hash(task)):
                 self.prompt(task)
