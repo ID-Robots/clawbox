@@ -43,12 +43,12 @@ const NOT_REQUESTS = [
 /** The same of a pause (TASK-4112): of this call, or with nothing named. */
 const PAUSES: Record<string, string[]> = {
   en: ["Pause.", "Pause please", "Can you put the conversation on pause?", "Put the call on hold, please.", "Please pause the call.", "Hold on.", "Hold on a second.", "Wait a minute, please.", "One moment, please.", "Okay, let's take a short break.", "ClawBox, pause.", "Could you pause for a minute?", "Give me a minute.", "Can we pause the conversation for a moment?", "Hang on a sec", "Just a moment", "Just a minute.", "One second."],
-  bg: ["Пауза.", "Може ли да сложиш разговора на пауза?", "Можеш ли да паузираш разговора?", "Изчакай малко.", "Изчакай ме малко, моля.", "Почакай една минута.", "Чакай малко", "Добре, направи пауза.", "Един момент, моля.", "Да направим една пауза.", "Сложи разговора на пауза, моля те.", "Паузирай разговора за малко", "Искам да направим кратка пауза", "Може ли пауза?", "Само секундичка", "Остави ме на изчакване"],
+  bg: ["Пауза.", "Може ли да сложиш разговора на пауза?", "Можеш ли да паузираш разговора?", "Изчакай малко.", "Изчакай ме малко, моля.", "Почакай една минута.", "Чакай малко", "Добре, направи пауза.", "Един момент, моля.", "Да направим една пауза.", "Сложи разговора на пауза, моля те.", "Паузирай разговора за малко", "Искам да направим кратка пауза", "Може ли пауза?", "Само секундичка", "Остави ме на изчакване", "Pauza.", "Izčekaj malo, molja.", "Iščakaj malo.", "Isčekaj malko, mola.", "Сложи, разговора на паузу."],
   de: ["Pause bitte.", "Mach mal Pause.", "Kannst du bitte kurz Pause machen?", "Kannst du das Gespräch pausieren?", "Warte kurz.", "Warte bitte einen Moment.", "Einen Moment bitte.", "Moment, bitte", "Pausiere den Anruf.", "Setz das Gespräch bitte auf Pause.", "Lass uns eine kurze Pause machen.", "Können wir das Gespräch kurz unterbrechen?", "Eine Sekunde"],
   es: ["Pausa.", "Haz una pausa, por favor.", "¿Puedes poner la conversación en pausa?", "Pon la llamada en pausa.", "Pausa la llamada.", "Espera un momento.", "Un momento, por favor.", "Dame un minuto", "Espera un poco"],
   fr: ["Pause, s'il te plaît.", "Peux-tu mettre la conversation en pause ?", "Mets l'appel en pause.", "Attends un peu.", "Un instant, s'il te plaît.", "Faisons une pause.", "Attendez une minute", "Mets en pause"],
   it: ["Pausa.", "Metti in pausa la chiamata.", "Puoi mettere in pausa la conversazione?", "Aspetta un attimo.", "Un momento, per favore.", "Facciamo una pausa.", "Aspetta un po'."],
-  ja: ["一時停止。", "一時停止してください。", "通話を一時停止して。", "会話を一時停止できますか？", "ちょっと待って。", "ちょっと待ってください。", "少々お待ちください。", "少し待ってもらえますか？", "電話を保留にして。", "ポーズ。", "少し休憩しましょう"],
+  ja: ["一時停止。", "一時停止してください。", "通話を一時停止して。", "会話を一時停止できますか？", "ちょっと待って。", "ちょっと待ってください。", "少々お待ちください。", "少し待ってもらえますか？", "電話を保留にして。", "ポーズ。", "少し休憩しましょう", "パーズ", "1時停止してください。"],
   nl: ["Pauze.", "Kun je het gesprek pauzeren?", "Zet het gesprek op pauze.", "Wacht even.", "Wacht een momentje.", "Een momentje alsjeblieft.", "Laten we even pauze nemen.", "Zet het gesprek in de wacht", "Pauzeer het gesprek"],
   sv: ["Paus.", "Kan du pausa samtalet?", "Pausa samtalet, tack.", "Vänta lite.", "Vänta ett ögonblick.", "Ta en paus.", "Ett ögonblick, tack", "Lägg samtalet på paus"],
   zh: ["暂停。", "请暂停通话。", "把通话暂停一下。", "暂停一下", "等一下。", "稍等一下", "请稍等", "等我一下", "能不能把对话暂停一下？", "暫停通話", "請等一下", "我们先暂停一下吧"],
@@ -61,7 +61,7 @@ const NOT_PAUSES = [
   "One minute.", "A minute.", "A second.", "Една минута.", "Eine Minute.", "Un minuto.", "Une minute, s'il te plaît.", "Een minuutje.", "En stund.", "En minut.", "1分。", "一分钟。",
   "Не прави пауза.", "Паузата в срещата е в десет часа.", "Пусни музиката след паузата.", "Сложи музиката на пауза.", "Той каза пауза.", "Кога е обедната пауза?", "Колко е дълга паузата?", "Чакай.", "Изчакай имейла от Иван.", "Не слагай разговора на пауза.", "Искам да знам какво е пауза.",
   "Die Pause ist um zehn Uhr.", "Mach keine Pause.", "Wann ist die Mittagspause?", "Mach die Musik auf Pause.", "Pausiere die Musik.", "Moment mal.", "Er hat Pause gesagt.", "Warte auf die E-Mail.", "In der Pause habe ich Kaffee getrunken.",
-  "音楽を一時停止して。", "会議の休憩は何時ですか？", "一時停止しないで。", "一時停止ボタンはどこですか？", "彼は待ってと言った。", "動画を一時停止してください。", "待って。",
+  "音楽を一時停止して。", "会議の休憩は何時ですか？", "一時停止しないで。", "一時停止ボタンはどこですか？", "彼は待ってと言った。", "パス", "動画を一時停止してください。", "待って。",
   "La pausa es a las diez.", "No hagas una pausa.", "Pausa la música.", "La pause est à dix heures.", "Mets la musique en pause.", "Ne fais pas de pause.", "La pausa pranzo è a mezzogiorno.", "Metti in pausa la musica.", "De pauze is om tien uur.", "Pauzeer de muziek.", "Pausen är klockan tio.", "Pausa musiken.", "不要暂停。", "暂停音乐。", "暂停键在哪里？", "会议什么时候休息？",
 ];
 
