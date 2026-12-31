@@ -49,6 +49,8 @@ describe("a password that stands under no name", () => {
     "echo Robots2026 | sudo -S ls",
     "echo 'root:Robots2026' | chpasswd",
     "curl https://x.io \\\n  -X POST \\\n  -u admin:Robots2026",
+    "cd /srv && \\\ncurl https://x.io \\\n  -X POST \\\n  -u admin:Robots2026",
+    "cd /srv && \\\n  mysql -h db -u root \\\n  -pRobots2026 shop",
   ])("on a command line stops the upload: %j", (text) => {
     expect(kinds(text)).toEqual(new Set(["secret"]));
   });

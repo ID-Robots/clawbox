@@ -461,12 +461,15 @@ export function checkSkillText(text: string, here: KnownHere): SkillFinding[] {
   };
   const lines = same(text).split(/\r\n|\r|\n/);
   let start = "";
+  const headOf = (one: string) => `${one.slice(0, 200).replace(/\\$/, "")} `;
   let columns: { sep: string; kinds: ("password" | "key" | null)[] } | null = null;
   let tableOfKeys: string | null = null;
   lines.forEach((full, i) => {
     const line = i + 1;
     const goesOn = i > 0 && lines[i - 1].endsWith("\\");
-    if (!goesOn) start = `${full.slice(0, 200).replace(/\\$/, "")} `;
+    if (!goesOn) start = headOf(full);
+    // `cd /srv && \`, `curl https://… \`, `-u name:password`: the command starts where its program stands.
+    else if (COMMANDS.some(({ program }) => program?.test(headOf(lines[i - 1])))) start = headOf(lines[i - 1]);
     // A table, and a CSV file, says once, on top, what stands in its columns; a row can say it itself.
     const flat = full.replace(/[*`]/g, "");
     const named = SECRET_WORD_RE.test(flat);
