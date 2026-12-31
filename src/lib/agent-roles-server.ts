@@ -26,6 +26,7 @@ import { promises as fsp } from "fs";
 import { NextResponse } from "next/server";
 import path from "@/lib/runtime-path";
 import { get, getKnown, resolveConfigRoot, set } from "@/lib/config-store";
+import { googleConnectOffered } from "@/lib/google-connect-switch";
 import { personSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import { processStore } from "@/lib/process-store";
@@ -282,9 +283,10 @@ export function presentRoleSkills(role: AgentRole, runtime: AgentRoleRuntime, pr
 /**
  * The agent's SOUL: the role's instructions, then a generated "What you need"
  * section naming every missing skill and connection and telling the agent to
- * say so rather than pretend. Pure.
+ * say so rather than pretend. Google is not offered while Settings has no card
+ * for it (`googleOffered`).
  */
-export function roleSoulMarkdown(role: AgentRole, needs: AgentRoleNeeds): string {
+export function roleSoulMarkdown(role: AgentRole, needs: AgentRoleNeeds, googleOffered = googleConnectOffered()): string {
   const lines = [role.persona.instructions.trim(), "", "## What you need", ""];
   const missingSkills = needs.skills.filter((s) => !s.present);
   const missingConnections = needs.connections.filter((c) => !c.connected);
@@ -297,7 +299,13 @@ export function roleSoulMarkdown(role: AgentRole, needs: AgentRoleNeeds): string
       "",
     );
     for (const s of missingSkills) lines.push(`- Skill \`${s.name}\`${s.optional ? " (optional)" : ""}: not installed — ${s.why}`);
-    for (const c of missingConnections) lines.push(`- Connection ${c.id}: not connected — ${c.why}`);
+    for (const c of missingConnections) {
+      // The role's own instructions name Google among what Settings adds, so this takes that back.
+      const state = c.id === "google" && !googleOffered
+        ? "not available on this ClawBox yet. Settings has nothing to connect it with, whatever is said above: never offer it and never send the owner there for it"
+        : "not connected";
+      lines.push(`- Connection ${c.id}: ${state} — ${c.why}`);
+    }
   }
   const present = needs.skills.filter((s) => s.present).map((s) => `\`${s.name}\``);
   const connectedIds = needs.connections.filter((c) => c.connected).map((c) => c.id);

@@ -15,6 +15,8 @@ interface GoogleConnectStatus {
   scopes: string[];
   pending: boolean;
   ownClient: boolean;
+  /** false: the card's flag is off and nothing is connected any more. */
+  shown?: boolean;
 }
 
 const SCOPE_LABELS: [string, string][] = [
@@ -150,6 +152,8 @@ export default function GoogleConnectPanel() {
       setBusy(false);
     }
   }
+
+  if (status?.shown === false) return null;
 
   if (!status || (!status.configured && !status.connected)) {
     return (

@@ -5,6 +5,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import SettingsApp, { type UISettings } from "@/components/SettingsApp";
+import { microsoftConnectOAuth, slackConnectOAuth } from "@/lib/oauth-config";
+import { googleConnectOffered } from "@/lib/google-connect-switch";
 import { dispatchOpenSettingsSection } from "@/lib/ui-events";
 import { translations } from "@/lib/translations";
 import { _resetSessionUserForTest } from "@/lib/use-session-user";
@@ -32,7 +34,7 @@ const ui: UISettings = {
 };
 const NOTHING = { configured: true, state: "none", account: null };
 const CODE = { userCode: "ABCD-EFGH", url: "https://microsoft.com/devicelogin", expiresAt: Date.now() + 900_000, everyMs: 20 };
-const GOOGLE_OFF = { configured: false, connected: false, email: null, scopes: [], pending: false, ownClient: false };
+const GOOGLE_OFF = { configured: false, connected: false, email: null, scopes: [], pending: false, ownClient: false, shown: true };
 
 type PendingWindow = Window & { __clawboxPendingSettingsSection?: unknown; __clawboxPendingSettingsFocus?: unknown };
 let answers: Record<string, unknown>;
@@ -66,6 +68,12 @@ async function openPage() {
 
 const card = (service: string) => within(screen.getByTestId(`${service}-connect-panel`));
 const says = (service: string, text: string) => waitFor(() => expect(card(service).getByTestId(`${service}-connect-state`)).toHaveTextContent(text));
+/** The box has said whether it shows the Google card, and it is not there. */
+async function noGoogle() {
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.map(([input]) => String(input))).toContain("/setup-api/google/connect"));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(screen.queryByTestId("google-connect-panel")).toBeNull();
+}
 const buttons = (service: string) => card(service).queryAllByRole("button").map((one) => one.textContent);
 
 describe("Settings → Connections", () => {
@@ -77,6 +85,61 @@ describe("Settings → Connections", () => {
       await waitFor(() => expect(within(card).getByTestId("google-connect-state")).toHaveTextContent(says));
       expect(within(card).queryAllByRole("button")).toHaveLength(configured ? 1 : 0);
     });
+
+  it("offers Connect for Microsoft and Slack, and has no Google card, on a box that sets nothing", async () => {
+    answers["/setup-api/google/connect"] = { ...GOOGLE_OFF, shown: googleConnectOffered({}) };
+    answers["/setup-api/microsoft/connect"] = { ...NOTHING, configured: microsoftConnectOAuth({}) !== null };
+    answers["/setup-api/slack/connect"] = { ...NOTHING, configured: slackConnectOAuth({}) !== null };
+    await openPage();
+    for (const service of ["microsoft", "slack"]) {
+      await says(service, "Not connected");
+      expect(buttons(service)).toEqual(["Connect"]);
+    }
+    await noGoogle();
+    expect(screen.queryByText("Not available on this ClawBox yet")).toBeNull();
+  });
+
+  it("has no Google in the search with the flag off, and an old link to the card opens the page without it", async () => {
+    answers["/setup-api/google/connect"] = { ...GOOGLE_OFF, shown: false };
+    dispatchOpenSettingsSection("channels", "set-google");
+    render(<SettingsApp ui={ui} />);
+    await says("slack", "Not connected");
+    fireEvent.change(screen.getByTestId("settings-search"), { target: { value: "calendar" } });
+    // Microsoft's calendar is found, so the search has answered.
+    expect(await screen.findByTestId("settings-found-microsoft")).toBeInTheDocument();
+    await noGoogle();
+    expect(screen.queryByTestId("settings-found-google")).toBeNull();
+  });
+
+  it("keeps an account connected with the flag off, found and with Disconnect, until it is disconnected", async () => {
+    const connected = { ...GOOGLE_OFF, connected: true, email: "owner@example.com" };
+    answers["/setup-api/google/connect"] = connected;
+    render(<SettingsApp ui={ui} />);
+    fireEvent.change(await screen.findByTestId("settings-search"), { target: { value: "google calendar" } });
+    fireEvent.click(await screen.findByTestId("settings-found-google"));
+    await says("google", "Connected as owner@example.com");
+    expect(buttons("google")).toEqual(["Disconnect"]);
+
+    answers["/setup-api/google/connect"] = answers["/setup-api/google/connect/disconnect"] = { ...GOOGLE_OFF, shown: false };
+    fireEvent.click(screen.getByTestId("google-connect-disconnect"));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Disconnect" }));
+    await waitFor(() => expect(screen.queryByTestId("google-connect-panel")).toBeNull());
+
+    // A new search does not go by the answer of the last one, not even until the box has answered.
+    fireEvent.change(screen.getByTestId("settings-search"), { target: { value: "calendar" } });
+    expect(screen.getByTestId("settings-found-microsoft")).toBeInTheDocument();
+    expect(screen.queryByTestId("settings-found-google")).toBeNull();
+  });
+
+  it("asks again when the box gives no answer, so an account connected keeps Disconnect", async () => {
+    answers["/setup-api/google/connect"] = { error: "The box is starting." };
+    await openPage();
+    await noGoogle();
+    answers["/setup-api/google/connect"] = { ...GOOGLE_OFF, connected: true, email: "owner@example.com" };
+    await screen.findByTestId("google-connect-panel", undefined, { timeout: 5000 });
+    await says("google", "Connected as owner@example.com");
+    expect(buttons("google")).toEqual(["Disconnect"]);
+  });
 
   it("is where the old link to the Google card lands, from a closed Settings and from an open one", async () => {
     dispatchOpenSettingsSection("channels", "set-google");
@@ -104,10 +167,10 @@ describe("Settings → Connections", () => {
   describe.each(["microsoft", "slack"])("the card of %s", (service) => {
     it.each([
       ["not connected", NOTHING, "Not connected", ["Connect"]],
-      ["without its client id", { ...NOTHING, configured: false }, "Not available on this ClawBox yet", []],
+      ["switched off on this box", { ...NOTHING, configured: false }, "Not available on this ClawBox yet", []],
       ["connected", { ...NOTHING, state: "connected", account: "owner@example.com" }, "Connected as owner@example.com", ["Disconnect"]],
       ["with a sign-in the service ended", { ...NOTHING, state: "expired", account: "owner@example.com" }, "Needs a new sign-in", ["Connect", "Disconnect"]],
-      ["connected, its client id gone since", { configured: false, state: "connected", account: "owner@example.com" }, "Connected as owner@example.com", ["Disconnect"]],
+      ["connected, switched off since", { configured: false, state: "connected", account: "owner@example.com" }, "Connected as owner@example.com", ["Disconnect"]],
     ])("shows it %s", async (_what, status, text, offers) => {
       answers[`/setup-api/${service}/connect`] = status;
       await openPage();
