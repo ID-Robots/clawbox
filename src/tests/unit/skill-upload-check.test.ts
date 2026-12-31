@@ -41,6 +41,21 @@ describe("a password that stands under no name", () => {
     "curl -u admin:Robots2026! https://x.io",
     "curl --user admin:Robots2026 https://x.io",
     "curl -u 'admin:Robots2026' https://x.io",
+    "curl -u admin:'Robots2026!' https://x.io",
+    'curl -u "admin":"Robots2026!" https://x.io',
+    'run("curl -u admin:\\"Robots2026!\\" https://x.io", "x")',
+    "smbclient //h/s -U admin%'Robots2026!'",
+    "mysql -u root -p'Robots'2026! mydb",
+    'echo "Robots2026!" | docker login -u me --password-stdin',
+    "echo Robots2026! \\\n  | helm registry login -u me --password-stdin x.io",
+    'docker login -u me --password-stdin <<< "Robots2026!"',
+    'requests.get(url, auth=("admin", "Robots2026!"))',
+    'HTTPBasicAuth("admin", "Robots2026!")',
+    "server.login(user, 'Robots2026!')",
+    '"/usr/bin/curl" https://x.io -d "$(a; b)" -u admin:Robots2026',
+    'cd /srv && \\\n  "curl" https://x.io \\\n  -u admin:Robots2026',
+    "$(command -v curl) https://x.io -d 'a;b' 2>&1 -u admin:Robots2026",
+    'bash -c "curl https://x.io -d \'a;b\' -u admin:Robots2026"',
     "mysql -u root -pRobots2026 db",
     "docker login -u me -p Robots2026",
     "redis-cli -a Robots2026",
@@ -97,6 +112,18 @@ describe("a password that stands under no name", () => {
 
   it.each([
     "sshpass -e ssh root@host",
+    'echo "curl; status" -u report:Run2026x',
+    'echo "curl; status" \\\n  -u report:Run2026x',
+    'echo "$(curl https://x.io; date)" -u report:Run2026x',
+    'echo status \\\n  "$(curl https://x.io; date)" \\\n  -u report:Run2026x',
+    "curl -u admin:'$PASS' https://x.io",
+    'run("curl -u $USER:$PASS", "x2")',
+    'run("curl -u \\"$USER:$PASS\\"", "x2")',
+    '["-u", "admin:password"], 2',
+    'echo "$TOKEN" | docker login -u me --password-stdin',
+    'requests.get(url, auth=("user", "password"))',
+    "server.login(user, os.environ['X2'])",
+    'server.login("user", PASS_2026)',
     'curl -u "$USER:$PASS" https://x.io',
     "mysql -p mydb",
     "mkdir -p build/out2026",
@@ -376,7 +403,9 @@ it("reads a long table cell that looks like a call, and a long run of spaces, in
   checkSkillText("I-".repeat(30_000), known);
   for (const name of ["color", "DB_PASSWORD"]) checkSkillText(`[${`{"value":"Robots2026","name":"${name}"},`.repeat(10_000)}{"key":"x"}]`, known);
   checkSkillText("curl x \\\n  --password \\\n  && a \\\n".repeat(1_000), known);
-  for (const mark of ["(", "(`", '"$(', "${"]) checkSkillText(`curl x \\\n${mark.repeat(30_000)} \\\n  -u a:b`, known);
+  for (const mark of ["(", "(`", '"$(', "${", "'a' "]) checkSkillText(`curl x \\\n${mark.repeat(30_000)} \\\n  -u a:b`, known);
+  checkSkillText(`curl x \\\n${"${".repeat(30_000)}${"``".repeat(30_000)} \\\n  -u a:b`, known);
+  checkSkillText(`curl "a;b" ${"-u a:'b'\"c\"".repeat(7_000)}`, known);
   checkSkillText(`${"x ".repeat(100_000)}${"value=a name=password ".repeat(10_000)}`, known);
   expect(performance.now() - start).toBeLessThan(2_000);
 });
