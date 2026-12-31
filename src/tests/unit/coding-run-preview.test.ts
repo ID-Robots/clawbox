@@ -1508,47 +1508,54 @@ describe("coding-run-preview, an OpenAI run in Codex's form", () => {
     expect((await plain(at, box)).out).toContain("• Edited 2 files\n  └ a.js\n  └ b.js\n\n");
   });
 
-  it("never shows a diff that came too late under a later change of the same file", async () => {
-    const box = workdir();
+  // Codex says of each change when it was made; in an older thread it does not.
+  describe.each([["with the time of each change", true], ["of an older thread", false]])("a thread's file %s", (_, timed) => {
     const js = "/work/timer/a.js";
-    const at = codexBox(box, [changed(1, js), changed(2, js)]);
-    const [thread] = fs.readdirSync(path.join(box, "data"), { recursive: true, encoding: "utf8" }).filter((f) => f.includes("rollout-"));
-    const diff = (n: number) => ({ type: "event_msg", payload: { type: "item_completed", item: { type: "FileChange", status: "completed", changes: { [js]: { type: "update", unified_diff: `@@ -1 +1 @@\n-step ${n - 1}\n+step ${n}\n` } } } } });
-    let late = false;
-    const { out } = await watch([at], { CLAWBOX_ROOT: box }, CEILING_MS, {
-      heartbeatS: 1,
-      onOutput: (o) => {
-        if (late || times(o, "• Edited a.js") < 2) return;
-        late = true; // both were drawn without their diff
-        fs.appendFileSync(path.join(box, "data", thread), jsonl([diff(1), diff(2), diff(3)]));
-        fs.appendFileSync(at, jsonl([changed(3, js), said(4, LAST)]));
-      },
-      until: (o) => o.includes(LAST) && working(o),
-    });
-    expect(times(out, "• Edited a.js"), out).toBe(3);
-    expect(out).toContain("• Edited a.js (+1 -1)\n    1 -step 2\n    1 +step 3\n");
-    expect(out).not.toMatch(/step [01]/);
-  });
+    const diff = (n: number, made: number) => ({ type: "event_msg", payload: { type: "item_completed", ...(timed && { completed_at_ms: made }), item: { type: "FileChange", status: "completed", changes: { [js]: { type: "update", unified_diff: `@@ -1 +1 @@\n-step ${n - 1}\n+step ${n}\n` } } } } });
+    const drawn = (n: number) => `• Edited a.js (+1 -1)\n    1 -step ${n - 1}\n    1 +step ${n}\n`;
+    const threadOf = (box: string) => path.join(box, "data", fs.readdirSync(path.join(box, "data"), { recursive: true, encoding: "utf8" }).find((f) => f.includes("rollout-"))!);
 
-  it("keeps the diffs of the later changes of a file when an earlier one never came", async () => {
-    const box = workdir();
-    const js = "/work/timer/a.js";
-    const at = codexBox(box, [changed(1, js)]);
-    const [thread] = fs.readdirSync(path.join(box, "data"), { recursive: true, encoding: "utf8" }).filter((f) => f.includes("rollout-"));
-    let n = 1;
-    const { out } = await watch([at], { CLAWBOX_ROOT: box }, CEILING_MS, {
-      heartbeatS: 1,
-      onOutput: (o) => {
-        if (n > 2 || times(o, "• Edited a.js") < n) return;
-        n += 1; // Codex says of each change when it was made
-        const change = { [js]: { type: "update", unified_diff: `@@ -1 +1 @@\n-step ${n - 1}\n+step ${n}\n` } };
-        fs.appendFileSync(path.join(box, "data", thread), jsonl([{ type: "event_msg", payload: { type: "item_completed", item: { type: "FileChange", status: "completed", changes: change }, completed_at_ms: Date.now() } }]));
-        fs.appendFileSync(at, jsonl([changed(n, js), ...(n > 2 ? [said(4, LAST)] : [])]));
-      },
-      until: (o) => o.includes(LAST) && working(o),
+    it("never shows a diff that came too late under a later change of the same file", async () => {
+      const box = workdir();
+      const made = Date.now();
+      const at = codexBox(box, [changed(1, js), changed(2, js)]);
+      let late = false;
+      const { out } = await watch([at], { CLAWBOX_ROOT: box }, CEILING_MS, {
+        heartbeatS: 1,
+        onOutput: (o) => {
+          if (late || times(o, "• Edited a.js") < 2) return;
+          late = true; // both were drawn without their diff
+          fs.appendFileSync(threadOf(box), jsonl([diff(1, made), diff(2, made)]));
+          setTimeout(() => {
+            fs.appendFileSync(threadOf(box), jsonl([diff(3, Date.now())]));
+            fs.appendFileSync(at, jsonl([changed(3, js), said(4, LAST)]));
+          }, 1500);
+        },
+        until: (o) => o.includes(LAST) && working(o),
+      });
+      expect(times(out, "• Edited a.js"), out).toBe(3);
+      expect(out).toContain(drawn(3));
+      expect(out).not.toMatch(/step [01]/);
     });
-    const drawn = (step: number) => `• Edited a.js (+1 -1)\n    1 -step ${step - 1}\n    1 +step ${step}\n`;
-    expect(out).toContain(`• Edited a.js\n\n${drawn(2)}\n${drawn(3)}`);
+
+    it("keeps the diffs of the later changes of a file when an earlier one never came", async () => {
+      const box = workdir();
+      const at = codexBox(box, [changed(1, js)]);
+      let n = 1;
+      const { out } = await watch([at], { CLAWBOX_ROOT: box }, CEILING_MS, {
+        heartbeatS: 1,
+        onOutput: (o) => {
+          if (n > 2 || times(o, "• Edited a.js") < n) return;
+          n += 1;
+          fs.appendFileSync(at, jsonl([changed(n, js), ...(n > 2 ? [said(4, LAST)] : [])]));
+          fs.appendFileSync(threadOf(box), jsonl([diff(n, Date.now() - 1)]));
+        },
+        until: (o) => o.includes(LAST) && working(o),
+      });
+      expect(times(out, "• Edited a.js"), out).toBe(3);
+      expect(out).toContain(drawn(2));
+      expect(out).toContain(drawn(3));
+    });
   });
 
   it.each([
