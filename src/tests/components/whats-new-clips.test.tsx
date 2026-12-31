@@ -336,6 +336,30 @@ describe("a highlight's clip on the update screen", () => {
     expect(show).toHaveAttribute("data-index", "1");
   });
 
+  it("does not give up a clip whose restart was cut short by the show turning", async () => {
+    const show = mountShow();
+    loads(stageVideo());
+    let cut: (reason: DOMException) => void = () => {};
+    play.mockImplementationOnce(() => new Promise<void>((_, reject) => { cut = reject; }));
+    advance(CLIP_TIMEOUT_MS);
+    const [one, two] = within(show).getAllByRole("tab");
+    fireEvent.click(two);
+    await act(async () => cut(new DOMException("paused", "AbortError")));
+    fireEvent.click(one);
+    expect(stageVideo()).toHaveAttribute("src", ONE.video);
+  });
+
+  it("keeps a clip that plays when its screenshot cannot be loaded, and is the text alone once that fails too", () => {
+    const show = mountShow();
+    const first = loads(stageVideo());
+    fireEvent.error(within(show).getByTestId("update-whats-new-image"));
+    expect(stageVideo()).toBe(first);
+    expect(speaker()).toBeInTheDocument();
+    fireEvent.error(first);
+    expect(screen.queryByTestId("whats-new-showcase-stage")).toBeNull();
+    noSpeaker();
+  });
+
   it("starts a clip the system paused again, and gives way to the screenshot when it may not", async () => {
     mountShow();
     const first = loads(stageVideo());

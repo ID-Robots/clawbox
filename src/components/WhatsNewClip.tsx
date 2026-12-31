@@ -100,6 +100,7 @@ export function ClipVideo({ src, poster, captions, active, playing, sound = fals
   useEffect(() => {
     const element = video.current;
     if (!active || !element) return;
+    let left = false;
     let timer = 0;
     const wait = () => {
       window.clearTimeout(timer);
@@ -110,7 +111,7 @@ export function ClipVideo({ src, poster, captions, active, playing, sound = fals
           return;
         }
         // Paused by the system, not by us: its end, which the show waits for, would never come.
-        if (playing && element.paused && !element.ended && !document.hidden) element.play()?.catch(() => told.current.onFailed());
+        if (playing && element.paused && !element.ended && !document.hidden) element.play()?.catch(() => { if (!left) told.current.onFailed(); });
         wait();
       }, CLIP_TIMEOUT_MS);
     };
@@ -119,6 +120,7 @@ export function ClipVideo({ src, poster, captions, active, playing, sound = fals
     // Back on the page, a clip has its whole time again to go on.
     document.addEventListener("visibilitychange", wait);
     return () => {
+      left = true;
       window.clearTimeout(timer);
       element.removeEventListener("timeupdate", wait);
       document.removeEventListener("visibilitychange", wait);

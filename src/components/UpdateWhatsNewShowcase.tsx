@@ -755,8 +755,8 @@ function TypedTitle({ title, reduced, reserve = [] }: { title: string; reduced: 
  * (with motion off its poster, else the clip's first frame, held), else this
  * build's screenshot, else the poster of a clip that failed, else the
  * highlight's text as points. This build's own clip (`ShowcaseItem.clip`) is
- * drawn over whichever of these it is. `null` is a screenshot-only feature
- * whose screenshot failed: its text, without a frame.
+ * drawn over whichever of these it is. `null` is a feature whose screenshot
+ * failed and which has no clip that plays: its text, without a frame.
  */
 export type StageView =
   | { kind: "clip"; media: ReleaseMedia }
@@ -772,7 +772,7 @@ export function stageView(item: ShowcaseItem, failed: ReadonlySet<string>, reduc
   if (media?.kind === "video") return { kind: "frame", media };
   if (item.image && !failed.has(item.image)) return { kind: "image", src: item.image };
   if (item.media?.poster && !failed.has(item.media.poster)) return { kind: "poster", src: item.media.poster };
-  return item.media || !item.image ? { kind: "points" } : null;
+  return item.media || !item.image || (item.clip && !failed.has(item.clip.src)) ? { kind: "points" } : null;
 }
 
 /** A highlight's text as 2–4 short points: its sentences, else its clauses. */
