@@ -15,13 +15,14 @@
  * carries NO session key — and `question.resolve`'s
  * `{status: "answered", answers}`.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import userEvent from "@testing-library/user-event";
 import ChatPopup from "@/components/ChatPopup";
 import ChatApp from "@/components/ChatApp";
 import { I18nProvider } from "@/lib/i18n";
 import { resetHarnessCache } from "@/lib/client-harness";
+import { loadLocaleTable } from "@/lib/translation-chunks";
 import { SKILL_CHANGE_EVENT } from "@/lib/skill-change-message";
 import { CHAT_ATTACH_EVENT, CHAT_MESSAGE_EVENT } from "@/lib/ui-events";
 
@@ -239,6 +240,9 @@ function optionButton(label: string): HTMLElement {
 function settleFrames(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 20));
 }
+
+// The words come in a chunk of their own: without them the first test reads keys on a slow machine.
+beforeAll(async () => { await loadLocaleTable("en"); });
 
 async function mountReady(props: { mobile?: boolean } = {}) {
   // Inside the real provider, so the card's sentences are asserted as the
