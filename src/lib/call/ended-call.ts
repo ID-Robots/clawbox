@@ -13,7 +13,7 @@ export interface CallLine {
 export interface EndedCall {
   sessionKey: string;
   engine: CallEngineId;
-  /** The provider's id of a live call; its transcript rows are filed under it. */
+  /** The provider's id of a live call; its transcript rows are filed under it. Null after a pause: more than one session. */
   voiceSessionId: string | null;
   startedAt: number;
   durationMs: number;

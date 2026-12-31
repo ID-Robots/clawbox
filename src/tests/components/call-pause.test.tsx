@@ -340,6 +340,8 @@ describe.each(ENGINES)("a pause of a %s call", (id) => {
     // One call, and one card with all of it.
     expect(rig.ended).toHaveLength(1);
     expect(rig.ended[0].lines.filter((line) => line.role === "user").map((line) => line.text)).toEqual(["My train leaves at nine.", "Which train did I mean?"]);
+    // The rows of the last session alone are not the call's transcript.
+    expect(rig.ended[0].voiceSessionId).toBeNull();
   });
 
   it("left open ends the call after 30 minutes, with its card, and no microphone comes back", async () => {

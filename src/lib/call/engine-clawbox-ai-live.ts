@@ -112,9 +112,15 @@ export function recapOf(before: NonNullable<CallStartOptions["before"]>): string
   for (const { role, text } of [...before].reverse()) {
     const words = text.replace(/\s+/g, " ").trim();
     if (!words) continue;
-    const line = `${role === "user" ? "User" : "You"}: ${words.length > RECAP_LINE_CHARS ? `${words.slice(0, RECAP_LINE_CHARS)}…` : words}`;
-    let cost = 1;
-    for (const char of line) cost += tokensOf(char);
+    let line = role === "user" ? "User: " : "You: ";
+    let cost = 6;
+    const most = line.length + RECAP_LINE_CHARS;
+    for (const char of words) {
+      // One line fits an append by itself: a Japanese or Chinese one is cut sooner.
+      if (line.length >= most || cost + tokensOf(char) > APPEND_MAX_TOKENS - 60) { line += "…"; break; }
+      line += char;
+      cost += tokensOf(char);
+    }
     if (tokens + cost > APPEND_MAX_TOKENS - 60 && tokens > 0) {
       if (parts.length === RECAP_APPENDS) break;
       parts.unshift([]);

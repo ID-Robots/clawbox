@@ -336,7 +336,8 @@ export function useCall(options: UseCallOptions): CallControls {
       optionsRef.current.host.onEnded({
         sessionKey: call.sessionKey,
         engine: call.engineId,
-        voiceSessionId: call.engine?.voiceSessionId ?? null,
+        // Each part of a paused call is filed under an id of its own: what the page heard is the whole of it.
+        voiceSessionId: call.before.length ? null : call.engine?.voiceSessionId ?? null,
         startedAt: call.startedAt,
         durationMs: Math.max(0, at - call.startedAt),
         lines: saidIn(call),
