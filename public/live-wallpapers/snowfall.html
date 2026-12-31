@@ -1,0 +1,74 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Snowfall</title><style>html,body{margin:0;height:100%;background:#0b1430;overflow:hidden}canvas{width:100%;height:100%;display:block}</style></head><body><canvas id="c"></canvas><script>
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+// Run again from the start when the browser lost its graphics (after sleep, say): every picture kept in a canvas is gone then.
+function run() {
+const c = document.getElementById("c"), x = c.getContext("2d", { alpha: false }), T = 12;
+let W, H, seed = 7;
+// The same picture every time it is drawn.
+const R = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+const layer = (w, h, paint) => { const l = document.createElement("canvas"); l.width = Math.max(1, Math.ceil(w)); l.height = Math.max(1, Math.ceil(h)); paint(l.getContext("2d"), l.width, l.height); return l; };
+const flake = layer(48, 48, (g) => {
+  const l = g.createRadialGradient(24, 24, 0, 24, 24, 23); l.addColorStop(0, "rgba(255,255,255,1)"); l.addColorStop(.45, "rgba(240,246,255,.75)"); l.addColorStop(1, "rgba(225,236,255,0)");
+  g.fillStyle = l; g.fillRect(0, 0, 48, 48);
+});
+// Far ones are small, slow and many; the few near ones are big and out of focus.
+const flakes = [[120, .0016, .018, .5], [80, .0028, .03, .65], [34, .0052, .046, .6], [9, .011, .06, .28]].flatMap(([n, r, v, a]) => Array.from({ length: n }, () => [R() * 1.2, R() * 1.2, r * (.7 + R() * .6), v * (.8 + R() * .4), a * (.6 + R() * .4), R() * 6]));
+let night;
+function pine(g, px, base, h, col) {
+  g.fillStyle = col; g.fillRect(px - h * .02, base - h * .1, h * .04, h * .1);
+  for (let k = 0; k < 6; k++) {
+    const y = base - h * (.06 + k * .15), w = h * (.23 - k * .034);
+    g.beginPath(); g.moveTo(px, y - h * .24); g.quadraticCurveTo(px + w * .3, y - h * .07, px + w, y); g.quadraticCurveTo(px, y - h * .05, px - w, y); g.quadraticCurveTo(px - w * .3, y - h * .07, px, y - h * .24); g.fill();
+  }
+}
+function make() {
+  const s = Math.sqrt(W * H);
+  night = layer(W, H, (g) => {
+    const l = g.createLinearGradient(0, 0, 0, H * .8);
+    l.addColorStop(0, "#0a1230"); l.addColorStop(.55, "#1b2c57"); l.addColorStop(1, "#3c4d7c");
+    g.fillStyle = l; g.fillRect(0, 0, W, H);
+    g.fillStyle = "#fff"; for (let i = 0; i < 90; i++) { g.globalAlpha = .15 + R() * .5; g.beginPath(); g.arc(R() * W, R() * H * .45, s * (.0004 + R() * .0008), 0, 7); g.fill(); }
+    g.globalAlpha = 1;
+    const mx = W * .77, my = H * .2, m = g.createRadialGradient(mx, my, 0, mx, my, s * .3);
+    m.addColorStop(0, "rgba(205,222,255,.5)"); m.addColorStop(.18, "rgba(170,195,245,.2)"); m.addColorStop(1, "rgba(170,195,245,0)"); g.fillStyle = m; g.fillRect(0, 0, W, H);
+    g.fillStyle = "#e6edff"; g.beginPath(); g.arc(mx, my, s * .032, 0, 7); g.fill();
+    // Mountains, with snow where the moon reaches.
+    for (const [base, amp, f, o, top, foot] of [[.62, .26, 6, .8, "#5a6c9e", "#33447a"], [.7, .2, 9, 2.6, "#465990", "#26366a"]]) {
+      const y = (u) => H * (base - amp * ((1 - Math.abs(Math.sin(u * f + o))) * .62 + (1 - Math.abs(Math.sin(u * f * 2.7 + o * 3))) * .3 + Math.sin(u * 47 + o) * .025 + Math.sin(u * 139) * .01));
+      const q = g.createLinearGradient(0, H * (base - amp * .8), 0, H * base); q.addColorStop(0, top); q.addColorStop(1, foot);
+      g.beginPath(); g.moveTo(0, H); for (let i = 0; i <= W + 3; i += 3) g.lineTo(i, y(i / W)); g.lineTo(W + 3, H); g.fillStyle = q; g.fill();
+    }
+    const hill = (base, amp, f, o, a, b) => { const y = (u) => H * (base + amp * Math.sin(u * f + o)), q = g.createLinearGradient(0, H * (base - amp), 0, H); q.addColorStop(0, a); q.addColorStop(1, b); g.beginPath(); g.moveTo(0, H); for (let i = 0; i <= W + 8; i += 8) g.lineTo(i, y(i / W)); g.lineTo(W + 8, H); g.fillStyle = q; g.fill(); return y; };
+    let y = hill(.74, .03, 5, 1, "#5f74a8", "#2f4070");
+    for (let i = 0; i < 46; i++) { const u = R(); pine(g, u * W, y(u) + H * .012, s * (.05 + R() * .04), "#1d2d5a"); }
+    y = hill(.83, .035, 4, 3.4, "#6f85b8", "#33457a");
+    // One house is still awake.
+    const hx = W * .63, hy = y(.63) + s * .004, w = s * .062;
+    const e = g.createRadialGradient(hx, hy - w * .2, 0, hx, hy - w * .2, w * 2.6); e.addColorStop(0, "rgba(255,190,105,.42)"); e.addColorStop(1, "rgba(255,190,105,0)"); g.fillStyle = e; g.fillRect(hx - w * 3, hy - w * 3, w * 6, w * 6);
+    g.fillStyle = "#131c3c"; g.fillRect(hx - w * .5, hy - w * .5, w, w * .55); g.fillRect(hx + w * .2, hy - w * 1.02, w * .12, w * .4);
+    g.fillStyle = "#8ea3d2"; g.beginPath(); g.moveTo(hx - w * .66, hy - w * .44); g.lineTo(hx, hy - w * .98); g.lineTo(hx + w * .66, hy - w * .44); g.lineTo(hx + w * .56, hy - w * .4); g.lineTo(hx, hy - w * .84); g.lineTo(hx - w * .56, hy - w * .4); g.fill();
+    g.fillStyle = "#ffcf86"; g.fillRect(hx - w * .34, hy - w * .3, w * .2, w * .18); g.fillRect(hx + w * .14, hy - w * .3, w * .2, w * .18);
+    for (let i = 0; i < 26; i++) { const u = R(); if (Math.abs(u - .63) < .06) continue; pine(g, u * W, y(u) + H * .015, s * (.09 + R() * .07), "#111d42"); }
+    y = hill(.95, .025, 5, .5, "#7d92c4", "#40528a");
+    for (const [u, h] of [[.03, .36], [.1, .27], [.17, .2], [.9, .3], [.97, .4]]) pine(g, u * W, y(u) + H * .03, s * h, "#0a1230");
+  });
+}
+function frame(t) {
+  const s = Math.sqrt(W * H);
+  x.drawImage(night, 0, 0);
+  for (const [fx, fy, r, v, a, p] of flakes) {
+    const px = ((fx + t * v * .22 + .012 * Math.sin(t * .5 + p)) % 1.2 + 1.2) % 1.2 - .1, py = (fy + t * v) % 1.2 - .1, q = r * s;
+    x.globalAlpha = a; x.drawImage(flake, px * W - q, py * H - q, q * 2, q * 2);
+  }
+  x.globalAlpha = 1;
+}
+// At most 30 frames a second and 1920 by 1080 pixels; one still frame where motion is not wanted.
+let due = 0, at = T, asked = 0;
+function tick(now) { asked = requestAnimationFrame(tick); if (now < due - 4) return; due = Math.max(due + 1000 / 30, now); frame(at = now / 1000 + T); }
+function start() { cancelAnimationFrame(asked); frame(at); if (!still.matches) asked = requestAnimationFrame(tick); }
+// A frame can start before it has a size, and is not told when it gets one.
+function size() { if (!innerWidth || !innerHeight) { asked = requestAnimationFrame(size); return; } const d = Math.min(devicePixelRatio || 1, 2), k = d * Math.min(1, Math.sqrt(2073600 / Math.max(1, innerWidth * innerHeight * d * d))); W = c.width = Math.max(1, Math.round(innerWidth * k)); H = c.height = Math.max(1, Math.round(innerHeight * k)); seed = 7; make(); start(); }
+onresize = size; still.onchange = start; c.oncontextrestored = () => { cancelAnimationFrame(asked); run(); }; size();
+}
+run();
+</script></body></html>

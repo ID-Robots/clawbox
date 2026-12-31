@@ -107,6 +107,16 @@ describe("the ClawBox AI client", () => {
     });
   });
 
+  it("switches thinking off only for a request that asks for it", async () => {
+    const fetchImpl = vi.fn(async () => respond(200, okBody));
+    const client = createClawboxAiFlashClient({ fetchImpl: fetchImpl as unknown as typeof fetch });
+    await client.complete(req);
+    await client.complete({ ...req, thinking: false });
+    const [asIs, off] = (fetchImpl.mock.calls as unknown as [string, RequestInit][]).map(([, init]) => JSON.parse(String(init.body)));
+    expect(asIs).not.toHaveProperty("thinking");
+    expect(off.thinking).toEqual({ type: "disabled" });
+  });
+
   it("says when the answer was cut at its output cap, and an empty one capped before it began", async () => {
     const capped = { ...okBody, choices: [{ message: { content: '[{"i":0,"verdict":"compatible"}' }, finish_reason: "length" }] };
     const client = createClawboxAiFlashClient({ fetchImpl: (async () => respond(200, capped)) as unknown as typeof fetch });

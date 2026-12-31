@@ -19,7 +19,7 @@ vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
 const answer = (body: unknown) => ({ ok: true, status: 200, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) });
 const prefs = {
   desktop_apps: ["settings", "files"], icon_grid: { "desktop-settings": { row: 0, col: 0 }, "desktop-files": { row: 1, col: 0 } },
-  installed_apps: ["solar-system"], installed_meta: { "solar-system": { name: "Solar System", color: "#0b1d3a", iconUrl: "", webappUrl: "/apps/solar-system/" } }, wp_live: "solar-system",
+  installed_apps: ["solar-system"], installed_meta: { "solar-system": { name: "Solar System", color: "#0b1d3a", iconUrl: "", webappUrl: "/apps/solar-system/" } }, wp_live: "live:solar-system",
 };
 const size = (width: number, height: number) => {
   Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
@@ -50,7 +50,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); size(1024, 768); 
 
 const icon = (id: string) => document.querySelector<HTMLElement>(`[data-desktop-icon-id="${id}"]`)!;
 const places = () => [...document.querySelectorAll<HTMLElement>("[data-desktop-icon-id]")].map((el) => `${el.dataset.desktopIconId} ${el.style.left} ${el.style.top}`);
-const live = () => document.querySelector('iframe[src*="solar-system"]');
+const live = () => document.querySelector('iframe[src*="live-wallpapers/solar-system"]');
 
 async function home() {
   render(<ChromeDesktop />);

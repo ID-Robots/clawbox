@@ -72,6 +72,7 @@
 
 import { CALL_OFFER_PATH } from "./call/engine";
 import { mayUseChatKey } from "./chat-scope";
+import { LIVE_WALLPAPERS } from "./live-wallpapers";
 import { orgMemberVerdict } from "./org-mode";
 
 /** The older installed Vault app: a webapp whose window is the same page as the built-in `vault`. */
@@ -219,7 +220,7 @@ const CLAWBOX_PAGE_PREFIXES = ["/login", "/setup", "/updating", "/portal", "/app
  * root falls through to the gateway's catch-all, which is the owner's.
  */
 const STATIC_MEDIA_RE = /\.(?:png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|otf|mp3|wav|ogg|webm|mp4)$/i;
-const CLAWBOX_PUBLIC_FILES: ReadonlySet<string> = new Set(["/manifest.json", "/sw.js"]);
+const CLAWBOX_PUBLIC_FILES: ReadonlySet<string> = new Set(["/manifest.json", "/sw.js", ...LIVE_WALLPAPERS.map((id) => `/live-wallpapers/${id}.html`)]);
 
 export type NonOwnerVerdict = "allow" | "deny" | "redirect-home";
 

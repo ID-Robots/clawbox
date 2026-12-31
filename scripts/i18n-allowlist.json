@@ -138,6 +138,7 @@
     { "key": "set.home", "locales": ["it"], "reason": "\"Home\" is what Italian calls a start page." },
     { "key": "set.home.internet", "locales": ["de", "es", "fr", "it", "nl", "sv"], "reason": "\"Internet\" is the German, Spanish, French, Italian, Dutch and Swedish word too." },
     { "key": "set.home.version", "locales": ["de", "fr", "sv"], "reason": "\"Version\" is the German, French and Swedish word too." },
+    { "key": "set.live.lava", "locales": ["de", "es", "it", "nl", "sv"], "reason": "\"Lava\" is the German, Spanish, Italian, Dutch and Swedish word too." },
     { "key": "set.update", "locales": ["de", "nl"], "reason": "\"Updates\" is the German and Dutch word too." },
     { "key": "set.wifi", "locales": ["de", "es", "fr", "it", "nl", "sv"], "reason": "\"Internet\" is the German, Spanish, French, Italian, Dutch and Swedish word too." },
     { "key": "settings.anthropicAccounts.apiKeyPlaceholder", "locales": "*", "reason": "The shape of an Anthropic API key." },
