@@ -619,6 +619,7 @@ describe("a pause (TASK-4112)", () => {
     // Small, Continue stands where Mute was, which has nothing to mute.
     fireEvent.click(screen.getByTestId("call-minimise"));
     expect(screen.queryByTestId("call-mute")).toBeNull();
+    expect(screen.getByTestId(isPhone ? "call-bar" : "call-pill-paused").textContent).toContain("Paused");
     fireEvent.click(screen.getByTestId("call-resume"));
     await waitFor(() => expect(screen.getByTestId("call-mute").getAttribute("aria-disabled")).toBeNull());
     expect(mics).toHaveLength(2);

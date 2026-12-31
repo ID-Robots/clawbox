@@ -142,7 +142,9 @@ function Card({ call, name }: CallViewProps) {
         <CallLastMinute call={call} />
         <CallCrab call={call} size={30} />
         <span style={{ fontSize: 13, fontWeight: 600, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{name}</span>
-        <CallTimer state={state} style={{ fontSize: 13, color: "rgba(255,255,255,0.85)" }} />
+        {paused
+          ? <span aria-hidden="true" data-testid="call-pill-paused" style={{ fontSize: 13, color: "rgba(255,255,255,0.85)", whiteSpace: "nowrap" }}>{status}</span>
+          : <CallTimer state={state} style={{ fontSize: 13, color: "rgba(255,255,255,0.85)" }} />}
         <span role="status" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clipPath: "inset(50%)" }}>{status}</span>
         <button type="button" onClick={() => call.setMinimised(false)} aria-label={tr("call.restore", "Back to the call")} title={tr("call.restore", "Back to the call")} className="call-focus" data-testid="call-restore" style={SMALL_BUTTON}>
           <GrowIcon size={16} />
