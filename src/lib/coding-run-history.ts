@@ -433,6 +433,8 @@ export const prHistoryClears = (): number => cache.prClears;
 /** The owner's Clear takes it with the finished runs. Throws when it cannot go, so that Clear never says it did. */
 export function clearPrHistory(): void {
   cache.prClears += 1;
+  // A rewrite the power went out on leaves its copy behind.
+  fs.rmSync(untraced(`${prHistoryPath()}.tmp`), { force: true });
   fs.rmSync(prHistoryPath(), { force: true });
   invalidateUsage();
 }

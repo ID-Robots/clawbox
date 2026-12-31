@@ -467,8 +467,10 @@ describe("the history", () => {
     const files: Record<string, string> = {};
     for await (const f of agent.historyExportAll()) if ("data" in f) files[f.name] = String(f.data);
     expect(files["pull-requests.jsonl"]).toBe(fs.readFileSync(historyFile(), "utf8"));
+    fs.writeFileSync(`${historyFile()}.tmp`, "left by a power cut");
     agent.clearFinishedRuns();
     expect(fs.existsSync(historyFile())).toBe(false);
+    expect(fs.existsSync(`${historyFile()}.tmp`)).toBe(false);
   });
 
   it("says that Clear failed when the file cannot go", async () => {
