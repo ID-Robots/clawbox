@@ -740,7 +740,7 @@ export const zh: Record<string, string> = {
   "codingAgent.backupBusy": "备份中…",
   "codingAgent.backupDone": "已备份到 {repo}",
   "codingAgent.backupFailed": "无法备份到 GitHub。",
-  "codingAgent.clearRunsHint": "从列表中移除已结束的运行及其证据文件夹。进行中、已暂停和草稿状态的运行会保留——它们仍持有可恢复的会话。",
+  "codingAgent.clearRunsHint": "从列表中移除已结束的运行及其证据文件夹。进行中、已暂停和草稿状态的运行会保留——它们仍持有可恢复的会话。拉取请求的历史记录也会一并清除。",
   "codingAgent.clearConfirm": "再次点击以清除",
   "codingAgent.clearFailed": "无法清除历史记录。",
 

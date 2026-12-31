@@ -731,7 +731,7 @@ export const ja: Record<string, string> = {
   "codingAgent.backupBusy": "バックアップ中…",
   "codingAgent.backupDone": "{repo} にバックアップしました",
   "codingAgent.backupFailed": "GitHub へのバックアップに失敗しました。",
-  "codingAgent.clearRunsHint": "終了した実行とその証跡フォルダーを一覧から削除します。実行中・一時停止中・下書きの実行は残ります（再開できるセッションを保持しているためです）。",
+  "codingAgent.clearRunsHint": "終了した実行とその証跡フォルダーを一覧から削除します。実行中・一時停止中・下書きの実行は残ります（再開できるセッションを保持しているためです）。プルリクエストの履歴も削除されます。",
   "codingAgent.clearConfirm": "もう一度タップで消去",
   "codingAgent.clearFailed": "履歴を消去できませんでした。",
 

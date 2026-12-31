@@ -725,7 +725,7 @@ export const es: Record<string, string> = {
   "codingAgent.backupBusy": "Respaldando…",
   "codingAgent.backupDone": "Respaldado en {repo}",
   "codingAgent.backupFailed": "No se pudo respaldar en GitHub.",
-  "codingAgent.clearRunsHint": "Elimina de la lista las ejecuciones terminadas y sus carpetas de evidencias. Se conservan las ejecuciones activas, en pausa o en borrador: aún mantienen una sesión que puedes reanudar.",
+  "codingAgent.clearRunsHint": "Elimina de la lista las ejecuciones terminadas y sus carpetas de evidencias. Se conservan las ejecuciones activas, en pausa o en borrador: aún mantienen una sesión que puedes reanudar. También se borra el historial de los pull requests.",
   "codingAgent.clearConfirm": "Borrar — toca otra vez",
   "codingAgent.clearFailed": "No se pudo borrar el historial.",
 

@@ -14,6 +14,6 @@ export interface ConnectionStatus {
   /** `expired`: the service refused the kept sign-in, and only the owner can make a new one. */
   state: ConnectionState;
   account: string | null;
-  /** Microsoft, while `waiting`: what the owner types on Microsoft's own page. */
+  /** Microsoft, while `waiting` at an address the relay cannot send a browser back to: what the owner types on Microsoft's own page. */
   code?: { userCode: string; url: string; expiresAt: number; everyMs: number };
 }

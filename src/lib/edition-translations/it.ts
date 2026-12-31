@@ -741,7 +741,7 @@ export const it: Record<string, string> = {
   "codingAgent.backupBusy": "Backup in corso…",
   "codingAgent.backupDone": "Backup su {repo}",
   "codingAgent.backupFailed": "Impossibile eseguire il backup su GitHub.",
-  "codingAgent.clearRunsHint": "Rimuove dall'elenco le esecuzioni concluse e le loro cartelle di prove. Restano quelle attive, in pausa o in bozza: mantengono ancora una sessione che puoi riprendere.",
+  "codingAgent.clearRunsHint": "Rimuove dall'elenco le esecuzioni concluse e le loro cartelle di prove. Restano quelle attive, in pausa o in bozza: mantengono ancora una sessione che puoi riprendere. Viene cancellata anche la cronologia delle pull request.",
   "codingAgent.clearConfirm": "Cancella — tocca ancora",
   "codingAgent.clearFailed": "Impossibile cancellare la cronologia.",
 

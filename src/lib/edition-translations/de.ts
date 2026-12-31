@@ -729,7 +729,7 @@ export const de: Record<string, string> = {
   "codingAgent.backupBusy": "Sichern…",
   "codingAgent.backupDone": "Auf {repo} gesichert",
   "codingAgent.backupFailed": "Sicherung auf GitHub fehlgeschlagen.",
-  "codingAgent.clearRunsHint": "Entfernt abgeschlossene Läufe und ihre Nachweis-Ordner aus der Liste. Laufende, pausierte und als Entwurf gespeicherte Läufe bleiben erhalten — sie halten weiterhin eine Sitzung, die Sie fortsetzen können.",
+  "codingAgent.clearRunsHint": "Entfernt abgeschlossene Läufe und ihre Nachweis-Ordner aus der Liste. Laufende, pausierte und als Entwurf gespeicherte Läufe bleiben erhalten — sie halten weiterhin eine Sitzung, die Sie fortsetzen können. Auch der Verlauf der Pull Requests wird gelöscht.",
   "codingAgent.clearConfirm": "Löschen — erneut tippen",
   "codingAgent.clearFailed": "Der Verlauf konnte nicht gelöscht werden.",
 
