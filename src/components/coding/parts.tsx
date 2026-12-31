@@ -83,6 +83,8 @@ export function prWord(t: Translate, run: Pick<Run, "pr" | "review">): { says: s
 
 /** Finished, and its work is not in the project: on a pull request or a branch nobody merged, as far as the box knows. */
 const runUnmerged = (run: Run) => run.pr?.phase !== "merged" && ((run.pr?.number && run.pr.phase !== "failed") || (run.status === "completed" && run.worktree?.result?.kind === "unmerged"));
+/** The same of a team: with no pull request, its finished work is on the team's own branch, where it has one. */
+const teamUnmerged = (team: TeamView) => (team.pr ? team.pr.phase !== "merged" : team.status === "done" && Boolean(team.branch));
 
 /** The checks it must pass, and how many of them it has: "Checks 2/5". Nothing where it has none. */
 export function checksWord(t: Translate, run: Pick<Run, "acceptance">): string | null {
@@ -241,7 +243,7 @@ export function TeamLine({ app, team, project, brief, look }: { app: App; team: 
   return (
     <Job
       mark={<AgentsMark source={{ kind: "team", team }} runOf={runOf} />} title={workName(t, team)} sub={look?.ask ?? team.subtitle} testId={`coding-team-row-${team.id}`} openId={`coding-team-row-open-${team.id}`} data={{ "data-item": team.id, "data-team-id": team.id, "data-status": team.status, "data-waits": waits(look) }}
-      tag={team.pr && <Tag>{brief && !look && team.pr.phase !== "merged" ? t("codingAgent.app.notMerged") : t("codingAgent.viewPr", { n: team.pr.number })}</Tag>}
+      tag={brief && !look && teamUnmerged(team) ? <Tag>{t("codingAgent.app.notMerged")}</Tag> : team.pr && <Tag>{t("codingAgent.viewPr", { n: team.pr.number })}</Tag>}
       status={<LookStatus look={look} own={<TeamStatus team={team} testId={`coding-team-row-status-${team.id}`} />} />}
       says={
         <>
