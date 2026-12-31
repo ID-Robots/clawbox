@@ -1067,7 +1067,10 @@ async function memoryStatusFromGateway(agentId: string): Promise<unknown | null>
   // the embedder, and it may have hidden a not-ok held for it: that reading
   // keeps the gateway's verdict, never the pending-only one.
   let gateFailed = false;
-  const verdict = ready ? null : await embedderVerdictFor(agentId, legacy).catch(() => { gateFailed = true; return null; });
+  // The core also says "ready" over an index with text and no embeddings: the
+  // automatic rebuild of that one waits on the probe, so it is asked there too.
+  const unembedded = Number(legacy.chunks) > 0 && cleanString(asRecord(vector.index).state) === "empty";
+  const verdict = ready && !unembedded ? null : await embedderVerdictFor(agentId, legacy).catch(() => { gateFailed = true; return null; });
   const provider = verdict?.provider || cleanString(legacy.provider);
   // Over a COMPLETE vector index only: the core says "pending" before it says
   // "incomplete", so a pending reading can sit over an index it has not
@@ -2277,6 +2280,8 @@ export async function rebuildKeywordOnlyIndex(status: ClawKeepMemoryStatus): Pro
   // the next reading, about that one, decides. Asked BEFORE the claim is read,
   // so nothing is awaited between reading the claim and taking it.
   if (status.agentId !== await openclawDefaultAgentId()) return false;
+  // A newer reading, stored since this one was taken, may hold it back.
+  if (cachedStatus?.autoRebuildHeld) return false;
   const claim = keywordOnlyRebuild;
   if (claim?.setting === setting) {
     // The run the reading carries is the live one (both callers read it after
