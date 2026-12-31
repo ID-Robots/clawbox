@@ -828,6 +828,40 @@ describe("coding-run-preview, in Claude Code's form", () => {
       for (const part of [GONE, HERE]) expect(text).not.toContain(part);
     });
 
+    it.each(["is finished later", "has 805 more behind it"].flatMap((how) => [[how, true], [how, false]] as const))("holds back a value saved and replaced between two looks when its line %s (terminal: %s)", async (how, terminal) => {
+      await store.setSecret({ name: "CHECK_DEPLOY", value: OLD });
+      const [GONE, HERE] = ["words of a moment", "words that stayed"];
+      const line = JSON.stringify({ type: "assistant", message: { id: "s1", content: [{ type: "text", text: `first ${GONE}` }] } }) + "\n";
+      const cut = how === "is finished later" ? line.indexOf(GONE) + GONE.length : line.length;
+      const looks = () => new Promise((r) => setTimeout(r, 3 * POLL_MS));
+      let begun = false;
+      const onOutput = (o: string) => {
+        if (begun || !o.includes("I ran it with")) return;
+        begun = true;
+        void (async () => {
+          await store.setSecret({ name: "CHECK_DEPLOY", value: GONE });
+          fs.appendFileSync(at, line.slice(0, cut));
+          await store.setSecret({ name: "CHECK_DEPLOY", value: HERE });
+          if (how === "is finished later") {
+            await looks();
+            fs.appendFileSync(at, line.slice(cut));
+          }
+          if (how === "has 805 more behind it") {
+            fs.appendFileSync(at, Array.from({ length: 805 }, (_, i) => JSON.stringify({ type: "assistant", message: { id: `n${i}`, content: [{ type: "text", text: `more ${i}` }] } }) + "\n").join(""));
+          }
+          await looks();
+          say("s2", `later ${HERE}`);
+        })();
+      };
+      const until = (o: string) => o.includes("later <secret");
+      const text = terminal
+        ? (await inTerminal(at, own, 120, { until, onOutput })).bytes
+        : (await watch([at], { CLAWBOX_ROOT: own }, CEILING_MS, { until, onOutput, heartbeatS: 20 })).out;
+      expect(text).toContain("1 line, not shown");
+      expect(text).toContain("later <secret:CHECK_DEPLOY>"); // and no more than that moment
+      for (const part of [GONE, HERE]) expect(text).not.toContain(part);
+    });
+
     it.each(["its own", "its builder's"])("holds new text back when %s copy goes while the record says running, until the record follows", async (whose) => {
       await store.setSecret({ name: "CHECK_DEPLOY", value: OLD, inject: true });
       await began({ value: OLD, own: "stored" });

@@ -258,7 +258,8 @@ class Secrets:
         builder's for a checker, which reads what that wrote. With no record it
         is the store's, all this box can say of it. The files are read again
         only when one of them changed. True when a value was missed: saved and
-        replaced between two looks, it is in no file any more."""
+        replaced between two looks, it is in no file any more. None when that
+        takes one more look to say."""
         self.read_log()  # first: what it tells of is in the store by then
         ids = [i if re.fullmatch(r"run-[\w-]+", i, re.A) else "run-" for i in (str(r.get("id")) for r in runs)]
         files = [file_stamp(os.path.join(DATA, f)) for f in ("secrets.json", *(f"coding-agent-streams/{i}.credentials" for i in ids))]
@@ -282,7 +283,7 @@ class Secrets:
             self.since = time.monotonic()
         self.wait = changed or self.missing and self.since is not None and time.monotonic() - self.since < 3
         if changed or self.seen != now:
-            return False
+            return None
         missed = self.saved != self.had
         self.saved.clear()
         self.had.clear()
@@ -550,12 +551,17 @@ def tidy(v):
     return [tidy(x) for x in v] if isinstance(v, list) else v
 
 
+def untold(moments):
+    """Whether a value was missed in one of the moments a text was read in."""
+    return any(missed for missed, in moments)
+
+
 def call_title(call):
     """Name and arguments, in the words Claude Code uses for its own tools."""
     name, i, cwd = call["name"], call["input"], call["cwd"]
     if name == "TodoWrite":
         return "Update Todos", ""
-    if SECRETS.missing or call.get("hidden"):
+    if SECRETS.missing or untold(call["read"]):
         return name, "not shown"
     path = i.get("file_path") or i.get("notebook_path")
     if name == "Bash":
@@ -663,7 +669,7 @@ def diff_rows(call, width):
         said = ", ".join(filter(None, [added and f"added {many(added, 'line')}", removed and f"removed {many(removed, 'line')}"]))
         said = said[:1].upper() + said[1:] or "No change"
     out = rows_of([("", said)], width)
-    if SECRETS.missing or call.get("hidden"):
+    if SECRETS.missing or untold(call["read"]):
         return out
     digits = max([len(str(c[1] or c[0] or "")) for c in changes if c] or [0])
     drawn = 0
@@ -702,7 +708,7 @@ def result_rows(call, width):
     elif name in ("Edit", "MultiEdit", "Write"):
         return diff_rows(call, width)
     elif call.get("changed"):
-        return todo_rows(call["changed"], width)
+        return todo_rows(call["changed"], width, told=not untold(call["read"]))
     elif name == "Read":
         file = extra.get("file")
         n = number(file.get("numLines")) if isinstance(file, dict) else None
@@ -723,7 +729,7 @@ def result_rows(call, width):
             facts.append(span(extra["totalDurationMs"] / 1000))
         if facts:
             return rows_of([("", f"Done ({' · '.join(facts)})")], width)
-    if (SECRETS.missing or call.get("hidden")) and text.strip():
+    if (SECRETS.missing or untold(call["read"])) and text.strip():
         said = f"{many(len(text.splitlines()), 'line')}, not shown: this run's secrets could not be read here to mask them"
         return rows_of([("error" if call["error"] else "dim", said)], width)
     text = "\n".join(line.rstrip() for line in clean(text).strip("\n").split("\n"))
@@ -766,12 +772,12 @@ def draw(kind, data, width):
     return call_head(call, width, "dim" if call["error"] is None else "error" if call["error"] else "ok") + under(below)
 
 
-def todo_rows(todos, width, short=False):
+def todo_rows(todos, width, short=False, told=True):
     """The list; `short` gives every entry one row."""
     out = []
     for status, words, _ in todos:
         mark, style = {"completed": ("✔ ", "done"), "in_progress": ("◼ ", "bold")}.get(status, ("◻ ", ""))
-        words = "not shown" if SECRETS.missing else squash(words, EXCERPT)
+        words = "not shown" if SECRETS.missing or not told else squash(words, EXCERPT)
         rows = rows_of([(style, words)], width - 2)
         if short and len(rows) > 1:
             rows = [rows_of([(style, words)], width - 3)[0] + [(style, "…")]]
@@ -785,11 +791,13 @@ class View:
         self.total = 0
         self.task = None        # the first prompt, for a view that opens after it scrolled off
         self.fresh = None       # blocks not on screen yet; None before the first draw, which is of `blocks`
-        self.recent = collections.deque(maxlen=4 * KEEP)  # blocks and calls read since the last sure look at the secrets
+        self.moment = [False]   # from one sure look at the secrets to the next: whether a value was missed in it
+        self.read_in = []       # the moments the entry at hand was read in
         self.held = False       # whether text was held back in what is on screen
         self.pending = {}       # calls with no result yet, by id, in order
         self.seen = set()       # what was read already: an entry can stand in the file twice
         self.todos = []         # (status, words, words while it is worked on)
+        self.plan_read = []     # the moments it was read in
         self.last_call = None   # without a terminal: the call the output ends with
         self.region = 0         # rows under the steps, redrawn in place
         self.drawn = None
@@ -811,9 +819,8 @@ class View:
 
     def add(self, kind, data):
         self.total += 1
-        block = [kind, data]
+        block = kind, data, self.read_in
         self.blocks.append(block)
-        self.recent.append(block)
         if self.fresh is not None:
             self.fresh.append(block)
         self.last_call = data if kind == "call" else None
@@ -862,7 +869,7 @@ class View:
             said = re.search(r"<summary>([\s\S]*?)</summary>", text)
             return self.add("note", said.group(1) if said else "A background task ended")
         if text.strip():
-            self.task = self.task or text
+            self.task = self.task or (text, self.read_in)
             self.add("prompt", text)
 
     def call(self, b, d, msg):
@@ -871,12 +878,11 @@ class View:
             if msg.get("id") and old["turn"] and old["turn"] != msg["id"]:
                 self.settle(key, "", {}, None)
         i = b.get("input") if isinstance(b.get("input"), dict) else {}
-        call = {"name": str(b.get("name") or "tool"), "input": i, "cwd": str(d.get("cwd") or ""), "turn": msg.get("id"), "since": when(d)}
+        call = {"name": str(b.get("name") or "tool"), "input": i, "cwd": str(d.get("cwd") or ""), "turn": msg.get("id"), "since": when(d), "read": self.read_in}
         if call["name"] == "TodoWrite":
             todos = i.get("todos") if isinstance(i.get("todos"), list) else []
             call["todos"] = [(x.get("status"), str(x.get("content") or ""), str(x.get("activeForm") or "")) for x in todos if isinstance(x, dict)]
         self.pending[b.get("id") or object()] = call
-        self.recent.append(["call", call])
 
     def settle(self, key, content, extra, error):
         """`error` None: it never got a result, and may not have been done."""
@@ -885,12 +891,12 @@ class View:
             return  # of a call this file does not hold
         shown = call.pop("shown", False)
         last = self.last_call is call
-        call.update(result=content, extra=extra, error=error)
+        call.update(result=content, extra=extra, error=error, read=call["read"] + (self.read_in if error is not None else []))
         if "todos" in call and error is False:
             # The list stands under the status line in a terminal; without one
             # it is printed once, and then only what changed in it.
             call["changed"] = [t for t in call["todos"] if t not in self.todos]
-            self.todos = call["todos"]
+            self.todos, self.plan_read = call["todos"], call["read"]
             if TTY or not (shown or call["changed"]):
                 return
         if shown:
@@ -898,28 +904,13 @@ class View:
         else:
             self.add("call", call)
 
-    def hide(self):
-        """Keep what was read since the last sure look off the screen, for good:
-        it can hold a value that is not known here and never will be."""
-        for block in self.recent:
-            kind, data = block
-            if isinstance(data, str):
-                self.task = None if data is self.task else self.task
-                block[:] = "note", f"{many(len(data.strip().splitlines()), 'line')}, not shown"
-                continue
-            call = data[0] if kind == "result" else data
-            call["hidden"] = True
-            for key in ("todos", "changed"):
-                told = call.get(key)
-                if told:
-                    call[key] = [(status, "not shown", "Still working") for status, *_ in told]
-                    self.todos = call[key] if self.todos is told else self.todos
-
     # ── drawing ──
 
-    def rows(self, kind, data):
+    def rows(self, kind, data, read_in):
         """draw(), but one odd entry can never end the view: a traceback in
         place of the live work is exactly the dead screen this exists to prevent."""
+        if isinstance(data, str) and untold(read_in):
+            kind, data = "note", f"{many(len(data.strip().splitlines()), 'line')}, not shown"
         try:
             rows = draw(kind, data, self.size[0])
         except Exception:
@@ -933,7 +924,7 @@ class View:
         gone = self.total - len(self.blocks)
         if gone:
             if self.task:
-                rows += self.rows("prompt", self.task)
+                rows += self.rows("prompt", *self.task)
             rows += [[]] + rows_of([("dim", f"… {many(gone, 'earlier step')} not shown")], width)
         return rows
 
@@ -946,8 +937,8 @@ class View:
                     call["shown"] = True
                     self.last_call = call
         rows = self.opening() if everything else []
-        for kind, data in self.blocks if everything else self.fresh:
-            rows += self.rows(kind, data)
+        for block in self.blocks if everything else self.fresh:
+            rows += self.rows(*block)
         self.fresh = []
         lines = "".join(paint(row) + "\n" for row in rows)
         self.held = SECRETS.missing and bool(lines) or self.held and not everything
@@ -977,7 +968,8 @@ class View:
         # The status line and the entry at work stay; the rest gives way.
         said = ([[]] + status(self, width))[:height - 1]
         room = height - 1 - len(said)
-        listed, most = todo_rows(self.todos, width - 5), max(3, height // 3)
+        told = not untold(self.plan_read)
+        listed, most = todo_rows(self.todos, width - 5, told=told), max(3, height // 3)
         if len(listed) > min(most, room):
             todos, most = self.todos, max(1, min(most, room - 1))
             # The one at work, or the next; of the others as many as fit.
@@ -985,7 +977,7 @@ class View:
             if at is None:
                 at = next((n for n, t in enumerate(todos) if t[0] != "completed"), len(todos))
             at = max(0, min(at - (most > 1), len(todos) - most))
-            listed = todo_rows(todos[at:at + most], width - 5, short=True)
+            listed = todo_rows(todos[at:at + most], width - 5, short=True, told=told)
             left = " · ".join(filter(None, [at and f"{at} above", len(todos) - at - most > 0 and f"{len(todos) - at - most} below"]))
             if left:
                 listed += rows_of([("dim", f"… {left}")], width - 5)
@@ -1104,7 +1096,7 @@ class Status:
             parts.append(f"last activity {span(now - last / 1000)} ago")
         elif not self.record:
             parts.append(f"{span(now - self.last_line)} without output")
-        doing = next((active or words for status, words, active in view.todos if status == "in_progress"), "") if TTY and not SECRETS.missing else ""
+        doing = next((active or words for status, words, active in view.todos if status == "in_progress"), "") if TTY and not SECRETS.missing and not untold(view.plan_read) else ""
         mark = "·✢✶✻✽✻✶✢"[int(now) % 8] if TTY else "✻"
         verb = squash(doing, min(60, width)).rstrip("…") if doing else "Still working"
         return hang(("claude", mark + " "), ("", "  "), rows_of([("claude", verb + "… "), ("dim", f"({' · '.join(parts)})")], width - 2))
@@ -1118,6 +1110,10 @@ def follow(view, status):
         while True:
             grown = False
             for raw in iter(fh.readline, b""):  # line by line: the file can be hundreds of megabytes
+                if not pending:
+                    view.read_in = []
+                if view.moment is not (view.read_in or [None])[-1]:
+                    view.read_in = [*view.read_in, view.moment]
                 pending += raw
                 if not raw.endswith(b"\n"):
                     break
@@ -1134,10 +1130,9 @@ def follow(view, status):
                     pass  # one odd entry never ends the view
             # After the text was read and before it is drawn: what a resume or
             # the owner put in place was written before any text that has it.
-            if status.look(0 if grown or SECRETS.wait else 1 if SECRETS.missing else RECORD_EVERY):
-                view.hide()
-            if not (SECRETS.wait or SECRETS.missing):
-                view.recent.clear()
+            missed = status.look(0 if grown or SECRETS.wait else 1 if SECRETS.missing else RECORD_EVERY)
+            if missed is not None:
+                view.moment[0], view.moment = missed, [False]
             if SECRETS.wait and not first:
                 time.sleep(POLL)
                 continue
