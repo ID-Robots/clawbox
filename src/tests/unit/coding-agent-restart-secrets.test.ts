@@ -1975,6 +1975,34 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
     expect(turns("builder")).toBe(before);
   });
 
+  it("refuses the resume of a paused run with no copy kept whose OpenAI key is replaced while it is being read back", async () => {
+    await (await import("@/lib/coding-openai")).setOpenAIKey(`sk-proj-old${"a".repeat(40)}`);
+    const { id } = await holding("an account's key");
+    await pauseNow(id);
+    fs.writeFileSync(path.join(process.env.HOME!, ".local/bin/codex"), "#!/bin/sh\n", { mode: 0o755 });
+    vi.doMock("@/lib/coding-openai", async (importOriginal) => {
+      const real = await importOriginal<typeof import("@/lib/coding-openai")>();
+      let replaced = false;
+      // The owner saves a new key right after the first of the two reads, whichever that is.
+      const thenReplaced = async <T,>(read: Promise<T>): Promise<T> => {
+        const value = await read;
+        if (!replaced) {
+          replaced = true;
+          await real.setOpenAIKey(`sk-proj-new${"b".repeat(40)}`);
+        }
+        return value;
+      };
+      return { ...real, readOpenAIKey: () => thenReplaced(real.readOpenAIKey()), openAIKeyUnchangedSince: (since: number) => thenReplaced(real.openAIKeyUnchangedSince(since)) };
+    });
+    try {
+      await restartPausedRun(id, () => ({}), { provider: "openai", anthropicAccount: null, credentialsCopy: null });
+      const refused = String(await lib.resumeRun(id).then(() => null, (err: unknown) => err));
+      expect(refused).toMatch(/Not resumed: .*\(its OpenAI key\).*It stays paused/);
+    } finally {
+      vi.doUnmock("@/lib/coding-openai");
+    }
+  });
+
   it.each([["could not be written: it is refused", null], ["is of an earlier version: it is not held against the run", undefined]])("a paused run on the ChatGPT sign-in, which may have started on an OpenAI key removed since, whose copy %s", async (_how, credentialsCopy) => {
     const { id } = await holding("an account's key");
     await pauseNow(id);

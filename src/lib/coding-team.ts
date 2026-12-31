@@ -1970,6 +1970,13 @@ async function continueTeam(team: LiveTeam, reopened = false): Promise<void> {
   return runTeam(team, board.source, { phase: "work" });
 }
 
+/** Where a task's shell reviewer worked: under the longer name when an earlier team's folder had the plain one (addWorkerWorktree). */
+function reviewCheckoutPath(board: TeamBoard, task: TeamTask): string {
+  const plain = path.join(board.directory, WORKTREES_DIR, `review-${task.task_id}-${task.attempts}`);
+  const own = plain + board.id.replace(/^team/, "");
+  return fs.existsSync(own) ? own : plain;
+}
+
 /** One orphaned board closed — see `closeOrphanedTeams`. */
 async function closeOrphanedTeam(board: TeamBoard, sweep: { stopRequested: boolean }): Promise<void> {
   const bus = new TeamBus(board);
@@ -2057,7 +2064,7 @@ async function closeOrphanedTeam(board: TeamBoard, sweep: { stopRequested: boole
       const first = board.runs.findIndex((r) => r.id === task.reviewRunId);
       const runIds = [task.reviewRunId, ...board.runs.slice(first + 1).filter((r) => first >= 0 && r.role === "reviewer" && r.taskId === task.task_id).map((r) => r.id)];
       if (runIds.some((id) => unsettled.has(id))) continue;
-      const checkout = path.join(board.directory, WORKTREES_DIR, `review-${task.task_id}-${task.attempts}`);
+      const checkout = reviewCheckoutPath(board, task);
       if (!fs.existsSync(checkout)) continue;
       // A review on a CODING MACHINE: its workspace there goes too, and the machine is let go.
       const reviewedOn = placedMachineFrom(getRun(task.reviewRunId)?.machine);
@@ -4086,12 +4093,12 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
     // A review that ran on a coding machine: its workspace there goes too.
     const reviewedOn = placedMachineFrom((settled ?? getRun(task.reviewRunId))?.machine);
     if (reviewedOn && board.branch) {
-      await closeOnMachine(board, reviewedOn, { path: path.join(board.directory, WORKTREES_DIR, `review-${task.task_id}-${task.attempts}`) }, { bringBack: false, runIds: [task.reviewRunId, ...(reask ? [reask.id] : [])] });
+      await closeOnMachine(board, reviewedOn, { path: reviewCheckoutPath(board, task) }, { bringBack: false, runIds: [task.reviewRunId, ...(reask ? [reask.id] : [])] });
       machineLost = !!settled && remoteRunLost(settled);
     }
     if (team.stopRequested) return false;
     if (board.branch) {
-      const checkout = path.join(board.directory, WORKTREES_DIR, `review-${task.task_id}-${task.attempts}`);
+      const checkout = reviewCheckoutPath(board, task);
       if (fs.existsSync(checkout)) await removeWorktree(board.directory, checkout, { dropBranch: workerBranchName(board.id, `review-${task.task_id}`, task.attempts) });
     }
     if (!underReview(board, task.task_id)) return true;

@@ -7527,8 +7527,9 @@ async function credentialsAfterRestart(run: CodingRun, mcpFile: RunSecret[] | nu
     if (runsOnCodex(run.provider)) {
       // No key now is a run on the ChatGPT sign-in, which holds none — unless the store cannot be read (it throws), there is no sign-in, or
       // its copy could not be written: it may have started on a key removed since. A record of an earlier version cannot say that.
-      const unchanged = await openAIKeyUnchangedSince(since);
+      // Read first: a key saved between the two is then a changed one.
       const key = await readOpenAIKey();
+      const unchanged = await openAIKeyUnchangedSince(since);
       if (key) values.push({ name: "OPENAI_API_KEY", value: key });
       if (key ? !unchanged : run.credentialsCopy !== undefined || !(await getOpenAIConnection()).connected) unsure("its OpenAI key");
     }
@@ -21289,6 +21290,8 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
       // Only what THIS resolve claimed: the copies a stopped run's own settle
       // released are already gone, and the paused run's are not this attempt's.
       trackSettleWork(releaseRunSecretNames(run.id, prepared.claimed));
+      // The sealed copy too, written after the Stop took the one before: a stop still settling takes it at its end.
+      if (!isRunGoing(run.id) && !carriesOnWithCredentials(run.id)) forgetRunCredentials(run.id);
       if (!live) throw new CodingAgentError("not_found", "There is no coding run with that id.");
       return cloneRun(live);
     }

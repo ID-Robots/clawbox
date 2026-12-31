@@ -100,7 +100,7 @@ vi.mock("@/lib/local-engine", async (importOriginal) => ({
 const armLockDuringPreparation = vi.hoisted(() => ({ armed: false }));
 // The owner's Stop, pressed on the paused run while the resume is inside its
 // preparation: the record ends under it, and the launch must cancel itself.
-const armStopDuringPreparation = vi.hoisted(() => ({ fn: null as null | (() => void) }));
+const armStopDuringPreparation = vi.hoisted(() => ({ fn: null as null | (() => void | Promise<void>) }));
 vi.mock("@/lib/coding-git-identity", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/coding-git-identity")>();
   return {
@@ -109,7 +109,7 @@ vi.mock("@/lib/coding-git-identity", async (importOriginal) => {
       if (armStopDuringPreparation.fn) {
         const stop = armStopDuringPreparation.fn;
         armStopDuringPreparation.fn = null;
-        stop();
+        await stop();
       }
       if (armLockDuringPreparation.armed) cloudLockedSync.mockReturnValue(true);
       return real.resolveCodingGitIdentity(dir);
@@ -334,6 +334,21 @@ describe("a run the owner stops while the preparation is running", () => {
     await vi.waitFor(async () => {
       expect((await secrets.listSecrets()).filter((s) => s.name === "LATE_TOKEN")).toEqual([]);
     }, { timeout: 10_000 });
+  });
+
+  it("leaves no sealed copy of its credentials when the Stop was over before that copy was written", async () => {
+    const id = await pausedRun("clawbox-ai", "zeta");
+    const copies = () => fs.readdirSync(root, { recursive: true }).map(String).filter((name) => name.endsWith(`${id}.credentials`));
+    expect(copies()).toHaveLength(1);
+    armStopDuringPreparation.fn = async () => {
+      lib.stopRun(id);
+      await vi.waitFor(() => { expect(copies()).toEqual([]); }, { timeout: 10_000 });
+      // Its settle chain ends too: nothing of the Stop is left to remove a later copy.
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+    };
+
+    expect((await lib.resumeRun(id)).status).toBe("stopped");
+    expect(copies()).toEqual([]);
   });
 });
 
