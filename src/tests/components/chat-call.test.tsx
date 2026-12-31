@@ -6,7 +6,7 @@ import CallSettings from "@/components/CallSettings";
 import accessLog from "../../../scripts/access-log.js";
 import { CallButton, mayCallFrom, placeEndedCalls, useChatCall, type ChatCall, type ChatCallOptions } from "@/components/ChatCall";
 import type { CallControls } from "@/hooks/useCall";
-import { IDLE_CALL } from "@/lib/call/call-state";
+import { CALL_PAUSE_MAX_MS, IDLE_CALL } from "@/lib/call/call-state";
 import type { CallReadiness } from "@/lib/call/pick";
 import { callLinesFromHistory, type EndedCall } from "@/lib/call/ended-call";
 import type { CallEngine } from "@/lib/call/engine";
@@ -555,7 +555,7 @@ it("the desktop card stays in the window when the line with the minutes makes it
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) { return this.querySelector('[data-testid="call-time-left"]') ? 220 : 200; });
   const call: CallControls = {
     state: { ...IDLE_CALL, phase: "listening" }, engine: "clawbox-ai-live", fullDuplex: true, sayHello: false, about: null, secondsLeft: null, failure: null, words: createLiveWords(),
-    dismissFailure() {}, start() {}, hangUp() {}, hangUpIn() {}, toggleMute() {}, setMinimised() {}, interrupt() {}, outputLevel: () => 0, output: () => null,
+    dismissFailure() {}, start() {}, hangUp() {}, hangUpIn() {}, toggleMute() {}, pause() {}, resume() {}, setMinimised() {}, interrupt() {}, outputLevel: () => 0, output: () => null,
   };
   const { rerender } = render(<CallCard call={call} name="Nova" />);
   const card = screen.getByTestId("call-card");
@@ -572,10 +572,10 @@ describe("the phone's buttons", () => {
   const row = () => screen.getByTestId("call-end").parentElement!.parentElement!;
   const shown = () => Array.from(row().children, (cell) => cell.querySelector("button")?.getAttribute("data-testid"));
 
-  it("stand in the middle as a group, End and Mute as a pair where there is no Speaker", async () => {
+  it("stand in the middle as a group, End between Pause and Mute where there is no Speaker", async () => {
     phone = true;
     await mountChat().call();
-    expect(shown()).toEqual(["call-end", "call-mute"]);
+    expect(shown()).toEqual(["call-pause", "call-end", "call-mute"]);
     expect(row().style.justifyContent).toBe("center");
     // The words may take two lines in some languages: they are one line high all the same.
     const words = () => (screen.getByTestId("call-mute").nextElementSibling as HTMLElement);
@@ -586,7 +586,7 @@ describe("the phone's buttons", () => {
     expect(row().style.cssText).toBe(before);
   });
 
-  it("are three with a Speaker, End in the middle", async () => {
+  it("are four with a Speaker, in one row", async () => {
     phone = true;
     const device = (deviceId: string, label: string) => ({ kind: "audiooutput", deviceId, label });
     Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia, enumerateDevices: async () => [device("a", "Earpiece"), device("b", "Speakerphone")] }, configurable: true });
@@ -594,9 +594,49 @@ describe("the phone's buttons", () => {
     try {
       await mountChat().call();
       await screen.findByTestId("call-speaker");
-      expect(shown()).toEqual(["call-speaker", "call-end", "call-mute"]);
+      expect(shown()).toEqual(["call-speaker", "call-pause", "call-end", "call-mute"]);
       expect(row().style.justifyContent).toBe("center");
     } finally { delete (HTMLMediaElement.prototype as { setSinkId?: unknown }).setSinkId; }
+  });
+});
+
+describe("a pause (TASK-4112)", () => {
+  it.each([["the desktop", false], ["a phone", true]])("shows on %s, with Continue in the place of Pause, small and large", async (_where, isPhone) => {
+    phone = isPhone;
+    const chat = mountChat();
+    await chat.call();
+    const place = () => Array.from(screen.getByTestId("call-end").closest("div")!.parentElement!.querySelectorAll("button"), (button) => button.dataset.testid);
+    const before = place();
+    fireEvent.click(screen.getByTestId("call-pause"));
+    expect(screen.getByTestId("call-status").textContent).toBe("Paused");
+    expect(screen.getByTestId("call-crab").dataset.pose).toBe("paused");
+    expect(screen.getByTestId("call-paused-hint").textContent).toContain("30 minutes");
+    expect(screen.queryByTestId("call-pause")).toBeNull();
+    expect(screen.getByTestId("call-resume").getAttribute("aria-label")).toBe("Continue");
+    expect(place()).toEqual(before.map((id) => (id === "call-pause" ? "call-resume" : id)));
+    expect(screen.getByTestId("call-mute").getAttribute("aria-disabled")).toBe("true");
+    expect(mics[0].tracks[0].readyState).toBe("ended");
+    // Small, Continue stands where Mute was, which has nothing to mute.
+    fireEvent.click(screen.getByTestId("call-minimise"));
+    expect(screen.queryByTestId("call-mute")).toBeNull();
+    expect(screen.getByTestId(isPhone ? "call-bar" : "call-pill-paused").textContent).toContain("Paused");
+    fireEvent.click(screen.getByTestId("call-resume"));
+    await waitFor(() => expect(screen.getByTestId("call-mute").getAttribute("aria-disabled")).toBeNull());
+    expect(mics).toHaveLength(2);
+    expect(screen.queryByTestId("call-resume")).toBeNull();
+  });
+
+  it("nobody ends leaves one line in the chat that says why the call is over", async () => {
+    const chat = mountChat({}, [{ role: "user", text: "typed before", timestamp: Date.now() - 60_000 }]);
+    await chat.call();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      fireEvent.click(screen.getByTestId("call-pause"));
+      await act(() => vi.advanceTimersByTimeAsync(CALL_PAUSE_MAX_MS));
+      expect(screen.getAllByTestId("call-ended-card")).toHaveLength(1);
+      expect(screen.getAllByText("It was paused for 30 minutes, so the call ended.")).toHaveLength(1);
+      expect(mics.flatMap((mic) => mic.tracks).every((track) => track.readyState === "ended")).toBe(true);
+    } finally { vi.useRealTimers(); }
   });
 });
 

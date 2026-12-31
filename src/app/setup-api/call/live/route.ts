@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { mayUseChatKey, type ChatPrincipal } from "@/lib/chat-scope";
 import { callPrincipalOf } from "@/lib/chat-scope-server";
 import { isSameOriginRequest } from "@/lib/same-origin";
-import { callOver, callStays, holdCall } from "@/lib/call/open-calls";
+import { callOver, callPaused, callStays, holdCall } from "@/lib/call/open-calls";
 
 export const dynamic = "force-dynamic";
 
@@ -31,8 +31,8 @@ const badRequest = () => NextResponse.json({ error: "Invalid call.", code: "bad_
 
 /**
  * GET /setup-api/call/live?callId=&sessionKey= → the page's word that its call
- * is up, kept open until the call should end (`{end:true}`) or for 20 seconds
- * (`{end:false}`: ask again). See src/lib/call/open-calls.ts.
+ * is up, kept open until the call should end (`{end:true}`) or be paused
+ * (`{pause:true}`), or for 20 seconds (`{end:false}`: ask again). See src/lib/call/open-calls.ts.
  */
 export async function GET(request: Request) {
   const principal = await caller(request);
@@ -47,15 +47,16 @@ export async function GET(request: Request) {
   return NextResponse.json(await holdCall(callId, sessionKey, userOf(principal), request.signal), { headers: NO_STORE });
 }
 
-/** POST /setup-api/call/live {callId} → the page's word that its call is over and its microphone off; with `stays`, that it does not end it as asked. */
+/** POST /setup-api/call/live {callId} → the page's word that its call is over and its microphone off; with `stays`, that it does not do as asked; with `paused`, that the call is paused as asked. */
 export async function POST(request: Request) {
   const principal = await caller(request);
   if (principal instanceof NextResponse) return principal;
-  const body = (await request.json().catch(() => null)) as { callId?: unknown; stays?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as { callId?: unknown; stays?: unknown; paused?: unknown } | null;
   if (typeof body?.callId !== "string" || !CALL_ID_RE.test(body.callId)) return badRequest();
   // Anything but a plain yes must not pass for "it is over, the microphone is off".
-  if (body.stays !== undefined && body.stays !== true) return badRequest();
-  if (body.stays === true) callStays(body.callId, userOf(principal));
+  if ([body.stays, body.paused].some((word) => word !== undefined && word !== true)) return badRequest();
+  if (body.paused === true) callPaused(body.callId, userOf(principal));
+  else if (body.stays === true) callStays(body.callId, userOf(principal));
   else callOver(body.callId, userOf(principal));
   return NextResponse.json({ ok: true }, { headers: NO_STORE });
 }

@@ -64,6 +64,18 @@ export interface CallStartOptions {
   opening?: string;
   /** The box has put `opening` into this very conversation already. */
   openingInChat?: boolean;
+  /**
+   * The call goes on after a pause, and this is what was said in it before.
+   * For an engine whose provider starts from nothing: OpenClaw gives its live
+   * session the conversation's latest lines, and `simple` IS the conversation.
+   */
+  before?: readonly { role: "user" | "assistant"; text: string }[];
+  /**
+   * The assistant's answer to something asked before a pause that came after it
+   * was asked for (`goodbye`): "" when there is none. True: the shell keeps it
+   * until the call goes on. False: it is the last word itself, or nobody waits.
+   */
+  onLateAnswer?: (text: string) => boolean;
 }
 
 export interface CallEngine {
@@ -82,18 +94,22 @@ export interface CallEngine {
   /** How loud the assistant is right now, 0 to 1: the crab moves with it. */
   outputLevel(): number;
   /**
-   * The owner has asked for the end: let a short goodbye be heard. `words` is
-   * for an engine that speaks what it is given. Resolves when it has been
-   * said, or when there will be none; the shell does not wait for long.
+   * The owner has asked for the end, or for a pause: let a short last word be
+   * heard. `words` is for an engine that speaks what it is given. Resolves when
+   * it has been said, or when there will be none; the shell does not wait for long.
    */
   goodbye?(words: string): Promise<void>;
+  /** The call goes on after a pause: say in a sentence or two what came of the work meanwhile (`onLateAnswer`). */
+  tell?(answer: string): void;
   /**
    * Idempotent. Everything the ENGINE opened is closed before this returns;
    * the promise only covers the goodbye to the other side. Never touches the
    * microphone or the audio element: those are the shell's. `cleared`: the
-   * conversation is going, and nothing may be sent into it any more.
+   * conversation is going, and nothing may be sent into it any more. `paused`:
+   * the call goes on later, on another engine; what the assistant is working on
+   * is waited for, and goes to `onLateAnswer`, until `signal` ends the call.
    */
-  stop(reason: "hangup" | "error" | "pagehide" | "cleared"): Promise<void>;
+  stop(reason: "hangup" | "error" | "pagehide" | "cleared" | "paused"): Promise<void>;
 }
 
 /** A failure an engine already knows the owner's words for. */
@@ -129,11 +145,11 @@ export interface CallTurn {
  * each, never shown in the chat); Hermes has one prompt and gets them ahead of it.
  */
 export const SPOKEN_TURN_FACTS = {
-  spoken: "The user said this aloud in a voice call that is open now. The answer is read out to them.",
-  ending: "Only if the user asks you to end the call: use the tool call_end (tool_search finds it) first, words do not close it.",
+  spoken: "The user said this aloud in a voice call that is open now and not paused. The answer is read out to them.",
+  ending: "Only if asked to end or pause the call or wait a moment: use call_end or call_pause first (tool_search), words do not do it.",
   goodbye: "A bye is not such a request, it may be meant for somebody in the room: the call stays open. If unsure, ask the user.",
 } as const;
-export const SPOKEN_TURN_NOTE = "[Said aloud by the user in a voice call that is open now; the answer is read out. Only if the user asks you to end the call: use the call_end tool first, words do not close it. A bye is not such a request, it may be meant for somebody in the room: the call stays open. If unsure, ask the user.]";
+export const SPOKEN_TURN_NOTE = "[Said aloud by the user in a voice call that is open now and not paused; the answer is read out. Only if the user asks you to end the call: use the call_end tool first, words do not close it; to pause it, or to wait a moment: call_pause first, saying that you wait does not pause it. A bye is not such a request, it may be meant for somebody in the room: the call stays open. If unsure, ask the user.]";
 /**
  * Beside the first turn of a call the assistant rang for: it may have rung from
  * another conversation, and this one has to know what the owner is answering.
@@ -162,6 +178,9 @@ export const CALL_LIVE_PROVIDER = "openai";
 export const CALL_LIVE_MODEL = "gpt-live-1.1-codex";
 /** Where the browser posts its SDP offer; `src/app/plugins/openai/realtime/calls/route.ts` answers. */
 export const CALL_OFFER_PATH = "/plugins/openai/realtime/calls";
+
+/** For a live voice to put into the caller's language: what `tell` hands it. */
+export const toldAfterPause = (answer: string) => `The call was paused and goes on now. Meanwhile the assistant finished what the user had asked for before the pause. Tell the user in one or two short sentences what came of it: ${answer}`;
 
 /** The box's own way to a live call through ClawBox AI (`src/lib/call/clawbox-ai-live.ts`). */
 export const CLAWBOX_AI_CALL_PATH = "/setup-api/call/clawbox-ai";

@@ -1,0 +1,455 @@
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useCall, type CallHost, type UseCallOptions } from "@/hooks/useCall";
+import { CALL_GOODBYE_MS, CALL_MAX_MS, CALL_PAUSE_MAX_MS } from "@/lib/call/call-state";
+import type { CallEngineId, CallTurn, CallTurnAnswer } from "@/lib/call/engine";
+import { createOpenclawLiveEngine } from "@/lib/call/engine-openclaw-live";
+import { createClawboxAiLiveEngine } from "@/lib/call/engine-clawbox-ai-live";
+import { createSimpleCallEngine, type SimpleCallMedia } from "@/lib/call/engine-simple";
+import type { EndedCall } from "@/lib/call/ended-call";
+import { FakeGatewaySocket, FakeMic, FakePeer, fakeTalkGateway } from "@/tests/helpers/fake-call";
+
+/**
+ * A pause (TASK-4112), over the shell and the REAL engines: a paused call sends
+ * no sound and no word anywhere, whoever paused it, and goes on in the same
+ * conversation with what the assistant did meanwhile.
+ */
+
+const KEY = "agent:main:main";
+const ENGINES: readonly CallEngineId[] = ["openclaw-live", "clawbox-ai-live", "simple"];
+
+const mics: FakeMic[] = [];
+const tracks = () => mics.flatMap((mic) => mic.tracks);
+const open = () => tracks().filter((track) => track.readyState === "live");
+/** A track that is live and on is one whose sound goes out. */
+const sending = () => open().filter((track) => track.enabled);
+const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const lastWord = () => pass(CALL_GOODBYE_MS + 100);
+
+/** One call on one engine, with what its owner, its provider and its assistant can do. */
+function call(id: CallEngineId, overrides: Partial<UseCallOptions> = {}) {
+  let socket = new FakeGatewaySocket();
+  const gateway = fakeTalkGateway();
+  const peers: (FakePeer & { sent: Record<string, unknown>[] })[] = [];
+  const requests: { url: string; body: string }[] = [];
+  const heard: string[] = [];
+  const turns: CallTurn[] = [];
+  const answers: ((answer: CallTurnAnswer | Promise<never>) => void)[] = [];
+  const ended: EndedCall[] = [];
+  let onLevel: ((rms: number, at: number) => void) | null = null;
+  let recorded = 0;
+  let clock = 0;
+  let ids = 0;
+  let runs = 0;
+  let pauseAsked = () => false;
+
+  const doFetch = (async (url: URL | string, init?: RequestInit) => {
+    const path = String(url);
+    requests.push({ url: path, body: typeof init?.body === "string" ? init.body : "" });
+    if (path.endsWith("/clawbox-ai/start")) return Response.json({ id: `lc_${++ids}`, sdp: "v=0 answer" }, { status: 201 });
+    if (path.includes("/clawbox-ai/state")) return Response.json({ live: null });
+    if (path.endsWith("/chat/transcribe")) return Response.json({ text: heard.shift() ?? "" });
+    if (path.endsWith("/tts/speak")) return { ok: true, status: 200, blob: async () => new Blob(["voice"]) };
+    return path.startsWith("/setup-api") ? Response.json({}) : new Response("v=0 answer", { status: 201 });
+  }) as typeof fetch;
+  const createPeer = () => {
+    const peer = Object.assign(new FakePeer(), { sent: [] as Record<string, unknown>[], localDescription: { sdp: "v=0 offer" } });
+    const channel = peer.createDataChannel.bind(peer);
+    peer.createDataChannel = (label: string) => Object.assign(channel(label), { send: (raw: string) => { peer.sent.push(JSON.parse(raw)); } });
+    peers.push(peer);
+    return peer as unknown as RTCPeerConnection;
+  };
+  const media: SimpleCallMedia = {
+    watchLevel: (_mic, listener) => { onLevel = listener; return () => { onLevel = null; }; },
+    record: () => { recorded++; return { finish: async () => new Blob(["utterance"]), discard: () => {} }; },
+    play: async () => {},
+  };
+  const host: CallHost = {
+    sessionKey: () => KEY,
+    socket: () => (id === "openclaw-live" ? socket as unknown as WebSocket : null),
+    request: gateway.request,
+    sendTurn: (turn) => { turns.push(turn); return new Promise((resolve) => { answers.push(resolve); }); },
+    holdLine: (_call, _onEndAsked, onPauseAsked) => { pauseAsked = onPauseAsked; return () => {}; },
+    onEnded: (one) => ended.push(one),
+  };
+  const options: UseCallOptions = {
+    allowed: true, engine: id, voice: "cove", host, pausedWord: "Paused",
+    createEngine: (_id, { gateway: line, voice, host: { sendTurn } }) => {
+      const parts = { gateway: line, sendTurn, newId: () => `turn-${++ids}`, fetch: doFetch };
+      if (id === "openclaw-live") return createOpenclawLiveEngine({ gateway: line!, voice, createPeer, fetch: doFetch });
+      return id === "simple" ? createSimpleCallEngine({ ...parts, media }) : createClawboxAiLiveEngine({ ...parts, createPeer });
+    },
+    ...overrides,
+  };
+  const hook = renderHook((props: UseCallOptions) => useCall(props), { initialProps: options });
+  const now = () => hook.result.current;
+  const level = async (rms: number, ms: number) => {
+    await act(async () => { for (let t = 0; t < ms; t += 20) onLevel?.(rms, clock += 20); });
+    await pass(0);
+  };
+  const run = (data: object, stream = "lifecycle") => act(() => socket.frame("agent", { sessionKey: KEY, runId: `talk-realtime-consult-${runs}`, stream, data }));
+
+  return {
+    host, turns, ended, gateway, peers, now,
+    phase: () => now().state.phase,
+    press: async () => { act(() => now().start()); await pass(0); },
+    pause: () => act(() => now().pause()),
+    /** The assistant's own way, `call_pause`. */
+    pauseByTool: () => { let taken = false; act(() => { taken = pauseAsked(); }); return taken; },
+    goOn: async () => { act(() => now().resume()); await pass(300); },
+    signOut: () => hook.rerender({ ...options, allowed: false }),
+    /** The owner says a whole sentence, to whatever still hears it. */
+    say: async (text: string) => {
+      const peer = peers.at(-1);
+      if (id === "openclaw-live") act(() => peer!.event({ type: "turn.done", turn: { role: "user", transcript: text } }));
+      else if (id === "clawbox-ai-live") {
+        const start_ms = clock += 5_000;
+        act(() => peer!.event({ type: "session.input_transcript.delta", delta: text, start_ms, end_ms: start_ms + 200 }));
+        await pass(1_100);
+      } else {
+        heard.push(text);
+        await level(0.0005, 1_200);
+        await level(0.1, 1_000);
+        await level(0.0005, 800);
+      }
+      await pass(0);
+    },
+    /** What was just said is work for the assistant. */
+    handOver: async () => {
+      runs++;
+      if (id === "openclaw-live") run({ phase: "start" });
+      if (id === "clawbox-ai-live") act(() => peers.at(-1)!.event({ type: "session.delegation.created", delegation: { id: `d${runs}`, target: "client" } }));
+      await pass(1_000);
+    },
+    /** And its answer. */
+    answer: async (text: string) => {
+      if (id === "openclaw-live") run({ phase: "end", terminalReply: { text } });
+      else act(() => answers.shift()!({ acknowledged: false, text }));
+      await pass(0);
+    },
+    /** Or it is not taken at all. */
+    refuse: async (why: string) => { act(() => answers.shift()!(Promise.reject(new Error(why)))); await pass(0); },
+    /** What the page has put into the conversation. */
+    inChat: () => (id === "openclaw-live" ? gateway.of("talk.client.transcript").map((row) => row.text as string) : turns.map((turn) => turn.text)),
+    /** What the voice of the call that is up was given to say. */
+    told: () => (id === "simple"
+      ? requests.filter(({ url }) => url.endsWith("/tts/speak")).map(({ body }) => (JSON.parse(body) as { text: string }).text)
+      : peers.at(-1)!.sent.flatMap((event) => (event.channel === "speakable" ? [(event.content as { text: string }[])[0].text] : event.type === "session.commentary.append" ? [String(event.content)] : []))),
+    /** Every way sound or words could leave the page. */
+    traffic: () => ({ recorded, transcribed: requests.filter(({ url }) => url.endsWith("/chat/transcribe")).length, lines: peers.filter((peer) => !peer.closed).length }),
+    /** The other side gives up on a session nobody speaks in, and the chat's gateway line is a new one. */
+    providerCloses: () => {
+      act(() => {
+        for (const peer of peers) { peer.event({ type: "session.closed" }); peer.channel?.onclose?.(); peer.become("failed"); }
+        socket.lose();
+      });
+      socket = new FakeGatewaySocket();
+    },
+  };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  mics.length = 0;
+  Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+  vi.stubGlobal("MediaRecorder", class {});
+  Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia: async () => { const mic = new FakeMic(); mics.push(mic); return mic; } }, configurable: true });
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+});
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+describe.each(ENGINES)("a pause of a %s call", (id) => {
+  const placed = async (overrides?: Partial<UseCallOptions>) => { const rig = call(id, overrides); await rig.press(); expect(rig.phase()).toBe("listening"); return rig; };
+
+  it.each([
+    ["the button", null],
+    ["English", "Can you put the conversation on pause?"],
+    ["Bulgarian", "Изчакай малко."],
+    ["German", "Kannst du das Gespräch kurz pausieren?"],
+    ["Japanese", "通話を一時停止してください。"],
+  ])("is reached by %s: silent at once, the microphone let go, the call still there", async (_way, words) => {
+    const rig = await placed();
+    if (words) await rig.say(words); else rig.pause();
+    expect(rig.phase()).toBe("paused");
+    expect(sending()).toHaveLength(0);
+    await lastWord();
+    expect(rig.phase()).toBe("paused");
+    expect(open()).toHaveLength(0);
+    expect(rig.traffic().lines).toBe(0);
+    expect(rig.ended).toEqual([]);
+    // A request to pause is no question for the assistant.
+    expect(rig.turns).toEqual([]);
+  });
+
+  // Without a full stop too: the words before a silence are another utterance.
+  it.each(["I understand.", "I understand", "Tell me about the pause"])("is reached by a request of its own after a silence, whatever was said before it: %s", async (before) => {
+    const rig = await placed();
+    await rig.say(before);
+    // The simple engine hears nobody while an answer is owed.
+    if (id === "simple") await rig.answer("Yes?");
+    await pass(5_000);
+    expect(rig.phase()).toBe("listening");
+    const asked = rig.turns.length;
+    await rig.say("Pause.");
+    expect(rig.phase()).toBe("paused");
+    await rig.handOver();
+    await lastWord();
+    expect(rig.turns).toHaveLength(asked);
+    expect(open()).toHaveLength(0);
+  });
+
+  it.each(["What does the pause button do?", "Филмът е на пауза.", "Nach der Pause rufe ich Anna an.", "動画が一時停止しています。"])("is not reached by a sentence that only mentions one: %s", async (words) => {
+    const rig = await placed();
+    await rig.say(words);
+    await lastWord();
+    expect(rig.phase()).not.toBe("paused");
+    expect(sending()).toHaveLength(1);
+  });
+
+  it("hears nothing and says nothing; what the assistant did meanwhile is told once the call goes on", async () => {
+    const rig = await placed();
+    await rig.say("Check whether the backup has run.");
+    await rig.handOver();
+    const before = rig.inChat();
+    expect(before).toHaveLength(1);
+    rig.pause();
+    const quiet = rig.traffic();
+    await rig.say("Mum, the dinner is in the oven.");
+    await rig.handOver();
+    await rig.answer("The backup ran at **two**. It is complete. It took nine minutes. All of it is on the disk.");
+    await pass(60_000);
+    expect(rig.inChat()).toEqual(before);
+    expect(rig.traffic()).toEqual(quiet);
+    expect(open()).toHaveLength(0);
+    expect(rig.told()).toEqual([]);
+
+    await rig.goOn();
+    expect(rig.phase()).not.toBe("paused");
+    const told = rig.told().join("");
+    expect(told).toContain("The backup ran at two. It is complete.");
+    // The voice that reads out what it is given gets two sentences; a live one is asked for no more.
+    if (id === "simple") expect(told).toBe("The backup ran at two. It is complete.");
+    else expect(told).toContain("in one or two short sentences");
+    await pass(5_000);
+    expect(rig.told().join("")).toBe(told);
+    expect(rig.inChat()).toEqual(before);
+  });
+
+  it("goes on in the same conversation, though the provider has closed the session meanwhile", async () => {
+    const rig = await placed();
+    const { startedAt } = rig.now().state;
+    await rig.say("My train leaves at nine.");
+    await rig.handOver();
+    await rig.answer("Noted: nine.");
+    await pass(2_000);
+    rig.pause();
+    await pass(1_000);
+    if (id !== "simple") rig.providerCloses();
+    await pass(CALL_PAUSE_MAX_MS - 60_000);
+    expect(rig.phase()).toBe("paused");
+
+    await rig.goOn();
+    expect(rig.phase()).toBe("listening");
+    expect(sending()).toHaveLength(1);
+    expect(rig.now().state.startedAt).toBe(startedAt);
+    expect(rig.now().sayHello).toBe(false);
+    if (id === "openclaw-live") {
+      // The gateway gives a new session the conversation's latest lines by itself.
+      expect(rig.gateway.of("talk.client.create").map((asked) => asked.sessionKey)).toEqual([KEY, KEY]);
+      const order = rig.gateway.calls.map(({ method }) => method).filter((method) => /create|close/.test(method));
+      expect(order).toEqual(["talk.client.create", "talk.client.close", "talk.client.create"]);
+    }
+    if (id === "clawbox-ai-live") {
+      expect(rig.peers).toHaveLength(2);
+      expect(rig.peers[1].sent).toEqual([expect.objectContaining({ type: "session.thinking.append", delegation_id: null, content: expect.stringContaining("User: My train leaves at nine.") })]);
+    }
+    await rig.say("Which train did I mean?");
+    await rig.handOver();
+    if (id !== "openclaw-live") expect(rig.turns.map((turn) => [turn.sessionKey, turn.text])).toEqual([[KEY, "My train leaves at nine."], [KEY, "Which train did I mean?"]]);
+    act(() => rig.now().hangUp());
+    expect(open()).toHaveLength(0);
+    // One call, and one card with all of it.
+    expect(rig.ended).toHaveLength(1);
+    expect(rig.ended[0].lines.filter((line) => line.role === "user").map((line) => line.text)).toEqual(["My train leaves at nine.", "Which train did I mean?"]);
+  });
+
+  it("left open ends the call after 30 minutes, with its card, and no microphone comes back", async () => {
+    const rig = await placed();
+    rig.pause();
+    await pass(CALL_PAUSE_MAX_MS - 1);
+    expect(rig.phase()).toBe("paused");
+    await pass(1);
+    expect(rig.now().state).toMatchObject({ phase: "ended", endReason: "pause_limit" });
+    expect(rig.ended).toEqual([expect.objectContaining({ sessionKey: KEY, pausedOut: true })]);
+    await rig.goOn();
+    await pass(CALL_PAUSE_MAX_MS);
+    expect(mics).toHaveLength(1);
+    expect(open()).toHaveLength(0);
+    expect(rig.ended).toHaveLength(1);
+  });
+
+  it.each<[string, (rig: ReturnType<typeof call>) => void]>([
+    ["hanging up", (rig) => rig.now().hangUp()],
+    ["the page going away", () => window.dispatchEvent(new Event("pagehide"))],
+    ["signing out", (rig) => rig.signOut()],
+    ["its conversation being deleted", (rig) => rig.now().hangUpIn(KEY)],
+  ])("is over at once by %s, also while its last word is said and while it connects again", async (_way, leave) => {
+    for (const when of ["last word", "paused", "connecting"] as const) {
+      const rig = await placed();
+      if (when === "last word") await rig.say("Pause."); else rig.pause();
+      if (when === "connecting") act(() => rig.now().resume());
+      act(() => leave(rig));
+      // Granted only now, the new microphone is let go as it comes.
+      if (when === "connecting") await pass(0);
+      expect(open(), when).toHaveLength(0);
+      expect(rig.phase(), when).toBe("ended");
+      await pass(CALL_PAUSE_MAX_MS);
+      expect(open(), when).toHaveLength(0);
+      expect(rig.traffic().lines, when).toBe(0);
+      expect(rig.ended, when).toHaveLength(1);
+      cleanup();
+    }
+  });
+
+  it("by the assistant's tool: its own \"it is paused\" is no news afterwards, a later result is", async () => {
+    const rig = await placed();
+    await rig.say("There is somebody at the door, let us stop here for a moment.");
+    await rig.handOver();
+    expect(rig.pauseByTool()).toBe(true);
+    expect(rig.phase()).toBe("paused");
+    await lastWord();
+    await rig.answer("Okay, it is paused.");
+    await rig.goOn();
+    expect(rig.told().join("")).not.toContain("it is paused");
+
+    await rig.say("Look up the opening hours, and let us stop here meanwhile.");
+    await rig.handOver();
+    expect(rig.pauseByTool()).toBe(true);
+    await lastWord();
+    await pass(30_000);
+    await rig.answer("They open at ten.");
+    expect(rig.told().join("")).not.toContain("They open at ten.");
+    await rig.goOn();
+    expect(rig.told().join("")).toContain("They open at ten.");
+  });
+
+  it.each([
+    ["while the last word is said", 100, "They open at ten."],
+    ["5 s later", 5_000, "They open at ten."],
+    ["19 s later", 19_000, "They open at ten."],
+    ["21 s later", 21_000, "They open at ten."],
+    ["behind the confirmation", 5_000, "Okay. The call is paused. Press Continue when you're ready. They open at ten."],
+    ["about another pause", 5_000, "They open at ten, the lunch break is paused."],
+  ])("by the assistant's tool, while it works: the result that comes %s is told once the call goes on", async (_when, after, answer) => {
+    const rig = await placed();
+    await rig.say("Look up the opening hours, and let us stop here meanwhile.");
+    await rig.handOver();
+    expect(rig.pauseByTool()).toBe(true);
+    await pass(after);
+    await rig.answer(answer);
+    expect(rig.told().join("")).not.toContain("They open at ten");
+    await lastWord();
+    expect(rig.phase()).toBe("paused");
+    await rig.goOn();
+    const told = rig.told().join("");
+    expect(told).toContain("They open at ten");
+    expect(told).not.toContain("press Continue");
+    expect(told).not.toContain("call is paused.");
+  });
+
+  it.each<[string, (rig: ReturnType<typeof call>) => unknown]>([
+    ["the button", (rig) => rig.pause()],
+    ["words", (rig) => rig.say("Pause.")],
+    ["the assistant's tool", (rig) => rig.pauseByTool()],
+  ])("by %s just before the call's own time is up: only the pause's limit ends it", async (_way, pauseIt) => {
+    const rig = await placed();
+    // Late enough for the time to run out while the last word is said; a sentence itself takes some of it.
+    await pass(CALL_MAX_MS - (id === "simple" ? 3_500 : id === "clawbox-ai-live" ? 1_600 : 500));
+    await pauseIt(rig);
+    expect(rig.phase()).toBe("paused");
+    await pass(CALL_GOODBYE_MS);
+    expect(rig.phase()).toBe("paused");
+    expect(open()).toHaveLength(0);
+    await pass(CALL_PAUSE_MAX_MS);
+    expect(rig.now().state).toMatchObject({ phase: "ended", endReason: "pause_limit" });
+    expect(rig.ended).toEqual([expect.objectContaining({ pausedOut: true })]);
+  });
+
+  // OpenClaw's gateway takes that engine's questions itself.
+  it.skipIf(id === "openclaw-live")("by the button stays, though the question before it was over the owner's chat limit: that is told afterwards", async () => {
+    const rig = await placed();
+    await rig.say("Check whether the backup has run.");
+    await rig.handOver();
+    await rig.pause();
+    await rig.refuse("You have reached your chat limit on this ClawBox: 2 messages a minute. Try again in 42 seconds.");
+    expect(rig.phase()).toBe("paused");
+    await rig.goOn();
+    expect(rig.told().join("")).toContain("your chat limit");
+  });
+
+  // The simple engine hears nobody while an answer is owed: there only the button pauses.
+  it.skipIf(id === "simple")("keeps an answer that comes while its last word is still being said", async () => {
+    const rig = await placed();
+    await rig.say("Check whether the backup has run.");
+    await rig.handOver();
+    await rig.say("Pause.");
+    expect(rig.phase()).toBe("paused");
+    expect(open()).toHaveLength(1);
+    await rig.answer("The backup ran at two.");
+    expect(rig.told()).toEqual([]);
+    await lastWord();
+    expect(open()).toHaveLength(0);
+    await rig.goOn();
+    expect(rig.told().join("")).toContain("The backup ran at two.");
+  });
+
+  it.skipIf(id !== "clawbox-ai-live")("says the assistant's own words as the last one, and does not take the next answer for them", async () => {
+    const rig = await placed();
+    await rig.say("There is somebody at the door, let us stop here for a moment.");
+    await rig.handOver();
+    await rig.say("And check the backup.");
+    await rig.handOver();
+    expect(rig.pauseByTool()).toBe(true);
+    await rig.answer("Okay, it is paused.");
+    expect(rig.told()).toEqual(["Okay, it is paused."]);
+    await lastWord();
+    await rig.answer("The backup ran at two.");
+    await rig.goOn();
+    expect(rig.told().join("")).toContain("The backup ran at two.");
+  });
+
+  it("can be ended while its last word is still being said, and gives each part of the call its full time", async () => {
+    const rig = await placed();
+    await pass(CALL_MAX_MS - 60_000);
+    await rig.say("Pause.");
+    expect(rig.phase()).toBe("paused");
+    await rig.goOn();
+    await pass(1_000);
+    expect(rig.phase()).toBe("listening");
+    expect(sending()).toHaveLength(1);
+    expect(open()).toHaveLength(1);
+    await pass(CALL_MAX_MS - 60_000);
+    expect(rig.phase()).toBe("listening");
+    // The first pause's own limit does not count against the second.
+    rig.pause();
+    await pass(CALL_PAUSE_MAX_MS - 1_000);
+    expect(rig.phase()).toBe("paused");
+  });
+});
+
+it("does not pause a call that is still connecting, and a mute outlives a pause", async () => {
+  const rig = call("simple");
+  act(() => rig.now().start());
+  expect(rig.pauseByTool()).toBe(false);
+  rig.pause();
+  await pass(0);
+  expect(rig.phase()).toBe("listening");
+  act(() => rig.now().toggleMute());
+  rig.pause();
+  act(() => rig.now().toggleMute());
+  await rig.goOn();
+  expect(rig.now().state.muted).toBe(true);
+  expect(open()).toHaveLength(1);
+  expect(sending()).toHaveLength(0);
+});

@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { readCaptureAvailability } from "@/lib/chat-voice-input";
 import { CALL_REQUEST_MS } from "@/lib/ui-events";
-import { CALL_LOCK, WAKE_LOCK } from "./call-state";
+import { CALL_LOCK, isCallPaused, WAKE_LOCK } from "./call-state";
 import { openWakeMic, type WakeMic } from "./wake-mic";
 import type { WakeStatus } from "./wake-store";
 import type { WakeWorkerAnswer, WakeWorkerRequest } from "./wake-worker";
@@ -148,17 +148,21 @@ async function listenOnce(signal: AbortSignal, heard: (sound: WakeHeard) => void
 /**
  * Listen until the phrase is said (`heard`) or `signal` ends it. Of all the
  * tabs of a browser one listens; the others wait for it to stop, and all of
- * them for the calls of every tab to be over.
+ * them for the calls of every tab to be over. Not for this page's own call
+ * while it is paused: the phrase goes on with it, so this tab listens first.
  */
 export async function listenForPhrase(signal: AbortSignal, heard: (sound: WakeHeard) => void): Promise<void> {
   if (readCaptureAvailability() === "insecure") { setWakePage({ listening: "insecure" }); return; }
+  let first = isCallPaused();
   while (!signal.aborted) {
+    const ownPause = first;
+    first = false;
     const mine = new AbortController();
     const stop = () => mine.abort();
     signal.addEventListener("abort", stop, { once: true });
     try {
-      await navigator.locks.request(WAKE_LOCK, { signal }, async () => {
-        await navigator.locks.request(CALL_LOCK, { signal: mine.signal }, () => {});
+      await navigator.locks.request(WAKE_LOCK, ownPause ? { steal: true } : { signal }, async () => {
+        if (!ownPause) await navigator.locks.request(CALL_LOCK, { signal: mine.signal }, () => {});
         let said = false;
         await listenOnce(mine.signal, (sound) => { said = true; heard(sound); });
         // The other tabs rest as well, until the call takes the lock away.

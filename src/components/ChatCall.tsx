@@ -11,7 +11,7 @@ import { useCall, type CallHost } from "@/hooks/useCall";
 import { askCallReadiness, useCallReadiness } from "@/hooks/useCallReadiness";
 import { ringNotOpened, useIncomingCall } from "@/hooks/useIncomingCall";
 import { callLinesFromHistory, type CallLine, type EndedCall } from "@/lib/call/ended-call";
-import { CALL_LIVE_AGAIN_EVERY_MS, CALL_LIVE_AGAIN_MS, isCallLive } from "@/lib/call/call-state";
+import { CALL_LIVE_AGAIN_EVERY_MS, CALL_LIVE_AGAIN_MS, isCallLive, resumePausedCall } from "@/lib/call/call-state";
 import { DEFAULT_CALL_VOICE, type CallEngineId } from "@/lib/call/engine";
 import { holdCallLine } from "@/lib/call/hold-line";
 import type { SpokenRow } from "@/lib/call/live-words";
@@ -273,6 +273,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     reasonDetail: readiness?.clawboxAi?.resetsAt,
     voice: readiness?.voice ?? DEFAULT_CALL_VOICE,
     goodbye: tr("call.goodbye", "Goodbye!"),
+    pausedWord: tr("call.status.paused", "Paused"),
     host,
   });
 
@@ -356,7 +357,12 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
   const waits = useRef(false);
   useEffect(() => {
     if (!answersRequests) return;
-    const onRequest = () => { waits.current = true; setRequestedAt((at) => at ?? Date.now()); };
+    const onRequest = () => {
+      // Said during a pause it is the press on Continue, whichever chat the call is in.
+      if (resumePausedCall()) return;
+      waits.current = true;
+      setRequestedAt((at) => at ?? Date.now());
+    };
     window.addEventListener(CALL_REQUEST_EVENT, onRequest);
     return () => window.removeEventListener(CALL_REQUEST_EVENT, onRequest);
   }, [answersRequests]);

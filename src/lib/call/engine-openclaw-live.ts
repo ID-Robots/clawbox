@@ -9,8 +9,12 @@ import {
   type CallGateway,
   type CallStartOptions,
   type CallVoice,
+  toldAfterPause,
 } from "./engine";
 import { userChatLimitSentence } from "@/lib/chat-error-text";
+import { isSentinel } from "@/lib/chat-sentinels";
+import { readLiveReply } from "@/lib/chat-transcript-reconcile";
+import { speechTextFor } from "@/lib/speech-text";
 
 /**
  * GPT-Live through OpenClaw Talk: the gateway opens the session on the owner's
@@ -40,6 +44,13 @@ export const LIVE_GOODBYE_LEAD_MS = 1_200;
 const ERROR_EXPLAINS_MS = 5_000;
 /** How long the goodbye waits for transcript lines still on their way. */
 const PENDING_WRITES_MS = 5_000;
+/** The runs the gateway starts for what is asked in a live call. */
+const CALL_RUN = "talk-realtime-consult-";
+/** One for the last words before a pause begins this long after it, at most. Later ones are another session's. */
+const LAST_RUN_MS = 3_000;
+/** A result for the voice goes out as the gateway sends its own (2026.12.22): in pieces of so many bytes, and not without end. */
+const CONTEXT_BYTES = 500;
+const TOLD_CHARS = 1_500;
 
 export interface OpenclawLiveOptions {
   gateway: CallGateway;
@@ -91,6 +102,19 @@ export function liveMayRecover({ code, detail }: { code: CallErrorCode; detail?:
   return code === "network" && (!detail || PASSING.test(detail) || PASSING_SAID.test(detail));
 }
 
+/** Never through the middle of a character. */
+export function inPieces(text: string, bytes = CONTEXT_BYTES): string[] {
+  const pieces = [""];
+  let size = 0;
+  for (const char of text) {
+    const more = new TextEncoder().encode(char).length;
+    if (size + more > bytes) { pieces.push(""); size = 0; }
+    pieces[pieces.length - 1] += char;
+    size += more;
+  }
+  return pieces.filter((piece) => piece.trim());
+}
+
 export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngine {
   const doFetch = options.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
   const createPeer = options.createPeer ?? (() => new RTCPeerConnection());
@@ -111,6 +135,12 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
   let refuseLine: ((error: CallError) => void) | null = null;
   /** The gateway's event and the dropped channel both say it: the first one counts. */
   let closed = false;
+  /** The owner has asked for the end or a pause: what they say from then on is not filed. */
+  let deaf = false;
+  /** Since when the answers are the shell's, until the call goes on. */
+  let pausedAt: number | null = null;
+  /** The call's runs that have not answered yet. */
+  const running = new Set<string>();
 
   // What the crab shows. `working` is remembered under `speaking`: "let me
   // look" is said while the work it announces has only begun.
@@ -179,7 +209,7 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
       case "turn.done": {
         const turn = record(event.turn);
         const text = words(turn.transcript);
-        if ((turn.role !== "user" && turn.role !== "assistant") || (!text && turn.role === "user")) return;
+        if ((turn.role !== "user" && turn.role !== "assistant") || ((!text || deaf) && turn.role === "user")) return;
         const at = Date.now();
         emit({ t: "transcript", role: turn.role, text, final: true, at });
         if (text) file(turn.role, text, at);
@@ -204,8 +234,25 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     }
   };
 
+  /** The gateway tells a run's answer to the session that asked for it. Once that is closing for a pause, the shell keeps it. */
+  const watchRun = (name: string, payload: Record<string, unknown>) => {
+    const { runId, state } = payload;
+    if (typeof runId !== "string" || !runId.startsWith(CALL_RUN)) return;
+    const settle = (said: string) => { if (running.delete(runId) && (deaf || pausedAt !== null)) call?.onLateAnswer?.(isSentinel(said) ? "" : said); };
+    if (name === "chat") {
+      if (state === "final") settle(payload.message ? readLiveReply(payload.message).text : "");
+      else if (state === "error" || state === "aborted") settle("");
+    } else if (name === "agent") {
+      const { phase, terminalReply } = record(payload.data);
+      const atEnd = words(record(terminalReply).text);
+      // One that ends without its words has them in its `final`.
+      if (payload.stream === "lifecycle" && (phase === "end" || phase === "error")) { if (atEnd) settle(atEnd); }
+      else if (pausedAt === null || Date.now() - pausedAt < LAST_RUN_MS) running.add(runId);
+    }
+  };
+
   const onGatewayEvent = (name: string, payload: Record<string, unknown>) => {
-    if (!call || stopped) return;
+    if (!call || (stopped && pausedAt === null)) return;
     if (name === "talk.event") {
       // By the call's own id, which the gateway made for this call in this conversation alone.
       if (!voiceSessionId || payload.voiceSessionId !== voiceSessionId) return;
@@ -223,6 +270,7 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     }
     // The socket carries every conversation on the box: only this call's.
     if (payload.sessionKey !== call.sessionKey) return;
+    watchRun(name, payload);
     if (name === "agent") {
       if (payload.stream === "tool") setWorking(true);
       if (payload.stream === "lifecycle") {
@@ -385,12 +433,23 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     setMuted() { /* the shell switches the track off, and that is all the provider needs */ },
     interrupt() { /* the provider hears the owner talk over it */ },
     outputLevel: () => (speaking ? loudness : 0),
-    goodbye: () => voiceFinished(() => speaking, () => stopped),
-    stop() {
+    goodbye: () => { deaf = true; return voiceFinished(() => speaking, () => stopped); },
+    // It is in the conversation as well, which the gateway gives the new session to begin with.
+    tell(answer) {
+      try {
+        for (const text of inPieces(toldAfterPause(speechTextFor(answer, TOLD_CHARS)))) {
+          channel?.send(JSON.stringify({ type: "session.context.append", channel: "speakable", content: [{ type: "input_text", text }] }));
+        }
+      } catch { /* the line has just gone: its own event says so */ }
+    },
+    stop(reason) {
       if (stopping) return stopping;
       stopped = true;
-      offEvents?.();
-      offEvents = null;
+      const deafen = () => { offEvents?.(); offEvents = null; };
+      if (reason === "paused" && !call?.signal.aborted) {
+        pausedAt = Date.now();
+        call?.signal.addEventListener("abort", deafen, { once: true });
+      } else deafen();
       releaseLine();
       const id = voiceSessionId;
       let timer: ReturnType<typeof setTimeout> | undefined;

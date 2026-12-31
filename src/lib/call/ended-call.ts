@@ -17,6 +17,8 @@ export interface EndedCall {
   voiceSessionId: string | null;
   startedAt: number;
   durationMs: number;
+  /** Nobody continued it after a pause. */
+  pausedOut?: boolean;
   /** What the page heard while it was up: the transcript until, or unless, the history has it. */
   lines: CallLine[];
 }
