@@ -232,6 +232,33 @@ export function saysOnlyGoodbye(words: string): boolean {
   return FAREWELL_RE.test(said) && !ENDING_RE.test(said);
 }
 
+/**
+ * "I would rather that you do not see my display": a wish about the screen that does not name the
+ * sharing. Left to the assistant it is a promise not to look, and the screen stays shared.
+ */
+const UNSEEN_RE = new RegExp(`^(?:${[
+  // English
+  "(?:(?:from now on|for now|now|please|okay|ok|actually) )*(?:i(?:'d| would) (?:rather|prefer)(?: it)?(?: that| if)? you (?:did not|didn't|do not|don't|not|no longer) (?:see|saw|look at|looked at|watch|watched|view|viewed)|i (?:(?:don't|do not) want you to|no longer want you to|want you to stop) (?:see|seeing|look at|looking at|watch|watching|view|viewing)|(?:don't|do not) (?:look at|watch|view)|stop (?:looking at|watching|viewing|seeing)) (?:my|the) (?:screen|display|monitor|desktop)(?: (?:any ?more|any longer|now|please|for now|from now on))*",
+  // Bulgarian
+  "(?:(?:от сега нататък|отсега нататък|вече|моля) )*(?:не искам (?:вече |повече )?да|предпочитам (?:вече |повече )?да не|спри да|спрете да|недей да) (?:ми )?(?:виждаш|виждате|гледаш|гледате) (?:вече |повече )?(?:екрана|дисплея|монитора)(?: ми)?(?: (?:вече|повече|моля))*|не ми (?:гледай|гледайте) (?:вече |повече )?екрана(?: (?:вече|повече|моля))*",
+  // German
+  "(?:(?:ab jetzt|bitte) )*(?:ich (?:möchte|will) nicht(?: mehr)? dass du (?:meinen|den) bildschirm (?:noch )?(?:siehst|ansiehst|anschaust|sehen kannst)|(?:mir wäre (?:es )?lieber|ich hätte lieber) (?:wenn|dass) du (?:meinen|den) bildschirm nicht(?: mehr)? (?:siehst|ansiehst|anschaust|sehen würdest)|(?:schau|sieh|guck) (?:dir )?(?:bitte )?(?:meinen|den) bildschirm (?:bitte )?nicht(?: mehr)? an|hör (?:bitte )?auf (?:meinen|den) bildschirm (?:anzusehen|anzuschauen))",
+  // Spanish
+  "(?:(?:a partir de ahora|por favor) )*(?:(?:ya )?no quiero que (?:veas|mires|sigas viendo|sigas mirando)|preferiría que (?:ya )?no (?:veas|vieras|mires|miraras)|(?:ya )?no mires|deja de (?:ver|mirar)) (?:más )?(?:mi|la) pantalla(?: (?:más|por favor))*|prefiero que (?:ya )?no (?:veas|mires) (?:más )?(?:mi|la) pantalla(?: (?:más|por favor))*",
+  // French
+  "(?:(?:à partir de maintenant|désormais) )*(?:je (?:ne )?veux (?:pas|plus) que tu (?:voies|regardes)|je préf(?:ère|érerais) que tu ne (?:voies|regardes) (?:pas|plus)|(?:ne )?regarde (?:pas|plus)|arrête de regarder) (?:mon |l'|l )écran(?: s'il te plaît)?",
+  // Italian
+  "(?:(?:d'ora in poi|per favore) )*(?:non voglio (?:più )?che (?:tu )?(?:veda|guardi)|prefer(?:isco|irei) che (?:tu )?non (?:veda|vedessi|guardi|guardassi)|non guardare|smetti di guardare) (?:più )?(?:il mio schermo|lo schermo|il mio display)(?: (?:più|per favore))*",
+  // Dutch
+  "(?:(?:vanaf nu) )*(?:ik wil niet(?: meer)? dat je (?:mijn|het) scherm (?:nog )?(?:ziet|bekijkt|kunt zien)|ik heb liever (?:niet dat je (?:mijn|het) scherm (?:nog )?(?:ziet|bekijkt)|dat je (?:mijn|het) scherm niet(?: meer)? (?:ziet|bekijkt))|kijk (?:alsjeblieft )?niet(?: meer)? naar (?:mijn|het) scherm|stop met kijken naar (?:mijn|het) scherm|stop met naar (?:mijn|het) scherm te kijken)",
+  // Swedish
+  "(?:(?:från och med nu|från nu) )*(?:jag vill inte (?:längre )?att du (?:ser|tittar på)|jag (?:föredrar|skulle föredra) att du inte (?:ser|såg|tittar på)|titta inte (?:längre )?på|sluta titta på) (?:min skärm|skärmen)(?: (?:längre|mer|tack))*",
+  // Japanese
+  "(?:これからは|今後は)?(?:もう)?(?:私の)?画面[をは](?:もう)?見(?:ないで(?:ほしい|欲しい|ください|下さい|くれ)?|てほしくない|て欲しくない|られたくない|るのをやめて(?:ください|下さい)?)(?:です|ね)?",
+  // Chinese
+  "(?:从现在起|以后)?(?:请)?(?:我)?(?:不想让你|不想讓你|不希望你|不要|别|別)(?:再|继续|繼續)?(?:看到|看见|看見|看)(?:我的?)?(?:屏幕|螢幕|显示器)(?:了)?",
+].join("|")})$`, "u");
+
 /** One finished utterance of the owner's: is it, as a whole, the request to end the call? */
 export const asksToEndCall = (utterance: string): boolean => asksFor("request", utterance);
 /** Or to pause it. */
@@ -251,6 +278,6 @@ function asksFor(what: "request" | "pause" | "share", utterance: string): boolea
     .split(/[.!?…。！？\n]+/u)
     .map((sentence) => bare(sentence.replace(/claw ?box/g, " ")))
     .filter(Boolean);
-  const isRequest = (sentence: string) => RULES.some((rule) => rule[what].test(sentence));
+  const isRequest = (sentence: string) => RULES.some((rule) => rule[what].test(sentence)) || (what === "share" && UNSEEN_RE.test(sentence));
   return sentences.some(isRequest) && sentences.every((sentence) => isRequest(sentence) || RULES.some((rule) => rule.polite.test(sentence)));
 }
