@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { PORTAL_PLANS_URL } from "@/lib/clawai-usage";
 import {
@@ -7,6 +9,7 @@ import {
   isWhatsNewVersion,
   releaseLineOf,
   WHATS_NEW_DOCS_URL,
+  WHATS_NEW_HIGHLIGHTS,
   WHATS_NEW_PLANS_URL,
   WHATS_NEW_RELEASE,
   withUtm,
@@ -88,6 +91,14 @@ describe("which versions the card is about", () => {
 
   it("announces release 4.6, not 4.5", () => {
     expect(WHATS_NEW_RELEASE).toBe("4.6");
+  });
+
+  it("shows every highlight over a picture of its own, never a stand-in, and every file is in public/", () => {
+    const files = WHATS_NEW_HIGHLIGHTS.flatMap(({ image, fullImage }) => [image, fullImage]);
+    // A stand-in is a picture from outside this release's folder, or one used twice.
+    for (const file of files) expect(file).toMatch(new RegExp(`^/whats-new/${WHATS_NEW_RELEASE}/[a-z-]+\\.webp$`));
+    const pictures = files.map((file) => readFileSync(path.join(process.cwd(), "public", file)).toString("base64"));
+    expect(new Set(pictures).size).toBe(files.length);
   });
 
   it("prints the version without its tag prefix", () => {
