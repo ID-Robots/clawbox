@@ -360,6 +360,16 @@ describe("a highlight's clip on the update screen", () => {
     noSpeaker();
   });
 
+  it("says a highlight's text once when its screenshot failed and its clip waits for a press", () => {
+    reduceMotion();
+    const show = mountShow();
+    fireEvent.error(within(show).getByTestId("update-whats-new-image"));
+    expect(screen.getByTestId("whats-new-showcase-stage")).toHaveAttribute("data-view", "points");
+    expect(show.querySelector(".wns-body")).toHaveClass("sr-only");
+    fireEvent.click(speaker());
+    expect(show.querySelector(".wns-body")).not.toHaveClass("sr-only");
+  });
+
   it("starts a clip the system paused again, and gives way to the screenshot when it may not", async () => {
     mountShow();
     const first = loads(stageVideo());

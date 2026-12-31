@@ -983,10 +983,10 @@ export default function UpdateWhatsNewShowcase({
   const views = items.map((entry) => stageView(entry, failed, waits));
   const activeView = views[current];
   const video = item && activeView ? videoOf(item, failed) : null;
-  /** The feature on show is told as points in its stage: its body is said there, and only read out here. */
-  const pointed = activeView?.kind === "points" && !video;
   /** The feature's video plays: the show moves on when it has ended, never in the middle of it. */
   const playing = video !== null && (!waits || sound.sound);
+  /** The feature on show is told as points in its stage: its body is said there, and only read out here. */
+  const pointed = activeView?.kind === "points" && !playing;
   /** Whether it had its sound on as it ended; null while it plays: a press on the speaker plays it again. */
   const [endedWith, setEndedWith] = useState<boolean | null>(null);
   const ended = endedWith === sound.sound;
