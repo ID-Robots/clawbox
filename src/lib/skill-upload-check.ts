@@ -99,6 +99,10 @@ const SECRET_WORD_RE = new RegExp(`${PASSWORD_WORDS}|${KEY_WORDS}`, "iu");
 /** A name alone on its line, whose value is on the next: a heading, a list item, YAML's `key: >`. */
 const NAME_ALONE_RE = new RegExp(String.raw`^[\s#>|-]*(?:[\p{L}\p{N}_ .-]{0,40})(?:${PASSWORD_WORDS}|${KEY_WORDS})\s*[:=：]?\s*(?:[>|][+-]?)?\s*$`, "iu");
 
+/** A name and its value in two fields of one entry: `- name: DB_PASSWORD` and `value: …`, `{"key": "…", "value": "…"}`. */
+const NAME_FIELD = String.raw`(?<![\p{L}\p{N}_-])(?:name|key)["']?\s*[:=]`;
+const NAME_AND_VALUE_RE = new RegExp(String.raw`${NAME_FIELD}\s*["']?([\p{L}\p{N}_ .-]{2,60})(?:(?!${NAME_FIELD})[^{}]){0,200}?(?<![\p{L}\p{N}_-])value["']?\s*[:=]\s*(?:"([^"\n]{1,200})"|'([^'\n]{1,200})'|([^\s"',;}]{1,200}))`, "giu");
+
 /** The words that make a name a secret's, wherever they stand in it. Group 1: a password's; "pass" is one after a user or a service only ("backward pass"), and 1Password is a product. */
 const SECRET_NAME_RE = new RegExp(String.raw`((?:(?<!1)(?:${PASSWORD_NAMES})|(?<!\p{L})(?:db|database|user|admin|root|sudo|ssh|s?ftp|smtp|imap|mail|mysql|pg|postgres|redis|mongo|vpn|nas|wifi|login|account|app|auth|http|proxy|my) (?:pass|pwd))s?(?!\p{L}))|(?:${KEY_NAMES}|(?<!\p{L})(?:secret|(?:api|access) (?:ключ(?:ът|а)?|токен|schlüssel|sleutel|nyckel|キー|密钥|令牌)|(?:clé|clave|chiave|ключ(?:ът|а)?) (?:de |за |di )?api))s?(?!\p{L})`, "giu");
 /** One of these at the end, and the value is about the secret and not the secret: `API_KEY_FILE`, `password_min_length`. */
@@ -143,9 +147,11 @@ const COOKIE_RE = /(?<![\p{L}\p{N}])cookies?["']?\s*[:=]\s*(.{1,400})/giu;
 /** A value that only says where the secret is: a variable, a call, a template. */
 const REFERENCE_RE = /^(?:\$(?:[{(]|\w+(?![\w!^*]))|%(?:\w+%|[({sd])|\{\{|<|\[|@[\w./-]+(?:$|\())|^(?:os|process|env|environ|self|this|config|settings|args|opts|options|params|secrets|vars|ctx|context|import|getpass|request|req|data|vault|keyring|op)\b[.([:]|^[A-Za-z_$][\w$.]*[([]|\$\{|\{\{/i;
 /** Written like a variable or a call, and as well a password: `$ecret-2026`, `Summer(2026)x`, and with a digit and a sign of a password `Summer(2026)!`, `$ecret@2026`. */
-const MAYBE_NO_REFERENCE_RE = /^\$(?=\w*[a-z])(?=.*\d)[\w.-]+$|^[A-Za-z]\w*[([]\w*\d\w*[)\]][\w-]+$|^(?=.*\d)(?=.*[A-Za-z])(?=.*[!@#^&*~])\$?[^\s"'`{}/,;$]+$/;
+const MAYBE_NO_REFERENCE_RE = /^\$(?=\w*[a-z])(?=.*\d)[\w.-]+$|^[A-Za-z]\w*[([](?=\w*\d)\w*[)\]][\w-]+$|^(?=.*\d)(?=.*[A-Za-z])(?=.*[!@#^&*~])\$?[^\s"'`{}/,;$]+$/;
 /** Words a made-up example is written with. */
 const PLACEHOLDER_RE = /(?:^|[^a-z])(?:your|my|example|sample|placeholder|dummy|insert|replace|change[-_ ]?me|todo|here|enter|paste|xxx+)(?:$|[^a-z])|^[x*•.…_-]+$|x{4,}|\*{3,}/i;
+/** Nothing but a placeholder: no sign of a password in it, and it says so outright or names the secret: `your-api-key`, `paste token here`. "My-Dog-Rex" is none. */
+const ONLY_PLACEHOLDER_RE = /^[x*•.…_-]+$|^[a-z]+$|x{4,}|\*{3,}|^(?!.*[!@#$%^&~+?])(?:.*[^a-z])?(?:your|example|placeholder|dummy|insert|replace|change[-_ ]?me|todo|password|passwd|pass|pwd|secret|token|(?:api)?key)(?:$|[^a-z])/i;
 const NOT_A_VALUE = new Set(["required", "optional", "none", "null", "nil", "true", "false", "unset", "empty", "string", "str", "text", "number", "bool", "boolean", "undefined", "any", "yes", "no", "password", "pass", "secret", "token", "key"]);
 
 /** Ordinary words and small numbers joined up (`weekly_report_2`), as an identifier is, and no generated value. */
@@ -175,7 +181,7 @@ function judge(value: string, how: { password: boolean; weak: boolean; quoted: b
   if (REFERENCE_RE.test(value)) return !how.weak && MAYBE_NO_REFERENCE_RE.test(value) ? "maybe" : null;
   const digit = /\d/.test(v);
   const letter = /\p{L}/u.test(v);
-  if (PLACEHOLDER_RE.test(v) && !digit) return how.quoted || how.prose ? null : "maybe";
+  if (PLACEHOLDER_RE.test(v) && !digit) return how.prose || (how.quoted && ONLY_PLACEHOLDER_RE.test(v)) ? null : "maybe";
   if (!how.weak && randomLetters(v)) return "secret";
   if (how.password) {
     const symbol = /[^\p{L}\p{N}\s_./:-]/u.test(v);
@@ -315,7 +321,7 @@ function secretIn(line: string, known: KnownHere, start = ""): "secret" | "maybe
   }
   if (worst) return worst;
   // Nothing says what it is, but nobody types it by hand.
-  for (const m of plain.matchAll(/(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/_-]{24,}={0,2}(?![A-Za-z0-9+/=_-])/g)) {
+  for (const m of plain.matchAll(/(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{24,}={0,2}(?![A-Za-z0-9+/=_-])/g)) {
     if ((looksLikeGeneratedSecret(m[0]) || (randomLetters(m[0]) && !m[0].includes("/"))) && !wordy(m[0]) && !m[0].includes("//")) return "maybe";
   }
   return null;
@@ -481,9 +487,17 @@ export function checkSkillText(text: string, known: KnownHere): SkillFinding[] {
       if (people) for (const m of piece.matchAll(people)) add("name", line, m[0]);
       for (const name of namesIn(piece)) add("name", line, name);
     }
+    if (named) {
+      for (const m of [flat, ...lines.slice(i + 1, i + 4)].join("\n").matchAll(NAME_AND_VALUE_RE)) {
+        if (m.index >= flat.length) break;
+        const kind = secretName(m[1]);
+        const verdict = kind && underName(kind, m[2] ?? m[3] ?? m[4], { quoted: m[4] === undefined, sentence: false });
+        if (verdict) add(verdict, line + m[0].split("\n").length - 1, null);
+      }
+    }
     // `password:` here and its value on the next line.
     if (!named || /^\s*pass\s*$/.test(full)) return; // Python's
-    const alone = flat.replace(/#/g, "").replace(/[\s:=：|>+-]+$/, "").trim();
+    const alone = flat.replace(/#/g, "").replace(/(?<![\s:=：|>+-])[\s:=：|>+-]+$/, "").trim();
     const ends = NAME_ALONE_RE.test(flat);
     const says = ends || /[:：]\s*[>|]?[+-]?\s*$/.test(flat);
     if (ends || (/^[\p{L}\p{N}_ .()"'<-]{2,60}$/u.test(alone) && !/=\s*$/.test(flat) && secretName(alone))) {

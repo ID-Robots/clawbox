@@ -252,3 +252,29 @@ it("takes a flag for curl's own only up to the end of its command", () => {
   expect(kinds("curl https://example.com/?a=1\\&b=2 -u report:Run2026x")).toEqual(new Set(["secret"]));
   expect(kinds("curl https://example.com/?a=1\\&b=2; echo -u report:Run2026x")).toEqual(new Set());
 });
+
+it("asks about a generated value right after an equals sign, whatever its name", () => {
+  for (const text of [`WEBHOOK_SIG=${HEX}`, `SESSION=${HEX}`, `https://example.com/x?sig=${HEX}`]) expect([text, [...kinds(text)]]).toEqual([text, ["maybe"]]);
+  expect(kinds("REPORT=weekly_report_for_the_whole_team_2")).toEqual(new Set());
+});
+
+it("connects a secret's name with its value in the field beside it", () => {
+  const at = (text: string) => checkSkillText(text, known).map((one) => [one.kind, one.line]);
+  expect(at('env:\n  - name: DB_PASSWORD\n    value: "Robots2026!"')).toEqual([["secret", 3]]);
+  expect(at('{"name": "DB_PASSWORD", "value": "Robots2026!"}')).toEqual([["secret", 1]]);
+  expect(at('{\n  "key": "DB_PASSWORD",\n  "type": "text",\n  "value": "Robots2026!"\n}')).toEqual([["secret", 4]]);
+  expect(at('- name: DB_PASSWORD\n  value: "$(DB_PASSWORD)"\n- name: GREETING\n  value: "Robots2026!"')).toEqual([]);
+  expect(at('- name: DB_PASSWORD\n- name: GREETING\n  value: "Robots2026!"')).toEqual([]);
+});
+
+it("takes a quoted value for a placeholder only when it is nothing else", () => {
+  for (const text of ['DB_PASSWORD="My-Dog-Rex!"', 'password: "Enter-Sandman!"', 'password: "My-Dog-Rex"']) expect([text, [...kinds(text)]]).toEqual([text, ["maybe"]]);
+  for (const text of ['API_KEY="your-openai-api-key"', 'password: "changeme"', 'password: "enter password here"', 'API_KEY="paste-token-here"', 'password: "my_password"', 'press(key="Enter")']) expect([text, [...kinds(text)]]).toEqual([text, []]);
+});
+
+it("reads a long table cell that looks like a call, and a long run of spaces, in no time", () => {
+  const start = performance.now();
+  checkSkillText(`| password | a(${"1".repeat(60_000)} |`, known);
+  checkSkillText(`password name${" ".repeat(60_000)}x`, known);
+  expect(performance.now() - start).toBeLessThan(2_000);
+});
