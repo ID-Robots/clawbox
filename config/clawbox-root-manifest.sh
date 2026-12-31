@@ -81,6 +81,9 @@ MANIFEST_FILE="/etc/clawbox/root-exec.manifest"
 # failed update moves the checkout back to the tree this one describes, and the
 # record has to follow it. See restore_previous_manifest. TASK-1423.
 PREVIOUS_MANIFEST_FILE="$MANIFEST_FILE.previous"
+# updater: take the update source from the pinned repo URL
+# (install.sh::check_update_source leaves it; --write records it instead.)
+PINNED_MANIFEST_FILE="$MANIFEST_FILE.pinned"
 # The copy root actually executes. Root-owned, under root-owned directories,
 # holding the same paths the manifest covers — see mirror_tree().
 #
@@ -200,7 +203,9 @@ write_manifest() {
   # staging directory is one more place to race the file root ends up trusting.
   local tmp
   tmp="$(mktemp "$MANIFEST_FILE.XXXXXX")" || die "cannot stage a manifest" 66
-  if ! printf '%s\0' "${files[@]}" | xargs -0 sha256sum > "$tmp"; then
+  if [ -f "$PINNED_MANIFEST_FILE" ]; then
+    cp "$PINNED_MANIFEST_FILE" "$tmp" || { rm -f "$tmp"; die "cannot stage a manifest" 66; }
+  elif ! printf '%s\0' "${files[@]}" | xargs -0 sha256sum > "$tmp"; then
     rm -f "$tmp"
     die "cannot hash $PROJECT_DIR" 66
   fi

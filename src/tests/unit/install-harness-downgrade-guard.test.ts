@@ -253,12 +253,16 @@ function bootstrap(branch: string) {
     .split("/var/lib/clawbox/root-exec-mirror").join(mirror)
     .split("/home/clawbox").join(home)
     // Never the real manifest helper: this runner may BE a ClawBox.
-    .split("/usr/local/libexec/clawbox/clawbox-root-manifest.sh").join(path.join(dir, "no-such-helper"));
+    .split("/usr/local/libexec/clawbox/clawbox-root-manifest.sh").join(path.join(dir, "no-such-helper"))
+    .split("/etc/clawbox/root-exec").join(path.join(dir, "etc", "root-exec"));
   writeFileSync(path.join(mirror, "install.sh"), [
     "#!/usr/bin/env bash",
     "set -euo pipefail",
-    ...["git_retryable_failure", "git_with_retry", "use_tree_owner_for_git", "preserve_local_edits",
-      "_clawbox_may_self_update", "harness_downgrade_guard"].map(shellFunction),
+    `REPO_URL=${JSON.stringify(`file://${path.join(dir, "upstream")}`)}`,
+    ...["git_retryable_failure", "git_with_retry", "read_update_source", "point_checkout_at_source",
+      "check_update_source", "use_tree_owner_for_git", "preserve_local_edits",
+      "_clawbox_may_self_update", "harness_downgrade_guard"].map(shellFunction)
+      .map((f) => f.split("/etc/clawbox/root-exec").join(path.join(dir, "etc", "root-exec"))),
     block,
     'echo "after-bootstrap bootstrapped=${CLAWBOX_INSTALL_BOOTSTRAPPED:-no}"',
   ].join("\n"));

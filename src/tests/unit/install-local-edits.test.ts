@@ -99,6 +99,16 @@ afterEach(() => {
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
+/** What reads and checks the update source, on this fixture's release repository. */
+function updateSource(): string[] {
+  return [
+    `REPO_URL=${JSON.stringify(`file://${origin}`)}`,
+    fn("read_update_source"),
+    fn("point_checkout_at_source"),
+    fn("check_update_source").split("/etc/clawbox/").join(`${path.join(tmp, "etc")}/`),
+  ];
+}
+
 /** Give the checkout the edits an owner makes: tracked, staged, untracked, ignored. */
 function dirty(): void {
   write(path.join(checkout, "src", "app.ts"), "export const v = 2; // tuned on the box\n");
@@ -169,6 +179,7 @@ function runStep1(extra: Record<string, string> = {}, srcDir: string = REPO): { 
     'record_provision_failure() { echo "recorded $1"; }',
     fn("git_retryable_failure"),
     fn("git_with_retry"),
+    ...updateSource(),
     fn("use_tree_owner_for_git"),
     fn("preserve_local_edits"),
     fn("is_safe_git_ref"),
@@ -463,12 +474,14 @@ d("the bootstrap block saves before ITS reset, the first one an update performs"
       // Never the box's real manifest helper: this runner may BE a ClawBox.
       .split("/usr/local/libexec/clawbox/clawbox-root-manifest.sh").join(path.join(tmp, "no-such-helper"))
       // A trial box is one with this file: the fixture's own, never the host's.
-      .split("/etc/clawbox/trial.env").join(path.join(tmp, "trial.env"));
+      .split("/etc/clawbox/trial.env").join(path.join(tmp, "trial.env"))
+      .split("/etc/clawbox/root-exec").join(path.join(tmp, "etc", "root-exec"));
     const script = [
       "#!/usr/bin/env bash",
       "set -euo pipefail",
       fn("git_retryable_failure"),
       fn("git_with_retry"),
+      ...updateSource(),
       fn("use_tree_owner_for_git"),
       fn("preserve_local_edits"),
       fn("_clawbox_may_self_update"),
