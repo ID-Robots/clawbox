@@ -65,8 +65,8 @@ export async function GET(request: Request) {
   if (params.has("picture")) {
     const picture = await ownPicture(id);
     if (!picture) return refuse("There is no such live wallpaper.", "gone", 404);
-    // An id is never used twice, so its picture never changes.
-    return new NextResponse(picture, { headers: { "Content-Type": "image/webp", "Cache-Control": "private, max-age=31536000, immutable" } });
+    // The owner's alone: never left in the browser for the next one who signs in.
+    return new NextResponse(picture, { headers: { "Content-Type": "image/webp", "Cache-Control": "no-store" } });
   }
   const drawing = await ownDrawing(id);
   // Gone: an empty page, because this one is looked at in the wallpaper's place.

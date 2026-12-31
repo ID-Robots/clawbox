@@ -214,6 +214,12 @@ describe("keeping one", () => {
     expect(await get("pref:wp_live")).toBe("");
   });
 
+  it("the still picture is not left in the browser for whoever signs in next", async () => {
+    const id = await kept();
+    const answer = await route.GET(new Request(`${URL_BASE}?id=${id}&picture=1`, { headers: { cookie: session.cookie } }));
+    expect([answer.status, answer.headers.get("cache-control")]).toEqual([200, "no-store"]);
+  });
+
   it("refuses the thirteenth instead of deleting one, before anything is spent", async () => {
     const ids: string[] = [];
     for (let i = 0; i < 11; i++) ids.push(await kept(`number ${i}`));
