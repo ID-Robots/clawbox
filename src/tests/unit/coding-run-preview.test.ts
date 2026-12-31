@@ -16,7 +16,7 @@
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal } from "@xterm/xterm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { spawn } from "child_process";
+import { spawn, spawnSync } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -479,6 +479,14 @@ describe("coding-run-preview, in Claude Code's form", () => {
     }
     // Drawn once, never wiped: the transcript's own "clear the screen" did nothing.
     expect(terminal.bytes).not.toContain("\u001b[2J");
+  });
+
+  it("loads no module from the folder it is started in", async () => {
+    const folder = path.join(root, "project");
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(folder, "difflib.py"), "raise SystemExit('a file of the project ran')\n");
+    const { stdout } = spawnSync("bash", ["-c", 'cd "$1" && timeout 3 "$2" "$3"', "_", folder, SCRIPT, transcript(root)], { encoding: "utf8", env: { ...process.env, CLAWBOX_ROOT: root } });
+    expect(stdout).toContain("Claude Code");
   });
 
   it.skipIf(process.getuid?.() === 0)("says so when the transcript cannot be read", async () => {
@@ -958,6 +966,29 @@ describe("coding-run-preview, in Claude Code's form", () => {
         expect(out).not.toContain("deploy words");
       }
     }, 15_000);
+
+    it.each(["cannot be opened", "is damaged"])("holds the text back when an older file %s and no record is found", async (how) => {
+      const older = path.join(own, "data", "coding-agent-history");
+      fs.mkdirSync(older, { recursive: true });
+      if (how === "is damaged") fs.writeFileSync(path.join(older, "run-first1.json"), '{"id":"run-first1","sessionId":"replaced"');
+      else fs.mkdirSync(path.join(older, "run-first1.json"));
+      fs.writeFileSync(path.join(own, "data", "coding-agent-runs.json"), "[]");
+      const { out } = await watch([at], { CLAWBOX_ROOT: own }, CEILING_MS, { until: beat });
+      expect(out).toContain("not shown");
+      expect(out).not.toContain("deploy words");
+    });
+
+    it.each([true, false])("a list of names that was cut short counts as whole only when the record has it (it has: %s)", async (has) => {
+      const names = Array.from({ length: 9 }, (_, i) => `SOME_LONG_NAME_${i}`);
+      for (const name of names) await store.setSecret({ name, value: `value of ${name}`, inject: true });
+      await new Promise((r) => setTimeout(r, 5));
+      const line = `Secrets in this run's environment: ${[...names, "CHECK_DEPLOY"].join(", ")}`;
+      const now = Date.now();
+      runsFile(own, { id: "run-k3x9q2ab", sessionId: "replaced", status: "completed", startedAt: now, credentialsCopy: "c1", secretNames: has ? names : names.slice(1), secretScopes: Object.fromEntries(names.map((n) => [n, "@box"])), progress: [`${line.slice(0, 159)}…`], progressAt: [now] });
+      const out = await pipe();
+      expect(out).toContain("Run completed");
+      expect(out.includes("not shown")).toBe(!has);
+    });
 
     it.each([true, false])("a secret replaced before a resume is not the one the run began with (replaced: %s)", async (replaced) => {
       await store.setSecret({ name: "CHECK_DEPLOY", value: OLD, inject: true });
