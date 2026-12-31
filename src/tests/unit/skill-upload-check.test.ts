@@ -63,6 +63,7 @@ describe("a password that stands under no name", () => {
     "Cookie: session=a8f3k2m9x7q1w5e8r4t6",
     "| User | Password |\n|---|---|\n| admin | Robots2026! or Robots2027! |",
     SMALL_LETTERS,
+    'API_KEY="internationalization"',
   ])("in a sentence needs a yes: %j", (text) => {
     expect(kinds(text)).toEqual(new Set(["maybe"]));
   });

@@ -128,7 +128,7 @@ const NOT_A_VALUE = new Set(["required", "optional", "none", "null", "nil", "tru
 
 /** Ordinary words and small numbers joined up (`weekly_report_2`), as an identifier is, and no generated value. */
 function wordy(value: string): boolean {
-  return value.split(/[^\p{L}\p{N}]+/u).filter(Boolean).every((part) => /^(?:\p{Lu}?\p{Ll}{1,20}|\p{Lu}{1,20}|\d{1,4}|v\d{1,3})$/u.test(part));
+  return value.split(/[^\p{L}\p{N}]+/u).filter(Boolean).every((part) => /^(?:\p{Lu}?\p{Ll}{1,19}|\p{Lu}{1,19}|\d{1,4}|v\d{1,3})$/u.test(part));
 }
 
 /** Pairs of letters that make up most of what words are made of. */
