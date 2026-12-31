@@ -7501,6 +7501,8 @@ const table: Record<string, string> = {
   "whatsNew.checkedBody": "Dopo un'esecuzione di codice più grande, un controllore separato ripassa ciò che hai chiesto e rimanda indietro ciò che non va. L'agente di codice si apre su ciò che è in corso, un progetto è un'unica conversazione con un riepilogo, e quando un'esecuzione si blocca l'assistente aiuta per primo e chiede a te per ultimo.",
   "whatsNew.checkedSummary": "Un controllore separato ripassa ciò che hai chiesto, e l'assistente aiuta per primo un'esecuzione bloccata.",
   "whatsNew.checkedTitle": "Esecuzioni di codice che controllano il proprio lavoro",
+  "whatsNew.clipSound": "Riproduci con l'audio",
+  "whatsNew.clipSoundTaken": "Niente audio durante una chiamata o mentre l'assistente parla",
   "whatsNew.closeFullscreen": "Chiudi lo schermo intero",
   "whatsNew.desktopBody": "Lo sfondo animato mette una delle tue app installate dietro le icone. È spento finché non ne scegli una in Impostazioni → Aspetto e lingua. Fai clic con il tasto destro su un'icona, scegli «Cambia icona» e ClawBox AI ne disegna una nuova dalla tua descrizione. «Ripristina originale» riporta quella di prima.",
   "whatsNew.desktopSummary": "Metti un'app installata come sfondo animato dietro le icone e fai ridisegnare un'icona a ClawBox AI dalla tua descrizione.",

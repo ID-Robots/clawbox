@@ -75,8 +75,9 @@ served as `https://docs.clawbox.com/whats-new/<version>/<slug>.webm`.
 
 - `<version>` is the release's full version (`4.4.3`, `4.5.0-beta.1`), never `4.4` or `latest`.
 - `<slug>` is lowercase letters, digits, `-` and `_` only (`record-screen`).
-- The clip: 5–10 s, at most 1.5 MB, 16:10 at 1280x800, no audio track (it plays muted
-  and loops). WebM (VP9) first; MP4 (H.264) only where WebM is not possible.
+- The clip: 5–13 s, at most 1.5 MB, 16:10 at 1280x800. It plays muted; from 4.6 on a
+  speaker button plays it with its sound, so a clip has a voice (AAC in MP4, Opus in WebM).
+  WebM (VP9) or MP4 (H.264).
 - The poster: the same 1280x800 frame as a `.webp`. It is what a viewer with reduced
   motion sees, and what shows while the clip loads.
 - An animated `.webp` or `.gif` also works in place of a video, with a still `.webp`
@@ -96,7 +97,8 @@ media line under the highlight's bullet, indented: the clip first, then its post
 The box takes only addresses of exactly this shape on docs.clawbox.com. Anything else on
 that line is ignored, and the line never shows up in the highlight's text. A highlight
 without a media line, or whose clip cannot be played, falls back to the box's own
-screenshot of the same feature if it has one, and otherwise to its text as bullet points.
+screenshot of the same feature if it has one, then to the clip's poster, and otherwise to
+its text as bullet points.
 Publish the files before the release notes name them.
 
 ## Brand

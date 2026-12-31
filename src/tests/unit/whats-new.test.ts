@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { PORTAL_PLANS_URL } from "@/lib/clawai-usage";
@@ -99,6 +99,18 @@ describe("which versions the card is about", () => {
     for (const file of files) expect(file).toMatch(new RegExp(`^/whats-new/${WHATS_NEW_RELEASE}/[a-z-]+\\.webp$`));
     const pictures = files.map((file) => readFileSync(path.join(process.cwd(), "public", file)).toString("base64"));
     expect(new Set(pictures).size).toBe(files.length);
+  });
+
+  it("names every clip and caption file there is, beside its highlight's picture, each a small MP4 that starts before it is whole", () => {
+    for (const { image, video, captions } of WHATS_NEW_HIGHLIGHTS) {
+      const beside = (extension: string) => image.replace(/\.webp$/, extension);
+      const there = (file: string) => existsSync(path.join(process.cwd(), "public", file));
+      expect([video, captions], image).toEqual([".mp4", ".vtt"].map((extension) => (there(beside(extension)) ? beside(extension) : undefined)));
+      if (!video) continue;
+      const bytes = readFileSync(path.join(process.cwd(), "public", video));
+      expect(bytes.length, video).toBeLessThan(1.5 * 1024 * 1024);
+      expect(bytes.indexOf("moov"), video).toBeLessThan(bytes.indexOf("mdat"));
+    }
   });
 
   it("prints the version without its tag prefix", () => {

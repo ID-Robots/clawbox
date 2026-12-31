@@ -2013,6 +2013,8 @@ export const ja: Record<string, string> = {
   "whatsNew.closeFullscreen": "全画面表示を閉じる",
   "whatsNew.previousScreenshot": "前のスクリーンショット",
   "whatsNew.nextScreenshot": "次のスクリーンショット",
+  "whatsNew.clipSound": "音声付きで再生",
+  "whatsNew.clipSoundTaken": "通話中やアシスタントが話している間は音を出しません",
   // Chat while Local AI answers: the first-reply note and the waiting line.
   "localModels.chatBannerTitle": "この ClawBox 上で動作しています。",
   "localModels.chatBannerBody": "ローカルモデルの読み込み中は、最初の返信に最大 1 分ほどかかることがあります。その後は速くなります。",

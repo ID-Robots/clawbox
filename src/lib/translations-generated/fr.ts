@@ -7501,6 +7501,8 @@ const table: Record<string, string> = {
   "whatsNew.checkedBody": "Après une exécution de code importante, un vérificateur à part reprend ce que vous avez demandé et renvoie ce qui ne va pas. L'agent de code s'ouvre sur ce qui tourne, un projet est une seule conversation avec un aperçu, et quand une exécution est bloquée, l'assistant aide d'abord et vous demande en dernier.",
   "whatsNew.checkedSummary": "Un vérificateur à part reprend ce que vous avez demandé, et l'assistant aide d'abord une exécution bloquée.",
   "whatsNew.checkedTitle": "Des exécutions de code qui vérifient leur travail",
+  "whatsNew.clipSound": "Lire avec le son",
+  "whatsNew.clipSoundTaken": "Pas de son pendant un appel ou quand l'assistant parle",
   "whatsNew.closeFullscreen": "Fermer le plein écran",
   "whatsNew.desktopBody": "Le fond d'écran animé place une de vos applications installées derrière les icônes. Il est désactivé tant que vous n'en choisissez pas une dans Paramètres → Apparence et langue. Faites un clic droit sur une icône, choisissez « Changer l’icône », et ClawBox AI en dessine une d'après votre description. « Restaurer l’original » remet l'ancienne.",
   "whatsNew.desktopSummary": "Une application installée en fond d'écran animé, et une icône redessinée par ClawBox AI d'après votre description.",

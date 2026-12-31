@@ -7501,6 +7501,8 @@ const table: Record<string, string> = {
   "whatsNew.checkedBody": "大きめのコーディング実行のあと、別のチェック役が頼まれた内容を確かめ、できていないものを差し戻します。コーディングエージェントは今動いているものから開き、プロジェクトは概要つきの 1 つの会話になりました。実行が行き詰まると、まずアシスタントが助け、あなたに聞くのは最後です。",
   "whatsNew.checkedSummary": "別のチェック役が頼まれた内容を確かめ、行き詰まった実行はまずアシスタントが助けます。",
   "whatsNew.checkedTitle": "自分の仕事を確かめるコーディング実行",
+  "whatsNew.clipSound": "音声付きで再生",
+  "whatsNew.clipSoundTaken": "通話中やアシスタントが話している間は音を出しません",
   "whatsNew.closeFullscreen": "全画面表示を閉じる",
   "whatsNew.desktopBody": "ライブ壁紙は、インストールしたアプリをアイコンの後ろに表示します。設定 → 外観と言語 で選ぶまではオフです。アイコンを右クリックして「アイコンを変更」を選ぶと、ClawBox AI が説明をもとに新しいアイコンを描きます。「元のアイコンに戻す」で元に戻せます。",
   "whatsNew.desktopSummary": "インストールしたアプリをライブ壁紙にしたり、説明をもとに ClawBox AI にアイコンを描き直してもらったりできます。",

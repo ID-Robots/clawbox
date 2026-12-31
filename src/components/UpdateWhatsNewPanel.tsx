@@ -38,6 +38,11 @@ export function pickHighlights(picks: readonly string[], count: number, catalogu
   return [...picked, ...rest].slice(0, count);
 }
 
+/** This build's own clip of a highlight, off the box's own disk. */
+function ownClip({ video, captions }: Highlight): ShowcaseItem["clip"] {
+  return video ? { src: video, captions } : null;
+}
+
 interface Card {
   key: string;
   icon: string;
@@ -300,7 +305,7 @@ function FeatureCards({ panel, compact, headingLevel }: { panel: Panel; compact:
         // is the loaded table's when that table translated it, else English.
         const title = known ? tr(known.title, whatsNewEn[known.title]) : "";
         return known && all.findIndex((other) => other.title === item.title) === index
-          ? { key: known.title, title, body: tr(known.body, whatsNewEn[known.body]), image: known.fullImage, media: item.media, lang: title !== whatsNewEn[known.title] ? tableLocale : "en" }
+          ? { key: known.title, title, body: tr(known.body, whatsNewEn[known.body]), image: known.fullImage, clip: ownClip(known), media: item.media, lang: title !== whatsNewEn[known.title] ? tableLocale : "en" }
           : { key: `${index}:${item.title}`, title: item.title, body: item.body, image: null, media: item.media, lang: "en" };
       })
     : [];
@@ -329,6 +334,7 @@ function FeatureCards({ panel, compact, headingLevel }: { panel: Panel; compact:
             title: tr(item.title, whatsNewEn[item.title]),
             body: tr(item.body, whatsNewEn[item.body]),
             image: item.fullImage,
+            clip: ownClip(item),
           }))}
           release={WHATS_NEW_RELEASE}
           tr={tr}

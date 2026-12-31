@@ -7501,6 +7501,8 @@ const table: Record<string, string> = {
   "whatsNew.checkedBody": "Nach einem größeren Coding-Lauf geht ein eigener Prüfer durch, was Sie verlangt haben, und schickt zurück, was nicht stimmt. Der Coding-Agent öffnet mit dem, was gerade läuft, ein Projekt ist ein Gespräch mit Übersicht, und wenn ein Lauf festhängt, hilft zuerst der Assistent und fragt Sie zuletzt.",
   "whatsNew.checkedSummary": "Ein eigener Prüfer geht durch, was Sie verlangt haben, und bei einem festgefahrenen Lauf hilft zuerst der Assistent.",
   "whatsNew.checkedTitle": "Coding-Läufe, die ihre Arbeit prüfen",
+  "whatsNew.clipSound": "Mit Ton abspielen",
+  "whatsNew.clipSoundTaken": "Kein Ton während eines Anrufs oder solange der Assistent spricht",
   "whatsNew.closeFullscreen": "Vollbild schließen",
   "whatsNew.desktopBody": "Das Live-Hintergrundbild zeigt eine Ihrer installierten Apps hinter den Symbolen. Es ist aus, bis Sie unter Einstellungen → Aussehen und Sprache eine wählen. Klicken Sie mit der rechten Maustaste auf ein Symbol und wählen Sie „Symbol ändern“: ClawBox AI zeichnet nach Ihrer Beschreibung ein neues. „Original wiederherstellen“ holt das alte zurück.",
   "whatsNew.desktopSummary": "Eine installierte App als Live-Hintergrundbild, und ClawBox AI zeichnet ein Symbol nach Ihrer Beschreibung neu.",

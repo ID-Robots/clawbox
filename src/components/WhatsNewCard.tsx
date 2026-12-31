@@ -13,6 +13,8 @@ import {
 import { useInClawBoxApp } from "@/lib/use-in-clawbox-app";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
 import { isEditable, keysAreOurs, trapTab } from "@/lib/modal-keys";
+import { useClipSound } from "@/lib/use-clip-sound";
+import { ClipSoundButton, ClipVideo, REDUCED_MOTION, useMediaQuery } from "@/components/WhatsNewClip";
 import WhatsNewLightbox from "@/components/WhatsNewLightbox";
 
 interface WhatsNewCardProps {
@@ -35,7 +37,8 @@ const SWIPE_PX = 40;
  *
  * A carousel, one highlight per slide: a screenshot of the feature, its title
  * and a line or two about it. The owner pages through with Back and Next, the
- * dots, the arrow keys or a swipe. The last slide carries the docs link and
+ * dots, the arrow keys or a swipe. A highlight with a clip plays it over the
+ * screenshot, silent until the speaker button is pressed. The last slide carries the docs link and
  * the plan section, which names only what the box's plan does not cover yet.
  * A Max box sees no plan section. A Pro box sees only the edition switch. The
  * Hermes edition is told about switching back to OpenClaw, not about
@@ -65,6 +68,12 @@ export default function WhatsNewCard({ state, onDismiss, onEngage }: WhatsNewCar
   const touchStartX = useRef<number | null>(null);
   const last = index === total - 1;
   const item = HIGHLIGHTS[index];
+  const reduced = useMediaQuery(REDUCED_MOTION);
+  const sound = useClipSound(index, reduced);
+  /** Clips that could not be played: their slides are their screenshots. */
+  const [failed, setFailed] = useState<readonly string[]>([]);
+  const clip = item.video && !failed.includes(item.video) ? item.video : null;
+  const clipFailed = useCallback((src: string) => setFailed((list) => [...list, src]), []);
 
   // Read through refs by the window's key handler, which is attached once.
   const engageRef = useRef(onEngage);
@@ -139,11 +148,18 @@ export default function WhatsNewCard({ state, onDismiss, onEngage }: WhatsNewCar
     if (!following || typeof Image === "undefined") return;
     const img = new Image();
     img.src = following.image;
-  }, [index]);
+    if (!following.video || reduced) return;
+    const video = document.createElement("video");
+    video.preload = "auto";
+    video.muted = true;
+    video.src = following.video;
+    return () => video.removeAttribute("src");
+  }, [index, reduced]);
 
   const openFullscreen = () => {
     engageRef.current?.();
     fullscreenRef.current = true;
+    sound.set(false);
     setFullscreen(true);
   };
   const closeFullscreen = useCallback(() => {
@@ -259,6 +275,22 @@ export default function WhatsNewCard({ state, onDismiss, onEngage }: WhatsNewCar
                   className="block h-full w-full cursor-zoom-in object-cover object-center select-none"
                   data-testid="whats-new-image"
                 />
+                {clip && (!reduced || sound.sound) && (
+                  <ClipVideo
+                    src={clip}
+                    poster={item.image}
+                    captions={item.captions}
+                    active={!fullscreen}
+                    playing={!fullscreen}
+                    sound={sound.sound}
+                    loop={!sound.sound}
+                    onFailed={() => clipFailed(clip)}
+                    onEnded={() => { if (reduced) sound.set(false); }}
+                    onSoundRefused={() => sound.set(false)}
+                    className="pointer-events-none absolute inset-0 h-full w-full bg-black object-contain opacity-0 data-ready:opacity-100"
+                    data-testid="whats-new-video"
+                  />
+                )}
                 <button
                   ref={expandButtonRef}
                   type="button"
@@ -270,6 +302,7 @@ export default function WhatsNewCard({ state, onDismiss, onEngage }: WhatsNewCar
                 >
                   <span className="material-symbols-rounded" style={{ fontSize: 18 }} aria-hidden="true">open_in_full</span>
                 </button>
+                {clip && <ClipSoundButton clip={sound} label={t("whatsNew.clipSound")} takenLabel={t("whatsNew.clipSoundTaken")} />}
               </div>
               <h3 className="mt-3.5 mb-0 text-center text-[15px] font-semibold leading-snug text-white">
                 {t(item.title)}
@@ -376,7 +409,7 @@ export default function WhatsNewCard({ state, onDismiss, onEngage }: WhatsNewCar
           </div>
         </div>
       </div>
-      {fullscreen && <WhatsNewLightbox index={index} onStep={step} onClose={closeFullscreen} />}
+      {fullscreen && <WhatsNewLightbox index={index} clip={clip} onClipFailed={clipFailed} reduced={reduced} onStep={step} onClose={closeFullscreen} />}
     </div>
   );
 }

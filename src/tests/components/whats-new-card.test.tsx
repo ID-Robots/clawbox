@@ -487,8 +487,10 @@ describe("WhatsNewCard", () => {
       // Each step shows that feature's picture, named for it: the name tells
       // two features apart that share the generic picture.
       const shows = (i: number) => {
-        expect(viewImage()).toHaveAttribute("src", WHATS_NEW_HIGHLIGHTS[i].fullImage);
-        expect(viewImage()).toHaveAttribute("alt", en[WHATS_NEW_HIGHLIGHTS[i].title]);
+        const { video, fullImage, title } = WHATS_NEW_HIGHLIGHTS[i];
+        const shown = video ? screen.getByTestId("whats-new-lightbox-video") : viewImage();
+        expect(shown).toHaveAttribute(video ? "poster" : "src", fullImage);
+        expect(shown).toHaveAttribute(video ? "aria-label" : "alt", en[title]);
       };
       fireEvent.click(next());
       shows(1);

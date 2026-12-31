@@ -1,0 +1,172 @@
+"use client";
+
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { ClipSound } from "@/lib/use-clip-sound";
+
+/* The short videos of the "What's new" card and of the update screen's showcase (TASK-4182). */
+
+export const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
+
+function mediaQuery(query: string): MediaQueryList | null {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return null;
+  return window.matchMedia(query) ?? null;
+}
+
+export function useMediaQuery(query: string): boolean {
+  const subscribe = useCallback((onChange: () => void) => {
+    const list = mediaQuery(query);
+    list?.addEventListener?.("change", onChange);
+    return () => list?.removeEventListener?.("change", onChange);
+  }, [query]);
+  return useSyncExternalStore(subscribe, () => mediaQuery(query)?.matches === true, () => false);
+}
+
+/** A clip that has shown no first frame by now, or has stood still this long, gives way to its still. */
+export const CLIP_TIMEOUT_MS = 8000;
+
+/**
+ * One clip, drawn over its slide's still. `playing` starts it from the top,
+ * silent unless `sound`; the sound coming on starts it from the top again.
+ * One that waits its turn (`active` false) only loads. It fails, by
+ * `onFailed`, when it cannot be loaded or played, or stops moving.
+ */
+export function ClipVideo({ src, poster, captions, active, playing, sound = false, loop = false, onShown, onFailed, onStarted, onEnded, onSoundRefused, ...marks }: {
+  src: string;
+  poster?: string;
+  captions?: string;
+  active: boolean;
+  playing: boolean;
+  sound?: boolean;
+  loop?: boolean;
+  onShown?: () => void;
+  onFailed: () => void;
+  onStarted?: () => void;
+  onEnded?: () => void;
+  /** The browser wants a press on this very clip before it lets it speak (Safari), or the owner's media key paused it. */
+  onSoundRefused?: () => void;
+  className?: string;
+  [mark: `data-${string}`]: string | undefined;
+}) {
+  const video = useRef<HTMLVideoElement | null>(null);
+  const [shown, setShown] = useState(false);
+  const wasPlaying = useRef(false);
+  const told = useRef({ onFailed, onSoundRefused });
+  useLayoutEffect(() => { told.current = { onFailed, onSoundRefused }; });
+
+  // Before the effect that plays it, which needs the address back.
+  useLayoutEffect(() => {
+    const element = video.current;
+    // Mounted again after a teardown (React's Strict Mode does so in
+    // development): the address the teardown took is put back.
+    if (element && !element.hasAttribute("src")) element.setAttribute("src", src);
+    return () => {
+      if (!element) return;
+      try {
+        element.pause();
+        element.removeAttribute("src");
+        element.load();
+      } catch {
+        // Nothing to stop.
+      }
+    };
+  }, [src]);
+
+  // In a layout effect: a slide that is left falls silent before the next one is painted.
+  useLayoutEffect(() => {
+    const element = video.current;
+    if (!element) return;
+    const starts = playing && !wasPlaying.current;
+    wasPlaying.current = playing;
+    if (!playing) {
+      element.pause();
+      return;
+    }
+    if (starts || sound || element.ended) element.currentTime = 0;
+    element.play()?.catch((reason: unknown) => {
+      if ((reason as { name?: string } | null)?.name !== "NotAllowedError") return;
+      if (sound) told.current.onSoundRefused?.();
+      else told.current.onFailed();
+    });
+  }, [playing, sound, src]);
+
+  useEffect(() => {
+    const element = video.current;
+    if (!active || !element) return;
+    let timer = 0;
+    const wait = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const stuck = shown ? playing && !element.paused : true;
+        if (stuck && !document.hidden) {
+          told.current.onFailed();
+          return;
+        }
+        // Paused by the system, not by us: its end, which the show waits for, would never come.
+        if (playing && element.paused && !element.ended && !document.hidden) element.play()?.catch(() => told.current.onFailed());
+        wait();
+      }, CLIP_TIMEOUT_MS);
+    };
+    wait();
+    element.addEventListener("timeupdate", wait);
+    return () => {
+      window.clearTimeout(timer);
+      element.removeEventListener("timeupdate", wait);
+    };
+  }, [active, playing, shown]);
+
+  return (
+    <video
+      ref={video}
+      src={src}
+      poster={poster}
+      muted={!(playing && sound)}
+      loop={loop}
+      playsInline
+      preload="auto"
+      disablePictureInPicture
+      tabIndex={-1}
+      onLoadedData={() => { setShown(true); onShown?.(); }}
+      onError={onFailed}
+      onPlay={onStarted}
+      onEnded={onEnded}
+      onPause={(event) => { if (playing && sound && !event.currentTarget.ended) onSoundRefused?.(); }}
+      data-ready={shown ? "" : undefined}
+      {...marks}
+    >
+      {captions && <track kind="captions" src={captions} srcLang="en" label="English" default />}
+    </video>
+  );
+}
+
+/** The speaker button on a clip: its sound, off until it is pressed. Inline SVG, as the box may be down (see UpdateWhatsNewShowcase). */
+export function ClipSoundButton({ clip, label, takenLabel, className = "" }: { clip: ClipSound; label: string; takenLabel: string; className?: string }) {
+  const { sound, taken, set, refocusRef } = clip;
+  const button = useRef<HTMLButtonElement>(null);
+  // The slide it is on is replaced as the show turns: the focus goes on to the next slide's.
+  useLayoutEffect(() => {
+    const element = button.current;
+    if (refocusRef.current && document.activeElement === document.body) element?.focus({ preventScroll: true });
+    refocusRef.current = false;
+    return () => { refocusRef.current = document.activeElement === element; };
+  }, [refocusRef]);
+  return (
+    <button
+      ref={button}
+      type="button"
+      onClick={() => { if (!taken) set(!sound); }}
+      aria-pressed={sound}
+      aria-label={label}
+      aria-disabled={taken || undefined}
+      title={taken ? takenLabel : label}
+      data-clip-sound=""
+      className={`absolute bottom-2 right-2 z-[13] flex h-11 w-11 items-center justify-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-300 ${
+        sound ? "border-[#f97316] bg-[#c2410c] text-[#fff]" : "border-[#ffffff66] bg-[#0a0f19e6] text-[#fff] hover:bg-[#0a0f19]"
+      } ${taken ? "cursor-not-allowed opacity-50" : "cursor-pointer"} ${className}`}
+    >
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor" />
+        {sound ? <path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" /> : <path d="m17 9.5 5 5m0-5-5 5" />}
+      </svg>
+    </button>
+  );
+}

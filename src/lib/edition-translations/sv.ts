@@ -2009,6 +2009,8 @@ export const sv: Record<string, string> = {
   "whatsNew.closeFullscreen": "Stäng helskärm",
   "whatsNew.previousScreenshot": "Föregående skärmbild",
   "whatsNew.nextScreenshot": "Nästa skärmbild",
+  "whatsNew.clipSound": "Spela med ljud",
+  "whatsNew.clipSoundTaken": "Inget ljud under ett samtal eller medan assistenten talar",
   // Chat while Local AI answers: the first-reply note and the waiting line.
   "localModels.chatBannerTitle": "Körs på den här ClawBoxen.",
   "localModels.chatBannerBody": "Det första svaret kan ta upp till en minut medan den lokala modellen laddas. Sedan går det snabbare.",

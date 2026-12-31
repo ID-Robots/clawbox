@@ -5,11 +5,17 @@ import { createPortal } from "react-dom";
 import { useT } from "@/lib/i18n";
 import { keysAreOurs, trapTab } from "@/lib/modal-keys";
 import { WHATS_NEW_HIGHLIGHTS as HIGHLIGHTS } from "@/lib/whats-new";
+import { useClipSound } from "@/lib/use-clip-sound";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
 
 interface WhatsNewLightboxProps {
   /** The highlight whose screenshot is shown — the card's slide, which follows it. */
   index: number;
+  /** Its clip, shown in the screenshot's place, or null: it has none, or it could not be played. */
+  clip: string | null;
+  onClipFailed: (src: string) => void;
+  /** With motion off the clip waits for a press on its own controls. */
+  reduced: boolean;
   /** One screenshot back (-1) or on (1). The card turns its slide with it. */
   onStep: (by: 1 | -1) => void;
   onClose: () => void;
@@ -21,7 +27,8 @@ const SWIPE_PX = 40;
 /**
  * A What's new screenshot, full screen: the feature's picture at full
  * resolution (`fullImage`), fitted to the screen and never drawn larger than
- * it is, on a dark backdrop.
+ * it is, on a dark backdrop. A feature with a clip shows that, with the
+ * browser's own controls, silent until its sound is turned on there.
  *
  * ✕, Escape, or a click or tap anywhere but on a button closes it. ◀ ▶, the
  * arrow keys and a swipe move to the previous or next feature's screenshot,
@@ -33,13 +40,15 @@ const SWIPE_PX = 40;
  * screen. One step above the card's layer, and so still under the notice
  * layer, where a power approval prompt is drawn.
  */
-export default function WhatsNewLightbox({ index, onStep, onClose }: WhatsNewLightboxProps) {
+export default function WhatsNewLightbox({ index, clip, onClipFailed, reduced, onStep, onClose }: WhatsNewLightboxProps) {
   const { t } = useT();
   const total = HIGHLIGHTS.length;
   const item = HIGHLIGHTS[index];
   const title = t(item.title);
   const rootRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const sound = useClipSound(index, reduced);
   const touchStartX = useRef<number | null>(null);
   // A swipe that turned the picture must not also count as the tap that closes it.
   const swiped = useRef(false);
@@ -50,6 +59,13 @@ export default function WhatsNewLightbox({ index, onStep, onClose }: WhatsNewLig
     stepRef.current = onStep;
     closeRef.current = onClose;
   }, [onStep, onClose]);
+
+  // A video taken off the page would play on.
+  useLayoutEffect(() => {
+    const video = videoRef.current;
+    if (!reduced) void video?.play()?.catch(() => {});
+    return () => video?.pause();
+  }, [clip, reduced]);
 
   useEffect(() => {
     closeButtonRef.current?.focus({ preventScroll: true });
@@ -67,6 +83,8 @@ export default function WhatsNewLightbox({ index, onStep, onClose }: WhatsNewLig
         trapTab(event, root);
         return;
       }
+      // The arrows are the video's while the focus is on it: they seek.
+      if (event.key !== "Escape" && event.target instanceof HTMLVideoElement) return;
       if (event.key === "Escape") closeRef.current();
       else if (event.key === "ArrowRight") stepRef.current(1);
       else if (event.key === "ArrowLeft") stepRef.current(-1);
@@ -89,7 +107,8 @@ export default function WhatsNewLightbox({ index, onStep, onClose }: WhatsNewLig
   }, [index]);
 
   const onTouchStart = (event: ReactTouchEvent) => {
-    touchStartX.current = event.touches[0]?.clientX ?? null;
+    // A finger along the video's own timeline turns nothing.
+    touchStartX.current = event.target instanceof HTMLVideoElement ? null : event.touches[0]?.clientX ?? null;
     swiped.current = false;
   };
   const onTouchEnd = (event: ReactTouchEvent) => {
@@ -100,10 +119,10 @@ export default function WhatsNewLightbox({ index, onStep, onClose }: WhatsNewLig
     if (end - start <= -SWIPE_PX) { swiped.current = true; onStep(1); }
     else if (end - start >= SWIPE_PX) { swiped.current = true; onStep(-1); }
   };
-  // Anywhere but a button: the picture, its caption or the dark around it.
+  // Anywhere but a button or a video: the picture, its caption or the dark around it.
   const onClick = (event: ReactMouseEvent) => {
     if (swiped.current) { swiped.current = false; return; }
-    if ((event.target as HTMLElement).closest("button")) return;
+    if ((event.target as HTMLElement).closest("button, video")) return;
     onClose();
   };
 
@@ -139,16 +158,41 @@ export default function WhatsNewLightbox({ index, onStep, onClose }: WhatsNewLig
       {/* Sized in % of the scrim, which is the main monitor in monitor mode:
           a viewport unit there is the whole row of monitors. */}
       <div className="flex h-full max-w-full flex-col items-center justify-center">
-        {/* eslint-disable-next-line @next/next/no-img-element -- a fixed asset from public/, drawn at its own size */}
-        <img
-          key={item.fullImage}
-          src={item.fullImage}
-          alt={title}
-          decoding="async"
-          draggable={false}
-          className="block h-auto w-auto min-h-0 max-w-full max-h-[calc(100%-4.25rem)] sm:max-h-[calc(100%-2.25rem)] rounded-lg object-contain shadow-2xl select-none"
-          data-testid="whats-new-lightbox-image"
-        />
+        {clip ? (
+          <video
+            key={clip}
+            ref={videoRef}
+            src={clip}
+            poster={item.fullImage}
+            aria-label={title}
+            controls
+            // The controls are the browser's; what silences every clip silences this one.
+            muted={!sound.sound}
+            playsInline
+            preload={reduced ? "none" : "auto"}
+            onVolumeChange={(event) => {
+              const video = event.currentTarget;
+              if (sound.taken) video.muted = true;
+              else sound.set(!video.muted);
+            }}
+            onError={() => onClipFailed(clip)}
+            className="block aspect-[16/10] min-h-0 landscape:h-[50rem] portrait:w-[80rem] max-w-full max-h-[calc(100%-4.25rem)] sm:max-h-[calc(100%-2.25rem)] rounded-lg bg-black object-contain shadow-2xl"
+            data-testid="whats-new-lightbox-video"
+          >
+            {item.captions && <track kind="captions" src={item.captions} srcLang="en" label="English" default />}
+          </video>
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element -- a fixed asset from public/, drawn at its own size
+          <img
+            key={item.fullImage}
+            src={item.fullImage}
+            alt={title}
+            decoding="async"
+            draggable={false}
+            className="block h-auto w-auto min-h-0 max-w-full max-h-[calc(100%-4.25rem)] sm:max-h-[calc(100%-2.25rem)] rounded-lg object-contain shadow-2xl select-none"
+            data-testid="whats-new-lightbox-image"
+          />
+        )}
         {/* On a phone ◀ ▶ sit under the picture, either side of the caption:
             at its sides they covered its edges. From `sm` up there is room
             for them at the sides of the screen. */}
