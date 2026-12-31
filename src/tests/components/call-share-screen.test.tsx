@@ -288,6 +288,15 @@ describe("a picture of it", () => {
     expect(drawn).not.toHaveBeenCalled();
   });
 
+  it.each([[900_000, 0.6], [1_500_000, 0.35], [9_000_000, 0.35]])("of a screen full of detail (%i) is made small enough for a slow line (TASK-4113)", async (size, quality) => {
+    const encode = vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockImplementation((_type, q) => `data:image/jpeg;base64,${"x".repeat(size * Number(q))}`);
+    const rig = call();
+    await rig.place();
+    await rig.share();
+    expect(rig.look()).toEqual({ picture: "x".repeat(size * quality) });
+    expect(encode).toHaveBeenLastCalledWith("image/jpeg", quality);
+  });
+
   it("is none before the first frame, though its size is known (TASK-4113)", async () => {
     const rig = call();
     await rig.place();

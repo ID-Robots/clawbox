@@ -155,6 +155,8 @@ export async function captureDisplay(): Promise<DisplayCaptureResult> {
 
 /** The longest side of a picture of a shared screen: small print stays readable, and it goes up a slow line in a moment. */
 const PICTURE_SIDE = 1920;
+/** In base64: goes up a line of 1 Mbit/s within the 5 s that `holdCallLine` gives it. */
+const PICTURE_MAX = 600_000;
 
 /** A screen, window or tab that stays shared, for pictures taken one at a time. */
 export interface DisplayShare {
@@ -205,7 +207,12 @@ export async function shareDisplay(onStopped: () => void): Promise<DisplayShare>
       const context = canvas.getContext("2d");
       if (!context) return null;
       context.drawImage(video, 0, 0, canvas.width, canvas.height);
-      return canvas.toDataURL("image/jpeg", 0.85).split(",")[1] || null;
+      let picture = "";
+      for (const quality of [0.85, 0.6, 0.35]) {
+        picture = canvas.toDataURL("image/jpeg", quality).split(",")[1] ?? "";
+        if (picture.length <= PICTURE_MAX) break;
+      }
+      return picture || null;
     },
     stop,
   };
