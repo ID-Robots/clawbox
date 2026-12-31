@@ -77,8 +77,10 @@ function call(id: CallEngineId, overrides: Partial<UseCallOptions> = {}) {
     record: () => { recorded++; return { finish: async () => new Blob(["utterance"]), discard: () => {} }; },
     play: async (_output, clip, _signal, _onLevel, onBegin) => { await starting; onBegin?.(); spoken.push(clips.get(clip)!); await playing; },
   };
+  let boxSays: ReturnType<NonNullable<CallHost["engineNow"]>> = Promise.resolve(null);
   const host: CallHost = {
     sessionKey: () => KEY,
+    engineNow: () => boxSays,
     socket: () => (id === "openclaw-live" ? socket as unknown as WebSocket : null),
     request: gateway.request,
     sendTurn: (turn) => { turns.push(turn); return new Promise((resolve) => { answers.push(resolve); }); },
@@ -108,6 +110,8 @@ function call(id: CallEngineId, overrides: Partial<UseCallOptions> = {}) {
   return {
     host, turns, ended, silences, gateway, peers, now, spoken,
     change: (silenceMinutes: number) => hook.rerender({ ...options, silenceMinutes }),
+    /** What the box answers a call that is being placed. */
+    boxSays: (answer: typeof boxSays) => { boxSays = answer; },
     /** The assistant's own voice, from now until it is silent again. */
     speaks: async (on: boolean) => {
       if (id !== "simple") peers.at(-1)!.level = on ? 0.2 : 0;
@@ -1050,6 +1054,19 @@ describe.each(ENGINES)("a silent %s call", (id) => {
     expect(rig.now().pausesSoon).toBe(true);
     act(() => { document.body.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
     expect(rig.now().pausesSoon).toBe(false);
+  });
+
+  it("keeps a setting that was changed while the box still answered with the one before", async () => {
+    const rig = call(id, { silenceMinutes: 5 });
+    let answer!: (now: { voice: "cove"; silenceMinutes: number }) => void;
+    rig.boxSays(new Promise((resolve) => { answer = resolve; }));
+    await rig.press();
+    rig.change(0);
+    answer({ voice: "cove", silenceMinutes: 5 });
+    await pass(1_000);
+    expect(rig.phase()).toBe("listening");
+    await pass(6 * MINUTE);
+    expect(rig.phase()).toBe("listening");
   });
 
   it("is still a silence when the owner only presses things before the sign", async () => {

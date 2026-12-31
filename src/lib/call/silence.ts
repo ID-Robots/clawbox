@@ -58,6 +58,7 @@ export function createSilenceWatch(call: {
   let speaking = false;
   let silent = 0;
   let at = Date.now();
+  let worked = false;
   let sign = false;
 
   const show = (on: boolean) => { if (on !== sign) { sign = on; call.onSign(on); } };
@@ -65,8 +66,11 @@ export function createSilenceWatch(call: {
   /** The assistant's own voice holds the count; work the owner waits for begins it anew, from its result on. */
   const count = () => {
     const now = Date.now();
-    if (call.awaited()) silent = 0;
+    const works = call.awaited();
+    // What has gone by since the last look is the work's: the computer may have slept.
+    if (works || worked) silent = 0;
     else if (!speaking) silent += now - at;
+    worked = works;
     at = now;
     show(limit > 0 && !speaking && silent >= limit - CALL_SILENCE_SIGN_MS);
   };

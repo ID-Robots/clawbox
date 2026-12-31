@@ -134,15 +134,18 @@ const WORDS_LATE_MS = 3_000;
 /** "Is somebody speaking whose words are still to come?", for an engine whose provider hears the owner. */
 export function createHearing(): { push(level: number, at: number): void; hears(at: number): boolean } {
   const vad = createVad();
+  let begins = false;
   let speaks = false;
   let until = 0;
   return {
     push(level, at) {
       const heard = vad.push(level, at);
-      if (!heard || heard.t === "onset") return;
+      if (!heard) return;
+      begins = heard.t === "onset";
+      if (begins) return;
       if (speaks) until = at + WORDS_LATE_MS;
       speaks = heard.t === "start";
     },
-    hears: (at) => speaks || at < until,
+    hears: (at) => begins || speaks || at < until,
   };
 }

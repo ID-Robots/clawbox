@@ -667,7 +667,7 @@ describe("a pause after silence (TASK-4114)", () => {
     await silentCall({ silenceMinutes }, isPhone);
     await pass((silenceMinutes - 0.4) * 60_000);
     expect(screen.getByTestId("call-status").textContent).toBe("Pausing soon");
-    expect(screen.getByTestId("call-silence-hint").textContent).toBe("Say something or press anywhere, and the call goes on.");
+    expect(screen.getByTestId("call-silence-hint").textContent).toBe("Say something or press here, and the call goes on.");
     fireEvent.click(screen.getByTestId("call-minimise"));
     // That was a press, and there is no sign any more.
     expect(screen.queryByText("Pausing soon")).toBeNull();
@@ -712,7 +712,7 @@ describe("a pause after silence (TASK-4114)", () => {
     fireEvent.click(screen.getByTestId("call-mute"));
     await pass(4.6 * 60_000);
     expect(screen.getByTestId("call-status").textContent).toBe("Pausing soon");
-    expect(screen.getByTestId("call-silence-hint").textContent).toBe("Press anywhere and the call goes on.");
+    expect(screen.getByTestId("call-silence-hint").textContent).toBe("Press here and the call goes on.");
   });
 
   it("never comes while it is switched off, and does once Settings switches it on", async () => {

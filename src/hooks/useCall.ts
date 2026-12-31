@@ -613,6 +613,7 @@ export function useCall(options: UseCallOptions): CallControls {
       const ask = () => host.engineNow?.(call.sessionKey, { engine: call.engineId, signal: call.abort.signal }).catch(() => null) ?? null;
       const free = resumed ? lineFree() : null;
       const asked = free ? free.then(ask) : ask();
+      const silenceBefore = call.silenceMinutes;
       const reset = free?.then(wasReset);
       let mic: MediaStream;
       try {
@@ -647,7 +648,8 @@ export function useCall(options: UseCallOptions): CallControls {
       if (now && "refused" in now) { finish({ code: now.refused, detail: now.detail }); return; }
       clears ??= now?.clears;
       if (now?.left !== undefined) setSecondsLeft(now.left);
-      if (now?.silenceMinutes !== undefined) call.silenceMinutes = now.silenceMinutes;
+      // Changed while the box answered: its answer may be the older one.
+      if (now?.silenceMinutes !== undefined && call.silenceMinutes === silenceBefore) call.silenceMinutes = now.silenceMinutes;
       if (now?.engine) {
         call.engineId = now.engine;
         setEngine(now.engine);

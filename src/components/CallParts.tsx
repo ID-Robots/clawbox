@@ -387,7 +387,7 @@ export function CallHint({ call, style }: { call: Pick<CallControls, "state" | "
   if (call.pausesSoon) {
     return (
       <p data-testid="call-silence-hint" style={{ margin: 0, lineHeight: 1.45, ...style }}>
-        {call.state.muted ? tr("call.silenceHintMuted", "Press anywhere and the call goes on.") : tr("call.silenceHint", "Say something or press anywhere, and the call goes on.")}
+        {call.state.muted ? tr("call.silenceHintMuted", "Press here and the call goes on.") : tr("call.silenceHint", "Say something or press here, and the call goes on.")}
       </p>
     );
   }
