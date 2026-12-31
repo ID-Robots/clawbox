@@ -228,6 +228,8 @@ describe.each(ENGINES)("a pause of a %s call", (id) => {
     await lastWord();
     expect(rig.phase()).not.toBe("paused");
     expect(sending()).toHaveLength(1);
+    // Nor is the assistant asked whether it was meant: one did pause then.
+    expect(rig.turns).toHaveLength(handedOver ? 1 : 0);
   });
 
   it.runIf(id === "clawbox-ai-live")("is reached by a sentence behind one that has gone out", async () => {
