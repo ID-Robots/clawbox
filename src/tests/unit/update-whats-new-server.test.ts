@@ -255,6 +255,15 @@ describe("readUpdateWhatsNew — the cache across the restart", () => {
     expect(readCacheFile()).toMatchObject({ version: "4.2.0", highlights: newer });
   });
 
+  it("keeps the remembered highlights over older notes in the checkout when the target's cannot be read", async () => {
+    await readUpdateWhatsNew(sources());
+    delete fakes.refs["origin/main:RELEASE-NOTES-4.2.0.md"];
+    fakes.checkout["RELEASE-NOTES-4.2.0.md"] = "## Highlights\n\n- **Older.** An earlier beta.\n";
+
+    expect(await readUpdateWhatsNew(sources())).toMatchObject({ version: "4.2.0", source: "notes", highlights: HIGHLIGHTS_42 });
+    expect(readCacheFile()).toMatchObject({ highlights: HIGHLIGHTS_42 });
+  });
+
   it("stands in for a target git cannot name right now — within the update's own span", async () => {
     await readUpdateWhatsNew(sources());
     resetUpdateWhatsNewMemo();

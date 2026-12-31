@@ -309,23 +309,27 @@ function fromCache(cached: CachedAnswer, mediaBase: string): UpdateWhatsNew {
   };
 }
 
-/** The Highlights in the first of the target's notes that has any, best source first. */
+/**
+ * The Highlights in the first of the target's notes that has any, best source
+ * first. With a remembered answer for this version (`remembered`) only the
+ * target ref's own notes can replace it: the checkout may still be an earlier beta.
+ */
 async function readHighlights(
   target: Target & { version: string },
   sources: UpdateWhatsNewSources,
   mediaBase: string,
-  localOnly: boolean,
+  remembered: boolean,
 ): Promise<ReleaseHighlight[]> {
   const file = `RELEASE-NOTES-${target.version}.md`;
   const local: Array<() => Promise<string | null>> = [
     () => (target.ref ? sources.gitShow(target.ref, file) : Promise.resolve(null)),
-    () => sources.readCheckout(file),
+    () => (remembered && target.ref ? Promise.resolve(null) : sources.readCheckout(file)),
   ];
   for (const read of local) {
     const highlights = parseReleaseHighlights(await read().catch(() => null), MAX_HIGHLIGHTS, mediaBase);
     if (highlights.length) return highlights;
   }
-  if (localOnly) return [];
+  if (remembered) return [];
   const missedAt = githubMisses.get(target.version);
   if (missedAt !== undefined && sources.now() - missedAt < GITHUB_MISS_RETRY_MS) return [];
   const highlights = parseReleaseHighlights(

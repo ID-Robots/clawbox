@@ -860,11 +860,14 @@ function Stage({ item, view, feature, active, tr, reduced, onFailed, onShown }: 
   const demo = view.kind === "image";
   // Waiting its turn, a clip's stage holds only its poster: no other slide's clip is fetched before it is on show.
   const still = view.kind === "poster" ? view.src : view.kind === "clip" && !active ? view.media.poster : undefined;
+  const focusStyle = focus && ({ "--wns-fx": focus[0], "--wns-fy": focus[1] } as CSSProperties);
+  // The notes' own picture of such a highlight is the same screenshot: the narrow camera stands over it the same way.
+  const focused = focus && view.kind === "clip" && view.media.kind === "image";
   return (
     <div className="wns-float" aria-hidden="true" hidden={!active}>
       <div className={`wns-scr wns-${demo ? feature.id : "media"}`} data-testid={active ? "whats-new-showcase-stage" : undefined} data-feature={feature.id} data-view={view.kind}>
         {view.kind === "image" ? (
-          <div className="wns-cam" style={focus && ({ "--wns-fx": focus[0], "--wns-fy": focus[1] } as CSSProperties)}>
+          <div className="wns-cam" style={focusStyle}>
             {/* eslint-disable-next-line @next/next/no-img-element -- a fixed asset from public/, kept loaded for the whole show */}
             <img
               src={view.src}
@@ -885,7 +888,7 @@ function Stage({ item, view, feature, active, tr, reduced, onFailed, onShown }: 
             {bulletPoints(item.body, item.title).map((point, at) => <li key={at}>{point}</li>)}
           </ul>
         ) : (
-          <div className="wns-clip">
+          <div className={focused ? "wns-cam" : "wns-clip"} style={focused ? focusStyle : undefined}>
             {still ? (
               // eslint-disable-next-line @next/next/no-img-element -- the clip's poster, from its one allowed host
               <img
