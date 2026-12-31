@@ -1,0 +1,67 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Solar system</title><style>html,body{margin:0;height:100%;background:#04050d;overflow:hidden}canvas{width:100%;height:100%;display:block}</style></head><body><canvas id="c"></canvas><script>
+const c = document.getElementById("c"), x = c.getContext("2d", { alpha: false }), T = 70;
+let W, H, seed = 7;
+// The same picture every time it is drawn.
+const R = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+const layer = (w, h, paint) => { const l = document.createElement("canvas"); l.width = Math.max(1, Math.ceil(w)); l.height = Math.max(1, Math.ceil(h)); paint(l.getContext("2d"), l.width, l.height); return l; };
+const TILT = .36, TURN = -.16;
+// How far, how big, how long one round takes in seconds, where it starts, its colours from the light to the dark side.
+const planets = [[.17, .0052, 58, 1, "#d8c8b4", "#6f6258"], [.24, .0088, 92, 3.4, "#f4ddb0", "#a8783e"], [.32, .0095, 128, 5.6, "#8cc8ff", "#1c5aa8"], [.405, .0068, 186, 2.2, "#f0936a", "#8a3520"], [.56, .024, 330, .6, "#ecd2ac", "#9a6a44"], [.73, .02, 480, 3.9, "#f2deb0", "#a88450"], [.88, .0135, 700, 5.2, "#b4ecf0", "#4a98a8"], [1.02, .013, 940, 2.5, "#88a8ff", "#2c48b4"]];
+const belt = Array.from({ length: 260 }, () => [R() * 7, .465 + (R() + R() - 1) * .03, .4 + R() * .8, .15 + R() * .4]);
+const sun = layer(512, 512, (g) => {
+  const l = g.createRadialGradient(256, 256, 0, 256, 256, 256);
+  l.addColorStop(0, "#fff6d8"); l.addColorStop(.15, "#ffdf96"); l.addColorStop(.185, "rgba(255,190,96,.8)"); l.addColorStop(.22, "rgba(255,156,66,.34)"); l.addColorStop(.36, "rgba(255,130,54,.12)"); l.addColorStop(.62, "rgba(255,116,50,.03)"); l.addColorStop(1, "rgba(255,110,50,0)");
+  g.fillStyle = l; g.fillRect(0, 0, 512, 512);
+});
+const face = planets.map(([, , , , lit, dark], i) => layer(128, 128, (g) => {
+  g.beginPath(); g.arc(64, 64, 63, 0, 7); g.clip(); g.fillStyle = lit; g.fillRect(0, 0, 128, 128); g.fillStyle = dark;
+  if (i === 2) { g.fillStyle = "#4f9a62"; for (const [a, b, r] of [[40, 44, 22], [58, 62, 15], [88, 82, 18], [98, 36, 12]]) { g.beginPath(); g.ellipse(a, b, r, r * .7, a, 0, 7); g.fill(); } g.fillStyle = "rgba(255,255,255,.6)"; for (let k = 0; k < 6; k++) { g.beginPath(); g.ellipse(20 + k * 18, 24 + (k * 37) % 84, 20, 4, .2, 0, 7); g.fill(); } }
+  else for (let y = 6; y < 128; y += i > 3 && i < 6 ? 15 : 26) { g.globalAlpha = .16 + (y * 7 % 5) * .06; g.fillRect(0, y, 128, i > 3 && i < 6 ? 7 : 9); }
+  if (i === 4) { g.globalAlpha = .8; g.fillStyle = "#c4573a"; g.beginPath(); g.ellipse(84, 82, 13, 7, 0, 0, 7); g.fill(); }
+}));
+let sky, twinkle;
+function make() {
+  const s = Math.sqrt(W * H);
+  twinkle = Array.from({ length: 60 }, () => [R() * W, R() * H, s * (.0005 + R() * .0009), R() * 6]);
+  sky = layer(W, H, (g) => {
+    const l = g.createRadialGradient(W * .5, H * .5, 0, W * .5, H * .5, Math.max(W, H) * .65); l.addColorStop(0, "#141326"); l.addColorStop(.5, "#090b1a"); l.addColorStop(1, "#04050d"); g.fillStyle = l; g.fillRect(0, 0, W, H);
+    // The Milky Way, faint, from one corner to the other.
+    for (let i = 0; i < 90; i++) { const u = R(), r = s * (.05 + R() * .1), px = u * W, py = H * (.95 - u * .9) + (R() - .5) * s * .16, q = g.createRadialGradient(px, py, 0, px, py, r), c = R() < .5 ? "96,110,190" : "150,100,160"; q.addColorStop(0, `rgba(${c},.055)`); q.addColorStop(1, `rgba(${c},0)`); g.fillStyle = q; g.fillRect(px - r, py - r, r * 2, r * 2); }
+    for (let i = 0; i < 700; i++) { const near = R() < .5, u = R(); g.globalAlpha = .12 + R() * .6; g.fillStyle = R() < .2 ? "#ffdcb8" : R() < .3 ? "#bcd2ff" : "#fff"; g.beginPath(); g.arc(u * W, near ? H * (.95 - u * .9) + (R() + R() - 1) * s * .16 : R() * H, s * (.0003 + R() * R() * .0009), 0, 7); g.fill(); }
+    g.globalAlpha = 1; g.translate(W / 2, H / 2); g.rotate(TURN); g.strokeStyle = "rgba(150,170,230,.17)"; g.lineWidth = Math.max(1, s * .0008);
+    for (const [far] of planets) { g.beginPath(); g.ellipse(0, 0, far * s * .66, far * s * .66 * TILT, 0, 0, 7); g.stroke(); }
+  });
+}
+function frame(t) {
+  const s = Math.sqrt(W * H), f = s * .66;
+  x.drawImage(sky, 0, 0);
+  x.fillStyle = "#fff"; for (const [px, py, r, p] of twinkle) { x.globalAlpha = .15 + .65 * Math.abs(Math.sin(t * .35 + p)); x.beginPath(); x.arc(px, py, r, 0, 7); x.fill(); }
+  x.save(); x.translate(W / 2, H / 2); x.rotate(TURN);
+  x.fillStyle = "#c9bba6"; for (const [a, d, r, k] of belt) { const w = a + t * .026; x.globalAlpha = k; const q = s * .0012 * r; x.fillRect(Math.cos(w) * d * f, Math.sin(w) * d * f * TILT, q, q); }
+  x.globalAlpha = 1;
+  const drawn = planets.map((q, i) => { const a = q[3] + t * 6.2832 / q[2], y = Math.sin(a); return [i, Math.cos(a) * q[0] * f, y * q[0] * f * TILT, q[1] * s * 1.35 * (1 + .2 * y), y]; }).sort((a, b) => a[4] - b[4]);
+  let lit = false;
+  const light = () => { lit = true; const r = s * .21 * (1 + .012 * Math.sin(t * .6)); x.globalCompositeOperation = "lighter"; x.drawImage(sun, -r, -r, r * 2, r * 2); x.globalCompositeOperation = "source-over"; };
+  for (const [i, px, py, r, y] of drawn) {
+    if (y > 0 && !lit) light();
+    const ring = (from, to) => { x.save(); x.translate(px, py); x.rotate(.32); for (const [d, w, a] of [[1.55, .28, .6], [1.95, .3, .42], [2.25, .1, .25]]) { x.beginPath(); x.ellipse(0, 0, r * d, r * d * .3, 0, from, to); x.strokeStyle = `rgba(232,210,164,${a})`; x.lineWidth = r * w * .6; x.stroke(); } x.restore(); };
+    if (i === 5) ring(Math.PI, Math.PI * 2);
+    x.save(); x.translate(px, py); x.rotate(.12 + i % 3 * .14); x.drawImage(face[i], -r, -r, r * 2, r * 2); x.restore();
+    // Night on the side that looks away from the sun.
+    const d = Math.hypot(px, py) || 1, ux = -px / d, uy = -py / d, l = x.createRadialGradient(px + ux * r * .75, py + uy * r * .75, r * .1, px + ux * r * .4, py + uy * r * .4, r * 1.55);
+    l.addColorStop(0, "rgba(255,240,210,.22)"); l.addColorStop(.42, "rgba(4,5,14,.12)"); l.addColorStop(.8, "rgba(4,5,14,.82)"); l.addColorStop(1, "rgba(4,5,14,.93)");
+    x.fillStyle = l; x.beginPath(); x.arc(px, py, r * 1.02, 0, 7); x.fill();
+    if (i === 5) ring(0, Math.PI);
+    if (i === 2) { const m = t * .16; x.fillStyle = "#cfd3dc"; x.beginPath(); x.arc(px + Math.cos(m) * r * 2.3, py + Math.sin(m) * r * .9, r * .24, 0, 7); x.fill(); }
+  }
+  if (!lit) light();
+  x.restore();
+}
+// At most 30 frames a second and 1920 by 1080 pixels; one still frame where motion is not wanted.
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+let due = 0, at = T, asked = 0;
+function tick(now) { asked = requestAnimationFrame(tick); if (now < due - 4) return; due = Math.max(due + 1000 / 30, now); frame(at = now / 1000 + T); }
+function start() { cancelAnimationFrame(asked); frame(at); if (!still.matches) asked = requestAnimationFrame(tick); }
+function size() { const d = Math.min(devicePixelRatio || 1, 2), k = d * Math.min(1, Math.sqrt(2073600 / Math.max(1, innerWidth * innerHeight * d * d))); W = c.width = Math.max(1, Math.round(innerWidth * k)); H = c.height = Math.max(1, Math.round(innerHeight * k)); seed = 7; make(); start(); }
+addEventListener("resize", size); still.addEventListener("change", start); size();
+</script></body></html>

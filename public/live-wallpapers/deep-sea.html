@@ -1,0 +1,102 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Deep sea</title><style>html,body{margin:0;height:100%;background:#03101f;overflow:hidden}canvas{width:100%;height:100%;display:block}</style></head><body><canvas id="c"></canvas><script>
+const c = document.getElementById("c"), x = c.getContext("2d", { alpha: false }), T = 31;
+let W, H, seed = 7;
+// The same picture every time it is drawn.
+const R = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+const layer = (w, h, paint) => { const l = document.createElement("canvas"); l.width = Math.max(1, Math.ceil(w)); l.height = Math.max(1, Math.ceil(h)); paint(l.getContext("2d"), l.width, l.height); return l; };
+const soft = (rgb, n = 64) => layer(n, n, (g) => {
+  const l = g.createRadialGradient(n / 2, n / 2, 0, n / 2, n / 2, n / 2);
+  l.addColorStop(0, `rgba(${rgb},1)`); l.addColorStop(.3, `rgba(${rgb},.4)`); l.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = l; g.fillRect(0, 0, n, n);
+});
+const speck = soft("190,240,255", 32), halo = soft("120,190,255", 128);
+const beam = layer(64, 256, (g, w, h) => {
+  const l = g.createLinearGradient(0, 0, w, 0); l.addColorStop(0, "rgba(160,235,255,0)"); l.addColorStop(.5, "rgba(160,235,255,1)"); l.addColorStop(1, "rgba(160,235,255,0)");
+  g.fillStyle = l; g.fillRect(0, 0, w, h);
+  g.globalCompositeOperation = "destination-in";
+  const d = g.createLinearGradient(0, 0, 0, h); d.addColorStop(0, "rgba(0,0,0,1)"); d.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = d; g.fillRect(0, 0, w, h);
+});
+const motes = Array.from({ length: 90 }, () => [R(), R(), .3 + R() * .9, .003 + R() * .007, R() * 6]);
+const jellies = [[.7, .34, 1, "150,190,255", 0], [.86, .62, .62, "255,150,215", 2.1], [.52, .7, .5, "130,235,235", 4], [.27, .3, .42, "175,160,255", 5.2]];
+const kelp = Array.from({ length: 22 }, (_, i) => [i < 12 ? R() * .2 : .8 + R() * .22, .18 + R() * .3, R() * 6, .7 + R() * .6]);
+const fish = Array.from({ length: 16 }, () => [R() * .16, R() * .11, .7 + R() * .5, R() * 6]);
+let water, floor;
+function make() {
+  water = layer(W, H, (g) => {
+    const l = g.createLinearGradient(0, 0, 0, H);
+    l.addColorStop(0, "#0d5876"); l.addColorStop(.3, "#083a58"); l.addColorStop(.68, "#041d35"); l.addColorStop(1, "#020b18");
+    g.fillStyle = l; g.fillRect(0, 0, W, H);
+    const s = g.createRadialGradient(W * .56, -H * .15, 0, W * .56, -H * .15, Math.max(W, H) * .6);
+    s.addColorStop(0, "rgba(130,225,240,.42)"); s.addColorStop(1, "rgba(130,225,240,0)");
+    g.fillStyle = s; g.fillRect(0, 0, W, H);
+  });
+  floor = layer(W, H, (g) => {
+    for (const [base, amp, f, o, col] of [[.9, .035, 5, .4, "#04192c"], [.955, .04, 8, 2, "#020d1a"]]) {
+      g.beginPath(); g.moveTo(0, H);
+      for (let i = 0; i <= W + 6; i += 6) { const u = i / W; g.lineTo(i, H * (base + amp * (Math.sin(u * f + o) * .7 + Math.sin(u * f * 3.1 + o) * .22))); }
+      g.lineTo(W + 6, H); g.fillStyle = col; g.fill();
+    }
+  });
+}
+function jelly(px, py, r, rgb, t, p) {
+  const beat = Math.sin(t * .9 + p), w = r * (1 + .1 * beat), h = r * (.92 - .1 * beat);
+  x.globalCompositeOperation = "lighter"; x.globalAlpha = .2; x.drawImage(halo, px - r * 2.6, py - r * 2.4, r * 5.2, r * 5.2);
+  x.globalAlpha = 1; x.lineCap = "round";
+  for (let i = 0; i < 9; i++) {
+    const u = i / 8 - .5, len = r * (2.1 + .7 * Math.sin(i * 2.4 + p)), arm = i > 2 && i < 6;
+    x.beginPath(); x.moveTo(px + u * w * 1.6, py + h * .1);
+    for (let k = 1; k <= 8; k++) { const v = k / 8; x.lineTo(px + u * w * 1.6 * (1 - v * .25) + Math.sin(t * .8 + p + i * .6 - v * 4) * r * .16 * v, py + h * .1 + len * v); }
+    x.strokeStyle = `rgba(${rgb},${arm ? .2 : .13})`; x.lineWidth = r * (arm ? .09 : .025); x.stroke();
+  }
+  const l = x.createRadialGradient(px, py - h * .35, r * .05, px, py - h * .2, r * 1.25);
+  l.addColorStop(0, `rgba(${rgb},.5)`); l.addColorStop(.55, `rgba(${rgb},.2)`); l.addColorStop(1, `rgba(${rgb},.42)`);
+  x.beginPath(); x.moveTo(px - w, py + h * .12);
+  x.bezierCurveTo(px - w * 1.02, py - h * 1.25, px + w * 1.02, py - h * 1.25, px + w, py + h * .12);
+  for (let k = 0; k < 6; k++) x.quadraticCurveTo(px + w * (1 - (k + .5) / 3), py + h * (.27 + .05 * beat), px + w * (1 - (k + 1) / 3), py + h * .12);
+  x.fillStyle = l; x.fill();
+  x.globalCompositeOperation = "source-over";
+}
+function frame(t) {
+  const s = Math.sqrt(W * H);
+  x.drawImage(water, 0, 0);
+  x.globalCompositeOperation = "lighter";
+  for (let i = 0; i < 7; i++) {
+    x.globalAlpha = .09 + .07 * Math.sin(t * .23 + i * 1.9);
+    x.save(); x.translate(W * (.2 + i * .115 + .02 * Math.sin(t * .09 + i)), -H * .06); x.rotate(.34 - i * .1 + .03 * Math.sin(t * .11 + i * 2)); x.drawImage(beam, -s * .06, 0, s * (.12 + (i % 3) * .05), H * 1.05); x.restore();
+  }
+  x.globalCompositeOperation = "source-over"; x.globalAlpha = 1;
+  // A school of small fish passes, far away.
+  const lead = ((t * .011) % 1.5) * W * 1.25 - W * .3;
+  x.fillStyle = "rgba(4,28,48,.75)";
+  for (const [fx, fy, z, p] of fish) {
+    const a = s * .0085 * z, px = lead + fx * s, py = H * .47 + fy * s + Math.sin(t * .35 + p) * s * .006, flap = Math.sin(t * 3 + p) * a * .3;
+    x.beginPath(); x.ellipse(px, py, a, a * .36, 0, 0, 7); x.moveTo(px - a * .8, py); x.lineTo(px - a * 1.6, py - a * .42 + flap); x.lineTo(px - a * 1.6, py + a * .42 + flap); x.fill();
+  }
+  for (const [jx, jy, z, rgb, p] of jellies) jelly(W * jx + Math.sin(t * .05 + p) * s * .05, H * jy + Math.sin(t * .07 + p * 2) * s * .05 - Math.sin(t * .9 + p + .8) * s * .004, s * .062 * z, rgb, t, p);
+  x.drawImage(floor, 0, 0);
+  x.strokeStyle = "#02101c"; x.lineCap = "round";
+  for (const [kx, tall, p, z] of kelp) {
+    x.beginPath(); let px = W * kx, py = H * 1.01; x.moveTo(px, py);
+    const n = 14, step = H * tall / n;
+    for (let k = 1; k <= n; k++) {
+      px += Math.sin(t * .45 + p - k * .32) * step * .3 * (k / n); py -= step; x.lineTo(px, py);
+      const side = k % 2 ? 1 : -1, leaf = s * .017 * z * (1.1 - k / n); x.quadraticCurveTo(px + side * leaf, py - leaf * .2, px + side * leaf * 1.5, py - leaf * 1.1); x.moveTo(px, py);
+    }
+    x.lineWidth = s * .0032 * z; x.stroke();
+  }
+  x.globalCompositeOperation = "lighter";
+  for (const [mx, my, z, v, p] of motes) {
+    const y = 1.05 - (my + v * t) % 1.1, r = s * .0062 * z;
+    x.globalAlpha = .16 + .2 * Math.abs(Math.sin(t * .3 + p)); x.drawImage(speck, W * mx + Math.sin(t * .2 + p) * s * .015 - r, H * y - r, r * 2, r * 2);
+  }
+  x.globalAlpha = 1; x.globalCompositeOperation = "source-over";
+}
+// At most 30 frames a second and 1920 by 1080 pixels; one still frame where motion is not wanted.
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+let due = 0, at = T, asked = 0;
+function tick(now) { asked = requestAnimationFrame(tick); if (now < due - 4) return; due = Math.max(due + 1000 / 30, now); frame(at = now / 1000 + T); }
+function start() { cancelAnimationFrame(asked); frame(at); if (!still.matches) asked = requestAnimationFrame(tick); }
+function size() { const d = Math.min(devicePixelRatio || 1, 2), k = d * Math.min(1, Math.sqrt(2073600 / Math.max(1, innerWidth * innerHeight * d * d))); W = c.width = Math.max(1, Math.round(innerWidth * k)); H = c.height = Math.max(1, Math.round(innerHeight * k)); seed = 7; make(); start(); }
+addEventListener("resize", size); still.addEventListener("change", start); size();
+</script></body></html>

@@ -1,0 +1,83 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Rain on glass</title><style>html,body{margin:0;height:100%;background:#0a1220;overflow:hidden}canvas{width:100%;height:100%;display:block}</style></head><body><canvas id="c"></canvas><script>
+const c = document.getElementById("c"), x = c.getContext("2d", { alpha: false }), T = 40;
+let W, H, seed = 7;
+// The same picture every time it is drawn.
+const R = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+const layer = (w, h, paint) => { const l = document.createElement("canvas"); l.width = Math.max(1, Math.ceil(w)); l.height = Math.max(1, Math.ceil(h)); paint(l.getContext("2d"), l.width, l.height); return l; };
+const hash = (n) => { const v = Math.sin(n * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v); };
+const lamps = ["255,176,92", "255,120,90", "120,190,255", "255,226,170", "90,220,200", "210,140,255"];
+// A light far out of focus: a flat disc with a slightly brighter edge.
+const discs = lamps.map((rgb) => layer(128, 128, (g) => {
+  const l = g.createRadialGradient(64, 64, 0, 64, 64, 63);
+  l.addColorStop(0, `rgba(${rgb},.42)`); l.addColorStop(.8, `rgba(${rgb},.5)`); l.addColorStop(.92, `rgba(${rgb},.62)`); l.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = l; g.fillRect(0, 0, 128, 128);
+}));
+// A drop is a small lens: dark above, the lights of the street below, one glint.
+const drop = layer(64, 80, (g) => {
+  g.beginPath(); g.moveTo(32, 3); g.bezierCurveTo(46, 12, 60, 30, 60, 48); g.bezierCurveTo(60, 67, 47, 77, 32, 77); g.bezierCurveTo(17, 77, 4, 67, 4, 48); g.bezierCurveTo(4, 30, 18, 12, 32, 3); g.closePath();
+  const l = g.createLinearGradient(0, 0, 0, 80); l.addColorStop(0, "rgba(4,10,20,.5)"); l.addColorStop(.5, "rgba(40,62,92,.42)"); l.addColorStop(1, "rgba(205,226,255,.75)");
+  g.fillStyle = l; g.fill(); g.strokeStyle = "rgba(6,12,24,.55)"; g.lineWidth = 2; g.stroke();
+  g.fillStyle = "rgba(255,255,255,.85)"; g.beginPath(); g.ellipse(23, 28, 5, 8, .5, 0, 7); g.fill();
+});
+const bead = layer(32, 32, (g) => {
+  const l = g.createLinearGradient(0, 2, 0, 30); l.addColorStop(0, "rgba(4,10,20,.55)"); l.addColorStop(1, "rgba(195,218,250,.6)");
+  g.fillStyle = l; g.beginPath(); g.arc(16, 16, 13, 0, 7); g.fill(); g.fillStyle = "rgba(255,255,255,.75)"; g.beginPath(); g.arc(12, 11, 2.6, 0, 7); g.fill();
+});
+const wipe = layer(8, 128, (g) => {
+  const l = g.createLinearGradient(0, 0, 0, 128); l.addColorStop(0, "rgba(170,200,240,0)"); l.addColorStop(1, "rgba(170,200,240,.16)"); g.fillStyle = l; g.fillRect(1, 0, 6, 128);
+});
+const wet = lamps.map((rgb) => layer(64, 128, (g) => {
+  g.scale(1, 2); const l = g.createRadialGradient(32, 32, 0, 32, 32, 32); l.addColorStop(0, `rgba(${rgb},.9)`); l.addColorStop(1, `rgba(${rgb},0)`); g.fillStyle = l; g.fillRect(0, 0, 64, 64);
+}));
+let street, glass, moving;
+function make() {
+  moving = [];
+  const s = Math.sqrt(W * H);
+  street = layer(W, H, (g) => {
+    const l = g.createLinearGradient(0, 0, 0, H);
+    l.addColorStop(0, "#0a1322"); l.addColorStop(.5, "#13233a"); l.addColorStop(.78, "#1d2c40"); l.addColorStop(1, "#0a111d");
+    g.fillStyle = l; g.fillRect(0, 0, W, H);
+    g.globalCompositeOperation = "lighter";
+    for (let i = 0; i < 110; i++) {
+      const y = .56 + (R() + R() - 1) * .24, r = s * (.008 + R() * R() * .034), px = R() * W, d = discs[Math.floor(R() * R() * discs.length)], a = .22 + R() * .4;
+      if (i % 9 === 0) { moving.push([px, y * H, r, d, a, R() * 6]); continue; }
+      g.globalAlpha = a; g.drawImage(d, px - r, y * H - r, r * 2, r * 2);
+    }
+    // The wet road carries the lights down.
+    for (let i = 0; i < 40; i++) { const w = s * (.02 + R() * .05), tall = H * (.14 + R() * .2); g.globalAlpha = .1 + R() * .16; g.drawImage(wet[Math.floor(R() * 4)], R() * W - w / 2, H * (.6 + R() * .12), w, tall * 1.5); }
+  });
+  glass = layer(W, H, (g) => {
+    for (let i = 0; i < 1100; i++) { const r = s * (.0014 + R() ** 4 * .012); g.globalAlpha = .4 + R() * .5; g.drawImage(bead, R() * W, R() * H, r * 2, r * 2.2); }
+  });
+}
+function frame(t) {
+  const s = Math.sqrt(W * H);
+  x.drawImage(street, 0, 0);
+  x.globalCompositeOperation = "lighter";
+  for (const [px, py, r, d, a, p] of moving) { x.globalAlpha = a * (.75 + .25 * Math.sin(t * .4 + p)); x.drawImage(d, px + Math.sin(t * .05 + p) * s * .03 - r, py - r, r * 2, r * 2); }
+  x.globalCompositeOperation = "source-over"; x.globalAlpha = 1;
+  x.drawImage(glass, 0, 0);
+  for (let i = 0; i < 24; i++) {
+    const time = t / (16 + hash(i) * 18) + hash(i + 50), turn = Math.floor(time), u = time - turn, id = i * 97 + turn * 13;
+    const r = s * (.0095 + hash(id) * .01), col = hash(id + 1) * W, path = (v) => col + Math.sin(v * 9 + i) * s * .006 + Math.sin(v * 23 + i * 2) * s * .002;
+    // It clings, then runs: never backwards.
+    const way = (u * 1.7) + .035 * Math.sin(u * 1.7 * 26) , y = way - .12;
+    const top = Math.max(0, y - .3);
+    if (y > 0 && y < 1.4) { x.globalAlpha = .55; x.drawImage(wipe, path(y) - r * .6, top * H, r * 1.2, (y - top) * H - r); }
+    for (let k = 0; k < 26; k++) {
+      const by = (k + hash(id + k) * .7) / 26, age = y - by; if (age < .012 || age > .5) continue;
+      const q = r * (.22 + hash(id + k + 9) * .34) * (1 - age * 1.9); if (q <= 0) continue;
+      x.globalAlpha = .8 * Math.min(1, (.5 - age) * 4); x.drawImage(bead, path(by) - q, by * H - q, q * 2, q * 2.2);
+    }
+    if (y < 1.1) { x.globalAlpha = .95; x.drawImage(drop, path(y) - r, y * H - r * 1.6, r * 2, r * 2.6); }
+  }
+  x.globalAlpha = 1;
+}
+// At most 30 frames a second and 1920 by 1080 pixels; one still frame where motion is not wanted.
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+let due = 0, at = T, asked = 0;
+function tick(now) { asked = requestAnimationFrame(tick); if (now < due - 4) return; due = Math.max(due + 1000 / 30, now); frame(at = now / 1000 + T); }
+function start() { cancelAnimationFrame(asked); frame(at); if (!still.matches) asked = requestAnimationFrame(tick); }
+function size() { const d = Math.min(devicePixelRatio || 1, 2), k = d * Math.min(1, Math.sqrt(2073600 / Math.max(1, innerWidth * innerHeight * d * d))); W = c.width = Math.max(1, Math.round(innerWidth * k)); H = c.height = Math.max(1, Math.round(innerHeight * k)); seed = 7; make(); start(); }
+addEventListener("resize", size); still.addEventListener("change", start); size();
+</script></body></html>

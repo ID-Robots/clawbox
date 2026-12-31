@@ -1,0 +1,45 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lava</title><style>html,body{margin:0;height:100%;background:#1c0609;overflow:hidden}canvas{width:100%;height:100%;display:block}</style></head><body><canvas id="c"></canvas><script>
+const c = document.getElementById("c"), x = c.getContext("2d", { alpha: false }), T = 50;
+let W, H, seed = 7;
+// The same picture every time it is drawn.
+const R = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+const layer = (w, h, paint) => { const l = document.createElement("canvas"); l.width = Math.max(1, Math.ceil(w)); l.height = Math.max(1, Math.ceil(h)); paint(l.getContext("2d"), l.width, l.height); return l; };
+const blobs = Array.from({ length: 10 }, (_, i) => [.06 + .88 * ((i * .618 + .13) % 1), .05 + R() * .055, .06 + R() * .055, R() * 6, .03 + R() * .03, R() * 6]);
+// From the cold glass to the hot middle, as one row of 256 colours.
+const heat = new Uint32Array(256), stops = [[0, 18, 5, 12], [.3, 40, 8, 16], [.47, 66, 11, 20], [.5, 96, 15, 20], [.525, 168, 38, 20], [.56, 186, 52, 22], [.7, 172, 42, 22], [.86, 196, 66, 28], [1, 214, 98, 42]];
+for (let i = 0; i < 256; i++) {
+  const u = i / 255, b = Math.max(1, stops.findIndex((q) => q[0] >= u)), p = stops[b - 1], q = stops[b], k = (u - p[0]) / (q[0] - p[0]), m = (d) => Math.round(p[d] + (q[d] - p[d]) * k);
+  heat[i] = 255 << 24 | m(3) << 16 | m(2) << 8 | m(1);
+}
+const small = document.createElement("canvas"), g2 = small.getContext("2d");
+let img, px, cool;
+function make() {
+  const k = Math.sqrt(48000 / (W * H)); small.width = Math.max(1, Math.round(W * k)); small.height = Math.max(1, Math.round(H * k));
+  img = g2.createImageData(small.width, small.height); px = new Uint32Array(img.data.buffer);
+  // The glass is cooler at its sides.
+  cool = Float32Array.from({ length: small.width }, (_, k) => .1 * Math.abs(k / small.width * 2 - 1) ** 3);
+}
+function frame(t) {
+  const w = small.width, h = small.height, s = Math.sqrt(w * h), n = blobs.length, bx = [], by = [], br = [];
+  for (const [ax, r, v, p, sway, q] of blobs) {
+    // Up while it is warm, down when it has cooled.
+    const y = .5 - .62 * Math.sin(t * v + p + .35 * Math.sin(t * v + p));
+    bx.push((ax + sway * Math.sin(t * .07 + q)) * w); by.push(y * h); br.push((r * s * (1 + .07 * Math.sin(t * .21 + q))) ** 2);
+  }
+  for (let j = 0, i = 0; j < h; j++) {
+    const v = j / h, pool = .12 + .42 * v ** 9 + .2 * (1 - v) ** 14, edge = .06 * Math.sin(t * .16 + v * 4);
+    for (let k = 0; k < w; k++, i++) {
+      let f = 0; for (let b = 0; b < n; b++) { const dx = k - bx[b], dy = (j - by[b]) * .86; f += br[b] / (dx * dx + dy * dy + 1); }
+      f = Math.max(0, pool + f * .4 + edge * v - cool[k]); px[i] = heat[f >= 1 ? (255 * (1 - .12 / (f + .2)) | 0) : (f * 228 | 0)];
+    }
+  }
+  g2.putImageData(img, 0, 0); x.drawImage(small, 0, 0, W, H);
+}
+// At most 30 frames a second and 1920 by 1080 pixels; one still frame where motion is not wanted.
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+let due = 0, at = T, asked = 0;
+function tick(now) { asked = requestAnimationFrame(tick); if (now < due - 4) return; due = Math.max(due + 1000 / 30, now); frame(at = now / 1000 + T); }
+function start() { cancelAnimationFrame(asked); frame(at); if (!still.matches) asked = requestAnimationFrame(tick); }
+function size() { const d = Math.min(devicePixelRatio || 1, 2), k = d * Math.min(1, Math.sqrt(2073600 / Math.max(1, innerWidth * innerHeight * d * d))); W = c.width = Math.max(1, Math.round(innerWidth * k)); H = c.height = Math.max(1, Math.round(innerHeight * k)); seed = 7; make(); start(); }
+addEventListener("resize", size); still.addEventListener("change", start); size();
+</script></body></html>

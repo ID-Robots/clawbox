@@ -1,11 +1,12 @@
 "use client";
 
 import PetPicker from "@/components/PetPicker";
-import { Button, Icon, Note, Pad, PageHeader, Picker, Row, Section, Segments, Select, Slider, Switch } from "@/components/kit";
+import { Button, Icon, Note, Pad, PageHeader, Picker, Row, Section, Segments, Slider, Switch } from "@/components/kit";
 import { customWallpaperId } from "@/lib/custom-wallpapers";
 import { LANGUAGES, useT, type Locale } from "@/lib/i18n";
 import { newLook, THEME_NAMES, THEMES } from "@/lib/look";
 import { useTheme } from "@/lib/theme";
+import LiveWallpapers from "../LiveWallpapers";
 import type { PageProps } from "../SettingsPage";
 
 const FITS = ["fill", "fit", "center"] as const;
@@ -61,14 +62,7 @@ export default function Appearance({ titleId, ui, state, block }: PageProps) {
         <Row label={t("set.look.fit")} stack><Segments label={t("settings.fitMode")} value={ui.wpFit} onPick={ui.onWpFitChange} options={FITS.map((id) => ({ id, label: sentence(t(`settings.${id}`)) }))} /></Row>
         <Row label={t("set.look.strength")} help={t("set.look.strengthHelp")} stack><Slider min={0} max={100} value={ui.wpOpacity} aria-label={t("settings.opacity")} onChange={(e) => ui.onWpOpacityChange(parseInt(e.target.value, 10))} /><span className="k-row-value" style={{ flex: "none", width: 44 }}>{ui.wpOpacity}%</span></Row>
         <Row label={t("set.look.colour")}><span className="k-mono">{ui.wpBgColor}</span><input type="color" className="set-colour" value={ui.wpBgColor} aria-label={t("settings.bgColor")} onChange={(e) => ui.onWpBgColorChange(e.target.value)} /></Row>
-        {ui.onLiveWallpaperChange && (
-          <Row label={t("settings.liveWallpaper")} help={t("settings.liveWallpaperHint")} stack>
-            <Select testId="live-wallpaper-select" aria-label={t("settings.liveWallpaper")} value={ui.liveWallpaperId ?? ""} onChange={(e) => ui.onLiveWallpaperChange?.(e.target.value)}>
-              <option value="">{t("settings.liveWallpaperOff")}</option>
-              {ui.liveWallpaperApps?.map((app) => <option key={app.id} value={app.id}>{app.name}</option>)}
-            </Select>
-          </Row>
-        )}
+        {ui.onLiveWallpaperChange && <LiveWallpapers chosen={ui.liveWallpaperId ?? ""} onPick={ui.onLiveWallpaperChange} />}
       </Section>
 
       <Section id="set-mascot" title={t("set.look.companion")}>
