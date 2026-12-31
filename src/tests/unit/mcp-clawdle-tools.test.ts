@@ -264,9 +264,11 @@ describe("clawdle_open's present mode", () => {
     expect(text).toContain('canvas "Sketch" (c1) in present mode');
     expect(ok(await run("clawdle_open", { mode: "present", point: ["o1", "o3"] })).text).toContain("pointing at o1, o3 (the rest dimmed)");
     ok(await run("clawdle_open", { mode: "present", point: ["100, 100, 300, 160"], point_style: "frame" }));
-    // A view and no more: nothing is posted to the canvas, its ops or where it was last shown.
-    expect(api.mock.calls.filter(([p, o]) => (o as Opts | undefined)?.method === "POST" && p !== "/setup-api/desktop/act")).toEqual([]);
     ok(await run("clawdle_open", { mode: "window" }));
+    // A view and no more: the box hears that it is one, and nothing goes to the canvas or its ops.
+    expect(api.mock.calls.filter(([p, o]) => (o as Opts | undefined)?.method === "POST" && p !== "/setup-api/desktop/act").map(([p]) => p))
+      .toEqual(Array(4).fill("/setup-api/clawdle/c1/present"));
+    expect(posted("/setup-api/clawdle/c1/present").map((body) => body?.surface)).toEqual(["present", "present", "present", "window"]);
     expect(asked()).toEqual([
       { canvasId: "c1", mode: "present" },
       { canvasId: "c1", mode: "present", point: "o1,o3", way: "dim" },
@@ -275,18 +277,6 @@ describe("clawdle_open's present mode", () => {
     ]);
     // What the desktop takes: the act route's own reader.
     for (const body of posted("/setup-api/desktop/act")) expect(readCommand(body)?.inside).toEqual(body?.inside);
-  });
-
-  it("makes another canvas current when it shows that one, and not again while it stays there", async () => {
-    for (const [current, records] of [["c2", [{ surface: "window", ask: false }]], ["c1", []]] as const) {
-      api.mockReset();
-      routes({
-        "GET /setup-api/clawdle/c1": VIEW, "GET /setup-api/clawdle": { current, canvases: [] },
-        "POST /setup-api/clawdle/c1/present": { ok: true }, "POST /setup-api/desktop/act": DID,
-      });
-      ok(await run("clawdle_open", { canvas: "c1", mode: "present", point: ["o1"] }));
-      expect(posted("/setup-api/clawdle/c1/present")).toEqual(records);
-    }
   });
 
   it("refuses a part that is not there, in words, and leaves the desktop alone", async () => {

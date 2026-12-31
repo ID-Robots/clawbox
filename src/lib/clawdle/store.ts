@@ -54,6 +54,8 @@ export const ASSET_GRACE_MS = 10 * 60_000;
 
 export const PRESENT_SURFACES = ["window", "mini", "chat"] as const;
 export type PresentSurface = (typeof PRESENT_SURFACES)[number];
+/** What can be asked for: a surface to record, or present mode, which is a view and never recorded. */
+export const PRESENT_ASKS = [...PRESENT_SURFACES, "present"] as const;
 export interface Presented {
   surface: PresentSurface;
   ts: number;
@@ -117,6 +119,8 @@ interface StoreState {
   live: Map<string, Live>;
   locks: Map<string, Promise<unknown>>;
   listeners: Map<string, Set<CanvasListener>>;
+  /** Present mode was asked for, so the next window is the way out of it. */
+  presenting: boolean;
 }
 
 const notFound = () => new ClawdleError(404, "not_found", "No such canvas.");
@@ -129,7 +133,7 @@ function root(): string {
 }
 
 function state(): StoreState {
-  return processStore<StoreState>(`clawdle:${root()}`, () => ({ live: new Map(), locks: new Map(), listeners: new Map() }));
+  return processStore<StoreState>(`clawdle:${root()}`, () => ({ live: new Map(), locks: new Map(), listeners: new Map(), presenting: false }));
 }
 
 function canvasPaths(id: string): { dir: string; file: string; assets: string } | null {
@@ -482,19 +486,29 @@ export async function applyCanvasOps(
   });
 }
 
-/** Records where the canvas is being shown and makes it current. */
-export async function presentCanvas(id: string, surface: PresentSurface): Promise<Presented> {
+/**
+ * Makes the canvas current and records where it is being shown. Going into
+ * present mode, and out of it to the window, leaves the canvas's file alone.
+ */
+export async function presentCanvas(id: string, surface: (typeof PRESENT_ASKS)[number]): Promise<Presented | null> {
   const safe = safeCanvasId(id);
   if (!safe) throw notFound();
   return withLock(ROOT_LOCK, () =>
     withLock(canvasLock(safe), async () => {
       const live = await loadLive(safe);
       if (!live) throw notFound();
+      const st = state();
+      if (surface === "present" || (surface === "window" && st.presenting)) {
+        if ((await readPointer()) !== safe) await writeAtomic(pointerFile(), JSON.stringify({ id: safe }));
+        st.presenting = surface === "present";
+        return live.file.presented;
+      }
       const presented: Presented = { surface, ts: Date.now() };
       const file: CanvasFile = { ...live.file, presented };
       await writeAtomic(canvasPaths(safe)!.file, JSON.stringify(file));
       live.file = file;
       await writeAtomic(pointerFile(), JSON.stringify({ id: safe }));
+      st.presenting = false;
       return presented;
     }),
   );

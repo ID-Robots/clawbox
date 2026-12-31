@@ -26,7 +26,7 @@ The shared scratchpad canvas (TASK-2881): a built-in desktop app (`clawdle`) whe
 | `GET …/<id>/snapshot?max=` | the canvas as a PNG, below |
 | `POST …/<id>/assets`, `GET …/<id>/assets/<asset>` | a picture's bytes in (PNG/JPEG/WebP by signature) and out (`nosniff`); storing one draws nothing until an `add` names it |
 | `POST …/<id>/generate` | `{prompt, rect?}` — a ClawBox AI picture stored as an asset and placed by an `add` (one undo step, one frame); the image module's own refusal sentence passes through, 429 `busy` past its queue |
-| `POST …/<id>/present` | `{surface: window \| mini \| chat}`, below |
+| `POST …/<id>/present` | `{surface: window \| mini \| chat \| present}`, below |
 
 Every handler is `force-dynamic`. **Access:** plain `requireSession(request)` — NOT `{ ownerOnly: true }`, which answers the agent's MCP bearer 403 (`src/lib/route-auth.ts`); so the owner, any signed-in person of a home box (who all get the owner's desktop, docs/agents/multi-user.md) and the agent's bearer pass, and a member of staff on an organisation box is refused by the middleware's allow-list, which names no Clawdle path. Every write also checks `isSameOriginRequest` (403 `cross_origin`). The actor on each applied op is decided by the ops route — the bearer is `agent`, a session `owner` (`route-helpers.ts`); `clientId` is only echoed.
 
@@ -40,7 +40,7 @@ Server-Sent Events: `event: doc {doc, canUndo, canRedo, presented}` first, alway
 
 ## `presented`, and the owner-notice ring
 
-`POST …/<id>/present` records `{surface, ts}` on the canvas (`presented`) and makes it current. For `window` and `mini` it pushes ONE entry on the owner-notice ring (`pushPendingAction`, `ui:pending-actions`): `{type: "open_app", appId: "clawdle", target: {canvasId, mode}}`, which `page.tsx`'s ring handler turns into the window's `meta`. That is the only use of the ring — it OPENS the app; what is drawn travels on the canvas's stream. `chat` pushes nothing: the chat draws its card from the recorded surface. The assistant's `clawdle_open` opens the window through `POST /setup-api/desktop/act` first and posts it after that, only when the desktop did, with `ask: false`, which leaves the ring alone: on the desktop of the person who asked only, and with that page's answer (desktop.md, "The assistant's hands").
+`POST …/<id>/present` records `{surface, ts}` on the canvas (`presented`) and makes it current. For `window` and `mini` it pushes ONE entry on the owner-notice ring (`pushPendingAction`, `ui:pending-actions`): `{type: "open_app", appId: "clawdle", target: {canvasId, mode}}`, which `page.tsx`'s ring handler turns into the window's `meta`. That is the only use of the ring — it OPENS the app; what is drawn travels on the canvas's stream. `chat` pushes nothing: the chat draws its card from the recorded surface. `present` (present mode) records nothing, and neither does the `window` that ends it: see "Present mode". The assistant's `clawdle_open` opens the window through `POST /setup-api/desktop/act` first and posts it after that, only when the desktop did, with `ask: false`, which leaves the ring alone: on the desktop of the person who asked only, and with that page's answer (desktop.md, "The assistant's hands").
 
 ## The app window
 
@@ -68,7 +68,7 @@ The parameters of `clawdle_open` for it:
 | `point` | 1 to 10 entries, each an object id from `clawdle_view` or an area `X Y WIDTH HEIGHT`. An id that is not on the canvas and an area outside the page are refused by name before the desktop is asked; so is `point` without `mode: "present"` or with `new: true` |
 | `point_style` | `dim` (default) or `frame` |
 
-`…/<id>/present` is posted for it only when the canvas shown is not the current one yet (as `surface: "window"`): pointing writes nothing on the box. `state`, `side` and `monitor` place the window underneath; `state: "minimized"` is refused.
+`…/<id>/present` is posted for it as `surface: "present"`. That makes the canvas current and leaves its `canvas.json` byte for byte as it was, `presented` included; so does the `surface: "window"` that follows, the way out. The server keeps that one bit in memory (`presenting`, `store.ts`): after a restart in between, or when the user went in with the button and the assistant only leaves, the window is recorded in `presented` like any other. The drawing and its undo history are never touched. `state`, `side` and `monitor` place the window underneath; `state: "minimized"` is refused.
 
 ## Split out of Screenshot
 

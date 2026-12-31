@@ -136,14 +136,12 @@ describe("the assistant's present mode", () => {
     await open({ mode: "present", point: ["a"] });
     await open({ mode: "present", point: ["600 400 200 100"], point_style: "frame" });
     await open({ mode: "present", canvas: id, point: ["a", "0 0 50 50"] });
-    // Not a byte of the canvas's file, so far.
-    expect(fs.readFileSync(file, "utf8")).toBe(saved);
     await open({ mode: "window" });
     expect(desktopAsked).toHaveLength(5);
 
-    // A window records where the canvas was last shown, as it always did; the drawing and its timeline are untouched.
-    const after = await getDoc(id);
-    expect({ ...after, presented: null }).toEqual({ ...before, presented: null });
+    // Not a byte of the canvas's file, on the way in, there, or on the way out.
+    expect(fs.readFileSync(file, "utf8")).toBe(saved);
+    expect(await getDoc(id)).toEqual(before);
     expect((await (await ops(id, { ops: [{ op: "redo" }] })).json()).applied[0]).toMatchObject({ op: "redo" });
     expect((await getDoc(id)).doc.objects.map((o: { id: string }) => o.id)).toEqual(["a", "b"]);
   });
@@ -560,6 +558,21 @@ describe("POST present", () => {
     expect(ring.pushPendingAction).not.toHaveBeenCalled();
     await present(current, { surface: "window" }, AGENT);
     expect(ring.pushPendingAction).toHaveBeenCalledTimes(1);
+  });
+
+  it("makes a canvas current for present mode and leaves its record alone, on the way out too, and only then", async () => {
+    const first = (await create({ title: "First" })).doc.id;
+    await present(first, { surface: "chat" });
+    const { presented } = await getDoc(first);
+    await create({ title: "Second" });
+    for (const surface of ["present", "window"]) {
+      expect(await (await present(first, { surface, ask: false }, AGENT)).json()).toEqual({ ok: true, id: first, presented });
+      expect((await list()).current).toBe(first);
+      expect((await getDoc(first)).presented).toEqual(presented);
+    }
+    // Out of it: a window is a window again.
+    await present(first, { surface: "window", ask: false }, AGENT);
+    expect((await getDoc(first)).presented).toMatchObject({ surface: "window" });
   });
 
   it("refuses a surface it does not know", async () => {

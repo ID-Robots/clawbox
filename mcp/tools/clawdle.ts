@@ -943,18 +943,15 @@ export function registerClawdleTools(reg: Registrar): void {
           asked = true;
           ({ said } = await askDesktop({ action: "open", target: "clawdle", inside: { canvasId: view.doc.id, mode: args.mode, ...(point ? { point, way } : {}) }, ...where }, args.conversation));
         }
-        // Present mode is a view: nothing is recorded for it but which canvas is current, and that only when it is another one.
-        const moves = !presenting || (args.canvas !== undefined && (await api<{ current: string }>(BASE, { timeoutMs: READ_MS, rules: RULES })).current !== view.doc.id);
         // Recorded only once it is there: a refused window leaves the chat card where it was.
         // `ask: false`: opened above, on the asker's desktop alone.
-        if (moves) {
-          await api(`${canvasPath(view.doc.id)}/present`, {
-            method: "POST",
-            body: { surface: presenting ? "window" : args.mode, ...(args.mode === "chat" ? {} : { ask: false }) },
-            timeoutMs: WRITE_MS,
-            rules: RULES,
-          });
-        }
+        // Present mode, and the window that ends it, only make the canvas current (presentCanvas, src/lib/clawdle/store.ts).
+        await api(`${canvasPath(view.doc.id)}/present`, {
+          method: "POST",
+          body: { surface: args.mode, ...(args.mode === "chat" ? {} : { ask: false }) },
+          timeoutMs: WRITE_MS,
+          rules: RULES,
+        });
       } catch (err) {
         if (said) {
           const e = classifyError(err, "clawdle_open");
