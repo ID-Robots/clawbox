@@ -1,3 +1,4 @@
+import { userChatLimitSentence } from "@/lib/chat-error-text";
 import { isInterSessionEnvelope, isSentinel } from "@/lib/chat-sentinels";
 import { readLiveReply } from "@/lib/chat-transcript-reconcile";
 import { pickRecordingMimeType, recordingFileName } from "@/lib/chat-voice-input";
@@ -11,6 +12,7 @@ import {
   type CallStartOptions,
   type CallTurn,
   type CallTurnAnswer,
+  REQUEST_FAILED,
 } from "./engine";
 import { createVad, VAD_BARGE_IN_MS, VAD_FRAME_MS, VAD_START_MS, type Vad } from "./vad";
 
@@ -283,14 +285,25 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
   let deaf = false;
   /** What came of the work of a pause, to be said while nobody speaks. */
   const untold: string[] = [];
+  /** The one of them that is being made into sound, until the first of it is heard. */
+  let unheard: string | null = null;
 
   const emit = (event: CallEvent) => { if (!stopped) call?.on(event); };
+
+  /** On the screen as its sound begins, or when there will be none. */
+  const showUnheard = () => {
+    if (unheard === null) return;
+    const text = firstSentences(unheard);
+    unheard = null;
+    emit({ t: "transcript", role: "assistant", text, final: true });
+  };
 
   const dropRecording = () => { recording?.discard(); recording = null; };
 
   const listen = () => {
     if (stopped) return;
     ears = "listening";
+    showUnheard();
     vad.setStartMs(VAD_START_MS);
     emit({ t: "state", s: "listening" });
     sayUntold();
@@ -349,6 +362,7 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
         ears = "speaking";
         vad.reset();
         vad.setStartMs(VAD_BARGE_IN_MS);
+        showUnheard();
         emit({ t: "state", s: "speaking" });
       }
       await media.play(output, clip, signal, (level) => { loudness = level; });
@@ -385,7 +399,8 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
       failures = 0;
     } catch (err) {
       broke = true;
-      if (paused) call?.onLateAnswer?.("");
+      // Not what a pause itself cut short; and the shell has the sentence of a chat limit.
+      if ((paused || deaf) && !signal.aborted) call?.onLateAnswer?.(userChatLimitSentence(err instanceof Error ? err.message : "") ? "" : REQUEST_FAILED);
       // One that broke is a sentence to say again; the line itself holds.
       if (!signal.aborted && ++failures >= MAX_FAILURES) {
         emit({ t: "error", code: "network", detail: err instanceof Error ? err.message : undefined });
@@ -405,15 +420,16 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
   /** One answer at a time, in its first two sentences: the whole of it is in the chat. Not while the owner has begun to speak. */
   const sayUntold = () => {
     if (stopped || ears !== "listening" || recording || !untold.length) return;
-    void sayOpening(firstSentences(untold.shift()!));
+    unheard = untold.shift()!;
+    void sayOpening(firstSentences(unheard));
   };
 
-  /** The assistant's own first words, when it was the one that rang. The owner may talk over them. */
+  /** The assistant's own first words, when it was the one that rang, or an answer it still had to tell. The owner may talk over them. */
   const sayOpening = async (words: string) => {
     ears = "busy";
     const mine = new AbortController();
     exchange = mine;
-    emit({ t: "transcript", role: "assistant", text: words, final: true });
+    if (unheard === null) emit({ t: "transcript", role: "assistant", text: words, final: true });
     emit({ t: "state", s: "working" });
     try {
       await speak(speechTextFor(words), mine.signal);
@@ -511,6 +527,8 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
         paused = true;
         call?.signal.addEventListener("abort", () => owed.abort(), { once: true });
       } else owed?.abort();
+      // Not said yet: the shell keeps them until the call goes on again.
+      if (reason === "paused") for (const answer of [unheard, ...untold.splice(0)]) if (answer) call?.onLateAnswer?.(answer);
       if (exchange !== owed) exchange?.abort();
       exchange = null;
     },

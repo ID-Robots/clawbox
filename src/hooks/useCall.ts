@@ -237,7 +237,11 @@ interface LiveCall {
   /** What was said before the last pause. */
   before: EndedCall["lines"];
   /** What the assistant answered while nobody listened. */
-  results: { text: string; run?: string }[];
+  results: { text: string }[];
+  /** The runs whose answer is or was among them: engines of earlier pauses can still hear it once it is told. */
+  answered: Set<string>;
+  /** Which conversation it was in as the pause began (`conversationNow`). */
+  pausedIn: Promise<string | null | undefined> | null;
   /** The other side has heard of the pause. */
   closing: Promise<void>;
   goOn: () => void;
@@ -258,6 +262,8 @@ const saidIn = (call: LiveCall): EndedCall["lines"] => [...call.before, ...(call
 const CLOSING_WAIT_MS = 5_000;
 /** And how long a gateway that went away meanwhile, with a phone in a pocket, has to be back. */
 const GATEWAY_BACK_MS = 10_000;
+/** And how long it may take to say which conversation this is. */
+const SAME_CONVERSATION_WAIT_MS = 4_000;
 const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
 /** For this long after a request to end the call a "bye" is part of it: an assistant's turn may take that long. */
@@ -396,6 +402,7 @@ export function useCall(options: UseCallOptions): CallControls {
     if (!call?.up || call.leaving || call.pausedAt !== null) return false;
     const at = Date.now();
     call.pausedAt = at;
+    call.pausedIn = optionsRef.current.host.conversationNow?.(call.sessionKey).catch(() => null) ?? null;
     call.pausedBy = asked === "assistant" ? call.engine : null;
     setSayHello(false);
     dispatch({ type: "pause" });
@@ -446,6 +453,8 @@ export function useCall(options: UseCallOptions): CallControls {
       pausedBy: null,
       before: [],
       results: [],
+      answered: new Set(),
+      pausedIn: null,
       closing: Promise.resolve(),
       goOn: () => {
         if (!mine() || call.pausedAt === null) return;
@@ -544,6 +553,11 @@ export function useCall(options: UseCallOptions): CallControls {
       const until = Date.now() + GATEWAY_BACK_MS;
       while (hasGateway && mine() && host.socket()?.readyState !== WebSocket.OPEN && Date.now() < until) await sleep(250);
     };
+    /** After a pause: whether the conversation was reset meanwhile, also from another device. Not when nobody can tell, nor when it was only begun by then. */
+    const wasReset = async () => {
+      const [then, today] = await Promise.race([Promise.all([call.pausedIn, conversationNow()]), sleep(SAME_CONVERSATION_WAIT_MS).then(() => [])]);
+      return Boolean(then?.trim()) && typeof today === "string" && today !== then;
+    };
 
     /** At the press on Call, and again each time the call goes on after a pause. */
     const dial = async (resumed: boolean) => {
@@ -560,7 +574,9 @@ export function useCall(options: UseCallOptions): CallControls {
         clearTimeout(longest);
       });
       const ask = () => host.engineNow?.(call.sessionKey, { engine: call.engineId, signal: call.abort.signal }).catch(() => null) ?? null;
-      const asked = resumed ? lineFree().then(ask) : ask();
+      const free = resumed ? lineFree() : null;
+      const asked = free ? free.then(ask) : ask();
+      const reset = free?.then(wasReset);
       let mic: MediaStream;
       try {
         // Before anything is asked of the gateway: an owner who takes their
@@ -585,6 +601,12 @@ export function useCall(options: UseCallOptions): CallControls {
       // Nothing has left the page yet: the engine that hears it is decided here.
       const now = await asked;
       if (!mine()) return;
+      if (reset) {
+        // Hermes counts instead, and names none.
+        const cleared = await reset || (clears !== undefined && now && "clears" in now && now.clears !== undefined && now.clears !== clears);
+        if (!mine()) return;
+        if (cleared) { finish({ reason: "hangup", cleared: true }); return; }
+      }
       if (now && "refused" in now) { finish({ code: now.refused, detail: now.detail }); return; }
       clears ??= now?.clears;
       if (now?.left !== undefined) setSecondsLeft(now.left);
@@ -695,7 +717,10 @@ export function useCall(options: UseCallOptions): CallControls {
               const result = call.pausedBy === engine ? withoutPauseWord(text) : text.trim();
               if (!result && text.trim()) return false;
               // Work that goes on over a second pause is heard by the engines of both.
-              if (result && !(run && call.results.some((kept) => kept.run === run))) call.results.push({ text: result, run });
+              if (result && !(run && call.answered.has(run))) {
+                call.results.push({ text: result });
+                if (run) call.answered.add(run);
+              }
               tellResults();
               return true;
             },

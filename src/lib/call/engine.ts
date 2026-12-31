@@ -72,7 +72,8 @@ export interface CallStartOptions {
   before?: readonly { role: "user" | "assistant"; text: string }[];
   /**
    * The assistant's answer to something asked before a pause that came after it
-   * was asked for (`goodbye`): "" when there is none. True: the shell keeps it
+   * was asked for (`goodbye`): "" when there is none, `REQUEST_FAILED` when it
+   * could not be asked, what was not said yet of an earlier pause. True: the shell keeps it
    * until the call goes on. False: it is the last word itself, or nobody waits.
    * `run` is the work it comes from, where the engines of two pauses can hear the same.
    */
@@ -182,6 +183,9 @@ export const CALL_OFFER_PATH = "/plugins/openai/realtime/calls";
 
 /** For a live voice to put into the caller's language: what `tell` hands it. */
 export const toldAfterPause = (answer: string) => `The call was paused and goes on now. Meanwhile the assistant finished what the user had asked for before the pause. Tell the user in one or two short sentences what came of it: ${answer}`;
+
+/** What is told once the call goes on when a request failed during a pause. */
+export const REQUEST_FAILED = "The assistant could not take this request.";
 
 /** The box's own way to a live call through ClawBox AI (`src/lib/call/clawbox-ai-live.ts`). */
 export const CLAWBOX_AI_CALL_PATH = "/setup-api/call/clawbox-ai";

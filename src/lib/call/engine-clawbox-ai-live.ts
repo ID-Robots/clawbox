@@ -1,3 +1,4 @@
+import { userChatLimitSentence } from "@/lib/chat-error-text";
 import { isSentinel } from "@/lib/chat-sentinels";
 import { speechTextFor } from "@/lib/speech-text";
 import {
@@ -9,6 +10,7 @@ import {
   type CallErrorCode,
   type CallEvent,
   type CallStartOptions,
+  REQUEST_FAILED,
   toldAfterPause,
 } from "./engine";
 import { asksToEndCall, asksToPauseCall, speaksOfEndingCall, speaksOfPausingCall } from "./end-request";
@@ -60,7 +62,7 @@ const RAN_OUT_SECONDS = 20;
 /** For the voice to put into the caller's language, not to read out. */
 const NOT_HEARD = "The request was not understood. Ask the user to say it again.";
 const NO_ANSWER = "The assistant has not answered yet. Tell the user that its answer will be in the chat.";
-const FAILED = "The assistant could not take this request. Tell the user that it did not work and that they can try again.";
+const FAILED = `${REQUEST_FAILED} Tell the user that it did not work and that they can try again.`;
 /** The owner answered a ring: asked what it was about, the voice otherwise says at times that it never called. */
 const rangNote = (about: string) => `You rang the user a moment ago and they have just answered. You rang to tell them: ${JSON.stringify(about)}. Asked why you called, say that.`;
 /** The service's session after a pause is a new one, and remembers nothing. */
@@ -298,8 +300,9 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
       const reply = await askAssistant(options, call.sessionKey, asked, call.signal, DELEGATION_ANSWER_MAX_MS, () => paused);
       const spoken = isSentinel(reply) ? "" : speechTextFor(reply, Infinity);
       if (!kept(spoken)) say(delegationId, spoken ? fitAppend(spoken) : NO_ANSWER);
-    } catch {
-      if (!kept("")) say(delegationId, FAILED);
+    } catch (err) {
+      // The shell has the sentence of a chat limit itself.
+      if (!kept(userChatLimitSentence(err instanceof Error ? err.message : "") ? "" : REQUEST_FAILED)) say(delegationId, FAILED);
     }
   };
 

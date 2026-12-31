@@ -43,14 +43,22 @@ interface OpenCall {
   seenAt: number;
   /** Answers the request the page is waiting on, with what it is asked for or with nothing. */
   answer: ((asked: Asked | null) => void) | null;
-  asked: Asked | null;
-  onWord: Set<(word: Word) => void>;
+  /** What the page was told last: its word is about that. */
+  got: Asked | null;
+  /** Who waits for the page's word, and on what. */
+  onWord: Map<(word: Word) => void, Asked>;
 }
 
 const key: unique symbol = Symbol.for("clawbox.open-calls");
 const runtime = globalThis as typeof globalThis & { [key]?: { open: Map<string, OpenCall>; over: Map<string, number>; overAt: Map<string | null, number> } };
 // One book for every route's bundle of this module. `over`: when each call of the last minute ended; `overAt`: when each person's last one did.
 const book = runtime[key] ??= { open: new Map(), over: new Map(), overAt: new Map() };
+
+/** What the page still has to be told. An end goes before a pause, and neither is gone with the word on the other. */
+const pending = (call: OpenCall): Asked | null => {
+  const asked = [...call.onWord.values()];
+  return asked.includes("end") ? "end" : asked[0] ?? null;
+};
 
 /** Test seam. */
 export function resetOpenCalls(): void {
@@ -65,7 +73,7 @@ function openCalls(user: string | null): OpenCall[] {
   const up: OpenCall[] = [];
   for (const [id, call] of book.open) {
     // A page that was asked to end its call has nothing to ask meanwhile: it says goodbye, and its word is waited for.
-    const silentMs = call.answer || call.asked ? 0 : Date.now() - call.seenAt;
+    const silentMs = call.answer || call.onWord.size ? 0 : Date.now() - call.seenAt;
     if (silentMs > CALL_JUST_ENDED_MS) book.open.delete(id);
     else if (silentMs <= CALL_GRACE_MS && call.user === user) up.push(call);
   }
@@ -85,10 +93,14 @@ export function holdCall(callId: string, sessionKey: string, user: string | null
   if (call && call.user !== user) return Promise.resolve({ end: false });
   // Also a request that arrives after its call's last word: a page's two requests may overtake each other.
   if (signal.aborted || (!call && (up >= MAX_OPEN || Date.now() - (book.over.get(callId) ?? -Infinity) <= CALL_JUST_ENDED_MS))) return Promise.resolve({ end: false });
-  if (!call) book.open.set(callId, call = { user, sessionKey, seenAt: Date.now(), answer: null, asked: null, onWord: new Set<(word: Word) => void>() });
+  if (!call) book.open.set(callId, call = { user, sessionKey, seenAt: Date.now(), answer: null, got: null, onWord: new Map<(word: Word) => void, Asked>() });
   // The same page asking again: its earlier request is one nobody reads.
   call.answer?.(null);
-  if (call.asked) return Promise.resolve(answerWith(call.asked));
+  const asked = pending(call);
+  if (asked) {
+    call.got = asked;
+    return Promise.resolve(answerWith(asked));
+  }
   const mine = call;
   return new Promise((resolve) => {
     const answer = (asked: Asked | null) => {
@@ -96,6 +108,7 @@ export function holdCall(callId: string, sessionKey: string, user: string | null
       signal.removeEventListener("abort", gone);
       if (mine.answer === answer) mine.answer = null;
       mine.seenAt = Date.now();
+      if (asked) mine.got = asked;
       resolve(answerWith(asked));
     };
     const gone = () => answer(null);
@@ -115,7 +128,7 @@ export function callOver(callId: string, user: string | null): void {
   book.open.delete(callId);
   book.overAt.set(user, Date.now());
   call.answer?.(null);
-  for (const heard of call.onWord) heard("over");
+  for (const heard of call.onWord.keys()) heard("over");
 }
 
 /** The page's word that it does not do as asked: the owner only said goodbye, or there is nothing to pause yet. */
@@ -126,8 +139,8 @@ export const callPaused = (callId: string, user: string | null): void => callGoe
 function callGoesOn(callId: string, user: string | null, word: Word): void {
   const call = book.open.get(callId);
   if (!call || call.user !== user) return;
-  call.asked = null;
-  for (const heard of call.onWord) heard(word);
+  const about = word === "paused" ? "pause" : call.got;
+  for (const [heard, what] of call.onWord) if (what === about) heard(word);
 }
 
 export type EndCallAnswer =
@@ -140,17 +153,14 @@ export type PauseCallAnswer =
   | { paused: false; reason: "no_call" | "several_calls" | "not_confirmed" | "not_now" | "asker_unknown" };
 
 /** Ask a page for one of the two, and wait for its word on it; null when none comes in time. */
-async function askPage(call: OpenCall, what: Asked, waitMs: number): Promise<Word | null> {
-  call.asked = what;
-  const word = await new Promise<Word | null>((resolve) => {
+function askPage(call: OpenCall, what: Asked, waitMs: number): Promise<Word | null> {
+  // Once nobody waits any more the assistant has said that it did not work: a page that comes back later must not make that untrue.
+  return new Promise<Word | null>((resolve) => {
     const heard = (said: Word | null) => { clearTimeout(timer); call.onWord.delete(heard); resolve(said); };
     const timer = setTimeout(() => heard(null), waitMs);
-    call.onWord.add(heard);
+    call.onWord.set(heard, what);
     call.answer?.(what);
   });
-  // The assistant now says it did not work: a page that comes back later must not make that untrue. Unless it has asked again meanwhile, and still waits.
-  if (word === null && call.onWord.size === 0) call.asked = null;
-  return word;
 }
 
 /** Ask the page that holds that person's call to end it, and wait for its word that it has. */

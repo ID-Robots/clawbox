@@ -219,6 +219,48 @@ describe("pausing the call that is up (TASK-4112)", () => {
     expect(asked.answer).toEqual({ paused: false, reason });
   });
 
+  it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
+    ["paused", { paused: true }, { paused: true }],
+    ["not paused", { stays: true }, { paused: false, reason: "not_now" }],
+  ])("leaves an end that is asked for before the page's word on the pause (%s) to be brought to the page", async (_what, word, answer) => {
+    const page = hold(LAPTOP);
+    await pass();
+    const asked = pause();
+    await pass();
+    expect(page.answer).toEqual({ end: false, pause: true });
+    const ended = end();
+    await pass(200);
+    await says(LAPTOP, word);
+    await pass();
+    expect(asked.answer).toEqual(answer);
+    expect(ended.answer, "nothing is confirmed yet").toBeUndefined();
+    const next = hold(LAPTOP);
+    await pass();
+    expect(next.answer).toEqual({ end: true });
+    await over(LAPTOP);
+    await pass();
+    expect(ended.answer).toEqual({ ended: true, already: false });
+  });
+
+  it("asked for again does not take the place of an end the page has not got yet", async () => {
+    hold(LAPTOP);
+    await pass();
+    pause();
+    await pass();
+    const ended = end();
+    const again = pause();
+    await pass();
+    await says(LAPTOP, { paused: true });
+    const next = hold(LAPTOP);
+    await pass();
+    expect(next.answer).toEqual({ end: true });
+    // The end refused, for the owner had only said goodbye: no answer to a pause.
+    await over(LAPTOP, true);
+    await pass();
+    expect(ended.answer).toEqual({ ended: false, reason: "only_goodbye" });
+    expect(again.answer).toEqual({ paused: true });
+  });
+
   it("is for the assistant's own bearer, one call, and the call of who asks", async () => {
     const stranger = pause("Bearer run");
     const none = pause();
