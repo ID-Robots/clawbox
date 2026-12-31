@@ -997,6 +997,26 @@ describe("coding-run-preview, in Claude Code's form", () => {
       expect(out).toContain("● words after");
     }, 15_000);
 
+    it("holds the text back while the runs file is cut short and no run is named, and shows what comes after", async () => {
+      const runs = path.join(own, "data", "coding-agent-runs.json");
+      fs.mkdirSync(path.dirname(runs), { recursive: true });
+      const whole = JSON.stringify([{ id: "run-first1", sessionId: "replaced", status: "running", secretNames: [] }]);
+      fs.writeFileSync(runs, whole.slice(0, -9));
+      let mended = false;
+      const { out } = await watch([at], { CLAWBOX_ROOT: own }, CEILING_MS, {
+        until: (o) => o.includes("words after"),
+        onOutput: (o) => {
+          if (mended || !o.includes("not shown")) return;
+          mended = true;
+          fs.writeFileSync(runs, whole);
+          setTimeout(() => fs.appendFileSync(at, JSON.stringify({ type: "assistant", message: { id: "after", content: [{ type: "text", text: "words after" }] } }) + "\n"), 2500);
+        },
+      });
+      expect(out).toContain("not shown");
+      expect(out).not.toContain("deploy words");
+      expect(out).toContain("● words after");
+    }, 15_000);
+
     it.skipIf(process.getuid?.() === 0)("goes on when the folder of the older files cannot be listed", async () => {
       const older = path.join(own, "data", "coding-agent-history");
       fs.mkdirSync(older, { recursive: true });

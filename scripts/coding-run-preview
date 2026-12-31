@@ -245,6 +245,7 @@ class Secrets:
         self.pairs = []
         self.by_line = False    # whether what is masked now keeps its number of lines
         self.missing = False
+        self.unread = False     # the runs file is there and could not be read: whose text this is is not known
         self.since = 0          # text older than this (seconds) is of a run nothing is known of
         self.seen = None        # the files as they were at the last good read
         self.files = None       # and as they were at the last look
@@ -281,7 +282,7 @@ class Secrets:
         # Not read, or a value in the store that does not open: it can be any.
         # An id with no record, or a checker with no builder's: what it got is not known.
         was = self.files and self.missing
-        self.missing = self.seen != now or any(e["value"] is None for e in self.store.values()) or bool(RUN_ID and not runs) \
+        self.missing = self.unread or self.seen != now or any(e["value"] is None for e in self.store.values()) or bool(RUN_ID and not runs) \
             or (bool(runs) and isinstance(runs[0].get("acceptanceOf"), str) and all(r.get("id") != runs[0]["acceptanceOf"] for r in runs[1:])) \
             or any([self.unknown(r, kept) for r, kept in zip(runs, self.sealed)])
         # The log is written just after the store, and the record up to a second
@@ -1091,15 +1092,18 @@ def older_here():
 def find_runs():
     """The record for this transcript, its builder's for a checker, and those of
     the other runs the transcript holds, or none: by id when the app passed one,
-    by session otherwise. A missing or half-written file is none too — the
-    runner rewrites it every second while a run is busy. And the time in seconds
+    by session otherwise. A missing file is none too, and None is one that cannot
+    be read, or is half written: the runner rewrites it every second while a run
+    is busy. And the time in seconds
     before which the text is of a run whose record is gone, or 0. And whether an
     older file could not be read, which is worth another look."""
     try:
         with open(RUNS, encoding="utf-8") as fh:
             runs = [r for r in json.load(fh) if isinstance(r, dict)]
-    except Exception:
+    except FileNotFoundError:
         return [], 0, True
+    except Exception:
+        return None, 0, True  # there may be a record
     older, bad = older_here()
     runs += [r for r in older if all(r["id"] != n.get("id") for n in runs)]
     found = [r for r in runs if (r.get("id") == RUN_ID if RUN_ID else r.get("sessionId") == SESSION)][:1]
@@ -1156,6 +1160,7 @@ class Status:
                 found, since, again = find_runs()
                 if found:
                     self.runs, SECRETS.since = found, since
+                SECRETS.unread = found is None and not self.runs
                 self.stamp = stamp if found and not again else None
             self.record = self.runs[0] if self.runs else None
         return SECRETS.update(self.runs)
