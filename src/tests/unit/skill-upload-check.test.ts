@@ -56,6 +56,14 @@ describe("a password that stands under no name", () => {
     "curl https://x.io \\\n  -A mysql \\\n  -u admin:Robots2026",
     'curl https://x.io \\\n  -d "{\\"db\\": \\"mysql\\"}" \\\n  -u admin:Robots2026',
     "cd /srv && \\\necho Robots2026 | \\\n  sudo -S ls",
+    "curl https://x.io \\\n  -H 'Accept: a;b' \\\n  -d 'x && y' \\\n  -u admin:Robots2026",
+    "curl https://x.io \\\n  -d a\\;b \\\n  -X POST 2>&1 \\\n  -u admin:Robots2026",
+    "curl https://x.io -d '{ \\\n  a; b }' \\\n  -u admin:Robots2026",
+    "curl https://x.io \\\n  -d $(cat a; cat b) \\\n  -T `ls | head -1` \\\n  -u admin:Robots2026",
+    "echo ok; \\\n  curl https://x.io \\\n  -X POST \\\n  -u admin:Robots2026",
+    "tool login --password \\\n  Robots2026!",
+    "tool login --password \\\n  'Robots2026!' \\\n  --host db",
+    "export DB_PASSWORD=\\\nRobots2026!",
   ])("on a command line stops the upload: %j", (text) => {
     expect(kinds(text)).toEqual(new Set(["secret"]));
   });
@@ -259,6 +267,14 @@ it("takes a flag for curl's own only up to the end of its command", () => {
   expect(kinds("curl -H 'Accept: a;b' -u report:Run2026x https://example.com")).toEqual(new Set(["secret"]));
   expect(kinds("curl https://example.com/?a=1\\&b=2 -u report:Run2026x")).toEqual(new Set(["secret"]));
   expect(kinds("curl https://example.com/?a=1\\&b=2; echo -u report:Run2026x")).toEqual(new Set());
+  for (const sign of ["&&", ";", "|", "||", "&"]) {
+    expect(kinds(`curl https://example.com \\\n  ${sign} echo status \\\n  -u report:Run2026x`)).toEqual(new Set());
+    expect(kinds(`curl https://example.com ${sign} \\\n  echo status \\\n  -n \\\n  -u report:Run2026x`)).toEqual(new Set());
+  }
+});
+
+it("takes no flag and no variable for a password on the next line", () => {
+  for (const text of ["tool login --password \\\n  --host db", "tool login --password \\\n  $DB_PASSWORD", "export DB_PASSWORD=\\\n  \\\n", "tool --password-stdin \\\n  registry.io"]) expect([text, [...kinds(text)]]).toEqual([text, []]);
 });
 
 it("finds a secret of this box with a letter that has another plain form", () => {
@@ -345,6 +361,7 @@ it("reads a long table cell that looks like a call, and a long run of spaces, in
   for (const mark of [".", ";", ">"]) checkSkillText(`| password | ${mark.repeat(60_000)}x`, known);
   checkSkillText("I-".repeat(30_000), known);
   for (const name of ["color", "DB_PASSWORD"]) checkSkillText(`[${`{"value":"Robots2026","name":"${name}"},`.repeat(10_000)}{"key":"x"}]`, known);
+  checkSkillText("curl x \\\n  --password \\\n  && a \\\n".repeat(1_000), known);
   checkSkillText(`${"x ".repeat(100_000)}${"value=a name=password ".repeat(10_000)}`, known);
   expect(performance.now() - start).toBeLessThan(2_000);
 });

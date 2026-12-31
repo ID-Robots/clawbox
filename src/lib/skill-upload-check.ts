@@ -428,6 +428,22 @@ function tellsAnAddress(ip: string): boolean {
 
 /** A run that could be an IBAN or a card number. */
 const ACCOUNT_LIKE_RE = /[A-Z]{2}\d{2}[A-Z0-9 \u00a0]{11,50}|(?<!\d)\d[\d -]{11,40}\d/g;
+/** Where the last command of a line starts, as the shell splits it: after `;`, `|` or `&`, not in quotes or brackets, escaped, in `2>&1` or in an address. Quotes and brackets stay open over lines. */
+function commandStarts(line: string, open: { quote: string; depth: number }): number {
+  let at = 0;
+  for (let n = 0; n < line.length; n++) {
+    const c = line[n];
+    if (c === "\\" && open.quote !== "'") n++;
+    else if (open.quote) { if (c === open.quote) open.quote = ""; }
+    else if (c === '"' || c === "'" || c === "`") open.quote = c;
+    else if (c === "(") open.depth++;
+    else if (c === ")") open.depth = Math.max(0, open.depth - 1);
+    else if (open.depth) continue;
+    else if (c === ";" || c === "|" || (c === "&" && line[n - 1] !== ">" && !/[\w>]/.test(line[n + 1] ?? ""))) at = n + 1;
+  }
+  return at;
+}
+
 /** Marks that are not seen on a screen and would split what a rule looks for. */
 const INVISIBLE_RE = /[\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
 
@@ -462,9 +478,13 @@ export function checkSkillText(text: string, here: KnownHere): SkillFinding[] {
   const lines = same(text).split(/\r\n|\r|\n/);
   let first = "";
   let start = "";
+  // The same two for the command that is still open: `first` and `start` go on over a pipe.
+  let ownFirst = "";
+  let ownStart = "";
+  const open = { quote: "", depth: 0 };
   // The last line on which each program is still open: another one's name in an argument (`-H 'User-Agent: redis-cli' \`) ends no command.
   const opened = new Map<RegExp, string>();
-  const startOf = (program?: RegExp) => (program && opened.get(program)) ?? start;
+  const startOf = (program?: RegExp) => (program ? opened.get(program) ?? ownStart : start);
   const headOf = (one: string) => `${one.slice(0, 200).replace(/\\$/, "")} `;
   let columns: { sep: string; kinds: ("password" | "key" | null)[] } | null = null;
   let tableOfKeys: string | null = null;
@@ -473,12 +493,21 @@ export function checkSkillText(text: string, here: KnownHere): SkillFinding[] {
     const goesOn = i > 0 && lines[i - 1].endsWith("\\");
     if (!goesOn) {
       first = headOf(full);
+      ownFirst = "";
+      open.quote = "";
+      open.depth = 0;
       opened.clear();
     } else {
       // `cd /srv && \`, `curl https://… \`, `-u name:password`: the command starts where its program stands.
       const last = headOf(lines[i - 1]);
       start = lines[i - 2]?.endsWith("\\") ? first + last : first;
-      for (const { program } of COMMANDS) if (program?.test(last)) opened.set(program, last);
+      // An argument of `echo` is none of the `curl` that ended before it.
+      const at = commandStarts(lines[i - 1], open);
+      if (at) opened.clear();
+      const own = headOf(lines[i - 1].slice(at));
+      if (at || !ownFirst) ownFirst = ownStart = own;
+      else ownStart = ownFirst + own;
+      for (const { program } of COMMANDS) if (program?.test(own)) opened.set(program, own);
     }
     // A table, and a CSV file, says once, on top, what stands in its columns; a row can say it itself.
     const flat = full.replace(/[*`]/g, "");
@@ -558,6 +587,11 @@ export function checkSkillText(text: string, here: KnownHere): SkillFinding[] {
         if (verdict) add(verdict, line - before.slice(m.index).split("\n").length + 1, null);
       }
     }
+    // `--password \`, `DB_PASSWORD=\`: the value on the next line is still in the same command.
+    const cut = named && /(--(?![\w-]*stdin)[\w-]{1,60}|[\w.-]{1,60}[=:])[ \t]*\\$/.exec(flat.slice(-200));
+    const word = cut && /^\s*("[^"]{1,200}"|'[^']{1,200}'|(?!-)[^\s"']{1,200})/.exec(lines[i + 1] ?? "")?.[1].replace(/\\$/, "");
+    const passed = word && secretIn(`${cut[1].replace(/([^=:])$/, "$1=")}${word}`, known);
+    if (passed) add(passed, line + 1, null);
     // `password:` here and its value on the next line.
     if (!named || /^\s*pass\s*$/.test(full)) return; // Python's
     const alone = flat.replace(/#/g, "").replace(/(?<![\s:=：|>+-])[\s:=：|>+-]+$/, "").trim();
