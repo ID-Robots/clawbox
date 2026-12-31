@@ -114,6 +114,14 @@ function call(id: CallEngineId, overrides: Partial<UseCallOptions> = {}) {
       }
       await pass(0);
     },
+    /** Or stops in the middle of one. */
+    hesitate: async (begun: string, gap: number, last: string, handedOver: boolean) => {
+      const hear = (delta: string, start_ms: number) => act(() => peers.at(-1)!.event({ type: "session.input_transcript.delta", delta, start_ms, end_ms: clock = start_ms + 300 }));
+      hear(begun, clock + 5_000);
+      if (handedOver) act(() => peers.at(-1)!.event({ type: "session.delegation.created", delegation: { id: "begun", target: "client" } }));
+      await pass(gap);
+      hear(last, clock + gap);
+    },
     /** What was just said is work for the assistant. */
     handOver: async () => {
       runs++;
@@ -121,6 +129,8 @@ function call(id: CallEngineId, overrides: Partial<UseCallOptions> = {}) {
       if (id === "clawbox-ai-live") act(() => peers.at(-1)!.event({ type: "session.delegation.created", delegation: { id: `d${runs}`, target: "client" } }));
       await pass(1_000);
     },
+    /** And it says something on the way. */
+    stillWorks: () => { if (id === "openclaw-live") run({ text: "Looking" }, "assistant"); },
     /** And its answer. */
     answer: async (text: string) => {
       if (id === "openclaw-live") run({ phase: "end", terminalReply: { text } });
@@ -205,6 +215,35 @@ describe.each(ENGINES)("a pause of a %s call", (id) => {
     await lastWord();
     expect(rig.phase()).not.toBe("paused");
     expect(sending()).toHaveLength(1);
+  });
+
+  // A speaker hesitates: the page hears one sentence in two pieces, and the voice may hand over the first by itself.
+  it.runIf(id === "clawbox-ai-live").each([
+    ["The video is on", " pause.", 1_100, false], ["He said:", " pause.", 1_100, false], ["How do you spell the word", " pause?", 1_100, false],
+    ["The video is on", " pause.", 1_100, true], ["Видеото е на", " пауза.", 2_000, true], ["Das Video ist auf", " Pause.", 2_900, false],
+  ])("is not reached by the last word of one either: %s … %s", async (begun, last, gap, handedOver) => {
+    const rig = await placed();
+    await rig.hesitate(begun, gap, last, handedOver);
+    await pass(1_100);
+    await lastWord();
+    expect(rig.phase()).not.toBe("paused");
+    expect(sending()).toHaveLength(1);
+  });
+
+  it.runIf(id === "clawbox-ai-live")("is reached by a sentence behind one that has gone out", async () => {
+    const rig = await placed();
+    await rig.hesitate("What time is it?", 700, " Pause.", true);
+    await rig.handOver();
+    expect(rig.phase()).toBe("paused");
+    expect(rig.turns.map((turn) => turn.text)).toEqual(["What time is it?"]);
+  });
+
+  it.runIf(id === "clawbox-ai-live")("lets the question right before it go out", async () => {
+    const rig = await placed();
+    await rig.hesitate("Look up the opening hours.", 1_200, " Pause.", false);
+    await rig.handOver();
+    expect(rig.phase()).toBe("paused");
+    expect(rig.turns.map((turn) => turn.text)).toEqual(["Look up the opening hours."]);
   });
 
   it("hears nothing and says nothing; what the assistant did meanwhile is told once the call goes on", async () => {
@@ -341,6 +380,7 @@ describe.each(ENGINES)("a pause of a %s call", (id) => {
     ["21 s later", 21_000, "They open at ten."],
     ["behind the confirmation", 5_000, "Okay. The call is paused. Press Continue when you're ready. They open at ten."],
     ["about another pause", 5_000, "They open at ten, the lunch break is paused."],
+    ["behind two courtesies", 5_000, "Of course! Got it. The call is paused. They open at ten."],
   ])("by the assistant's tool, while it works: the result that comes %s is told once the call goes on", async (_when, after, answer) => {
     const rig = await placed();
     await rig.say("Look up the opening hours, and let us stop here meanwhile.");
@@ -356,6 +396,36 @@ describe.each(ENGINES)("a pause of a %s call", (id) => {
     expect(told).toContain("They open at ten");
     expect(told).not.toContain("press Continue");
     expect(told).not.toContain("call is paused.");
+  });
+
+  // The phone was in a pocket: the chat has another line to its gateway by the time the answer comes.
+  it.each([["the button"], ["the assistant's tool"]])("by %s: a result that comes on the chat's next line is told too, once", async (way) => {
+    const rig = await placed();
+    await rig.say("Wann ist die Pause der Konferenz?");
+    await rig.handOver();
+    if (way === "the button") rig.pause(); else rig.pauseByTool();
+    await lastWord();
+    rig.providerCloses();
+    await pass(1_000);
+    // About a break, and not about this call.
+    await rig.answer("Die Pause ist jetzt.");
+    expect(rig.told().join("")).not.toContain("Pause ist jetzt");
+    await rig.goOn();
+    expect(rig.told().join("").split("Die Pause ist jetzt.")).toHaveLength(2);
+  });
+
+  it("twice while the same work goes on: its result is told once", async () => {
+    const rig = await placed();
+    await rig.say("Look up the opening hours.");
+    await rig.handOver();
+    for (let i = 0; i < 2; i++) {
+      rig.pause();
+      await lastWord();
+      if (i) await rig.answer("They open at ten.");
+      await rig.goOn();
+      if (!i) rig.stillWorks();
+    }
+    expect(rig.told().join("").split("They open at ten.")).toHaveLength(2);
   });
 
   it.each<[string, (rig: ReturnType<typeof call>) => unknown]>([

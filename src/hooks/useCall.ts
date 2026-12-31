@@ -166,8 +166,15 @@ export interface CallControls {
   output(): HTMLAudioElement | null;
 }
 
-/** A call's events and requests over the chat's socket, seen before the chat filters them by conversation. */
-export function gatewayFromSocket(socket: WebSocket, request: CallHost["request"]): CallGateway {
+/** How often the chat is asked for its new socket once the one in use has closed. */
+const NEXT_SOCKET_MS = 250;
+
+/**
+ * A call's events and requests over the chat's socket, seen before the chat
+ * filters them by conversation. Whoever still listens when it closes, as a
+ * paused call does with the phone in a pocket, goes over to the chat's `next`.
+ */
+export function gatewayFromSocket(socket: WebSocket, request: CallHost["request"], next: CallHost["socket"] = () => null): CallGateway {
   return {
     request,
     onEvent(listener) {
@@ -178,8 +185,17 @@ export function gatewayFromSocket(socket: WebSocket, request: CallHost["request"
         if (!frame.payload || typeof frame.payload !== "object") return;
         listener(frame.event, frame.payload as Record<string, unknown>);
       };
-      socket.addEventListener("message", onMessage);
-      return () => socket.removeEventListener("message", onMessage);
+      const over = new AbortController();
+      let looking: ReturnType<typeof setInterval> | undefined;
+      const hear = (line: WebSocket) => {
+        clearInterval(looking);
+        line.addEventListener("message", onMessage, { signal: over.signal });
+        line.addEventListener("close", () => {
+          looking = setInterval(() => { const now = next(); if (now && now !== line) hear(now); }, NEXT_SOCKET_MS);
+        }, { signal: over.signal, once: true });
+      };
+      hear(socket);
+      return () => { over.abort(); clearInterval(looking); };
     },
   };
 }
@@ -221,7 +237,7 @@ interface LiveCall {
   /** What was said before the last pause. */
   before: EndedCall["lines"];
   /** What the assistant answered while nobody listened. */
-  results: string[];
+  results: { text: string; from: CallEngine | null }[];
   /** The other side has heard of the pause. */
   closing: Promise<void>;
   goOn: () => void;
@@ -512,7 +528,7 @@ export function useCall(options: UseCallOptions): CallControls {
       return true;
     }, () => mine() && (call.pausedAt !== null || putOnPause("assistant")));
     if (letGo) call.cleanups.push(letGo);
-    const tellResults = () => { if (call.up && call.pausedAt === null) for (const result of call.results.splice(0)) call.engine?.tell?.(result); };
+    const tellResults = () => { if (call.up && call.pausedAt === null) for (const { text } of call.results.splice(0)) call.engine?.tell?.(text); };
     /** What it rang about goes along with the first turn that is sent. */
     let untold = rangAbout;
     /** As the box said it first: a conversation cleared during a pause is not the call's any more. */
@@ -622,7 +638,7 @@ export function useCall(options: UseCallOptions): CallControls {
             const left = Math.max(CALL_LIVE_GIVE_UP_MS - (Date.now() - dialledAt), CALL_LIVE_LEAST_MS);
             giveUp = setTimeout(() => failed({ code: "network", detail: "timeout" }), left);
           }
-          const gateway = socket ? gatewayFromSocket(socket, (method, params) => host.request(method, params)) : null;
+          const gateway = socket ? gatewayFromSocket(socket, (method, params) => host.request(method, params), () => host.socket()) : null;
           const cleared = clearedRef.current.get(call.sessionKey);
           engine = (createEngine ?? defaultEngine)(call.engineId, {
             gateway,
@@ -653,7 +669,7 @@ export function useCall(options: UseCallOptions): CallControls {
                   if (err instanceof HarnessError && err.code === "cleared") stopIf({ reason: "hangup", cleared: true });
                   const limit = userChatLimitSentence(err instanceof Error ? err.message : "");
                   // A pause ends by its own limit alone: told when the call goes on, as any other answer.
-                  if (limit && call.pausedAt !== null) call.results.push(limit);
+                  if (limit && call.pausedAt !== null) call.results.push({ text: limit, from: engine });
                   else if (limit) stopIf({ code: "chat_limit", detail: limit });
                   throw err;
                 });
@@ -676,8 +692,9 @@ export function useCall(options: UseCallOptions): CallControls {
               if (!mine() || call.leaving) return false;
               // By what it says and never by when it comes: whatever else is in it is a result.
               const result = call.pausedBy === engine ? withoutPauseWord(text) : text.trim();
-              if (result) call.results.push(result);
-              else if (text.trim()) return false;
+              if (!result && text.trim()) return false;
+              // Work that goes on over a second pause is heard by the engines of both.
+              if (result && !call.results.some((kept) => kept.text === result && kept.from !== engine)) call.results.push({ text: result, from: engine });
               tellResults();
               return true;
             },

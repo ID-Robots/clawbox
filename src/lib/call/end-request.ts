@@ -138,29 +138,44 @@ const PAUSE_TALK = new Set((
   + "okej visst klart samtalet är pausat paus jag har pausat tryck på fortsätt för att fortsätta när redo väntar här vill"
 ).split(" "));
 const PAUSE_TALK_CJK = /ok|continue|はい|わかりました|承知しました|かしこまりました|了解(?:です|しました)?|通話|電話|会話|現在|今|一時停止|一時中断|ポーズ|保留|中|しました|しています|して|した|です|ます|再開|続ける|続行|する|とき|時|準備が|でき|たら|ボタン|押して|ください|下さい|お待ち|ここで|まで|には|に|は|を|が|の|で|好的?|已经|已經|已|通话|通話|电话|電話|对话|對話|现在|現在|暂停|暫停|了|请|請|按下?|点击?|點擊?|继续|繼續|准备好|準備好|后|後|时|時|随时|隨時|即可|就|可以|我|在|这里|這裡|等|你|您|把/g;
-/** At least one of these in it, or it is no word about the pause. */
-const PAUSED_RE = /(?<!\p{L})(?:paus|pauz|пауз|gepauz|on hold|en (?:espera|attente)|in (?:attesa|de wacht))|一時停止|一時中断|ポーズ|保留|暂停|暫停/u;
+/** That something IS paused, never the bare noun: "die Pause ist jetzt" is a break, and an answer. */
+const PAUSED = "paused|on pause|на пауза|паузира(?:н|на|но|х)|pausiert|auf pause|en pausa|pausad[ao]|en pause|in pausa|gepauzeerd|op pauze|pausat|på paus";
+const PAUSED_CJK = "(?:一時停止|一時中断|ポーズ)(?:中|し)(?:ました|ています|た)?(?:です)?|已(?:经|經)?(?:暂停|暫停)了?|(?:暂停|暫停)[了中]";
+const PAUSED_RE = new RegExp(`(?<!\\p{L})(?:${PAUSED}|on hold|en (?:espera|attente)|in (?:attesa|de wacht))(?!\\p{L})|${PAUSED_CJK}|保留(?:中|にしました)`, "gu");
+const PAUSED_ALONE_RE = new RegExp(`^(?:(?:it is |it's )?(?:${PAUSED})|${PAUSED_CJK})$`, "u");
+const PRESS_RE = /(?<!\p{L})(?:press|tap|click|натисн|drück|tipp|puls|presion|appu|prem|druk|tik|tryck)|押|按|点击|點擊/u;
 const CONTINUE_RE = /(?<!\p{L})(?:continu|resume|продълж|weiter|fortsetz|reanud|repren|riprend|doorgaan|verder|hervat|fortsätt)|continue|再開|続|继续|繼續/u;
 
 /** Before or after such a sentence, and nothing by itself. "Done" and "yes" can be a result. */
 const FILLER_RE = /^(?:ok|okay|alright|all right|sure|of course|got it|добре|разбира се|in ordnung|alles klar|gut|vale|claro|de acuerdo|d'accord|bien entendu|va bene|certo|oké|goed|okej|visst|はい|わかりました|承知しました|かしこまりました|了解(?:です|しました)?|好的?)$/u;
+/** Said in front of it in the same sentence: "Done, the call is paused". */
+const DONE_RE = /^(?:done|готово|erledigt|listo|hecho|c'est fait|fatto|klaar|klart)$/u;
 
 /**
  * An assistant's answer without the sentences that only say that the call is
- * paused, and how it goes on: read out afterwards they are no news. Every word
- * of such a sentence has to be about that, or the sentence stays. "" when there
- * was nothing else.
+ * paused, and how it goes on: read out afterwards they are no news, and the
+ * simple call reads out two sentences. Only a "paused" the answer begins with
+ * is one, or one said of the call. In doubt a sentence stays: to hear of the
+ * pause again is harmless, a lost result is not. "" when there was nothing else.
  */
 export function withoutPauseWord(answer: string): string {
   const sentences = answer.match(/[^.!?…。！？\n]+[.!?…。！？\n]*\s*|[.!?…。！？\n]+\s*/gu) ?? [];
-  const plain = sentences.map((sentence) => bare(sentence.normalize("NFC").toLowerCase().replace(/[’‘ʼ]/g, "'").replace(/[\p{Extended_Pictographic}\uFE0F]/gu, "")));
-  const about = plain.map((words) => {
+  const says = sentences.map((sentence) => {
+    const plain = sentence.normalize("NFC").toLowerCase().replace(/[’‘ʼ]/g, "'").replace(/[\p{Extended_Pictographic}\uFE0F]/gu, "");
+    const words = bare(plain);
+    if (!words || FILLER_RE.test(words)) return "filler";
+    const rest = words.replace(PAUSED_RE, " ");
     const only = CJK_RE.test(words) ? !words.replace(PAUSE_TALK_CJK, "") : words.split(" ").every((word) => PAUSE_TALK.has(word));
-    return !words || !only ? null : PAUSED_RE.test(words) ? "pause" : CONTINUE_RE.test(words) ? "continue" : null;
+    if (!only || PAUSE_RE.test(rest)) return null;
+    const goesOn = PRESS_RE.test(words) && CONTINUE_RE.test(words);
+    if (rest === words) return goesOn ? "goes on" : null;
+    const parts = plain.split(/[,;:、，；：—–]+/u).map(bare).filter((part) => part && !FILLER_RE.test(part) && !DONE_RE.test(part));
+    if (parts.every((part) => PAUSED_ALONE_RE.test(part))) return "alone";
+    if (!goesOn && !parts.every((part) => CALL_RE.test(part) && part.replace(PAUSED_RE, " ") !== part)) return null;
+    return CALL_RE.test(words) ? "paused" : "alone";
   });
-  if (!about.includes("pause")) return answer.trim();
-  const rest = sentences.filter((_, i) => !about[i]);
-  return plain.every((words, i) => about[i] || !words || FILLER_RE.test(words)) ? "" : rest.join("").trim();
+  const about = says.map((what, i) => (what === "alone" ? (says.slice(0, i).every(Boolean) ? "paused" : null) : what));
+  return about.includes("paused") ? sentences.filter((_, i) => !about[i]).join("").trim() : answer.trim();
 }
 
 /** The words for a pause, in any of the languages: a "wait a minute" is mostly said to the voice, not about the call. */

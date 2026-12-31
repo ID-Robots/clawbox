@@ -33,7 +33,7 @@ export const DELEGATION_ANSWER_MAX_MS = 5 * 60_000;
 const WORDS_QUIET_MS = 500;
 const WORDS_MIN_MS = 300;
 const WORDS_MAX_MS = 3_000;
-/** Words from before this are not what a delegation is about: its own are still to come. */
+/** Words from before this are not what a delegation is about: its own are still to come. A silence as long ends a sentence without a full stop too. */
 const WORDS_RECENT_MS = 3_000;
 /** Silence this long, by the provider's own clock, ends a stretch of speech, unless it falls inside a sentence nobody else spoke into. */
 const NEW_STRETCH_MS = 1_000;
@@ -81,13 +81,17 @@ interface Run {
   sent: number;
   /** What the voice had said, and no request had carried yet, when the words after `sent` began. */
   answers: string;
-  /** Where in `text` its last utterance begins, and how long this side had been silent before that. */
+  /** Where in `text` its last utterance begins, and how long this side had been silent before that. A hesitation begins none. */
   from: number;
   silence: number;
 }
 
 /** What of a stretch has not gone out yet. */
 const tidy = (run?: Run): string => run?.text.slice(run.sent).replace(/\s+/g, " ").trim() ?? "";
+/** Whether its beginning has gone out in the middle of a sentence: the rest is no wish by itself. */
+const isCut = (run?: Run): boolean => Boolean(run && run.sent > run.from && !SENTENCE_END.test(run.text.slice(0, run.sent)));
+/** Its last utterance, whole unless a sentence of it has gone out. */
+const utterance = (run?: Run): string => run?.text.slice(isCut(run) ? run.from : Math.max(run.sent, run.from)).replace(/\s+/g, " ").trim() ?? "";
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
@@ -208,7 +212,7 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     const silence = startMs - (last?.endMs ?? -Infinity);
     if (last && (silence < NEW_STRETCH_MS || (last === runs.at(-1) && !SENTENCE_END.test(last.text)))) {
       if (last.sent === last.text.length) last.answers = answers;
-      if (silence >= NEW_STRETCH_MS) { last.from = last.text.length; last.silence = silence; }
+      if (silence >= WORDS_RECENT_MS) { last.from = last.text.length; last.silence = silence; }
       last.text += text;
       last.endMs = endMs;
     } else runs.push({ role, text, at: Date.now(), endMs, sent: 0, answers, from: 0, silence });
@@ -236,11 +240,12 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     const said = runs.filter((run) => run.role === "user" && tidy(run));
     let owner = said.map(tidy).join(" ");
     const last = said.at(-1);
-    const latest = last ? last.text.slice(Math.max(last.sent, last.from)).replace(/\s+/g, " ").trim() : "";
+    const latest = utterance(last);
+    const cut = isCut(said[0]);
     const before = owner.length > NEEDS_CONTEXT_CHARS ? "" : said.at(-1)?.answers;
     // What the voice said stays for the next short answer when this request does not carry it.
     for (const run of runs) if (run.role === "user" || before) run.sent = run.text.length;
-    if (asksToEndCall(owner) || asksToPauseCall(owner)) { ownerFinished(owner); return null; }
+    if (!cut && (asksToEndCall(owner) || asksToPauseCall(owner))) { ownerFinished(owner); return null; }
     if (last && (asksToEndCall(latest) || asksToPauseCall(latest))) {
       ownerFinished(latest);
       owner = last.silence < WORDS_RECENT_MS ? owner.slice(0, -latest.length).trim() : "";
@@ -309,7 +314,7 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
   const takeWish = () => {
     const last = runs.findLast((run) => run.role === "user");
     const unsent = last?.text.slice(last.sent) ?? "";
-    if (!speaksOfEndingCall(unsent) && !speaksOfPausingCall(unsent)) return;
+    if (![speaksOfEndingCall, speaksOfPausingCall].some((wish) => wish(unsent) && wish(utterance(last)))) return;
     wishTaken = true;
     queue(null, takeRequest);
   };
