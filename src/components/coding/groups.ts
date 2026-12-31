@@ -121,15 +121,17 @@ export const countOf = (groups: Groups, teams: readonly TeamView[] = []) => ({
   done: groups.done.teams.length + groups.done.runs.filter((run) => !isBoxOwn(run) && !run.team && !teamOfRun(run, teams)).length,
 });
 
-/** A line of the first tab's Review: it waits for the owner, or it is being checked. No `item`: the question is about something older than the lists. */
-export interface Reviewed { item: Item | null; waits: boolean; asks: DecisionEntry[] }
+/** A line of the first tab that waits for the owner. No `item`: the question is about something older than the lists. */
+export interface Waiting { item: Item | null; asks: DecisionEntry[] }
 /** The first tab: all projects at once, each run and each team in ONE of the four. */
 export interface Now {
-  running: Groups["working"];
+  /** An open question, one that is stuck, and what only the owner sets going. */
+  waiting: Waiting[];
+  /** At work, and what the box checks by itself. */
+  running: Groups["working"] & { checked: Item[] };
   /** What the box starts, or goes on with, by itself. */
   queued: Groups["working"];
-  review: Reviewed[];
-  /** Over, however it ended, with the starts the box refused. */
+  /** Over, however it ended, merged or not, with the starts the box refused. */
   done: Groups["working"];
 }
 
@@ -154,13 +156,13 @@ function lineOfDecision(d: DecisionEntry, work: Pick<Work, "runs" | "teams">): I
 /** The questions that the page of a run or a team shows: its own, and every one its line stands for. */
 export const asksOf = (id: string, work: Pick<Work, "runs" | "teams" | "decisions">) => work.decisions.filter((d) => d.runId === id || d.teamId === id || lineOfDecision(d, work)?.id === id);
 
-export function groupNow(work: Work, now: number): Now {
+export function groupNow(work: Work): Now {
   const { runs, teams } = work;
-  const out: Now = { running: { runs: [], teams: [], starts: [] }, queued: { runs: [], teams: [], starts: [] }, review: [], done: { runs: [], teams: [], starts: [] } };
+  const out: Now = { waiting: [], running: { runs: [], teams: [], starts: [], checked: [] }, queued: { runs: [], teams: [], starts: [] }, done: { runs: [], teams: [], starts: [] } };
   const asks = new Map<string, DecisionEntry[]>();
   for (const d of work.decisions.filter((x) => x.status === "open")) {
     const line = lineOfDecision(d, work);
-    if (line) asks.set(line.id, [...(asks.get(line.id) ?? []), d]); else out.review.push({ item: null, waits: true, asks: [d] });
+    if (line) asks.set(line.id, [...(asks.get(line.id) ?? []), d]); else out.waiting.push({ item: null, asks: [d] });
   }
   // A checker at work, or one that waits for the owner, is told on the line of what it checks (the box lists the two together), and has none of its own. So is a team's member that waits.
   const checked = new Set<string>(), stuck = new Set<string>();
@@ -168,33 +170,31 @@ export function groupNow(work: Work, now: number): Now {
     const about = (isBoxOwn(run) || run.team) && !isSettled(run.status) && lineOf(run, work);
     if (about) (isHeldBack(run) ? stuck : checked).add(about.id);
   }
-  const look = (item: Item, waits: boolean) => out.review.push({ item, waits, asks: asks.get(item.id) ?? [] });
+  const wait = (item: Item) => out.waiting.push({ item, asks: asks.get(item.id) ?? [] });
   for (const run of runs) {
     const item: Item = { kind: "run", id: run.id, run };
     if (lineOf(run, work)?.id !== run.id) continue;
     // Its team is off the list: a line of its own only while it works or asks.
     if (run.team && isSettled(run.status) && !asks.has(run.id)) continue;
-    if (asks.has(run.id) || isHeldBack(run)) look(item, true);
+    if (asks.has(run.id) || isHeldBack(run)) wait(item);
     else if (run.status === "queued" || resumesItself(run)) out.queued.runs.push(run);
     else if (isLive(run.status)) out.running.runs.push(run);
-    else if (stuck.has(run.id)) look(item, true);
-    else if (isFinishing(run.status) || checked.has(run.id) || (run.status === "completed" && (run.chainOpen || isReviewPending(run.review) || isPrPending(run.pr) || run.acceptance?.state === "checking" || run.acceptance?.state === "fixing"))) look(item, false);
-    // Finished, and its work is not in the project: merging it is the owner's.
-    else if (runReady(run, now) && (run.pr?.number || run.worktree?.result?.kind === "unmerged")) look(item, true);
+    else if (stuck.has(run.id)) wait(item);
+    else if (isFinishing(run.status) || checked.has(run.id) || (run.status === "completed" && (run.chainOpen || isReviewPending(run.review) || isPrPending(run.pr) || run.acceptance?.state === "checking" || run.acceptance?.state === "fixing"))) out.running.checked.push(item);
     else out.done.runs.push(run);
   }
   for (const team of teams) {
     const item: Item = { kind: "team", id: team.id, team };
-    if (asks.has(team.id) || (stuck.has(team.id) && isTeamActive(team.status))) look(item, true);
+    if (asks.has(team.id) || (stuck.has(team.id) && isTeamActive(team.status))) wait(item);
     else if (team.status === "queued") out.queued.teams.push(team);
-    else if (team.status === "reviewing") look(item, false);
+    else if (team.status === "reviewing") out.running.checked.push(item);
     else if (isTeamActive(team.status)) out.running.teams.push(team);
-    else if (team.pr && team.pr.phase !== "failed" && teamReady(team, now)) look(item, true);
     else out.done.teams.push(team);
   }
   for (const start of work.starts) if (!runs.some((run) => run.id === start.id)) (start.failedAt === null ? out.running : out.done).starts.push(start);
-  const at = ({ item, asks: of }: Reviewed) => Math.max(item ? over(item) : 0, ...of.map((d) => d.createdAt));
-  out.review.sort((a, b) => Number(b.waits) - Number(a.waits) || at(b) - at(a));
+  const at = ({ item, asks: of }: Waiting) => Math.max(item ? over(item) : 0, ...of.map((d) => d.createdAt));
+  out.waiting.sort((a, b) => at(b) - at(a));
+  out.running.checked.sort((a, b) => over(b) - over(a));
   return out;
 }
 
