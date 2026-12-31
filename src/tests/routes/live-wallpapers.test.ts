@@ -91,6 +91,7 @@ describe("making one", () => {
     answers("```js\nexport function draw(ctx, w, h, t) {}\n```\nEnjoy!");
     const { id } = await (await make("  slow waves  ")).json();
     expect(mocks.complete.mock.calls[0][0].user).toContain("slow waves");
+    expect(mocks.complete.mock.calls[0][0].thinking).toBe(false);
     const page = await get(`?id=${id}`);
     expect(page.status).toBe(200);
     const html = await page.text();

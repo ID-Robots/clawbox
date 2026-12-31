@@ -90,6 +90,8 @@ export interface FlashRequest {
   system: string;
   user: string;
   maxTokens: number;
+  /** false: ClawBox AI answers straight away. What it thinks counts against `maxTokens`, and can use all of it. */
+  thinking?: false;
   signal?: AbortSignal;
 }
 
@@ -260,6 +262,7 @@ export function createClawboxAiFlashClient(options: ClawboxAiFlashOptions = {}):
             model,
             temperature: 0,
             max_tokens: request.maxTokens,
+            ...(request.thinking === false ? { thinking: { type: "disabled" } } : {}),
             messages: [
               { role: "system", content: request.system },
               { role: "user", content: request.user },

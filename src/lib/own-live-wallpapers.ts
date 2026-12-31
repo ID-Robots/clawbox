@@ -123,6 +123,8 @@ export async function makeOwnLiveWallpaper(description: string, signal: AbortSig
       // The same question gets the same answer: the number is what makes "Try again" another one.
       user: `The wallpaper: ${description}\nVariation ${randomInt(1, 1_000_000)}: let the number decide whatever the description leaves open.`,
       maxTokens: MAX_ANSWER_TOKENS,
+      // With it, one drawing in two used up the whole answer thinking and came back empty.
+      thinking: false,
       signal,
     });
     if (signal.aborted) throw new LiveWallpaperError("stopped");
