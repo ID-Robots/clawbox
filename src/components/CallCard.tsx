@@ -112,7 +112,7 @@ function Card({ call, name }: CallViewProps) {
   const timeLeft = useCallTimeLeft(call);
   const errorText = useCallFailureText(call);
   const { state } = call;
-  const { ref, onPointerDown, place } = useDraggable(`${state.phase} ${state.minimised} ${timeLeft !== null}`);
+  const { ref, onPointerDown, place } = useDraggable(`${state.phase} ${state.minimised} ${timeLeft !== null} ${call.pausesSoon}`);
   const live = isCallLive(state.phase);
   const paused = state.phase === "paused";
 
@@ -142,7 +142,7 @@ function Card({ call, name }: CallViewProps) {
         <CallLastMinute call={call} />
         <CallCrab call={call} size={30} />
         <span style={{ fontSize: 13, fontWeight: 600, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{name}</span>
-        {paused
+        {paused || call.pausesSoon
           ? <span aria-hidden="true" data-testid="call-pill-paused" style={{ fontSize: 13, color: "rgba(255,255,255,0.85)", whiteSpace: "nowrap" }}>{status}</span>
           : <CallTimer state={state} style={{ fontSize: 13, color: "rgba(255,255,255,0.85)" }} />}
         <span role="status" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clipPath: "inset(50%)" }}>{status}</span>

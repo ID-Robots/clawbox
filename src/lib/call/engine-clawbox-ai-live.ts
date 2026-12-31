@@ -17,6 +17,7 @@ import { asksToEndCall, asksToPauseCall, speaksOfEndingCall, speaksOfPausingCall
 import { LIVE_LEVEL_POLL_MS, LIVE_SPEAKING_HOLD_MS, LIVE_SPEAKING_LEVEL, voiceFinished } from "./engine-openclaw-live";
 import { askAssistant, withDeadline, type SimpleCallOptions } from "./engine-simple";
 import type { ClawboxAiLive } from "./pick";
+import { createHearing } from "./vad";
 
 /**
  * GPT-Live on the box's ClawBox AI plan. The sound runs between the browser and
@@ -183,10 +184,13 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
   /** Each takes its own words as it is announced, however long the turn before it runs. */
   let words: Promise<string | null> = Promise.resolve("");
   let waiting = 0;
+  /** The assistant has a question of the owner's: not every delegation has words behind it. */
+  let asking = false;
 
   let live = false;
   let speaking = false;
   let loudness = 0;
+  const microphone = createHearing();
   let shown: "listening" | "speaking" | "working" | null = null;
 
   const emit = (event: CallEvent) => { if (!stopped) call?.on(event); };
@@ -296,6 +300,7 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     // Also for an owner who has hung up since: the voice has already said that it
     // is being done. Nobody waits then, and the answer is in the chat.
     if (!asked) { say(delegationId, wishTaken ? NO_ANSWER : NOT_HEARD); return; }
+    asking = true;
     try {
       const reply = await askAssistant(options, call.sessionKey, asked, call.signal, DELEGATION_ANSWER_MAX_MS, () => paused);
       const spoken = isSentinel(reply) ? "" : speechTextFor(reply, Infinity);
@@ -303,6 +308,8 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     } catch (err) {
       // The shell has the sentence of a chat limit itself.
       if (!kept(userChatLimitSentence(err instanceof Error ? err.message : "") ? "" : REQUEST_FAILED)) say(delegationId, FAILED);
+    } finally {
+      asking = false;
     }
   };
 
@@ -358,11 +365,12 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
       void pc.getStats().then((stats) => {
         if (peer !== pc) return;
         let level = 0;
+        const now = Date.now();
         stats.forEach((entry: { type?: string; kind?: string; audioLevel?: number }) => {
           if (entry.type === "inbound-rtp" && entry.kind === "audio") level = Math.max(level, entry.audioLevel ?? 0);
+          if (entry.type === "media-source" && entry.kind === "audio") microphone.push(entry.audioLevel ?? 0, now);
         });
         loudness = level;
-        const now = Date.now();
         if (level > LIVE_SPEAKING_LEVEL) {
           quietSince = null;
           speaking = true;
@@ -525,6 +533,8 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     setMuted() { /* the shell switches the track off, and that is all the provider needs */ },
     interrupt() { /* the provider hears the owner talk over it */ },
     outputLevel: () => (speaking ? loudness : 0),
+    awaited: () => asking,
+    hearing: () => microphone.hears(Date.now()),
     goodbye: () => { deaf = true; return voiceFinished(() => speaking, () => stopped); },
     tell: (answer) => append("commentary", null, fitAppend(toldAfterPause(answer))),
     heard: () => runs.map(({ role, text, at }) => ({ role, text: text.trim(), at })).filter((line) => line.text),

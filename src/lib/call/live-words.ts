@@ -63,7 +63,7 @@ const CLOCK_SLACK_MS = 150;
 const NEXT_ANSWER_MS = 1_200;
 /** The words of an answer run on for about this long after the owner's first word over it. */
 const OWNER_NEAR_MS = 1_000;
-const WORD = /[\p{L}\p{N}]/u;
+export const WORD = /[\p{L}\p{N}]/u;
 
 export type LiveWords = ReturnType<typeof createLiveWords>;
 

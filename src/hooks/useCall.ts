@@ -35,6 +35,7 @@ import { createOpenclawLiveEngine, liveMayRecover } from "@/lib/call/engine-open
 import { createSimpleCallEngine } from "@/lib/call/engine-simple";
 import { asksToEndCall, asksToPauseCall, saysOnlyGoodbye, speaksOfEndingCall, withoutPauseWord } from "@/lib/call/end-request";
 import { createLiveWords, type LiveWords } from "@/lib/call/live-words";
+import { createSilenceWatch, hasWords, type SilenceWatch } from "@/lib/call/silence";
 import { createCallTones, type CallTones } from "@/lib/call/tones";
 import type { EndedCall } from "@/lib/call/ended-call";
 import type { CallLiveMissing } from "@/lib/call/pick";
@@ -65,6 +66,7 @@ export interface EngineNow {
   automatic?: { simple: boolean };
   missing?: CallLiveMissing;
   left?: number;
+  silenceMinutes?: number;
 }
 
 /** What the chat lends a call. Every function reads the chat's live state when it is called. */
@@ -83,7 +85,7 @@ export interface CallHost {
    * engine on the button is tried. `automatic` when the owner chose no engine by
    * name: a live call that does not connect may then become a simple one, where
    * there is one. `missing`: why Automatic had no live call to offer. `left`: the
-   * live seconds the plan has.
+   * live seconds the plan has. `silenceMinutes`: as in `UseCallOptions`.
    */
   engineNow?(sessionKey: string, going: { engine: CallEngineId; signal: AbortSignal }): Promise<EngineNow | { refused: CallErrorCode; detail?: string } | null>;
   /** Automatic goes out on the simple engine instead of the live one. */
@@ -107,6 +109,8 @@ export interface CallHost {
   spokenHere?(sessionKey: string): void;
   /** A turn the call sent has settled in `sessionKey`. */
   onTurnSettled?(sessionKey: string): void;
+  /** The call has paused by itself: nothing was said for `minutes`. */
+  onSilence?(sessionKey: string, minutes: number): void;
   onEnded(call: EndedCall): void;
   /** The other side has heard that the call is over. */
   onClosed?(engine: CallEngineId): void;
@@ -127,6 +131,8 @@ export interface UseCallOptions {
   pausedWord?: string;
   /** What is said once the call goes on when a request failed during a pause, in the owner's language. */
   requestFailed?: string;
+  /** After how long without a word of the owner's the call pauses by itself. None: never. */
+  silenceMinutes?: number;
   host: CallHost;
   /** Test seam. */
   createEngine?: (id: CallEngineId, parts: EngineParts) => CallEngine;
@@ -144,6 +150,8 @@ export interface CallControls {
   fullDuplex: boolean;
   /** The assistant waits for the owner's first words: the screen says so. */
   sayHello: boolean;
+  /** The owner has said nothing for so long that the call is about to pause: a word or any press keeps it going. */
+  pausesSoon: boolean;
   /** How long a call through ClawBox AI may still go on, as last counted there; null on the others. */
   secondsLeft: number | null;
   /** The last failure, until the owner closes it or calls again: 1.5 s is no time to read a sentence. */
@@ -230,6 +238,9 @@ interface LiveCall {
   abort: AbortController;
   line: NonNullable<ReturnType<typeof claimCallLine>>;
   muted: boolean;
+  silenceMinutes: number;
+  /** Of the line that is up. */
+  silence: SilenceWatch | null;
   startedAt: number;
   /** It got as far as listening: only then is there a call to put a card up for. */
   connected: boolean;
@@ -306,6 +317,7 @@ export function useCall(options: UseCallOptions): CallControls {
   const [engine, setEngine] = useState<CallEngineId | null>(null);
   const [fullDuplex, setFullDuplex] = useState(true);
   const [sayHello, setSayHello] = useState(false);
+  const [pausesSoon, setPausesSoon] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   const [failure, setFailure] = useState<CallControls["failure"]>(null);
   const [about, setAbout] = useState<string | null>(null);
@@ -403,8 +415,8 @@ export function useCall(options: UseCallOptions): CallControls {
     lastWord(call, optionsRef.current.goodbye ?? "", () => finish({ reason: "hangup" }));
   }, [finish, lastWord]);
 
-  /** A press is silent at once, and the screen says it; asked for in words, the assistant answers with one. */
-  const putOnPause = useCallback((asked: "press" | "words" | "assistant"): boolean => {
+  /** A press is silent at once, and the screen says it; so is a pause nobody asked for. Asked for in words, the assistant answers with one. */
+  const putOnPause = useCallback((asked: "press" | "silence" | "words" | "assistant"): boolean => {
     const call = callRef.current;
     if (!call?.up || call.leaving || call.pausedAt !== null) return false;
     const at = Date.now();
@@ -417,7 +429,7 @@ export function useCall(options: UseCallOptions): CallControls {
     dispatch({ type: "pause" });
     const overdue = setTimeout(() => { if (callRef.current === call && call.pausedAt === at) finish({ reason: "pause_limit" }); }, CALL_PAUSE_MAX_MS);
     call.cleanups.push(() => clearTimeout(overdue));
-    if (asked === "press" || !call.engine?.goodbye) closeLine(call);
+    if (asked === "press" || asked === "silence" || !call.engine?.goodbye) closeLine(call);
     else lastWord(call, optionsRef.current.pausedWord ?? "", () => closeLine(call));
     return true;
   }, [closeLine, finish, lastWord]);
@@ -432,7 +444,7 @@ export function useCall(options: UseCallOptions): CallControls {
 
   const start = useCallback((rangAbout?: string) => {
     if (callRef.current || phaseRef.current !== "idle") return;
-    const { allowed, engine: engineId, reason, reasonDetail, host, voice, createEngine } = optionsRef.current;
+    const { allowed, engine: engineId, reason, reasonDetail, host, voice, silenceMinutes = 0, createEngine } = optionsRef.current;
     if (!allowed) return;
     setFailure(null);
     if (readCaptureAvailability() === "insecure") { refuse("insecure"); return; }
@@ -455,6 +467,8 @@ export function useCall(options: UseCallOptions): CallControls {
       abort: new AbortController(),
       line,
       muted: false,
+      silenceMinutes,
+      silence: null,
       startedAt,
       connected: false,
       up: false,
@@ -501,12 +515,15 @@ export function useCall(options: UseCallOptions): CallControls {
 
     host.spokenHere?.(call.sessionKey);
     let speaking = false;
+    /** The owner's, in pieces, that is no word so far. */
+    let wordless = "";
     const on = (event: CallEvent) => {
       if (!mine()) return;
       switch (event.t) {
         case "state":
           if (event.s !== "listening") setSayHello(false);
           words.voice(event.s === "speaking");
+          call.silence?.voice(event.s === "speaking");
           dispatch({ type: "engine", state: event.s });
           return;
         case "transcript":
@@ -515,6 +532,10 @@ export function useCall(options: UseCallOptions): CallControls {
           setSayHello(false);
           if (event.role === "user") {
             words.owner(event.startMs);
+            wordless = event.final ? event.text : wordless + event.text;
+            const word = hasWords(wordless, event.final);
+            if (word) call.silence?.heard();
+            if (word || event.final) wordless = "";
             if (event.final || !speaking) host.spokenHere?.(call.sessionKey);
             speaking = !event.final;
           } else if (event.final) words.finish(event.text, event.at);
@@ -592,6 +613,7 @@ export function useCall(options: UseCallOptions): CallControls {
       const ask = () => host.engineNow?.(call.sessionKey, { engine: call.engineId, signal: call.abort.signal }).catch(() => null) ?? null;
       const free = resumed ? lineFree() : null;
       const asked = free ? free.then(ask) : ask();
+      const silenceBefore = call.silenceMinutes;
       const reset = free?.then(wasReset);
       let mic: MediaStream;
       try {
@@ -626,6 +648,8 @@ export function useCall(options: UseCallOptions): CallControls {
       if (now && "refused" in now) { finish({ code: now.refused, detail: now.detail }); return; }
       clears ??= now?.clears;
       if (now?.left !== undefined) setSecondsLeft(now.left);
+      // Changed while the box answered: its answer may be the older one.
+      if (now?.silenceMinutes !== undefined && call.silenceMinutes === silenceBefore) call.silenceMinutes = now.silenceMinutes;
       if (now?.engine) {
         call.engineId = now.engine;
         setEngine(now.engine);
@@ -662,6 +686,15 @@ export function useCall(options: UseCallOptions): CallControls {
           clearTimeout(giveUp);
           // A pause lets go of the line and hears nothing more of it, but for the answers: those end with the call.
           call.lineCleanups.push(() => { given = true; offLost(); });
+          const silence = call.silence = createSilenceWatch({
+            limitMs: () => call.silenceMinutes * 60_000,
+            // Also what was asked for before a pause: its engine still works on it.
+            awaited: () => [...call.pausedEngines, engine].some((one) => one?.awaited?.()),
+            hearing: () => engine?.hearing?.() ?? false,
+            onSign: setPausesSoon,
+            onOver: () => { if (putOnPause("silence")) host.onSilence?.(call.sessionKey, call.silenceMinutes); },
+          });
+          call.lineCleanups.push(silence.stop);
           dispatch({ type: "ready" });
           resolve(null);
         };
@@ -801,6 +834,20 @@ export function useCall(options: UseCallOptions): CallControls {
     dispatch({ type: "settle" });
   }, []);
 
+  // Changed in Settings while the call is up. A box that does not say changes nothing.
+  const { silenceMinutes } = options;
+  useEffect(() => { if (callRef.current && silenceMinutes !== undefined) callRef.current.silenceMinutes = silenceMinutes; }, [silenceMinutes]);
+
+  // Whoever presses anything on this page is there, though they say nothing. Before the sign only words count.
+  useEffect(() => {
+    if (!pausesSoon) return;
+    const onPress = () => callRef.current?.silence?.heard();
+    // Not as it goes down: without the sign the card's buttons move, and the click would miss the one pressed.
+    const presses = ["keydown", "click"] as const;
+    for (const press of presses) window.addEventListener(press, onPress, true);
+    return () => { for (const press of presses) window.removeEventListener(press, onPress, true); };
+  }, [pausesSoon]);
+
   // The caller signed out, or somebody else signed in: their call is over.
   useEffect(() => {
     // At once and not a render later: their microphone is still open.
@@ -836,9 +883,9 @@ export function useCall(options: UseCallOptions): CallControls {
 
   return useMemo(
     () => ({
-      state, engine, fullDuplex, sayHello, secondsLeft, failure, about, words,
+      state, engine, fullDuplex, sayHello, pausesSoon, secondsLeft, failure, about, words,
       dismissFailure, start, hangUp, hangUpIn, toggleMute, pause, resume, setMinimised, interrupt, outputLevel, output,
     }),
-    [state, engine, fullDuplex, sayHello, secondsLeft, failure, about, words, dismissFailure, start, hangUp, hangUpIn, toggleMute, pause, resume, setMinimised, interrupt, outputLevel, output],
+    [state, engine, fullDuplex, sayHello, pausesSoon, secondsLeft, failure, about, words, dismissFailure, start, hangUp, hangUpIn, toggleMute, pause, resume, setMinimised, interrupt, outputLevel, output],
   );
 }
