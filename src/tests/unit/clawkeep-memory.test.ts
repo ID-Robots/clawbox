@@ -1287,21 +1287,37 @@ describe("the status from the running gateway, and the embedder's own probe", ()
       expect(asked[0]).not.toContain("answers");
     });
 
-    it("starts none with no embedder configured: the core's default is not a setting", async () => {
+    it("starts none with no embedder configured, until the core's default passes its probe", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const t0 = Date.now();
       const { gateway, reload, rebuilds, stops, configure } = await keywordOnlyBox();
       await configure({ provider: undefined, baseUrl: null });
       gateway.status = gatewayStatus((legacy) => {
         legacy.vector.index.state = "empty";
         legacy.provider = legacy.requestedProvider = legacy.custom.providerState.requestedProvider = "openai";
       });
-      gateway.probe = { ...OK, provider: "openai" };
+      gateway.probe = { ...FAILED, provider: "openai" };
       expect((await reload()).errorCode).toBe("index_keyword_only");
       expect(await rebuilds()).toEqual([]);
       expect(stops).not.toHaveBeenCalled();
-      // The same reading once the owner has named that provider.
-      await configure({ provider: "openai", baseUrl: null });
+      // An OpenAI key alone, or one agent's own "openai", reads the same but passes.
+      gateway.probe = { ...OK, provider: "openai" };
+      vi.setSystemTime(t0 + 11 * MINUTE);
       await reload();
       expect(await rebuilds()).toEqual([FORCED]);
+    });
+
+    it("starts none over a reading with no embedder set and no probe in it", async () => {
+      const { parseMemoryStatus, DEFAULT_MEMORY_SCHEDULE } = await lib();
+      const [row] = KEYWORD_ONLY_STATUS as Array<{ status: Record<string, unknown> }>;
+      const read = (configured: string, probe?: boolean) => parseMemoryStatus(
+        [{ ...row, status: { ...row.status, provider: "openai", requestedProvider: "openai" }, embeddingProbe: probe === undefined ? undefined : { ok: probe } }],
+        { status: "idle" } as never, DEFAULT_MEMORY_SCHEDULE, new Date(), null, configured,
+      );
+      expect((await read("")).autoRebuildHeld).toBe(true);
+      expect((await read("", true)).autoRebuildHeld).toBe(false);
+      expect((await read("openai")).autoRebuildHeld).toBe(false);
+      expect((await read("openai", false)).autoRebuildHeld).toBe(true);
     });
 
     it("is not held for good by an on-box embedder that failed once and then went to sleep", async () => {

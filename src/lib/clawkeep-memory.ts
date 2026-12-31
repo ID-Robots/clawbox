@@ -278,8 +278,8 @@ export interface ClawKeepMemoryStatus {
    */
   reindex?: MemoryReindexAdvice;
   /**
-   * No automatic keyword-only rebuild on this reading: no embedder is set, or
-   * its own probe did not pass. For `rebuildKeywordOnlyIndex` alone;
+   * No automatic keyword-only rebuild on this reading: the embedder's own probe
+   * did not pass, or none is set and no probe passed. For `rebuildKeywordOnlyIndex` alone;
    * `getMemoryStatus` leaves it out of its answer.
    */
   autoRebuildHeld?: boolean;
@@ -1090,7 +1090,7 @@ async function memoryStatusFromGateway(agentId: string): Promise<unknown | null>
   return [{
     agentId,
     // Where the CLI's own `--deep` row carries it.
-    ...(probeNotPassed ? { embeddingProbe: { ok: false } } : {}),
+    ...(probeNotPassed || verdict?.ok === true ? { embeddingProbe: { ok: !probeNotPassed } } : {}),
     status: {
       ...legacy,
       dbPath: openclawAgentDbPath(agentId),
@@ -1671,10 +1671,13 @@ export async function parseMemoryStatus(
     && cleanString(asRecord(vector.index).state) === "empty";
   // Is an embedder really set? By openclaw.json, or by the core for a setting
   // that file read does not cover (one agent's own) — but never by the core's
-  // default, which it reports when nothing is configured.
+  // default, which it reports when nothing is configured. That default works
+  // with an OpenAI key alone, and one agent may name it: a probe that passed
+  // says so.
   const embedderSet = Boolean(remoteBaseUrl)
     || [configuredProvider ?? "", requestedProvider.toLowerCase() === CORE_DEFAULT_PROVIDER ? "" : requestedProvider]
       .some((named) => !PROVIDER_UNSPECIFIED.has(named.toLowerCase()));
+  const probeOk = asRecord(row.embeddingProbe).ok;
   const sources = Array.isArray(status.sources) ? status.sources.filter((v) => typeof v === "string") as string[] : [];
   const sourceCounts = Array.isArray(status.sourceCounts) ? status.sourceCounts : [];
   const sourceCount = sourceCounts.length || sources.length;
@@ -1771,7 +1774,7 @@ export async function parseMemoryStatus(
     run,
     schedule,
     nextRunAtMs: computeNextMemoryRunMs(schedule, now),
-    autoRebuildHeld: !embedderSet || asRecord(row.embeddingProbe).ok === false,
+    autoRebuildHeld: embedderSet ? probeOk === false : probeOk !== true,
   };
 }
 
@@ -2251,9 +2254,9 @@ const KEYWORD_ONLY_RETRY_MS = 10 * 60_000;
  * through the same `openclaw memory index --agent <default agent> --force`.
  *
  * Only when it can work and only once: a verdict of `index_keyword_only` in a
- * reading that does not hold it back (`autoRebuildHeld`: no embedder is set, or
- * its own probe did not pass, so the pass would stop the assistant for
- * nothing; a held reading claims nothing, so the next good one asks); no pass
+ * reading that does not hold it back (`autoRebuildHeld`: the embedder's own
+ * probe did not pass, or none is set and no probe passed, so the pass would
+ * stop the assistant for nothing; a held reading claims nothing, so the next good one asks); no pass
  * running; the lock the gateway's own rebuild and the embeddings check hold
  * free (a pass that met it would end as a failure on the owner's card); no
  * update owning the box; and once per agent and embedder setting per process — a pass
