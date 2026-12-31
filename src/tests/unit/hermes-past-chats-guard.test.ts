@@ -252,6 +252,26 @@ afterEach(() => {
     expect(call()).toBeNull();
   });
 
+  it.each([
+    ['telegram:\n  allow_from: ["1002"]', false],
+    ["platforms:\n  telegram:\n    extra:\n      allow_from:\n        - 1002", false],
+    ["platforms: {whatsapp: {extra: {allowFrom: [x]}}}", false],
+    ["telegram:\n  group_allow_from: 1002", false],
+    ["discord:\n  allowed_roles: '3001'", false],
+    ["TELEGRAM_ALLOWED_USERS: 1002", false],
+    ["gateway:\n  allow_all_users: true", false],
+    ["platforms:\n  wecom:\n    dm_policy: open", false],
+    ["model: x\ntelegram:\n  enabled: true\n  allow_admin_from: [1001]\n  dm_policy: pairing", true],
+    ["telegram:\n  allow_from: []\n  allowed_chats: '' # none\ndiscord:\n  allowed_channels: \"\"\nallow_all_users: false\n# allow_from: [1002]", true],
+  ])("takes access given in config.yaml for more than one contact: %s", (yaml, allowed) => {
+    approve("telegram", ["1001"]);
+    write("config.yaml", `${yaml}\n`);
+    expect(call()).toEqual(allowed ? null : REFUSED);
+    fs.rmSync(path.join(home, "config.yaml"));
+    write("profiles/work/config.yaml", `${yaml}\n`);
+    expect(call()).toEqual(allowed ? null : REFUSED);
+  });
+
   it("counts a contact of another profile's bot", () => {
     approve("telegram", ["1001"]);
     approve("telegram", ["1002"], "profiles/work/platforms/pairing");

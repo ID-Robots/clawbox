@@ -355,6 +355,13 @@ _ALLOWED_USERS_RE = re.compile(r"^([A-Z0-9_]+?)_(?:GROUP_)?ALLOWED_USERS$")
 _ALLOW_ALL_RE = re.compile(r"^[A-Z0-9_]+_ALLOW_ALL_USERS$")
 # Settings that let in everyone with a role, or everyone in a group.
 _ALLOWED_CROWD_RE = re.compile(r"^(?:DISCORD_ALLOWED_ROLES|[A-Z0-9_]+_GROUP_ALLOWED_CHATS)$")
+# A setting in config.yaml that lets people in, unless it is empty or off. ClawBox
+# writes none; Hermes takes them in more places and forms than can be counted here.
+_CONFIG_ACCESS_RE = re.compile(
+    r"""^[^#\n]*?\b(?:(?:\w+_)?(?:allow_?from|allowed_(?:users|roles|channels|chats)|allow_all_users)["']?[ \t]*:"""
+    r"""(?![ \t]*(?:\[[ \t]*\]|""|''|null|~|false)[ \t]*(?:\#.*)?$)|(?:dm|group)_policy["']?[ \t]*:[ \t]*["']?open\b)""",
+    re.IGNORECASE | re.MULTILINE,
+)
 # A quoted .env value: what follows the closing quote is at most a comment, with or without a space.
 _QUOTED_RE = re.compile(r"""^(?:"((?:\\.|[^"\\])*)"|'([^']*)')\s*(?:#.*)?$""")
 _LID_FILE_RE = re.compile(r"^lid-mapping-(\d+)_reverse\.json$")
@@ -413,6 +420,13 @@ def _env_file(file: Path) -> dict:
     return out
 
 
+def _config_lets_people_in(file: Path) -> bool:
+    try:
+        return bool(_CONFIG_ACCESS_RE.search(file.read_text(encoding="utf-8-sig", errors="replace")))
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
 def _whatsapp_id(value: Any) -> str:
     """Hermes' normalize_whatsapp_identifier: the number without "+", device or domain."""
     return str(value or "").strip().replace("+", "", 1).split(":")[0].split("@")[0]
@@ -467,10 +481,13 @@ def only_one_contact(hermes_home: Any, environ: Any) -> bool:
     """Can exactly one contact write to this box from a chat app? Read afresh at
     every call, so a contact approved a moment ago counts: the approved senders
     of Hermes' pairing store and its allowed-user settings (the process's own and
-    ``.env``), over the main home and every profile. Raises when a list is there
+    ``.env``), over the main home and every profile. Access given in a config.yaml
+is not counted and never one. Raises when a list is there
     but cannot be read; no contact at all is not one either (the way in is
     unknown)."""
     homes = _homes(hermes_home)
+    if any(_config_lets_people_in(home / "config.yaml") for home in homes):
+        return False
 
     people = set()
     channels = False
