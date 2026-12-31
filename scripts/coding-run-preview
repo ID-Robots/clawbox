@@ -101,7 +101,8 @@ STYLE = {
 
 # Whole escape sequences first (CSI, then OSC and the other strings up to their
 # terminator, then the short ones), so no "[31m" is left behind; whatever is
-# still a control character goes after that, and so do the marks that reorder text and those with no width, which could split a secret.
+# still a control character goes after that, and so do the marks that reorder
+# text and those with no width, which could split a secret.
 ESCAPES = re.compile(
     r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]"
     r"|(?:\x1b[\]PX^_]|[\x9d\x90\x98\x9e\x9f])[^\x07\x1b\x9c\n]*(?:\x07|\x1b\\|\x9c)"
