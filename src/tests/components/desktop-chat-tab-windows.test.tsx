@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import ChromeDesktop from "@/app/page";
 import { resetHarnessCache } from "@/lib/client-harness";
+import { dispatchOpenChat } from "@/lib/ui-events";
 import { _resetSessionUserForTest } from "@/lib/use-session-user";
 
 // TASK-3648: the desktop's side of a chat tab opened in a window of its own.
@@ -51,6 +52,7 @@ vi.mock("@/components/ChatPopup", () => ({
       data-windowed={JSON.stringify(props.windowedSessions)}
       data-open-tab={JSON.stringify(props.openTab)}
     >
+      <button onClick={props.onClose}>close chat</button>
       {props.onOpenInWindow && (
         <>
           <button onClick={() => props.onOpenInWindow?.(LISBON, "Lisbon trip", { x: 40, y: 60 }, 1_700_000_000_000)}>open lisbon</button>
@@ -73,11 +75,14 @@ function answer(body: unknown) {
   return { ok: true, status: 200, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) };
 }
 
+/** How often the page asked whether the chat has suggested replies. */
+let suggestionReads = 0;
 function installFetch() {
   vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
     const url = String(input);
     if (url.includes("/setup-api/desktop/state")) return answer({ user: "clawbox", state: null });
     if (url.includes("/setup-api/preferences")) return answer((init?.method ?? "GET").toUpperCase() === "GET" ? {} : { ok: true });
+    if (url.includes("/setup-api/chat/suggestions")) suggestionReads += 1;
     if (url.includes("/setup-api/users/me")) return answer({ username: "clawbox", isOwner: true, multiUser: false });
     if (url.includes("/setup-api/setup/status")) return answer({ setup_complete: true });
     if (url.includes("/setup-api/harness/active")) return answer({ active: "openclaw", edition: "openclaw", activeKnown: true });
@@ -190,6 +195,22 @@ describe("chat tabs in windows of their own, on the desktop", () => {
     fireEvent.click(within(windowFor(SINTRA)).getByText("back to main"));
     await waitFor(() => expect(chatWindows()).toHaveLength(0));
     expect(JSON.parse(screen.getByTestId("chat-main-stub").getAttribute("data-open-tab")!)).toEqual({ key: SINTRA, seq: 2 });
+  });
+
+  it("asks whether the chat has suggested replies each time it opens, a tab's window open beside it or not", async () => {
+    render(<ChromeDesktop />);
+    const main = await screen.findByTestId("chat-main-stub");
+    fireEvent.click(within(main).getByText("open lisbon"));
+    await waitFor(() => expect(chatWindows()).toHaveLength(1));
+    for (let round = 0; round < 2; round++) {
+      fireEvent.click(within(main).getByText("close chat"));
+      await waitFor(() => expect(main.getAttribute("data-open")).toBe("false"));
+      const before = suggestionReads;
+      dispatchOpenChat();
+      await waitFor(() => expect(main.getAttribute("data-open")).toBe("true"));
+      await waitFor(() => expect(suggestionReads).toBe(before + 1));
+    }
+    expect(chatWindows()).toHaveLength(1);
   });
 
   it("on a phone-size screen no tab counts as being in a window: none is drawn there", async () => {

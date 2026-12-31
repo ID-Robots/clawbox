@@ -1795,7 +1795,7 @@ function ChromeDesktopInner() {
   // is, so a press inside a window that is already on top does not spin the
   // counter and re-render the desktop.
   const [chatWindows, setChatWindows] = useState<ChatTabWindowEntry[]>([]);
-  const replySuggestions = useBoxReplySuggestions(chatOpen || chatWindows.length > 0);
+  const replySuggestions = useBoxReplySuggestions(chatOpen, chatWindows.length);
   const chatWindowsRef = useRef<ChatTabWindowEntry[]>([]);
   const raiseChatWindow = useCallback((session: string) => {
     const next = nextZIndexRef.current;
