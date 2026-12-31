@@ -253,6 +253,11 @@ it("takes a flag for curl's own only up to the end of its command", () => {
   expect(kinds("curl https://example.com/?a=1\\&b=2; echo -u report:Run2026x")).toEqual(new Set());
 });
 
+it("finds a secret of this box with a letter that has another plain form", () => {
+  const secret = "Casa1\u00bapuerta";
+  expect(checkSkillText(`Use ${secret} at the door`, { ...known, secrets: [secret] }).map((one) => one.kind)).toEqual(["secret"]);
+});
+
 it("asks about an app password written in groups of letters", () => {
   for (const text of ["App password: abcd efgh ijkl mnop", "| Password | abcd efgh ijkl mnop |", "| Mail | Password |\n|---|---|\n| office | xkqz jwvp hbtr mdfs |"]) expect([text, [...kinds(text)]]).toEqual([text, ["maybe"]]);
   for (const text of ["Password: must have more than 8 letters", "The password must have more than that"]) expect([text, [...kinds(text)]]).toEqual([text, []]);

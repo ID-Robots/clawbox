@@ -417,7 +417,10 @@ function* pieces(line: string): Generator<string> {
 }
 
 /** Everything in one text that stops the upload or needs a yes, in the order of its lines. */
-export function checkSkillText(text: string, known: KnownHere): SkillFinding[] {
+export function checkSkillText(text: string, here: KnownHere): SkillFinding[] {
+  // What this box knows is looked for in the form the text is brought to.
+  const same = (value: string) => value.normalize("NFKC").replace(INVISIBLE_RE, "");
+  const known: KnownHere = { ...here, names: here.names.map(same), hosts: here.hosts.map(same), secrets: here.secrets.map(same) };
   const found: SkillFinding[] = [];
   const said = new Map<SkillFindingKind, Set<string>>();
   const people = wordsRe(known.names);
@@ -430,7 +433,7 @@ export function checkSkillText(text: string, known: KnownHere): SkillFinding[] {
     seen.add(key);
     found.push({ kind, line, text: value === null ? null : value.slice(0, 200) });
   };
-  const lines = text.normalize("NFKC").replace(INVISIBLE_RE, "").split(/\r\n|\r|\n/);
+  const lines = same(text).split(/\r\n|\r|\n/);
   let start = "";
   let columns: { sep: string; kinds: ("password" | "key" | null)[] } | null = null;
   let tableOfKeys: string | null = null;
