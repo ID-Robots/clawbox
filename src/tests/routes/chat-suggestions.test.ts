@@ -152,6 +152,16 @@ describe("one call per finished answer", () => {
     expect(box.model).toHaveBeenCalledTimes(2);
   });
 
+  it("is shared by a page that names the owner's main chat and one that does not", async () => {
+    const pages = await Promise.all([ask(), ask({ sessionKey: "agent:main:main" }), ask({ sessionKey: "main" })]);
+    expect(pages.map((page) => page.body.suggestions)).toEqual([GOOD, GOOD, GOOD]);
+    expect(box.model).toHaveBeenCalledTimes(1);
+    // Each is read as it was asked for; another chat is another call.
+    expect(new Set(box.read.mock.calls.map(([key]) => key))).toEqual(new Set([null, "agent:main:main", "main"]));
+    await ask({ sessionKey: "agent:main:clawbox-abcdefabcdef" });
+    expect(box.model).toHaveBeenCalledTimes(2);
+  });
+
   it("is shared by two pages of one member too, and counted once", async () => {
     box.person = ALICE;
     box.limits = { chatPerMinute: 1, chatPerHour: 0 };
