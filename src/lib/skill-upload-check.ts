@@ -430,7 +430,7 @@ export function checkSkillText(text: string, known: KnownHere): SkillFinding[] {
     const flat = full.replace(/[*`]/g, "");
     const named = SECRET_WORD_RE.test(flat);
     const ruled = (row = "") => /^[\s|:-]*$/.test(row) && row.includes("--");
-    let inTable: "secret" | "maybe" | null = null;
+    let inTable = null as "secret" | "maybe" | null;
     const under = (kind: "password" | "key" | null, cell: string) => {
       const verdict = kind && !/^[:-]*$/.test(cell) ? underName(kind, cell, { quoted: false, sentence: false }) : null;
       // Several words are a sentence about the key as often as a key.
