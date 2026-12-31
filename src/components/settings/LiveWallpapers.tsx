@@ -122,7 +122,7 @@ function MakeYourOwn({ full, onClose, onKept }: { full: boolean; onClose: () => 
   const stop = () => { request.current?.abort(); request.current = null; setWorking(null); };
   const create = async (event?: FormEvent) => {
     event?.preventDefault();
-    if (request.current || working || full || !description.trim()) return;
+    if (request.current || working || (made && !picture) || full || !description.trim()) return;
     const controller = new AbortController();
     request.current = controller;
     setWorking("making"); setMade(null); setPicture(null); setFailure(null);

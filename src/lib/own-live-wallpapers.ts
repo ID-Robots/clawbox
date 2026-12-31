@@ -147,6 +147,8 @@ export function keepOwnLiveWallpaper(id: string, picture: unknown): Promise<void
   const work = async () => {
     const drawing = store.drafts.get(id);
     const [json, webp] = [fileOf(id, "json"), fileOf(id, "webp")];
+    // Kept already, by a request whose answer was lost on the way: a second try is told the same.
+    if (!drawing && (await readDrawing(id))) return;
     if (!drawing || !json || !webp) throw new LiveWallpaperError("gone");
     if ((await listOwnLiveWallpapers()).length >= MAX_OWN_LIVE_WALLPAPERS) throw new LiveWallpaperError("full");
     const data = typeof picture === "string" && picture.length <= MAX_PICTURE_CHARS ? /^data:image\/(?:webp|png);base64,([A-Za-z0-9+/=]+)$/.exec(picture)?.[1] : undefined;

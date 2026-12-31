@@ -196,6 +196,13 @@ describe("keeping one", () => {
     expect(fs.existsSync(path.join(session.root, "data", "config.json"))).toBe(true);
   });
 
+  it("answers a second try the same, when the answer to the first was lost", async () => {
+    const id = await kept();
+    const again = await send("PUT", { id, picture: still });
+    expect([again.status, (await again.json()).wallpapers]).toEqual([200, [{ id, name: "slow waves" }]]);
+    expect(files()).toHaveLength(2);
+  });
+
   it("refuses the thirteenth instead of deleting one, before anything is spent", async () => {
     const ids: string[] = [];
     for (let i = 0; i < 11; i++) ids.push(await kept(`number ${i}`));

@@ -94,6 +94,15 @@ describe("Make your own", () => {
     }
   });
 
+  it("Enter while the preview is starting does not throw the new one away for another", async () => {
+    await open();
+    await create();
+    await act(async () => asked[0].finish(200, { id: "abc123" }));
+    fireEvent.submit(screen.getByTestId("make-live-wallpaper").querySelector("form")!);
+    expect(asked).toHaveLength(1);
+    expect(by("preview")).toBeTruthy();
+  });
+
   it("says so when the page draws nothing, throws or never answers, and offers another try", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     await open();
