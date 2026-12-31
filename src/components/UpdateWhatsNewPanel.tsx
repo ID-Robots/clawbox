@@ -25,7 +25,7 @@ interface UpdateWhatsNewPanelProps {
  * whose catalogue no longer has it falls back to its own order, so a new
  * "What's new" never leaves a hole.
  */
-export const UPDATE_COMPACT_PICKS = ["whatsNew.phoneTitle"];
+export const UPDATE_COMPACT_PICKS = ["whatsNew.lookTitle"];
 
 type Highlight = (typeof WHATS_NEW_HIGHLIGHTS)[number];
 

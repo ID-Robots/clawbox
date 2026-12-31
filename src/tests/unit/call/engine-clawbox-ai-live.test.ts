@@ -137,6 +137,16 @@ describe("what goes along into the session after a pause (TASK-4112)", () => {
     expect(kept).toEqual(Array.from({ length: kept.length }, (_, n) => 40 - kept.length + n));
     expect(kept.length).toBeGreaterThan(2);
   });
+
+  it.each([["Japanese", "今日は会議の予定を確認します。"], ["Chinese", "今天我们确认会议的安排。"]])("fits an append with a long line in %s", (_, sentence) => {
+    const parts = recapOf([{ role: "user", text: sentence.repeat(40) }, { role: "assistant", text: sentence.repeat(40) }]);
+    expect(parts).toHaveLength(2);
+    for (const part of parts) {
+      expect(fitAppend(part)).toBe(part);
+      expect(part).toContain(sentence.repeat(10));
+      expect(part.endsWith("…")).toBe(true);
+    }
+  });
 });
 
 describe("the end", () => {

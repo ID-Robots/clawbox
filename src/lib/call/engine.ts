@@ -72,11 +72,13 @@ export interface CallStartOptions {
   before?: readonly { role: "user" | "assistant"; text: string }[];
   /**
    * The assistant's answer to something asked before a pause that came after it
-   * was asked for (`goodbye`): "" when there is none. True: the shell keeps it
+   * was asked for (`goodbye`): "" when there is none, `REQUEST_FAILED` when it
+   * could not be asked, what was not said yet of an earlier pause. True: the shell keeps it
    * until the call goes on. False: it is the last word itself, or nobody waits.
    * `run` is the work it comes from, where the engines of two pauses can hear the same.
+   * `shown`: it is on the screen already, and only its sound is still owed.
    */
-  onLateAnswer?: (text: string, run?: string) => boolean;
+  onLateAnswer?: (text: string, run?: string, shown?: boolean) => boolean;
 }
 
 export interface CallEngine {
@@ -102,8 +104,8 @@ export interface CallEngine {
   goodbye?(words: string): Promise<void>;
   /** The user shares their screen now, or no longer: for a voice that answers by itself, and cannot see it. */
   screenShared?(on: boolean): void;
-  /** The call goes on after a pause: say in a sentence or two what came of the work meanwhile (`onLateAnswer`). */
-  tell?(answer: string): void;
+  /** The call goes on after a pause: say in a sentence or two what came of the work meanwhile (`onLateAnswer`, also for `shown`). */
+  tell?(answer: string, shown?: boolean): void;
   /**
    * Idempotent. Everything the ENGINE opened is closed before this returns;
    * the promise only covers the goodbye to the other side. Never touches the
@@ -204,6 +206,9 @@ export const toldAfterPause = (answer: string) => `The call was paused and goes 
 export const screenNote = (on: boolean) => (on
   ? "The user shares their screen in this call now. You cannot see it, but the assistant can look at it: hand over every question about what is on it, each time anew, because it changes. Never guess what is there. Hand over a request to stop sharing too."
   : "The user no longer shares their screen: nobody sees it now. To share it again they press the Share screen button on the call. You cannot do that for them.");
+
+/** What is told once the call goes on when a request failed during a pause. */
+export const REQUEST_FAILED = "The assistant could not take this request.";
 
 /** The box's own way to a live call through ClawBox AI (`src/lib/call/clawbox-ai-live.ts`). */
 export const CLAWBOX_AI_CALL_PATH = "/setup-api/call/clawbox-ai";

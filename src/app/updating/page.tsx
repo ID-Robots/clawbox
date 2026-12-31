@@ -78,7 +78,7 @@ import { UPDATE_RELEASE_BUSY_WAIT_FLAG } from "@/lib/update-constants";
  * `updateWhatsNewPanel`).
  *
  * The page is a client component, so the server renders the view's first
- * state — "System Update · Updating your device · Connecting…" and "Don't
+ * state — "Updates · Updating your device · Connecting…" and "Don't
  * power off" — in English. The owner arrives here by a redirect at about the
  * moment the update stops the web server, and a chunk request that loses that
  * race still leaves them those words rather than a blank page.

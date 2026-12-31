@@ -1045,6 +1045,8 @@ describe("a run that gives up, and what then", () => {
     const { entry: failedOnce } = await store.answerDecision(entry.id, { choiceId: "anotherRound" }, OWNER);
     expect(failedOnce).toMatchObject({ status: "open", outcome: { ok: false } });
     expect(lib.getRun(run.id)).toMatchObject({ status: "gave_up", resumable: true, error: waited.error, fixRounds: { stop: expect.objectContaining({ source: "finish_step" }) } });
+    // With the copy of what it was handed, which that next answer masks with after a restart.
+    expect(fs.existsSync(path.join(process.env.CLAWBOX_ROOT!, "data", "coding-agent-streams", `${run.id}.credentials`))).toBe(true);
     // Answered again: it goes.
     const { entry: done } = await store.answerDecision(entry.id, { choiceId: "anotherRound" }, OWNER);
     expect(done).toMatchObject({ status: "closed", outcome: { ok: true } });

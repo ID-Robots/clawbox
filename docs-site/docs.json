@@ -61,6 +61,10 @@
             "group": "Everyday Use",
             "pages": [
               "guides/chat",
+              "guides/voice-calls",
+              "guides/phone",
+              "guides/agent-roles",
+              "guides/approvals",
               "guides/clawbox-ai",
               "guides/anthropic-accounts",
               "guides/memory-shard",

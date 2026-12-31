@@ -52,17 +52,25 @@ interface OpenCall {
   seenAt: number;
   /** Answers the request the page is waiting on, with what it is asked for or with nothing. */
   answer: ((asked: Asked | null) => void) | null;
-  asked: Asked | null;
-  /** How many things it was asked for, and the last one of them that its page has read. */
-  asks: number;
-  read: number;
-  onWord: Set<(word: Word) => void>;
+  /** What the page was told last: its word is about that. */
+  got: Asked | null;
+  /** Who waits for the page's word, on what, and whether the page has been told of it since. */
+  onWord: Map<(word: Word) => void, { what: Asked; told: boolean }>;
 }
 
 const key: unique symbol = Symbol.for("clawbox.open-calls");
 const runtime = globalThis as typeof globalThis & { [key]?: { open: Map<string, OpenCall>; over: Map<string, number>; overAt: Map<string | null, number> } };
 // One book for every route's bundle of this module. `over`: when each call of the last minute ended; `overAt`: when each person's last one did.
 const book = runtime[key] ??= { open: new Map(), over: new Map(), overAt: new Map() };
+
+/** Whether somebody still waits for the page's word on that. */
+const waitsFor = (call: OpenCall, what: Asked) => [...call.onWord.values()].some((one) => one.what === what);
+/** What the page still has to be told. An end goes before a pause, both before the screen, and none is gone with the word on another. */
+const pending = (call: OpenCall): Asked | null => (["end", "pause", "stop", "look"] as const).find((what) => waitsFor(call, what)) ?? null;
+const tellPage = (call: OpenCall, what: Asked) => {
+  call.got = what;
+  for (const one of call.onWord.values()) if (one.what === what) one.told = true;
+};
 
 /** Test seam. */
 export function resetOpenCalls(): void {
@@ -77,7 +85,7 @@ function openCalls(user: string | null): OpenCall[] {
   const up: OpenCall[] = [];
   for (const [id, call] of book.open) {
     // A page that was asked to end its call has nothing to ask meanwhile: it says goodbye, and its word is waited for.
-    const silentMs = call.answer || call.asked ? 0 : Date.now() - call.seenAt;
+    const silentMs = call.answer || call.onWord.size ? 0 : Date.now() - call.seenAt;
     if (silentMs > CALL_JUST_ENDED_MS) book.open.delete(id);
     else if (silentMs <= CALL_GRACE_MS && call.user === user) up.push(call);
   }
@@ -98,12 +106,13 @@ export function holdCall(callId: string, sessionKey: string, user: string | null
   if (call && call.user !== user) return Promise.resolve({ end: false });
   // Also a request that arrives after its call's last word: a page's two requests may overtake each other.
   if (signal.aborted || (!call && (up >= MAX_OPEN || Date.now() - (book.over.get(callId) ?? -Infinity) <= CALL_JUST_ENDED_MS))) return Promise.resolve({ end: false });
-  if (!call) book.open.set(callId, call = { callId, openedAt: Date.now(), user, sessionKey, seenAt: Date.now(), answer: null, asked: null, asks: 0, read: 0, onWord: new Set<(word: Word) => void>() });
+  if (!call) book.open.set(callId, call = { callId, openedAt: Date.now(), user, sessionKey, seenAt: Date.now(), answer: null, got: null, onWord: new Map() });
   // The same page asking again: its earlier request is one nobody reads.
   call.answer?.(null);
-  if (call.asked) {
-    call.read = call.asks;
-    return Promise.resolve(answerWith(call.asked));
+  const asked = pending(call);
+  if (asked) {
+    tellPage(call, asked);
+    return Promise.resolve(answerWith(asked));
   }
   const mine = call;
   return new Promise((resolve) => {
@@ -112,7 +121,7 @@ export function holdCall(callId: string, sessionKey: string, user: string | null
       signal.removeEventListener("abort", gone);
       if (mine.answer === answer) mine.answer = null;
       mine.seenAt = Date.now();
-      if (asked) mine.read = mine.asks;
+      if (asked) tellPage(mine, asked);
       resolve(answerWith(asked));
     };
     const gone = () => answer(null);
@@ -132,7 +141,7 @@ export function callOver(callId: string, user: string | null): void {
   book.open.delete(callId);
   book.overAt.set(user, Date.now());
   call.answer?.(null);
-  for (const heard of call.onWord) heard("over");
+  for (const heard of call.onWord.keys()) heard("over");
 }
 
 /** The page's word that it does not do as asked: the owner only said goodbye, or there is nothing to pause yet. */
@@ -145,9 +154,13 @@ export const callScreen = (callId: string, user: string | null, screen: ScreenWo
 function callGoesOn(callId: string, user: string | null, word: Word): void {
   const call = book.open.get(callId);
   if (!call || call.user !== user) return;
-  // A word about the screen answers what the page has read, and leaves what was asked for since as it is.
-  if (typeof word === "string" || call.read === call.asks) call.asked = null;
-  for (const heard of call.onWord) heard(word);
+  const about = word === "paused" ? "pause" : call.got;
+  for (const [heard, one] of call.onWord) {
+    if (typeof word === "string") { if (one.what === about) heard(word); continue; }
+    if (one.what === "end" || one.what === "pause") continue;
+    // What the page was told of: a picture that somebody asked for a moment before is no answer to a later look. With the sharing over there is nothing left to look at.
+    if ((one.what === about && one.told) || (about === "stop" && one.what === "look" && typeof word.screen === "string")) heard(word);
+  }
 }
 
 export type EndCallAnswer =
@@ -172,24 +185,14 @@ export type ScreenAnswer = { seen: string } | { stopped: true } | { refused: Scr
 export interface AskedTurn { conversation: string; call?: string; began?: number }
 
 /** Ask a page for one of these, and wait for its word on it; null when none comes in time. */
-async function askPage(call: OpenCall, what: Asked, waitMs: number): Promise<Word | null> {
-  call.asked = what;
-  const mine = ++call.asks;
-  const word = await new Promise<Word | null>((resolve) => {
-    const heard = (said: Word | null) => {
-      // A picture that somebody asked for a moment before is no answer to this.
-      if (said !== null && typeof said !== "string" && (what === "end" || what === "pause" || call.read < mine)) return;
-      clearTimeout(timer);
-      call.onWord.delete(heard);
-      resolve(said);
-    };
+function askPage(call: OpenCall, what: Asked, waitMs: number): Promise<Word | null> {
+  // Once nobody waits any more the assistant has said that it did not work: a page that comes back later must not make that untrue.
+  return new Promise<Word | null>((resolve) => {
+    const heard = (said: Word | null) => { clearTimeout(timer); call.onWord.delete(heard); resolve(said); };
     const timer = setTimeout(() => heard(null), waitMs);
-    call.onWord.add(heard);
+    call.onWord.set(heard, { what, told: false });
     call.answer?.(what);
   });
-  // The assistant now says it did not work: a page that comes back later must not make that untrue. Unless it has asked again meanwhile, and still waits.
-  if (word === null && call.onWord.size === 0) call.asked = null;
-  return word;
 }
 
 /** Ask the page that holds that person's call to end it, and wait for its word that it has. */
@@ -231,14 +234,14 @@ export async function lookAtScreen(user: string | null, from: readonly AskedTurn
     conversation === one.sessionKey && (began === undefined ? spokenIn === one.callId : began >= one.openedAt)));
   if (!call) return { refused: "other_chat" };
   if (another) return { refused: "several_calls" };
-  if (call.asked === "end" || call.asked === "pause") return { refused: "not_now" };
-  if (call.asked === "stop") return { refused: "not_sharing" };
+  if (waitsFor(call, "end") || waitsFor(call, "pause")) return { refused: "not_now" };
+  if (waitsFor(call, "stop")) return { refused: "not_sharing" };
   const word = await askPage(call, "look", waitMs);
   if (word !== null && typeof word === "object") {
     if (typeof word.screen === "object") return word.screen;
     return { refused: word.screen === "stopped" ? "not_sharing" : word.screen };
   }
-  return { refused: word === "over" ? "no_call" : word === "paused" ? "paused" : "not_confirmed" };
+  return { refused: word === "over" ? "no_call" : "not_confirmed" };
 }
 
 /** Ask that person's page to stop sharing the screen, and wait for its word that it has. */
@@ -246,7 +249,7 @@ export async function stopScreen(user: string | null, waitMs = CALL_END_WAIT_MS)
   const [call, another] = openCalls(user);
   if (!call) return { refused: "no_call" };
   if (another) return { refused: "several_calls" };
-  if (call.asked === "end" || call.asked === "pause") return { refused: "not_now" };
+  if (waitsFor(call, "end") || waitsFor(call, "pause")) return { refused: "not_now" };
   const word = await askPage(call, "stop", waitMs);
   if (word === "over") return { stopped: true };
   if (word === null || typeof word === "string" || typeof word.screen === "object") return { refused: "not_confirmed" };

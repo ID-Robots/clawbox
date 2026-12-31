@@ -211,6 +211,7 @@ import {
   hasCodexLogin,
   noteOpenAILimit,
   OPENAI_SHARED_SIGNIN_CONFIG_KEY,
+  openAIKeyUnchangedSince,
   openAILimitedUntil,
   readOpenAIKey,
   refreshSharedChatGPT,
@@ -252,12 +253,14 @@ import {
   getInjectSecrets,
   isReservedSecretName,
   MAX_SECRETS,
+  openText,
   readRunSecretsBack,
   recordRunSecretsHanded,
   releaseRunSecretNames,
   freeRunSecrets,
   releaseRunSecrets,
   resolveSecretsForRun,
+  sealText,
   SECRET_INJECT_CONFIG_KEY,
   SECRET_NAME_RE,
   SECRETS_FILE_NAME,
@@ -269,9 +272,9 @@ import {
 import { appendSecretAudit, SECRETS_AUDIT_FILE_NAME } from "@/lib/secrets-audit";
 import { MACHINES_FILE_NAME } from "@/lib/coding-machines-shape";
 import { redactCredentialShapes } from "@/lib/incident-sanitize";
-import { forgetRunSecrets, redactForRun, redactSecrets, registerRunSecrets, runSecretsOf, type RunSecret } from "@/lib/secret-redact";
+import { forgetRunSecrets, MIN_REDACT_CHARS, redactForRun, redactSecrets, registerRunSecrets, runSecretsOf, type RunSecret } from "@/lib/secret-redact";
 import { CLAWBOX_READ_ONLY_TOOLS, RUN_READ_PROFILE } from "@/lib/clawbox-run-read-tools";
-import { CLAWBOX_READ_ONLY_ENTRY, isProjectScope, resolveRunMcpPlan, type RunMcpPlan } from "@/lib/project-mcp-servers";
+import { CLAWBOX_READ_ONLY_ENTRY, isProjectScope, mcpServerSecrets, resolveRunMcpPlan, type RunMcpPlan, type RunMcpServerConfig } from "@/lib/project-mcp-servers";
 import { listProjectFolders as listMultiFolderProjects, readProjectFolders as readMultiFolderList, type ProjectFolder } from "@/lib/project-folders";
 import {
   anotherAccountLikely,
@@ -285,6 +288,7 @@ import {
   probeAccountCredential,
   readAccountUsage,
   readAccounts,
+  readHeldCredential,
   removeCredentialHandoffs,
   startAnthropicAccounts,
   writeCredentialHandoff,
@@ -1430,6 +1434,31 @@ function sweepRunMcpConfigs(): void {
   }
 }
 
+/** Every value those files carry, by run, read before they go: what a run taken over was started with (restoreSecretsAfterRestart). Null for a run with a file that cannot be read. */
+function readRunMcpConfigSecrets(): Map<string, RunSecret[] | null> {
+  const found = new Map<string, RunSecret[] | null>();
+  let names: string[];
+  try {
+    names = fs.readdirSync(STREAM_DIR);
+  } catch {
+    return found;
+  }
+  for (const name of names) {
+    const id = RUN_MCP_CONFIG_RE.exec(name)?.[1];
+    if (!id) continue;
+    try {
+      const { mcpServers } = JSON.parse(fs.readFileSync(path.join(STREAM_DIR, name), "utf-8")) as { mcpServers: Record<string, RunMcpServerConfig> };
+      // Not the run's own clawbox server, which carries no secret (runClawboxServer).
+      const values = Object.entries(mcpServers).filter(([server]) => server !== CLAWBOX_READ_ONLY_ENTRY).flatMap(([server, config]) => mcpServerSecrets(server, config));
+      const earlier = found.get(id);
+      found.set(id, earlier === null ? null : [...(earlier ?? []), ...values]);
+    } catch {
+      found.set(id, null);
+    }
+  }
+  return found;
+}
+
 /** At boot, once the runs that survived are live again: the skills folder and memory copy of every other run, one whose record is gone included. A reattached run still reads its own. */
 function sweepRunSkills(): void {
   const namesIn = (dir: string): string[] => {
@@ -1442,6 +1471,9 @@ function sweepRunSkills(): void {
   for (const name of namesIn(STREAM_DIR)) {
     const id = RUN_SKILLS_RE.exec(name)?.[1];
     if (id && !live.has(id)) removeRunMcpConfigFile(name);
+    // The sealed credentials of a run that is over (keepRunCredentials): a paused run keeps its own, and one that gave up while its folder is there.
+    const holder = RUN_CREDENTIALS_RE.exec(name)?.[1];
+    if (holder && !isRunGoing(holder) && !carriesOnWithCredentials(holder, true)) forgetRunCredentials(holder);
   }
   for (const id of namesIn(artifactsRoot())) if (ARTIFACT_RUN_ID_RE.test(id) && !live.has(id)) removeRunMemory(id);
 }
@@ -2301,6 +2333,12 @@ export interface CodingRun {
    * fall after it, and the run holds what was resolved then, not a later save.
    */
   secretsResolvedAt?: number;
+  /**
+   * The sealed copy of its credentials that is this run's now (keepRunCredentials);
+   * null when the last one could not be written. A copy on disk under any other
+   * id is an older one that could not be removed: not all the run was handed.
+   */
+  credentialsCopy?: string | null;
   /**
    * This spawn's log was passed over unread after a restart (passOverStream):
    * a later server that can read it on starts past what was skipped, where
@@ -4440,10 +4478,11 @@ export function allowRuleContext(): AllowRuleContext {
  * `softProjectDir` anchors a soft path at the home, so a validator given NO
  * context treats nothing as soft and drops every harness-project rule on the
  * floor. That is the safe default for an unknown box and the wrong answer for
- * this one, which knows its own home: the three readers that cannot afford
- * `allowRuleContext()`'s two readdirs — the status (read on a polled route), a
- * run record read back off disk, and `buildRunArgs`, where asking for the deny
- * rules would be circular — pass this instead. `denyRules` is empty on
+ * this one, which knows its own home: the readers that cannot afford
+ * `allowRuleContext()`'s two readdirs — the status (read on a polled route), the
+ * owner's list (`getAllowRules`' default), a run record read back off disk, and
+ * `buildRunArgs`, where asking for the deny rules would be circular — pass this
+ * instead. `denyRules` is empty on
  * purpose: the deny half is either applied elsewhere (the status only
  * displays) or computed from the very list being validated (`buildRunArgs`).
  */
@@ -4455,13 +4494,14 @@ export function allowRuleHomeContext(): AllowRuleContext {
  * The owner's saved permission rules, re-validated on the way out.
  *
  * `context` is what makes that re-validation complete: without it a stored rule
- * clears the textual floor alone, with it the rule is judged against what this
+ * clears the textual floor and the home alone (`allowRuleHomeContext`, which
+ * the harness-project rules need), with it the rule is judged against what this
  * box denies RIGHT NOW. Optional because it costs two directory walks
  * (`allowRuleContext`) and the status route is polled every few seconds, where
  * a rule that has gone inert is only ever displayed. Every path that puts rules
  * on a run's command line passes one.
  */
-export async function getAllowRules(context?: AllowRuleContext): Promise<string[]> {
+export async function getAllowRules(context: AllowRuleContext = allowRuleHomeContext()): Promise<string[]> {
   return normalizeAllowRules(await configGet(CODING_AGENT_ALLOW_RULES_CONFIG_KEY), context);
 }
 
@@ -4479,16 +4519,16 @@ export async function getAllowRules(context?: AllowRuleContext): Promise<string[
  * @throws AllowRuleError carrying the rule-level code on anything refused
  */
 export async function addAllowRule(raw: unknown): Promise<string[]> {
-  // One context for both halves: the list on disk is re-judged against the same
-  // box the new rule is judged against, so a rule cannot be refused as a
-  // duplicate of one that would itself no longer be accepted.
-  const context = allowRuleContext();
-  const rules = await getAllowRules(context);
-  const verdict = validateAllowRule(raw, rules, context);
+  // The duplicate and the cap are judged against the list the owner sees, the
+  // rule itself against everything this box denies. Appended to the list as it
+  // is STORED, for `removeAllowRule`'s reason: an entry this box would not
+  // accept today is not lost by adding another one.
+  const saved = await configGet(CODING_AGENT_ALLOW_RULES_CONFIG_KEY);
+  const rules = normalizeAllowRules(saved, allowRuleHomeContext());
+  const verdict = validateAllowRule(raw, rules, allowRuleContext());
   if (!verdict.ok) throw new AllowRuleError(verdict.code, verdict.message);
-  const next = [...rules, verdict.rule];
-  await configSet(CODING_AGENT_ALLOW_RULES_CONFIG_KEY, next);
-  return next;
+  await configSet(CODING_AGENT_ALLOW_RULES_CONFIG_KEY, [...(Array.isArray(saved) ? saved : []), verdict.rule]);
+  return [...rules, verdict.rule];
 }
 
 /**
@@ -4499,20 +4539,27 @@ export async function addAllowRule(raw: unknown): Promise<string[]> {
  * the first one already took off is the owner asking for a state the box is
  * already in. Narrowing what a run may do is never the request this device
  * refuses on a technicality.
+ *
+ * The list is filtered as it is STORED, not as it is shown: an entry this box
+ * would not accept today is still the owner's, and is not theirs to lose by
+ * removing another one. An entry matches by its shown form too, because that is
+ * the text the owner pressed Remove on.
  */
 export async function removeAllowRule(raw: unknown): Promise<string[]> {
   if (typeof raw !== "string") {
     throw new AllowRuleError("malformed", "A permission rule must be text.");
   }
   const wanted = raw.trim();
-  const rules = await getAllowRules();
-  const next = rules.filter((rule) => rule !== wanted);
+  const saved = await configGet(CODING_AGENT_ALLOW_RULES_CONFIG_KEY);
+  const stored: unknown[] = Array.isArray(saved) ? saved : [];
+  const context = allowRuleHomeContext();
+  const next = stored.filter((entry) => entry !== wanted && normalizeAllowRules([entry], context)[0] !== wanted);
   // Nothing to write when nothing changed — the answer is still the list, so
   // the caller re-renders from the truth either way.
-  if (next.length !== rules.length) {
+  if (next.length !== stored.length) {
     await configSet(CODING_AGENT_ALLOW_RULES_CONFIG_KEY, next);
   }
-  return next;
+  return normalizeAllowRules(next, context);
 }
 
 /** Record that the owner finished (or re-entered) the setup wizard. */
@@ -5985,6 +6032,8 @@ function normalizeRun(raw: CodingRun): CodingRun {
         .slice(0, MAX_SECRETS));
     })(),
     ...(Number.isFinite((raw as { secretsResolvedAt?: unknown }).secretsResolvedAt) ? { secretsResolvedAt: (raw as { secretsResolvedAt: number }).secretsResolvedAt } : {}),
+    // Null is kept: a copy that failed is not a run of an earlier version, which has none.
+    ...((raw as { credentialsCopy?: unknown }).credentialsCopy === null || typeof (raw as { credentialsCopy?: unknown }).credentialsCopy === "string" ? { credentialsCopy: (raw as { credentialsCopy: string | null }).credentialsCopy } : {}),
     ...((raw as { outputUnread?: unknown }).outputUnread === true ? { outputUnread: true } : {}),
     effort: isEffort(raw.effort) ? raw.effort : DEFAULT_EFFORT,
     // A record written before this field existed, or one left by a restart,
@@ -6768,6 +6817,8 @@ interface RunStore {
   checkerCleanup?: Map<string, Promise<boolean>>;
   /** A builder's values kept for its checker's redaction table — see acceptanceScrub. Optional: a store from an older module. */
   acceptanceScrub?: Map<string, readonly RunSecret[]>;
+  /** Every credential a run was handed since it started — see runCredentialScrub. Optional: a store from an older module. */
+  runCredentialScrub?: Map<string, readonly KeptSecret[]>;
   /** Runs whose record says settled while their commit is still being made — see waitForRun. */
   unannounced: Set<string>;
   /** Runs whose proof pack is being written, and how many writes — see heldOn. Optional: a store from an older module. */
@@ -6913,7 +6964,9 @@ const REVIEW_OUTPUT_UNREAD = "The web server restarted without every secret valu
 export async function reconcileAfterRestart(): Promise<number> {
   // What a server that died mid-run left of its runs' MCP config files: each
   // was read by its harness at start, and its credentials are not left lying
-  // about for the next settle to maybe find.
+  // about for the next settle to maybe find. Read first: a run taken over
+  // below still has to have them masked.
+  const mcpSecrets = readRunMcpConfigSecrets();
   sweepRunMcpConfigs();
   const list = loadRuns();
   let repaired = 0;
@@ -6974,7 +7027,7 @@ export async function reconcileAfterRestart(): Promise<number> {
       // to mask what it prints; its proof pack is still built without the
       // proof command and screenshots, as a lost run's.
       proofAfterRestart.add(run.id);
-      const readable = await restoreSecretsAfterRestart(run);
+      const readable = await restoreSecretsAfterRestart(run, mcpSecrets.get(run.id));
       reattach(run, tools, readable);
       pushProgress(run, RUNNER_STEP.reattached);
       if (!readable) pushProgress(run, RUNNER_STEP.outputUnread);
@@ -7023,7 +7076,7 @@ export async function reconcileAfterRestart(): Promise<number> {
       if (scopeUnknown) store.keepTrees.add(run.id);
       // Its proof pack is built from the record: nothing is run on a restart's word.
       proofAfterRestart.add(run.id);
-      const readable = await restoreSecretsAfterRestart(run);
+      const readable = await restoreSecretsAfterRestart(run, mcpSecrets.get(run.id));
       if (!readable) pushProgress(run, RUNNER_STEP.outputUnread);
       settleLostRun(run, tools, readable);
       repaired += 1;
@@ -7031,6 +7084,10 @@ export async function reconcileAfterRestart(): Promise<number> {
     }
   }
   sweepRunSkills();
+  // The one-run copy of a run the last server ended — given up, say — and died before it was let go (endRunSecrets).
+  await releaseRunSecrets((runId) => !isRunGoing(runId)).catch((err) => {
+    console.error("[coding-agent] could not clear spent one-run secrets:", err instanceof Error ? err.message : err);
+  });
   if (changed) {
     try {
       writeAll(list);
@@ -7414,24 +7471,33 @@ async function readSecretsBackOf(of: CodingRun): Promise<RunSecretsReadBack> {
  * (readRunSecretsBack), into the tables a spawn arms (prepareRunSecrets), so its settle, its one
  * automatic retry and its checker go on as without the restart. A checker's
  * builder is read back the same way, into the values kept for its checker.
+ * The credentials the table holds beside them (credentialsOf) come back too
+ * (credentialsAfterRestart): the ones the run was started with, and what
+ * stands in their place now. `mcpFile`: what its MCP config file carried.
  *
  * False — nothing more of the run is read (reattach, settleLostRun), and it
  * ends with no answer, its chain going on as for a run lost to a restart —
  * when any value cannot be had back for certain: a one-run secret, which by
- * the owner's rule is never read again; one changed or removed since; the
+ * the owner's rule is never read again; one changed or removed since; a
+ * credential no copy was kept of that may have changed since; the
  * builder of a checker whose record is gone; or the account credential of a
  * checker that holds secrets, or whose builder does. Fails closed. Never throws.
  */
-async function restoreSecretsAfterRestart(run: CodingRun): Promise<boolean> {
+async function restoreSecretsAfterRestart(run: CodingRun, mcpFile: RunSecret[] | null | undefined): Promise<boolean> {
   const own = await readSecretsBackOf(run);
   const missing = [...own.missing];
   const origin = typeof run.acceptanceOf === "string" ? loadRuns().find((r) => r.id === run.acceptanceOf) : undefined;
   const builder = origin ? await readSecretsBackOf(origin) : null;
   if (typeof run.acceptanceOf === "string") missing.push(...(builder ? builder.missing : [`(its builder ${run.acceptanceOf})`]));
-  // The account credential such a checker was handed (registerRunRedaction) was
-  // in the last server's memory too, and no record says which value it was. A
-  // checker is handed no MCP server and no coding machine, whose secrets the
-  // table holds as well.
+  const credentials = await credentialsAfterRestart(run, mcpFile);
+  missing.push(...credentials.missing);
+  // Kept as a spawn keeps them, whether the run is read on now or by a later server: its MCP config file is gone by then.
+  if (credentials.missing.length === 0) {
+    const held = await heldSecretsKept(run);
+    await keepRunCredentials(run, [...credentials.values, ...held.values, ...held.missing.map((name) => ({ name, value: "", own: "run" as const }))]);
+  }
+  // The account credential of a checker that holds secrets, or whose builder
+  // does: its answer is not read on the copy kept of it.
   if (origin && [run, origin].some((r) => heldNamesOf(r).length > 0) && (run.provider === "anthropic" || runsOnCodex(run.provider))) missing.push(`(its ${run.provider} account)`);
   if (missing.length > 0) {
     // Nothing is armed for a run nothing more is read of.
@@ -7449,6 +7515,63 @@ async function restoreSecretsAfterRestart(run: CodingRun): Promise<boolean> {
   if (origin && kept.length > 0) acceptanceScrub.set(origin.id, [...(acceptanceScrub.get(origin.id) ?? []), ...kept]);
   registerRunRedaction(run.id, run.acceptanceOf);
   return true;
+}
+
+/**
+ * The credentials of a run taken over after a restart, for its redaction
+ * table: the copy sealed when it was started (keepRunCredentials), what its
+ * MCP config file carried, and what the box holds in their place now — a
+ * credential renewed or replaced since the start has both values masked.
+ * READ ONLY: nothing is renewed, and nothing is handed to the run.
+ *
+ * With no copy — a run an earlier version started, or whose copy could not be
+ * written or opened — what it holds is what the store says has not been saved
+ * again since its start; a value that cannot be said of is `missing`, and so is
+ * one only its feed still tells of: an account it was on before, an MCP server
+ * whose config file is gone. Never throws.
+ */
+async function credentialsAfterRestart(run: CodingRun, mcpFile: RunSecret[] | null | undefined): Promise<{ values: KeptSecret[]; missing: string[] }> {
+  const sealed = await readRunCredentials(run);
+  const values: KeptSecret[] = [...sealed.values, ...(mcpFile ?? [])];
+  const missing: string[] = [];
+  const unsure = (what: string) => {
+    if (!sealed.current) missing.push(`(${what})`);
+  };
+  // Its first line: a resume moves the other two on, and what it held before that one is still in its session.
+  const since = Math.min(run.progressAt[0] ?? run.startedAt, run.secretsResolvedAt ?? run.startedAt);
+  const harnessServers = (lines: readonly string[]) => lines.some((l) => l.startsWith(RUNNER_STEP.mcpServers([])) && l !== RUNNER_STEP.mcpServers([mcpEntryLabel(CLAWBOX_READ_ONLY_ENTRY)]));
+  // The config file is this turn's, an out of date copy the turns' before it was sealed: one in between, or of no known time, may have had another value.
+  const uncovered = run.progress.filter((_, i) => !(run.progressAt[i] <= sealed.at) && !(run.progressAt[i] >= (run.secretsResolvedAt ?? Infinity)));
+  if (mcpFile === null || harnessServers(mcpFile === undefined ? run.progress : uncovered)) unsure("its MCP servers");
+  try {
+    if (run.provider === "anthropic" && run.anthropicAccount) {
+      const now = await readHeldCredential(run.anthropicAccount, since);
+      if (now.secret) values.push({ name: "ANTHROPIC_ACCOUNT", value: now.secret });
+      if (!now.unchanged) unsure("its anthropic account");
+      if (run.accountSwitches.length > 0 || run.progress.filter((l) => l.startsWith(RUNNER_STEP.anthropicAccount("").slice(0, -1))).length > 1) unsure("an anthropic account it was on before");
+    }
+    if (runsOnCodex(run.provider)) {
+      // No key now is a run on the ChatGPT sign-in, which holds none — unless the store cannot be read (it throws), there is no sign-in, or
+      // its copy could not be written: it may have started on a key removed since. A record of an earlier version cannot say that.
+      // Read first: a key saved between the two is then a changed one.
+      const key = await readOpenAIKey();
+      const unchanged = await openAIKeyUnchangedSince(since);
+      if (key) values.push({ name: "OPENAI_API_KEY", value: key });
+      if (key ? !unchanged : run.credentialsCopy !== undefined || !(await getOpenAIConnection()).connected) unsure("its OpenAI key");
+    }
+    if (run.machine && run.provider === "clawbox-ai") {
+      const token = await configGet("clawai_token");
+      if (typeof token === "string" && token.trim()) values.push({ name: "CLAWBOX_AI_TOKEN", value: token.trim() });
+      // The config does not say since when.
+      unsure("its ClawBox AI token");
+    }
+    // As prepareRunMcp hands them out.
+    if (!run.readOnly && run.acceptanceOf === null && !isTeamChecker(run) && !runsOnCodex(run.provider)) values.push(...((await resolveRunMcpPlan(await projectScopeFor(run)).catch(() => null))?.secrets ?? []));
+  } catch (err) {
+    console.error(`[coding-agent] ${run.id}: the credentials it may hold could not be read after the restart:`, err instanceof Error ? err.message : err);
+    unsure("its credentials");
+  }
+  return { values, missing };
 }
 
 /**
@@ -9485,6 +9608,27 @@ function isRunGoing(runId: string): boolean {
 }
 
 /**
+ * True while a settled run may still be carried on in the session that knows
+ * what it was handed: it gave up (its Resume), or its chain can still hand its
+ * failed checks back. Its credentials stay until then (keepRunCredentials), to
+ * mask with. `withFolder`: one that gave up, only while its folder is there.
+ */
+function carriesOnWithCredentials(runId: string, withFolder = false): boolean {
+  // One more round of a run that gave up: a launch that fails puts it back as it waited (launchOrPutBack).
+  if (runChainOpen(runId) || capAnswerLaunching.has(runId)) return true;
+  const run = loadRuns().find((r) => r.id === runId) ?? readOlderRun(runId);
+  return run?.status === "gave_up" && (!withFolder || folderPresent(run.directory));
+}
+
+/** A settle chain has ended: the credentials of its run, and of the run it reviewed or checked, go with it when that one is over too. */
+function endChainCredentials(runId: string): void {
+  const run = loadRuns().find((r) => r.id === runId);
+  for (const id of [runId, run?.reviewOf, run?.acceptanceOf]) {
+    if (id && !isRunGoing(id) && !carriesOnWithCredentials(id)) forgetRunCredentials(id);
+  }
+}
+
+/**
  * The run is over — finished, failed, stopped, or never started — so the copies
  * the owner limited to it go from the store, with their audit line. Tracked
  * settle work: the store write is asynchronous and must not be lost to a reset.
@@ -9497,6 +9641,9 @@ function endRunSecrets(run: CodingRun, neverStarted = false): void {
   // token) goes with it. Kept until here so a respawn of the same stretch —
   // the transient retry, an account switch — still reaches the machine.
   forgetRemoteSpawn(run.id);
+  if (!carriesOnWithCredentials(run.id)) forgetRunCredentials(run.id);
+  // The values a pause kept: where acceptance checks run, their chain lets them go.
+  if (!run.acceptance && run.acceptanceOf === null) acceptanceScrub.delete(run.id);
   trackSettleWork(neverStarted ? freeRunSecrets(run.id) : releaseRunSecrets((runId) => runId === run.id));
 }
 
@@ -9543,7 +9690,7 @@ function auditUnstartedSpawn(runId: string): void {
  * server holds none of them:
  *  - an acceptance checker: every name its builder's record holds, and its own
  *    as the builder's below;
- *  - a builder held to acceptance checks (its draft round too): the names of
+ *  - any other run (a builder's draft round too): the names of
  *    its earlier turns this resume does not hand it again (`handed`). A name
  *    handed again is in its table with the value it is handed NOW, so it is
  *    taken only where that is the value it held: the one read back, or a
@@ -9560,7 +9707,7 @@ function auditUnstartedSpawn(runId: string): void {
 async function keepSecretsAfterRestart(run: CodingRun, handed: Pick<ResolvedRunSecrets, "env" | "scopes">): Promise<string[]> {
   if (run.status !== "paused" && !waitsForSlot(run)) return [];
   const of = typeof run.acceptanceOf === "string" ? run.acceptanceOf : null;
-  const builder = of ? loadRuns().find((r) => r.id === of) : run.acceptance && run.acceptanceOf === null ? run : undefined;
+  const builder = of ? loadRuns().find((r) => r.id === of) : run;
   if (!builder && of && !acceptanceScrub.has(of)) return [`(its builder ${of})`];
   const missing: string[] = [];
   const putBack = new Map<string, RunSecret[]>();
@@ -9605,10 +9752,19 @@ async function prepareRunSecrets(run: CodingRun): Promise<ResolvedRunSecrets> {
   // Before anything is armed: a resume that cannot keep what the run or its
   // builder held out of its record is refused, the run left paused as it was —
   // what this resolve claimed goes back, as for a resume the lock refuses.
-  const lost = await keepSecretsAfterRestart(run, resolved);
+  // The credentials beside them the same: a run paused by an earlier server, of
+  // which this one holds none (keepRunCredentials), has them back or is refused.
+  // So is one whose next round the restart cut off, or that waited for a free slot. One that gave up too, unless its record is of an earlier version, which kept no copy.
+  const credentials = (run.status === "paused" || runChainOpen(run.id) || (run.status === "gave_up" && run.credentialsCopy !== undefined)) && !runCredentialScrub.has(run.id)
+    ? await credentialsAfterRestart(run, undefined)
+    : { values: (await readRunCredentials(run)).values, missing: [] };
+  // Its own secrets the same way, when it gave up or its next round is due: a paused run's, and a waiting round's, are keepSecretsAfterRestart's.
+  const held = run.status === "gave_up" || (runChainOpen(run.id) && run.status !== "paused" && !waitsForSlot(run)) ? await heldSecretsKept(run) : { values: [], missing: [] };
+  const missing = [...credentials.missing, ...held.missing];
+  const lost = missing.length > 0 ? missing : await keepSecretsAfterRestart(run, resolved);
   if (lost.length > 0) {
     trackSettleWork(releaseRunSecretNames(run.id, resolved.claimed));
-    throw new CodingAgentError("invalid", `Not resumed: the box no longer keeps what hides the secret values this run or its builder held (${lost.join(", ")}), as after a web server restart, and they cannot be read back for certain (a one-run secret, or one changed or removed since), so what it prints could reach its record in plain text.${run.status === "paused" ? ` It stays paused; Stop ends ${typeof run.acceptanceOf === "string" ? "the check" : "the run"}.` : ""}`);
+    throw new CodingAgentError("invalid", `Not resumed: the box no longer keeps what hides the secret values this run or its builder held (${lost.join(", ")}), as after a web server restart, and they cannot be read back for certain (a one-run secret, or one changed or removed since), so what it prints could reach its record in plain text.${run.status === "paused" ? ` It stays paused; Stop ends ${typeof run.acceptanceOf === "string" ? "the check" : "the run"}.` : run.status === "gave_up" ? " It stays given up." : ""}`);
   }
   runSecretEnv.set(run.id, resolved.env);
   runSecretScopes.set(run.id, resolved.scopes);
@@ -9629,18 +9785,29 @@ async function prepareRunSecrets(run: CodingRun): Promise<ResolvedRunSecrets> {
   // (coding-machines-remote.ts) — before the redaction table, which arms the
   // ClawBox AI token such a run is handed. Nothing at all for a run on the box.
   await prepareRemoteSpawn(run);
+  // …and what its earlier stretches were handed: resumed, it may quote a
+  // credential that was renewed or replaced while it was paused.
+  // Its own secrets with them, those a restart had put back for its Resume too:
+  // it may give up, and be resumed with others. None is lost any more, or this was refused above.
+  runCredentialScrub.set(run.id, (runCredentialScrub.get(run.id) ?? []).filter((s) => s.value));
+  await keepRunCredentials(run, [
+    ...credentials.values.filter((s) => s.value),
+    ...held.values,
+    ...Object.entries(resolved.env).map(([name, value]) => ({ name, value, own: resolved.oneRun?.includes(name) ? "run" as const : "stored" as const })),
+    ...(acceptanceScrub.get(run.id) ?? []).map((s) => ({ ...s, own: "stored" as const })),
+  ]);
   registerRunRedaction(run.id, run.acceptanceOf);
   run.secretNames = resolved.names;
   run.secretsResolvedAt = resolvedAt;
   // A name an earlier turn held, whose value still masks this run and its
-  // checker (acceptanceScrub: a draft round's builder), stays on the record
+  // checker (acceptanceScrub: a draft round's builder; ownKept), stays on the record
   // under no scope when this turn does not have it from the same one, or not
   // with the same value (saved again in the pause, which the shifted start can
   // hide from the read back): a server that takes either over after a restart
   // cannot read that value back, and fails closed (restoreSecretsAfterRestart).
-  const earlier = acceptanceScrub.has(run.id) ? run.secretScopes ?? {} : {};
-  const held = acceptanceScrub.get(run.id) ?? [];
-  const unsure = Object.keys(earlier).filter((n) => earlier[n] !== resolved.scopes[n] || held.some((s) => s.name === n && s.value !== resolved.env[n]));
+  const masked = [...(acceptanceScrub.get(run.id) ?? []), ...ownKept(run.id)];
+  const earlier = masked.length > 0 ? run.secretScopes ?? {} : {};
+  const unsure = Object.keys(earlier).filter((n) => earlier[n] !== resolved.scopes[n] || masked.some((s) => s.name === n && s.value !== resolved.env[n]));
   // Those first: the record's cap on load (normalizeRun) drops a name this
   // turn has (read back then as on a record without scopes) before one of them.
   run.secretScopes = Object.fromEntries([...unsure.map((n) => [n, ""]), ...Object.entries(resolved.scopes).filter(([n]) => !unsure.includes(n))]);
@@ -9845,6 +10012,13 @@ function registerRunRedaction(runId: string, acceptanceOf?: string | null): void
   // An acceptance checker: the builder's kept values too (acceptanceScrub). It
   // may quote what the builder's work holds, a value it was never handed.
   if (acceptanceOf) list.push(...(acceptanceScrub.get(acceptanceOf) ?? []));
+  list.push(...credentialsOf(runId), ...(runCredentialScrub.get(runId) ?? []));
+  registerRunSecrets(runId, list);
+}
+
+/** What a run's next spawn is handed beside the owner's secrets, as its redaction table names it. */
+function credentialsOf(runId: string): RunSecret[] {
+  const list: RunSecret[] = [];
   const account = runAnthropicCredential.get(runId);
   if (account?.credential.secret) list.push({ name: "ANTHROPIC_ACCOUNT", value: account.credential.secret });
   const openaiKey = runOpenAIKey.get(runId);
@@ -9856,7 +10030,108 @@ function registerRunRedaction(runId: string, acceptanceOf?: string | null): void
   // Every env and header value of the project's MCP servers: the run holds
   // them through its config file, and one it echoes must not reach the record.
   list.push(...(runMcpPlan.get(runId)?.secrets ?? []));
-  registerRunSecrets(runId, list);
+  return list;
+}
+
+/**
+ * A value kept to mask a run with. `own`: one of the owner's secrets, "run"
+ * for one lent to this run alone — its value never goes on disk, sealed or
+ * not, so the next server finds the name with an empty value: lost.
+ */
+type KeptSecret = RunSecret & { own?: "stored" | "run" };
+
+/**
+ * Every credential a run was handed since it started (credentialsOf), and
+ * every secret of the owner's, until it is over: masked in all it says,
+ * whatever a renewal, an account switch, a pause or the owner's Resume of a
+ * run that gave up put in its place since. Never handed to a process.
+ */
+const runCredentialScrub: Map<string, readonly KeptSecret[]> =
+  store.runCredentialScrub ?? (store.runCredentialScrub = new Map<string, readonly KeptSecret[]>());
+
+/** The owner's secrets among them, those whose value is still known. */
+const ownKept = (runId: string): RunSecret[] =>
+  (runCredentialScrub.get(runId) ?? []).filter((s) => s.own && s.value).map(({ name, value }) => ({ name, value }));
+
+/**
+ * The owner's secrets a run held that keepRunCredentials does not hold for it
+ * — in memory, or in the sealed copy its record names: one an earlier version
+ * started, a copy that failed — read back from the store. `missing`: the ones
+ * that cannot be, and the one-run ones a restart lost. Never throws.
+ */
+async function heldSecretsKept(run: CodingRun): Promise<{ values: KeptSecret[]; missing: string[] }> {
+  const sealed = await readRunCredentials(run);
+  const kept = runCredentialScrub.get(run.id) ?? (sealed.current ? sealed.values : []);
+  const lost = kept.filter((s) => s.own && !s.value).map((s) => s.name);
+  const unkept = heldNamesOf(run).filter((n) => !kept.some((s) => s.own && s.name === n));
+  const back = unkept.length > 0 ? await readSecretsBackOf(run) : { env: {} as Record<string, string>, missing: [] as string[] };
+  return {
+    values: unkept.filter((n) => n in back.env).map((name) => ({ name, value: back.env[name], own: "stored" })),
+    missing: [...new Set([...lost, ...unkept.filter((n) => back.missing.includes(n))])],
+  };
+}
+
+/** The same values for the next server, SEALED under the secret store's key (sealText) — beside the stream logs, which no run may read. */
+const RUN_CREDENTIALS_RE = /^(run-[A-Za-z0-9_-]+)\.credentials$/;
+const runCredentialsPath = (runId: string): string => path.join(STREAM_DIR, `${runId}.credentials`);
+
+/**
+ * Keep what the next spawn of a run is handed, and `more`, with what it was
+ * handed before: in memory, and in its sealed file. Awaited before that spawn.
+ * A run that holds none has a copy that says so: no copy is not knowing.
+ * Never throws: a copy that cannot be written is no copy, never an older one.
+ */
+async function keepRunCredentials(run: CodingRun, more: readonly KeptSecret[]): Promise<void> {
+  const runId = run.id;
+  const all: KeptSecret[] = [...credentialsOf(runId), ...more, ...(runCredentialScrub.get(runId) ?? [])];
+  // A value lent for one run is that wherever else it is named: no other entry may take it to the file.
+  const lent = new Set(all.filter((s) => s.own === "run" && s.value).map((s) => s.value));
+  const byValue = new Map<string, KeptSecret>();
+  for (const s of all) {
+    // One with no value is kept by its name.
+    const key = `${s.own ? s.name : ""}\0${s.value}`;
+    if ((s.value.length >= MIN_REDACT_CHARS || s.own === "run") && !byValue.has(key)) byValue.set(key, { ...s, ...(lent.has(s.value) ? { own: "run" as const } : {}) });
+  }
+  runCredentialScrub.set(runId, [...byValue.values()]);
+  // Named on the record only once it is there: until then, and when it fails, the one on disk is not this run's any more.
+  run.credentialsCopy = null;
+  const copy = randomBytes(8).toString("hex");
+  try {
+    const sealed = await sealText(runId, JSON.stringify({ copy, at: Date.now(), values: [...byValue.values()].map((s) => (s.own === "run" ? { ...s, value: "" } : s)) }));
+    fs.mkdirSync(STREAM_DIR, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(runCredentialsPath(runId), sealed, { mode: 0o600 });
+    run.credentialsCopy = copy;
+  } catch (err) {
+    try {
+      fs.rmSync(runCredentialsPath(runId), { force: true });
+    } catch { /* said below */ }
+    console.error(`[coding-agent] ${runId}: no copy of its credentials could be kept for a restart:`, err instanceof Error ? err.message : err);
+  }
+  persist();
+}
+
+/**
+ * What keepRunCredentials sealed for a run. `current`: the copy its record
+ * names, so it is all the run was handed. An older one that could not be
+ * removed still has values to mask, and says nothing of the later ones.
+ */
+async function readRunCredentials(run: CodingRun): Promise<{ values: KeptSecret[]; at: number; current: boolean }> {
+  try {
+    const text = await openText(run.id, fs.readFileSync(runCredentialsPath(run.id), "utf-8"));
+    const sealed = JSON.parse(text ?? "null") as { copy: string; at: number; values: KeptSecret[] } | null;
+    if (Array.isArray(sealed?.values)) return { values: sealed.values, at: sealed.at, current: sealed.copy === run.credentialsCopy };
+  } catch { /* no copy, or none this box can open */ }
+  return { values: [], at: 0, current: false };
+}
+
+/** The run is over: its credentials go, from memory and from disk. */
+function forgetRunCredentials(runId: string): void {
+  runCredentialScrub.delete(runId);
+  try {
+    fs.rmSync(runCredentialsPath(runId), { force: true });
+  } catch (err) {
+    console.warn(`[coding-agent] could not remove the sealed credentials of ${runId}:`, err instanceof Error ? err.message : err);
+  }
 }
 
 /**
@@ -14660,6 +14935,8 @@ async function launchOrPutBack(run: CodingRun, resume: () => Promise<CodingRun>)
     throw err;
   } finally {
     capAnswerLaunching.delete(runId);
+    // Over meanwhile, and not put back: what was held for that goes now.
+    if (!isRunGoing(runId) && !carriesOnWithCredentials(runId)) forgetRunCredentials(runId);
   }
 }
 
@@ -16273,6 +16550,7 @@ export function acceptRun(id: string, by: AcceptedAsIs["by"], rawReason: unknown
   run.status = "completed";
   run.error = null;
   run.resumable = false;
+  forgetRunCredentials(run.id);
   // Answered: the stop at the cap, and whoever was still to be asked about it (settleCapWake).
   if (run.fixRounds?.stop) run.fixRounds = { ...run.fixRounds, stop: null };
   run.capWake = null;
@@ -16336,7 +16614,8 @@ async function settleFinishSteps(run: CodingRun, state: LiveRun, restoreCarried:
 
 /**
  * The builder's secret values, kept from its settle until its acceptance
- * checker's answer has been scrubbed with them (settleAcceptanceChecker): the
+ * checker's answer has been scrubbed with them (settleAcceptanceChecker), and
+ * any paused run's, until that run is over: the
  * builder's own redaction table is dropped when it settles, and the checker
  * may quote what the builder's work holds. Never handed to the checker: only
  * its redaction table holds them (registerRunRedaction).
@@ -16581,7 +16860,9 @@ function trackSettleWork(work: Promise<unknown>, runId?: string): void {
     const all = before ? Promise.all([before, done]).then(() => undefined) : done;
     settleChains.set(runId, all);
     void all.finally(() => {
-      if (settleChains.get(runId) === all) settleChains.delete(runId);
+      if (settleChains.get(runId) !== all) return;
+      settleChains.delete(runId);
+      endChainCredentials(runId);
     });
   }
 }
@@ -17176,6 +17457,7 @@ async function continueOnAnotherAccount(
   // Carried on, as the move is the same run's next try — but never past a
   // copy's last day, which may have gone by while this run waited for an account.
   const carried = carriedSecrets ? await withoutExpiredSecrets(carriedSecrets, runSecretScopes.get(run.id) ?? {}) : {};
+  if (prepared.credential.secret) await keepRunCredentials(run, [{ name: "ANTHROPIC_ACCOUNT", value: prepared.credential.secret }]);
   restoreRunSecrets(run.id, carried, {
     accountId: prepared.account.id,
     label: prepared.account.label,
@@ -17993,10 +18275,11 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
       // anyone is told the run finished, the deliverable is judged or a pull
       // request is opened — the project's own checks, run by the box.
       // A builder held to acceptance checks: its values outlive its redaction
-      // table, until its checker's answer is scrubbed (acceptanceScrub). A
-      // paused checker's own too: its Resume may be handed others.
-      if ((run.acceptanceOf === null ? run.acceptance : settled === "paused") && carriedSecrets) {
-        acceptanceScrub.set(run.id, [...(acceptanceScrub.get(run.id) ?? []), ...Object.entries(carriedSecrets).map(([name, value]) => ({ name, value }))]);
+      // table, until its checker's answer is scrubbed (acceptanceScrub). Any
+      // paused run's own too: its Resume may be handed others. With them what
+      // it held before it gave up and was resumed (ownKept).
+      if ((settled === "paused" || (run.acceptanceOf === null && run.acceptance)) && carriedSecrets) {
+        acceptanceScrub.set(run.id, [...(acceptanceScrub.get(run.id) ?? []), ...Object.entries(carriedSecrets).map(([name, value]) => ({ name, value })), ...ownKept(run.id)]);
       }
       if (finishStepsApply(run, state.endRequested)) {
         const carried = Object.entries(carriedSecrets ?? {}).map(([name, value]) => ({ name, value }));
@@ -20478,6 +20761,7 @@ function dropRun(run: CodingRun): void {
   removeRunInputs(run.id);
   removeStreamLogs(run.id);
   removeRunInbox(run.id);
+  forgetRunCredentials(run.id);
   // Nothing waits on a run that is gone.
   supersedeDecisions({ runId: run.id });
 }
@@ -20491,6 +20775,7 @@ function dropOlderRun(entry: OlderRunEntry): void {
     // so nothing is left on the flash that nothing lists.
     removeArtifacts(entry.id);
     removeRunInputs(entry.id);
+    forgetRunCredentials(entry.id);
   }
   removeOlderRun(entry.id);
 }
@@ -21081,6 +21366,8 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
       // Only what THIS resolve claimed: the copies a stopped run's own settle
       // released are already gone, and the paused run's are not this attempt's.
       trackSettleWork(releaseRunSecretNames(run.id, prepared.claimed));
+      // The sealed copy too, written after the Stop took the one before: a stop still settling takes it at its end.
+      if (!isRunGoing(run.id) && !carriesOnWithCredentials(run.id)) forgetRunCredentials(run.id);
       if (!live) throw new CodingAgentError("not_found", "There is no coding run with that id.");
       return cloneRun(live);
     }
@@ -22225,6 +22512,7 @@ function endEveryLiveRun(): ChildProcess[] {
   transitions.clear();
   runSecretEnv.clear();
   acceptanceScrub.clear();
+  runCredentialScrub.clear();
   proofScrub.clear();
   proofAfterRestart.clear();
   proofPackWriting.clear();

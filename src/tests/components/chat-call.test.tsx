@@ -17,6 +17,7 @@ import { HarnessError, type HarnessAdapter } from "@/lib/harness/transport";
 import { CALL_SETTINGS_CHANGED_EVENT } from "@/lib/ui-events";
 import { createLiveWords } from "@/lib/call/live-words";
 import { FakeGatewaySocket, FakeMic, FakePeer, fakeTalkGateway } from "@/tests/helpers/fake-call";
+import { setWakePage } from "@/lib/call/wake-listen";
 
 /** The call as a chat mounts it: who gets the button, what the views say, and the card a call leaves behind. */
 
@@ -667,7 +668,13 @@ describe("a pause (TASK-4112)", () => {
     fireEvent.click(screen.getByTestId("call-pause"));
     expect(screen.getByTestId("call-status").textContent).toBe("Paused");
     expect(screen.getByTestId("call-crab").dataset.pose).toBe("paused");
-    expect(screen.getByTestId("call-paused-hint").textContent).toContain("30 minutes");
+    expect(screen.getByTestId("call-paused-hint").textContent).toBe("Your microphone is off. After a pause of 30 minutes the call ends.");
+    // The wake phrase listens with a microphone of its own.
+    act(() => setWakePage({ listening: "starting", phrase: "Hey Claw" }));
+    expect(screen.getByTestId("call-paused-hint").textContent).toBe("After a pause of 30 minutes the call ends.");
+    act(() => setWakePage({ listening: "listening" }));
+    expect(screen.getByTestId("call-paused-hint").textContent).toBe("Listening for “Hey Claw” · After a pause of 30 minutes the call ends.");
+    act(() => setWakePage({ listening: "off", phrase: "" }));
     expect(screen.queryByTestId("call-pause")).toBeNull();
     expect(screen.getByTestId("call-resume").getAttribute("aria-label")).toBe("Continue");
     expect(place()).toEqual(before.map((id) => (id === "call-pause" ? "call-resume" : id)));

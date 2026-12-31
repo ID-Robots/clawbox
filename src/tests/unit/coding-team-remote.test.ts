@@ -665,7 +665,7 @@ describe("a reviewer on a coding machine", () => {
     expect(reviewCloses()).toHaveLength(1);
   });
 
-  it("does a review the restart interrupted again on the box when its machine was lost", async () => {
+  it.each([["its own name", ""], ["the longer name it has where an earlier team's folder was in the way", "own"]])("does a review the restart interrupted again on the box when its machine was lost: its folder has %s", async (_name, taken) => {
     runner.getRolePlacement.mockResolvedValue({ worker: "local", reviewer: "auto" });
     const { createBoard, postTask, saveBoard } = await import("@/lib/coding-team-board");
     const dir = path.join(root, "site");
@@ -675,6 +675,9 @@ describe("a reviewer on a coding machine", () => {
     b.status = "working";
     b.branch = `clawbox/${b.id}`;
     b.base = "main";
+    const plain = path.join(dir, ".clawbox/worktrees/review-t1-1");
+    const folder = taken ? plain + b.id.replace(/^team/, "") : plain;
+    for (const f of [plain, folder]) fs.mkdirSync(f, { recursive: true });
     // t1 was merged and under review on build-pc by run-00000003 when the box went; that run lost its machine.
     Object.assign(t1, { status: "complete", result: "index done", attempts: 1, worktree: null, branch: null, assigned_to: "run-00000002", reviewRunId: "run-00000003" });
     b.plannerRunId = "run-00000001";
@@ -688,7 +691,9 @@ describe("a reviewer on a coding machine", () => {
     expect(await team.resumeOrphanedTeams()).toBe(1);
     const done = await finished(b.id);
     expect(done.status).toBe("done");
-    expect(remote.closeCheckout).toHaveBeenCalledWith(expect.objectContaining({ machine: BUILD, bringBack: false, runIds: ["run-00000003"] }));
+    expect(remote.closeCheckout).toHaveBeenCalledWith(expect.objectContaining({ machine: BUILD, bringBack: false, checkout: { path: folder }, runIds: ["run-00000003"] }));
+    // The interrupted review's folder first; the one done again has its own.
+    expect(plumbing.removeWorktree.mock.calls[0]).toEqual([dir, folder, { dropBranch: `clawbox/${b.id}-review-t1-1` }]);
     // Done again once, on the box, as on the live path — never on build-pc again.
     const reviewers = starts.filter((s) => (s.team as { role?: string }).role === "reviewer");
     expect(reviewers).toHaveLength(1);
@@ -698,7 +703,7 @@ describe("a reviewer on a coding machine", () => {
     expect(done.tasks[0].review?.verdict).toBe("accepted");
   });
 
-  it("closes a review's workspace on its machine too when the restart closes the team", async () => {
+  it.each([["its own name", ""], ["the longer name it has where an earlier team's folder was in the way", "own"]])("closes a review's workspace on its machine too when the restart closes the team: its folder has %s", async (_name, taken) => {
     const { createBoard, postTask, saveBoard } = await import("@/lib/coding-team-board");
     const dir = path.join(root, "site");
     fs.mkdirSync(path.join(dir, ".clawbox/worktrees/review-t1-1"), { recursive: true });
@@ -707,6 +712,9 @@ describe("a reviewer on a coding machine", () => {
     b.status = "working";
     b.branch = `clawbox/${b.id}`;
     b.base = "main";
+    const plain = path.join(dir, ".clawbox/worktrees/review-t1-1");
+    const folder = taken ? plain + b.id.replace(/^team/, "") : plain;
+    fs.mkdirSync(folder, { recursive: true });
     Object.assign(t1, { status: "complete", result: "index done", attempts: 1, worktree: null, branch: null, assigned_to: "run-00000002", reviewRunId: "run-00000003" });
     b.runs.push({ id: "run-00000002", role: "worker", taskId: "t1" }, { id: "run-00000003", role: "reviewer", taskId: "t1", machine: BUILD.name }, { id: "run-00000004", role: "reviewer", taskId: "t1", machine: BUILD.name });
     saveBoard(b);
@@ -715,9 +723,9 @@ describe("a reviewer on a coding machine", () => {
     for (const id of ["run-00000003", "run-00000004"]) runs.set(id, { id, status: "completed", summary: "looks fine", machine: BUILD, directory: dir });
     team.claimOrphanedTeams();
     expect(await team.closeOrphanedTeams()).toBe(1);
-    const folder = path.join(dir, ".clawbox/worktrees/review-t1-1");
     expect(remote.closeCheckout.mock.calls.map((c) => c[0])).toEqual([expect.objectContaining({ machine: BUILD, checkout: { path: folder }, bringBack: false, runIds: ["run-00000003", "run-00000004"] })]);
     expect(plumbing.removeWorktree).toHaveBeenCalledWith(dir, folder);
+    if (taken) expect(plumbing.removeWorktree).not.toHaveBeenCalledWith(dir, plain);
   });
 
   it("checks a task again on the box when the restart interrupted its checker and the checker's machine was lost", async () => {

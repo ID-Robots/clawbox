@@ -45,8 +45,13 @@
  *    over has it rebuilt from the store, by the names on its record, before a
  *    line of its log is read (`restoreSecretsAfterRestart` in coding-agent.ts);
  *    a run whose values cannot all be had back — a one-run secret is never
- *    read back — has nothing more of its output read at all. There is no path
- *    where output is recorded with the table gone.
+ *    read back — has nothing more of its output read at all. The credentials
+ *    beside the owner's secrets (its account's, its MCP servers', a coding
+ *    machine's) come back from a copy sealed under the store's key for as long
+ *    as the run is not over (`keepRunCredentials`). So do the owner's secrets
+ *    of a run that gave up, for its Resume — never a one-run one, whose Resume
+ *    is refused then. There is no path where output is recorded with the table
+ *    gone.
  */
 
 /**

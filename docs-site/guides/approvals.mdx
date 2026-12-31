@@ -1,0 +1,33 @@
+---
+title: "Approvals, Activity & Spend"
+icon: "circle-check"
+summary: "Answer what your agents are waiting for, see what the box is doing right now, and set spending limits."
+---
+
+Three places show the owner what the agents are doing. They work on OpenClaw and on Hermes, and only
+the owner sees them.
+
+## Approvals
+
+The **Approvals** app lists every action an agent waits for your yes on: commands the assistant wants
+to run, and emails it wrote. Each line names the agent and the action, with **Approve** and **Reject**.
+The number on its icon says how many wait. Something you answered elsewhere, such as in the chat,
+leaves the list by itself. An approval counts for that one action only.
+
+## Live activity
+
+The **Live activity** app shows what runs on the box now: answers in the chat, downloads and installs,
+coding runs, and what is on a schedule. Each has its start time, and a **Stop** where it can be stopped.
+
+## What it costs
+
+**Settings → AI → What it costs** shows what each agent used today and this month, by model.
+
+- Models on your own API keys are priced in US dollars from a price list. A model that is not on it
+  says **Not measured**.
+- ClawBox AI counts credits for your whole account, so credits per agent are not measured.
+- Models on the box are free.
+
+Under **Spending limits** you can set a daily and a monthly limit in dollars for an agent. You get a
+notice at 80%. At 100% the agent's next call on your own keys is refused until you raise the limit, or
+the day or month ends.

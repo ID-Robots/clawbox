@@ -1142,7 +1142,7 @@ describe("many agents at once", () => {
       const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
       const done = await finished(board.id);
       expect(plumbing.removeWorktree.mock.calls.map((c) => c[1])).not.toContain(T1);
-      expect(done.log.filter((e) => e.type === "note").map((e) => e.message)).toContain(`Could not put what run-00000002 left uncommitted on clawbox/${board.id}-t1-1, so its worktree is kept at ${T1}: fatal: Unable to create index.lock`);
+      expect(done.log.filter((e) => e.type === "note").map((e) => e.message)).toContain(`Worktree kept at ${T1}: could not put what run-00000002 left uncommitted on clawbox/${board.id}-t1-1: fatal: Unable to create index.lock`);
       expect(mergedBranches()).not.toContain("t1-1");
     });
   }

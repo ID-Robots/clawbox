@@ -31,7 +31,7 @@ For choosing a provider as a user, see [Choose Your AI Provider](/setup/choose-a
 | **xAI Grok** | `xai-…` API key, or a SuperGrok / X Premium sign-in | `xai/…` | the newest of `grok-4.7`, `grok-4.6`, `grok-4.5` | New in 4.3. The sign-in is run by the core's own xAI plugin through `/setup-api/ai-models/xai-login` and approved on any device |
 | **Ollama** (local) | none (per-install bearer) | `ollama/…` | `llama3.2:3b` | Context capped 32k / 8k output for Jetson RAM |
 | **llama.cpp** (local) | none (per-install bearer) | `llamacpp/…` | (bundled model) | OpenAI-compat local server |
-| **External engine** (Local AI) | the engine's own key, or none | `clawext/…` | (the model you enter) | Any OpenAI-compatible server you run, in place of the on-device model — see [External AI engine](#external-ai-engine) |
+| **AI on another computer of yours** (Local AI) | the engine's own key, or none | `clawext/…` | (the model you enter) | Any OpenAI-compatible server you run, in place of the on-device model — see [External AI engine](#external-ai-engine) |
 
 <Warning>
 **OpenAI has two distinct lanes, and since OpenClaw 2 they share one namespace.** Both are `openai/…`; what separates them is the *credential* and one config key. The API key is the auth profile `openai:default`; the ChatGPT subscription is the OAuth profile `openai:chatgpt`, and its models carry `agents.defaults.models."openai/<id>".agentRuntime.id = "codex"`, which is what routes the turn through the Codex app-server and your ChatGPT plan. The catalogs still differ: the API lane carries the `-pro` tiers *in addition* to `gpt-5.4/5.5/5.6`, while the subscription serves `gpt-5.6-sol/terra/luna`, `gpt-5.5`, `gpt-5.4`, `gpt-5.4-mini`, `gpt-5.3-codex-spark` and no `-pro` at all. Mixing them up is the root of most "Incorrect API key" tickets — see self-healing below.
@@ -195,7 +195,7 @@ All heals are idempotent — a healthy config is left untouched.
 
 ## External AI engine
 
-**Settings → Local AI → External engine** (`/setup-api/local-ai/external`, owner only)
+**Settings → AI → AI on this box → AI on another computer of yours** (`/setup-api/local-ai/external`, owner only)
 makes an OpenAI-compatible endpoint the owner runs the box's Local AI. The endpoint is
 validated with `GET {base}/models` (8 s, redirects not followed, at most 2 MB of the answer
 read, only up to 50 bounded model ids passed on) before anything is written;

@@ -167,8 +167,12 @@ function cleanRect(value: unknown): SavedRect | undefined {
   return x === undefined || y === undefined || width === undefined || height === undefined ? undefined : { x, y, width, height };
 }
 
-/** A Terminal's one-shot meta keys (a chat command card's): delivered by the live window, never saved. */
-const ONE_SHOT_META: ReadonlySet<string> = new Set(["paste", "run"]);
+/**
+ * One-shot meta keys, delivered by the live window and never saved: a
+ * Terminal's (a chat command card's), and Clawdle's present mode with what it
+ * points at.
+ */
+const ONE_SHOT_META: ReadonlySet<string> = new Set(["paste", "run", "present", "point"]);
 
 function cleanMeta(value: unknown): Record<string, string> | undefined {
   if (!isRecord(value)) return undefined;

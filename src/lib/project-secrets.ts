@@ -682,6 +682,8 @@ export interface ResolvedRunSecrets {
    * (TASK-2501 PR-E, CodeRabbit's finding on #1511).
    */
   claimed: RunSecretClaim[];
+  /** Those of `names` that are a one-run copy, claimed now or before: no other copy of such a value may be put on disk. Absent when none is. */
+  oneRun?: string[];
 }
 
 /** One one-run copy a resolve took for a run: a name IN a scope, never a bare name. */
@@ -829,7 +831,8 @@ async function resolveRunSecrets(run: { project?: string | null; runId?: string 
       }
     }
   }
-  return { env, names: Object.keys(env), unreadable, scopes, expiresAt, claimed };
+  const oneRun = [...claims.keys()].filter((name) => name in env);
+  return { env, names: Object.keys(env), unreadable, scopes, expiresAt, claimed, ...(oneRun.length > 0 ? { oneRun } : {}) };
 }
 
 /** What `readRunSecretsBack` answers: the values put back, and the names that could not be. */
@@ -1179,6 +1182,33 @@ export async function readDeviceSecret(input: { scope: unknown; name: unknown })
   } catch (err) {
     const bad = err instanceof SecretStoreError && (err.code === "invalid_name" || err.code === "invalid_scope");
     return { found: false, reason: bad ? "missing" : "unavailable" };
+  }
+}
+
+/** True when that row is there and was not saved again after `since`: what it holds now is what it held then. Read only. */
+export async function deviceSecretUnchangedSince(input: { scope: unknown; name: unknown; since: number }): Promise<boolean> {
+  const scope = requireDeviceScope(input.scope);
+  const name = requireDeviceName(input.name);
+  const entries = await readStore();
+  const at = indexOf(entries, name, scope);
+  return at >= 0 && entries[at].updatedAt <= input.since;
+}
+
+/** The label a caller's own sealed text is bound under: no scope of the store, so neither opens as the other. */
+const SEALED_TEXT_SCOPE = "@sealed-text";
+
+/** `text` sealed under the store's key, for a caller that keeps it in a file of its own; only `openText` with the same `label` opens it. */
+export async function sealText(label: string, text: string): Promise<string> {
+  return JSON.stringify(seal(text, label, SEALED_TEXT_SCOPE, await storeKey()));
+}
+
+/** What `sealText` sealed under `label`, or null when this box cannot open it. */
+export async function openText(label: string, sealed: string): Promise<string | null> {
+  const k = await storeKey();
+  try {
+    return open({ ...(JSON.parse(sealed) as StoredSecret), name: label, scope: SEALED_TEXT_SCOPE }, k);
+  } catch {
+    return null;
   }
 }
 

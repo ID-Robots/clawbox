@@ -4,7 +4,8 @@
  * one plugin's deferred migration, and one root step's journal from a cursor
  * on. Everything here reads; the only writes are the CLI calls the spec makes.
  */
-import { dockerExec } from "./container";
+import { dockerExec, parseUnitState } from "./container";
+import { waitForGatewayReady } from "./readiness";
 
 /** The managed core's CLI, as 07-runtime-pin and 22-anthropic-accounts run it. */
 const OPENCLAW_BIN = "/home/clawbox/.npm-global/bin/openclaw";
@@ -68,6 +69,57 @@ export async function openclawCli(args: string[], timeoutMs: number): Promise<Cl
     await sleep(5_000);
   }
   return result;
+}
+
+/** What the CLI says when the gateway it is a client of is stopped under its request. */
+const GATEWAY_RESTARTED = "gateway closed (1012): service restart";
+/**
+ * That error and no other: the CLI's own error is its last stderr line, with
+ * the connection details after an escaped line break. `config set` names the
+ * request in front of it. A restart notice on an earlier line is not the error.
+ */
+const RESTART_ERROR =
+  /^(?:Gateway owning \S+ on local port \d+ could not complete config\.\w+ for \S+: )?gateway closed \(1012\): service restart(?:\\n|$)/;
+
+/** Is systemd still stopping the gateway? */
+async function gatewayStopping(): Promise<boolean> {
+  const unit = ["systemctl", "show", "-p", "ActiveState", "clawbox-gateway.service"];
+  return parseUnitState(await dockerExec(unit, { user: "root" })).activeState === "deactivating";
+}
+
+/**
+ * A fixture write on main's build, BEFORE the upgrade; never for a call after
+ * it, where a 1012 must stay red. The released build stops its own gateway for
+ * a memory rebuild 45 s after its web server starts (TASK-4154) and cuts off
+ * the request in flight, so exactly that error is asked again, at most 3 tries
+ * inside the caller's one time limit. Any other error is returned at once.
+ * Goes away once main carries the TASK-4154 fix.
+ *
+ * The cut-off request may have been applied, so only commands that are safe to
+ * run twice belong here. Checked on core 2026.12.6: `plugins install --force`
+ * of the same version reinstalls it to the same config and plugin row, also
+ * after a 1012 that had installed it; `config set` of the same value answers
+ * "No change".
+ */
+export async function mainSetupCli(
+  args: string[],
+  timeoutMs: number,
+  deps = { cli: openclawCli, gatewayStopping, gatewayReady: waitForGatewayReady, sleep, now: Date.now, log: console.log },
+): Promise<CliResult> {
+  const deadline = deps.now() + timeoutMs;
+  const left = () => Math.max(1, deadline - deps.now());
+  for (let attempt = 1; ; attempt += 1) {
+    const result = await deps.cli(args, left());
+    const restarted = result.exit !== 0 && RESTART_ERROR.test(result.stderr.trim().split("\n").pop() ?? "");
+    if (!restarted || attempt === 3 || deps.now() >= deadline) return result;
+    const command = `openclaw ${args.slice(0, 3).join(" ")}`;
+    deps.log(`[TASK-4154] main's build restarted its gateway during "${command}" (${GATEWAY_RESTARTED}); try ${attempt + 1} of 3`);
+    // A gateway that drains keeps its port open for some 20 s after the 1012, and
+    // the port is all the readiness wait asks for: let the old one go first.
+    while (deps.now() < deadline && await deps.gatewayStopping()) await deps.sleep(1_000);
+    await deps.gatewayReady({ timeoutMs: left(), context: `repeating "${command}" after ${GATEWAY_RESTARTED}, TASK-4154` });
+    if (deps.now() >= deadline) return result;
+  }
 }
 
 /** The JSON document a `--json` call printed. */

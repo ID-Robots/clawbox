@@ -18,7 +18,7 @@ The shared scratchpad canvas (TASK-2881): a built-in desktop app (`clawdle`) whe
 
 | Route | Does |
 |---|---|
-| `GET /setup-api/clawdle` | `{current, canvases: [{id, title, rev, updatedAt, presented}]}`, newest first |
+| `GET /setup-api/clawdle` | `{current, canvases: [{id, title, rev, createdAt, updatedAt, presented}]}`, newest first |
 | `POST /setup-api/clawdle` | a blank white canvas `{title?, width?, height?}`, 201, and it becomes current |
 | `GET`, `DELETE …/<id>` | the canvas `{doc, canUndo, canRedo, createdAt, updatedAt, presented}`; delete removes its files and ends its streams |
 | `POST …/<id>/ops` | `{ops, clientId?}` — the ONE way a canvas changes; `200 {rev, applied, canUndo, canRedo}` or `4xx {error, code, index?}` with nothing applied |
@@ -26,7 +26,7 @@ The shared scratchpad canvas (TASK-2881): a built-in desktop app (`clawdle`) whe
 | `GET …/<id>/snapshot?max=` | the canvas as a PNG, below |
 | `POST …/<id>/assets`, `GET …/<id>/assets/<asset>` | a picture's bytes in (PNG/JPEG/WebP by signature) and out (`nosniff`); storing one draws nothing until an `add` names it |
 | `POST …/<id>/generate` | `{prompt, rect?}` — a ClawBox AI picture stored as an asset and placed by an `add` (one undo step, one frame); the image module's own refusal sentence passes through, 429 `busy` past its queue |
-| `POST …/<id>/present` | `{surface: window \| mini \| chat}`, below |
+| `POST …/<id>/present` | `{surface: window \| mini \| chat \| present}`, below |
 
 Every handler is `force-dynamic`. **Access:** plain `requireSession(request)` — NOT `{ ownerOnly: true }`, which answers the agent's MCP bearer 403 (`src/lib/route-auth.ts`); so the owner, any signed-in person of a home box (who all get the owner's desktop, docs/agents/multi-user.md) and the agent's bearer pass, and a member of staff on an organisation box is refused by the middleware's allow-list, which names no Clawdle path. Every write also checks `isSameOriginRequest` (403 `cross_origin`). The actor on each applied op is decided by the ops route — the bearer is `agent`, a session `owner` (`route-helpers.ts`); `clientId` is only echoed.
 
@@ -40,7 +40,7 @@ Server-Sent Events: `event: doc {doc, canUndo, canRedo, presented}` first, alway
 
 ## `presented`, and the owner-notice ring
 
-`POST …/<id>/present` records `{surface, ts}` on the canvas (`presented`) and makes it current. For `window` and `mini` it pushes ONE entry on the owner-notice ring (`pushPendingAction`, `ui:pending-actions`): `{type: "open_app", appId: "clawdle", target: {canvasId, mode}}`, which `page.tsx`'s ring handler turns into the window's `meta`. That is the only use of the ring — it OPENS the app; what is drawn travels on the canvas's stream. `chat` pushes nothing: the chat draws its card from the recorded surface. The assistant's `clawdle_open` opens the window through `POST /setup-api/desktop/act` first and posts it after that, only when the desktop did, with `ask: false`, which leaves the ring alone: on the desktop of the person who asked only, and with that page's answer (desktop.md, "The assistant's hands").
+`POST …/<id>/present` records `{surface, ts}` on the canvas (`presented`) and makes it current. For `window` and `mini` it pushes ONE entry on the owner-notice ring (`pushPendingAction`, `ui:pending-actions`): `{type: "open_app", appId: "clawdle", target: {canvasId, mode}}`, which `page.tsx`'s ring handler turns into the window's `meta`. That is the only use of the ring — it OPENS the app; what is drawn travels on the canvas's stream. `chat` pushes nothing: the chat draws its card from the recorded surface. `present` (present mode) records nothing, and neither does the `window` that ends it: see "Present mode". The assistant's `clawdle_open` opens the window through `POST /setup-api/desktop/act` first and posts it after that, only when the desktop did, with `ask: false`, which leaves the ring alone: on the desktop of the person who asked only, and with that page's answer (desktop.md, "The assistant's hands").
 
 ## The app window
 
@@ -49,6 +49,26 @@ Server-Sent Events: `event: doc {doc, canUndo, canRedo, presented}` first, alway
 - **`src/components/clawdle/ClawdleEditor.tsx`** draws ONLY the server's canvas: every gesture, undo included, is an op through the hook. `draw-in.ts` lets an object the AGENT added grow in over 700 ms (a stroke follows its points, a box drags out, text types), each one 160 ms behind the last, so a diagram appears as it is drawn. The `<canvas>` carries `data-objects` for tests.
 - **The toolbar manifest** `src/lib/clawdle/tools.ts` (`CLAWDLE_TOOLS`) is plain data both sides import. `essential` is the one row, in order: select, pen, line, arrow, rectangle, ellipse, text, eraser, image, colour, width, undo, redo, export. `picture` (blur, pixelate, crop) shows ONLY while the canvas holds an image object (`toolsShown(hasImage)`). `more` (highlighter, callout, step, emoji) sits behind the overflow button. Each entry's `does` names its op (or the `snapshot` read).
 - **The agent-parity test** `src/tests/unit/mcp-clawdle-parity.test.ts` holds every manifest id to `CLAWDLE_TOOLBAR_PARITY` in `mcp/tools/clawdle.ts` (the agent tool and parameter that do the same) in both directions and checks that each entry does what `does` says: a toolbar tool with no agent equivalent fails it.
+
+## Present mode (TASK-4063)
+
+Only the drawing, as large as it fits, on a plain ground over the whole desktop: the window, the bar, the chat, the notices and the mascot are covered (`ClawdlePresent.tsx`, a dialog on `<body>` at z-index 99999, on the main monitor of several). A sign-in or upgrade dialog that opens over it ends it, and so does a chat that is opened: both could not be used under it.
+
+- **On**: the Present button (`clawdle-present`), or the assistant's `clawdle_open(mode: "present")`. The button is a person's click, so it also asks the browser for full screen (not in a monitor session's window, which fills its monitors already); the assistant's fills the ClawBox desktop. **Off**: Escape, the corner button (`clawdle-present-leave`), Back on a phone, the end of full screen, `clawdle_open(mode: "window")`, or another window that comes in front. Minimizing or closing the window ends it too.
+- **Next and back**: the arrow keys, Page Down and Page Up, a sideways swipe, or the buttons that show when the pointer or the keyboard is at the left or right edge. Canvases go in the order they were MADE (`createdAt` in the list), so drawing on one does not move it. The box's `current` does not follow, as with the switcher: the assistant names the canvas it means, or asks which one is on screen.
+- **Live**: it paints the editor's own copy (one stream), so what anyone draws meanwhile appears, the agent's drawing in.
+- **Pointing**: `point` names object ids and areas (`X Y WIDTH HEIGHT` in page pixels); `pointedPart` (`model.ts`) is the box round them with a little air, and it follows the objects as they change. `dim` darkens the rest, `frame` moves a frame there. It is one element laid over the canvas.
+- **View state only**: no op, no object, no undo step, and nothing saved. It travels on the window's `meta` (`present: "dim" | "frame"`, `point`), which `ONE_SHOT_META` (`desktop-state.ts`) keeps out of the saved desktop and `carriedOut` (`ClawdleApp.tsx`) carries out once, so neither a reload nor a window brought back returns to it.
+
+The parameters of `clawdle_open` for it:
+
+| Parameter | Means |
+|---|---|
+| `mode: "present"` | on; called again, it moves on: to another `canvas`, another `point`, or to none with `point` left out. `mode: "window"` is off |
+| `point` | 1 to 10 entries, each an object id from `clawdle_view` or an area `X Y WIDTH HEIGHT`. An id that is not on the canvas and an area outside the page are refused by name before the desktop is asked; so is `point` without `mode: "present"` or with `new: true` |
+| `point_style` | `dim` (default) or `frame` |
+
+`…/<id>/present` is posted for it as `surface: "present"`. That makes the canvas current and leaves its `canvas.json` byte for byte as it was, `presented` included; so does the `surface: "window"` that follows, the way out. The server keeps which canvases it was asked for in memory (`presenting`, `store.ts`): after a restart in between, or when the user went in with the button and the assistant only leaves, the window is recorded in `presented` like any other. The drawing and its undo history are never touched. `state`, `side` and `monitor` place the window underneath; `state: "minimized"` is refused.
 
 ## Split out of Screenshot
 
@@ -65,7 +85,7 @@ Three hooks, on the planner's Clawdle bar and from the window: **attach** a canv
 
 ## The agent's tools
 
-`mcp/tools/clawdle.ts`, ten `clawdle_*` tools on BOTH harnesses (registered with no edition or probe gate; full profile, and the two reads in a run's `run-read`). Never a tool named `canvas`: the harness owns that name. Open (window, mini, chat card), view (the PNG plus the object list in the drawing notation), draw (one shape per POST, 100 ms apart, so the owner watches it appear), update, erase, undo/redo, crop/resize/rename, place an existing or generated picture, export to Files → Screenshots — all over the routes above. The table, the notation and the parity guard: `mcp/README.md` (Clawdle section); the profile notes: docs/agents/mcp.md.
+`mcp/tools/clawdle.ts`, ten `clawdle_*` tools on BOTH harnesses (registered with no edition or probe gate; full profile, and the two reads in a run's `run-read`). Never a tool named `canvas`: the harness owns that name. Open (window, mini, chat card, present mode), view (the PNG plus the object list in the drawing notation), draw (one shape per POST, 100 ms apart, so the owner watches it appear), update, erase, undo/redo, crop/resize/rename, place an existing or generated picture, export to Files → Screenshots — all over the routes above. The table, the notation and the parity guard: `mcp/README.md` (Clawdle section); the profile notes: docs/agents/mcp.md.
 
 ## Tests
 

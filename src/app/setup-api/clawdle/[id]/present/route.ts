@@ -5,11 +5,11 @@ import { requireSession } from "@/lib/route-auth";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import { CLAWDLE_APP_ID } from "@/lib/clawdle/model";
 import { NO_STORE, canvasIdOf, crossOrigin, failure, noSuchCanvas, refuse } from "@/lib/clawdle/route-helpers";
-import { PRESENT_SURFACES, presentCanvas } from "@/lib/clawdle/store";
+import { PRESENT_ASKS, presentCanvas } from "@/lib/clawdle/store";
 
 export const dynamic = "force-dynamic";
 
-// POST /setup-api/clawdle/<id>/present {surface: "window" | "mini" | "chat", ask?: false}
+// POST /setup-api/clawdle/<id>/present {surface: "window" | "mini" | "chat" | "present", ask?: false}
 // — show this canvas somewhere. It is recorded on the canvas (`presented`)
 // and becomes current; for a window or the mini mode ONE owner-notice ring
 // entry tells every open desktop to open the app on it:
@@ -20,8 +20,10 @@ export const dynamic = "force-dynamic";
 // `ask: false` leaves the ring alone: the assistant's tool opens the window
 // itself, on the desktop of the person who asked (/setup-api/desktop/act).
 // "chat" pushes nothing: the chat draws its card from the recorded surface.
+// "present" (present mode) is a view: it and the "window" that ends it only make
+// the canvas current, and `presented` stays what it was.
 //
-//   200 {ok, id, presented: {surface, ts}}
+//   200 {ok, id, presented: {surface, ts} | null}
 
 const MAX_BODY_BYTES = 1024;
 
@@ -36,8 +38,8 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
       ? refuse("That request body is too large.", "too_large", 413)
       : refuse("The body must be a JSON object {surface}.", "invalid_body", 400);
   }
-  const surface = PRESENT_SURFACES.find((s) => s === read.body.surface);
-  if (!surface) return refuse(`surface must be one of ${PRESENT_SURFACES.join(", ")}.`, "bad_surface", 400);
+  const surface = PRESENT_ASKS.find((s) => s === read.body.surface);
+  if (!surface) return refuse(`surface must be one of ${PRESENT_ASKS.join(", ")}.`, "bad_surface", 400);
   try {
     const id = await canvasIdOf(ctx);
     if (!id) return noSuchCanvas();

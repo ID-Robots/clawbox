@@ -29,6 +29,7 @@ import {
   type CallTurn,
   type CallTurnAnswer,
   type CallVoice,
+  REQUEST_FAILED,
 } from "@/lib/call/engine";
 import { createClawboxAiLiveEngine } from "@/lib/call/engine-clawbox-ai-live";
 import { createOpenclawLiveEngine, liveMayRecover } from "@/lib/call/engine-openclaw-live";
@@ -131,6 +132,8 @@ export interface UseCallOptions {
   goodbye?: string;
   /** And when they asked for a pause. */
   pausedWord?: string;
+  /** What is said once the call goes on when a request failed during a pause, in the owner's language. */
+  requestFailed?: string;
   host: CallHost;
   /** Test seam. */
   createEngine?: (id: CallEngineId, parts: EngineParts) => CallEngine;
@@ -203,10 +206,12 @@ export function gatewayFromSocket(socket: WebSocket, request: CallHost["request"
       let looking: ReturnType<typeof setInterval> | undefined;
       const hear = (line: WebSocket) => {
         clearInterval(looking);
+        const look = () => { const now = next(); if (now && now !== line) hear(now); };
+        const lost = () => { looking = setInterval(look, NEXT_SOCKET_MS); };
+        // Closed before anybody listened, as for a question that waited behind another: it says so no more.
+        if (line.readyState === WebSocket.CLOSED) { lost(); look(); return; }
         line.addEventListener("message", onMessage, { signal: over.signal });
-        line.addEventListener("close", () => {
-          looking = setInterval(() => { const now = next(); if (now && now !== line) hear(now); }, NEXT_SOCKET_MS);
-        }, { signal: over.signal, once: true });
+        line.addEventListener("close", lost, { signal: over.signal, once: true });
       };
       hear(socket);
       return () => { over.abort(); clearInterval(looking); };
@@ -249,12 +254,18 @@ interface LiveCall {
   up: boolean;
   /** Since when it is paused. */
   pausedAt: number | null;
-  /** The engine whose turn asked for the pause: that it is paused is no news once the call goes on. */
-  pausedBy: CallEngine | null;
+  /** The engines that were up as a pause began: work of any of them can still go on. */
+  pausedEngines: Set<CallEngine | null>;
+  /** The ones of them whose turn may have asked for a pause: that it is paused is no news once the call goes on, however late it is said. */
+  pausedBy: Set<CallEngine | null>;
   /** What was said before the last pause. */
   before: EndedCall["lines"];
   /** What the assistant answered while nobody listened. */
-  results: { text: string; run?: string }[];
+  results: { text: string; shown?: boolean }[];
+  /** The runs whose answer is or was among them: engines of earlier pauses can still hear it once it is told. */
+  answered: Set<string>;
+  /** Which conversation it was in as the pause began (`conversationNow`). */
+  pausedIn: Promise<string | null | undefined> | null;
   /** The other side has heard of the pause. */
   closing: Promise<void>;
   goOn: () => void;
@@ -278,6 +289,8 @@ const saidIn = (call: LiveCall): EndedCall["lines"] => [...call.before, ...(call
 const CLOSING_WAIT_MS = 5_000;
 /** And how long a gateway that went away meanwhile, with a phone in a pocket, has to be back. */
 const GATEWAY_BACK_MS = 10_000;
+/** And how long it may take to say which conversation this is. */
+const SAME_CONVERSATION_WAIT_MS = 4_000;
 const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
 /** For this long after a request to end the call a "bye" is part of it: an assistant's turn may take that long. */
@@ -360,7 +373,8 @@ export function useCall(options: UseCallOptions): CallControls {
       optionsRef.current.host.onEnded({
         sessionKey: call.sessionKey,
         engine: call.engineId,
-        voiceSessionId: call.engine?.voiceSessionId ?? null,
+        // Each part of a paused call is filed under an id of its own: what the page heard is the whole of it.
+        voiceSessionId: call.before.length ? null : call.engine?.voiceSessionId ?? null,
         startedAt: call.startedAt,
         durationMs: Math.max(0, at - call.startedAt),
         lines: saidIn(call),
@@ -419,7 +433,10 @@ export function useCall(options: UseCallOptions): CallControls {
     if (!call?.up || call.leaving || call.pausedAt !== null) return false;
     const at = Date.now();
     call.pausedAt = at;
-    call.pausedBy = asked === "assistant" ? call.engine : null;
+    call.pausedIn = optionsRef.current.host.conversationNow?.(call.sessionKey).catch(() => null) ?? null;
+    call.pausedEngines.add(call.engine);
+    // Nobody says which turn it was.
+    if (asked === "assistant") for (const engine of call.pausedEngines) call.pausedBy.add(engine);
     setSayHello(false);
     dispatch({ type: "pause" });
     const overdue = setTimeout(() => { if (callRef.current === call && call.pausedAt === at) finish({ reason: "pause_limit" }); }, CALL_PAUSE_MAX_MS);
@@ -494,9 +511,12 @@ export function useCall(options: UseCallOptions): CallControls {
       connected: false,
       up: false,
       pausedAt: null,
-      pausedBy: null,
+      pausedEngines: new Set(),
+      pausedBy: new Set(),
       before: [],
       results: [],
+      answered: new Set(),
+      pausedIn: null,
       closing: Promise.resolve(),
       screen: null,
       choosing: null,
@@ -581,7 +601,13 @@ export function useCall(options: UseCallOptions): CallControls {
       }
       leave();
       return true;
-    }, () => mine() && (call.pausedAt !== null || putOnPause("assistant")), (what) => {
+    }, () => {
+      if (!mine()) return false;
+      if (call.pausedAt === null) return putOnPause("assistant");
+      // The owner was quicker: that it is paused is no news from this turn either.
+      for (const engine of call.pausedEngines) call.pausedBy.add(engine);
+      return true;
+    }, (what) => {
       if (!mine()) return "not_sharing";
       if (what === "stop") return unshare(call) ? "stopped" : "not_sharing";
       if (!call.screen) return "not_sharing";
@@ -590,7 +616,7 @@ export function useCall(options: UseCallOptions): CallControls {
       return picture ? { picture } : "no_picture";
     });
     if (letGo) call.cleanups.push(letGo);
-    const tellResults = () => { if (call.up && call.pausedAt === null) for (const { text } of call.results.splice(0)) call.engine?.tell?.(text); };
+    const tellResults = () => { if (call.up && call.pausedAt === null) for (const { text, shown } of call.results.splice(0)) call.engine?.tell?.(text, shown); };
     /** What it rang about goes along with the first turn that is sent. */
     let untold = rangAbout;
     /** As the box said it first: a conversation cleared during a pause is not the call's any more. */
@@ -604,6 +630,11 @@ export function useCall(options: UseCallOptions): CallControls {
       await Promise.race([call.closing, sleep(CLOSING_WAIT_MS)]);
       const until = Date.now() + GATEWAY_BACK_MS;
       while (hasGateway && mine() && host.socket()?.readyState !== WebSocket.OPEN && Date.now() < until) await sleep(250);
+    };
+    /** After a pause: whether the conversation was reset meanwhile, also from another device. Not when nobody can tell, nor when it was only begun by then. */
+    const wasReset = async () => {
+      const [then, today] = await Promise.race([Promise.all([call.pausedIn, conversationNow()]), sleep(SAME_CONVERSATION_WAIT_MS).then(() => [])]);
+      return Boolean(then?.trim()) && typeof today === "string" && today !== then;
     };
 
     /** At the press on Call, and again each time the call goes on after a pause. */
@@ -621,7 +652,9 @@ export function useCall(options: UseCallOptions): CallControls {
         clearTimeout(longest);
       });
       const ask = () => host.engineNow?.(call.sessionKey, { engine: call.engineId, signal: call.abort.signal }).catch(() => null) ?? null;
-      const asked = resumed ? lineFree().then(ask) : ask();
+      const free = resumed ? lineFree() : null;
+      const asked = free ? free.then(ask) : ask();
+      const reset = free?.then(wasReset);
       let mic: MediaStream;
       try {
         // Before anything is asked of the gateway: an owner who takes their
@@ -646,6 +679,12 @@ export function useCall(options: UseCallOptions): CallControls {
       // Nothing has left the page yet: the engine that hears it is decided here.
       const now = await asked;
       if (!mine()) return;
+      if (reset) {
+        // Hermes counts instead, and names none.
+        const cleared = await reset || (clears !== undefined && now && "clears" in now && now.clears !== undefined && now.clears !== clears);
+        if (!mine()) return;
+        if (cleared) { finish({ reason: "hangup", cleared: true }); return; }
+      }
       if (now && "refused" in now) { finish({ code: now.refused, detail: now.detail }); return; }
       clears ??= now?.clears;
       if (now?.left !== undefined) setSecondsLeft(now.left);
@@ -754,13 +793,17 @@ export function useCall(options: UseCallOptions): CallControls {
             opening: resumed ? undefined : rangAbout,
             openingInChat: host.isMain?.(call.sessionKey),
             before: call.before,
-            onLateAnswer: (text, run) => {
+            onLateAnswer: (answer, run, shown) => {
               if (!mine() || call.leaving) return false;
+              const text = answer === REQUEST_FAILED ? optionsRef.current.requestFailed ?? answer : answer;
               // By what it says and never by when it comes: whatever else is in it is a result.
-              const result = call.pausedBy === engine ? withoutPauseWord(text) : text.trim();
+              const result = call.pausedBy.has(engine) ? withoutPauseWord(text) : text.trim();
               if (!result && text.trim()) return false;
               // Work that goes on over a second pause is heard by the engines of both.
-              if (result && !(run && call.results.some((kept) => kept.run === run))) call.results.push({ text: result, run });
+              if (result && !(run && call.answered.has(run))) {
+                call.results.push({ text: result, shown });
+                if (run) call.answered.add(run);
+              }
               tellResults();
               return true;
             },

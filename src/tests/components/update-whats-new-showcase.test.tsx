@@ -10,6 +10,7 @@ import UpdateWhatsNewShowcase, {
   SHOWCASE_NARROW_PX,
   SHOWCASE_TYPE_MS,
   type Floor,
+  type ShowcaseItem,
 } from "@/components/UpdateWhatsNewShowcase";
 import { whatsNewEn } from "@/lib/edition-translations/en-whats-new";
 import { translations } from "@/lib/translations";
@@ -18,7 +19,7 @@ import { WHATS_NEW_HIGHLIGHTS, WHATS_NEW_RELEASE } from "@/lib/whats-new";
 
 /*
  * The live demos were made for the 4.3 highlights and are keyed by their title
- * keys. 4.5's highlights have no demo yet, so the showcase draws them as still
+ * keys. 4.6's highlights have no demo yet, so the showcase draws them as still
  * pictures (see "shows a highlight with no demo yet"); the demos are run here
  * on the list they were made for, 4.3's, which the catalogue still carries.
  */
@@ -705,7 +706,7 @@ describe("UpdateWhatsNewShowcase — narrow: a phone, a small window, Settings' 
  * this build's screenshot of the same highlight, else to its text as points.
  */
 describe("UpdateWhatsNewShowcase — the target release's clips", () => {
-  const DOCS = "https://docs.clawbox.com/whats-new/4.5.0";
+  const DOCS = "https://docs.clawbox.com/whats-new/4.6.0";
   const KNOWN = whatsNewEn[WHATS_NEW_HIGHLIGHTS[1].title];
   const NOTES = [
     { title: "Record the screen", body: "One click records the desktop. The clip lands in Files. Share it with a link.", media: { src: `${DOCS}/record.webm`, poster: `${DOCS}/record.webp`, kind: "video" as const } },
@@ -719,7 +720,7 @@ describe("UpdateWhatsNewShowcase — the target release's clips", () => {
       <UpdateWhatsNewPanel
         variant="grid"
         headingLevel="h3"
-        panel={updateWhatsNewPanel({ version: "4.5.0", channel: "beta", source: "notes", highlights, releaseUrl: releasePageUrl("4.5.0") })}
+        panel={updateWhatsNewPanel({ version: "4.6.0", channel: "beta", source: "notes", highlights, releaseUrl: releasePageUrl("4.6.0") })}
       />,
     );
     return screen.getByTestId("whats-new-showcase");
@@ -837,7 +838,7 @@ describe("UpdateWhatsNewShowcase — the target release's clips", () => {
 
   it("plays the active slide's clip, muted and looping, with its poster first — the only video on the page", () => {
     const showcase = mountNotes();
-    expect(within(showcase).getByTestId("whats-new-showcase-count")).toHaveTextContent("01 / 04 · New in 4.5.0");
+    expect(within(showcase).getByTestId("whats-new-showcase-count")).toHaveTextContent("01 / 04 · New in 4.6.0");
     // The highlight this build's catalogue also tells keeps its chip; the others are named by their titles.
     expect(within(showcase).getAllByRole("tab").map((chip) => chip.textContent)).toEqual(["Record the screen", CHIPS[1], "Calmer chat", "Moving tiles"]);
     expect(stage(showcase)).toHaveAttribute("data-view", "clip");
@@ -872,6 +873,29 @@ describe("UpdateWhatsNewShowcase — the target release's clips", () => {
     pick(showcase, 3);
     expect(showcase.querySelectorAll("video")).toHaveLength(0);
     expect(stage(showcase).querySelector("img[data-showcase-clip]")).toHaveAttribute("src", NOTES[3].media!.src);
+  });
+
+  it("puts the narrow camera over the feature on the notes' picture too, as on this build's own, and leaves other clips centred", () => {
+    const item = (key: string, media: ShowcaseItem["media"]): ShowcaseItem =>
+      ({ key, title: key, body: "Words.", image: "/own.webp", media });
+    const image = { src: `${DOCS}/call.webp`, kind: "image" as const };
+    render(
+      <UpdateWhatsNewShowcase
+        items={[item("whatsNew.callTitle", image), item("whatsNew.callTitle", null), item("Moving tiles", image)]}
+        release="9.9" tr={(_key, english) => english} headingLevel="h4" releaseLink={null}
+      />,
+    );
+    const showcase = screen.getByTestId("whats-new-showcase");
+    const camera = () => stage(showcase).querySelector("img")!.parentElement!;
+    const notes = camera();
+    expect(stage(showcase)).toHaveAttribute("data-view", "clip");
+    expect(notes).toHaveClass("wns-cam");
+    pick(showcase, 1);
+    expect(stage(showcase)).toHaveAttribute("data-view", "image");
+    expect(notes.style.getPropertyValue("--wns-fx")).not.toBe("");
+    for (const at of ["--wns-fx", "--wns-fy"]) expect(notes.style.getPropertyValue(at)).toBe(camera().style.getPropertyValue(at));
+    pick(showcase, 2);
+    expect(camera()).toHaveClass("wns-clip");
   });
 
   it("falls back, per slide, from the clip to this build's screenshot of the same highlight, then to points", () => {
@@ -956,12 +980,12 @@ describe("UpdateWhatsNewShowcase — the target release's clips", () => {
   it("stops a playing clip when motion is turned off mid-show", () => {
     const highlights = [{ ...NOTES[1], title: "No poster", media: { src: `${DOCS}/np.webm`, kind: "video" as const } }, NOTES[2]];
     const { rerender } = render(
-      <UpdateWhatsNewPanel variant="grid" headingLevel="h3" panel={updateWhatsNewPanel({ version: "4.5.0", channel: "beta", source: "notes", highlights, releaseUrl: releasePageUrl("4.5.0") })} />,
+      <UpdateWhatsNewPanel variant="grid" headingLevel="h3" panel={updateWhatsNewPanel({ version: "4.6.0", channel: "beta", source: "notes", highlights, releaseUrl: releasePageUrl("4.6.0") })} />,
     );
     const playing = screen.getByTestId("whats-new-showcase").querySelector("video")!;
     expect(playing.autoplay).toBe(true);
     reducedMotion(true);
-    rerender(<UpdateWhatsNewPanel variant="grid" headingLevel="h3" panel={updateWhatsNewPanel({ version: "4.5.0", channel: "beta", source: "notes", highlights: [...highlights], releaseUrl: releasePageUrl("4.5.0") })} />);
+    rerender(<UpdateWhatsNewPanel variant="grid" headingLevel="h3" panel={updateWhatsNewPanel({ version: "4.6.0", channel: "beta", source: "notes", highlights: [...highlights], releaseUrl: releasePageUrl("4.6.0") })} />);
     // The media query is read again on render: the playing clip is gone, a held frame in its place.
     const held = screen.getByTestId("whats-new-showcase").querySelector("video")!;
     expect(screen.getByTestId("whats-new-showcase-stage")).toHaveAttribute("data-view", "frame");
@@ -976,7 +1000,7 @@ describe("UpdateWhatsNewShowcase — the target release's clips", () => {
       <UpdateWhatsNewPanel
         variant="grid"
         headingLevel="h3"
-        panel={updateWhatsNewPanel({ version: "4.6.0", channel: "beta", source: "notes", highlights: NOTES.map((item) => ({ ...item, media: null })), releaseUrl: releasePageUrl("4.6.0") })}
+        panel={updateWhatsNewPanel({ version: "4.7.0", channel: "beta", source: "notes", highlights: NOTES.map((item) => ({ ...item, media: null })), releaseUrl: releasePageUrl("4.7.0") })}
       />,
     );
     expect(screen.queryByTestId("whats-new-showcase")).toBeNull();
