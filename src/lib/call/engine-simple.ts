@@ -81,13 +81,23 @@ export function spokenSentences(text: string): string[] {
   return out;
 }
 
-/** `signal`, or `ms` from now, whichever is first. By hand: `AbortSignal.any` is missing on phones still in use. */
-export function withDeadline(signal: AbortSignal, ms: number): { signal: AbortSignal; done: () => void } {
+/** The first two sentences of an answer, without its Markdown. */
+export function firstSentences(answer: string): string {
+  const text = speechTextFor(answer).replace(/\s+/g, " ").trim();
+  const sentences = typeof Intl !== "undefined" && "Segmenter" in Intl
+    ? Array.from(new Intl.Segmenter(undefined, { granularity: "sentence" }).segment(text), ({ segment }) => segment)
+    : text.match(/[^.!?。！？]+[.!?。！？]*\s*/g) ?? [text];
+  return sentences.slice(0, 2).join("").trim();
+}
+
+/** `signal`, or `ms` from now, whichever is first; as long again while `goesOn`. By hand: `AbortSignal.any` is missing on phones still in use. */
+export function withDeadline(signal: AbortSignal, ms: number, goesOn = () => false): { signal: AbortSignal; done: () => void } {
   const controller = new AbortController();
   const abort = () => controller.abort();
   if (signal.aborted) abort();
   signal.addEventListener("abort", abort, { once: true });
-  const timer = setTimeout(abort, ms);
+  const late = () => { if (goesOn()) timer = setTimeout(late, ms); else abort(); };
+  let timer = setTimeout(late, ms);
   return { signal: controller.signal, done: () => { clearTimeout(timer); signal.removeEventListener("abort", abort); } };
 }
 
@@ -211,16 +221,17 @@ function answerOverGateway(gateway: CallGateway | null, sessionKey: string, runI
   return { answer, off: () => off?.() };
 }
 
-/** One turn of a call in its own conversation, and the assistant's answer to it; "" when there is none in time. */
+/** One turn of a call in its own conversation, and the assistant's answer to it; "" when there is none in time. A paused call has time. */
 export async function askAssistant(
   options: Pick<SimpleCallOptions, "sendTurn" | "gateway" | "onTurnSettled" | "newId">,
   sessionKey: string,
   text: string,
   signal: AbortSignal,
   maxMs = SIMPLE_ANSWER_MAX_MS,
+  isPaused = () => false,
 ): Promise<string> {
   const idempotencyKey = options.newId();
-  const limit = withDeadline(signal, maxMs);
+  const limit = withDeadline(signal, maxMs, isPaused);
   const patience = limit.signal;
   // Subscribed before the send: a short answer can beat its own receipt.
   const pending = answerOverGateway(options.gateway, sessionKey, idempotencyKey, patience);
@@ -265,6 +276,11 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
   let ears: "listening" | "speaking" | "busy" = "listening";
   /** The utterance being worked on, or the answer being spoken: aborted by an interruption. */
   let exchange: AbortController | null = null;
+  /** The one of an utterance whose answer the assistant still owes. */
+  let asked: AbortController | null = null;
+  let paused = false;
+  /** What came of the work of a pause, to be said while nobody speaks. */
+  const untold: string[] = [];
 
   const emit = (event: CallEvent) => { if (!stopped) call?.on(event); };
 
@@ -275,6 +291,7 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
     ears = "listening";
     vad.setStartMs(VAD_START_MS);
     emit({ t: "state", s: "listening" });
+    sayUntold();
   };
 
   /** Stop what is being said (or thought about) and hear the owner again. */
@@ -353,8 +370,11 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
         // Those words ended the call (`goodbye`, below): they are no question for the assistant.
         if (signal.aborted) return;
         emit({ t: "state", s: "working" });
-        const answer = call ? await askAssistant(options, call.sessionKey, said, signal) : "";
-        if (signal.aborted) return;
+        asked = mine;
+        const answer = call ? await askAssistant(options, call.sessionKey, said, signal, undefined, () => paused).finally(() => { asked = null; }) : "";
+        if (paused) call?.onLateAnswer?.(isSentinel(answer) ? "" : answer);
+        // Not into a last word either (`goodbye`).
+        if (signal.aborted || exchange !== mine) return;
         if (answer.trim() && !isSentinel(answer)) {
           emit({ t: "transcript", role: "assistant", text: answer.trim(), final: true });
           await speak(speechTextFor(answer), signal);
@@ -363,6 +383,7 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
       failures = 0;
     } catch (err) {
       broke = true;
+      if (paused) call?.onLateAnswer?.("");
       // One that broke is a sentence to say again; the line itself holds.
       if (!signal.aborted && ++failures >= MAX_FAILURES) {
         emit({ t: "error", code: "network", detail: err instanceof Error ? err.message : undefined });
@@ -377,6 +398,12 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
         }
       }
     }
+  };
+
+  /** One answer at a time, in its first two sentences: the whole of it is in the chat. Not while the owner has begun to speak. */
+  const sayUntold = () => {
+    if (stopped || ears !== "listening" || recording || !untold.length) return;
+    void sayOpening(firstSentences(untold.shift()!));
   };
 
   /** The assistant's own first words, when it was the one that rang. The owner may talk over them. */
@@ -410,6 +437,7 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
         return;
       case "cancel":
         dropRecording();
+        sayUntold();
         return;
       case "end": {
         const utterance = recording;
@@ -454,8 +482,8 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
     outputLevel: () => loudness,
     async goodbye(words) {
       if (stopped || !call) return;
-      // As an interruption: what was asked for goes on in the chat, only the wait for it is over.
-      exchange?.abort();
+      // As an interruption: what was asked for goes on in the chat, and nobody hears it now.
+      if (exchange !== asked) exchange?.abort();
       const mine = new AbortController();
       exchange = mine;
       ears = "busy";
@@ -465,13 +493,22 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
       emit({ t: "state", s: "speaking" });
       await media.play(call.output, clip, mine.signal, (level) => { loudness = level; });
     },
-    async stop() {
+    tell(answer) {
+      untold.push(answer);
+      sayUntold();
+    },
+    async stop(reason) {
       if (stopped) return;
       stopped = true;
       offLevel?.();
       offLevel = null;
       dropRecording();
-      exchange?.abort();
+      const owed = asked;
+      if (reason === "paused" && owed) {
+        paused = true;
+        call?.signal.addEventListener("abort", () => owed.abort(), { once: true });
+      } else owed?.abort();
+      if (exchange !== owed) exchange?.abort();
       exchange = null;
     },
   };

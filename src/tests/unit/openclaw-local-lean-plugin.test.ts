@@ -363,6 +363,7 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
     for (const params of [undefined, {}, { conversation: "agent:main:main" }]) {
       expect(await handlers.before_tool_call({ toolName: "clawbox__call_end", params }, asker)).toEqual({ params: { conversation } });
     }
+    expect(await handlers.before_tool_call({ toolName: "clawbox__call_pause", params: {} }, asker)).toEqual({ params: { conversation } });
     expect(await handlers.before_tool_call({ toolName: "tool_call", params: { id: "clawbox__call_end", args: { conversation: "agent:main:main" } } }, asker))
       .toEqual({ params: { id: "clawbox__call_end", conversation, args: { conversation } } });
     expect(await handlers.before_tool_call({ toolName: "clawbox__call_end", params: { conversation: "agent:main:main" } }, {})).toEqual({ params: { conversation: "" } });

@@ -9,8 +9,9 @@ import {
   type CallErrorCode,
   type CallEvent,
   type CallStartOptions,
+  toldAfterPause,
 } from "./engine";
-import { asksToEndCall, speaksOfEndingCall } from "./end-request";
+import { asksToEndCall, asksToPauseCall, speaksOfEndingCall, speaksOfPausingCall } from "./end-request";
 import { LIVE_LEVEL_POLL_MS, LIVE_SPEAKING_HOLD_MS, LIVE_SPEAKING_LEVEL, voiceFinished } from "./engine-openclaw-live";
 import { askAssistant, withDeadline, type SimpleCallOptions } from "./engine-simple";
 import type { ClawboxAiLive } from "./pick";
@@ -36,7 +37,7 @@ const WORDS_MAX_MS = 3_000;
 const WORDS_RECENT_MS = 3_000;
 /** Silence this long, by the provider's own clock, ends a stretch of speech, unless it falls inside a sentence nobody else spoke into. */
 const NEW_STRETCH_MS = 1_000;
-/** After a finished stretch, how long the voice has to hand over a wish to end the call. */
+/** After a finished stretch, how long the voice has to hand over a wish to end or pause the call. */
 const WISH_WAIT_MS = 1_500;
 const SENTENCE_END = /[.!?…。！？]\s*$/;
 /** A short answer ("yes", "the second one") means nothing without what it answers. */
@@ -44,6 +45,9 @@ const NEEDS_CONTEXT_CHARS = 40;
 const CONTEXT_CHARS = 240;
 /** The provider takes 500 tokens in one append; these are counted on the high side. */
 const APPEND_MAX_TOKENS = 440;
+/** What was said before a pause goes along in so many appends at most, one line with no more than this of it. */
+const RECAP_APPENDS = 4;
+const RECAP_LINE_CHARS = 400;
 const ICE_WAIT_MS = 2_000;
 const STATE_TIMEOUT_MS = 10_000;
 /** The end is said again this often by a page that cannot reach its box. */
@@ -57,6 +61,8 @@ const NO_ANSWER = "The assistant has not answered yet. Tell the user that its an
 const FAILED = "The assistant could not take this request. Tell the user that it did not work and that they can try again.";
 /** The owner answered a ring: asked what it was about, the voice otherwise says at times that it never called. */
 const rangNote = (about: string) => `You rang the user a moment ago and they have just answered. You rang to tell them: ${JSON.stringify(about)}. Asked why you called, say that.`;
+/** The service's session after a pause is a new one, and remembers nothing. */
+const RECAP = "This call goes on after a pause. Do not greet the user, and do not speak before they do. Said in it before the pause:";
 const REST_IN_CHAT = " (The rest of the answer is in the chat.)";
 
 export interface ClawboxAiLiveOptions extends Pick<SimpleCallOptions, "sendTurn" | "gateway" | "onTurnSettled" | "newId"> {
@@ -83,13 +89,38 @@ const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
+const tokensOf = (char: string) => {
+  const code = char.codePointAt(0) ?? 0;
+  return code < 0x80 ? 0.44 : code < 0x2000 ? 0.65 : 1.5;
+};
+
+/** The latest of what was said before a pause, oldest first, in as many appends as go out. */
+export function recapOf(before: NonNullable<CallStartOptions["before"]>): string[] {
+  const parts: string[][] = [[]];
+  let tokens = 0;
+  for (const { role, text } of [...before].reverse()) {
+    const words = text.replace(/\s+/g, " ").trim();
+    if (!words) continue;
+    const line = `${role === "user" ? "User" : "You"}: ${words.length > RECAP_LINE_CHARS ? `${words.slice(0, RECAP_LINE_CHARS)}…` : words}`;
+    let cost = 1;
+    for (const char of line) cost += tokensOf(char);
+    if (tokens + cost > APPEND_MAX_TOKENS - 60 && tokens > 0) {
+      if (parts.length === RECAP_APPENDS) break;
+      parts.unshift([]);
+      tokens = 0;
+    }
+    tokens += cost;
+    parts[0].unshift(line);
+  }
+  return parts.filter((part) => part.length).map((part) => `${RECAP}\n${part.join("\n")}`);
+}
+
 /** As much of an answer as one append holds, up to the end of a sentence. */
 export function fitAppend(text: string): string {
   let tokens = 0;
   let end = 0;
   for (const char of text) {
-    const code = char.codePointAt(0) ?? 0;
-    tokens += code < 0x80 ? 0.44 : code < 0x2000 ? 0.65 : 1.5;
+    tokens += tokensOf(char);
     if (tokens > APPEND_MAX_TOKENS) break;
     end += char.length;
   }
@@ -107,6 +138,10 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
   let stopped = false;
   /** The conversation went with the call: what was asked in it goes too. */
   let cleared = false;
+  /** The answers are the shell's now, until the call goes on. */
+  let paused = false;
+  /** The owner has asked for the end or a pause: what they say from then on is not said to the assistant. */
+  let deaf = false;
   let stopping: Promise<void> | null = null;
   let callId: string | null = null;
   let peer: RTCPeerConnection | null = null;
@@ -161,7 +196,7 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
   /** Both sides can speak at once, so a piece belongs to its own side's last stretch unless that has long ended. */
   const hear = (role: Run["role"], event: Record<string, unknown>) => {
     const text = typeof event.delta === "string" ? event.delta : "";
-    if (!text) return;
+    if (!text || (deaf && role === "user")) return;
     const startMs = typeof event.start_ms === "number" ? event.start_ms : 0;
     const endMs = typeof event.end_ms === "number" ? event.end_ms : startMs;
     if (role === "user") ownerHeardAt = Date.now();
@@ -182,13 +217,13 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     }, NEW_STRETCH_MS);
   };
 
-  /** The shell listens for the request to end the call in what is finished. */
+  /** The shell listens for the request to end or pause the call in what is finished. */
   const ownerFinished = (text: string) => emit({ t: "transcript", role: "user", text: text.trim(), final: true });
 
   /**
    * What the owner has said since the last request; behind a short one, as a
-   * quote, what the voice had said to them. Null when it was the wish to end
-   * the call: that is the shell's, and no turn for the assistant.
+   * quote, what the voice had said to them. Null when it was the wish to end or
+   * pause the call: that is the shell's, and no turn for the assistant.
    */
   const takeRequest = (): string | null => {
     const said = runs.filter((run) => run.role === "user" && tidy(run));
@@ -196,7 +231,7 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     const before = owner.length > NEEDS_CONTEXT_CHARS ? "" : said.at(-1)?.answers;
     // What the voice said stays for the next short answer when this request does not carry it.
     for (const run of runs) if (run.role === "user" || before) run.sent = run.text.length;
-    if (asksToEndCall(owner)) { ownerFinished(owner); return null; }
+    if (asksToEndCall(owner) || asksToPauseCall(owner)) { ownerFinished(owner); return null; }
     if (!before) return owner;
     return `> ${before.length > CONTEXT_CHARS ? `…${before.slice(-CONTEXT_CHARS).trimStart()}` : before}\n\n${owner}`;
   };
@@ -228,11 +263,13 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     // is being done. Nobody waits then, and the answer is in the chat.
     if (!asked) { say(delegationId, wishTaken ? NO_ANSWER : NOT_HEARD); return; }
     try {
-      const reply = await askAssistant(options, call.sessionKey, asked, call.signal, DELEGATION_ANSWER_MAX_MS);
+      const reply = await askAssistant(options, call.sessionKey, asked, call.signal, DELEGATION_ANSWER_MAX_MS, () => paused);
       const spoken = isSentinel(reply) ? "" : speechTextFor(reply, Infinity);
-      say(delegationId, spoken ? fitAppend(spoken) : NO_ANSWER);
+      if (paused) call.onLateAnswer?.(spoken);
+      else say(delegationId, spoken ? fitAppend(spoken) : NO_ANSWER);
     } catch {
-      say(delegationId, FAILED);
+      if (paused) call.onLateAnswer?.("");
+      else say(delegationId, FAILED);
     }
   };
 
@@ -252,12 +289,13 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
   };
 
   /**
-   * The voice can say "ending the call now" by itself and hand nothing over, and
+   * The voice can say "ending the call now", or "I'll wait", by itself and hand nothing over, and
    * the microphone would stay on. The assistant is asked then all the same.
    */
   const takeWish = () => {
     const last = runs.findLast((run) => run.role === "user");
-    if (!last || !speaksOfEndingCall(last.text.slice(last.sent))) return;
+    const unsent = last?.text.slice(last.sent) ?? "";
+    if (!speaksOfEndingCall(unsent) && !speaksOfPausingCall(unsent)) return;
     wishTaken = true;
     queue(null, takeRequest);
   };
@@ -447,18 +485,21 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
       live = true;
       // Context, not given words: the voice mostly opens with it, in words of its own.
       if (call.opening) append("thinking", null, fitAppend(rangNote(call.opening)));
+      for (const part of recapOf(call.before ?? [])) append("thinking", null, part);
       show();
       emit({ t: "greeting", spoken: false });
     },
     setMuted() { /* the shell switches the track off, and that is all the provider needs */ },
     interrupt() { /* the provider hears the owner talk over it */ },
     outputLevel: () => (speaking ? loudness : 0),
-    goodbye: () => voiceFinished(() => speaking, () => stopped),
+    goodbye: () => { deaf = true; return voiceFinished(() => speaking, () => stopped); },
+    tell: (answer) => append("commentary", null, fitAppend(toldAfterPause(answer))),
     heard: () => runs.map(({ role, text, at }) => ({ role, text: text.trim(), at })).filter((line) => line.text),
     stop(reason) {
       if (stopping) return stopping;
       stopped = true;
       cleared = reason === "cleared";
+      paused = reason === "paused";
       releaseLine();
       stopping = callId ? tellEnd(callId) : Promise.resolve();
       return stopping;

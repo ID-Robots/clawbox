@@ -112,6 +112,16 @@ export function createLiveWords() {
     else put({ ...row, text, said: text.length, now: null, endedAt: Date.now(), filedAt }, true);
   };
 
+  /** Another session has a clock of its own, and no voice yet. */
+  const forget = () => {
+    lag = null;
+    ownerAt = null;
+    voiceSince = null;
+    voiceBefore = null;
+    soundAt = 0;
+    voiceAt = 0;
+  };
+
   /** The first piece the voice had not come to when it stopped. */
   const unsaid = () => pieces.find(({ startMs }) => startMs !== undefined && lag !== null && startMs + lag > voiceAt + CLOCK_SLACK_MS);
   const spokenPart = (text: string) => text.slice(0, unsaid()?.from).trim();
@@ -168,13 +178,14 @@ export function createLiveWords() {
     row: (id: number) => rows.find((row) => row.id === id) ?? null,
     begin(next: CallOfWords) {
       call = next;
-      lag = null;
-      ownerAt = null;
-      voiceSince = null;
-      voiceBefore = null;
-      soundAt = 0;
-      voiceAt = 0;
+      forget();
       publish([], true);
+    },
+    /** The call is paused: what was being said is over, and it goes on in another session. */
+    pause() {
+      const row = open();
+      if (row) close(row, call?.endsInSilence() ? spokenPart(row.text) : row.text.trim());
+      forget();
     },
     /** The next piece of what is being said. */
     hear(piece: string, startMs?: number) {

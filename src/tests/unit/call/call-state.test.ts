@@ -6,6 +6,8 @@ import {
   formatCallTimer,
   IDLE_CALL,
   isCallLive,
+  isCallPaused,
+  resumePausedCall,
   type CallAction,
   type CallPhase,
   type CallState,
@@ -14,7 +16,7 @@ import {
 /** The whole table of the call contract: what every action does in every phase. */
 
 const at = (phase: CallPhase, extra: Partial<CallState> = {}): CallState => ({ ...IDLE_CALL, phase, startedAt: 1_000, ...extra });
-const LIVE: CallPhase[] = ["connecting", "listening", "speaking", "working"];
+const LIVE: CallPhase[] = ["connecting", "listening", "speaking", "working", "paused"];
 const NOT_LIVE: CallPhase[] = ["idle", "ended", "error"];
 
 describe("a call's phases", () => {
@@ -105,7 +107,22 @@ describe("a call's phases", () => {
     expect(callReducer(muted, { type: "mute", muted: false }).muted).toBe(false);
   });
 
-  it("knows which phases hold the microphone", () => {
+  it("pauses a call that is up, whose engine then says nothing, and connects it again with the same timer (TASK-4112)", () => {
+    for (const phase of ["listening", "speaking", "working"] as const) {
+      const paused = callReducer(at(phase, { muted: true }), { type: "pause" });
+      expect(paused).toEqual(at("paused", { muted: true }));
+      expect(callReducer(paused, { type: "engine", state: "speaking" })).toBe(paused);
+      expect(callReducer(paused, { type: "ready" })).toBe(paused);
+      expect(callReducer(paused, { type: "resume" })).toEqual(at("connecting", { muted: true }));
+    }
+    for (const phase of ["connecting", ...NOT_LIVE] as CallPhase[]) {
+      const state = at(phase);
+      expect(callReducer(state, { type: "pause" })).toBe(state);
+      expect(callReducer(state, { type: "resume" })).toBe(state);
+    }
+  });
+
+  it("knows in which phases there is a call to hang up", () => {
     expect(LIVE.every(isCallLive)).toBe(true);
     expect(NOT_LIVE.some(isCallLive)).toBe(false);
   });
@@ -139,5 +156,20 @@ describe("one call at a time", () => {
     first!.release();
     expect(claimCallLine()).toBeNull();
     second!.release();
+  });
+
+  it("keeps the line of a paused call, with what goes on with it", () => {
+    expect(resumePausedCall()).toBe(false);
+    const line = claimCallLine()!;
+    let went = 0;
+    line.pause(() => { went++; line.pause(null); });
+    expect([isCallPaused(), claimCallLine()]).toEqual([true, null]);
+    expect([resumePausedCall(), resumePausedCall(), went, isCallPaused()]).toEqual([true, false, 1, false]);
+    line.pause(() => {});
+    line.release();
+    expect([isCallPaused(), resumePausedCall()]).toEqual([false, false]);
+    // A pause that comes late is nobody's.
+    line.pause(() => {});
+    expect(isCallPaused()).toBe(false);
   });
 });

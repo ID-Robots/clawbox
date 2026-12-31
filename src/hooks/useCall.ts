@@ -9,6 +9,7 @@ import {
   CALL_LIVE_GIVE_UP_MS,
   CALL_LIVE_LEAST_MS,
   CALL_MAX_MS,
+  CALL_PAUSE_MAX_MS,
   CALL_SETTLE_MS,
   callReducer,
   claimCallLine,
@@ -31,7 +32,7 @@ import {
 import { createClawboxAiLiveEngine } from "@/lib/call/engine-clawbox-ai-live";
 import { createOpenclawLiveEngine, liveMayRecover } from "@/lib/call/engine-openclaw-live";
 import { createSimpleCallEngine } from "@/lib/call/engine-simple";
-import { asksToEndCall, saysOnlyGoodbye, speaksOfEndingCall } from "@/lib/call/end-request";
+import { asksToEndCall, asksToPauseCall, saysOnlyGoodbye, speaksOfEndingCall } from "@/lib/call/end-request";
 import { createLiveWords, type LiveWords } from "@/lib/call/live-words";
 import { createCallTones, type CallTones } from "@/lib/call/tones";
 import type { EndedCall } from "@/lib/call/ended-call";
@@ -49,6 +50,11 @@ import { HarnessError } from "@/lib/harness/transport";
  * `finish` below — and hanging up, a failure, a refused offer, the page going
  * away, the owner signing out, a lost gateway, the time limit and the chat
  * closing all take it. It never waits for the network.
+ *
+ * A PAUSE IS NOT A WAY OUT, but it lets go of the same things in the same order
+ * (`closeLine`): no microphone is open and no provider's session, which would
+ * count its time and close by itself. To go on is to dial once more, in the
+ * same conversation.
  */
 
 export interface EngineNow {
@@ -90,9 +96,10 @@ export interface CallHost {
   /**
    * Lets the box know that this call is up, until the returned function says
    * that it is over. `onEndAsked`: the assistant was asked to end it; false
-   * when the call goes on.
+   * when the call goes on. `onPauseAsked`: to pause it; false when it is not
+   * paused by that.
    */
-  holdLine?(call: { callId: string; sessionKey: string }, onEndAsked: () => boolean): () => void;
+  holdLine?(call: { callId: string; sessionKey: string }, onEndAsked: () => boolean, onPauseAsked: () => boolean): () => void;
   /** Whether it is the owner's main conversation, where the box itself puts what the assistant rang about. */
   isMain?(sessionKey: string): boolean;
   /** The call begins, or its caller begins to speak in it: from now on what is asked for in `sessionKey` is asked for on this page's desktop. */
@@ -115,6 +122,8 @@ export interface UseCallOptions {
   voice: CallVoice;
   /** What an engine that speaks given words says when the owner asked for the end. */
   goodbye?: string;
+  /** And when they asked for a pause. */
+  pausedWord?: string;
   host: CallHost;
   /** Test seam. */
   createEngine?: (id: CallEngineId, parts: EngineParts) => CallEngine;
@@ -147,6 +156,9 @@ export interface CallControls {
   /** That conversation is being deleted: a call placed in it ends, any other goes on. */
   hangUpIn(sessionKey: string): void;
   toggleMute(): void;
+  /** Nothing is heard and nothing said until `resume`; after CALL_PAUSE_MAX_MS the call is over. */
+  pause(): void;
+  resume(): void;
   setMinimised(minimised: boolean): void;
   interrupt(): void;
   outputLevel(): number;
@@ -195,21 +207,44 @@ interface LiveCall {
   output: HTMLAudioElement;
   tones: CallTones;
   abort: AbortController;
-  line: { release: () => void };
+  line: NonNullable<ReturnType<typeof claimCallLine>>;
   muted: boolean;
   startedAt: number;
   /** It got as far as listening: only then is there a call to put a card up for. */
   connected: boolean;
+  /** It listens: not while it connects, first or again, and not once the line of a pause is closed. */
+  up: boolean;
+  /** Since when it is paused. */
+  pausedAt: number | null;
+  /** The engine whose turn asked for the pause: "it is paused" is no news once the call goes on. */
+  pausedBy: { engine: CallEngine | null; at: number } | null;
+  /** What was said before the last pause. */
+  before: EndedCall["lines"];
+  /** What the assistant answered while nobody listened. */
+  results: string[];
+  /** The other side has heard of the pause. */
+  closing: Promise<void>;
+  goOn: () => void;
   /** The owner asked for the end: they are heard no more, and only the goodbye is waited for. */
   leaving: boolean;
   /** How many lines there were when an end was refused because the owner had only said goodbye. */
   askedBackAt: number | null;
   lines: EndedCall["lines"];
   cleanups: (() => void)[];
+  /** Of the line alone, which a pause closes. */
+  lineCleanups: (() => void)[];
 }
 
 /** What was said so far: by an engine that puts it together itself, or in the finished lines it reported. */
-const saidIn = (call: LiveCall): EndedCall["lines"] => call.engine?.heard?.() ?? call.lines;
+const saidIn = (call: LiveCall): EndedCall["lines"] => [...call.before, ...(call.engine?.heard?.() ?? call.lines)];
+
+/** An assistant that paused the call says so within this time. A later answer of the same turn is what else it was asked for. */
+const SAYS_PAUSED_MS = 20_000;
+/** After a pause, how long the last session may take to be closed at the other side: that takes one at a time. */
+const CLOSING_WAIT_MS = 5_000;
+/** And how long a gateway that went away meanwhile, with a phone in a pocket, has to be back. */
+const GATEWAY_BACK_MS = 10_000;
+const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
 /** For this long after a request to end the call a "bye" is part of it: an assistant's turn may take that long. */
 const REQUEST_STANDS_MS = 30_000;
@@ -269,7 +304,7 @@ export function useCall(options: UseCallOptions): CallControls {
     const failed = "code" in how;
     void call.engine?.stop(failed ? "error" : how.cleared ? "cleared" : how.reason === "pagehide" ? "pagehide" : "hangup").catch(() => {}).then(() => optionsRef.current.host.onClosed?.(call.engineId));
     call.abort.abort();
-    for (const cleanup of call.cleanups) cleanup();
+    for (const cleanup of [...call.cleanups, ...call.lineCleanups]) cleanup();
     call.output.pause();
     call.output.srcObject = null;
     call.output.remove();
@@ -291,29 +326,70 @@ export function useCall(options: UseCallOptions): CallControls {
         startedAt: call.startedAt,
         durationMs: Math.max(0, at - call.startedAt),
         lines: saidIn(call),
+        ...(!failed && how.reason === "pause_limit" ? { pausedOut: true } : {}),
       });
     }
     // Last: the microphone is closed, and nothing waits for it.
     call.tones.end();
   }, [words]);
 
+  /** The line of a paused call, let go of in the order of `finish`. The call itself stays, and with it the page's one line. */
+  const closeLine = useCallback((call: LiveCall) => {
+    if (callRef.current !== call || !call.up) return;
+    call.up = false;
+    for (const track of call.mic?.getTracks() ?? []) track.stop();
+    call.mic = null;
+    words.pause();
+    call.before = saidIn(call);
+    call.lines = [];
+    const { engine, engineId } = call;
+    call.engine = null;
+    call.closing = (engine?.stop("paused") ?? Promise.resolve()).catch(() => {}).then(() => optionsRef.current.host.onClosed?.(engineId));
+    for (const cleanup of call.lineCleanups.splice(0)) cleanup();
+    call.output.pause();
+    call.output.srcObject = null;
+    call.line.pause(call.goOn);
+  }, [words]);
+
+  /** The owner asked in words, and is heard no more: a short last word of the assistant's, and then `after`. */
+  const lastWord = useCallback((call: LiveCall, said: string, after: () => void) => {
+    const { engine } = call;
+    for (const track of call.mic?.getAudioTracks() ?? []) track.enabled = false;
+    engine?.setMuted(true);
+    let timer: ReturnType<typeof setTimeout>;
+    const patience = new Promise<void>((resolve) => { timer = setTimeout(resolve, CALL_GOODBYE_MS); });
+    void Promise.race([engine?.goodbye?.(said), patience])
+      .catch(() => { /* a last word that could not be said holds nothing up */ })
+      .then(() => {
+        clearTimeout(timer);
+        if (callRef.current === call && call.engine === engine) after();
+      });
+  }, []);
+
   /** The owner asked in words for the end: a short goodbye, and then the one way out. */
   const leave = useCallback(() => {
     const call = callRef.current;
     if (!call || call.leaving) return;
-    if (!call.connected || !call.engine?.goodbye) { finish({ reason: "hangup" }); return; }
+    if (!call.up || call.pausedAt !== null || !call.engine?.goodbye) { finish({ reason: "hangup" }); return; }
     call.leaving = true;
-    for (const track of call.mic?.getAudioTracks() ?? []) track.enabled = false;
-    call.engine.setMuted(true);
-    let timer: ReturnType<typeof setTimeout>;
-    const patience = new Promise<void>((resolve) => { timer = setTimeout(resolve, CALL_GOODBYE_MS); });
-    void Promise.race([call.engine.goodbye(optionsRef.current.goodbye ?? ""), patience])
-      .catch(() => { /* a goodbye that could not be said holds nothing up */ })
-      .then(() => {
-        clearTimeout(timer);
-        if (callRef.current === call) finish({ reason: "hangup" });
-      });
-  }, [finish]);
+    lastWord(call, optionsRef.current.goodbye ?? "", () => finish({ reason: "hangup" }));
+  }, [finish, lastWord]);
+
+  /** A press is silent at once, and the screen says it; asked for in words, the assistant answers with one. */
+  const putOnPause = useCallback((asked: "press" | "words" | "assistant"): boolean => {
+    const call = callRef.current;
+    if (!call?.up || call.leaving || call.pausedAt !== null) return false;
+    const at = Date.now();
+    call.pausedAt = at;
+    call.pausedBy = asked === "assistant" ? { engine: call.engine, at } : null;
+    setSayHello(false);
+    dispatch({ type: "pause" });
+    const overdue = setTimeout(() => { if (callRef.current === call && call.pausedAt === at) finish({ reason: "pause_limit" }); }, CALL_PAUSE_MAX_MS);
+    call.cleanups.push(() => clearTimeout(overdue));
+    if (asked === "press" || !call.engine?.goodbye) closeLine(call);
+    else lastWord(call, optionsRef.current.pausedWord ?? "", () => closeLine(call));
+    return true;
+  }, [closeLine, finish, lastWord]);
 
   /** A press on Call that cannot even begin: the reason, and no line held. */
   const refuse = useCallback((code: CallErrorCode, detail?: string) => {
@@ -350,10 +426,28 @@ export function useCall(options: UseCallOptions): CallControls {
       muted: false,
       startedAt,
       connected: false,
+      up: false,
+      pausedAt: null,
+      pausedBy: null,
+      before: [],
+      results: [],
+      closing: Promise.resolve(),
+      goOn: () => {
+        if (!mine() || call.pausedAt === null) return;
+        // A computer that slept through the end of the pause.
+        if (Date.now() - call.pausedAt >= CALL_PAUSE_MAX_MS) { finish({ reason: "pause_limit" }); return; }
+        closeLine(call); // its last word may still be being said
+        call.pausedAt = null;
+        line.pause(null);
+        dispatch({ type: "resume" });
+        host.spokenHere?.(call.sessionKey);
+        void dial(true);
+      },
       leaving: false,
       askedBackAt: null,
       lines: [],
       cleanups: [],
+      lineCleanups: [],
     };
     callRef.current = call;
     words.begin({ sessionKey: call.sessionKey, level: () => call.engine?.outputLevel() ?? 0, endsInSilence: () => call.engine?.heard !== undefined });
@@ -364,19 +458,12 @@ export function useCall(options: UseCallOptions): CallControls {
     const mine = () => callRef.current === call;
     const stopIf = (how: Parameters<typeof finish>[0]) => { if (mine()) finish(how); };
 
-    const connectTimer = setTimeout(() => {
-      // Nobody answered the browser's question about the microphone, or the
-      // other side did not pick up: two different things to tell the owner.
-      if (!call.connected) stopIf(call.mic ? { code: "network", detail: "timeout" } : { code: "mic_denied", detail: "timeout" });
-    }, CALL_CONNECT_TIMEOUT_MS);
-    const longest = setTimeout(() => stopIf({ reason: "time_limit" }), CALL_MAX_MS);
+    /** A line that goes while the last word before a pause is said has only gone sooner. */
+    const broke = (how: Failure) => { if (mine() && call.pausedAt !== null) closeLine(call); else stopIf(how); };
+
     const onPageHide = () => stopIf({ reason: "pagehide" });
     window.addEventListener("pagehide", onPageHide);
-    call.cleanups.push(() => {
-      clearTimeout(connectTimer);
-      clearTimeout(longest);
-      window.removeEventListener("pagehide", onPageHide);
-    });
+    call.cleanups.push(() => window.removeEventListener("pagehide", onPageHide));
 
     host.spokenHere?.(call.sessionKey);
     let speaking = false;
@@ -389,6 +476,8 @@ export function useCall(options: UseCallOptions): CallControls {
           dispatch({ type: "engine", state: event.s });
           return;
         case "transcript":
+          // Paused, the owner is heard no more: only the assistant's last word is.
+          if (call.pausedAt !== null && event.role === "user") return;
           setSayHello(false);
           if (event.role === "user") {
             words.owner(event.startMs);
@@ -398,14 +487,18 @@ export function useCall(options: UseCallOptions): CallControls {
           else words.hear(event.text, event.startMs);
           if (event.final && event.text) call.lines.push({ role: event.role, text: event.text, at: Date.now() });
           // Here, and not only through the assistant's tool: an agent's turn takes far longer than the voice's "closing it now".
-          if (event.final && event.role === "user" && asksToEndCall(event.text)) leave();
+          if (event.final && event.role === "user") {
+            if (asksToEndCall(event.text)) leave();
+            else if (asksToPauseCall(event.text)) putOnPause("words");
+          }
           return;
-        case "greeting": setSayHello(!event.spoken); return;
+        case "greeting": setSayHello(!event.spoken && !call.before.length); return;
         case "error":
           // "End the call" may itself be one sentence too many: the call still ends as it was asked to.
-          finish(call.leaving && event.code === "chat_limit" ? { reason: "hangup" } : { code: event.code, detail: event.detail });
+          if (call.leaving && event.code === "chat_limit") finish({ reason: "hangup" });
+          else broke({ code: event.code, detail: event.detail });
           return;
-        case "closed": finish({ reason: "closed" }); return;
+        case "closed": if (call.pausedAt !== null) closeLine(call); else finish({ reason: "closed" }); return;
         case "left": setSecondsLeft(event.seconds); return;
         case "usage": return;
       }
@@ -419,13 +512,39 @@ export function useCall(options: UseCallOptions): CallControls {
       }
       leave();
       return true;
-    });
+    }, () => mine() && (call.pausedAt !== null || putOnPause("assistant")));
     if (letGo) call.cleanups.push(letGo);
-    const asked = host.engineNow?.(call.sessionKey, { engine: engineId, signal: call.abort.signal }).catch(() => null) ?? null;
+    const tellResults = () => { if (call.up) for (const result of call.results.splice(0)) call.engine?.tell?.(result); };
+    /** What it rang about goes along with the first turn that is sent. */
+    let untold = rangAbout;
+    /** As the box said it first: a conversation cleared during a pause is not the call's any more. */
+    let clears: number | undefined;
     const conversationNow = async () => host.conversationNow?.(call.sessionKey).catch(() => null);
     /** The conversation the call is in. Nobody waits for it but a turn that goes out after the hang-up. */
     let conversation = conversationNow();
-    void (async () => {
+    const hasGateway = Boolean(host.socket());
+    /** After a pause: the last session is closed, and the gateway there. */
+    const lineFree = async () => {
+      await Promise.race([call.closing, sleep(CLOSING_WAIT_MS)]);
+      const until = Date.now() + GATEWAY_BACK_MS;
+      while (hasGateway && mine() && host.socket()?.readyState !== WebSocket.OPEN && Date.now() < until) await sleep(250);
+    };
+
+    /** At the press on Call, and again each time the call goes on after a pause. */
+    const dial = async (resumed: boolean) => {
+      const dialledAt = resumed ? Date.now() : startedAt;
+      const connectTimer = setTimeout(() => {
+        // Nobody answered the browser's question about the microphone, or the
+        // other side did not pick up: two different things to tell the owner.
+        if (!call.up) stopIf(call.mic ? { code: "network", detail: "timeout" } : { code: "mic_denied", detail: "timeout" });
+      }, CALL_CONNECT_TIMEOUT_MS);
+      const longest = setTimeout(() => stopIf({ reason: "time_limit" }), CALL_MAX_MS);
+      call.lineCleanups.push(() => {
+        clearTimeout(connectTimer);
+        clearTimeout(longest);
+      });
+      const ask = () => host.engineNow?.(call.sessionKey, { engine: call.engineId, signal: call.abort.signal }).catch(() => null) ?? null;
+      const asked = resumed ? lineFree().then(ask) : ask();
       let mic: MediaStream;
       try {
         // Before anything is asked of the gateway: an owner who takes their
@@ -445,12 +564,13 @@ export function useCall(options: UseCallOptions): CallControls {
       call.mic = mic;
       for (const track of mic.getAudioTracks()) {
         track.enabled = !call.muted;
-        track.addEventListener("ended", () => stopIf({ code: "mic_lost" }));
+        track.addEventListener("ended", () => broke({ code: "mic_lost" }));
       }
       // Nothing has left the page yet: the engine that hears it is decided here.
       const now = await asked;
       if (!mine()) return;
       if (now && "refused" in now) { finish({ code: now.refused, detail: now.detail }); return; }
+      clears ??= now?.clears;
       if (now?.left !== undefined) setSecondsLeft(now.left);
       if (now?.engine) {
         call.engineId = now.engine;
@@ -473,7 +593,7 @@ export function useCall(options: UseCallOptions): CallControls {
         call.abort.signal.addEventListener("abort", over, { once: true });
         const failed = (how: Failure) => {
           if (given || !mine()) return;
-          if (!again || call.connected || !liveMayRecover(how)) { finish(how); return; }
+          if (!again || call.up || !liveMayRecover(how)) { broke(how); return; }
           given = true;
           call.abort.signal.removeEventListener("abort", over);
           void engine?.stop("error").catch(() => {});
@@ -482,10 +602,12 @@ export function useCall(options: UseCallOptions): CallControls {
           over();
         };
         const ready = () => {
-          if (given || !mine() || call.connected) return;
-          call.connected = true;
+          if (given || !mine() || call.up) return;
+          call.connected = call.up = true;
           clearTimeout(connectTimer);
           clearTimeout(giveUp);
+          // A pause lets go of the line and hears nothing more of it, but for the answers: those end with the call.
+          call.lineCleanups.push(() => { given = true; offLost(); });
           dispatch({ type: "ready" });
           resolve(null);
         };
@@ -498,12 +620,11 @@ export function useCall(options: UseCallOptions): CallControls {
             offLost = () => socket.removeEventListener("close", onLost);
           }
           if (again && now?.automatic?.simple) {
-            const left = Math.max(CALL_LIVE_GIVE_UP_MS - (Date.now() - startedAt), CALL_LIVE_LEAST_MS);
+            const left = Math.max(CALL_LIVE_GIVE_UP_MS - (Date.now() - dialledAt), CALL_LIVE_LEAST_MS);
             giveUp = setTimeout(() => failed({ code: "network", detail: "timeout" }), left);
           }
           const gateway = socket ? gatewayFromSocket(socket, (method, params) => host.request(method, params)) : null;
           const cleared = clearedRef.current.get(call.sessionKey);
-          let untold = rangAbout;
           engine = (createEngine ?? defaultEngine)(call.engineId, {
             gateway,
             voice: now?.voice ?? voice,
@@ -517,12 +638,12 @@ export function useCall(options: UseCallOptions): CallControls {
                   // The gateway cannot be told "only if it was not reset": it is asked right before.
                   const [then, today] = gone() ? [null, null] : await Promise.all([conversation, conversationNow()]);
                   // Null on OpenClaw, neither this nor `clears` on Hermes: nobody said which conversation it was.
-                  if (then === null || then !== today || (then === undefined && now?.clears === undefined) || gone()) throw new HarnessError("cleared", "The call's conversation is gone.");
+                  if (then === null || then !== today || (then === undefined && clears === undefined) || gone()) throw new HarnessError("cleared", "The call's conversation is gone.");
                 }
                 const first = untold ? { rangAbout: untold } : {};
                 untold = undefined;
                 const live = mine();
-                return host.sendTurn({ ...turn, clears: now?.clears, ...first }).then((taken) => {
+                return host.sendTurn({ ...turn, clears, ...first }).then((taken) => {
                   // In the call it follows its conversation, as typing does: also into the one this turn began.
                   if (live) conversation = conversationNow();
                   return taken;
@@ -547,25 +668,37 @@ export function useCall(options: UseCallOptions): CallControls {
             mic,
             output,
             signal: line.signal,
-            opening: rangAbout,
+            opening: resumed ? undefined : rangAbout,
             openingInChat: host.isMain?.(call.sessionKey),
+            before: call.before,
+            onLateAnswer: (text) => {
+              if (!mine()) return;
+              const { pausedBy } = call;
+              if (pausedBy?.engine === engine) {
+                call.pausedBy = null;
+                if (Date.now() - pausedBy.at < SAYS_PAUSED_MS) return;
+              }
+              if (text.trim()) call.results.push(text);
+              tellResults();
+            },
             on: (event) => {
               if (given) return;
               // The engine says "listening" a moment before `start` resolves;
               // the phases leave `connecting` through `ready` alone.
               if (event.t === "state") ready();
-              if (event.t === "error" && !call.connected) failed({ code: event.code, detail: event.detail });
+              if (event.t === "error" && !call.up) failed({ code: event.code, detail: event.detail });
               else on(event);
             },
           });
           ready();
+          tellResults();
         })().catch((err: unknown) => failed(err instanceof CallError ? { code: err.code, detail: err.detail } : { code: "network" }));
       });
 
       for (;;) {
         const failure = await connect(Boolean(now?.automatic) && call.engineId === "openclaw-live");
         if (!failure || !mine()) return;
-        if (Date.now() - startedAt + CALL_LIVE_AGAIN_EVERY_MS <= CALL_LIVE_AGAIN_MS) {
+        if (Date.now() - dialledAt + CALL_LIVE_AGAIN_EVERY_MS <= CALL_LIVE_AGAIN_MS) {
           await new Promise((resolve) => { setTimeout(resolve, CALL_LIVE_AGAIN_EVERY_MS); });
           if (!mine()) return;
           continue;
@@ -575,10 +708,11 @@ export function useCall(options: UseCallOptions): CallControls {
         setEngine("simple");
         host.simpleInstead?.("connection", failure.detail);
       }
-    })();
+    };
+    void dial(false);
     // The microphone is already asked for: the sound holds nothing up.
     if (mine()) call.tones.dial();
-  }, [finish, leave, refuse, words]);
+  }, [closeLine, finish, leave, putOnPause, refuse, words]);
 
   const hangUp = useCallback(() => finish({ reason: "hangup" }), [finish]);
   const hangUpIn = useCallback((sessionKey: string) => {
@@ -588,12 +722,15 @@ export function useCall(options: UseCallOptions): CallControls {
 
   const toggleMute = useCallback(() => {
     const call = callRef.current;
-    if (!call || call.leaving) return;
+    if (!call || call.leaving || call.pausedAt !== null) return;
     call.muted = !call.muted;
     for (const track of call.mic?.getAudioTracks() ?? []) track.enabled = !call.muted;
     call.engine?.setMuted(call.muted);
     dispatch({ type: "mute", muted: call.muted });
   }, []);
+
+  const pause = useCallback(() => { putOnPause("press"); }, [putOnPause]);
+  const resume = useCallback(() => callRef.current?.goOn(), []);
 
   const setMinimised = useCallback((minimised: boolean) => dispatch({ type: "minimise", minimised }), []);
   const interrupt = useCallback(() => callRef.current?.engine?.interrupt(), []);
@@ -623,7 +760,7 @@ export function useCall(options: UseCallOptions): CallControls {
 
   // Space stops the assistant's voice where the crab has to be tapped for it —
   // except where Space already means something: a field, a button, a link.
-  const spaceInterrupts = isCallLive(state.phase) && !fullDuplex;
+  const spaceInterrupts = isCallLive(state.phase) && state.phase !== "paused" && !fullDuplex;
   useEffect(() => {
     if (!spaceInterrupts) return;
     const onKey = (event: KeyboardEvent) => {
@@ -640,8 +777,8 @@ export function useCall(options: UseCallOptions): CallControls {
   return useMemo(
     () => ({
       state, engine, fullDuplex, sayHello, secondsLeft, failure, about, words,
-      dismissFailure, start, hangUp, hangUpIn, toggleMute, setMinimised, interrupt, outputLevel, output,
+      dismissFailure, start, hangUp, hangUpIn, toggleMute, pause, resume, setMinimised, interrupt, outputLevel, output,
     }),
-    [state, engine, fullDuplex, sayHello, secondsLeft, failure, about, words, dismissFailure, start, hangUp, hangUpIn, toggleMute, setMinimised, interrupt, outputLevel, output],
+    [state, engine, fullDuplex, sayHello, secondsLeft, failure, about, words, dismissFailure, start, hangUp, hangUpIn, toggleMute, pause, resume, setMinimised, interrupt, outputLevel, output],
   );
 }

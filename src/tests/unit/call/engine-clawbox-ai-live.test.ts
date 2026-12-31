@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLAWBOX_AI_CALL_GONE_MS, type CallEvent, type CallGateway, type CallTurn, type CallTurnAnswer } from "@/lib/call/engine";
-import { createClawboxAiLiveEngine, DELEGATION_ANSWER_MAX_MS, fitAppend } from "@/lib/call/engine-clawbox-ai-live";
+import { createClawboxAiLiveEngine, DELEGATION_ANSWER_MAX_MS, fitAppend, recapOf } from "@/lib/call/engine-clawbox-ai-live";
 import { FakeMic, FakePeer } from "@/tests/helpers/fake-call";
 
 /** The page's half of a live call on the box's ClawBox AI plan, with the box, the line and the assistant faked. */
@@ -119,6 +119,23 @@ describe("the line", () => {
     await expect(setup().start()).rejects.toMatchObject({ code: "network" });
     await pass(120_000);
     expect(to("start")).toHaveLength(1);
+  });
+});
+
+describe("what goes along into the session after a pause (TASK-4112)", () => {
+  const line = (n: number) => ({ role: n % 2 ? "user" as const : "assistant" as const, text: `Line ${n}: ${"слово ".repeat(60)}` });
+
+  it("is the latest of what was said, oldest first, in as many appends as the provider takes", () => {
+    expect(recapOf([])).toEqual([]);
+    expect(recapOf([{ role: "user", text: "My name is\nMaria." }, { role: "assistant", text: " " }, { role: "assistant", text: "Hello, Maria." }]))
+      .toEqual([expect.stringMatching(/Do not greet the user[^\n]*:\nUser: My name is Maria\.\nYou: Hello, Maria\.$/)]);
+    const parts = recapOf(Array.from({ length: 40 }, (_, n) => line(n)));
+    expect(parts.length).toBeLessThanOrEqual(4);
+    // `fitAppend` leaves alone what one append holds.
+    for (const part of parts) expect(fitAppend(part)).toBe(part);
+    const kept = parts.join("\n").match(/Line \d+/g)!.map((said) => Number(said.slice(5)));
+    expect(kept).toEqual(Array.from({ length: kept.length }, (_, n) => 40 - kept.length + n));
+    expect(kept.length).toBeGreaterThan(2);
   });
 });
 

@@ -440,7 +440,7 @@ the same way the shelf shield publishes no verdict for one.
 with no `DISPLAY`, and the desktop is the VNC Xvfb, not `:0`.
 
 ### Desktop, apps and building
-`ui_open_app` · `ui_desktop_state` · `ui_desktop_arrange` · `prime_radiant_window` · `prime_radiant_window_look` · `ui_list_apps` · `ui_notify` · `call_end` · `call_ring` ·
+`ui_open_app` · `ui_desktop_state` · `ui_desktop_arrange` · `prime_radiant_window` · `prime_radiant_window_look` · `ui_list_apps` · `ui_notify` · `call_end` · `call_pause` · `call_ring` ·
 `call_state` · `ui_mascot_move` · `app_search`* · `app_install`* ·
 `app_uninstall` · `webapp_create` · `webapp_update` · `code_project_init` ·
 `code_project_list` · `code_project_build` · `code_project_delete` (needs
@@ -481,6 +481,10 @@ asking several questions.
 the call has ended. No call, calls on two screens, nobody certain to have asked, or no word from the page is an
 error that names the call's End button. After nothing but a goodbye the page
 keeps its call, and the error has the assistant ask the user.
+
+`call_pause` pauses that call instead (TASK-4112), by the same rules, through
+`/setup-api/call/pause`: the microphone is off and nothing is said until the
+person presses Continue. No tool continues a call.
 
 `call_ring({ about, kind, topic })` rings the owner (TASK-4064): their open
 ClawBox pages show an incoming call with that one line, and Answer, Later and
