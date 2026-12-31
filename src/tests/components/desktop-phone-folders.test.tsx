@@ -295,6 +295,24 @@ describe("without dragging", () => {
     expect(cellOf("desktop-terminal")).toEqual({ row: 0, col: 0 });
   });
 
+  it("a new folder made on its side gives an app only drawn upright the cell its second app left", async () => {
+    // Coding stands on the upright pages alone; on its side Todo, new, is drawn in that cell.
+    const rest = Object.fromEntries(DESKTOP.map((id, col) => [`desktop-${id}`, { row: 1, col }]));
+    store({ cells: { ...rest, "desktop-coding": { row: 0, col: 0 }, notes: { row: 0, col: 1 } } });
+    await home();
+    expect(cellOf("desktop-coding")).toEqual({ row: 0, col: 0 });
+    turn(740, 360);
+    await waitFor(() => expect(icon("desktop-coding")).toBeNull());
+    fireEvent.click(within(await menuOf("todo")).getByText("Move to folder"));
+    fireEvent.click(await screen.findByText("New folder"));
+    fireEvent.click(within(screen.getByTestId("desktop-context-menu")).getByText("Notes"));
+    await waitFor(() => expect(stored()!.folders).toEqual({ [F1]: { apps: ["todo", "notes"] } }));
+    expect(stored()!.cells).toEqual({ ...rest, [F1]: { row: 0, col: 0 }, "desktop-coding": { row: 0, col: 1 } });
+    turn(390, 844);
+    await waitFor(() => expect(icon("desktop-coding")).toBeTruthy());
+    expect([cellOf(F1), cellOf("desktop-coding")]).toEqual([{ row: 0, col: 0 }, { row: 0, col: 1 }]);
+  });
+
   it("a finger's long press opens the menu in the folder, and the click at its end picks nothing", async () => {
     store(FOLDER);
     await home();

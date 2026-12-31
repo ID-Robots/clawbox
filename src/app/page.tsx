@@ -2527,7 +2527,12 @@ function ChromeDesktopInner() {
       const dropped = phoneFolderOf(home.folders, icon) ?? icon;
       const folders = Object.keys(home.folders).length ? { folders: home.folders } : {};
       const stored = phoneCells && { cols: phoneCells.cols, ...(phoneCells.rows !== undefined ? { rows: phoneCells.rows } : {}), cells: dropFolderedCells(phoneCells.cells, home.folders) };
-      if (!phonePortrait) return { ...landscapeCellsToStore(stored, cells, GRID_COLS, dropped), ...folders };
+      if (!phonePortrait) {
+        // A folder just made has no stored cell to swap: the one its app came from is free now.
+        const from = phoneCells?.cells[icon];
+        const before = stored && from && !(dropped in stored.cells) ? { ...stored, cells: { ...stored.cells, [dropped]: from } } : stored;
+        return { ...landscapeCellsToStore(before, cells, GRID_COLS, dropped), ...folders };
+      }
       const kept = Object.entries(rebasePhoneCells(stored, phonePageRowCount)?.cells ?? {})
         .filter(([id]) => id in cells || isPhoneFolderId(id) || PHONE_DOCK_APP_IDS.some((app) => id === `desktop-${app}`));
       // An app out of a folder stood in no cell: the first free one, then.
