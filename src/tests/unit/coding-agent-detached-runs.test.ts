@@ -470,18 +470,25 @@ describe("spawning", () => {
 
   it("hands them over whole at the run's own retry too, when the version could not be read at its first start", async () => {
     const asked = path.join(base, "version-asked");
-    installExpandingSystemdRun(shimDir, `if [ -e ${JSON.stringify(asked)} ]; then echo 'systemd 258 (258.1-2)'; else : > ${JSON.stringify(asked)}; exit 1; fi`);
+    const askedAgain = path.join(base, "version-asked-again");
+    installExpandingSystemdRun(shimDir, `if [ -e ${JSON.stringify(asked)} ]; then : > ${JSON.stringify(askedAgain)}; echo 'systemd 258 (258.1-2)'; else : > ${JSON.stringify(asked)}; exit 1; fi`);
     installSystemctl("active");
     withUserManager();
     writeConfig({ clawai_token: "claw_test_token", coding_agent_enabled: true });
     const argv = path.join(base, "harness-argv");
+    const flag = path.join(base, "go");
     installWrapper([
-      `if [ ! -e ${JSON.stringify(argv)} ]; then : > ${JSON.stringify(argv)}; sleep 1; echo 'API Error: 503 Service Unavailable' >&2; exit 1; fi`,
+      `if [ ! -e ${JSON.stringify(argv)} ]; then : > ${JSON.stringify(argv)}; while [ ! -e ${JSON.stringify(flag)} ]; do sleep 0.05; done; echo 'API Error: 503 Service Unavailable' >&2; exit 1; fi`,
       `printf '%s\\n' "$@" > ${JSON.stringify(argv)}`,
       `echo '${RESULT}'`,
     ].join("\n"));
     const text = "Put the file in $HOME/out and name it after ${USER}.";
     const started = await lib.startRun({ task: "Build it", directory: path.join(home, "Projects", "site"), source: "owner", extraBrief: text });
+    // The first attempt fails only once the answer its spawn asked for in the background has been read.
+    await vi.waitFor(() => expect(fs.existsSync(askedAgain)).toBe(true), { timeout: 10_000 });
+    const units = await import("@/lib/coding-run-unit");
+    expect(await units.systemdRunKeepsText(path.join(shimDir, "systemd-run"))).toBe(true);
+    fs.writeFileSync(flag, "");
     const run = await lib.waitForRun(started.id, 25_000);
     expect([run?.status, run?.retries]).toEqual(["completed", 1]);
     expect(fs.readFileSync(argv, "utf-8")).toContain(text);
