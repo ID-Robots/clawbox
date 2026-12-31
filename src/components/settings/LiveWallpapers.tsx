@@ -108,9 +108,13 @@ function MakeYourOwn({ full, onClose, onKept }: { full: boolean; onClose: () => 
       if (typeof said?.picture === "string") setPicture(said.picture);
       else if (said?.failed) failed();
     };
-    const timer = setTimeout(failed, PREVIEW_MS);
+    // Only while the owner can see it: a page in a hidden tab does not draw.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const wait = () => { clearTimeout(timer); if (!document.hidden) timer = setTimeout(failed, PREVIEW_MS); };
+    wait();
+    document.addEventListener("visibilitychange", wait);
     window.addEventListener("message", onMessage);
-    return () => { clearTimeout(timer); window.removeEventListener("message", onMessage); };
+    return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", wait); window.removeEventListener("message", onMessage); };
   }, [made, picture]);
 
   const stop = () => { request.current?.abort(); request.current = null; setWorking(null); };

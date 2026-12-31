@@ -86,6 +86,20 @@ describe("Make your own", () => {
     expect(onPick).not.toHaveBeenCalled();
   });
 
+  it("keeps a finished one while the owner is in another tab, where its page does not draw", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    await open();
+    await create();
+    await act(async () => asked[0].finish(200, { id: "a1" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(screen.queryByTestId("make-live-failure")).toBeNull();
+    hidden.mockRestore();
+    fireEvent(document, new Event("visibilitychange"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(by("failure").textContent).toMatch(/did not draw anything/i);
+  });
+
   it.each([
     ["not_linked", /no AI on this ClawBox/i], ["local_only", /Local-only AI is on/i], ["allowance", /allowance is used up/i], ["busy", /AI is busy/i], ["failed", /could not be made/i], ["full", /You have 12 wallpapers/i],
   ])("says %s in one sentence, and nothing changes", async (code, sentence) => {

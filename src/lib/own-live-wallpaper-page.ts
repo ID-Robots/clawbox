@@ -19,13 +19,13 @@
 const WORKER = String.raw`
 ;(() => {
   const paint = draw, begin = typeof setup === "function" ? setup : null;
-  let canvas, ctx, w = 0, h = 0;
+  let canvas, ctx, w = 0, h = 0, t = 0;
+  const show = () => { if (ctx.reset) ctx.reset(); else canvas.width = w; paint(ctx, w, h, t); };
   self.onmessage = ({ data }) => {
-    if (data.canvas) { canvas = data.canvas; ctx = canvas.getContext("2d"); canvas.oncontextrestored = () => { w = 0; }; }
+    if (data.canvas) { canvas = data.canvas; ctx = canvas.getContext("2d"); canvas.oncontextrestored = () => { if (begin) begin(w, h); show(); }; }
     const from = performance.now();
     if (data.w !== w || data.h !== h) { w = canvas.width = data.w; h = canvas.height = data.h; if (begin) begin(w, h); }
-    if (ctx.reset) ctx.reset(); else canvas.width = w;
-    paint(ctx, w, h, data.t);
+    t = data.t; show();
     self.postMessage(performance.now() - from);
   };
 })();`;
@@ -43,6 +43,8 @@ function tick(now) {
   if (!worker) return;
   requestAnimationFrame(tick);
   if (sent !== null) { if (now - sent > 5000) stop(); return; }
+  // A frame can start before it has a size: a drawing set up for no size may throw, and would be ended.
+  if (!innerWidth || !innerHeight) return;
   const d = Math.min(devicePixelRatio || 1, 2), k = d * Math.min(1, Math.sqrt(2073600 / Math.max(1, innerWidth * innerHeight * d * d)));
   const w = Math.max(1, Math.round(innerWidth * k)), h = Math.max(1, Math.round(innerHeight * k));
   if (now < due - 4 || (still.matches && size === w + "x" + h)) return;
