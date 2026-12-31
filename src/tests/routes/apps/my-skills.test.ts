@@ -227,6 +227,10 @@ describe.each(["openclaw", "hermes"])("an upload on %s", (active) => {
     ["a key of small letters alone", `API_KEY="${LETTERS_KEY.toLowerCase()}"\n`],
     ["a key of capitals alone", `API_KEY=${LETTERS_KEY.toUpperCase()}\n`],
     ["a key in a table's column", `| Name | API_KEY |\n|---|---|\n| Acme | ${HEX_KEY} |\n\nThen read on.\n`],
+    ["a key of 16 small letters", `API_KEY="${LETTERS_KEY.slice(0, 16).toLowerCase()}"\n`],
+    ["a key of two groups of letters", `API_KEY="${LETTERS_KEY.slice(0, 16).toLowerCase()}-${LETTERS_KEY.slice(16).toLowerCase()}"\n`],
+    ["a key whose name goes on", `API_KEY_PROD=${HEX_KEY}\n`],
+    ["a key in a CSV column", `service,API_KEY\nstore,${HEX_KEY}\n`],
     ["a password in a table's column", "| User | Password |\n|---|---|\n| admin | Robots2026! |\n"],
     ["a password on a command line", "sshpass -p Robots2026 ssh root@host\n"],
   ])("refuses %s written after the screen, whatever was confirmed", async (_, text) => {

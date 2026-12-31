@@ -95,6 +95,51 @@ describe("a password that stands under no name", () => {
   });
 });
 
+describe("a value under a secret's name", () => {
+  const SIXTEEN = SMALL_LETTERS.slice(0, 16);
+
+  it.each([
+    `API_KEY_PROD=${HEX}`,
+    `STRIPE_SECRET_KEY_LIVE=${HEX}`,
+    "DB_PASSWORD_PROD=Robots2026!",
+    `{"user": "bob", "apiKeyLive": "${SIXTEEN}"}`,
+    `API key (production): ${SIXTEEN}`,
+    "Password for the NAS: Robots2026!",
+    "<password>Robots2026!</password>",
+    `<api_key>${HEX.slice(0, 12)}</api_key>`,
+    `| API key | prod | ${HEX.slice(0, 12)} |`,
+    `service,API_KEY\nstore,${HEX}\n`,
+    "user;password;note\nbob;Robots2026!;x\n",
+    `API_KEY="${SIXTEEN}"`,
+    `API_KEY="${SMALL_LETTERS.slice(0, 16)}-${SMALL_LETTERS.slice(16)}"`,
+    `API_KEY=${SMALL_LETTERS.slice(0, 12)}`,
+    "client_secret: 482910384756",
+  ])("that is no word stops the upload, wherever the words stand in the name: %j", (text) => {
+    expect(kinds(text)).toEqual(new Set(["secret"]));
+  });
+
+  it.each(["API_KEY=production", "API_KEY_PROD=1234567", 'client_secret: "correct-horse"', "DB_PASSWORD_PROD=sunshine", "API_KEY=production.main", 'API_KEY="super-secret"', "service,API_KEY\nstore,production\n", "| password | sunshine |"])("that could be one is never passed over: %j", (text) => {
+    expect(kinds(text)).toEqual(new Set(["maybe"]));
+  });
+
+  it.each([
+    "API_KEY_PROD=$STRIPE_KEY",
+    'apiKeyLive: process.env["API_KEY"],',
+    "client = connect(api_key=cloud_api_key)",
+    "DB_PASSWORD_PROD=<your password>",
+    "API key (production): ask the owner for it",
+    "api_key: https://x.io/account/keys",
+    "service,API_KEY\nstore,required\n",
+    "def connect(self, api_key: str):",
+  ])("that is a reference, a placeholder or a sentence is none: %j", (text) => {
+    expect(kinds(text)).toEqual(new Set());
+  });
+
+  it.each(["API_KEY_FILE=keys2.json", "password_min_length: 12345", "secretName: orders2026", "Password policy: 12characters"])("does not count when the name ends in something else: %j", (text) => {
+    expect(kinds(text)).toEqual(new Set());
+  });
+});
+
 describe("a table with a column of keys or passwords", () => {
   const table = (head: string, cell: string) => `| Name | ${head} | Note |\n|:-----|---------|------|\n| Acme | ${cell} | live |\n\nThen run cat orders2026 | sort9backwards and read on.\n`;
 

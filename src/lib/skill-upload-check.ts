@@ -92,10 +92,30 @@ const NAMED_VALUE_RE = new RegExp(
   String.raw`(?:"([^"\n]{1,200})"|'([^'\n]{1,200})'|([^\s"'|,;，。]{1,300}))`,
   "giu",
 );
+/** Between a name and its value: `NAME=value`, `"name": "value"`, `name := 'value'`. */
+const SIGN_RE = /(?::=|=>|={1,3}|[:＝：](?!\/\/))(?=\s*(?:[bfru]?"([^"\n]{1,300})"|[bfru]?'([^'\n]{1,300})'|([^\s"',;，。|]{1,120})))/giu;
+/** Worth a closer look at all. */
+const SECRET_WORD_RE = new RegExp(`${PASSWORD_WORDS}|${KEY_WORDS}`, "iu");
 /** A name alone on its line, whose value is on the next: a heading, a list item, YAML's `key: >`. */
 const NAME_ALONE_RE = new RegExp(String.raw`^[\s#>|-]*(?:[\p{L}\p{N}_ .-]{0,40})(?:${PASSWORD_WORDS}|${KEY_WORDS})\s*[:=：]?\s*(?:[>|][+-]?)?\s*$`, "iu");
-/** The head of a table's column that holds passwords or keys. A column of tokens or pins is as often about words and wires. */
-const COLUMN_RE = new RegExp(String.raw`(?:^|[^\p{L}])(?:${PASSWORD_NAMES}|pass|pwd|${KEY_NAMES})$`, "iu");
+
+/** The words that make a name a secret's, wherever they stand in it. Group 1: a password's; "pass" is one after a user or a service only ("backward pass"), and 1Password is a product. */
+const SECRET_NAME_RE = new RegExp(String.raw`((?:(?<!1)(?:${PASSWORD_NAMES})|(?<!\p{L})(?:db|database|user|admin|root|sudo|ssh|s?ftp|smtp|imap|mail|mysql|pg|postgres|redis|mongo|vpn|nas|wifi|login|account|app|auth|http|proxy|my) (?:pass|pwd))s?(?!\p{L}))|(?:${KEY_NAMES}|(?<!\p{L})(?:secret|(?:api|access) (?:ключ(?:ът|а)?|токен|schlüssel|sleutel|nyckel|キー|密钥|令牌)|(?:clé|clave|chiave|ключ(?:ът|а)?) (?:de |за |di )?api))s?(?!\p{L})`, "giu");
+/** One of these at the end, and the value is about the secret and not the secret: `API_KEY_FILE`, `password_min_length`. */
+const ABOUT_IT = new Set("id ids url urls uri link file files filename path paths dir directory folder name names type types kind length len size count limit limits ttl expiry expires expiration expired age date time at header headers field fields env var vars variable variables param parameter prefix suffix hint policy policies rule rules requirement requirements format pattern regex algorithm algo encoding method mode store storage provider manager source location page endpoint route label title description help placeholder example status state required enabled valid validation reset rotation strength min max index scope scopes version ref reference input form prompt usage error errors column table".split(" "));
+const FOR_WORDS = /\s*\(|(?:^|\s)(?:for|of|on|to|за|на|от|für|von|vom|pour|de|du|para|del|per|di|voor|van|för|till)(?=\s|$)/iu;
+const NO_PART_OF_A_NAME = /(?:^|\s)(?:and|or|then|the|a|is|are|was|were|must|should|can|will|not|if|when|with|from|via|by|in|using|below|above|here|и|или|в|с|und|oder)(?=\s|$)/iu;
+
+/** Whose name it is: `DB_PASSWORD_PROD`, `apiKeyLive`, "API key (production)", "Password for the NAS". */
+function secretName(name: string): "password" | "key" | null {
+  const words = name.replace(/\p{Ll}(?=\p{Lu})|\p{Lu}(?=\p{Lu}\p{Ll})|\p{L}(?=\d)/gu, "$& ").replace(/[^\p{L}\p{N}(]+/gu, " ").trim();
+  const found = [...words.matchAll(SECRET_NAME_RE)].pop();
+  if (!found) return null;
+  const own = words.slice(found.index + found[0].length).split(FOR_WORDS)[0].trim();
+  const rest = own.split(" ").filter((word) => !/^(?:\d*|prod|production|live|test|dev|staging)$/i.test(word));
+  if (rest.length > 3 || NO_PART_OF_A_NAME.test(own) || ABOUT_IT.has(rest.at(-1)?.toLowerCase() ?? "")) return null;
+  return found[1] ? "password" : "key";
+}
 
 /** One word of a command, or a value in a sentence: in quotes, or up to the next space. */
 const ARG = String.raw`(?:"([^"\n]{1,200})"|'([^'\n]{1,200})'|((?!-)[^\s"'|;&]{1,200}))`;
@@ -121,10 +141,10 @@ const SAID_RES: readonly RegExp[] = [
 const COOKIE_RE = /(?<![\p{L}\p{N}])cookies?["']?\s*[:=]\s*(.{1,400})/giu;
 
 /** A value that only says where the secret is: a variable, a call, a template. */
-const REFERENCE_RE = /^(?:\$|%|\{\{|\$\{|<|\[|@)|^(?:os|process|env|environ|self|this|config|settings|args|opts|options|params|secrets|vars|ctx|context|import|getpass|request|req|data|vault|keyring|op)\b[.([:]|^[A-Za-z_$][\w$.]*[([]|\$\{|\{\{/i;
+const REFERENCE_RE = /^(?:\$(?:[{(]|\w+(?![\w!^*]))|%(?:\w+%|[({sd])|\{\{|<|\[|@[\w./-]+(?:$|\())|^(?:os|process|env|environ|self|this|config|settings|args|opts|options|params|secrets|vars|ctx|context|import|getpass|request|req|data|vault|keyring|op)\b[.([:]|^[A-Za-z_$][\w$.]*[([]|\$\{|\{\{/i;
 /** Words a made-up example is written with. */
 const PLACEHOLDER_RE = /(?:^|[^a-z])(?:your|my|example|sample|placeholder|dummy|insert|replace|change[-_ ]?me|todo|here|enter|paste|xxx+)(?:$|[^a-z])|^[x*•.…_-]+$|x{4,}|\*{3,}/i;
-const NOT_A_VALUE = new Set(["required", "optional", "none", "null", "nil", "true", "false", "unset", "empty", "string", "str", "text", "number", "bool", "boolean", "undefined", "any", "yes", "no", "password", "secret", "token", "key"]);
+const NOT_A_VALUE = new Set(["required", "optional", "none", "null", "nil", "true", "false", "unset", "empty", "string", "str", "text", "number", "bool", "boolean", "undefined", "any", "yes", "no", "password", "pass", "secret", "token", "key"]);
 
 /** Ordinary words and small numbers joined up (`weekly_report_2`), as an identifier is, and no generated value. */
 function wordy(value: string): boolean {
@@ -171,6 +191,45 @@ function judge(value: string, how: { password: boolean; weak: boolean; quoted: b
   return v.length >= 16 && (digit || !wordy(v)) && !how.prose ? "maybe" : null;
 }
 
+/**
+ * Made of words, as far as pairs of letters tell: each part of it, and all of
+ * them together. What is written in another alphabet passes for words.
+ */
+function madeOfWords(value: string): boolean {
+  if (/^\d+$/.test(value)) return false;
+  const parts = value.toLowerCase().split(/[^a-z]+/).map((part) => ({ part, pairs: Array.from({ length: Math.max(0, part.length - 1) }, (_, i) => part.slice(i, i + 2)) }));
+  const good = (pairs: string[], share: number) => pairs.filter((pair) => WORD_PAIRS.has(pair)).length >= pairs.length * share;
+  if (new Set(parts.map(({ part }) => part).join("")).size < 8) return true; // "aaaa-bbbb"
+  if (parts.some(({ part, pairs }) => part.length >= 12 && !good(pairs, 0.4))) return false;
+  const all = parts.flatMap(({ pairs }) => pairs);
+  // Short pieces are as often the short words of a name: MAX_RUN_CPU_MS.
+  return good(all, parts.every(({ part }) => part.length < 8) ? 0.35 : all.length >= 15 ? 0.5 : 0.45);
+}
+
+/** Says where the secret is, and is none: an address, a path. */
+const PLACE_RE = /^(?:[a-z][\w+.-]*:\/\/[^\s@]*|(?:~|\.{1,2})?\/[\w./-]*)$/i;
+/** A variable of that name (`cloudApiKey`, `settings.apiKey`), or the start of a list or an object: only what stands without quotes. */
+const pointsToOne = (v: string) => /^[{([]/.test(v) || (/^[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*$/.test(v) && /(?:key|token|secret|password|passwd|pwd)s?$/i.test(v));
+
+/**
+ * A value right under a secret's name. Nothing is said only about what is
+ * provably none: a reference, a placeholder, the words of a sentence. What is
+ * not made of words is one; all the rest needs a yes.
+ */
+function underName(kind: "password" | "key", value: string, how: { quoted: boolean; sentence: boolean }): "secret" | "maybe" | null {
+  if (!how.quoted) value = value.replace(/[)\]};?:]+$/, "");
+  const of = (one: string) => judge(one, { password: kind === "password", weak: false, quoted: how.quoted, prose: false });
+  if (!how.quoted && /\s/.test(value)) return value.split(/\s+/).some((word) => of(word) === "secret" || (word.length >= 12 && !madeOfWords(word))) ? "maybe" : null;
+  const now = of(value);
+  const v = value.replace(/^[(<]+|[)>.]+$/g, "").trim();
+  const words = madeOfWords(v);
+  if (words && PLACE_RE.test(v)) return now === "secret" && kind === "password" ? "maybe" : null;
+  if (now === "secret" || v.length < 4 || NOT_A_VALUE.has(v.toLowerCase()) || REFERENCE_RE.test(value) || (PLACEHOLDER_RE.test(v) && !/\d/.test(v))) return now;
+  if (/\s/.test(v)) return v.split(/\s+/).some((word) => word.length >= 12 && !madeOfWords(word)) ? "maybe" : now;
+  if (words && (how.sentence || (!how.quoted && pointsToOne(v)))) return now;
+  return v.length >= 12 && !words ? "secret" : "maybe";
+}
+
 /** A token by its shape is a secret whatever stands around it, unless it says itself that it is an example. */
 const exampleToken = (token: string) => !/\d/.test(token) && PLACEHOLDER_RE.test(token.replace(/[_-]/g, " "));
 
@@ -213,6 +272,26 @@ function secretIn(line: string, known: KnownHere, start = ""): "secret" | "maybe
   }
   for (const m of named.matchAll(COOKIE_RE)) {
     for (const one of m[1].matchAll(/=([^\s;,"']{12,})/g)) if (judge(one[1], { password: false, weak: false, quoted: false, prose: true })) worst = "maybe";
+  }
+  if (SECRET_WORD_RE.test(named)) {
+    const flat = named.replace(/\\(?=["'])/g, "");
+    for (const m of flat.matchAll(SIGN_RE)) {
+      const before = flat.slice(Math.max(0, m.index - 80), m.index).replace(/["'\]}?!\s]+$/, "");
+      const name = before.split(/["',;|{}<>=:!?&+@/#\\]|\.\s|\s--/).pop() ?? "";
+      const kind = /^[^()]*\)/.test(name) ? null : secretName(name);
+      if (!kind) continue;
+      const [sign, dq, sq, bare = ""] = m;
+      const rest = flat.slice(m.index + sign.length).trimStart().slice(bare.length, bare.length + 20);
+      const verdict = underName(kind, dq ?? sq ?? bare, { quoted: !bare, sentence: /^[:：]/.test(sign) && !!bare && /^\s+[^\s#/(){}\\]/.test(rest) });
+      if (verdict === "secret") return "secret";
+      worst = verdict ?? worst;
+    }
+    for (const m of flat.matchAll(/<([\w:.-]{1,60})(?:\s[^<>]{0,200})?>([^<>]{1,300})<\//g)) {
+      const kind = secretName(m[1]);
+      const verdict = kind && underName(kind, m[2].trim(), { quoted: true, sentence: false });
+      if (verdict === "secret") return "secret";
+      worst = verdict ?? worst;
+    }
   }
   for (const m of named.matchAll(NAMED_VALUE_RE)) {
     const [whole, word, dq, sq, bare] = m;
@@ -306,6 +385,12 @@ const ACCOUNT_LIKE_RE = /[A-Z]{2}\d{2}[A-Z0-9 \u00a0]{11,50}|(?<!\d)\d[\d -]{11,
 /** Marks that are not seen on a screen and would split what a rule looks for. */
 const INVISIBLE_RE = /[\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
 
+/** The cells of a table's row, or of a line of CSV. */
+function cellsOf(row: string, sep: string): string[] {
+  const cells = sep === "|" ? row.split("|") : [...row.matchAll(sep === "\t" ? /(?:^|\t)("[^"]*"|[^\t]*)/g : sep === ";" ? /(?:^|;)("[^"]*"|[^;]*)/g : /(?:^|,)("[^"]*"|[^,]*)/g)].map((m) => m[1]);
+  return cells.map((cell) => cell.trim().replace(/^"(.*)"$/, "$1"));
+}
+
 function* pieces(line: string): Generator<string> {
   if (line.length <= PIECE) { yield line; return; }
   for (let at = 0; at < line.length; at += PIECE - PIECE_OVERLAP) yield line.slice(at, at + PIECE);
@@ -327,24 +412,31 @@ export function checkSkillText(text: string, known: KnownHere): SkillFinding[] {
   };
   const lines = text.normalize("NFKC").replace(INVISIBLE_RE, "").split(/\r\n|\r|\n/);
   let start = "";
-  let columns: string[] | null = null;
+  let columns: { sep: string; kinds: ("password" | "key" | null)[] } | null = null;
   lines.forEach((full, i) => {
     const line = i + 1;
     const goesOn = i > 0 && lines[i - 1].endsWith("\\");
     if (!goesOn) start = `${full.slice(0, 200).replace(/\\$/, "")} `;
-    // A table says once, on top, what stands in its columns.
-    const cells = full.replace(/[*`]/g, "").split("|").map((cell) => cell.trim());
+    // A table, and a CSV file, says once, on top, what stands in its columns; a row can say it itself.
+    const flat = full.replace(/[*`]/g, "");
+    const named = SECRET_WORD_RE.test(flat);
+    const ruled = (row = "") => /^[\s|:-]*$/.test(row) && row.includes("--");
     let inTable: "secret" | "maybe" | null = null;
-    if (cells.length < 2) columns = null;
-    else if (columns) {
-      for (const [n, name] of columns.entries()) {
-        const cell = cells[n];
-        if (!name || !cell || /^[:-]+$/.test(cell)) continue;
-        const verdict = secretIn(`${name}: ${cell}`, known);
-        // Several words are a sentence about the key as often as a key.
-        if (verdict && inTable !== "secret") inTable = /\s/.test(cell) ? "maybe" : verdict;
-      }
-    } else if (/^[\s|:-]*$/.test(lines[i + 1] ?? "") && lines[i + 1]?.includes("--")) columns = cells.map((cell) => (COLUMN_RE.test(cell) ? cell : ""));
+    const under = (kind: "password" | "key" | null, cell: string) => {
+      const verdict = kind && !/^[:-]*$/.test(cell) ? underName(kind, cell, { quoted: false, sentence: false }) : null;
+      // Several words are a sentence about the key as often as a key.
+      if (verdict && inTable !== "secret") inTable = /\s/.test(cell) ? "maybe" : verdict;
+    };
+    const sep = columns?.sep ?? (flat.includes("|") ? "|" : ["\t", ";", ","].find((one) => flat.includes(one)));
+    const cells = sep && (columns || named) ? cellsOf(flat, sep) : [];
+    const names = cells.map((cell) => (/^[\p{L}\p{N}_ .()/-]{2,40}$/u.test(cell) && !NO_PART_OF_A_NAME.test(cell) ? secretName(cell) ?? (/^(?:pass|pwd)$/i.test(cell) && /user|login|host|server|account|mail/i.test(flat) ? "password" : null) : null));
+    if (columns && (cells.length < 2 || (sep !== "|" && cells.length !== columns.kinds.length))) columns = null;
+    if (columns) columns.kinds.forEach((kind, n) => under(kind, cells[n] ?? ""));
+    else if (sep && names.some(Boolean) && (sep === "|" ? ruled(lines[i + 1]) : cells.every((cell) => /^[\p{L}\p{N}_ .()/-]{1,40}$/u.test(cell)) && cellsOf(lines[i + 1] ?? "", sep).length === cells.length)) columns = { sep, kinds: names };
+    else if (sep === "|" && /^\s*\|/.test(flat) && !ruled(lines[i + 1])) {
+      const kind = names.find(Boolean) ?? null;
+      if (kind) cells.forEach((cell, n) => { if (!names[n]) under(kind, cell); });
+    }
     if (!full.trim()) return;
     for (const piece of pieces(full)) {
       const secret = inTable === "secret" ? inTable : secretIn(piece, known, goesOn ? start : "") ?? inTable;
@@ -375,12 +467,16 @@ export function checkSkillText(text: string, known: KnownHere): SkillFinding[] {
       for (const name of namesIn(piece)) add("name", line, name);
     }
     // `password:` here and its value on the next line.
-    if (NAME_ALONE_RE.test(full.replace(/[*`]/g, ""))) {
-      const at = [i + 1, i + 2].find((n) => lines[n]?.trim()) ?? -1;
+    if (!named || /^\s*pass\s*$/.test(full)) return; // Python's
+    const alone = flat.replace(/#/g, "").replace(/[\s:=：|>+-]+$/, "").trim();
+    const ends = NAME_ALONE_RE.test(flat);
+    const says = ends || /[:：]\s*[>|]?[+-]?\s*$/.test(flat);
+    if (ends || (/^[\p{L}\p{N}_ .()"'<-]{2,60}$/u.test(alone) && !/=\s*$/.test(flat) && secretName(alone))) {
+      const at = [i + 1, i + 2, i + 3].find((n) => lines[n]?.trim() && !/^\s*(?:```|~~~)/.test(lines[n])) ?? -1;
       const value = at < 0 ? "" : lines[at].replace(/[*`]/g, "").replace(/^\s*(?:[-+]\s+)?/, "").trim();
       if (value && !/\s/.test(value)) {
         const verdict = secretIn(`${full.replace(/[\s:=：>|+*`-]+$/, "")}: ${value}`, known);
-        if (verdict) add(verdict, at + 1, null);
+        if (verdict === "secret" || (verdict && says)) add(verdict, at + 1, null);
       }
     }
   });
