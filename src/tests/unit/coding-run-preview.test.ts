@@ -760,18 +760,119 @@ describe("coding-run-preview, in Claude Code's form", () => {
             }
           })();
         };
-        const until = (o: string) => o.includes("it is now") || (!terminal && how === "a resume" && o.includes("1 line, not shown"));
+        const until = (o: string) => o.includes("it is now");
         const text = terminal
           ? (await inTerminal(at, own, 120, { until, onOutput })).bytes
           : (await watch([at], { CLAWBOX_ROOT: own }, CEILING_MS, { until, onOutput, heartbeatS: 20 })).out;
         clearTimeout(record);
         expect(changed).toBe(true);
         expect(text).not.toContain(NEW);
-        if (how === "a resume") expect(text).toContain("1 line, not shown");
-        if (terminal || how !== "a resume") expect(text).toContain("it is now <secret:CHECK_DEPLOY>");
+        expect(text).toContain("it is now <secret:CHECK_DEPLOY>");
+        expect(text).not.toContain("not shown");
         fs.writeFileSync(at, before);
       }
     }, 20_000);
+
+    it("reads the secrets again once the key that opens them is back, and asks no more while nothing changes", async () => {
+      await store.setSecret({ name: "CHECK_DEPLOY", value: OLD });
+      const key = path.join(own, "data", ".session-secret");
+      const right = fs.readFileSync(key, "utf8");
+      fs.writeFileSync(key, "f".repeat(64));
+      const node = nodeOf(false);
+      let back = false;
+      const { rows, bytes } = await inTerminal(at, own, 120, {
+        env: node.env,
+        settleMs: 1500,
+        until: (o) => o.includes("I ran it with"),
+        onOutput: (o) => {
+          if (back || !o.includes("not shown")) return;
+          back = true;
+          setTimeout(() => fs.writeFileSync(key, right), 1200); // two looks with nothing changed
+        },
+      });
+      expect(rows.join("\n")).toContain("it says <secret:CHECK_DEPLOY> here");
+      expect(rows.join("\n")).not.toContain("not shown");
+      expect(bytes).not.toContain("deploy words");
+      expect(node.calls()).toBe(2);
+    });
+
+    it.each([true, false])("holds back what was said while a value was saved and replaced between two looks, and no more (terminal: %s)", async (terminal) => {
+      await store.setSecret({ name: "CHECK_DEPLOY", value: OLD });
+      const [GONE, HERE] = ["words of a moment", "words that stayed"];
+      let step = 0;
+      const onOutput = (o: string) => {
+        if (step === 0 && o.includes("I ran it with")) {
+          step = 1;
+          void (async () => {
+            await store.setSecret({ name: "CHECK_DEPLOY", value: GONE });
+            say("s1", `first ${GONE}`);
+            fs.appendFileSync(at, [
+              { type: "assistant", message: { id: "s2", content: [{ type: "tool_use", id: "s2", name: "Bash", input: { command: `echo ${GONE}` } }] } },
+              { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "s2", content: GONE }] } },
+              { type: "assistant", message: { id: "s3", content: [{ type: "tool_use", id: "s3", name: "TodoWrite", input: { todos: [{ content: GONE, activeForm: GONE, status: "in_progress" }] } }] } },
+              { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "s3", content: "ok" }] } },
+            ].map((l) => JSON.stringify(l) + "\n").join(""));
+            await store.setSecret({ name: "CHECK_DEPLOY", value: HERE });
+          })();
+        }
+        if (step === 1 && o.includes("(not shown)")) {
+          step = 2;
+          say("s4", `later ${HERE}`);
+        }
+      };
+      const until = (o: string) => o.includes("later <secret");
+      const text = terminal
+        ? (await inTerminal(at, own, 120, { until, onOutput })).bytes
+        : (await watch([at], { CLAWBOX_ROOT: own }, CEILING_MS, { until, onOutput, heartbeatS: 20 })).out;
+      expect(text).toContain("later <secret:CHECK_DEPLOY>");
+      for (const part of [GONE, HERE]) expect(text).not.toContain(part);
+    });
+
+    it.each(["its own", "its builder's"])("holds new text back when %s copy goes while the record says running, until the record follows", async (whose) => {
+      await store.setSecret({ name: "CHECK_DEPLOY", value: OLD, inject: true });
+      await began({ value: OLD, own: "stored" });
+      const runs = path.join(own, "data", "coding-agent-runs.json");
+      const [run] = JSON.parse(fs.readFileSync(runs, "utf8")) as Record<string, unknown>[];
+      const write = (status: string) => {
+        const held = { ...run, status };
+        fs.writeFileSync(`${runs}.new`, JSON.stringify(whose === "its own" ? [held]
+          : [{ id: "run-checker1", sessionId: "replaced", status: "running", startedAt: 1, acceptanceOf: run.id }, { ...held, sessionId: "another" }]));
+        fs.renameSync(`${runs}.new`, runs);
+      };
+      write("running");
+      let step = 0;
+      const { bytes, rows } = await inTerminal(at, own, 120, {
+        until: (o) => o.includes("the last word"),
+        onOutput: (o) => {
+          if (step === 0 && o.includes("I ran it with")) {
+            step = 1;
+            fs.rmSync(path.join(own, "data", "coding-agent-streams", "run-k3x9q2ab.credentials"));
+            say("n1", `the last word is ${OLD}`);
+          } else if (step === 1 && o.includes("1 line, not shown")) {
+            step = 2;
+            write("completed");
+          }
+        },
+      });
+      expect(step).toBe(2); // held first
+      expect(rows.join("\n")).toContain("the last word is <secret:CHECK_DEPLOY>");
+      expect(rows.join("\n")).not.toContain("not shown");
+      expect(bytes).not.toContain("deploy words");
+    }, 15_000);
+
+    it("masks a value of 8 characters that is shorter without its line marks, and no short line of it alone", async () => {
+      await store.setSecret({ name: "CHECK_LINES", value: "k3\r\nZ\r\n7" });
+      const patch = path.join(root, "projects", "marks.jsonl");
+      const hunk = (start: number, lines: string[]) => ({ oldStart: start, newStart: start, lines });
+      fs.writeFileSync(patch, [
+        { type: "assistant", message: { id: "m1", content: [{ type: "tool_use", id: "c1", name: "Edit", input: { file_path: "/k" } }] } },
+        { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "c1", content: "ok" }] }, toolUseResult: { structuredPatch: [
+          hunk(1, ["+k3", "+Z", "+7"]), hunk(20, ["-k3\r", "-Z\r", "-7"]), hunk(40, ["+k3", "+alone", "+7"]),
+        ] } },
+      ].map((l) => JSON.stringify(l) + "\n").join(""));
+      const { out } = await watch([patch], { CLAWBOX_ROOT: own }, CEILING_MS, { until: beat });
+      for (const row of [" 1 + <secret:CHECK_LINES>", " 2 + ", " 3 + ", "20 - <secret:CHECK_LINES>", "21 - ", "22 - ", "40 + k3", "41 + alone", "42 + 7"]) expect(out).toMatch(new RegExp(`^ {5}${row.replace("+", "\\+").trimEnd()} *$`, "m"));
+    });
 
     it("holds a checker's text back when its builder's copy is gone and no rule knows its keys", async () => {
       const builder = { id: "run-builder1", status: "completed", startedAt: 1, credentialsCopy: "c9", progress: ["Thinking…"] };

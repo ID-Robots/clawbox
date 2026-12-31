@@ -240,6 +240,14 @@ class Secrets:
         self.by_line = False    # whether what is masked now keeps its number of lines
         self.missing = False
         self.seen = None        # the files as they were at the last good read
+        self.files = None       # and as they were at the last look
+        self.wait = False       # whether to look once more before anything is drawn
+        self.since = None       # when `missing` began, for a value that was known before
+        self.log = b""          # the store's own log of what was done with it, as far as it was read
+        self.log_seen = None
+        self.saved = collections.Counter()  # the values it tells of since the last sure look
+        self.had = collections.Counter()    # and those that were read
+        self.versions = None    # every sealed value that was read
         self.retry_at = 0
         self.store = {}
         self.sealed = []        # each record's copy, {} when there is none
@@ -249,20 +257,56 @@ class Secrets:
         """Know what the run holds as of now. `runs`: its record, and its
         builder's for a checker, which reads what that wrote. With no record it
         is the store's, all this box can say of it. The files are read again
-        only when one of them changed."""
+        only when one of them changed. True when a value was missed: saved and
+        replaced between two looks, it is in no file any more."""
+        self.read_log()  # first: what it tells of is in the store by then
         ids = [i if re.fullmatch(r"run-[\w-]+", i, re.A) else "run-" for i in (str(r.get("id")) for r in runs)]
         files = [file_stamp(os.path.join(DATA, f)) for f in ("secrets.json", *(f"coding-agent-streams/{i}.credentials" for i in ids))]
-        if self.seen != (ids, files) and time.monotonic() >= self.retry_at:
+        now = ids, files, file_stamp(os.path.join(DATA, ".session-secret"))
+        if self.seen != now and time.monotonic() >= self.retry_at:
             try:
                 self.read(ids if any(files) else None, len(ids))
-                self.seen = ids, files
+                self.seen = now
             except Exception:
                 self.seen, self.retry_at = None, time.monotonic() + RECORD_EVERY
         # Not read, or a value in the store that does not open: it can be any.
         # An id with no record, or a checker with no builder's: what it got is not known.
-        self.missing = self.seen != (ids, files) or any(e["value"] is None for e in self.store.values()) or bool(RUN_ID and not runs) \
+        was = self.files and self.missing
+        self.missing = self.seen != now or any(e["value"] is None for e in self.store.values()) or bool(RUN_ID and not runs) \
             or (bool(runs) and isinstance(runs[0].get("acceptanceOf"), str) and len(runs) < 2) \
             or any([self.unknown(r, kept) for r, kept in zip(runs, self.sealed)])
+        # The log is written just after the store, and the record up to a second
+        # after a sealed copy came or went: what was read is drawn a look later.
+        changed, self.files = self.files not in (None, now), now
+        if self.missing and was is False:
+            self.since = time.monotonic()
+        self.wait = changed or self.missing and self.since is not None and time.monotonic() - self.since < 3
+        if changed or self.seen != now:
+            return False
+        missed = self.saved != self.had
+        self.saved.clear()
+        self.had.clear()
+        return missed
+
+    def read_log(self):
+        """Count the values the app says it saved: secrets-audit.log has a line for each (secrets-audit.ts)."""
+        path = os.path.join(DATA, "secrets-audit.log")
+        stamp = file_stamp(path)
+        if stamp == self.log_seen:
+            return
+        try:
+            with open(path, "rb") as fh:
+                text = fh.read()
+        except OSError:
+            text = b""
+        text, old = text[:text.rfind(b"\n") + 1], self.log
+        while not text.startswith(old):  # its first half goes when it is long
+            old = old.partition(b"\n")[2]
+        first, self.log, self.log_seen = self.files is None, text, stamp
+        for line in [] if first else text[len(old):].splitlines():
+            d = parse(line) or {}
+            if d.get("action") in ("save", "import"):
+                self.saved[d.get("name"), d.get("scope")] += 1
 
     def unknown(self, run, sealed):
         """Whether this run may hold a value that is not known here."""
@@ -270,16 +314,18 @@ class Secrets:
         # resume the record does not tell of yet. It is written before the record.
         if sealed and not (sealed.get("copy") and sealed["copy"] == run.get("credentialsCopy")):
             return True
+        # credentialsCopy null: they could not be sealed. No such field: an older run.
+        gone = "credentialsCopy" in run and not sealed
+        if gone and run.get("status") in ("running", "paused"):
+            return True
         # Had once, it is had: the copy, and a one-run secret, go with the run's end.
         handed = json.dumps([run.get(k) for k in ("id", "secretNames", "secretScopes", "credentialsCopy", "secretsResolvedAt")])
         if handed in self.known:
             return False
-        # credentialsCopy null: they could not be sealed. No such field: an older run.
         # The copy goes when the run is over. What it held then has a known
         # shape, but for the keys of the project's own MCP servers and of a
         # coding machine.
-        if "credentialsCopy" in run and not sealed and (run.get("status") in ("running", "paused") or run.get("machine")
-                or any(str(p).startswith("MCP servers in this run:") for p in run.get("progress") or [])):
+        if gone and (run.get("machine") or any(str(p).startswith("MCP servers in this run:") for p in run.get("progress") or [])):
             return True
         if value_lost(run, sealed, self.store):
             return True
@@ -295,6 +341,10 @@ class Secrets:
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20, check=True,
             ).stdout)
         self.store, self.sealed = {(e["name"], e["scope"]): e for e in got["store"]}, got["sealed"]
+        # The device's own rows ("@…", project-secrets-shape.ts) are in no log.
+        now = {(key, e["iv"]) for key, e in self.store.items() if key[1] == "@box" or not key[1].startswith("@")}
+        self.had.update(key for key, iv in now - (self.versions or set()) if self.versions is not None or self.saved[key])
+        self.versions = now | (self.versions or set())
         for s in [*self.store.values(), *(v for kept in self.sealed for v in kept.get("values") or [])]:
             if s["value"]:
                 self.values[s["value"]] = s["name"]
@@ -302,9 +352,13 @@ class Secrets:
         for value, name in self.values.items():
             # As it is held, as it reads once codes and marks are out of it, and
             # line by line, as a key file stands in a diff.
-            for form in (value, strip_codes(value), *value.splitlines(), *strip_codes(value).splitlines()):
-                pairs.setdefault(units(form), name)
-        self.pairs = sorted(((v, n) for v, n in pairs.items() if len(v) >= 8), key=lambda p: -len(p[0]))
+            # Its length is that of the value: whole, it can be shorter without its marks.
+            if len(units(value)) >= 8:
+                whole = value, strip_codes(value), value.replace("\r", "")
+                for form in (*whole, *(line for form in whole for line in form.splitlines() if len(units(line)) >= 8)):
+                    if form.strip():
+                        pairs.setdefault(units(form), name)
+        self.pairs = sorted(pairs.items(), key=lambda p: -len(p[0]))
 
     def held(self, s):
         for value, name in self.pairs:
@@ -501,7 +555,7 @@ def call_title(call):
     name, i, cwd = call["name"], call["input"], call["cwd"]
     if name == "TodoWrite":
         return "Update Todos", ""
-    if SECRETS.missing:
+    if SECRETS.missing or call.get("hidden"):
         return name, "not shown"
     path = i.get("file_path") or i.get("notebook_path")
     if name == "Bash":
@@ -609,7 +663,7 @@ def diff_rows(call, width):
         said = ", ".join(filter(None, [added and f"added {many(added, 'line')}", removed and f"removed {many(removed, 'line')}"]))
         said = said[:1].upper() + said[1:] or "No change"
     out = rows_of([("", said)], width)
-    if SECRETS.missing:
+    if SECRETS.missing or call.get("hidden"):
         return out
     digits = max([len(str(c[1] or c[0] or "")) for c in changes if c] or [0])
     drawn = 0
@@ -669,7 +723,7 @@ def result_rows(call, width):
             facts.append(span(extra["totalDurationMs"] / 1000))
         if facts:
             return rows_of([("", f"Done ({' · '.join(facts)})")], width)
-    if SECRETS.missing and text.strip():
+    if (SECRETS.missing or call.get("hidden")) and text.strip():
         said = f"{many(len(text.splitlines()), 'line')}, not shown: this run's secrets could not be read here to mask them"
         return rows_of([("error" if call["error"] else "dim", said)], width)
     text = "\n".join(line.rstrip() for line in clean(text).strip("\n").split("\n"))
@@ -731,6 +785,7 @@ class View:
         self.total = 0
         self.task = None        # the first prompt, for a view that opens after it scrolled off
         self.fresh = None       # blocks not on screen yet; None before the first draw, which is of `blocks`
+        self.recent = collections.deque(maxlen=4 * KEEP)  # blocks and calls read since the last sure look at the secrets
         self.held = False       # whether text was held back in what is on screen
         self.pending = {}       # calls with no result yet, by id, in order
         self.seen = set()       # what was read already: an entry can stand in the file twice
@@ -756,9 +811,11 @@ class View:
 
     def add(self, kind, data):
         self.total += 1
-        self.blocks.append((kind, data))
+        block = [kind, data]
+        self.blocks.append(block)
+        self.recent.append(block)
         if self.fresh is not None:
-            self.fresh.append((kind, data))
+            self.fresh.append(block)
         self.last_call = data if kind == "call" else None
 
     def once(self, *key):
@@ -819,6 +876,7 @@ class View:
             todos = i.get("todos") if isinstance(i.get("todos"), list) else []
             call["todos"] = [(x.get("status"), str(x.get("content") or ""), str(x.get("activeForm") or "")) for x in todos if isinstance(x, dict)]
         self.pending[b.get("id") or object()] = call
+        self.recent.append(["call", call])
 
     def settle(self, key, content, extra, error):
         """`error` None: it never got a result, and may not have been done."""
@@ -839,6 +897,23 @@ class View:
             self.add("result", (call, not last))
         else:
             self.add("call", call)
+
+    def hide(self):
+        """Keep what was read since the last sure look off the screen, for good:
+        it can hold a value that is not known here and never will be."""
+        for block in self.recent:
+            kind, data = block
+            if isinstance(data, str):
+                self.task = None if data is self.task else self.task
+                block[:] = "note", f"{many(len(data.strip().splitlines()), 'line')}, not shown"
+                continue
+            call = data[0] if kind == "result" else data
+            call["hidden"] = True
+            for key in ("todos", "changed"):
+                told = call.get(key)
+                if told:
+                    call[key] = [(status, "not shown", "Still working") for status, *_ in told]
+                    self.todos = call[key] if self.todos is told else self.todos
 
     # ── drawing ──
 
@@ -1001,7 +1076,7 @@ class Status:
                 found = find_runs()
                 self.runs, self.stamp = found or self.runs, stamp if found else None
             self.record = self.runs[0] if self.runs else None
-            SECRETS.update(self.runs)
+        return SECRETS.update(self.runs)
 
     def over(self):
         status = (self.record or {}).get("status")
@@ -1059,7 +1134,13 @@ def follow(view, status):
                     pass  # one odd entry never ends the view
             # After the text was read and before it is drawn: what a resume or
             # the owner put in place was written before any text that has it.
-            status.look(0 if grown else 1 if SECRETS.missing else RECORD_EVERY)
+            if status.look(0 if grown or SECRETS.wait else 1 if SECRETS.missing else RECORD_EVERY):
+                view.hide()
+            if not (SECRETS.wait or SECRETS.missing):
+                view.recent.clear()
+            if SECRETS.wait and not first:
+                time.sleep(POLL)
+                continue
             if status.over() and time.time() - status.last_line > 2 * POLL:
                 for key in list(view.pending):
                     view.settle(key, "", {}, None)
