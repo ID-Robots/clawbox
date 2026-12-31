@@ -97,7 +97,8 @@ function MakeYourOwn({ full, onClose, onKept }: { full: boolean; onClose: () => 
   const request = useRef<AbortController | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   useEffect(() => () => request.current?.abort(), []);
-  useMobileBack(usePhoneLayout(), onClose);
+  // A save the box already has cannot be called back: until it answers, Back stays here.
+  useMobileBack(usePhoneLayout(), () => { if (working !== "saving") onClose(); });
 
   useEffect(() => {
     if (!made || picture) return;
@@ -121,7 +122,7 @@ function MakeYourOwn({ full, onClose, onKept }: { full: boolean; onClose: () => 
   const stop = () => { request.current?.abort(); request.current = null; setWorking(null); };
   const create = async (event?: FormEvent) => {
     event?.preventDefault();
-    if (request.current || full || !description.trim()) return;
+    if (request.current || working || full || !description.trim()) return;
     const controller = new AbortController();
     request.current = controller;
     setWorking("making"); setMade(null); setPicture(null); setFailure(null);

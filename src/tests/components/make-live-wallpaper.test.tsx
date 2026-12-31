@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import LiveWallpapers from "@/components/settings/LiveWallpapers";
 import { I18nProvider } from "@/lib/i18n";
+import { PHONE_LAYOUT_MAX_WIDTH, runMobileBack } from "@/lib/mobile-back";
 
 // "Make your own" (TASK-4163): what the dialog says while the AI works and when
 // it cannot, and that a new one can be used only after its preview drew something.
@@ -12,11 +13,12 @@ let own: { id: string; name: string }[] = [];
 let asked: { body: { description: string }; signal: AbortSignal; finish: (status: number, body: unknown) => void }[] = [];
 let kept: unknown[] = [];
 let listStatus = 200;
+let saving: Promise<void> | null = null;
 const onPick = vi.fn();
 const answer = (body: unknown, status = 200) => ({ ok: status < 400, status, headers: new Headers(), json: async () => body });
 
 beforeEach(() => {
-  own = []; asked = []; kept = []; listStatus = 200;
+  own = []; asked = []; kept = []; listStatus = 200; saving = null;
   onPick.mockReset();
   vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
     if (String(input) !== ROUTE) return answer({});
@@ -25,7 +27,7 @@ beforeEach(() => {
       init.signal!.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
       asked.push({ body, signal: init.signal!, finish: (status, said) => resolve(answer(said, status)) });
     });
-    if (init?.method === "PUT") { kept.push(body); own = [...own, { id: body.id, name: "slow waves" }]; }
+    if (init?.method === "PUT") { await saving; kept.push(body); own = [...own, { id: body.id, name: "slow waves" }]; }
     return answer(listStatus === 200 ? { wallpapers: own } : { code: "owner_only" }, listStatus);
   }));
 });
@@ -67,6 +69,29 @@ describe("Make your own", () => {
     expect(kept).toEqual([{ id: "abc123", picture: PICTURE }]);
     expect(screen.queryByTestId("make-live-wallpaper")).toBeNull();
     expect(screen.getByRole("button", { name: "slow waves" })).toBeTruthy();
+  });
+
+  it("while it is being saved, neither Enter nor the phone's Back does anything", async () => {
+    const width = window.innerWidth;
+    window.innerWidth = PHONE_LAYOUT_MAX_WIDTH;
+    try {
+      let saved = () => {};
+      saving = new Promise((resolve) => { saved = resolve; });
+      await open();
+      await create();
+      await act(async () => asked[0].finish(200, { id: "abc123" }));
+      says({ clawboxWallpaper: { picture: PICTURE } });
+      fireEvent.click(by("use"));
+      fireEvent.submit(screen.getByTestId("make-live-wallpaper").querySelector("form")!);
+      act(() => { expect(runMobileBack()).toBe(true); });
+      expect(asked).toHaveLength(1);
+      expect(by("preview")).toBeTruthy();
+      await act(async () => saved());
+      await waitFor(() => expect(onPick).toHaveBeenCalledWith("own:abc123"));
+      expect(screen.queryByTestId("make-live-wallpaper")).toBeNull();
+    } finally {
+      window.innerWidth = width;
+    }
   });
 
   it("says so when the page draws nothing, throws or never answers, and offers another try", async () => {

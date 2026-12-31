@@ -39,7 +39,7 @@ function frame(t) {
   const s = Math.sqrt(W * H), f = s * .66;
   x.drawImage(sky, 0, 0);
   x.fillStyle = "#fff"; for (const [px, py, r, p] of twinkle) { x.globalAlpha = .15 + .65 * Math.abs(Math.sin(t * .35 + p)); x.beginPath(); x.arc(px, py, r, 0, 7); x.fill(); }
-  x.save(); x.translate(W / 2, H / 2); x.rotate(TURN);
+  x.globalAlpha = 1; x.save(); x.translate(W / 2, H / 2); x.rotate(TURN);
   x.fillStyle = "#c9bba6"; for (const [a, d, r, k] of belt) { const w = a + t * .026; x.globalAlpha = k; const q = s * .0012 * r; x.fillRect(Math.cos(w) * d * f, Math.sin(w) * d * f * TILT, q, q); }
   x.globalAlpha = 1;
   const drawn = planets.map((q, i) => { const a = q[3] + t * 6.2832 / q[2], y = Math.sin(a); return [i, Math.cos(a) * q[0] * f, y * q[0] * f * TILT, q[1] * s * 1.35 * (1 + .2 * y), y]; }).sort((a, b) => a[4] - b[4]);

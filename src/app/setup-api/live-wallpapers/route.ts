@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
+import { readJsonObject } from "@/lib/bounded-json";
 import { MAX_ICON_PROMPT_CHARS } from "@/lib/desktop-apps";
 import { OWN_LIVE_WALLPAPER_CSP } from "@/lib/live-wallpapers";
 import { ownLiveWallpaperPage } from "@/lib/own-live-wallpaper-page";
 import { keepOwnLiveWallpaper, listOwnLiveWallpapers, LiveWallpaperError, makeOwnLiveWallpaper, ownDrawing, ownPicture, removeOwnLiveWallpaper, type LiveWallpaperRefusal } from "@/lib/own-live-wallpapers";
 import { requireSession } from "@/lib/route-auth";
+import { isSameOriginRequest } from "@/lib/same-origin";
 import { safeAppId } from "@/lib/webapp-icon";
 
 export const dynamic = "force-dynamic";
@@ -18,8 +20,8 @@ export const dynamic = "force-dynamic";
  *   PUT { id, picture }     → keeps the draft, and the new list
  *   DELETE { id }           → the new list
  *
- * All of it is the owner's: the live wallpaper is a setting of their desktop,
- * and writing one spends the box's AI allowance.
+ * All of it is the owner's, because writing one spends the box's AI allowance;
+ * only the page itself is for everybody signed in, whose desktop shows it too.
  */
 
 const STATUS: Record<LiveWallpaperRefusal, number> = { not_linked: 503, local_only: 409, allowance: 429, busy: 429, full: 409, gone: 404, stopped: 499, failed: 502 };
@@ -35,18 +37,29 @@ function refusalOf(err: unknown): NextResponse {
   return refuse("The live wallpaper could not be made or saved.", code, STATUS[code]);
 }
 
+/** The still picture (400,000 characters at most, own-live-wallpapers.ts) and what is around it. */
+const MAX_BODY_BYTES = 512 * 1024;
+
 async function readBody(request: Request): Promise<Record<string, unknown>> {
-  const body: unknown = await request.json().catch(() => null);
-  return body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  const read = await readJsonObject(request, MAX_BODY_BYTES);
+  return read.ok ? read.body : {};
+}
+
+/** The owner, from this box's own pages. */
+async function refuseWrite(request: Request): Promise<Response | null> {
+  const refused = await requireSession(request, { ownerOnly: true });
+  if (refused) return refused;
+  return isSameOriginRequest(request) ? null : refuse("The live wallpapers can only be changed from this ClawBox's own pages.", "cross_origin", 403);
 }
 
 const list = async () => NextResponse.json({ wallpapers: await listOwnLiveWallpapers() }, { headers: { "Cache-Control": "no-store" } });
 
 export async function GET(request: Request) {
-  const refused = await requireSession(request, { ownerOnly: true });
+  const params = new URL(request.url).searchParams;
+  // The desktop's look is one for the whole box: everybody signed in sees the wallpaper that is on.
+  const refused = await requireSession(request, { ownerOnly: !params.has("id") || params.has("picture") });
   if (refused) return refused;
 
-  const params = new URL(request.url).searchParams;
   if (!params.has("id")) return list();
   const id = safeAppId(params.get("id")) ?? "";
   if (params.has("picture")) {
@@ -64,7 +77,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const refused = await requireSession(request, { ownerOnly: true });
+  const refused = await refuseWrite(request);
   if (refused) return refused;
 
   const { description } = await readBody(request);
@@ -80,7 +93,7 @@ export async function POST(request: Request) {
 }
 
 export async function PUT(request: Request) {
-  const refused = await requireSession(request, { ownerOnly: true });
+  const refused = await refuseWrite(request);
   if (refused) return refused;
 
   const { id, picture } = await readBody(request);
@@ -93,7 +106,7 @@ export async function PUT(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const refused = await requireSession(request, { ownerOnly: true });
+  const refused = await refuseWrite(request);
   if (refused) return refused;
 
   try {

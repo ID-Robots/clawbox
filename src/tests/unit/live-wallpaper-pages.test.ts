@@ -16,13 +16,21 @@ function openPage(id: string) {
   const script = /<script>([\s\S]*)<\/script>/.exec(html)![1];
   let frames: ((now: number) => void)[] = [];
   let made = 0;
-  const context = (): unknown => new Proxy({}, {
-    get: (_, name) => name === "createImageData"
-      ? (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) })
-      : () => context(),
-    set: () => true,
-  });
-  const canvas = () => ({ width: 300, height: 150, getContext: context, oncontextrestored: null as null | (() => void) });
+  const context = (): unknown => {
+    const kept: number[] = [];
+    let alpha = 1;
+    return new Proxy({}, {
+      get: (_, name) => {
+        if (name === "createImageData") return (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) });
+        if (name === "globalAlpha") return alpha;
+        if (name === "save") return () => { kept.push(alpha); };
+        if (name === "restore") return () => { alpha = kept.pop() ?? alpha; };
+        return () => context();
+      },
+      set: (_, name, value) => { if (name === "globalAlpha") alpha = value; return true; },
+    });
+  };
+  const canvas = () => { const one = context() as { globalAlpha: number }; return { width: 300, height: 150, getContext: () => one, oncontextrestored: null as null | (() => void) }; };
   const shown = canvas();
   const globals = {
     document: { getElementById: () => shown, createElement: () => { made++; return canvas(); } },
@@ -54,6 +62,13 @@ describe.each(LIVE_WALLPAPERS)("the live wallpaper page %s", (id) => {
     page.sized();
     page.frame(33);
     expect([page.shown.width, page.shown.height]).toEqual([1440, 900]);
+  });
+
+  it("leaves no transparency behind, which would let the last frame shine through the next", () => {
+    const page = openPage(id);
+    page.sized();
+    page.frame(16);
+    expect(page.shown.getContext().globalAlpha).toBe(1);
   });
 
   it("paints its layers anew once the browser has its graphics back, and keeps one loop", () => {

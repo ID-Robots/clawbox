@@ -79,10 +79,31 @@ describe("who may make, keep, delete and see one", () => {
     }
     for (const query of ["", `?id=${id}`, `?id=${id}&picture=1`]) {
       expect((await get(query, null)).status).toBe(401);
-      expect((await get(query, bobCookie())).status).toBe(403);
+      // The page itself is on the other user's desktop too, whose look is the box's.
+      expect((await get(query, bobCookie())).status).toBe(query === `?id=${id}` ? 200 : 403);
     }
     expect(mocks.complete).not.toHaveBeenCalled();
     expect(files()).toEqual(before);
+  });
+});
+
+describe("what a write takes", () => {
+  it("nothing from another origin, a port or a sandboxed frame of this box included", async () => {
+    const id = await kept();
+    mocks.complete.mockClear();
+    for (const origin of ["http://localhost:8080", "http://elsewhere.example", "null"]) {
+      for (const [method, body] of [["POST", { description: "x" }], ["PUT", { id, picture: still }], ["DELETE", { id }]] as const) {
+        expect(await codeOf(await send(method, body, session.cookie, { headers: { origin } }))).toEqual([403, "cross_origin"]);
+      }
+    }
+    expect(mocks.complete).not.toHaveBeenCalled();
+    expect(files()).toEqual([`${id}.json`, `${id}.webp`]);
+    expect((await send("DELETE", { id }, session.cookie, { headers: { origin: "http://localhost" } })).status).toBe(200);
+  });
+
+  it("no body larger than a picture needs", async () => {
+    expect(await codeOf(await send("POST", { description: "slow waves", more: "x".repeat(512 * 1024) }))).toEqual([400, "bad_description"]);
+    expect(mocks.complete).not.toHaveBeenCalled();
   });
 });
 
