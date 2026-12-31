@@ -7,10 +7,14 @@
  * and in that time the transcript gains nothing. So after HEARTBEAT seconds
  * of silence the view prints a status line from the run record — the
  * reasoning count and the last sign of life are there even when the file is
- * not moving — and a thought that has words shows a line of them rather than
- * a bare "thinking…".
+ * not moving — and a thought that has words shows a line of them.
+ *
+ * And its look (TASK-4101): Claude Code's own form, read back from a real
+ * terminal emulator — each step once, cuts marked, nothing wider than the
+ * screen, and no escape code or secret of the transcript on it.
  */
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { Terminal } from "@xterm/xterm";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { spawn } from "child_process";
 import fs from "fs";
 import os from "os";
@@ -150,8 +154,8 @@ function watch(
 }
 
 /** The last line the view replays from the fixture: everything before it is on screen. */
-const REPLAYED = "✗ 1 failing";
-const beat = (out: string) => out.includes("still working");
+const REPLAYED = "Error: 1 failing";
+const beat = (out: string) => out.includes("Still working");
 
 /**
  * The heartbeat for a case that grows the file: the view must read the new
@@ -193,15 +197,12 @@ describe.concurrent("coding-run-preview", () => {
 
     const { out, code } = await watch([file, "run-k3x9q2ab"], { CLAWBOX_ROOT: base }, CEILING_MS, { until: beat });
 
-    expect(out).toContain("── task: Build a countdown timer");
-    // The thought itself, on one line, cut — not a bare "thinking…".
-    expect(out).toContain("· thinking: Let me start by understanding the task: 1. Build a polished timer 2. Verify it");
-    // A thought with no words stays the old bare line.
-    expect(out).toContain("· thinking…");
-    expect(out).toContain("→ plan: 2 tasks, 1 done");
-    expect(out).toContain("● Wiring the game loop");
-    expect(out).toContain("→ Bash npm test");
-    expect(out).toContain("✗ 1 failing");
+    expect(out).toContain("❯ Build a countdown timer");
+    // The thought itself, on one line; one with no words is no line at all.
+    expect(out).toContain("✻ Let me start by understanding the task: 1. Build a polished timer 2. Verify it");
+    expect(out).not.toMatch(/^✻\s*$/m);
+    expect(out).toContain("● Update Todos\n  ⎿  ✔ Scaffold\n     ◼ Wire the loop\n");
+    expect(out).toContain("● Bash(npm test)\n  ⎿  Error: 1 failing\n");
     // The odd lines were skipped, not fatal: no traceback, and the view
     // went on to the heartbeat.
     expect(out).not.toContain("Traceback");
@@ -210,7 +211,7 @@ describe.concurrent("coding-run-preview", () => {
     // assistant lines; the line with no message is not a turn.
     const line = out.split("\n").find(beat);
     expect(line, out).toBeDefined();
-    expect(line).toContain("12m in, turn 3");
+    expect(line).toMatch(/12m \d+s in · turn 3 /);
     expect(line).toContain("thinking 56k tokens");
     expect(line).toMatch(/last activity \d+s ago/);
     // Ctrl-C ended it cleanly.
@@ -228,7 +229,7 @@ describe.concurrent("coding-run-preview", () => {
     // No runs file at all — a run that has not been persisted yet, or a
     // transcript opened from somewhere else. Still a sign of life.
     const none = await watch([file], { CLAWBOX_ROOT: path.join(base, "nowhere") }, CEILING_MS, { until: beat });
-    expect(none.out).toContain("still working — waiting for the model");
+    expect(none.out).toMatch(/Still working… \(turn 3 · \d+s without output\)/);
     expect(none.out).not.toContain("tokens");
   }, 15_000);
 
@@ -241,14 +242,14 @@ describe.concurrent("coding-run-preview", () => {
       onOutput: growOnceReplayed(file, [
         { type: "assistant", message: { id: "msg_03", content: [{ type: "text", text: "All done, tests pass." }] } },
       ]),
-      until: (o) => o.includes("■ run completed"),
+      until: (o) => o.includes("Run completed"),
       heartbeatS: GROWTH_HEARTBEAT_S,
       // Long enough for a second beat to have arrived, had beating not stopped.
       settleMs: GROWTH_HEARTBEAT_S * 1000 + 2 * POLL_MS,
     });
     expect(out).toContain("All done, tests pass.");
-    expect(out.split("\n").filter((l) => l.includes("■ run completed"))).toHaveLength(1);
-    expect(out).not.toContain("still working");
+    expect(out.split("\n").filter((l) => l.includes("Run completed"))).toHaveLength(1);
+    expect(out).not.toContain("Still working");
   }, 15_000);
 
   it("counts a turn per message id as the file grows, not a line per block", async () => {
@@ -265,7 +266,7 @@ describe.concurrent("coding-run-preview", () => {
       until: beat,
       heartbeatS: GROWTH_HEARTBEAT_S,
     });
-    expect(out).toContain("· thinking: Now the tests.");
+    expect(out).toContain("✻ Now the tests.");
     const line = out.split("\n").find(beat);
     expect(line, out).toBeDefined();
     expect(line).toContain("turn 4");
@@ -279,4 +280,240 @@ describe.concurrent("coding-run-preview", () => {
     const noArgs = await watch([], {}, CEILING_MS);
     expect(noArgs.code).toBe(2);
   }, 15_000);
+});
+
+// ── the look, in a terminal and without one ─────────────────────────────────
+
+/**
+ * The view on a real PTY: `python3 pty-host.py <cols> <script> <args…>`; a
+ * number on its stdin is the new width, its end is the window being closed.
+ */
+const PTY_HOST = `
+import fcntl, os, pty, select, signal, struct, sys, termios
+def size(fd, cols): fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 50, cols, 0, 0))
+pid, fd = pty.fork()
+if pid == 0:
+    size(0, int(sys.argv[1]))
+    os.execvp("bash", ["bash"] + sys.argv[2:])
+while True:
+    ready, _, _ = select.select([fd, 0], [], [])
+    if 0 in ready:
+        asked = os.read(0, 16)
+        if not asked: break
+        size(fd, int(asked))
+    if fd in ready:
+        try: got = os.read(fd, 65536)
+        except OSError: break
+        if not got: break
+        os.write(1, got)
+os.close(fd)
+_, how = os.waitpid(pid, 0)
+sys.exit(os.waitstatus_to_exitcode(how))
+`;
+
+/** Rows as a terminal shows them after `bytes`; a row that ran over the edge says so. */
+async function screenOf(bytes: string, cols: number, laterCols = cols, resizeAt = bytes.length): Promise<{ rows: string[]; ranOver: number }> {
+  const term = new Terminal({ cols, rows: 50, scrollback: 5000, allowProposedApi: true });
+  await new Promise<void>((done) => term.write(bytes.slice(0, resizeAt), done));
+  term.resize(laterCols, 50);
+  await new Promise<void>((done) => term.write(bytes.slice(resizeAt), done));
+  const buffer = term.buffer.active;
+  const lines = Array.from({ length: buffer.length }, (_, i) => buffer.getLine(i)!);
+  const shown = { rows: lines.map((l) => l.translateToString(true).trimEnd()), ranOver: lines.filter((l) => l.isWrapped).length };
+  term.dispose();
+  return shown;
+}
+
+async function inTerminal(
+  file: string, root: string, cols: number,
+  { until, resize, settleMs = 0 }: { until: (out: string) => boolean; resize?: { cols: number; until: (out: string) => boolean }; settleMs?: number },
+): Promise<{ bytes: string; code: number | null; rows: string[]; ranOver: number }> {
+  let bytes = "";
+  let resizeAt = -1;
+  const code = await new Promise<number | null>((resolve, reject) => {
+    const child = spawn("python3", ["-c", PTY_HOST, String(cols), SCRIPT, file], {
+      env: { ...process.env, CLAWBOX_ROOT: root, TERM: "xterm-256color", COLORTERM: "truecolor", NO_COLOR: "" },
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    child.stdout.setEncoding("utf8");
+    let closing = false;
+    const close = () => {
+      if (closing) return;
+      closing = true;
+      setTimeout(() => child.stdin.end(), settleMs);
+    };
+    const ceiling = setTimeout(close, CEILING_MS);
+    child.stdout.on("data", (d: string) => {
+      bytes += d;
+      if (resizeAt >= 0) {
+        if (resize!.until(bytes.slice(resizeAt))) close();
+      } else if (until(bytes)) {
+        if (!resize) return close();
+        resizeAt = bytes.length;
+        child.stdin.write(String(resize.cols));
+      }
+    });
+    child.on("error", reject);
+    child.on("close", (c) => { clearTimeout(ceiling); resolve(c); });
+  });
+  return { bytes, code, ...(await screenOf(bytes, cols, resize?.cols, resizeAt < 0 ? undefined : resizeAt)) };
+}
+
+const TOKEN = "ghp_" + "a1B2".repeat(9);
+const STORED = "purple monkey dishwasher";
+const SEALED = "an account of the run itself";
+
+/**
+ * A run as the harness files it: a command and its result, a file change, a
+ * to-do list, a refusal, and one command and result far too long to show. The
+ * harness also files its own requests, which hold a call again, and a resumed
+ * session holds a line twice.
+ */
+function madeUpRun(dir: string): string {
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${SESSION}.jsonl`);
+  let n = 0;
+  const entry = (type: string, message: Record<string, unknown>, more = {}) => ({ type, uuid: `u${++n}`, cwd: "/work/timer", message, ...more });
+  const call = (id: string, name: string, input: Record<string, unknown>) =>
+    entry("assistant", { id: `msg_${id}`, role: "assistant", content: [{ type: "tool_use", id, name, input }] });
+  const result = (id: string, content: string, more = {}, is_error = false) =>
+    entry("user", { role: "user", content: [{ type: "tool_result", tool_use_id: id, content, is_error }] }, more);
+  const list = call("t1", "Bash", { command: "cd /work/timer && ls" });
+  const lines = [
+    entry("user", { role: "user", content: "Build a countdown timer" }),
+    list,
+    { type: "api-request-blob", message: list.message },
+    list,
+    result("t1", "index.html\ntimer.js"),
+    call("t2", "TodoWrite", { todos: [
+      { content: "Scaffold", status: "completed" },
+      { content: "Wire the loop", status: "in_progress", activeForm: "Wiring the loop" },
+      { content: "Look at it", status: "pending" },
+    ] }),
+    result("t2", "Todos have been modified successfully"),
+    call("t3", "Edit", { file_path: "/work/timer/timer.js", old_string: "let left = 10;", new_string: "let left = 60;" }),
+    result("t3", "The file has been updated", { toolUseResult: { structuredPatch: [
+      { oldStart: 7, oldLines: 2, newStart: 7, newLines: 2, lines: [" // the clock", "-let left = 10;", "+let left = 60;"] },
+    ] } }),
+    call("t4", "Bash", { command: "sudo reboot" }),
+    result("t4", "Permission to use Bash with command sudo reboot has been denied.", {}, true),
+    call("t5", "Bash", { command: `echo START ${"many words ".repeat(300)} FINISH` }),
+    result("t5", Array.from({ length: 90 }, (_, i) => `row ${i}`).join("\n")),
+    call("t6", "Bash", { command: `curl -H 'X-Key: ${TOKEN}' x.test \u001b]0;owned\u0007\u001b[2J` }),
+    result("t6", `\u001b[31mred\u001b[0m\u009b5m ${TOKEN.slice(0, 9)}\u001b[1m${TOKEN.slice(9)} \u202ekey=${STORED} ${SEALED} 日本語の行`),
+    entry("assistant", { id: "msg_end", role: "assistant", content: [{ type: "text", text: "That is the last word." }] }),
+  ];
+  fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+  return file;
+}
+
+const LAST = "That is the last word.";
+const times = (text: string, part: string) => text.split(part).length - 1;
+/** Rows joined with their breaks gone, for words a narrow screen broke up. */
+const flat = (rows: string[]) => rows.map((r) => r.trim()).join(" ");
+
+describe("coding-run-preview, in Claude Code's form", () => {
+  let root: string;
+  let file: string;
+  beforeAll(async () => {
+    root = workdir();
+    file = madeUpRun(path.join(root, "projects"));
+    // The real store seals the secrets, so its format and the script's reading of it cannot drift apart.
+    vi.stubEnv("CLAWBOX_ROOT", root);
+    vi.resetModules();
+    const { sealText, setSecret } = await import("@/lib/project-secrets");
+    await setSecret({ name: "DEPLOY_WORDS", value: STORED });
+    const sealed = await sealText("run-k3x9q2ab", JSON.stringify({ copy: "c1", at: 1, values: [{ name: "ACCOUNT", value: SEALED }] }));
+    vi.unstubAllEnvs();
+    fs.mkdirSync(path.join(root, "data", "coding-agent-streams"), { recursive: true });
+    fs.writeFileSync(path.join(root, "data", "coding-agent-streams", "run-k3x9q2ab.credentials"), sealed);
+    const now = Date.now();
+    runsFile(root, {
+      id: "run-k3x9q2ab", sessionId: SESSION, status: "running", startedAt: now - 30_000, lastActivityAt: now,
+      secretNames: ["DEPLOY_WORDS"], credentialsCopy: "c1",
+    });
+  });
+
+  const plain = (env = {}) => watch([file], { CLAWBOX_ROOT: root, ...env }, CEILING_MS, { until: beat });
+
+  it("shows a command with its result, a file change, a to-do list and a refusal, each once", async () => {
+    const { out } = await plain();
+    for (const step of [
+      "● Bash(cd /work/timer && ls)\n  ⎿  index.html\n     timer.js\n",
+      "● Update(timer.js)\n  ⎿  Added 1 line, removed 1 line\n     7   // the clock\n     8 - let left = 10;\n     8 + let left = 60;\n",
+      "● Update Todos\n  ⎿  ✔ Scaffold\n     ◼ Wire the loop\n     ◻ Look at it\n",
+      "● Bash(sudo reboot)\n  ⎿  Error: Permission to use Bash with command sudo reboot has been denied.\n",
+    ]) expect(times(out, step), `${step}\n---\n${out}`).toBe(1);
+    expect(times(out, "cd /work/timer && ls")).toBe(1);
+
+    const { rows } = await inTerminal(file, root, 120, { until: (o) => o.includes(LAST) && o.includes("Look at it") });
+    const screen = rows.join("\n");
+    for (const once of ["● Bash(cd /work/timer && ls)", "index.html", "● Update(timer.js)", "8 + let left = 60;", "✔ Scaffold", "◻ Look at it", "Error: Permission to use Bash"]) {
+      expect(times(screen, once), `${once}\n---\n${screen}`).toBe(1);
+    }
+  });
+
+  it("marks a command and a result it had to cut", async () => {
+    const { out } = await plain();
+    expect(out).toContain("● Bash(echo START many words");
+    expect(out).toMatch(/^ {2}… \+\d+ characters\)$/m);
+    expect(out).not.toContain("FINISH");
+    expect(out).toMatch(/row 3\n {5}… \+86 lines\n/);
+    expect(out).not.toContain("row 4");
+  });
+
+  it("lets no escape code and no secret of the transcript reach the screen", async () => {
+    const terminal = await inTerminal(file, root, 120, { until: (o) => o.includes(LAST) });
+    const { out } = await plain();
+    for (const text of [terminal.bytes, out]) {
+      expect(text).toContain("red [REDACTED] key=<secret:DEPLOY_WORDS> <secret:ACCOUNT> 日本語の行");
+      for (const hidden of [TOKEN, TOKEN.slice(9), STORED, SEALED, "owned", "\u009b", "\u202e", "\u001b[31m", "\u001b[5m"]) expect(text).not.toContain(hidden);
+    }
+    // Drawn once, never wiped: the transcript's own "clear the screen" did nothing.
+    expect(terminal.bytes).not.toContain("\u001b[2J");
+  });
+
+  it("keeps a result back when the run's own secrets cannot be read", async () => {
+    const elsewhere = workdir();
+    runsFile(elsewhere, { id: "run-k3x9q2ab", sessionId: SESSION, status: "running", secretNames: ["DEPLOY_WORDS"] });
+    const { out } = await plain({ CLAWBOX_ROOT: elsewhere });
+    expect(out).not.toContain(STORED);
+    expect(out).toContain("1 line, not shown: this run's secrets could not be read here");
+  });
+
+  it("fits a phone's 40 columns and a desktop's 120, and has no colour codes without a terminal", async () => {
+    for (const cols of [40, 120]) {
+      const { rows, ranOver, bytes } = await inTerminal(file, root, cols, { until: (o) => o.includes(LAST) });
+      expect(ranOver, rows.join("\n")).toBe(0);
+      expect(flat(rows)).toContain("Error: Permission to use Bash with command sudo reboot has been denied.");
+      expect(bytes).toContain("\u001b[38;2;78;186;101m● "); // Claude Code's green, on a call that went well
+      expect(bytes).toContain(";48;2;34;92;43m8 + "); // and its green ground under an added line
+    }
+    const { out } = await plain({ COLUMNS: "40" });
+    expect(out).not.toContain("\u001b");
+    // A Japanese character is two cells wide.
+    const width = (l: string) => [...l].reduce((sum, ch) => sum + (/[\u3000-\u9fff]/.test(ch) ? 2 : 1), 0);
+    expect(Math.max(...out.split("\n").map(width))).toBeLessThanOrEqual(40);
+  });
+
+  it("draws itself again when the screen gets narrower", async () => {
+    const { rows, ranOver } = await inTerminal(file, root, 120, {
+      until: (o) => o.includes(LAST),
+      resize: { cols: 40, until: (o) => o.includes(LAST) },
+    });
+    expect(ranOver, rows.join("\n")).toBe(0);
+    expect(times(rows.join("\n"), LAST)).toBe(1);
+    expect(times(rows.join("\n"), "● Bash(sudo reboot)")).toBe(1);
+  });
+
+  it("keeps one live status line, and closing the window leaves the run's files alone", async () => {
+    const before = fs.readFileSync(file, "utf8");
+    const { rows, bytes, code } = await inTerminal(file, root, 120, {
+      until: (o) => times(o, "Wiring the loop… ") >= 3,
+    });
+    expect(times(bytes, "Wiring the loop… ")).toBeGreaterThanOrEqual(3);
+    expect(rows.filter((r) => /Wiring the loop… .*turn \d+/.test(r)), rows.join("\n")).toHaveLength(1);
+    expect(code).toBe(0);
+    expect(fs.readFileSync(file, "utf8")).toBe(before);
+  });
 });

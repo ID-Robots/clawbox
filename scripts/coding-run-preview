@@ -1,27 +1,42 @@
 #!/usr/bin/env bash
-# Readable live view of a coding run's Claude Code transcript.
+# Live view of a coding run's Claude Code transcript, drawn the way Claude Code
+# draws itself in a terminal.
 #
 # The raw file is one JSON object per line and is unreadable as a tail. This
-# renders the parts an owner cares about — what it said, what it was thinking,
-# which tool it used, what it was refused — and follows the file while the run
-# works.
+# renders it in Claude Code's form — what the run said, each tool call with a
+# short result under it, a file change as a coloured diff, the to-do list —
+# and follows the file while the run works. VIEW ONLY: it reads files, sends
+# nothing to the run and opens no session on it, so closing it changes nothing.
 #
-# WHY IT HAS A HEARTBEAT
+# IN A TERMINAL the steps that are over scroll up, each written once, and the
+# rows under them are redrawn in place: the calls still running, the status
+# line and the to-do list. A change of width draws everything again. WITHOUT
+# ONE (a pipe, a file, TERM=dumb) the same text comes with no colour and no
+# cursor codes, and the status line is printed once per silence.
+#
+# WHY IT HAS A STATUS LINE
 #
 # Watched on the box: a run at effort "max" sits inside ONE model turn for ten
 # minutes and more before it acts, and in that time the transcript gains not
 # a single line. The first version of this view showed the prompt and then a
 # bare cursor for those minutes, which reads as dead. The run record in
 # data/coding-agent-runs.json knows better — the runner stamps every
-# thinking_tokens event on it — so whenever nothing has arrived for
-# HEARTBEAT seconds this prints one status line built from that record.
+# thinking_tokens event on it — so the status line is built from that record.
 #
-# One python process does the following, the rendering and the heartbeat;
-# no tail, no spawn per beat. Ctrl-C ends it.
+# WHAT IT NEVER SHOWS. Text from the transcript is not trusted: escape codes
+# and control characters are taken out before it is drawn, and secrets are
+# masked — the values this box holds for the run, and anything shaped like a
+# credential. A run whose own secrets cannot be read here shows how long a
+# result was, not its text.
+#
+# One python process does all of it; no tail, no spawn per beat (node is asked
+# once for the secrets, python has no AES). Ctrl-C ends it.
 #
 # Usage: coding-run-preview <transcript.jsonl> [<run-id>]
-#   CLAWBOX_PREVIEW_HEARTBEAT  seconds of silence before a status line (20)
+#   CLAWBOX_PREVIEW_HEARTBEAT  without a terminal: seconds of silence before a status line (20)
 #   CLAWBOX_ROOT               where data/coding-agent-runs.json lives
+#   COLUMNS                    without a terminal: the width to draw for (100)
+#   NO_COLOR                   any value: no colours in a terminal either
 set -uo pipefail
 FILE="${1:-}"
 RUN_ID="${2:-}"
@@ -32,12 +47,13 @@ if [ ! -f "$FILE" ]; then
   exit 1
 fi
 SCRIPT=$(cat <<'PY'
-import json, os, sys, time
+import collections, datetime, difflib, itertools, json, os, re, signal, subprocess, sys, time, unicodedata
 
 FILE = sys.argv[1]
 RUN_ID = sys.argv[2] if len(sys.argv) > 2 else ""
 ROOT = os.environ.get("CLAWBOX_ROOT") or "/home/clawbox/clawbox"
-RUNS = os.path.join(ROOT, "data", "coding-agent-runs.json")
+DATA = os.path.join(ROOT, "data")
+RUNS = os.path.join(DATA, "coding-agent-runs.json")
 try:
     HEARTBEAT = max(0.2, float(os.environ.get("CLAWBOX_PREVIEW_HEARTBEAT", "20")))
 except ValueError:
@@ -46,18 +62,160 @@ except ValueError:
 SESSION = os.path.basename(FILE)
 if SESSION.endswith(".jsonl"):
     SESSION = SESSION[: -len(".jsonl")]
-REPLAY = 200          # lines shown from before the view opened
-POLL = 0.5            # how often the file is checked for growth
-EXCERPT = 120         # characters of a thought worth showing
+KEEP = 200            # steps kept: shown when the view opens, drawn again on a new width
+POLL = 0.5            # how often the file and the width are checked
+RECORD_EVERY = 5      # seconds between two looks at the run record
+EXCERPT = 200         # characters of a thought worth showing
+PROMPT_ROWS = 10
+COMMAND_ROWS = 4
+RESULT_ROWS = 4
+ERROR_ROWS = 8
+DIFF_ROWS = 40
+
+TTY = sys.stdout.isatty() and os.environ.get("TERM", "") not in ("", "dumb")
+COLOR = TTY and not os.environ.get("NO_COLOR")
+TRUECOLOR = os.environ.get("COLORTERM") in ("truecolor", "24bit")
 
 
-def out(s):
-    sys.stdout.write(s + "\n")
-    sys.stdout.flush()
+def shade(rgb, near, ground=False):
+    """One of Claude Code's own colours; `near` is the closest of the 256."""
+    lead = "48" if ground else "38"
+    return f"{lead};2;{rgb}" if TRUECOLOR else f"{lead};5;{near}"
+
+
+STYLE = {
+    "claude": shade("215;119;87", 174),
+    "ok": shade("78;186;101", 114),
+    "error": shade("255;107;128", 204),
+    "dim": shade("153;153;153", 246),
+    "thought": shade("153;153;153", 246) + ";3",
+    "code": shade("177;185;249", 147),
+    "bold": "1",
+    "done": shade("153;153;153", 246) + ";9",
+    "prompt": "97;" + shade("55;55;55", 237, True),
+    "added": "97;" + shade("34;92;43", 22, True),
+    "removed": "97;" + shade("122;41;54", 52, True),
+}
+
+# ── text from the transcript ──────────────────────────────────────────────────
+
+# Whole escape sequences first (CSI, then OSC and the other strings up to their
+# terminator, then the short ones), so no "[31m" is left behind; whatever is
+# still a control character goes after that, and so do the marks that reorder text.
+ESCAPES = re.compile(
+    r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]"
+    r"|(?:\x1b[\]PX^_]|[\x9d\x90\x98\x9e\x9f])[^\x07\x1b\x9c\n]*(?:\x07|\x1b\\|\x9c)"
+    r"|\x1b[ -/]*[0-Z\\^-~]"
+)
+CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]")
+
+# The rules of mcp/lib/redact-credentials.ts, read for a view of code: an
+# unquoted value counts when it has a digit in it or stands in KEY=value. The
+# lengths are bounded: a result can be a megabyte with no space in it.
+SECRET_KEY = (
+    r"(?:[a-z0-9]+[_-]){0,5}(?:(?:access|refresh|id|auth|bearer|session|oauth|api|bot|app|client)?tokens?"
+    r"|(?:api|access|secret|private)[_-]?keys?|access|refresh|(?:client)?secrets?|passwords?|passwd|authorization|credentials?|cookie)"
+)
+MASK = "[REDACTED]"
+KEEP_VALUE = r"(?!\[REDACTED|<secret:|\$)"
+KEYED = [
+    re.compile(r"""(?i)((?<![a-z0-9])""" + SECRET_KEY + r"""\\?["']?[ \t]*[:=][ \t]*\\?(["']))""" + KEEP_VALUE + r"""[^\n]{4,2000}?(?=\\?\2)"""),
+    re.compile(r"""(?i)((?<![a-z0-9])""" + SECRET_KEY + r"""\\?["']?[ \t]*[:=][ \t]*(?:(?:bearer|basic|token)[ \t]+)?)""" + KEEP_VALUE + r"""(?=[^\s"',;}]{0,200}\d)[^\s"',;}\\]{8,}"""),
+    re.compile(r"""((?<![A-Za-z0-9_])[A-Z0-9_]{0,80}(?:TOKEN|SECRET|PASSWORD|PASSWD|_KEY|CREDENTIALS?)=["']?)""" + KEEP_VALUE + r"""[^\s"';]{4,}"""),
+    re.compile(r"""(?i)(--""" + SECRET_KEY + r"""(?:[ \t]+|=)["']?)""" + KEEP_VALUE + r"""[^\s"'<-][^\s"']{7,}"""),
+    re.compile(r"(?i)(\b(?:bearer|basic)[ \t]+)(?=[^\s]{0,200}\d)[a-z0-9._~+/-]{8,}=*"),
+    re.compile(r"(?i)(\b[a-z][a-z0-9+.-]{1,20}://[^\s/:@]*:)" + KEEP_VALUE + r"[^\s/@]{4,}(?=@)"),
+]
+SHAPES = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----(?:[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|[\s\S]*)"
+    r"|\bsk-[A-Za-z0-9_-]{12,}|\b[rs]k_live_[A-Za-z0-9]{12,}"
+    r"|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
+    r"|\bgh[pousr]_[A-Za-z0-9]{16,}|\bgithub_pat_[A-Za-z0-9_]{16,}|\bglpat-[A-Za-z0-9_-]{16,}"
+    r"|\bxox[abeoprs]-[A-Za-z0-9-]{10,}|\bya29\.[A-Za-z0-9_-]{20,}|\b1//0[A-Za-z0-9_-]{20,}"
+    r"|\bhf_[A-Za-z0-9]{20,}|\bclaw_[A-Za-z0-9]{16,}|\b\d{8,10}:AA[A-Za-z0-9_-]{30,}"
+    r"|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\bAIza[A-Za-z0-9_-]{35}"
+)
+
+# What this box holds for the run, as the runner's own timeline masks it
+# (secret-redact.ts): every value of the secret store, and the run's sealed
+# credentials. The formats are project-secrets.ts's (sealText, seal).
+OPEN_SECRETS = r"""
+const fs = require("fs"), c = require("crypto"), [, data, run] = process.argv;
+const key = Buffer.from(c.hkdfSync("sha256", fs.readFileSync(data + "/.session-secret", "utf8").trim(),
+  "clawbox/secret-store/v1", "clawbox-project-secrets-aes-256-gcm", 32));
+const read = (f) => { try { return JSON.parse(fs.readFileSync(data + "/" + f, "utf8")); } catch { return null; } };
+const open = (e, name, scope) => {
+  try {
+    const d = c.createDecipheriv("aes-256-gcm", key, Buffer.from(e.iv, "base64"));
+    d.setAAD(Buffer.from(name + "\0" + scope)).setAuthTag(Buffer.from(e.tag, "base64"));
+    return Buffer.concat([d.update(Buffer.from(e.value, "base64")), d.final()]).toString("utf8");
+  } catch { return null; }
+};
+const held = [];
+for (const e of read("secrets.json") || []) held.push({ name: e.name, value: open(e, e.name, e.scope) });
+const sealed = /^run-[\w-]+$/.test(run) && read("coding-agent-streams/" + run + ".credentials");
+const own = sealed && open(sealed, run, "@sealed-text");
+if (own) held.push(...(JSON.parse(own).values || []));
+process.stdout.write(JSON.stringify(held.filter((s) => s && s.value)));
+"""
+
+
+class Secrets:
+    """The run's own secret values, longest first, and whether any is missing."""
+
+    def __init__(self):
+        self.values = {}
+        self.names = set()
+        self.pairs = []
+        self.missing = False
+        self.seen = None
+
+    def update(self, record):
+        """Read them again when the record says the run was handed others."""
+        names = [n for n in record.get("secretNames") or [] if isinstance(n, str)]
+        stamp = (names, record.get("credentialsCopy"), record.get("secretsResolvedAt"))
+        if stamp == self.seen or not (names or stamp[1]):
+            return
+        self.seen = stamp
+        try:
+            done = subprocess.run(
+                ["node", "-e", OPEN_SECRETS, DATA, str(record.get("id"))],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20,
+            )
+            for s in json.loads(done.stdout):
+                self.values[s["value"]] = s["name"]
+                self.names.add(s["name"])
+        except Exception:
+            pass
+        self.missing = not self.names.issuperset(names)
+        pairs = dict(self.values)
+        for value, name in self.values.items():
+            for line in value.splitlines():  # a key file shown line by line, as in a diff
+                pairs.setdefault(line, name)
+        self.pairs = sorted(((v, n) for v, n in pairs.items() if len(v) >= 8), key=lambda p: -len(p[0]))
+
+    def mask(self, s):
+        for value, name in self.pairs:
+            s = s.replace(value, f"<secret:{name}>")
+        s = SHAPES.sub(MASK, s)
+        for rule in KEYED:
+            s = rule.sub(lambda m: m.group(1) + MASK, s)
+        return s
+
+
+SECRETS = Secrets()
+
+
+def clean(s):
+    """Transcript text as it may be drawn: no codes, no secrets. Every string
+    of the transcript goes through here, whole, before anything is cut off it."""
+    s = ESCAPES.sub("", str(s)).replace("\r\n", "\n")
+    s = SECRETS.mask(CONTROLS.sub(lambda m: "\n" if m.group() == "\r" else "", s))
+    return s.expandtabs(4)
 
 
 def squash(s, n):
-    s = " ".join(str(s).split())
+    s = " ".join(clean(s).split())
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
@@ -75,8 +233,554 @@ def span(seconds):
         return f"{s}s"
     m = s // 60
     if m < 60:
-        return f"{m}m"
+        return f"{m}m {s % 60}s"
     return f"{m // 60}h {m % 60:02d}m"
+
+
+def many(n, word):
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+def number(v):
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+# ── rows ──────────────────────────────────────────────────────────────────────
+# A row is a list of (style, text); a style is a key of STYLE or "".
+
+
+def cells(ch):
+    if ch < "\u0300":
+        return 1
+    if unicodedata.category(ch) in ("Mn", "Me", "Cf"):
+        return 0
+    return 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+
+
+def wrap(spans, width):
+    """Yield (row, characters used so far), no row wider than `width` cells.
+    Breaks at a space when the row has one, inside a word when it has not."""
+    chars = [(ch, style) for style, text in spans for ch in text]
+    at = 0
+    while at < len(chars):
+        end, used, space = at, 0, None
+        while end < len(chars) and chars[end][0] != "\n":
+            w = cells(chars[end][0])
+            if used + w > width and end > at:
+                break
+            if chars[end][0] == " ":
+                space = end
+            used += w
+            end += 1
+        nxt = end
+        if end < len(chars) and chars[end][0] == "\n":
+            nxt = end + 1
+        elif end < len(chars) and chars[end][0] == " ":
+            nxt = end + 1
+        elif end < len(chars) and space is not None and any(c != " " for c, _ in chars[at:space]):
+            end, nxt = space, space + 1
+        yield [(style, "".join(c for c, _ in part)) for style, part in itertools.groupby(chars[at:end], key=lambda c: c[1])], nxt
+        at = nxt
+
+
+def rows_of(spans, width):
+    return [row for row, _ in wrap(spans, width)]
+
+
+def clip(text, width, limit, style=""):
+    """The first `limit` rows of a text, and what was left out in words ("")."""
+    head = text[: (limit + 2) * width * 4]  # more than fits, of a text that may be a megabyte
+    got = list(itertools.islice(wrap([(style, head)], width), limit + 2))
+    if len(got) <= limit + 1 and head == text:
+        return [row for row, _ in got], ""
+    rest = text[got[: limit][-1][1]:].strip("\n")
+    lines = rest.count("\n") + 1
+    return [row for row, _ in got[:limit]], "… +" + (many(lines, "line") if lines > 1 else many(len(rest), "character"))
+
+
+def hang(first, rest, rows):
+    """`first` in front of the first row, `rest` in front of the others."""
+    return [[first if i == 0 else rest] + row for i, row in enumerate(rows)]
+
+
+def under(rows):
+    """What stands under a tool call, on Claude Code's corner."""
+    return hang(("dim", "  ⎿  "), ("", "     "), rows)
+
+
+def fill(row, style, width):
+    used = sum(cells(ch) for _, text in row for ch in text)
+    return row + [(style, " " * max(0, width - used))]
+
+
+def paint(row):
+    if not COLOR:
+        return "".join(text for _, text in row).rstrip()
+    return "".join(f"\x1b[{STYLE[style]}m{text}\x1b[0m" if style and text else text for style, text in row)
+
+
+def markdown(text):
+    """The marks a terminal can draw: headings, **bold** and `code`."""
+    spans, fenced = [], False
+    for line in text.split("\n"):
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+            continue
+        head = re.match(r"#{1,6} +(.*)", line)
+        if fenced:
+            spans.append(("code", line))
+        elif head:
+            spans.append(("bold", head.group(1).replace("**", "")))
+        else:
+            for part in re.split(r"(\*\*[^*\n]+\*\*|`[^`\n]+`)", line):
+                if len(part) > 4 and part.startswith("**") and part.endswith("**"):
+                    spans.append(("bold", part[2:-2]))
+                elif len(part) > 2 and part.startswith("`") and part.endswith("`"):
+                    spans.append(("code", part[1:-1]))
+                else:
+                    spans.append(("", part))
+        spans.append(("", "\n"))
+    return spans[:-1]
+
+
+# ── tool calls ────────────────────────────────────────────────────────────────
+
+
+def text_of(content):
+    """The words of a tool result: a string, or a list of blocks."""
+    if isinstance(content, str):
+        return content
+    parts = []
+    for b in content if isinstance(content, list) else []:
+        if isinstance(b, dict):
+            if isinstance(b.get("text"), str):
+                parts.append(b["text"])
+            elif b.get("type") == "image":
+                parts.append("[Image]")
+    return "\n".join(parts)
+
+
+def relative(path, cwd):
+    path = str(path)
+    return path[len(cwd) + 1:] if cwd and path.startswith(cwd + "/") else path
+
+
+def tidy(v):
+    """clean() for every string of an argument, before it is quoted as JSON."""
+    if isinstance(v, str):
+        return clean(v)
+    if isinstance(v, dict):
+        return {clean(k): tidy(x) for k, x in v.items()}
+    return [tidy(x) for x in v] if isinstance(v, list) else v
+
+
+def call_title(call):
+    """Name and arguments, in the words Claude Code uses for its own tools."""
+    name, i, cwd = call["name"], call["input"], call["cwd"]
+    path = i.get("file_path") or i.get("notebook_path")
+    if name == "Bash":
+        return "Bash", i.get("command") or ""
+    if name in ("Edit", "MultiEdit"):
+        return "Update", relative(path or "", cwd)
+    if name in ("Read", "Write", "NotebookEdit"):
+        return name, relative(path or "", cwd)
+    if name in ("Agent", "Task"):
+        return i.get("subagent_type") or "Task", i.get("description") or i.get("prompt") or ""
+    if name == "WebFetch":
+        return "Fetch", i.get("url") or ""
+    if name in ("Grep", "Glob"):
+        name = "Search"
+    mcp = re.match(r"mcp__(.+?)__(.+)", name)
+    if mcp:
+        name = f"{mcp.group(1)} - {mcp.group(2)} (MCP)"
+    args = []
+    for k, v in i.items():
+        if k == "path":
+            v = relative(v, cwd)
+        args.append(f"{k}: {json.dumps(tidy(v), ensure_ascii=False)}")
+    return name, ", ".join(args)
+
+
+def call_head(call, width, bullet, limit=COMMAND_ROWS):
+    name, args = call_title(call)
+    name, args = squash(name, 60), clean(args).strip()
+    room = width - 2
+    rows, cut = clip(f"{name}({args})" if args else name, room, limit)
+    # The name in bold: it is on the first row, or on the first few of a very narrow screen.
+    left = len(name)
+    for row in rows:
+        if left <= 0 or not row:
+            break
+        text = row[0][1]
+        row[:] = [("bold", text[:left]), ("", text[left:])]
+        left -= len(text)
+    if cut:
+        rows += rows_of([("dim", cut + ")")], room)
+    return hang((bullet, "● "), ("", "  "), rows)
+
+
+def patch_of(call):
+    """A file change as (old line, new line, sign, text) rows, None between two
+    hunks. Claude Code's own patch when the entry has one, else what the call
+    asked for — which does not say where in the file it stands."""
+    i, extra = call["input"], call["extra"]
+    rows = []
+    hunks = extra.get("structuredPatch")
+    if isinstance(hunks, list) and hunks:
+        for h in hunks:
+            if rows:
+                rows.append(None)
+            old, new = h["oldStart"], h["newStart"]
+            for line in clean("\n".join(h["lines"])).split("\n"):
+                sign = line[:1]
+                if sign == "\\":
+                    continue  # "\ No newline at end of file"
+                rows.append((None if sign == "+" else old, None if sign == "-" else new, sign or " ", line[1:]))
+                old += sign != "+"
+                new += sign != "-"
+        return rows
+    if "content" in i:
+        text = clean(i["content"])
+        return [(None, n, "+", line) for n, line in enumerate(text.rstrip("\n").split("\n"), 1)] if text else []
+    edits = i["edits"] if isinstance(i.get("edits"), list) else [i]
+    for e in edits:
+        if rows:
+            rows.append(None)
+        before, after = (clean(e.get(k) or "").split("\n") for k in ("old_string", "new_string"))
+        for line in itertools.islice(difflib.unified_diff(before, after, n=3, lineterm=""), 2, None):
+            if not line.startswith("@@"):
+                rows.append((None, None, line[:1], line[1:]))
+    return rows
+
+
+def diff_rows(call, width):
+    changes = patch_of(call)
+    added = sum(1 for c in changes if c and c[2] == "+")
+    removed = sum(1 for c in changes if c and c[2] == "-")
+    if call["name"] == "Write" and not removed:
+        said = f"Wrote {many(added, 'line')}"
+    else:
+        said = ", ".join(filter(None, [added and f"added {many(added, 'line')}", removed and f"removed {many(removed, 'line')}"]))
+        said = said[:1].upper() + said[1:] or "No change"
+    out = rows_of([("", said)], width)
+    if SECRETS.missing:
+        return out
+    digits = max([len(str(c[1] or c[0] or "")) for c in changes if c] or [0])
+    drawn = 0
+    for at, change in enumerate(changes):
+        if drawn >= DIFF_ROWS:
+            left = sum(1 for c in changes[at:] if c)
+            out += rows_of([("dim", f"… +{many(left, 'line')}")], width)
+            break
+        if change is None:
+            out.append([("dim", "...")])
+            continue
+        old, new, sign, text = change
+        style = {"+": "added", "-": "removed"}.get(sign, "")
+        gutter = f"{new or old or '':>{digits}} " if digits else ""
+        lead = (style or "dim", f"{gutter}{sign} ")
+        room = max(2, width - len(lead[1]))
+        lines, cut = clip(text, room, RESULT_ROWS, style)
+        if cut:
+            lines += rows_of([(style or "dim", cut)], room)
+        for row in hang(lead, (style, " " * len(lead[1])), lines or [[(style, "")]]):
+            out.append(fill(row, style, width) if style and COLOR else row)
+            drawn += 1
+    return out
+
+
+def result_rows(call, width):
+    """What stands under a call once it is over."""
+    name, extra, content = call["name"], call["extra"], call["result"]
+    text = re.sub(r"</?tool_use_error>", "", text_of(content)).strip("\n")
+    if call["error"]:
+        text = text.strip() or "failed"
+        if not re.match(r"(?i)error", text):
+            text = "Error: " + text
+    elif name in ("Edit", "MultiEdit", "Write"):
+        return diff_rows(call, width)
+    elif name == "Read":
+        file = extra.get("file")
+        n = number(file.get("numLines")) if isinstance(file, dict) else None
+        if text == "[Image]" or extra.get("type") == "image":
+            return rows_of([("", "Read image")], width)
+        return rows_of([("", f"Read {many(n if n is not None else len(text.splitlines()), 'line')}")], width)
+    elif name in ("Grep", "Glob") and number(extra.get("numFiles")) is not None and extra.get("mode") != "content":
+        return rows_of([("", f"Found {many(extra['numFiles'], 'file')}")], width)
+    elif name in ("Agent", "Task"):
+        if extra.get("isAsync"):
+            return rows_of([("", "Running in the background")], width)
+        facts = []
+        if number(extra.get("totalToolUseCount")) is not None:
+            facts.append(many(extra["totalToolUseCount"], "tool use"))
+        if number(extra.get("totalTokens")) is not None:
+            facts.append(f"{count(extra['totalTokens'])} tokens")
+        if number(extra.get("totalDurationMs")) is not None:
+            facts.append(span(extra["totalDurationMs"] / 1000))
+        if facts:
+            return rows_of([("", f"Done ({' · '.join(facts)})")], width)
+    if SECRETS.missing and text.strip():
+        said = f"{many(len(text.splitlines()), 'line')}, not shown: this run's secrets could not be read here to mask them"
+        return rows_of([("error" if call["error"] else "dim", said)], width)
+    text = "\n".join(line.rstrip() for line in clean(text).strip("\n").split("\n"))
+    if not text.strip():
+        return rows_of([("dim", "(No output)" if name == "Bash" else "Done")], width)
+    rows, cut = clip(text, width, ERROR_ROWS if call["error"] else RESULT_ROWS, "error" if call["error"] else "")
+    return rows + (rows_of([("dim", cut)], width) if cut else [])
+
+
+# ── blocks: what scrolls up, kept as data so a new width can draw it again ────
+
+
+def draw(kind, data, width):
+    if kind == "prompt":
+        rows, cut = clip(clean(data).strip(), width - 2, PROMPT_ROWS, "prompt")
+        if cut:
+            rows += rows_of([("prompt", cut)], width - 2)
+        rows = hang(("prompt", "❯ "), ("prompt", "  "), rows)
+        return [fill(row, "prompt", width) for row in rows] if COLOR else rows
+    if kind == "text":
+        text = clean(data).strip()
+        return hang(("", "● "), ("", "  "), rows_of(markdown(text) if COLOR else [("", text)], width - 2))
+    if kind == "thought":
+        return hang(("dim", "✻ "), ("", "  "), rows_of([("thought", squash(data, EXCERPT))], width - 2))
+    if kind == "note":
+        return hang(("dim", "● "), ("", "  "), rows_of([("dim", squash(data, EXCERPT))], width - 2))
+    if kind == "todos":
+        return [[("ok", "● "), ("bold", "Update Todos")]] + under(todo_rows(data, width - 5))
+    if kind == "result":  # of a call already on screen
+        call, tag = data
+        name = squash(call_title(call)[0], 30)
+        return under(rows_of([("dim", f"{name}:")], width - 5) * tag + result_rows(call, width - 5))
+    call = data
+    if "result" not in call:
+        return call_head(call, width, "dim")
+    try:
+        below = result_rows(call, width - 5)
+    except Exception:
+        below = [[("dim", "(a result this view cannot draw)")]]
+    return call_head(call, width, "error" if call["error"] else "ok") + under(below)
+
+
+def todo_rows(todos, width):
+    out = []
+    for status, words, _ in todos:
+        mark, style = {"completed": ("✔ ", "done"), "in_progress": ("◼ ", "bold")}.get(status, ("◻ ", ""))
+        out += hang(("ok" if status == "completed" else "claude" if status == "in_progress" else "dim", mark), ("", "  "),
+                    rows_of([(style, squash(words, EXCERPT))], width - 2))
+    return out
+
+
+TASK_TOOLS = ("TaskCreate", "TaskUpdate", "TaskList", "TaskGet")
+
+
+class View:
+    def __init__(self):
+        self.blocks = collections.deque(maxlen=KEEP)
+        self.total = 0
+        self.task = None        # the first prompt, for a view that opens after it scrolled off
+        self.fresh = []         # blocks not on screen yet
+        self.pending = {}       # calls with no result yet, by id, in order
+        self.quiet = {}         # the same, of the tools that only keep the to-do list
+        self.seen = set()       # what was read already: an entry can stand in the file twice
+        self.todos = []         # (status, words, words while it is worked on)
+        self.tasks = {}         # the same, of the Task tools, by task id
+        self.last_call = None   # without a terminal: the call the output ends with
+        self.region = 0         # rows under the steps, redrawn in place
+        self.drawn = None
+        self.size = self.measure()
+
+    def measure(self):
+        try:
+            size = os.get_terminal_size(sys.stdout.fileno())
+        except (OSError, ValueError):
+            size = (0, 0)
+        try:
+            asked = int(os.environ.get("COLUMNS", ""))
+        except ValueError:
+            asked = 0
+        # A row that fills the last cell wraps in some terminals: one is left free.
+        return max(12, (size[0] or asked or (80 if TTY else 100)) - (1 if TTY else 0)), size[1] or 24
+
+    # ── reading ──
+
+    def add(self, kind, data):
+        self.total += 1
+        self.blocks.append((kind, data))
+        self.fresh.append((kind, data))
+        self.last_call = data if kind == "call" else None
+
+    def once(self, *key):
+        if key in self.seen:
+            return False
+        self.seen.add(key)
+        return True
+
+    def read(self, d):
+        """One transcript entry. Only the conversation is drawn: Claude Code
+        also files copies of its requests, which hold the same calls again."""
+        kind = d.get("type")
+        if d.get("uuid") and not self.once("entry", d["uuid"]):
+            return
+        if kind == "system" and d.get("subtype") == "compact_boundary":
+            self.add("note", "Conversation compacted")
+        msg = d.get("message")
+        if kind not in ("user", "assistant") or not isinstance(msg, dict) or d.get("isMeta") or d.get("isCompactSummary") or d.get("isSidechain"):
+            return
+        content = msg.get("content")
+        if isinstance(content, str):
+            content = [{"type": "text", "text": content}]
+        for b in content if isinstance(content, list) else []:
+            if not isinstance(b, dict):
+                continue
+            t = b.get("type")
+            if t == "text" and str(b.get("text", "")).strip():
+                if kind == "user":
+                    self.prompt(str(b["text"]))
+                elif not msg.get("id") or self.once("text", msg["id"], b["text"]):
+                    self.add("text", b["text"])
+            elif t == "thinking":
+                thought = str(b.get("thinking") or b.get("text") or "")
+                # A thought with no words says nothing the status line does not.
+                if thought.strip() and (not msg.get("id") or self.once("thought", msg["id"], thought)):
+                    self.add("thought", thought)
+            elif t == "tool_use" and (not b.get("id") or self.once("call", b["id"])):
+                self.call(b, d, msg)
+            elif t == "tool_result" and (not b.get("tool_use_id") or self.once("result", b["tool_use_id"])):
+                extra = d.get("toolUseResult")
+                self.settle(b.get("tool_use_id"), b.get("content"), extra if isinstance(extra, dict) else {}, bool(b.get("is_error")))
+
+    def prompt(self, text):
+        text = re.sub(r"<system-reminder>[\s\S]*?</system-reminder>", "", text)
+        if text.lstrip().startswith("<task-notification>"):
+            said = re.search(r"<summary>([\s\S]*?)</summary>", text)
+            return self.add("note", said.group(1) if said else "A background task ended")
+        if text.strip():
+            self.task = self.task or text
+            self.add("prompt", text)
+
+    def call(self, b, d, msg):
+        # A call of an earlier turn that never got its result was cut short.
+        for key, old in list(self.pending.items()):
+            if msg.get("id") and old["turn"] and old["turn"] != msg["id"]:
+                self.settle(key, "No result", {}, False)
+        i = b.get("input") if isinstance(b.get("input"), dict) else {}
+        call = {"name": str(b.get("name") or "tool"), "input": i, "cwd": str(d.get("cwd") or ""), "turn": msg.get("id"), "since": when(d)}
+        if call["name"] == "TodoWrite":
+            todos = i.get("todos") if isinstance(i.get("todos"), list) else []
+            self.plan([(x.get("status"), str(x.get("content") or ""), str(x.get("activeForm") or "")) for x in todos if isinstance(x, dict)])
+            return
+        if call["name"] == "TaskUpdate" and str(i.get("taskId")) in self.tasks:
+            status, words, active = self.tasks[str(i["taskId"])]
+            self.tasks[str(i["taskId"])] = (i.get("status") or status, str(i.get("subject") or words), str(i.get("activeForm") or active))
+            self.plan([t for t in self.tasks.values() if t[0] != "deleted"])
+        waiting = self.quiet if call["name"] in TASK_TOOLS else self.pending
+        waiting[b.get("id") or object()] = call
+
+    def settle(self, key, content, extra, error):
+        call = self.pending.pop(key, None) or self.quiet.pop(key, None)
+        if call is None:
+            return  # a to-do list's, or of a call this file does not hold
+        if call["name"] in TASK_TOOLS and not error:
+            made = re.search(r"#(\d+)", text_of(content)) if call["name"] == "TaskCreate" else None
+            if made:
+                self.tasks[made.group(1)] = ("pending", str(call["input"].get("subject") or ""), str(call["input"].get("activeForm") or ""))
+                self.plan([t for t in self.tasks.values() if t[0] != "deleted"])
+            return
+        shown = call.pop("shown", False)
+        last = self.last_call is call
+        call.update(result=content, extra=extra, error=error)
+        if shown:
+            self.add("result", (call, not last))
+        else:
+            self.add("call", call)
+
+    def plan(self, todos):
+        """The to-do list stands under the status line in a terminal; without
+        one it is printed once, and then only what changed in it."""
+        changed = [t for t in todos if t not in self.todos]
+        self.todos = todos
+        if not TTY and changed:
+            self.add("todos", changed)
+
+    # ── drawing ──
+
+    def rows(self, kind, data):
+        """draw(), but one odd entry can never end the view: a traceback in
+        place of the live work is exactly the dead screen this exists to prevent."""
+        try:
+            rows = draw(kind, data, self.size[0])
+        except Exception:
+            return []
+        return [[]] + rows if rows else []
+
+    def opening(self):
+        width = self.size[0]
+        rows = rows_of([("claude", "✻ "), ("bold", "Claude Code"), ("dim", " · coding run, view only")], width)
+        rows += hang(("", "  "), ("", "  "), rows_of([("dim", "Ctrl-C closes this view; the run goes on.")], width - 2))
+        gone = self.total - len(self.blocks)
+        if gone:
+            if self.task:
+                rows += self.rows("prompt", self.task)
+            rows += [[]] + rows_of([("dim", f"… {many(gone, 'earlier step')} not shown")], width)
+        return rows
+
+    def show(self, status, everything=False):
+        """Put the new steps on screen and the rows under them back in place."""
+        if not TTY:
+            for key, call in self.pending.items():
+                if not call.get("shown"):
+                    self.add("call", dict(call))
+                    call["shown"] = True
+                    self.last_call = call
+        rows = self.opening() if everything else []
+        for kind, data in self.blocks if everything else self.fresh:
+            rows += self.rows(kind, data)
+        self.fresh = []
+        lines = "".join(paint(row) + "\n" for row in rows)
+        if not TTY:
+            sys.stdout.write(lines)
+            sys.stdout.flush()
+            return
+        under_steps = "".join(paint(row) + "\n" for row in self.under(status))
+        if not lines and under_steps == self.drawn:
+            return
+        back = "\x1b[H\x1b[2J\x1b[3J" if everything and self.drawn is not None else f"\x1b[{self.region}A\r\x1b[J" if self.region else ""
+        self.region, self.drawn = under_steps.count("\n"), under_steps
+        sys.stdout.write(back + lines + under_steps)
+        sys.stdout.flush()
+
+    def under(self, status):
+        width, height = self.size
+        rows = []
+        now = time.time()
+        calls = list(self.pending.values())
+        room = max(1, height // 8)
+        for call in calls[:room]:
+            rows += [[]] + call_head(call, width, "dim", 2) + under([[("dim", f"Running… {span(now - call['since'])}")]])
+        if len(calls) > room:
+            rows += [[]] + rows_of([("dim", f"… +{len(calls) - room} more running")], width)
+        rows += [[]] + status(self, width)
+        todos, most = self.todos, max(3, height // 3)
+        if len(todos) > most:
+            # The ones at work and to come; the finished are counted.
+            at = next((n for n, t in enumerate(todos) if t[0] != "completed"), len(todos))
+            at = max(0, min(at - 1, len(todos) - most))
+            listed = todo_rows(todos[at:at + most], width - 5)
+            left = " · ".join(filter(None, [at and f"{at} above", len(todos) - at - most and f"{len(todos) - at - most} below"]))
+            listed += rows_of([("dim", f"… {left}")], width - 5)
+        else:
+            listed = todo_rows(todos, width - 5)
+        rows += under(listed)
+        # Taller than the screen, its first rows could not be reached to redraw.
+        return rows[-(height - 1):]
+
+
+def when(d):
+    try:
+        return datetime.datetime.fromisoformat(str(d["timestamp"]).replace("Z", "+00:00")).timestamp()
+    except (KeyError, ValueError):
+        return time.time()
 
 
 def parse(line):
@@ -85,60 +789,6 @@ def parse(line):
     except Exception:
         return None
     return d if isinstance(d, dict) else None
-
-
-def render(d):
-    """One transcript entry → the lines an owner reads."""
-    msg = d.get("message")
-    if not isinstance(msg, dict):
-        return  # a string or a list where a message should be: not ours to read
-    content = msg.get("content")
-    if isinstance(content, str):
-        if d.get("type") == "user":
-            out(content)
-        return
-    if not isinstance(content, list):
-        return
-    for b in content:
-        if not isinstance(b, dict):
-            continue
-        t = b.get("type")
-        if t == "text" and str(b.get("text", "")).strip():
-            out(str(b["text"]).strip())
-        elif t == "thinking":
-            # The thought itself, not just that there was one: a line of it is
-            # what says the run is on the right track while it is quiet.
-            thought = b.get("thinking") or b.get("text") or ""
-            if str(thought).strip():
-                out("  · thinking: " + squash(thought, EXCERPT))
-            else:
-                out("  · thinking…")
-        elif t == "tool_use":
-            i = b.get("input") or {}
-            if not isinstance(i, dict):
-                i = {}
-            name = b.get("name") or "tool"
-            if name == "TodoWrite":
-                todos = i.get("todos") if isinstance(i.get("todos"), list) else []
-                done = sum(1 for x in todos if isinstance(x, dict) and x.get("status") == "completed")
-                out(f"  → plan: {len(todos)} tasks, {done} done")
-                for x in todos:
-                    if isinstance(x, dict) and x.get("status") == "in_progress":
-                        out("    ● " + squash(x.get("activeForm") or x.get("content") or "", EXCERPT))
-                continue
-            arg = i.get("command") or i.get("file_path") or i.get("pattern") or ""
-            out("  → " + str(name) + " " + str(arg)[:120])
-        elif t == "tool_result" and b.get("is_error"):
-            out("  ✗ " + str(b.get("content"))[:160])
-
-
-def show(d):
-    """render(), but one odd entry can never end the view: a traceback in
-    place of the live work is exactly the dead screen this exists to prevent."""
-    try:
-        render(d)
-    except Exception:
-        pass
 
 
 class Turns:
@@ -197,97 +847,131 @@ def find_run():
     return None
 
 
-def heartbeat(quiet, turn):
-    r = find_run()
-    if r is None:
-        return f"  … still working — waiting for the model ({span(quiet)} without output)"
-    status = r.get("status")
-    if isinstance(status, str) and status != "running":
-        return f"  ■ run {status}"
-    now = time.time() * 1000
-    parts = []
-    started = r.get("startedAt")
-    if isinstance(started, (int, float)):
-        parts.append(f"{span((now - started) / 1000)} in, turn {turn}")
-    else:
-        parts.append(f"turn {turn}")
-    thinking = r.get("thinkingTokens")
-    if isinstance(thinking, (int, float)) and thinking > 0:
-        parts.append(f"thinking {count(int(thinking))} tokens")
-    last = r.get("lastActivityAt")
-    if isinstance(last, (int, float)) and last > 0:
-        parts.append(f"last activity {span((now - last) / 1000)} ago")
-    return "  … still working — " + " · ".join(parts)
+class Status:
+    """The line that says the run is alive, from its record."""
+
+    def __init__(self):
+        self.record = None
+        self.read_at = 0
+        self.turns = Turns()
+        self.last_line = time.time()
+
+    def look(self, every=RECORD_EVERY):
+        if time.monotonic() - self.read_at >= every or not self.read_at:
+            self.read_at = time.monotonic()
+            # A record that cannot be read this once is not a run that is gone.
+            self.record = find_run() or self.record
+            if self.record:
+                SECRETS.update(self.record)
+
+    def over(self):
+        status = (self.record or {}).get("status")
+        return status if isinstance(status, str) and status != "running" else None
+
+    def __call__(self, view, width):
+        r = self.record or {}
+        now = time.time()
+        started = number(r.get("startedAt"))
+        over = self.over()
+        if over:
+            ended = number(r.get("completedAt"))
+            took = f" · took {span((ended - started) / 1000)}" if started and ended else ""
+            return hang(("claude", "✻ "), ("", "  "), rows_of([("bold", f"Run {squash(over, 40).replace('_', ' ')}"), ("dim", took)], width - 2))
+        parts = []
+        if started:
+            parts.append(f"{span(now - started / 1000)} in")
+        # The turn the run is IN: one more than the model has finished.
+        parts.append(f"turn {self.turns.n + 1}")
+        thinking = number(r.get("thinkingTokens"))
+        if thinking and thinking > 0:
+            parts.append(f"thinking {count(int(thinking))} tokens")
+        last = number(r.get("lastActivityAt"))
+        if last and last > 0:
+            parts.append(f"last activity {span(now - last / 1000)} ago")
+        elif not self.record:
+            parts.append(f"{span(now - self.last_line)} without output")
+        doing = next((active or words for status, words, active in view.todos if status == "in_progress"), "") if TTY else ""
+        mark = "·✢✶✻✽✻✶✢"[int(now) % 8] if TTY else "✻"
+        verb = squash(doing, 60).rstrip("…") if doing else "Still working"
+        return hang(("claude", mark + " "), ("", "  "), rows_of([("claude", verb + "… "), ("dim", f"({' · '.join(parts)})")], width - 2))
 
 
-def main():
-    out(f"── following {os.path.basename(FILE)} — Ctrl-C to stop ──")
-    # Everything so far in one pass: the task line for the header, the turn
-    # count for the heartbeat, and the last REPLAY lines to show.
-    task = None
-    turns = Turns()
-    recent = []
-    offset = 0
-    # Bytes, not text: tell() is the byte offset the follow loop resumes
-    # from, and a text file refuses to tell() while being iterated.
+def follow(view, status):
+    """Read what is there, show it, and go on reading."""
+    first, pending, said = True, b"", None
+    # Bytes, not text: a half-written line stays in `pending` until its end is there.
     with open(FILE, "rb") as fh:
-        for raw in fh:
-            if not raw.endswith(b"\n"):
-                break  # a half-written line; the follow loop picks it up
-            offset = fh.tell()
-            d = parse(raw.decode("utf-8", "replace"))
-            if d is None:
-                continue
-            if task is None and d.get("type") == "user":
-                m = d.get("message")
-                c = m.get("content") if isinstance(m, dict) else None
-                if isinstance(c, str) and c.strip():
-                    task = squash(c.strip().splitlines()[0], 120)
-            turns.add(d)
-            recent.append(d)
-            if len(recent) > REPLAY:
-                recent.pop(0)
-    if task:
-        out(f"── task: {task}")
-    for d in recent:
-        show(d)
-
-    last_line = time.time()
-    beats = True
-    pending = b""
-    with open(FILE, "rb") as fh:
-        fh.seek(offset)
         while True:
             chunk = fh.read()
             if chunk:
-                pending += chunk
-                lines = pending.split(b"\n")
+                # Before its text is drawn: a resumed run may hold other secrets.
+                status.look(1)
+                lines = (pending + chunk).split(b"\n")
                 pending = lines.pop()  # b"" after a complete line, else a partial one
                 for raw in lines:
                     d = parse(raw.decode("utf-8", "replace"))
                     if d is None:
                         continue
-                    last_line = time.time()
-                    show(d)
-                    turns.add(d)
-                    beats = True
-                continue
-            if beats and time.time() - last_line >= HEARTBEAT:
-                quiet = time.time() - last_line
-                # The turn the run is IN: one more than the model has finished.
-                line = heartbeat(quiet, turns.n + 1)
-                out(line)
-                last_line = time.time()
-                if line.startswith("  ■"):
-                    beats = False  # nothing more is coming; say so once
+                    status.last_line, said = time.time(), None
+                    status.turns.add(d)
+                    try:
+                        view.read(d)
+                    except Exception:
+                        pass  # one odd entry never ends the view
+            status.look()
+            if status.over() and time.time() - status.last_line > 2 * POLL:
+                for key in list(view.pending):
+                    view.settle(key, "No result", {}, False)
+            size = view.measure()
+            again = size[0] != view.size[0] or size[1] <= view.region
+            view.size = size
+            if TTY:
+                view.show(status, everything=first or again)
+            elif first or view.fresh or view.pending:
+                view.show(status, everything=first)
+            first = False
+            # Once per silence, and once more when the run ends in it.
+            if not TTY and time.time() - status.last_line >= HEARTBEAT and said != (status.over() or "working"):
+                said = status.over() or "working"
+                sys.stdout.write("\n" + "".join(paint(row) + "\n" for row in status(view, view.size[0])))
+                sys.stdout.flush()
             time.sleep(POLL)
+
+
+def stop(*_):
+    raise KeyboardInterrupt
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGHUP, stop)
+    keys = None
+    if TTY:
+        try:
+            import termios
+            keys = termios.tcgetattr(0)
+            quiet = termios.tcgetattr(0)
+            quiet[3] &= ~termios.ECHO  # what is typed here would land between the rows
+            termios.tcsetattr(0, termios.TCSANOW, quiet)
+        except Exception:
+            keys = None
+        sys.stdout.write("\x1b[?25l")
+    try:
+        follow(View(), Status())
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if TTY:
+            sys.stdout.write("\x1b[?25h")
+        if keys:
+            # TCSAFLUSH: and it is not for the shell this returns to either.
+            termios.tcsetattr(0, termios.TCSAFLUSH, keys)
 
 
 try:
     main()
-except KeyboardInterrupt:
-    sys.stdout.write("\n")
-except BrokenPipeError:
+except (BrokenPipeError, OSError):
     pass
 PY
 )
