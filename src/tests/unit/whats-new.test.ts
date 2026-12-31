@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import nextConfig from "../../../next.config";
 import { PORTAL_PLANS_URL } from "@/lib/clawai-usage";
 import {
   displayVersion,
@@ -150,5 +151,13 @@ describe("isWhatsNewState: the route's answer off the wire", () => {
     ["no freeMonthCode field", { ...VALID, freeMonthCode: undefined }],
   ])("refuses %s", (_label, value) => {
     expect(isWhatsNewState(value)).toBe(false);
+  });
+});
+
+describe("the clips and pictures a box serves", () => {
+  it("are kept by the browser for an hour, so a clip plays again while an update has the server down", async () => {
+    const group = (await nextConfig.headers!()).find(({ source }) => source === "/whats-new/:path*");
+    expect(group?.headers).toEqual([{ key: "Cache-Control", value: "private, max-age=3600" }]);
+    for (const { image, video } of WHATS_NEW_HIGHLIGHTS) expect([image, video ?? image].every((src) => src.startsWith("/whats-new/")), image).toBe(true);
   });
 });
