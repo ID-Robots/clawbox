@@ -1021,8 +1021,11 @@ export default function UpdateWhatsNewShowcase({
   const show = (next: number, focusChip: boolean) => {
     const target = (next + count) % count;
     setIndex(target);
-    if (target !== current) setShownClip(null);
-    setEndedWith(null);
+    // The chip of the feature on show turns nothing: a clip that has ended has still ended.
+    if (target !== current) {
+      setShownClip(null);
+      setEndedWith(null);
+    }
     if (focusChip) tabs.current[target]?.focus();
   };
 

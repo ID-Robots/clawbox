@@ -125,6 +125,31 @@ describe("a highlight's clip on the What's new card", () => {
     expect(slideVideo()!.muted).toBe(true);
   });
 
+  it("goes on silently once it has spoken to its end; one press plays it with its voice again, and the next highlight speaks", () => {
+    mountCard();
+    fireEvent.click(speaker());
+    fireEvent.ended(slideVideo()!);
+    expect([slideVideo()!.muted, slideVideo()!.loop]).toEqual([true, true]);
+    expect(speaker()).toHaveAttribute("aria-pressed", "false");
+    slideVideo()!.currentTime = 3;
+    fireEvent.click(speaker());
+    expect([slideVideo()!.muted, slideVideo()!.currentTime]).toEqual([false, 0]);
+
+    fireEvent.ended(slideVideo()!);
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(slideVideo()).toHaveAttribute("src", TWO.video);
+    expect(slideVideo()!.muted).toBe(false);
+  });
+
+  it("stops loading the next highlight's clip when its slide is left", () => {
+    const load = vi.mocked(HTMLMediaElement.prototype.load);
+    mountCard();
+    load.mockClear();
+    fireEvent.click(screen.getAllByTestId("whats-new-dot")[2]);
+    // The clip that was on show, and the one loaded ahead.
+    expect(load.mock.contexts.filter((video) => !(video as HTMLVideoElement).hasAttribute("src"))).toHaveLength(2);
+  });
+
   it("falls silent when the page is hidden, and stays silent once it is back", () => {
     mountCard();
     fireEvent.click(speaker());
@@ -200,6 +225,22 @@ describe("a highlight's clip on the What's new card", () => {
     expect(large.muted).toBe(true);
   });
 
+  it("full screen too gives way to its picture when it stands still, but not while it is paused", () => {
+    const paused = vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockReturnValue(true);
+    mountCard();
+    fireEvent.click(screen.getByTestId("whats-new-expand"));
+    advance(CLIP_TIMEOUT_MS * 3);
+    const large = screen.getByTestId("whats-new-lightbox-video");
+    paused.mockReturnValue(false);
+    fireEvent.play(large);
+    advance(CLIP_TIMEOUT_MS - 1);
+    fireEvent.timeUpdate(large);
+    advance(CLIP_TIMEOUT_MS - 1);
+    expect(large).toBeInTheDocument();
+    advance(1);
+    expect(screen.getByTestId("whats-new-lightbox-image")).toHaveAttribute("src", ONE.fullImage);
+  });
+
   it("with reduced motion shows the picture until the speaker button is pressed, and again on the next highlight", () => {
     reduceMotion();
     mountCard();
@@ -244,6 +285,21 @@ describe("a highlight's clip on the update screen", () => {
     expect(show).toHaveAttribute("data-index", "1");
     expect(first).toHaveAttribute("src", ONE.video);
     expect(first.isConnected).toBe(true);
+  });
+
+  it("turns after a clip that ended while the focus held it, also when its own chip is pressed again", () => {
+    const show = mountShow();
+    const first = loads(stageVideo());
+    const chip = within(show).getAllByRole("tab")[0];
+    act(() => chip.focus());
+    fireEvent.click(speaker());
+    fireEvent.ended(first);
+    fireEvent.click(chip);
+    act(() => chip.focus());
+    expect(show).toHaveAttribute("data-index", "0");
+    act(() => chip.blur());
+    advance(0);
+    expect(show).toHaveAttribute("data-index", "1");
   });
 
   it("starts a clip the system paused again, and gives way to the screenshot when it may not", async () => {

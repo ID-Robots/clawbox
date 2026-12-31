@@ -6,7 +6,7 @@ import { useT } from "@/lib/i18n";
 import { keysAreOurs, trapTab } from "@/lib/modal-keys";
 import { WHATS_NEW_HIGHLIGHTS as HIGHLIGHTS } from "@/lib/whats-new";
 import { useClipSound } from "@/lib/use-clip-sound";
-import { ClipCaptions } from "@/components/WhatsNewClip";
+import { CLIP_TIMEOUT_MS, ClipCaptions } from "@/components/WhatsNewClip";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
 
 interface WhatsNewLightboxProps {
@@ -67,6 +67,26 @@ export default function WhatsNewLightbox({ index, clip, onClipFailed, reduced, o
     if (!reduced) void video?.play()?.catch(() => {});
     return () => video?.pause();
   }, [clip, reduced]);
+
+  // One that stands still for as long without having been paused gives way to its picture, as on the card.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !clip) return;
+    let timer = 0;
+    const wait = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (video.paused || video.ended || document.hidden) wait();
+        else onClipFailed(clip);
+      }, CLIP_TIMEOUT_MS);
+    };
+    wait();
+    for (const moved of ["timeupdate", "play"]) video.addEventListener(moved, wait);
+    return () => {
+      window.clearTimeout(timer);
+      for (const moved of ["timeupdate", "play"]) video.removeEventListener(moved, wait);
+    };
+  }, [clip, onClipFailed]);
 
   useEffect(() => {
     closeButtonRef.current?.focus({ preventScroll: true });

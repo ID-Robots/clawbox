@@ -70,6 +70,10 @@ export default function WhatsNewCard({ state, onDismiss, onEngage }: WhatsNewCar
   const item = HIGHLIGHTS[index];
   const reduced = useMediaQuery(REDUCED_MOTION);
   const sound = useClipSound(index, reduced);
+  /** The slide whose clip has spoken to its end: it goes on silently, and a press on the speaker plays it with its voice again. */
+  const [said, setSaid] = useState<number | null>(null);
+  if (said !== null && said !== index) setSaid(null);
+  const speaking = sound.sound && said !== index;
   /** Clips that could not be played: their slides are their screenshots. */
   const [failed, setFailed] = useState<readonly string[]>([]);
   const clip = item.video && !failed.includes(item.video) ? item.video : null;
@@ -153,7 +157,10 @@ export default function WhatsNewCard({ state, onDismiss, onEngage }: WhatsNewCar
     video.preload = "auto";
     video.muted = true;
     video.src = following.video;
-    return () => video.removeAttribute("src");
+    return () => {
+      video.removeAttribute("src");
+      video.load();
+    };
   }, [index, reduced]);
 
   const openFullscreen = () => {
@@ -282,10 +289,10 @@ export default function WhatsNewCard({ state, onDismiss, onEngage }: WhatsNewCar
                     captions={item.captions}
                     active={!fullscreen}
                     playing={!fullscreen}
-                    sound={sound.sound}
-                    loop={!sound.sound}
+                    sound={speaking}
+                    loop={!speaking}
                     onFailed={() => clipFailed(clip)}
-                    onEnded={() => { if (reduced) sound.set(false); }}
+                    onEnded={() => { if (reduced) sound.set(false); else setSaid(index); }}
                     onSoundRefused={() => sound.set(false)}
                     className="pointer-events-none absolute inset-0 h-full w-full bg-black object-contain opacity-0 data-ready:opacity-100"
                     data-testid="whats-new-video"
@@ -302,7 +309,7 @@ export default function WhatsNewCard({ state, onDismiss, onEngage }: WhatsNewCar
                 >
                   <span className="material-symbols-rounded" style={{ fontSize: 18 }} aria-hidden="true">open_in_full</span>
                 </button>
-                {clip && <ClipSoundButton clip={sound} label={t("whatsNew.clipSound")} takenLabel={t("whatsNew.clipSoundTaken")} />}
+                {clip && <ClipSoundButton clip={{ ...sound, sound: speaking, set: (on) => { setSaid(null); sound.set(on); } }} label={t("whatsNew.clipSound")} takenLabel={t("whatsNew.clipSoundTaken")} />}
               </div>
               <h3 className="mt-3.5 mb-0 text-center text-[15px] font-semibold leading-snug text-white">
                 {t(item.title)}
