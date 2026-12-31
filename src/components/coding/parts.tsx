@@ -81,6 +81,11 @@ export function prWord(t: Translate, run: Pick<Run, "pr" | "review">): { says: s
   return { says: t("codingAgent.prOpening") };
 }
 
+/** Over, and its work is not in the project: on a pull request or a branch nobody merged, as far as the box knows. A finished one with no result on record says the same as on its page: not in it. */
+const runUnmerged = (run: Run) => run.pr?.phase !== "merged" && ((run.pr?.number && run.pr.phase !== "failed") || (run.worktree && !run.worktree.branchRemoved && (run.worktree.result ? run.worktree.result.kind === "unmerged" : run.status === "completed")));
+/** The same of a team: with no pull request, its finished work is on the team's own branch, where it has one. One that was stopped or failed left there what its finished tasks made. */
+const teamUnmerged = (team: TeamView) => (team.pr ? team.pr.phase !== "merged" : Boolean(team.branch) && (team.status === "done" || team.tasks.some((x) => x.status === "complete")));
+
 /** The checks it must pass, and how many of them it has: "Checks 2/5". Nothing where it has none. */
 export function checksWord(t: Translate, run: Pick<Run, "acceptance">): string | null {
   const { checks = [], results = [] } = run.acceptance ?? {};
@@ -184,7 +189,7 @@ export function TeamDo({ team, stop, busy }: { team: TeamView; stop: (id: string
   return <Button small icon={active ? "stop_circle" : undefined} busy={busy} onClick={() => stop(team.id)} testId={`coding-team-row-stop-${team.id}`} aria-label={t(active ? "codingAgent.app.stopNamed" : "codingAgent.app.cancelNamed", { task: workName(t, team, 60) })}>{t(active ? "codingAgent.stop" : "codingAgent.cancelQueued")}</Button>;
 }
 
-/** A line that waits for the owner, with what is asked, or that is being checked: the first tab's Review. */
+/** A line of the first tab that waits for the owner, with what is asked, or that is being checked. */
 export interface Look { waits: boolean; ask?: string | null }
 const LookStatus = ({ look, own }: { look?: Look; /** Its own word: how it ended, or that it goes on. */ own: ReactNode }) => {
   const { t } = useT();
@@ -208,7 +213,7 @@ export function RunLine({ app, run, project, brief, look }: { app: App; run: Run
     <Job
       mark={<AgentsMark source={source} />} title={runTitle(t, run, all)} sub={look?.ask ?? (isBoxOwn(run) ? undefined : run.subtitle)}
       testId={`coding-agent-run-row-${run.id}`} openId={`coding-agent-details-${run.id}`} data={{ "data-item": run.id, "data-run-id": run.id, "data-status": run.status, "data-waits": waits(look) }}
-      tag={pr && !(look?.waits && pr.tone === "warn") && <Tag tone={pr.tone}>{pr.says}</Tag>}
+      tag={brief && !look && runUnmerged(run) ? <Tag>{t("codingAgent.app.notMerged")}</Tag> : pr && !(look?.waits && pr.tone === "warn") && <Tag tone={pr.tone}>{pr.says}</Tag>}
       status={<LookStatus look={look} own={<RunStatus run={run} testId={`coding-agent-status-${run.id}`} />} />}
       says={
         <span data-testid={`coding-agent-run-meta-${run.id}`}>
@@ -238,7 +243,7 @@ export function TeamLine({ app, team, project, brief, look }: { app: App; team: 
   return (
     <Job
       mark={<AgentsMark source={{ kind: "team", team }} runOf={runOf} />} title={workName(t, team)} sub={look?.ask ?? team.subtitle} testId={`coding-team-row-${team.id}`} openId={`coding-team-row-open-${team.id}`} data={{ "data-item": team.id, "data-team-id": team.id, "data-status": team.status, "data-waits": waits(look) }}
-      tag={team.pr && <Tag>{t("codingAgent.viewPr", { n: team.pr.number })}</Tag>}
+      tag={brief && !look && teamUnmerged(team) ? <Tag>{t("codingAgent.app.notMerged")}</Tag> : team.pr && <Tag>{t("codingAgent.viewPr", { n: team.pr.number })}</Tag>}
       status={<LookStatus look={look} own={<TeamStatus team={team} testId={`coding-team-row-status-${team.id}`} />} />}
       says={
         <>

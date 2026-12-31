@@ -37,6 +37,8 @@ function call(id: CallEngineId, overrides: Partial<UseCallOptions> = {}) {
   const turns: CallTurn[] = [];
   const answers: ((answer: CallTurnAnswer | Promise<never>) => void)[] = [];
   const ended: EndedCall[] = [];
+  const silences: [string, number][] = [];
+  let finishPlaying = () => {};
   let onLevel: ((rms: number, at: number) => void) | null = null;
   let recorded = 0;
   let clock = 0;
@@ -75,13 +77,16 @@ function call(id: CallEngineId, overrides: Partial<UseCallOptions> = {}) {
     record: () => { recorded++; return { finish: async () => new Blob(["utterance"]), discard: () => {} }; },
     play: async (_output, clip, _signal, _onLevel, onBegin) => { await starting; onBegin?.(); spoken.push(clips.get(clip)!); await playing; },
   };
+  let boxSays: ReturnType<NonNullable<CallHost["engineNow"]>> = Promise.resolve(null);
   const host: CallHost = {
     sessionKey: () => KEY,
+    engineNow: () => boxSays,
     socket: () => (id === "openclaw-live" ? socket as unknown as WebSocket : null),
     request: gateway.request,
     sendTurn: (turn) => { turns.push(turn); return new Promise((resolve) => { answers.push(resolve); }); },
     holdLine: (_call, _onEndAsked, onPauseAsked) => { pauseAsked = onPauseAsked; return () => {}; },
     onEnded: (one) => ended.push(one),
+    onSilence: (key, minutes) => silences.push([key, minutes]),
   };
   const options: UseCallOptions = {
     allowed: true, engine: id, voice: "cove", host, pausedWord: "Paused",
@@ -98,10 +103,55 @@ function call(id: CallEngineId, overrides: Partial<UseCallOptions> = {}) {
     await act(async () => { for (let t = 0; t < ms; t += 20) onLevel?.(rms, clock += 20); });
     await pass(0);
   };
-  const run = (data: object, stream = "lifecycle", nr = runs) => act(() => socket.frame("agent", { sessionKey: KEY, runId: `talk-realtime-consult-${nr}`, stream, data }));
+  const run = (data: object, stream = "lifecycle", nr: number | string = runs) => act(() => socket.frame("agent", { sessionKey: KEY, runId: typeof nr === "string" ? nr : `talk-realtime-consult-${nr}`, stream, data }));
+  /** The microphone is this loud from now on, for a live engine; the simple one measures it itself. */
+  const microphone = (rms: number) => { if (peers.length) peers.at(-1)!.microphone = rms; };
 
   return {
-    host, turns, ended, gateway, peers, now, spoken,
+    host, turns, ended, silences, gateway, peers, now, spoken,
+    change: (silenceMinutes: number) => hook.rerender({ ...options, silenceMinutes }),
+    /** What the box answers a call that is being placed. */
+    boxSays: (answer: typeof boxSays) => { boxSays = answer; },
+    /** The assistant's own voice, from now until it is silent again. */
+    speaks: async (on: boolean) => {
+      if (id !== "simple") peers.at(-1)!.level = on ? 0.2 : 0;
+      else if (on) playing = new Promise((resolve) => { finishPlaying = resolve; });
+      else finishPlaying();
+      await pass(0);
+    },
+    /** A loud room for this long, and what the transcription makes of it. */
+    noise: async (written: string, ms = 2_000) => {
+      microphone(0.0005); await pass(1_200);
+      microphone(0.1);
+      if (id === "simple") { heard.push(written); await level(0.0005, 1_200); await level(0.1, ms); }
+      await pass(ms);
+      microphone(0.0005);
+      if (id === "simple") await level(0.0005, 800);
+      if (id === "openclaw-live") act(() => peers.at(-1)!.event({ type: "turn.done", turn: { role: "user", transcript: written } }));
+      if (id === "clawbox-ai-live") act(() => peers.at(-1)!.event({ type: "session.input_transcript.delta", delta: written, start_ms: clock += 5_000, end_ms: clock }));
+      await pass(0);
+    },
+    /** Somebody begins to speak, and the words are not there yet. */
+    begins: async () => {
+      microphone(0.0005); await pass(1_200);
+      microphone(0.1);
+      if (id === "simple") { await level(0.0005, 1_200); await level(0.1, 1_000); }
+      await pass(1_000);
+    },
+    finishes: async (text: string) => {
+      microphone(0.0005);
+      if (id === "simple") { heard.push(text); await level(0.0005, 800); await pass(0); }
+      else if (id === "openclaw-live") act(() => peers.at(-1)!.event({ type: "turn.done", turn: { role: "user", transcript: text } }));
+      else act(() => peers.at(-1)!.event({ type: "session.input_transcript.delta", delta: text, start_ms: clock += 5_000, end_ms: clock }));
+      await pass(0);
+    },
+    /** Something else runs in the same conversation: a schedule, say. */
+    elsewhere: () => run({ phase: "start" }, "lifecycle", "schedule-1"),
+    /** A run of the call's that is over, and nobody says with what. */
+    endsWordless: () => run({ phase: "end" }),
+    /** The first words of its answer are there, and it works on. */
+    answersPartly: () => act(() => socket.frame("chat", { sessionKey: KEY, runId: `talk-realtime-consult-${runs}`, state: "delta", message: { role: "assistant", content: [{ type: "text", text: "They" }] } })),
+    delegates: () => act(() => peers.at(-1)!.event({ type: "delegation.created" })),
     /** The box's own voice is slow: to make a clip, to begin with it, or to come to its end. */
     slowVoice: (what: "making" | "starting" | "saying" | null) => {
       voice = what === "making" ? new Promise(() => {}) : Promise.resolve();
@@ -843,6 +893,236 @@ describe.each(ENGINES)("a pause of a %s call", (id) => {
     // The first pause's own limit does not count against the second.
     rig.pause();
     await pass(CALL_PAUSE_MAX_MS - 1_000);
+    expect(rig.phase()).toBe("paused");
+  });
+});
+
+/** A forgotten call (TASK-4114): it pauses by itself once its owner has said nothing for as long as they set. */
+describe.each(ENGINES)("a silent %s call", (id) => {
+  const MINUTE = 60_000;
+  const placed = async (silenceMinutes = 5) => { const rig = call(id, { silenceMinutes }); await rig.press(); expect(rig.phase()).toBe("listening"); return rig; };
+  type Rig = Awaited<ReturnType<typeof placed>>;
+  const isOver = (rig: Rig, minutes = 5) => {
+    expect(rig.phase()).toBe("paused");
+    expect(rig.now().pausesSoon).toBe(false);
+    expect(open()).toHaveLength(0);
+    expect(rig.traffic().lines).toBe(0);
+    expect(rig.silences).toEqual([[KEY, minutes]]);
+    expect(rig.ended).toEqual([]);
+  };
+
+  it.each([5, 10])("shows a sign and then pauses after %i minutes, says nothing, and goes on with one press", async (minutes) => {
+    const rig = await placed(minutes);
+    await pass(minutes * MINUTE - 32_000);
+    expect(rig.now().pausesSoon).toBe(false);
+    await pass(3_000);
+    expect(rig.now().pausesSoon).toBe(true);
+    await pass(27_000);
+    expect(rig.phase()).toBe("listening");
+    await pass(3_000);
+    isOver(rig, minutes);
+    expect(rig.told()).toEqual([]);
+    expect(rig.turns).toEqual([]);
+    await rig.goOn();
+    expect(rig.phase()).toBe("listening");
+    expect(sending()).toHaveLength(1);
+    await pass(minutes * MINUTE + 1_000);
+    expect(rig.phase()).toBe("paused");
+    expect(rig.silences).toHaveLength(2);
+  });
+
+  it("is over after 30 minutes as any pause is", async () => {
+    const rig = await placed();
+    await pass(5 * MINUTE + 1_000);
+    isOver(rig);
+    await pass(CALL_PAUSE_MAX_MS);
+    expect(rig.now().state).toMatchObject({ phase: "ended", endReason: "pause_limit" });
+    expect(rig.ended).toEqual([expect.objectContaining({ pausedOut: true })]);
+  });
+
+  it("never pauses with the setting off, and a choice made meanwhile counts from then on", async () => {
+    const rig = await placed(0);
+    await pass(20 * MINUTE);
+    expect(rig.phase()).toBe("listening");
+    expect(rig.now().pausesSoon).toBe(false);
+    rig.change(5);
+    await pass(4 * MINUTE);
+    expect(rig.now().pausesSoon).toBe(false);
+    await pass(MINUTE + 2_000);
+    isOver(rig);
+  });
+
+  it("counts neither the work the owner waits for nor the answer: the count begins after it", async () => {
+    const rig = await placed();
+    await rig.speaks(true);
+    await rig.say("When do they open?");
+    await rig.speaks(false);
+    if (id === "simple") await rig.speaks(true);
+    await rig.handOver();
+    // As long as each engine waits for an answer.
+    await pass(id === "simple" ? 115_000 : 4.8 * MINUTE);
+    expect(rig.phase()).toBe("working");
+    await rig.answer("They open at ten.");
+    if (id !== "simple") await rig.speaks(true);
+    await pass(6 * MINUTE);
+    expect(rig.phase()).toBe("speaking");
+    expect(rig.now().pausesSoon).toBe(false);
+    await rig.speaks(false);
+    await pass(5 * MINUTE - 5_000);
+    expect(rig.phase()).toBe("listening");
+    await pass(8_000);
+    isOver(rig);
+  });
+
+  it("waits for work from before a pause too, once the call goes on", async () => {
+    const rig = await placed();
+    await rig.say("When do they open?");
+    await rig.handOver();
+    rig.pause();
+    await pass(1_000);
+    await rig.goOn();
+    await pass(7 * MINUTE);
+    expect(rig.phase()).toBe("listening");
+    await rig.answer("They open at ten.");
+    await pass(4 * MINUTE);
+    expect(rig.phase()).not.toBe("paused");
+    await pass(MINUTE + 5_000);
+    isOver(rig);
+  });
+
+  it.runIf(id === "openclaw-live")("waits for the whole answer, not for its first words", async () => {
+    const rig = await placed();
+    await rig.say("When do they open?");
+    await rig.handOver();
+    rig.pause();
+    await pass(1_000);
+    await rig.goOn();
+    await pass(5_000);
+    rig.answersPartly();
+    await pass(7 * MINUTE);
+    expect(rig.phase()).toBe("listening");
+    await rig.answer("They open at ten.");
+    await pass(5 * MINUTE + 5_000);
+    isOver(rig);
+  });
+
+  it.runIf(id === "openclaw-live")("does not wait for work nobody asked for in the call", async () => {
+    const rig = await placed();
+    rig.elsewhere();
+    await pass(1_000);
+    expect(rig.phase()).toBe("working");
+    await pass(5 * MINUTE);
+    isOver(rig);
+  });
+
+  it.runIf(id === "openclaw-live")("waits for what the voice has handed over, whatever else runs, and not for a run that ended without a word", async () => {
+    const rig = await placed();
+    await rig.say("When do they open?");
+    rig.delegates();
+    rig.elsewhere();
+    await pass(6 * MINUTE);
+    expect(rig.phase()).toBe("working");
+    await rig.handOver();
+    rig.endsWordless();
+    await pass(5 * MINUTE + 2_000);
+    isOver(rig);
+  });
+
+  it.each<[string, (rig: Rig) => unknown]>([
+    ["a word", (rig) => rig.say("Yes.")],
+    ["a click anywhere", () => act(() => { document.body.dispatchEvent(new MouseEvent("click", { bubbles: true })); })],
+    ["a key", () => act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true })); })],
+  ])("is counted anew from %s after the sign", async (_what, breaks) => {
+    const rig = await placed();
+    await pass(4.8 * MINUTE);
+    expect(rig.now().pausesSoon).toBe(true);
+    await breaks(rig);
+    if (rig.turns.length) await rig.answer("Good.");
+    expect(rig.now().pausesSoon).toBe(false);
+    await pass(4.4 * MINUTE);
+    expect(rig.phase()).toBe("listening");
+    expect(rig.now().pausesSoon).toBe(false);
+    await pass(0.7 * MINUTE);
+    isOver(rig);
+  });
+
+  // The sign takes a line of the card along, and the buttons under it move: with the finger still down, the click would be lost.
+  it("keeps the sign until a press is let go", async () => {
+    const rig = await placed();
+    await pass(4.8 * MINUTE);
+    act(() => { document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })); });
+    expect(rig.now().pausesSoon).toBe(true);
+    act(() => { document.body.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+    expect(rig.now().pausesSoon).toBe(false);
+  });
+
+  it("keeps a setting that was changed while the box still answered with the one before", async () => {
+    const rig = call(id, { silenceMinutes: 5 });
+    let answer!: (now: { voice: "cove"; silenceMinutes: number }) => void;
+    rig.boxSays(new Promise((resolve) => { answer = resolve; }));
+    await rig.press();
+    rig.change(0);
+    answer({ voice: "cove", silenceMinutes: 5 });
+    await pass(1_000);
+    expect(rig.phase()).toBe("listening");
+    await pass(6 * MINUTE);
+    expect(rig.phase()).toBe("listening");
+  });
+
+  it("is still a silence when the owner only presses things before the sign", async () => {
+    const rig = await placed();
+    await pass(4 * MINUTE);
+    act(() => { document.body.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+    await pass(MINUTE + 1_000);
+    isOver(rig);
+  });
+
+  it.each(["", " . ", "[Music]", "(wind blowing)", "（音楽）", "*coughs*"])("is not broken by noise, whatever it is written down as: %j", async (written) => {
+    const rig = await placed();
+    await pass(2 * MINUTE);
+    await rig.noise(written);
+    expect(rig.turns).toEqual([]);
+    await pass(2.7 * MINUTE);
+    expect(rig.now().pausesSoon).toBe(true);
+    await rig.noise(written);
+    expect(rig.now().pausesSoon).toBe(true);
+    await pass(20_000);
+    isOver(rig);
+  });
+
+  it.runIf(id === "clawbox-ai-live")("is not broken by a noise whose name comes in pieces, but by a word behind it", async () => {
+    const rig = await placed();
+    await pass(4.7 * MINUTE);
+    expect(rig.now().pausesSoon).toBe(true);
+    await rig.hesitate("[Mus", 300, "ic]", false);
+    expect(rig.now().pausesSoon).toBe(true);
+    await rig.hesitate("(wind ", 300, "blowing) Hello", false);
+    expect(rig.now().pausesSoon).toBe(false);
+  });
+
+  it.runIf(id === "clawbox-ai-live")("is not broken by a noise the voice hands over", async () => {
+    const rig = await placed();
+    await pass(3 * MINUTE);
+    await rig.handOver();
+    await pass(2 * MINUTE + 1_000);
+    isOver(rig);
+  });
+
+  it("waits for the words of somebody who speaks as the time is up, but not for ever", async () => {
+    const rig = await placed();
+    await pass(5 * MINUTE - 3_000);
+    await rig.begins();
+    await pass(3_000);
+    expect(rig.phase()).toBe("listening");
+    await rig.finishes("I am still here.");
+    expect(rig.phase()).not.toBe("paused");
+    expect(rig.now().pausesSoon).toBe(false);
+    if (rig.turns.length) await rig.answer("Good.");
+    await pass(4 * MINUTE);
+    expect(rig.phase()).toBe("listening");
+    await pass(MINUTE - 5_000);
+    await rig.begins();
+    await pass(70_000);
     expect(rig.phase()).toBe("paused");
   });
 });

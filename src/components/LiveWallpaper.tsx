@@ -1,31 +1,23 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type Ref } from "react";
 import { screenAt, type DeskScreen } from "@/lib/desktop-screens";
-import { isProxiedAppUrl } from "@/lib/webapp-sandbox";
+import { LIVE_WALLPAPER_SANDBOX } from "@/lib/live-wallpapers";
 
 /**
- * The live wallpaper (TASK-3678): one installed webapp drawn in a frame in the
- * desktop's wallpaper layer, behind the icons and the windows.
+ * The live wallpaper (TASK-3678, TASK-4163): one small page (src/lib/live-wallpapers.ts)
+ * drawn in a frame in the desktop's wallpaper layer, behind the icons and the
+ * windows.
  *
- * The owner picks it in Settings → Appearance; the desktop stores the app's id
- * as `wp_live` with the other appearance preferences, and a box that holds
+ * The owner picks it in Settings → Look and language; the desktop stores it as
+ * `wp_live` with the other appearance preferences, and a box that holds
  * none (or `""`) has no live wallpaper at all. A Jetson's graphics chip is
  * shared with everything else the box does, so the frame exists only while
- * someone can see it: it is REMOVED — not hidden, which would keep the app's
+ * someone can see it: it is REMOVED — not hidden, which would keep the page's
  * animation loop and its GPU contexts alive — while the page is hidden and
  * while a maximized or full-screen window covers the desktop, and drawn again
  * when it is uncovered.
  */
-
-/** Asks the app for its HUD-free mode (the Store's Solar System tours slowly). */
-export function liveWallpaperSrc(url: string): string {
-  const at = url.indexOf("#");
-  const base = at < 0 ? url : url.slice(0, at);
-  const hash = at < 0 ? "" : url.slice(at);
-  const sep = !base.includes("?") ? "?" : base.endsWith("?") || base.endsWith("&") ? "" : "&";
-  return `${base}${sep}screensaver=1${hash}`;
-}
 
 /**
  * Do maximized windows cover the desktop? On one screen, any maximized window
@@ -49,12 +41,22 @@ export function coveredByMaximized(
   return screens.every((s) => covered.has(s.id));
 }
 
-// Scripts only. A wallpaper is never interacted with, so it needs no forms,
-// popups or modals — an `alert()` from it would stop the whole desktop. A
-// project served under /apps/<id>/ gets no attribute, exactly as in
-// WebappFrame: a sandboxed frame's navigation carries no cookie, and the proxy
-// serves that document under a CSP sandbox of its own instead.
-const LIVE_WALLPAPER_SANDBOX = "allow-scripts";
+/** The frame of one, on the desktop and in the preview of a new one: it takes no click and no focus. */
+export function LiveWallpaperFrame({ url, title, opacity = 100, ref }: { url: string; title: string; opacity?: number; ref?: Ref<HTMLIFrameElement> }) {
+  return (
+    <iframe
+      ref={ref}
+      src={url}
+      title={title}
+      tabIndex={-1}
+      inert
+      aria-hidden="true"
+      sandbox={LIVE_WALLPAPER_SANDBOX}
+      className="absolute inset-0 w-full h-full"
+      style={{ border: "none", pointerEvents: "none", opacity: opacity / 100 }}
+    />
+  );
+}
 
 function usePageVisible(): boolean {
   const [visible, setVisible] = useState(() => typeof document === "undefined" || document.visibilityState !== "hidden");
@@ -68,7 +70,7 @@ function usePageVisible(): boolean {
 }
 
 export default function LiveWallpaper({ url, covered, opacity, bgColor, title }: {
-  /** The chosen app's `webappUrl`, or null when no live wallpaper is chosen. */
+  /** The chosen one's page (`liveWallpaperUrl`), or null when none is chosen. */
   url: string | null;
   /** A maximized or full-screen window is over the desktop. */
   covered: boolean;
@@ -82,16 +84,7 @@ export default function LiveWallpaper({ url, covered, opacity, bgColor, title }:
   if (!url || covered || !visible) return null;
   return (
     <div data-testid="live-wallpaper" className="absolute inset-0 z-0 pointer-events-none" style={{ backgroundColor: bgColor }}>
-      <iframe
-        src={liveWallpaperSrc(url)}
-        title={title}
-        tabIndex={-1}
-        inert
-        aria-hidden="true"
-        sandbox={isProxiedAppUrl(url) ? undefined : LIVE_WALLPAPER_SANDBOX}
-        className="absolute inset-0 w-full h-full"
-        style={{ border: "none", pointerEvents: "none", opacity: opacity / 100 }}
-      />
+      <LiveWallpaperFrame url={url} title={title} opacity={opacity} />
     </div>
   );
 }

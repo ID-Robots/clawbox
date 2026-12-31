@@ -82,6 +82,7 @@ import { desktopNoticePolicy, isOrgMember, orgHiddenAppIds } from "@/lib/org-mod
 import { customWallpaperId, customWallpaperIndex, wallpaperIdAfterDelete } from "@/lib/custom-wallpapers";
 import { isShowableCustomWallpaper, readWallpaperFile, useUndecodableImage } from "@/lib/wallpaper-image";
 import LiveWallpaper, { coveredByMaximized } from "@/components/LiveWallpaper";
+import { liveWallpaperUrl } from "@/lib/live-wallpapers";
 import {
   brandingHarness,
   brandWallpaperId,
@@ -1308,9 +1309,9 @@ function ChromeDesktopInner() {
   // the appearance write below leaves the key out, so the default never
   // becomes the owner's saved value.
   const [wpOpacity, setWpOpacity] = useState<number | null>(null);
-  // The live wallpaper's app id (`wp_live`, src/components/LiveWallpaper.tsx);
-  // "" is off. Null while the box holds none — off, and never written, so an
-  // existing box stays off until the owner picks one.
+  // The live wallpaper (`wp_live`, src/lib/live-wallpapers.ts); "" is off.
+  // Null while the box holds none, or the app it could be before 4.6 — off, and
+  // never written, so such a box stays off until the owner picks one.
   const [liveWallpaper, setLiveWallpaper] = useState<string | null>(null);
   // ─── Unified SQLite load on mount ───
   const prefsLoaded = useRef(false);
@@ -1366,7 +1367,7 @@ function ChromeDesktopInner() {
           const opacity = parseInt(String(data.wp_opacity), 10);
           if (Number.isFinite(opacity)) setWpOpacity(opacity);
         }
-        if (typeof data.wp_live === "string") setLiveWallpaper(data.wp_live);
+        if (typeof data.wp_live === "string" && liveWallpaperUrl(data.wp_live)) setLiveWallpaper(data.wp_live);
         // Installed apps
         if (Array.isArray(data.installed_apps)) setInstalledApps(data.installed_apps as string[]);
         if (data.installed_meta && typeof data.installed_meta === "object") setInstalledMeta(data.installed_meta as Record<string, InstalledMeta>);
@@ -4305,16 +4306,6 @@ function ChromeDesktopInner() {
 
   const pinnedApps = allApps.filter((a) => isAppPinned(a.id));
 
-  // What a live wallpaper can be: an installed app with a `webappUrl`, as the
-  // launcher lists them (`allApps` holds them by its visibility rules). A
-  // saved id whose app is gone draws nothing and reads as Off.
-  const liveWallpaperApps = useMemo(
-    () => allApps.flatMap((a) => (a.type === "webapp" && a.url && a.id.startsWith("installed-")
-      ? [{ id: a.id.slice("installed-".length), name: a.name, url: a.url }]
-      : [])),
-    [allApps],
-  );
-  const liveWallpaperApp = (liveWallpaper && liveWallpaperApps.find((a) => a.id === liveWallpaper)) || null;
   // The desktop's appearance as Settings shows and changes it, as ONE value per
   // change of it. Handed to Settings windows only (see DesktopWindow): built
   // inline on every desktop render, it was a new object each time, and the
@@ -4334,8 +4325,7 @@ function ChromeDesktopInner() {
     onWpBgColorChange: setWpBgColor,
     onWpOpacityChange: setWpOpacity,
     onMascotToggle: setMascotHidden,
-    liveWallpaperId: liveWallpaperApp?.id ?? "",
-    liveWallpaperApps,
+    liveWallpaperId: liveWallpaper ?? "",
     onLiveWallpaperChange: setLiveWallpaper,
     onWallpaperUpload: () => wallpaperInputRef.current?.click(),
     onCustomWallpaperDelete: (idx: number) => {
@@ -4366,7 +4356,7 @@ function ChromeDesktopInner() {
       if (wallpaperId === null) return;
       setWallpaperId(wallpaperIdAfterDelete(wallpaperId, idx, before, persistableFallbackWallpaperId));
     },
-  }), [renderedWallpaperId, wpFit, wpBgColor, paintedWpOpacity, mascotHidden, wallpapers, customWallpapers, storeCustomWallpapers, wallpaperId, persistableFallbackWallpaperId, liveWallpaperApp, liveWallpaperApps, setLiveWallpaper]);
+  }), [renderedWallpaperId, wpFit, wpBgColor, paintedWpOpacity, mascotHidden, wallpapers, customWallpapers, storeCustomWallpapers, wallpaperId, persistableFallbackWallpaperId, liveWallpaper]);
 
   // The desktop's side of every window, one value for the page's life — every
   // member is a callback with one identity — so a window's memo (DesktopWindow,
@@ -5067,7 +5057,7 @@ function ChromeDesktopInner() {
           while maximized windows (on a phone: any window, or the chat) cover
           the desktop. */}
       <LiveWallpaper
-        url={liveWallpaperApp?.url ?? null}
+        url={liveWallpaperUrl(liveWallpaper)}
         covered={isMobile ? homeCovered : coveredByMaximized(openWindows.filter((w) => allApps.some((a) => a.id === w.appId)), deskScreens)}
         opacity={paintedWpOpacity}
         bgColor={wpBgColor}

@@ -9,16 +9,19 @@ import { Note, Pad, Row, Section, Select, Status } from "@/components/kit";
 import { useCallReadiness } from "@/hooks/useCallReadiness";
 import { CALL_VOICES } from "@/lib/call/engine";
 import { CALL_ENGINE_PREFERENCES, type CallEnginePreference } from "@/lib/call/pick";
+import { CALL_SILENCE_MINUTES, DEFAULT_CALL_SILENCE_MINUTES } from "@/lib/call/silence";
 import { readCaptureAvailability } from "@/lib/chat-voice-input";
 import { useTr } from "@/lib/i18n-floor";
 import { CALL_SETTINGS_CHANGED_EVENT } from "@/lib/ui-events";
+
+type CallChoices = { engine?: string; voice?: string; silenceMinutes?: number };
 
 const noSubscription = () => () => {};
 const readInsecure = () => readCaptureAvailability() === "insecure";
 
 /**
- * Settings → Voice → Calls: which engine a call uses and which voice a live
- * one has, with what would happen right now underneath — or why there is no
+ * Settings → Voice → Calls: which engine a call uses, which voice a live one
+ * has and after how much silence a call pauses by itself, with what would happen right now underneath — or why there is no
  * Call button in the chat. The owner's alone; every user's calls follow it.
  */
 export default function CallSettings() {
@@ -26,9 +29,9 @@ export default function CallSettings() {
   const errorText = useCallErrorText();
   const readiness = useCallReadiness({ enabled: true, sessionKey: "" });
   const insecure = useSyncExternalStore(noSubscription, readInsecure, () => false);
-  const [picked, setPicked] = useState<{ engine?: string; voice?: string }>({});
+  const [picked, setPicked] = useState<CallChoices>({});
   const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState<{ engine?: string; voice?: string } | null>(null);
+  const [failed, setFailed] = useState<CallChoices | null>(null);
   // A pick stands until the box has answered after it was saved; from then on
   // the box's word does, also for a choice made in another tab.
   const [seen, setSeen] = useState(readiness);
@@ -37,7 +40,7 @@ export default function CallSettings() {
     if (!saving) setPicked({});
   }
 
-  const save = async (change: { engine: string } | { voice: string }) => {
+  const save = async (change: CallChoices) => {
     setPicked((prev) => ({ ...prev, ...change }));
     setSaving(true);
     setFailed(null);
@@ -72,7 +75,9 @@ export default function CallSettings() {
   // Named in the hints only where Automatic could use it now, or where the owner chose it.
   const viaClawboxAi = clawboxAi?.available || engine === "clawbox-ai-live";
   const voice = picked.voice ?? readiness?.voice ?? "cove";
-  const unsaved = failed && (failed.engine ? failed.engine !== readiness?.preference : failed.voice !== readiness?.voice);
+  const silenceMinutes = picked.silenceMinutes ?? readiness?.silenceMinutes ?? DEFAULT_CALL_SILENCE_MINUTES;
+  const unsaved = failed && (failed.engine ? failed.engine !== readiness?.preference
+    : failed.voice ? failed.voice !== readiness?.voice : failed.silenceMinutes !== readiness?.silenceMinutes);
   const using = readiness?.engine ? tr(...CALL_ENGINE_NAMES[readiness.engine]) : null;
 
   const checking = !readiness || readiness.pending;
@@ -102,6 +107,11 @@ export default function CallSettings() {
           </Select>
         </Row>
       )}
+      <Row stack label={<label htmlFor="call-silence">{tr("call.settings.silence", "Pause after silence")}</label>} help={tr("call.settings.silenceHint", "When you say nothing in a call for this long, it pauses by itself. The screen says so shortly before, and one press on Continue takes it up again.")}>
+        <Select id="call-silence" testId="call-silence" value={silenceMinutes} disabled={!readiness || saving} onChange={(e) => void save({ silenceMinutes: Number(e.target.value) })}>
+          {CALL_SILENCE_MINUTES.map((minutes) => <option key={minutes} value={minutes}>{minutes ? tr("call.settings.silenceMinutes", "{minutes} minutes", { minutes }) : tr("call.settings.silenceOff", "Off")}</option>)}
+        </Select>
+      </Row>
       <Pad>
         <p role="status" data-testid="call-readiness">
           <Status tone={checking ? "busy" : using ? "good" : "warn"}>

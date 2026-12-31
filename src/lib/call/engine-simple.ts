@@ -14,6 +14,7 @@ import {
   type CallTurnAnswer,
   REQUEST_FAILED,
 } from "./engine";
+import { hasWords } from "./silence";
 import { createVad, VAD_BARGE_IN_MS, VAD_FRAME_MS, VAD_START_MS, type Vad } from "./vad";
 
 /**
@@ -386,7 +387,8 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
       if (signal.aborted) return;
       const said = clip ? await transcribe(clip, signal) : "";
       if (signal.aborted) return;
-      if (said) {
+      // A noise that was written down ("[Music]") is no question either.
+      if (hasWords(said)) {
         emit({ t: "transcript", role: "user", text: said, final: true });
         // Those words ended the call (`goodbye`, below): they are no question for the assistant.
         if (signal.aborted) return;
@@ -504,6 +506,8 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
       cutShort();
     },
     outputLevel: () => loudness,
+    awaited: () => asked !== null || (!stopped && (owing !== null || unheard !== null)),
+    hearing: () => recording !== null || ears === "busy",
     async goodbye(words) {
       if (stopped || !call) return;
       deaf = true;

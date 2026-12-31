@@ -1,0 +1,73 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fireflies</title><style>html,body{margin:0;height:100%;background:#06131a;overflow:hidden}canvas{width:100%;height:100%;display:block}</style></head><body><canvas id="c"></canvas><script>
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+// Run again from the start when the browser lost its graphics (after sleep, say): every picture kept in a canvas is gone then.
+function run() {
+const c = document.getElementById("c"), x = c.getContext("2d", { alpha: false }), T = 18;
+let W, H, seed = 7;
+// The same picture every time it is drawn.
+const R = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+const layer = (w, h, paint) => { const l = document.createElement("canvas"); l.width = Math.max(1, Math.ceil(w)); l.height = Math.max(1, Math.ceil(h)); paint(l.getContext("2d"), l.width, l.height); return l; };
+const soft = (rgb, core, n = 96) => layer(n, n, (g) => {
+  const l = g.createRadialGradient(n / 2, n / 2, 0, n / 2, n / 2, n / 2);
+  l.addColorStop(0, `rgba(${core},1)`); l.addColorStop(.1, `rgba(${rgb},.85)`); l.addColorStop(.32, `rgba(${rgb},.22)`); l.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = l; g.fillRect(0, 0, n, n);
+});
+const glow = soft("214,240,96", "255,255,214"), mist = layer(256, 128, (g) => {
+  g.scale(1, .5); const l = g.createRadialGradient(128, 128, 0, 128, 128, 128); l.addColorStop(0, "rgba(120,190,180,.5)"); l.addColorStop(1, "rgba(120,190,180,0)"); g.fillStyle = l; g.fillRect(0, 0, 256, 256);
+});
+const flies = Array.from({ length: 48 }, () => [R(), .4 + R() * .5, .35 + R() * R() * 1.1, R() * 6, R() * 6, .5 + R() * .6]);
+const blades = Array.from({ length: 150 }, () => [R(), .04 + R() * .1, R() * 6, R() - .5]);
+let wood;
+function trees(g, n, col, top, wide, low) {
+  g.fillStyle = col;
+  for (let i = 0; i < n; i++) {
+    const px = W * ((i + .15 + R() * .7) / n), w = W ** .5 * H ** .5 * wide * (.6 + R() * .8), lean = (R() - .5) * w * 2;
+    g.beginPath(); g.moveTo(px - w, H * low); g.quadraticCurveTo(px - w * .45, H * low * .8, px - w * .4 + lean, 0); g.lineTo(px + w * .4 + lean, 0); g.quadraticCurveTo(px + w * .45, H * low * .8, px + w, H * low); g.fill();
+    for (let b = 0; b < 4; b++) {
+      const by = H * (.08 + R() * .42), d = R() < .5 ? -1 : 1, len = w * (3 + R() * 6);
+      g.beginPath(); g.moveTo(px, by + w * .3); g.quadraticCurveTo(px + d * len * .5, by - len * .1, px + d * len, by - len * .45); g.quadraticCurveTo(px + d * len * .5, by - len * .16, px, by - w * .3); g.fill();
+    }
+  }
+  // The leaves above.
+  for (let i = 0; i < 90; i++) { const r = W ** .5 * H ** .5 * (.02 + R() * .05); g.beginPath(); g.ellipse(R() * W, H * top * R() * R() - r * .3, r * 1.5, r, R(), 0, 7); g.fill(); }
+}
+function make() {
+  wood = layer(W, H, (g) => {
+    const l = g.createLinearGradient(0, 0, 0, H);
+    l.addColorStop(0, "#08161f"); l.addColorStop(.45, "#123a40"); l.addColorStop(.66, "#2a6259"); l.addColorStop(.74, "#17413d"); l.addColorStop(1, "#061112");
+    g.fillStyle = l; g.fillRect(0, 0, W, H);
+    const m = g.createRadialGradient(W * .6, H * .56, 0, W * .6, H * .56, Math.max(W, H) * .42); m.addColorStop(0, "rgba(170,225,185,.34)"); m.addColorStop(1, "rgba(170,225,185,0)");
+    g.fillStyle = m; g.fillRect(0, 0, W, H);
+    trees(g, 17, "#164440", .1, .008, .72); trees(g, 10, "#0d2d2e", .16, .014, .78); trees(g, 5, "#071a1d", .2, .028, .9);
+    const e = g.createLinearGradient(0, H * .7, 0, H); e.addColorStop(0, "rgba(6,20,20,0)"); e.addColorStop(.35, "rgba(5,17,17,.9)"); e.addColorStop(1, "#030b0c");
+    g.fillStyle = e; g.fillRect(0, H * .7, W, H * .3);
+  });
+}
+function frame(t) {
+  const s = Math.sqrt(W * H);
+  x.drawImage(wood, 0, 0);
+  for (let i = 0; i < 4; i++) { x.globalAlpha = .2 + .07 * Math.sin(t * .13 + i * 2); x.drawImage(mist, W * (-.25 + i * .27 + .1 * Math.sin(t * .03 + i * 1.7)), H * (.52 + (i % 2) * .1), W * .7, H * .26); }
+  x.globalCompositeOperation = "lighter";
+  for (const [fx, fy, z, p, q, v] of flies) {
+    const px = W * fx + s * (.07 * Math.sin(t * .13 * v + p) + .03 * Math.sin(t * .37 * v + q)), py = H * fy + s * (.05 * Math.sin(t * .17 * v + q) + .02 * Math.sin(t * .41 * v + p));
+    const on = Math.max(0, Math.sin(t * .55 * v + p * 3)), r = s * .024 * z;
+    x.globalAlpha = .06 + .9 * on * on; x.drawImage(glow, px - r, py - r, r * 2, r * 2);
+  }
+  x.globalCompositeOperation = "source-over"; x.globalAlpha = 1;
+  x.beginPath();
+  for (const [bx, tall, p, bend] of blades) {
+    const px = bx * W, w = s * .0022, h = H * tall, tip = px + (bend * .5 + .16 * Math.sin(t * .5 + p + bx * 4)) * h;
+    x.moveTo(px - w, H); x.quadraticCurveTo(px - w * .5, H - h * .6, tip, H - h); x.quadraticCurveTo(px + w, H - h * .55, px + w, H);
+  }
+  x.fillStyle = "#020809"; x.fill();
+}
+// At most 30 frames a second and 1920 by 1080 pixels; one still frame where motion is not wanted.
+let due = 0, at = T, asked = 0;
+function tick(now) { asked = requestAnimationFrame(tick); if (now < due - 4) return; due = Math.max(due + 1000 / 30, now); frame(at = now / 1000 + T); }
+function start() { cancelAnimationFrame(asked); frame(at); if (!still.matches) asked = requestAnimationFrame(tick); }
+// A frame can start before it has a size, and is not told when it gets one.
+function size() { if (!innerWidth || !innerHeight) { asked = requestAnimationFrame(size); return; } const d = Math.min(devicePixelRatio || 1, 2), k = d * Math.min(1, Math.sqrt(2073600 / Math.max(1, innerWidth * innerHeight * d * d))); W = c.width = Math.max(1, Math.round(innerWidth * k)); H = c.height = Math.max(1, Math.round(innerHeight * k)); seed = 7; make(); start(); }
+onresize = size; still.onchange = start; c.oncontextrestored = () => { cancelAnimationFrame(asked); run(); }; size();
+}
+run();
+</script></body></html>

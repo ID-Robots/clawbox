@@ -85,6 +85,7 @@ function call(id: CallEngineId = "openclaw-live", asShipped = false) {
     stopByTool: () => { let word: ScreenWord | null = null; act(() => { word = asked!.screen("stop"); }); return word as ScreenWord | null; },
     endByTool: () => act(() => { asked!.end(); }),
     signOut: () => hook.rerender({ ...options, allowed: false }),
+    pauseAfter: (silenceMinutes: number) => hook.rerender({ ...options, silenceMinutes }),
     say: async (text: string) => {
       if (id === "openclaw-live") act(() => peers.at(-1)!.event({ type: "turn.done", turn: { role: "user", transcript: text } }));
       else {
@@ -277,6 +278,24 @@ describe("a picture of it", () => {
     act(() => rig.now().pause());
     act(() => rig.now().stopSharing());
     expect(shared()).toHaveLength(0);
+  });
+
+  it("is not taken once the call has paused by itself, and the sharing is still there when it goes on (TASK-4114)", async () => {
+    const rig = call();
+    rig.pauseAfter(5);
+    await rig.place();
+    await rig.share();
+    await pass(4 * 60_000 + 45_000);
+    expect(rig.now().pausesSoon).toBe(true);
+    expect(rig.look(), "seen until the pause").toEqual({ picture: PICTURE });
+    await pass(15_000);
+    expect(rig.now().state.phase).toBe("paused");
+    expect([rig.now().sharing, rig.look()]).toEqual([true, "paused"]);
+    act(() => rig.now().resume());
+    await pass(10_000);
+    expect(rig.now().state.phase).toBe("listening");
+    expect(rig.look()).toEqual({ picture: PICTURE });
+    expect(getDisplayMedia).toHaveBeenCalledTimes(1);
   });
 
   it("is none while the browser gets no picture of what is shared", async () => {

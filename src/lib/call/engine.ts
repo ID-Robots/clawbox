@@ -96,6 +96,10 @@ export interface CallEngine {
   interrupt(): void;
   /** How loud the assistant is right now, 0 to 1: the crab moves with it. */
   outputLevel(): number;
+  /** It works on something that was asked for in this call, or has the answer still to say. The work may outlive `stop("paused")`. */
+  awaited?(): boolean;
+  /** Somebody speaks, or just did, and what they said is not written down yet. */
+  hearing?(): boolean;
   /**
    * The owner has asked for the end, or for a pause: let a short last word be
    * heard. `words` is for an engine that speaks what it is given. Resolves when

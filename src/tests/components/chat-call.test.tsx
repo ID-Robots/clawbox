@@ -34,7 +34,7 @@ vi.mock("@/lib/call/engine-simple", async (importOriginal) => ({
 
 const KEY = "agent:main:main";
 const READY: CallReadiness = {
-  engine: "openclaw-live", reason: null, pending: false, preference: "auto", voice: "cove",
+  engine: "openclaw-live", reason: null, pending: false, preference: "auto", voice: "cove", silenceMinutes: 5,
   available: { "openclaw-live": true, simple: true }, liveSupported: true, assistantName: "Nova",
 };
 
@@ -556,7 +556,7 @@ it("the desktop card stays in the window when the line with the minutes makes it
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(300);
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) { return this.querySelector('[data-testid="call-time-left"]') ? 220 : 200; });
   const call: CallControls = {
-    state: { ...IDLE_CALL, phase: "listening" }, engine: "clawbox-ai-live", fullDuplex: true, sayHello: false, about: null, secondsLeft: null, failure: null, words: createLiveWords(),
+    state: { ...IDLE_CALL, phase: "listening" }, engine: "clawbox-ai-live", fullDuplex: true, sayHello: false, pausesSoon: false, about: null, secondsLeft: null, failure: null, words: createLiveWords(),
     dismissFailure() {}, start() {}, hangUp() {}, hangUpIn() {}, toggleMute() {}, pause() {}, resume() {}, setMinimised() {}, interrupt() {}, outputLevel: () => 0, output: () => null,
     sharing: false, shareScreen() {}, stopSharing() {},
   };
@@ -643,7 +643,7 @@ describe("Share screen (TASK-4113)", () => {
     phone = isPhone;
     canShare();
     const call: CallControls = {
-      state: { ...IDLE_CALL, phase: "listening" }, engine: "simple", fullDuplex: false, sayHello: false, about: null, secondsLeft: null, failure: null, words: createLiveWords(),
+      state: { ...IDLE_CALL, phase: "listening" }, engine: "simple", fullDuplex: false, sayHello: false, pausesSoon: false, about: null, secondsLeft: null, failure: null, words: createLiveWords(),
       dismissFailure() {}, start() {}, hangUp() {}, hangUpIn() {}, toggleMute() {}, pause() {}, resume() {}, setMinimised() {}, interrupt() {}, outputLevel: () => 0, output: () => null,
       sharing: false, shareScreen() {}, stopSharing() {},
     };
@@ -701,6 +701,88 @@ describe("a pause (TASK-4112)", () => {
       expect(screen.getAllByText("It was paused for 30 minutes, so the call ended.")).toHaveLength(1);
       expect(mics.flatMap((mic) => mic.tracks).every((track) => track.readyState === "ended")).toBe(true);
     } finally { vi.useRealTimers(); }
+  });
+});
+
+describe("a pause after silence (TASK-4114)", () => {
+  const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  /** On a clock of its own from before the call, with what the box says about silence. */
+  async function silentCall(box: Partial<CallReadiness>, isPhone = false) {
+    vi.useFakeTimers();
+    phone = isPhone;
+    readiness = box;
+    const chat = mountChat({}, [{ role: "user", text: "typed before", timestamp: Date.now() - 60_000 }]);
+    await pass(100);
+    fireEvent.click(screen.getByTestId("chat-call"));
+    await pass(100);
+    expect(screen.getByTestId("call-status").textContent).toBe("Say hello");
+    return chat;
+  }
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each([[5, false], [10, true]])("after %i minutes shows its sign, pauses, leaves one line in the chat and goes on with Continue", async (silenceMinutes, isPhone) => {
+    await silentCall({ silenceMinutes }, isPhone);
+    await pass((silenceMinutes - 0.4) * 60_000);
+    expect(screen.getByTestId("call-status").textContent).toBe("Pausing soon");
+    expect(screen.getByTestId("call-silence-hint").textContent).toBe("Say something or press here, and the call goes on.");
+    fireEvent.click(screen.getByTestId("call-minimise"));
+    // That was a press, and there is no sign any more.
+    expect(screen.queryByText("Pausing soon")).toBeNull();
+    await pass((silenceMinutes - 0.4) * 60_000);
+    // Small it has room for the words alone.
+    expect(screen.getByTestId(isPhone ? "call-bar" : "call-pill-paused").textContent).toContain("Pausing soon");
+    expect(screen.queryByTestId("call-silence-line")).toBeNull();
+    await pass(0.4 * 60_000 + 1_000);
+    expect(screen.getByTestId(isPhone ? "call-bar" : "call-pill-paused").textContent).toContain("Paused");
+    expect(mics[0].tracks[0].readyState).toBe("ended");
+    await pass(60_000);
+    expect(screen.getAllByTestId("call-silence-line").map((line) => line.textContent)).toEqual([`Paused after ${silenceMinutes} minutes of silence`]);
+    expect(screen.queryByTestId("call-ended-card")).toBeNull();
+    fireEvent.click(screen.getByTestId("call-resume"));
+    await pass(1_000);
+    expect(mics).toHaveLength(2);
+    expect(mics[1].tracks[0].readyState).toBe("live");
+    expect(screen.getAllByTestId("call-silence-line")).toHaveLength(1);
+  });
+
+  it("puts its line under what was said before it, and the call's card under both; clearing the chat takes it along", async () => {
+    const real = doFetch.getMockImplementation()!;
+    doFetch.mockImplementation(async (url: URL | string, init?: RequestInit) => {
+      if (String(url).endsWith("/clawbox-ai/start")) return Response.json({ id: "lc_1", sdp: "v=0 answer" }, { status: 201 });
+      return String(url).includes("/clawbox-ai/") ? Response.json({ live: null }) : real(url, init);
+    });
+    vi.stubGlobal("RTCPeerConnection", class extends FakePeer { localDescription = { sdp: "v=0 offer" }; constructor() { super(); peers.push(this); } });
+    const chat = await silentCall({ engine: "clawbox-ai-live", silenceMinutes: 5 });
+    act(() => peers.at(-1)!.event({ type: "session.output_transcript.delta", delta: "Hello there.", start_ms: 0, end_ms: 500 }));
+    await pass(5 * 60_000 + 2_000);
+    const log = () => screen.getByTestId("log").textContent!;
+    expect(log()).toMatch(/Hello there\..*Paused after 5 minutes of silence$/);
+    fireEvent.click(screen.getByTestId("call-end"));
+    await pass(2_000);
+    expect(log()).toMatch(/Paused after 5 minutes of silence.*Call ended/);
+    chat.clear();
+    expect(screen.queryByTestId("call-silence-line")).toBeNull();
+  });
+
+  it("asks for a press and not for a word of somebody who is muted", async () => {
+    await silentCall({ silenceMinutes: 5 });
+    fireEvent.click(screen.getByTestId("call-mute"));
+    await pass(4.6 * 60_000);
+    expect(screen.getByTestId("call-status").textContent).toBe("Pausing soon");
+    expect(screen.getByTestId("call-silence-hint").textContent).toBe("Press here and the call goes on.");
+  });
+
+  it("never comes while it is switched off, and does once Settings switches it on", async () => {
+    await silentCall({ silenceMinutes: 0 });
+    await pass(20 * 60_000);
+    expect(screen.queryByText("Pausing soon")).toBeNull();
+    expect(screen.queryByTestId("call-silence-line")).toBeNull();
+    expect(mics[0].tracks[0].readyState).toBe("live");
+    readiness = { silenceMinutes: 5 };
+    act(() => { window.dispatchEvent(new Event(CALL_SETTINGS_CHANGED_EVENT)); });
+    await pass(100);
+    await pass(5 * 60_000 + 2_000);
+    expect(screen.getAllByTestId("call-silence-line")).toHaveLength(1);
   });
 });
 
@@ -1060,6 +1142,19 @@ describe("Settings → Voice → Calls", () => {
     await waitFor(() => expect((screen.getByTestId("call-voice") as HTMLSelectElement).disabled).toBe(false));
     fireEvent.change(screen.getByTestId("call-voice"), { target: { value: "maple" } });
     await waitFor(() => expect(posted).toEqual([{ engine: "simple" }, { voice: "maple" }]));
+  });
+
+  it("lets the owner choose the pause after silence: off, 5 minutes or 10 (TASK-4114)", async () => {
+    render(<CallSettings />);
+    const select = screen.getByTestId("call-silence") as HTMLSelectElement;
+    await waitFor(() => expect(select.disabled).toBe(false));
+    expect([...select.options].map((option) => [option.value, option.textContent])).toEqual([["0", "Off"], ["5", "5 minutes"], ["10", "10 minutes"]]);
+    expect(select.value).toBe("5");
+    readiness = { silenceMinutes: 0 };
+    fireEvent.change(select, { target: { value: "0" } });
+    await waitFor(() => expect(posted).toEqual([{ silenceMinutes: 0 }]));
+    await waitFor(() => expect(select.disabled).toBe(false));
+    expect(select.value).toBe("0");
   });
 
   it("shows what the box holds once a pick is saved: also a change from another tab", async () => {
