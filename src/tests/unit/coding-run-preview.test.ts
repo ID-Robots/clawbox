@@ -13,6 +13,7 @@
  * terminal emulator — each step once, cuts marked, nothing wider than the
  * screen, and no escape code or secret of the transcript on it.
  */
+import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal } from "@xterm/xterm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { spawn } from "child_process";
@@ -291,7 +292,8 @@ describe.concurrent("coding-run-preview", () => {
  */
 const PTY_HOST = `
 import fcntl, os, pty, select, signal, struct, sys, termios
-def size(fd, cols): fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 50, cols, 0, 0))
+ROWS = int(os.environ["PTY_ROWS"])
+def size(fd, cols): fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, cols, 0, 0))
 pid, fd = pty.fork()
 if pid == 0:
     size(0, int(sys.argv[1]))
@@ -313,10 +315,13 @@ sys.exit(os.waitstatus_to_exitcode(how))
 `;
 
 /** Rows as a terminal shows them after `bytes`; a row that ran over the edge says so. */
-async function screenOf(bytes: string, cols: number, laterCols = cols, resizeAt = bytes.length): Promise<{ rows: string[]; ranOver: number }> {
-  const term = new Terminal({ cols, rows: 50, scrollback: 5000, allowProposedApi: true });
+async function screenOf(bytes: string, cols: number, height: number, laterCols = cols, resizeAt = bytes.length): Promise<{ rows: string[]; ranOver: number }> {
+  const term = new Terminal({ cols, rows: height, scrollback: 5000, allowProposedApi: true });
+  // The widths the Terminal app draws with.
+  term.loadAddon(new Unicode11Addon());
+  term.unicode.activeVersion = "11";
   await new Promise<void>((done) => term.write(bytes.slice(0, resizeAt), done));
-  term.resize(laterCols, 50);
+  term.resize(laterCols, height);
   await new Promise<void>((done) => term.write(bytes.slice(resizeAt), done));
   const buffer = term.buffer.active;
   const lines = Array.from({ length: buffer.length }, (_, i) => buffer.getLine(i)!);
@@ -327,13 +332,13 @@ async function screenOf(bytes: string, cols: number, laterCols = cols, resizeAt 
 
 async function inTerminal(
   file: string, root: string, cols: number,
-  { until, resize, settleMs = 0 }: { until: (out: string) => boolean; resize?: { cols: number; until: (out: string) => boolean }; settleMs?: number },
+  { until, resize, settleMs = 0, height = 50 }: { until: (out: string) => boolean; resize?: { cols: number; until: (out: string) => boolean }; settleMs?: number; height?: number },
 ): Promise<{ bytes: string; code: number | null; rows: string[]; ranOver: number }> {
   let bytes = "";
   let resizeAt = -1;
   const code = await new Promise<number | null>((resolve, reject) => {
     const child = spawn("python3", ["-c", PTY_HOST, String(cols), SCRIPT, file], {
-      env: { ...process.env, CLAWBOX_ROOT: root, TERM: "xterm-256color", COLORTERM: "truecolor", NO_COLOR: "" },
+      env: { ...process.env, CLAWBOX_ROOT: root, TERM: "xterm-256color", COLORTERM: "truecolor", NO_COLOR: "", PTY_ROWS: String(height) },
       stdio: ["pipe", "pipe", "inherit"],
     });
     child.stdout.setEncoding("utf8");
@@ -357,7 +362,7 @@ async function inTerminal(
     child.on("error", reject);
     child.on("close", (c) => { clearTimeout(ceiling); resolve(c); });
   });
-  return { bytes, code, ...(await screenOf(bytes, cols, resize?.cols, resizeAt < 0 ? undefined : resizeAt)) };
+  return { bytes, code, ...(await screenOf(bytes, cols, height, resize?.cols, resizeAt < 0 ? undefined : resizeAt)) };
 }
 
 const TOKEN = "ghp_" + "a1B2".repeat(9);
@@ -546,5 +551,79 @@ describe("coding-run-preview, in Claude Code's form", () => {
     expect(rows.filter((r) => /Wiring the loop… .*turn \d+/.test(r)), rows.join("\n")).toHaveLength(1);
     expect(code).toBe(0);
     expect(fs.readFileSync(file, "utf8")).toBe(before);
+  });
+
+  /** A transcript of its own beside the made-up run's. */
+  function session(name: string, steps: [tool: string, input: Record<string, unknown>, result?: string, refused?: boolean][]): string {
+    const at = path.join(root, "projects", `${name}.jsonl`);
+    fs.writeFileSync(at, steps.flatMap(([tool, input, result, refused], i) => [
+      { type: "assistant", message: { id: `m${i}`, content: [{ type: "tool_use", id: `c${i}`, name: tool, input }] } },
+      ...(result === undefined ? [] : [{ type: "user", message: { content: [{ type: "tool_result", tool_use_id: `c${i}`, content: result, is_error: Boolean(refused) }] } }]),
+    ]).map((l) => JSON.stringify(l) + "\n").join(""));
+    return at;
+  }
+  const read = (at: string) => watch([at], { CLAWBOX_ROOT: root }, CEILING_MS, { until: beat });
+
+  it("masks a password of letters only, and leaves ordinary code readable", async () => {
+    const code = "const password = getPassword()\ntokens: seventeen";
+    const at = session("letters", [
+      ["Bash", { command: "cat a" }, "password: correcthorsebattery\npassword=correcthorsebattery"],
+      ["Bash", { command: "cat b" }, code],
+    ]);
+    for (const text of [(await read(at)).out, (await inTerminal(at, root, 120, { until: (o) => o.includes("seventeen") })).bytes]) {
+      expect(text).toContain("password: [REDACTED]");
+      expect(text).toContain("password=[REDACTED]");
+      expect(text).not.toContain("correcthorse");
+      for (const line of code.split("\n")) expect(text).toContain(line);
+    }
+  });
+
+  it("masks a stored value the store counts as long enough, an emoji as two", async () => {
+    const value = "abc123\u{1F511}"; // eight as the store counts, seven characters
+    const elsewhere = workdir();
+    vi.stubEnv("CLAWBOX_ROOT", elsewhere);
+    vi.resetModules();
+    const { setSecret } = await import("@/lib/project-secrets");
+    await setSecret({ name: "SHORT_KEY", value });
+    vi.unstubAllEnvs();
+    const at = session("emoji", [["Bash", { command: "env" }, `it is ${value} here`]]);
+    const { out } = await watch([at], { CLAWBOX_ROOT: elsewhere }, CEILING_MS, { until: beat });
+    expect(out).toContain("it is <secret:SHORT_KEY> here");
+    expect(out).not.toContain(value);
+  });
+
+  it("shows a refused to-do list as a refusal, once, and keeps the plan it had", async () => {
+    const at = session("refused", [
+      ["TodoWrite", { todos: [{ content: "The plan so far", status: "in_progress" }] }, "Todos have been modified"],
+      ["TodoWrite", { todos: [{ content: "A plan nobody took", status: "in_progress" }] }, "Permission to use TodoWrite has been denied.", true],
+    ]);
+    const { rows } = await inTerminal(at, root, 120, { until: (o) => times(o, "Still working") + times(o, "The plan so far") >= 2 });
+    for (const text of [(await read(at)).out, rows.join("\n")]) {
+      expect(times(text, "● Update Todos\n  ⎿  Error: Permission to use TodoWrite has been denied."), text).toBe(1);
+      expect(times(text, "denied")).toBe(1);
+      expect(times(text, "◼ The plan so far")).toBe(1);
+      expect(text).not.toContain("A plan nobody took");
+    }
+  });
+
+  it("never counts a combining character narrower than the Terminal app draws it", async () => {
+    const at = session("telugu", [["Bash", { command: "cat te" }, "\u0c15\u0c3c".repeat(60)]]);
+    for (const cols of [40, 120]) {
+      const { rows, ranOver } = await inTerminal(at, root, cols, { until: (o) => o.includes("\u0c15") });
+      expect(ranOver, rows.join("\n")).toBe(0);
+    }
+  });
+
+  it("keeps the status line and the entry at work on a phone's screen under a long to-do list", async () => {
+    const todos = Array.from({ length: 8 }, (_, i) => ({
+      content: `Entry ${i} ${"with many more words than fit one row ".repeat(3)}`, status: i < 2 ? "completed" : i === 2 ? "in_progress" : "pending",
+    }));
+    const at = session("long-list", [["TodoWrite", { todos }, "ok"], ["Bash", { command: `make ${"every target ".repeat(20)}` }]]);
+    const { rows, ranOver } = await inTerminal(at, root, 40, { height: 24, until: (o) => times(o, "Entry 2") >= 2 });
+    const screen = rows.slice(-24).join("\n");
+    expect(ranOver, screen).toBe(0);
+    expect(times(screen, "◼ Entry 2"), screen).toBe(1);
+    expect(screen).toMatch(/[·✢✶✻✽] Entry 2/); // the status line, named after it
+    expect(screen).toMatch(/turn \d/);
   });
 });
