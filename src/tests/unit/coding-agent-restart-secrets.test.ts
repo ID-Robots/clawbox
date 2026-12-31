@@ -1571,7 +1571,8 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
   // Made up, in the shape each has.
   const OLD = "made-up-value-the-run-started-with-01234567";
   const NEW = "made-up-value-put-in-its-place-since-76543210";
-  type Held = { provider: "anthropic" | "clawbox-ai"; masked: string; on?: Record<string, unknown>; arm: () => Promise<void>; replace: () => Promise<void> };
+  const BETWEEN = "made-up-value-only-the-second-turn-had-5555";
+  type Held = { provider: "anthropic" | "clawbox-ai"; masked: string; on?: Record<string, unknown>; arm: () => Promise<void>; replace: (by?: string) => Promise<void> };
   const oauth = (access: string) => ({ access, refresh: `refresh-of-${access}`, expires: Date.now() + 10 * 60 * 60_000 });
   const board = (token: string) => {
     fs.mkdirSync(path.join(home, ".openclaw"), { recursive: true });
@@ -1583,18 +1584,18 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
       provider: "anthropic",
       masked: "<secret:ANTHROPIC_ACCOUNT>",
       arm: async () => void (await (await import("@/lib/anthropic-accounts")).addApiKeyAccount({ label: "Work", key: OLD })),
-      replace: async () => {
+      replace: async (by = NEW) => {
         const pool = await import("@/lib/anthropic-accounts");
-        await pool.replaceCredential((await pool.readAccounts())[0].id, { kind: "api_key", key: NEW });
+        await pool.replaceCredential((await pool.readAccounts())[0].id, { kind: "api_key", key: by });
       },
     },
     "an account's renewed token": {
       provider: "anthropic",
       masked: "<secret:ANTHROPIC_ACCOUNT>",
       arm: async () => void (await (await import("@/lib/anthropic-accounts")).addOAuthAccount({ label: "Work", tokens: oauth(OLD) })),
-      replace: async () => {
+      replace: async (by = NEW) => {
         const pool = await import("@/lib/anthropic-accounts");
-        await pool.replaceCredential((await pool.readAccounts())[0].id, { kind: "oauth", tokens: oauth(NEW) });
+        await pool.replaceCredential((await pool.readAccounts())[0].id, { kind: "oauth", tokens: oauth(by) });
       },
     },
     "an MCP server's value": {
@@ -1604,7 +1605,7 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
         writeConfig({ coding_agent_inject_secrets: true, coding_agent_mcp_servers: { site: ["board"] } });
         board(OLD);
       },
-      replace: async () => board(NEW),
+      replace: async (by = NEW) => board(by),
     },
     "a coding machine's token": {
       provider: "clawbox-ai",
@@ -1620,7 +1621,7 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
         machineStore.acquireMachine.mockResolvedValue({ ok: true, target });
         machineStore.sshCommand.mockImplementation(async (_t: unknown, argv: string[]) => ({ bin: ssh, argv: ["--", target.host, argv.join(" ")], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home }, cleanup: () => {} }));
       },
-      replace: async () => writeConfig({ coding_agent_machines_enabled: true, clawai_token: NEW }),
+      replace: async (by = NEW) => writeConfig({ coding_agent_machines_enabled: true, clawai_token: by }),
     },
   };
 
@@ -1818,6 +1819,28 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
       await restartPausedRun(id);
       await expectRefused(id, of);
     });
+  });
+
+  it.each(["an account's key", "an account's renewed token", "an MCP server's value", "a coding machine's token"])("never trusts an older copy that could be neither written over nor removed: %s replaced twice, the resume after the restart is refused", async (what) => {
+    // The second turn is handed BETWEEN, and is all that ever knew it.
+    const { id, held } = await holding(what);
+    await pauseNow(id);
+    await held.replace(BETWEEN);
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-builder")]));
+    hold("builder", 2);
+    const diskAgain = copyFails({ write: "EIO", remove: "EIO" });
+    await lib.resumeRun(id).finally(diskAgain);
+    await leftOnDisk(id, (r) => r.status === "running" && turns("builder") === 2);
+    await pauseNow(id, 2);
+    await held.replace();
+    expect(Object.keys(streamFiles()).filter((n) => n.endsWith(".credentials"))).toHaveLength(1);
+    await restartPausedRun(id);
+    fs.writeFileSync(path.join(base, "builder-3.jsonl"), stream([init("sess-builder"), said(`the environment held ${BETWEEN}`), result(`Done with ${BETWEEN}.`)]));
+    const refused = await lib.resumeRun(id).then(() => null, (err: unknown) => err);
+    if (refused === null) await settled(id);
+    expect(await kept(id)).not.toContain(BETWEEN);
+    expect(String(refused)).toMatch(/Not resumed: .*It stays paused; Stop ends the run/);
+    expect([lib.getRun(id)?.status, turns("builder")]).toEqual(["paused", 2]);
   });
 
   it("starts a run all the same when its copy can be neither written nor removed", async () => {
