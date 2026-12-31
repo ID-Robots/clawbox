@@ -15,7 +15,7 @@ import {
   tunnelModePath,
   writeNamedTunnelCredential,
 } from "./named-tunnel";
-import { isUnclaimedTrialBox } from "./trial";
+import { isTrialClaimAwaitingAccount, isUnclaimedTrialBox } from "./trial";
 
 const DEVICE_ID_FILE = path.join(CLOUDFLARED_DIR, "device-id");
 const PORTAL_HEARTBEAT_URL = migrateLegacyPortalUrl(
@@ -167,7 +167,8 @@ async function storeHoldsNoAccountToken(): Promise<boolean> {
  *
  * Called by the unlink at once (`/setup-api/ai-models/subscription-link`), and
  * by every heartbeat that finds no account token, which covers a sign-out —
- * except on a trial box still waiting for its claim (`pushNow`).
+ * except on a trial box still waiting for its claim or for that claim's
+ * ClawBox AI token (`pushNow`).
  */
 export async function revokeNamedTunnelWithoutAccount(reason: string): Promise<boolean> {
   try {
@@ -205,8 +206,9 @@ async function pushNow(tunnelUrl: string): Promise<void> {
     const token = await readClawAiToken();
     if (!token) {
       // A trial box nobody has claimed yet never had an account: its named
-      // tunnel came from the trial pool, and it stays reachable on it.
-      if ((await readNamedTunnelCredential()) && (await isUnclaimedTrialBox())) return;
+      // tunnel came from the trial pool, and it stays reachable on it. So it
+      // does while a claim's own ClawBox AI token is still being saved.
+      if ((await readNamedTunnelCredential()) && ((await isUnclaimedTrialBox()) || (await isTrialClaimAwaitingAccount()))) return;
       // No account on the box any more: whatever named tunnel an earlier
       // account was given is not this box's to serve.
       await revokeNamedTunnelWithoutAccount("no ClawBox account is linked to this box");

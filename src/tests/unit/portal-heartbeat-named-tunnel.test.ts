@@ -470,6 +470,7 @@ describe("a trial box waiting for its claim", () => {
   afterEach(async () => {
     await configStore.set("trial", undefined);
     await configStore.set("clawai_token", CLAWAI_TOKEN);
+    await configStore.set("trial_clawai_pending", undefined);
   });
 
   it("keeps its named tunnel without an account, beat after beat", async () => {
@@ -483,6 +484,33 @@ describe("a trial box waiting for its claim", () => {
   it("drops it once claimed, when the account is gone", async () => {
     box("there", "there");
     await configStore.set("trial", CLAIM);
+    await beat(`https://${HOST}`);
+    await expectDropped();
+  });
+
+  it("keeps it through a claim whose ClawBox AI token is still being saved, and no longer", async () => {
+    box("there", "there");
+    await configStore.set("trial", CLAIM);
+    await configStore.set("trial_clawai_pending", CLAIM.claimId);
+    await beat(`https://${HOST}`);
+    await expectKept();
+    await configStore.set("trial_clawai_pending", undefined);
+    await beat(`https://${HOST}`);
+    await expectDropped();
+  });
+
+  it("drops it when the token still to come is another claim's", async () => {
+    box("there", "there");
+    await configStore.set("trial", CLAIM);
+    await configStore.set("trial_clawai_pending", "claim-0");
+    await beat(`https://${HOST}`);
+    await expectDropped();
+  });
+
+  it("a normal box with a leftover mark still drops it", async () => {
+    box("absent");
+    await configStore.set("trial", CLAIM);
+    await configStore.set("trial_clawai_pending", CLAIM.claimId);
     await beat(`https://${HOST}`);
     await expectDropped();
   });

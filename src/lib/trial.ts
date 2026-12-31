@@ -298,6 +298,19 @@ export async function isUnclaimedTrialBox(): Promise<boolean> {
 }
 
 /**
+ * Is a claim's own ClawBox AI sign-in POSITIVELY still to come? The claim
+ * stores the mark with its record and it goes once the token is saved
+ * (trial/apply), so in between the box has an owner but no account yet.
+ * Anything that cannot be read, a malformed claim record included, answers false.
+ */
+export async function isTrialClaimAwaitingAccount(): Promise<boolean> {
+  if (!(await isTrialBox())) return false;
+  const pending = await getKnown(TRIAL_CLAWAI_PENDING_KEY);
+  if (!pending.known || typeof pending.value !== "string") return false;
+  return (await readTrialRecordKnown()).record?.claimId === pending.value;
+}
+
+/**
  * One lock for every copy of this module the box loads (Next can give route
  * bundles their own module instances): the apply and the token's one use are
  * each a read and a write that must not interleave with another.
