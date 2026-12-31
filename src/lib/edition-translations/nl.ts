@@ -730,7 +730,7 @@ export const nl: Record<string, string> = {
   "codingAgent.backupBusy": "Back-up bezig…",
   "codingAgent.backupDone": "Geback-upt naar {repo}",
   "codingAgent.backupFailed": "Back-up naar GitHub mislukt.",
-  "codingAgent.clearRunsHint": "Verwijdert afgeronde runs en hun bewijsmappen uit de lijst. Actieve, gepauzeerde en concept-runs blijven staan — die houden nog een sessie vast die je kunt hervatten.",
+  "codingAgent.clearRunsHint": "Verwijdert afgeronde runs en hun bewijsmappen uit de lijst. Actieve, gepauzeerde en concept-runs blijven staan — die houden nog een sessie vast die je kunt hervatten. Ook de geschiedenis van de pull requests verdwijnt.",
   "codingAgent.clearConfirm": "Wissen — tik nogmaals",
   "codingAgent.clearFailed": "De geschiedenis kon niet worden gewist.",
 

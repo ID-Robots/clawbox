@@ -17,7 +17,8 @@ export default function Settings({ app, onDelete }: { app: App; onDelete: (proje
   const { t } = useT();
   const { c, a, p } = app;
   const [asking, setAsking] = useState(false);
-  const nothing = !c.runs.some((r) => isSettled(r.status));
+  // With an account on GitHub there may be a history of pull requests to clear, finished tasks or not.
+  const nothing = !c.runs.some((r) => isSettled(r.status)) && !c.github?.connected;
   const more = (
     <>
       <div className="co-folds" data-testid="coding-agent-owner-tools">

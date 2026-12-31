@@ -101,7 +101,9 @@ import {
   HISTORY_LIVE_RUNS_KEPT,
   HISTORY_MIN_FREE_BYTES,
   HISTORY_RETENTION_MODES,
+  PR_HISTORY_FILE,
   STANDARD_HISTORY_POLICY,
+  clearPrHistory,
   diskSpace,
   harnessTranscriptState,
   hasOlderRuns,
@@ -7908,6 +7910,7 @@ export function historyExportAll(): AsyncGenerator<ZipSource> {
       olderRuns: older.length,
       layout: {
         "runs.json": "the runs listed on the box, newest first",
+        "pull-requests.jsonl": "one line each time a pull request was first seen or had changed",
         "older-runs/<runId>.json": "runs kept past the newest thirty (Keep everything)",
         "evidence/<runId>/": "each run's evidence folder",
         "inputs/<runId>/": "the files each run was given",
@@ -7922,7 +7925,8 @@ export function historyExportAll(): AsyncGenerator<ZipSource> {
 }
 
 /**
- * Forget the finished runs. Returns how many were removed.
+ * Forget the finished runs, and what became of the pull requests. Returns how
+ * many runs were removed.
  *
  * A run still in flight is KEPT, whatever the caller asked for: it is the only
  * handle on a live process — the record the stop route looks up, and the one
@@ -7934,6 +7938,7 @@ export function historyExportAll(): AsyncGenerator<ZipSource> {
  * party they describe is not the party who should be able to erase them.
  */
 export function clearFinishedRuns(): number {
+  clearPrHistory();
   const list = loadRuns();
   // Paused runs hold a resumable session and drafts never ran — neither is
   // "finished", so the owner's clear-history sweep leaves them alone. A run
@@ -8659,7 +8664,8 @@ const FILE_TOOLS = ["Read", "Edit", "Write", "NotebookEdit", "Glob", "Grep"] as 
 // build's archive mode bundled — nothing writes it since SCA2 C1, but a box
 // that filled it still has it. Named rather than discovered for the stream
 // logs' reason: the first run to leave the live list creates the folder,
-// possibly while another run is already working.
+// possibly while another run is already working. coding-pr-history.jsonl is
+// every pull request's story beside them, named for the same reason.
 //
 // secrets-audit.log is the secret store's trail (src/lib/secrets-audit.ts):
 // names, scopes and run ids, never a value — but which projects hold which keys
@@ -8688,7 +8694,7 @@ const FILE_TOOLS = ["Read", "Edit", "Write", "NotebookEdit", "Glob", "Grep"] as 
 // two-factor.json is the key of the owner's two-factor sign-in
 // (src/lib/two-factor.ts). Named because turning it on, possibly while a run
 // is already working, creates it; .tmp is the same key while it is written.
-const DATA_SECRET_FILES = ["config.json", "kv.json", ".mcp-token", ".mcp-run-token", ".hermes-approvals-token", ".session-secret", "email-pending.json", "email-outcomes.json", "email-approval-prompts.json", "two-factor.json", "two-factor.json.tmp", "coding-agent-runs.json", "coding-agent-streams", "coding-agent-history", "coding-agent-archive", PROOF_PACKS_SUBTREE, SECRETS_FILE_NAME, SECRETS_AUDIT_FILE_NAME, MACHINES_FILE_NAME, "coding-machines-ledger.json", "coding-machines-kept.json", "coding-machines-holds.json"];
+const DATA_SECRET_FILES = ["config.json", "kv.json", ".mcp-token", ".mcp-run-token", ".hermes-approvals-token", ".session-secret", "email-pending.json", "email-outcomes.json", "email-approval-prompts.json", "two-factor.json", "two-factor.json.tmp", "coding-agent-runs.json", "coding-agent-streams", "coding-agent-history", PR_HISTORY_FILE, "coding-agent-archive", PROOF_PACKS_SUBTREE, SECRETS_FILE_NAME, SECRETS_AUDIT_FILE_NAME, MACHINES_FILE_NAME, "coding-machines-ledger.json", "coding-machines-kept.json", "coding-machines-holds.json"];
 
 /**
  * Entries of the harness's state directories (`HARNESS_STATE_SUBTREES`) that
@@ -15154,12 +15160,15 @@ export async function checkDecisionPullRequests(): Promise<void> {
   }
 }
 
+/** The same slow look keeps the history of pull requests (coding-pr-list.ts), which holds itself to once an hour. */
+const keepPullRequestHistory = async () => (await import("@/lib/coding-pr-list")).keepPullRequestHistory();
+
 /** Boot: clean what the old version left open, then keep looking slowly. Once; the timer never holds the process open. */
 export function watchStaleDecisions(): void {
   if (decisionSweepTimer) return;
   // What the restart cut off on its way to the assistant: the owner is asked.
   askOwnerWhereUnanswered(true);
-  const sweep = () => { askOwnerWhereUnanswered(); void closeStaleDecisions().then(checkDecisionPullRequests).catch(() => { /* the next sweep looks again */ }); };
+  const sweep = () => { askOwnerWhereUnanswered(); void closeStaleDecisions().then(checkDecisionPullRequests).then(keepPullRequestHistory).catch(() => { /* the next sweep looks again */ }); };
   sweep();
   decisionSweepTimer = setInterval(sweep, DECISION_PR_SWEEP_MS);
   decisionSweepTimer.unref?.();

@@ -418,6 +418,25 @@ export function removeOlderRun(runId: string): void {
   invalidateUsage();
 }
 
+// ─── What became of the pull requests ────────────────────────────────────────
+
+/** One line per pull request first seen or changed: written and read by coding-pr-list.ts, under the same setting. */
+export const PR_HISTORY_FILE = "coding-pr-history.jsonl";
+
+export function prHistoryPath(): string {
+  return path.join(DATA_DIR, PR_HISTORY_FILE);
+}
+
+/** The owner's Clear takes it with the finished runs. */
+export function clearPrHistory(): void {
+  try {
+    fs.rmSync(prHistoryPath(), { force: true });
+  } catch (err) {
+    console.error("[coding-agent] could not clear the pull request history:", err instanceof Error ? err.message : err);
+  }
+  invalidateUsage();
+}
+
 // ─── Claude Code's own transcripts ───────────────────────────────────────────
 
 /**
@@ -600,6 +619,7 @@ export interface HistoryUsage {
   evidence: number;
   inputs: number;
   streams: number;
+  pullRequests: number;
   /** Claude Code's transcripts for every project — outside data/, so not in `total`. */
   transcripts: number;
   /** Everything under data/ that is run history. */
@@ -626,8 +646,9 @@ export async function historyUsage(paths: { runsFile: string; streamsDir: string
   if (cache.usage && now - cache.usage.computedAt < USAGE_TTL_MS) return cache.usage;
   if (cache.pending) return cache.pending;
   const work = (async () => {
-    const [runsFile, olderRuns, evidence, inputs, streams, ...transcripts] = await Promise.all([
+    const [runsFile, pullRequests, olderRuns, evidence, inputs, streams, ...transcripts] = await Promise.all([
       fileBytes(paths.runsFile),
+      fileBytes(prHistoryPath()),
       treeBytes(olderRunsRoot()),
       treeBytes(artifactsRoot()),
       treeBytes(inputsRoot(), new Set([SHARED_INPUTS_DIR_NAME])),
@@ -641,8 +662,9 @@ export async function historyUsage(paths: { runsFile: string; streamsDir: string
       evidence: evidence.bytes,
       inputs: inputs.bytes,
       streams: streams.bytes,
+      pullRequests,
       transcripts: transcripts.reduce((sum, t) => sum + t.bytes, 0),
-      total: runsFile + olderRuns.bytes + evidence.bytes + inputs.bytes + streams.bytes,
+      total: runsFile + pullRequests + olderRuns.bytes + evidence.bytes + inputs.bytes + streams.bytes,
       truncated: trees.some((t) => t.truncated),
       computedAt: Date.now(),
     };
@@ -664,6 +686,7 @@ export async function historyUsage(paths: { runsFile: string; streamsDir: string
  *
  *   manifest.json                what was exported, when, under which mode
  *   runs.json                    the live list (the runs file as it is)
+ *   pull-requests.jsonl          what became of the pull requests (coding-pr-list.ts)
  *   older-runs/<runId>.json      the older runs' records
  *   evidence/<runId>/…           evidence folders of the live and older runs
  *   inputs/<runId>/…             the files those runs were given
@@ -685,6 +708,9 @@ export async function* historyExportSources(input: {
   const now = Date.now();
   yield { name: "manifest.json", data: Buffer.from(`${JSON.stringify(input.manifest, null, 2)}\n`), mtimeMs: now };
   yield { name: "runs.json", data: Buffer.from(`${JSON.stringify(input.runs, null, 2)}\n`), mtimeMs: now };
+  // Read now, for the reason above: a new line may be on its way into it.
+  const pullRequests = await fs.promises.readFile(prHistoryPath()).catch(() => null);
+  if (pullRequests) yield { name: "pull-requests.jsonl", data: pullRequests, mtimeMs: now };
   for (const f of walkFilesSync(olderRunsRoot(), new Set([INDEX_FILE]))) {
     if (!f.rel.includes("/") && f.rel.endsWith(".json")) yield { name: `older-runs/${f.rel}`, file: f.abs, size: f.size, mtimeMs: f.mtimeMs };
   }

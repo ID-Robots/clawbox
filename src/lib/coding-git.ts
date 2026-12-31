@@ -396,6 +396,18 @@ export async function gitInfo(dir: string): Promise<GitInfo> {
   };
 }
 
+/**
+ * origin's URL alone, or null where there is none. Undefined when git gave no
+ * answer. Only of a folder with a `.git` of its own: asked in any other, git
+ * walks up and answers for the repository around it.
+ */
+export async function originUrl(dir: string): Promise<string | null | undefined> {
+  const d = path.resolve(dir);
+  if (!(await fsp.stat(path.join(d, ".git")).catch(() => null))) return null;
+  const r = await git(d, ["remote", "get-url", "origin"]);
+  return inconclusive(r) ? undefined : r.code === 0 && r.stdout ? r.stdout : null;
+}
+
 /** Subject, then the commit time in Unix seconds — what parseLastCommit reads. */
 const LAST_COMMIT_FORMAT = "%s%n%ct";
 

@@ -726,7 +726,7 @@ export const sv: Record<string, string> = {
   "codingAgent.backupBusy": "Säkerhetskopierar…",
   "codingAgent.backupDone": "Säkerhetskopierad till {repo}",
   "codingAgent.backupFailed": "Kunde inte säkerhetskopiera till GitHub.",
-  "codingAgent.clearRunsHint": "Tar bort avslutade körningar och deras bevismappar från listan. Pågående, pausade och utkast behålls — de håller fortfarande en session du kan återuppta.",
+  "codingAgent.clearRunsHint": "Tar bort avslutade körningar och deras bevismappar från listan. Pågående, pausade och utkast behålls — de håller fortfarande en session du kan återuppta. Även historiken över pull requests tas bort.",
   "codingAgent.clearConfirm": "Rensa — tryck igen",
   "codingAgent.clearFailed": "Historiken kunde inte rensas.",
 

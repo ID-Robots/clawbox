@@ -19,6 +19,7 @@
     { "key": "clawkeep.memory.settings.switchTitle", "locales": ["bg"], "reason": "Memory Shard is the name of a ClawBox app." },
     { "key": "clawkeep.memory.title", "locales": ["bg"], "reason": "Memory Shard is the name of a ClawBox app." },
     { "key": "codingAgent.app.quoted", "locales": ["nl", "zh"], "reason": "Only a name in quotation marks, and these are the marks this language uses." },
+    { "key": "codingAgent.app.prs", "locales": ["es", "fr", "nl", "sv"], "reason": "\"Pull requests\" is what GitHub itself and its users say in these languages." },
     { "key": "codingAgent.app.team", "locales": ["de", "it", "nl", "sv"], "reason": "\"Team\" is the German, Italian, Dutch and Swedish word too." },
     { "key": "desktop.liveActivity.kind.chat", "locales": ["de"], "reason": "\"Chat\" is the everyday German loanword, as for app.chat." },
     { "key": "app.openclaw", "locales": "*", "reason": "OpenClaw is the product name." },
