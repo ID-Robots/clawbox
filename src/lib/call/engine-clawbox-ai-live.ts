@@ -35,6 +35,8 @@ const WORDS_MIN_MS = 300;
 const WORDS_MAX_MS = 3_000;
 /** Words from before this are not what a delegation is about: its own are still to come. A silence as long ends a sentence without a full stop too. */
 const WORDS_RECENT_MS = 3_000;
+/** Behind words that have been handed over less of it does: the voice hands over what is finished. */
+const HANDED_OVER_MS = 1_500;
 /** Silence this long, by the provider's own clock, ends a stretch of speech, unless it falls inside a sentence nobody else spoke into. */
 const NEW_STRETCH_MS = 1_000;
 /** After a finished stretch, how long the voice has to hand over a wish to end or pause the call. */
@@ -90,6 +92,8 @@ interface Run {
 const tidy = (run?: Run): string => run?.text.slice(run.sent).replace(/\s+/g, " ").trim() ?? "";
 /** Whether its beginning has gone out in the middle of a sentence: the rest is no wish by itself. */
 const isCut = (run?: Run): boolean => Boolean(run && run.sent > run.from && !SENTENCE_END.test(run.text.slice(0, run.sent)));
+/** A sentence begun with a capital letter goes on in small ones. */
+const goesOn = (begun: string, text: string): boolean => /^\s*\p{Lu}/u.test(begun) && /^\s*\p{Ll}/u.test(text);
 /** Its last utterance, whole unless a sentence of it has gone out. */
 const utterance = (run?: Run): string => run?.text.slice(isCut(run) ? run.from : Math.max(run.sent, run.from)).replace(/\s+/g, " ").trim() ?? "";
 const record = (value: unknown): Record<string, unknown> =>
@@ -212,7 +216,8 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     const silence = startMs - (last?.endMs ?? -Infinity);
     if (last && (silence < NEW_STRETCH_MS || (last === runs.at(-1) && !SENTENCE_END.test(last.text)))) {
       if (last.sent === last.text.length) last.answers = answers;
-      if (silence >= WORDS_RECENT_MS) { last.from = last.text.length; last.silence = silence; }
+      const finished = !tidy(last) && !goesOn(last.text.slice(last.from), text);
+      if (silence >= (finished ? HANDED_OVER_MS : WORDS_RECENT_MS)) { last.from = last.text.length; last.silence = silence; }
       last.text += text;
       last.endMs = endMs;
     } else runs.push({ role, text, at: Date.now(), endMs, sent: 0, answers, from: 0, silence });

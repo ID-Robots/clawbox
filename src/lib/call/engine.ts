@@ -74,8 +74,9 @@ export interface CallStartOptions {
    * The assistant's answer to something asked before a pause that came after it
    * was asked for (`goodbye`): "" when there is none. True: the shell keeps it
    * until the call goes on. False: it is the last word itself, or nobody waits.
+   * `run` is the work it comes from, where the engines of two pauses can hear the same.
    */
-  onLateAnswer?: (text: string) => boolean;
+  onLateAnswer?: (text: string, run?: string) => boolean;
 }
 
 export interface CallEngine {

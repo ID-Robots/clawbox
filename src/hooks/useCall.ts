@@ -167,7 +167,7 @@ export interface CallControls {
 }
 
 /** How often the chat is asked for its new socket once the one in use has closed. */
-const NEXT_SOCKET_MS = 250;
+const NEXT_SOCKET_MS = 50;
 
 /**
  * A call's events and requests over the chat's socket, seen before the chat
@@ -237,7 +237,7 @@ interface LiveCall {
   /** What was said before the last pause. */
   before: EndedCall["lines"];
   /** What the assistant answered while nobody listened. */
-  results: { text: string; from: CallEngine | null }[];
+  results: { text: string; run?: string }[];
   /** The other side has heard of the pause. */
   closing: Promise<void>;
   goOn: () => void;
@@ -669,7 +669,7 @@ export function useCall(options: UseCallOptions): CallControls {
                   if (err instanceof HarnessError && err.code === "cleared") stopIf({ reason: "hangup", cleared: true });
                   const limit = userChatLimitSentence(err instanceof Error ? err.message : "");
                   // A pause ends by its own limit alone: told when the call goes on, as any other answer.
-                  if (limit && call.pausedAt !== null) call.results.push({ text: limit, from: engine });
+                  if (limit && call.pausedAt !== null) call.results.push({ text: limit });
                   else if (limit) stopIf({ code: "chat_limit", detail: limit });
                   throw err;
                 });
@@ -688,13 +688,13 @@ export function useCall(options: UseCallOptions): CallControls {
             opening: resumed ? undefined : rangAbout,
             openingInChat: host.isMain?.(call.sessionKey),
             before: call.before,
-            onLateAnswer: (text) => {
+            onLateAnswer: (text, run) => {
               if (!mine() || call.leaving) return false;
               // By what it says and never by when it comes: whatever else is in it is a result.
               const result = call.pausedBy === engine ? withoutPauseWord(text) : text.trim();
               if (!result && text.trim()) return false;
               // Work that goes on over a second pause is heard by the engines of both.
-              if (result && !call.results.some((kept) => kept.text === result && kept.from !== engine)) call.results.push({ text: result, from: engine });
+              if (result && !(run && call.results.some((kept) => kept.run === run))) call.results.push({ text: result, run });
               tellResults();
               return true;
             },
