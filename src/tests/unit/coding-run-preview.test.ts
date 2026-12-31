@@ -1385,12 +1385,16 @@ function codexBox(root: string, events: CodexEvent[], patches: [path: string, di
   const now = Date.now();
   runsFile(root, { id: CODEX_RUN, provider: "openai", sessionId: THREAD, status: "running", startedAt: now - 192_000, lastActivityAt: now, directory: "/work/timer", task: "Build a countdown timer", ...run });
   const event = (payload: CodexEvent) => ({ timestamp: "2026-12-31T10:00:00Z", type: "event_msg", payload });
-  const patch = (file: string, unified_diff: string) => event({ type: "patch_apply_end", success: true, status: "completed", changes: { [file]: { type: "update", unified_diff, move_path: null } } });
+  // As Codex files a change today, and as it did (and still does for an older thread).
+  const patch = (file: string, unified_diff: string, i = 0) => {
+    const change = { status: "completed", changes: { [file]: { type: "update", unified_diff, move_path: null } } };
+    return event(i % 2 ? { type: "patch_apply_end", success: true, ...change } : { type: "item_completed", turn_id: "t1", item: { type: "FileChange", id: `call_${i}`, ...change } });
+  };
   fs.writeFileSync(path.join(day, `rollout-2026-12-31T10-00-00-${THREAD}.jsonl`), jsonl([
     event({ type: "task_started", turn_id: "t0" }),
     patch("/work/timer/timer.js", "@@ -1 +1 @@\n-an earlier turn\n+of this thread\n"),
     event({ type: "task_started", turn_id: "t1" }),
-    ...patches.map(([file, diff]) => patch(file, diff)),
+    ...patches.map(([file, diff], i) => patch(file, diff, i)),
   ]));
   const file = path.join(streams, `${CODEX_RUN}.jsonl`);
   fs.writeFileSync(file, jsonl([...opened, ...events]));
@@ -1407,12 +1411,13 @@ describe("coding-run-preview, an OpenAI run in Codex's form", () => {
     item("started", 2, "file_change", { changes: [{ path: "/work/timer/timer.js", kind: "update" }], status: "in_progress" }),
     changed(2, "/work/timer/timer.js"),
     planned("updated", true),
+    changed(7, "/work/timer/clock.js"),
     ...ran(4, "npm run lint", "one warning", 1),
     ...ran(5, `echo START ${"many words ".repeat(60)}FINISH`, Array.from({ length: 90 }, (_, i) => `row ${i}`).join("\n")),
     said(6, LAST),
     planned("completed", true),
   ];
-  const diffs: [string, string][] = [["/work/timer/timer.js", "@@ -7,2 +7,2 @@\n // the clock\n-let left = 10;\n+let left = 60;\n@@ -31 +31,2 @@\n tick();\n+draw();\n"]];
+  const diffs: [string, string][] = [["/work/timer/timer.js", "@@ -7,2 +7,2 @@\n // the clock\n-let left = 10;\n+let left = 60;\n@@ -31 +31,2 @@\n tick();\n+draw();\n"], ["/work/timer/clock.js", "@@ -4 +3,0 @@\n-old();\n"]];
   let root: string;
   let file: string;
   beforeAll(() => {
@@ -1428,6 +1433,7 @@ describe("coding-run-preview, an OpenAI run in Codex's form", () => {
       "• The loop comes first.\n",
       "• Ran ls src\n  └ index.html\n    timer.js\n",
       "• Edited timer.js (+2 -1)\n     7  // the clock\n     8 -let left = 10;\n     8 +let left = 60;\n       ⋮\n    31  tick();\n    32 +draw();\n",
+      "• Edited clock.js (+0 -1)\n    4 -old();\n",
       "• Updated Plan\n  └ □ Scaffold\n    □ Wire the loop\n    □ Look at it\n",
       "• Updated Plan\n  └ ✔ Scaffold\n\n", // later, only what changed in it
       "• Ran npm run lint (exit 1)\n  └ one warning\n",
@@ -1522,7 +1528,7 @@ describe("coding-run-preview, an OpenAI run in Codex's form", () => {
 
   it("keeps one live status line under the command at work, says how the run ended, and leaves its files alone", async () => {
     const box = workdir();
-    const at = codexBox(box, [...steps, ran(7, "npm run build", "")[0]], diffs);
+    const at = codexBox(box, [...steps, ran(8, "npm run build", "")[0]], diffs);
     const files = [at, ...fs.readdirSync(path.join(box, "data"), { recursive: true, encoding: "utf8" }).filter((f) => f.includes("rollout-")).map((f) => path.join(box, "data", f))];
     const before = files.map((f) => fs.readFileSync(f, "utf8"));
     const live = await inTerminal(at, box, 120, { until: (o) => times(o, "Checking the clock") >= 3 });
