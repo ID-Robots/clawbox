@@ -13,6 +13,7 @@ import {
   type RequestIntent,
 } from "@/lib/non-owner-scope";
 import { apps } from "@/lib/desktop-apps";
+import { LIVE_WALLPAPERS } from "@/lib/live-wallpapers";
 
 // A ClawBox user who is not the owner gets the owner's desktop — every app and
 // Settings — with four exceptions: the owner's chat (each user has their
@@ -67,6 +68,17 @@ describe("nonOwnerVerdict — the owner's desktop for every signed-in user", () 
   it("opens every ClawBox page, the standalone apps and installed web apps", () => {
     for (const url of ["/", "/updating", "/setup", "/app/terminal", "/app/settings", "/app/files", "/app/clawbox", "/app/coding", "/app/store", "/app/vnc", "/app/browser", "/app/prime-radiant", "/app/memory-shard", "/apps/notes/", "/?notice=owner-only"]) {
       expect(verdict(url, "GET", "navigation"), url).toBe("allow");
+    }
+  });
+
+  it("draws the live wallpaper that is on, whose choice is the whole box's", () => {
+    for (const orgMode of [false, true]) {
+      for (const url of [...LIVE_WALLPAPERS.map((id) => `/live-wallpapers/${id}.html`), "/setup-api/live-wallpapers?id=abc"]) {
+        const [pathname, query] = url.split("?");
+        const ask = (method: string) => nonOwnerVerdict({ pathname, method, searchParams: new URLSearchParams(query), intent: "navigation", username: "alice", orgMode });
+        expect(ask("GET"), url).toBe("allow");
+        if (orgMode || !query) expect(ask("POST"), url).toBe("deny");
+      }
     }
   });
 

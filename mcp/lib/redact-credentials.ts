@@ -86,7 +86,7 @@ const QUOTED_VALUE_RE = quotedCredentialValueRule(
   String.raw`(?<![\w-])[\w-]+(?![\w-])(?<=(?:^|[^A-Za-z0-9])(?:${SECRET_KEY_SOURCE}))`,
 );
 
-const VALUE_PATTERNS: RegExp[] = [
+export const VALUE_PATTERNS: RegExp[] = [
   // Anthropic: API keys (sk-ant-api…), OAuth access (sk-ant-oat…) and refresh (sk-ant-ort…).
   /\bsk-ant-[A-Za-z0-9_-]{8,}/g,
   // OpenAI and other `sk-` keys (sk-proj-…, sk-live-…, sk-or-…).

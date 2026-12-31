@@ -1285,7 +1285,8 @@ const MAX_RUNS_KEPT = HISTORY_LIVE_RUNS_KEPT;
  * all the surfaces are handed.
  *
  * The bound is unchanged: 60 entries per run, whatever the run's length —
- * 20 oldest + the marker + the 39 newest. The file holds up to MAX_RUNS_KEPT
+ * 20 oldest + the marker + the 39 newest, and the lines trimProgress never
+ * drops. The file holds up to MAX_RUNS_KEPT
  * records and is rewritten whole on every flush, so its size is the thing
  * being bounded, not the count of steps.
  */
@@ -10840,13 +10841,18 @@ const DROPPED_RE = /^… (\d+) earlier steps are not kept$/;
  * step after the gap still reads as "and then, later, this".
  */
 function trimProgress(run: { progress: string[]; progressAt: number[] }): void {
+  // What a turn was handed is never dropped: once the run is over, it is the
+  // only word of an earlier turn's secrets (scripts/coding-run-preview).
+  const handed = (line: string | undefined) => !!line && [RUNNER_STEP.mcpServers([]), RUNNER_STEP.secretsInjected([])].some((start) => line.startsWith(start));
   if (run.progressAt.length > run.progress.length) run.progressAt.splice(0, run.progressAt.length - run.progress.length);
   if (run.progress.length <= PROGRESS_KEEP) return;
   const timed = run.progressAt.length === run.progress.length;
-  const head = run.progress.slice(0, PROGRESS_HEAD_KEEP);
-  const headAt = timed ? run.progressAt.slice(0, PROGRESS_HEAD_KEEP) : [];
-  const rest = run.progress.slice(PROGRESS_HEAD_KEEP);
-  const restAt = timed ? run.progressAt.slice(PROGRESS_HEAD_KEEP) : [];
+  let split = PROGRESS_HEAD_KEEP;
+  while (handed(run.progress[split])) split++;
+  const head = run.progress.slice(0, split);
+  const headAt = timed ? run.progressAt.slice(0, split) : [];
+  const rest = run.progress.slice(split);
+  const restAt = timed ? run.progressAt.slice(split) : [];
   // A marker already sitting at the boundary is this run's earlier gap, not a
   // step: its count is carried forward and it is written afresh below.
   const carried = DROPPED_RE.exec(rest[0] ?? "");
@@ -10860,12 +10866,15 @@ function trimProgress(run: { progress: string[]; progressAt: number[] }): void {
   const tailKeep = PROGRESS_KEEP - PROGRESS_HEAD_KEEP - 1;
   if (rest.length > tailKeep) {
     const cut = rest.length - tailKeep;
-    dropped += cut;
-    rest.splice(0, cut);
-    if (timed) gapAt = restAt.splice(0, cut)[cut - 1] ?? gapAt;
+    const lines = rest.splice(0, cut);
+    const times = timed ? restAt.splice(0, cut) : [];
+    head.push(...lines.filter(handed));
+    headAt.push(...times.filter((_, i) => handed(lines[i])));
+    dropped += lines.filter((line) => !handed(line)).length;
+    if (timed) gapAt = times[cut - 1] ?? gapAt;
   }
-  run.progress = [...head, RUNNER_STEP.dropped(dropped), ...rest];
-  run.progressAt = timed ? [...headAt, gapAt, ...restAt] : [];
+  run.progress = [...head, ...(dropped ? [RUNNER_STEP.dropped(dropped)] : []), ...rest];
+  run.progressAt = timed ? [...headAt, ...(dropped ? [gapAt] : []), ...restAt] : [];
 }
 
 /** Staging a 200-step run through the harness is not a unit test; the trim is. */

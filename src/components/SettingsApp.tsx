@@ -36,13 +36,12 @@ export interface UISettings {
   onWpOpacityChange: (opacity: number) => void;
   onMascotToggle: (hidden: boolean) => void;
   /**
-   * The live wallpaper (src/components/LiveWallpaper.tsx): the chosen app's id
-   * ("" is off) and the installed webapps it can be. Only the desktop draws
-   * one, so only the desktop passes these; without them there is no control.
+   * The live wallpaper (src/lib/live-wallpapers.ts): the chosen one, "" for
+   * off. Only the desktop draws one, so only the desktop passes these; without
+   * them there is no control.
    */
   liveWallpaperId?: string;
-  liveWallpaperApps?: readonly { id: string; name: string }[];
-  onLiveWallpaperChange?: (appId: string) => void;
+  onLiveWallpaperChange?: (choice: string) => void;
   onWallpaperUpload: () => void;
   onCustomWallpaperDelete: (idx: number) => void;
 }

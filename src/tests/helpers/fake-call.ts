@@ -41,6 +41,8 @@ export class FakePeer {
   added: unknown[] = [];
   answer: { type: string; sdp: string } | null = null;
   level = 0;
+  /** How loud the microphone is, as the browser measures it. */
+  microphone = 0;
   closed = false;
   /** Connects as soon as the answer is set, as a real one does a moment later. */
   constructor(private readonly auto = true) {}
@@ -65,7 +67,7 @@ export class FakePeer {
     this.onconnectionstatechange?.();
   }
   event(event: object) { this.channel?.onmessage?.({ data: JSON.stringify(event) }); }
-  async getStats() { return new Map([["in", { type: "inbound-rtp", kind: "audio", audioLevel: this.level }]]); }
+  async getStats() { return new Map([["in", { type: "inbound-rtp", kind: "audio", audioLevel: this.level }], ["mic", { type: "media-source", kind: "audio", audioLevel: this.microphone }]]); }
   close() { this.closed = true; this.connectionState = "closed"; }
 }
 

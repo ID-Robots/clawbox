@@ -27,11 +27,11 @@
  * worse than none:
  *
  *  - THE HARNESS'S OWN TRANSCRIPT. Claude Code writes its own JSONL under the
- *    owner's home; ClawBox does not author it and does not rewrite it, so
- *    `scripts/coding-run-preview` — which tails that file in the owner's own
- *    terminal — shows what the harness wrote. That terminal already runs as the
- *    account that owns both the store and its key, so this is not a widening;
- *    it is the reason the guarantee is scoped to what the web server writes.
+ *    owner's home; ClawBox does not author it and does not rewrite it, which
+ *    is why the guarantee is scoped to what the web server writes.
+ *    `scripts/coding-run-preview`, which draws that file in the owner's own
+ *    terminal, masks it itself: the same values, under the same names, and
+ *    anything shaped like a credential.
  *  - A TRANSFORMED VALUE. A token the run base64-encodes, splits over two lines
  *    or prints one character per line is not the same bytes and is not matched.
  *    Redaction is a hygiene measure over accidental echoes, never a containment

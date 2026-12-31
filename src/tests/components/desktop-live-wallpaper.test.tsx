@@ -2,6 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import ChromeDesktop from "@/app/page";
 import { resetHarnessCache } from "@/lib/client-harness";
+import { LIVE_WALLPAPERS } from "@/lib/live-wallpapers";
 
 // As in desktop-wallpaper-upload.test.tsx: neither draws a wallpaper, and
 // mounting them for every case starves the worker pool.
@@ -12,10 +13,11 @@ vi.mock("@/components/ChatPopup", () => ({
 }));
 
 /**
- * The live wallpaper on the desktop (TASK-3678): the choice is read from and
- * saved with the appearance preferences (`wp_live`), the app is drawn in the
- * wallpaper layer behind the icons, and the frame is gone while a maximized
- * window covers the desktop. A box that holds no choice draws nothing.
+ * The live wallpaper on the desktop (TASK-3678, TASK-4163): the choice is read
+ * from and saved with the appearance preferences (`wp_live`), its page is drawn
+ * in the wallpaper layer behind the icons, and the frame is gone while a
+ * maximized window covers the desktop. A box that holds no choice draws
+ * nothing, and an installed app is no choice.
  */
 
 // Whole-desktop mounts; listed in src/tests/unit/test-timeout-hygiene.test.ts.
@@ -30,6 +32,8 @@ const SOLAR = {
   webappUrl: "/apps/solar-system/",
 };
 
+/** The owner's own ones. */
+let own: { id: string; name: string }[] = [];
 /** The preferences the box answers on mount. */
 let prefs: Record<string, unknown> = {};
 /** Every preference body the desktop POSTed, in order. */
@@ -50,6 +54,10 @@ function installFetch() {
     if (url.includes("/setup-api/preferences") && init?.method === "POST") {
       try { saved.push(JSON.parse(String(init.body)) as Record<string, unknown>); } catch { /* not ours */ }
       return answer({ ok: true });
+    }
+    if (url.includes("/setup-api/live-wallpapers")) {
+      if (init?.method === "DELETE") own = own.filter((one) => one.id !== JSON.parse(String(init.body)).id);
+      return answer({ wallpapers: own });
     }
     if (url.includes("/setup-api/setup/status")) return answer({ setup_complete: true });
     if (url.includes("/setup-api/harness/active")) return answer({ active: "openclaw", edition: "openclaw", activeKnown: true });
@@ -95,6 +103,7 @@ beforeEach(() => {
   window.localStorage.clear();
   prefs = { installed_apps: ["solar-system"], installed_meta: { "solar-system": SOLAR } };
   saved.length = 0;
+  own = [];
   resetHarnessCache();
   Element.prototype.scrollIntoView = vi.fn();
   Object.defineProperty(window, "matchMedia", {
@@ -131,14 +140,18 @@ describe("live wallpaper on the desktop", () => {
     expect(savedLive()).toEqual([]);
   });
 
-  it("draws nothing for a saved app that is no longer installed", async () => {
-    prefs = { ...prefs, wp_live: "gone-app" };
+  it("counts a saved app as Off, installed or not, and writes nothing over it", async () => {
+    prefs = { ...prefs, wp_live: "solar-system" };
     await mountDesktop();
     expect(liveLayer()).toBeNull();
+    await openAppearanceSettings();
+    expect((await screen.findByRole("button", { name: "Off" }, PAINTS_SOON)).getAttribute("aria-pressed")).toBe("true");
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    expect(savedLive()).toEqual([]);
   });
 
-  it("draws the saved app over the whole desktop, behind the icons, at the saved opacity", async () => {
-    prefs = { ...prefs, wp_live: "solar-system", wp_opacity: 70 };
+  it("draws the saved one over the whole desktop, behind the icons, at the saved opacity", async () => {
+    prefs = { ...prefs, wp_live: "live:aurora", wp_opacity: 70 };
     await mountDesktop();
     const layer = await waitFor(() => {
       const el = liveLayer();
@@ -146,7 +159,7 @@ describe("live wallpaper on the desktop", () => {
       return el!;
     }, PAINTS_SOON);
     const iframe = layer.querySelector("iframe")!;
-    expect(iframe.getAttribute("src")).toBe("/apps/solar-system/?screensaver=1");
+    expect(iframe.getAttribute("src")).toBe("/live-wallpapers/aurora.html");
     expect(iframe.style.pointerEvents).toBe("none");
     expect(iframe.getAttribute("tabindex")).toBe("-1");
     expect(iframe.style.opacity).toBe("0.7");
@@ -158,7 +171,7 @@ describe("live wallpaper on the desktop", () => {
   });
 
   it("removes the frame while a maximized window covers the desktop and puts it back when restored", async () => {
-    prefs = { ...prefs, wp_live: "solar-system" };
+    prefs = { ...prefs, wp_live: "live:aurora" };
     await mountDesktop();
     await waitFor(() => expect(liveLayer()).not.toBeNull(), PAINTS_SOON);
     await openAppearanceSettings();
@@ -167,31 +180,51 @@ describe("live wallpaper on the desktop", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: /^maximi[sz]e$/i }, PAINTS_SOON));
     await waitFor(() => expect(liveLayer()).toBeNull(), PAINTS_SOON);
-    expect(document.querySelector("iframe[src*='screensaver=1']")).toBeNull();
+    expect(document.querySelector("iframe[src*='live-wallpapers']")).toBeNull();
 
     fireEvent.click(await screen.findByRole("button", { name: /^restore$/i }, PAINTS_SOON));
     await waitFor(() => expect(liveLayer()).not.toBeNull(), PAINTS_SOON);
   });
 
-  it("picking an app in Settings saves it as its own write and draws it; Off saves \"\" and removes it", async () => {
+  it("offers Off, the ten, the owner's own and Make your own, and never an installed app", async () => {
+    own = [{ id: "abc123", name: "slow waves" }];
     await mountDesktop();
     await openAppearanceSettings();
-    const select = await screen.findByRole("combobox", { name: /live wallpaper/i }, PAINTS_SOON) as HTMLSelectElement;
-    expect(select.value).toBe("");
-    expect(Array.from(select.options).map((o) => [o.value, o.textContent])).toEqual([
-      ["", "Off"],
-      ["solar-system", "Solar System"],
-    ]);
+    await screen.findByRole("button", { name: "slow waves" }, PAINTS_SOON);
+    const tiles = screen.getAllByTestId("live-wallpaper-tile");
+    expect(tiles.map((tile) => tile.dataset.live)).toEqual(["", ...LIVE_WALLPAPERS.map((id) => `live:${id}`), "own:abc123"]);
+    expect(tiles.map((tile) => tile.getAttribute("aria-label"))).toEqual(["Off", "Aurora", "Deep sea", "Rain on glass", "Fireflies", "Slow nebula", "Snowfall", "Northern lake at dusk", "City lights", "Lava", "Solar system", "slow waves"]);
+    // Still pictures: a tile never runs a page.
+    expect(document.querySelectorAll("#set-live iframe")).toHaveLength(0);
+    expect(document.querySelectorAll("#set-live img")).toHaveLength(11);
+    const make = screen.getByRole("button", { name: "Make your own" });
+    expect(tiles.at(-1)!.compareDocumentPosition(make) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByText(/graphics chip busy all the time/i)).toBeTruthy();
+  });
 
-    fireEvent.change(select, { target: { value: "solar-system" } });
-    await waitFor(() => expect(liveLayer()).not.toBeNull(), PAINTS_SOON);
-    await waitFor(() => expect(savedLive().at(-1)?.wp_live).toBe("solar-system"), PAINTS_SOON);
+  it("picking one saves it as its own write and draws it; Off saves \"\" and removes it", async () => {
+    await mountDesktop();
+    await openAppearanceSettings();
+    fireEvent.click(await screen.findByRole("button", { name: "Snowfall" }, PAINTS_SOON));
+    await waitFor(() => expect(liveLayer()?.querySelector("iframe")?.getAttribute("src")).toBe("/live-wallpapers/snowfall.html"), PAINTS_SOON);
+    await waitFor(() => expect(savedLive().at(-1)?.wp_live).toBe("live:snowfall"), PAINTS_SOON);
     // A write of its own: an appearance write from a stale tab must not carry it back.
     expect(savedLive().at(-1)).not.toHaveProperty("wp_fit");
 
-    fireEvent.change(select, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Off" }));
     await waitFor(() => expect(liveLayer()).toBeNull(), PAINTS_SOON);
+    await waitFor(() => expect(savedLive().at(-1)?.wp_live).toBe(""), PAINTS_SOON);
+  });
+
+  it("deleting the one that is on turns the live wallpaper off", async () => {
+    own = [{ id: "abc123", name: "slow waves" }];
+    prefs = { ...prefs, wp_live: "own:abc123" };
+    await mountDesktop();
+    await waitFor(() => expect(liveLayer()?.querySelector("iframe")?.getAttribute("src")).toBe("/setup-api/live-wallpapers?id=abc123"), PAINTS_SOON);
+    await openAppearanceSettings();
+    fireEvent.click(await screen.findByRole("button", { name: "Delete slow waves" }, PAINTS_SOON));
+    await waitFor(() => expect(liveLayer()).toBeNull(), PAINTS_SOON);
+    expect(screen.queryByRole("button", { name: "slow waves" })).toBeNull();
     await waitFor(() => expect(savedLive().at(-1)?.wp_live).toBe(""), PAINTS_SOON);
   });
 });

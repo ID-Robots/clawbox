@@ -84,12 +84,13 @@ export function CallLastMinute({ call }: { call: Pick<CallControls, "state" | "s
 }
 
 /** What the call is doing, in a word or two. */
-export function useCallStatus({ state, sayHello }: Pick<CallControls, "state" | "sayHello">): string {
+export function useCallStatus({ state, sayHello, pausesSoon }: Pick<CallControls, "state" | "sayHello" | "pausesSoon">): string {
   const tr = useTr();
   if (state.phase === "ended") return tr("call.status.ended", "Call ended");
   if (state.phase === "error" || state.phase === "idle") return "";
   if (state.phase === "connecting") return tr("call.status.connecting", "Connecting…");
   if (state.phase === "paused") return tr("call.status.paused", "Paused");
+  if (pausesSoon) return tr("call.status.pausesSoon", "Pausing soon");
   if (state.muted) return tr("call.status.muted", "Muted");
   if (state.phase === "working") return tr("call.status.working", "Working on it…");
   if (state.phase === "speaking") return tr("call.status.speaking", "Speaking");
@@ -369,8 +370,8 @@ export function CallPauseButton({ call, size, icon, showLabel }: { call: CallCon
   );
 }
 
-/** What to know about the call as it is: that a pause is silent and does not last for ever, or how a simple call is interrupted. */
-export function CallHint({ call, style }: { call: Pick<CallControls, "state" | "fullDuplex">; style?: React.CSSProperties }) {
+/** What to know about the call as it is: that a pause is silent and does not last for ever, how one that comes by itself is stopped, or how a simple call is interrupted. */
+export function CallHint({ call, style }: { call: Pick<CallControls, "state" | "fullDuplex" | "pausesSoon">; style?: React.CSSProperties }) {
   const tr = useTr();
   const { phase } = call.state;
   const { listening, phrase } = useWakePage();
@@ -382,6 +383,13 @@ export function CallHint({ call, style }: { call: Pick<CallControls, "state" | "
       : listening === "listening" || listening === "press" ? `${tr("call.wake.listening", "Listening for “{phrase}”", { phrase })} · ${ends}`
       : tr("call.pausedHint", "Your microphone is off. After a pause of {minutes} minutes the call ends.", minutes);
     return <p data-testid="call-paused-hint" style={{ margin: 0, lineHeight: 1.45, ...style }}>{said}</p>;
+  }
+  if (call.pausesSoon) {
+    return (
+      <p data-testid="call-silence-hint" style={{ margin: 0, lineHeight: 1.45, ...style }}>
+        {call.state.muted ? tr("call.silenceHintMuted", "Press here and the call goes on.") : tr("call.silenceHint", "Say something or press here, and the call goes on.")}
+      </p>
+    );
   }
   if (call.fullDuplex || !canPauseCall(phase)) return null;
   return <p data-testid="call-slow-mode" style={{ margin: 0, lineHeight: 1.45, ...style }}>{tr("call.slowMode", "Simple call: a little slower. Tap the crab to interrupt.")}</p>;

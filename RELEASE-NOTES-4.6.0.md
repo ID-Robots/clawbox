@@ -40,11 +40,11 @@ card.
   while you use it, and can tell you when the Coding Agent needs you or has
   finished. You can take it off the list at any time.
   ![Your phone, paired with a scan](https://docs.clawbox.com/whats-new/4.6.0/phone.mp4) ![](https://docs.clawbox.com/whats-new/4.6.0/phone.webp)
-- **A desktop of your own.** Live wallpaper puts one of your installed apps
-  behind the icons. It is off until you choose one in Settings → Look and
-  language. Right-click an icon and choose Change icon, and ClawBox AI draws a
-  new one from your description. Restore original icon brings the old one
-  back.
+- **A desktop of your own.** Live wallpaper puts a slowly moving scene behind
+  the icons: one of ten, or one your AI makes from your description. It is off
+  until you choose one in Settings → Look and language. Right-click an icon and
+  choose Change icon, and ClawBox AI draws a new one from your description.
+  Restore original icon brings the old one back.
   ![A desktop of your own](https://docs.clawbox.com/whats-new/4.6.0/desktop.mp4) ![](https://docs.clawbox.com/whats-new/4.6.0/desktop.webp)
 - **Coding runs that check their own work.** After a larger coding run, a
   separate checker goes through what you asked for and sends back what fails.
@@ -66,8 +66,9 @@ card.
   **Chat apps and email**, and **Users** is **People**.
 - A warning on **Home** or **Health** has a **Fix** button that sends it, with
   its figures, to the assistant.
-- **Live wallpaper** puts one of your installed apps behind the icons. It is
-  off until you choose one.
+- **Live wallpaper** puts a slowly moving scene behind the icons: one of
+  ten, or one your AI makes from your description. It is off until you choose
+  one.
 - **Change icon**, in an icon's right-click menu, has ClawBox AI draw a new icon
   from your description. **Restore original icon** brings the old one back.
 

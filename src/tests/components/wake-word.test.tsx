@@ -111,7 +111,7 @@ function callInAnotherTab() {
 }
 
 const READY: CallReadiness = {
-  engine: "simple", reason: null, pending: false, preference: "auto", voice: "cove",
+  engine: "simple", reason: null, pending: false, preference: "auto", voice: "cove", silenceMinutes: 5,
   available: { "openclaw-live": false, simple: true }, liveSupported: false, assistantName: "Nova",
 };
 const CHECK = { weights: [1], bias: 0, threshold: 0.7 };

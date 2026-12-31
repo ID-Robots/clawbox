@@ -42,8 +42,8 @@ export const whatsNewEn: Record<string, string> = {
   "whatsNew.pairSummary": "Scan a code in Settings → From anywhere, and ClawBox opens on your phone, signed in as you.",
   "whatsNew.desktopTitle": "A desktop of your own",
   "whatsNew.desktopBody":
-    "Live wallpaper puts one of your installed apps behind the icons. It is off until you choose one in Settings → Look and language. Right-click an icon and choose Change icon, and ClawBox AI draws a new one from your description. Restore original icon brings the old one back.",
-  "whatsNew.desktopSummary": "Put an installed app behind your icons as a live wallpaper, and have ClawBox AI redraw an icon from your description.",
+    "Live wallpaper puts a slowly moving scene behind the icons: one of ten, or one your AI makes from your description. It is off until you choose one in Settings → Look and language. Right-click an icon and choose Change icon, and ClawBox AI draws a new one from your description. Restore original icon brings the old one back.",
+  "whatsNew.desktopSummary": "Put a moving scene behind your icons, one of ten or your own, and have ClawBox AI redraw an icon from your description.",
   "whatsNew.checkedTitle": "Coding runs that check their own work",
   "whatsNew.checkedBody":
     "After a larger coding run, a separate checker goes through what you asked for and sends back what fails. The Coding Agent opens on what runs now, a project is one conversation with an overview, and when a run is stuck the assistant helps first and asks you last.",

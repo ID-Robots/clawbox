@@ -1,0 +1,56 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aurora</title><style>html,body{margin:0;height:100%;background:#050816;overflow:hidden}canvas{width:100%;height:100%;display:block}</style></head><body><canvas id="c"></canvas><script>
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+// Run again from the start when the browser lost its graphics (after sleep, say): every picture kept in a canvas is gone then.
+function run() {
+const c = document.getElementById("c"), x = c.getContext("2d", { alpha: false }), T = 9;
+let W, H, sky, hills, seed = 7;
+// The same sky every time it is drawn.
+const R = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+const layer = (w, h, paint) => { const l = document.createElement("canvas"); l.width = Math.max(1, Math.ceil(w)); l.height = Math.max(1, Math.ceil(h)); paint(l.getContext("2d"), l.width, l.height); return l; };
+const stars = Array.from({ length: 170 }, () => [R(), R() * .8, R() * 1.3 + .6, R() * 6]);
+const bands = [["45,255,196", .34, 0, .34], ["70,150,255", .44, 1.7, .28], ["190,90,255", .52, 3.1, .24], ["255,120,60", .68, 4.6, .13]].map(([rgb, y, p, a]) => [layer(1, 128, (g, w, h) => {
+  const l = g.createLinearGradient(0, 0, 0, h);
+  l.addColorStop(0, `rgba(${rgb},0)`); l.addColorStop(.72, `rgba(${rgb},1)`); l.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = l; g.fillRect(0, 0, w, h);
+}), y, p, a]);
+// The curtains are soft, so they are drawn small and stretched; fine rays run down them.
+const glow = document.createElement("canvas"), gx = glow.getContext("2d");
+glow.width = 420; glow.height = 150;
+function ridge(g, base, amp, col, f, o) {
+  g.beginPath(); g.moveTo(0, H);
+  for (let i = 0; i <= W + 4; i += 4) { const u = i / W; g.lineTo(i, H * (base - amp * (Math.abs(Math.sin(u * f + o)) * .6 + Math.abs(Math.sin(u * f * 2.3 + o * 2)) * .3 + Math.sin(u * 31 + o) * .03))); }
+  g.lineTo(W + 4, H); g.fillStyle = col; g.fill();
+}
+function make() {
+  sky = layer(W, H, (g) => {
+    const l = g.createLinearGradient(0, 0, 0, H);
+    l.addColorStop(0, "#040717"); l.addColorStop(.65, "#0a1838"); l.addColorStop(1, "#14294d");
+    g.fillStyle = l; g.fillRect(0, 0, W, H);
+  });
+  hills = layer(W, H, (g) => { ridge(g, .92, .2, "#0a1530", 7, .6); ridge(g, 1, .17, "#050a1a", 10, 2.2); });
+}
+function frame(t) {
+  x.drawImage(sky, 0, 0);
+  const k = Math.max(1, Math.sqrt(W * H) / 1100);
+  x.fillStyle = "#fff";
+  for (const [sx, sy, r, p] of stars) { x.globalAlpha = .3 + .45 * Math.abs(Math.sin(t * .4 + p)); x.beginPath(); x.arc(sx * W, sy * H, r * k * .8, 0, 7); x.fill(); }
+  const w = glow.width, h = glow.height;
+  gx.globalCompositeOperation = "source-over"; gx.clearRect(0, 0, w, h); gx.globalCompositeOperation = "lighter";
+  for (const [strip, y, p, a] of bands) for (let i = 0; i < w; i += 2) {
+    const u = i / w, wave = Math.sin(u * 5 + t * .28 + p) + .5 * Math.sin(u * 11 - t * .4 + p * 2);
+    gx.globalAlpha = Math.max(0, a * 1.25 * (.55 + .45 * Math.sin(u * 9 + t * .45 + p * 3)) * (.84 + .1 * Math.sin(u * 310 + t * .3 + p) + .1 * Math.sin(u * 173 - t * .2 + p * 2)));
+    gx.drawImage(strip, i, h * (y + .07 * wave - .26), 2, h * (.36 + .06 * Math.sin(u * 17 + t * .5 + p)));
+  }
+  x.globalAlpha = 1; x.globalCompositeOperation = "lighter"; x.drawImage(glow, 0, 0, W, H);
+  x.globalCompositeOperation = "source-over"; x.drawImage(hills, 0, 0);
+}
+// At most 30 frames a second and 1920 by 1080 pixels; one still frame where motion is not wanted.
+let due = 0, at = T, asked = 0;
+function tick(now) { asked = requestAnimationFrame(tick); if (now < due - 4) return; due = Math.max(due + 1000 / 30, now); frame(at = now / 1000 + T); }
+function start() { cancelAnimationFrame(asked); frame(at); if (!still.matches) asked = requestAnimationFrame(tick); }
+// A frame can start before it has a size, and is not told when it gets one.
+function size() { if (!innerWidth || !innerHeight) { asked = requestAnimationFrame(size); return; } const d = Math.min(devicePixelRatio || 1, 2), k = d * Math.min(1, Math.sqrt(2073600 / Math.max(1, innerWidth * innerHeight * d * d))); W = c.width = Math.max(1, Math.round(innerWidth * k)); H = c.height = Math.max(1, Math.round(innerHeight * k)); seed = 7; make(); start(); }
+onresize = size; still.onchange = start; c.oncontextrestored = () => { cancelAnimationFrame(asked); run(); }; size();
+}
+run();
+</script></body></html>

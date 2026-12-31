@@ -127,3 +127,25 @@ export function createVad(options: { startMs?: number } = {}): Vad {
     reset() { phase = "quiet"; },
   };
 }
+
+/** The provider of a live call writes the words down this long after they were said, at most. */
+const WORDS_LATE_MS = 3_000;
+
+/** "Is somebody speaking whose words are still to come?", for an engine whose provider hears the owner. */
+export function createHearing(): { push(level: number, at: number): void; hears(at: number): boolean } {
+  const vad = createVad();
+  let begins = false;
+  let speaks = false;
+  let until = 0;
+  return {
+    push(level, at) {
+      const heard = vad.push(level, at);
+      if (!heard) return;
+      begins = heard.t === "onset";
+      if (begins) return;
+      if (speaks) until = at + WORDS_LATE_MS;
+      speaks = heard.t === "start";
+    },
+    hears: (at) => begins || speaks || at < until,
+  };
+}
