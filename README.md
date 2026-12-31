@@ -94,8 +94,8 @@ For larger local models there is the **ClawBox Workstation**, built from NVIDIA 
 The Coding Agent, Memory Shard and Remote Desktop need a Pro or Max plan. [What each plan includes](https://docs.clawbox.com/guides/subscriptions).
 
 <p align="center">
-  <img src="docs-site/images/4.6/coding-agent.webp" alt="The Coding Agent on its Running now page: one run at work and three waiting in line, each with its project and its own Stop or Cancel button" width="760" /><br/>
-  <sub>The Coding Agent: one run at work, three waiting in line.</sub>
+  <img src="docs-site/images/4.6/coding-agent.webp" alt="The Coding Agent on its Running now page: two runs at work, one being checked and one waiting in line, each with its project" width="760" /><br/>
+  <sub>The Coding Agent: two runs at work, one being checked, one waiting in line.</sub>
 </p>
 
 ## ✨ New in 4.6
