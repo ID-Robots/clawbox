@@ -10,7 +10,7 @@ const planets = [[.17, .0052, 58, 1, "#d8c8b4", "#6f6258"], [.24, .0088, 92, 3.4
 const belt = Array.from({ length: 260 }, () => [R() * 7, .465 + (R() + R() - 1) * .03, .4 + R() * .8, .15 + R() * .4]);
 const sun = layer(512, 512, (g) => {
   const l = g.createRadialGradient(256, 256, 0, 256, 256, 256);
-  l.addColorStop(0, "#fff6d8"); l.addColorStop(.15, "#ffdf96"); l.addColorStop(.185, "rgba(255,190,96,.8)"); l.addColorStop(.22, "rgba(255,156,66,.34)"); l.addColorStop(.36, "rgba(255,130,54,.12)"); l.addColorStop(.62, "rgba(255,116,50,.03)"); l.addColorStop(1, "rgba(255,110,50,0)");
+  l.addColorStop(0, "#ffe29a"); l.addColorStop(.15, "#ffb648"); l.addColorStop(.185, "rgba(255,164,64,.8)"); l.addColorStop(.22, "rgba(255,156,66,.34)"); l.addColorStop(.36, "rgba(255,130,54,.12)"); l.addColorStop(.62, "rgba(255,116,50,.03)"); l.addColorStop(1, "rgba(255,110,50,0)");
   g.fillStyle = l; g.fillRect(0, 0, 512, 512);
 });
 const face = planets.map(([, , , , lit, dark], i) => layer(128, 128, (g) => {
@@ -41,7 +41,7 @@ function frame(t) {
   x.globalAlpha = 1;
   const drawn = planets.map((q, i) => { const a = q[3] + t * 6.2832 / q[2], y = Math.sin(a); return [i, Math.cos(a) * q[0] * f, y * q[0] * f * TILT, q[1] * s * 1.35 * (1 + .2 * y), y]; }).sort((a, b) => a[4] - b[4]);
   let lit = false;
-  const light = () => { lit = true; const r = s * .21 * (1 + .012 * Math.sin(t * .6)); x.globalCompositeOperation = "lighter"; x.drawImage(sun, -r, -r, r * 2, r * 2); x.globalCompositeOperation = "source-over"; };
+  const light = () => { lit = true; const r = s * .21 * (1 + .012 * Math.sin(t * .6)); x.drawImage(sun, -r, -r, r * 2, r * 2); };
   for (const [i, px, py, r, y] of drawn) {
     if (y > 0 && !lit) light();
     const ring = (from, to) => { x.save(); x.translate(px, py); x.rotate(.32); for (const [d, w, a] of [[1.55, .28, .6], [1.95, .3, .42], [2.25, .1, .25]]) { x.beginPath(); x.ellipse(0, 0, r * d, r * d * .3, 0, from, to); x.strokeStyle = `rgba(232,210,164,${a})`; x.lineWidth = r * w * .6; x.stroke(); } x.restore(); };
