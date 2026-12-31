@@ -185,6 +185,9 @@ const CJK_TITLED_RE = /[\p{sc=Han}\p{sc=Katakana}ー]{1,8}(?:さん|様|氏|先�
 /** How a heading's own words end; in one, every word may be written with a capital. */
 const HEADING_WORD_RE = /(?:ing|tion|sion|ment|ness|ity|list|ance|ence|ship|able|ful|less|ous|ive|ical|ally|ware|sheet|line|ers|ies|ts|ns)$/;
 
+/** Looks like a mail address and is none: a clone address on a public Git host (a company's own is pointed out), a picture's "logo@2x.png". */
+const NOT_MAIL_RES = [/^git@(?:github\.com|gitlab\.com|bitbucket\.org)$/i, /@\dx\.\w+$/i];
+
 function namesIn(line: string): string[] {
   const out: string[] = [];
   const heading = /^\s{0,3}#{1,6}\s/.test(line);
@@ -265,7 +268,7 @@ export function checkSkillText(text: string, known: KnownHere): SkillFinding[] {
         const { kinds } = redactText(piece.slice(Math.max(0, m.index - 2), m.index + m[0].length + 2), { maskEmails: false, maskPhones: false });
         if (kinds.includes("IBAN") || kinds.includes("CARD")) add("account", line, null);
       }
-      for (const m of piece.matchAll(EMAIL_RE)) if (!/^git@|@\dx\.\w+$/i.test(m[0])) add("email", line, m[0]);
+      for (const m of piece.matchAll(EMAIL_RE)) if (!NOT_MAIL_RES.some((re) => re.test(m[0]))) add("email", line, m[0]);
       for (const re of PHONE_RES) {
         for (const m of piece.matchAll(re)) {
           const digits = m[0].replace(/\D/g, "");

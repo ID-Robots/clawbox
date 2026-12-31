@@ -25,6 +25,7 @@ describe("what stops an upload", () => {
 
 it.each<[string, SkillFindingKind, string]>([
   ["ivan@acme.example", "email", "ivan@acme.example"],
+  ["Clone git@git.acme.example:orders.", "email", "git@git.acme.example"],
   ["Попитай Мария Петрова за това.", "name", "Мария Петрова"],
   ["Call +359 88 123 4567.", "phone", "+359 88 123 4567"],
   ["The printer is at 192.0.2.7.", "address", "192.0.2.7"],
@@ -35,7 +36,7 @@ it.each<[string, SkillFindingKind, string]>([
   expect(found.some((one) => one.kind === "secret")).toBe(false);
 });
 
-it.each(['password = os.environ["DB_PASSWORD"]', "api_key: <your key>", "password: ${DB_PASSWORD}", "The password is stored in the vault.", "max_tokens: 4096", "Set `API_KEY` in the settings."])("leaves %j alone", (text) => {
+it.each(['password = os.environ["DB_PASSWORD"]', "api_key: <your key>", "password: ${DB_PASSWORD}", "The password is stored in the vault.", "max_tokens: 4096", "Set `API_KEY` in the settings.", "Clone git@github.com:acme/orders.git and open logo@2x.png."])("leaves %j alone", (text) => {
   expect(kinds(text)).toEqual(new Set());
 });
 
