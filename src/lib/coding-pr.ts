@@ -47,10 +47,10 @@ const CALL_TIMEOUT_MS = 60_000;
 
 
 
-function run(bin: string, args: string[], cwd?: string): Promise<ChildResult> {
+function run(bin: string, args: string[], cwd?: string, timeoutMs = CALL_TIMEOUT_MS): Promise<ChildResult> {
   return runChild(bin, args, {
     cwd,
-    timeoutMs: CALL_TIMEOUT_MS,
+    timeoutMs,
     env: {
       PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
       HOME: process.env.HOME ?? "/home/clawbox",
@@ -60,6 +60,11 @@ function run(bin: string, args: string[], cwd?: string): Promise<ChildResult> {
       LANG: "C",
     },
   });
+}
+
+/** A `gh` call about no folder of the box: the list of pull requests (./coding-pr-list) names its repository itself. */
+export function runGh(args: string[], timeoutMs: number): Promise<ChildResult> {
+  return run("gh", args, os.homedir(), timeoutMs);
 }
 
 const ok = (r: ChildResult) => r.code === 0;

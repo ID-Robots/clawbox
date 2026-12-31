@@ -730,7 +730,7 @@ export const fr: Record<string, string> = {
   "codingAgent.backupBusy": "Sauvegarde…",
   "codingAgent.backupDone": "Sauvegardé sur {repo}",
   "codingAgent.backupFailed": "Impossible de sauvegarder sur GitHub.",
-  "codingAgent.clearRunsHint": "Retire de la liste les exécutions terminées et leurs dossiers de preuves. Les exécutions en cours, en pause ou en brouillon sont conservées — elles gardent une session que vous pouvez reprendre.",
+  "codingAgent.clearRunsHint": "Retire de la liste les exécutions terminées et leurs dossiers de preuves. Les exécutions en cours, en pause ou en brouillon sont conservées — elles gardent une session que vous pouvez reprendre. L'historique des pull requests est effacé aussi.",
   "codingAgent.clearConfirm": "Effacer — touchez encore",
   "codingAgent.clearFailed": "Impossible d'effacer l'historique.",
 
