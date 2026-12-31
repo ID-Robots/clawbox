@@ -4,7 +4,7 @@ icon: "microchip"
 summary: "Everything that can run on the box itself — the agent model, the voice, speech-to-text and memory search — what ships, what you install, and how to run entirely offline."
 ---
 
-**Settings → Local AI** is the inventory of everything that can run on your ClawBox
+**Settings → AI → AI on this box** is the inventory of everything that can run on your ClawBox
 without leaving it: the model that answers, the voice it speaks with, the engine that
 turns your speech into text, and the model that searches your memory.
 
@@ -18,7 +18,7 @@ installed when you ask for it.
 | **Gemma 4** — the agent model (the provider pickers list it as *Gemma 4 (on-device)*) | installed | included |
 | **Kokoro** — the voice | install from this panel | downloaded on request |
 | **Whisper** — speech to text | install from this panel, in your choice of size | downloaded on request |
-| **Memory search model** — Qwen3-Embedding-0.6B | only if you point [Memory Shard](/guides/memory-shard) at the box rather than the cloud | about 640 MB |
+| **Searching your memory** — Qwen3-Embedding-0.6B | only if you point [Memory Shard](/guides/memory-shard) at the box rather than the cloud | about 640 MB |
 | **Larger memory search model** — Qwen3-Embedding-4B | optional, on a PC with an NVIDIA GPU only ([see below](#memory-search-model-06b-or-4b)) | 2.5 GB or 4.3 GB |
 
 <Note>
@@ -41,8 +41,8 @@ Rows are grouped by job: *AI agent model*, *Voice (text to speech)*, *Speech to 
 *Other*, which is where the memory-search model sits. Disk and memory in use are shown per
 row for a model that is installed and running, so you can see what a model costs before you keep it.
 
-<Frame caption="Settings → Local AI on an OpenClaw-edition box">
-  <img src="/images/4.3/settings-local-ai.png" alt="Settings → Local AI: the Local-only mode switch, Gemma 4 ready as the agent's on-box fallback, the Kokoro voice switched off, and Whisper speech to text off until you speak" />
+<Frame caption="Settings → AI → AI on this box on an OpenClaw-edition box">
+  <img src="/images/4.3/settings-local-ai.png" alt="Settings → AI → AI on this box: the Local-only mode switch, Gemma 4 ready as the agent's on-box fallback, the Kokoro voice switched off, and Whisper speech to text off until you speak" />
 </Frame>
 
 ### Installs run in the background
@@ -102,7 +102,7 @@ Memory search on the box runs **Qwen3-Embedding-0.6B** unless you pick otherwise
 with an NVIDIA GPU you can pick **Qwen3-Embedding-4B** instead: a larger model from the same
 family (Apache-2.0, 2,560-dimensional vectors instead of 1,024) that finds the right passage
 more often, and costs more memory and time per file. The choice is in two places — the
-**Memory search model** card in this panel, and **Settings → Embedding model → Model on this
+**Searching your memory** card in this panel, and **Settings → Where your text is read → Model on this
 box** in [Memory Shard](/guides/memory-shard#where-the-index-is-built) — and both do the same
 thing.
 
@@ -133,7 +133,7 @@ want the disk back.
 
 ## Local-only mode
 
-Once the box's own model is set as **primary** or **fallback**, a **Local-only mode** switch
+Once the box's own model is set as **primary** or **fallback**, a **Use only the AI on this box** switch
 appears in this panel. It routes everything to the local model and switches every cloud AI
 provider off, fallbacks included, and switching it back restores the providers it saved.
 Until the local model has one of those two roles the switch is not drawn — there would be
@@ -206,14 +206,14 @@ such a server. It works on both editions, OpenClaw and Hermes.
   exact name of the model it runs, and its API key if it asks for one.
 - On **Hermes**, the model must take at least **64,000 tokens** at once (its context
   window). A smaller one is refused.
-- **Local-only mode** must be off.
+- **Use only the AI on this box** must be off.
 
 ### Connect the engine
 
 <Steps>
   <Step title="Open Local AI">
-    Open **Settings** and click **Local AI** in the list on the left. Scroll down to the
-    **External engine** card. It says *No external engine is set up.*
+    Open **Settings** and click **AI** in the list on the left, then **On this box**. Scroll down to the
+    **AI on another computer of yours** card. It says *No external engine is set up.*
   </Step>
   <Step title="Click Set up">
     Click **Set up**. A form opens.
@@ -268,7 +268,7 @@ To change a setting later, click **Edit** on the card, change it, then click **T
 
 <Steps>
   <Step title="Click Remove">
-    In **Settings → Local AI**, on the **External engine** card, click **Remove**.
+    In **Settings → AI → AI on this box**, on the **AI on another computer of yours** card, click **Remove**.
   </Step>
   <Step title="Confirm">
     Click **Remove and go back to the previous Local AI**. A green line says *Removed. Local
@@ -350,7 +350,7 @@ it is installed, is stopped too. Speech, speech to text and memory search keep r
 the box as before. **Remove** puts back what Local AI was before you saved: the on-device
 model, as the chat's model when it was, or nothing, and Ollama running again when it was.
 
-**Local-only mode** is not available while an external engine is selected on either
+**Use only the AI on this box** is not available while an external engine is selected on either
 edition: it promises that nothing leaves the box, and an external engine is somewhere else.
 
 The full prompt and tool set go to an external engine, like a cloud model. The short

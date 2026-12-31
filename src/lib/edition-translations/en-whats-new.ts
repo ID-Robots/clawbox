@@ -1,7 +1,7 @@
 /**
- * English copy for the desktop's "What's new in 4.5" card (TASK-1059, TASK-1195).
+ * English copy for the desktop's "What's new in 4.6" card (TASK-1059, TASK-1195).
  *
- * The highlights are taken from RELEASE-NOTES-4.5.0.md. They name only what
+ * The highlights are taken from RELEASE-NOTES-4.6.0.md. They name only what
  * the release shipped. When the release notes change, change this too. Each
  * has a full body (the /updating screen's panel) and a short summary (one
  * slide of the desktop card).
@@ -16,28 +16,33 @@
  * picks between them. The catalogue never branches on the edition.
  */
 export const whatsNewEn: Record<string, string> = {
-  "whatsNew.title": "What's new in 4.5",
+  "whatsNew.title": "What's new in 4.6",
   "whatsNew.subtitle": "This box now runs ClawBox {version}.",
-  "whatsNew.highlightsLabel": "Highlights of ClawBox 4.5",
+  "whatsNew.highlightsLabel": "Highlights of ClawBox 4.6",
 
-  "whatsNew.phoneTitle": "ClawBox on your phone",
-  "whatsNew.phoneBody":
-    "On a phone, apps open full screen. Swipe in from the edge to go back, swipe up from the bottom to go home, and swipe up and hold for Recents, one card per open app. Held upright, the home screen shows your apps on pages you swipe through, and you can drag an icon to any free spot.",
-  "whatsNew.oneClaudeSignInTitle": "One Claude sign-in for the whole box",
-  "whatsNew.oneClaudeSignInBody":
-    "On OpenClaw, a Claude sign-in for the chat in Settings → AI → Claude accounts now serves the Coding Agent too. The chat and the Coding Agent use the same account, with no second sign-in and no Connect Anthropic step.",
-  "whatsNew.makeAnAppTitle": "Make me an app",
-  "whatsNew.makeAnAppBody":
-    "Ask the assistant for an app and it makes a real one on the desktop. For a bigger app it starts a Coding Agent run and tells you its run id. Scripts, commands and questions still get a plain answer.",
+  "whatsNew.lookTitle": "A new look, dark or light",
+  "whatsNew.lookBody":
+    "ClawBox has a new look on every box: Anthropomorphic is near-black and the default, Open Air is light. Choose in Settings → Look and language, and the desktop, the apps and the chat follow at once. Settings is sorted by what you want to do and has a search, and Health says in plain words how the box is doing.",
+  "whatsNew.lookSummary": "Near-black Anthropomorphic or light Open Air, for the desktop, the apps and the chat. Settings has a search.",
+  "whatsNew.callTitle": "Call your assistant",
+  "whatsNew.callBody":
+    "Press the call button beside the microphone in the chat and talk. The assistant answers out loud and can work on the box during the call, on OpenClaw and on Hermes. Two switches, both off at first, let the assistant call you and let you start a call by saying Hey Mycroft.",
+  "whatsNew.callSummary": "Press the call button in the chat and talk. The assistant answers out loud and can work during the call.",
+  "whatsNew.rolesTitle": "Ready assistants, one click to install",
+  "whatsNew.rolesBody":
+    "Agent roles in the store are ready assistants for one kind of work: customer support, inbox triage, research, bookkeeping help, meeting notes and ten more. Install one and chat with it in its own tab. Your own assistant stays as it is.",
+  "whatsNew.rolesSummary": "Install an agent role, such as customer support or research, and chat with it in its own tab.",
+  "whatsNew.pairTitle": "Your phone, paired with a scan",
+  "whatsNew.pairBody":
+    "Scan a code in Settings → From anywhere and ClawBox opens on your phone, signed in as you. The phone stays signed in while you use it, and can tell you when the Coding Agent needs you or has finished. You can take it off the list at any time.",
+  "whatsNew.pairSummary": "Scan a code in Settings → From anywhere, and ClawBox opens on your phone, signed in as you.",
+  "whatsNew.checkedTitle": "Coding runs that check their own work",
+  "whatsNew.checkedBody":
+    "After a larger coding run, a separate checker goes through what you asked for and sends back what fails. The Coding Agent opens on what runs now, a project is one conversation with an overview, and when a run is stuck the assistant helps first and asks you last.",
+  "whatsNew.checkedSummary": "A separate checker goes through what you asked for, and the assistant helps a stuck run first.",
 
   // The card's slides: one highlight each, so each gets a one- or two-line
   // summary. The bodies above stay whole for the /updating screen's panel.
-  "whatsNew.phoneSummary":
-    "On a phone, apps open full screen. Swipe in from the edge to go back, and swipe up and hold for Recents.",
-  "whatsNew.oneClaudeSignInSummary":
-    "On OpenClaw, one Claude sign-in serves both the chat and the Coding Agent.",
-  "whatsNew.makeAnAppSummary":
-    "Ask the assistant for an app and it makes a real one on the desktop, or starts the Coding Agent for a bigger one.",
 
   // 4.3's highlights, kept for the /updating showcase's demos (see above).
   "whatsNew.screenshotTitle": "Screenshots, built in",
@@ -106,7 +111,7 @@ export const whatsNewEn: Record<string, string> = {
   "whatsNew.previousScreenshot": "Previous screenshot",
   "whatsNew.nextScreenshot": "Next screenshot",
 
-  "whatsNew.readMore": "Read what's new in 4.5",
+  "whatsNew.readMore": "Read what's new in 4.6",
 
   // The plan section: only the lines the box's plan does not cover yet.
   "whatsNew.planTitle": "Unlock with a ClawBox AI plan",
@@ -117,5 +122,5 @@ export const whatsNewEn: Record<string, string> = {
   "whatsNew.seePlans": "See plans",
 
   "whatsNew.gotIt": "Got it",
-  "whatsNew.dismiss": "Dismiss What's new in 4.5",
+  "whatsNew.dismiss": "Dismiss What's new in 4.6",
 };

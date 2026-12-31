@@ -72,7 +72,7 @@ the agent's MCP server reads it once at startup.
 The edition is a property of the install, not a setting you flip: updates never
 change it, and nothing else in the desktop or the API touches it either, apart from
 the setup wizard's one-time **Choose your assistant** on an `unselected` box (below). The one
-way to change it on a device you own is **Settings → Harness**, which reinstalls
+way to change it on a device you own is **Settings → Advanced → Engine and permissions**, which reinstalls
 the box as the other edition and re-bakes this file — a deliberate, Max-plan
 operation that takes minutes and reloads the desktop. See
 [Switching editions](/editions/switching).
@@ -122,7 +122,7 @@ signing in does not carry across. A device installed over the top of another
 edition ends up with no usable model while still reporting that setup is
 complete, which is why a bare `CLAWBOX_EDITION` change is refused rather than
 half performed. The supported way to change a device's edition is
-[Settings → Harness](/editions/switching), which runs the installer's own steps in
+[Settings → Advanced → Engine and permissions](/editions/switching), which runs the installer's own steps in
 the right order and carries the credentials it can across.
 
 If an edition's units are ever found running on a device that does not belong to
@@ -165,8 +165,7 @@ browser you and the assistant share), the **Screenshot** app, webapps and their 
 links, System Update, updates, networking and mDNS, and the login model are all
 edition-independent. So are [Memory Shard](/guides/memory-shard),
 [Prime Radiant](/guides/prime-radiant), [Local AI](/guides/local-ai), the
-[mascot pet](/guides/appearance), the [chat](/guides/chat), the **Protect ClawBox files from
-the agent** switch in Settings → Harness, and the four guided
+[mascot pet](/guides/appearance), the [chat](/guides/chat), the **Keep ClawBox's own files safe from it** switch in Settings → Advanced → Engine and permissions, and the four guided
 [messaging channels](/guides/messaging-channels).
 
 ## What differs

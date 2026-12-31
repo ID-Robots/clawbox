@@ -6,7 +6,7 @@ summary: "How ClawBox updates work: what the box follows, the update pipeline, t
 
 ClawBox updates are **git-based**: the device tracks the [ID-Robots/clawbox](https://github.com/ID-Robots/clawbox) repository and follows one branch of it — `main`, the release channel, unless the box records another. A release is a `vX.Y.Z` tag on `main`. The updater hard-syncs the code to the tip of the branch the box follows and rebuilds in place.
 
-<Frame caption="Settings → System Update, the same pipeline seen from the settings panel">
+<Frame caption="Settings → Updates, the same pipeline seen from the settings panel">
   <img src="/images/4.0/settings-update.png" alt="The System Update section of Settings, reporting what the device has installed and whether an update is waiting." />
 </Frame>
 
@@ -14,14 +14,14 @@ ClawBox updates are **git-based**: the device tracks the [ID-Robots/clawbox](htt
 
 1. **Resolve the branch it follows**: the branch recorded in `.update-branch`, else the branch the checkout is on, else `main` (see [Update channels](#update-channels)). A ClawBox Workstation follows `workstation` instead (see [ClawBox Workstation](#clawbox-workstation)).
 2. **Ask origin, twice and anonymously**: the release tags (`git ls-remote`, only `vX.Y.Z` counts) and a fetch of the followed branch. There is deliberately no `git fetch --tags`.
-3. **Offer what the box is behind.** On `main` the update is offered by its release name (`v4.5.1`) when a newer tag exists; on any other branch, or on a `main` that moved on with no newer tag, it is named by the commit it installs (`beta@1a2b3c4`). A box whose served build was made from a different commit than its checkout is offered a **Rebuild**.
-4. The "Installed" version is read from `package.json`; OpenClaw's target version comes from the pin file `config/openclaw-target.txt` (2026.12.22 on beta after 4.5.1; 4.5.0 and 4.5.1 shipped 2026.12.6, 4.4.2 shipped 2026.12.2, 4.4.1 shipped 2026.11.12, 4.4.0 shipped 2026.11.5, 4.3 shipped 2026.10.9), Hermes Agent's from `install.sh` (v1.1.2 on beta after 4.5.1; 4.5.0 and 4.5.1 shipped v1.0.0, 4.4.2 shipped v0.23.6, 4.4.0 and 4.4.1 shipped v0.23.3, 4.3 shipped v0.22.5). On a Hermes box the OpenClaw half reports nothing to update.
+3. **Offer what the box is behind.** On `main` the update is offered by its release name (`v4.6.0`) when a newer tag exists; on any other branch, or on a `main` that moved on with no newer tag, it is named by the commit it installs (`beta@1a2b3c4`). A box whose served build was made from a different commit than its checkout is offered a **Rebuild**.
+4. The "Installed" version is read from `package.json`; OpenClaw's target version comes from the pin file `config/openclaw-target.txt` (2026.12.22 since 4.6.0; 4.5.0 and 4.5.1 shipped 2026.12.6, 4.4.2 shipped 2026.12.2, 4.4.1 shipped 2026.11.12, 4.4.0 shipped 2026.11.5, 4.3 shipped 2026.10.9), Hermes Agent's from `install.sh` (v1.1.2 since 4.6.0; 4.5.0 and 4.5.1 shipped v1.0.0, 4.4.2 shipped v0.23.6, 4.4.0 and 4.4.1 shipped v0.23.3, 4.3 shipped v0.22.5). On a Hermes box the OpenClaw half reports nothing to update.
 
 A check that reached origin is cached for 30 minutes (a refusal for 60 seconds); **Check for updates** (`?force=1`), a finished update or a change of branch drops the cache. A check that could not reach origin reports **Couldn't reach the update server** rather than "up to date".
 
 ## The update pipeline
 
-Started from the **System Update** app (or Settings → System Update, the same screen). Steps, in order — each privileged step runs as a `clawbox-root-update@<step>` systemd unit, and a step that does not apply to the box (an OpenClaw step on Hermes, the Jetson runtime on x64) is left out of the list:
+Started from the **System Update** app (or Settings → Updates, the same screen). Steps, in order — each privileged step runs as a `clawbox-root-update@<step>` systemd unit, and a step that does not apply to the box (an OpenClaw step on Hermes, the Jetson runtime on x64) is left out of the list:
 
 | Step | What it does |
 |---|---|
