@@ -60,6 +60,8 @@ const MAX_DEPTH = 6;
 const RECEIPTS_KEY = "skill_uploads";
 
 interface Receipt { slug: string; version: string; digest: string }
+/** `unanswered`: sent, and the Store's answer was lost. Its own list tells whether it has it. */
+type Kept = Partial<Receipt> & { unanswered?: Receipt };
 
 /** One skill made here. `id` is what the browser names it by; it is only ever looked up in the list. `dir` is a folder under `root`. */
 interface Found { id: string; dir: string; root: string }
@@ -346,8 +348,18 @@ function offBecause(status: PublishStatus): UploadOff | null {
   return status.canPublish ? null : "coming_soon";
 }
 
-async function receipts(): Promise<Record<string, Receipt>> {
-  return recordIn(await get(RECEIPTS_KEY)) as Record<string, Receipt>;
+async function receipts(): Promise<Record<string, Kept>> {
+  return recordIn(await get(RECEIPTS_KEY)) as Record<string, Kept>;
+}
+
+/** What was sent without an answer counts once the Store lists it, unless another skill of this box has that address. */
+function settled(kept: Record<string, Kept>, apps: PublishStatus["apps"]): Record<string, Kept> {
+  return Object.fromEntries(Object.entries(kept).map(([id, one]) => {
+    const sent = one.unanswered;
+    const there = sent && apps.some((app) => app.kind === "skill" && app.slug === sent.slug && app.version === sent.version)
+      && !Object.entries(kept).some(([other, { slug }]) => other !== id && slug === sent.slug);
+    return [id, there ? sent : one];
+  }));
 }
 
 interface InStore { slug: string | null; app: Record<string, unknown> | null; taken: boolean }
@@ -357,7 +369,7 @@ interface InStore { slug: string | null; app: Record<string, unknown> | null; ta
  * of this box uploaded to, an app of the owner's that is no skill, or whatever
  * stands at one the owner typed is taken: publishing there would replace it.
  */
-function inStore(skill: { id: string; name: string }, all: readonly { id: string }[], kept: Record<string, Receipt>, status: PublishStatus, asked?: string): InStore {
+function inStore(skill: { id: string; name: string }, all: readonly { id: string }[], kept: Record<string, Kept>, status: PublishStatus, asked?: string): InStore {
   const own = kept[skill.id]?.slug ?? slugFromName(skill.name) ?? slugFromName(skill.id.split("/").pop() ?? "");
   const slug = asked ?? own;
   if (!slug) return { slug: null, app: null, taken: false };
@@ -370,7 +382,8 @@ const versionOf = (app: Record<string, unknown> | null): string | null => (typeo
 
 /** The skills made on this box, and which of them are in the Store. */
 export async function listMySkills(): Promise<MySkills> {
-  const [found, status, kept] = await Promise.all([foundSkills(), storePublishStatus(), receipts()]);
+  const [found, status, all] = await Promise.all([foundSkills(), storePublishStatus(), receipts()]);
+  const kept = settled(all, status.apps);
   const asked = status.linked && status.canPublish !== null;
   const named = await Promise.all(found.map(async (one) => ({ ...one, ...labels(await readMaybe(path.join(one.dir, "SKILL.md")) ?? "", one.dir) })));
   const skills = await Promise.all(named.map(async ({ id, dir, root, name, description }): Promise<MySkill> => {
@@ -384,7 +397,7 @@ export async function listMySkills(): Promise<MySkills> {
 }
 
 /** Whether what is here changed after what the Store has. Uploaded from here: by its content. From elsewhere: by the clock. */
-async function isNewer(at: Pick<Found, "dir" | "root">, app: Record<string, unknown>, receipt: Receipt | undefined): Promise<boolean> {
+async function isNewer(at: Pick<Found, "dir" | "root">, app: Record<string, unknown>, receipt: Kept | undefined): Promise<boolean> {
   const skill = await readSkill(at).catch(() => null);
   if (!skill) return false;
   if (receipt && receipt.version === app.version) return receipt.digest !== skill.digest;
@@ -398,8 +411,11 @@ const stopsUpload = (one: SkillFinding) => one.kind === "secret";
 
 /** One at a time: of two uploads that end together, each would write the other's receipt away. */
 let remembering: Promise<unknown> = Promise.resolve();
-function remember(id: string, receipt: Receipt): Promise<unknown> {
-  remembering = remembering.then(async () => set(RECEIPTS_KEY, { ...(await receipts()), [id]: receipt }))
+function remember(id: string, receipt: Kept): Promise<unknown> {
+  remembering = remembering.then(async () => {
+    const all = await receipts();
+    return set(RECEIPTS_KEY, { ...all, [id]: receipt.unanswered ? { ...all[id], ...receipt } : receipt });
+  })
     .catch((err) => console.warn("[my-skills] uploaded, but not remembered:", err instanceof Error ? err.message : err));
   return remembering;
 }
@@ -407,7 +423,8 @@ function remember(id: string, receipt: Receipt): Promise<unknown> {
 async function screenOf(id: string, found: readonly Found[], asked?: string): Promise<{ screen: SkillScreen; skill: ReadSkill; at: InStore; status: PublishStatus }> {
   const one = found.find((candidate) => candidate.id === id);
   if (!one) throw new SkillError({ code: "not_found" });
-  const [skill, known, status, kept] = await Promise.all([readSkill(one), knownHere(), storePublishStatus(), receipts()]);
+  const [skill, known, status, all] = await Promise.all([readSkill(one), knownHere(), storePublishStatus(), receipts()]);
+  const kept = settled(all, status.apps);
   const files: SkillFile[] = [];
   for (const { path: rel, bytes } of skill.files) {
     const text = skillFileText(bytes);
@@ -474,10 +491,12 @@ async function sendSkill(asked: SkillUpload): Promise<{ created: boolean; versio
   // No time of a file: it is nobody's business when the owner worked on it.
   const buffer = await packTarGz(skill.files.map((file) => ({ path: file.path, type: "file" as const, mode: file.executable ? 0o755 : 0o644, mtime: 0, data: file.bytes })), { maxBytes: SKILL_MAX_BYTES * 2 });
   const outcome = await sendPackage({ slug: at.slug, name: skill.name, description: skill.description, kind: "skill", version: screen.version, iconUrl: "" }, { buffer, size: buffer.length }, token);
+  const receipt: Receipt = { slug: at.slug, version: screen.version, digest: skill.digest };
   if (!outcome.ok) {
     console.warn(`[my-skills] upload refused: ${outcome.code}`);
+    if (outcome.retryable) await remember(asked.id, { unanswered: receipt });
     throw new SkillError({ code: outcome.code, message: publishFailure(outcome.code, outcome.message).message });
   }
-  await remember(asked.id, { slug: at.slug, version: screen.version, digest: skill.digest });
+  await remember(asked.id, receipt);
   return { created: outcome.created, version: screen.version, storeUrl: outcome.storeUrl };
 }

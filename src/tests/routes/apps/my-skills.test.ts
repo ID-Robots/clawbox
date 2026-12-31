@@ -27,7 +27,7 @@ const HEX_KEY = ["9f8a7b6c5d4e3f2a", "1b0c9d8e7f6a5b4c"].join("");
 
 interface Upload { metadata: Record<string, unknown>; files: { path: string; text: string }[] }
 /** The stand-in Store: what it lists, whether it takes skills, and every upload it got. */
-const store = { apps: [] as Record<string, unknown>[], kinds: ["server", "webapp", "site", "tool", "skill"] as string[] | undefined, uploads: [] as Upload[] };
+const store = { apps: [] as Record<string, unknown>[], kinds: ["server", "webapp", "site", "tool", "skill"] as string[] | undefined, uploads: [] as Upload[], answer: "full" as "full" | "lost" | "none" };
 let server: http.Server;
 let session: SessionFixture;
 let home: string;
@@ -39,12 +39,14 @@ async function standIn(req: http.IncomingMessage, res: http.ServerResponse): Pro
   for await (const chunk of req) chunks.push(chunk as Buffer);
   const say = (status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
   if (req.method === "GET") return say(200, { canPublish: true, kinds: store.kinds, apps: store.apps });
+  if (store.answer === "none") return void req.socket.destroy();
   const form = await new Response(Buffer.concat(chunks), { headers: { "content-type": String(req.headers["content-type"]) } }).formData();
   const metadata = JSON.parse(String(form.get("metadata"))) as Record<string, unknown>;
   const bytes = Buffer.from(await (form.get("package") as File).arrayBuffer());
   store.uploads.push({ metadata, files: readTarGz(bytes, { maxBytes: 1e7, maxEntries: 1000 }).map((entry) => ({ path: entry.path, text: String(entry.data) })) });
   const created = !store.apps.some((app) => app.slug === metadata.slug);
   store.apps = [...store.apps.filter((app) => app.slug !== metadata.slug), { ...metadata, updatedAt: new Date().toISOString() }];
+  if (store.answer === "lost") return void req.socket.destroy();
   say(created ? 201 : 200, { app: metadata, created });
 }
 
@@ -88,7 +90,7 @@ beforeEach(async () => {
   session = installSessionFixture();
   write(home, { ".openclaw/openclaw.json": "{}", ".hermes/skills/.bundled_manifest": "" });
   fs.mkdirSync(path.join(workspace(), "skills"), { recursive: true });
-  Object.assign(store, { apps: [], kinds: ["server", "webapp", "site", "tool", "skill"], uploads: [] });
+  Object.assign(store, { apps: [], kinds: ["server", "webapp", "site", "tool", "skill"], uploads: [], answer: "full" });
   server = http.createServer((req, res) => { void standIn(req, res); });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   process.env.PORTAL_WEB = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -389,6 +391,20 @@ describe.each(["openclaw", "hermes"])("an upload on %s", (active) => {
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ code: "slug_taken" });
     expect(store.uploads).toEqual([]);
+    expect((await upload(screen)).status).toBe(200);
+  });
+
+  it("knows a skill at an address of the owner's own again when the Store's answer was lost", async () => {
+    write(made("weekly-report"), { "SKILL.md": skill("Weekly report") });
+    store.answer = "none";
+    expect(await (await upload(await screenOf(idOf("weekly-report")), [], "our-week")).json()).toMatchObject({ code: "unreachable" });
+    expect(await screenOf(idOf("weekly-report"))).toMatchObject({ slug: "weekly-report", version: "1.0.0", isNew: true });
+    store.answer = "lost";
+    expect(await (await upload(await screenOf(idOf("weekly-report")), [], "our-week")).json()).toMatchObject({ code: "unreachable" });
+    store.answer = "full";
+    expect(await listed()).toMatchObject([{ store: { slug: "our-week", version: "1.0.0", newer: false } }]);
+    const screen = await screenOf(idOf("weekly-report"));
+    expect(screen).toMatchObject({ slug: "our-week", version: "1.0.1" });
     expect((await upload(screen)).status).toBe(200);
   });
 
