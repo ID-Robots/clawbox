@@ -233,6 +233,14 @@ function underName(kind: "password" | "key", value: string, how: { quoted: boole
 /** A token by its shape is a secret whatever stands around it, unless it says itself that it is an example. */
 const exampleToken = (token: string) => !/\d/.test(token) && PLACEHOLDER_RE.test(token.replace(/[_-]/g, " "));
 
+/**
+ * A long value of letters and digits that makes no words. Where the line, or
+ * the top of its table, speaks of a key it needs a yes, whatever stands
+ * between the two: `| Token |`, `API key 8f3k…`, `set("API_KEY", "8f3k…")`.
+ */
+const strayValue = (text: string) =>
+  [...text.matchAll(/(?<![\w+/=.-])[A-Za-z0-9_-]{16,200}(?![\w+/=-])/g)].some(([v]) => /\d/.test(v) && /[A-Za-z]/.test(v) && (/^[0-9a-f-]+$/i.test(v) || (!wordy(v) && !madeOfWords(v) && !PLACEHOLDER_RE.test(v))));
+
 /** `start` is the command that `line` goes on with, when the line before ended with "\". */
 function secretIn(line: string, known: KnownHere, start = ""): "secret" | "maybe" | null {
   if (known.secrets.some((value) => value.length >= 8 && line.includes(value))) return "secret";
@@ -413,6 +421,7 @@ export function checkSkillText(text: string, known: KnownHere): SkillFinding[] {
   const lines = text.normalize("NFKC").replace(INVISIBLE_RE, "").split(/\r\n|\r|\n/);
   let start = "";
   let columns: { sep: string; kinds: ("password" | "key" | null)[] } | null = null;
+  let tableOfKeys: string | null = null;
   lines.forEach((full, i) => {
     const line = i + 1;
     const goesOn = i > 0 && lines[i - 1].endsWith("\\");
@@ -437,6 +446,9 @@ export function checkSkillText(text: string, known: KnownHere): SkillFinding[] {
       const kind = names.find(Boolean) ?? null;
       if (kind) cells.forEach((cell, n) => { if (!names[n]) under(kind, cell); });
     }
+    if (named) tableOfKeys = sep && (lines[i + 1] ?? "").includes(sep) ? sep : null;
+    else if (tableOfKeys && !flat.includes(tableOfKeys)) tableOfKeys = null;
+    if (!inTable && (named || tableOfKeys) && strayValue(flat)) inTable = "maybe";
     if (!full.trim()) return;
     for (const piece of pieces(full)) {
       const secret = inTable === "secret" ? inTable : secretIn(piece, known, goesOn ? start : "") ?? inTable;

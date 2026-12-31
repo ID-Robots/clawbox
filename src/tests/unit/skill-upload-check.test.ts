@@ -191,3 +191,24 @@ it("asks for a look at a file that is no text", () => {
   expect(skillFileText(bytes)).toBeNull();
   expect(checkSkillFile({ path: "logo.png", bytes, text: null }, known)).toContainEqual({ kind: "unreadable", line: null, text: null });
 });
+
+describe("a long value on a line, or in a table, that speaks of a key", () => {
+  const value = ["8f3kd02mZp", "Q91xLw77ab"].join("");
+  it.each([
+    ["a Token column", `| Service | Token |\n|---|---|\n| Store | ${value} |`],
+    ["a Token column with a hex value", `| Service | Token |\n|---|---|\n| Store | ${"9a0b1c2d".repeat(4)} |`],
+    ["a Key column, second row", `| Service | Key |\n|---|---|\n| Mail | none |\n| Store | ${value} |`],
+    ["a token column of a CSV file", `service,token\nstore,${value}\n`],
+    ["no sign between", `Use the API key ${value} here`],
+    ["an arrow", `API key -> ${value}`],
+    ["an argument", `set("API_KEY", "${value}")`],
+  ])("needs a yes: %s", (_, text) => {
+    expect(kinds(text)).toEqual(new Set(["maybe"]));
+  });
+  it.each([
+    ["names and words", "| Token | Meaning |\n|---|---|\n| color-primary-500 | the main colour |\n| claude-opus-5-6-fast | a model |"],
+    ["a build number after the table", `| Token | Meaning |\n|---|---|\n| short | x |\n\nBuild ${value} is out`],
+  ])("says nothing about %s", (_, text) => {
+    expect(kinds(text)).toEqual(new Set());
+  });
+});
