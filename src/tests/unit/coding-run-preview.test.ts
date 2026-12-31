@@ -889,6 +889,45 @@ describe("coding-run-preview, in Claude Code's form", () => {
       for (const part of [GONE, HERE]) expect(bytes).not.toContain(part);
     }, 15_000);
 
+    it.each(["in the list, its secret as it was", "in the list, its secret replaced", "in its older file, its secret replaced", "gone"])("knows the run this one carries on in the same transcript: its record is %s", async (how) => {
+      await store.setSecret({ name: "CHECK_DEPLOY", value: OLD, inject: true });
+      const began = Date.now() + 60_000; // when the new run did
+      const earlier = { id: "run-first1", sessionId: "carried-on", status: "completed", startedAt: Date.now(), credentialsCopy: "c1", secretNames: ["CHECK_DEPLOY"], secretScopes: { CHECK_DEPLOY: "@box" } };
+      // Its start as a pause moves it on; the first attempt's is the real one.
+      const run = { id: "run-second2", sessionId: "carried-on", status: "completed", resumedFrom: earlier.id, startedAt: began + 90_000, attempts: [{ startedAt: began }] };
+      const data = path.join(own, "data");
+      fs.writeFileSync(path.join(data, "coding-agent-runs.json"), JSON.stringify(how.startsWith("in the list") ? [run, earlier] : [run]));
+      if (how.startsWith("in its older file")) {
+        fs.mkdirSync(path.join(data, "coding-agent-history"));
+        fs.writeFileSync(path.join(data, "coding-agent-history", `${earlier.id}.json`), JSON.stringify(earlier));
+      }
+      await new Promise((r) => setTimeout(r, 5));
+      if (!how.endsWith("as it was")) await store.setSecret({ name: "CHECK_DEPLOY", value: NEW });
+      const carried = path.join(root, "projects", "carried-on.jsonl");
+      const steps = (id: string, word: string) => [
+        { type: "user", message: { content: `ask ${word}` } },
+        { type: "assistant", message: { id, content: [{ type: "text", text: `say ${word}` }, { type: "tool_use", id: `${id}a`, name: "Bash", input: { command: `echo ${word}` } }] } },
+        { type: "user", message: { content: [{ type: "tool_result", tool_use_id: `${id}a`, content: `got ${word}` }] } },
+        { type: "assistant", message: { id, content: [{ type: "tool_use", id: `${id}b`, name: "TodoWrite", input: { todos: [{ content: `do ${word}`, activeForm: `doing ${word}`, status: "in_progress" }] } }] } },
+        { type: "user", message: { content: [{ type: "tool_result", tool_use_id: `${id}b`, content: "ok" }] } },
+      ];
+      fs.writeFileSync(carried, [
+        ...steps("m0", OLD), // no time at all
+        ...steps("m1", OLD).map((l) => ({ ...l, timestamp: new Date(began - 1000).toISOString() })),
+        ...steps("m2", "hello").map((l) => ({ ...l, timestamp: new Date(began + 1000).toISOString() })),
+      ].map((l) => JSON.stringify(l) + "\n").join(""));
+      const until = (o: string) => o.includes("Run completed");
+      for (const id of [run.id, ""]) {
+        const { out } = await watch([carried, id], { CLAWBOX_ROOT: own }, CEILING_MS, { until });
+        expect(out).not.toContain("deploy words");
+        expect(times(out, "<secret:CHECK_DEPLOY>")).toBe(how.endsWith("as it was") ? 9 : 0);
+        // Of a run nobody can say anything of, only its own text is held back.
+        for (const part of ["❯ ask hello", "● say hello", "● Bash(echo hello)", "⎿  got hello", "◼ do hello"]) expect(times(out, part), out).toBe(how.endsWith("replaced") ? 0 : 1);
+        expect(times(out, "Bash(not shown)")).toBe(how === "gone" ? 2 : how.endsWith("as it was") ? 0 : 3);
+      }
+      expect((await inTerminal(carried, own, 120, { until })).bytes).not.toContain("deploy words");
+    }, 15_000);
+
     it.each(["its own", "its builder's"])("holds new text back when %s copy goes while the record says running, until the record follows", async (whose) => {
       await store.setSecret({ name: "CHECK_DEPLOY", value: OLD, inject: true });
       await began({ value: OLD, own: "stored" });
@@ -1023,6 +1062,31 @@ describe("coding-run-preview, in Claude Code's form", () => {
     }
     expect(bytes).not.toContain("\u001b[38;2;78;186;101m● "); // the green of a call that went well
   });
+
+  it.each(["knows when the run ended", "does not say when it ended"])("shows the result of a resumed run's call when the record is late and %s", async (how) => {
+    const elsewhere = workdir();
+    const at = session("late-record", [["Bash", { command: "echo one" }, "one"]]);
+    const run = { id: "run-k3x9q2ab", sessionId: "late-record", status: "completed", startedAt: Date.now() - 9000, ...(how.startsWith("knows") ? { completedAt: Date.now() - 1000 } : {}) };
+    runsFile(elsewhere, run);
+    for (const terminal of [true, false]) {
+      const before = fs.readFileSync(at, "utf8");
+      let step = 0;
+      const add = (type: string, message: Record<string, unknown>) => fs.appendFileSync(at, JSON.stringify({ type, timestamp: new Date().toISOString(), message }) + "\n");
+      const onOutput = (o: string) => {
+        if (step || !o.includes("Run completed")) return;
+        step = 1;
+        add("assistant", { id: "late", content: [{ type: "tool_use", id: "late1", name: "Bash", input: { command: "echo two" } }] });
+        setTimeout(() => add("user", { content: [{ type: "tool_result", tool_use_id: "late1", content: "the real result" }] }), 5 * POLL_MS);
+      };
+      const until = (o: string) => o.includes("the real result");
+      const text = terminal
+        ? (await inTerminal(at, elsewhere, 120, { until, onOutput })).bytes
+        : (await watch([at], { CLAWBOX_ROOT: elsewhere }, CEILING_MS, { until, onOutput })).out;
+      expect(times(text, "the real result")).toBe(1);
+      if (how.startsWith("knows")) expect(text).not.toContain("No result");
+      fs.writeFileSync(at, before);
+    }
+  }, 20_000);
 
   it("opens a very long transcript on its last steps, without holding all of it in memory", async () => {
     const steps = 1200;

@@ -54,6 +54,7 @@ RUN_ID = sys.argv[2] if len(sys.argv) > 2 else ""
 ROOT = os.environ.get("CLAWBOX_ROOT") or "/home/clawbox/clawbox"
 DATA = os.path.join(ROOT, "data")
 RUNS = os.path.join(DATA, "coding-agent-runs.json")
+OLDER_RUNS = os.path.join(DATA, "coding-agent-history")  # one file per run past the newest thirty (coding-run-history.ts)
 try:
     HEARTBEAT = max(0.2, float(os.environ.get("CLAWBOX_PREVIEW_HEARTBEAT", "20")))
 except ValueError:
@@ -239,10 +240,11 @@ class Secrets:
         self.pairs = []
         self.by_line = False    # whether what is masked now keeps its number of lines
         self.missing = False
+        self.since = 0          # text older than this (seconds) is of a run nothing is known of
         self.seen = None        # the files as they were at the last good read
         self.files = None       # and as they were at the last look
         self.wait = False       # whether to look once more before anything is drawn
-        self.since = None       # when `missing` began, for a value that was known before
+        self.lost_at = None     # when `missing` began, for a value that was known before
         self.log = b""          # the store's own log of what was done with it, as far as it was read
         self.log_seen = None
         self.saved = collections.Counter()  # the values it tells of since the last sure look
@@ -254,8 +256,9 @@ class Secrets:
         self.known = set()      # what records said a run was handed, once all of it was had
 
     def update(self, runs):
-        """Know what the run holds as of now. `runs`: its record, and its
-        builder's for a checker, which reads what that wrote. With no record it
+        """Know what the run holds as of now. `runs`: its record, its builder's
+        for a checker, which reads what that wrote, and those of the other runs
+        in its transcript. With no record it
         is the store's, all this box can say of it. The files are read again
         only when one of them changed. True when a value was missed: saved and
         replaced between two looks, it is in no file any more. None when that
@@ -274,14 +277,14 @@ class Secrets:
         # An id with no record, or a checker with no builder's: what it got is not known.
         was = self.files and self.missing
         self.missing = self.seen != now or any(e["value"] is None for e in self.store.values()) or bool(RUN_ID and not runs) \
-            or (bool(runs) and isinstance(runs[0].get("acceptanceOf"), str) and len(runs) < 2) \
+            or (bool(runs) and isinstance(runs[0].get("acceptanceOf"), str) and all(r.get("id") != runs[0]["acceptanceOf"] for r in runs[1:])) \
             or any([self.unknown(r, kept) for r, kept in zip(runs, self.sealed)])
         # The log is written just after the store, and the record up to a second
         # after a sealed copy came or went: what was read is drawn a look later.
         changed, self.files = self.files not in (None, now), now
         if self.missing and was is False:
-            self.since = time.monotonic()
-        self.wait = changed or self.missing and self.since is not None and time.monotonic() - self.since < 3
+            self.lost_at = time.monotonic()
+        self.wait = changed or self.missing and self.lost_at is not None and time.monotonic() - self.lost_at < 3
         if changed or self.seen != now:
             return None
         missed = self.saved != self.had
@@ -551,9 +554,9 @@ def tidy(v):
     return [tidy(x) for x in v] if isinstance(v, list) else v
 
 
-def untold(moments):
-    """Whether a value was missed in one of the moments a text was read in."""
-    return any(missed for missed, in moments)
+def untold(read_in):
+    """Whether a value was missed in one of the moments a text was read in, or it is of a run nothing is known of."""
+    return any(moment[0] or at < SECRETS.since for moment, at in read_in)
 
 
 def call_title(call):
@@ -792,12 +795,14 @@ class View:
         self.task = None        # the first prompt, for a view that opens after it scrolled off
         self.fresh = None       # blocks not on screen yet; None before the first draw, which is of `blocks`
         self.moment = [False]   # from one sure look at the secrets to the next: whether a value was missed in it
-        self.read_in = []       # the moments the entry at hand was read in
+        self.moments = []       # those the line at hand was read in
+        self.read_in = []       # and each with the time the line's entry has, 0 for none
         self.held = False       # whether text was held back in what is on screen
         self.pending = {}       # calls with no result yet, by id, in order
+        self.given_up = {}      # those that were shown as having none
         self.seen = set()       # what was read already: an entry can stand in the file twice
         self.todos = []         # (status, words, words while it is worked on)
-        self.plan_read = []     # the moments it was read in
+        self.plan_read = []     # its `read_in`
         self.last_call = None   # without a terminal: the call the output ends with
         self.region = 0         # rows under the steps, redrawn in place
         self.drawn = None
@@ -834,6 +839,7 @@ class View:
     def read(self, d):
         """One transcript entry. Only the conversation is drawn: Claude Code
         also files copies of its requests, which hold the same calls again."""
+        self.read_in = [(moment, stamped(d)) for moment in self.moments]
         kind = d.get("type")
         if kind == "system" and d.get("subtype") == "compact_boundary":
             self.add("note", "Conversation compacted")
@@ -878,7 +884,7 @@ class View:
             if msg.get("id") and old["turn"] and old["turn"] != msg["id"]:
                 self.settle(key, "", {}, None)
         i = b.get("input") if isinstance(b.get("input"), dict) else {}
-        call = {"name": str(b.get("name") or "tool"), "input": i, "cwd": str(d.get("cwd") or ""), "turn": msg.get("id"), "since": when(d), "read": self.read_in}
+        call = {"name": str(b.get("name") or "tool"), "input": i, "cwd": str(d.get("cwd") or ""), "turn": msg.get("id"), "at": stamped(d), "since": stamped(d) or time.time(), "read": self.read_in}
         if call["name"] == "TodoWrite":
             todos = i.get("todos") if isinstance(i.get("todos"), list) else []
             call["todos"] = [(x.get("status"), str(x.get("content") or ""), str(x.get("activeForm") or "")) for x in todos if isinstance(x, dict)]
@@ -887,8 +893,12 @@ class View:
     def settle(self, key, content, extra, error):
         """`error` None: it never got a result, and may not have been done."""
         call = self.pending.pop(key, None)
+        if call is None and key in self.given_up:
+            call = dict(self.given_up.pop(key))  # it comes after all: shown once more, with its result
         if call is None:
             return  # of a call this file does not hold
+        if error is None:
+            self.given_up[key] = call
         shown = call.pop("shown", False)
         last = self.last_call is call
         call.update(result=content, extra=extra, error=error, read=call["read"] + (self.read_in if error is not None else []))
@@ -985,11 +995,11 @@ class View:
         return rows[:height - 1 - len(said)] + said
 
 
-def when(d):
+def stamped(d):
     try:
         return datetime.datetime.fromisoformat(str(d["timestamp"]).replace("Z", "+00:00")).timestamp()
     except (KeyError, ValueError):
-        return time.time()
+        return 0
 
 
 def parse(line):
@@ -1034,18 +1044,40 @@ class Turns:
         self.n += 1
 
 
+def older_run(run_id):
+    try:
+        with open(os.path.join(OLDER_RUNS, f"{re.fullmatch(r'run-[a-z0-9]+', run_id)[0]}.json"), encoding="utf-8") as fh:
+            run = json.load(fh)
+            return run if run["id"] == run_id else None
+    except Exception:
+        return None
+
+
 def find_runs():
-    """The record for this transcript, and its builder's for a checker, or
-    none: by id when the app passed one, by session otherwise. A missing or
-    half-written file is none too — the runner rewrites it every second while a
-    run is busy."""
+    """The record for this transcript, its builder's for a checker, and those of
+    the other runs the transcript holds, or none: by id when the app passed one,
+    by session otherwise. A missing or half-written file is none too — the
+    runner rewrites it every second while a run is busy. And the time in seconds
+    before which the text is of a run whose record is gone, or 0."""
     try:
         with open(RUNS, encoding="utf-8") as fh:
             runs = [r for r in json.load(fh) if isinstance(r, dict)]
     except Exception:
-        return []
+        return [], 0
     found = [r for r in runs if (r.get("id") == RUN_ID if RUN_ID else r.get("sessionId") == SESSION)][:1]
-    return found + [b for r in found for b in runs if r.get("acceptanceOf") and b.get("id") == r["acceptanceOf"]][:1]
+    found += [b for r in found for b in runs if b is not r and (b.get("sessionId") == SESSION or r.get("acceptanceOf") and b.get("id") == r["acceptanceOf"])]
+    # A run that carries another one on has a record of its own, and writes on in the same transcript.
+    at, met = found[0] if found else {}, set()
+    while at.get("resumedFrom") and at["resumedFrom"] not in met:
+        met.add(at["resumedFrom"])
+        earlier = next((r for r in runs if r.get("id") == at["resumedFrom"]), None) or older_run(at["resumedFrom"])
+        if not earlier:
+            # `startedAt` moves on with every pause; the first attempt's does not.
+            begun = [at.get("startedAt"), *(a.get("startedAt") for a in (at.get("attempts") or [])[:1])]
+            return found, min(filter(number, begun), default=float("inf")) / 1000
+        found += [earlier] * all(r is not earlier for r in found)
+        at = earlier
+    return found, 0
 
 
 class Status:
@@ -1065,8 +1097,10 @@ class Status:
             stamp = file_stamp(RUNS)
             if stamp != self.stamp or not self.runs:
                 # A record that cannot be read this once is not a run that is gone.
-                found = find_runs()
-                self.runs, self.stamp = found or self.runs, stamp if found else None
+                found, since = find_runs()
+                if found:
+                    self.runs, SECRETS.since = found, since
+                self.stamp = stamp if found else None
             self.record = self.runs[0] if self.runs else None
         return SECRETS.update(self.runs)
 
@@ -1111,9 +1145,9 @@ def follow(view, status):
             grown = False
             for raw in iter(fh.readline, b""):  # line by line: the file can be hundreds of megabytes
                 if not pending:
-                    view.read_in = []
-                if view.moment is not (view.read_in or [None])[-1]:
-                    view.read_in = [*view.read_in, view.moment]
+                    view.moments = []
+                if view.moment is not (view.moments or [None])[-1]:
+                    view.moments = [*view.moments, view.moment]
                 pending += raw
                 if not raw.endswith(b"\n"):
                     break
@@ -1130,15 +1164,19 @@ def follow(view, status):
                     pass  # one odd entry never ends the view
             # After the text was read and before it is drawn: what a resume or
             # the owner put in place was written before any text that has it.
-            missed = status.look(0 if grown or SECRETS.wait else 1 if SECRETS.missing else RECORD_EVERY)
+            quiet = time.time() - status.last_line > 2 * POLL
+            missed = status.look(0 if grown or SECRETS.wait or quiet and view.pending and status.over() else 1 if SECRETS.missing else RECORD_EVERY)
             if missed is not None:
                 view.moment[0], view.moment = missed, [False]
             if SECRETS.wait:
                 time.sleep(POLL)
                 continue
-            if status.over() and time.time() - status.last_line > 2 * POLL:
-                for key in list(view.pending):
-                    view.settle(key, "", {}, None)
+            if status.over() and quiet:
+                # One from after the run's end is of a resume the record does not tell of yet.
+                ended = number(status.record.get("completedAt"))
+                for key, call in list(view.pending.items()):
+                    if not ended or call["at"] <= ended / 1000:
+                        view.settle(key, "", {}, None)
             size = view.measure()
             again = size[0] != view.size[0] or size[1] <= view.region or (view.held and not SECRETS.missing)
             view.size = size
