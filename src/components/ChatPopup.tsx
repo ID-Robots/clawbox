@@ -5355,6 +5355,8 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     handedRunRef.current = waits && stash ? stash : null
     if (stillRunning) {
       resumeRun(stash)
+      // Its end may have come before the tab was this chat's again: the read below says.
+      if (handed?.runId && !adapter.attachLiveTurn) cutOffRunRef.current = { runId: handed.runId, key, unread: true }
     }
     // A spoken question whose run finished while the owner was elsewhere:
     // the reply is in the history about to load, and it is still owed aloud.
@@ -5401,7 +5403,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
         setMessages(prev => [...prev, { role: 'system', text: storedError, timestamp: Date.now() }])
       }
     }
-  }, [input, queuedSends, attachments, clearTranscript, endImageWait, loadHistory, wsRequest, markActiveSeen, pinned, placeOf, focusPlace, commitSplit, mobile, onTabGoneProp, resumeRun, previewOwner])
+  }, [input, queuedSends, attachments, clearTranscript, endImageWait, loadHistory, wsRequest, markActiveSeen, pinned, placeOf, focusPlace, commitSplit, mobile, onTabGoneProp, resumeRun, previewOwner, adapter])
   useEffect(() => { switchSessionRef.current = switchSession }, [switchSession])
   // A tab handed back while it answers goes on being busy here, as one this chat
   // left mid-run is: Stop, and a composer that queues. Marked as it arrives, so

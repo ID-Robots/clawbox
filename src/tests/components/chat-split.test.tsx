@@ -1585,6 +1585,23 @@ describe("two chats in the docked panel", () => {
       await waitFor(() => expect(sentTo("chat.abort", LISBON)).toHaveLength(1));
     });
 
+    it("an answer that ended before its window, cut off, was sent back is not waited for", async () => {
+      const view = render(desk({ windowed: [LISBON], onBackToMain: vi.fn() }));
+      await ready();
+      fireEvent.change(composer(windowRoot()), { target: { value: "long question" } });
+      fireEvent.keyDown(composer(windowRoot()), { key: "Enter" });
+      await waitFor(() => expect(within(windowRoot()).getByTestId("chat-stop")).toBeTruthy());
+      await settle();
+      // The window missed the end, and the main chat had it before the tab was its own.
+      histories[LISBON] = [...histories[LISBON], assistantMessage("The long answer", 900)];
+      running = { [LISBON]: false };
+      fireEvent.click(within(windowRoot()).getByTestId("chat-window-back"));
+      view.rerender(desk({ window: false, windowed: [], openTab: { key: LISBON, seq: 1 } }));
+      await within(mainRoot()).findByText("The long answer");
+      await waitFor(() => expect(within(mainRoot()).queryByTestId("chat-stop")).toBeNull());
+      expect(within(tabEl(LISBON)).queryByTestId("chat-tab-busy")).toBeNull();
+    });
+
     it.each(["the split", "its window"])("an answer that came back running from %s and ended while the line was down is not waited for", async (from) => {
       const split = from === "the split";
       if (split) putSplit(LISBON, "below");
