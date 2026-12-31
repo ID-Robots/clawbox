@@ -34,12 +34,26 @@ export function louderChain(context: BaseAudioContext): AudioNode {
   return limiter;
 }
 
+/** Null where the browser refuses it, as to a page that has too many: a call at its usual volume is still a call. */
+function openWay(clip: HTMLAudioElement): { context: AudioContext; chain: AudioNode } | null {
+  let context: AudioContext | undefined;
+  try {
+    context = new (contextClass()!)();
+    const chain = louderChain(context);
+    context.createMediaElementSource(clip).connect(chain);
+    return { context, chain };
+  } catch {
+    void context?.close().catch(() => {});
+    return null;
+  }
+}
+
 /** Plays what `output` plays, louder, until the returned function is called. Both kinds of call: a live one's stream, a simple one's clips. */
 export function raiseVolume(output: HTMLAudioElement): () => void {
-  const context = new (contextClass()!)();
-  const chain = louderChain(context);
   const clip = new Audio();
-  context.createMediaElementSource(clip).connect(chain);
+  const way = openWay(clip);
+  if (!way) return () => {};
+  const { context, chain } = way;
   let stream: MediaStreamAudioSourceNode | null = null;
 
   const quiet = () => {

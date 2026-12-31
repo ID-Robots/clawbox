@@ -154,6 +154,15 @@ it("plays a clip on from where it is, and as before where the browser refuses th
   await waitFor(() => expect(heard()).toEqual(["as before"]));
 });
 
+it("leaves the call as it is where the browser refuses the louder way", () => {
+  vi.stubGlobal("AudioContext", class { constructor() { throw new DOMException("too many", "NotSupportedError"); } });
+  void output.play();
+  show();
+  press();
+  expect(screen.getByTestId("call-end")).toBeTruthy();
+  expect(heard()).toEqual(["as before"]);
+});
+
 it.each([["the desktop", CallCard], ["a phone", CallScreen]])("is remembered on this device, on %s", (_where, View) => {
   show(View);
   press();
@@ -185,13 +194,24 @@ describe("where the browser lets a page choose the output", () => {
     show();
     await act(async () => {});
     press();
-    expect(setSinkId).toHaveBeenLastCalledWith("Speakerphone");
+    await waitFor(() => expect(setSinkId).toHaveBeenLastCalledWith("Speakerphone"));
     expect([heard(), contexts.length]).toEqual([["as before"], 0]);
     press();
     await waitFor(() => expect(setSinkId).toHaveBeenLastCalledWith(""));
     setSinkId.mockRejectedValueOnce(new Error("unplugged"));
     press();
     await waitFor(() => expect(heard()).toEqual(["stream > limiter > gain"]));
+  });
+
+  it("ends on the loudspeaker when it is pressed on, off and on again faster than the browser changes over", async () => {
+    const setSinkId = outputs("Headset earpiece", "Speakerphone");
+    const landed: string[] = [];
+    let wait = 30;
+    setSinkId.mockImplementation((async (id: string) => { await new Promise((done) => { setTimeout(done, (wait -= 10)); }); landed.push(id); }) as never);
+    show();
+    await act(async () => {});
+    press(); press(); press();
+    await waitFor(() => expect(landed).toEqual(["Speakerphone", "", "Speakerphone"]));
   });
 
   it("never moves it from headphones to a loudspeaker", async () => {

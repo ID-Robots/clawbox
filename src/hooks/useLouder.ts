@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { CallControls } from "@/hooks/useCall";
 import { isCallLive } from "@/lib/call/call-state";
 import { canRaiseVolume, raiseVolume } from "@/lib/call/louder";
@@ -45,14 +45,17 @@ export function useLouder({ state: { phase }, output }: Pick<CallControls, "stat
     return () => { gone = true; };
   }, [connected]);
 
+  /** One change of the output after another: pressed quickly, an earlier one must not land last. */
+  const sink = useRef(Promise.resolve());
   useEffect(() => {
     // Every call has a sound element of its own.
     const element: Output | null = on && live ? output() : null;
     if (!element) return;
     if (speakerId && element.setSinkId) {
       let gone = false;
-      const there = element.setSinkId(speakerId).catch(() => { if (!gone) setSpeakerId(null); });
-      return () => { gone = true; void there.then(() => element.setSinkId!("")).catch(() => {}); };
+      const send = (id: string) => { sink.current = sink.current.then(() => element.setSinkId!(id)).catch(() => { if (!gone) setSpeakerId(null); }); };
+      send(speakerId);
+      return () => { gone = true; send(""); };
     }
     return canRaiseVolume() ? raiseVolume(element) : undefined;
   }, [on, live, output, speakerId]);
