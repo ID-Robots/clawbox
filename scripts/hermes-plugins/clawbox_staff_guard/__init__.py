@@ -21,7 +21,8 @@ PAST CHATS (TASK-4152). Hermes limits ``session_search`` only in groups, so in a
 private chat with the bot one approved contact could read another's. A turn from
 a chat app is refused it while more than one contact can write to the box, or
 when that cannot be told; the desktop chat and the CLI are not. A scheduled job
-counts as the place it was made in: a contact can approve a job of their own.
+counts as a chat app when it was made in one or reports to one: a contact can
+approve a job of their own, and change one made elsewhere.
 
 Hook failures never block in Hermes, so this one judges defensively: a call it
 cannot judge on a staff profile is refused.
@@ -36,7 +37,7 @@ import re
 from .staff_guard import (
     PAST_CHATS_REFUSAL,
     block,
-    job_made_in,
+    job_places,
     judge,
     only_one_contact,
     searches_past_chats,
@@ -92,7 +93,11 @@ def _from_chat_app(home, session_id, task_id):
         os.environ.get("HERMES_PLATFORM"),
         session_context.get_session_env("HERMES_SESSION_PLATFORM"),
         session_context.get_session_env("HERMES_SESSION_SOURCE"),
-    ) if job is None else (job_made_in(home, job),)
+    ) if job is None else (
+        *job_places(home, job),
+        # Where Hermes will send the result, also when the job names no place.
+        session_context.get_session_env("HERMES_CRON_AUTO_DELIVER_PLATFORM"),
+    )
     others = _NOT_CHAT_APPS | frozenset(getattr(session_context, "NON_MESSAGING_SESSION_SURFACES", ()))
     return any(str(surface or "").strip().lower() not in others for surface in surfaces)
 

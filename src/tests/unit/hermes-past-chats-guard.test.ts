@@ -18,7 +18,7 @@ const SESSION_CONTEXT = `
 import os
 from contextvars import ContextVar
 _UNSET = object()
-_VARS = {name: ContextVar(name, default=_UNSET) for name in ("HERMES_SESSION_PLATFORM", "HERMES_SESSION_SOURCE", "HERMES_CRON_SESSION")}
+_VARS = {name: ContextVar(name, default=_UNSET) for name in ("HERMES_SESSION_PLATFORM", "HERMES_SESSION_SOURCE", "HERMES_CRON_SESSION", "HERMES_CRON_AUTO_DELIVER_PLATFORM")}
 NON_MESSAGING_SESSION_SURFACES = frozenset({"", "api_server", "cli", "codex", "desktop", "gateway", "kanban", "local", "msgraph_webhook", "tool", "tui", "webhook"})
 def get_session_env(name, default=""):
     value = _VARS[name].get()
@@ -173,11 +173,38 @@ afterEach(() => {
       expect(call({ session: IN_JOB, ...turn("cccccccccccc") })).toBeNull();
     });
 
-    it("refuses a helper agent of such a job, and finds a job of another profile", () => {
+    it("refuses a helper agent of such a job", () => {
       approve("telegram", ["1001", "1002"]);
-      jobs("profiles/work/cron");
+      jobs();
       expect(call({ session: IN_JOB, job: "aaaaaaaaaaaa", helper: true })).toEqual(REFUSED);
       expect(call({ session: IN_JOB, job: "bbbbbbbbbbbb", helper: true })).toBeNull();
+    });
+
+    it("reads the job in the profile that runs it, also when another has the same id", () => {
+      approve("telegram", ["1001", "1002"]);
+      write("cron/jobs.json", JSON.stringify({ jobs: [{ id: "aaaaaaaaaaaa", origin: null }] }));
+      jobs("profiles/work/cron");
+      const work = path.join(home, "profiles", "work");
+      expect(call({ session: IN_JOB, job: "aaaaaaaaaaaa", home: work })).toEqual(REFUSED);
+      expect(call({ session: IN_JOB, job: "aaaaaaaaaaaa" })).toBeNull();
+      expect(call({ session: IN_JOB, job: "bbbbbbbbbbbb" })).toEqual(REFUSED);
+    });
+
+    it("refuses a job made elsewhere that reports to a chat app", () => {
+      // A contact can change the task and the delivery of a job; its origin stays.
+      approve("telegram", ["1001", "1002"]);
+      const run = (deliver: unknown, target = "") => {
+        write("cron/jobs.json", JSON.stringify({ jobs: [{ id: "bbbbbbbbbbbb", origin: null, deliver }] }));
+        return call({ session: { ...IN_JOB, HERMES_CRON_AUTO_DELIVER_PLATFORM: target }, job: "bbbbbbbbbbbb" });
+      };
+      for (const deliver of ["telegram:1002", "telegram", "local, Telegram:1002", "all", ["telegram:1002"]]) {
+        expect(run(deliver)).toEqual(REFUSED);
+      }
+      // "origin" without one goes to the home channel, when there is one.
+      expect(run("origin", "telegram")).toEqual(REFUSED);
+      for (const deliver of ["origin", "local", "inbox", "bot-chat:work", "", null]) {
+        expect(run(deliver)).toBeNull();
+      }
     });
 
     it("keeps it for a sole contact's job", () => {

@@ -24,8 +24,9 @@ is the second lock, and the part toolsets cannot say:
 
 Every other profile — the owner's — gets no opinion, except that it never
 calls a member's relay entry (it carries that member's relay token), and that a
-turn from a chat app, or a scheduled job made in one, never searches past chats
-while more than one contact can write to the box (``only_one_contact`` below).
+turn from a chat app, or a scheduled job made in or reporting to one, never
+searches past chats while more than one contact can write to the box
+(``only_one_contact`` below).
 """
 
 from __future__ import annotations
@@ -463,17 +464,20 @@ def _homes(hermes_home: Any) -> list:
     return [root, *(root / "profiles" / name for name in _listed(root / "profiles"))]
 
 
-def job_made_in(hermes_home: Any, job_id: str) -> str:
-    """The app a scheduled job was made in, "" for one made outside a chat.
-    Raises when the job is not in Hermes' store or the store cannot be read."""
-    for home in _homes(hermes_home):
-        try:
-            text = (home / "cron" / "jobs.json").read_text(encoding="utf-8")
-        except (FileNotFoundError, NotADirectoryError):
-            continue
-        for job in json.loads(text)["jobs"]:
-            if job_id and job.get("id") == job_id:
-                return str((job.get("origin") or {}).get("platform") or "")
+def job_places(hermes_home: Any, job_id: str) -> list:
+    """The app a scheduled job was made in and those it reports to; "" is none.
+    Hermes runs a job in the home it is stored in. Raises when it is not there or
+    the store cannot be read."""
+    store = json.loads((Path(str(hermes_home)) / "cron" / "jobs.json").read_text(encoding="utf-8"))
+    for job in store["jobs"]:
+        if job_id and job.get("id") == job_id:
+            deliver = job.get("deliver") or ""
+            targets = deliver.split(",") if isinstance(deliver, str) else deliver
+            names = [str(target).split(":")[0].strip().lower() for target in targets]
+            return [
+                str((job.get("origin") or {}).get("platform") or ""),
+                *(name for name in names if name not in ("origin", "local", "inbox", "bot-chat")),
+            ]
     raise ValueError("no such scheduled job")
 
 
