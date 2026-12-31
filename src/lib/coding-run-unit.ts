@@ -284,6 +284,8 @@ export async function probeSystemdRun(): Promise<SystemdRunProbe> {
 }
 
 let keepsTextAnswer: Promise<boolean | null> | null = null;
+/** What the last readable version said; null before there was one. */
+let keepsTextKnown: boolean | null = null;
 
 /**
  * Does this systemd-run know `KEEP_TEXT_OPTION`? An older one refuses an option
@@ -297,8 +299,19 @@ let keepsTextAnswer: Promise<boolean | null> | null = null;
 export async function systemdRunKeepsText(systemdRunPath: string): Promise<boolean> {
   const asked = (keepsTextAnswer ??= askKeepsText(systemdRunPath));
   const answer = await asked;
-  if (answer === null && keepsTextAnswer === asked) keepsTextAnswer = null;
+  if (answer !== null) keepsTextKnown = answer;
+  else if (keepsTextAnswer === asked) keepsTextAnswer = null;
   return answer === true;
+}
+
+/**
+ * The same for a run's own start, which may not wait: a restart asks the AI lock
+ * right before it spawns. It goes by the last readable version, and where there
+ * is none yet it asks in the background, so the run's next start has it.
+ */
+export function systemdRunKeepsTextNow(systemdRunPath: string): boolean {
+  if (keepsTextKnown === null) void systemdRunKeepsText(systemdRunPath);
+  return keepsTextKnown === true;
 }
 
 function askKeepsText(systemdRunPath: string): Promise<boolean | null> {
@@ -347,6 +360,7 @@ export function _resetSystemdRunProbeForTests(): void {
   probeInFlight = null;
   refusal = null;
   keepsTextAnswer = null;
+  keepsTextKnown = null;
 }
 
 /**

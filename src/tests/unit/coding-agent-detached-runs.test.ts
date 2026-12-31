@@ -468,6 +468,25 @@ describe("spawning", () => {
     expect(fs.readFileSync(argv, "utf-8")).toContain(text);
   });
 
+  it("hands them over whole at the run's own retry too, when the version could not be read at its first start", async () => {
+    const asked = path.join(base, "version-asked");
+    installExpandingSystemdRun(shimDir, `if [ -e ${JSON.stringify(asked)} ]; then echo 'systemd 258 (258.1-2)'; else : > ${JSON.stringify(asked)}; exit 1; fi`);
+    installSystemctl("active");
+    withUserManager();
+    writeConfig({ clawai_token: "claw_test_token", coding_agent_enabled: true });
+    const argv = path.join(base, "harness-argv");
+    installWrapper([
+      `if [ ! -e ${JSON.stringify(argv)} ]; then : > ${JSON.stringify(argv)}; sleep 1; echo 'API Error: 503 Service Unavailable' >&2; exit 1; fi`,
+      `printf '%s\\n' "$@" > ${JSON.stringify(argv)}`,
+      `echo '${RESULT}'`,
+    ].join("\n"));
+    const text = "Put the file in $HOME/out and name it after ${USER}.";
+    const started = await lib.startRun({ task: "Build it", directory: path.join(home, "Projects", "site"), source: "owner", extraBrief: text });
+    const run = await lib.waitForRun(started.id, 25_000);
+    expect([run?.status, run?.retries]).toEqual(["completed", 1]);
+    expect(fs.readFileSync(argv, "utf-8")).toContain(text);
+  });
+
   it("writes a read-only team run's stream — the planner's — to its log exactly as any run's, and clears it the same way", async () => {
     installSystemdRun();
     installSystemctl("active");
