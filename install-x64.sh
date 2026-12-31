@@ -20,6 +20,10 @@
 #   CLAWBOX_SKIP_DESKTOP_SERVICES=1 — leave clawbox-vnc / clawbox-websockify /
 #                          clawbox-browser units exactly as they are (for hosts
 #                          where another user already owns the virtual desktop)
+#   CLAWBOX_SKIP_LOCAL_AI=1 — full install only: leave out Ollama and the
+#                          llama.cpp runtime with its model (add them later with
+#                          --step ollama_install / --step llamacpp_install; only
+#                          llama.cpp can also be added in Settings)
 #
 # Shared-host safety: the full install runs `preflight_host` first and refuses
 # to continue when a port it needs belongs to a foreign process, when
@@ -86,6 +90,7 @@ PORT="${CLAWBOX_PORT:-3005}"
 GATEWAY_PORT="${CLAWBOX_GATEWAY_PORT:-18789}"
 TERMINAL_WS_PORT="${CLAWBOX_TERMINAL_WS_PORT:-3006}"
 SKIP_DESKTOP_SERVICES="${CLAWBOX_SKIP_DESKTOP_SERVICES:-0}"
+SKIP_LOCAL_AI="${CLAWBOX_SKIP_LOCAL_AI:-0}"
 for _port_var in PORT GATEWAY_PORT TERMINAL_WS_PORT; do
   if ! [[ "${!_port_var}" =~ ^[0-9]+$ ]] || [ "${!_port_var}" -lt 1 ] || [ "${!_port_var}" -gt 65535 ]; then
     echo "Error: $_port_var must be a TCP port number, got '${!_port_var}'" >&2
@@ -488,9 +493,9 @@ step_apt_update() {
   # without libreoffice-writer every .docx/.odt/.rtf an import reads fails as
   # "extract-failed" (seen on the owner's laptop, 2026-10-15). Same packages as
   # install.sh's Jetson list; this step also runs on every update, so an
-  # installed PC picks them up too.
+  # installed PC picks them up too. unzip: bun's installer refuses without it.
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-    git curl python3 python3-pip pipx build-essential cmake ninja-build \
+    git curl unzip python3 python3-pip pipx build-essential cmake ninja-build \
     pkg-config openssl ffmpeg ca-certificates sudo \
     poppler-utils libreoffice-writer
   ensure_openclaw_node_engine
@@ -1382,9 +1387,11 @@ LLAMACPP_NVCC_CANDIDATES=(/usr/local/cuda/bin/nvcc)
 # named by path so the build does not depend on the install user's PATH either.
 # GB10 (DGX Spark, compute capability 12.1) is built for its own arch-specific
 # target, as NVIDIA's DGX Spark llama.cpp playbook does; every other GPU keeps
-# llama.cpp's own architecture list.
+# llama.cpp's own architecture list. Never the web UI, as in install.sh: ClawBox
+# does not use it, and the build downloads the newest published UI, which no
+# longer has the files the pinned commit requires.
 llamacpp_cmake_args() {
-  local args="-DCMAKE_BUILD_TYPE=Release" nvcc="" candidate cap
+  local args="-DCMAKE_BUILD_TYPE=Release -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF" nvcc="" candidate cap
   nvcc="$(command -v nvcc 2>/dev/null || true)"
   if [ -z "$nvcc" ]; then
     for candidate in "${LLAMACPP_NVCC_CANDIDATES[@]}"; do
@@ -2835,11 +2842,21 @@ step_openclaw_setup
 log "Setting up directories and permissions..."
 step_directories_permissions
 
+# CLAWBOX_SKIP_LOCAL_AI is read here and never inside the two steps: --step (and
+# Settings, for llama.cpp) runs them later, and there they must install.
 log "Installing Ollama..."
-step_ollama_install
+if [ "$SKIP_LOCAL_AI" = "1" ]; then
+  echo "  Ollama skipped (CLAWBOX_SKIP_LOCAL_AI=1); add it later with: sudo bash install-x64.sh --step ollama_install"
+else
+  step_ollama_install
+fi
 
 log "Installing llama.cpp runtime..."
-step_llamacpp_install
+if [ "$SKIP_LOCAL_AI" = "1" ]; then
+  echo "  llama.cpp runtime skipped (CLAWBOX_SKIP_LOCAL_AI=1); it can be added later in Settings"
+else
+  step_llamacpp_install
+fi
 
 log "Installing Chromium..."
 step_chromium_install
