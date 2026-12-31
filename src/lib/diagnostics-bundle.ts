@@ -344,7 +344,8 @@ export async function boxSecrets(): Promise<string[]> {
   };
   try {
     const { getAll } = await import("@/lib/config-store");
-    walk(await getAll(), 0, 0);
+    // Uploads to the Store by the skill's id, which may say "password": what is under it is an address, no secret.
+    walk({ ...(await getAll()), skill_uploads: null }, 0, 0);
   } catch {
     // An unreadable config holds nothing to match; the pattern rules still run.
   }

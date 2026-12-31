@@ -101,7 +101,15 @@ const NAME_ALONE_RE = new RegExp(String.raw`^[\s#>|-]*(?![\s-])[\p{L}\p{N}_ .-]{
 
 /** A name and its value in two fields of one entry: `- name: DB_PASSWORD` and `value: …`, `{"key": "…", "value": "…"}`. */
 const NAME_FIELD = String.raw`(?<![\p{L}\p{N}_-])(?:name|key)["']?\s*[:=]`;
-const NAME_AND_VALUE_RE = new RegExp(String.raw`${NAME_FIELD}\s*(?:["']\s*)?(?!\s)([\p{L}\p{N}_ .-]{2,60})(?:(?!${NAME_FIELD}|\n[ \t]*-\s)[^{}]){0,200}?(?<![\p{L}\p{N}_-])value["']?\s{0,40}[:=]\s{0,40}(?:"([^"\n]{1,200})"|'([^'\n]{1,200})'|([^\s"',;}]{1,200}))`, "giu");
+const NAME_IN_IT = String.raw`${NAME_FIELD}\s*(?:["']\s*)?(?!\s)([\p{L}\p{N}_ .-]{2,60})`;
+const VALUE_IN_IT = String.raw`(?<![\p{L}\p{N}_-])value["']?\s{0,40}[:=]\s{0,40}(?:"([^"\n]{1,200})"|'([^'\n]{1,200})'|([^\s"',;}]{1,200}))`;
+const NAME_AND_VALUE_RE = new RegExp(String.raw`${NAME_IN_IT}(?:(?!${NAME_FIELD}|\n[ \t]*-\s)[^{}]){0,200}?${VALUE_IN_IT}`, "giu");
+/** Where the next entry starts: a dash, a `[section]`, an empty line, a brace. */
+const NEXT_ENTRY = String.raw`\n[ \t]*(?:-\s|\[|\n)|[{}]`;
+/** The same two the other way round. The value whole, never a part of it: tried at every length, a long line takes seconds. */
+const VALUE_AND_NAME_RE = new RegExp(String.raw`${VALUE_IN_IT}(?<![^\s"',;}](?=[^\s"',;}]))(?:(?!${NAME_FIELD}|${NEXT_ENTRY})[^]){0,200}?${NAME_IN_IT}`, "giu");
+const NEXT_ENTRY_RE = new RegExp(NEXT_ENTRY);
+const NAME_FIELD_RE = new RegExp(NAME_FIELD, "iu");
 
 /** The words that make a name a secret's, wherever they stand in it. Group 1: a password's; "pass" is one after a user or a service only ("backward pass"), and 1Password is a product. */
 const SECRET_NAME_RE = new RegExp(String.raw`((?:(?<!1)(?:${PASSWORD_NAMES})|(?<!\p{L})(?:db|database|user|admin|root|sudo|ssh|s?ftp|smtp|imap|mail|mysql|pg|postgres|redis|mongo|vpn|nas|wifi|login|account|app|auth|http|proxy|my) (?:pass|pwd))s?(?!\p{L}))|(?:${KEY_NAMES}|(?<!\p{L})(?:secret|(?:api|access) (?:ключ(?:ът|а)?|токен|schlüssel|sleutel|nyckel|キー|密钥|令牌)|(?:clé|clave|chiave|ключ(?:ът|а)?) (?:de |за |di )?api))s?(?!\p{L})`, "giu");
@@ -521,6 +529,15 @@ export function checkSkillText(text: string, here: KnownHere): SkillFinding[] {
         const kind = secretName(m[1]);
         const verdict = kind && underName(kind, m[2] ?? m[3] ?? m[4], { quoted: m[4] === undefined, sentence: false });
         if (verdict) add(verdict, line + m[0].split("\n").length - 1, null);
+      }
+      const before = ["", ...lines.slice(Math.max(0, i - 3), i), ""].join("\n");
+      const entry = before + flat;
+      for (const m of entry.matchAll(VALUE_AND_NAME_RE)) {
+        // The name on this line, and no other one before the value in its entry.
+        if (m.index + m[0].length <= before.length || NAME_FIELD_RE.test(entry.slice(0, m.index).split(NEXT_ENTRY_RE).pop()!)) continue;
+        const kind = secretName(m[4]);
+        const verdict = kind && underName(kind, m[1] ?? m[2] ?? m[3], { quoted: m[3] === undefined, sentence: false });
+        if (verdict) add(verdict, line - entry.slice(m.index).split("\n").length + 1, null);
       }
     }
     // `password:` here and its value on the next line.

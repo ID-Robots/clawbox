@@ -357,7 +357,7 @@ async function receipts(): Promise<Record<string, Kept>> {
 }
 
 const accountOf = (apps: PublishStatus["apps"]) => apps.map((app) => app.ownerUserId).find((id): id is string => typeof id === "string" && id !== "");
-const linkOf = (token: string) => crypto.createHash("sha256").update(token).digest("hex").slice(0, 16);
+const linkOf = (token: string) => crypto.scryptSync(token, RECEIPTS_KEY, 8).toString("hex");
 
 /**
  * What was sent without an answer counts once the Store lists it, unless
@@ -366,7 +366,8 @@ const linkOf = (token: string) => crypto.createHash("sha256").update(token).dige
  */
 async function settled(all: Record<string, Kept>, apps: PublishStatus["apps"]): Promise<Record<string, Kept>> {
   const [account, token] = [accountOf(apps), await portalToken()];
-  const ours = (one?: Partial<Receipt>) => !account || !one?.by || one.by === account || (token !== null && one.by === linkOf(token));
+  let link: string | undefined;
+  const ours = (one?: Partial<Receipt>) => !account || !one?.by || one.by === account || (token !== null && one.by === (link ??= linkOf(token)));
   const kept = Object.fromEntries(Object.entries(all).map(([id, { unanswered, ...one }]): [string, Kept] => [id, { ...(ours(one) ? one : {}), ...(unanswered && ours(unanswered) ? { unanswered } : {}) }]));
   return Object.fromEntries(Object.entries(kept).map(([id, one]) => {
     const sent = one.unanswered;

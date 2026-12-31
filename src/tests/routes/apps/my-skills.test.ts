@@ -515,6 +515,15 @@ describe.each(["openclaw", "hermes"])("an upload on %s", (active) => {
     expect(store.uploads).toHaveLength(1);
   });
 
+  it("uploads a skill with a password's word in its name again: its own receipt is no secret", async () => {
+    write(made("password-reset"), { "SKILL.md": skill("password-reset") });
+    expect((await upload(await screenOf(idOf("password-reset")))).status).toBe(201);
+    write(made("password-reset"), { "SKILL.md": skill("password-reset", "Write five lines.") });
+    const again = await screenOf(idOf("password-reset"));
+    expect(again.files[0].findings).toEqual([]);
+    expect(await (await upload(again)).json()).toMatchObject({ ok: true, version: "1.0.1" });
+  });
+
   it("keeps a typed address when the same account is linked again with another token", async () => {
     write(made("weekly-report"), { "SKILL.md": skill("Weekly report") });
     store.apps = [{ slug: "other", kind: "tool", version: "1.0.0", ownerUserId: "one" }];

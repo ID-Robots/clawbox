@@ -306,6 +306,22 @@ it("connects a secret's name with its value in the field beside it", () => {
   expect(at('{"name": "  DB_PASSWORD  ", "value": "Robots2026!"}')).toEqual([["secret", 1]]);
 });
 
+it("connects them the other way round too, inside one entry only", () => {
+  const at = (text: string) => checkSkillText(text, known).map((one) => [one.kind, one.line]);
+  expect(at('{"value": "Robots2026!", "name": "DB_PASSWORD"}')).toEqual([["secret", 1]]);
+  expect(at('env:\n  - value: "Robots2026!"\n    name: DB_PASSWORD')).toEqual([["secret", 2]]);
+  expect(at('{\n  "value": "Robots2026!",\n  "type": "text",\n  "key": "DB_PASSWORD"\n}')).toEqual([["secret", 2]]);
+  expect(at("- value: 'Robots2026!'\n  name: GREETING\n- value: Robots2027!\n  name: DB_PASSWORD")).toEqual([["secret", 3]]);
+  for (const text of [
+    '- name: GREETING\n  value: "Robots2026!"\n- name: DB_PASSWORD',
+    'name: GREETING\nvalue: "Robots2026!"\nname: DB_PASSWORD',
+    '[a]\nvalue = "Robots2026!"\n[b]\nname = "DB_PASSWORD"',
+    'value: "Robots2026!"\n\nname: DB_PASSWORD',
+    '[{"value": "Robots2026!"}, {"name": "DB_PASSWORD"}]',
+    '- value: "$(DB_PASSWORD)"\n  name: DB_PASSWORD',
+  ]) expect([text, at(text)]).toEqual([text, []]);
+});
+
 it("takes a quoted value for a placeholder only when it is nothing else", () => {
   for (const text of ['DB_PASSWORD="My-Dog-Rex!"', 'password: "Enter-Sandman!"', 'password: "My-Dog-Rex"']) expect([text, [...kinds(text)]]).toEqual([text, ["maybe"]]);
   for (const text of ['API_KEY="your-openai-api-key"', 'password: "changeme"', 'password: "enter password here"', 'API_KEY="paste-token-here"', 'password: "my_password"', 'press(key="Enter")']) expect([text, [...kinds(text)]]).toEqual([text, []]);
