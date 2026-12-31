@@ -1660,12 +1660,12 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
     await vi.waitFor(() => expect(lib.getRun(id)?.status).toBe("paused"), { timeout: 20_000, interval: 20 });
     expect(await lib.waitForRunSettled(id, 20_000)).toBe(true);
   }
-  /** The web server restarts over the paused run; `files`: which of what the last one left beside the logs is there. */
-  async function restartPausedRun(id: string, files = (left: Record<string, string>) => left): Promise<void> {
+  /** The web server restarts over the paused run; `files`: which of what the last one left beside the logs is there, `as`: what its record is made to say. */
+  async function restartPausedRun(id: string, files = (left: Record<string, string>) => left, as: Record<string, unknown> = {}): Promise<void> {
     const left = { ...(await leftOnDisk(id, (r) => r.status === "paused")), files: files(streamFiles()) };
     await lib._resetCodingAgentStateForTests();
     fs.rmSync(streamDir(), { recursive: true, force: true });
-    fs.writeFileSync(runsFile(), JSON.stringify(left.runs));
+    fs.writeFileSync(runsFile(), JSON.stringify(left.runs.map((r) => (r.id === id ? { ...r, ...as } : r))));
     putBackStreamFiles(left.files);
     vi.resetModules();
     lib = await import("@/lib/coding-agent");
@@ -1959,10 +1959,41 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
     expect(copies()).toEqual([]);
   });
 
-  it.each(["an account's key", "an MCP server's value"])("still resumes a run that gave up with no copy kept: %s replaced since", async (what) => {
+  it.each([
+    ["an account's key", "is gone", () => ({})],
+    ["an MCP server's value", "cannot be opened", (left: Record<string, string>) => Object.fromEntries(Object.keys(left).map((n) => [n, "damaged"]))],
+  ])("a run that gave up, %s replaced since, is not resumed after a restart when the copy its record names %s", async (what, _how, files) => {
     const { id, held } = await gaveUp(what);
     await held.replace();
-    await restartGaveUp(id, () => ({}));
+    const before = turns("builder");
+    await restartGaveUp(id, files);
+    fs.writeFileSync(path.join(base, `builder-${before + 1}.jsonl`), stream(quotes));
+    const refused = await lib.resumeRun(id).then(() => null, (err: unknown) => err);
+    if (refused === null) await settled(id);
+    expect(await kept(id)).not.toContain(OLD);
+    expect(String(refused)).toMatch(/Not resumed: .*It stays given up/);
+    expect(turns("builder")).toBe(before);
+  });
+
+  it.each([["could not be written: it is refused", null], ["is of an earlier version: it is not held against the run", undefined]])("a paused run on the ChatGPT sign-in, which may have started on an OpenAI key removed since, whose copy %s", async (_how, credentialsCopy) => {
+    const { id } = await holding("an account's key");
+    await pauseNow(id);
+    const openai = await import("@/lib/coding-openai");
+    const codexHome = path.join(path.dirname(runsFile()), "coding-agent-codex");
+    fs.mkdirSync(codexHome, { recursive: true });
+    fs.writeFileSync(path.join(codexHome, "auth.json"), JSON.stringify({ tokens: { access_token: "a", refresh_token: "r" } }));
+    expect(openai.hasCodexLogin()).toBe(true);
+    fs.writeFileSync(path.join(process.env.HOME!, ".local/bin/codex"), "#!/bin/sh\n", { mode: 0o755 });
+    await restartPausedRun(id, () => ({}), { provider: "openai", anthropicAccount: null, credentialsCopy });
+    const refused = String(await lib.resumeRun(id).then(() => null, (err: unknown) => err));
+    if (credentialsCopy === null) expect(refused).toMatch(/Not resumed: .*\(its OpenAI key\).*It stays paused/);
+    else expect(refused).not.toMatch(/its OpenAI key/);
+  });
+
+  it.each(["an account's key", "an MCP server's value"])("still resumes a run that gave up under an earlier version, with no copy kept: %s replaced since", async (what) => {
+    const { id, held } = await gaveUp(what);
+    await held.replace();
+    await restartGaveUp(id, () => ({}), { credentialsCopy: undefined });
     await lib.resumeRun(id);
     expect(await settled(id)).toMatchObject({ status: "completed", summary: "Done." });
   });

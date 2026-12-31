@@ -7525,11 +7525,12 @@ async function credentialsAfterRestart(run: CodingRun, mcpFile: RunSecret[] | nu
       if (run.accountSwitches.length > 0 || run.progress.filter((l) => l.startsWith(RUNNER_STEP.anthropicAccount("").slice(0, -1))).length > 1) unsure("an anthropic account it was on before");
     }
     if (runsOnCodex(run.provider)) {
-      // No key now is a run on the ChatGPT sign-in, which holds none — unless the store cannot be read (it throws) or there is no sign-in.
+      // No key now is a run on the ChatGPT sign-in, which holds none — unless the store cannot be read (it throws), there is no sign-in, or
+      // its copy could not be written: it may have started on a key removed since. A record of an earlier version cannot say that.
       const unchanged = await openAIKeyUnchangedSince(since);
       const key = await readOpenAIKey();
       if (key) values.push({ name: "OPENAI_API_KEY", value: key });
-      if (key ? !unchanged : !(await getOpenAIConnection()).connected) unsure("its OpenAI key");
+      if (key ? !unchanged : run.credentialsCopy !== undefined || !(await getOpenAIConnection()).connected) unsure("its OpenAI key");
     }
     if (run.machine && run.provider === "clawbox-ai") {
       const token = await configGet("clawai_token");
@@ -9725,8 +9726,8 @@ async function prepareRunSecrets(run: CodingRun): Promise<ResolvedRunSecrets> {
   // what this resolve claimed goes back, as for a resume the lock refuses.
   // The credentials beside them the same: a run paused by an earlier server, of
   // which this one holds none (keepRunCredentials), has them back or is refused.
-  // One that gave up too, when its record says that its copy could not be written.
-  const credentials = (run.status === "paused" || (run.status === "gave_up" && run.credentialsCopy === null)) && !runCredentialScrub.has(run.id)
+  // One that gave up too, unless its record is of an earlier version, which kept no copy.
+  const credentials = (run.status === "paused" || (run.status === "gave_up" && run.credentialsCopy !== undefined)) && !runCredentialScrub.has(run.id)
     ? await credentialsAfterRestart(run, undefined)
     : { values: (await readRunCredentials(run)).values, missing: [] };
   const lost = credentials.missing.length > 0 ? credentials.missing : await keepSecretsAfterRestart(run, resolved);
