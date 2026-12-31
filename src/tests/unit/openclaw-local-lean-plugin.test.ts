@@ -383,12 +383,25 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
       expect(await by("clawbox__microsoft_mail_search", requester)).toEqual({ params: { conversation: mark("guest") } });
       expect(await by("clawbox__call_end", requester)).toEqual({ params: { conversation } });
     }
-    // The screen shared in a call (TASK-4113) is seen in that call alone: a message from a channel in the same chat is named as one.
+    // The screen shared in a call (TASK-4113) is seen in that call alone: a look is named with its run too, and a message from a channel in the same chat as one.
     for (const params of [{}, { conversation: "agent:main:main" }]) {
       expect(await handlers.before_tool_call({ toolName: "clawbox__call_screen", params: { action: "look", ...params } }, asker)).toEqual({ params: { action: "look", conversation } });
     }
     expect(await by("clawbox__call_screen", { channel: "telegram", senderId: "6", senderIsOwner: true })).toEqual({ params: { conversation: mark(`${asker.sessionKey} telegram`) } });
     expect(await by("clawbox__call_screen", { channel: "webchat", senderId: "x" })).toEqual({ params: { conversation } });
+    const looks = (runId: string, name = "clawbox__call_screen") => handlers.before_tool_call(name === "dispatch_action" ? { toolName: name, params: { id: "clawbox__call_screen", conversation: "x" } } : { toolName: name, params: {} }, { ...asker, runId });
+    expect(await looks("call-1-3")).toEqual({ params: { conversation: mark(`run=call-1-3 ${asker.sessionKey}`) } });
+    expect(await looks("call-1-3", "dispatch_action")).toEqual({ params: { id: "clawbox__call_screen", conversation: mark(`run=call-1-3 ${asker.sessionKey}`) } });
+    expect(await looks("call-1-3", "clawbox__call_end"), "no other tool is asked for its run").toEqual({ params: { conversation } });
+    expect(await looks("x agent:main:main"), "a page names its runs, and must not name a conversation with that").toEqual({ params: { conversation } });
+    // The gateway names a live call's run by itself: it goes with when it was first heard of, also when a fallback begins it anew.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(5_000);
+    await handlers.before_prompt_build({ prompt: "hi" }, { runId: "talk-realtime-consult-9" });
+    clock.mockReturnValue(9_000);
+    await handlers.before_prompt_build({ prompt: "hi" }, { runId: "talk-realtime-consult-9" });
+    expect(await looks("talk-realtime-consult-9")).toEqual({ params: { conversation: mark(`run=talk-realtime-consult-9@5000 ${asker.sessionKey}`) } });
+    clock.mockRestore();
+    expect(await looks("talk-never-heard-of")).toEqual({ params: { conversation: mark(`run=talk-never-heard-of ${asker.sessionKey}`) } });
     for (const requester of [{ channel: "telegram", senderId: "6", senderIsOwner: true }, { channel: "webchat", senderId: "x" }]) {
       expect(await by("clawbox__slack_post", requester)).toEqual({ params: { conversation } });
     }

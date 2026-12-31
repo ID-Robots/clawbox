@@ -1,9 +1,9 @@
 import crypto from "crypto";
 import { chatKeyUser } from "@/lib/chat-scope";
 import { getActiveHarness } from "@/lib/harness";
-import { liveTurnKeys, turnsCalling } from "@/lib/harness/hermes-live-turn";
+import { claimToolCall, liveTurnKeys, turnsCalling } from "@/lib/harness/hermes-live-turn";
 import { gatewayWsActiveSessions } from "@/lib/openclaw-gateway-ws";
-import { hasOpenCall } from "./open-calls";
+import { hasOpenCall, type AskedTurn } from "./open-calls";
 
 /** Whose assistant it is that uses `call_end`, `call_pause`, `call_ring` or `call_state`: every person of the box has the same one. */
 
@@ -11,6 +11,10 @@ import { hasOpenCall } from "./open-calls";
 const ACTIVE_SESSIONS_MS = 2_500;
 /** Hermes says a tool begins before it calls it, on another connection: long enough for that word to be read. */
 const SAID_LATE_MS = 250;
+/** What the plugin says before the conversation of a look: the run it is asked in, and of a live call's when that began. */
+const ASKED_RUN = /^run=([\w-]+)(?:@(\d+))? /;
+/** The mark Hermes' plugin puts on a look (`mark_look` in clawbox_local_lean). */
+const LOOK_MARK_RE = /^[0-9a-f]{32}$/;
 
 /**
  * The conversation OpenClaw's plugin named (`signedConversation` in
@@ -18,6 +22,10 @@ const SAID_LATE_MS = 250;
  * without that proof, which only the model can have written.
  */
 export function provenConversation(named: unknown, authorization: string): string | null {
+  return provenName(named, authorization)?.replace(ASKED_RUN, "") ?? null;
+}
+
+function provenName(named: unknown, authorization: string): string | null {
   const bearer = authorization.replace(/^Bearer\s+/i, "").trim();
   const [, mark, key] = (typeof named === "string" && /^([0-9a-f]{64}) (.+)$/.exec(named)) || [];
   if (!mark) return null;
@@ -41,6 +49,32 @@ export async function hermesCalling(tool: RegExp): Promise<string[]> {
   await new Promise((resolve) => setTimeout(resolve, SAID_LATE_MS));
   // One that ended meanwhile may be the one that asked.
   return [...new Set([...now, ...turnsCalling(tool)])];
+}
+
+/** The call a turn was spoken in: its page names each of them after the call (`newId` in `useCall.ts`). */
+const callOf = (turn: string | undefined) => /^(.+)-\d+$/.exec(turn ?? "")?.[1];
+
+/**
+ * The turn that a tool named like `tool` is asked in, for what only a turn of
+ * the right call may have; none when that is not certain. On OpenClaw the
+ * plugin's proven name says which run it is. On Hermes its plugin puts a mark of
+ * its own on every such call, which is in the word that the tool begins as well,
+ * and so in the turn that hears it: one mark, one request.
+ */
+export async function askedTurns(tool: RegExp, named: unknown, authorization: string): Promise<AskedTurn[]> {
+  const proven = provenName(named, authorization);
+  if (proven) {
+    const [, run, began] = ASKED_RUN.exec(proven) ?? [];
+    return [{ conversation: proven.replace(ASKED_RUN, ""), ...(began ? { began: Number(began) } : { call: callOf(run) }) }];
+  }
+  if (typeof named !== "string" || !LOOK_MARK_RE.test(named)) return [];
+  let asked = claimToolCall(tool, named);
+  // Its word can be later than the request.
+  for (let tries = 0; asked.length === 0 && tries < 4; tries += 1) {
+    await new Promise((resolve) => setTimeout(resolve, SAID_LATE_MS));
+    asked = claimToolCall(tool, named);
+  }
+  return asked.map(({ sessionKey, turnId }) => ({ conversation: sessionKey, call: callOf(turnId) }));
 }
 
 /**

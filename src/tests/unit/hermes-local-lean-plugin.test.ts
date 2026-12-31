@@ -123,7 +123,7 @@ d("Hermes clawbox_local_lean middleware — which calls are lean", () => {
     }
   });
 
-  it("answers through the plugin's own entry point, and registers both middleware kinds", () => {
+  it("answers through the plugin's own entry point, and registers all its middleware kinds", () => {
     const out = py<{ answer: { request: Lean; source: string } | null; cloud: unknown; registered: string[] }>(
       [
         "import clawbox_local_lean as p",
@@ -138,7 +138,7 @@ d("Hermes clawbox_local_lean middleware — which calls are lean", () => {
       ].join("\n"),
       { req: request(), url: LOCAL_URL },
     );
-    expect(out.registered).toEqual(["llm_request", "llm_execution"]);
+    expect(out.registered).toEqual(["llm_request", "llm_execution", "tool_request"]);
     expect(out.answer?.source).toBe("clawbox_local_lean");
     expect(out.answer?.request.tools?.length).toBe(6);
     expect(out.cloud).toBeNull();
@@ -168,7 +168,7 @@ d("Hermes clawbox_local_lean middleware — which calls are lean", () => {
     expect(out.sections[0][1]).toContain("Every app uses one of the 20 ClawBox app styles");
     expect(out.sections[0][1]).toContain("the style the owner names wins");
     // A Hermes without prompt sections still gets the lean middleware.
-    expect(out.old).toEqual(["llm_request", "llm_execution"]);
+    expect(out.old).toEqual(["llm_request", "llm_execution", "tool_request"]);
   });
 
   it("never fails the call: a request it cannot read goes out unchanged", () => {
@@ -182,10 +182,31 @@ d("Hermes clawbox_local_lean middleware — which calls are lean", () => {
     expect(out).toEqual([null, null, null, null]);
   });
 
+  it("marks each look at a shared screen by itself, over what the model wrote, and no other call (TASK-4113)", () => {
+    const out = py<({ args: Record<string, unknown> } | null)[]>(
+      [
+        "import clawbox_local_lean as p",
+        "print(json.dumps([p.mark_look(tool_name=n, args=a, original_args=a, session_id='s', tool_call_id='call:0') for n, a in stdin]))",
+      ].join("\n"),
+      [
+        ["mcp__clawbox__call_screen", { action: "look", question: "What is this?", conversation: "0".repeat(32) }],
+        ["mcp__clawbox__call_screen", { action: "look" }],
+        ["mcp__clawbox__call_end", { conversation: "x" }],
+        ["mcp__other__call_screen", {}],
+        ["mcp__clawbox__call_screen", "not arguments"],
+      ],
+    );
+    const mark = expect.stringMatching(/^[0-9a-f]{32}$/);
+    expect(out[0]?.args).toEqual({ action: "look", question: "What is this?", conversation: mark });
+    expect(out[1]?.args).toEqual({ action: "look", conversation: mark });
+    expect(new Set([out[0]?.args.conversation, out[1]?.args.conversation, "0".repeat(32)]).size).toBe(3);
+    expect(out.slice(2)).toEqual([null, null, null]);
+  });
+
   it("declares exactly the middleware it registers", () => {
     const manifest = fs.readFileSync(path.join(PLUGIN_DIR, "plugin.yaml"), "utf-8");
     expect(manifest).toMatch(/^name: clawbox_local_lean$/m);
-    expect(manifest).toMatch(/^provides_middleware:\n {2}- llm_request\n {2}- llm_execution$/m);
+    expect(manifest).toMatch(/^provides_middleware:\n {2}- llm_request\n {2}- llm_execution\n {2}- tool_request$/m);
   });
 });
 

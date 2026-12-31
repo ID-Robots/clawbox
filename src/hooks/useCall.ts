@@ -140,6 +140,8 @@ export interface EngineParts {
   gateway: CallGateway | null;
   voice: CallVoice;
   host: CallHost;
+  /** Names a turn: with it the box knows which call it was spoken in (`askedTurns` in `call/asker.ts`). */
+  newId: () => string;
 }
 
 export interface CallControls {
@@ -212,7 +214,7 @@ export function gatewayFromSocket(socket: WebSocket, request: CallHost["request"
   };
 }
 
-function defaultEngine(id: CallEngineId, { gateway, voice, host }: EngineParts): CallEngine {
+function defaultEngine(id: CallEngineId, { gateway, voice, host, newId }: EngineParts): CallEngine {
   if (id === "openclaw-live") {
     if (!gateway) throw new CallError("network", "no gateway");
     return createOpenclawLiveEngine({ gateway, voice });
@@ -221,13 +223,16 @@ function defaultEngine(id: CallEngineId, { gateway, voice, host }: EngineParts):
     gateway,
     sendTurn: (turn) => host.sendTurn(turn),
     onTurnSettled: (key) => host.onTurnSettled?.(key),
-    newId: uuid,
+    newId,
   });
 }
 
 type Failure = { code: CallErrorCode; detail?: string };
 
 interface LiveCall {
+  /** Its name at the box, and how many ids were made under it. */
+  id: string;
+  ids: number;
   sessionKey: string;
   engineId: CallEngineId;
   engine: CallEngine | null;
@@ -474,6 +479,8 @@ export function useCall(options: UseCallOptions): CallControls {
     const output = new Audio();
     output.autoplay = true;
     const call: LiveCall = {
+      id: uuid(),
+      ids: 0,
       sessionKey: host.sessionKey(),
       engineId,
       engine: null,
@@ -566,7 +573,7 @@ export function useCall(options: UseCallOptions): CallControls {
       }
     };
 
-    const letGo = host.holdLine?.({ callId: uuid(), sessionKey: call.sessionKey }, () => {
+    const letGo = host.holdLine?.({ callId: call.id, sessionKey: call.sessionKey }, () => {
       if (!mine() || call.leaving) return true;
       if (onlySaidGoodbye(call)) {
         call.askedBackAt = saidIn(call).length;
@@ -700,6 +707,7 @@ export function useCall(options: UseCallOptions): CallControls {
           engine = (createEngine ?? defaultEngine)(call.engineId, {
             gateway,
             voice: now?.voice ?? voice,
+            newId: () => `${call.id}-${(call.ids += 1)}`,
             host: {
               ...host,
               sendTurn: async (turn) => {

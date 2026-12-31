@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 /**
  * POST /setup-api/call/screen, the assistant's `call_screen` (TASK-4113), with
  * the page's side of it at /setup-api/call/live. Everything between the two is
- * real: only the vision model at the far end is a stub.
+ * real, with OpenClaw's plugin and the book of Hermes' running turns: only the
+ * vision model at the far end is a stub.
  */
 
 type Person = { username: string; isOwner: boolean };
@@ -15,12 +16,9 @@ const OWNER: Person = { username: "clawbox", isOwner: true };
 const ALICE: Person = { username: "alice", isOwner: false };
 const person = vi.fn<() => Person | null>();
 const harness = vi.fn();
-const hermesTurns = vi.fn<() => string[]>();
-const hermesCalling = vi.fn<(tool: RegExp) => string[]>();
 vi.mock("@/lib/owner-session", () => ({ personSession: async () => person() }));
 vi.mock("@/lib/org-mode-server", () => ({ readOrgModeStrict: async () => false }));
 vi.mock("@/lib/harness", () => ({ getActiveHarness: async () => harness() }));
-vi.mock("@/lib/harness/hermes-live-turn", () => ({ liveTurnKeys: () => hermesTurns().map((sessionKey) => ({ sessionKey, startedAt: 1, turnId: "t" })), turnsCalling: (tool: RegExp) => hermesCalling(tool) }));
 vi.mock("@/lib/openclaw-gateway-ws", () => ({ gatewayWsActiveSessions: async () => ({ mainSessionKey: "agent:main:main", sessionKeys: [] }) }));
 vi.mock("@/lib/mcp-token", () => ({ verifyAssistantMcpBearer: (header: string | null) => header === "Bearer assistant" }));
 vi.mock("@/lib/config-store", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/config-store")>()), get: async () => "tok-1234567890" }));
@@ -32,6 +30,8 @@ import { GET, POST as WORD } from "@/app/setup-api/call/live/route";
 import { POST as PAUSE } from "@/app/setup-api/call/pause/route";
 import { POST } from "@/app/setup-api/call/screen/route";
 import { CALL_LOOK_WAIT_MS, resetOpenCalls } from "@/lib/call/open-calls";
+import { beginLiveTurn, resetLiveTurns, stopLiveTurns } from "@/lib/harness/hermes-live-turn";
+import openclawPlugin from "../../../../scripts/openclaw-plugins/clawbox-local-lean/index.mjs";
 
 const MAIN = "agent:main:main";
 const CALL = "call-laptop-1";
@@ -42,8 +42,27 @@ const vision = vi.fn<(body: { messages: { content: { text?: string; image_url?: 
 
 const pass = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 const word = (body: object, callId = CALL) => WORD(new Request("https://box.example/setup-api/call/live", { method: "POST", headers: SITE, body: JSON.stringify({ callId, ...body }) }));
-/** A conversation as OpenClaw's plugin names it. */
-const named = (key: string) => `${crypto.createHmac("sha256", "assistant").update(`call_end ${key}`).digest("hex")} ${key}`;
+const signed = (name: string) => `${crypto.createHmac("sha256", "assistant").update(`call_end ${name}`).digest("hex")} ${name}`;
+/** A turn that was spoken in a call, as OpenClaw's plugin names the look asked for in it. */
+const named = (key: string, call = CALL) => signed(`run=${call}-1 ${key}`);
+
+type Hook = (event: object, ctx: object) => Promise<{ params: { conversation: string } } | undefined>;
+/** OpenClaw calls the tool in a run: what the plugin names it by, from the run's beginning and right before the call. */
+const openclaw = () => {
+  const hooks: Record<string, Hook> = {};
+  openclawPlugin.register({ config: {}, on: (name: string, hook: Hook) => { hooks[name] = hook; } });
+  return async (runId: string) => {
+    const ctx = { runId, sessionKey: MAIN, channelId: MAIN, requester: { channel: "webchat", senderIsOwner: true } };
+    await hooks.before_prompt_build({ prompt: "What is this?" }, ctx);
+    return (await hooks.before_tool_call({ toolName: "clawbox__call_screen", params: { action: "look" } }, ctx))!.params.conversation;
+  };
+};
+/** Hermes says in a turn that a look begins, under the mark its plugin put on it (`hermes-dashboard-turn.ts`). */
+const announce = (turn: { emit(event: string, data: unknown): void }, id = "call_screen:0", name = "mcp__clawbox__call_screen") => {
+  const mark = crypto.randomBytes(16).toString("hex");
+  turn.emit("tool", { kind: "tool", phase: "start", id, name, mark });
+  return mark;
+};
 
 /** A page with a call up, which answers for its shared screen as `useCall` does. */
 function page(screen: unknown, { sessionKey = MAIN, callId = CALL } = {}) {
@@ -73,13 +92,13 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   resetOpenCalls();
   person.mockReset().mockReturnValue(OWNER);
+  resetLiveTurns();
   harness.mockReset().mockReturnValue("openclaw");
-  hermesTurns.mockReset().mockReturnValue([]);
-  hermesCalling.mockReset().mockReturnValue([]);
+  vi.stubEnv("CLAWBOX_MCP_TOKEN", "assistant");
   vision.mockReset().mockReturnValue("A window that says: Disk full.");
   vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => Response.json({ choices: [{ message: { content: vision(JSON.parse(String(init.body))) } }] })));
 });
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 describe("a look at the shared screen", () => {
   it("answers the question in words, from a picture the page has just taken", async () => {
@@ -112,7 +131,7 @@ describe("a look at the shared screen", () => {
     expect(ended.answer).toEqual({ refused: "no_call" });
     page(undefined, { callId: "call-laptop-2" });
     await pass();
-    const silent = await look(undefined, undefined, CALL_LOOK_WAIT_MS);
+    const silent = await look(named(MAIN, "call-laptop-2"), undefined, CALL_LOOK_WAIT_MS);
     expect(silent.answer).toEqual({ refused: "not_confirmed" });
     // What comes after all has nobody to go to.
     await word({ screen: { picture: PICTURE } }, "call-laptop-2");
@@ -126,6 +145,10 @@ describe("a look at the shared screen", () => {
     // Another chat of the owner's, a channel's message in the very same conversation, and a channel's own.
     for (const key of ["agent:main:clawbox-00112233aabb", `${MAIN} telegram`, "agent:main:telegram:direct:1"]) {
       expect((await look(named(key))).answer, key).toEqual({ refused: "other_chat" });
+    }
+    // The same conversation, but typed in the chat, or by a plugin that names no run.
+    for (const conversation of [signed(`run=${crypto.randomUUID()} ${MAIN}`), signed(`run=${CALL} ${MAIN}`), signed(MAIN)]) {
+      expect((await look(conversation)).answer, conversation).toEqual({ refused: "other_chat" });
     }
     // Another person, a job nobody talks in, and a name only the model can have written.
     expect((await look(named("agent:main:clawbox-user-alice"))).answer).toEqual({ refused: "no_call" });
@@ -147,23 +170,6 @@ describe("a look at the shared screen", () => {
     await word({ screen: { picture: PICTURE } });
     await pass();
     expect(asked.answer).toEqual({ seen: expect.any(String) });
-  });
-
-  it("on Hermes is for the conversation whose turn has this very tool out", async () => {
-    harness.mockReturnValue("hermes");
-    const call = page({ picture: PICTURE }, { sessionKey: "desktop" });
-    await pass();
-    hermesTurns.mockReturnValue(["desktop"]);
-    // The owner writes from Telegram while a turn of the call runs: no turn says it is looking.
-    expect((await look("", undefined, 500)).answer).toEqual({ refused: "other_chat" });
-    hermesCalling.mockImplementation((tool) => (tool.test("mcp__clawbox__call_screen") ? ["desktop-1f2e"] : ["desktop"]));
-    expect((await look("", undefined, 500)).answer).toEqual({ refused: "other_chat" });
-    expect(call.asked).toEqual([]);
-    hermesCalling.mockReturnValue(["desktop"]);
-    expect((await look("", undefined, 500)).answer).toEqual({ seen: expect.any(String) });
-    // Two people at once: which of them asks is not known.
-    hermesTurns.mockReturnValue(["desktop", "desktop-user-alice"]);
-    expect((await look("", undefined, 500)).answer).toEqual({ refused: "asker_unknown" });
   });
 
   it("does not get in the way of a pause asked for meanwhile", async () => {
@@ -202,6 +208,100 @@ describe("a look at the shared screen", () => {
     await pass();
     expect([second.answer, stop.answer]).toEqual([{ refused: "not_sharing" }, { stopped: true }]);
     expect(vision).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a look belongs to the call it was asked in", () => {
+  /** Per kind of call: the assistant is about to look, in a turn of this call. Returns what the tool's request then says. */
+  const kinds: [name: string, runtime: "openclaw" | "hermes", ask: () => (callId: string) => Promise<string>][] = [
+    ["a live call on OpenClaw", "openclaw", () => { const run = openclaw(); return () => run(`talk-realtime-consult-${crypto.randomUUID()}`); }],
+    ["a call by turns on OpenClaw", "openclaw", () => { const run = openclaw(); let turns = 0; return (callId) => run(`${callId}-${turns += 1}`); }],
+    ["a call by turns on Hermes", "hermes", () => { let turns = 0; return async (callId) => announce(beginLiveTurn(MAIN, { turnId: `${callId}-${turns += 1}`, callerSpeaks: true })); }],
+  ];
+
+  it.each(kinds)("%s: what an earlier call left running sees nothing of the next one in the same conversation", async (_name, runtime, make) => {
+    harness.mockReturnValue(runtime);
+    const ask = make();
+    const first = page({ picture: PICTURE }, { callId: "call-first" });
+    await pass();
+    expect((await look(await ask("call-first"))).answer, "in the call that shares").toEqual({ seen: expect.any(String) });
+    // The tool is out when the first call ends and the second one opens, and shares.
+    const late = await ask("call-first");
+    await word({}, "call-first");
+    await pass(1_000);
+    const second = page({ picture: PICTURE }, { callId: "call-second" });
+    await pass(1_000);
+    expect((await look(late, undefined, 2_000)).answer).toEqual({ refused: "other_chat" });
+    expect(second.asked, "its page is not even asked").toEqual([]);
+    expect(vision).toHaveBeenCalledTimes(1);
+    // And what is asked in the second one is answered.
+    expect((await look(await ask("call-second"))).answer).toEqual({ seen: expect.any(String) });
+    expect([first.asked, second.asked]).toEqual([["look"], ["look"]]);
+  });
+
+  it("a page that was away for a moment comes back to the same call, and what was asked in it is answered", async () => {
+    const ask = openclaw();
+    page({ picture: PICTURE });
+    await pass(1_000);
+    const conversation = await ask("talk-realtime-consult-1");
+    await pass(30_000);
+    page({ picture: PICTURE });
+    await pass();
+    expect((await look(conversation)).answer).toEqual({ seen: expect.any(String) });
+  });
+});
+
+describe("on Hermes, which does not say who calls a tool", () => {
+  const turn = (turnId = `${CALL}-1`, sessionKey = "desktop") => beginLiveTurn(sessionKey, { turnId, callerSpeaks: true });
+  let call: { asked: string[] };
+  beforeEach(async () => {
+    harness.mockReturnValue("hermes");
+    call = page({ picture: PICTURE }, { sessionKey: "desktop" });
+    await pass();
+  });
+
+  it("one look it announced is one request: a second one, and one without a word of its own, see nothing", async () => {
+    const spoken = turn();
+    const mark = announce(spoken);
+    // The owner writes from Telegram while the look of the call is out: no turn here says so.
+    for (const conversation of ["", "desktop", "0".repeat(32), crypto.randomBytes(16).toString("hex")]) {
+      expect((await look(conversation, undefined, 2_000)).answer, conversation).toEqual({ refused: "other_chat" });
+    }
+    expect(call.asked).toEqual([]);
+    expect((await look(mark)).answer).toEqual({ seen: expect.any(String) });
+    expect((await look(mark, undefined, 2_000)).answer).toEqual({ refused: "other_chat" });
+    expect((await look(announce(spoken))).answer, "looking anew in the same turn").toEqual({ seen: expect.any(String) });
+    expect(call.asked).toEqual(["look", "look"]);
+  });
+
+  it("waits a moment for a word that comes after its request", async () => {
+    const spoken = turn();
+    const mark = crypto.randomBytes(16).toString("hex");
+    const asked = await look(mark, undefined, 600);
+    expect(asked.answer).toBeUndefined();
+    spoken.emit("tool", { kind: "tool", phase: "start", id: "one", name: "mcp__clawbox__call_screen", mark });
+    await pass(300);
+    expect(asked.answer).toEqual({ seen: expect.any(String) });
+  });
+
+  it("only a turn of the call counts: not one typed beside it, another chat's, another tool's, or one that was stopped or has ended", async () => {
+    const spoken = turn();
+    const stopped = turn(`${CALL}-2`);
+    const over = turn(`${CALL}-3`);
+    const done = announce(spoken);
+    spoken.emit("tool", { kind: "tool", phase: "result", id: "call_screen:0", name: "mcp__clawbox__call_screen" });
+    const both = announce(spoken);
+    const typed = turn(crypto.randomUUID());
+    // Heard in two turns, one of them no turn of the call: which of the two asks is not known.
+    typed.emit("tool", { kind: "tool", phase: "start", id: "one", name: "mcp__clawbox__call_screen", mark: both });
+    const marks = [done, both, announce(typed), announce(turn(`${CALL}-4`, "desktop-1f2e")), announce(spoken, "x", "mcp__clawbox__ui_desktop_state"), announce(stopped), announce(over)];
+    void stopLiveTurns("desktop", { turnId: `${CALL}-2`, onlyNamed: true });
+    over.end();
+    for (const mark of marks) expect((await look(mark, undefined, 2_000)).answer, String(marks.indexOf(mark))).toEqual({ refused: "other_chat" });
+    expect(call.asked).toEqual([]);
+    // Two people at once: which of them asks is not known.
+    turn("another", "desktop-user-alice");
+    expect((await look(announce(spoken))).answer).toEqual({ refused: "asker_unknown" });
   });
 });
 

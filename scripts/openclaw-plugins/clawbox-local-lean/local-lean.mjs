@@ -338,6 +338,7 @@ export function withTurnNote(toolName, params, call) {
 const PERSON_TOOL = /(?:^|__)(?:call_(?:end|pause|ring|state)|clawbox__(?:call_screen|ui_open_app|ui_desktop_(?:state|arrange)|clawdle_open|prime_radiant_window(?:_look)?|(?:microsoft|slack)_[a-z_]+))$/;
 const DESKTOP_TOOL = /(?:^|__)clawbox__(?:(?:ui_|clawdle_|prime_radiant_)[a-z_]+|call_screen)$/;
 const ACCOUNT_TOOL = /(?:^|__)clawbox__(?:microsoft|slack)_[a-z_]+$/;
+const SCREEN_TOOL = /(?:^|__)clawbox__call_screen$/;
 /** Tool Search's dispatcher, the core's own: it alone names the tool it calls in `id`. */
 const DISPATCHER = /^(?:dispatch_action|tool_call)$/;
 
@@ -362,10 +363,12 @@ export function isGuest(requester, sessionKey, channelId) {
 /**
  * A call to one of them with the conversation it is made in, set like the run
  * tool's note over whatever the model wrote there; null for any other call.
+ * A look at the screen shared in a call is for a turn of that very call (TASK-4113), so its run is named as well: a page names a spoken turn after its call,
+ * and a live call's run, which the gateway names, goes with when it `began`.
  * The box ends only that person's own voice call, moves only their desktop, and rings, tells of rings and
  * uses a connected account for the owner alone (TASK-4077, TASK-4097); it believes the name only with what `sign` puts before it: a model can write any name.
  */
-export function withConversation(toolName, params, sessionKey, sign, requester, channelId, runId) {
+export function withConversation(toolName, params, sessionKey, sign, requester, channelId, runId, began) {
   const call = params && typeof params === "object" ? params : {};
   const calls = (tool) => tool.test(String(toolName)) || (DISPATCHER.test(String(toolName)) && tool.test(String(call.id)));
   if (!calls(PERSON_TOOL)) return null;
@@ -376,7 +379,8 @@ export function withConversation(toolName, params, sessionKey, sign, requester, 
   const desktop = calls(DESKTOP_TOOL) && !String(runId).startsWith("talk-");
   const channel = desktop ? channelOf(requester, channelId) : "";
   const from = channel && channel !== "webchat" ? ` ${channel}` : "";
-  const conversation = guest ? sign("guest") : typeof sessionKey === "string" && sessionKey ? sign(sessionKey + from) : "";
+  const run = calls(SCREEN_TOOL) && /^[\w-]+$/.test(String(runId ?? "")) ? `run=${runId}${began ? `@${began}` : ""} ` : "";
+  const conversation = guest ? sign("guest") : typeof sessionKey === "string" && sessionKey ? sign(run + sessionKey + from) : "";
   const nested = call.args && typeof call.args === "object" && !Array.isArray(call.args);
   return { ...call, conversation, ...(nested ? { args: { ...call.args, conversation } } : {}) };
 }

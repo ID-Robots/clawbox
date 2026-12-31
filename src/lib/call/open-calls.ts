@@ -44,6 +44,9 @@ export type ScreenWord = { picture: string } | "stopped" | "not_sharing" | "paus
 type Word = "over" | "paused" | "stays" | { screen: ScreenWord };
 
 interface OpenCall {
+  callId: string;
+  /** When its page first said that it is up. */
+  openedAt: number;
   user: string | null;
   sessionKey: string;
   seenAt: number;
@@ -95,7 +98,7 @@ export function holdCall(callId: string, sessionKey: string, user: string | null
   if (call && call.user !== user) return Promise.resolve({ end: false });
   // Also a request that arrives after its call's last word: a page's two requests may overtake each other.
   if (signal.aborted || (!call && (up >= MAX_OPEN || Date.now() - (book.over.get(callId) ?? -Infinity) <= CALL_JUST_ENDED_MS))) return Promise.resolve({ end: false });
-  if (!call) book.open.set(callId, call = { user, sessionKey, seenAt: Date.now(), answer: null, asked: null, asks: 0, read: 0, onWord: new Set<(word: Word) => void>() });
+  if (!call) book.open.set(callId, call = { callId, openedAt: Date.now(), user, sessionKey, seenAt: Date.now(), answer: null, asked: null, asks: 0, read: 0, onWord: new Set<(word: Word) => void>() });
   // The same page asking again: its earlier request is one nobody reads.
   call.answer?.(null);
   if (call.asked) {
@@ -161,6 +164,13 @@ export type ScreenRefusal = "no_call" | "several_calls" | "not_confirmed" | "not
 /** The answer to the assistant's `call_screen`. `seen`: what is on the screen, in words. `why`: what the vision model said when it could not look. */
 export type ScreenAnswer = { seen: string } | { stopped: true } | { refused: ScreenRefusal | "not_seen"; why?: string };
 
+/**
+ * A turn the assistant asks for a look in (`askedTurns`). `call`: the voice
+ * call it was spoken in. `began`: in place of it, when a run began that the
+ * gateway names by itself, as it does those of a live call.
+ */
+export interface AskedTurn { conversation: string; call?: string; began?: number }
+
 /** Ask a page for one of these, and wait for its word on it; null when none comes in time. */
 async function askPage(call: OpenCall, what: Asked, waitMs: number): Promise<Word | null> {
   call.asked = what;
@@ -209,14 +219,16 @@ export async function pauseCall(user: string | null, waitMs = CALL_END_WAIT_MS):
 
 /**
  * Ask the page that holds that person's call for one picture of the screen they
- * share in it. Only for the call's own conversation, `from`: another chat of
- * theirs, a channel or a schedule gets none. Nothing here starts a sharing.
+ * share in it. Only for a turn of that very call, `from`: another chat of
+ * theirs, a channel or a schedule gets none, and neither does what an earlier
+ * call in the same conversation left running. Nothing here starts a sharing.
  */
-export async function lookAtScreen(user: string | null, from: readonly string[], waitMs = CALL_LOOK_WAIT_MS): Promise<{ picture: string } | { refused: ScreenRefusal }> {
+export async function lookAtScreen(user: string | null, from: readonly AskedTurn[], waitMs = CALL_LOOK_WAIT_MS): Promise<{ picture: string } | { refused: ScreenRefusal }> {
   const up = openCalls(user);
   if (up.length === 0) return { refused: "no_call" };
-  // Every one of them: with two chats asking at once it is not known which one gets the answer.
-  const [call, another] = from.length === 0 ? [] : up.filter((one) => from.every((key) => key === one.sessionKey));
+  // Every one of them: with two turns that may have asked it is not known which one gets the answer.
+  const [call, another] = from.length === 0 ? [] : up.filter((one) => from.every(({ conversation, call: spokenIn, began }) =>
+    conversation === one.sessionKey && (began === undefined ? spokenIn === one.callId : began >= one.openedAt)));
   if (!call) return { refused: "other_chat" };
   if (another) return { refused: "several_calls" };
   if (call.asked === "end" || call.asked === "pause") return { refused: "not_now" };

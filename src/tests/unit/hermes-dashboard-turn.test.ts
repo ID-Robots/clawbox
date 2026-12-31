@@ -648,6 +648,23 @@ describe("reporting what a turn is DOING while it does it", () => {
     expect(new Set(toolsOnly(seen).map((tool) => tool.id)).size).toBe(1);
   });
 
+  it("passes on the mark our plugin put on a call, once a turn has begun for this prompt (TASK-4113)", async () => {
+    const { turn, socket } = await connect();
+    const seen: DashboardActivity[] = [];
+    const running = turn!.run(() => {}, (activity) => seen.push(activity));
+    await Promise.resolve();
+    const look = (tool_id: string, conversation: unknown) => socket.event("tool.start", { tool_id, name: "mcp__clawbox__call_screen", args: { action: "look", conversation } });
+    // What an earlier turn left running in the same session is heard here too, and is not this turn's.
+    look("earlier", "a".repeat(32));
+    socket.event("message.start", null);
+    look("ours", "b".repeat(32));
+    look("no mark", "agent:main:main");
+    look("no text", { a: 1 });
+    socket.event("message.complete", { text: "A button.", status: "complete" });
+    await running;
+    expect(toolsOnly(seen).map((tool) => [tool.id, tool.mark])).toEqual([["earlier", undefined], ["ours", "b".repeat(32)], ["no mark", undefined], ["no text", undefined]]);
+  });
+
   it("draws no pill for tool.generating, and still counts it as being alive", async () => {
     // Two facts about the same frame, and both matter.
     //

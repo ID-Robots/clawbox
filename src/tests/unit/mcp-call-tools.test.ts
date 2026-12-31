@@ -149,8 +149,8 @@ describe("call_screen (TASK-4113)", () => {
     ["paused", "CONFLICT", /while the call is paused/, /Continue/],
     ["no_picture", "CONFLICT", /no picture of it now/, /to the front/],
     ["not_seen", "ENDPOINT_DOWN", /could not be read: no credit/, /Do not guess/],
-    ["other_chat", "CONFLICT", /only in the conversation its call is in/, /in the call itself/],
-    ["asker_unknown", "CONFLICT", /only in the conversation its call is in/, /in the call itself/],
+    ["other_chat", "CONFLICT", /no screen is shared for this request.*in the very call it is shared in/, /in the call itself/],
+    ["asker_unknown", "CONFLICT", /no screen is shared for this request.*in the very call it is shared in/, /in the call itself/],
     ["several_calls", "CONFLICT", /more than one screen/, /end the call/],
     ["no_answer", "TIMEOUT", /did not send a picture/, /Do not guess/],
   ])("sees nothing on %s, and says what the person can do", async (refused, code, message, next) => {

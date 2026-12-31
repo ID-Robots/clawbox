@@ -32,7 +32,8 @@ const pass = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms)
 const getDisplayMedia = vi.fn();
 const drawn = vi.fn();
 
-function call(id: CallEngineId = "openclaw-live") {
+/** `asShipped`: with the engine as the page makes it, on the browser's own peer and fetch. */
+function call(id: CallEngineId = "openclaw-live", asShipped = false) {
   const socket = new FakeGatewaySocket();
   const gateway = fakeTalkGateway();
   const peers: (FakePeer & { sent: Record<string, unknown>[] })[] = [];
@@ -40,6 +41,7 @@ function call(id: CallEngineId = "openclaw-live") {
   const ended: EndedCall[] = [];
   const traffic: string[] = [];
   let ids = 0;
+  const held: { callId: string; sessionKey: string }[] = [];
   let asked: { end: () => boolean; pause: () => boolean; screen: (what: "look" | "stop") => ScreenWord } | null = null;
   const doFetch = (async (url: URL | string, init?: RequestInit) => {
     traffic.push(String(init?.body ?? ""));
@@ -59,19 +61,24 @@ function call(id: CallEngineId = "openclaw-live") {
     socket: () => (id === "openclaw-live" ? socket as unknown as WebSocket : null),
     request: gateway.request,
     sendTurn: async (turn) => { turns.push(turn); return { acknowledged: false, text: "Done." }; },
-    holdLine: (_call, end, pause, screen) => { asked = { end, pause, screen }; return () => {}; },
+    holdLine: (one, end, pause, screen) => { held.push(one); asked = { end, pause, screen }; return () => {}; },
     onEnded: (one) => ended.push(one),
   };
   const options: UseCallOptions = {
     allowed: true, engine: id, voice: "cove", host,
-    createEngine: (_id, { gateway: line, voice, host: { sendTurn } }) => (id === "openclaw-live"
+    createEngine: (_id, { gateway: line, voice, newId, host: { sendTurn } }) => (id === "openclaw-live"
       ? createOpenclawLiveEngine({ gateway: line!, voice, createPeer, fetch: doFetch })
-      : createClawboxAiLiveEngine({ gateway: line, sendTurn, newId: () => `id-${++ids}`, createPeer, fetch: doFetch })),
+      : createClawboxAiLiveEngine({ gateway: line, sendTurn, newId, createPeer, fetch: doFetch })),
   };
+  if (asShipped) {
+    delete options.createEngine;
+    vi.stubGlobal("fetch", doFetch);
+    vi.stubGlobal("RTCPeerConnection", function () { return createPeer(); });
+  }
   const hook = renderHook((props: UseCallOptions) => useCall(props), { initialProps: options });
   let clock = 0;
   const rig = {
-    hook, socket, peers, turns, ended, gateway, traffic,
+    hook, socket, peers, turns, held, ended, gateway, traffic,
     now: () => hook.result.current,
     /** The assistant's tool, as the box passes it on. */
     look: () => { let word: ScreenWord | null = null; act(() => { word = asked!.screen("look"); }); return word as ScreenWord | null; },
@@ -313,6 +320,34 @@ describe("the assistant knows", () => {
     act(() => rig.now().stopSharing());
     await ask("d3", "And what is the weather like there?");
     expect(rig.turns.map((turn) => turn.sharesScreen)).toEqual([undefined, true, undefined]);
+  });
+
+  it("in no turn but one of the call the screen is shared in: each names its call, also after a pause", async () => {
+    const rig = call("clawbox-ai-live", true);
+    const ask = async (id: string, text: string) => {
+      await rig.say(text);
+      act(() => rig.peers.at(-1)!.event({ type: "session.delegation.created", delegation: { id, target: "client" } }));
+      await pass(1_000);
+    };
+    await rig.place();
+    await ask("d1", "What is the time in Tokyo now?");
+    act(() => rig.now().pause());
+    await pass(1_000);
+    act(() => rig.now().resume());
+    await pass(2_000);
+    await ask("d2", "And what is it in Lisbon?");
+    act(() => rig.now().hangUp());
+    await pass(3_000);
+    await rig.place();
+    await ask("d3", "Which button do I press here?");
+    const [first, second] = rig.held.map((one) => one.callId);
+    expect(rig.held).toHaveLength(2);
+    expect(second).not.toBe(first);
+    const names = rig.turns.map((turn) => turn.idempotencyKey);
+    expect(names.map((name) => name.replace(/-\d+$/, ""))).toEqual([first, first, second]);
+    expect(new Set(names).size).toBe(3);
+    // What Hermes takes for a turn's id.
+    for (const name of names) expect(name).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
   });
 
   it("of a wish to stop in other words, that the voice handed to nobody", async () => {

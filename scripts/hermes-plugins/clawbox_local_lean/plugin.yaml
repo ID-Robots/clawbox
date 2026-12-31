@@ -8,3 +8,4 @@ kind: standalone
 provides_middleware:
   - llm_request
   - llm_execution
+  - tool_request

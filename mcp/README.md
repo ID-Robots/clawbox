@@ -490,8 +490,8 @@ person presses Continue. No tool continues a call.
 person shares in that call (TASK-4113), through `/setup-api/call/screen`. `look`
 takes one picture of it, has the box's vision model answer the question from it,
 and returns those words: the picture itself is never in the answer, because both
-runtimes keep a tool's answer. It is refused in any other conversation than the
-call's own. `stop` stops the sharing. Nothing shared is an error that names the
+runtimes keep a tool's answer. It is refused for anything that was not asked in
+that very call. `stop` stops the sharing. Nothing shared is an error that names the
 Share screen button; no action presses it.
 
 `call_ring({ about, kind, topic })` rings the owner (TASK-4064): their open

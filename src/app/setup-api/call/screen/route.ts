@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { askerOf, hermesCalling, provenConversation } from "@/lib/call/asker";
+import { askedTurns, askerOf } from "@/lib/call/asker";
 import { lookAtScreen, stopScreen, type ScreenAnswer } from "@/lib/call/open-calls";
 import { verifyAssistantMcpBearer } from "@/lib/mcp-token";
 import { describeImage } from "@/lib/vision-describe";
@@ -21,8 +21,8 @@ const promptFor = (question: string) =>
 /**
  * POST /setup-api/call/screen {action, question?, conversation?} → the
  * assistant's `call_screen` tool: `look` answers in words what is on the screen
- * the person shares in the call this very conversation is in, `stop` stops the
- * sharing. There is no action that starts one: that is the person's own press.
+ * the person shares in the very call it is asked in, `stop` stops the sharing.
+ * There is no action that starts one: that is the person's own press.
  *
  * The picture comes from the page, goes to the vision model and is gone with
  * this request: no file, no log, and not in the answer, because both runtimes
@@ -41,9 +41,8 @@ export async function POST(request: Request) {
   const user = await askerOf(body.conversation, authorization);
   if (user === undefined) return answer({ refused: "asker_unknown" });
   if (body.action === "stop") return answer(await stopScreen(user));
-  // Stricter than for an end or a pause, which show nobody anything: the conversation itself has to be known.
-  const conversation = provenConversation(body.conversation, authorization);
-  const look = await lookAtScreen(user, conversation ? [conversation] : await hermesCalling(SCREEN_TOOL));
+  // Stricter than for an end or a pause, which show nobody anything: the turn itself has to be known, and the call it was spoken in.
+  const look = await lookAtScreen(user, await askedTurns(SCREEN_TOOL, body.conversation, authorization));
   if ("refused" in look) return answer(look);
   const question = typeof body.question === "string" ? body.question.trim().slice(0, QUESTION_MAX) : "";
   const { text, error } = await describeImage(look.picture, promptFor(question || "What is on the screen?"), "image/jpeg");

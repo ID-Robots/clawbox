@@ -68,6 +68,14 @@ function requesterOf(ctx) {
   return requester;
 }
 
+/** When each run of a live call (`talk-…`) was first heard of, by run id. Bounded: the oldest go first. */
+const talkBegan = new Map();
+function noteTalk(runId) {
+  if (!String(runId).startsWith("talk-") || talkBegan.has(runId)) return;
+  talkBegan.set(runId, Date.now());
+  if (talkBegan.size > 200) talkBegan.delete(talkBegan.keys().next().value);
+}
+
 /** A conversation's name with the box's own mark on it, as `call/end` checks it; empty, and so unnamed, without the bearer. */
 function signedConversation(sessionKey) {
   try {
@@ -179,6 +187,7 @@ const clawboxLocalLeanPlugin = {
     // OpenClaw's full one), never the turn.
     api.on("before_prompt_build", async (event, ctx) => {
       try {
+        noteTalk(ctx?.runId);
         const cfg = currentConfig(api);
         noteAttempt(ctx?.runId ?? ctx?.sessionKey, turnProvider(ctx, cfg), ctx?.modelId, attemptThinking(api, ctx, cfg));
         const coding = isLeanTurn(ctx, cfg) ? await codingToolsOffered() : false;
@@ -203,7 +212,7 @@ const clawboxLocalLeanPlugin = {
     // the lean prompt registered above.
     try {
       api.on("before_tool_call", async (event, ctx) => {
-        const ending = withConversation(event?.toolName, event?.params, ctx?.sessionKey, signedConversation, requesterOf(ctx), ctx?.channelId, ctx?.runId);
+        const ending = withConversation(event?.toolName, event?.params, ctx?.sessionKey, signedConversation, requesterOf(ctx), ctx?.channelId, ctx?.runId, talkBegan.get(ctx?.runId));
         if (ending) return { params: ending };
         let params = null;
         const call = randomBytes(8).toString("hex");
