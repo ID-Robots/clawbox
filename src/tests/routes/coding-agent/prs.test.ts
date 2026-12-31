@@ -340,6 +340,23 @@ describe("the history", () => {
     expect(lines()).toHaveLength(1);
   });
 
+  it("asks again about one GitHub left out of its answer, and writes no half line", async () => {
+    github["acme/shop"] = [merged(1, 0), pr(2)];
+    gh.mockImplementation((args) => {
+      const is = answer(args);
+      if (!varOf(args, "query")?.includes("pullRequest(")) return is;
+      const said = JSON.parse(is.stdout!) as { data: { repository: Json } };
+      said.data.repository.p1 = null;
+      return { code: 1, stderr: "gh: Something went wrong", stdout: JSON.stringify(said) };
+    });
+    await readAgain();
+    expect(lines().map((l) => l.number)).toEqual([2]);
+    gh.mockImplementation(answer);
+    await readAgain();
+    await readAgain();
+    expect(lines().slice(1).map((l) => [l.number, l.state, l.checks, l.files])).toEqual([[1, "merged", "passed", 3]]);
+  });
+
   it("is not held up by one that is gone from GitHub", async () => {
     github["acme/shop"] = [pr(1)];
     await readAgain();
@@ -411,6 +428,13 @@ describe("the history", () => {
     expect(files["pull-requests.jsonl"]).toBe(fs.readFileSync(historyFile(), "utf8"));
     agent.clearFinishedRuns();
     expect(fs.existsSync(historyFile())).toBe(false);
+  });
+
+  it("says that Clear failed when the file cannot go", async () => {
+    // A folder in its place is the one thing no permission of the test's user gets round.
+    fs.mkdirSync(historyFile());
+    const agent = await import("@/lib/coding-agent");
+    expect(() => agent.clearFinishedRuns()).toThrow();
   });
 
   it("never breaks the list when it cannot be written", async () => {

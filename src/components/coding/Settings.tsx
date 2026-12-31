@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { isSettled } from "@/lib/coding-agent-status";
 import { useT } from "@/lib/i18n";
-import { buildHarnessTestPrompt, dispatchChatMessage } from "@/lib/ui-events";
+import { buildHarnessTestPrompt, dispatchChatMessage, onCodingAgentChanged } from "@/lib/ui-events";
 import CodingAgentResetCard from "../CodingAgentResetCard";
 import CodingAgentSettingsPanel from "../CodingAgentSettingsPanel";
 import { Button, Dialog, Fold, PageHeader, Pad, Row } from "../kit";
@@ -17,8 +17,17 @@ export default function Settings({ app, onDelete }: { app: App; onDelete: (proje
   const { t } = useT();
   const { c, a, p } = app;
   const [asking, setAsking] = useState(false);
-  // With an account on GitHub there may be a history of pull requests to clear, finished tasks or not.
-  const nothing = !c.runs.some((r) => isSettled(r.status)) && !c.github?.connected;
+  // A history of pull requests is there to clear too, finished tasks or not, signed in to GitHub or not.
+  const [prHistory, setPrHistory] = useState(false);
+  useEffect(() => {
+    const look = () => void fetch("/setup-api/coding-agent/history", { cache: "no-store" })
+      .then((res) => res.json())
+      .then((is: { usage?: { pullRequests?: number } | null }) => setPrHistory((is.usage?.pullRequests ?? 0) > 0))
+      .catch(() => {});
+    look();
+    return onCodingAgentChanged(look);
+  }, []);
+  const nothing = !c.runs.some((r) => isSettled(r.status)) && !prHistory;
   const more = (
     <>
       <div className="co-folds" data-testid="coding-agent-owner-tools">

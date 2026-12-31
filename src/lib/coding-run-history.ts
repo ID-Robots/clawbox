@@ -427,13 +427,9 @@ export function prHistoryPath(): string {
   return path.join(DATA_DIR, PR_HISTORY_FILE);
 }
 
-/** The owner's Clear takes it with the finished runs. */
+/** The owner's Clear takes it with the finished runs. Throws when it cannot go, so that Clear never says it did. */
 export function clearPrHistory(): void {
-  try {
-    fs.rmSync(prHistoryPath(), { force: true });
-  } catch (err) {
-    console.error("[coding-agent] could not clear the pull request history:", err instanceof Error ? err.message : err);
-  }
+  fs.rmSync(prHistoryPath(), { force: true });
   invalidateUsage();
 }
 

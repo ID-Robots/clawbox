@@ -1342,6 +1342,18 @@ describe("CodingAgentApp", () => {
       expect(await screen.findByTestId("coding-agent-clear")).toBeDisabled();
     });
 
+    it("offers to clear a history of pull requests with no task and no GitHub account", async () => {
+      stubFetch({ enabled: true, readiness: READY }, []);
+      const rest = globalThis.fetch;
+      const summary = { mode: "standard", liveKept: 30, counts: { live: 0, older: 0 }, usage: { pullRequests: 120, total: 120 }, disk: { freeBytes: null, totalBytes: null, minFreeBytes: 0, low: false }, transcripts: [] };
+      vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) =>
+        String(url).endsWith("/coding-agent/history") ? Promise.resolve(Response.json(summary)) : rest(url, init));
+      render(<CodingAgentApp />);
+      await toPage("settings");
+      await openAdvanced("reset");
+      await waitFor(() => expect(screen.getByTestId("coding-agent-clear")).toBeEnabled());
+    });
+
     it("offers nothing to clear when only drafts and paused runs are left — the route keeps every one of them", async () => {
       // Before this the button stayed up over a list of held runs, and the
       // confirmed second tap cleared nothing at all, with nothing said.

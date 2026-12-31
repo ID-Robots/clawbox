@@ -228,7 +228,7 @@ async function projectRepos(): Promise<{ repos: string[]; unread: PullRequestLis
     const repo = githubRepoName(url);
     if (repo) repos.set(repo.toLowerCase(), repo);
   });
-  return { repos: [...repos.values()].sort(), unread };
+  return { repos: [...repos.values()].sort((a, b) => a.localeCompare(b)), unread };
 }
 
 async function each<T>(items: readonly T[], work: (item: T) => Promise<void>): Promise<void> {
@@ -295,7 +295,7 @@ async function readNow(): Promise<PullRequestRead> {
     open: latest(facts.filter((f) => f.state === "open")),
     merged: latest(facts.filter((f) => f.state === "merged" && ms(f.mergedAt) >= since)),
     unread: unread.sort((a, b) => a.name.localeCompare(b.name)),
-    cut: [...reads.values()].filter((r) => r.cut).map((r) => r.repo).sort(),
+    cut: [...reads.values()].filter((r) => r.cut).map((r) => r.repo).sort((a, b) => a.localeCompare(b)),
   };
   store.keeping = store.keeping.then(() => keep([...reads.values()], since)).catch((err) => {
     console.error("[coding-agent] could not keep the pull request history:", err instanceof Error ? err.message : err);
@@ -404,7 +404,8 @@ async function keep(reads: readonly RepoRead[], since: number): Promise<void> {
       ...due.flatMap((f): Fact[] => {
         const was = known(f), more = read.get(f.number);
         if (was) return [{ ...f, lines: { files: was.files, additions: was.additions, deletions: was.deletions } }];
-        if (!more) return read.has(f.number) ? [f] : [];
+        // The list has just named it, so no answer by number is a question that failed: the next read asks again.
+        if (!more) return [];
         // It may have moved on since the list was read: that is the next read's line, and its numbers are not this one's.
         const same = more.head === f.head && more.base === f.base;
         return [{ ...f, commits: more.commits, ...(same ? { lines: more.lines, checks: f.checks === undefined ? more.checks : f.checks } : {}) }];
