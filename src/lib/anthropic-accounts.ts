@@ -72,6 +72,7 @@ import { processStore } from "@/lib/process-store";
 import { createSerialLock, type SerialLock } from "@/lib/serial-lock";
 import {
   deleteDeviceSecret,
+  deviceSecretUnchangedSince,
   listDeviceSecretNames,
   readDeviceSecret,
   setDeviceSecret,
@@ -1673,6 +1674,25 @@ async function readCredential(account: AnthropicAccount, now: number, opts: { re
     if (current) return { kind: "oauth", secret: current.access };
   }
   return null;
+}
+
+/**
+ * The secret one account holds right now, for a run's redaction table after a
+ * web server restart (coding-agent.ts). READ ONLY, unlike `prepareAccount`: no
+ * renewal, nothing marked, the pool not written. `unchanged`: it is what the
+ * account held at `since` too. A Claude Code sign-in has no secret of the box's.
+ */
+export async function readHeldCredential(id: string, since: number): Promise<{ secret: string | null; unchanged: boolean }> {
+  const account = normalizePool(await configGet(ANTHROPIC_ACCOUNTS_CONFIG_KEY)).accounts.find((a) => a.id === id);
+  if (!account) return { secret: null, unchanged: false };
+  if (account.kind === "login") return { secret: null, unchanged: true };
+  const row = { scope: ANTHROPIC_ACCOUNTS_SCOPE, name: secretName(id) };
+  const stored = await readDeviceSecret(row);
+  if (!stored.found) return { secret: null, unchanged: false };
+  return {
+    secret: account.kind === "oauth" ? parseOAuthSecret(stored.value)?.access ?? null : stored.value,
+    unchanged: await deviceSecretUnchangedSince({ ...row, since }),
+  };
 }
 
 /**
