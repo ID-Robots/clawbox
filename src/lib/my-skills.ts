@@ -417,7 +417,7 @@ function remember(id: string, receipt: Kept): Promise<unknown> {
   return remembering;
 }
 
-async function screenOf(id: string, found: readonly Found[], asked?: string): Promise<{ screen: SkillScreen; skill: ReadSkill; at: InStore; status: PublishStatus; receipt?: Kept; shown: string }> {
+async function screenOf(id: string, found: readonly Found[], asked?: string): Promise<{ screen: SkillScreen; skill: ReadSkill; at: InStore; status: PublishStatus; receipt?: Kept }> {
   const one = found.find((candidate) => candidate.id === id);
   if (!one) throw new SkillError({ code: "not_found" });
   const [skill, known, status, all] = await Promise.all([readSkill(one), knownHere(), storePublishStatus(), receipts()]);
@@ -440,12 +440,12 @@ async function screenOf(id: string, found: readonly Found[], asked?: string): Pr
   if (asked && checkSkillText(asked, known).some(stopsUpload)) throw new SkillError({ code: "slug" });
   const at = inStore({ id, name: skill.name }, found, kept, status, asked);
   const version = versionOf(at.app);
-  // The version the screen said before another address was typed on it.
-  const before = versionOf(inStore({ id, name: skill.name }, found, kept, status).app);
+  // At a typed address with nothing there yet, the version stays the one the screen said before.
+  const last = version ?? versionOf(inStore({ id, name: skill.name }, found, kept, status).app);
   return {
-    skill, at, status, receipt: kept[id], shown: before ? bumpVersion(before) : "1.0.0",
+    skill, at, status, receipt: kept[id],
     screen: {
-      id, name: skill.name, description: skill.description, slug: at.slug, version: version ? bumpVersion(version) : "1.0.0", isNew: version === null,
+      id, name: skill.name, description: skill.description, slug: at.slug, version: last ? bumpVersion(last) : "1.0.0", isNew: version === null,
       digest: skill.digest, files, left: skill.left, off: offBecause(status),
     },
   };
@@ -472,7 +472,7 @@ const oneUpload = createSerialLock();
 export const uploadSkill = (asked: SkillUpload) => oneUpload(() => sendSkill(asked));
 
 async function sendSkill(asked: SkillUpload): Promise<{ created: boolean; version: string; storeUrl: string }> {
-  const { screen, skill, at, status, receipt: last, shown } = await screenOf(asked.id, await foundSkills(), asked.slug);
+  const { screen, skill, at, status, receipt: last } = await screenOf(asked.id, await foundSkills(), asked.slug);
   if (screen.files.some((file) => file.findings.some(stopsUpload))) throw new SkillError({ code: "secret", screen });
   if (screen.digest !== asked.digest) throw new SkillError({ code: "changed", screen });
   const yes = new Set(asked.confirmed);
@@ -483,8 +483,7 @@ async function sendSkill(asked: SkillUpload): Promise<{ created: boolean; versio
   if (skill.name.length > NAME_MAX) throw new SkillError({ code: "name_too_long" });
   if (!at.slug || at.slug.length < SLUG_MIN || !MANIFEST_SLUG_RE.test(at.slug) || at.slug.includes("--")) throw new SkillError({ code: "slug" });
   if (at.taken) throw new SkillError({ code: "slug_taken" });
-  // At an address with nothing there yet, the version stays the one on the screen.
-  const version = screen.isNew ? shown : screen.version;
+  const { version } = screen;
   if (version !== asked.version) throw new SkillError({ code: "changed", screen });
 
   const token = await portalToken();

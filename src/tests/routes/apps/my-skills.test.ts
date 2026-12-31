@@ -415,7 +415,11 @@ describe.each(["openclaw", "hermes"])("an upload on %s", (active) => {
   it("takes a new address for a skill that is in the Store already, with the version on the screen", async () => {
     store.apps = [{ slug: "weekly-report", kind: "skill", version: "1.0.0" }];
     write(made("weekly-report"), { "SKILL.md": skill("Weekly report") });
-    expect((await upload(await screenOf(idOf("weekly-report")), [], "our-week")).status).toBe(201);
+    const first = await screenOf(idOf("weekly-report"));
+    write(made("weekly-report"), { "SKILL.md": skill("Weekly report", "Write five lines.") });
+    const refused = (await (await upload(first, [], "our-week")).json()) as { code: string; screen: SkillScreen };
+    expect(refused.code).toBe("changed");
+    expect((await upload(refused.screen, [], "our-week")).status).toBe(201);
     expect(store.uploads.map((one) => [one.metadata.slug, one.metadata.version])).toEqual([["our-week", "1.0.1"]]);
   });
 
