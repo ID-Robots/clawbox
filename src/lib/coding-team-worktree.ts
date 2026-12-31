@@ -13,7 +13,8 @@
  * the task is offered once more — the next attempt starts from the merged
  * state and sees the other worker's lines.
  *
- * WHERE. `<project>/.clawbox/worktrees/<task>-<attempt>`: inside the
+ * WHERE. `<project>/.clawbox/worktrees/<task>-<attempt>` (and `-<team>` where
+ * an earlier team's kept folder has that name): inside the
  * project, so the runner's containment rule (a run works in a folder
  * inside the project folder) holds without a new exception, and excluded
  * through `.git/info/exclude` so it never shows as untracked. The project
@@ -383,7 +384,9 @@ export function addWorkerWorktree(dir: string, teamId: string, taskId: string, a
 
 async function addWorkerWorktreeNow(dir: string, teamId: string, taskId: string, attempt: number, from: string | null): Promise<{ ok: true; path: string; branch: string } | { ok: false; detail: string }> {
   const branch = workerBranchName(teamId, taskId, attempt);
-  const target = path.join(dir, WORKTREES_DIR, `${taskId}-${attempt}`);
+  let target = path.join(dir, WORKTREES_DIR, `${taskId}-${attempt}`);
+  // Taken by an earlier team whose work could not be committed, so its folder was kept: this team's gets its own name.
+  if (fs.existsSync(target)) target += teamId.replace(/^team/, "");
   fs.mkdirSync(path.join(dir, WORKTREES_DIR), { recursive: true });
   const own = from !== null && from !== branch && from.startsWith(`${teamBranchName(teamId)}-`) && TEAM_BRANCH_RE.test(from)
     && ok(await git(dir, ["rev-parse", "--verify", "--quiet", `refs/heads/${from}^{commit}`]));

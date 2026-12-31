@@ -56,7 +56,8 @@ vi.mock("@/lib/project-mcp-servers", async (importOriginal) => {
       const hold = mcpPlan.hold;
       mcpPlan.hold = null;
       await hold?.();
-      return real.resolveRunMcpPlan(project);
+      // The module of the server that asks: this factory's own copy is the first test's.
+      return (await vi.importActual<typeof import("@/lib/project-mcp-servers")>("@/lib/project-mcp-servers")).resolveRunMcpPlan(project);
     }),
   };
 });
@@ -96,6 +97,10 @@ vi.mock("@/lib/coding-run-unit", async (importOriginal) => ({
   runScopesGone: async () => true,
 }));
 
+/** A coding machine, for a run placed on one: its `ssh` is a script of the test's. */
+const machineStore = vi.hoisted(() => ({ getMachine: vi.fn(), acquireMachine: vi.fn(), releaseMachine: vi.fn(async () => true), sshCommand: vi.fn() }));
+vi.mock("@/lib/coding-machines", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-machines")>()), ...machineStore }));
+
 type Lib = typeof import("@/lib/coding-agent");
 type Run = NonNullable<ReturnType<Lib["getRun"]>>;
 
@@ -112,6 +117,7 @@ const ONE_RUN = "one-run-token-fedcba9876543210";
 
 const runsFile = () => path.join(root, "data", "coding-agent-runs.json");
 const secretsFile = () => path.join(root, "data", "secrets.json");
+const streamDir = () => path.join(root, "data", "coding-agent-streams");
 const streamLog = (id: string) => path.join(root, "data", "coding-agent-streams", `${id}.jsonl`);
 const unitOf = (id: string) => `clawbox-run-${id}-r1.scope`;
 
@@ -195,18 +201,32 @@ async function leftOnDisk(id: string, live: (r: DiskRun) => boolean): Promise<{ 
   return { runs, secrets: fs.readFileSync(secretsFile(), "utf-8") };
 }
 
+/** The files beside a run's logs — its MCP config, its sealed credentials — as they lie while it works: a real restart leaves them, this one's settle takes them. */
+function streamFiles(): Record<string, string> {
+  const names = fs.existsSync(streamDir()) ? fs.readdirSync(streamDir()).filter((n) => !/\.(jsonl|err)$/.test(n)) : [];
+  return Object.fromEntries(names.filter((n) => fs.statSync(path.join(streamDir(), n)).isFile()).map((n) => [n, fs.readFileSync(path.join(streamDir(), n), "utf-8")]));
+}
+function putBackStreamFiles(files: Record<string, string>): void {
+  fs.mkdirSync(streamDir(), { recursive: true });
+  for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(streamDir(), name), text, { mode: 0o600 });
+}
+
 /**
  * The restart: this server's memory gone (its tables, its redaction table,
  * the values kept for a checker), the runs file and the secret store exactly
  * as `left` caught them with `live`'s run in a scope that is still up, then
  * the boot sweep.
  */
-async function restart(left: { runs: DiskRun[]; secrets: string }, live: string): Promise<void> {
+async function restart(left: { runs: DiskRun[]; secrets: string; files?: Record<string, string> }, live: string): Promise<void> {
   await lib._resetCodingAgentStateForTests();
   scopes.active.add(unitOf(live));
   fs.writeFileSync(runsFile(), JSON.stringify(left.runs.map((r) => (r.id === live ? { ...r, status: "running", unit: unitOf(live), pgid: null, streamOffset: 0 } : r))));
   fs.writeFileSync(secretsFile(), left.secrets);
   fs.rmSync(streamLog(live), { force: true });
+  if (left.files) {
+    for (const name of Object.keys(streamFiles())) fs.rmSync(path.join(streamDir(), name));
+    putBackStreamFiles(left.files);
+  }
   // Forgotten again: the drain above may have read the files back in.
   await lib._resetCodingAgentStateForTests();
   vi.resetModules();
@@ -318,7 +338,7 @@ async function shopRepository(): Promise<{ dir: string; git: (cwd: string, ...ar
 }
 
 beforeEach(async () => {
-  restore = saveEnv("HOME", "CLAWBOX_ROOT", "USER", "LOGNAME", "SESSION_SECRET", "CLAWBOX_MCP_TOKEN");
+  restore = saveEnv("HOME", "CLAWBOX_ROOT", "USER", "LOGNAME", "SESSION_SECRET", "CLAWBOX_MCP_TOKEN", "CLAWBOX_EDITION", "OPENCLAW_HOME", "OPENCLAW_CONFIG_PATH");
   base = fs.mkdtempSync(path.join(os.tmpdir(), "coding-restart-secrets-"));
   home = path.join(base, "home");
   root = path.join(home, "clawbox");
@@ -1544,5 +1564,638 @@ describe("a web server restart over a run already paused", () => {
     expect(turns("checker")).toBe(1);
     expect(await kept(started.id)).not.toContain(STORED);
     expect(await kept(done.acceptance!.checkerRunId!)).not.toContain(STORED);
+  });
+});
+
+describe("the credentials a run holds beside the owner's secrets, after a web server restart (TASK-4067)", () => {
+  // Made up, in the shape each has.
+  const OLD = "made-up-value-the-run-started-with-01234567";
+  const NEW = "made-up-value-put-in-its-place-since-76543210";
+  const BETWEEN = "made-up-value-only-the-second-turn-had-5555";
+  type Held = { provider: "anthropic" | "clawbox-ai"; masked: string; on?: Record<string, unknown>; arm: () => Promise<void>; replace: (by?: string) => Promise<void> };
+  const oauth = (access: string) => ({ access, refresh: `refresh-of-${access}`, expires: Date.now() + 10 * 60 * 60_000 });
+  const board = (token: string) => {
+    fs.mkdirSync(path.join(home, ".openclaw"), { recursive: true });
+    fs.writeFileSync(path.join(home, ".openclaw", "openclaw.json"), JSON.stringify({ mcp: { servers: { board: { command: "node", args: ["board.js"], env: { BOARD_TOKEN: token } } } } }));
+  };
+  const MACHINE = { id: "m-build001", name: "build-pc" };
+  const HELD: Record<string, Held> = {
+    "an account's key": {
+      provider: "anthropic",
+      masked: "<secret:ANTHROPIC_ACCOUNT>",
+      arm: async () => void (await (await import("@/lib/anthropic-accounts")).addApiKeyAccount({ label: "Work", key: OLD })),
+      replace: async (by = NEW) => {
+        const pool = await import("@/lib/anthropic-accounts");
+        await pool.replaceCredential((await pool.readAccounts())[0].id, { kind: "api_key", key: by });
+      },
+    },
+    "an account's renewed token": {
+      provider: "anthropic",
+      masked: "<secret:ANTHROPIC_ACCOUNT>",
+      arm: async () => void (await (await import("@/lib/anthropic-accounts")).addOAuthAccount({ label: "Work", tokens: oauth(OLD) })),
+      replace: async (by = NEW) => {
+        const pool = await import("@/lib/anthropic-accounts");
+        await pool.replaceCredential((await pool.readAccounts())[0].id, { kind: "oauth", tokens: oauth(by) });
+      },
+    },
+    "an MCP server's value": {
+      provider: "clawbox-ai",
+      masked: "<secret:board.BOARD_TOKEN>",
+      arm: async () => {
+        writeConfig({ coding_agent_inject_secrets: true, coding_agent_mcp_servers: { site: ["board"] } });
+        board(OLD);
+      },
+      replace: async (by = NEW) => board(by),
+    },
+    "a coding machine's token": {
+      provider: "clawbox-ai",
+      masked: "<secret:CLAWBOX_AI_TOKEN>",
+      on: { machine: MACHINE, team: { id: "team-abcdefgh", role: "worker", taskId: "t1" } },
+      arm: async () => {
+        writeConfig({ coding_agent_machines_enabled: true, clawai_token: OLD });
+        // The machine's shell: a run's env block first, up to its empty line, then the same harness; anything else (a pause's stop) is done.
+        const ssh = path.join(binDir, "fake-ssh");
+        fs.writeFileSync(ssh, `#!/usr/bin/env bash\ncase "$*" in *clawbox-run*) ;; *) echo CBM:stopped; exit 0 ;; esac\nwhile IFS= read -r l; do [ -n "$l" ] || break; done\nexec ${JSON.stringify(path.join(binDir, "claude-ds"))}\n`, { mode: 0o755 });
+        const target = { machineId: MACHINE.id, name: MACHINE.name, host: "203.0.113.7", port: 22, user: "dev", hostKey: "203.0.113.7 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnly" };
+        machineStore.getMachine.mockResolvedValue({ ...target, id: MACHINE.id, kind: "ssh", createdAt: 1, fingerprint: `SHA256:${"a".repeat(43)}` });
+        machineStore.acquireMachine.mockResolvedValue({ ok: true, target });
+        machineStore.sshCommand.mockImplementation(async (_t: unknown, argv: string[]) => ({ bin: ssh, argv: ["--", target.host, argv.join(" ")], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home }, cleanup: () => {} }));
+      },
+      replace: async (by = NEW) => writeConfig({ coding_agent_machines_enabled: true, clawai_token: by }),
+    },
+  };
+
+  // The harness config an MCP server is read from is this test's own.
+  beforeEach(async () => {
+    process.env.CLAWBOX_EDITION = "openclaw";
+    process.env.OPENCLAW_HOME = path.join(home, ".openclaw");
+    delete process.env.OPENCLAW_CONFIG_PATH;
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+  });
+
+  /** A run that holds `what`, at work: its session is open and it has said nothing. */
+  async function holding(what: string, on: Record<string, unknown> = {}): Promise<{ id: string; held: Held }> {
+    const held = HELD[what];
+    await held.arm();
+    holdAfterInit();
+    // Let go (`letGo`), it ends without a word of its own.
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), "");
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: held.provider, ...held.on, ...on });
+    if (!fs.existsSync(secretsFile())) fs.writeFileSync(secretsFile(), "[]");
+    await leftOnDisk(started.id, (r) => r.status === "running" && r.sessionId === "sess-builder" && turns("builder") === 1);
+    return { id: started.id, held };
+  }
+  /** What the server leaves on disk while the run works, the credentials' files with it. */
+  const leftNow = async (id: string) => {
+    const left = { ...(await leftOnDisk(id, (r) => r.status === "running" && r.sessionId === "sess-builder")), files: streamFiles() };
+    letGo();
+    return left;
+  };
+  /** The last server's process need not be waited out: what it left is taken. */
+  const letGo = () => fs.writeFileSync(path.join(base, "release-builder-1"), "");
+  async function pauseNow(id: string, turn = 1): Promise<void> {
+    lib.pauseRun(id);
+    fs.writeFileSync(path.join(base, `release-builder-${turn}`), "");
+    await vi.waitFor(() => expect(lib.getRun(id)?.status).toBe("paused"), { timeout: 20_000, interval: 20 });
+    expect(await lib.waitForRunSettled(id, 20_000)).toBe(true);
+  }
+  /** The web server restarts over the paused run; `files`: which of what the last one left beside the logs is there, `as`: what its record is made to say. */
+  async function restartPausedRun(id: string, files = (left: Record<string, string>) => left, as: Record<string, unknown> = {}): Promise<void> {
+    const left = { ...(await leftOnDisk(id, (r) => r.status === "paused")), files: files(streamFiles()) };
+    await lib._resetCodingAgentStateForTests();
+    fs.rmSync(streamDir(), { recursive: true, force: true });
+    fs.writeFileSync(runsFile(), JSON.stringify(left.runs.map((r) => (r.id === id ? { ...r, ...as } : r))));
+    putBackStreamFiles(left.files);
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    expect(await lib.reconcileAfterRestart()).toBe(0);
+  }
+  const quotes = [init("sess-builder"), said(`the environment held ${OLD} and ${NEW}`), result(`Done with ${OLD}, then ${NEW}.`)];
+  /** Neither value in the record, its log or its report, each masked where it stood. */
+  async function expectMasked(id: string, masked: string): Promise<void> {
+    const done = lib.getRun(id)!;
+    const text = await kept(id);
+    expect(text).not.toContain(OLD);
+    expect(text).not.toContain(NEW);
+    expect(done.status).toBe("completed");
+    expect(done.progress.join("\n")).toContain(`the environment held ${masked} and ${masked}`);
+    expect(done.summary).toBe(`Done with ${masked}, then ${masked}.`);
+  }
+
+  for (const what of Object.keys(HELD)) {
+    it(`masks ${what} replaced since the start in what a run taken over prints: the old value and the new one`, async () => {
+      const { id, held } = await holding(what);
+      await held.replace();
+      const left = await leftNow(id);
+      // Nothing new in plain text beside the logs: only the MCP config the harness was given names its server's value.
+      for (const [name, text] of Object.entries(left.files)) if (!name.includes(".mcp-")) expect(text).not.toContain(OLD);
+      const fetched = vi.spyOn(globalThis, "fetch");
+      await restart(left, id);
+      // Read, never renewed or written.
+      expect(fetched).not.toHaveBeenCalled();
+      expect(fs.readFileSync(secretsFile(), "utf-8")).toBe(left.secrets);
+      expect(Object.values(streamFiles()).join("\n")).not.toContain(OLD);
+      fetched.mockRestore();
+      await printsThenEnds(id, quotes);
+      await settled(id);
+      await expectMasked(id, held.masked);
+      // Kept only while the run was not over.
+      expect(Object.keys(streamFiles())).toEqual([]);
+    });
+
+    it(`masks ${what} replaced in a pause in what the run prints when it is resumed after a restart: the old value and the new one`, async () => {
+      const { id, held } = await holding(what);
+      await pauseNow(id);
+      await held.replace();
+      await restartPausedRun(id);
+      fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream(quotes));
+      await lib.resumeRun(id);
+      await settled(id);
+      await expectMasked(id, held.masked);
+      expect(Object.keys(streamFiles())).toEqual([]);
+    });
+  }
+
+  it("masks an MCP server's replaced value after a second restart too, when its config file is long gone", async () => {
+    const { id, held } = await holding("an MCP server's value");
+    await held.replace();
+    await restart(await leftNow(id), id);
+    await restart(await leftNow(id), id);
+    await printsThenEnds(id, quotes);
+    await settled(id);
+    await expectMasked(id, held.masked);
+  });
+
+  // A run an earlier version started has no copy of what it was handed.
+  const noCopy = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([name]) => name.includes(".mcp-")));
+
+  it("masks an MCP server's replaced value of a run with no copy kept, from its config file read before the boot clean-up deletes it", async () => {
+    const { id, held } = await holding("an MCP server's value");
+    await held.replace();
+    const left = await leftNow(id);
+    await restart({ ...left, files: noCopy(left.files) }, id);
+    expect(fs.readdirSync(streamDir()).filter((n) => n.includes(".mcp-"))).toEqual([]);
+    await printsThenEnds(id, quotes);
+    await settled(id);
+    await expectMasked(id, held.masked);
+  });
+
+  it("masks an MCP server's replaced value of a run with no copy kept after a first restart that could not read the secret store, and passed its output over", async () => {
+    await withSecrets(false);
+    const { id, held } = await holding("an MCP server's value");
+    await held.replace();
+    const left = await leftNow(id);
+    await restart({ ...left, secrets: "not json", files: noCopy(left.files) }, id);
+    expect(lib.getRun(id)?.outputUnread).toBe(true);
+    await restart({ ...(await leftNow(id)), secrets: left.secrets }, id);
+    await printsThenEnds(id, quotes);
+    await settled(id);
+    expect(lib.getRun(id)?.progress.join("\n")).toContain(`the environment held ${held.masked} and ${held.masked}`);
+    expect(await kept(id)).not.toContain(OLD);
+  });
+
+  it("masks the account's key of a run with no copy kept when the store has not had it saved again since the start", async () => {
+    const { id, held } = await holding("an account's key");
+    const left = await leftNow(id);
+    await restart({ ...left, files: {} }, id);
+    await printsThenEnds(id, [init("sess-builder"), said(`the environment held ${OLD}`), result(`Done with ${OLD}.`)]);
+    const done = await settled(id);
+    expect(done.summary).toBe(`Done with ${held.masked}.`);
+    expect(await kept(id)).not.toContain(OLD);
+  });
+
+  it.each(["an account's key", "a coding machine's token"])("does not read on in a run with no copy kept when it cannot say which value it holds: %s replaced since the start", async (what) => {
+    const { id, held } = await holding(what);
+    await held.replace();
+    const left = await leftNow(id);
+    await restart({ ...left, files: {} }, id);
+    await printsThenEnds(id, quotes);
+    expect((await settled(id)).outputUnread).toBe(true);
+    expect(await kept(id)).not.toContain(OLD);
+  });
+
+  /** Resumed, it would quote both values: refused, nothing is started and it stays paused. */
+  async function expectRefused(id: string, of: string, turnsBefore = 1): Promise<void> {
+    fs.writeFileSync(path.join(base, `builder-${turnsBefore + 1}.jsonl`), stream(quotes));
+    const refused = await lib.resumeRun(id).then(() => null, (err: unknown) => err);
+    if (refused === null) await settled(id);
+    expect(await kept(id)).not.toContain(OLD);
+    expect(String(refused)).toMatch(/Not resumed: .*It stays paused; Stop ends the run/);
+    expect(String(refused)).toContain(of);
+    expect([lib.getRun(id)?.status, turns("builder")]).toEqual(["paused", turnsBefore]);
+  }
+  /** What the disk answers for a run's sealed copy, until the answer is let go. */
+  function copyFails(on: { write: string; remove?: string }): () => void {
+    const [write, remove] = [fs.writeFileSync, fs.rmSync];
+    const fails = (file: unknown, code?: string) => {
+      if (code && String(file).endsWith(".credentials")) throw Object.assign(new Error(code), { code });
+    };
+    const spies = [
+      vi.spyOn(fs, "writeFileSync").mockImplementation((...args) => { fails(args[0], on.write); write(...args); }),
+      vi.spyOn(fs, "rmSync").mockImplementation((...args) => { fails(args[0], on.remove); remove(...args); }),
+    ];
+    return () => spies.forEach((spy) => spy.mockRestore());
+  }
+
+  describe.each([
+    ["an account's key", "(its anthropic account)"],
+    ["an MCP server's value", "(its MCP servers)"],
+    ["a coding machine's token", "(its ClawBox AI token)"],
+  ])("%s replaced in a pause, with no copy kept of what the run held", (what, of) => {
+    it("refuses the resume after a restart when an earlier version paused the run", async () => {
+      const { id, held } = await holding(what);
+      await pauseNow(id);
+      await held.replace();
+      await restartPausedRun(id, () => ({}));
+      await expectRefused(id, of);
+    });
+
+    it("refuses the resume after a restart when the copy could not be written", async () => {
+      const spaceAgain = copyFails({ write: "ENOSPC" });
+      const { id, held } = await holding(what).finally(spaceAgain);
+      await pauseNow(id);
+      await held.replace();
+      await restartPausedRun(id);
+      await expectRefused(id, of);
+    });
+  });
+
+  it.each(["an account's key", "an account's renewed token", "an MCP server's value", "a coding machine's token"])("never trusts an older copy that could be neither written over nor removed: %s replaced twice, the resume after the restart is refused", async (what) => {
+    // The second turn is handed BETWEEN, and is all that ever knew it.
+    const { id, held } = await holding(what);
+    await pauseNow(id);
+    await held.replace(BETWEEN);
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-builder")]));
+    hold("builder", 2);
+    const diskAgain = copyFails({ write: "EIO", remove: "EIO" });
+    await lib.resumeRun(id).finally(diskAgain);
+    await leftOnDisk(id, (r) => r.status === "running" && turns("builder") === 2);
+    await pauseNow(id, 2);
+    await held.replace();
+    expect(Object.keys(streamFiles()).filter((n) => n.endsWith(".credentials"))).toHaveLength(1);
+    await restartPausedRun(id);
+    fs.writeFileSync(path.join(base, "builder-3.jsonl"), stream([init("sess-builder"), said(`the environment held ${BETWEEN}`), result(`Done with ${BETWEEN}.`)]));
+    const refused = await lib.resumeRun(id).then(() => null, (err: unknown) => err);
+    if (refused === null) await settled(id);
+    expect(await kept(id)).not.toContain(BETWEEN);
+    expect(String(refused)).toMatch(/Not resumed: .*It stays paused; Stop ends the run/);
+    expect([lib.getRun(id)?.status, turns("builder")]).toEqual(["paused", 2]);
+  });
+
+  it.each([
+    ["masks all three values, the first from the older copy that could not be removed", { write: "EIO", remove: "EIO" }],
+    ["does not read on, the first value being in no copy", { write: "ENOSPC" }],
+  ])("a run at its second turn when the server restarts, its copy not written, an MCP server's value replaced in the pause and since: %s", async (_what, disk) => {
+    const { id, held } = await holding("an MCP server's value");
+    await pauseNow(id);
+    await held.replace(BETWEEN);
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-builder")]));
+    hold("builder", 2);
+    await lib.resumeRun(id).finally(copyFails(disk));
+    await leftOnDisk(id, (r) => r.status === "running" && turns("builder") === 2);
+    await held.replace();
+    const left = await leftNow(id);
+    fs.writeFileSync(path.join(base, "release-builder-2"), "");
+    await restart(left, id);
+    await printsThenEnds(id, [init("sess-builder"), said(`the environment held ${OLD}, ${BETWEEN}, ${NEW}`), result(`Done with ${OLD}, ${BETWEEN}, ${NEW}.`)]);
+    const done = await settled(id);
+    const text = await kept(id);
+    for (const value of [OLD, BETWEEN, NEW]) expect(text).not.toContain(value);
+    if ("remove" in disk) expect(done.summary).toBe(`Done with ${held.masked}, ${held.masked}, ${held.masked}.`);
+    else expect(done.outputUnread).toBe(true);
+  });
+
+  const copies = () => Object.keys(streamFiles()).filter((n) => n.endsWith(".credentials"));
+  const failed = stream([init("sess-checker"), result(verdict("it fails").replace('"result":"pass"', '"result":"fail"'))]);
+  /** A run that held `what` and gave up: its acceptance check failed again after its one fix round, or it never left its deliverable. */
+  async function gaveUp(what: string, over: "a failed check" | "a missed deliverable" = "a failed check", diskAgain = () => {}): Promise<{ id: string; held: Held }> {
+    for (const n of [1, 2]) fs.writeFileSync(path.join(base, `checker-${n}.jsonl`), failed);
+    fs.writeFileSync(path.join(base, "checker.jsonl"), stream([init("sess-checker"), result(verdict("ran it"))]));
+    const run = await holding(what, over === "a failed check" ? { acceptance: GIVEN } : { deliverable: { kind: "paths", paths: ["app.js"] } }).finally(diskAgain);
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([result("Done.")]));
+    letGo();
+    // Between a look that failed and its fix round the record reads completed: wait for the end.
+    await leftOnDisk(run.id, (r) => r.status === "gave_up");
+    await settled(run.id);
+    return run;
+  }
+  /** Resumed in the session that knows them, it quotes both values; its check passes now. */
+  async function resumedQuoting(id: string): Promise<Run> {
+    fs.writeFileSync(path.join(base, `builder-${turns("builder") + 1}.jsonl`), stream(quotes));
+    await lib.resumeRun(id);
+    return await settled(id);
+  }
+  async function restartGaveUp(id: string, files = (left: Record<string, string>) => left, as: Record<string, unknown> = {}): Promise<void> {
+    const left = { ...(await leftOnDisk(id, (r) => as.status !== undefined || r.status === "gave_up")), files: files(streamFiles()) };
+    await lib._resetCodingAgentStateForTests();
+    fs.rmSync(streamDir(), { recursive: true, force: true });
+    fs.writeFileSync(runsFile(), JSON.stringify(left.runs.map((r) => (r.id === id ? { ...r, ...as } : r))));
+    putBackStreamFiles(left.files);
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    await lib.reconcileAfterRestart();
+    if (as.status === "queued") await lib.pumpRunQueue();
+    else if (as.status !== "completed") expect(lib.getRun(id)?.status).toBe("gave_up");
+  }
+
+  describe.each(["without", "with"])("a run that gave up, resumed %s a web server restart after its credential was replaced", (restarted) => {
+    it.each([
+      ["an account's key", "a failed check"],
+      ["an MCP server's value", "a failed check"],
+      ["an account's key", "a missed deliverable"],
+      ["an MCP server's value", "a missed deliverable"],
+    ] as const)("masks the old value and the new one: %s, after %s", async (what, over) => {
+      const { id, held } = await gaveUp(what, over);
+      await held.replace();
+      if (restarted === "with") await restartGaveUp(id);
+      if (over === "a missed deliverable") fs.writeFileSync(path.join(lib.getRun(id)!.directory, "app.js"), "1\n");
+      await resumedQuoting(id);
+      await expectMasked(id, held.masked);
+      // It ended for good: nothing of it is kept.
+      await vi.waitFor(() => expect(copies()).toEqual([]), { timeout: 10_000, interval: 20 });
+    });
+  });
+
+  it.each([
+    ["an account's key", "waited for a free slot"],
+    ["an MCP server's value", "waited for a free slot"],
+    ["an account's key", "was not handed back yet"],
+    ["an MCP server's value", "was not handed back yet"],
+  ] as const)("%s replaced since: a run whose copy is gone and whose fix round %s at the restart does not start that round", async (what, round) => {
+    const { id, held } = await gaveUp(what);
+    await held.replace();
+    const before = turns("builder");
+    fs.writeFileSync(path.join(base, `builder-${before + 1}.jsonl`), stream(quotes));
+    // As it stood before that round: its check had failed.
+    const acceptance = { ...(onDisk().find((r) => r.id === id)!.acceptance as object), fixRounds: 0 };
+    const waits = { status: "queued", completedAt: null, queued: { at: Date.now(), start: { kind: "round", round: { round: 1, max: 1 }, roundsBefore: null } } };
+    await restartGaveUp(id, () => ({}), { acceptance, ...(round === "waited for a free slot" ? waits : { status: "completed" }) });
+    await vi.waitFor(() => expect(["queued", "completed"]).not.toContain(lib.getRun(id)?.status), { timeout: 20_000, interval: 20 });
+    await settled(id);
+    expect(await kept(id)).not.toContain(OLD);
+    expect(turns("builder")).toBe(before);
+    expect(lib.getRun(id)?.acceptance?.note).toMatch(/The fix round could not start.*Not resumed/);
+  });
+
+  it.each(["an account's key", "an MCP server's value"])("a run that gave up whose copy could not be written, %s replaced since, is not resumed after a restart", async (what) => {
+    const { id, held } = await gaveUp(what, "a missed deliverable", copyFails({ write: "ENOSPC" }));
+    await held.replace();
+    const before = turns("builder");
+    await restartGaveUp(id);
+    fs.writeFileSync(path.join(base, `builder-${before + 1}.jsonl`), stream(quotes));
+    const refused = await lib.resumeRun(id).then(() => null, (err: unknown) => err);
+    if (refused === null) await settled(id);
+    expect(await kept(id)).not.toContain(OLD);
+    expect(String(refused)).toMatch(/Not resumed: .*It stays given up/);
+    expect(lib.getRun(id)).toMatchObject({ status: "gave_up", resumable: true });
+    expect(turns("builder")).toBe(before);
+  });
+
+  it.each(["an account's key", "an MCP server's value"])("a run that gave up whose copy could not be written, %s replaced since, is resumed by the same server, masked", async (what) => {
+    const { id, held } = await gaveUp(what, "a missed deliverable", copyFails({ write: "ENOSPC" }));
+    await held.replace();
+    fs.writeFileSync(path.join(lib.getRun(id)!.directory, "app.js"), "1\n");
+    await resumedQuoting(id);
+    await expectMasked(id, held.masked);
+  });
+
+  it("still resumes a run that gave up whose copy could not be written when its account's key is the same: what it prints is masked", async () => {
+    const { id, held } = await gaveUp("an account's key", "a missed deliverable", copyFails({ write: "ENOSPC" }));
+    await restartGaveUp(id);
+    fs.writeFileSync(path.join(lib.getRun(id)!.directory, "app.js"), "1\n");
+    fs.writeFileSync(path.join(base, `builder-${turns("builder") + 1}.jsonl`), stream([init("sess-builder"), result(`Done with ${OLD}.`)]));
+    await lib.resumeRun(id);
+    expect(await settled(id)).toMatchObject({ status: "completed", summary: `Done with ${held.masked}.` });
+    expect(await kept(id)).not.toContain(OLD);
+  });
+
+  it("masks a machine's token, the old and the new one, in a run on record as given up that is resumed after a restart", async () => {
+    // No gate makes a team's run give up today, and only a team's run is handed that token: the record is made to say so.
+    const { id, held } = await holding("a coding machine's token");
+    await pauseNow(id);
+    await held.replace();
+    await restartGaveUp(id, undefined, { status: "gave_up", completedAt: Date.now(), resumable: true });
+    await resumedQuoting(id);
+    await expectMasked(id, held.masked);
+    expect(copies()).toEqual([]);
+  });
+
+  it.each([
+    ["an account's key", "is gone", () => ({})],
+    ["an MCP server's value", "cannot be opened", (left: Record<string, string>) => Object.fromEntries(Object.keys(left).map((n) => [n, "damaged"]))],
+  ])("a run that gave up, %s replaced since, is not resumed after a restart when the copy its record names %s", async (what, _how, files) => {
+    const { id, held } = await gaveUp(what);
+    await held.replace();
+    const before = turns("builder");
+    await restartGaveUp(id, files);
+    fs.writeFileSync(path.join(base, `builder-${before + 1}.jsonl`), stream(quotes));
+    const refused = await lib.resumeRun(id).then(() => null, (err: unknown) => err);
+    if (refused === null) await settled(id);
+    expect(await kept(id)).not.toContain(OLD);
+    expect(String(refused)).toMatch(/Not resumed: .*It stays given up/);
+    expect(turns("builder")).toBe(before);
+  });
+
+  it("refuses the resume of a paused run with no copy kept whose OpenAI key is replaced while it is being read back", async () => {
+    await (await import("@/lib/coding-openai")).setOpenAIKey(`sk-proj-old${"a".repeat(40)}`);
+    const { id } = await holding("an account's key");
+    await pauseNow(id);
+    fs.writeFileSync(path.join(process.env.HOME!, ".local/bin/codex"), "#!/bin/sh\n", { mode: 0o755 });
+    vi.doMock("@/lib/coding-openai", async (importOriginal) => {
+      const real = await importOriginal<typeof import("@/lib/coding-openai")>();
+      let replaced = false;
+      // The owner saves a new key right after the first of the two reads, whichever that is.
+      const thenReplaced = async <T,>(read: Promise<T>): Promise<T> => {
+        const value = await read;
+        if (!replaced) {
+          replaced = true;
+          await real.setOpenAIKey(`sk-proj-new${"b".repeat(40)}`);
+        }
+        return value;
+      };
+      return { ...real, readOpenAIKey: () => thenReplaced(real.readOpenAIKey()), openAIKeyUnchangedSince: (since: number) => thenReplaced(real.openAIKeyUnchangedSince(since)) };
+    });
+    try {
+      await restartPausedRun(id, () => ({}), { provider: "openai", anthropicAccount: null, credentialsCopy: null });
+      const refused = String(await lib.resumeRun(id).then(() => null, (err: unknown) => err));
+      expect(refused).toMatch(/Not resumed: .*\(its OpenAI key\).*It stays paused/);
+    } finally {
+      vi.doUnmock("@/lib/coding-openai");
+    }
+  });
+
+  it.each([["could not be written: it is refused", null], ["is of an earlier version: it is not held against the run", undefined]])("a paused run on the ChatGPT sign-in, which may have started on an OpenAI key removed since, whose copy %s", async (_how, credentialsCopy) => {
+    const { id } = await holding("an account's key");
+    await pauseNow(id);
+    const openai = await import("@/lib/coding-openai");
+    const codexHome = path.join(path.dirname(runsFile()), "coding-agent-codex");
+    fs.mkdirSync(codexHome, { recursive: true });
+    fs.writeFileSync(path.join(codexHome, "auth.json"), JSON.stringify({ tokens: { access_token: "a", refresh_token: "r" } }));
+    expect(openai.hasCodexLogin()).toBe(true);
+    fs.writeFileSync(path.join(process.env.HOME!, ".local/bin/codex"), "#!/bin/sh\n", { mode: 0o755 });
+    await restartPausedRun(id, () => ({}), { provider: "openai", anthropicAccount: null, credentialsCopy });
+    const refused = String(await lib.resumeRun(id).then(() => null, (err: unknown) => err));
+    if (credentialsCopy === null) expect(refused).toMatch(/Not resumed: .*\(its OpenAI key\).*It stays paused/);
+    else expect(refused).not.toMatch(/its OpenAI key/);
+  });
+
+  it.each(["an account's key", "an MCP server's value"])("still resumes a run that gave up under an earlier version, with no copy kept: %s replaced since", async (what) => {
+    const { id, held } = await gaveUp(what);
+    await held.replace();
+    await restartGaveUp(id, () => ({}), { credentialsCopy: undefined });
+    await lib.resumeRun(id);
+    expect(await settled(id)).toMatchObject({ status: "completed", summary: "Done." });
+  });
+
+  it("masks the old key and the new one in the fix round of a completed run, its key replaced while its checker looked", async () => {
+    fs.writeFileSync(path.join(base, "checker-1.jsonl"), failed);
+    fs.writeFileSync(path.join(base, "checker.jsonl"), stream([init("sess-checker"), result(verdict("ran it"))]));
+    hold("checker", 1);
+    const { id, held } = await holding("an account's key", { acceptance: GIVEN });
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([result("Done.")]));
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream(quotes));
+    letGo();
+    await leftOnDisk(id, (r) => (r.acceptance as { state?: string }).state === "checking" && turns("checker") === 1);
+    await held.replace();
+    fs.writeFileSync(path.join(base, "release-checker-1"), "");
+    await vi.waitFor(() => expect(turns("builder")).toBe(2), { timeout: 10_000, interval: 20 });
+    await leftOnDisk(id, (r) => (r.acceptance as { state?: string }).state === "passed");
+    await settled(id);
+    await expectMasked(id, held.masked);
+    await vi.waitFor(() => expect(copies()).toEqual([]), { timeout: 10_000, interval: 20 });
+  });
+
+  it("keeps no copy of a run that gave up once it is stopped after its resume", async () => {
+    const stopped = await gaveUp("an account's key");
+    expect(copies()).toEqual([`${stopped.id}.credentials`]);
+    hold("builder", 3);
+    await lib.resumeRun(stopped.id);
+    await leftOnDisk(stopped.id, (r) => r.status === "running" && turns("builder") === 3);
+    lib.stopRun(stopped.id);
+    fs.writeFileSync(path.join(base, "release-builder-3"), "");
+    expect((await settled(stopped.id)).status).toBe("stopped");
+    expect(copies()).toEqual([]);
+  });
+
+  it("keeps no copy of a run that gave up once the owner accepts it as it is", async () => {
+    const accepted = await gaveUp("an account's key");
+    lib.acceptRun(accepted.id, "owner", null);
+    expect(copies()).toEqual([]);
+  });
+
+  it("deletes the copy with the record of a run that gave up, and at the next boot when its folder is gone", async () => {
+    const { id } = await gaveUp("an account's key");
+    const left = streamFiles();
+    fs.renameSync(lib.getRun(id)!.directory, path.join(base, "moved-away"));
+    await restartGaveUp(id);
+    expect(copies()).toEqual([]);
+    putBackStreamFiles(left);
+    expect(copies()).toEqual([`${id}.credentials`]);
+    lib.clearFinishedRuns();
+    expect(lib.getRun(id)).toBeNull();
+    expect(copies()).toEqual([]);
+  });
+
+  it("starts a run all the same when its copy can be neither written nor removed", async () => {
+    const diskAgain = copyFails({ write: "ENOSPC", remove: "EIO" });
+    const { id } = await holding("an account's key").finally(diskAgain);
+    expect(lib.getRun(id)?.status).toBe("running");
+    await pauseNow(id);
+  });
+
+  it("refuses the resume of a run with no copy kept whose key was replaced between two earlier turns", async () => {
+    const { id, held } = await holding("an account's key");
+    await pauseNow(id);
+    await held.replace();
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-builder")]));
+    hold("builder", 2);
+    await lib.resumeRun(id);
+    await leftOnDisk(id, (r) => r.status === "running" && turns("builder") === 2);
+    await pauseNow(id, 2);
+    await restartPausedRun(id, () => ({}));
+    await expectRefused(id, "(its anthropic account)", 2);
+  });
+
+  it("resumes a paused run with no copy kept when the store has not had its account's key saved again: what it prints is masked", async () => {
+    const { id, held } = await holding("an account's key");
+    await pauseNow(id);
+    await restartPausedRun(id, () => ({}));
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-builder"), said(`the environment held ${OLD}`), result(`Done with ${OLD}.`)]));
+    await lib.resumeRun(id);
+    expect((await settled(id)).summary).toBe(`Done with ${held.masked}.`);
+    expect(await kept(id)).not.toContain(OLD);
+  });
+
+  it.each([["with no copy kept", () => ({})], ["with the copy that says so", (left: Record<string, string>) => left]])("resumes a paused run that held no such credential, %s", async (_how, files) => {
+    holdAfterInit();
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), "");
+    fs.writeFileSync(secretsFile(), "[]");
+    const { id } = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    await leftOnDisk(id, (r) => r.status === "running" && r.sessionId === "sess-builder" && turns("builder") === 1);
+    await pauseNow(id);
+    await restartPausedRun(id, files);
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-builder"), result("Done.")]));
+    await lib.resumeRun(id);
+    expect(await settled(id)).toMatchObject({ status: "completed", summary: "Done." });
+  });
+});
+
+describe("a run paused with acceptance checks off, its own secret replaced in the pause (TASK-4067)", () => {
+  const REPLACED = "a-new-token-saved-in-the-pause-0123";
+  /** A builder with no acceptance checks that held DEPLOY_TOKEN, paused; resumed, it quotes the value it held. */
+  async function paused(): Promise<string> {
+    await withSecrets(false);
+    writeConfig({ coding_agent_inject_secrets: true, coding_agent_acceptance_checks: false });
+    holdAfterInit();
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), "");
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    await leftOnDisk(started.id, (r) => r.status === "running" && r.sessionId === "sess-builder" && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+    expect(lib.getRun(started.id)?.acceptance ?? null).toBeNull();
+    lib.pauseRun(started.id);
+    fs.writeFileSync(path.join(base, "release-builder-1"), "");
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("paused"), { timeout: 20_000, interval: 20 });
+    expect(await lib.waitForRunSettled(started.id, 20_000)).toBe(true);
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-builder"), said(`token.txt holds ${STORED}`), result(`Done; it was ${STORED}, now ${REPLACED}.`)]));
+    return started.id;
+  }
+  const replace = async () => (await import("@/lib/project-secrets")).setSecret({ name: "DEPLOY_TOKEN", value: REPLACED, scope: "site", inject: true });
+  async function restartNow(id: string): Promise<void> {
+    const left = await leftOnDisk(id, (r) => r.status === "paused");
+    await lib._resetCodingAgentStateForTests();
+    fs.writeFileSync(runsFile(), JSON.stringify(left.runs));
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    expect(await lib.reconcileAfterRestart()).toBe(0);
+  }
+
+  it("masks the old value and the new one in what the resumed run prints", async () => {
+    const id = await paused();
+    await replace();
+    await lib.resumeRun(id);
+    const done = await settled(id);
+    expect(done.summary).toBe("Done; it was <secret:DEPLOY_TOKEN>, now <secret:DEPLOY_TOKEN>.");
+    expect(await kept(id)).not.toContain(STORED);
+    expect(await kept(id)).not.toContain(REPLACED);
+  });
+
+  it("never shows the old value once the web server restarted: it cannot be had back, so the resume is refused and the run stays paused", async () => {
+    const id = await paused();
+    await replace();
+    await restartNow(id);
+    const refused = await lib.resumeRun(id).then(() => null, (err: unknown) => err);
+    if (refused === null) await settled(id);
+    expect(await kept(id)).not.toContain(STORED);
+    expect(String(refused)).toMatch(/Not resumed: .*\(DEPLOY_TOKEN\).*It stays paused; Stop ends the run/);
+    expect([lib.getRun(id)?.status, turns("builder")]).toEqual(["paused", 1]);
+  });
+
+  it("still resumes after a restart when it is handed the same value again", async () => {
+    const id = await paused();
+    await restartNow(id);
+    await lib.resumeRun(id);
+    const done = await settled(id);
+    expect(done.status).toBe("completed");
+    expect(await kept(id)).not.toContain(STORED);
   });
 });

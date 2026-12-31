@@ -44,7 +44,7 @@ import path, { untraced } from "@/lib/runtime-path";
 import { CONFIG_ROOT, DATA_DIR, get as configGet, set as configSet } from "@/lib/config-store";
 import { CODEX_BINARY_PATH, CODEX_HOME_DIR } from "@/lib/coding-codex";
 import { OPENAI_API_KEY_SECRET_NAME, OPENAI_SECRET_SCOPE } from "@/lib/coding-provider";
-import { deleteDeviceSecret, readDeviceSecret, setDeviceSecret } from "@/lib/project-secrets";
+import { deleteDeviceSecret, deviceSecretUnchangedSince, readDeviceSecret, setDeviceSecret } from "@/lib/project-secrets";
 import { findSignInLink, scrubReason } from "@/lib/hermes-cli-login";
 import { getActiveHarness } from "@/lib/harness";
 
@@ -161,6 +161,11 @@ export async function clearOpenAIKey(): Promise<void> {
 export async function readOpenAIKey(): Promise<string | null> {
   const found = await readDeviceSecret({ scope: OPENAI_SECRET_SCOPE, name: OPENAI_API_KEY_SECRET_NAME });
   return found.found ? found.value : null;
+}
+
+/** True when the stored key is the one it was at `since` (a run's redaction table after a restart). Read only. */
+export function openAIKeyUnchangedSince(since: number): Promise<boolean> {
+  return deviceSecretUnchangedSince({ scope: OPENAI_SECRET_SCOPE, name: OPENAI_API_KEY_SECRET_NAME, since });
 }
 
 async function hasOpenAIKey(): Promise<boolean> {
