@@ -37,6 +37,9 @@ class FakeContext extends EventTarget {
 let playing: WeakSet<HTMLMediaElement>;
 let output: HTMLAudioElement;
 
+/** The contexts that are open: the one a call tries out is closed again at once. */
+const open = () => contexts.filter((context) => context.state !== "closed");
+
 /** Everything that reaches the ear now, and by which way. */
 function heard(): string[] {
   const ways = !output.paused && !output.muted ? ["as before"] : [];
@@ -100,12 +103,12 @@ describe.each(KINDS)("in %s", (_which, source, speak) => {
     speak();
     show();
     expect(button().getAttribute("aria-label")).toBe("Louder");
-    expect([button().getAttribute("aria-pressed"), heard(), contexts.length]).toEqual(["false", ["as before"], 0]);
+    expect([button().getAttribute("aria-pressed"), heard(), open().length]).toEqual(["false", ["as before"], 0]);
     press();
     expect([button().getAttribute("aria-pressed"), heard()]).toEqual(["true", LOUD]);
-    expect(contexts[0].nodes.find((node) => node.name === "gain")!.gain.value).toBeGreaterThan(1);
+    expect(contexts.at(-1)!.nodes.find((node) => node.name === "gain")!.gain.value).toBeGreaterThan(1);
     press();
-    expect([button().getAttribute("aria-pressed"), heard(), contexts[0].state]).toEqual(["false", ["as before"], "closed"]);
+    expect([button().getAttribute("aria-pressed"), heard(), contexts.at(-1)!.state]).toEqual(["false", ["as before"], "closed"]);
   });
 
   it("goes on with whatever is said next, and is silent at once when it is cut short", () => {
@@ -125,9 +128,9 @@ describe.each(KINDS)("in %s", (_which, source, speak) => {
     show();
     press();
     expect(heard()).toEqual(["as before"]);
-    contexts[0].become("running");
+    contexts.at(-1)!.become("running");
     expect(heard()).toEqual(LOUD);
-    contexts[0].become("interrupted");
+    contexts.at(-1)!.become("interrupted");
     expect(heard()).toEqual(["as before"]);
   });
 
@@ -146,7 +149,7 @@ it("plays a clip on from where it is, and as before where the browser refuses th
   output.currentTime = 1.5;
   show();
   press();
-  const clip = contexts[0].nodes.find((node) => node.name === "clip")!.plays as HTMLAudioElement;
+  const clip = contexts.at(-1)!.nodes.find((node) => node.name === "clip")!.plays as HTMLAudioElement;
   expect([clip.src, clip.currentTime]).toEqual([output.src, 1.5]);
   press();
   vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValueOnce(new DOMException("no", "NotAllowedError"));
@@ -154,12 +157,32 @@ it("plays a clip on from where it is, and as before where the browser refuses th
   await waitFor(() => expect(heard()).toEqual(["as before"]));
 });
 
-it("leaves the call as it is where the browser refuses the louder way", () => {
-  vi.stubGlobal("AudioContext", class { constructor() { throw new DOMException("too many", "NotSupportedError"); } });
+it("takes the choice where the browser's storage is full, and keeps it for as long as the page is there", () => {
+  void output.play();
+  output.srcObject = line;
+  show();
+  const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
+  for (const [pressed, sound] of [["true", ["stream > limiter > gain"]], ["false", ["as before"]], ["true", ["stream > limiter > gain"]]]) {
+    press();
+    expect([button().getAttribute("aria-pressed"), heard()]).toEqual([pressed, sound]);
+  }
+  cleanup();
+  show();
+  expect(button().getAttribute("aria-pressed")).toBe("true");
+  full.mockRestore();
+  press();
+  expect([button().getAttribute("aria-pressed"), localStorage.getItem("clawbox-call-louder")]).toEqual(["false", "0"]);
+});
+
+const refusing = class { constructor() { throw new DOMException("no", "NotSupportedError"); } };
+
+it("goes, and the call sounds as before, when the browser refuses the louder way only at the press", () => {
   void output.play();
   show();
+  vi.stubGlobal("AudioContext", refusing);
   press();
   expect(screen.getByTestId("call-end")).toBeTruthy();
+  expect(screen.queryByTestId("call-speaker")).toBeNull();
   expect(heard()).toEqual(["as before"]);
 });
 
@@ -195,7 +218,7 @@ describe("where the browser lets a page choose the output", () => {
     await act(async () => {});
     press();
     await waitFor(() => expect(setSinkId).toHaveBeenLastCalledWith("Speakerphone"));
-    expect([heard(), contexts.length]).toEqual([["as before"], 0]);
+    expect([heard(), open().length]).toEqual([["as before"], 0]);
     press();
     await waitFor(() => expect(setSinkId).toHaveBeenLastCalledWith(""));
     setSinkId.mockRejectedValueOnce(new Error("unplugged"));
@@ -220,12 +243,16 @@ describe("where the browser lets a page choose the output", () => {
     await act(async () => {});
     press();
     expect(setSinkId).not.toHaveBeenCalled();
-    expect(contexts).toHaveLength(1);
+    expect(open()).toHaveLength(1);
   });
 });
 
-it.each([["the desktop", CallCard], ["a phone", CallScreen]])("is not there on %s where the browser has neither way", async (_where, View) => {
-  vi.stubGlobal("AudioContext", undefined);
+it.each([
+  ["the desktop, without the API", CallCard, undefined], ["a phone, without the API", CallScreen, undefined],
+  ["the desktop, where the browser refuses it", CallCard, refusing], ["a phone, where the browser refuses it", CallScreen, refusing],
+])("is not there on %s, also when it was left on", async (_where, View, api) => {
+  localStorage.setItem("clawbox-call-louder", "1");
+  vi.stubGlobal("AudioContext", api);
   show(View);
   await act(async () => {});
   expect(screen.getByTestId("call-mute")).toBeTruthy();

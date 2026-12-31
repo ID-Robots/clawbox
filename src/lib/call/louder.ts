@@ -21,8 +21,6 @@ const GAIN = 1.3;
 
 const contextClass = () => window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
 
-export const canRaiseVolume = () => typeof window !== "undefined" && Boolean(contextClass());
-
 /** What the voice goes into: the limiter, and behind it the gain. */
 export function louderChain(context: BaseAudioContext): AudioNode {
   const limiter = context.createDynamicsCompressor();
@@ -34,7 +32,7 @@ export function louderChain(context: BaseAudioContext): AudioNode {
   return limiter;
 }
 
-/** Null where the browser refuses it, as to a page that has too many: a call at its usual volume is still a call. */
+/** Null where the browser has no such thing or refuses it, as to a page that has too many: a call at its usual volume is still a call. */
 function openWay(clip: HTMLAudioElement): { context: AudioContext; chain: AudioNode } | null {
   let context: AudioContext | undefined;
   try {
@@ -48,11 +46,18 @@ function openWay(clip: HTMLAudioElement): { context: AudioContext; chain: AudioN
   }
 }
 
-/** Plays what `output` plays, louder, until the returned function is called. Both kinds of call: a live one's stream, a simple one's clips. */
-export function raiseVolume(output: HTMLAudioElement): () => void {
+/** Whether the browser opens the louder way at all: tried, and closed again. */
+export function canRaiseVolume(): boolean {
+  const way = openWay(new Audio());
+  void way?.context.close().catch(() => {});
+  return way !== null;
+}
+
+/** Plays what `output` plays, louder, until the returned function is called; null when the browser refuses. Both kinds of call: a live one's stream, a simple one's clips. */
+export function raiseVolume(output: HTMLAudioElement): (() => void) | null {
   const clip = new Audio();
   const way = openWay(clip);
-  if (!way) return () => {};
+  if (!way) return null;
   const { context, chain } = way;
   let stream: MediaStreamAudioSourceNode | null = null;
 
