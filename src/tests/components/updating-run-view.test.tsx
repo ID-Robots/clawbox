@@ -571,7 +571,7 @@ describe("/updating draws the System Update run view", () => {
   it("renders the run view on the server, so a chunk that loses the race to the outage still leaves words", () => {
     stubBox(() => "down");
     const html = renderToString(<UpdatingPage />);
-    expect(html).toContain("System Update");
+    expect(html).toContain("Updates");
     expect(html).toContain("Updating your device");
     expect(html).toContain("Connecting…");
     expect(html).toContain("Don&#x27;t power off until this finishes.");

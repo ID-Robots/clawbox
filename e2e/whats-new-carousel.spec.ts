@@ -18,8 +18,7 @@ import { WHATS_NEW_HIGHLIGHTS } from "../src/lib/whats-new";
  * the bottom of the screen beneath it.
  *
  * No 4.6 highlight has a live demo: each shows its picture, still, on the card
- * and in the showcase. The call and the coding highlights have a screenshot; the
- * others show the generic picture (WHATS_NEW_GENERIC_IMAGE).
+ * and in the showcase.
  * The 4.3 demos stay covered by the showcase's component tests.
  */
 
@@ -95,7 +94,7 @@ for (const size of [
 
     const dots = dialog.getByTestId("whats-new-dot");
     const total = await dots.count();
-    expect(total).toBe(5);
+    expect(total).toBe(7);
     for (let i = 0; i < total; i++) {
       const slide = dialog.getByTestId("whats-new-slide");
       await expect(slide).toHaveAttribute("data-slide", String(i));
@@ -204,8 +203,10 @@ const RUN_STEPS = [
 const SHOWCASE_CHIPS = [
   "A new look, dark or light",
   "Call your assistant",
+  "Read along while it talks",
   "Ready assistants, one click to install",
   "Your phone, paired with a scan",
+  "A desktop of your own",
   "Coding runs that check their own work",
 ];
 /** Their titles: the chips' own words, since none of them has a demo and a chip of its own. */
@@ -430,7 +431,7 @@ for (const size of [{ width: 360, height: 740 }, { width: 390, height: 844 }, { 
       await expect(showcase).toHaveAttribute("data-layout", "narrow");
       // The page itself never scrolls sideways; only the chips' own row does.
       expect(await page.evaluate(() => document.scrollingElement!.scrollWidth - document.scrollingElement!.clientWidth)).toBeLessThanOrEqual(1);
-      const steps = (await page.getByRole("progressbar", { name: "System Update" }).boundingBox())!;
+      const steps = (await page.getByRole("progressbar", { name: "Updates" }).boundingBox())!;
       const hero = (await showcase.boundingBox())!;
       expect(steps.y + steps.height).toBeLessThanOrEqual(hero.y);
       expect(hero.width).toBeGreaterThan(size.width * 0.85);

@@ -26,14 +26,6 @@ import { PORTAL_PLANS_URL } from "@/lib/clawai-usage";
 export const WHATS_NEW_RELEASE = "4.6";
 
 /**
- * The picture a highlight shows until it has a screenshot of its own: the
- * ClawBox wallpaper already in `public/`, which pictures no feature at all.
- * The new look, agent roles and phone pairing wait for theirs; the card and
- * the showcase have no slide without a picture.
- */
-export const WHATS_NEW_GENERIC_IMAGE = "/clawbox-wallpaper.jpeg";
-
-/**
  * The highlights of the release {@link WHATS_NEW_RELEASE} names, in the order
  * its release notes list them — catalogue keys, so they read in the owner's
  * language. The copy is taken from RELEASE-NOTES-4.6.0.md, so this list should
@@ -46,8 +38,8 @@ export const WHATS_NEW_GENERIC_IMAGE = "/clawbox-wallpaper.jpeg";
  * highlight per slide, so it shows the `summary` (one or two lines) under a
  * screenshot of the feature itself, `image`, served from `public/`. The
  * slide's full-screen view shows the same picture at full resolution,
- * `fullImage` (up to 1920x1200), fitted to the screen. A highlight with no
- * screenshot yet shows {@link WHATS_NEW_GENERIC_IMAGE} in both.
+ * `fullImage` (up to 1920x1200), fitted to the screen. Every highlight has a
+ * picture of its own, never a stand-in: whats-new.test.ts holds the list to it.
  */
 export const WHATS_NEW_HIGHLIGHTS = [
   {
@@ -55,8 +47,8 @@ export const WHATS_NEW_HIGHLIGHTS = [
     title: "whatsNew.lookTitle",
     body: "whatsNew.lookBody",
     summary: "whatsNew.lookSummary",
-    image: WHATS_NEW_GENERIC_IMAGE,
-    fullImage: WHATS_NEW_GENERIC_IMAGE,
+    image: "/whats-new/4.6/look.webp",
+    fullImage: "/whats-new/4.6/look-full.webp",
   },
   {
     icon: "record_voice_over",
@@ -67,20 +59,36 @@ export const WHATS_NEW_HIGHLIGHTS = [
     fullImage: "/whats-new/4.6/call-full.webp",
   },
   {
+    icon: "subtitles",
+    title: "whatsNew.wordsTitle",
+    body: "whatsNew.wordsBody",
+    summary: "whatsNew.wordsSummary",
+    image: "/whats-new/4.6/live-words.webp",
+    fullImage: "/whats-new/4.6/live-words-full.webp",
+  },
+  {
     icon: "groups",
     title: "whatsNew.rolesTitle",
     body: "whatsNew.rolesBody",
     summary: "whatsNew.rolesSummary",
-    image: WHATS_NEW_GENERIC_IMAGE,
-    fullImage: WHATS_NEW_GENERIC_IMAGE,
+    image: "/whats-new/4.6/roles.webp",
+    fullImage: "/whats-new/4.6/roles-full.webp",
   },
   {
     icon: "qr_code_2",
     title: "whatsNew.pairTitle",
     body: "whatsNew.pairBody",
     summary: "whatsNew.pairSummary",
-    image: WHATS_NEW_GENERIC_IMAGE,
-    fullImage: WHATS_NEW_GENERIC_IMAGE,
+    image: "/whats-new/4.6/phone.webp",
+    fullImage: "/whats-new/4.6/phone-full.webp",
+  },
+  {
+    icon: "wallpaper",
+    title: "whatsNew.desktopTitle",
+    body: "whatsNew.desktopBody",
+    summary: "whatsNew.desktopSummary",
+    image: "/whats-new/4.6/desktop.webp",
+    fullImage: "/whats-new/4.6/desktop-full.webp",
   },
   {
     icon: "fact_check",

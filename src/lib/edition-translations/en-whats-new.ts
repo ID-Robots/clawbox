@@ -28,6 +28,10 @@ export const whatsNewEn: Record<string, string> = {
   "whatsNew.callBody":
     "Press the call button beside the microphone in the chat and talk. The assistant answers out loud and can work on the box during the call, on OpenClaw and on Hermes. Two switches, both off at first, let the assistant call you and let you start a call by saying Hey Mycroft.",
   "whatsNew.callSummary": "Press the call button in the chat and talk. The assistant answers out loud and can work during the call.",
+  "whatsNew.wordsTitle": "Read along while it talks",
+  "whatsNew.wordsBody":
+    "In a live call, what the assistant says appears in the chat while it says it, with the part it is at highlighted. So you can read along, or look back at a name or a time. Afterwards the Call ended card keeps the transcript. Live calls need OpenClaw and a ChatGPT sign-in.",
+  "whatsNew.wordsSummary": "In a live call, what the assistant says appears in the chat while it says it. Needs OpenClaw and a ChatGPT sign-in.",
   "whatsNew.rolesTitle": "Ready assistants, one click to install",
   "whatsNew.rolesBody":
     "Agent roles in the store are ready assistants for one kind of work: customer support, inbox triage, research, bookkeeping help, meeting notes and ten more. Install one and chat with it in its own tab. Your own assistant stays as it is.",
@@ -36,6 +40,10 @@ export const whatsNewEn: Record<string, string> = {
   "whatsNew.pairBody":
     "Scan a code in Settings → From anywhere and ClawBox opens on your phone, signed in as you. The phone stays signed in while you use it, and can tell you when the Coding Agent needs you or has finished. You can take it off the list at any time.",
   "whatsNew.pairSummary": "Scan a code in Settings → From anywhere, and ClawBox opens on your phone, signed in as you.",
+  "whatsNew.desktopTitle": "A desktop of your own",
+  "whatsNew.desktopBody":
+    "Live wallpaper puts one of your installed apps behind the icons. It is off until you choose one in Settings → Look and language. Right-click an icon and choose Change icon, and ClawBox AI draws a new one from your description. Restore original icon brings the old one back.",
+  "whatsNew.desktopSummary": "Put an installed app behind your icons as a live wallpaper, and have ClawBox AI redraw an icon from your description.",
   "whatsNew.checkedTitle": "Coding runs that check their own work",
   "whatsNew.checkedBody":
     "After a larger coding run, a separate checker goes through what you asked for and sends back what fails. The Coding Agent opens on what runs now, a project is one conversation with an overview, and when a run is stuck the assistant helps first and asks you last.",
