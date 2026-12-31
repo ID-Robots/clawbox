@@ -108,8 +108,7 @@ const NAME_AND_VALUE_RE = new RegExp(String.raw`${NAME_IN_IT}(?:(?!${NAME_FIELD}
 const NEXT_ENTRY = String.raw`\n[ \t]*(?:-\s|\[|\n)|[{}]`;
 /** The same two the other way round. The value whole, never a part of it: tried at every length, a long line takes seconds. */
 const VALUE_AND_NAME_RE = new RegExp(String.raw`${VALUE_IN_IT}(?<![^\s"',;}](?=[^\s"',;}]))(?:(?!${NAME_FIELD}|${NEXT_ENTRY})[^]){0,200}?${NAME_IN_IT}`, "giu");
-const NEXT_ENTRY_RE = new RegExp(NEXT_ENTRY);
-const NAME_FIELD_RE = new RegExp(NAME_FIELD, "iu");
+const ENTRY_OR_NAME_RE = new RegExp(`(${NEXT_ENTRY})|${NAME_FIELD}`, "giu");
 
 /** The words that make a name a secret's, wherever they stand in it. Group 1: a password's; "pass" is one after a user or a service only ("backward pass"), and 1Password is a product. */
 const SECRET_NAME_RE = new RegExp(String.raw`((?:(?<!1)(?:${PASSWORD_NAMES})|(?<!\p{L})(?:db|database|user|admin|root|sudo|ssh|s?ftp|smtp|imap|mail|mysql|pg|postgres|redis|mongo|vpn|nas|wifi|login|account|app|auth|http|proxy|my) (?:pass|pwd))s?(?!\p{L}))|(?:${KEY_NAMES}|(?<!\p{L})(?:secret|(?:api|access) (?:ключ(?:ът|а)?|токен|schlüssel|sleutel|nyckel|キー|密钥|令牌)|(?:clé|clave|chiave|ключ(?:ът|а)?) (?:de |за |di )?api))s?(?!\p{L})`, "giu");
@@ -261,8 +260,8 @@ const strayValue = (text: string) =>
   APP_PASSWORD_RE.test(text) ||
   [...text.matchAll(/(?<![\w+/=.-])[A-Za-z0-9_-]{16,200}(?![\w+/=-])/g)].some(([v]) => /\d/.test(v) && /[A-Za-z]/.test(v) && (/^[0-9a-f-]+$/i.test(v) || (!wordy(v) && !madeOfWords(v) && !PLACEHOLDER_RE.test(v))));
 
-/** `start` is the command that `line` goes on with, when the line before ended with "\". */
-function secretIn(line: string, known: KnownHere, start = ""): "secret" | "maybe" | null {
+/** `startOf` gives the command that `line` goes on with, as the rule for that program needs it, when the line before ended with "\". */
+function secretIn(line: string, known: KnownHere, startOf: (program?: RegExp) => string = () => ""): "secret" | "maybe" | null {
   if (known.secrets.some((value) => value.length >= 8 && line.includes(value))) return "secret";
   let worst: "maybe" | null = null;
   for (const re of [API_KEY_RE, PRIVATE_KEY_RE, ...TOKEN_RES]) {
@@ -287,8 +286,9 @@ function secretIn(line: string, known: KnownHere, start = ""): "secret" | "maybe
   const plain = line.replace(/[*`]/g, "");
   // `--password hunter22` says the same as `--password=hunter22`.
   const named = plain.replace(/(?<![\w-])(--[\w-]+)[ \t]+(?=[^\s|-])/g, "$1=");
-  const command = `${start}${plain}`;
   for (const { value, program, pair } of COMMANDS) {
+    const start = startOf(program);
+    const command = `${start}${plain}`;
     for (const m of command.matchAll(value)) {
       const word = m[1] ?? m[2] ?? m[3];
       if (m.index + m[0].length <= start.length || (pair && !word.includes(pair))) continue;
@@ -460,16 +460,26 @@ export function checkSkillText(text: string, here: KnownHere): SkillFinding[] {
     found.push({ kind, line, text: value === null ? null : value.slice(0, 200) });
   };
   const lines = same(text).split(/\r\n|\r|\n/);
+  let first = "";
   let start = "";
+  // The last line on which each program is still open: another one's name in an argument (`-H 'User-Agent: redis-cli' \`) ends no command.
+  const opened = new Map<RegExp, string>();
+  const startOf = (program?: RegExp) => (program && opened.get(program)) ?? start;
   const headOf = (one: string) => `${one.slice(0, 200).replace(/\\$/, "")} `;
   let columns: { sep: string; kinds: ("password" | "key" | null)[] } | null = null;
   let tableOfKeys: string | null = null;
   lines.forEach((full, i) => {
     const line = i + 1;
     const goesOn = i > 0 && lines[i - 1].endsWith("\\");
-    if (!goesOn) start = headOf(full);
-    // `cd /srv && \`, `curl https://… \`, `-u name:password`: the command starts where its program stands.
-    else if (COMMANDS.some(({ program }) => program?.test(headOf(lines[i - 1])))) start = headOf(lines[i - 1]);
+    if (!goesOn) {
+      first = headOf(full);
+      opened.clear();
+    } else {
+      // `cd /srv && \`, `curl https://… \`, `-u name:password`: the command starts where its program stands.
+      const last = headOf(lines[i - 1]);
+      start = lines[i - 2]?.endsWith("\\") ? first + last : first;
+      for (const { program } of COMMANDS) if (program?.test(last)) opened.set(program, last);
+    }
     // A table, and a CSV file, says once, on top, what stands in its columns; a row can say it itself.
     const flat = full.replace(/[*`]/g, "");
     const named = SECRET_WORD_RE.test(flat);
@@ -495,7 +505,7 @@ export function checkSkillText(text: string, here: KnownHere): SkillFinding[] {
     if (!inTable && (named || tableOfKeys) && strayValue(flat)) inTable = "maybe";
     if (!full.trim()) return;
     for (const piece of pieces(full)) {
-      const secret = inTable === "secret" ? inTable : secretIn(piece, known, goesOn ? start : "") ?? inTable;
+      const secret = inTable === "secret" ? inTable : secretIn(piece, known, goesOn ? startOf : undefined) ?? inTable;
       if (secret) add(secret, line, null);
       // Only what could be one goes to redactText: its rules for keys are slow on a long run of joined words.
       for (const m of piece.matchAll(ACCOUNT_LIKE_RE)) {
@@ -535,12 +545,17 @@ export function checkSkillText(text: string, here: KnownHere): SkillFinding[] {
       }
       const before = ["", ...lines.slice(Math.max(0, i - 3), i), ""].join("\n");
       const entry = before + flat;
+      // Gone through once, along with the values: a long line has thousands of them.
+      const marks = entry.matchAll(ENTRY_OR_NAME_RE);
+      let mark = marks.next();
+      let hasName = false;
       for (const m of entry.matchAll(VALUE_AND_NAME_RE)) {
+        for (; !mark.done && mark.value.index + mark.value[0].length <= m.index; mark = marks.next()) hasName = mark.value[1] === undefined;
         // The name on this line, and no other one before the value in its entry.
-        if (m.index + m[0].length <= before.length || NAME_FIELD_RE.test(entry.slice(0, m.index).split(NEXT_ENTRY_RE).pop()!)) continue;
+        if (m.index + m[0].length <= before.length || hasName) continue;
         const kind = secretName(m[4]);
         const verdict = kind && underName(kind, m[1] ?? m[2] ?? m[3], { quoted: m[3] === undefined, sentence: false });
-        if (verdict) add(verdict, line - entry.slice(m.index).split("\n").length + 1, null);
+        if (verdict) add(verdict, line - before.slice(m.index).split("\n").length + 1, null);
       }
     }
     // `password:` here and its value on the next line.

@@ -51,6 +51,11 @@ describe("a password that stands under no name", () => {
     "curl https://x.io \\\n  -X POST \\\n  -u admin:Robots2026",
     "cd /srv && \\\ncurl https://x.io \\\n  -X POST \\\n  -u admin:Robots2026",
     "cd /srv && \\\n  mysql -h db -u root \\\n  -pRobots2026 shop",
+    "curl https://x.io \\\n  -H 'User-Agent: client' \\\n  -u admin:Robots2026",
+    "curl https://x.io \\\n  -H 'User-Agent: redis-cli' \\\n  -u admin:Robots2026",
+    "curl https://x.io \\\n  -A mysql \\\n  -u admin:Robots2026",
+    'curl https://x.io \\\n  -d "{\\"db\\": \\"mysql\\"}" \\\n  -u admin:Robots2026',
+    "cd /srv && \\\necho Robots2026 | \\\n  sudo -S ls",
   ])("on a command line stops the upload: %j", (text) => {
     expect(kinds(text)).toEqual(new Set(["secret"]));
   });
@@ -339,5 +344,7 @@ it("reads a long table cell that looks like a call, and a long run of spaces, in
   checkSkillText(`password is ${" ".repeat(7_900)}`.repeat(8), known);
   for (const mark of [".", ";", ">"]) checkSkillText(`| password | ${mark.repeat(60_000)}x`, known);
   checkSkillText("I-".repeat(30_000), known);
+  for (const name of ["color", "DB_PASSWORD"]) checkSkillText(`[${`{"value":"Robots2026","name":"${name}"},`.repeat(10_000)}{"key":"x"}]`, known);
+  checkSkillText(`${"x ".repeat(100_000)}${"value=a name=password ".repeat(10_000)}`, known);
   expect(performance.now() - start).toBeLessThan(2_000);
 });
