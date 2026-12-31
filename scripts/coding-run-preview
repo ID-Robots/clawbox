@@ -27,7 +27,9 @@
 # and control characters are taken out before it is drawn, and secrets are
 # masked — the values this box holds for the run, and anything shaped like a
 # credential. A run whose own secrets cannot be read here shows how long a
-# result was, not its text.
+# result was, not its text; and where the store no longer says which value a
+# secret had (saved again, or removed, since the run got it), only which tools
+# it called, how much it said, and the prompts it was given.
 #
 # One python process does all of it; no tail, no spawn per beat (node is asked
 # once for the secrets, python has no AES). Ctrl-C ends it.
@@ -187,12 +189,31 @@ const open = (e, name, scope) => {
   } catch { return null; }
 };
 const held = [];
-for (const e of read("secrets.json") || []) held.push({ name: e.name, value: open(e, e.name, e.scope) });
+for (const e of read("secrets.json") || []) held.push({ ...e, value: open(e, e.name, e.scope) });
 const sealed = /^run-[\w-]+$/.test(run) && read("coding-agent-streams/" + run + ".credentials");
 const own = sealed && open(sealed, run, "@sealed-text");
-if (own) held.push(...(JSON.parse(own).values || []));
-process.stdout.write(JSON.stringify({ held: held.filter((s) => s && s.value), own: Boolean(own) }));
+const kept = own ? JSON.parse(own) : {};
+held.push(...(kept.values || []));
+process.stdout.write(JSON.stringify({ held: held.filter((s) => s && s.value), copy: kept.copy || null }));
 """
+
+
+INJECTED = "Secrets in this run's environment: "  # the feed's line for each turn that got some
+
+
+def unread(run, store, names, since):
+    """Whether the store cannot say for certain which value a run got under one
+    of these names, by the rules of readRunSecretsBack (project-secrets.ts)."""
+    scopes = run.get("secretScopes") or {}
+    for name in names:
+        entry = store.get((name, scopes.get(name)))
+        if not entry or entry["updatedAt"] > since or (entry.get("expiresAt") == "run" and entry.get("usedBy") != run.get("id")):
+            return True
+    return False
+
+
+def held_names(run):
+    return [*(run.get("secretNames") or []), *(run.get("secretScopes") or {})]
 
 
 class Secrets:
@@ -200,39 +221,61 @@ class Secrets:
 
     def __init__(self):
         self.values = {}
-        self.names = set()
         self.pairs = []
-        self.missing = False
+        self.missing = False    # a credential the box gave it: its results are kept back
+        self.turn = 0           # when its latest turn got its values, in ms
+        self.lost = (False, False)  # a secret of the owner's, before that and since
+        self.at = 0             # when what is drawn now was written, in ms
         self.seen = None
 
-    def update(self, record):
+    @property
+    def unsure(self):
+        """Nothing of the model's own words or work may be drawn."""
+        return self.lost[self.at >= self.turn]
+
+    def update(self, record, origin=None):
         """Read them again when the record says the run was handed others. With
         no record they are the store's, which is all this box can say of it."""
-        names = [n for n in record.get("secretNames") or [] if isinstance(n, str)]
-        stamp = (names, record.get("credentialsCopy"), record.get("secretsResolvedAt"))
+        feed = [str(p) for p in record.get("progress") or []]
+        told = [p[len(INJECTED):] for p in feed if p.startswith(INJECTED)]
+        stamp = [bool(record), told] + [[held_names(r), r.get("secretScopes"), r.get("credentialsCopy"), r.get("secretsResolvedAt")] for r in (record, origin or {})]
         if stamp == self.seen:
             return
-        self.seen, own = stamp, False
+        self.seen, store, copy = stamp, {}, None
         try:
             done = subprocess.run(
                 ["node", "-e", OPEN_SECRETS, DATA, str(record.get("id"))],
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20,
             )
             got = json.loads(done.stdout)
-            own = got["own"]
+            copy = got["copy"]
             for s in got["held"]:
                 self.values[s["value"]] = s["name"]
-                self.names.add(s["name"])
+                if "updatedAt" in s:
+                    store[(s["name"], s["scope"])] = s
         except Exception:
             pass
+        started = number(record.get("startedAt")) or 0
+        self.turn = number(record.get("secretsResolvedAt")) or started
+        # A turn before the latest: from its first line on, and every name it was told of.
+        first = min([self.turn, started, *(record.get("progressAt") or [])[:1]])
+        names = held_names(record)
+        earlier = names + [n for line in told for n in line.split(", ")]
+        now = unread(record, store, names, self.turn)
+        if isinstance(record.get("acceptanceOf"), str):  # a checker reads what its builder wrote
+            now = now or not origin or unread(origin, store, held_names(origin), number(origin.get("secretsResolvedAt")) or number(origin.get("startedAt")) or 0)
+        # A long feed loses its middle, where such a line can have been.
+        cut = (names or any(s.get("inject") for s in store.values())) and any(re.fullmatch(r"… \d+ earlier steps are not kept", p) for p in feed)
+        self.lost = (bool(now or cut or unread(record, store, earlier, first)), now)
         # credentialsCopy null: they could not be sealed. No such field: an older run.
-        lost = "credentialsCopy" in record and not own
+        lost = "credentialsCopy" in record and (copy is None or copy != record["credentialsCopy"])
         if lost and record.get("status") not in ("running", "paused"):
             # The copy goes when the run is over. What it held then has a known
             # shape, but for the keys of the project's own MCP servers and of a
             # coding machine.
-            lost = bool(record.get("machine")) or any(str(p).startswith("MCP servers in this run:") for p in record.get("progress") or [])
-        self.missing = lost or not self.names.issuperset(names)
+            lost = bool(record.get("machine")) or any(p.startswith("MCP servers in this run:") for p in feed)
+        # An id with no record: a run this box knew, and can say nothing of.
+        self.missing = lost or bool(RUN_ID and not record)
         pairs = {}
         for value, name in self.values.items():
             # As it is held, as it reads once codes and marks are out of it, and
@@ -459,6 +502,8 @@ def call_title(call):
 def call_head(call, width, bullet, limit=COMMAND_ROWS):
     name, args = call_title(call)
     name, args = squash(name, 60), clean(args).strip()
+    if args and SECRETS.unsure:
+        args = "not shown"
     room = width - 2
     rows, cut = clip(f"{name}({args})" if args else name, room, limit)
     # The name in bold: it is on the first row, or on the first few of a very narrow screen.
@@ -518,7 +563,7 @@ def diff_rows(call, width):
         said = ", ".join(filter(None, [added and f"added {many(added, 'line')}", removed and f"removed {many(removed, 'line')}"]))
         said = said[:1].upper() + said[1:] or "No change"
     out = rows_of([("", said)], width)
-    if SECRETS.missing:
+    if SECRETS.missing or SECRETS.unsure:
         return out
     digits = max([len(str(c[1] or c[0] or "")) for c in changes if c] or [0])
     drawn = 0
@@ -576,7 +621,7 @@ def result_rows(call, width):
             facts.append(span(extra["totalDurationMs"] / 1000))
         if facts:
             return rows_of([("", f"Done ({' · '.join(facts)})")], width)
-    if SECRETS.missing and text.strip():
+    if (SECRETS.missing or SECRETS.unsure) and text.strip():
         said = f"{many(len(text.splitlines()), 'line')}, not shown: this run's secrets could not be read here to mask them"
         return rows_of([("error" if call["error"] else "dim", said)], width)
     text = "\n".join(line.rstrip() for line in clean(text).strip("\n").split("\n"))
@@ -596,6 +641,8 @@ def draw(kind, data, width):
             rows += rows_of([("prompt", cut)], width - 2)
         rows = hang(("prompt", "❯ "), ("prompt", "  "), rows)
         return [fill(row, "prompt", width) for row in rows] if COLOR else rows
+    if kind in ("text", "thought", "note") and SECRETS.unsure:
+        return hang(("dim", "● "), ("", "  "), rows_of([("dim", f"{many(len(data.strip().splitlines()), 'line')}, not shown")], width - 2))
     if kind == "text":
         text = clean(data).strip()
         return hang(("", "● "), ("", "  "), rows_of(markdown(text) if COLOR else [("", text)], width - 2))
@@ -622,9 +669,10 @@ def todo_rows(todos, width, short=False):
     out = []
     for status, words, _ in todos:
         mark, style = {"completed": ("✔ ", "done"), "in_progress": ("◼ ", "bold")}.get(status, ("◻ ", ""))
-        rows = rows_of([(style, squash(words, EXCERPT))], width - 2)
+        words = "not shown" if SECRETS.unsure else squash(words, EXCERPT)
+        rows = rows_of([(style, words)], width - 2)
         if short and len(rows) > 1:
-            rows = [rows_of([(style, squash(words, EXCERPT))], width - 3)[0] + [(style, "…")]]
+            rows = [rows_of([(style, words)], width - 3)[0] + [(style, "…")]]
         out += hang(("ok" if status == "completed" else "claude" if status == "in_progress" else "dim", mark), ("", "  "), rows)
     return out
 
@@ -638,6 +686,8 @@ class View:
         self.pending = {}       # calls with no result yet, by id, in order
         self.seen = set()       # what was read already: an entry can stand in the file twice
         self.todos = []         # (status, words, words while it is worked on)
+        self.todos_at = 0
+        self.at = 0             # when the entry being read was written, in ms
         self.last_call = None   # without a terminal: the call the output ends with
         self.region = 0         # rows under the steps, redrawn in place
         self.drawn = None
@@ -657,10 +707,11 @@ class View:
 
     # ── reading ──
 
-    def add(self, kind, data):
+    def add(self, kind, data, at=None):
         self.total += 1
-        self.blocks.append((kind, data))
-        self.fresh.append((kind, data))
+        block = (kind, data, self.at if at is None else at)
+        self.blocks.append(block)
+        self.fresh.append(block)
         self.last_call = data if kind == "call" else None
 
     def once(self, *key):
@@ -672,7 +723,7 @@ class View:
     def read(self, d):
         """One transcript entry. Only the conversation is drawn: Claude Code
         also files copies of its requests, which hold the same calls again."""
-        kind = d.get("type")
+        kind, self.at = d.get("type"), round(when(d, 0) * 1000)
         if kind == "system" and d.get("subtype") == "compact_boundary":
             self.add("note", "Conversation compacted")
         msg = d.get("message")
@@ -716,7 +767,7 @@ class View:
             if msg.get("id") and old["turn"] and old["turn"] != msg["id"]:
                 self.settle(key, "No result", {}, False)
         i = b.get("input") if isinstance(b.get("input"), dict) else {}
-        call = {"name": str(b.get("name") or "tool"), "input": i, "cwd": str(d.get("cwd") or ""), "turn": msg.get("id"), "since": when(d)}
+        call = {"name": str(b.get("name") or "tool"), "input": i, "cwd": str(d.get("cwd") or ""), "turn": msg.get("id"), "since": when(d), "at": self.at}
         if call["name"] == "TodoWrite":
             todos = i.get("todos") if isinstance(i.get("todos"), list) else []
             call["todos"] = [(x.get("status"), str(x.get("content") or ""), str(x.get("activeForm") or "")) for x in todos if isinstance(x, dict)]
@@ -733,19 +784,20 @@ class View:
             # The list stands under the status line in a terminal; without one
             # it is printed once, and then only what changed in it.
             call["changed"] = [t for t in call["todos"] if t not in self.todos]
-            self.todos = call["todos"]
+            self.todos, self.todos_at = call["todos"], call["at"]
             if TTY or not (shown or call["changed"]):
                 return
         if shown:
-            self.add("result", (call, not last))
+            self.add("result", (call, not last), call["at"])
         else:
-            self.add("call", call)
+            self.add("call", call, call["at"])
 
     # ── drawing ──
 
-    def rows(self, kind, data):
+    def rows(self, kind, data, at=0):
         """draw(), but one odd entry can never end the view: a traceback in
         place of the live work is exactly the dead screen this exists to prevent."""
+        SECRETS.at = at
         try:
             rows = draw(kind, data, self.size[0])
         except Exception:
@@ -768,12 +820,12 @@ class View:
         if not TTY:
             for key, call in self.pending.items():
                 if not call.get("shown"):
-                    self.add("call", dict(call))
+                    self.add("call", dict(call), call["at"])
                     call["shown"] = True
                     self.last_call = call
         rows = self.opening() if everything else []
-        for kind, data in self.blocks if everything else self.fresh:
-            rows += self.rows(kind, data)
+        for block in self.blocks if everything else self.fresh:
+            rows += self.rows(*block)
         self.fresh = []
         lines = "".join(paint(row) + "\n" for row in rows)
         if not TTY:
@@ -795,11 +847,13 @@ class View:
         calls = list(self.pending.values())
         room = max(1, height // 8)
         for call in calls[:room]:
+            SECRETS.at = call["at"]
             rows += [[]] + call_head(call, width, "dim", 2) + under(rows_of([("dim", f"Running… {span(now - call['since'])}")], width - 5))
         if len(calls) > room:
             rows += [[]] + rows_of([("dim", f"… +{len(calls) - room} more running")], width)
         # Taller than the screen, its first rows could not be reached to redraw.
         # The status line and the entry at work stay; the rest gives way.
+        SECRETS.at = self.todos_at
         said = ([[]] + status(self, width))[:height - 1]
         room = height - 1 - len(said)
         listed, most = todo_rows(self.todos, width - 5), max(3, height // 3)
@@ -818,11 +872,11 @@ class View:
         return rows[:height - 1 - len(said)] + said
 
 
-def when(d):
+def when(d, unknown=None):
     try:
         return datetime.datetime.fromisoformat(str(d["timestamp"]).replace("Z", "+00:00")).timestamp()
     except (KeyError, ValueError):
-        return time.time()
+        return time.time() if unknown is None else unknown
 
 
 def parse(line):
@@ -868,7 +922,7 @@ class Turns:
 
 
 def find_run():
-    """The record for this transcript, or None: by id when the app passed
+    """The record for this transcript and its builder's, or None: by id when the app passed
     one, by session otherwise. A missing or half-written file is None too —
     the runner rewrites it every second while a run is busy."""
     try:
@@ -881,11 +935,9 @@ def find_run():
     for r in runs:
         if not isinstance(r, dict):
             continue
-        if RUN_ID:
-            if r.get("id") == RUN_ID:
-                return r
-        elif r.get("sessionId") == SESSION:
-            return r
+        if r.get("id") == RUN_ID if RUN_ID else r.get("sessionId") == SESSION:
+            # A checker's record names the run it checks, whose secrets it may read.
+            return r, next((o for o in runs if isinstance(o, dict) and o.get("id") == r.get("acceptanceOf")), None)
     return None
 
 
@@ -893,7 +945,7 @@ class Status:
     """The line that says the run is alive, from its record."""
 
     def __init__(self):
-        self.record = None
+        self.record = self.origin = None
         self.read_at = 0
         self.turns = Turns()
         self.last_line = time.time()
@@ -902,8 +954,8 @@ class Status:
         if time.monotonic() - self.read_at >= every or not self.read_at:
             self.read_at = time.monotonic()
             # A record that cannot be read this once is not a run that is gone.
-            self.record = find_run() or self.record
-            SECRETS.update(self.record or {})
+            self.record, self.origin = find_run() or (self.record, self.origin)
+            SECRETS.update(self.record or {}, self.origin)
 
     def over(self):
         status = (self.record or {}).get("status")
@@ -931,7 +983,7 @@ class Status:
             parts.append(f"last activity {span(now - last / 1000)} ago")
         elif not self.record:
             parts.append(f"{span(now - self.last_line)} without output")
-        doing = next((active or words for status, words, active in view.todos if status == "in_progress"), "") if TTY else ""
+        doing = next((active or words for status, words, active in view.todos if status == "in_progress"), "") if TTY and not SECRETS.unsure else ""
         mark = "·✢✶✻✽✻✶✢"[int(now) % 8] if TTY else "✻"
         verb = squash(doing, min(60, width)).rstrip("…") if doing else "Still working"
         return hang(("claude", mark + " "), ("", "  "), rows_of([("claude", verb + "… "), ("dim", f"({' · '.join(parts)})")], width - 2))
