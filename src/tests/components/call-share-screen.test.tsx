@@ -163,6 +163,28 @@ describe("sharing ends", () => {
     expect(shared()).toHaveLength(1);
   });
 
+  it.each<[string, (rig: Rig) => void | Promise<void>]>([
+    ["the assistant's tool", (rig) => { expect(rig.stopByTool()).toBe("stopped"); }],
+    ["the words for it", (rig) => rig.say("Stop sharing my screen.")],
+  ])("before it has begun, when the screen is chosen only after %s", async (_name, stop) => {
+    const choose: (() => FakeDisplay)[] = [];
+    getDisplayMedia.mockImplementation(() => new Promise((resolve) => { choose.push(() => { const display = new FakeDisplay(); displays.push(display); resolve(display); return display; }); }));
+    const rig = call();
+    await rig.place();
+    await rig.share();
+    await stop(rig);
+    // Another press, while the browser still asks about the first.
+    await rig.share();
+    choose[0]();
+    await pass();
+    expect(shared()).toHaveLength(0);
+    expect(rig.now().sharing).toBe(false);
+    choose[1]();
+    await pass();
+    expect(shared()).toHaveLength(1);
+    expect(rig.now().sharing).toBe(true);
+  });
+
   it("before it has begun, when the screen is chosen only after the call is over", async () => {
     let choose = () => {};
     getDisplayMedia.mockImplementationOnce(() => new Promise((resolve) => { choose = () => { const display = new FakeDisplay(); displays.push(display); resolve(display); }; }));

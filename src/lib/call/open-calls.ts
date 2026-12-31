@@ -50,6 +50,9 @@ interface OpenCall {
   /** Answers the request the page is waiting on, with what it is asked for or with nothing. */
   answer: ((asked: Asked | null) => void) | null;
   asked: Asked | null;
+  /** How many things it was asked for, and the last one of them that its page has read. */
+  asks: number;
+  read: number;
   onWord: Set<(word: Word) => void>;
 }
 
@@ -92,10 +95,13 @@ export function holdCall(callId: string, sessionKey: string, user: string | null
   if (call && call.user !== user) return Promise.resolve({ end: false });
   // Also a request that arrives after its call's last word: a page's two requests may overtake each other.
   if (signal.aborted || (!call && (up >= MAX_OPEN || Date.now() - (book.over.get(callId) ?? -Infinity) <= CALL_JUST_ENDED_MS))) return Promise.resolve({ end: false });
-  if (!call) book.open.set(callId, call = { user, sessionKey, seenAt: Date.now(), answer: null, asked: null, onWord: new Set<(word: Word) => void>() });
+  if (!call) book.open.set(callId, call = { user, sessionKey, seenAt: Date.now(), answer: null, asked: null, asks: 0, read: 0, onWord: new Set<(word: Word) => void>() });
   // The same page asking again: its earlier request is one nobody reads.
   call.answer?.(null);
-  if (call.asked) return Promise.resolve(answerWith(call.asked));
+  if (call.asked) {
+    call.read = call.asks;
+    return Promise.resolve(answerWith(call.asked));
+  }
   const mine = call;
   return new Promise((resolve) => {
     const answer = (asked: Asked | null) => {
@@ -103,6 +109,7 @@ export function holdCall(callId: string, sessionKey: string, user: string | null
       signal.removeEventListener("abort", gone);
       if (mine.answer === answer) mine.answer = null;
       mine.seenAt = Date.now();
+      if (asked) mine.read = mine.asks;
       resolve(answerWith(asked));
     };
     const gone = () => answer(null);
@@ -135,8 +142,8 @@ export const callScreen = (callId: string, user: string | null, screen: ScreenWo
 function callGoesOn(callId: string, user: string | null, word: Word): void {
   const call = book.open.get(callId);
   if (!call || call.user !== user) return;
-  // A word about the screen leaves an end or a pause that was asked for since as it is.
-  if (typeof word === "string" || call.asked === "look" || call.asked === "stop") call.asked = null;
+  // A word about the screen answers what the page has read, and leaves what was asked for since as it is.
+  if (typeof word === "string" || call.read === call.asks) call.asked = null;
   for (const heard of call.onWord) heard(word);
 }
 
@@ -157,10 +164,11 @@ export type ScreenAnswer = { seen: string } | { stopped: true } | { refused: Scr
 /** Ask a page for one of these, and wait for its word on it; null when none comes in time. */
 async function askPage(call: OpenCall, what: Asked, waitMs: number): Promise<Word | null> {
   call.asked = what;
+  const mine = ++call.asks;
   const word = await new Promise<Word | null>((resolve) => {
     const heard = (said: Word | null) => {
-      // A picture somebody asked for a moment before is no answer to this.
-      if ((what === "end" || what === "pause") && said !== null && typeof said !== "string") return;
+      // A picture that somebody asked for a moment before is no answer to this.
+      if (said !== null && typeof said !== "string" && (what === "end" || what === "pause" || call.read < mine)) return;
       clearTimeout(timer);
       call.onWord.delete(heard);
       resolve(said);
@@ -212,6 +220,7 @@ export async function lookAtScreen(user: string | null, from: readonly string[],
   if (!call) return { refused: "other_chat" };
   if (another) return { refused: "several_calls" };
   if (call.asked === "end" || call.asked === "pause") return { refused: "not_now" };
+  if (call.asked === "stop") return { refused: "not_sharing" };
   const word = await askPage(call, "look", waitMs);
   if (word !== null && typeof word === "object") {
     if (typeof word.screen === "object") return word.screen;

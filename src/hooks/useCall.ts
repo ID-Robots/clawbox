@@ -255,7 +255,7 @@ interface LiveCall {
   goOn: () => void;
   /** The screen that is shared, and whether the browser is still asking for one. */
   screen: DisplayShare | null;
-  choosing: boolean;
+  choosing: object | null;
   /** The owner asked for the end: they are heard no more, and only the goodbye is waited for. */
   leaving: boolean;
   /** How many lines there were when an end was refused because the owner had only said goodbye. */
@@ -424,9 +424,12 @@ export function useCall(options: UseCallOptions): CallControls {
     return true;
   }, [closeLine, finish, lastWord]);
 
-  /** True when a screen was shared until now. */
+  /** True when a screen was shared until now, or was being chosen: what is chosen after a stop is not shared. */
   const unshare = useCallback((call: LiveCall | null): boolean => {
-    if (!call?.screen) return false;
+    if (!call) return false;
+    const choosing = call.choosing !== null;
+    call.choosing = null;
+    if (!call.screen) return choosing;
     call.screen.stop();
     call.screen = null;
     setSharing(false);
@@ -437,14 +440,14 @@ export function useCall(options: UseCallOptions): CallControls {
   const shareScreen = useCallback(() => {
     const call = callRef.current;
     if (!call?.up || call.leaving || call.pausedAt !== null || call.screen || call.choosing) return;
-    call.choosing = true;
+    const choice = call.choosing = {};
     void shareDisplay(() => unshare(call)).then((screen) => {
-      // Chosen after the call was over: nobody else can reach this one.
-      if (callRef.current !== call || call.leaving) { screen.stop(); return; }
+      // Chosen after the call was over, or after a stop: nobody else can reach this one.
+      if (callRef.current !== call || call.leaving || call.choosing !== choice) { screen.stop(); return; }
       call.screen = screen;
       setSharing(true);
       call.engine?.screenShared?.(true);
-    }, () => { /* they chose nothing, or the browser may not */ }).then(() => { call.choosing = false; });
+    }, () => { /* they chose nothing, or the browser may not */ }).then(() => { if (call.choosing === choice) call.choosing = null; });
   }, [unshare]);
 
   /** A press on Call that cannot even begin: the reason, and no line held. */
@@ -489,7 +492,7 @@ export function useCall(options: UseCallOptions): CallControls {
       results: [],
       closing: Promise.resolve(),
       screen: null,
-      choosing: false,
+      choosing: null,
       goOn: () => {
         if (!mine() || call.pausedAt === null) return;
         // A computer that slept through the end of the pause.

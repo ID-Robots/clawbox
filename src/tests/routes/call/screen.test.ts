@@ -181,6 +181,28 @@ describe("a look at the shared screen", () => {
     await pass();
     expect(paused.answer).toEqual({ paused: true });
   });
+
+  it("answers whoever asked before it was taken, and does not lose a stop asked for meanwhile", async () => {
+    const hold = async () => (await GET(new Request(`https://box.example/setup-api/call/live?callId=${CALL}&sessionKey=${MAIN}`, { headers: SITE }))).json();
+    const held = hold();
+    await pass();
+    const first = await look();
+    expect(await held).toMatchObject({ screen: "look" });
+    // Its page is still sending that picture when the assistant looks again, and asks for a stop.
+    const second = await look();
+    const stop = tool({ action: "stop", conversation: named(MAIN) });
+    await pass();
+    await word({ screen: { picture: PICTURE } });
+    await pass();
+    expect(first.answer).toEqual({ seen: expect.any(String) });
+    expect([second.answer, stop.answer]).toEqual([undefined, undefined]);
+    expect(await hold(), "the page is asked for the stop all the same").toMatchObject({ screen: "stop" });
+    expect((await look()).answer).toEqual({ refused: "not_sharing" });
+    await word({ screen: "stopped" });
+    await pass();
+    expect([second.answer, stop.answer]).toEqual([{ refused: "not_sharing" }, { stopped: true }]);
+    expect(vision).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("the picture", () => {
