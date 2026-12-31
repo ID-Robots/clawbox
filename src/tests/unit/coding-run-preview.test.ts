@@ -1508,6 +1508,28 @@ describe("coding-run-preview, an OpenAI run in Codex's form", () => {
     expect((await plain(at, box)).out).toContain("• Edited 2 files\n  └ a.js\n  └ b.js\n\n");
   });
 
+  it("never shows a diff that came too late under a later change of the same file", async () => {
+    const box = workdir();
+    const js = "/work/timer/a.js";
+    const at = codexBox(box, [changed(1, js), changed(2, js)]);
+    const [thread] = fs.readdirSync(path.join(box, "data"), { recursive: true, encoding: "utf8" }).filter((f) => f.includes("rollout-"));
+    const diff = (n: number) => ({ type: "event_msg", payload: { type: "item_completed", item: { type: "FileChange", status: "completed", changes: { [js]: { type: "update", unified_diff: `@@ -1 +1 @@\n-step ${n - 1}\n+step ${n}\n` } } } } });
+    let late = false;
+    const { out } = await watch([at], { CLAWBOX_ROOT: box }, CEILING_MS, {
+      heartbeatS: 1,
+      onOutput: (o) => {
+        if (late || times(o, "• Edited a.js") < 2) return;
+        late = true; // both were drawn without their diff
+        fs.appendFileSync(path.join(box, "data", thread), jsonl([diff(1), diff(2), diff(3)]));
+        fs.appendFileSync(at, jsonl([changed(3, js), said(4, LAST)]));
+      },
+      until: (o) => o.includes(LAST) && working(o),
+    });
+    expect(times(out, "• Edited a.js"), out).toBe(3);
+    expect(out).toContain("• Edited a.js (+1 -1)\n    1 -step 2\n    1 +step 3\n");
+    expect(out).not.toMatch(/step [01]/);
+  });
+
   it.each([
     ["in a new file", []],
     ["over the old one, already past its length", ran(1, "true", "x".repeat(2000))],
