@@ -7,6 +7,8 @@ import os from "os";
 import path from "path";
 import { WebSocket, WebSocketServer } from "ws";
 import { roleAgentId } from "@/lib/agent-roles";
+import { helloScopes, OpenClawGatewayAdapter } from "@/lib/harness/openclaw-gateway-adapter";
+import type { HarnessCapabilities } from "@/lib/harness/transport";
 
 // The chat socket of a ClawBox user who is not the owner
 // (scripts/gateway-user-relay.js): they never hold the gateway's token, their
@@ -439,6 +441,8 @@ describe("a user's chat end to end through the relay", () => {
   let resetGate: Promise<void> | null;
   // When set, the stand-in gateway answers every reset with a failure.
   let resetFails: boolean;
+  // The runs the stand-in gateway names in its next chat.history answers; none once it is empty.
+  let activeRuns: string[][];
   // OpenClaw's answer to a typed /new or /reset from a socket without operator.admin.
   const CORE_REFUSAL = "You are not authorized to reset this session. Gateway resets require operator.admin and command access.";
 
@@ -449,7 +453,7 @@ describe("a user's chat end to end through the relay", () => {
    */
   function browse(
     at: number,
-    onHello: (send: (frame: Frame) => void, main: string) => void,
+    onHello: (send: (frame: Frame) => void, main: string, hello: unknown) => void,
     onFrame: (frame: Frame, send: (frame: Frame) => void, done: () => void) => void,
   ): Promise<Frame[]> {
     const browser = new WebSocket(`ws://127.0.0.1:${at}/`);
@@ -461,7 +465,7 @@ describe("a user's chat end to end through the relay", () => {
         const frame = JSON.parse(String(raw));
         received.push(frame);
         if (frame.event === "connect.challenge") send({ type: "req", id: "conn", method: "connect", params: { auth: { token: "" } } });
-        else if (frame.id === "conn") onHello(send, frame.payload.snapshot.sessionDefaults.mainSessionKey);
+        else if (frame.id === "conn") onHello(send, frame.payload.snapshot.sessionDefaults.mainSessionKey, frame.payload);
         else onFrame(frame, send, done);
       });
       browser.on("error", reject);
@@ -476,6 +480,7 @@ describe("a user's chat end to end through the relay", () => {
     seenByGateway = [];
     resetGate = null;
     resetFails = false;
+    activeRuns = [];
     // A stand-in gateway: challenge, hello naming the owner's main, and a
     // broadcast of BOTH the owner's and the user's chat to every socket.
     gateway = new WebSocketServer({ port: 0 });
@@ -488,7 +493,7 @@ describe("a user's chat end to end through the relay", () => {
         const admin = scopes.includes("operator.admin");
         seenByGateway.push({ ...frame, admin });
         if (frame.method === "connect") {
-          ws.send(JSON.stringify({ type: "res", id: frame.id, ok: true, payload: { type: "hello-ok", snapshot: { sessionDefaults: { mainSessionKey: "agent:main:main" } }, auth: { deviceToken: "dt" } } }));
+          ws.send(JSON.stringify({ type: "res", id: frame.id, ok: true, payload: { type: "hello-ok", snapshot: { sessionDefaults: { mainSessionKey: "agent:main:main" } }, auth: { method: "token", role: "operator", scopes, recoveryScope: "rs", deviceToken: "dt", issuedAtMs: 1 } } }));
           ws.send(JSON.stringify({ type: "event", event: "chat", payload: { sessionKey: "agent:main:main", state: "final", message: "OWNER-SECRET-TURN" } }));
           return;
         }
@@ -516,7 +521,7 @@ describe("a user's chat end to end through the relay", () => {
           return;
         }
         if (frame.method === "chat.history") {
-          ws.send(JSON.stringify({ type: "res", id: frame.id, ok: true, payload: { sessionKey: frame.params.sessionKey, messages: [] } }));
+          ws.send(JSON.stringify({ type: "res", id: frame.id, ok: true, payload: { sessionKey: frame.params.sessionKey, messages: [], sessionInfo: { activeRunIds: activeRuns.shift() ?? [] } } }));
           return;
         }
         if (frame.method === "chat.send") {
@@ -590,7 +595,9 @@ describe("a user's chat end to end through the relay", () => {
     const connectOnly = () => browse(adminPort, (send, main) => send({ type: "req", id: "h", method: "chat.history", params: { sessionKey: main } }), (frame, _send, done) => { if (frame.id === "h") done(); });
 
     it("declares operator.admin on their own socket, never operator.pairing", async () => {
-      await connectOnly();
+      const received = await connectOnly();
+      // Their page is told the names of what was granted, and nothing else of the gateway's `auth`.
+      expect(received.find((f) => f.id === "conn")?.payload?.auth).toEqual({ scopes: [...relay.RELAY_SCOPES, "operator.admin"] });
       expect(scopesSeen()).toEqual([[...relay.RELAY_SCOPES, "operator.admin"]]);
       expect(JSON.stringify(scopesSeen())).not.toContain("operator.pairing");
     });
@@ -602,7 +609,8 @@ describe("a user's chat end to end through the relay", () => {
       ["a member of staff on an organisation box", () => configOf(registry({ admin: true }), true)],
     ])("is nobody else: %s", async (_who, make) => {
       config = make();
-      await connectOnly();
+      const received = await connectOnly();
+      expect(received.find((f) => f.id === "conn")?.payload?.auth).toEqual({ scopes: [...relay.RELAY_SCOPES] });
       expect(scopesSeen()).toEqual([[...relay.RELAY_SCOPES]]);
     });
 
@@ -718,6 +726,37 @@ describe("a user's chat end to end through the relay", () => {
     expect(JSON.stringify(received)).not.toContain("OWNER-SECRET-TURN");
     expect(JSON.stringify(received)).not.toContain("\"dt\"");
     expect(received.find((f) => f.event === "chat")).toMatchObject({ payload: { sessionKey: ALICE_MAIN, message: "hello alice" } });
+  });
+
+  it("gives a user without the admin mark no more while their last turn is closing: sent at once, automations still refused", async () => {
+    const answers = new Map<string, (frame: Frame) => void>();
+    const refused: Record<string, unknown> = {};
+    await browse(port, (send, main, hello) => {
+      const request = (method: string, params: unknown) => new Promise<Frame>((resolve) => {
+        const id = crypto.randomUUID();
+        answers.set(id, resolve);
+        send({ type: "req", id, method, params: params as Frame["params"] });
+      });
+      const chat = new OpenClawGatewayAdapter({} as HarnessCapabilities, {
+        request: async (method, params) => (await request(method, params)).payload,
+        sessionKey: () => main, open: async () => {}, close: () => {}, onStatus: () => () => {},
+        grantedScopes: () => helloScopes(hello),
+      });
+      const say = (text: string, idempotencyKey: string) => chat.sendTurn({ text, attachments: [], idempotencyKey });
+      void (async () => {
+        activeRuns = [["k1"]];
+        await say("first", "k1");
+        await say("automate it", "k2");
+        for (const method of ["cron.add", "cron.update", "cron.remove", "cron.run"]) refused[method] = (await request(method, { id: "the-owners" })).error?.code;
+        send({ type: "req", id: "end", method: "chat.history", params: { sessionKey: main } });
+      })();
+    }, (frame, _send, done) => { if (frame.id === "end") done(); else answers.get(String(frame.id))?.(frame); });
+
+    // The one chat.history is the end of this test, not a question of the second message.
+    expect(seenByGateway.map((f) => f.method)).toEqual(["connect", "chat.send", "chat.send", "chat.history"]);
+    expect(seenByGateway.filter((f) => f.method === "connect").map((f) => f.params?.scopes)).toEqual([[...relay.RELAY_SCOPES]]);
+    expect(relay.RELAY_SCOPES).not.toContain("operator.admin");
+    expect(refused).toEqual({ "cron.add": "FORBIDDEN", "cron.update": "FORBIDDEN", "cron.remove": "FORBIDDEN", "cron.run": "FORBIDDEN" });
   });
 
   it("carries a user's live call under the scopes of their typed messages, and nothing of the owner's (TASK-4077)", async () => {

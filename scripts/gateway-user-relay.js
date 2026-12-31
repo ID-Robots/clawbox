@@ -666,8 +666,9 @@ function noteCall(state, frame) {
 /**
  * The hello as a user's chat is given it: the gateway's protocol, server,
  * features and policy, and a snapshot that carries ONLY the session defaults —
- * with the user's own main key. Never `auth`: the gateway's device token is
- * the relay's credential, not the browser's.
+ * with the user's own main key. Of `auth` only the names of the granted scopes,
+ * which the page reads and nothing here decides by: the rest of it, the device
+ * token first, is the relay's credential, not the browser's.
  */
 function userHello(state, payload) {
   const hello = isRecord(payload) ? payload : {};
@@ -679,6 +680,9 @@ function userHello(state, payload) {
   const out = {};
   for (const field of ["type", "protocol", "server", "features", "policy"]) {
     if (field in hello) out[field] = hello[field];
+  }
+  if (isRecord(hello.auth) && Array.isArray(hello.auth.scopes)) {
+    out.auth = { scopes: hello.auth.scopes.filter((scope) => RESET_SCOPES.includes(scope)) };
   }
   out.snapshot = {
     sessionDefaults: {
