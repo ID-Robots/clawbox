@@ -312,6 +312,16 @@ afterEach(() => {
     expect(call({ home: path.join(home, "profiles", "work") })).toEqual(REFUSED);
   });
 
+  it("does not let one profile's Discord user stand for another profile's open channel", () => {
+    const users = "DISCORD_ALLOWED_USERS=2001\n";
+    write(".env", `${users}DISCORD_ALLOWED_CHANNELS=4001\n`);
+    expect(call()).toBeNull();
+    write("profiles/work/.env", "DISCORD_ALLOWED_CHANNELS=4002\n");
+    expect(call()).toEqual(REFUSED);
+    write("profiles/work/.env", `DISCORD_ALLOWED_CHANNELS=4002\n${users}`);
+    expect(call()).toBeNull();
+  });
+
   it("takes the spellings ClawBox writes for one WhatsApp owner for one contact", () => {
     const env = { WHATSAPP_ALLOWED_USERS: "15550000001@s.whatsapp.net,15550000001,200000000000001@lid,200000000000001" };
     const session = { HERMES_SESSION_PLATFORM: "whatsapp" };

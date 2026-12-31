@@ -494,8 +494,8 @@ is not counted and never one. Raises when a list is there
         return False
 
     people = set()
-    channels = False
     for settings in (environ, *(_env_file(home / ".env") for home in homes)):
+        discord_users = discord_channels = False
         for key, value in settings.items():
             entries = [entry.strip() for entry in value.split(",") if entry.strip()]
             users = _ALLOWED_USERS_RE.match(key)
@@ -507,10 +507,11 @@ is not counted and never one. Raises when a list is there
                 return False
             if users:
                 people.update((users.group(1).lower(), entry) for entry in entries)
-            channels = channels or (key == "DISCORD_ALLOWED_CHANNELS" and bool(entries))
-    # A Discord channel list with no user list lets in everyone in the channel.
-    if channels and not any(platform == "discord" for platform, _ in people):
-        return False
+            discord_users = discord_users or (key == "DISCORD_ALLOWED_USERS" and bool(entries))
+            discord_channels = discord_channels or (key == "DISCORD_ALLOWED_CHANNELS" and bool(entries))
+        # A bot's channel list with no user list of its own lets in everyone in the channel.
+        if discord_channels and not discord_users:
+            return False
     for home in homes:
         for folder in (home / "platforms" / "pairing", home / "pairing"):
             for name in _listed(folder):
