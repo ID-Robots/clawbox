@@ -261,6 +261,17 @@ describe("the history", () => {
     expect(lines()[3]).toMatchObject({ number: 1, state: "merged", head: sha(77), additions: 40, checks: "passed" });
   });
 
+  it("asks again about one that ended or was put on another base, though the commit is the same", async () => {
+    github["acme/shop"] = [pr(1, { head: checks("PENDING") }), pr(2)];
+    await readAgain();
+    github["acme/shop"] = [merged(1, 0, { head: checks("SUCCESS") }), pr(2, { baseRefName: "beta", additions: 81 })];
+    await readAgain();
+    await readAgain();
+    expect(lines()).toHaveLength(4);
+    expect(lines().slice(2).find((l) => l.number === 1)).toMatchObject({ state: "merged", checks: "passed" });
+    expect(lines().slice(2).find((l) => l.number === 2)).toMatchObject({ state: "open", base: "beta", additions: 81 });
+  });
+
   it("learns later what became of one while nobody looked", async () => {
     github["acme/shop"] = [pr(1)];
     await readAgain();

@@ -391,8 +391,9 @@ async function keep(reads: readonly RepoRead[], since: number): Promise<void> {
     });
     // Open when last seen and on neither list now: it ended longer ago than this read looked back.
     const gone = [...last.values()].filter((l) => l.repo === repo && l.state === "open" && !seen.has(l.number)).map((l) => l.number).slice(0, 4 * BATCH);
-    // The same commit changed the same lines: they are asked for once.
-    const known = (f: Fact) => { const was = last.get(idOf(f)); return was && was.head === f.head && was.files !== null ? was : null; };
+    // The same commit on the same base changed the same lines: they are asked for once.
+    // One that has ended is asked about again: its checks may have ended since, and the list does not say.
+    const known = (f: Fact) => { const was = last.get(idOf(f)); return was && f.state === "open" && was.head === f.head && was.base === f.base && was.files !== null ? was : null; };
     const read = await readByNumber(repo, [...due.filter((f) => !known(f)).map((f) => f.number), ...gone]);
     const now = [
       ...due.flatMap((f) => (known(f) ? f : read.has(f.number) ? read.get(f.number) ?? f : [])),
@@ -404,7 +405,7 @@ async function keep(reads: readonly RepoRead[], since: number): Promise<void> {
       const by = (who ??= madeBy())(f);
       const line: PrHistoryLine = {
         seenAt: new Date().toISOString(), repo, number: f.number, branch: f.branch, base: f.base, head: f.head,
-        state: f.state, draft: f.draft, checks: f.checks === undefined ? same?.checks ?? null : f.checks, review: f.review,
+        state: f.state, draft: f.draft, checks: f.checks ?? null, review: f.review,
         createdAt: f.createdAt, mergedAt: f.mergedAt, closedAt: f.closedAt,
         files: (f.lines ?? same)?.files ?? null, additions: (f.lines ?? same)?.additions ?? null, deletions: (f.lines ?? same)?.deletions ?? null,
         run: by ? by.run : was?.run ?? null, team: by ? by.team : was?.team ?? null,
