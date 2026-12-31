@@ -89,6 +89,9 @@ function openOwnPage(reduced: boolean) {
   const drawing = "function setup(w, h) { note('setup ' + w + 'x' + h); } function draw(ctx, w, h, t) { note('draw'); }";
   const script = /<script>([\s\S]*)<\/script>/.exec(ownLiveWallpaperPage(drawing))![1];
   let frames: ((now: number) => void)[] = [];
+  let later: (() => void)[] = [];
+  const said: unknown[] = [];
+  const flat = { drawImage: () => {}, getImageData: () => ({ data: new Uint8ClampedArray(320 * 200 * 4) }) };
   const offscreen = { width: 0, height: 0, getContext: () => ({ reset: () => {} }), oncontextrestored: null as null | (() => void) };
   class FakeWorker {
     onmessage: ((event: { data: unknown }) => void) | null = null;
@@ -98,13 +101,14 @@ function openOwnPage(reduced: boolean) {
     terminate() { drawn.push("ended"); }
   }
   const globals = {
-    document: { querySelector: () => ({ transferControlToOffscreen: () => offscreen }), hidden: false },
+    document: { querySelector: () => ({ transferControlToOffscreen: () => offscreen }), createElement: () => ({ getContext: () => flat }), hidden: false },
+    parent: { postMessage: (word: unknown) => said.push(word) },
     matchMedia: () => ({ matches: reduced }),
     Worker: FakeWorker,
     Blob: class { constructor(readonly parts: string[]) {} },
     URL: { createObjectURL: (blob: { parts: string[] }) => blob.parts.join("") },
     requestAnimationFrame: (run: (now: number) => void) => frames.push(run),
-    setTimeout: () => 0,
+    setTimeout: (run: () => void) => later.push(run),
     devicePixelRatio: 1,
     innerWidth: 0,
     innerHeight: 0,
@@ -112,7 +116,8 @@ function openOwnPage(reduced: boolean) {
   for (const [name, value] of Object.entries(globals)) vi.stubGlobal(name, value);
   new Function(script)();
   return {
-    drawn, offscreen,
+    drawn, offscreen, said,
+    looks: () => { for (let i = 0; i < 30; i++) { const due = later; later = []; for (const run of due) run(); } },
     sized: () => { vi.stubGlobal("innerWidth", 1440); vi.stubGlobal("innerHeight", 900); },
     frame: (now: number) => { const due = frames; frames = []; for (const run of due) run(now); },
   };
@@ -137,5 +142,15 @@ describe("the page of a wallpaper the AI wrote", () => {
     page.offscreen.oncontextrestored?.();
     page.frame(3000);
     expect(page.drawn).toEqual(["setup 1440x900", "draw", "setup 1440x900", "draw"]);
+  });
+
+  it("one too dark to tell is refused by the preview, but goes on moving where it is kept", () => {
+    const page = openOwnPage(false);
+    page.sized();
+    page.frame(1000);
+    page.looks();
+    expect(page.said).toEqual([{ clawboxWallpaper: { failed: true } }]);
+    page.frame(2000);
+    expect(page.drawn).toEqual(["setup 1440x900", "draw", "draw"]);
   });
 });

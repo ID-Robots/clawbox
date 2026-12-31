@@ -67,7 +67,10 @@ function look() {
     for (let i = 0; i < px.length; i += 4) { const v = px[i] + px[i + 1] + px[i + 2]; if (v < low) low = v; if (v > high) high = v; }
     if (high - low > 30) { tell({ picture: small.toDataURL("image/webp", 0.85) }); return; }
   }
-  if (++looks > 16) stop(); else setTimeout(look, 500);
+  if (++looks <= 16) setTimeout(look, 500);
+  // Painted, but too dark to tell: the preview refuses it, a kept one goes on.
+  else if (painted) tell({ failed: true });
+  else stop();
 }
 setTimeout(look, 800);`;
 
