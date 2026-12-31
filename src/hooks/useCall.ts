@@ -32,7 +32,7 @@ import {
 import { createClawboxAiLiveEngine } from "@/lib/call/engine-clawbox-ai-live";
 import { createOpenclawLiveEngine, liveMayRecover } from "@/lib/call/engine-openclaw-live";
 import { createSimpleCallEngine } from "@/lib/call/engine-simple";
-import { asksToEndCall, asksToPauseCall, saysOnlyGoodbye, speaksOfEndingCall } from "@/lib/call/end-request";
+import { asksToEndCall, asksToPauseCall, saysOnlyGoodbye, speaksOfEndingCall, withoutPauseWord } from "@/lib/call/end-request";
 import { createLiveWords, type LiveWords } from "@/lib/call/live-words";
 import { createCallTones, type CallTones } from "@/lib/call/tones";
 import type { EndedCall } from "@/lib/call/ended-call";
@@ -216,8 +216,8 @@ interface LiveCall {
   up: boolean;
   /** Since when it is paused. */
   pausedAt: number | null;
-  /** The engine whose turn asked for the pause: "it is paused" is no news once the call goes on. */
-  pausedBy: { engine: CallEngine | null; at: number } | null;
+  /** The engine whose turn asked for the pause: that it is paused is no news once the call goes on. */
+  pausedBy: CallEngine | null;
   /** What was said before the last pause. */
   before: EndedCall["lines"];
   /** What the assistant answered while nobody listened. */
@@ -238,8 +238,6 @@ interface LiveCall {
 /** What was said so far: by an engine that puts it together itself, or in the finished lines it reported. */
 const saidIn = (call: LiveCall): EndedCall["lines"] => [...call.before, ...(call.engine?.heard?.() ?? call.lines)];
 
-/** An assistant that paused the call says so within this time. A later answer of the same turn is what else it was asked for. */
-const SAYS_PAUSED_MS = 20_000;
 /** After a pause, how long the last session may take to be closed at the other side: that takes one at a time. */
 const CLOSING_WAIT_MS = 5_000;
 /** And how long a gateway that went away meanwhile, with a phone in a pocket, has to be back. */
@@ -381,7 +379,7 @@ export function useCall(options: UseCallOptions): CallControls {
     if (!call?.up || call.leaving || call.pausedAt !== null) return false;
     const at = Date.now();
     call.pausedAt = at;
-    call.pausedBy = asked === "assistant" ? { engine: call.engine, at } : null;
+    call.pausedBy = asked === "assistant" ? call.engine : null;
     setSayHello(false);
     dispatch({ type: "pause" });
     const overdue = setTimeout(() => { if (callRef.current === call && call.pausedAt === at) finish({ reason: "pause_limit" }); }, CALL_PAUSE_MAX_MS);
@@ -538,7 +536,8 @@ export function useCall(options: UseCallOptions): CallControls {
         // other side did not pick up: two different things to tell the owner.
         if (!call.up) stopIf(call.mic ? { code: "network", detail: "timeout" } : { code: "mic_denied", detail: "timeout" });
       }, CALL_CONNECT_TIMEOUT_MS);
-      const longest = setTimeout(() => stopIf({ reason: "time_limit" }), CALL_MAX_MS);
+      // Not once it is paused, though its last word is still being said: a pause has its own limit.
+      const longest = setTimeout(() => { if (call.pausedAt === null) stopIf({ reason: "time_limit" }); }, CALL_MAX_MS);
       call.lineCleanups.push(() => {
         clearTimeout(connectTimer);
         clearTimeout(longest);
@@ -653,7 +652,9 @@ export function useCall(options: UseCallOptions): CallControls {
                   // Another window or device cleared the conversation: THIS call is over, not one placed since.
                   if (err instanceof HarnessError && err.code === "cleared") stopIf({ reason: "hangup", cleared: true });
                   const limit = userChatLimitSentence(err instanceof Error ? err.message : "");
-                  if (limit) stopIf({ code: "chat_limit", detail: limit });
+                  // A pause ends by its own limit alone: told when the call goes on, as any other answer.
+                  if (limit && call.pausedAt !== null) call.results.push(limit);
+                  else if (limit) stopIf({ code: "chat_limit", detail: limit });
                   throw err;
                 });
               },
@@ -673,12 +674,10 @@ export function useCall(options: UseCallOptions): CallControls {
             before: call.before,
             onLateAnswer: (text) => {
               if (!mine() || call.leaving) return false;
-              const { pausedBy } = call;
-              if (pausedBy?.engine === engine) {
-                call.pausedBy = null;
-                if (Date.now() - pausedBy.at < SAYS_PAUSED_MS) return false;
-              }
-              if (text.trim()) call.results.push(text);
+              // By what it says and never by when it comes: whatever else is in it is a result.
+              const result = call.pausedBy === engine ? withoutPauseWord(text) : text.trim();
+              if (result) call.results.push(result);
+              else if (text.trim()) return false;
               tellResults();
               return true;
             },

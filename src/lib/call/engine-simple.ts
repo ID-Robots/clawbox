@@ -279,6 +279,8 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
   /** The one of an utterance whose answer the assistant still owes. */
   let asked: AbortController | null = null;
   let paused = false;
+  /** The owner has asked for the end or a pause: an answer that comes now is the shell's too. */
+  let deaf = false;
   /** What came of the work of a pause, to be said while nobody speaks. */
   const untold: string[] = [];
 
@@ -372,7 +374,7 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
         emit({ t: "state", s: "working" });
         asked = mine;
         const answer = call ? await askAssistant(options, call.sessionKey, said, signal, undefined, () => paused).finally(() => { asked = null; }) : "";
-        if (paused) call?.onLateAnswer?.(isSentinel(answer) ? "" : answer);
+        if (paused || deaf) call?.onLateAnswer?.(isSentinel(answer) ? "" : answer);
         // Not into a last word either (`goodbye`).
         if (signal.aborted || exchange !== mine) return;
         if (answer.trim() && !isSentinel(answer)) {
@@ -482,6 +484,7 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
     outputLevel: () => loudness,
     async goodbye(words) {
       if (stopped || !call) return;
+      deaf = true;
       // As an interruption: what was asked for goes on in the chat, and nobody hears it now.
       if (exchange !== asked) exchange?.abort();
       const mine = new AbortController();

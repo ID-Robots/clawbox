@@ -81,6 +81,9 @@ interface Run {
   sent: number;
   /** What the voice had said, and no request had carried yet, when the words after `sent` began. */
   answers: string;
+  /** Where in `text` its last utterance begins, and how long this side had been silent before that. */
+  from: number;
+  silence: number;
 }
 
 /** What of a stretch has not gone out yet. */
@@ -202,17 +205,20 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     if (role === "user") ownerHeardAt = Date.now();
     const last = runs.findLast((run) => run.role === role);
     const answers = tidy(runs.findLast((run) => run.role !== role && run.sent < run.text.length));
-    if (last && (startMs - last.endMs < NEW_STRETCH_MS || (last === runs.at(-1) && !SENTENCE_END.test(last.text)))) {
+    const silence = startMs - (last?.endMs ?? -Infinity);
+    if (last && (silence < NEW_STRETCH_MS || (last === runs.at(-1) && !SENTENCE_END.test(last.text)))) {
       if (last.sent === last.text.length) last.answers = answers;
+      if (silence >= NEW_STRETCH_MS) { last.from = last.text.length; last.silence = silence; }
       last.text += text;
       last.endMs = endMs;
-    } else runs.push({ role, text, at: Date.now(), endMs, sent: 0, answers });
+    } else runs.push({ role, text, at: Date.now(), endMs, sent: 0, answers, from: 0, silence });
     emit({ t: "transcript", role, text, final: false, ...(typeof event.start_ms === "number" ? { startMs } : {}) });
     if (role !== "user") return;
     wishTaken = false;
     if (finishedTimer) clearTimeout(finishedTimer);
     finishedTimer = setTimeout(() => {
-      ownerFinished(runs.findLast((run) => run.role === "user")?.text ?? "");
+      const said = runs.findLast((run) => run.role === "user");
+      ownerFinished(said?.text.slice(said.from) ?? "");
       if (!stopped) finishedTimer = setTimeout(takeWish, WISH_WAIT_MS);
     }, NEW_STRETCH_MS);
   };
@@ -223,15 +229,23 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
   /**
    * What the owner has said since the last request; behind a short one, as a
    * quote, what the voice had said to them. Null when it was the wish to end or
-   * pause the call: that is the shell's, and no turn for the assistant.
+   * pause the call: that is the shell's, and no turn for the assistant. After a
+   * silence the wish counts alone; what was said just before it still goes on.
    */
   const takeRequest = (): string | null => {
     const said = runs.filter((run) => run.role === "user" && tidy(run));
-    const owner = said.map(tidy).join(" ");
+    let owner = said.map(tidy).join(" ");
+    const last = said.at(-1);
+    const latest = last ? last.text.slice(Math.max(last.sent, last.from)).replace(/\s+/g, " ").trim() : "";
     const before = owner.length > NEEDS_CONTEXT_CHARS ? "" : said.at(-1)?.answers;
     // What the voice said stays for the next short answer when this request does not carry it.
     for (const run of runs) if (run.role === "user" || before) run.sent = run.text.length;
     if (asksToEndCall(owner) || asksToPauseCall(owner)) { ownerFinished(owner); return null; }
+    if (last && (asksToEndCall(latest) || asksToPauseCall(latest))) {
+      ownerFinished(latest);
+      owner = last.silence < WORDS_RECENT_MS ? owner.slice(0, -latest.length).trim() : "";
+      if (!owner) return null;
+    }
     if (!before) return owner;
     return `> ${before.length > CONTEXT_CHARS ? `…${before.slice(-CONTEXT_CHARS).trimStart()}` : before}\n\n${owner}`;
   };

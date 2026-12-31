@@ -125,6 +125,44 @@ const CALL_RE = new RegExp(
   "u",
 );
 
+/** Word by word, what an assistant says of a call it has just paused ("Done, the call is on hold. Press Continue when you're ready."). */
+const PAUSE_TALK = new Set((
+  "ok okay alright all right sure of course got it it's its is i i'll i'm i've be here wait waiting have has put paused pause on hold the this your our my voice call call's conversation now just done "
+  + "nothing nobody heard in until till when whenever as soon you you're are want ready to go press tap click say continue resume button microphone off "
+  + "добре разбира се готово разговорът разговора обаждането е сега вече на пауза паузиран паузирано паузирах паузира сложих поставих ви ти го чакам изчаквам тук съм натисни натиснете бутона продължи продължаване когато щом си сте готов готова готови за да "
+  + "in ordnung alles klar gut erledigt der das die den anruf gespräch ist jetzt nun pausiert auf ich habe es du sie drücke drücken tippe weiter fortsetzen wenn sobald bereit bist sind zum um zu warte hier bin "
+  + "de acuerdo vale claro listo hecho la llamada conversación está en pausa pausada espera ahora he puesto pulsa pulse presiona continuar reanudar cuando quieras quiera estés esté lista para aquí estoy "
+  + "d'accord c'est fait bien entendu l'appel est maintenant attente j'ai mis appuie appuyez sur continuer reprendre quand lorsque dès que tu vous es êtes seras serez prêt prête pour je suis là "
+  + "va bene certo fatto chiamata conversazione è ora adesso attesa ho messo messa premi prema continua riprendi per riprendere quando sei pronto pronta vuoi sono qui "
+  + "oké goed klaar het gesprek nu op gepauzeerd pauze staat wacht druk tik doorgaan verder hervatten als wanneer je u bent om te gaan ik ben hier "
+  + "okej visst klart samtalet är pausat paus jag har pausat tryck på fortsätt för att fortsätta när redo väntar här vill"
+).split(" "));
+const PAUSE_TALK_CJK = /ok|continue|はい|わかりました|承知しました|かしこまりました|了解(?:です|しました)?|通話|電話|会話|現在|今|一時停止|一時中断|ポーズ|保留|中|しました|しています|して|した|です|ます|再開|続ける|続行|する|とき|時|準備が|でき|たら|ボタン|押して|ください|下さい|お待ち|ここで|まで|には|に|は|を|が|の|で|好的?|已经|已經|已|通话|通話|电话|電話|对话|對話|现在|現在|暂停|暫停|了|请|請|按下?|点击?|點擊?|继续|繼續|准备好|準備好|后|後|时|時|随时|隨時|即可|就|可以|我|在|这里|這裡|等|你|您|把/g;
+/** At least one of these in it, or it is no word about the pause. */
+const PAUSED_RE = /(?<!\p{L})(?:paus|pauz|пауз|gepauz|on hold|en (?:espera|attente)|in (?:attesa|de wacht))|一時停止|一時中断|ポーズ|保留|暂停|暫停/u;
+const CONTINUE_RE = /(?<!\p{L})(?:continu|resume|продълж|weiter|fortsetz|reanud|repren|riprend|doorgaan|verder|hervat|fortsätt)|continue|再開|続|继续|繼續/u;
+
+/** Before or after such a sentence, and nothing by itself. "Done" and "yes" can be a result. */
+const FILLER_RE = /^(?:ok|okay|alright|all right|sure|of course|got it|добре|разбира се|in ordnung|alles klar|gut|vale|claro|de acuerdo|d'accord|bien entendu|va bene|certo|oké|goed|okej|visst|はい|わかりました|承知しました|かしこまりました|了解(?:です|しました)?|好的?)$/u;
+
+/**
+ * An assistant's answer without the sentences that only say that the call is
+ * paused, and how it goes on: read out afterwards they are no news. Every word
+ * of such a sentence has to be about that, or the sentence stays. "" when there
+ * was nothing else.
+ */
+export function withoutPauseWord(answer: string): string {
+  const sentences = answer.match(/[^.!?…。！？\n]+[.!?…。！？\n]*\s*|[.!?…。！？\n]+\s*/gu) ?? [];
+  const plain = sentences.map((sentence) => bare(sentence.normalize("NFC").toLowerCase().replace(/[’‘ʼ]/g, "'").replace(/[\p{Extended_Pictographic}\uFE0F]/gu, "")));
+  const about = plain.map((words) => {
+    const only = CJK_RE.test(words) ? !words.replace(PAUSE_TALK_CJK, "") : words.split(" ").every((word) => PAUSE_TALK.has(word));
+    return !words || !only ? null : PAUSED_RE.test(words) ? "pause" : CONTINUE_RE.test(words) ? "continue" : null;
+  });
+  if (!about.includes("pause")) return answer.trim();
+  const rest = sentences.filter((_, i) => !about[i]);
+  return plain.every((words, i) => about[i] || !words || FILLER_RE.test(words)) ? "" : rest.join("").trim();
+}
+
 /** The words for a pause, in any of the languages: a "wait a minute" is mostly said to the voice, not about the call. */
 const PAUSE_RE = /(?<!\p{L})(?:paus|pauz|пауз|on hold|hold the (?:line|call)|en (?:espera|attente)|in (?:attesa|de wacht)|vänteläge|unterbrech)|一時停止|一時中断|ポーズ|保留|暂停|暫停/u;
 

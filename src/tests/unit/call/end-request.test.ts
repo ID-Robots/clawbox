@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { asksToEndCall, asksToPauseCall, saysOnlyGoodbye, speaksOfEndingCall, speaksOfPausingCall } from "@/lib/call/end-request";
+import { asksToEndCall, asksToPauseCall, saysOnlyGoodbye, speaksOfEndingCall, speaksOfPausingCall, withoutPauseWord } from "@/lib/call/end-request";
 
 /** "Close the call" in the owner's finished sentence: the request itself, in every language of the interface, and nothing near it. */
 
@@ -79,6 +79,28 @@ describe("speaksOfPausingCall", () => {
   it("hears a wish the voice alone answered, in a longer sentence too", () => {
     for (const line of ["Let's pause the call there, there is somebody at the door.", "Нека сложим разговора на пауза, че звънят.", "Pause, bitte. Es klingelt.", "請把通話暫停，有人來了。"]) expect(speaksOfPausingCall(line), line).toBe(true);
     for (const line of ["", "Hang on a second, that is wrong.", "Don't pause the call.", "Pause the music.", "The break is at ten."]) expect(speaksOfPausingCall(line), line).toBe(false);
+  });
+});
+
+describe("withoutPauseWord", () => {
+  it("leaves nothing of an answer that only says that the call is paused", () => {
+    for (const answer of [
+      "Paused.", "**Paused.**", "Call paused — nothing is heard in it until you press Continue on the call.", "Paused. I'll be here when you press Continue.",
+      "Done — the call is on hold. Press Continue whenever you're ready.", "Sure! Your call's on hold now. 👍", "Добре, разговорът е на пауза. Натисни „Продължи“, когато си готов.",
+      "Alles klar, das Gespräch ist pausiert. Drücke auf Weiter, wenn du bereit bist.", "La llamada está en pausa. Pulsa Continuar cuando quieras.",
+      "L’appel est en pause. Appuyez sur Continuer quand vous êtes prêt.", "La chiamata è in pausa. Premi Continua quando sei pronto.",
+      "通話を一時停止しました。準備ができたら「続ける」を押してください。", "Het gesprek staat op pauze. Druk op Doorgaan als je klaar bent.",
+      "Samtalet är pausat. Tryck på Fortsätt när du är redo.", "通话已暂停。准备好后请按继续。",
+    ]) expect(withoutPauseWord(answer), answer).toBe("");
+  });
+
+  it("keeps whatever else is in it, and what is about another pause", () => {
+    for (const [answer, kept] of [
+      ["They open at ten."], ["Yes. The call is paused.", "Yes."], ["Paused. They open at ten.", "They open at ten."], ["The call is paused and they open at ten."],
+      ["The backup is paused because the disk is full."], ["The call with John is on hold."], ["You can continue."], ["Okay."],
+      ["Разговорът е на пауза. Отварят в десет.", "Отварят в десет."], ["Архивът е на пауза."], ["Das Gespräch ist pausiert. Sie öffnen um zehn.", "Sie öffnen um zehn."],
+      ["通話を一時停止しました。十時に開きます。", "十時に開きます。"], ["バックアップは一時停止中です。"], ["会议已暂停。"],
+    ]) expect(withoutPauseWord(answer), answer).toBe(kept ?? answer);
   });
 });
 

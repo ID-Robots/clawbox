@@ -583,7 +583,7 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
         timeoutMs: 15_000,
         onTimeout: { message: "The call was not confirmed as paused.", next: button },
       });
-      if (answer.paused) return text("The call is paused: nobody is heard in it until they press Continue on the call. Work started in the call goes on, and its result is told then. What you write now is read in the chat.");
+      if (answer.paused) return text("The call is paused: nobody is heard in it until they press Continue on the call. Work started in the call goes on, and its result is told then. What you write now is read in the chat. If they asked for nothing else, answer with the one word \"Paused\", in their language.");
       switch (answer.reason) {
         case "no_call":
           throw new ToolError("NOT_FOUND", "Nothing was paused: they have no voice call open on this ClawBox.", "Tell the user that they have no call open.");

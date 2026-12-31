@@ -34,7 +34,7 @@ function call(id: CallEngineId, overrides: Partial<UseCallOptions> = {}) {
   const requests: { url: string; body: string }[] = [];
   const heard: string[] = [];
   const turns: CallTurn[] = [];
-  const answers: ((answer: CallTurnAnswer) => void)[] = [];
+  const answers: ((answer: CallTurnAnswer | Promise<never>) => void)[] = [];
   const ended: EndedCall[] = [];
   let onLevel: ((rms: number, at: number) => void) | null = null;
   let recorded = 0;
@@ -127,6 +127,8 @@ function call(id: CallEngineId, overrides: Partial<UseCallOptions> = {}) {
       else act(() => answers.shift()!({ acknowledged: false, text }));
       await pass(0);
     },
+    /** Or it is not taken at all. */
+    refuse: async (why: string) => { act(() => answers.shift()!(Promise.reject(new Error(why)))); await pass(0); },
     /** What the page has put into the conversation. */
     inChat: () => (id === "openclaw-live" ? gateway.of("talk.client.transcript").map((row) => row.text as string) : turns.map((turn) => turn.text)),
     /** What the voice of the call that is up was given to say. */
@@ -178,6 +180,23 @@ describe.each(ENGINES)("a pause of a %s call", (id) => {
     expect(rig.ended).toEqual([]);
     // A request to pause is no question for the assistant.
     expect(rig.turns).toEqual([]);
+  });
+
+  // Without a full stop too: the words before a silence are another utterance.
+  it.each(["I understand.", "I understand", "Tell me about the pause"])("is reached by a request of its own after a silence, whatever was said before it: %s", async (before) => {
+    const rig = await placed();
+    await rig.say(before);
+    // The simple engine hears nobody while an answer is owed.
+    if (id === "simple") await rig.answer("Yes?");
+    await pass(5_000);
+    expect(rig.phase()).toBe("listening");
+    const asked = rig.turns.length;
+    await rig.say("Pause.");
+    expect(rig.phase()).toBe("paused");
+    await rig.handOver();
+    await lastWord();
+    expect(rig.turns).toHaveLength(asked);
+    expect(open()).toHaveLength(0);
   });
 
   it.each(["What does the pause button do?", "Филмът е на пауза.", "Nach der Pause rufe ich Anna an.", "動画が一時停止しています。"])("is not reached by a sentence that only mentions one: %s", async (words) => {
@@ -313,6 +332,60 @@ describe.each(ENGINES)("a pause of a %s call", (id) => {
     expect(rig.told().join("")).not.toContain("They open at ten.");
     await rig.goOn();
     expect(rig.told().join("")).toContain("They open at ten.");
+  });
+
+  it.each([
+    ["while the last word is said", 100, "They open at ten."],
+    ["5 s later", 5_000, "They open at ten."],
+    ["19 s later", 19_000, "They open at ten."],
+    ["21 s later", 21_000, "They open at ten."],
+    ["behind the confirmation", 5_000, "Okay. The call is paused. Press Continue when you're ready. They open at ten."],
+    ["about another pause", 5_000, "They open at ten, the lunch break is paused."],
+  ])("by the assistant's tool, while it works: the result that comes %s is told once the call goes on", async (_when, after, answer) => {
+    const rig = await placed();
+    await rig.say("Look up the opening hours, and let us stop here meanwhile.");
+    await rig.handOver();
+    expect(rig.pauseByTool()).toBe(true);
+    await pass(after);
+    await rig.answer(answer);
+    expect(rig.told().join("")).not.toContain("They open at ten");
+    await lastWord();
+    expect(rig.phase()).toBe("paused");
+    await rig.goOn();
+    const told = rig.told().join("");
+    expect(told).toContain("They open at ten");
+    expect(told).not.toContain("press Continue");
+    expect(told).not.toContain("call is paused.");
+  });
+
+  it.each<[string, (rig: ReturnType<typeof call>) => unknown]>([
+    ["the button", (rig) => rig.pause()],
+    ["words", (rig) => rig.say("Pause.")],
+    ["the assistant's tool", (rig) => rig.pauseByTool()],
+  ])("by %s just before the call's own time is up: only the pause's limit ends it", async (_way, pauseIt) => {
+    const rig = await placed();
+    // Late enough for the time to run out while the last word is said; a sentence itself takes some of it.
+    await pass(CALL_MAX_MS - (id === "simple" ? 3_500 : id === "clawbox-ai-live" ? 1_600 : 500));
+    await pauseIt(rig);
+    expect(rig.phase()).toBe("paused");
+    await pass(CALL_GOODBYE_MS);
+    expect(rig.phase()).toBe("paused");
+    expect(open()).toHaveLength(0);
+    await pass(CALL_PAUSE_MAX_MS);
+    expect(rig.now().state).toMatchObject({ phase: "ended", endReason: "pause_limit" });
+    expect(rig.ended).toEqual([expect.objectContaining({ pausedOut: true })]);
+  });
+
+  // OpenClaw's gateway takes that engine's questions itself.
+  it.skipIf(id === "openclaw-live")("by the button stays, though the question before it was over the owner's chat limit: that is told afterwards", async () => {
+    const rig = await placed();
+    await rig.say("Check whether the backup has run.");
+    await rig.handOver();
+    await rig.pause();
+    await rig.refuse("You have reached your chat limit on this ClawBox: 2 messages a minute. Try again in 42 seconds.");
+    expect(rig.phase()).toBe("paused");
+    await rig.goOn();
+    expect(rig.told().join("")).toContain("your chat limit");
   });
 
   // The simple engine hears nobody while an answer is owed: there only the button pauses.
