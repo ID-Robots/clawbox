@@ -786,8 +786,9 @@ describe("a pause after silence (TASK-4114)", () => {
   });
 });
 
-describe("the Speaker button", () => {
-  it("starts every call switched off: each call has its own sound", async () => {
+describe("the Louder button, on the loudspeaker (TASK-4178)", () => {
+  it("is as it was left in the last call: each call has its own sound", async () => {
+    localStorage.clear();
     phone = true;
     const device = (deviceId: string, label: string) => ({ kind: "audiooutput", deviceId, label });
     Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia, enumerateDevices: async () => [device("a", "Earpiece"), device("b", "Speakerphone")] }, configurable: true });
@@ -799,10 +800,20 @@ describe("the Speaker button", () => {
       fireEvent.click(await screen.findByTestId("call-speaker"));
       await waitFor(() => expect(screen.getByTestId("call-speaker").getAttribute("aria-pressed")).toBe("true"));
       expect(setSinkId).toHaveBeenLastCalledWith("b");
-      fireEvent.click(screen.getByTestId("call-end"));
-      await waitFor(() => expect((screen.getByTestId("chat-call") as HTMLButtonElement).disabled).toBe(false), { timeout: 4_000 });
-      await chat.call();
+      const next = async () => {
+        fireEvent.click(screen.getByTestId("call-end"));
+        await waitFor(() => expect((screen.getByTestId("chat-call") as HTMLButtonElement).disabled).toBe(false), { timeout: 4_000 });
+        setSinkId.mockClear();
+        await chat.call();
+      };
+      await next();
+      expect((await screen.findByTestId("call-speaker")).getAttribute("aria-pressed")).toBe("true");
+      await waitFor(() => expect(setSinkId).toHaveBeenLastCalledWith("b"));
+      fireEvent.click(screen.getByTestId("call-speaker"));
+      await waitFor(() => expect(setSinkId).toHaveBeenLastCalledWith(""));
+      await next();
       expect((await screen.findByTestId("call-speaker")).getAttribute("aria-pressed")).toBe("false");
+      expect(setSinkId).not.toHaveBeenCalled();
     } finally { delete (HTMLMediaElement.prototype as { setSinkId?: unknown }).setSinkId; }
   });
 });

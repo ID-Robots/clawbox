@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import CrabWaitMark from "@/components/CrabWaitMark";
 import { displayCaptureSupported } from "@/components/screenshot/display-capture";
 import type { CallControls } from "@/hooks/useCall";
+import type { useLouder } from "@/hooks/useLouder";
 import { CALL_PAUSE_MAX_MS, callDurationMs, canPauseCall, formatCallTimer, isCallLive, type CallState } from "@/lib/call/call-state";
 import type { CallErrorCode } from "@/lib/call/engine";
 import { useWakePage } from "@/lib/call/wake-listen";
@@ -200,6 +201,7 @@ export function CallMotion() {
       @keyframes call-drift-b { from { transform: translate(10%, 10%) scale(1.2) } to { transform: translate(-14%, -10%) scale(1) } }
       .call-crab-breathe { animation: call-breathe 3.6s ease-in-out infinite }
       .call-crab-wait { animation: call-wait 1.6s ease-in-out infinite }
+      .call-row > * { flex: 0 0 clamp(80px, 25%, 116px) }
       .call-focus:focus-visible { outline: 2px solid #fff; outline-offset: 3px }
       @media (prefers-reduced-motion: reduce) {
         .call-crab-breathe, .call-crab-wait, .call-drift { animation: none !important }
@@ -307,7 +309,7 @@ export function CallAbout({ call, style }: { call: Pick<CallControls, "about">; 
   return call.about ? <p data-testid="call-about" style={{ margin: 0, lineHeight: 1.45, overflowWrap: "anywhere", ...style }}>{call.about}</p> : null;
 }
 
-/** One round button of a call: the red End, Mute, Speaker. */
+/** One round button of a call: the red End, Mute, Louder. */
 export function CallRoundButton({ label, size, tone, pressed, off = false, showLabel, onClick, testId, children }: {
   label: string;
   size: number;
@@ -354,7 +356,7 @@ export function CallRoundButton({ label, size, tone, pressed, off = false, showL
     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10, minWidth: 0 }}>
       {button}
       {/* One line high whatever it says: a second line stands in the room under it, and no button moves. */}
-      <span aria-hidden="true" style={{ height: 18, lineHeight: "18px", fontSize: 14, textAlign: "center", color: "#fff" }}>{label}</span>
+      <span aria-hidden="true" style={{ height: 18, lineHeight: "18px", fontSize: "min(14px, 3.9vw)", maxWidth: "100%", overflowWrap: "break-word", textAlign: "center", color: "#fff" }}>{label}</span>
     </div>
   );
 }
@@ -374,6 +376,17 @@ export function CallPauseButton({ call, size, icon, showLabel }: { call: CallCon
       testId={paused ? "call-resume" : "call-pause"}
     >
       {paused ? <ContinueIcon size={icon} /> : <PauseIcon size={icon} />}
+    </CallRoundButton>
+  );
+}
+
+/** Lit while the voice is louder than the browser plays it. Not there where the browser has no way to do that. */
+export function CallLouderButton({ louder, size, icon, showLabel }: { louder: ReturnType<typeof useLouder>; size: number; icon: number; showLabel?: boolean }) {
+  const tr = useTr();
+  if (!louder.available) return null;
+  return (
+    <CallRoundButton label={tr("call.louder", "Louder")} size={size} tone={louder.on ? "on" : "glass"} pressed={louder.on} showLabel={showLabel} onClick={louder.toggle} testId="call-speaker">
+      <SpeakerIcon size={icon} />
     </CallRoundButton>
   );
 }
