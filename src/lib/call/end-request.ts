@@ -205,8 +205,8 @@ const OPEN_NOT_RE = /(?<!\p{L})(?:don't|not|never|недей|недейте|nich
 
 /** Words that ask, however they are put, for the end of this call: not "close the window", and not "don't end the call". */
 export const speaksOfEndingCall = (words: string): boolean => speaksOf(ENDING_RE, words);
-/** The same for a pause of it: "let's pause the call there, there's someone at the door". */
-export const speaksOfPausingCall = (words: string): boolean => speaksOf(PAUSE_RE, words, (clause) => RULES.some((rule) => rule.pause.test(clause)));
+/** The same for a pause of it: "let's pause the call there, there's someone at the door". Not "he said: pause". */
+export const speaksOfPausingCall = (words: string): boolean => speaksOf(PAUSE_RE, words.replace(/[:：]/gu, " "), (clause) => RULES.some((rule) => rule.pause.test(clause)));
 
 /** Words that ask, however they are put, for the end of the sharing. Only to be asked while a screen is shared. */
 export const speaksOfStoppingShare = (words: string): boolean =>

@@ -87,7 +87,7 @@ function call(id: CallEngineId, overrides: Partial<UseCallOptions> = {}) {
     await act(async () => { for (let t = 0; t < ms; t += 20) onLevel?.(rms, clock += 20); });
     await pass(0);
   };
-  const run = (data: object, stream = "lifecycle") => act(() => socket.frame("agent", { sessionKey: KEY, runId: `talk-realtime-consult-${runs}`, stream, data }));
+  const run = (data: object, stream = "lifecycle", nr = runs) => act(() => socket.frame("agent", { sessionKey: KEY, runId: `talk-realtime-consult-${nr}`, stream, data }));
 
   return {
     host, turns, ended, gateway, peers, now,
@@ -131,9 +131,9 @@ function call(id: CallEngineId, overrides: Partial<UseCallOptions> = {}) {
     },
     /** And it says something on the way. */
     stillWorks: () => { if (id === "openclaw-live") run({ text: "Looking" }, "assistant"); },
-    /** And its answer. */
-    answer: async (text: string) => {
-      if (id === "openclaw-live") run({ phase: "end", terminalReply: { text } });
+    /** And its answer, to the last question unless it is said to which. */
+    answer: async (text: string, nr = runs) => {
+      if (id === "openclaw-live") run({ phase: "end", terminalReply: { text } }, "lifecycle", nr);
       else act(() => answers.shift()!({ acknowledged: false, text }));
       await pass(0);
     },
@@ -221,6 +221,7 @@ describe.each(ENGINES)("a pause of a %s call", (id) => {
   it.runIf(id === "clawbox-ai-live").each([
     ["The video is on", " pause.", 1_100, false], ["He said:", " pause.", 1_100, false], ["How do you spell the word", " pause?", 1_100, false],
     ["The video is on", " pause.", 1_100, true], ["Видеото е на", " пауза.", 2_000, true], ["Das Video ist auf", " Pause.", 2_900, false],
+    ["Das Video ist auf", " Pause.", 1_100, true], ["動画は", "一時停止。", 1_100, true],
   ])("is not reached by the last word of one either: %s … %s", async (begun, last, gap, handedOver) => {
     const rig = await placed();
     await rig.hesitate(begun, gap, last, handedOver);
@@ -228,6 +229,34 @@ describe.each(ENGINES)("a pause of a %s call", (id) => {
     await lastWord();
     expect(rig.phase()).not.toBe("paused");
     expect(sending()).toHaveLength(1);
+    // Nor is the assistant asked whether it was meant: one did pause then.
+    expect(rig.turns).toHaveLength(handedOver ? 1 : 0);
+  });
+
+  // Handed over is finished, though it is written down without its full stop.
+  it.runIf(id === "clawbox-ai-live").each([
+    ["Look up the opening hours", " Pause.", 1_500], ["Look up the opening hours", " Pause.", 2_000], ["Look up the opening hours", " Pause.", 2_999],
+    ["Виж работното време", " Изчакай малко.", 2_000], ["Such die Öffnungszeiten heraus", " Pause.", 2_000], ["営業時間を調べて", "一時停止して。", 2_000], ["look up the opening hours", " wait a moment", 2_000],
+  ])("is reached while the assistant works on what was handed over: %s … %s after %i ms", async (begun, last, gap) => {
+    const rig = await placed();
+    await rig.hesitate(begun, gap, last, true);
+    await pass(1_100);
+    expect(rig.phase()).toBe("paused");
+    await lastWord();
+    expect(open()).toHaveLength(0);
+    await rig.answer("They open at ten.");
+    expect(rig.turns.map((turn) => turn.text)).toEqual([begun]);
+    await rig.goOn();
+    expect(rig.told().join("")).toContain("They open at ten.");
+  });
+
+  it.runIf(id === "clawbox-ai-live")("is not the only wish heard then: the end of the call is too", async () => {
+    const rig = await placed();
+    await rig.hesitate("Look up the opening hours", 2_000, " End the call.", true);
+    await pass(1_100);
+    await lastWord();
+    expect(rig.phase()).toBe("ended");
+    expect(open()).toHaveLength(0);
   });
 
   it.runIf(id === "clawbox-ai-live")("is reached by a sentence behind one that has gone out", async () => {
@@ -406,7 +435,7 @@ describe.each(ENGINES)("a pause of a %s call", (id) => {
     if (way === "the button") rig.pause(); else rig.pauseByTool();
     await lastWord();
     rig.providerCloses();
-    await pass(1_000);
+    await pass(100);
     // About a break, and not about this call.
     await rig.answer("Die Pause ist jetzt.");
     expect(rig.told().join("")).not.toContain("Pause ist jetzt");
@@ -426,6 +455,25 @@ describe.each(ENGINES)("a pause of a %s call", (id) => {
       if (!i) rig.stillWorks();
     }
     expect(rig.told().join("").split("They open at ten.")).toHaveLength(2);
+  });
+
+  it("twice, with a question before each: two answers in the same words are both told", async () => {
+    const rig = await placed();
+    await rig.say("When does the library open?");
+    await rig.handOver();
+    rig.pause();
+    await lastWord();
+    await rig.goOn();
+    rig.stillWorks();
+    await rig.say("When does the museum open?");
+    await rig.handOver();
+    rig.pause();
+    await lastWord();
+    await rig.answer("Ten o'clock.", 1);
+    await rig.answer("Ten o'clock.");
+    await rig.goOn();
+    await pass(5_000);
+    expect(rig.told().join("").split("Ten o'clock.")).toHaveLength(3);
   });
 
   it.each<[string, (rig: ReturnType<typeof call>) => unknown]>([

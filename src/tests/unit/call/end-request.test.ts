@@ -78,7 +78,7 @@ describe("asksToPauseCall", () => {
 describe("speaksOfPausingCall", () => {
   it("hears a wish the voice alone answered, in a longer sentence too", () => {
     for (const line of ["Let's pause the call there, there is somebody at the door.", "Нека сложим разговора на пауза, че звънят.", "Pause, bitte. Es klingelt.", "請把通話暫停，有人來了。"]) expect(speaksOfPausingCall(line), line).toBe(true);
-    for (const line of ["", "Hang on a second, that is wrong.", "Don't pause the call.", "Pause the music.", "The break is at ten."]) expect(speaksOfPausingCall(line), line).toBe(false);
+    for (const line of ["", "Hang on a second, that is wrong.", "Don't pause the call.", "Pause the music.", "The break is at ten.", "He said: pause.", "Той каза: пауза.", "Er sagte: Pause.", "彼は言った：一時停止。"]) expect(speaksOfPausingCall(line), line).toBe(false);
   });
 });
 
