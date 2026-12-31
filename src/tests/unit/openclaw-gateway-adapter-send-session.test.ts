@@ -56,6 +56,7 @@ describe("OpenClawGatewayAdapter.sendTurn session", () => {
     expect(typed).not.toHaveProperty("workContext");
     expect(said.message).toBe("you may disconnect us");
     expect(said.workContext!.detail.ending).toContain("call_end");
+    expect(said.workContext!.detail.ending).toContain("call_pause");
     expect(said.workContext!.detail.youRangTheOwnerAbout).toMatch(/^"é{100}/);
     // OpenClaw 2026.12.6 refuses the whole turn past these, and cuts what is longer once quoted.
     expect(said.workContext!.page.length).toBeLessThanOrEqual(64);
