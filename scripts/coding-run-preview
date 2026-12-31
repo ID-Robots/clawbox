@@ -575,9 +575,6 @@ def todo_rows(todos, width):
     return out
 
 
-TASK_TOOLS = ("TaskCreate", "TaskUpdate", "TaskList", "TaskGet")
-
-
 class View:
     def __init__(self):
         self.blocks = collections.deque(maxlen=KEEP)
@@ -585,10 +582,8 @@ class View:
         self.task = None        # the first prompt, for a view that opens after it scrolled off
         self.fresh = []         # blocks not on screen yet
         self.pending = {}       # calls with no result yet, by id, in order
-        self.quiet = {}         # the same, of the tools that only keep the to-do list
         self.seen = set()       # what was read already: an entry can stand in the file twice
         self.todos = []         # (status, words, words while it is worked on)
-        self.tasks = {}         # the same, of the Task tools, by task id
         self.last_call = None   # without a terminal: the call the output ends with
         self.region = 0         # rows under the steps, redrawn in place
         self.drawn = None
@@ -672,23 +667,12 @@ class View:
             todos = i.get("todos") if isinstance(i.get("todos"), list) else []
             self.plan([(x.get("status"), str(x.get("content") or ""), str(x.get("activeForm") or "")) for x in todos if isinstance(x, dict)])
             return
-        if call["name"] == "TaskUpdate" and str(i.get("taskId")) in self.tasks:
-            status, words, active = self.tasks[str(i["taskId"])]
-            self.tasks[str(i["taskId"])] = (i.get("status") or status, str(i.get("subject") or words), str(i.get("activeForm") or active))
-            self.plan([t for t in self.tasks.values() if t[0] != "deleted"])
-        waiting = self.quiet if call["name"] in TASK_TOOLS else self.pending
-        waiting[b.get("id") or object()] = call
+        self.pending[b.get("id") or object()] = call
 
     def settle(self, key, content, extra, error):
-        call = self.pending.pop(key, None) or self.quiet.pop(key, None)
+        call = self.pending.pop(key, None)
         if call is None:
             return  # a to-do list's, or of a call this file does not hold
-        if call["name"] in TASK_TOOLS and not error:
-            made = re.search(r"#(\d+)", text_of(content)) if call["name"] == "TaskCreate" else None
-            if made:
-                self.tasks[made.group(1)] = ("pending", str(call["input"].get("subject") or ""), str(call["input"].get("activeForm") or ""))
-                self.plan([t for t in self.tasks.values() if t[0] != "deleted"])
-            return
         shown = call.pop("shown", False)
         last = self.last_call is call
         call.update(result=content, extra=extra, error=error)
