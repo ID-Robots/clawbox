@@ -522,7 +522,7 @@ describe("the stored list", () => {
 
     it("keeps a stored rule that does nothing on this box, and still does not list it", async () => {
       const lib = await import("@/lib/coding-agent");
-      const elsewhere = "Read(//home/another-box/.claude/projects/app/**)";
+      const elsewhere = "Read(//opt/another-box/.claude/projects/app/**)";
       stored = [elsewhere, ordinary, claude];
       expect(await lib.removeAllowRule(ordinary)).toEqual([claude]);
       expect(stored).toEqual([elsewhere, claude]);
@@ -541,7 +541,7 @@ describe("the stored list", () => {
       const lib = await import("@/lib/coding-agent");
       const forged = `Read(/${pathMod.join(home, ".ssh")}/**)`;
       const args = lib.buildRunArgs({ allowRules: [ordinary, claude, claudeDs] });
-      stored = [forged, ordinary, claude, "Read(//home/another-box/.claude/projects/app/**)", claudeDs];
+      stored = [forged, ordinary, claude, "Read(//opt/another-box/.claude/projects/app/**)", claudeDs];
       const allowRules = await lib.getAllowRules(lib.allowRuleContext());
       expect(allowRules).toEqual([ordinary, claude, claudeDs]);
       expect(lib.buildRunArgs({ allowRules })).toEqual(args);
