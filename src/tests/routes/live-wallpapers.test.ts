@@ -203,6 +203,17 @@ describe("keeping one", () => {
     expect(files()).toHaveLength(2);
   });
 
+  it("a deleted one is no longer the box's choice, whichever page deleted it; another choice stays", async () => {
+    const { get, set } = await import("@/lib/config-store");
+    const id = await kept();
+    await set("pref:wp_live", "live:aurora");
+    await send("DELETE", { id: "another" });
+    expect(await get("pref:wp_live")).toBe("live:aurora");
+    await set("pref:wp_live", `own:${id}`);
+    expect((await send("DELETE", { id })).status).toBe(200);
+    expect(await get("pref:wp_live")).toBe("");
+  });
+
   it("refuses the thirteenth instead of deleting one, before anything is spent", async () => {
     const ids: string[] = [];
     for (let i = 0; i < 11; i++) ids.push(await kept(`number ${i}`));

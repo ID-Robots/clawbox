@@ -1,7 +1,7 @@
 import { randomBytes, randomInt } from "crypto";
 import fsp from "fs/promises";
 import path from "@/lib/runtime-path";
-import { DATA_DIR } from "@/lib/config-store";
+import { DATA_DIR, get, set } from "@/lib/config-store";
 import { resolveFeatureEngine } from "@/lib/feature-engine";
 import { MAX_OWN_LIVE_WALLPAPERS, type OwnLiveWallpaper } from "@/lib/live-wallpapers";
 import { createClawboxAiFlashClient, createLocalFlashClient, FlashCallError } from "@/lib/prime-radiant/flash-client";
@@ -175,5 +175,7 @@ export function keepOwnLiveWallpaper(id: string, picture: unknown): Promise<void
 
 export async function removeOwnLiveWallpaper(id: string): Promise<void> {
   store.drafts.delete(id);
+  // The page that asks may not know it is the one chosen (picked on another device).
+  if ((await get("pref:wp_live")) === `own:${id}`) await set("pref:wp_live", "");
   for (const file of [fileOf(id, "json"), fileOf(id, "webp")]) if (file) await fsp.rm(file, { force: true });
 }
