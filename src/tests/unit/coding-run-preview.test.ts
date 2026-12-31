@@ -603,7 +603,19 @@ describe("coding-run-preview, in Claude Code's form", () => {
       vi.stubEnv("CLAWBOX_ROOT", own);
       vi.resetModules();
       store = await import("@/lib/project-secrets");
-      at = session("replaced", [["Bash", { command: "./deploy" }, `it says ${OLD} here`]]);
+      // Everywhere a run can write it: words, thought, command, to-do list, results, a call still running, a prompt.
+      at = session("replaced", [
+        ["Bash", { command: `./deploy ${OLD}` }, `it says ${OLD} here`],
+        ["Bash", { command: "false" }, `no ${OLD}`, true],
+        ["Agent", { subagent_type: OLD, description: OLD }, OLD],
+        ["Edit", { file_path: `/${OLD}`, old_string: "a", new_string: OLD }, "ok"],
+        ["TodoWrite", { todos: [{ content: OLD, activeForm: OLD, status: "in_progress" }] }, "ok"],
+        ["Grep", { pattern: OLD }],
+      ]);
+      fs.appendFileSync(at, [
+        { type: "user", message: { content: `use ${OLD}` } },
+        { type: "assistant", message: { id: "m5", content: [{ type: "thinking", thinking: `hm ${OLD}` }, { type: "text", text: `I ran it with ${OLD}` }] } },
+      ].map((l) => JSON.stringify(l) + "\n").join(""));
     });
     afterEach(() => vi.unstubAllEnvs());
 
@@ -620,6 +632,17 @@ describe("coding-run-preview, in Claude Code's form", () => {
       await new Promise((r) => setTimeout(r, 5)); // what the store does next is later than this
     }
     const pipe = async () => (await watch([at, "run-k3x9q2ab"], { CLAWBOX_ROOT: own }, CEILING_MS, { until: (o) => beat(o) || o.includes("Run completed") })).out;
+    /** What it draws in a pipe and in both widths of terminal: the tools and how much was said, and no word of it. */
+    async function expectHeld(): Promise<void> {
+      const screens = [await pipe()];
+      for (const cols of [40, 120]) screens.push((await inTerminal(at, own, cols, { until: (o) => /Still working|Run completed/.test(o) })).bytes);
+      for (const text of screens) {
+        expect(text).toContain("not shown");
+        expect(text).toContain("Grep");
+        for (const part of ["deploy words", "I ran it", "it says"]) expect(text).not.toContain(part);
+      }
+      expect(screens[0]).toContain(HELD);
+    }
 
     it.each(["replaced", "removed"])("masks the old value when it was %s while the run works", async (how) => {
       await store.setSecret({ name: "CHECK_DEPLOY", value: OLD, inject: true });
@@ -627,47 +650,45 @@ describe("coding-run-preview, in Claude Code's form", () => {
       if (how === "replaced") await store.setSecret({ name: "CHECK_DEPLOY", value: NEW });
       else await store.deleteSecret({ name: "CHECK_DEPLOY" });
       const shown = [await pipe()];
-      for (const cols of [40, 120]) shown.push((await inTerminal(at, own, cols, { until: (o) => o.includes("here") })).bytes);
+      for (const cols of [40, 120]) shown.push((await inTerminal(at, own, cols, { until: (o) => o.includes("I ran it with") })).bytes);
       for (const text of shown) {
-        expect(text).toContain("it says <secret:CHECK_DEPLOY>");
+        // Commands, results and the run's words stay readable.
+        for (const part of ["(./deploy <secret:CHECK_DEPLOY>)", "it says <secret:CHECK_DEPLOY>", "I ran it with"]) expect(text).toContain(part);
         expect(text).not.toContain("deploy words");
+        expect(text).not.toContain("not shown");
       }
     });
 
-    it("holds results back when the sealed copy is not the one the record names", async () => {
+    it("holds all text back when the sealed copy is not the one the record names", async () => {
       await store.setSecret({ name: "CHECK_DEPLOY", value: NEW, inject: true });
       await began({ value: NEW, own: "stored" }, { credentialsCopy: "c2" });
-      const out = await pipe();
-      expect(out).toContain(HELD);
-      expect(out).not.toContain(OLD);
+      await expectHeld();
     });
 
-    it("holds results back once a one-run value is not in the store any more, or is another", async () => {
+    it("holds all text back once a one-run value is not in the store any more, or is another", async () => {
       await store.setInjectSecrets(true);
-      await store.importSecret({ name: "CHECK_DEPLOY", value: OLD, expiresAt: "run", source: "paste" });
+      await store.importSecret({ name: "CHECK_DEPLOY", value: OLD, expiresAt: "run", source: "hermes" });
       await store.setSecretInject({ name: "CHECK_DEPLOY", inject: true });
       expect((await store.resolveSecretsForRun({ project: null, runId: "run-k3x9q2ab" })).names).toEqual(["CHECK_DEPLOY"]);
       await began({ value: "", own: "run" }); // it is in the copy by name only
       expect(await pipe()).toContain("it says <secret:CHECK_DEPLOY> here");
       await store.setSecret({ name: "CHECK_DEPLOY", value: NEW });
-      expect(await pipe()).toContain(HELD);
+      await expectHeld();
       await store.freeRunSecrets("run-k3x9q2ab");
-      const out = await pipe();
-      expect(out).toContain(HELD);
-      expect(out).not.toContain(OLD);
+      await expectHeld();
     });
 
-    it("holds a finished run's results back when a secret was replaced: its copy went with its end", async () => {
+    it("holds a finished run's text back when a secret was replaced: its copy went with its end", async () => {
       await store.setSecret({ name: "CHECK_DEPLOY", value: OLD, inject: true });
       await began({ value: OLD, own: "stored" }, { status: "completed" });
       fs.rmSync(path.join(own, "data", "coding-agent-streams", "run-k3x9q2ab.credentials"));
       expect(await pipe()).toContain("it says <secret:CHECK_DEPLOY> here");
       await store.setSecret({ name: "CHECK_DEPLOY", value: NEW });
-      expect(await pipe()).toContain(HELD);
+      await expectHeld();
       // Nor when a resume without it took its name off the record: its feed still has it.
       await began({ value: OLD, own: "stored" }, { status: "completed", secretNames: [], secretScopes: {}, progress: [RUNNER_STEP.secretsInjected(["CHECK_DEPLOY"])] });
       fs.rmSync(path.join(own, "data", "coding-agent-streams", "run-k3x9q2ab.credentials"));
-      expect(await pipe()).toContain(HELD);
+      await expectHeld();
     });
   });
 

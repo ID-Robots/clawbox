@@ -26,8 +26,8 @@
 # WHAT IT NEVER SHOWS. Text from the transcript is not trusted: escape codes
 # and control characters are taken out before it is drawn, and secrets are
 # masked — the values this box holds for the run, and anything shaped like a
-# credential. A run whose own secrets cannot be read here shows how long a
-# result was, not its text.
+# credential. A run whose own secrets cannot be read here shows which tools it
+# called and how long each text was, and none of the text.
 #
 # One python process does all of it; no tail, no spawn per beat (node is asked
 # once for the secrets, python has no AES). Ctrl-C ends it.
@@ -458,6 +458,8 @@ def call_title(call):
     name, i, cwd = call["name"], call["input"], call["cwd"]
     if name == "TodoWrite":
         return "Update Todos", ""
+    if SECRETS.missing:
+        return name, "not shown"
     path = i.get("file_path") or i.get("notebook_path")
     if name == "Bash":
         return "Bash", i.get("command") or ""
@@ -616,6 +618,8 @@ def result_rows(call, width):
 
 
 def draw(kind, data, width):
+    if SECRETS.missing and isinstance(data, str):  # a prompt, or the run's own words
+        return hang(("dim", "❯ " if kind == "prompt" else "● "), ("", "  "), rows_of([("dim", f"{many(len(data.strip().splitlines()), 'line')}, not shown")], width - 2))
     if kind == "prompt":
         rows, cut = clip(clean(data).strip(), width - 2, PROMPT_ROWS, "prompt")
         if cut:
@@ -648,9 +652,10 @@ def todo_rows(todos, width, short=False):
     out = []
     for status, words, _ in todos:
         mark, style = {"completed": ("✔ ", "done"), "in_progress": ("◼ ", "bold")}.get(status, ("◻ ", ""))
-        rows = rows_of([(style, squash(words, EXCERPT))], width - 2)
+        words = "not shown" if SECRETS.missing else squash(words, EXCERPT)
+        rows = rows_of([(style, words)], width - 2)
         if short and len(rows) > 1:
-            rows = [rows_of([(style, squash(words, EXCERPT))], width - 3)[0] + [(style, "…")]]
+            rows = [rows_of([(style, words)], width - 3)[0] + [(style, "…")]]
         out += hang(("ok" if status == "completed" else "claude" if status == "in_progress" else "dim", mark), ("", "  "), rows)
     return out
 
@@ -950,7 +955,7 @@ class Status:
             parts.append(f"last activity {span(now - last / 1000)} ago")
         elif not self.record:
             parts.append(f"{span(now - self.last_line)} without output")
-        doing = next((active or words for status, words, active in view.todos if status == "in_progress"), "") if TTY else ""
+        doing = next((active or words for status, words, active in view.todos if status == "in_progress"), "") if TTY and not SECRETS.missing else ""
         mark = "·✢✶✻✽✻✶✢"[int(now) % 8] if TTY else "✻"
         verb = squash(doing, min(60, width)).rstrip("…") if doing else "Still working"
         return hang(("claude", mark + " "), ("", "  "), rows_of([("claude", verb + "… "), ("dim", f"({' · '.join(parts)})")], width - 2))
