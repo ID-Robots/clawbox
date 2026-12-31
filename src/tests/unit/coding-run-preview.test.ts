@@ -1530,6 +1530,27 @@ describe("coding-run-preview, an OpenAI run in Codex's form", () => {
     expect(out).not.toMatch(/step [01]/);
   });
 
+  it("keeps the diffs of the later changes of a file when an earlier one never came", async () => {
+    const box = workdir();
+    const js = "/work/timer/a.js";
+    const at = codexBox(box, [changed(1, js)]);
+    const [thread] = fs.readdirSync(path.join(box, "data"), { recursive: true, encoding: "utf8" }).filter((f) => f.includes("rollout-"));
+    let n = 1;
+    const { out } = await watch([at], { CLAWBOX_ROOT: box }, CEILING_MS, {
+      heartbeatS: 1,
+      onOutput: (o) => {
+        if (n > 2 || times(o, "• Edited a.js") < n) return;
+        n += 1; // Codex says of each change when it was made
+        const change = { [js]: { type: "update", unified_diff: `@@ -1 +1 @@\n-step ${n - 1}\n+step ${n}\n` } };
+        fs.appendFileSync(path.join(box, "data", thread), jsonl([{ type: "event_msg", payload: { type: "item_completed", item: { type: "FileChange", status: "completed", changes: change }, completed_at_ms: Date.now() } }]));
+        fs.appendFileSync(at, jsonl([changed(n, js), ...(n > 2 ? [said(4, LAST)] : [])]));
+      },
+      until: (o) => o.includes(LAST) && working(o),
+    });
+    const drawn = (step: number) => `• Edited a.js (+1 -1)\n    1 -step ${step - 1}\n    1 +step ${step}\n`;
+    expect(out).toContain(`• Edited a.js\n\n${drawn(2)}\n${drawn(3)}`);
+  });
+
   it.each([
     ["in a new file", []],
     ["over the old one, already past its length", ran(1, "true", "x".repeat(2000))],

@@ -1272,8 +1272,8 @@ class Patches:
         self.thread = thread if re.fullmatch(r"[0-9a-fA-F-]{36}", str(thread), re.A) else None
         self.path = None
         self.at = 0
-        self.kept = []  # (whether it was applied, {path: change}) not asked for yet
-        self.owed = []  # (applied, paths) of those drawn without their diff: theirs is still to come, and is no later change's
+        self.kept = []  # (whether it was applied, {path: change}, when it was made) not asked for yet
+        self.owed = []  # what `pick` was asked for in vain: that diff can still come, and is no later change's
         self.waits = 5  # a change is written in the same moment as its event: how often one is waited for in vain
 
     def look(self):
@@ -1297,28 +1297,32 @@ class Patches:
                     self.kept = []  # those before are of an earlier run of the thread
                 item = said.get("item") if said.get("type") == "item_completed" else said
                 if isinstance(item, dict) and item.get("type") in ("patch_apply_end", "FileChange") and isinstance(item.get("changes"), dict):
-                    self.kept.append((item.get("status", "completed") == "completed", item["changes"]))
+                    self.kept.append((item.get("status", "completed") == "completed", item["changes"], (number(said.get("completed_at_ms")) or 0) / 1000))
         self.owed = [due for due in self.owed if self.pick(*due) is None]
 
-    def pick(self, applied, paths):
-        for n, (done, changes) in enumerate(self.kept):
-            if done == applied and set(changes) == paths:
+    def pick(self, applied, paths, read):
+        """The next change of these files, unless it was made after `read`, when
+        the event was read: then it is a later one's. An older thread does not say
+        when; there one that never came costs the later ones of its files theirs."""
+        for n, (done, changes, made) in enumerate(self.kept):
+            if done == applied and set(changes) == paths and made <= read:
                 self.waits = 5
                 return self.kept.pop(n)[1]
 
     def take(self, paths, applied):
         """The change of these files, or {} when its diff cannot be had."""
+        due = applied, paths, time.time()
         while True:
             try:
                 self.look()
                 late = self.path and time.time() - os.stat(self.path).st_mtime < 5
             except OSError:
                 late = False
-            change = self.pick(applied, paths)
+            change = self.pick(*due)
             if change is not None:
                 return change
             if not late or not self.waits:
-                self.owed.append((applied, paths))
+                self.owed.append(due)
                 return {}
             self.waits -= 1
             time.sleep(0.1)
