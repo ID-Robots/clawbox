@@ -81,8 +81,8 @@ export function prWord(t: Translate, run: Pick<Run, "pr" | "review">): { says: s
   return { says: t("codingAgent.prOpening") };
 }
 
-/** Finished, and its work is not in the project: on a pull request or a branch nobody merged, as far as the box knows. */
-const runUnmerged = (run: Run) => run.pr?.phase !== "merged" && ((run.pr?.number && run.pr.phase !== "failed") || (run.status === "completed" && run.worktree?.result?.kind === "unmerged"));
+/** Finished, and its work is not in the project: on a pull request or a branch nobody merged, as far as the box knows. No result on record says the same as on the run's page: not in it. */
+const runUnmerged = (run: Run) => run.pr?.phase !== "merged" && ((run.pr?.number && run.pr.phase !== "failed") || (run.status === "completed" && run.worktree && !run.worktree.branchRemoved && run.worktree.result?.kind !== "merged"));
 /** The same of a team: with no pull request, its finished work is on the team's own branch, where it has one. */
 const teamUnmerged = (team: TeamView) => (team.pr ? team.pr.phase !== "merged" : team.status === "done" && Boolean(team.branch));
 
