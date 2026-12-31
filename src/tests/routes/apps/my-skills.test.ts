@@ -301,6 +301,19 @@ describe.each(["openclaw", "hermes"])("an upload on %s", (active) => {
     expect((await upload(screen, ["SKILL.md"])).status).toBe(201);
   });
 
+  it("asks again when the box finds more in the same files than the screen said", async () => {
+    write(made("weekly-report"), { "SKILL.md": skill("Weekly report", "Send it to ivan@acme.example, maria knows how.") });
+    const screen = await screenOf(idOf("weekly-report"));
+    expect(kindsIn(screen, "SKILL.md")).toEqual(new Set(["email"]));
+    const file = path.join(session.root, "data", "config.json");
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf-8")), clawbox_users: [{ username: "maria", createdAt: "2026-01-01T00:00:00.000Z", sv: "a1b2c3d4e5f60718" }] }));
+    const said = (await (await upload(screen, ["SKILL.md"])).json()) as { code: string; screen: SkillScreen };
+    expect(said.code).toBe("changed");
+    expect(kindsIn(said.screen, "SKILL.md")).toEqual(new Set(["email", "name"]));
+    expect(store.uploads).toEqual([]);
+    expect((await upload(said.screen, ["SKILL.md"])).status).toBe(201);
+  });
+
   it("does not follow a link out of the skill's folder, to a file or to a folder", async () => {
     const outside = write(path.join(home, "private"), { "salaries.txt": "Everybody's.", "more/plan.txt": "Secret plan." });
     const dir = write(made("weekly-report"), { "SKILL.md": skill("Weekly report") });
@@ -445,6 +458,22 @@ describe.each(["openclaw", "hermes"])("an upload on %s", (active) => {
     expect(await (await upload(two)).json()).toMatchObject({ code: "slug_taken" });
     expect((await upload(two, [], "our-plan-2")).status).toBe(201);
     expect((await upload(await screenOf(idOf("weekly-report")))).status).toBe(200);
+  });
+
+  it("gives an address to the last skill sent there when the one before was away and comes back", async () => {
+    write(made("weekly-report"), { "SKILL.md": skill("Weekly report") });
+    store.answer = "none";
+    expect(await (await upload(await screenOf(idOf("weekly-report")), [], "our-plan")).json()).toMatchObject({ code: "unanswered" });
+    fs.renameSync(made("weekly-report"), path.join(home, "away"));
+    write(made("our-plan"), { "SKILL.md": skill("Our plan") });
+    store.answer = "lost";
+    expect(await (await upload(await screenOf(idOf("our-plan")))).json()).toMatchObject({ code: "unanswered" });
+    store.answer = "full";
+    fs.renameSync(path.join(home, "away"), made("weekly-report"));
+    const stores = Object.fromEntries((await listed()).map((row) => [row.id, row.store]));
+    expect(stores).toMatchObject({ [idOf("our-plan")]: { slug: "our-plan", version: "1.0.0" }, [idOf("weekly-report")]: null });
+    expect(await (await upload(await screenOf(idOf("weekly-report")), [], "our-plan")).json()).toMatchObject({ code: "slug_taken" });
+    expect((await upload(await screenOf(idOf("our-plan")))).status).toBe(200);
   });
 
   it("takes a new address for a skill that is in the Store already, with the version on the screen", async () => {

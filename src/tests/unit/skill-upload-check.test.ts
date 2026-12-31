@@ -168,6 +168,7 @@ it.each<[string, SkillFindingKind, string]>([
   ["Попитай Мария Петрова за това.", "name", "Мария Петрова"],
   ["Call +359 88 123 4567.", "phone", "+359 88 123 4567"],
   ["The printer is at 192.0.2.7.", "address", "192.0.2.7"],
+  ["The server is at 2a01:4f8:c17:1234::5.", "address", "2a01:4f8:c17:1234::5"],
   ["Open <http://intranet> first.", "address", "http://intranet"],
   ["Ask ivan@acme.example or see <http://intranet>.", "address", "http://intranet"],
   ["The start page is http://intranet.", "address", "http://intranet"],
@@ -178,7 +179,7 @@ it.each<[string, SkillFindingKind, string]>([
   expect(found.some((one) => one.kind === "secret")).toBe(false);
 });
 
-it.each(['password = os.environ["DB_PASSWORD"]', "api_key: <your key>", "password: ${DB_PASSWORD}", "The password is stored in the vault.", "max_tokens: 4096", "Set `API_KEY` in the settings.", "Clone git@github.com:acme/orders.git and open logo@2x.png."])("leaves %j alone", (text) => {
+it.each(['password = os.environ["DB_PASSWORD"]', "api_key: <your key>", "password: ${DB_PASSWORD}", "The password is stored in the vault.", "max_tokens: 4096", "Set `API_KEY` in the settings.", "Write 2001:db8::1, at 10:30:45, in std::vector.", "Clone git@github.com:acme/orders.git and open logo@2x.png."])("leaves %j alone", (text) => {
   expect(kinds(text)).toEqual(new Set());
 });
 

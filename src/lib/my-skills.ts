@@ -102,6 +102,7 @@ export interface SkillScreen {
   version: string;
   /** True for the first upload of it. */
   isNew: boolean;
+  /** Of what goes public and of what was found in it: a yes is for both. */
   digest: string;
   files: SkillFile[];
   /** What is in the folder and is not sent. */
@@ -376,7 +377,7 @@ function inStore(skill: { id: string; name: string }, all: readonly { id: string
   const own = kept[skill.id]?.slug ?? slugFromName(skill.name) ?? slugFromName(skill.id.split("/").pop() ?? "");
   const slug = asked ?? own;
   if (!slug) return { slug: null, app: null, taken: false };
-  const others = all.some((other) => other.id !== skill.id && (kept[other.id]?.slug === slug || kept[other.id]?.unanswered?.slug === slug));
+  const others = all.some(({ id }) => id !== skill.id && (kept[id]?.slug === slug || (kept[id]?.unanswered?.slug === slug && kept[skill.id]?.slug !== slug)));
   const app = status.apps.find((one) => one.slug === slug) ?? null;
   return others || (app && (app.kind !== "skill" || slug !== own)) ? { slug, app: null, taken: true } : { slug, app, taken: false };
 }
@@ -412,10 +413,19 @@ async function isNewer(at: Pick<Found, "dir" | "root">, app: Record<string, unkn
 
 const stopsUpload = (one: SkillFinding) => one.kind === "secret";
 
-/** One at a time: of two uploads that end together, each would write the other's receipt away. */
+/**
+ * One at a time: of two uploads that end together, each would write the
+ * other's receipt away. An address goes with the last skill sent there: another
+ * that still claims it is not on the box now (see {@link inStore}), and may come back.
+ */
 let remembering: Promise<unknown> = Promise.resolve();
 function remember(id: string, receipt: Kept): Promise<unknown> {
-  remembering = remembering.then(async () => set(RECEIPTS_KEY, { ...(await receipts()), [id]: receipt }))
+  remembering = remembering.then(async () => {
+    const others = Object.entries(await receipts()).map(([other, { unanswered, ...one }]): [string, Kept] => [other, {
+      ...(one.slug === receipt.slug ? {} : one), ...(unanswered && unanswered.slug !== (receipt.unanswered ?? receipt).slug ? { unanswered } : {}),
+    }]);
+    await set(RECEIPTS_KEY, { ...Object.fromEntries(others), [id]: receipt });
+  })
     .catch((err) => console.warn("[my-skills] uploaded, but not remembered:", err instanceof Error ? err.message : err));
   return remembering;
 }
@@ -449,7 +459,7 @@ async function screenOf(id: string, found: readonly Found[], asked?: string): Pr
     skill, at, status, receipt: kept[id],
     screen: {
       id, name: skill.name, description: skill.description, slug: at.slug, version: last ? bumpVersion(last) : "1.0.0", isNew: version === null,
-      digest: skill.digest, files, left: skill.left, off: offBecause(status),
+      digest: crypto.createHash("sha256").update(JSON.stringify([skill.digest, files.map((file) => file.findings)])).digest("hex"), files, left: skill.left, off: offBecause(status),
     },
   };
 }
@@ -479,7 +489,7 @@ async function sendSkill(asked: SkillUpload): Promise<{ created: boolean; versio
   if (screen.files.some((file) => file.findings.some(stopsUpload))) throw new SkillError({ code: "secret", screen });
   if (screen.digest !== asked.digest) throw new SkillError({ code: "changed", screen });
   // This very upload is in the Store: its answer was lost, or the button was pressed twice.
-  if (last?.digest === asked.digest && last.slug === at.slug && last.version === asked.version && versionOf(at.app) === asked.version) {
+  if (last?.digest === skill.digest && last.slug === at.slug && last.version === asked.version && versionOf(at.app) === asked.version) {
     const there = mapPublishResponse(200, { app: at.app });
     await remember(asked.id, { slug: last.slug, version: last.version, digest: last.digest });
     if (there.ok) return { created: false, version: asked.version, storeUrl: there.storeUrl };

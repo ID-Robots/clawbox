@@ -205,7 +205,7 @@ export function isPrivateIpv4(address: string): boolean {
  * with at most seven groups around it. `10:30:45` has three groups and no `::`,
  * so a clock survives; `aa:bb:cc:dd:ee:ff` likewise stays a MAC.
  */
-function isIpv6(value: string): boolean {
+export function isIpv6(value: string): boolean {
   if (!/^[0-9A-Fa-f:]+$/.test(value)) return false;
   const group = /^[0-9A-Fa-f]{1,4}$/;
   const halves = value.split("::");

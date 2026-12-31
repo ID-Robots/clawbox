@@ -23,7 +23,7 @@
  * own secrets) comes from the caller.
  */
 import { API_KEY_RE, EMAIL_RE, PHONE_RES, PRIVATE_KEY_RE, looksLikeGeneratedSecret, redactText } from "./prime-radiant/redact";
-import { HOME_PATH_RE, IPV4_RE, IPV6_CANDIDATE_RE, LAN_NAME_RE, isPrivateIpv6 } from "./publish-redaction";
+import { HOME_PATH_RE, IPV4_RE, IPV6_CANDIDATE_RE, LAN_NAME_RE, isIpv6, isPrivateIpv6 } from "./publish-redaction";
 
 export const SKILL_FINDING_KINDS = ["secret", "maybe", "name", "email", "phone", "address", "path", "account", "unreadable"] as const;
 export type SkillFindingKind = (typeof SKILL_FINDING_KINDS)[number];
@@ -505,7 +505,11 @@ export function checkSkillText(text: string, here: KnownHere): SkillFinding[] {
       for (const re of PATH_RES) for (const m of piece.matchAll(re)) add("path", line, m[0]);
       for (const re of ADDRESS_RES) for (const m of piece.matchAll(re)) add("address", line, m[0]);
       for (const m of piece.matchAll(IPV4_RE)) if (tellsAnAddress(m[0])) add("address", line, m[0]);
-      for (const m of piece.matchAll(IPV6_CANDIDATE_RE)) if (isPrivateIpv6(m[0].replace(/(?<!:):$/, ""))) add("address", line, m[0]);
+      for (const m of piece.matchAll(IPV6_CANDIDATE_RE)) {
+        const ip = m[0].replace(/(?<!:):$/, "");
+        // Private, or one machine on the internet (2000::/3); 2001:db8:: is for examples.
+        if (isPrivateIpv6(ip) || (isIpv6(ip) && /^(?!2001:0?db8:)[23][\da-f]{3}:/i.test(ip))) add("address", line, ip);
+      }
       if (hosts) for (const m of piece.matchAll(hosts)) add("address", line, m[0]);
       if (people) for (const m of piece.matchAll(people)) add("name", line, m[0]);
       for (const name of namesIn(piece)) add("name", line, name);
