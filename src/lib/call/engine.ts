@@ -145,11 +145,11 @@ export interface CallTurn {
  * each, never shown in the chat); Hermes has one prompt and gets them ahead of it.
  */
 export const SPOKEN_TURN_FACTS = {
-  spoken: "The user said this aloud in a voice call that is open now. The answer is read out to them.",
+  spoken: "The user said this aloud in a voice call that is open now and not paused. The answer is read out to them.",
   ending: "Only if asked to end or pause the call or wait a moment: use call_end or call_pause first (tool_search), words do not do it.",
   goodbye: "A bye is not such a request, it may be meant for somebody in the room: the call stays open. If unsure, ask the user.",
 } as const;
-export const SPOKEN_TURN_NOTE = "[Said aloud by the user in a voice call that is open now; the answer is read out. Only if the user asks you to end the call: use the call_end tool first, words do not close it; to pause it, or to wait a moment: call_pause first, saying that you wait does not pause it. A bye is not such a request, it may be meant for somebody in the room: the call stays open. If unsure, ask the user.]";
+export const SPOKEN_TURN_NOTE = "[Said aloud by the user in a voice call that is open now and not paused; the answer is read out. Only if the user asks you to end the call: use the call_end tool first, words do not close it; to pause it, or to wait a moment: call_pause first, saying that you wait does not pause it. A bye is not such a request, it may be meant for somebody in the room: the call stays open. If unsure, ask the user.]";
 /**
  * Beside the first turn of a call the assistant rang for: it may have rung from
  * another conversation, and this one has to know what the owner is answering.
