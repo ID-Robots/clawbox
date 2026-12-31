@@ -991,6 +991,8 @@ export default function UpdateWhatsNewShowcase({
   const touchedAt = useRef(Number.NEGATIVE_INFINITY);
   const current = Math.max(0, Math.min(index, count - 1));
   const sound = useClipSound(current, waits);
+  // Less motion asked for meanwhile: a paused clip gives way to its still, it is not played on.
+  if (clipPaused && waits) { setClipPaused(false); sound.set(false); }
   const paused = held || focused || (hovered && !sound.sound);
   const item = items[current] as ShowcaseItem | undefined;
   const feature = featureOf(item?.key ?? "");

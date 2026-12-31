@@ -71,6 +71,18 @@ function reduceMotion() {
   })) as unknown as typeof window.matchMedia;
 }
 
+/** The preference turned on while the page is open: call what it returns. */
+function motionPreference() {
+  let matches = false;
+  const listeners = new Set<() => void>();
+  window.matchMedia = ((query: string) => ({
+    get matches() { return matches && query === "(prefers-reduced-motion: reduce)"; }, media: query,
+    addEventListener: (_: string, listener: () => void) => { listeners.add(listener); },
+    removeEventListener: (_: string, listener: () => void) => { listeners.delete(listener); },
+  })) as unknown as typeof window.matchMedia;
+  return () => act(() => { matches = true; for (const listener of [...listeners]) listener(); });
+}
+
 const realMatchMedia = window.matchMedia;
 let play: ReturnType<typeof vi.spyOn>;
 let pause: ReturnType<typeof vi.spyOn>;
@@ -409,6 +421,22 @@ describe("the pause button on the What's new card", () => {
     noPauseButton();
     fireEvent.click(speaker());
     expect(slideVideo()).toBeNull();
+  });
+});
+
+describe("a paused clip when reduced motion is turned on", () => {
+  it.each([["the card", mountCard, slideVideo], ["the update screen", mountShow, stageVideo]])("gives way to its still on %s, and one press plays it with its voice", (_, mount, video) => {
+    const reduce = motionPreference();
+    mount();
+    fireEvent.click(speaker());
+    fireEvent.click(pauseButton());
+    play.mockClear();
+    reduce();
+    expect(play).not.toHaveBeenCalled();
+    expect(video()).toBeNull();
+    fireEvent.click(speaker());
+    expect(play.mock.contexts).toEqual([video()]);
+    expect(video()!.muted).toBe(false);
   });
 });
 

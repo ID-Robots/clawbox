@@ -78,6 +78,8 @@ export default function WhatsNewCard({ state, onDismiss, onEngage }: WhatsNewCar
   const speaking = sound.sound && said !== index;
   /** The owner paused the clips: this one stays where it is and the next ones wait too, until they press play. */
   const [paused, setPaused] = useState(false);
+  // Less motion asked for meanwhile: a paused clip gives way to its still, it is not played on.
+  if (paused && reduced) { setPaused(false); sound.set(false); }
   /** Clips that could not be played: their slides are their screenshots. */
   const [failed, setFailed] = useState<readonly string[]>([]);
   const clip = item.video && !failed.includes(item.video) ? item.video : null;
