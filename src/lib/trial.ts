@@ -59,6 +59,8 @@ export const TRIAL_DESKTOP_EVENT_KEY = "trial_desktop_event_at";
 export const TRIAL_TUNNEL_RESTART_PENDING_KEY = "trial_tunnel_restart_pending";
 /** The claim whose ClawBox AI sign-in has yet to run to a good end (the apply route, which bounds its retries). */
 export const TRIAL_CLAWAI_PENDING_KEY = "trial_clawai_pending";
+/** How long after its claim that sign-in can still end: the pool agent's `clawaiReplayMs`, past which the claim file is gone. */
+const TRIAL_CLAWAI_PENDING_MAX_MS = 40 * 60 * 1000;
 
 /** A login link the portal set to live longer is cut to this. */
 export const TRIAL_LOGIN_MAX_LIFETIME_MS = 24 * 60 * 60 * 1000;
@@ -300,14 +302,16 @@ export async function isUnclaimedTrialBox(): Promise<boolean> {
 /**
  * Is a claim's own ClawBox AI sign-in POSITIVELY still to come? The claim
  * stores the mark with its record and it goes once the token is saved
- * (trial/apply), so in between the box has an owner but no account yet.
+ * (trial/apply), so in between the box has an owner but no account yet. A mark
+ * left behind (the web server down past the last retry) ends with that time.
  * Anything that cannot be read, a malformed claim record included, answers false.
  */
 export async function isTrialClaimAwaitingAccount(): Promise<boolean> {
   if (!(await isTrialBox())) return false;
   const pending = await getKnown(TRIAL_CLAWAI_PENDING_KEY);
   if (!pending.known || typeof pending.value !== "string") return false;
-  return (await readTrialRecordKnown()).record?.claimId === pending.value;
+  const { record } = await readTrialRecordKnown();
+  return record?.claimId === pending.value && Date.now() - Date.parse(record.claimedAt) < TRIAL_CLAWAI_PENDING_MAX_MS;
 }
 
 /**
