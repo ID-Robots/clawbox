@@ -47,7 +47,7 @@ if [ ! -f "$FILE" ]; then
   exit 1
 fi
 SCRIPT=$(cat <<'PY'
-import collections, datetime, difflib, itertools, json, os, re, signal, subprocess, sys, time, unicodedata
+import collections, datetime, difflib, itertools, json, os, re, signal, subprocess, sys, termios, time, unicodedata
 
 FILE = sys.argv[1]
 RUN_ID = sys.argv[2] if len(sys.argv) > 2 else ""
@@ -101,13 +101,13 @@ STYLE = {
 
 # Whole escape sequences first (CSI, then OSC and the other strings up to their
 # terminator, then the short ones), so no "[31m" is left behind; whatever is
-# still a control character goes after that, and so do the marks that reorder text.
+# still a control character goes after that, and so do the marks that reorder text and those with no width, which could split a secret.
 ESCAPES = re.compile(
     r"(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]"
     r"|(?:\x1b[\]PX^_]|[\x9d\x90\x98\x9e\x9f])[^\x07\x1b\x9c\n]*(?:\x07|\x1b\\|\x9c)"
     r"|\x1b[ -/]*[0-Z\\^-~]"
 )
-CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]")
+CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]")
 
 # The rules of mcp/lib/redact-credentials.ts, read for a view of code: an
 # unquoted value counts when it has a digit in it or stands in KEY=value. The
@@ -156,7 +156,7 @@ for (const e of read("secrets.json") || []) held.push({ name: e.name, value: ope
 const sealed = /^run-[\w-]+$/.test(run) && read("coding-agent-streams/" + run + ".credentials");
 const own = sealed && open(sealed, run, "@sealed-text");
 if (own) held.push(...(JSON.parse(own).values || []));
-process.stdout.write(JSON.stringify(held.filter((s) => s && s.value)));
+process.stdout.write(JSON.stringify({ held: held.filter((s) => s && s.value), own: Boolean(own) }));
 """
 
 
@@ -171,23 +171,27 @@ class Secrets:
         self.seen = None
 
     def update(self, record):
-        """Read them again when the record says the run was handed others."""
+        """Read them again when the record says the run was handed others. With
+        no record they are the store's, which is all this box can say of it."""
         names = [n for n in record.get("secretNames") or [] if isinstance(n, str)]
         stamp = (names, record.get("credentialsCopy"), record.get("secretsResolvedAt"))
-        if stamp == self.seen or not (names or stamp[1]):
+        if stamp == self.seen:
             return
-        self.seen = stamp
+        self.seen, own = stamp, False
         try:
             done = subprocess.run(
                 ["node", "-e", OPEN_SECRETS, DATA, str(record.get("id"))],
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20,
             )
-            for s in json.loads(done.stdout):
+            got = json.loads(done.stdout)
+            own = got["own"]
+            for s in got["held"]:
                 self.values[s["value"]] = s["name"]
                 self.names.add(s["name"])
         except Exception:
             pass
-        self.missing = not self.names.issuperset(names)
+        # credentialsCopy null: they could not be sealed. No such field: an older run.
+        self.missing = not self.names.issuperset(names) or ("credentialsCopy" in record and not own)
         pairs = dict(self.values)
         for value, name in self.values.items():
             for line in value.splitlines():  # a key file shown line by line, as in a diff
@@ -547,7 +551,7 @@ def draw(kind, data, width):
     if kind == "note":
         return hang(("dim", "● "), ("", "  "), rows_of([("dim", squash(data, EXCERPT))], width - 2))
     if kind == "todos":
-        return [[("ok", "● "), ("bold", "Update Todos")]] + under(todo_rows(data, width - 5))
+        return hang(("ok", "● "), ("", "  "), rows_of([("bold", "Update Todos")], width - 2)) + under(todo_rows(data, width - 5))
     if kind == "result":  # of a call already on screen
         call, tag = data
         name = squash(call_title(call)[0], 30)
@@ -620,8 +624,6 @@ class View:
         """One transcript entry. Only the conversation is drawn: Claude Code
         also files copies of its requests, which hold the same calls again."""
         kind = d.get("type")
-        if d.get("uuid") and not self.once("entry", d["uuid"]):
-            return
         if kind == "system" and d.get("subtype") == "compact_boundary":
             self.add("note", "Conversation compacted")
         msg = d.get("message")
@@ -757,7 +759,7 @@ class View:
         calls = list(self.pending.values())
         room = max(1, height // 8)
         for call in calls[:room]:
-            rows += [[]] + call_head(call, width, "dim", 2) + under([[("dim", f"Running… {span(now - call['since'])}")]])
+            rows += [[]] + call_head(call, width, "dim", 2) + under(rows_of([("dim", f"Running… {span(now - call['since'])}")], width - 5))
         if len(calls) > room:
             rows += [[]] + rows_of([("dim", f"… +{len(calls) - room} more running")], width)
         rows += [[]] + status(self, width)
@@ -861,8 +863,7 @@ class Status:
             self.read_at = time.monotonic()
             # A record that cannot be read this once is not a run that is gone.
             self.record = find_run() or self.record
-            if self.record:
-                SECRETS.update(self.record)
+            SECRETS.update(self.record or {})
 
     def over(self):
         status = (self.record or {}).get("status")
@@ -913,6 +914,8 @@ def follow(view, status):
                     if d is None:
                         continue
                     status.last_line, said = time.time(), None
+                    if d.get("uuid") and not view.once("entry", d["uuid"]):
+                        continue  # a resumed session can hold its past twice
                     status.turns.add(d)
                     try:
                         view.read(d)
@@ -947,17 +950,16 @@ def main():
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGHUP, stop)
     keys = None
-    if TTY:
-        try:
-            import termios
-            keys = termios.tcgetattr(0)
-            quiet = termios.tcgetattr(0)
-            quiet[3] &= ~termios.ECHO  # what is typed here would land between the rows
-            termios.tcsetattr(0, termios.TCSANOW, quiet)
-        except Exception:
-            keys = None
-        sys.stdout.write("\x1b[?25l")
     try:
+        if TTY:
+            try:
+                keys = termios.tcgetattr(0)
+                quiet = termios.tcgetattr(0)
+                quiet[3] &= ~termios.ECHO  # what is typed here would land between the rows
+                termios.tcsetattr(0, termios.TCSANOW, quiet)
+            except termios.error:
+                keys = None  # drawn on a terminal, but not read from one
+            sys.stdout.write("\x1b[?25l")
         follow(View(), Status())
     except KeyboardInterrupt:
         pass

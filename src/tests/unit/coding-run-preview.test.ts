@@ -400,7 +400,7 @@ function madeUpRun(dir: string): string {
     call("t5", "Bash", { command: `echo START ${"many words ".repeat(300)} FINISH` }),
     result("t5", Array.from({ length: 90 }, (_, i) => `row ${i}`).join("\n")),
     call("t6", "Bash", { command: `curl -H 'X-Key: ${TOKEN}' x.test \u001b]0;owned\u0007\u001b[2J` }),
-    result("t6", `\u001b[31mred\u001b[0m\u009b5m ${TOKEN.slice(0, 9)}\u001b[1m${TOKEN.slice(9)} \u202ekey=${STORED} ${SEALED} 日本語の行`),
+    result("t6", `\u001b[31mred\u001b[0m\u009b5m ${TOKEN.slice(0, 9)}\u001b[1m${TOKEN.slice(9)} \u202ekey=${STORED.replace("monkey", "mon\u200bkey")} ${SEALED} 日本語の行`),
     entry("assistant", { id: "msg_end", role: "assistant", content: [{ type: "text", text: "That is the last word." }] }),
   ];
   fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
@@ -479,6 +479,18 @@ describe("coding-run-preview, in Claude Code's form", () => {
     const { out } = await plain({ CLAWBOX_ROOT: elsewhere });
     expect(out).not.toContain(STORED);
     expect(out).toContain("1 line, not shown: this run's secrets could not be read here");
+    // Nor when what is missing is the sealed copy its record names.
+    runsFile(elsewhere, { id: "run-k3x9q2ab", sessionId: SESSION, status: "running", credentialsCopy: "c1" });
+    expect((await plain({ CLAWBOX_ROOT: elsewhere })).out).not.toContain(SEALED);
+  });
+
+  it("masks what the box has stored for a transcript no record names, and counts a repeated entry once", async () => {
+    const copy = path.join(root, "projects", "another-session.jsonl");
+    fs.copyFileSync(file, copy);
+    const { out } = await watch([copy], { CLAWBOX_ROOT: root }, CEILING_MS, { until: beat });
+    expect(out).toContain("key=<secret:DEPLOY_WORDS>");
+    expect(out).not.toContain(STORED);
+    expect(out).toContain("(turn 8 ·"); // seven turns are over, one of them filed twice
   });
 
   it("fits a phone's 40 columns and a desktop's 120, and has no colour codes without a terminal", async () => {
@@ -504,6 +516,17 @@ describe("coding-run-preview, in Claude Code's form", () => {
     expect(ranOver, rows.join("\n")).toBe(0);
     expect(times(rows.join("\n"), LAST)).toBe(1);
     expect(times(rows.join("\n"), "● Bash(sudo reboot)")).toBe(1);
+  });
+
+  it("wraps the row of a call still running on a very narrow screen", async () => {
+    const waiting = path.join(root, "projects", "waiting.jsonl");
+    fs.writeFileSync(waiting, JSON.stringify({
+      type: "assistant", timestamp: new Date(Date.now() - 75_000).toISOString(),
+      message: { id: "m1", content: [{ type: "tool_use", id: "w1", name: "Bash", input: { command: "make" } }] },
+    }) + "\n");
+    const { rows, ranOver } = await inTerminal(waiting, root, 20, { until: (o) => times(o, "Running…") >= 3 });
+    expect(ranOver, rows.join("\n")).toBe(0);
+    expect(times(rows.join("\n"), "Running…")).toBe(1);
   });
 
   it("keeps one live status line, and closing the window leaves the run's files alone", async () => {
