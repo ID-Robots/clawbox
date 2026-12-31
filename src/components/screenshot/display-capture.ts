@@ -153,8 +153,8 @@ export async function captureDisplay(): Promise<DisplayCaptureResult> {
   }
 }
 
-/** The longest side of a picture of a shared screen: small print stays readable, and it goes up a slow line in a moment. */
-const PICTURE_SIDE = 1920;
+/** The longest side of a picture of a shared screen and its JPEG quality: small print stays readable. The next is for one over `PICTURE_MAX`. */
+const PICTURE_SIZES = [[1920, 0.85], [1920, 0.6], [1920, 0.35], [1280, 0.35]] as const;
 /** In base64: goes up a line of 1 Mbit/s within the 5 s that `holdCallLine` gives it. */
 const PICTURE_MAX = 600_000;
 
@@ -200,19 +200,18 @@ export async function shareDisplay(onStopped: () => void): Promise<DisplayShare>
       const { videoWidth, videoHeight } = video;
       // Muted: the browser gets no picture of it now, and the last one is old. The size is known before the first frame, which would be drawn as nothing.
       if (over || !track || track.muted || !videoWidth || !videoHeight || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return null;
-      const scale = Math.min(1, PICTURE_SIDE / Math.max(videoWidth, videoHeight));
       const canvas = document.createElement("canvas");
-      canvas.width = Math.round(videoWidth * scale);
-      canvas.height = Math.round(videoHeight * scale);
       const context = canvas.getContext("2d");
       if (!context) return null;
-      context.drawImage(video, 0, 0, canvas.width, canvas.height);
-      let picture = "";
-      for (const quality of [0.85, 0.6, 0.35]) {
-        picture = canvas.toDataURL("image/jpeg", quality).split(",")[1] ?? "";
-        if (picture.length <= PICTURE_MAX) break;
+      for (const [side, quality] of PICTURE_SIZES) {
+        const scale = Math.min(1, side / Math.max(videoWidth, videoHeight));
+        canvas.width = Math.round(videoWidth * scale);
+        canvas.height = Math.round(videoHeight * scale);
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const picture = canvas.toDataURL("image/jpeg", quality).split(",")[1];
+        if (picture && picture.length <= PICTURE_MAX) return picture;
       }
-      return picture || null;
+      return null;
     },
     stop,
   };
