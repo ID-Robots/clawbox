@@ -42,7 +42,7 @@ const NOT_REQUESTS = [
 
 /** The same of a pause (TASK-4112): of this call, or with nothing named. */
 const PAUSES: Record<string, string[]> = {
-  en: ["Pause.", "Pause please", "Can you put the conversation on pause?", "Put the call on hold, please.", "Please pause the call.", "Hold on.", "Hold on a second.", "Wait a minute, please.", "One moment, please.", "Okay, let's take a short break.", "ClawBox, pause.", "Could you pause for a minute?", "Give me a minute.", "Can we pause the conversation for a moment?", "Hang on a sec", "Just a moment"],
+  en: ["Pause.", "Pause please", "Can you put the conversation on pause?", "Put the call on hold, please.", "Please pause the call.", "Hold on.", "Hold on a second.", "Wait a minute, please.", "One moment, please.", "Okay, let's take a short break.", "ClawBox, pause.", "Could you pause for a minute?", "Give me a minute.", "Can we pause the conversation for a moment?", "Hang on a sec", "Just a moment", "Just a minute.", "One second."],
   bg: ["Пауза.", "Може ли да сложиш разговора на пауза?", "Можеш ли да паузираш разговора?", "Изчакай малко.", "Изчакай ме малко, моля.", "Почакай една минута.", "Чакай малко", "Добре, направи пауза.", "Един момент, моля.", "Да направим една пауза.", "Сложи разговора на пауза, моля те.", "Паузирай разговора за малко", "Искам да направим кратка пауза", "Може ли пауза?", "Само секундичка", "Остави ме на изчакване"],
   de: ["Pause bitte.", "Mach mal Pause.", "Kannst du bitte kurz Pause machen?", "Kannst du das Gespräch pausieren?", "Warte kurz.", "Warte bitte einen Moment.", "Einen Moment bitte.", "Moment, bitte", "Pausiere den Anruf.", "Setz das Gespräch bitte auf Pause.", "Lass uns eine kurze Pause machen.", "Können wir das Gespräch kurz unterbrechen?", "Eine Sekunde"],
   es: ["Pausa.", "Haz una pausa, por favor.", "¿Puedes poner la conversación en pausa?", "Pon la llamada en pausa.", "Pausa la llamada.", "Espera un momento.", "Un momento, por favor.", "Dame un minuto", "Espera un poco"],
@@ -57,6 +57,8 @@ const PAUSES: Record<string, string[]> = {
 /** Only mentioned, refused, somebody else's, of something else, or more than the request. */
 const NOT_PAUSES = [
   "Don't pause.", "Pause the music.", "What does pause mean?", "There was a long pause after the question.", "\"Pause\"", "He said: pause.", "The video is on pause.", "Wait.", "Stop.", "Wait a minute, that's not right.", "Tell me about the pause button.", "Take a break from the news and tell me the weather.", "When is the coffee break?", "Hold on to that thought.", "Put the washing machine on pause.", "After the pause, call John.", "Wait for the email from Ivan.",
+  // How long something is to take.
+  "One minute.", "A minute.", "A second.", "Една минута.", "Eine Minute.", "Un minuto.", "Une minute, s'il te plaît.", "Een minuutje.", "En stund.", "En minut.", "1分。", "一分钟。",
   "Не прави пауза.", "Паузата в срещата е в десет часа.", "Пусни музиката след паузата.", "Сложи музиката на пауза.", "Той каза пауза.", "Кога е обедната пауза?", "Колко е дълга паузата?", "Чакай.", "Изчакай имейла от Иван.", "Не слагай разговора на пауза.", "Искам да знам какво е пауза.",
   "Die Pause ist um zehn Uhr.", "Mach keine Pause.", "Wann ist die Mittagspause?", "Mach die Musik auf Pause.", "Pausiere die Musik.", "Moment mal.", "Er hat Pause gesagt.", "Warte auf die E-Mail.", "In der Pause habe ich Kaffee getrunken.",
   "音楽を一時停止して。", "会議の休憩は何時ですか？", "一時停止しないで。", "一時停止ボタンはどこですか？", "彼は待ってと言った。", "動画を一時停止してください。", "待って。",
