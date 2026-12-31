@@ -114,6 +114,7 @@ beforeEach(() => {
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   vi.spyOn(HTMLVideoElement.prototype, "videoWidth", "get").mockReturnValue(3840);
   vi.spyOn(HTMLVideoElement.prototype, "videoHeight", "get").mockReturnValue(2160);
+  vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(HTMLMediaElement.HAVE_ENOUGH_DATA);
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage: drawn } as never);
   vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue(`data:image/jpeg;base64,${PICTURE}`);
 });
@@ -285,6 +286,17 @@ describe("a picture of it", () => {
     displays[0].tracks[0].muted = true;
     expect(rig.look()).toBe("no_picture");
     expect(drawn).not.toHaveBeenCalled();
+  });
+
+  it("is none before the first frame, though its size is known (TASK-4113)", async () => {
+    const rig = call();
+    await rig.place();
+    await rig.share();
+    const ready = vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(HTMLMediaElement.HAVE_METADATA);
+    expect(rig.look()).toBe("no_picture");
+    expect(drawn).not.toHaveBeenCalled();
+    ready.mockReturnValue(HTMLMediaElement.HAVE_CURRENT_DATA);
+    expect(rig.look()).toEqual({ picture: PICTURE });
   });
 });
 

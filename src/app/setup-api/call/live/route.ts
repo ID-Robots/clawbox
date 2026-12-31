@@ -69,7 +69,10 @@ export async function POST(request: Request) {
   if ([body.stays, body.paused].some((word) => word !== undefined && word !== true)) return badRequest();
   const screen = body.screen === undefined ? undefined : screenWord(body.screen);
   if (screen === null) return badRequest();
-  if (screen !== undefined) callScreen(body.callId, userOf(principal), screen);
+  if (screen !== undefined) {
+    // Given up by its page, which may have been asked for a newer picture since: this one is no answer to that.
+    if (!request.signal.aborted) callScreen(body.callId, userOf(principal), screen);
+  }
   else if (body.paused === true) callPaused(body.callId, userOf(principal));
   else if (body.stays === true) callStays(body.callId, userOf(principal));
   else callOver(body.callId, userOf(principal));

@@ -211,6 +211,26 @@ describe("a look at the shared screen", () => {
   });
 });
 
+describe("a picture its page has given up", () => {
+  it("is no answer to a later look (TASK-4113)", async () => {
+    const hold = async () => (await GET(new Request(`https://box.example/setup-api/call/live?callId=${CALL}&sessionKey=${MAIN}`, { headers: SITE }))).json();
+    const held = hold();
+    await pass();
+    const asked = await look();
+    expect(await held).toMatchObject({ screen: "look" });
+    const sending = new AbortController();
+    sending.abort();
+    await WORD(new Request("https://box.example/setup-api/call/live", { method: "POST", headers: SITE, body: JSON.stringify({ callId: CALL, screen: { picture: PICTURE } }), signal: sending.signal }));
+    await pass();
+    expect(asked.answer).toBeUndefined();
+    expect(vision).not.toHaveBeenCalled();
+    expect(await hold(), "the page is asked anew").toMatchObject({ screen: "look" });
+    await word({ screen: { picture: PICTURE } });
+    await pass();
+    expect(asked.answer).toEqual({ seen: expect.any(String) });
+  });
+});
+
 describe("a look belongs to the call it was asked in", () => {
   /** Per kind of call: the assistant is about to look, in a turn of this call. Returns what the tool's request then says. */
   const kinds: [name: string, runtime: "openclaw" | "hermes", ask: () => (callId: string) => Promise<string>][] = [

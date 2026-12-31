@@ -164,7 +164,7 @@ describe("call_screen (TASK-4113)", () => {
     expect(apiPost).toHaveBeenLastCalledWith("/setup-api/call/screen", { action: "stop" }, expect.objectContaining({ timeoutMs: 15_000 }));
     apiPost.mockResolvedValue({ refused: "not_sharing" });
     expect(await harness().call("call_screen", { action: "stop" })).toMatchObject({ isError: false, text: expect.stringMatching(/No screen is shared now/) });
-    for (const refused of ["no_answer", "asker_unknown"]) {
+    for (const refused of ["no_answer", "asker_unknown", "no_call"]) {
       apiPost.mockResolvedValue({ refused });
       expect(await harness().call("call_screen", { action: "stop" })).toMatchObject({ isError: true, error: { message: expect.stringMatching(/NOT confirmed/), next: expect.stringMatching(/Stop button/) } });
     }

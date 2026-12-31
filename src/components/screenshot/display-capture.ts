@@ -196,8 +196,8 @@ export async function shareDisplay(onStopped: () => void): Promise<DisplayShare>
   return {
     picture() {
       const { videoWidth, videoHeight } = video;
-      // Muted: the browser gets no picture of it now, and the last one is old.
-      if (over || !track || track.muted || !videoWidth || !videoHeight) return null;
+      // Muted: the browser gets no picture of it now, and the last one is old. The size is known before the first frame, which would be drawn as nothing.
+      if (over || !track || track.muted || !videoWidth || !videoHeight || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return null;
       const scale = Math.min(1, PICTURE_SIDE / Math.max(videoWidth, videoHeight));
       const canvas = document.createElement("canvas");
       canvas.width = Math.round(videoWidth * scale);
