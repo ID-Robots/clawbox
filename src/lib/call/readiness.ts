@@ -231,6 +231,7 @@ export async function readCallReadiness(
     pending: pick.engine === null && pick.reason === null,
     preference: settings.preference,
     voice: settings.voice,
+    silenceMinutes: settings.silenceMinutes,
     available: { "openclaw-live": live === "ready", simple: canTranscribe && speaks },
     liveSupported,
     ...(locked ? { locked } : {}),

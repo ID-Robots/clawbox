@@ -16,6 +16,7 @@ import { useTr } from "@/lib/i18n-floor";
 import { useMobileBack, usePhoneLayout } from "@/lib/mobile-back";
 import { isOrgMember, ORG_USER_SETTINGS_SECTIONS } from "@/lib/org-mode";
 import { useLinkedBoxesFlag } from "@/lib/use-box-switcher";
+import { useGoogleConnectShown } from "@/lib/use-google-connect-shown";
 import { useSettledSessionUser } from "@/lib/use-session-user";
 
 /* ── What the desktop hands over ── */
@@ -35,13 +36,12 @@ export interface UISettings {
   onWpOpacityChange: (opacity: number) => void;
   onMascotToggle: (hidden: boolean) => void;
   /**
-   * The live wallpaper (src/components/LiveWallpaper.tsx): the chosen app's id
-   * ("" is off) and the installed webapps it can be. Only the desktop draws
-   * one, so only the desktop passes these; without them there is no control.
+   * The live wallpaper (src/lib/live-wallpapers.ts): the chosen one, "" for
+   * off. Only the desktop draws one, so only the desktop passes these; without
+   * them there is no control.
    */
   liveWallpaperId?: string;
-  liveWallpaperApps?: readonly { id: string; name: string }[];
-  onLiveWallpaperChange?: (appId: string) => void;
+  onLiveWallpaperChange?: (choice: string) => void;
   onWallpaperUpload: () => void;
   onCustomWallpaperDelete: (idx: number) => void;
 }
@@ -186,9 +186,10 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   useMobileBack(usePhoneLayout() && narrow && !atList, () => setAtList(true));
 
   // ── The search ──
+  const googleShown = useGoogleConnectShown(query.trim() !== "" && shown("connections"));
   const entries = useMemo(() => FINDINGS
-    .filter((one) => shown(one.page) && (!one.owner || !nonOwner) && !(one.notOn && one.notOn === links.edition))
-    .map((finding) => ({ finding, label: t(finding.label), text: `${t(finding.find)} ${t(PAGE_NAME[finding.page])}` })), [t, shown, nonOwner, links.edition]);
+    .filter((one) => shown(one.page) && (one.id !== "google" || googleShown) && (!one.owner || !nonOwner) && !(one.notOn && one.notOn === links.edition))
+    .map((finding) => ({ finding, label: t(finding.label), text: `${t(finding.find)} ${t(PAGE_NAME[finding.page])}` })), [t, shown, googleShown, nonOwner, links.edition]);
   const found = query.trim() ? search(query, entries) : null;
   const open = (one: Finding) => go(one.page, one.at);
   // What was looked for is brought into view and shines once.

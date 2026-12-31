@@ -38,6 +38,9 @@ import { POST as presentPOST } from "@/app/setup-api/clawdle/[id]/present/route"
 import { ClawaiImageError } from "@/lib/harness/clawai-images";
 import { MAX_ASSET_BYTES, MAX_CANVASES, createCanvas, currentCanvasId } from "@/lib/clawdle/store";
 import { MAX_OBJECTS, MAX_OPS_PER_CALL } from "@/lib/clawdle/model";
+import { z } from "zod";
+import { registerClawdleTools } from "../../../mcp/tools/clawdle";
+import { captureRegistrar } from "../helpers/mcp-registrar";
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -94,6 +97,56 @@ afterAll(() => {
   fs.rmSync(base, { recursive: true, force: true });
 });
 
+/** The assistant's tool over these routes; the desktop answers that it did what was asked. */
+const desktopAsked: Record<string, unknown>[] = [];
+vi.mock("../../../mcp/lib/api", () => {
+  const api = async (url: string, opts: { method?: string; body?: unknown } = {}) => {
+    if (url === "/setup-api/desktop/act") {
+      desktopAsked.push(opts.body as Record<string, unknown>);
+      return { ok: true, did: "Clawdle is open and in front.", desktop: "Chrome", others: [] };
+    }
+    const [, id, sub] = url.slice("/setup-api".length).split("/").filter(Boolean);
+    const answer = await (!id ? listGET(req(API, "GET", null, AGENT))
+      : !sub ? canvasGET(req(`${API}/${id}`, "GET", null, AGENT), params(id))
+        : present(id, opts.body, AGENT));
+    if (!answer.ok) throw new Error(`${answer.status} for ${url}`);
+    return answer.json();
+  };
+  return { api, apiPost: (url: string, body: unknown) => api(url, { method: "POST", body }), apiBytes: vi.fn(), apiUpload: vi.fn() };
+});
+
+describe("the assistant's present mode", () => {
+  it("goes in, points at three parts and leaves, and the saved canvas and its undo history are as they were", async () => {
+    const id = (await create({ title: "Plan" })).doc.id;
+    await ops(id, { ops: [rect("a")] });
+    await ops(id, { ops: [rect("b", { rect: { x: 600, y: 400, width: 200, height: 100 } })] });
+    await ops(id, { ops: [{ op: "undo" }] });
+    const before = await getDoc(id);
+    expect(before).toMatchObject({ canUndo: true, canRedo: true });
+    const file = path.join(root, "data", "clawdle", id, "canvas.json");
+    const saved = fs.readFileSync(file, "utf8");
+
+    const h = captureRegistrar("hermes");
+    registerClawdleTools(h.reg);
+    const open = async (args: Record<string, unknown>) => {
+      const outcome = await h.call("clawdle_open", z.object(h.get("clawdle_open").shape).parse(args));
+      if (outcome.isError) throw new Error(JSON.stringify(outcome.error));
+    };
+    await open({ mode: "present" });
+    await open({ mode: "present", point: ["a"] });
+    await open({ mode: "present", point: ["600 400 200 100"], point_style: "frame" });
+    await open({ mode: "present", canvas: id, point: ["a", "0 0 50 50"] });
+    await open({ mode: "window" });
+    expect(desktopAsked).toHaveLength(5);
+
+    // Not a byte of the canvas's file, on the way in, there, or on the way out.
+    expect(fs.readFileSync(file, "utf8")).toBe(saved);
+    expect(await getDoc(id)).toEqual(before);
+    expect((await (await ops(id, { ops: [{ op: "redo" }] })).json()).applied[0]).toMatchObject({ op: "redo" });
+    expect((await getDoc(id)).doc.objects.map((o: { id: string }) => o.id)).toEqual(["a", "b"]);
+  });
+});
+
 describe("auth", () => {
   it("answers whatever requireSession answers, on every route, before touching anything", async () => {
     auth.requireSession.mockResolvedValue(NextResponse.json({ error: "Authentication required" }, { status: 401 }));
@@ -148,7 +201,7 @@ describe("auth", () => {
 describe("the canvases", () => {
   it("gives a fresh box one blank white canvas on its first read, which `current` names", async () => {
     const first = await list();
-    expect(first.canvases).toEqual([{ id: first.current, title: "Untitled", rev: 0, updatedAt: expect.any(Number), presented: null }]);
+    expect(first.canvases).toEqual([{ id: first.current, title: "Untitled", rev: 0, createdAt: expect.any(Number), updatedAt: expect.any(Number), presented: null }]);
     expect((await list()).current).toBe(first.current);
     const res = await canvasGET(req(`${API}/current`), params("current"));
     expect(res.headers.get("cache-control")).toBe("no-store");
@@ -505,6 +558,37 @@ describe("POST present", () => {
     expect(ring.pushPendingAction).not.toHaveBeenCalled();
     await present(current, { surface: "window" }, AGENT);
     expect(ring.pushPendingAction).toHaveBeenCalledTimes(1);
+  });
+
+  it("makes a canvas current for present mode and leaves its record alone, on the way out too, and only then", async () => {
+    const first = (await create({ title: "First" })).doc.id;
+    await present(first, { surface: "chat" });
+    const { presented } = await getDoc(first);
+    await create({ title: "Second" });
+    for (const surface of ["present", "window"]) {
+      expect(await (await present(first, { surface, ask: false }, AGENT)).json()).toEqual({ ok: true, id: first, presented });
+      expect((await list()).current).toBe(first);
+      expect((await getDoc(first)).presented).toEqual(presented);
+    }
+    // Out of it: a window is a window again.
+    await present(first, { surface: "window", ask: false }, AGENT);
+    expect((await getDoc(first)).presented).toMatchObject({ surface: "window" });
+  });
+
+  it("records a window opened on another canvas after present mode was left by hand", async () => {
+    const { current: first } = await list();
+    const second = (await create({ title: "Two" })).doc.id;
+    await present(second, { surface: "chat" });
+    await present(first, { surface: "present", ask: false }, AGENT);
+    await present(second, { surface: "window", ask: false }, AGENT);
+    expect((await getDoc(second)).presented).toMatchObject({ surface: "window" });
+  });
+
+  it("leaves both records alone when two desktops present two canvases at once", async () => {
+    const { current: first } = await list();
+    const second = (await create({ title: "Two" })).doc.id;
+    for (const surface of ["present", "window"]) for (const id of [first, second]) await present(id, { surface, ask: false }, AGENT);
+    for (const id of [first, second]) expect((await getDoc(id)).presented).toBeNull();
   });
 
   it("refuses a surface it does not know", async () => {

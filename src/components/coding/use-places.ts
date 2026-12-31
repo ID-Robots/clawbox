@@ -7,15 +7,15 @@ import type { Coding } from "./use-coding";
 
 /** `solved`: what the assistant helped with and what needs the owner, over all projects. */
 export type PageId = "projects" | "solved" | "settings";
-/** The first page's two tabs: what goes on in all projects, and the projects. */
-export type FirstTab = "now" | "projects";
+/** The first page's tabs: what goes on in all projects, the projects, and their pull requests on GitHub. */
+export type FirstTab = "now" | "projects" | "prs";
 /** The pane beside the conversation, when no job is open in it. */
 export type PaneTab = "overview" | "context";
 /** A project's files and what changed in them: a page of its Context. `back`: the run whose diff it was opened for, and what that run stood over. */
 export interface FilesAt { tab: WorkspaceTab; ref?: string; back?: { run: string; team: string | null; tab: PaneTab; beside: boolean } }
 
 /**
- * Where the window is: the first page (`projects`, on one of its two tabs), what the assistant solved or the settings, the one project open over
+ * Where the window is: the first page (`projects`, on one of its tabs), what the assistant solved or the settings, the one project open over
  * them, and the one run or team open in it. A project is a conversation with a
  * pane beside it; a run and a team open in that pane, and Back leads to where
  * they were opened from. Narrow, there is room for one of the two: `beside`

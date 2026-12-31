@@ -160,6 +160,12 @@ describe("access log — path sanitising", () => {
     expect(sanitizePath("/x?%74oken=secretvalue")).toBe("/x?%74oken=REDACTED");
   });
 
+  it("redacts what a service wrote about a refused sign-in, which can name the account", () => {
+    expect(sanitizePath("/setup-api/microsoft/connect/callback?error=access_denied&error_description=AADSTS53003%3a+owner%40example.com")).toBe(
+      "/setup-api/microsoft/connect/callback?error=access_denied&error_description=REDACTED",
+    );
+  });
+
   it("leaves non-sensitive query parameters readable", () => {
     expect(sanitizePath("/setup-api/webapps?app=notes")).toBe("/setup-api/webapps?app=notes");
   });

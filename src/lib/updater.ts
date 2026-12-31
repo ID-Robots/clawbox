@@ -570,7 +570,7 @@ function refusalReason(err: unknown, text: string): string {
   }
   if (isMissingRef(text)) {
     return "The update branch this ClawBox is pinned to no longer exists on GitHub. "
-      + "Choose a different branch in System Update → Advanced options.";
+      + "Choose a different branch in Settings → Updates → Advanced options.";
   }
   const e = err as { killed?: boolean; signal?: string } | undefined;
   if (e?.killed || e?.signal) {
@@ -683,7 +683,7 @@ function noUpdateBranchReason(): RemoteReachability {
     reachable: false,
     cause: "device",
     reason: "This ClawBox records no update branch it can use to compare itself against, so it cannot say "
-      + "whether an update is waiting. Set the update branch in System Update → Advanced options.",
+      + "whether an update is waiting. Set the update branch in Settings → Updates → Advanced options.",
   };
 }
 
@@ -1603,7 +1603,7 @@ export async function resolveUpdateBranch(projectDir: string = PROJECT_DIR): Pro
     "This device is not on a branch (detached HEAD), carries no update pin, and nothing on it "
     + "records which branch it was built from. Refusing to update, because the only remaining "
     + "answer is \"main\" — the fleet release channel — and moving this device there would be a "
-    + "channel change, not an update. Set the update branch in System Update → Advanced options "
+    + "channel change, not an update. Set the update branch in Settings → Updates → Advanced options "
     + "(or check out the branch this device belongs to) and run the update again.",
   );
 }

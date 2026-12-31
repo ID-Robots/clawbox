@@ -385,6 +385,185 @@ function disjoint(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   return true;
 }
 
+// ── document numbers ──────────────────────────────────────────────────────
+
+const inflected = (stems: string, endings: string) => `(?:${stems})(?:${endings})?`;
+/** The words a document's or a record's number stands behind, in English and Bulgarian, and an invoice's in the languages a supplier may write. */
+const NUMBERED_DOCUMENT = new RegExp(
+  `^(?:${[
+    inflected("invoice|proforma|order|waybill|airwaybill|declaration|receipt|note|memo|voucher|contract|agreement|shipment|parcel|consignment|tracking|transfer|transaction|statement|offer|quote|quotation|ticket|protocol|certificate|document|record|bill|payment|booking|entry|ref|reference", "s"),
+    "inv|po|awb|cmr|mrn|entries|faktura(?:ta)?|fakturi(?:te)?|factura|facture|fattura|factuur|rechnung|por[au]chka(?:ta)?|tovaritelnitsa(?:ta)?",
+    inflected("фактур|проформ|поръчк|товарителниц|разписк|бележк|пратк|оферт", "а|и|ата|ите"),
+    inflected("деклараци", "я|и|ята|ите"),
+    inflected("протокол|договор|превод|документ|сертификат|запис", "а|ът|и|ите"),
+    inflected("извести|нареждани|плащани|извлечени", "е|я|ето|ята"),
+  ].join("|")})$`,
+  "iu",
+);
+/** What may stand between such a word and its number, and names a number by itself: "invoice no. 417", "№ 417". */
+const NUMBER_WORD = /^(?:no|nr|num|number|номер(?:а|ът)?|id|code|код)$/iu;
+const MONEY = /(?:€|\$|£|(?<!\p{L})(?:EUR|USD|BGN|GBP|лв\.?))\s?\d[\d.,]*|\d[\d.,]*\s?(?:€|\$|£|%|(?:EUR|USD|BGN|GBP|лв|лева|евро)(?![\p{L}\p{N}]))(?!\s?\d)/giu;
+/** Behind a whole number that a currency follows: "invoice 417 EUR" may still be invoice 417, where "payment 660 EUR" is an amount. */
+const AMOUNT = "\u00a4";
+/** What one number may be spaced or dashed with. */
+const JOINT = "[\\s\\p{Pd}\\u2212./_]";
+/**
+ * A company's own number behind its word, spaced or not: seven digits or more
+ * ("VAT 20" is a rate), with the letters some countries write in it
+ * ("NL123456789B01", "ESB12345678"), or an IBAN. Two documents of one company
+ * both carry it.
+ */
+const COMPANY_NUMBER = new RegExp(
+  "(?<!\\p{L})(?:vat|tin|eik|еик|bulstat|булстат|uic|ддс|iban|tax|company)(?!\\p{L})" +
+    "(?:[^\\p{L}\\p{N},;]*(?:no|nr|num|number|номер(?:а|ът)?|id|code|код|reg|registration|identification|is|was|е)(?!\\p{L}))*[^\\p{L}\\p{N},;]*" +
+    "(?:([a-z]{2}\\d{2}[ -]?[a-z0-9]{4}(?:[ -]?(?=[a-z]*\\d)[a-z0-9]{4}){2,6}(?:[ -]?\\d{1,3})?(?![\\p{L}\\p{N}]))|" +
+    `(?:(?:at|be|bg|ch|cy|cz|de|dk|ee|el|es|eu|fi|fr|gb|gr|hr|hu|ie|it|lt|lu|lv|mt|nl|pl|pt|ro|se|si|sk|xi)(?:${JOINT}*[a-z]{1,2})?${JOINT}*)?(\\d+(?:${JOINT}+\\d+)*)(${JOINT}*b${JOINT}*\\d{2}(?![\\p{L}\\p{N}]))?)`,
+  "giu",
+);
+
+const plainText = (text: string) => text.normalize("NFKC").replace(/[\u00ad\u200b-\u200d\u2060\ufeff]/g, "").replace(/#/g, " no ").replace(/\s+/g, " ");
+const plainNumber = (digits: string) => digits.replace(/^0+(?=\d)/, "");
+
+/** The companies' own numbers in these texts; `branches` with the few digits of a branch behind them ("123456789 0001"), which may be something else's. */
+function companyNumbers(texts: readonly string[]): { own: string[]; branches: string[] } {
+  const [own, branches] = [new Set<string>(), new Set<string>()];
+  for (const text of texts) {
+    for (const [, iban, number, tail] of plainText(text).matchAll(COMPANY_NUMBER)) {
+      if (iban) own.add(iban.replace(/[ -]/g, "").toLowerCase());
+      const groups = number?.match(/\d+/g) ?? [];
+      let digits = "";
+      let used = 0;
+      // "EIK 123 456 789 417 boxes": it ends with the group that makes it long enough. A day is none.
+      for (const group of groups.length > 1 && year(groups[0] ?? "") ? [] : groups) {
+        digits += group;
+        used += 1;
+        if (digits.length >= (digits === group ? 7 : 9)) break;
+      }
+      if (digits.length < 7) continue;
+      own.add(plainNumber(digits));
+      if (tail && used === groups.length) own.add(plainNumber(digits) + tail.replace(/[^a-z0-9]/giu, "").toLowerCase());
+      if (/^00\d{1,2}$/.test(groups[used] ?? "")) branches.add(plainNumber(digits + groups[used]));
+    }
+  }
+  return { own: [...own], branches: [...branches] };
+}
+
+/** A pattern that finds each of these numbers however it is spaced; null for none. */
+function spelled(numbers: readonly string[]): RegExp | null {
+  if (numbers.length === 0) return null;
+  const spaced = [...numbers].sort((a, b) => b.length - a.length).map((n) => [...n].join(`${JOINT}*`));
+  return new RegExp(`(?<!\\p{N})0*(?:${spaced.join("|")})(?!\\p{N})`, "giu");
+}
+
+interface DocumentNumbers {
+  /** Every number of three digits or more, its groups one by one and joined: "2026 000417" is 417 and 2026000417. */
+  long: Set<string>;
+  /** Any number with the letters directly before it ("so12"; "#12" behind a document's word), where the two belong together. */
+  lettered: Set<string>;
+  /** The same behind an ordinary word: "for 12" is a count, unless the other side writes "FOR-12". */
+  loose: Set<string>;
+  /** A document is named by its number. */
+  named: boolean;
+}
+
+/** The numbers in these texts that may be a document's: without amounts, days, years and the companies' own. */
+function documentNumbers(texts: readonly string[], own: RegExp | null): DocumentNumbers {
+  const out: DocumentNumbers = { long: new Set(), lettered: new Set(), loose: new Set(), named: false };
+  /** `days`: the text with its days, for a number a day would eat ("INV-2026-05"). */
+  const read = (text: string, days: boolean) => {
+    const none = { letters: [] as string[], doc: false, tight: false, upper: false, plural: false, sum: false };
+    let before = none;
+    let lead = none;
+    let groups: string[] = [];
+    let numbered = false;
+    let last = "";
+    const tokens = text.match(/\p{L}+|\d+|[^\p{L}\d]+/gu) ?? [];
+    for (const [i, token] of tokens.entries()) {
+      if (/^\d/.test(token)) {
+        if (groups.length === 0 || groups.length > 20) [lead, groups] = [groups.length === 0 ? before : none, []];
+        const behind = lead.letters.includes("#");
+        const amount = tokens[i + 1]?.startsWith(AMOUNT) ?? false;
+        // "Invoice 417 300 EUR" may be 417300 too, but 300 is an amount.
+        const apart = amount && groups.length > 0 && /\s/.test(tokens[i - 1] ?? "");
+        groups.push(token);
+        if (amount && (lead.sum || !(behind || lead.tight))) {
+          // "AB 417 EUR" is a number only where the other side writes "AB-417".
+          if (groups.length === 1) for (const letters of lead.letters) if (letters !== "#") out.loose.add(letters + plainNumber(token));
+          [before, groups] = [none, []];
+          continue;
+        }
+        for (let k = 0; k < (apart ? 1 : groups.length); k++) {
+          const digits = groups.slice(k).join("");
+          const [number, undated] = [plainNumber(digits), groups.slice(k).filter((g) => !year(g)).join("")];
+          const led = k === 0 || (k === 1 && year(groups[0]));
+          if (!days && undated !== "" && digits.length >= 3) out.long.add(number);
+          // "Invoice 202605" may be the other side's "2026-05"; two sides that both only name that month are no document.
+          if (days && digits.length >= 5) {
+            if (led && (behind || lead.tight)) out.lettered.add(number);
+            else if (digits.length < 8) out.loose.add(number);
+          }
+          // "Orders 2026" are a year's, and so is the first part of "INV-2026-0012".
+          const only = undated === "" && ((!lead.tight && (!behind || lead.plural)) || (/^[^\p{L},;]+$/u.test(tokens[i + 1] ?? "") && /^\d/.test(tokens[i + 2] ?? "")));
+          if (days || !led || only) continue;
+          for (const letters of lead.letters) (behind || lead.tight || lead.upper ? out.lettered : out.loose).add(letters + number);
+          if (!amount && (lead.doc || (behind && digits.length >= 3 && numbered))) out.named = true;
+        }
+        // "Orders 12, 13 and 14": each of them is one.
+        before = before.plural ? { ...before, tight: false } : none;
+        if (amount) groups = [];
+      } else if (/^\p{L}/u.test(token)) {
+        const [upper, behind] = [/\p{Lu}/u.test(token), before.letters.includes("#")];
+        groups = [];
+        if (NUMBERED_DOCUMENT.test(token)) before = { letters: ["#"], doc: true, tight: true, upper, plural: /(?:s|и|ите)$/iu.test(token), sum: /^(?:payment|плащани)/iu.test(token) };
+        else if (NUMBER_WORD.test(token)) [before, numbered] = [{ ...before, letters: [...before.letters, "#"], tight: true, sum: false }, true];
+        // "The invoice number is 417"; "the order is 417" may be an amount.
+        else if (behind && /^(?:is|was|е)$/iu.test(token)) before = { ...before, doc: before.doc && numbered, sum: !numbered };
+        else if (!(before.plural && /^\d/.test(last) && /^(?:and|и)$/iu.test(token))) {
+          const prefix = behind && /^\p{Lu}{1,6}$/u.test(token);
+          before = monthNumber(token) !== null ? none : { letters: [...(prefix ? ["#"] : []), token.toLowerCase()], doc: prefix && before.doc, tight: true, upper, plural: false, sum: false };
+        }
+      } else {
+        if (/[,;]/.test(token)) [before, numbered, groups] = [before.plural && /^\d/.test(last) ? before : none, false, []];
+        else if (/\s/.test(token)) before = { ...before, tight: false };
+      }
+      if (/[\p{L}\d]/u.test(token)) last = token;
+    }
+  };
+  for (const text of texts) {
+    const plain = plainText(text);
+    // "660.50 EUR" is an amount wherever it stands.
+    const rest = (own ? plain.replace(own, " ; ") : plain).replace(MONEY, (sum) => {
+      const whole = /^(\d+(?:\.\d{3,}|(?:\.\d+){2,})?)\s?[^\d\s.,%]/.exec(sum)?.[1];
+      return whole ? `${whole.replace(/\./g, "")}${AMOUNT} ; ` : " ; ";
+    });
+    read(withoutDates(rest), false);
+    read(rest, true);
+  }
+  return out;
+}
+
+/** Whether these texts of one side name a document by its number; "payment 660 EUR" is an amount. */
+export function namesDocument(texts: readonly string[]): boolean {
+  const { own, branches } = companyNumbers(texts);
+  return documentNumbers(texts, spelled([...own, ...branches])).named;
+}
+
+/**
+ * Whether two sides may name one document or record by its number, however
+ * each writes it: any number of three digits or more on both, or a shorter one
+ * with the same letters before it ("SO12", "SO 12", "SO-12"). Broad on
+ * purpose, for a doubt means "the same one" here. Amounts, days, years and a
+ * company's own numbers (VAT, EIK, IBAN), named so on either side, are none.
+ */
+export function sharesDocumentNumber(a: readonly string[], b: readonly string[]): boolean {
+  const [mine, theirs] = [companyNumbers(a), companyNumbers(b)];
+  // "EIK 123456789 0012" on one side alone may end with the other's invoice.
+  const own = spelled([...mine.own, ...theirs.own, ...mine.branches.filter((n) => theirs.branches.includes(n))]);
+  const [x, y] = [documentNumbers(a, own), documentNumbers(b, own)];
+  const lettered = (p: DocumentNumbers, q: DocumentNumbers) => [...p.lettered].some((n) => q.lettered.has(n) || q.loose.has(n));
+  return sharedRef(x.long, y.long) || lettered(x, y) || lettered(y, x);
+}
+
 /** The reason {@link differentSubjects} gives two record pages that share no reference. */
 export const DIFFERENT_RECORDS = "different records (no shared reference)";
 

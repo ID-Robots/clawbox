@@ -131,7 +131,7 @@ describe("/updating — a run in progress", () => {
     mount({ phase: "running", currentStepIndex: 4, steps: steps(4, { status: "running", detail: "Installing openclaw@2026.10.7" }) }, { page: true });
 
     await screen.findByText("Updating your device");
-    expect(screen.getByText("System Update")).toBeInTheDocument();
+    expect(screen.getByText("Updates")).toBeInTheDocument();
     expect(screen.getByText(/Updating your ClawBox with the latest software/)).toBeInTheDocument();
 
     const versions = await screen.findByTestId("update-run-versions");

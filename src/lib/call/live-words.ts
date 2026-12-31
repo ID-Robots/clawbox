@@ -63,7 +63,7 @@ const CLOCK_SLACK_MS = 150;
 const NEXT_ANSWER_MS = 1_200;
 /** The words of an answer run on for about this long after the owner's first word over it. */
 const OWNER_NEAR_MS = 1_000;
-const WORD = /[\p{L}\p{N}]/u;
+export const WORD = /[\p{L}\p{N}]/u;
 
 export type LiveWords = ReturnType<typeof createLiveWords>;
 
@@ -110,6 +110,16 @@ export function createLiveWords() {
     voiceBefore = voiceSince;
     if (!text) publish(rows.filter((one) => one !== row), true);
     else put({ ...row, text, said: text.length, now: null, endedAt: Date.now(), filedAt }, true);
+  };
+
+  /** Another session has a clock of its own, and no voice yet. */
+  const forget = () => {
+    lag = null;
+    ownerAt = null;
+    voiceSince = null;
+    voiceBefore = null;
+    soundAt = 0;
+    voiceAt = 0;
   };
 
   /** The first piece the voice had not come to when it stopped. */
@@ -168,13 +178,14 @@ export function createLiveWords() {
     row: (id: number) => rows.find((row) => row.id === id) ?? null,
     begin(next: CallOfWords) {
       call = next;
-      lag = null;
-      ownerAt = null;
-      voiceSince = null;
-      voiceBefore = null;
-      soundAt = 0;
-      voiceAt = 0;
+      forget();
       publish([], true);
+    },
+    /** The call is paused: what was being said is over, and it goes on in another session. */
+    pause() {
+      const row = open();
+      if (row) close(row, call?.endsInSilence() ? spokenPart(row.text) : row.text.trim());
+      forget();
     },
     /** The next piece of what is being said. */
     hear(piece: string, startMs?: number) {

@@ -1,0 +1,68 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Slow nebula</title><style>html,body{margin:0;height:100%;background:#05040f;overflow:hidden}canvas{width:100%;height:100%;display:block}</style></head><body><canvas id="c"></canvas><script>
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+// Run again from the start when the browser lost its graphics (after sleep, say): every picture kept in a canvas is gone then.
+function run() {
+const c = document.getElementById("c"), x = c.getContext("2d", { alpha: false }), T = 60;
+let W, H, seed = 7;
+// The same picture every time it is drawn.
+const R = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+const layer = (w, h, paint) => { const l = document.createElement("canvas"); l.width = Math.max(1, Math.ceil(w)); l.height = Math.max(1, Math.ceil(h)); paint(l.getContext("2d"), l.width, l.height); return l; };
+// Soft noise that meets itself at the edges, so the clouds drift on without a seam.
+const N = 256;
+function clouds(seed, from, to, sharp) {
+  const rnd = (i, j, n) => { const v = Math.sin((((i % n) + n) % n) * 127.1 + (((j % n) + n) % n) * 311.7 + seed * 74.7) * 43758.5453; return v - Math.floor(v); };
+  const at = (u, v, n) => { const i = Math.floor(u * n), j = Math.floor(v * n), a = u * n - i, b = v * n - j, p = a * a * (3 - 2 * a), q = b * b * (3 - 2 * b); return (rnd(i, j, n) * (1 - p) + rnd(i + 1, j, n) * p) * (1 - q) + (rnd(i, j + 1, n) * (1 - p) + rnd(i + 1, j + 1, n) * p) * q; };
+  const sum = (u, v) => at(u, v, 3) * .5 + at(u, v, 7) * .26 + at(u, v, 15) * .14 + at(u, v, 31) * .07 + at(u, v, 63) * .03;
+  return layer(N, N, (g) => {
+    const img = g.createImageData(N, N);
+    for (let j = 0, k = 0; j < N; j++) for (let i = 0; i < N; i++, k += 4) {
+      const u = i / N, v = j / N, w = sum(u, v), n = sum(u + w * .5, v + w * .35), a = Math.max(0, Math.min(1, (n - .42) * sharp)), m = Math.max(0, Math.min(1, (w - .3) * 2.4));
+      for (let d = 0; d < 3; d++) img.data[k + d] = from[d] + (to[d] - from[d]) * m;
+      img.data[k + 3] = 255 * a * a * (3 - 2 * a);
+    }
+    g.putImageData(img, 0, 0);
+  });
+}
+const veils = [[clouds(7, [30, 58, 190], [80, 200, 255], 2.4), .0016, .0007, 1.5, .5], [clouds(4, [120, 40, 190], [255, 90, 165], 3.4), -.0012, .001, 1.15, .55], [clouds(12, [255, 96, 60], [255, 205, 140], 3.4), .0009, -.0013, 1.9, .36]];
+const dust = clouds(8, [4, 3, 14], [4, 3, 14], 3.4);
+const spark = layer(64, 64, (g) => {
+  const l = g.createRadialGradient(32, 32, 0, 32, 32, 30); l.addColorStop(0, "#fff"); l.addColorStop(.12, "rgba(220,232,255,.75)"); l.addColorStop(.4, "rgba(170,200,255,.12)"); l.addColorStop(1, "rgba(170,200,255,0)"); g.fillStyle = l; g.fillRect(0, 0, 64, 64);
+  for (const [w, h] of [[60, 1], [1, 60]]) { const r = g.createRadialGradient(32, 32, 0, 32, 32, 30); r.addColorStop(0, "rgba(255,255,255,.8)"); r.addColorStop(1, "rgba(255,255,255,0)"); g.fillStyle = r; g.fillRect(32 - w / 2, 32 - h / 2, w, h); }
+});
+const glints = Array.from({ length: 90 }, () => [R(), R(), .5 + R() * .9, R() * 6]), bright = Array.from({ length: 9 }, () => [R(), R(), .5 + R() * .7, R() * 6]);
+const small = document.createElement("canvas"), g2 = small.getContext("2d");
+let space;
+function make() {
+  const k = 420 / Math.max(W, H); small.width = Math.max(1, Math.round(W * k)); small.height = Math.max(1, Math.round(H * k));
+  space = layer(W, H, (g) => {
+    const s = Math.sqrt(W * H);
+    for (let i = 0; i < 900; i++) { const r = s * (.0003 + R() * R() * .0009); g.globalAlpha = .15 + R() * .6; g.fillStyle = R() < .2 ? "#ffd9b8" : R() < .3 ? "#b8d0ff" : "#fff"; g.beginPath(); g.arc(R() * W, R() * H, r, 0, 7); g.fill(); }
+  });
+}
+function spread(img, vx, vy, scale, t) {
+  const w = small.width, h = small.height, z = Math.max(w, h) * scale, ox = ((t * vx) % 1 + 1) % 1 * z, oy = ((t * vy) % 1 + 1) % 1 * z;
+  for (let px = ox - z; px < w; px += z) for (let py = oy - z; py < h; py += z) g2.drawImage(img, px, py, z, z);
+}
+function frame(t) {
+  const s = Math.sqrt(W * H);
+  g2.globalCompositeOperation = "source-over"; g2.globalAlpha = 1; g2.fillStyle = "#05040f"; g2.fillRect(0, 0, small.width, small.height);
+  g2.globalCompositeOperation = "lighter";
+  veils.forEach(([img, vx, vy, scale, a], i) => { g2.globalAlpha = a * (.82 + .18 * Math.sin(t * .07 + i * 2.1)); spread(img, vx, vy, scale, t); });
+  g2.globalCompositeOperation = "source-over"; g2.globalAlpha = .7; spread(dust, -.0007, -.0005, 1.35, t);
+  x.drawImage(small, 0, 0, W, H);
+  x.globalCompositeOperation = "lighter"; x.drawImage(space, 0, 0);
+  x.fillStyle = "#fff";
+  for (const [px, py, z, p] of glints) { x.globalAlpha = .2 + .6 * Math.abs(Math.sin(t * .3 + p)); x.beginPath(); x.arc(px * W, py * H, s * .0009 * z, 0, 7); x.fill(); }
+  for (const [px, py, z, p] of bright) { const r = s * .017 * z * (.92 + .08 * Math.sin(t * .5 + p)); x.globalAlpha = .7 + .3 * Math.sin(t * .4 + p); x.drawImage(spark, px * W - r, py * H - r, r * 2, r * 2); }
+  x.globalAlpha = 1; x.globalCompositeOperation = "source-over";
+}
+// At most 30 frames a second and 1920 by 1080 pixels; one still frame where motion is not wanted.
+let due = 0, at = T, asked = 0;
+function tick(now) { asked = requestAnimationFrame(tick); if (now < due - 4) return; due = Math.max(due + 1000 / 30, now); frame(at = now / 1000 + T); }
+function start() { cancelAnimationFrame(asked); frame(at); if (!still.matches) asked = requestAnimationFrame(tick); }
+// A frame can start before it has a size, and is not told when it gets one.
+function size() { if (!innerWidth || !innerHeight) { asked = requestAnimationFrame(size); return; } const d = Math.min(devicePixelRatio || 1, 2), k = d * Math.min(1, Math.sqrt(2073600 / Math.max(1, innerWidth * innerHeight * d * d))); W = c.width = Math.max(1, Math.round(innerWidth * k)); H = c.height = Math.max(1, Math.round(innerHeight * k)); seed = 7; make(); start(); }
+onresize = size; still.onchange = start; c.oncontextrestored = () => { cancelAnimationFrame(asked); run(); }; size();
+}
+run();
+</script></body></html>

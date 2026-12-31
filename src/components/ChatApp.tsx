@@ -136,7 +136,7 @@ import { useHarnessAdapter } from '@/lib/harness/use-harness-adapter'
 // the gateway's own `<final>`/`<thinking>` wrapper tags. The local copy did not,
 // so a wrapped reply showed its tags live and lost them after a reload — the
 // replayed path goes through this module's projection.
-import { extractText, type GatewayLink } from '@/lib/harness/openclaw-gateway-adapter'
+import { extractText, helloScopes, type GatewayLink } from '@/lib/harness/openclaw-gateway-adapter'
 import { advanceChatStream, createChatStreamCursor } from '@/lib/chat-stream-message'
 import { useSlashCommands } from '@/lib/use-slash-commands'
 import SlashCommandMenu from '@/components/SlashCommandMenu'
@@ -441,6 +441,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   const wsRef = useRef<WebSocket | null>(null)
   const pendingRef = useRef<Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>>(new Map())
   const sessionKeyRef = useRef<string>('')
+  /** What the hello of `ws` granted; it says nothing about the socket after it. */
+  const grantedRef = useRef<{ ws: WebSocket | null; scopes?: string[] } | null>(null)
   // The same key as state, for what renders from it: the progress card.
   const [boundSessionKey, setBoundSessionKey] = useState('')
   // The bell's calls (useChatRequests below), for the socket's handlers.
@@ -692,6 +694,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   const gatewayLink = useMemo<GatewayLink>(() => ({
     request: (method, params) => wsRequest(method, params),
     sessionKey: () => sessionKeyRef.current,
+    grantedScopes: () => (wsRef.current && grantedRef.current?.ws === wsRef.current ? grantedRef.current.scopes : undefined),
     open: async () => { await connectRef.current() },
     close: () => { wsRef.current?.close(); wsRef.current = null; failPending('Not connected') },
     onStatus: (cb) => {
@@ -1178,6 +1181,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           refreshFacts()
           connectedOnceRef.current = true
           startingRetriesRef.current = 0
+          grantedRef.current = { ws, scopes: helloScopes(hello) }
           const h = hello as Record<string, unknown>
           const snapshot = h.snapshot as Record<string, unknown> | undefined
           const sessionDefaults = snapshot?.sessionDefaults as Record<string, unknown> | undefined

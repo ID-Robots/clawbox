@@ -87,6 +87,8 @@ html[data-desk][data-desk-theme="light"] :is(.look-plain, .setup-shell, .reconne
   --k-ink: #111827; --k-solid: #ffffff; /* the providers' marks (AIProviderIcon.tsx) */
   color-scheme: light;
   .bg-white { background-color: #ffffff; }
+  /* On a dark disc over the picture: white stays white. */
+  [data-testid="whats-new-expand"] { --color-white: #ffffff; }
   .btn-gradient, .btn-gradient:hover { background: #f97316; }
   [class*="text-[#00e5cc]"] { color: var(--cyan-bright); }
   :is([class*="text-[#fb923c]"], [class*="text-[#f97316]"]) { color: var(--coral-bright); }

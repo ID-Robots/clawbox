@@ -226,7 +226,7 @@ function followState(vault: string, plan: RenamePlan, dryRun: boolean): number {
   const claimIds = plan.moves.flatMap((m) => m.frontmatter.claims.map((c) => c.id));
   let items = 0;
   try {
-    items = followMovedClaims(vault, claimIds, moved, { dryRun });
+    items = followMovedClaims(vault, claimIds, moved, { dryRun, renamed: true });
   } catch {
     // The items still name the claims, which is how they are settled.
   }

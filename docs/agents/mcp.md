@@ -38,7 +38,7 @@ of them kept failing.
     `prime_radiant_window` and `prime_radiant_window_look` (the open Prime Radiant window worked and
     seen, the Map too; same page; `ui_open_app` takes its `tab`), `ui_open_card` (`new_app`: the chat's Create card, an
     `open_card` ring action `page.tsx` opens the chat for), `ui_list_apps`,
-    `ui_notify`, `call_end` (ends the asker's own voice call), `call_ring` (rings the
+    `ui_notify`, `call_end` and `call_pause` (end or pause the asker's own voice call), `call_ring` (rings the
     owner, for the owner only) and `call_state` (how the asker's own call stands),
     see [voice.md](voice.md), `ui_mascot_move` (left, right, middle, stop: a `mascot_move`
     ring action; the desktop's answer comes back on the ring as `mascot_moved`,
@@ -113,7 +113,8 @@ of them kept failing.
     `clawdle_*` family (`mcp/tools/clawdle.ts`, 10 tools) — list, open (a
     window or mini window goes through `askDesktop`, so it says what the desktop
     then shows, and "not known" when no desktop answers; a chat card is only
-    recorded, and opens no window), view (a PNG image part plus the object list, the list alone when
+    recorded, and opens no window; present mode, with a part to point at, is a view
+    that writes nothing on the canvas), view (a PNG image part plus the object list, the list alone when
     the box cannot render), draw (a one-line shape notation, posted one shape at
     a time so the owner watches it appear), update, erase, undo/redo, crop /
     resize / rename, place an existing or generated picture, export to Files →

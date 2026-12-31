@@ -62,14 +62,14 @@ not exist on the box. Everything that depended on it is gone with it:
 | Gateway web paths (`/api/*`, `/chat`) | Return **404**. |
 | Gateway port `18789` | Closed — nothing is listening. |
 | Apps previously installed from the App Store | Hidden from the desktop. ClawBox webapps you or the agent built stay visible. |
-| The CLI update path (`clawbox-cli.ts update`) | **Refused.** It is an OpenClaw-edition tool. Update from **Settings → System Update** instead, which runs the edition-correct installer steps. |
-| The **ClawBox wallpaper** in Settings → Appearance | Not offered. This edition ships the Hermes artwork and Deep Space; the standard product's wallpaper is another product's branding and is not one of the choices. Wallpapers you upload yourself are unaffected. |
+| The CLI update path (`clawbox-cli.ts update`) | **Refused.** It is an OpenClaw-edition tool. Update from **Settings → Updates** instead, which runs the edition-correct installer steps. |
+| The **ClawBox wallpaper** in Settings → Look and language | Not offered. This edition ships the Hermes artwork and Deep Space; the standard product's wallpaper is another product's branding and is not one of the choices. Wallpapers you upload yourself are unaffected. |
 
 <Warning>
 Do not try to start `clawbox-gateway.service` on a Hermes device. The unit is
 masked deliberately, nothing on this edition serves it, and re-enabling it puts
 the box in a state that support cannot reason about. Update through
-**Settings → System Update**, which does the right thing for the edition.
+**Settings → Updates**, which does the right thing for the edition.
 </Warning>
 
 ## The desktop
@@ -181,11 +181,11 @@ The full catalogue is on the [Agent Interface](/technical/agent-interface) page.
 
 ## Updating
 
-Same as any ClawBox: **Settings → System Update**. Updates keep the edition —
+Same as any ClawBox: **Settings → Updates**. Updates keep the edition —
 the installer reads the edition lock on every run and skips every OpenClaw step
 on this SKU.
 
-If you would rather run OpenClaw on this box, **Settings → Harness** re-makes it
+If you would rather run OpenClaw on this box, **Settings → Advanced → Engine and permissions** re-makes it
 as the OpenClaw edition without a reflash — see
 [Switching editions](/editions/switching).
 

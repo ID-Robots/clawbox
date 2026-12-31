@@ -5,7 +5,7 @@ summary: "Use ClawBox AI out of the box, sign in with a subscription you already
 ---
 
 ClawBox is flexible about which AI powers your assistant. You pick during setup and can
-change it later, from **Settings → Providers**.
+change it later, from **Settings → AI**.
 
 <Note>
 This page describes the **OpenClaw / dual** editions. On a [Hermes](/editions/hermes) box
@@ -77,7 +77,7 @@ ClawBox stores it on the device and never shows it back to you.
 
 ## Signing out of a provider
 
-Every connected provider in **Settings → Providers** has a **Sign out** button on its row,
+Every connected provider in **Settings → AI** has a **Sign out** button on its row,
 just left of its switch. Tap it, then tap **Tap again** to confirm. The box removes that provider's key or
 sign-in everywhere it keeps it and checks it is gone; sign in again below to use it once
 more. The provider the chat is on — the default — cannot be signed out: make another
@@ -89,7 +89,7 @@ about a minute.
 For inference that never leaves the device, ClawBox ships **Gemma 4 (on-device)** on
 llama.cpp, and supports **Ollama** as a chat backend. Turning a local model on
 makes it available; making it the default is a separate choice. Once the box's own model is
-primary or fallback, **Local-only mode** switches every cloud provider off.
+primary or fallback, **Use only the AI on this box** switches every cloud provider off.
 
 See [Local AI](/guides/local-ai) for the full inventory, and
 [Hardware](/hardware/clawbox-connect) for what each model can run.
@@ -114,7 +114,7 @@ For the technical detail of how model reasoning capability is configured — and
 
 ## Switching later
 
-Change provider any time from **Settings → Providers**. No re-setup is involved, and on
+Change provider any time from **Settings → AI**. No re-setup is involved, and on
 OpenClaw the change is applied live wherever it can be, so in most cases the assistant is
 not restarted and the next message simply uses the new provider. Conversations you already
 have open are moved across with it.

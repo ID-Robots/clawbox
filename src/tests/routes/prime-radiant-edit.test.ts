@@ -36,7 +36,7 @@ import { POST as verifyPOST } from "@/app/setup-api/prime-radiant/claims/verify/
 import { POST as revertPOST } from "@/app/setup-api/prime-radiant/revert/route";
 import { POST as resolvePOST } from "@/app/setup-api/prime-radiant/review/[id]/resolve/route";
 import { GET as maintenanceGET, POST as maintenancePOST } from "@/app/setup-api/prime-radiant/maintenance/route";
-import { addReviewItem } from "@/lib/prime-radiant/review-store";
+import { addReviewItem, markSentToAssistant } from "@/lib/prime-radiant/review-store";
 import { commitAuthorEmail, logForPath } from "@/lib/prime-radiant/git";
 import { parsePage } from "@/lib/prime-radiant/frontmatter";
 import { ownerVerified } from "@/lib/prime-radiant/schema";
@@ -484,7 +484,7 @@ describe("undo, review and passes for the assistant", () => {
     expect(read("concepts/pricing.md")).toContain("title: Prices");
   });
 
-  it("lets the assistant settle a review item, stamped and authored as the assistant", async () => {
+  it("lets the assistant settle a review item the night put to it, stamped and authored as the assistant", async () => {
     await ensureVault();
     await seed();
     const { item } = addReviewItem(vault, {
@@ -496,7 +496,10 @@ describe("undo, review and passes for the assistant", () => {
         { text: "The blue widget costs 12 EUR.", page: null, evidence: [] },
       ],
     });
-    const res = await resolvePOST(req("POST", `/review/${item.id}/resolve`, "assistant", { action: "pick", candidate: 1 }), reviewCtx(item.id));
+    const answer = { action: "pick", candidate: 1, reason: "The newer list says so.", source: "concepts/price-list.md" };
+    expect((await resolvePOST(req("POST", `/review/${item.id}/resolve`, "assistant", answer), reviewCtx(item.id))).status).toBe(409);
+    markSentToAssistant(vault, [item.id], "2026-05-20T01:00:00.000Z");
+    const res = await resolvePOST(req("POST", `/review/${item.id}/resolve`, "assistant", answer), reviewCtx(item.id));
     expect(res.status).toBe(200);
     expect((await res.json()).item.resolution).toMatchObject({ action: "pick", by: "assistant" });
     expect(log()[0]).toBe(`ClawBox assistant|Prime Radiant|verify: ${PRICE.id}`);

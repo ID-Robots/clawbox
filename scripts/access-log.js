@@ -40,8 +40,10 @@
  * (`/l/<id>?k=…`, TASK-2278) carries to this server; `t` alone is a trial
  * VM's one-time sign-in token (`/trial-login?t=…`, TASK-3117). `callId` is what
  * a page proves with that it holds a voice call (`/setup-api/call/live`).
+ * `error_description` is a service's own text about a refused sign-in, which
+ * can name the account (`/setup-api/microsoft/connect/callback`).
  */
-const SENSITIVE_QUERY_KEY = /(token|secret|password|passwd|pwd|key|auth|code|sig)|^(?:[kt]|callid)$/i;
+const SENSITIVE_QUERY_KEY = /(token|secret|password|passwd|pwd|key|auth|code|sig)|^(?:[kt]|callid|error_description)$/i;
 
 /** Hard ceiling on the logged request target. Bounds a log-flood line. */
 const MAX_PATH_CHARS = 512;

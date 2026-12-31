@@ -137,6 +137,13 @@ describe("needs", () => {
     expect(soul).toContain("clawbox.local");
   });
 
+  it("tell the agent not to offer Google while Settings has no card for it", () => {
+    const needs = { skills: [], connections: [{ id: "google" as const, why: "to read your calendar", connected: false }] };
+    expect(roleSoulMarkdown(role, needs, false)).toContain("Connection google: not available on this ClawBox yet. Settings has nothing to connect it with, whatever is said above: never offer it");
+    expect(roleSoulMarkdown(role, needs, true)).toContain("Connection google: not connected — to read your calendar");
+    expect(roleSoulMarkdown(role, { ...needs, connections: [{ ...needs.connections[0], connected: true }] }, false)).toContain("Everything this role uses is set up");
+  });
+
   it("say everything is there when it is", () => {
     const full = computeRoleNeeds(role, "openclaw", new Set(["himalaya", "summarize"]), new Set(["email", "shopify"]));
     expect(roleSoulMarkdown(role, full)).toContain("Everything this role uses is set up");

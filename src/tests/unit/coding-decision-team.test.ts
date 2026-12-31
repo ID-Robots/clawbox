@@ -1225,7 +1225,7 @@ describe("a question a team's run asks, the assistant out of reach", () => {
     const answered = await inbox.answerDecision(entry.id, { choiceId: "reply", text: "Stripe." }, OWNER);
     expect(answered.entry).toMatchObject({ status: "closed", outcome: { ok: true, detail: `Sent to run ${workerId}.` } });
     expect(runner.queueRunMessage).toHaveBeenCalledTimes(1);
-    expect(runner.queueRunMessage).toHaveBeenCalledWith(workerId, "Answer to your question, from the owner:\n\nStripe.", { answersDecision: true });
+    expect(runner.queueRunMessage).toHaveBeenCalledWith(workerId, "Answer to your question, from the owner:\n\nStripe.", { answersDecision: true, fromAssistant: false });
     expect((await inbox.answerDecision(entry.id, { choiceId: "reply", text: "Stripe." }, OWNER)).already).toBe(true);
     expect(runner.queueRunMessage).toHaveBeenCalledTimes(1);
   });

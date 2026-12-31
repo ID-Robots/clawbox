@@ -64,7 +64,7 @@ import { runChild } from "@/lib/child-run";
 import { APP_ID_RE } from "@/lib/code-projects";
 import { DATA_DIR } from "@/lib/config-store";
 import { type ClawboxManifest, isProxyablePort } from "@/lib/clawbox-manifest";
-import { findSystemdTool, probeSystemdRun, scopeEnv } from "@/lib/coding-run-unit";
+import { findSystemdTool, KEEP_TEXT_OPTION, probeSystemdRun, scopeEnv, systemdRunKeepsText } from "@/lib/coding-run-unit";
 import { isInside } from "@/lib/file-guard";
 import { appMemoryLimits } from "@/lib/box-memory-policy";
 import { clearAppStartFailure, recordAppStartFailure } from "@/lib/app-start-failure";
@@ -132,9 +132,9 @@ export function appScopeOf(cgroup: string, id: string): string | null {
  * `systemd-run`'s prefix in front of the start command. Pure and exported for
  * its test. The unit name is rebuilt from the validated id and a per-start
  * stamp: a scope systemd has not finished collecting would refuse a reused
- * name.
+ * name. `keepsText` is `systemdRunKeepsText()`'s answer for this systemd-run.
  */
-export function buildAppScopeArgv(systemdRunPath: string, id: string, stamp: string, command: string): { bin: string; argv: string[] } | null {
+export function buildAppScopeArgv(systemdRunPath: string, id: string, stamp: string, command: string, keepsText = false): { bin: string; argv: string[] } | null {
   if (!APP_ID_RE.test(id) || !SCOPE_STAMP_RE.test(stamp)) return null;
   // The cap is a share of this box's RAM, not a literal: an 8 GB Orin Nano, a
   // 16 GB laptop and a 128 GB Spark run the same image, and a number written
@@ -159,6 +159,7 @@ export function buildAppScopeArgv(systemdRunPath: string, id: string, stamp: str
       "-p",
       `IOWeight=${APP_IO_WEIGHT}`,
       `--nice=${APP_NICE}`,
+      ...(keepsText ? [KEEP_TEXT_OPTION] : []),
       "--",
       START_SHELL,
       "-c",
@@ -708,7 +709,9 @@ async function startOnce(input: StartServerAppInput): Promise<StartOutcome> {
   const env = appCommandEnv(searchPath, directory, { PORT: String(port), ...(await appLocalAiEnv(id)) });
 
   const probe = input.noScope ? null : await probeSystemdRun();
-  const scoped = probe?.available && probe.path ? buildAppScopeArgv(probe.path, id, Date.now().toString(36), command) : null;
+  const scoped = probe?.available && probe.path
+    ? buildAppScopeArgv(probe.path, id, Date.now().toString(36), command, await systemdRunKeepsText(probe.path))
+    : null;
   // The scope first; a plain detached child when the box has no user manager,
   // or when systemd turned the scope away (it exits before anything listens).
   const plans: { bin: string; argv: string[] }[] = [

@@ -21,6 +21,11 @@
  * person's resolution is left as it is. An item with BOTH sides
  * owner-verified stays open: two facts a person settled disagree, so a person
  * decides. `dryRun` closes nothing and counts what would close, per reason.
+ * `apartOnly` is the night's: it closes only an item whose two facts are about
+ * different things, and none with a person's word on either side. One document
+ * said twice and an old value against a new one are a real question, which the
+ * settle step answers later that night, with the sources' words as proof or
+ * not at all (auto-settle.ts).
  *
  * SERVER ONLY.
  */
@@ -57,7 +62,7 @@ export interface RejudgeResult {
   keptVerified: number;
   /** Open items that carry a person's resolution: never touched. */
   keptOwner: number;
-  /** Open items that still qualify: left for the owner. */
+  /** Open items that still qualify, and the ones `apartOnly` kept. */
   stillOpen: number;
   /** Stale notes written for the losing side of a verified claim (with `dryRun`: that would be). */
   staleNotes: number;
@@ -86,6 +91,8 @@ export interface VerifiedIndex {
   texts: ReadonlyMap<string, ReadonlySet<string>>;
   /** Pages a person verified as a whole. */
   pages: ReadonlySet<string>;
+  /** Per claim id, verified or not, every page that holds it: what an item that names the claim alone is about. */
+  heldOn: ReadonlyMap<string, readonly string[]>;
 }
 
 /** The owner-verified claims (and pages) of a snapshot. Pure. */
@@ -94,11 +101,13 @@ export function verifiedIndex(snapshot: Pick<VaultSnapshot, "pages">): VerifiedI
   const claimPages = new Map<string, Set<string>>();
   const texts = new Map<string, Set<string>>();
   const pages = new Set<string>();
+  const heldOn = new Map<string, string[]>();
   for (const p of snapshot.pages) {
     if (!p.parsed.ok) continue;
     const fm = p.parsed.frontmatter;
     if (fm.verified && ownerVerified({ verified: null, status: "proposed" }, fm)) pages.add(p.path);
     for (const c of fm.claims) {
+      heldOn.set(c.id, [...(heldOn.get(c.id) ?? []), p.path]);
       if (!ownerVerified(c)) continue;
       claims.add(c.id);
       claimPages.set(c.id, (claimPages.get(c.id) ?? new Set<string>()).add(p.path));
@@ -108,7 +117,7 @@ export function verifiedIndex(snapshot: Pick<VaultSnapshot, "pages">): VerifiedI
       texts.set(p.path, onPage);
     }
   }
-  return { claims, claimPages, texts, pages };
+  return { claims, claimPages, texts, pages, heldOn };
 }
 
 /**
@@ -151,11 +160,15 @@ function pathEntity(path: string | null): string {
   return (path ?? "").replace(/^.*\//, "").replace(/\.md$/, "").slice(0, 48).replace(/-+$/, "");
 }
 
-interface Side extends PairClaim {
+/** One side of an item as the vault has it now. */
+export interface ContradictionSide extends PairClaim {
   candidate: ReviewCandidate;
   title: string | null;
   claimId: string | null;
+  /** The claim itself, when its page still holds it. */
+  claim: Claim | null;
 }
+type Side = ContradictionSide;
 
 function findClaim(fm: PageFrontmatter | undefined, c: ReviewCandidate): Claim | null {
   if (!fm) return null;
@@ -180,6 +193,7 @@ function sideOf(c: ReviewCandidate, pages: ReadonlyMap<string, string | RejudgeP
     candidate: c,
     title,
     claimId,
+    claim,
     text: c.text,
     subject: claimSubject(claimId ?? `x/${pathEntity(c.page)}/x`, c.text, title),
     ids: sideIdentifiers(title, c.text, info?.type ?? null),
@@ -193,7 +207,7 @@ function sideOf(c: ReviewCandidate, pages: ReadonlyMap<string, string | RejudgeP
 }
 
 /** The two sides of a two-sided contradiction item, with their pages' version groups; null for any other item. */
-function sidesOf(
+export function sidesOf(
   item: Pick<ReviewItem, "kind" | "candidates" | "createdAt">,
   pages: ReadonlyMap<string, string | RejudgePage>,
   versions: ReadonlyMap<string, string>,
@@ -271,26 +285,37 @@ const FAMILY: Readonly<Record<RejudgeCode, string>> = {
   "verified-wins": "verified claim wins",
 };
 
-export function rejudgeOpenContradictions(
-  stateVault: string,
-  snapshot: Pick<VaultSnapshot, "pages">,
-  options: { dryRun?: boolean; now?: () => Date } = {},
-): RejudgeResult {
+/** Each page of a snapshot as the filter reads it. */
+export function rejudgePages(snapshot: Pick<VaultSnapshot, "pages">): Map<string, RejudgePage> {
   const pages = new Map<string, RejudgePage>();
   for (const p of snapshot.pages) {
     if (!p.parsed.ok) continue;
     const fm = p.parsed.frontmatter;
     pages.set(p.path, { title: fm.title, type: fm.type, status: fm.status, generatedAt: fm.generated?.at ?? null, frontmatter: fm });
   }
-  const groups = versionGroups(versionPages(snapshot));
-  const versions = versionIndex(groups);
-  const verified = verifiedIndex(snapshot);
+  return pages;
+}
+
+/** Every open contradiction item, newest first. */
+export function openContradictions(stateVault: string): ReviewItem[] {
   const open: ReviewItem[] = [];
   for (let offset = 0; ; offset += MAX_REVIEW_LIST) {
     const page = listReviewItems(stateVault, { status: "open", kind: "contradiction", offset, limit: MAX_REVIEW_LIST });
     open.push(...page.items);
-    if (page.items.length < MAX_REVIEW_LIST) break;
+    if (page.items.length < MAX_REVIEW_LIST) return open;
   }
+}
+
+export function rejudgeOpenContradictions(
+  stateVault: string,
+  snapshot: Pick<VaultSnapshot, "pages">,
+  options: { dryRun?: boolean; now?: () => Date; apartOnly?: boolean } = {},
+): RejudgeResult {
+  const pages = rejudgePages(snapshot);
+  const groups = versionGroups(versionPages(snapshot));
+  const versions = versionIndex(groups);
+  const verified = verifiedIndex(snapshot);
+  const open = openContradictions(stateVault);
   const result: RejudgeResult = {
     checked: open.length,
     closed: 0,
@@ -350,6 +375,10 @@ export function rejudgeOpenContradictions(
         at,
       };
     } else {
+      result.stillOpen += 1;
+      continue;
+    }
+    if (options.apartOnly && (aVerified || bVerified || FAMILY[code] !== "different subjects")) {
       result.stillOpen += 1;
       continue;
     }

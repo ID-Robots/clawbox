@@ -23,7 +23,7 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 describe("holdCallLine", () => {
   it("asks again after 'still up', and passes the end on once", async () => {
     const end = vi.fn(() => true);
-    holdCallLine(CALL, end);
+    holdCallLine(CALL, end, () => false);
     expect(doFetch.mock.calls[0][0]).toBe("/setup-api/call/live?callId=call-laptop-1&sessionKey=agent%3Amain%3Amain");
     await pass(20_000);
     answers[0](Response.json({ end: false }));
@@ -38,7 +38,7 @@ describe("holdCallLine", () => {
 
   it("tells the box when the call goes on instead, and goes on holding", async () => {
     const end = vi.fn(() => false);
-    holdCallLine(CALL, end);
+    holdCallLine(CALL, end, () => false);
     answers[0](Response.json({ end: true }));
     await pass();
     expect(doFetch.mock.calls[1]).toEqual(["/setup-api/call/live", expect.objectContaining({ method: "POST", body: JSON.stringify({ callId: CALL.callId, stays: true }) })]);
@@ -50,6 +50,19 @@ describe("holdCallLine", () => {
     expect(answers).toHaveLength(2);
   });
 
+  it("passes a pause on, says whether it came to one, and goes on holding", async () => {
+    const pause = vi.fn(() => true);
+    holdCallLine(CALL, () => true, pause);
+    for (const word of ["paused", "stays"]) {
+      answers.at(-1)!(Response.json({ end: false, pause: true }));
+      await pass();
+      expect(doFetch.mock.calls.filter(([, init]) => init?.method === "POST").at(-1)![1].body).toBe(JSON.stringify({ callId: CALL.callId, [word]: true }));
+      pause.mockReturnValue(false);
+    }
+    expect(pause).toHaveBeenCalledTimes(2);
+    expect(answers).toHaveLength(3);
+  });
+
   it("does not hammer a box that did not take its word that the call goes on", async () => {
     const hold = doFetch.getMockImplementation()!;
     const taken: (Response | Error)[] = [new Response("", { status: 502 }), new Error("offline")];
@@ -57,7 +70,7 @@ describe("holdCallLine", () => {
       const answer = init?.method === "POST" ? taken.shift() : undefined;
       return answer instanceof Error ? Promise.reject(answer) : answer ? Promise.resolve(answer) : hold(url, init);
     });
-    holdCallLine(CALL, () => false);
+    holdCallLine(CALL, () => false, () => false);
     for (const asked of [1, 2]) {
       await pass(20_000);
       answers[asked - 1](Response.json({ end: true }));
@@ -70,7 +83,7 @@ describe("holdCallLine", () => {
 
   it("holds through a box that fails or answers at once, without hammering it", async () => {
     const end = vi.fn(() => true);
-    holdCallLine(CALL, end);
+    holdCallLine(CALL, end, () => false);
     answers[0](new Error("offline"));
     await pass(100);
     expect(answers).toHaveLength(1);
@@ -84,7 +97,7 @@ describe("holdCallLine", () => {
   });
 
   it("lets go: the request is dropped and the box is told, even from a page that is closing", async () => {
-    const letGo = holdCallLine(CALL, () => true);
+    const letGo = holdCallLine(CALL, () => true, () => false);
     letGo();
     await pass(30_000);
     expect(doFetch.mock.calls[0][1].signal.aborted).toBe(true);

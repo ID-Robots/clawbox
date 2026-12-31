@@ -80,6 +80,8 @@ describe("prime radiant frontmatter", () => {
     expect(hasVerification(frontmatter())).toBe(false);
     expect(hasVerification(frontmatter({ verified: { at: "2026-02-01", by: "owner" } }))).toBe(true);
     expect(hasVerification(frontmatter({ claims: [claim("a/b/c", "x", { verified: { at: "2026-02-01", by: "owner" } })] }))).toBe(true);
+    // A person's hand edit carries no stamp.
+    expect(hasVerification(frontmatter({ claims: [claim("a/b/c", "x", { status: "verified" })] }))).toBe(true);
     expect(parseStamp("2026-02-01 by owner")).toEqual({ at: "2026-02-01", by: "owner" });
     expect(parseStamp(true)).toBeNull();
   });

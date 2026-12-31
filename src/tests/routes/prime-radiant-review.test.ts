@@ -27,6 +27,8 @@ vi.mock("@/lib/mcp-token", () => bearer);
 // Whether an Anthropic API key is among the coding agent's accounts: the settings answer says so, never the key.
 const anthropicKey = vi.hoisted(() => ({ saved: false }));
 vi.mock("@/lib/coding-anthropic", () => ({ hasAnthropicKey: async () => anthropicKey.saved }));
+// A night started here must never reach the assistant of the box the suite runs on.
+vi.mock("@/lib/prime-radiant/assistant-ask", () => ({ askBoxAssistant: async () => false }));
 
 import { GET as reviewGET, POST as reviewPOST } from "@/app/setup-api/prime-radiant/review/route";
 import { POST as resolvePOST } from "@/app/setup-api/prime-radiant/review/[id]/resolve/route";
@@ -45,6 +47,7 @@ import { stateDbPath } from "@/lib/prime-radiant/paths";
 import { addReviewItem } from "@/lib/prime-radiant/review-store";
 import { syncActiveClaims, withStateDb } from "@/lib/prime-radiant/state-db";
 import { ensureVault, vaultOperation } from "@/lib/prime-radiant/vault";
+import { translations } from "@/lib/translations";
 import { setFlashClientOverride } from "@/lib/prime-radiant/flash-client";
 import { claim, pageText } from "../helpers/prime-radiant-fixtures";
 
@@ -218,6 +221,15 @@ describe("review", () => {
     expect((await resolvePOST(req("POST", "/x", { action: "pick" }), idCtx(item.id))).status).toBe(400);
     expect((await resolvePOST(req("POST", "/x", { action: "pick", candidate: 7 }), idCtx(item.id))).status).toBe(400);
 
+    const says = (text: string) => vaultOperation("edit: catalogue", (tx) => tx.write("concepts/catalogue.md", pageText({ title: "Catalogue", claims: [{ ...B, text }] })));
+    await says(`${B.text} Or so.`);
+    const refused = await resolvePOST(req("POST", "/x", { action: "pick", candidate: 0 }), idCtx(item.id));
+    expect(refused.status).toBe(409);
+    // The app has its own words for it, in the person's language.
+    expect(await refused.json()).toMatchObject({ code: "reworded", error: expect.stringMatching(/verify/) });
+    expect(translations.en["primeRadiant.error.reworded"]).toMatch(/changed after this question came up, or not all of it is shown here.*write the right answer yourself/);
+    await says(B.text);
+
     const res = await resolvePOST(req("POST", "/x", { action: "pick", candidate: 0 }), idCtx(item.id));
     expect(res.status).toBe(200);
     const body = await res.json();
@@ -332,9 +344,10 @@ describe("history, diff, revert", () => {
 describe("settings", () => {
   it("exposes every section, saves a patch, validates folders and refuses a bad field whole", async () => {
     const get = await (await settingsGET(req("GET", "/settings"))).json();
-    expect(Object.keys(get.settings).sort()).toEqual(["contradictions", "costRates", "domains", "golden", "inMemory", "ingest", "model", "nightly", "search", "structure", "summaries", "verification"]);
+    expect(Object.keys(get.settings).sort()).toEqual(["contradictions", "costRates", "domains", "golden", "inMemory", "ingest", "model", "nightly", "search", "settle", "structure", "summaries", "verification"]);
     expect(get.limits.summariesMaxPages).toEqual({ min: 0, max: 2000 });
     expect(get.defaults.summaries).toEqual({ enabled: true, maxPages: 150, capUsd: 0.25 });
+    expect(get.defaults.settle).toEqual({ enabled: true, maxItems: 200, capUsd: 0.25, assistantItems: 10 });
     // The removed Opus tier: no section, no limits, no account source.
     expect(get.defaults).not.toHaveProperty("opus");
     expect(Object.keys(get.limits).filter((k) => /opus/i.test(k))).toEqual([]);
@@ -375,7 +388,7 @@ describe("settings", () => {
     const missing = await settingsPUT(req("PUT", "/settings", { ingest: { folders: ["Documents", "nope"] } }));
     expect(missing.status).toBe(404);
     expect(await missing.json()).toMatchObject({ code: "folder_not_found", index: 1 });
-    for (const bad of [{ nightly: { time: "9pm" } }, { summaries: { capUsd: -1 } }, { unknown: 1 }, { nightly: { budget: 1 } }]) {
+    for (const bad of [{ nightly: { time: "9pm" } }, { summaries: { capUsd: -1 } }, { settle: { maxItems: -1 } }, { unknown: 1 }, { nightly: { budget: 1 } }]) {
       const res = await settingsPUT(req("PUT", "/settings", bad));
       expect(res.status).toBe(400);
       expect((await res.json()).code).toBe("invalid");

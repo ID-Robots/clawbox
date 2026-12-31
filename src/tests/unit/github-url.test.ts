@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { githubRepoName, githubWebUrl } from "@/lib/github-url";
+import { githubPage, githubRepoName, githubWebUrl } from "@/lib/github-url";
 
 describe("githubWebUrl", () => {
   it("turns the https and ssh forms of a GitHub remote into the repository's page", () => {
@@ -18,5 +18,14 @@ describe("githubWebUrl", () => {
     expect(githubWebUrl("https://github.com/yalexx")).toBeNull();
     expect(githubWebUrl("https://github.com/../x.git")).toBeNull();
     expect(githubWebUrl("https://evil.example/github.com/a/b")).toBeNull();
+  });
+});
+
+describe("githubPage", () => {
+  it("lets through a page on github.com over https and nothing else", () => {
+    expect(githubPage("https://github.com/acme/shop/pull/7")).toBe("https://github.com/acme/shop/pull/7");
+    for (const url of ["http://github.com/acme/shop/pull/7", "https://github.com.evil.example/a/b", "https://evil.example/github.com/a", "https://github.com@evil.example/", "https://x:y@github.com/a/b", "https://github.com:8443/a/b", "https://gist.github.com/a", "javascript:alert(1)//github.com", "/acme/shop", ""]) {
+      expect(githubPage(url), url).toBeNull();
+    }
   });
 });

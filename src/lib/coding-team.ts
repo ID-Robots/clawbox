@@ -677,8 +677,8 @@ function closeOnMachine(board: TeamBoard, machine: PlacedMachine, checkout: { pa
     .catch((err: unknown): CloseResult => ({ reached: false, commits: 0, detail: err instanceof Error ? firstLine(err.message, 200) : "the machine could not be closed" }));
 }
 
-/** The holder of a worker's checkout on a machine (remoteHolder): the team, `<task>-<attempt>`, and the task. */
-const KEPT_HOLDER_RE = /^coding-team:(team-[a-z0-9]{8})-((t[1-9][0-9]{0,2})-[1-9][0-9]*)$/;
+/** The holder of a worker's checkout on a machine (remoteHolder): the team, `<task>-<attempt>`, the task, and what a taken folder name added (addWorkerWorktree). */
+const KEPT_HOLDER_RE = /^coding-team:(team-[a-z0-9]{8})-((t[1-9][0-9]{0,2})-[1-9][0-9]*)(-[a-z0-9]{8})?$/;
 
 /**
  * Go back for the work EC2 instances keep because it could not be brought home
@@ -724,7 +724,7 @@ function noteOfKept(holder: string, text: string): void {
 
 /** One try at one workspace's kept work — see `fetchKeptWork`. */
 async function fetchKept(kept: ReturnType<typeof ec2KeptWork>[number]): Promise<void> {
-  const [, teamId, attempt, taskId] = KEPT_HOLDER_RE.exec(kept.holder) ?? [];
+  const [, teamId, attempt, taskId, own = ""] = KEPT_HOLDER_RE.exec(kept.holder) ?? [];
   const machine = (await listMachines()).find((m) => m.id === kept.machineId);
   // Asked again for each: the one before it may have taken minutes. A machine in use is left to its run.
   if (!teamId || !machine || !(await getMachinesEnabled()) || placing.has(machine.id) || !isMachineFree(machine.id, machine.kind)) return;
@@ -744,7 +744,7 @@ async function fetchKept(kept: ReturnType<typeof ec2KeptWork>[number]): Promise<
     // Nowhere to bring it: no instance is started for that.
     let detail = "its project or its branch is no longer on this ClawBox";
     if (repo && base?.code === 0) {
-      const closed = await fetchKeptCheckout({ machine: { id: machine.id, name: machine.name }, teamId, checkout: { path: path.join(repo, WORKTREES_DIR, attempt), branch }, kept: { repo, base: base.stdout.trim() } })
+      const closed = await fetchKeptCheckout({ machine: { id: machine.id, name: machine.name }, teamId, checkout: { path: path.join(repo, WORKTREES_DIR, attempt + own), branch }, kept: { repo, base: base.stdout.trim() } })
         .catch((err: unknown): Awaited<ReturnType<typeof fetchKeptCheckout>> => ({ reached: false, commits: 0, detail: err instanceof Error ? firstLine(err.message, 200) : "the machine could not be closed" }));
       if (closed.refused === "busy" || closed.refused === "budget_capped" || closed.refused === "machines_off") {
         // Not a try: as it was before.
@@ -1710,7 +1710,7 @@ export async function answerTeamDecision(entry: DecisionEntry, revision: number 
       // Overtaken by a message to the run after this answer was claimed (tellRun's rule).
       if (revision !== null && runMessageRevision(run.id) !== revision) return overtakenReply(run.id);
       // The answer to this entry alone: the run's other open questions stay open.
-      const sent = queueRunMessage(run.id, message, { answersDecision: true });
+      const sent = queueRunMessage(run.id, message, { answersDecision: true, fromAssistant: entry.answer?.by === "assistant" });
       return { ok: true, detail: sent.delivered ? `Sent to run ${run.id}.` : `Queued for run ${run.id}; it reads it when its current turn ends.` };
     }
     case "teamPrGreen:mergeNow":
@@ -1970,6 +1970,13 @@ async function continueTeam(team: LiveTeam, reopened = false): Promise<void> {
   return runTeam(team, board.source, { phase: "work" });
 }
 
+/** Where a task's shell reviewer worked: under the longer name when an earlier team's folder had the plain one (addWorkerWorktree). */
+function reviewCheckoutPath(board: TeamBoard, task: TeamTask): string {
+  const plain = path.join(board.directory, WORKTREES_DIR, `review-${task.task_id}-${task.attempts}`);
+  const own = plain + board.id.replace(/^team/, "");
+  return fs.existsSync(own) ? own : plain;
+}
+
 /** One orphaned board closed — see `closeOrphanedTeams`. */
 async function closeOrphanedTeam(board: TeamBoard, sweep: { stopRequested: boolean }): Promise<void> {
   const bus = new TeamBus(board);
@@ -2057,7 +2064,7 @@ async function closeOrphanedTeam(board: TeamBoard, sweep: { stopRequested: boole
       const first = board.runs.findIndex((r) => r.id === task.reviewRunId);
       const runIds = [task.reviewRunId, ...board.runs.slice(first + 1).filter((r) => first >= 0 && r.role === "reviewer" && r.taskId === task.task_id).map((r) => r.id)];
       if (runIds.some((id) => unsettled.has(id))) continue;
-      const checkout = path.join(board.directory, WORKTREES_DIR, `review-${task.task_id}-${task.attempts}`);
+      const checkout = reviewCheckoutPath(board, task);
       if (!fs.existsSync(checkout)) continue;
       // A review on a CODING MACHINE: its workspace there goes too, and the machine is let go.
       const reviewedOn = placedMachineFrom(getRun(task.reviewRunId)?.machine);
@@ -3658,27 +3665,43 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
       bus.send(SYSTEM, { type: "note", task_id: task.task_id, text: `Worker ${run.id} ran on ${remoteAt.name}: ${came}${closed.detail ? ` (${closed.detail})` : ""}.` });
     }
   }
-  // The rest of its output was passed over unread after a restart
-  // (CodingRun.outputUnread): its record may name none of what it wrote, so
-  // nothing below would miss it. What it left uncommitted goes on its branch
-  // before any way out of here takes its worktree, however it ended; never
-  // merged. Committed where the worker left HEAD, then brought onto that branch
-  // (a commit on a detached HEAD goes with the worktree). What cannot be put
-  // there keeps its worktree, and is said.
+  // What it left uncommitted goes on its branch before any way out of here
+  // takes its worktree, however it ended (closeOrphanedTeam's rule). Committed
+  // where the worker left HEAD, then brought onto that branch (a commit on a
+  // detached HEAD goes with the worktree). What cannot be put there keeps its
+  // worktree, and is said.
   let kept = false;
-  if (worktree && settled?.outputUnread === true) {
-    const harvested = await harvestWorktree(worktree.path, buildCommitMessage({ runId: run.id, task: settled.task, summary: settled.summary }));
+  const putOnBranch = async (type: "note" | "alert"): Promise<void> => {
+    if (!worktree) return;
+    const harvested = await harvestWorktree(worktree.path, buildCommitMessage({ runId: run.id, task: record?.task ?? task.task_description, summary: record?.summary ?? null }));
     const brought = harvested.ok ? await adoptOwnBranchWork(worktree.path, worktree.branch) : harvested;
     if (!brought.ok) {
       kept = true;
-      bus.send(SYSTEM, { type: "note", task_id: task.task_id, text: `Could not put what ${run.id} left uncommitted on ${worktree.branch}, so its worktree is kept at ${worktree.path}: ${firstLine(brought.detail, 200)}` });
+      const said = `Worktree kept at ${worktree.path}: could not put what ${run.id} left uncommitted on ${worktree.branch}: ${firstLine(brought.detail, 200)}`;
+      if (type === "note") {
+        bus.send(SYSTEM, { type, task_id: task.task_id, text: said });
+      } else {
+        // The failed commit has its own alert where it counts toward MAX_ALERTS; this one names the folder.
+        team.uncountedAlerts += 1;
+        bus.send(SYSTEM, { type, task_id: task.task_id, reason: said });
+      }
     } else if (harvested.ok && harvested.files.length) {
       const n = harvested.files.length;
       bus.send(SYSTEM, { type: "note", task_id: task.task_id, text: `Committed ${n} uncommitted file(s) ${run.id} left behind on ${worktree.branch}: ${harvested.files.slice(0, 5).join(", ")}${n > 5 ? ", …" : ""}` });
     }
-  }
+  };
+  // The worktree of work that was not merged goes, once nothing is in it alone.
+  const letGo = async (): Promise<void> => {
+    if (!worktree || kept) return;
+    if (settled?.outputUnread !== true && fs.existsSync(worktree.path)) await putOnBranch("alert");
+    if (!kept) await removeWorktree(board.directory, worktree.path);
+  };
+  // The rest of its output was passed over unread after a restart
+  // (CodingRun.outputUnread): its record may name none of what it wrote, so
+  // nothing below would miss it. Put on its branch first, and never merged.
+  if (settled?.outputUnread === true) await putOnBranch("note");
   if (team.stopRequested) {
-    if (worktree && !kept) await removeWorktree(board.directory, worktree.path);
+    await letGo();
     return false;
   }
   // HELD while it worked: a dependency was reopened under it and its worker
@@ -3688,7 +3711,7 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
   const held = team.held.get(task.task_id);
   if (held) {
     team.held.delete(task.task_id);
-    if (worktree && !kept) await removeWorktree(board.directory, worktree.path);
+    await letGo();
     bus.send(SYSTEM, { type: "hold", task_id: task.task_id, dependency: held.dependency, reason: held.reason });
     return true;
   }
@@ -3697,7 +3720,7 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
   // rather than failed, never against its two tries; a second such stop
   // ends it the ordinary way, below.
   if (team.budgetStopped.delete(run.id) && board.tasks.find((t) => t.task_id === task.task_id)?.budgetReoffers === 0) {
-    if (worktree && !kept) await removeWorktree(board.directory, worktree.path);
+    await letGo();
     bus.send(SYSTEM, { type: "budget_reopen", task_id: task.task_id, notes: `The previous worker (${run.id}) was paused for over ${Math.round(RUN_BUDGET_MS / 60_000)} minutes and nobody resumed it, so the team stopped it. Start the task afresh.` });
     return true;
   }
@@ -3713,7 +3736,7 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
     const count = Number.parseInt(ahead.stdout.trim(), 10);
     // Work whose output was passed over unread is never merged, so not carried on either: it stays on its branch.
     const carried = settled?.outputUnread !== true && (ahead.code !== 0 || !Number.isFinite(count) || count > 0);
-    if (!kept) await removeWorktree(board.directory, worktree.path);
+    await letGo();
     // Stop, or a reopened dependency, may have come during the probe or the
     // removal: the board is not touched after a Stop, and a hold is this
     // attempt's — never left for the next worker to be set aside by.
@@ -3744,7 +3767,7 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
   // names it, for the lead or the owner to act on. Nothing of it is merged.
   const missing = ok && settled && board.inputs?.length ? missingInputs(settled.resultText ?? settled.summary) : [];
   if (missing.length) {
-    if (worktree && !kept) await removeWorktree(board.directory, worktree.path);
+    await letGo();
     const said = missing.map((name) => `${INPUT_MISSING} ${name}`);
     // Not the team's work going wrong, so not toward MAX_ALERTS: a file
     // nobody gave it would otherwise stop the team at its third task. Counted
@@ -3871,7 +3894,9 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
         }
       }
     }
-    if (!kept) await removeWorktree(board.directory, worktree.path);
+    // Merged, what is still uncommitted is what the worker left out of its commit.
+    if (ok && !mergeRefusal) await removeWorktree(board.directory, worktree.path);
+    else await letGo();
   }
   bus.send(me, { type: "result", task_id: task.task_id, result, worker_id: run.id });
   bus.send(me, { type: "status_update", task_id: task.task_id, status: ok ? "complete" : "failed", worker_id: run.id });
@@ -4068,12 +4093,12 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
     // A review that ran on a coding machine: its workspace there goes too.
     const reviewedOn = placedMachineFrom((settled ?? getRun(task.reviewRunId))?.machine);
     if (reviewedOn && board.branch) {
-      await closeOnMachine(board, reviewedOn, { path: path.join(board.directory, WORKTREES_DIR, `review-${task.task_id}-${task.attempts}`) }, { bringBack: false, runIds: [task.reviewRunId, ...(reask ? [reask.id] : [])] });
+      await closeOnMachine(board, reviewedOn, { path: reviewCheckoutPath(board, task) }, { bringBack: false, runIds: [task.reviewRunId, ...(reask ? [reask.id] : [])] });
       machineLost = !!settled && remoteRunLost(settled);
     }
     if (team.stopRequested) return false;
     if (board.branch) {
-      const checkout = path.join(board.directory, WORKTREES_DIR, `review-${task.task_id}-${task.attempts}`);
+      const checkout = reviewCheckoutPath(board, task);
       if (fs.existsSync(checkout)) await removeWorktree(board.directory, checkout, { dropBranch: workerBranchName(board.id, `review-${task.task_id}`, task.attempts) });
     }
     if (!underReview(board, task.task_id)) return true;

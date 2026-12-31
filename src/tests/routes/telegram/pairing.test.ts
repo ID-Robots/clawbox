@@ -215,6 +215,15 @@ describe("/setup-api/telegram/pairing", () => {
     expect(body.error).toMatch(/expired/i);
   });
 
+  it("POST says so when the contact could not be given a conversation of their own first", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mockApprove.mockRejectedValue(Object.assign(new Error("They were not approved."), { code: "contact_conversation_failed" }));
+    const res = await POST(postReq({ code: "FQL2A98K" }));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: "They were not approved.", code: "contact_conversation_failed" });
+    expect(mockSet).not.toHaveBeenCalled();
+  });
+
   it("POST maps a CLI timeout to a 500", async () => {
     mockApprove.mockRejectedValue(new Error("openclaw pairing approve timed out after 30000ms"));
     const res = await POST(postReq({ code: "FQL2A98K" }));

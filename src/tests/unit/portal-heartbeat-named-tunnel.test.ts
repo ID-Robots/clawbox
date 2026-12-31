@@ -420,3 +420,153 @@ describe("the named tunnel follows the account off the box", () => {
     }
   });
 });
+
+/**
+ * A trial box waits in the pool with a named tunnel and no account: having none
+ * is normal until it is claimed. Only a box known to be waiting keeps it.
+ */
+describe("a trial box waiting for its claim", () => {
+  const CLAWAI_TOKEN = "claw_0123456789abcdef0123456789abcdef";
+  const CLAIM = {
+    claimId: "claim-1",
+    journeyId: "journey-1",
+    claimedAt: "2026-01-01T00:00:00.000Z",
+    loginTokenSha256: "a".repeat(64),
+    loginTokenExpiresAt: "2026-01-01T01:00:00.000Z",
+    portalUrl: "https://portal.invalid",
+  };
+  type FileState = "there" | "absent" | "unreadable";
+
+  /** What the web server sees of root's trial.env and of the pool agent's claimed marker. */
+  function box(trialEnv: FileState, claimedMarker: FileState = "absent") {
+    const states: Record<string, FileState> = {
+      "/etc/clawbox/trial.env": trialEnv,
+      "/var/lib/clawbox/trial-claimed": claimedMarker,
+    };
+    const realStat = fs.stat;
+    vi.spyOn(fs, "stat").mockImplementation((async (file: string) => {
+      const state = states[file];
+      if (!state) return realStat(file);
+      if (state === "there") return {};
+      throw Object.assign(new Error(state), { code: state === "absent" ? "ENOENT" : "EACCES" });
+    }) as unknown as typeof fs.stat);
+  }
+
+  async function expectKept() {
+    expect(await fs.readFile(CRED, "utf-8")).toContain(`hostname=${HOST}`);
+    expect(cloudflaredState.startTunnelService).not.toHaveBeenCalled();
+  }
+
+  async function expectDropped() {
+    await expect(fs.readFile(CRED, "utf-8")).rejects.toThrow();
+    expect(cloudflaredState.startTunnelService).toHaveBeenCalledTimes(1);
+  }
+
+  beforeEach(async () => {
+    await storeCredential();
+    await configStore.set("clawai_token", undefined);
+  });
+
+  afterEach(async () => {
+    await configStore.set("trial", undefined);
+    await configStore.set("clawai_token", CLAWAI_TOKEN);
+  });
+
+  it("keeps its named tunnel without an account, beat after beat", async () => {
+    box("there");
+    await beat(`https://${HOST}`);
+    await beat(`https://${HOST}`);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await expectKept();
+  });
+
+  it("drops it once claimed, when the account is gone", async () => {
+    box("there", "there");
+    await configStore.set("trial", CLAIM);
+    await beat(`https://${HOST}`);
+    await expectDropped();
+  });
+
+  it("drops it when only the store knows of the claim", async () => {
+    box("there");
+    await configStore.set("trial", CLAIM);
+    await beat(`https://${HOST}`);
+    await expectDropped();
+  });
+
+  it("drops it when only the claimed marker is left, as after a factory reset", async () => {
+    box("there", "there");
+    await beat(`https://${HOST}`);
+    await expectDropped();
+  });
+
+  it("a normal box without an account drops it", async () => {
+    box("absent");
+    await beat(`https://${HOST}`);
+    await expectDropped();
+  });
+
+  it.each([401, 403])("drops it when the portal refuses the box (%i)", async (status) => {
+    box("there");
+    await configStore.set("clawai_token", CLAWAI_TOKEN);
+    fetchMock.mockResolvedValue(new Response("", { status }));
+    await beat(`https://${HOST}`);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await expectDropped();
+  });
+
+  it("drops it when the portal asks for the revoke", async () => {
+    box("there");
+    await configStore.set("clawai_token", CLAWAI_TOKEN);
+    fetchMock.mockResolvedValue(ok({ success: true }));
+    await beat(`https://${HOST}`);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await expectDropped();
+  });
+
+  it("still finishes an earlier revoke whose restart failed", async () => {
+    const MODE = path.join(CF_DIR, "tunnel.mode");
+    box("there");
+    await fs.rm(CRED);
+    await fs.writeFile(MODE, "named\n");
+    try {
+      await beat(`https://${HOST}`);
+      expect(cloudflaredState.startTunnelService).toHaveBeenCalledTimes(1);
+    } finally {
+      await fs.rm(MODE, { force: true });
+    }
+  });
+
+  it("drops it when it cannot be read whether this is a trial box", async () => {
+    box("unreadable");
+    await beat(`https://${HOST}`);
+    await expectDropped();
+  });
+
+  it("drops it when the claimed marker cannot be read", async () => {
+    box("there", "unreadable");
+    await beat(`https://${HOST}`);
+    await expectDropped();
+  });
+
+  it("is not taken for unclaimed while the store cannot be read", async () => {
+    box("there");
+    const { isUnclaimedTrialBox } = await import("@/lib/trial");
+    expect(await isUnclaimedTrialBox()).toBe(true);
+    const configPath = path.join(TEST_ROOT, "data", "config.json");
+    const saved = await fs.readFile(configPath, "utf-8");
+    await fs.writeFile(configPath, "{ half-written");
+    try {
+      expect(await isUnclaimedTrialBox()).toBe(false);
+    } finally {
+      await fs.writeFile(configPath, saved);
+    }
+  });
+
+  it("drops it when the stored claim cannot be made out", async () => {
+    box("there");
+    await configStore.set("trial", { claimId: 7 });
+    await beat(`https://${HOST}`);
+    await expectDropped();
+  });
+});

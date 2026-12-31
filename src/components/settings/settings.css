@@ -49,6 +49,10 @@
 .set-picture-add:hover { color: var(--k-ink); }
 .set-picture-off { position: absolute; top: 5px; right: 5px; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: var(--k-on-picture); color: var(--k-drawn-ink) !important; cursor: pointer; }
 .set-picture-off .k-i { font-size: 15px; }
+.set-live-off { display: grid; place-items: center; width: 100%; height: 100%; color: var(--k-ink-3); }
+#set-live > .set-pictures { margin-top: 14px; }
+.set-live-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.set-live-view { position: relative; aspect-ratio: 16 / 10; border-radius: 12px; overflow: hidden; background: var(--k-picture); box-shadow: 0 0 0 1px var(--k-edge); }
 .set-colour { width: 44px; height: 30px; padding: 0; border: 0; border-radius: var(--k-r-in); background: none; cursor: pointer; }
 .set-colour::-webkit-color-swatch-wrapper { padding: 0; } .set-colour::-webkit-color-swatch { border: 0; border-radius: var(--k-r-in); box-shadow: inset 0 0 0 1px var(--k-well-edge); }
 

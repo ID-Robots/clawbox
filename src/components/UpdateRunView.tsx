@@ -1167,7 +1167,7 @@ export function UpdateRunView({
   const header = (
     <div className="min-w-0">
       <p className="us-eyebrow m-0 mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-orange-400">
-        {tr("update.title", "System Update")}
+        {tr("set.update", "Updates")}
       </p>
       <Heading className="us-title m-0 font-display text-[32px] font-bold leading-tight tracking-[-0.02em] text-[var(--text-primary)]">
         {headline}
@@ -1226,7 +1226,7 @@ export function UpdateRunView({
           {(!state || waiting) && !failed && (
             <span className="us-spin h-3.5 w-3.5 shrink-0 rounded-full border-2 border-[var(--coral-bright)] border-t-transparent motion-safe:animate-spin" aria-hidden="true" />
           )}
-          <span className="truncate">{countHeadline}</span>
+          <span className="sm:truncate">{countHeadline}</span>
         </span>
         {steps.length > 0 && (
           <span className="inline-flex shrink-0 items-center gap-2">
@@ -1251,7 +1251,7 @@ export function UpdateRunView({
       {steps.length > 0 && (
         <>
           <div className="us-meter mt-4">
-            <UpdateStepMeter steps={steps} phase={phase} label={tr("update.title", "System Update")} />
+            <UpdateStepMeter steps={steps} phase={phase} label={tr("set.update", "Updates")} />
           </div>
           <div className="us-list mt-[18px]">
             <UpdateStepList steps={listedSteps} phase={phase} />

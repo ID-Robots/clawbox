@@ -7,6 +7,7 @@ const FORMS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^ingest: \d+ document/, "read"],
   [/^ingest: (.+)$/, "readFrom"],
   [/^verify: /, "confirmed"],
+  [/^settle: /, "settled"],
   [/^connect: /, "linked"],
   [/^structure: /, "overview"],
   [/^summaries: /, "summary"],

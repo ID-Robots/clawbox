@@ -4,7 +4,8 @@
  * Coding agent (TASK-4029): give a coding job, watch it, get the result.
  *
  * It opens on what goes on now, in all projects (`coding/Now.tsx`); the projects are
- * the tab beside it (`coding/Projects.tsx`). A project is ONE conversation, where work is asked
+ * the tab beside it (`coding/Projects.tsx`), and their pull requests on GitHub the
+ * third (`coding/PullRequests.tsx`). A project is ONE conversation, where work is asked
  * for, with an overview beside it: what waits for you, what is ready, what
  * works, what is done (`coding/ProjectPage.tsx`). A run and a team open in that
  * pane, whole. What the assistant solved, and every question of all projects,
@@ -35,7 +36,8 @@ import Now, { LAST_FEW } from "./coding/Now";
 import { Questions } from "./coding/Overview";
 import { runTitle, TroubleNote, workName, type App } from "./coding/parts";
 import ProjectPage, { type Opened } from "./coding/ProjectPage";
-import Projects, { Head } from "./coding/Projects";
+import Projects, { FIRST_TABS, Head } from "./coding/Projects";
+import PullRequests from "./coding/PullRequests";
 import RunPage from "./coding/RunPage";
 import Settings from "./coding/Settings";
 import Solved from "./coding/Solved";
@@ -63,8 +65,8 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   const [removed, setRemoved] = useState<{ folder: string; trashPath: string } | null>(null);
   /** Whether the list of everything finished stands open: a task opened from it leads back to it as it was. */
   const [finished, setFinished] = useState(false);
-  /** As many of the finished ones as the first tab showed. */
-  const few = useState(LAST_FEW), tabs = useId();
+  /** The first tab's own such list, open or shut, and as many as it showed. */
+  const done = useState(false), few = useState(LAST_FEW), tabs = useId();
   // What did not work is said at the top of whichever page is up, and brought on screen: a button far down a page is no closer to it.
   const said = useRef<HTMLDivElement>(null);
   useEffect(() => { if (a.trouble) said.current?.scrollIntoView?.({ block: "nearest" }); }, [a.trouble]);
@@ -85,7 +87,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
     ask: standalone ? undefined : (about) => { if (about) openNewAppCard(about); else openNewAppCard(); },
   };
   // One page needs no list beside it: the settings are its gear. Before setup they are the way back out.
-  const first = { id: "projects", label: t(fresh ? "codingAgent.app.start" : p.first === "now" ? "codingAgent.app.now" : "codingAgent.app.projects"), icon: fresh ? "flag" : "folder" };
+  const first = { id: "projects", label: t(fresh ? "codingAgent.app.start" : FIRST_TABS[p.first]), icon: fresh ? "flag" : "folder" };
   const groups: NavGroup[] = [
     { id: "work", label: t("codingAgent.app.work"), items: [first] },
     ...(fresh ? [{ id: "set", label: t("codingAgent.openSettings"), items: [{ id: "settings", label: t("codingAgent.openSettings"), icon: "settings" }] }] : []),
@@ -124,7 +126,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
     ),
   } : null;
   const asks = opened ? asksOf(opened.id, work) : [];
-  /** The first page, on either of its tabs. */
+  /** The first page, on any of its tabs. */
   const atFirst = at === "projects" && !fresh && !project && !opened;
   // Back on the first tab: the list where it stood, and the keyboard on the line that was pressed.
   const left = useRef<{ top: number; item: string } | null>(null);
@@ -145,7 +147,8 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
           : project ? <ProjectPage key={project.directory} app={app} project={project} work={work} opened={opened} back={step} narrow={narrow} />
             : at === "solved" ? <Solved app={app} work={work} />
               : opened ? <>{asks.length > 0 && <Questions app={app} decisions={asks} inItem />}{opened.page}</>
-                : p.first === "now" ? <Now app={{ ...app, p: { ...p, showRun: (id) => { leave(id); p.showRun(id); }, showTeam: (id) => { leave(id); p.showTeam(id); } } }} work={work} few={few} />
+                : p.first === "now" ? <Now app={{ ...app, p: { ...p, showRun: (id) => { leave(id); p.showRun(id); }, showTeam: (id) => { leave(id); p.showTeam(id); } } }} work={work} few={few} finished={done} />
+                : p.first === "prs" ? <PullRequests app={app} />
                   : <Projects app={app} work={work} removed={removed} onSeen={() => setRemoved(null)} finished={finished} onFinished={setFinished} />;
   // With the delete question open, Back closes it rather than leaving the project underneath it.
   useMobileBack(deleting !== null, () => setDeleting(null));
@@ -159,7 +162,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
         {at === "solved" && !fresh && !project && !opened && <PageHeader title={t("codingAgent.app.solved")} about={t("codingAgent.app.solvedAbout")} />}
         {!atFirst ? page : (
           <>
-            <div className="co-tabs"><Tabs label={t("app.codingAgent")} base={tabs} value={p.first} onPick={p.showFirst} tabs={[{ id: "now", label: t("codingAgent.app.now"), testId: "coding-tab-now" }, { id: "projects", label: t("codingAgent.app.projects"), testId: "coding-tab-projects" }]} /></div>
+            <div className="co-tabs"><Tabs label={t("app.codingAgent")} base={tabs} value={p.first} onPick={p.showFirst} tabs={(["now", "projects", "prs"] as const).map((id) => ({ id, label: t(FIRST_TABS[id]), testId: `coding-tab-${id}` }))} /></div>
             <div {...tabPanel(tabs, p.first)} className="co-page"><Head app={app} />{page}</div>
           </>
         )}

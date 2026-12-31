@@ -6,6 +6,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { collectClaims } from "@/lib/prime-radiant/contradictions";
 import { git, headCommit, logForPath, showFileAt } from "@/lib/prime-radiant/git";
 import { gateIgnores, judgeTouch, verifiedTouches } from "@/lib/prime-radiant/gate";
 import { HistoryError, pageHistory, revertCommit, safeCommitId, vaultDiff } from "@/lib/prime-radiant/history";
@@ -23,7 +24,7 @@ import {
 } from "@/lib/prime-radiant/review-store";
 import { readRetiredLedger } from "@/lib/prime-radiant/state-db";
 import { cleanVerifiedText, verifyClaim, VerifyError } from "@/lib/prime-radiant/verify";
-import { ensureVault, readPage, vaultOperation, VaultLintBlockedError } from "@/lib/prime-radiant/vault";
+import { ensureVault, readPage, readVaultSnapshot, vaultOperation, VaultLintBlockedError } from "@/lib/prime-radiant/vault";
 import { claim, pageText } from "../helpers/prime-radiant-fixtures";
 
 /** A synthetic token shape, built so no literal credential sits in the file. */
@@ -99,6 +100,82 @@ describe("review store", () => {
     expect(list.total).toBe(2);
     expect(list.counts).toEqual({ open: 1, resolved: 1, later: 0 });
     expect(countWaitingForRuns(vault, ["run-000000000001"])).toBe(0);
+  });
+
+  it("brings a waiting item up to date: the new evidence first, its own lines that pass kept, its candidates untouched, nothing dropped unsaid", () => {
+    const candidates = [{ text: "A", page: null, evidence: [] }];
+    const raise = (lines: string[], extra: object = {}) =>
+      addReviewItem(vault, { kind: "lint", pages: ["concepts/pricing.md"], evidence: [{ kind: "lint", note: lines[0] }, ...lines.slice(1).map((note) => ({ kind: "source", note, source: "doc" }))], dedupeKey: "k", carry: (l) => l.source === "doc", ...extra });
+    const first = addReviewItem(vault, { kind: "lint", pages: ["concepts/pricing.md"], candidates, evidence: [{ kind: "lint", note: "night 1" }, { kind: "source", note: "one", source: "doc" }], dedupeKey: "old:branch:k" });
+    // Found by what it asks, under another key; from then on under this one.
+    const waitingAs = (i: { pages: string[] }) => i.pages[0] === "concepts/pricing.md";
+    expect(raise(["night 2", "two"], { waitingAs, candidates: [{ text: "B", page: null, evidence: [] }] })).toMatchObject({ created: false, item: { id: first.item.id } });
+    expect(raise(["night 3", "two"])).toMatchObject({ created: false, item: { id: first.item.id } });
+    const item = getReviewItem(vault, first.item.id)!;
+    expect(item.evidence.map((e) => e.note)).toEqual(["night 3", "two", "one"]);
+    expect(item.candidates.map((c) => c.text)).toEqual(["A"]);
+    raise(["night 4", ...Array.from({ length: 58 }, (_, i) => `fact ${i}`)]);
+    const full = getReviewItem(vault, first.item.id)!.evidence;
+    expect(full).toHaveLength(60);
+    expect(full.at(-1)!.note).toMatch(/^2 older lines are not listed here/);
+  });
+
+  it("adds the night's own new answer to a waiting item at the end, letter for letter another one, while there is room", () => {
+    const raise = (text: string) =>
+      addReviewItem(vault, {
+        kind: "verified-touch",
+        candidates: [{ text: "The stick holds 10 MB.", page: "concepts/stick.md", evidence: [{ kind: "verified-claim" }] }, { text, page: "concepts/stick.md", evidence: [{ kind: "nightly-proposal" }] }],
+        evidence: [{ kind: "gate", note: text }],
+        dedupeKey: "k",
+        carry: () => false,
+      }).item;
+    const first = raise("The stick holds 100 MB.");
+    raise("The stick holds 100 Mb.");
+    expect(raise("The stick holds 100 MB.")).toEqual(getReviewItem(vault, first.id));
+    const kept = getReviewItem(vault, first.id)!.candidates;
+    expect(kept.map((c) => c.text)).toEqual(["The stick holds 10 MB.", "The stick holds 100 MB.", "The stick holds 100 Mb."]);
+    expect(kept.slice(0, 2)).toEqual(first.candidates);
+    for (let i = 1; i <= 7; i++) raise(`The stick holds ${i} GB.`);
+    const full = getReviewItem(vault, first.id)!;
+    expect(full.candidates.map((c) => c.text)).toEqual([...kept.map((c) => c.text), ...[1, 2, 3, 4, 5].map((i) => `The stick holds ${i} GB.`)]);
+    expect(full.evidence).toEqual([{ kind: "gate", note: "The stick holds 7 GB." }]);
+  });
+
+  it("a person's dismissal under an older key answers once, and is the key's from then on", () => {
+    const raise = (key: string, note: string, extra: object = {}) => addReviewItem(vault, { kind: "lint", pages: ["concepts/pricing.md"], evidence: [{ kind: "lint", note }], dedupeKey: key, ...extra });
+    const settle = (key: string, by: "owner" | "auto" | "assistant") => {
+      const { item } = raise(key, key);
+      settleReviewItem(vault, item.id, "resolved", { action: "dismiss", by });
+      return item.id;
+    };
+    const asked = { keepDismissed: (d: { evidence: { note?: string }[] }) => d.evidence.some((e) => e.note === "tonight"), dismissedAs: (d: { pages: string[] }) => d.pages[0] === "concepts/pricing.md" };
+    // One a pass closed is nobody's answer.
+    settle("old:0", "auto");
+    const other = raise("other", "tonight", asked);
+    expect(other).toMatchObject({ created: true });
+    settleReviewItem(vault, other.item.id, "resolved", { action: "dismiss", by: "auto" });
+    // Nor is the assistant's own a person's: under another key it answers nothing.
+    settle("old:assistant", "assistant");
+    const asks = raise("asks", "tonight", asked);
+    expect(asks).toMatchObject({ created: true });
+    settleReviewItem(vault, asks.item.id, "resolved", { action: "dismiss", by: "auto" });
+
+    const olds = [settle("old:1", "owner"), settle("old:2", "owner")];
+    const first = raise("k", "tonight", asked);
+    expect(first).toMatchObject({ created: false, dismissed: true });
+    expect(olds).toContain(first.item.id);
+    expect(getReviewItem(vault, first.item.id)).toMatchObject({ status: "resolved", resolution: { by: "owner" }, evidence: [{ note: "tonight" }, { note: expect.stringMatching(/^old:/) }] });
+    expect(raise("k", "tonight", asked)).toMatchObject({ dismissed: true, item: { id: first.item.id } });
+    // Something it never said: the other old dismissal does not answer for it.
+    expect(raise("k", "tomorrow", { ...asked, keepDismissed: () => false })).toMatchObject({ created: true });
+  });
+
+  it("a question the assistant dismissed is not asked again while its texts read the same", () => {
+    const raise = (text: string) => addReviewItem(vault, { kind: "contradiction", dedupeKey: "k", keepDismissed: true, candidates: [{ text, page: null, evidence: [] }, { text: "B", page: null, evidence: [] }] });
+    const { item } = raise("A");
+    settleReviewItem(vault, item.id, "resolved", { action: "dismiss", by: "assistant" });
+    expect(raise("A")).toMatchObject({ created: false, dismissed: true, item: { id: item.id } });
+    expect(raise("A, changed")).toMatchObject({ created: true });
   });
 
   it("reads a hand-raised item strictly", () => {
@@ -289,6 +366,145 @@ describe("resolving review items", () => {
     await expect(resolveReviewItem(item.id, { action: "dismiss" }, { by: "owner" })).rejects.toMatchObject({ code: "already_resolved" });
   });
 
+  /** What a page says of its claims, and what is retired: all a pick may change. */
+  const facts = async () => ({
+    head: (await headCommit(vault))?.sha,
+    retired: readRetiredLedger(vault),
+    pages: await Promise.all(["concepts/pricing.md", "concepts/shipping.md"].map(async (p) => (await readPage(p))?.text)),
+  });
+
+  it.each([
+    ["the losing one, which it would retire", "concepts/shipping.md", { title: "Catalogue", claims: [{ ...PRICE_B, text: "A blue widget costs 12 EUR without VAT." }] }, 0],
+    ["the losing one, by its unit alone", "concepts/shipping.md", { title: "Catalogue", claims: [{ ...PRICE_B, text: "A blue widget costs 12 Eur." }] }, 0],
+    ["the disputed one, which the other's words would replace", "concepts/pricing.md", { claims: [{ ...PRICE_A, text: "A blue widget costs 10 EUR until May." }] }, 1],
+    ["the very one picked", "concepts/pricing.md", { claims: [{ ...PRICE_A, text: "A blue widget costs 10 EUR until May." }] }, 0],
+  ])("pick: refused, and nothing changed, once a side was reworded: %s", async (_which, page, to, candidate) => {
+    const item = await disputed();
+    await seed({ [page]: pageText(to) }, "edit: reworded");
+    const before = await facts();
+    for (const who of [{ by: "owner" }, { by: "owner", via: "assistant" }]) {
+      await expect(resolveReviewItem(item.id, { action: "pick", candidate }, who)).rejects.toMatchObject({ code: "reworded", status: 409, message: expect.stringMatching(/Settle it with verify/) });
+    }
+    expect(await facts()).toEqual(before);
+    expect(getReviewItem(vault, item.id)?.status).toBe("open");
+    // What a person writes themselves still settles it.
+    expect((await resolveReviewItem(item.id, { action: "new", text: "A blue widget costs 11 EUR." }, { by: "owner" })).item.status).toBe("resolved");
+  });
+
+  /** A file of the vault nobody can read as a page, put there by hand. */
+  const broken = async (rel: string, text: string) => {
+    fs.writeFileSync(path.join(vault, rel), `---\ntitle: [\n---\n${text}\n`);
+    await git(vault, ["add", rel]);
+    await git(vault, ["commit", "-m", "by hand"]);
+  };
+  it.each([
+    ["it is one of the item's", "concepts/shipping.md", "Nothing."],
+    ["it has one of the item's ids", "concepts/moved.md", `- id: ${PRICE_B.id}`],
+  ])("pick: refused while a page cannot be read and %s", async (_why, rel, text) => {
+    const item = await disputed();
+    await broken("concepts/other.md", "Nothing of it.");
+    await broken(rel, text);
+    const before = await facts();
+    await expect(resolveReviewItem(item.id, { action: "pick", candidate: 0 }, { by: "owner" })).rejects.toMatchObject({ code: "reworded" });
+    expect(await facts()).toEqual(before);
+    fs.rmSync(path.join(vault, rel));
+    await git(vault, ["commit", "-am", "by hand"]);
+    // A page that is gone has no words, and one with nothing of the item is none of its business.
+    expect((await resolveReviewItem(item.id, { action: "pick", candidate: 0 }, { by: "owner" })).item.status).toBe("resolved");
+  });
+
+  it("pick: refused where a page no candidate names has a fact raised in two wordings", async () => {
+    const other = "A blue widget costs 13 EUR.";
+    const page = (text: string) => pageText({ title: "Catalogue", claims: [{ ...PRICE_B, text }] });
+    await seed({ "concepts/pricing.md": pageText({ claims: [PRICE_A] }), "concepts/moved.md": page(other) });
+    const raise = (second: string) =>
+      addReviewItem(vault, {
+        kind: "contradiction",
+        claimId: PRICE_A.id,
+        pages: ["concepts/pricing.md"],
+        candidates: [
+          { text: PRICE_A.text, page: "concepts/pricing.md", claimId: PRICE_A.id, evidence: [] },
+          { text: PRICE_B.text, page: "concepts/shipping.md", claimId: PRICE_B.id, evidence: [] },
+          { text: second, page: "concepts/list.md", claimId: PRICE_B.id, evidence: [] },
+        ],
+        dedupeKey: second,
+      }).item;
+    const item = raise(other);
+    const before = (await readPage("concepts/moved.md"))?.text;
+    await expect(resolveReviewItem(item.id, { action: "pick", candidate: 0 }, { by: "owner" })).rejects.toMatchObject({ code: "reworded" });
+    expect((await readPage("concepts/moved.md"))?.text).toBe(before);
+    // Raised twice in the words it has, it is no other fact.
+    await seed({ "concepts/moved.md": page(PRICE_B.text) });
+    expect((await resolveReviewItem(raise(PRICE_B.text).id, { action: "pick", candidate: 0 }, { by: "owner" })).item.status).toBe("resolved");
+  });
+
+  it("pick: refused also when the rewording was only being written as it came", async () => {
+    const item = await disputed();
+    const reword = seed({ "concepts/shipping.md": pageText({ title: "Catalogue", claims: [{ ...PRICE_B, text: "A blue widget costs 14 EUR." }] }) }, "edit: reworded");
+    await expect(resolveReviewItem(item.id, { action: "pick", candidate: 0 }, { by: "owner" })).rejects.toMatchObject({ code: "reworded" });
+    await reword;
+    expect(readRetiredLedger(vault)).toEqual([]);
+    expect(getReviewItem(vault, item.id)?.status).toBe("open");
+  });
+
+  /** The price against what another page says, raised as the night raises it: from what it reads of the claims (contradictions.ts). */
+  const NOTE = "acme-sales/widget-catalogue/orders";
+  const noteSays = (text: string) => seed({ "concepts/pricing.md": pageText({ claims: [PRICE_A] }), "concepts/shipping.md": pageText({ title: "Catalogue", claims: [claim(NOTE, text)] }) });
+  const raisedOn = async (text: string) => {
+    await noteSays(text);
+    const read = collectClaims(await readVaultSnapshot(vault));
+    const candidates = [PRICE_A.id, NOTE].map((id) => read.find((c) => c.id === id)!).map((c) => ({ text: c.text, page: c.page, claimId: c.id, evidence: [] }));
+    return addReviewItem(vault, { kind: "contradiction", claimId: PRICE_A.id, pages: candidates.map((c) => c.page), candidates }).item;
+  };
+  const MAIL = "Orders go to help@example.com.";
+  /** As long as the night reads a claim: the item has all of it, and nothing of what is written after it. */
+  const LONG = `${"The price list names the colour, the size and the cost of a widget. ".repeat(8).slice(0, 499)}.`;
+
+  it.each([
+    ["its address was changed, which the item has masked", MAIL, "Orders go to orders@example.com.", "reworded"],
+    ["words were added after the last one the item can hold", LONG, `${LONG} This price excludes VAT.`, "invalid"],
+    ["it did not change, but the item has its address masked", MAIL, MAIL, "reworded"],
+    ["it did not change, but the item has it cut", `${LONG} This price excludes VAT.`, `${LONG} This price excludes VAT.`, "invalid"],
+  ])("pick: refused, and nothing written, when the item does not have a side as its page has it: %s", async (_which, was, now, itself) => {
+    const item = await raisedOn(was);
+    if (now !== was) await noteSays(now);
+    const before = await facts();
+    expect(before.pages[1]).toContain(now.slice(-20));
+    // The other answer would retire it; its own would write the masked words over the real ones (one that long is no answer at all).
+    await expect(resolveReviewItem(item.id, { action: "pick", candidate: 0 }, { by: "owner" })).rejects.toMatchObject({ code: "reworded", message: expect.stringMatching(/in other words since.*masked or cut short/) });
+    await expect(resolveReviewItem(item.id, { action: "pick", candidate: 1 }, { by: "owner" })).rejects.toMatchObject({ code: itself });
+    expect(await facts()).toEqual(before);
+    expect(before.retired).toEqual([]);
+    expect(getReviewItem(vault, item.id)?.status).toBe("open");
+  });
+
+  it("pick: settles as ever when nothing was reworded: new spaces, a text the item just holds whole, a side that is gone, an answer no page had", async () => {
+    const said = { page: "concepts/pricing.md", claimId: PRICE_A.id };
+    const shipping = (text: string) => ({ "concepts/shipping.md": pageText({ title: "Catalogue", claims: [{ ...PRICE_B, text }] }) });
+    const settles = async (id: string, candidate: number, text: string) => {
+      const { item } = await resolveReviewItem(id, { action: "pick", candidate }, { by: "owner" });
+      expect(item).toMatchObject({ status: "resolved", resolution: { action: "pick", text } });
+    };
+    const spaced = await disputed();
+    await seed(shipping("A blue  widget costs 12 EUR."));
+    await settles(spaced.id, 0, PRICE_A.text);
+
+    // A golden question's own answer stands on no page; what the wiki answered does.
+    const golden = addReviewItem(vault, {
+      kind: "lint",
+      claimId: PRICE_A.id,
+      pages: ["concepts/pricing.md"],
+      candidates: [{ text: "A blue widget costs 11 EUR.", ...said, evidence: [{ kind: "golden-expected" }] }],
+    }).item;
+    await settles(golden.id, 0, "A blue widget costs 11 EUR.");
+    // Nor does an answer someone only proposed.
+    const raised = addReviewItem(vault, { kind: "contradiction", claimId: PRICE_A.id, candidates: [{ text: "A blue widget costs 15 EUR.", page: null, evidence: [] }, { text: "A blue widget costs 16 EUR.", page: null, evidence: [] }] }).item;
+    await settles(raised.id, 1, "A blue widget costs 16 EUR.");
+
+    await settles((await raisedOn(LONG)).id, 0, PRICE_A.text);
+    expect(readRetiredLedger(vault)).toEqual([PRICE_B.id, NOTE].sort());
+  });
+
   it("new: the owner's text wins and every candidate id is retired", async () => {
     const item = await disputed();
     const r = await resolveReviewItem(item.id, { action: "new", text: "A blue widget costs 11 EUR." }, { by: "owner" });
@@ -348,6 +564,10 @@ describe("verified gate", () => {
     expect(judgeTouch("p.md", beside, grown)).toMatchObject({ claims: [], added: ["A blue widget costs 15 EUR.", "Orders over 100 units ship free."], removed: [PRICE_B.text] });
     expect(judgeTouch("p.md", verifiedPage, verifiedPage.replace("sells widgets", "sells gadgets"))).toMatchObject({ claims: [] });
     expect(judgeTouch("p.md", verifiedPage, null)).toMatchObject({ deleted: true, claims: [{ claimId: PRICE_A.id, after: null }] });
+    // `status: verified` with no stamp, a person's hand edit, counts as much.
+    const byHand = pageText({ claims: [claim(PRICE_A.id, PRICE_A.text, { status: "verified" }), PRICE_B] });
+    expect(judgeTouch("p.md", byHand, pageText({ claims: [] }))).toMatchObject({ claims: [{ claimId: PRICE_A.id, before: PRICE_A.text, after: null }], removed: [PRICE_B.text] });
+    expect(judgeTouch("p.md", byHand, null)).toMatchObject({ deleted: true, claims: [{ claimId: PRICE_A.id }], removed: [PRICE_B.text] });
   });
 
   it("compares a branch with main: bookkeeping-only is clean, a verified edit is caught", async () => {
@@ -413,6 +633,15 @@ describe("history, diff and revert", () => {
 
     const rootSha = (await git(vault, ["rev-list", "--max-parents=0", "HEAD"])).stdout.trim();
     await expect(revertCommit({ sha: rootSha })).rejects.toMatchObject({ code: "invalid" });
+  });
+
+  it("undoes a change whose patch ends in an empty line of the page", async () => {
+    const body = (price: string) => `## Prices\n\nThe blue widget costs ${price}.\nIt ships flat.\nIt is sold in pairs.\n\nAsk for a quote.\n`;
+    await seed({ "concepts/pricing.md": pageText({ claims: [PRICE_A] }, body("10 EUR")) });
+    const before = (await readPage("concepts/pricing"))!.text;
+    const edit = await vaultOperation("edit: pricing", async (tx) => tx.write("concepts/pricing.md", pageText({ claims: [PRICE_A] }, body("15 EUR"))));
+    expect(await revertCommit({ sha: edit.commit! })).toMatchObject({ changed: ["concepts/pricing.md"] });
+    expect((await readPage("concepts/pricing"))!.text).toBe(before);
   });
 
   it("undoes a commit that created pages: the new pages go, the index edit comes off, nothing is left staged", async () => {

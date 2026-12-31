@@ -3,6 +3,7 @@ import {
   assignSlots,
   slotAt,
   isDense,
+  keepWithheldIcons,
   layoutIcons,
   layoutsEqual,
   moveIcon,
@@ -364,6 +365,34 @@ describe("readSequence", () => {
     const saved = { "desktop-files": { row: NaN, col: 0 } } as unknown as IconLayout;
     const layout = layoutIcons(["desktop-settings", "desktop-files"], saved, DESKTOP, CANONICAL);
     expect(order(layout, DESKTOP)).toEqual(["desktop-settings", "desktop-files"]);
+  });
+});
+
+// TASK-4121: `icon_grid` is shared, and a person who is not the owner is not
+// shown the owner-only icons.
+describe("keepWithheldIcons", () => {
+  const geometry: LayoutGeometry = { flow: "column", cols: 4, rowsPerColumn: 3 };
+  const ids = ["a", "x", "b", "y", "c"];
+  const saved = assignSlots(ids, geometry);
+  const drawn = layoutIcons(["a", "b", "c"], saved, geometry, ids);
+
+  it("saves the grid as it was when nothing was moved", () => {
+    expect(keepWithheldIcons(drawn, saved, ["y", "x"], geometry, ids)).toEqual(saved);
+    // A phone's row flow is still saved in the column encoding.
+    expect(keepWithheldIcons(drawn, saved, ["x", "y"], { flow: "row", cols: 4, rowsPerColumn: 3 }, ids)).toEqual(saved);
+  });
+
+  it("keeps the withheld places when a drawn icon is moved or added", () => {
+    const moved = moveIcon("c", { row: 0, col: 0 }, ["a", "b", "c"], drawn, geometry, ids);
+    expect(order(keepWithheldIcons(moved, saved, ["x", "y"], geometry, ids), geometry)).toEqual(["c", "x", "a", "y", "b"]);
+    const added = layoutIcons(["a", "b", "c", "new"], drawn, geometry, ids);
+    expect(order(keepWithheldIcons(added, saved, ["x", "y"], geometry, ids), geometry)).toEqual([...ids, "new"]);
+  });
+
+  it("returns the layout itself when nothing is withheld or it had no place", () => {
+    expect(keepWithheldIcons(drawn, saved, [], geometry, ids)).toBe(drawn);
+    expect(keepWithheldIcons(drawn, saved, ["never-placed"], geometry, ids)).toBe(drawn);
+    expect(keepWithheldIcons(saved, saved, ["x", "y"], geometry, ids)).toBe(saved);
   });
 });
 

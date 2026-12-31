@@ -72,6 +72,8 @@ const page = () => screen.findByTestId("coding-now");
 const group = (id: string) => within(screen.getByTestId(`coding-now-${id}`));
 /** The runs and teams a group names, in its order. */
 const items = (id: string) => [...screen.getByTestId(`coding-now-${id}`).querySelectorAll<HTMLElement>("[data-item]")].map((x) => x.dataset.item);
+/** Done is one closed line until it is pressed. */
+const openDone = () => fireEvent.click(screen.getByTestId("coding-now-done-open"));
 const everything = { runs: [LIVE, QUEUED, CHECKED, CHECKER, DONE, FAILED, GAVE_UP, ASKS, MEMBER], teams: [TEAM], decisions: [DECISION] };
 
 describe("the first page's two tabs", () => {
@@ -117,28 +119,32 @@ describe("what goes on now", () => {
     stubBox(everything);
     render(<CodingAgentApp />);
     await page();
-    await waitFor(() => expect(items("review")).toHaveLength(2));
-    expect(items("running")).toEqual([TEAM.id, LIVE.id]);
+    openDone();
+    expect(items("waiting")).toEqual([ASKS.id]);
+    expect(items("running")).toEqual([TEAM.id, LIVE.id, CHECKED.id]);
     expect(items("queued")).toEqual([QUEUED.id]);
-    expect(items("review")).toEqual([ASKS.id, CHECKED.id]);
     expect(items("done")).toEqual([DONE.id, FAILED.id, GAVE_UP.id]);
-    expect(["running", "queued", "review", "done"].map((id) => group(id).getAllByRole("heading")[0].textContent)).toEqual(["Running 2", "Queued 1", "Review 2", "Done 3"]);
+    // What waits for the owner stands first.
+    expect([...document.querySelectorAll<HTMLElement>("[data-testid^='coding-now-'][data-n]")].map((x) => [x.dataset.testid, x.dataset.n])).toEqual([["coding-now-waiting", "1"], ["coding-now-running", "3"], ["coding-now-queued", "1"], ["coding-now-done", "3"]]);
+    expect(["waiting", "running", "queued"].map((id) => group(id).getAllByRole("heading")[0].textContent)).toEqual(["Waiting for you 1", "Running 3", "Queued 1"]);
+    expect(screen.getByTestId("coding-now-done-open")).toHaveTextContent("Done 3");
   });
 
   it("gives a checker no line of its own, and a team one for everybody in it", async () => {
     stubBox(everything);
     render(<CodingAgentApp />);
     const all = await page();
-    await waitFor(() => expect(items("review")).toHaveLength(2));
+    openDone();
     for (const hidden of [CHECKER, MEMBER]) expect(all.querySelector(`[data-item="${hidden.id}"]`)).toBeNull();
     expect(within(all).queryByText("You are the checker")).toBeNull();
-    expect(group("review").getByTestId(`coding-agent-run-row-${CHECKED.id}`)).toHaveTextContent("Being checked");
+    expect(group("running").getByTestId(`coding-agent-run-row-${CHECKED.id}`)).toHaveTextContent("Being checked");
   });
 
   it("marks a failed run and one that gave up as that, never as finished", async () => {
     stubBox(everything);
     render(<CodingAgentApp />);
     await page();
+    openDone();
     expect(group("done").getByTestId(`coding-agent-status-${DONE.id}`)).toHaveTextContent("Finished");
     for (const [is, says, tone] of [[FAILED, "Did not finish", "bad"], [GAVE_UP, "Gave up", "warn"]] as const) {
       const row = group("done").getByTestId(`coding-agent-run-row-${is.id}`);
@@ -157,10 +163,10 @@ describe("what goes on now", () => {
     expect(live).toHaveTextContent(/Draw the map.*Bakery site · 12 min.* · Checks 1\/3.*Now: /);
     expect(group("running").getByTestId(`coding-agent-live-team-${TEAM.id}`)).toHaveTextContent(/Week planner.*Bakery site · 1 hr.*Now: Draw the grid/);
     expect(group("queued").getByTestId(`coding-agent-live-run-${QUEUED.id}`)).toHaveTextContent(/Flower shop.*#2 in line/);
-    const waits = await waitFor(() => { const row = group("review").getByTestId(`coding-agent-run-row-${ASKS.id}`); expect(row).toHaveTextContent("Should the prices include tax?"); return row; });
+    const waits = await waitFor(() => { const row = group("waiting").getByTestId(`coding-agent-run-row-${ASKS.id}`); expect(row).toHaveTextContent("Should the prices include tax?"); return row; });
     expect(waits).toHaveAttribute("data-waits");
     expect(waits).toHaveTextContent("Waits for you");
-    expect(group("review").getByTestId(`coding-agent-run-row-${CHECKED.id}`)).not.toHaveAttribute("data-waits");
+    expect(group("running").getByTestId(`coding-agent-run-row-${CHECKED.id}`)).not.toHaveAttribute("data-waits");
   });
 
   it("draws a run that waits for its account among the queued: it goes on by itself", async () => {
@@ -177,25 +183,69 @@ describe("what goes on now", () => {
     render(<CodingAgentApp />);
     const all = await page();
     expect(screen.getByTestId("coding-now-idle")).toHaveTextContent("Nothing is running right now.");
-    for (const id of ["running", "queued", "review"]) expect(screen.queryByTestId(`coding-now-${id}`)).toBeNull();
+    for (const id of ["waiting", "running", "queued"]) expect(screen.queryByTestId(`coding-now-${id}`)).toBeNull();
+    openDone();
     expect(items("done")).toEqual(old.slice(0, 5).map((x) => x.id));
     fireEvent.click(within(all).getByTestId("coding-agent-runs-more"));
     expect(items("done")).toHaveLength(8);
 
-    // Back finds as many as there were.
+    // Back finds as many as there were, the list open and the keyboard on the line.
     fireEvent.click(screen.getByTestId(`coding-agent-details-${old[7].id}`));
     await screen.findByTestId("coding-pane-item");
     fireEvent.click(screen.getByTestId("coding-agent-panel-back"));
     await page();
     expect(items("done")).toHaveLength(8);
+    expect(document.activeElement).toBe(screen.getByTestId(`coding-agent-details-${old[7].id}`));
   });
 
-  it("draws an empty group as one line, and says of an empty box that nothing is finished", async () => {
+  it("keeps Done one closed line with its number, opened and closed by a press", async () => {
+    stubBox({ runs: [DONE, FAILED] });
+    render(<CodingAgentApp />);
+    await page();
+    const line = screen.getByTestId("coding-now-done-open");
+    expect(line).toHaveTextContent("Done 2");
+    expect(line).toHaveAttribute("aria-expanded", "false");
+    expect(items("done")).toEqual([]);
+    fireEvent.click(line);
+    expect(line).toHaveAttribute("aria-expanded", "true");
+    expect(items("done")).toEqual([DONE.id, FAILED.id]);
+    fireEvent.click(line);
+    expect(items("done")).toEqual([]);
+  });
+
+  it("with only finished work that is not merged asks nothing: the idle sentence, and under Done a tag on each such line", async () => {
+    const pr = (phase: string) => ({ url: "", number: 7, phase, checks: { total: 1, passed: 1, failed: 0 } });
+    const branch = { ...DONE, worktree: { result: { kind: "unmerged" } } }, open = run("run-open0001", "Add a map", { pr: pr("blocked") }), merged = run("run-mrgd0001", "Add a price list", { pr: pr("merged") }), plain = run("run-plan0001", "Tidy the menu");
+    // No result on record: its branch still holds the work, unless the branch went with its copy.
+    const older = run("run-oldr0001", "Sort the photos", { worktree: { branchRemoved: false, result: null } }), gone = run("run-gone0001", "Look at the fonts", { worktree: { branchRemoved: true, result: null } });
+    // Stopped by its owner: what it had done is on its branch, and one that had done nothing has no result.
+    const halted = run("run-halt0001", "Draw the logo", { status: "stopped", worktree: { branchRemoved: false, result: { kind: "unmerged", reason: "stopped" } } }), empty = run("run-empt0001", "Pick a font", { status: "stopped", worktree: { branchRemoved: false, result: null } });
+    const team = (id: string, phase: string) => ({ ...TEAM, id, status: "done", runs: [], tasks: [], pr: pr(phase) });
+    // Stopped on its own branch: with a finished task there is work on it, with none there is not.
+    const cut = (id: string, task: string) => ({ ...team(id, ""), status: "stopped", pr: null, branch: `clawbox/${id}`, tasks: [{ ...TEAM.tasks[0], status: task }] });
+    stubBox({ runs: [branch, open, merged, plain, older, gone, halted, empty], teams: [team("team-open0001", "left_open"), team("team-mrgd0001", "merged"), { ...team("team-brch0001", ""), pr: null, branch: "clawbox/team-brch0001" }, { ...team("team-plac0001", ""), pr: null }, cut("team-half0001", "complete"), cut("team-none0001", "failed")] });
+    render(<CodingAgentApp />);
+    await page();
+    expect(screen.getByTestId("coding-now-idle")).toBeInTheDocument();
+    for (const id of ["waiting", "running", "queued"]) expect(screen.queryByTestId(`coding-now-${id}`)).toBeNull();
+    expect(screen.queryByText("Waiting for you")).toBeNull();
+    expect(screen.getByTestId("coding-now-done-open")).toHaveTextContent("Done 14");
+    openDone();
+    fireEvent.click(group("done").getByTestId("coding-agent-runs-more"));
+    const says = (id: string) => screen.getByTestId("coding-now-done").querySelector(`[data-item="${id}"]`)!.textContent!;
+    for (const id of [branch.id, open.id, older.id, halted.id, "team-open0001", "team-brch0001", "team-half0001"]) expect(says(id), id).toContain("Not merged");
+    for (const id of [merged.id, plain.id, gone.id, empty.id, "team-mrgd0001", "team-plac0001", "team-none0001"]) expect(says(id), id).not.toContain("Not merged");
+    expect(says(open.id)).not.toContain("Needs you");
+    expect(document.querySelector("[data-waits]")).toBeNull();
+  });
+
+  it("draws an empty group as one line, none where nothing waits for the owner, and says of an empty box that nothing is finished", async () => {
     stubBox({ runs: [QUEUED] });
     const first = render(<CodingAgentApp />);
     await page();
     expect(screen.getByTestId("coding-now-running")).toHaveTextContent("Running 0Nothing is running right now.");
-    expect(screen.getByTestId("coding-now-review")).toHaveTextContent("Review 0");
+    expect(screen.queryByTestId("coding-now-waiting")).toBeNull();
+    expect(screen.queryByText(/Waiting for you/)).toBeNull();
     first.unmount();
     stubBox({});
     render(<CodingAgentApp />);
@@ -258,8 +308,9 @@ describe("a question of what checks a run", () => {
       stubBox({ runs: [about, CHECKER], decisions: [{ ...DECISION, runId: CHECKER.id }] });
       const app = render(<CodingAgentApp />);
       await page();
-      await waitFor(() => expect(group("review").getByTestId(`coding-agent-run-row-${about.id}`)).toHaveTextContent("Waits for you"));
-      expect(items("review")).toEqual([about.id]);
+      await waitFor(() => expect(group("waiting").getByTestId(`coding-agent-run-row-${about.id}`)).toHaveTextContent("Waits for you"));
+      expect(items("waiting")).toEqual([about.id]);
+      expect(items("running")).toEqual([]);
       fireEvent.click(screen.getByTestId(`coding-agent-details-${about.id}`));
       await screen.findByTestId("coding-agent-run-page");
       expect(screen.getByTestId("coding-decision-entry")).toHaveTextContent("Should the prices include tax?");
@@ -289,6 +340,7 @@ describe("Back from what was opened there", () => {
     stubBox(everything);
     render(<CodingAgentApp />);
     await page();
+    openDone();
     scroller().scrollTop = 240;
     fireEvent.click(screen.getByTestId(`coding-agent-details-${DONE.id}`));
     await screen.findByTestId("coding-pane-item");
@@ -319,6 +371,7 @@ describe("Back from what was opened there", () => {
     stubBox({ runs: [DONE, run("run-revw0001", "Review", { reviewOf: DONE.id })] });
     render(<CodingAgentApp />);
     await page();
+    openDone();
     scroller().scrollTop = 240;
     fireEvent.click(screen.getByTestId(`coding-agent-details-${DONE.id}`));
     fireEvent.click(await screen.findByTestId("coding-agent-reviewed-by"));

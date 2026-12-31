@@ -430,6 +430,30 @@ function isDocumentRequest(headers: Headers): boolean {
 }
 
 /**
+ * An owner-only page asked for by a frame: a redirect to the desktop would
+ * draw a second desktop inside the app's window, so the frame says why instead.
+ */
+function ownerOnlyFrame(request: NextRequest): NextResponse | null {
+  const dest = request.headers.get("sec-fetch-dest");
+  if (dest !== "iframe" && dest !== "frame") return null;
+  return new NextResponse(request.method === "HEAD" ? null : OWNER_ONLY_FRAME_PAGE, {
+    status: 403,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
+const OWNER_ONLY_FRAME_PAGE = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>ClawBox</title>
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#fff;color:#555;font:14px system-ui,sans-serif}</style></head>
+<body><p>Only the box owner can open this.</p></body></html>
+`;
+
+/**
  * A request a sandboxed document sent itself, and not a top-level navigation:
  * `Origin: null` is what an opaque origin sends on a form post and a fetch,
  * and a GET navigation sends no Origin at all. Over plain HTTP there is no
@@ -912,6 +936,8 @@ export async function proxy(request: NextRequest) {
         orgMode: readConfigCached().orgMode,
       });
       if (verdict === "redirect-home") {
+        const framed = ownerOnlyFrame(request);
+        if (framed) return framed;
         return NextResponse.redirect(new URL(NON_OWNER_HOME, request.url), {
           status: 307,
           headers: { "cache-control": "no-store" },

@@ -20,6 +20,7 @@ import net from "net";
 import os from "os";
 import path from "path";
 import { saveEnv } from "@/tests/helpers/env";
+import { installExpandingSystemdRun } from "@/tests/helpers/expanding-systemd-run";
 import { readFirstTurn } from "@/tests/helpers/fake-harness";
 
 // Starts real processes (bash, setpriv, git): vitest's 5 s test default is not
@@ -186,10 +187,11 @@ function shimCalls(file: string): string[] {
 
 /**
  * The systemd-run calls that SPAWNED something, with the readiness probe's own
- * throwaway scope left out — it names `clawbox-run-probe-…` and runs /bin/true.
+ * throwaway scope left out — it names `clawbox-run-probe-…` and runs /bin/true —
+ * and the question which version it is.
  */
 function spawnCalls(): string[] {
-  return shimCalls(systemdRunLog()).filter((line) => !line.includes("clawbox-run-probe-"));
+  return shimCalls(systemdRunLog()).filter((line) => !line.includes("clawbox-run-probe-") && line !== "--version");
 }
 
 const RESULT = JSON.stringify({
@@ -451,6 +453,45 @@ describe("spawning", () => {
     // And the plumbing is cleared up: a log kept past the settle is disk
     // nobody asked to spend.
     expect(fs.existsSync(streamLog(started.id))).toBe(false);
+  });
+
+  it("hands the run its instructions as they were written, where systemd-run would replace $NAME in them", async () => {
+    installExpandingSystemdRun(shimDir, "echo 'systemd 258 (258.1-2)'");
+    installSystemctl("active");
+    withUserManager();
+    writeConfig({ clawai_token: "claw_test_token", coding_agent_enabled: true });
+    const argv = path.join(base, "harness-argv");
+    installWrapper(`printf '%s\\n' "$@" > ${JSON.stringify(argv)}\necho '${RESULT}'\nexit 0`);
+    const text = "Put the file in $HOME/out and name it after ${USER}.";
+    const started = await lib.startRun({ task: "Build it", directory: path.join(home, "Projects", "site"), source: "owner", extraBrief: text });
+    expect((await lib.waitForRun(started.id, 25_000))?.status).toBe("completed");
+    expect(fs.readFileSync(argv, "utf-8")).toContain(text);
+  });
+
+  it("hands them over whole at the run's own retry too, when the version could not be read at its first start", async () => {
+    const asked = path.join(base, "version-asked");
+    const askedAgain = path.join(base, "version-asked-again");
+    installExpandingSystemdRun(shimDir, `if [ -e ${JSON.stringify(asked)} ]; then : > ${JSON.stringify(askedAgain)}; echo 'systemd 258 (258.1-2)'; else : > ${JSON.stringify(asked)}; exit 1; fi`);
+    installSystemctl("active");
+    withUserManager();
+    writeConfig({ clawai_token: "claw_test_token", coding_agent_enabled: true });
+    const argv = path.join(base, "harness-argv");
+    const flag = path.join(base, "go");
+    installWrapper([
+      `if [ ! -e ${JSON.stringify(argv)} ]; then : > ${JSON.stringify(argv)}; while [ ! -e ${JSON.stringify(flag)} ]; do sleep 0.05; done; echo 'API Error: 503 Service Unavailable' >&2; exit 1; fi`,
+      `printf '%s\\n' "$@" > ${JSON.stringify(argv)}`,
+      `echo '${RESULT}'`,
+    ].join("\n"));
+    const text = "Put the file in $HOME/out and name it after ${USER}.";
+    const started = await lib.startRun({ task: "Build it", directory: path.join(home, "Projects", "site"), source: "owner", extraBrief: text });
+    // The first attempt fails only once the answer its spawn asked for in the background has been read.
+    await vi.waitFor(() => expect(fs.existsSync(askedAgain)).toBe(true), { timeout: 10_000 });
+    const units = await import("@/lib/coding-run-unit");
+    expect(await units.systemdRunKeepsText(path.join(shimDir, "systemd-run"))).toBe(true);
+    fs.writeFileSync(flag, "");
+    const run = await lib.waitForRun(started.id, 25_000);
+    expect([run?.status, run?.retries]).toEqual(["completed", 1]);
+    expect(fs.readFileSync(argv, "utf-8")).toContain(text);
   });
 
   it("writes a read-only team run's stream — the planner's — to its log exactly as any run's, and clears it the same way", async () => {

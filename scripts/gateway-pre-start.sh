@@ -2871,6 +2871,117 @@ if isinstance(channels, dict):
             _channel["groupPolicy"] = "disabled"
             changed = True
 
+# One conversation per contact. OpenClaw's `session.dmScope` default, "main",
+# keeps the direct messages of every contact in the agent's main conversation:
+# right for a box only its owner writes to. With more than one contact it is set
+# to "per-channel-peer", so each approved contact gets a conversation of their
+# own. ClawBox sets it before it approves a second contact
+# (needsContactConversations in src/lib/openclaw-config.ts, which counts the same
+# way); this is for boxes that have several already, and for contacts approved
+# with `openclaw pairing approve`. Counted after the channel cleanup above: what
+# it removed lets nobody in any more. A value already there is left alone.
+# With it goes `tools.sessions.visibility`: "tree" keeps the assistant's session
+# tools to the conversation they are used in. Set where it is unset or "all"; a
+# narrower value is left alone. Each of the two is decided by itself.
+def _several_contacts():
+    import glob, shutil, sqlite3, tempfile, urllib.parse
+    _contacts = set()
+    _many = False
+    _entries = []
+    for _name, _root in (channels.items() if isinstance(channels, dict) else ()):
+        if not isinstance(_root, dict):
+            continue
+        _accounts = _root.get("accounts")
+        _blocks = [_root] + (list(_accounts.values()) if isinstance(_accounts, dict) else [])
+        # `dm` is where older configs keep `policy` and `allowFrom`; OpenClaw still reads it.
+        _blocks += [_b.get("dm") for _b in _blocks if isinstance(_b, dict)]
+        for _block in _blocks:
+            if not isinstance(_block, dict):
+                continue
+            if "open" in (_block.get("dmPolicy"), _block.get("policy")):
+                _many = True
+            if isinstance(_block.get("allowFrom"), list):
+                _entries += [(_name, _entry) for _entry in _block["allowFrom"]]
+    _home = os.path.dirname(cfg_path)
+    _db_path = os.path.join(_home, "state", "openclaw.sqlite")
+    try:
+        if os.path.exists(_db_path):
+            def _approved(_path, _mode):
+                _db = sqlite3.connect("file:" + urllib.parse.quote(_path) + "?mode=" + _mode, uri=True, timeout=2)
+                try:
+                    # As connect_ro in openclaw-db-maintenance.py: skip a schema entry this SQLite cannot parse.
+                    _db.execute("PRAGMA writable_schema = ON")
+                    return _db.execute("SELECT channel_key, entry FROM channel_pairing_allow_entries").fetchall()
+                finally:
+                    _db.close()
+
+            def _files():
+                _seen = {}
+                for _suffix in ("", "-wal", "-journal"):
+                    try:
+                        _stat = os.stat(_db_path + _suffix)
+                        _seen[_suffix] = (_stat.st_ino, _stat.st_size, _stat.st_mtime_ns)
+                    except FileNotFoundError:
+                        pass
+                return _seen
+
+            for _try in range(4):
+                try:
+                    _entries += _approved(_db_path, "ro")
+                    break
+                except sqlite3.OperationalError as _err:
+                    if "no such table" in str(_err):
+                        raise
+                    _locked = _err
+                # Something holds it locked: read a copy, with its log or its
+                # journal, taken while none of them changed. SQLite recovers that
+                # as after a crash, to what is committed; hence opened for writing.
+                with tempfile.TemporaryDirectory(dir=_home) as _copy_dir:
+                    _copy = os.path.join(_copy_dir, "openclaw.sqlite")
+                    _before = _files()
+                    try:
+                        for _suffix in _before:
+                            shutil.copyfile(_db_path + _suffix, _copy + _suffix)
+                    except FileNotFoundError:
+                        continue
+                    if _files() == _before:
+                        _entries += _approved(_copy, "rw")
+                        break
+            else:
+                raise _locked
+        else:
+            # Not migrated to the database yet: one `<channel>-<account>-allowFrom.json` each.
+            for _file in glob.glob(os.path.join(glob.escape(_home), "credentials", "*-allowFrom.json")):
+                try:
+                    with open(_file) as _fh:
+                        _entries += [(os.path.basename(_file).split("-")[0], _entry) for _entry in json.load(_fh).get("allowFrom") or []]
+                except Exception as _err:
+                    print(f"  WARN: {os.path.basename(_file)} could not be read ({type(_err).__name__}); counting the other contacts")
+    except Exception as _err:
+        print(f"  WARN: the approved contacts could not be read ({type(_err).__name__}); counting the configured ones alone")
+    for _name, _entry in _entries:
+        _id = str(_entry or "").strip().lower()
+        if _id == "*" or _id.startswith("accessgroup:"):
+            _many = True
+        elif _id:
+            # `tg:123`, `telegram:123` and `123` are one sender, as are `+359…` and `359…`.
+            _contacts.add((_name, re.sub(r"^\+", "", re.sub(r"^(?:[a-z]+:)+", "", _id))))
+    return _many or len(_contacts) > 1
+
+_session = {} if cfg.get("session") is None else cfg["session"]
+_tools = {} if cfg.get("tools") is None else cfg["tools"]
+_session_tools = ({} if _tools.get("sessions") is None else _tools["sessions"]) if isinstance(_tools, dict) else None
+_set_scope = isinstance(_session, dict) and _session.get("dmScope") is None
+_set_visibility = isinstance(_session_tools, dict) and _session_tools.get("visibility") in (None, "all")
+if (_set_scope or _set_visibility) and _several_contacts():
+    if _set_scope:
+        cfg["session"] = {**_session, "dmScope": "per-channel-peer"}
+        print("  More than one contact can write to the assistant: each gets a conversation of their own (session.dmScope)")
+    if _set_visibility:
+        cfg["tools"] = {**_tools, "sessions": {**_session_tools, "visibility": "tree"}}
+        print("  More than one contact can write to the assistant: its session tools keep to the conversation they are used in (tools.sessions.visibility)")
+    changed = True
+
 # OpenClaw 2 split some formerly bundled channels into consent-gated external
 # plugins. A legacy config can retain plugins.entries.<channel>.enabled=true
 # even when that channel is explicitly disabled; core then tries to repair the
@@ -10942,6 +11053,48 @@ if [ "$CLAWBOX_HOOK_PLUGIN_READY" = "1" ] && [ -n "$CLAWBOX_LOCAL_LEAN_NODE" ]; 
     if (await hook({ prompt: "hi" }, { modelProviderId: "deepseek" })) throw new Error("a cloud turn would lose the full prompt");
   ' 2>&1; then
     echo "  WARNING: the installed $CLAWBOX_LOCAL_LEAN_ID plugin did not load or did not register its hook — the on-device model gets OpenClaw's full system prompt and tool catalog" >&2
+  fi
+fi
+
+# ── Prime Radiant's one question for the person who is chatting ─────────────
+#
+# What neither the night nor the assistant could settle in the box's wiki is
+# asked of the page's owner, at most one question a day, inside a chat they
+# already have and are writing in — only while the owner's switch in Prime
+# Radiant → Test questions is on (off by default). ClawBox decides
+# (src/lib/prime-radiant/person-question.ts); this plugin names the turns that
+# may carry one: a person's own, on the desktop, never a messaging channel, a
+# group, a cron run or a coding session. HARNESS FIRST: the same
+# `before_prompt_build` + `appendSystemContext` seam as the language plugin
+# above, with the same `hooks.allowConversationAccess` grant, and `agent_end`
+# for how the turn ended: a question whose turn failed was not asked.
+CLAWBOX_PR_QUESTION_ID="clawbox-prime-radiant-question"
+CLAWBOX_PR_QUESTION_SRC="$CLAWBOX_ROOT/scripts/openclaw-plugins/$CLAWBOX_PR_QUESTION_ID"
+CLAWBOX_PR_QUESTION_DST="$OPENCLAW_HOME_DIR/extensions/$CLAWBOX_PR_QUESTION_ID"
+CLAWBOX_HOOK_PLUGIN_CONVERSATION_ACCESS=1 install_clawbox_hook_plugin "$CLAWBOX_PR_QUESTION_ID" "$CLAWBOX_PR_QUESTION_DST" \
+  "Prime Radiant's questions stay in its app and are not asked in chat" \
+  "$CLAWBOX_PR_QUESTION_SRC/openclaw.plugin.json" \
+  "$CLAWBOX_PR_QUESTION_SRC/package.json" \
+  "$CLAWBOX_PR_QUESTION_SRC/index.mjs" \
+  "$CLAWBOX_PR_QUESTION_SRC/person-question.mjs"
+
+# Cheap proof the installed copy loads, registers its hook, and keeps to a
+# person's own desktop chat — one `node` start, no CLI.
+CLAWBOX_PR_QUESTION_NODE="$(command -v node 2>/dev/null || true)"
+if [ "$CLAWBOX_HOOK_PLUGIN_READY" = "1" ] && [ -n "$CLAWBOX_PR_QUESTION_NODE" ]; then
+  if ! CLAWBOX_PR_QUESTION_DST="$CLAWBOX_PR_QUESTION_DST" "$CLAWBOX_PR_QUESTION_NODE" --input-type=module -e '
+    const dir = process.env.CLAWBOX_PR_QUESTION_DST;
+    const plugin = (await import(`${dir}/index.mjs`)).default;
+    const hooks = [];
+    plugin.register({ on: (name) => hooks.push(name), config: {} });
+    for (const name of ["before_prompt_build", "agent_end"]) if (!hooks.includes(name)) throw new Error(`no ${name} hook`);
+    const { personsTurn } = await import(`${dir}/person-question.mjs`);
+    const message = { currentUserMessage: "hello", currentUserMessageId: "m1" };
+    const ctx = { trigger: "user", channel: "webchat", sessionKey: "agent:main:main" };
+    if (!personsTurn(message, ctx)) throw new Error("the desktop chat would never be asked");
+    if (personsTurn(message, { ...ctx, channel: "telegram" })) throw new Error("a messaging channel would be asked");
+  ' 2>&1; then
+    echo "  WARNING: the installed $CLAWBOX_PR_QUESTION_ID plugin did not load or did not register its hook — Prime Radiant's questions stay in its app and are not asked in chat" >&2
   fi
 fi
 

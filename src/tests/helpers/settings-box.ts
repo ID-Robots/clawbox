@@ -69,7 +69,7 @@ export function settingsBox({ state, person, locale, harness, monitors: hasMonit
   let defaultProvider = "clawai";
   let off: string[] = [];
   const signedIn = new Set(["clawai", "openai", "anthropic"]);
-  let google: Body = { configured: true, connected: false, email: null, scopes: [], pending: false, runtimes: { openclaw: !hermes, hermes }, ownClient: false };
+  let google: Body = { configured: true, connected: false, email: null, scopes: [], pending: false, runtimes: { openclaw: !hermes, hermes }, ownClient: false, shown: true };
   let mailDraft: Body = { enabled: false, endpoint: "", authHeader: "Authorization", hasAuth: false, active: false };
   let boxes = [{ name: "Workshop", url: "https://workshop.example.com" }];
   let caps: Record<string, Body> = {};

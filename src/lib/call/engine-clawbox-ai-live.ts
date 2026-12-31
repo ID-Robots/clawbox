@@ -1,3 +1,4 @@
+import { userChatLimitSentence } from "@/lib/chat-error-text";
 import { isSentinel } from "@/lib/chat-sentinels";
 import { speechTextFor } from "@/lib/speech-text";
 import {
@@ -9,11 +10,14 @@ import {
   type CallErrorCode,
   type CallEvent,
   type CallStartOptions,
+  REQUEST_FAILED,
+  toldAfterPause,
 } from "./engine";
-import { asksToEndCall, speaksOfEndingCall } from "./end-request";
+import { asksToEndCall, asksToPauseCall, speaksOfEndingCall, speaksOfPausingCall } from "./end-request";
 import { LIVE_LEVEL_POLL_MS, LIVE_SPEAKING_HOLD_MS, LIVE_SPEAKING_LEVEL, voiceFinished } from "./engine-openclaw-live";
 import { askAssistant, withDeadline, type SimpleCallOptions } from "./engine-simple";
 import type { ClawboxAiLive } from "./pick";
+import { createHearing } from "./vad";
 
 /**
  * GPT-Live on the box's ClawBox AI plan. The sound runs between the browser and
@@ -32,11 +36,13 @@ export const DELEGATION_ANSWER_MAX_MS = 5 * 60_000;
 const WORDS_QUIET_MS = 500;
 const WORDS_MIN_MS = 300;
 const WORDS_MAX_MS = 3_000;
-/** Words from before this are not what a delegation is about: its own are still to come. */
+/** Words from before this are not what a delegation is about: its own are still to come. A silence as long ends a sentence without a full stop too. */
 const WORDS_RECENT_MS = 3_000;
+/** Behind words that have been handed over less of it does: the voice hands over what is finished. */
+const HANDED_OVER_MS = 1_500;
 /** Silence this long, by the provider's own clock, ends a stretch of speech, unless it falls inside a sentence nobody else spoke into. */
 const NEW_STRETCH_MS = 1_000;
-/** After a finished stretch, how long the voice has to hand over a wish to end the call. */
+/** After a finished stretch, how long the voice has to hand over a wish to end or pause the call. */
 const WISH_WAIT_MS = 1_500;
 const SENTENCE_END = /[.!?…。！？]\s*$/;
 /** A short answer ("yes", "the second one") means nothing without what it answers. */
@@ -44,6 +50,9 @@ const NEEDS_CONTEXT_CHARS = 40;
 const CONTEXT_CHARS = 240;
 /** The provider takes 500 tokens in one append; these are counted on the high side. */
 const APPEND_MAX_TOKENS = 440;
+/** What was said before a pause goes along in so many appends at most, one line with no more than this of it. */
+const RECAP_APPENDS = 4;
+const RECAP_LINE_CHARS = 400;
 const ICE_WAIT_MS = 2_000;
 const STATE_TIMEOUT_MS = 10_000;
 /** The end is said again this often by a page that cannot reach its box. */
@@ -54,9 +63,11 @@ const RAN_OUT_SECONDS = 20;
 /** For the voice to put into the caller's language, not to read out. */
 const NOT_HEARD = "The request was not understood. Ask the user to say it again.";
 const NO_ANSWER = "The assistant has not answered yet. Tell the user that its answer will be in the chat.";
-const FAILED = "The assistant could not take this request. Tell the user that it did not work and that they can try again.";
+const FAILED = `${REQUEST_FAILED} Tell the user that it did not work and that they can try again.`;
 /** The owner answered a ring: asked what it was about, the voice otherwise says at times that it never called. */
 const rangNote = (about: string) => `You rang the user a moment ago and they have just answered. You rang to tell them: ${JSON.stringify(about)}. Asked why you called, say that.`;
+/** The service's session after a pause is a new one, and remembers nothing. */
+const RECAP = "This call goes on after a pause. Do not greet the user, and do not speak before they do. Said in it before the pause:";
 const REST_IN_CHAT = " (The rest of the answer is in the chat.)";
 
 export interface ClawboxAiLiveOptions extends Pick<SimpleCallOptions, "sendTurn" | "gateway" | "onTurnSettled" | "newId"> {
@@ -75,21 +86,61 @@ interface Run {
   sent: number;
   /** What the voice had said, and no request had carried yet, when the words after `sent` began. */
   answers: string;
+  /** Where in `text` its last utterance begins, and how long this side had been silent before that. A hesitation begins none. */
+  from: number;
+  silence: number;
 }
 
 /** What of a stretch has not gone out yet. */
 const tidy = (run?: Run): string => run?.text.slice(run.sent).replace(/\s+/g, " ").trim() ?? "";
+/** Whether its beginning has gone out in the middle of a sentence: the rest is no wish by itself. */
+const isCut = (run?: Run): boolean => Boolean(run && run.sent > run.from && !SENTENCE_END.test(run.text.slice(0, run.sent)));
+/** A sentence begun with a capital letter goes on in small ones. */
+const goesOn = (begun: string, text: string): boolean => /^\s*\p{Lu}/u.test(begun) && /^\s*\p{Ll}/u.test(text);
+/** Its last utterance, whole unless a sentence of it has gone out. */
+const utterance = (run?: Run): string => run?.text.slice(isCut(run) ? run.from : Math.max(run.sent, run.from)).replace(/\s+/g, " ").trim() ?? "";
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
+
+const tokensOf = (char: string) => {
+  const code = char.codePointAt(0) ?? 0;
+  return code < 0x80 ? 0.44 : code < 0x2000 ? 0.65 : 1.5;
+};
+
+/** The latest of what was said before a pause, oldest first, in as many appends as go out. */
+export function recapOf(before: NonNullable<CallStartOptions["before"]>): string[] {
+  const parts: string[][] = [[]];
+  let tokens = 0;
+  for (const { role, text } of [...before].reverse()) {
+    const words = text.replace(/\s+/g, " ").trim();
+    if (!words) continue;
+    let line = role === "user" ? "User: " : "You: ";
+    let cost = 6;
+    const most = line.length + RECAP_LINE_CHARS;
+    for (const char of words) {
+      // One line fits an append by itself: a Japanese or Chinese one is cut sooner.
+      if (line.length >= most || cost + tokensOf(char) > APPEND_MAX_TOKENS - 60) { line += "…"; break; }
+      line += char;
+      cost += tokensOf(char);
+    }
+    if (tokens + cost > APPEND_MAX_TOKENS - 60 && tokens > 0) {
+      if (parts.length === RECAP_APPENDS) break;
+      parts.unshift([]);
+      tokens = 0;
+    }
+    tokens += cost;
+    parts[0].unshift(line);
+  }
+  return parts.filter((part) => part.length).map((part) => `${RECAP}\n${part.join("\n")}`);
+}
 
 /** As much of an answer as one append holds, up to the end of a sentence. */
 export function fitAppend(text: string): string {
   let tokens = 0;
   let end = 0;
   for (const char of text) {
-    const code = char.codePointAt(0) ?? 0;
-    tokens += code < 0x80 ? 0.44 : code < 0x2000 ? 0.65 : 1.5;
+    tokens += tokensOf(char);
     if (tokens > APPEND_MAX_TOKENS) break;
     end += char.length;
   }
@@ -107,6 +158,10 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
   let stopped = false;
   /** The conversation went with the call: what was asked in it goes too. */
   let cleared = false;
+  /** The answers are the shell's now, until the call goes on. */
+  let paused = false;
+  /** The owner has asked for the end or a pause: what they say from then on is not said to the assistant. */
+  let deaf = false;
   let stopping: Promise<void> | null = null;
   let callId: string | null = null;
   let peer: RTCPeerConnection | null = null;
@@ -129,10 +184,13 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
   /** Each takes its own words as it is announced, however long the turn before it runs. */
   let words: Promise<string | null> = Promise.resolve("");
   let waiting = 0;
+  /** The assistant has a question of the owner's: not every delegation has words behind it. */
+  let asking = false;
 
   let live = false;
   let speaking = false;
   let loudness = 0;
+  const microphone = createHearing();
   let shown: "listening" | "speaking" | "working" | null = null;
 
   const emit = (event: CallEvent) => { if (!stopped) call?.on(event); };
@@ -161,42 +219,55 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
   /** Both sides can speak at once, so a piece belongs to its own side's last stretch unless that has long ended. */
   const hear = (role: Run["role"], event: Record<string, unknown>) => {
     const text = typeof event.delta === "string" ? event.delta : "";
-    if (!text) return;
+    if (!text || (deaf && role === "user")) return;
     const startMs = typeof event.start_ms === "number" ? event.start_ms : 0;
     const endMs = typeof event.end_ms === "number" ? event.end_ms : startMs;
     if (role === "user") ownerHeardAt = Date.now();
     const last = runs.findLast((run) => run.role === role);
     const answers = tidy(runs.findLast((run) => run.role !== role && run.sent < run.text.length));
-    if (last && (startMs - last.endMs < NEW_STRETCH_MS || (last === runs.at(-1) && !SENTENCE_END.test(last.text)))) {
+    const silence = startMs - (last?.endMs ?? -Infinity);
+    if (last && (silence < NEW_STRETCH_MS || (last === runs.at(-1) && !SENTENCE_END.test(last.text)))) {
       if (last.sent === last.text.length) last.answers = answers;
+      const finished = !tidy(last) && !goesOn(last.text.slice(last.from), text);
+      if (silence >= (finished ? HANDED_OVER_MS : WORDS_RECENT_MS)) { last.from = last.text.length; last.silence = silence; }
       last.text += text;
       last.endMs = endMs;
-    } else runs.push({ role, text, at: Date.now(), endMs, sent: 0, answers });
+    } else runs.push({ role, text, at: Date.now(), endMs, sent: 0, answers, from: 0, silence });
     emit({ t: "transcript", role, text, final: false, ...(typeof event.start_ms === "number" ? { startMs } : {}) });
     if (role !== "user") return;
     wishTaken = false;
     if (finishedTimer) clearTimeout(finishedTimer);
     finishedTimer = setTimeout(() => {
-      ownerFinished(runs.findLast((run) => run.role === "user")?.text ?? "");
+      const said = runs.findLast((run) => run.role === "user");
+      ownerFinished(said?.text.slice(said.from) ?? "");
       if (!stopped) finishedTimer = setTimeout(takeWish, WISH_WAIT_MS);
     }, NEW_STRETCH_MS);
   };
 
-  /** The shell listens for the request to end the call in what is finished. */
+  /** The shell listens for the request to end or pause the call in what is finished. */
   const ownerFinished = (text: string) => emit({ t: "transcript", role: "user", text: text.trim(), final: true });
 
   /**
    * What the owner has said since the last request; behind a short one, as a
-   * quote, what the voice had said to them. Null when it was the wish to end
-   * the call: that is the shell's, and no turn for the assistant.
+   * quote, what the voice had said to them. Null when it was the wish to end or
+   * pause the call: that is the shell's, and no turn for the assistant. After a
+   * silence the wish counts alone; what was said just before it still goes on.
    */
   const takeRequest = (): string | null => {
     const said = runs.filter((run) => run.role === "user" && tidy(run));
-    const owner = said.map(tidy).join(" ");
+    let owner = said.map(tidy).join(" ");
+    const last = said.at(-1);
+    const latest = utterance(last);
+    const cut = isCut(said[0]);
     const before = owner.length > NEEDS_CONTEXT_CHARS ? "" : said.at(-1)?.answers;
     // What the voice said stays for the next short answer when this request does not carry it.
     for (const run of runs) if (run.role === "user" || before) run.sent = run.text.length;
-    if (asksToEndCall(owner)) { ownerFinished(owner); return null; }
+    if (!cut && (asksToEndCall(owner) || asksToPauseCall(owner))) { ownerFinished(owner); return null; }
+    if (last && (asksToEndCall(latest) || asksToPauseCall(latest))) {
+      ownerFinished(latest);
+      owner = last.silence < WORDS_RECENT_MS ? owner.slice(0, -latest.length).trim() : "";
+      if (!owner) return null;
+    }
     if (!before) return owner;
     return `> ${before.length > CONTEXT_CHARS ? `…${before.slice(-CONTEXT_CHARS).trimStart()}` : before}\n\n${owner}`;
   };
@@ -221,18 +292,24 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
   };
   const say = (delegationId: string | null, content: string) => { if (delegationId) append("commentary", delegationId, content); };
 
+  const kept = (spoken: string) => (paused || deaf) && call?.onLateAnswer?.(spoken);
+
   const answer = async (delegationId: string | null, asked: string | null) => {
     // A wish nobody handed over is about this call alone: over, there is nothing left to end, and the owner may be in the next one.
     if (!call || cleared || asked === null || (stopped && !delegationId)) return;
     // Also for an owner who has hung up since: the voice has already said that it
     // is being done. Nobody waits then, and the answer is in the chat.
     if (!asked) { say(delegationId, wishTaken ? NO_ANSWER : NOT_HEARD); return; }
+    asking = true;
     try {
-      const reply = await askAssistant(options, call.sessionKey, asked, call.signal, DELEGATION_ANSWER_MAX_MS);
+      const reply = await askAssistant(options, call.sessionKey, asked, call.signal, DELEGATION_ANSWER_MAX_MS, () => paused);
       const spoken = isSentinel(reply) ? "" : speechTextFor(reply, Infinity);
-      say(delegationId, spoken ? fitAppend(spoken) : NO_ANSWER);
-    } catch {
-      say(delegationId, FAILED);
+      if (!kept(spoken)) say(delegationId, spoken ? fitAppend(spoken) : NO_ANSWER);
+    } catch (err) {
+      // The shell has the sentence of a chat limit itself.
+      if (!kept(userChatLimitSentence(err instanceof Error ? err.message : "") ? "" : REQUEST_FAILED)) say(delegationId, FAILED);
+    } finally {
+      asking = false;
     }
   };
 
@@ -252,12 +329,13 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
   };
 
   /**
-   * The voice can say "ending the call now" by itself and hand nothing over, and
+   * The voice can say "ending the call now", or "I'll wait", by itself and hand nothing over, and
    * the microphone would stay on. The assistant is asked then all the same.
    */
   const takeWish = () => {
     const last = runs.findLast((run) => run.role === "user");
-    if (!last || !speaksOfEndingCall(last.text.slice(last.sent))) return;
+    const unsent = last?.text.slice(last.sent) ?? "";
+    if (![speaksOfEndingCall, speaksOfPausingCall].some((wish) => wish(unsent) && wish(utterance(last)))) return;
     wishTaken = true;
     queue(null, takeRequest);
   };
@@ -287,11 +365,12 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
       void pc.getStats().then((stats) => {
         if (peer !== pc) return;
         let level = 0;
+        const now = Date.now();
         stats.forEach((entry: { type?: string; kind?: string; audioLevel?: number }) => {
           if (entry.type === "inbound-rtp" && entry.kind === "audio") level = Math.max(level, entry.audioLevel ?? 0);
+          if (entry.type === "media-source" && entry.kind === "audio") microphone.push(entry.audioLevel ?? 0, now);
         });
         loudness = level;
-        const now = Date.now();
         if (level > LIVE_SPEAKING_LEVEL) {
           quietSince = null;
           speaking = true;
@@ -447,18 +526,23 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
       live = true;
       // Context, not given words: the voice mostly opens with it, in words of its own.
       if (call.opening) append("thinking", null, fitAppend(rangNote(call.opening)));
+      for (const part of recapOf(call.before ?? [])) append("thinking", null, part);
       show();
       emit({ t: "greeting", spoken: false });
     },
     setMuted() { /* the shell switches the track off, and that is all the provider needs */ },
     interrupt() { /* the provider hears the owner talk over it */ },
     outputLevel: () => (speaking ? loudness : 0),
-    goodbye: () => voiceFinished(() => speaking, () => stopped),
+    awaited: () => asking,
+    hearing: () => microphone.hears(Date.now()),
+    goodbye: () => { deaf = true; return voiceFinished(() => speaking, () => stopped); },
+    tell: (answer) => append("commentary", null, fitAppend(toldAfterPause(answer))),
     heard: () => runs.map(({ role, text, at }) => ({ role, text: text.trim(), at })).filter((line) => line.text),
     stop(reason) {
       if (stopping) return stopping;
       stopped = true;
       cleared = reason === "cleared";
+      paused = reason === "paused";
       releaseLine();
       stopping = callId ? tellEnd(callId) : Promise.resolve();
       return stopping;

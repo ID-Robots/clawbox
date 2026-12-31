@@ -1,14 +1,14 @@
 # Connections (Microsoft and Slack)
 
-The owner's Microsoft and Slack accounts for the assistant: how each is signed in, what it may do, who may use it, the clawbox.com relay's contract for Slack, and what has to be registered at Microsoft and at Slack. Read it when you touch `src/lib/connections/*`, the `microsoft/*`, `slack/*` and `connections` routes, `ServiceConnectPanel.tsx`, `mcp/tools/connections.ts`, or `microsoftConnectOAuth` and `slackConnectOAuth` in `src/lib/oauth-config.ts`. Google is on the same page and works another way: [google-connect.md](google-connect.md).
+The owner's Microsoft and Slack accounts for the assistant: how each is signed in, what it may do, who may use it, the clawbox.com relay's contract, and what has to be registered at Microsoft and at Slack. Read it when you touch `src/lib/connections/*`, the `microsoft/*`, `slack/*` and `connections` routes, `ServiceConnectPanel.tsx`, `mcp/tools/connections.ts`, or `microsoftConnectOAuth` and `slackConnectOAuth` in `src/lib/oauth-config.ts`. Google's card is behind a flag that is off by default (`CLAWBOX_GOOGLE_CONNECT_ENABLED`) and works another way: [google-connect.md](google-connect.md).
 
-Settings → Connections (TASK-3709) has one card a service. Everything is kept on the box: no connector company stands between, and no clawbox.com service ever sees a token.
+Settings → Connections (TASK-3709) has one card a service: Microsoft and Slack on every box, Google only where its flag or an account asks for it. Everything is kept on the box: no connector company stands between, and no clawbox.com service ever sees a token.
 
 ## The state on the card
 
 | The card says | When |
 |---|---|
-| Not available on this ClawBox yet | The box has no client id for the service. No button. |
+| Not available on this ClawBox yet | The service is switched off on this box (`off`, see [Configuration](#configuration)). No button. |
 | Not connected | Nothing is kept. Connect. |
 | Waiting for your sign-in | A sign-in was started and has not ended. |
 | Connected as `<account>` | An access token is kept. Disconnect. |
@@ -58,21 +58,25 @@ The owner, and nobody else.
 
 ## Microsoft (TASK-4097)
 
-**The flow: device code** (RFC 8628). A public client: no secret, no redirect address, no relay.
+**The flow: authorization code with PKCE, no client secret**, through the clawbox.com relay, as for Slack and with the same code (`src/lib/connections/relay.ts`, `callback-page.ts`).
 
-1. Connect: `POST /setup-api/microsoft/connect/start` asks `https://login.microsoftonline.com/common/oauth2/v2.0/devicecode`. The card shows the code, a copy button and a link to the address Microsoft gave.
-2. The card asks `POST …/connect/poll`; the box asks Microsoft's token address no more often than Microsoft allows, however many pages are open.
-3. Signed in: the account's name is read from `/v1.0/me` and the sign-in is kept, as "Microsoft" when the name cannot be had.
+1. Connect: the card opens a tab inside the click, and `POST /setup-api/microsoft/connect/start` answers `https://login.microsoftonline.com/common/oauth2/v2.0/authorize` with `response_type=code`, `response_mode=query`, `prompt=select_account` and an S256 challenge. The box keeps the state and the PKCE verifier for 10 minutes.
+2. Microsoft sends the browser to the relay, and the relay to `/setup-api/microsoft/connect/callback` on the box, with Microsoft's query unchanged.
+3. The box takes the state once and exchanges the code at the token address with `code_verifier`, without `client_secret` and without an `Origin` header: the redirect address belongs to a "Mobile and desktop application", not to a web page. The account's name is read from `/v1.0/me` and the sign-in is kept, as "Microsoft" when the name cannot be had. That tab gets a small page, and the card, which asks every 3 seconds, follows.
+
+**The fallback: device code** (RFC 8628), only when the page is open at an address the relay may not send a browser to (`isRelayReturnOrigin`), where Slack answers `unsupported_address`. The tab closes again and the card shows the code, a copy button and a link to the address Microsoft gave. The card asks `POST …/connect/poll`; the box asks Microsoft's token address no more often than Microsoft allows, however many pages are open. It is not the usual way because Microsoft's security defaults block it (530035), and many companies have them on; Microsoft then says so on its own page alone, and the box never hears of it. Such a company connects at the box's own address.
+
+Both ways keep a sign-in under way in the same file, so the later of two is the one that counts. What they end in is the same: renewal, tools and Disconnect do not know which one it was.
 
 **Asked for** (`MICROSOFT_CONNECT_SCOPES`, delegated): `User.Read`, `Mail.Read`, `Calendars.ReadWrite`, `Files.Read`, `offline_access`. No `Mail.Send`, nothing of Teams.
 
-**When the organisation says no.** Microsoft answers with a number (`error_codes`), and the card says it in words: an administrator has to approve ClawBox (65001, 90094, 90095), or a rule of the organisation blocks this way of signing in (53003, 530036 and others). Both are common: Microsoft recommends that organisations block the device code flow wherever they can, and its own default consent policy does not let people approve `Mail.Read` or `Calendars.ReadWrite` themselves. Often Microsoft says so only on its own page and the code then just runs out, so the sentence for a code that ran out names the administrator too.
+**When the organisation says no.** Microsoft answers with a number, in `error_codes` at the token address and as `AADSTS<number>` in the `error_description` of the callback's query, and it is said in words: an administrator has to approve ClawBox (65001, 90094, 90095), or a rule of the organisation blocks this way of signing in (53003, 530035 and others). Only the numbers and the name in `error` are read; the description is neither shown nor logged. The first is common: Microsoft's default consent policy does not let people approve `Mail.Read` or `Calendars.ReadWrite` themselves. Often Microsoft says so only on its own page and sends nobody back: the card then goes on waiting until the 10 minutes or the code run out, and after the approval the owner presses Connect again.
 
 **Tokens.** An access token holds for about an hour. A refresh token holds for 90 days and is replaced at every use.
 
 **Disconnect** removes everything from the box. Microsoft gives an app no way to take its own permission back, so the card says where the owner does it: `https://myapplications.microsoft.com` (work and school: the app, then Revoke Permissions) or `https://account.microsoft.com` (personal).
 
-### To be registered at Microsoft (by a person, once)
+### The app at Microsoft (registered by a person, once)
 
 [entra.microsoft.com](https://entra.microsoft.com) → App registrations → New registration.
 
@@ -80,14 +84,20 @@ The owner, and nobody else.
 |---|---|
 | Name | ClawBox |
 | Supported account types | Any Entra ID tenant + personal Microsoft accounts (`AzureADandPersonalMicrosoftAccount`) |
-| Redirect URI | none |
-| Authentication → Allow public client flows | **Yes**. Without it Microsoft answers 7000218 and the card says ClawBox is not set up right |
+| Authentication → Add a platform → **Mobile and desktop applications** → custom redirect URI | exactly `https://clawbox.com/oauth/microsoft/callback`. Not under "Web" (Microsoft would want a secret) and not under "Single-page application" (it would want an `Origin` header at the exchange) |
+| Authentication → Allow public client flows | **Yes**, for the fallback. Without it Microsoft answers 7000218 to a device code and the card says ClawBox is not set up right |
 | Certificates & secrets | none |
 | API permissions → Microsoft Graph → Delegated | `User.Read`, `Mail.Read`, `Calendars.ReadWrite`, `Files.Read`, `offline_access` |
 | Branding & properties | Logo, home page, terms and privacy addresses on clawbox.com |
 | Publisher verification | Wanted: without it people in many organisations cannot approve the app themselves |
 
-Then put the Application (client) ID in the box's `.env` as `CLAWBOX_MICROSOFT_CLIENT_ID`. It is not a secret, and it still does not belong in the repo.
+Its Application (client) ID is built in (`MICROSOFT_CONNECT_DEFAULT_CLIENT_ID` in `src/lib/oauth-config.ts`), so every box has it with the normal update. It is the public id of a public client, not a secret.
+
+### The clawbox.com relay for Microsoft (contract; built separately)
+
+`GET https://clawbox.com/oauth/microsoft/callback?code=<code>&state=<state>[&session_state=…]` or `?error=<error>&error_description=<text>&state=<state>`
+
+The relay is not in this repo, and neither is the redirect address in the app at Microsoft: both have to be there before this flow works. Its rules are those of [Slack's relay](#the-clawboxcom-relay-contract-built-separately), word for word, with one difference, the fixed path: `302 Location: <origin>/setup-api/microsoft/connect/callback?<the request's query, byte for byte>`. Microsoft's codes are long (over a thousand characters), so the relay must not cut the query. It never shows or logs `error_description` either.
 
 ## Slack (TASK-4098)
 
@@ -133,7 +143,7 @@ One stateless address. It never sees a token or a PKCE verifier, and it stores n
 
 The code is of no use without the verifier, which never leaves the box.
 
-### To be registered at Slack (by a person, once)
+### The app at Slack (registered by a person, once)
 
 [api.slack.com/apps](https://api.slack.com/apps) → Create New App → From scratch.
 
@@ -148,27 +158,30 @@ The code is of no use without the verifier, which never leaves the box.
 | Manage Distribution | Public distribution on, so that workspaces other than the app's own can connect |
 | Event Subscriptions, Interactivity, Slash Commands | off |
 
-Then put the Client ID in the box's `.env` as `CLAWBOX_SLACK_CLIENT_ID`. The client secret is not used and belongs nowhere on a box.
+Its Client ID is built in (`SLACK_CONNECT_DEFAULT_CLIENT_ID` in `src/lib/oauth-config.ts`), as for Microsoft. The client secret is not used and belongs neither in the repo nor on a box.
 
 A workspace can require that an administrator approves apps. Slack then shows the request on its own page and does not send the owner back, so the card goes on waiting for 10 minutes; after the approval the owner presses Connect again.
 
 ## Configuration
 
+A box needs none of these. An `.env` is read when the web server starts.
+
 | Name in `.env` | What it is |
 |---|---|
-| `CLAWBOX_MICROSOFT_CLIENT_ID` | ClawBox's app at Microsoft. Unset: not available |
-| `CLAWBOX_MICROSOFT_API_ORIGIN` | Tests only: a stand-in for every Microsoft host. Loopback or ignored |
-| `CLAWBOX_SLACK_CLIENT_ID` | ClawBox's app at Slack. Unset: not available |
+| `CLAWBOX_MICROSOFT_CLIENT_ID` | Another app at Microsoft. Unset or empty: the built-in id. `off`: Microsoft is not available on this box |
+| `CLAWBOX_MICROSOFT_REDIRECT_URI` | Another relay, https only. Usual: `https://clawbox.com/oauth/microsoft/callback` |
+| `CLAWBOX_MICROSOFT_API_ORIGIN` | Tests only: a stand-in for every Microsoft host the box asks; the sign-in page stays Microsoft's. Loopback or ignored |
+| `CLAWBOX_SLACK_CLIENT_ID` | Another app at Slack. Unset or empty: the built-in id. `off`: Slack is not available on this box |
 | `CLAWBOX_SLACK_REDIRECT_URI` | Another relay, https only. Usual: `https://clawbox.com/oauth/slack/callback` |
 | `CLAWBOX_SLACK_API_ORIGIN` | Tests only: a stand-in for Slack's API. Loopback or ignored |
 
 ## Tests
 
-`src/tests/routes/microsoft/` and `src/tests/routes/slack/` (the real routes against a stand-in on loopback), `src/tests/unit/mcp-connection-tools.test.ts` (the real tools asking the real routes) and `src/tests/components/settings-connections.test.tsx` (the page). `src/tests/helpers/connections-box.ts` is the box they run on; its `close()` fails a test in which a token was answered or logged anywhere. No test has signed in to the real Microsoft or the real Slack.
+`src/tests/unit/connect-client-ids.test.ts` (which id a box uses), `src/tests/routes/microsoft/` and `src/tests/routes/slack/` (the real routes against a stand-in on loopback), `src/tests/unit/mcp-connection-tools.test.ts` (the real tools asking the real routes) and `src/tests/components/settings-connections.test.tsx` (the page). `src/tests/helpers/connections-box.ts` is the box they run on; its `close()` fails a test in which a token was answered or logged anywhere. No test has signed in to the real Microsoft or the real Slack.
 
-## The pages this was written from (read 29.12.2026)
+## The pages this was written from (read 29. and 30.12.2026)
 
-- learn.microsoft.com, identity platform: [device code flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-device-code), [refresh tokens](https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens), [error codes](https://learn.microsoft.com/en-us/entra/identity-platform/reference-error-codes), [register an app](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app), [publisher verification](https://learn.microsoft.com/en-us/entra/identity-platform/publisher-verification-overview); [authentication flows in Conditional Access](https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-authentication-flows), [consent policies](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/manage-app-consent-policies)
+- learn.microsoft.com, identity platform: [authorization code flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow), [redirect addresses](https://learn.microsoft.com/en-us/entra/identity-platform/reply-url), [device code flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-device-code), [refresh tokens](https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens), [error codes](https://learn.microsoft.com/en-us/entra/identity-platform/reference-error-codes), [register an app](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app), [publisher verification](https://learn.microsoft.com/en-us/entra/identity-platform/publisher-verification-overview); [security defaults](https://learn.microsoft.com/en-us/entra/fundamentals/security-defaults) ("Block device code flow"), [authentication flows in Conditional Access](https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-authentication-flows), [consent policies](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/manage-app-consent-policies)
 - learn.microsoft.com, Graph v1.0: [permissions](https://learn.microsoft.com/en-us/graph/permissions-reference), [messages](https://learn.microsoft.com/en-us/graph/api/user-list-messages), [calendar view](https://learn.microsoft.com/en-us/graph/api/user-list-calendarview), [add an event](https://learn.microsoft.com/en-us/graph/api/user-post-events), [search a drive](https://learn.microsoft.com/en-us/graph/api/driveitem-search), [a file's content](https://learn.microsoft.com/en-us/graph/api/driveitem-get-content); the names of errors: [OneDrive](https://learn.microsoft.com/en-us/onedrive/developer/rest-api/concepts/errors), [Exchange](https://learn.microsoft.com/en-us/exchange/client-developer/web-service-reference/responsecode)
 - support.microsoft.com: [take an app's permission back in the My Apps portal](https://support.microsoft.com/en-us/accounts-billing/work-school/edit-or-revoke-application-permissions-in-the-my-apps-portal)
 - docs.slack.dev: [PKCE](https://docs.slack.dev/authentication/using-pkce), [token rotation](https://docs.slack.dev/authentication/using-token-rotation), [installing with OAuth](https://docs.slack.dev/authentication/installing-with-oauth), [rate limits](https://docs.slack.dev/apis/web-api/rate-limits), [Real-time Search API](https://docs.slack.dev/apis/web-api/real-time-search-api), [distribution](https://docs.slack.dev/app-management/distribution), the Marketplace guidelines, and the method pages of `oauth.v2.access`, `auth.test`, `auth.revoke`, `search.messages`, `users.conversations`, `conversations.history`, `conversations.replies`, `users.info` and `chat.postMessage`

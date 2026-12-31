@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createVad, levelToDb, VAD_BARGE_IN_MS, VAD_FRAME_MS, type VadEvent } from "@/lib/call/vad";
+import { createHearing, createVad, levelToDb, VAD_BARGE_IN_MS, VAD_FRAME_MS, type VadEvent } from "@/lib/call/vad";
 
 /** The simple call's ears, on synthetic rooms: levels in dBFS over time, no microphone. */
 
@@ -129,4 +129,21 @@ describe("talking over the assistant", () => {
 it("reads digital silence as the bottom of the scale", () => {
   expect(levelToDb(0)).toBe(-100);
   expect(levelToDb(1)).toBe(0);
+});
+
+it("hears somebody from the first sound on, and a knock for no longer than it lasts", () => {
+  const ears = createHearing();
+  let at = 0;
+  const sound = (db: number, ms: number) => { for (const end = at + ms; at < end; at += VAD_FRAME_MS) ears.push(rms(db), at); };
+  sound(-70, 2_000);
+  expect(ears.hears(at)).toBe(false);
+  sound(-20, 60);
+  expect(ears.hears(at)).toBe(true);
+  sound(-70, 200);
+  expect(ears.hears(at)).toBe(false);
+  sound(-20, 1_000);
+  sound(-70, 1_000);
+  expect(ears.hears(at)).toBe(true);
+  sound(-70, 3_000);
+  expect(ears.hears(at)).toBe(false);
 });

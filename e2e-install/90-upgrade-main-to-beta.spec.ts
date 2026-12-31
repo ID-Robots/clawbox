@@ -44,6 +44,7 @@ import {
   describeRefresh,
   journalAfter,
   journalCursor,
+  mainSetupCli,
   openclawCli,
   parseJsonOut,
   readMigrationRow,
@@ -417,7 +418,7 @@ test.describe(`in-app upgrade: main → ${UPGRADE_BRANCH}`, () => {
     // Then the arm, then the restart, whose pre-start finds codex at its core's
     // version and leaves it be. The plugin pulls a large app-server package.
     const installStarted = Date.now();
-    const install = await openclawCli(
+    const install = await mainSetupCli(
       ["plugins", "install", `@openclaw/codex@${mainPin}`, "--force", "--accept-capabilities"],
       15 * 60_000,
     );
@@ -427,16 +428,16 @@ test.describe(`in-app upgrade: main → ${UPGRADE_BRANCH}`, () => {
     // stages one): on an OpenAI API-key box with no ChatGPT sign-in, main's and
     // the target's pre-start remove the codex arm, and the wizard's OpenAI key
     // may have left such a profile.
-    const profile = await openclawCli(
+    const profile = await mainSetupCli(
       ["config", "set", CHATGPT_PROFILE_PATH, JSON.stringify({ provider: "openai", mode: "oauth" }), "--strict-json"],
       120_000,
     );
     expect(profile.exit, `fixture: config set ${CHATGPT_PROFILE_PATH}: ${profile.stdout}${profile.stderr}`).toBe(0);
-    const arm = await openclawCli(["config", "set", CODEX_ARM_PATH, "codex"], 120_000);
+    const arm = await mainSetupCli(["config", "set", CODEX_ARM_PATH, "codex"], 120_000);
     expect(arm.exit, `fixture: config set ${CODEX_ARM_PATH}: ${arm.stdout}${arm.stderr}`).toBe(0);
     if (retiredKeySet) {
       // Through the old core's own CLI, which checks it against its schema.
-      const heartbeat = await openclawCli(["config", "set", RETIRED_KEY_PATH, RETIRED_KEY_VALUE, "--strict-json"], 120_000);
+      const heartbeat = await mainSetupCli(["config", "set", RETIRED_KEY_PATH, RETIRED_KEY_VALUE, "--strict-json"], 120_000);
       expect(heartbeat.exit, `fixture: main's core refused ${RETIRED_KEY_PATH}: ${heartbeat.stdout}${heartbeat.stderr}`)
         .toBe(0);
     }

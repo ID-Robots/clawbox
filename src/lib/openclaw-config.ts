@@ -8,7 +8,7 @@ import {
 } from "@/lib/openclaw-gateway-ws";
 import { listAgentIds, readSessionEntries, sessionStorePath } from "./openclaw-session-store";
 import { isPatchableSession, patchSessionModels, type GatewayRpcCall } from "./openclaw-session-model";
-import { clearPairingState, readPairingAllowEntries, readPairingRequests } from "./openclaw-state-store";
+import { PAIRING_CODE_MS, clearPairingState, findPairingRequester, readAllPairingAllowEntries, readPairingAllowEntries, readPairingRequests } from "./openclaw-state-store";
 import { defaultTelegramAccount, telegramAccountAllowFrom, telegramAccountDmPolicy } from "./openclaw-telegram-account";
 import fsSync from "fs";
 import path, { untraced } from "@/lib/runtime-path";
@@ -49,6 +49,8 @@ import { isConfigMutationConflict } from "@/lib/config-conflict";
 import { withOpenclawMaintenanceRetry } from "@/lib/openclaw-maintenance";
 import { doctorFixBudgetMs, openclawDatabaseBytes } from "@/lib/openclaw-migration-status";
 import { ConfigChangedWhileHeldError, cliWritesConfig, holdWhileGatewayStarts } from "@/lib/gateway-start-guard";
+import { processStore } from "@/lib/process-store";
+import { createSerialLock } from "@/lib/serial-lock";
 
 const exec = promisify(execFile);
 
@@ -2289,6 +2291,11 @@ export interface OpenClawConfig {
     providers?: Record<string, unknown>;
     [key: string]: unknown;
   };
+  session?: {
+    /** How direct messages are grouped into conversations. See {@link needsContactConversations}. */
+    dmScope?: string;
+    [key: string]: unknown;
+  };
   channels?: {
     [name: string]: {
       enabled?: boolean;
@@ -2326,6 +2333,8 @@ export interface OpenClawConfig {
     /** OpenClaw's Tool Search; unset means on. Off while the primary is on the device (src/lib/local-tool-search.ts). */
     toolSearch?: boolean | { enabled?: boolean; mode?: string; [key: string]: unknown };
     web?: { search?: { enabled?: boolean } };
+    /** Which conversations the assistant's session tools reach; unset means "all". See {@link USER_SESSION_TOOLS_VISIBILITY}. */
+    sessions?: { visibility?: string; [key: string]: unknown };
     // Media understanding — the surface a channel voice note is transcribed
     // through. Not a models[] row: it has its own endpoint and its own ordered
     // list of engines (src/lib/stt-preference.ts builds the audio one).
@@ -3793,6 +3802,10 @@ function withDiscordAccess(
  * may create one without a token behind it.
  */
 export async function setDiscordAccess(access: DiscordOpenclawAccess): Promise<boolean> {
+  return withContactLock(() => writeDiscordAccess(access));
+}
+
+async function writeDiscordAccess(access: DiscordOpenclawAccess): Promise<boolean> {
   const config = await readConfigForWrite();
   const channels = ensurePlainObject(asBag(config), "channels");
   const existing = channels[DISCORD_CHANNEL_ID];
@@ -3802,6 +3815,7 @@ export async function setDiscordAccess(access: DiscordOpenclawAccess): Promise<b
   if (isDeepStrictEqual(next, existing)) return false;
   channels[DISCORD_CHANNEL_ID] = next;
   trustChannelPlugin(config, DISCORD_CHANNEL_ID);
+  await giveContactsConversations(config);
   await writeConfig(config);
   return true;
 }
@@ -3871,6 +3885,10 @@ export async function setDiscordToken(
   botToken: string,
   access: DiscordOpenclawAccess = {},
 ): Promise<void> {
+  return withContactLock(() => writeDiscordToken(botToken, access));
+}
+
+async function writeDiscordToken(botToken: string, access: DiscordOpenclawAccess): Promise<void> {
   const config = await readConfigForWrite();
   const channels = ensurePlainObject(asBag(config), "channels");
   const {
@@ -3894,12 +3912,141 @@ export async function setDiscordToken(
   // the gateway refuses, and leaving the entry to survive on its own is what
   // let a later read-modify-write silently take Discord back down.
   trustChannelPlugin(config, DISCORD_CHANNEL_ID);
+  await giveContactsConversations(config);
   await writeConfig(config);
   // Config first, secret second: a half-applied save that has the reference but
   // not the value is a bot that does not log in, which the status route reports
   // honestly. The reverse — a token on disk for a channel nothing reads — is
   // the failure mode that made the Hermes Telegram bug so hard to see.
   await writeDiscordGatewayEnv(botToken);
+}
+
+// === One conversation per contact ===========================================
+//
+// OpenClaw's `session.dmScope` default, "main", keeps the direct messages of
+// every contact in the agent's main conversation: right for a box only its owner
+// writes to. Once more than one contact can write in private, ClawBox sets
+// "per-channel-peer", OpenClaw's own recommendation for that (concepts/session.md
+// in the pinned core), so each approved contact gets a conversation of their own.
+// A value somebody already set is left alone. With it goes
+// `tools.sessions.visibility`: "tree" keeps the assistant's session tools to the
+// conversation they are used in, for a box where it is unset or "all"; a
+// narrower value somebody set is left alone.
+// scripts/gateway-pre-start.sh does the same at every gateway start, for
+// contacts approved outside ClawBox; keep the two counts alike.
+
+const CONTACT_DM_SCOPE = "per-channel-peer";
+
+/** The native visibility that keeps a user's or a contact's sessions to themselves. Also set by user-chats.ts. */
+export const USER_SESSION_TOOLS_VISIBILITY = "tree";
+
+/**
+ * Whatever lets a contact in, one at a time, from the count to the approval: two
+ * at once would each count only the contacts from before both. One lock for the
+ * process, as the Telegram and the Discord route each have a copy of this module.
+ */
+const withContactLock = processStore("openclaw-contacts.lock", createSerialLock);
+
+/**
+ * Whether more than one contact can write to the assistant in private. Counted:
+ * senders approved by pairing, on every channel and account, the ids in a
+ * channel's or an account's `allowFrom`, and `newcomer`, who is about to be
+ * approved. `"*"`, an access group and `dmPolicy: "open"` count as many. The
+ * same person in two apps is two contacts: nothing here can tell.
+ */
+async function needsContactConversations(
+  config: OpenClawConfig,
+  newcomer?: { channel: string; entry: string },
+): Promise<boolean> {
+  const contacts = new Set<string>();
+  let many = false;
+  const count = (channel: string, entry: unknown) => {
+    const id = String(entry ?? "").trim().toLowerCase();
+    if (id === "*" || id.startsWith("accessgroup:")) many = true;
+    // `tg:123`, `telegram:123` and `123` are one sender, as are `+359…` and `359…`.
+    else if (id) contacts.add(`${channel}:${id.replace(/^(?:[a-z]+:)+/, "").replace(/^\+/, "")}`);
+  };
+  for (const [channel, root] of Object.entries(config.channels ?? {})) {
+    if (!isPlainObject(root)) continue;
+    const accounts = isPlainObject(root.accounts) ? Object.values(root.accounts) : [];
+    // `dm` is where older configs keep `policy` and `allowFrom`; OpenClaw still reads it.
+    for (const block of [root, ...accounts].filter(isPlainObject).flatMap((b) => [b, b.dm]).filter(isPlainObject)) {
+      if (block.dmPolicy === "open" || block.policy === "open") many = true;
+      if (Array.isArray(block.allowFrom)) block.allowFrom.forEach((entry) => count(channel, entry));
+    }
+  }
+  const approved = readAllPairingAllowEntries() ?? await readAllLegacyAllowEntries();
+  for (const { channel, entry } of approved) count(channel, entry);
+  if (newcomer) count(newcomer.channel, newcomer.entry);
+  return many || contacts.size > 1;
+}
+
+/**
+ * The approved senders of every channel and account on a box without the state
+ * database: one `<channel>-<account>-allowFrom.json` each. Throws when one
+ * cannot be read: a contact that was not counted would share a conversation.
+ */
+async function readAllLegacyAllowEntries(): Promise<Array<{ channel: string; entry: unknown }>> {
+  const files = await fs.readdir(CREDENTIALS_DIR).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === "ENOENT") return [];
+    throw err;
+  });
+  const entries: Array<{ channel: string; entry: unknown }> = [];
+  for (const file of files.filter((name) => name.endsWith("-allowFrom.json"))) {
+    const { allowFrom } = JSON.parse(await fs.readFile(path.join(CREDENTIALS_DIR, file), "utf-8")) as { allowFrom?: unknown };
+    if (Array.isArray(allowFrom)) entries.push(...allowFrom.map((entry) => ({ channel: file.split("-")[0], entry })));
+  }
+  return entries;
+}
+
+/** Which of the two settings are to be made for {@link needsContactConversations}; each is decided by itself. */
+async function missingContactSettings(
+  config: OpenClawConfig,
+  newcomer?: { channel: string; entry: string },
+): Promise<{ dmScope: boolean; visibility: boolean }> {
+  const dmScope = config.session?.dmScope == null;
+  const visibility = (config.tools?.sessions?.visibility ?? "all") === "all";
+  // Counted only when there is something to set.
+  const needed = (dmScope || visibility) && await needsContactConversations(config, newcomer);
+  return { dmScope: needed && dmScope, visibility: needed && visibility };
+}
+
+/** {@link missingContactSettings}, set in a config its caller is about to write: one write carries it all. */
+async function giveContactsConversations(config: OpenClawConfig): Promise<void> {
+  const missing = await missingContactSettings(config);
+  if (missing.dmScope) ensurePlainObject(asBag(config), "session").dmScope = CONTACT_DM_SCOPE;
+  if (missing.visibility) {
+    ensurePlainObject(ensurePlainObject(asBag(config), "tools"), "sessions").visibility = USER_SESSION_TOOLS_VISIBILITY;
+  }
+}
+
+/**
+ * An approval failed after {@link CONTACT_DM_SCOPE} was set for it: take the
+ * setting out again when the box still has one contact. Kept when that cannot be
+ * told, or when somebody changed it meanwhile.
+ */
+async function undoContactConversations(hadSession: boolean): Promise<void> {
+  try {
+    const config = await readConfigStrict();
+    if (config.session?.dmScope !== CONTACT_DM_SCOPE) return;
+    const session = { ...config.session };
+    delete session.dmScope;
+    if (await needsContactConversations({ ...config, session })) return;
+    if (hadSession || Object.keys(session).length > 0) await runOpenclawConfigUnset("session.dmScope");
+    else await runOpenclawConfigUnset("session");
+  } catch (err) {
+    console.warn("[openclaw-config] session.dmScope stays set after an approval that failed:", err instanceof Error ? err.message : err);
+  }
+}
+
+/** The contact was not approved, because a conversation of their own could not be set up first. */
+export class ContactConversationError extends Error {
+  readonly code = "contact_conversation_failed";
+
+  constructor(cause: unknown) {
+    super("Couldn't give this contact a conversation of their own, so they were not approved. Try again in a moment.", { cause });
+    this.name = "ContactConversationError";
+  }
 }
 
 // === Telegram pairing (DM sender approval) ===
@@ -4006,6 +4153,11 @@ export async function readTelegramPairingRequests(account?: string): Promise<Tel
  * core whose version cannot be read is asked too: a refusal is shown and leaves
  * the code pending, an approval without the flag would use it up with no owner.
  * Throws on an invalid format or a non-zero CLI exit (e.g. expired/unknown code).
+ *
+ * A second contact gets a conversation of their own BEFORE they are approved
+ * (see {@link needsContactConversations}); when that cannot be set, nobody is
+ * approved and this throws {@link ContactConversationError}. An approval that
+ * then fails takes `session.dmScope` back.
  */
 export async function approveTelegramPairing(code: string): Promise<void> {
   const normalized = code.trim().toUpperCase();
@@ -4015,7 +4167,41 @@ export async function approveTelegramPairing(code: string): Promise<void> {
   // Loaded here: openclaw-core-generation imports this module.
   const { coreVersionAtLeast, installedOpenclawCoreVersion } = await import("@/lib/openclaw-core-generation");
   const owner = coreVersionAtLeast(await installedOpenclawCoreVersion(), 2026, 12, 11) === false ? [] : ["--owner"];
-  await spawnOpenclaw(["pairing", "approve", "telegram", normalized, "--notify", ...owner]);
+  await withContactLock(async () => {
+    let requester: string | undefined;
+    let setScope: boolean;
+    let hadSession: boolean;
+    const settings: OpenclawConfigSetArgs[] = [];
+    try {
+      requester = findPairingRequester(TELEGRAM_CHANNEL_ID, normalized)
+        ?? (await readTelegramPairingRequests()).find((r) =>
+          r.code === normalized && Date.now() - Date.parse(r.createdAt ?? "") < PAIRING_CODE_MS)?.id;
+      const config = await readConfigStrict();
+      hadSession = config.session !== undefined;
+      const missing = await missingContactSettings(config, {
+        channel: TELEGRAM_CHANNEL_ID,
+        entry: requester || normalized,
+      });
+      setScope = missing.dmScope;
+      if (setScope) settings.push(["session.dmScope", CONTACT_DM_SCOPE]);
+      if (missing.visibility) settings.push(["tools.sessions.visibility", USER_SESSION_TOOLS_VISIBILITY]);
+      // In one write: both are set, or neither is.
+      if (requester) await runOpenclawConfigSetBatch(settings);
+    } catch (err) {
+      throw new ContactConversationError(err);
+    }
+    // Nobody is behind this code, so nobody is approved and nothing changes.
+    if (settings.length > 0 && !requester) throw new Error("No pending pairing request for that code");
+    try {
+      await spawnOpenclaw(["pairing", "approve", "telegram", normalized, "--notify", ...owner]);
+    } catch (err) {
+      // One that ran out of time may still go through.
+      if (setScope && !/timed? ?out/i.test(err instanceof Error ? err.message : String(err))) {
+        await undoContactConversations(hadSession);
+      }
+      throw err;
+    }
+  });
 }
 
 /**

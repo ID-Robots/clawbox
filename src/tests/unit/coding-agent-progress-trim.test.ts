@@ -69,6 +69,22 @@ describe("a long run's progress window", () => {
     }
   });
 
+  it("never drops what a later turn was handed: the servers and the secrets' names", () => {
+    const run = { progress: [] as string[], progressAt: [] as number[] };
+    const handed = [RUNNER_STEP.mcpServers(["notes"]), RUNNER_STEP.secretsInjected(["DEPLOY_KEY"])];
+    for (let i = 0; i < 300; i += 1) {
+      run.progress.push(i === 20 || i === 90 ? handed[0] : i === 91 ? handed[1] : `step ${i}`);
+      run.progressAt.push(1_000 + i * 1_000);
+      trimProgress(run);
+      expect(run.progressAt).toHaveLength(run.progress.length);
+    }
+    expect(run.progress.slice(HEAD, HEAD + 4)).toEqual([handed[0], ...handed, RUNNER_STEP.dropped(300 - KEEP + 1 - 3)]);
+    expect(run.progress).toHaveLength(KEEP + 3);
+    expect(run.progress.filter((l) => l.startsWith("… "))).toHaveLength(1);
+    expect(run.progressAt.slice(HEAD, HEAD + 3)).toEqual([21_000, 91_000, 92_000]);
+    expect(run.progressAt.every((at, i) => i === 0 || at >= run.progressAt[i - 1])).toBe(true);
+  });
+
   it("keeps the times one for one, and stamps the gap with the last step it swallowed", () => {
     const run = feed(200);
     expect(run.progressAt).toHaveLength(run.progress.length);

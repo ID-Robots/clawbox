@@ -1,0 +1,67 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Northern lake at dusk</title><style>html,body{margin:0;height:100%;background:#14162e;overflow:hidden}canvas{width:100%;height:100%;display:block}</style></head><body><canvas id="c"></canvas><script>
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+// Run again from the start when the browser lost its graphics (after sleep, say): every picture kept in a canvas is gone then.
+function run() {
+const c = document.getElementById("c"), x = c.getContext("2d", { alpha: false }), T = 25;
+let W, H, seed = 7;
+// The same picture every time it is drawn.
+const R = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+const layer = (w, h, paint) => { const l = document.createElement("canvas"); l.width = Math.max(1, Math.ceil(w)); l.height = Math.max(1, Math.ceil(h)); paint(l.getContext("2d"), l.width, l.height); return l; };
+const SHORE = .6;
+const mist = layer(256, 64, (g) => { g.scale(1, .25); const l = g.createRadialGradient(128, 128, 0, 128, 128, 128); l.addColorStop(0, "rgba(255,205,190,.5)"); l.addColorStop(1, "rgba(255,205,190,0)"); g.fillStyle = l; g.fillRect(0, 0, 256, 256); });
+const stars = Array.from({ length: 60 }, () => [R(), R() * .3, .5 + R() * .8, R() * 6]), glints = Array.from({ length: 46 }, () => [(R() + R() + R() - 1.5) * .3, R(), .5 + R(), R() * 6]);
+let view, mirror, water;
+function make() {
+  const s = Math.sqrt(W * H), h = Math.ceil(H * SHORE);
+  view = layer(W, h, (g) => {
+    const l = g.createLinearGradient(0, 0, 0, h);
+    l.addColorStop(0, "#141a3c"); l.addColorStop(.36, "#3a3166"); l.addColorStop(.62, "#8a4a75"); l.addColorStop(.82, "#d9775f"); l.addColorStop(1, "#f5b26b");
+    g.fillStyle = l; g.fillRect(0, 0, W, h);
+    const m = g.createRadialGradient(W * .56, h * .97, 0, W * .56, h * .97, s * .42); m.addColorStop(0, "rgba(255,225,160,.75)"); m.addColorStop(.35, "rgba(255,180,120,.25)"); m.addColorStop(1, "rgba(255,160,110,0)"); g.fillStyle = m; g.fillRect(0, 0, W, h);
+    // Long thin clouds, lit from below.
+    for (let i = 0; i < 16; i++) { const cy = h * (.3 + R() * .5), w = W * (.14 + R() * .3), cx = R() * W, q = g.createLinearGradient(cx - w / 2, 0, cx + w / 2, 0); const c1 = cy > h * .55 ? "255,170,120" : "190,110,150"; q.addColorStop(0, `rgba(${c1},0)`); q.addColorStop(.5, `rgba(${c1},.34)`); q.addColorStop(1, `rgba(${c1},0)`); g.fillStyle = q; g.beginPath(); g.ellipse(cx, cy, w / 2, s * (.002 + R() * .005), 0, 0, 7); g.fill(); }
+    for (const [base, amp, f, o, top, foot] of [[1, .52, 5, 1.1, "#5b3f72", "#a8627a"], [1.01, .36, 7.5, 2.4, "#3b2d5c", "#6d4468"], [1.02, .2, 11, .4, "#241f45", "#3a2a50"]]) {
+      const q = g.createLinearGradient(0, h * (base - amp), 0, h); q.addColorStop(0, top); q.addColorStop(1, foot);
+      g.beginPath(); g.moveTo(0, h); for (let i = 0; i <= W + 3; i += 3) { const u = i / W; g.lineTo(i, h * (base - amp * ((1 - Math.abs(Math.sin(u * f + o))) * .62 + (1 - Math.abs(Math.sin(u * f * 2.6 + o * 2))) * .3 + Math.sin(u * 53 + o) * .02 + Math.sin(u * 131) * .01))); } g.lineTo(W + 3, h); g.fillStyle = q; g.fill();
+    }
+    // The pines on the shore, thicker towards the sides.
+    g.fillStyle = "#12122b"; g.beginPath();
+    for (let i = 0; i < 150; i++) { const u = R(), side = Math.abs(u - .56) * 2, t = s * (.012 + side * .05 + R() * .03 * (.4 + side)), px = u * W, w = t * .2; for (let k = 0; k < 4; k++) { const y = h - t * k * .22, q = w * (1 - k * .2); g.moveTo(px, y - t * .36); g.lineTo(px + q, y + 1); g.lineTo(px - q, y + 1); } }
+    g.fill(); g.fillRect(0, h - s * .004, W, s * .004);
+  });
+  const deep = Math.max(1, H - h);
+  mirror = layer(W, deep, (g) => { g.save(); g.scale(1, -deep / h); g.drawImage(view, 0, -h); g.restore(); });
+  water = layer(W, deep, (g) => { const l = g.createLinearGradient(0, 0, 0, deep); l.addColorStop(0, "rgba(24,20,52,.2)"); l.addColorStop(.5, "rgba(18,18,48,.5)"); l.addColorStop(1, "rgba(9,11,32,.88)"); g.fillStyle = l; g.fillRect(0, 0, W, deep); });
+}
+function frame(t) {
+  const s = Math.sqrt(W * H), h = view.height, deep = mirror.height;
+  x.drawImage(view, 0, 0);
+  x.fillStyle = "#fff"; for (const [sx, sy, r, p] of stars) { x.globalAlpha = (.75 - sy * 2.2) * (.4 + .45 * Math.abs(Math.sin(t * .35 + p))); x.beginPath(); x.arc(sx * W, sy * H, s * .0008 * r, 0, 7); x.fill(); }
+  x.globalAlpha = 1;
+  // The water: the same view upside down, in strips that slide a little, more so the nearer they are.
+  const n = 84; let from = 0;
+  for (let i = 0; i < n; i++) {
+    const to = Math.round(deep * ((i + 1) / n) ** 1.35), d = i / n, push = (Math.sin(i * .9 - t * .8) * .6 + Math.sin(i * .37 + t * .5) * .4) * s * (.0008 + d * .011), m = s * .014;
+    if (to > from) x.drawImage(mirror, 0, from, W, to - from, push - m, h + from, W + m * 2, to - from);
+    from = Math.max(from, to);
+  }
+  x.drawImage(water, 0, h);
+  x.globalCompositeOperation = "lighter"; x.fillStyle = "#ffc58a";
+  for (const [gx, gy, z, p] of glints) { const a = Math.sin(t * .5 * z + p); if (a < 0) continue; const y = h + deep * gy * gy * .8 + 2, w = s * .024 * z * (.35 + gy); x.globalAlpha = a * .3 * (1 - gy * .7); x.beginPath(); x.ellipse(W * .56 + gx * W * (.25 + gy * .6), y, w, s * .0009 * (1 + gy * 2), 0, 0, 7); x.fill(); }
+  x.globalCompositeOperation = "source-over";
+  for (let i = 0; i < 5; i++) { x.globalAlpha = .3 + .12 * Math.sin(t * .1 + i * 2.2); x.drawImage(mist, W * (-.3 + i * .27 + .09 * Math.sin(t * .025 + i * 1.6)), h - H * .045, W * .62, H * .085); }
+  // A few birds go home.
+  const go = (t * .009 % 1.4) * 1.0 - .2; x.globalAlpha = .75; x.strokeStyle = "#1a1636"; x.lineWidth = s * .0014; x.lineCap = "round"; x.beginPath();
+  for (let i = 0; i < 7; i++) { const k = i - 3, px = W * go - Math.abs(k) * s * .02, py = h * .4 + k * s * .011 + Math.sin(t * .3 + i) * s * .002, w = s * .0085, f = Math.sin(t * 2.6 + i * .8) * w * .5; x.moveTo(px - w, py - f); x.quadraticCurveTo(px - w * .4, py - w * .3 - f * .3, px, py); x.quadraticCurveTo(px + w * .4, py - w * .3 - f * .3, px + w, py - f); }
+  x.stroke(); x.globalAlpha = 1;
+}
+// At most 30 frames a second and 1920 by 1080 pixels; one still frame where motion is not wanted.
+let due = 0, at = T, asked = 0;
+function tick(now) { asked = requestAnimationFrame(tick); if (now < due - 4) return; due = Math.max(due + 1000 / 30, now); frame(at = now / 1000 + T); }
+function start() { cancelAnimationFrame(asked); frame(at); if (!still.matches) asked = requestAnimationFrame(tick); }
+// A frame can start before it has a size, and is not told when it gets one.
+function size() { if (!innerWidth || !innerHeight) { asked = requestAnimationFrame(size); return; } const d = Math.min(devicePixelRatio || 1, 2), k = d * Math.min(1, Math.sqrt(2073600 / Math.max(1, innerWidth * innerHeight * d * d))); W = c.width = Math.max(1, Math.round(innerWidth * k)); H = c.height = Math.max(1, Math.round(innerHeight * k)); seed = 7; make(); start(); }
+onresize = size; still.onchange = start; c.oncontextrestored = () => { cancelAnimationFrame(asked); run(); }; size();
+}
+run();
+</script></body></html>

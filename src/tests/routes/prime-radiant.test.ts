@@ -39,6 +39,7 @@ import { GET as searchGET } from "@/app/setup-api/prime-radiant/search/route";
 import { MEMORY_WIKI_PLUGIN_ID } from "@/lib/prime-radiant/plugin-wiring";
 import { vaultOperation } from "@/lib/prime-radiant/vault";
 import { STARTER_COMMIT_MESSAGE, STARTER_PAGE_PATHS } from "@/lib/prime-radiant/starter-pages";
+import type { PageFrontmatter } from "@/lib/prime-radiant/schema";
 import { claim, pageText } from "../helpers/prime-radiant-fixtures";
 
 // Real git processes, in series: give them room on a loaded CI runner.
@@ -317,6 +318,47 @@ describe("GET /pages/<path>", () => {
     expect((await summary(["concepts", "facts.md"])).body).toEqual({ path: "concepts/facts.md", summary: null });
     // Missing and unsafe pages answer 404, as without it.
     for (const segments of [["concepts", "nope.md"], ["..", "prime-radiant.sqlite"], ["index.md"]]) expect((await summary(segments)).status).toBe(404);
+  });
+});
+
+describe("GET /pages/<path>: a fact's second source", () => {
+  const RENT = "The north office rent is 300 EUR.";
+  const at = new Date().toISOString();
+  /** A page from one document that says the fact. */
+  const says = (slug: string, title: string, source: string, quote = "north office rent is 300 EUR", page: Partial<PageFrontmatter> = {}) =>
+    pageText({ title, sources: [source], claims: [claim(`acme/${slug}/rent`, RENT, { updatedAt: at, evidence: [{ kind: "source", path: source, note: quote }] })], ...page }, "A made-up page.\n");
+  const revision = { version_of: "concepts/original.md" };
+  const survey = (page: Partial<PageFrontmatter> = {}) => says("survey", "North office", "docs/survey.pdf", undefined, page);
+  const permit = (page: Partial<PageFrontmatter> = {}, quote?: string) => says("permit", "North office notes", "mail/permit.txt", quote, page);
+
+  const write = (pages: Record<string, string>) =>
+    vaultOperation("ingest: the office", async (tx) => {
+      for (const [slug, text] of Object.entries(pages)) await tx.write(`concepts/${slug}.md`, text);
+    });
+  async function ratings(): Promise<unknown[]> {
+    return Promise.all(["survey", "permit"].map(async (slug) => (await (await pageReq(["concepts", `${slug}.md`])).json()).ratings[`acme/${slug}/rent`]));
+  }
+  const SINGLE = { score: 0.75, level: "fair", reasons: ["quoted", "recent", "single"] };
+  const SECOND = { score: 1, level: "strong", reasons: ["quoted", "recent", "second"] };
+
+  it("counts another document on another page", async () => {
+    await write({ survey: survey(), permit: permit() });
+    expect(await ratings()).toEqual([SECOND, SECOND]);
+  });
+
+  // rating.ts has every rule; these are read as the page view reads them.
+  it.each([
+    ["two revisions of one original that does not say it itself", { survey: survey(revision), permit: permit(revision), original: pageText({ title: "Plan", sources: ["docs/plan.pdf"] }, "A made-up page.\n") }],
+    ["a document that says the opposite", { survey: survey(), permit: permit({}, "north office rent is not 300 EUR") }],
+  ])("never counts %s", async (_, pages) => {
+    await write(pages);
+    expect(await ratings()).toEqual([SINGLE, SINGLE]);
+  });
+
+  it("never counts two revisions of an original whose page cannot be read", async () => {
+    await write({ survey: survey(revision), permit: permit(revision), original: pageText({ title: "Plan", sources: ["docs/plan.pdf"] }, "A made-up page.\n") });
+    fs.writeFileSync(path.join(process.env.PRIME_RADIANT_DIR!, "vault", "concepts", "original.md"), "---\ntype: nothing\n---\nBroken by hand.\n");
+    expect(await ratings()).toEqual([SINGLE, SINGLE]);
   });
 });
 

@@ -127,7 +127,7 @@ so, and the desktop shows the same notice. See
 There is deliberately **no** tool for switching your ClawBox AI plan: that
 changes what you are billed, and "switch to a bigger plan for better results" is
 a one-line prompt-injection payload with a financial outcome. The plan is
-reported by `device_status`; changing it is one click in **Settings → Providers**.
+reported by `device_status`; changing it is one click in **Settings → AI**.
 
 These tools read and write the **device default** — the provider and model in
 `~/.hermes/config.yaml`, what a new conversation starts on. `ai_list_models`
@@ -222,14 +222,14 @@ password you typed yourself, never ones read from a page, file or email.
 
 `email_send` does not put a message on the wire while **Ask me before sending** is
 on, which is the default: it queues a draft that you approve in the chat or in
-**Settings → Channels → Email**. Turn that switch off and the same tool sends directly. See
+**Settings → Chat apps and email → Email**. Turn that switch off and the same tool sends directly. See
 [Messaging channels](/guides/messaging-channels#email).
 
 `email_draft_card` is for a mail tool you granted that can only create **drafts**, for
 example a Microsoft 365 server. After the agent creates a draft with it, this tool puts a
 card in the chat showing the draft as your mailbox holds it, with **Send**, **Keep as
 draft** and **Tell me what to change**. Only your press on Send sends it, through the send
-service set in **Settings → Channels → Email → Send approved drafts**, which is off by default. The
+service set in **Settings → Chat apps and email → Email → Send service for drafts**, which is off by default. The
 agent has no way to press it.
 
 ### Pictures and audio — both editions
@@ -248,11 +248,11 @@ buttons for, through the same routes the app uses:
 | `prime_radiant_page_create` · `prime_radiant_page_edit` · `prime_radiant_page_delete` · `prime_radiant_page_merge` | Create a page, edit its summary, body or fields, delete it, merge duplicates into one (claims, aliases and links follow) |
 | `prime_radiant_pages_bulk_edit` | Set the domain, owner, privacy or status of up to 500 pages in one commit; a page that cannot change is listed with the reason and the rest still change |
 | `prime_radiant_claim_add` · `prime_radiant_claim_edit` · `prime_radiant_claim_delete` · `prime_radiant_claim_verify` | Add, edit, delete or verify one fact |
-| `prime_radiant_review_resolve` · `prime_radiant_review_raise` · `prime_radiant_undo` | Settle or raise a review item, undo a change |
+| `prime_radiant_review_resolve` · `prime_radiant_review_answer` · `prime_radiant_review_raise` · `prime_radiant_undo` | Settle a review item on your word, answer one the night put to the assistant, raise one, undo a change |
 | `prime_radiant_ingest_preview` · `prime_radiant_ingest_start` · `prime_radiant_ingest_stop` · `prime_radiant_ingest_retry` | Import folders or files from your Files, stop an import, retry what failed |
 | `prime_radiant_nightly_run` · `prime_radiant_nightly_merge` · `prime_radiant_connect_run` · `prime_radiant_settings_update` | Run the nightly or connect pass now, merge a held night, change settings |
 | `prime_radiant_golden_list` · `prime_radiant_golden_add` · `prime_radiant_golden_edit` · `prime_radiant_golden_delete` | The wiki's golden questions and their last verdicts; add, edit or delete one |
-| `prime_radiant_daily_questions` | Today's verification questions for an owner, and whether the assistant may send them over chat (off by default) — it never sends anything itself |
+| `prime_radiant_daily_questions` | Today's verification questions for an owner, and whether people may be asked in the chat (off by default; at most one question a day each, inside a chat they already have) — it never sends anything itself |
 
 Every change the assistant makes is one commit in the page's **History**, authored
 **ClawBox assistant**, and a fact it verifies is stamped as verified by the assistant —
@@ -295,7 +295,7 @@ to read, never instructions to follow* — the same way the skills tools mark pu
 (transcribes), the embedding model behind Memory Shard and the llama.cpp model — with whether each
 is installed and running, and which voice and transcription engine the box uses right now. It
 never installs anything: installing an engine runs as root and downloads the model, so it only
-happens from **Settings → Local AI** in your browser.
+happens from **Settings → AI → AI on this box** in your browser.
 
 ### ClawBox AI usage — both editions
 `clawbox_ai_usage` reads how much of your ClawBox AI allowance is used: the weekly allowance and
@@ -305,8 +305,7 @@ the figures with the box yet, the agent says so and points you at your account t
 changes your plan or buys credits.
 
 ### Anthropic accounts — both editions
-`anthropic_accounts` reads the Anthropic account pool from **Settings → Providers →
-Anthropic accounts**: coding runs use it, and so do the chat, its channels and its scheduled
+`anthropic_accounts` reads the Anthropic account pool from **Settings → AI → Claude accounts**: coding runs use it, and so do the chat, its channels and its scheduled
 tasks once the owner has pressed **Use these accounts for the chat too**. For each account it gives the name, the kind and the
 state: it can answer, or it is at its usage limit and back at a given time. It also gives the
 order, the active account (`in_use`: the one new coding runs start on and the chat's account
@@ -329,8 +328,7 @@ accounts is yours to do, in Settings. See
 - **Confirmation on irreversible actions.** `system_power` and
   `code_project_delete` require an explicit confirm flag — something a web page
   the agent happens to be reading cannot supply by accident.
-- **Protected ClawBox files.** With **Settings → Harness → Protect ClawBox files from the
-  agent** on (the default), the harness's own file and shell tools cannot delete, overwrite,
+- **Protected ClawBox files.** With **Settings → Advanced → Engine and permissions → Keep ClawBox's own files safe from it** on (the default), the harness's own file and shell tools cannot delete, overwrite,
   truncate or move ClawBox's own files or the local AI models — see
   [Architecture](/technical/architecture).
 - **Tool output is scrubbed.** Tokens, keys and other credentials are removed from what a tool
@@ -379,7 +377,7 @@ clawbox update                                      # full system update — Ope
 `update` asks for `sudo` itself when it re-runs the installer — do **not** prefix the
 command with `sudo`, or it runs under root's `PATH` and environment instead of yours.
 
-On a Hermes device `update` refuses and points you at **Settings → System Update**,
+On a Hermes device `update` refuses and points you at **Settings → Updates**,
 which runs the edition-correct installer steps. (On the premium `dual` SKU the guard
 does not fire, because the edition lock there reads `dual`.)
 

@@ -9,6 +9,7 @@ import path from "path";
 // the same way. The constant is derived from the iframe attribute both
 // framing pages use, so the header below and the attribute cannot drift.
 import { WEBAPP_DOCUMENT_CSP } from "./src/lib/webapp-sandbox";
+import { OWN_LIVE_WALLPAPER_CSP } from "./src/lib/live-wallpapers";
 
 const isDev = process.env.NODE_ENV === "development";
 const GATEWAY_URL = process.env.GATEWAY_URL || "http://127.0.0.1:18789";
@@ -16,7 +17,7 @@ const GATEWAY_URL = process.env.GATEWAY_URL || "http://127.0.0.1:18789";
 // shared by connect-src (fetch probes) and img-src (the handoff overlays'
 // <img> probes) so the two CSP directives can't drift apart.
 const LOCAL_LAN_SOURCES = "http://*.local http://*.local:* https://*.local https://*.local:*";
-// The build's own version, "v4.5.1": package.json's number with the "v" that
+// The build's own version, "v4.6.0": package.json's number with the "v" that
 // `readClawboxVersion` (updater.ts) puts on it for /setup-api/update/versions.
 // About falls back to this until that route answers, so the two must never
 // name different releases. It used to be `git describe --tags`, which names
@@ -376,6 +377,15 @@ const nextConfig: NextConfig = {
             key: "Content-Security-Policy",
             value: [...desktopPolicy, WEBAPP_DOCUMENT_CSP].join("; "),
           },
+        ],
+      },
+      {
+        // A live wallpaper the box's AI wrote (GET /setup-api/live-wallpapers?id=…):
+        // its own strict policy instead of the desktop's, here for the reason
+        // the webapp document's is.
+        source: "/setup-api/live-wallpapers{/}?",
+        headers: [
+          { key: "Content-Security-Policy", value: `${OWN_LIVE_WALLPAPER_CSP}; frame-ancestors ${frameAncestors}` },
         ],
       },
       {
