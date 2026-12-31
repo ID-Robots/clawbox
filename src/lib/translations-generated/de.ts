@@ -6779,6 +6779,7 @@ const table: Record<string, string> = {
   "st.own.e.slug": "Diese Adresse geht nicht. Nehmen Sie 3 bis 64 kleine lateinische Buchstaben, Ziffern und einzelne Bindestriche.",
   "st.own.e.slugTaken": "Unter dieser Adresse gibt es schon etwas anderes. Wählen Sie eine andere.",
   "st.own.e.tooLarge": "Er ist zu groß. Ein Skill darf bis zu 256 Dateien und 4 MB haben, jede Datei bis zu 1 MB.",
+  "st.own.e.unanswered": "Der Store hat nicht geantwortet, vielleicht ist der Skill schon dort. Drücken Sie noch einmal: Was angekommen ist, wird nicht doppelt gesendet.",
   "st.own.failed": "Ihre Skills konnten nicht gelesen werden",
   "st.own.files": "Alle seine Dateien ({n})",
   "st.own.filesAbout": "Jede wird ganz gesendet. Ihr Text steht hier; eine Datei, die kein Text ist, wird auch gesendet, aber nicht angezeigt.",

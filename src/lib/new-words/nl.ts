@@ -485,6 +485,7 @@ export const nl: Record<string, string> = {
   "st.own.e.nameTooLong": "Zijn naam is langer dan 80 tekens. Maak hem korter in SKILL.md.",
   "st.own.e.tooLarge": "Hij is te groot. Een skill mag tot 256 bestanden en 4 MB hebben, elk bestand tot 1 MB.",
   "st.own.e.notFound": "Deze skill staat niet meer op de box.",
+  "st.own.e.unanswered": "De Winkel heeft niet geantwoord, dus de skill staat er misschien al. Druk nog een keer: wat is aangekomen, wordt niet dubbel verstuurd.",
   "st.own.e.failed": "Het is niet gelukt. Probeer het zo nog eens.",
   "sk.all": "Alles wat er is",
   "sk.mine.about": "Wat je assistent al kan. Open er een om te zien wat er nodig is.",

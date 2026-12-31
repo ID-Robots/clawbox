@@ -120,6 +120,17 @@ describe("My skills", () => {
     expect(button()).toBeDisabled();
   });
 
+  it.each([["unanswered", "the skill may already be in it"], ["token_rejected", "Sign in to ClawBox AI in Settings first"], ["store_unavailable", "The Store does not answer right now"], ["invalid", "It did not work"]])("says what happened to an upload refused with %s", async (code, text) => {
+    answer = { status: 409, body: { ok: false, code } };
+    render(<MySkills />);
+    await open();
+    await userEvent.click(screen.getByTestId("my-skill-yes-SKILL.md"));
+    await userEvent.click(button());
+    expect(await screen.findByTestId("my-skill-refusal")).toHaveTextContent(text);
+    // The same upload can be sent again.
+    expect(button()).toBeEnabled();
+  });
+
   it("shows what else needs a yes when the box finds more than the screen did", async () => {
     answer = { status: 409, body: { ok: false, code: "confirm", files: ["scripts/sum.py"], screen: { ...SCREEN, files: SCREEN.files.map((file) => ({ ...file, findings: [{ kind: "name", line: 1, text: "Maria" }] })) } } };
     render(<MySkills />);

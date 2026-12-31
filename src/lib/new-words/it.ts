@@ -485,6 +485,7 @@ export const it: Record<string, string> = {
   "st.own.e.nameTooLong": "Il suo nome supera gli 80 caratteri. Accorcialo in SKILL.md.",
   "st.own.e.tooLarge": "È troppo grande. Una competenza può avere fino a 256 file e 4 MB, ogni file fino a 1 MB.",
   "st.own.e.notFound": "Questa competenza non è più sul box.",
+  "st.own.e.unanswered": "Lo Store non ha risposto, quindi la competenza potrebbe essere già lì. Premi di nuovo: quello che è arrivato non viene inviato due volte.",
   "st.own.e.failed": "Non ha funzionato. Riprova tra un momento.",
   "sk.all": "Tutto quello che c'è",
   "sk.mine.about": "Quello che il tuo assistente sa già fare. Apri un elemento per vedere di cosa ha bisogno.",

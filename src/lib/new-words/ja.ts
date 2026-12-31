@@ -485,6 +485,7 @@ export const ja: Record<string, string> = {
   "st.own.e.nameTooLong": "名前が 80 文字を超えています。SKILL.md で短くしてください。",
   "st.own.e.tooLarge": "大きすぎます。スキルは 256 ファイル、4 MB まで、1 ファイルは 1 MB までです。",
   "st.own.e.notFound": "このスキルはもうボックスにありません。",
+  "st.own.e.unanswered": "ストアから応答がなかったため、スキルはすでにストアにあるかもしれません。もう一度押してください。届いたものが二重に送信されることはありません。",
   "st.own.e.failed": "うまくいきませんでした。少し待ってからもう一度お試しください。",
   "sk.all": "すべて",
   "sk.mine.about": "アシスタントがすでにできることです。開くと、必要なものがわかります。",

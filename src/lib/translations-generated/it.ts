@@ -6779,6 +6779,7 @@ const table: Record<string, string> = {
   "st.own.e.slug": "Questo indirizzo non va bene. Usa da 3 a 64 lettere latine minuscole, cifre e trattini singoli.",
   "st.own.e.slugTaken": "A questo indirizzo c'è già qualcos'altro. Scegline un altro.",
   "st.own.e.tooLarge": "È troppo grande. Una competenza può avere fino a 256 file e 4 MB, ogni file fino a 1 MB.",
+  "st.own.e.unanswered": "Lo Store non ha risposto, quindi la competenza potrebbe essere già lì. Premi di nuovo: quello che è arrivato non viene inviato due volte.",
   "st.own.failed": "Non è stato possibile leggere le tue competenze",
   "st.own.files": "Tutti i suoi file ({n})",
   "st.own.filesAbout": "Ognuno viene inviato per intero. Il testo è mostrato qui; un file che non è testo viene inviato lo stesso, ma non mostrato.",

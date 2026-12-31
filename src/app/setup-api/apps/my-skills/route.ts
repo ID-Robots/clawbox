@@ -31,7 +31,7 @@ const MAX_BODY_BYTES = 256 * 1024;
 
 const STATUS: Partial<Record<SkillRefusal["code"], number>> = {
   not_found: 404, too_large: 413, unreadable: 503, no_description: 400, name_too_long: 400, slug: 400, slug_taken: 409,
-  secret: 422, changed: 409, confirm: 409, skills_not_taken: 409,
+  secret: 422, changed: 409, confirm: 409, skills_not_taken: 409, unanswered: 502,
 };
 
 function answer(body: unknown, status = 200): NextResponse {

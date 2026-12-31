@@ -6779,6 +6779,7 @@ const table: Record<string, string> = {
   "st.own.e.slug": "This address cannot be used. Take 3 to 64 small Latin letters, digits and single dashes.",
   "st.own.e.slugTaken": "Something else is at this address already. Choose another.",
   "st.own.e.tooLarge": "It is too large. A skill can have up to 256 files and 4 MB, each file up to 1 MB.",
+  "st.own.e.unanswered": "The Store did not answer, so the skill may already be in it. Press the button again: what has arrived is not sent twice.",
   "st.own.failed": "Your skills could not be read",
   "st.own.files": "All of its files ({n})",
   "st.own.filesAbout": "Each one is sent whole. Its text is shown here; a file that is not text is sent too, and not shown.",

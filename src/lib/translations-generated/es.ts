@@ -6779,6 +6779,7 @@ const table: Record<string, string> = {
   "st.own.e.slug": "Esta dirección no sirve. Usa de 3 a 64 letras latinas minúsculas, cifras y guiones sueltos.",
   "st.own.e.slugTaken": "En esta dirección ya hay otra cosa. Elige otra.",
   "st.own.e.tooLarge": "Es demasiado grande. Una habilidad puede tener hasta 256 archivos y 4 MB, cada archivo hasta 1 MB.",
+  "st.own.e.unanswered": "La tienda no ha respondido, así que puede que la habilidad ya esté allí. Pulsa otra vez: lo que ha llegado no se envía dos veces.",
   "st.own.failed": "No se han podido leer tus habilidades",
   "st.own.files": "Todos sus archivos ({n})",
   "st.own.filesAbout": "Cada uno se envía entero. Su texto se muestra aquí; un archivo que no es texto también se envía, pero no se muestra.",

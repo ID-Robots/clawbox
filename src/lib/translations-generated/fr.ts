@@ -6779,6 +6779,7 @@ const table: Record<string, string> = {
   "st.own.e.slug": "Cette adresse ne convient pas. Prenez 3 à 64 lettres latines minuscules, chiffres et tirets simples.",
   "st.own.e.slugTaken": "Il y a déjà autre chose à cette adresse. Choisissez-en une autre.",
   "st.own.e.tooLarge": "Elle est trop volumineuse. Une compétence peut avoir jusqu'à 256 fichiers et 4 Mo, chaque fichier jusqu'à 1 Mo.",
+  "st.own.e.unanswered": "La boutique n'a pas répondu, la compétence y est peut-être déjà. Appuyez de nouveau : ce qui est arrivé n'est pas envoyé deux fois.",
   "st.own.failed": "Vos compétences n'ont pas pu être lues",
   "st.own.files": "Tous ses fichiers ({n})",
   "st.own.filesAbout": "Chacun est envoyé en entier. Son texte est affiché ici ; un fichier qui n’est pas du texte est envoyé aussi, sans être affiché.",

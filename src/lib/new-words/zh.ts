@@ -485,6 +485,7 @@ export const zh: Record<string, string> = {
   "st.own.e.nameTooLong": "它的名称超过 80 个字符。请在 SKILL.md 中缩短。",
   "st.own.e.tooLarge": "它太大了。一个技能最多 256 个文件、4 MB，每个文件最多 1 MB。",
   "st.own.e.notFound": "这个技能已不在设备上。",
+  "st.own.e.unanswered": "应用商店没有回应，技能可能已经在里面了。请再按一次：已经送达的内容不会重复发送。",
   "st.own.e.failed": "没有成功。请稍后再试。",
   "sk.all": "全部内容",
   "sk.mine.about": "你的助手已经会做的事。打开其中一个，看看它需要什么。",

@@ -44,7 +44,7 @@ import { ownerUsername } from "./owner-username";
 import { PREFERENCE_KEY_PREFIX } from "./preference-schema";
 import { createSerialLock } from "./serial-lock";
 import { checkSkillFile, checkSkillText, skillFileText, type KnownHere, type SkillFinding } from "./skill-upload-check";
-import { bumpVersion, isExcludedFromPackage, portalToken, publishFailure, sendPackage, storePublishStatus, type PublishCode, type PublishStatus } from "./store-publish";
+import { bumpVersion, isExcludedFromPackage, mapPublishResponse, portalToken, publishFailure, sendPackage, storePublishStatus, type PublishCode, type PublishStatus } from "./store-publish";
 import { packTarGz } from "./tar-gz";
 
 /** As the Store takes them. */
@@ -117,6 +117,8 @@ export type SkillRefusal =
   | { code: "changed"; screen: SkillScreen }
   /** These files need a yes. */
   | { code: "confirm"; files: string[]; screen: SkillScreen }
+  /** Sent, and the Store's answer was lost: it may be there. The same upload again finds out. */
+  | { code: "unanswered" }
   | { code: UploadOff; message?: string };
 
 export class SkillError extends Error {
@@ -366,14 +368,15 @@ interface InStore { slug: string | null; app: Record<string, unknown> | null; ta
 
 /**
  * The skill's address and what the Store has there. An address another skill
- * of this box uploaded to, an app of the owner's that is no skill, or whatever
- * stands at one the owner typed is taken: publishing there would replace it.
+ * of this box uploaded to, with or without an answer, an app of the owner's
+ * that is no skill, or whatever stands at one the owner typed is taken:
+ * publishing there would replace it.
  */
 function inStore(skill: { id: string; name: string }, all: readonly { id: string }[], kept: Record<string, Kept>, status: PublishStatus, asked?: string): InStore {
   const own = kept[skill.id]?.slug ?? slugFromName(skill.name) ?? slugFromName(skill.id.split("/").pop() ?? "");
   const slug = asked ?? own;
   if (!slug) return { slug: null, app: null, taken: false };
-  const others = all.some((other) => other.id !== skill.id && kept[other.id]?.slug === slug);
+  const others = all.some((other) => other.id !== skill.id && (kept[other.id]?.slug === slug || kept[other.id]?.unanswered?.slug === slug));
   const app = status.apps.find((one) => one.slug === slug) ?? null;
   return others || (app && (app.kind !== "skill" || slug !== own)) ? { slug, app: null, taken: true } : { slug, app, taken: false };
 }
@@ -475,6 +478,12 @@ async function sendSkill(asked: SkillUpload): Promise<{ created: boolean; versio
   const { screen, skill, at, status, receipt: last } = await screenOf(asked.id, await foundSkills(), asked.slug);
   if (screen.files.some((file) => file.findings.some(stopsUpload))) throw new SkillError({ code: "secret", screen });
   if (screen.digest !== asked.digest) throw new SkillError({ code: "changed", screen });
+  // This very upload is in the Store: its answer was lost, or the button was pressed twice.
+  if (last?.digest === asked.digest && last.slug === at.slug && last.version === asked.version && versionOf(at.app) === asked.version) {
+    const there = mapPublishResponse(200, { app: at.app });
+    await remember(asked.id, { slug: last.slug, version: last.version, digest: last.digest });
+    if (there.ok) return { created: false, version: asked.version, storeUrl: there.storeUrl };
+  }
   const yes = new Set(asked.confirmed);
   const waiting = screen.files.filter((file) => file.findings.length > 0 && !yes.has(file.path)).map((file) => file.path);
   if (waiting.length) throw new SkillError({ code: "confirm", files: waiting, screen });
@@ -495,6 +504,7 @@ async function sendSkill(asked: SkillUpload): Promise<{ created: boolean; versio
   if (!outcome.ok) {
     console.warn(`[my-skills] upload refused: ${outcome.code}`);
     if (outcome.retryable) await remember(asked.id, { ...last, unanswered: receipt });
+    if (outcome.retryable && outcome.code !== "store_unavailable") throw new SkillError({ code: "unanswered" });
     throw new SkillError({ code: outcome.code, message: publishFailure(outcome.code, outcome.message).message });
   }
   await remember(asked.id, receipt);

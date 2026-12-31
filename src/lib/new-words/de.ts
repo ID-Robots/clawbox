@@ -485,6 +485,7 @@ export const de: Record<string, string> = {
   "st.own.e.nameTooLong": "Sein Name ist länger als 80 Zeichen. Kürzen Sie ihn in SKILL.md.",
   "st.own.e.tooLarge": "Er ist zu groß. Ein Skill darf bis zu 256 Dateien und 4 MB haben, jede Datei bis zu 1 MB.",
   "st.own.e.notFound": "Dieser Skill ist nicht mehr auf der Box.",
+  "st.own.e.unanswered": "Der Store hat nicht geantwortet, vielleicht ist der Skill schon dort. Drücken Sie noch einmal: Was angekommen ist, wird nicht doppelt gesendet.",
   "st.own.e.failed": "Das hat nicht geklappt. Versuchen Sie es gleich noch einmal.",
   "sk.all": "Alles, was es gibt",
   "sk.mine.about": "Was Ihr Assistent schon kann. Öffnen Sie eines, um zu sehen, was es braucht.",

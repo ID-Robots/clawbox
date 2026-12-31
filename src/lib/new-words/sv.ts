@@ -485,6 +485,7 @@ export const sv: Record<string, string> = {
   "st.own.e.nameTooLong": "Dess namn är längre än 80 tecken. Korta det i SKILL.md.",
   "st.own.e.tooLarge": "Den är för stor. En skill får ha upp till 256 filer och 4 MB, varje fil upp till 1 MB.",
   "st.own.e.notFound": "Den här skillen finns inte längre på boxen.",
+  "st.own.e.unanswered": "Butiken svarade inte, så skillen kan redan finnas där. Tryck igen: det som har kommit fram skickas inte två gånger.",
   "st.own.e.failed": "Det gick inte. Försök igen om en stund.",
   "sk.all": "Allt som finns",
   "sk.mine.about": "Vad din assistent redan kan. Öppna en för att se vad den behöver.",

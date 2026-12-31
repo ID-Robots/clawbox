@@ -397,19 +397,54 @@ describe.each(["openclaw", "hermes"])("an upload on %s", (active) => {
   it("knows a skill at an address of the owner's own again when the Store's answer was lost", async () => {
     write(made("weekly-report"), { "SKILL.md": skill("Weekly report") });
     store.answer = "none";
-    expect(await (await upload(await screenOf(idOf("weekly-report")), [], "our-week")).json()).toMatchObject({ code: "unreachable" });
+    expect(await (await upload(await screenOf(idOf("weekly-report")), [], "our-week")).json()).toMatchObject({ code: "unanswered" });
     expect(await screenOf(idOf("weekly-report"))).toMatchObject({ slug: "weekly-report", version: "1.0.0", isNew: true });
     store.answer = "lost";
-    expect(await (await upload(await screenOf(idOf("weekly-report")), [], "our-week")).json()).toMatchObject({ code: "unreachable" });
+    expect(await (await upload(await screenOf(idOf("weekly-report")), [], "our-week")).json()).toMatchObject({ code: "unanswered" });
     store.answer = "full";
     expect(await listed()).toMatchObject([{ store: { slug: "our-week", version: "1.0.0", newer: false } }]);
     const screen = await screenOf(idOf("weekly-report"));
     expect(screen).toMatchObject({ slug: "our-week", version: "1.0.1" });
     store.answer = "none";
-    expect(await (await upload(screen)).json()).toMatchObject({ code: "unreachable" });
+    expect(await (await upload(screen)).json()).toMatchObject({ code: "unanswered" });
     store.answer = "full";
     expect(await screenOf(idOf("weekly-report"))).toMatchObject({ slug: "our-week", version: "1.0.1" });
     expect((await upload(screen)).status).toBe(200);
+  });
+
+  it("says the skill is in the Store when the same upload is pressed again after a lost answer, and sends it once", async () => {
+    write(made("weekly-report"), { "SKILL.md": skill("Weekly report") });
+    const screen = await screenOf(idOf("weekly-report"));
+    store.answer = "lost";
+    const lost = await upload(screen);
+    expect(lost.status).toBe(502);
+    expect(await lost.json()).toMatchObject({ code: "unanswered" });
+    store.answer = "full";
+    const again = await upload(screen);
+    expect(again.status).toBe(200);
+    expect(await again.json()).toMatchObject({ ok: true, version: "1.0.0", storeUrl: expect.stringContaining("http") });
+    expect(store.uploads).toHaveLength(1);
+    expect(await screenOf(idOf("weekly-report"))).toMatchObject({ version: "1.0.1", isNew: false });
+  });
+
+  it("keeps an address for the skill that was sent there without an answer", async () => {
+    write(made("weekly-report"), { "SKILL.md": skill("Weekly report") });
+    write(made("our-plan"), { "SKILL.md": skill("Our plan") });
+    const [one, two] = [await screenOf(idOf("weekly-report")), await screenOf(idOf("our-plan"))];
+    store.answer = "none";
+    expect(await (await upload(one, [], "our-plan")).json()).toMatchObject({ code: "unanswered" });
+    store.answer = "lost";
+    // The other one is called that itself, and still may not go there.
+    expect(await (await upload(two)).json()).toMatchObject({ code: "slug_taken" });
+    expect(await (await upload(one, [], "our-plan")).json()).toMatchObject({ code: "unanswered" });
+    store.answer = "full";
+    const stores = Object.fromEntries((await listed()).map((row) => [row.id, row.store]));
+    expect(stores).toMatchObject({ [idOf("weekly-report")]: { slug: "our-plan", version: "1.0.0" }, [idOf("our-plan")]: null });
+    expect(await screenOf(idOf("weekly-report"))).toMatchObject({ slug: "our-plan", version: "1.0.1", isNew: false });
+    expect(await screenOf(idOf("our-plan"))).toMatchObject({ version: "1.0.0", isNew: true });
+    expect(await (await upload(two)).json()).toMatchObject({ code: "slug_taken" });
+    expect((await upload(two, [], "our-plan-2")).status).toBe(201);
+    expect((await upload(await screenOf(idOf("weekly-report")))).status).toBe(200);
   });
 
   it("takes a new address for a skill that is in the Store already, with the version on the screen", async () => {

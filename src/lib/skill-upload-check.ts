@@ -264,6 +264,11 @@ function secretIn(line: string, known: KnownHere, start = ""): "secret" | "maybe
     }
   }
   for (const m of line.matchAll(BEARER_RE)) if ((/\d/.test(m[1]) ? !wordy(m[1]) : randomLetters(m[1])) && !REFERENCE_RE.test(m[1])) return "secret";
+  // Shorter, or without a digit: `Basic` is a user and a password in base64, and what makes no words is no word after "Bearer".
+  for (const m of line.matchAll(BEARER_RE)) {
+    const pair = /^basic/i.test(m[0]) && /^[\x20-\x7e]+:[\x20-\x7e]+$/.test(Buffer.from(m[1], "base64").toString("latin1"));
+    if (pair || (!madeOfWords(m[1]) && !PLACEHOLDER_RE.test(m[1]) && !REFERENCE_RE.test(m[1]))) worst = "maybe";
+  }
   for (const m of line.matchAll(URL_PASSWORD_RE)) {
     if (REFERENCE_RE.test(m[1])) { if (MAYBE_NO_REFERENCE_RE.test(m[1])) worst = "maybe"; continue; }
     if (!NOT_A_VALUE.has(m[1].toLowerCase()) && !PLACEHOLDER_RE.test(m[1])) return "secret";
@@ -343,9 +348,13 @@ const NOT_A_NAME = new Set((
   "january february march april june july august september october november december monday tuesday wednesday thursday friday saturday sunday " +
   "adobe amazon android anthropic apple azure bing bulgaria bulgarian chrome claude clawbox clawhub cloudflare discord docker dropbox europe european facebook figma firefox french german germany github gitlab gmail google hermes hubspot instagram ios japanese javascript jetson jira kubernetes linkedin linux meet meta microsoft mongo nano north notion nvidia ollama openai openclaw oracle orin outlook paypal playwright postgres powerpoint react reddit safari salesforce shopify signal slack south spanish spotify stripe swedish telegram trello twitter typescript ubuntu united states kingdom union vercel visual vs whatsapp wikipedia wordpress xero youtube zapier zoom east west"
 ).split(" "));
-const CAPITALISED_RUN_RE = /(?<![\p{L}\p{N}_@/#.-])\p{Lu}(?:\p{Ll}+|\.)(?:-\p{Lu}\p{Ll}+)?(?:[ \u00a0]\p{Lu}(?:\p{Ll}+|\.)(?:-\p{Lu}\p{Ll}+)?){1,5}(?![\p{L}\p{N}_/(])/gu;
+/** First names that are such a word too. */
+const ALSO_A_NAME = new Set(["mark", "april", "june"]);
+/** "Ivan", "J.", "Smith-Jones", "McDonald", "O'Brien". */
+const NAME_WORD = String.raw`(?:(?:Mc|Mac(?!Book)|[OD]['’])?\p{Lu}\p{Ll}+|\p{Lu}\.)(?:-\p{Lu}\p{Ll}+)?`;
+const CAPITALISED_RUN_RE = new RegExp(String.raw`(?<![\p{L}\p{N}_@/#.-])${NAME_WORD}(?:[ \u00a0]${NAME_WORD}){1,5}(?![\p{L}\p{N}_/(])`, "gu");
 /** A name with what companies are written with, and a name with a title or an honorific. */
-const COMPANY_RE = /(?<![\p{L}\p{N}])\p{Lu}[\p{L}\p{N}&.-]*(?:[ \u00a0]\p{Lu}[\p{L}\p{N}&.-]*){0,3},?[ \u00a0](?:Ltd|LLC|Inc|Corp|GmbH|AG|KG|SARL|SAS|SRL|SpA|BV|NV|AB|Oy|EOOD|OOD|EAD|ООД|ЕООД|ЕАД|АД|ЕТ)(?![\p{L}\p{N}])/gu;
+const COMPANY_RE = /(?<![\p{L}\p{N}])\p{Lu}[\p{L}\p{N}&.-]{0,60}(?:[ \u00a0]\p{Lu}[\p{L}\p{N}&.-]{0,60}){0,3},?[ \u00a0](?:Ltd|LLC|Inc|Corp|GmbH|AG|KG|SARL|SAS|SRL|SpA|BV|NV|AB|Oy|EOOD|OOD|EAD|ООД|ЕООД|ЕАД|АД|ЕТ)(?![\p{L}\p{N}])/gu;
 const TITLED_RE = /(?<![\p{L}\p{N}])(?:Mr|Mrs|Ms|Dr|Prof|Herr|Frau|г-н|г-жа|д-р|проф|инж|M|Mme|Sr|Sra|Sig)\.?[ \u00a0]\p{Lu}\p{Ll}+/gu;
 const CJK_TITLED_RE = /[\p{sc=Han}\p{sc=Katakana}ー]{1,8}(?:さん|様|氏|先生|女士|经理|社長)/gu;
 
@@ -362,7 +371,13 @@ function namesIn(line: string): string[] {
   for (const m of line.matchAll(CAPITALISED_RUN_RE)) {
     let run: string[] = [];
     const end = () => { if (run.filter((word) => !word.endsWith(".")).length > 1 || run.length > 2) out.push(run.join(" ")); run = []; };
-    for (const word of m[0].split(/[ \u00a0]/)) if (NOT_A_NAME.has(word.toLowerCase()) || (heading && HEADING_WORD_RE.test(word))) end(); else run.push(word);
+    const plain = (word?: string) => !word || NOT_A_NAME.has(word.toLowerCase()) || (heading && HEADING_WORD_RE.test(word));
+    const words = m[0].split(/[ \u00a0]/);
+    words.forEach((word, at) => {
+      if (!plain(word)) return void run.push(word);
+      end();
+      if (ALSO_A_NAME.has(word.toLowerCase()) && !plain(words[at + 1])) run.push(word);
+    });
     end();
   }
   return out;

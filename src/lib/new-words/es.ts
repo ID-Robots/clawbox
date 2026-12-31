@@ -485,6 +485,7 @@ export const es: Record<string, string> = {
   "st.own.e.nameTooLong": "Su nombre tiene más de 80 caracteres. Acórtalo en SKILL.md.",
   "st.own.e.tooLarge": "Es demasiado grande. Una habilidad puede tener hasta 256 archivos y 4 MB, cada archivo hasta 1 MB.",
   "st.own.e.notFound": "Esta habilidad ya no está en la caja.",
+  "st.own.e.unanswered": "La tienda no ha respondido, así que puede que la habilidad ya esté allí. Pulsa otra vez: lo que ha llegado no se envía dos veces.",
   "st.own.e.failed": "No ha funcionado. Inténtalo de nuevo en un momento.",
   "sk.all": "Todo lo que hay",
   "sk.mine.about": "Lo que tu asistente ya sabe hacer. Abre una para ver qué necesita.",

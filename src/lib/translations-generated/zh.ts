@@ -6779,6 +6779,7 @@ const table: Record<string, string> = {
   "st.own.e.slug": "不能使用这个地址。请使用 3 到 64 个小写拉丁字母、数字和单个连字符。",
   "st.own.e.slugTaken": "这个地址已经有别的内容。请换一个。",
   "st.own.e.tooLarge": "它太大了。一个技能最多 256 个文件、4 MB，每个文件最多 1 MB。",
+  "st.own.e.unanswered": "应用商店没有回应，技能可能已经在里面了。请再按一次：已经送达的内容不会重复发送。",
   "st.own.failed": "无法读取你的技能",
   "st.own.files": "它的全部文件（{n}）",
   "st.own.filesAbout": "每个文件都会完整发送。文本内容显示在这里；非文本文件也会发送，但不显示。",

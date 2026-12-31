@@ -6779,6 +6779,7 @@ const table: Record<string, string> = {
   "st.own.e.slug": "Dit adres kan niet. Neem 3 tot 64 kleine Latijnse letters, cijfers en losse streepjes.",
   "st.own.e.slugTaken": "Op dit adres staat al iets anders. Kies een ander adres.",
   "st.own.e.tooLarge": "Hij is te groot. Een skill mag tot 256 bestanden en 4 MB hebben, elk bestand tot 1 MB.",
+  "st.own.e.unanswered": "De Winkel heeft niet geantwoord, dus de skill staat er misschien al. Druk nog een keer: wat is aangekomen, wordt niet dubbel verstuurd.",
   "st.own.failed": "Je skills konden niet worden gelezen",
   "st.own.files": "Al zijn bestanden ({n})",
   "st.own.filesAbout": "Elk bestand wordt in zijn geheel verstuurd. De tekst staat hier; een bestand dat geen tekst is, wordt ook verstuurd maar niet getoond.",

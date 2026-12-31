@@ -115,6 +115,7 @@ export const storeWords = words({
   "st.own.e.nameTooLong": ["Its name is longer than 80 characters. Shorten it in SKILL.md.", "Името му е по-дълго от 80 знака. Съкратете го в SKILL.md."],
   "st.own.e.tooLarge": ["It is too large. A skill can have up to 256 files and 4 MB, each file up to 1 MB.", "Твърде голямо е. Едно умение може да има до 256 файла и 4 MB, всеки файл до 1 MB."],
   "st.own.e.notFound": ["This skill is not on the box any more.", "Това умение вече го няма в кутията."],
+  "st.own.e.unanswered": ["The Store did not answer, so the skill may already be in it. Press the button again: what has arrived is not sent twice.", "Магазинът не отговори, затова умението може вече да е в него. Натиснете бутона пак: което е пристигнало, не се изпраща два пъти."],
   "st.own.e.failed": ["It did not work. Try again in a moment.", "Не се получи. Опитайте пак след малко."],
   // Hermes Skills
   "sk.all": ["Everything there is", "Всичко, което има"],

@@ -485,6 +485,7 @@ export const fr: Record<string, string> = {
   "st.own.e.nameTooLong": "Son nom dépasse 80 caractères. Raccourcissez-le dans SKILL.md.",
   "st.own.e.tooLarge": "Elle est trop volumineuse. Une compétence peut avoir jusqu'à 256 fichiers et 4 Mo, chaque fichier jusqu'à 1 Mo.",
   "st.own.e.notFound": "Cette compétence n'est plus sur la box.",
+  "st.own.e.unanswered": "La boutique n'a pas répondu, la compétence y est peut-être déjà. Appuyez de nouveau : ce qui est arrivé n'est pas envoyé deux fois.",
   "st.own.e.failed": "Cela n'a pas marché. Réessayez dans un instant.",
   "sk.all": "Tout ce qui existe",
   "sk.mine.about": "Ce que votre assistant sait déjà faire. Ouvrez-en une pour voir ce qu'il lui faut.",

@@ -6779,6 +6779,7 @@ const table: Record<string, string> = {
   "st.own.e.slug": "Den här adressen går inte att använda. Ta 3 till 64 små latinska bokstäver, siffror och enstaka bindestreck.",
   "st.own.e.slugTaken": "Det finns redan något annat på den här adressen. Välj en annan.",
   "st.own.e.tooLarge": "Den är för stor. En skill får ha upp till 256 filer och 4 MB, varje fil upp till 1 MB.",
+  "st.own.e.unanswered": "Butiken svarade inte, så skillen kan redan finnas där. Tryck igen: det som har kommit fram skickas inte två gånger.",
   "st.own.failed": "Dina skills kunde inte läsas",
   "st.own.files": "Alla dess filer ({n})",
   "st.own.filesAbout": "Var och en skickas i sin helhet. Texten visas här; en fil som inte är text skickas också, men visas inte.",

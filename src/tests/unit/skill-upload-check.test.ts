@@ -265,6 +265,19 @@ it("reads Japanese and Chinese, which put no space between words", () => {
   for (const text of ["田中太郎に確認する", "请联系李明。"]) expect(checkSkillText(text, people).map((one) => one.kind)).toEqual(["name"]);
 });
 
+it("asks about a short sign-in header without a digit, and not about words after its name", () => {
+  const kinds = (text: string) => checkSkillText(text, known).map((one) => one.kind);
+  for (const text of [`Authorization: Basic ${Buffer.from("user:pass").toString("base64")}`, `Authorization: Bearer ${["qWxZkLp", "TvBnMh"].join("")}`]) expect(kinds(text)).toEqual(["maybe"]);
+  for (const text of ["Use Basic authentication here.", "Token verification fails.", "Authorization: Bearer YOUR_TOKEN_HERE", "Authorization: Bearer $ACCESS_TOKEN"]) expect(kinds(text)).toEqual([]);
+});
+
+it("finds names that are ordinary words too, or have a capital or an apostrophe inside", () => {
+  const names = (text: string) => checkSkillText(text, known).filter((one) => one.kind === "name").map((one) => one.text);
+  expect(names("Send the invoice to Mark Johnson.")).toEqual(["Mark Johnson"]);
+  expect(names("Ask April Jones, John McDonald and Patrick O'Brien.")).toEqual(["April Jones", "John McDonald", "Patrick O'Brien"]);
+  expect(names("Open it on a MacBook Pro. Mark Tasks as done. April Report.")).toEqual([]);
+});
+
 it("asks about an app password written in groups of letters", () => {
   for (const text of ["App password: abcd efgh ijkl mnop", "| Password | abcd efgh ijkl mnop |", "| Mail | Password |\n|---|---|\n| office | xkqz jwvp hbtr mdfs |"]) expect([text, [...kinds(text)]]).toEqual([text, ["maybe"]]);
   for (const text of ["Password: must have more than 8 letters", "The password must have more than that"]) expect([text, [...kinds(text)]]).toEqual([text, []]);
@@ -306,5 +319,6 @@ it("reads a long table cell that looks like a call, and a long run of spaces, in
   checkSkillText(`password:${" ".repeat(60_000)}x`, known);
   checkSkillText(`password is ${" ".repeat(7_900)}`.repeat(8), known);
   for (const mark of [".", ";", ">"]) checkSkillText(`| password | ${mark.repeat(60_000)}x`, known);
+  checkSkillText("I-".repeat(30_000), known);
   expect(performance.now() - start).toBeLessThan(2_000);
 });
