@@ -4478,16 +4478,16 @@ export async function getAllowRules(context: AllowRuleContext = allowRuleHomeCon
  * @throws AllowRuleError carrying the rule-level code on anything refused
  */
 export async function addAllowRule(raw: unknown): Promise<string[]> {
-  // One context for both halves: the list on disk is re-judged against the same
-  // box the new rule is judged against, so a rule cannot be refused as a
-  // duplicate of one that would itself no longer be accepted.
-  const context = allowRuleContext();
-  const rules = await getAllowRules(context);
-  const verdict = validateAllowRule(raw, rules, context);
+  // The duplicate and the cap are judged against the list the owner sees, the
+  // rule itself against everything this box denies. Appended to the list as it
+  // is STORED, for `removeAllowRule`'s reason: an entry this box would not
+  // accept today is not lost by adding another one.
+  const saved = await configGet(CODING_AGENT_ALLOW_RULES_CONFIG_KEY);
+  const rules = normalizeAllowRules(saved, allowRuleHomeContext());
+  const verdict = validateAllowRule(raw, rules, allowRuleContext());
   if (!verdict.ok) throw new AllowRuleError(verdict.code, verdict.message);
-  const next = [...rules, verdict.rule];
-  await configSet(CODING_AGENT_ALLOW_RULES_CONFIG_KEY, next);
-  return next;
+  await configSet(CODING_AGENT_ALLOW_RULES_CONFIG_KEY, [...(Array.isArray(saved) ? saved : []), verdict.rule]);
+  return [...rules, verdict.rule];
 }
 
 /**

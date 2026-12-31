@@ -15,6 +15,7 @@ import fsSync from "fs";
 import osMod from "os";
 import pathMod from "path";
 import { saveEnv } from "@/tests/helpers/env";
+import { normalizeAllowRules } from "@/lib/coding-permission-rules";
 
 const configGet = vi.hoisted(() => vi.fn());
 const configGetAll = vi.hoisted(() => vi.fn());
@@ -526,6 +527,27 @@ describe("the stored list", () => {
       stored = [elsewhere, ordinary, claude];
       expect(await lib.removeAllowRule(ordinary)).toEqual([claude]);
       expect(stored).toEqual([elsewhere, claude]);
+    });
+
+    it("adding a rule keeps a stored rule that does nothing on this box", async () => {
+      const lib = await import("@/lib/coding-agent");
+      const elsewhere = "Read(//opt/another-box/.claude/projects/app/**)";
+      stored = [elsewhere, claude];
+      expect(await lib.addAllowRule(ordinary)).toEqual([claude, ordinary]);
+      expect(stored).toEqual([elsewhere, claude, ordinary]);
+    });
+
+    it("adding a rule keeps one the list shows but this box denies today", async () => {
+      const lib = await import("@/lib/coding-agent");
+      const context = lib.allowRuleContext();
+      const denied = context.denyRules
+        .filter((rule) => rule.startsWith("Read(//"))
+        .find((rule) => normalizeAllowRules([rule], lib.allowRuleHomeContext()).length && !normalizeAllowRules([rule], context).length);
+      expect(denied).toBeDefined();
+      stored = [denied!, claude];
+      expect(await lib.addAllowRule(ordinary)).toEqual([denied, claude, ordinary]);
+      expect(stored).toEqual([denied, claude, ordinary]);
+      expect(await lib.getAllowRules(context)).toEqual([claude, ordinary]);
     });
 
     it("removes an entry stored with other spacing by the text the list shows", async () => {
