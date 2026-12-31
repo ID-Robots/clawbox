@@ -242,12 +242,15 @@ function underName(kind: "password" | "key", value: string, how: { quoted: boole
 /** A token by its shape is a secret whatever stands around it, unless it says itself that it is an example. */
 const exampleToken = (token: string) => !/\d/.test(token) && PLACEHOLDER_RE.test(token.replace(/[_-]/g, " "));
 
+/** An app password as Google writes it: `abcd efgh ijkl mnop`. */
+const APP_PASSWORD_RE = /[:=|：＝]\s*["'(]?[a-z]{4}(?:[ \u00a0][a-z]{4}){3}(?![ \u00a0]?[\p{L}\p{N}])/u;
 /**
  * A long value of letters and digits that makes no words. Where the line, or
  * the top of its table, speaks of a key it needs a yes, whatever stands
  * between the two: `| Token |`, `API key 8f3k…`, `set("API_KEY", "8f3k…")`.
  */
 const strayValue = (text: string) =>
+  APP_PASSWORD_RE.test(text) ||
   [...text.matchAll(/(?<![\w+/=.-])[A-Za-z0-9_-]{16,200}(?![\w+/=-])/g)].some(([v]) => /\d/.test(v) && /[A-Za-z]/.test(v) && (/^[0-9a-f-]+$/i.test(v) || (!wordy(v) && !madeOfWords(v) && !PLACEHOLDER_RE.test(v))));
 
 /** `start` is the command that `line` goes on with, when the line before ended with "\". */
