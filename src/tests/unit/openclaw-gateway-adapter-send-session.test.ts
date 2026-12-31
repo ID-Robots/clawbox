@@ -164,6 +164,20 @@ describe("OpenClawGatewayAdapter.sendTurn right after the turn before it", () =>
     expect(keys(l)).toEqual(["k1", "k2"]);
   });
 
+  it("waits for the run its last turn joined, which the gateway still names after that turn is gone", async () => {
+    const { l, adapter } = closing(["k1", "k2"], ["k1"], []);
+    await say(adapter, "k1");
+    l.grantedScopes = () => undefined; // sent at once, so it joins k1
+    await say(adapter, "k2");
+    l.grantedScopes = () => ["operator.admin"];
+    const third = say(adapter, "k3");
+    await vi.advanceTimersByTimeAsync(300);
+    expect(keys(l)).toEqual(["k1", "k2"]);
+    await vi.advanceTimersByTimeAsync(300);
+    await third;
+    expect(keys(l)).toEqual(["k1", "k2", "k3"]);
+  });
+
   it("asks again when the closing session says retry, and sends at once when the gateway cannot say", async () => {
     const retry = closing(new Error("Session access facts are unavailable; retry after session storage is ready."), []);
     await say(retry.adapter, "k1");

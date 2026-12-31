@@ -570,8 +570,12 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     }
   }
 
-  /** The last turn the gateway took from this page, per session. */
-  private readonly lastTurn = new Map<string, string>();
+  /**
+   * The last turns the gateway took from this page, per session, newest last.
+   * More than one: a turn that joined a working run is gone from
+   * `activeRunIds` before that run is.
+   */
+  private readonly lastTurns = new Map<string, string[]>();
 
   /**
    * Hold a turn until the one before it has left the gateway.
@@ -611,11 +615,11 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
         continue;
       }
       if (ahead.length === 0) {
-        const previous = this.lastTurn.get(turn.sessionKey);
-        if (!previous || previous === turn.turnId) return;
+        const previous = this.lastTurns.get(turn.sessionKey);
+        if (!previous || previous.at(-1) === turn.turnId) return;
         const gone = this.requestHistory(turn.sessionKey, 1, null).then(({ sessionInfo }) => {
           const active = (sessionInfo as { activeRunIds?: unknown } | null | undefined)?.activeRunIds;
-          return !Array.isArray(active) || !active.includes(previous);
+          return !Array.isArray(active) || !previous.some((id) => active.includes(id));
           // A session that is just closing may answer "retry": that is not a no.
         }, (err) => !isSessionPreparationRefusal(err));
         if (await Promise.race([gone, pause(turn.until - Date.now())])) return;
@@ -665,7 +669,7 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
         ...(req.ownRun ? { queueMode: "followup" } : {}),
         ...(req.callerSpeaks ? { workContext: { page: "voice call", detail: spokenTurnFacts(req.rangAbout) } } : {}),
       });
-      this.lastTurn.set(sessionKey, req.idempotencyKey);
+      this.lastTurns.set(sessionKey, [...(this.lastTurns.get(sessionKey) ?? []), req.idempotencyKey].slice(-8));
     } catch (err) {
       throw err instanceof HarnessError ? err : gatewayError(err);
     } finally {
