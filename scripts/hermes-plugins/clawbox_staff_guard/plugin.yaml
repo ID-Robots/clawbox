@@ -1,6 +1,6 @@
 name: clawbox_staff_guard
 version: 1.0.0
-description: "On an organisation ClawBox, holds a member of staff's Hermes profile to the staff tool allow-list and its file tools to that member's own folder."
+description: "On an organisation ClawBox, holds a member of staff's Hermes profile to the staff tool allow-list and its file tools to that member's own folder; on every ClawBox, keeps one chat-app contact from searching another's chats."
 author: ID-Robots
 kind: standalone
 # `hermes plugins doctor` compares this against what register() adds.
