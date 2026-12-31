@@ -207,6 +207,12 @@ afterEach(() => {
       }
     });
 
+    it("refuses a chat app's turn in a session named like a job", () => {
+      approve("telegram", ["1001", "1002"]);
+      jobs();
+      expect(call({ sessionId: "cron_bbbbbbbbbbbb_20261231_100000" })).toEqual(REFUSED);
+    });
+
     it("keeps it for a sole contact's job", () => {
       approve("telegram", ["1001"]);
       jobs();

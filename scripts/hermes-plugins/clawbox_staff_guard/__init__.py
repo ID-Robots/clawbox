@@ -88,16 +88,16 @@ def _from_chat_app(home, session_id, task_id):
     """Does this turn, or the job it runs, come from a chat app? Raises when Hermes cannot say."""
     from gateway import session_context
 
-    job = _scheduled_job(session_id, task_id)
-    surfaces = (
+    surfaces = [
         os.environ.get("HERMES_PLATFORM"),
         session_context.get_session_env("HERMES_SESSION_PLATFORM"),
         session_context.get_session_env("HERMES_SESSION_SOURCE"),
-    ) if job is None else (
-        *job_places(home, job),
-        # Where Hermes will send the result, also when the job names no place.
-        session_context.get_session_env("HERMES_CRON_AUTO_DELIVER_PLATFORM"),
-    )
+    ]
+    job = _scheduled_job(session_id, task_id)
+    if job is not None:
+        # Hermes runs a job without the platform it was made in, and knows where
+        # it will send the result also when the job names no place.
+        surfaces += [*job_places(home, job), session_context.get_session_env("HERMES_CRON_AUTO_DELIVER_PLATFORM")]
     others = _NOT_CHAT_APPS | frozenset(getattr(session_context, "NON_MESSAGING_SESSION_SURFACES", ()))
     return any(str(surface or "").strip().lower() not in others for surface in surfaces)
 
