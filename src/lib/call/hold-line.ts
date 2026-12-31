@@ -1,3 +1,4 @@
+import { withDeadline } from "./engine-simple";
 import type { ScreenWord } from "./open-calls";
 
 /**
@@ -10,6 +11,8 @@ import type { ScreenWord } from "./open-calls";
 const LIVE_PATH = "/setup-api/call/live";
 /** After a failure, and never sooner than this after an answer that came back at once. */
 const RETRY_MS = 1_500;
+/** For a picture on its way: with the retry it stays under `CALL_END_WAIT_MS`, as an end, a pause or a stop asked for meanwhile waits behind it. */
+const PICTURE_MS = 5_000;
 
 /**
  * `onEndAsked` ends the call, or answers false: it goes on, and the box is told.
@@ -20,13 +23,16 @@ const RETRY_MS = 1_500;
 export function holdCallLine(call: { callId: string; sessionKey: string }, onEndAsked: () => boolean, onPauseAsked: () => boolean, onScreenAsked: (what: "look" | "stop") => ScreenWord = () => "not_sharing"): () => void {
   const over = new AbortController();
   // `keepalive`: a page that is closing still gets its word out. Resolves to whether the box took it.
-  const tell = (word: { stays?: true; paused?: true; screen?: ScreenWord } = {}) => Promise.resolve(fetch(LIVE_PATH, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ callId: call.callId, ...word }),
-    // A picture is more than the 64 KB a browser takes this way, and nobody waits for it once the call is over.
-    ...(word.screen ? { signal: over.signal } : { keepalive: true }),
-  })).then((res) => res.ok).catch(() => false); // the box notices by itself a few seconds later
+  const tell = (word: { stays?: true; paused?: true; screen?: ScreenWord } = {}) => {
+    const limit = word.screen ? withDeadline(over.signal, PICTURE_MS) : null;
+    return Promise.resolve(fetch(LIVE_PATH, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ callId: call.callId, ...word }),
+      // A picture is more than the 64 KB a browser takes this way, and nobody waits for it once the call is over.
+      ...(limit ? { signal: limit.signal } : { keepalive: true }),
+    })).then((res) => res.ok).catch(() => false).finally(() => limit?.done()); // the box notices by itself a few seconds later
+  };
   void (async () => {
     while (!over.signal.aborted) {
       const askedAt = Date.now();

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { holdCallLine } from "@/lib/call/hold-line";
-import type { ScreenWord } from "@/lib/call/open-calls";
+import { CALL_END_WAIT_MS, type ScreenWord } from "@/lib/call/open-calls";
 
 /** The page's request at the box while a call is up: answered, lost, asked again, and let go of. */
 
@@ -97,6 +97,25 @@ describe("holdCallLine", () => {
       await pass(1_500);
       expect(answers).toHaveLength(asked + 1);
     }
+  });
+
+  it("gives up a picture that does not get through in time for an end asked for meanwhile (TASK-4113)", async () => {
+    const end = vi.fn(() => true);
+    const hold = doFetch.getMockImplementation()!;
+    let sending: AbortSignal | undefined;
+    doFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (init?.method !== "POST" || !String(init.body).includes("picture")) return hold(url, init);
+      sending = init.signal!;
+      return new Promise((_resolve, reject) => { init.signal!.addEventListener("abort", () => reject(new Error("aborted"))); });
+    });
+    holdCallLine(CALL, end, () => false, () => ({ picture: "x".repeat(100_000) }));
+    answers[0](Response.json({ end: false, screen: "look" }));
+    await pass(CALL_END_WAIT_MS - 1_000);
+    expect(sending?.aborted).toBe(true);
+    expect(answers).toHaveLength(2);
+    answers[1](Response.json({ end: true }));
+    await pass();
+    expect(end).toHaveBeenCalledTimes(1);
   });
 
   it("holds through a box that fails or answers at once, without hammering it", async () => {
