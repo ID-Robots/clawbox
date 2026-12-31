@@ -2012,6 +2012,8 @@ export const de: Record<string, string> = {
   "whatsNew.closeFullscreen": "Vollbild schließen",
   "whatsNew.previousScreenshot": "Vorheriges Bildschirmfoto",
   "whatsNew.nextScreenshot": "Nächstes Bildschirmfoto",
+  "whatsNew.clipSound": "Mit Ton abspielen",
+  "whatsNew.clipSoundTaken": "Kein Ton während eines Anrufs oder solange der Assistent spricht",
   // Chat while Local AI answers: the first-reply note and the waiting line.
   "localModels.chatBannerTitle": "Läuft auf dieser ClawBox.",
   "localModels.chatBannerBody": "Die erste Antwort kann bis zu einer Minute dauern, während das lokale Modell lädt. Danach geht es schneller.",

@@ -7567,6 +7567,8 @@ const table: Record<string, string> = {
   "whatsNew.checkedBody": "Tras una ejecución de código grande, un revisor aparte repasa lo que pediste y devuelve lo que falla. El agente de código se abre con lo que está en marcha, un proyecto es una sola conversación con un resumen, y cuando una ejecución se atasca, el asistente ayuda primero y te pregunta a ti al final.",
   "whatsNew.checkedSummary": "Un revisor aparte repasa lo que pediste, y el asistente ayuda primero cuando una ejecución se atasca.",
   "whatsNew.checkedTitle": "Ejecuciones de código que revisan su trabajo",
+  "whatsNew.clipSound": "Reproducir con sonido",
+  "whatsNew.clipSoundTaken": "Sin sonido durante una llamada o mientras habla el asistente",
   "whatsNew.closeFullscreen": "Cerrar pantalla completa",
   "whatsNew.desktopBody": "El fondo de pantalla animado pone una escena en lento movimiento detrás de los iconos: una de diez o una que tu IA crea a partir de tu descripción. Está apagado hasta que eliges una en Ajustes → Aspecto e idioma. Haz clic derecho en un icono y elige «Cambiar icono», y ClawBox AI dibuja uno nuevo a partir de tu descripción. «Restaurar el original» recupera el anterior.",
   "whatsNew.desktopSummary": "Pon una escena en movimiento detrás de los iconos, una de diez o la tuya, y deja que ClawBox AI redibuje un icono con tu descripción.",

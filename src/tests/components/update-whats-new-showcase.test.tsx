@@ -734,6 +734,7 @@ describe("UpdateWhatsNewShowcase — the target release's clips", () => {
   const hold = (showcase: HTMLElement) => act(() => within(showcase).getByTestId("whats-new-showcase-panel").focus());
 
   beforeEach(() => {
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async () => {});
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
     vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
   });
@@ -806,72 +807,54 @@ describe("UpdateWhatsNewShowcase — the target release's clips", () => {
     expect(showcase).toHaveAttribute("data-index", "0");
     expect(stage(showcase)).toHaveAttribute("data-view", "clip");
     advance(SHOWCASE_MEDIA_TIMEOUT_MS - SHOWCASE_ADVANCE_MS);
-    expect(stage(showcase)).toHaveAttribute("data-view", "points");
+    expect(stage(showcase)).toHaveAttribute("data-view", "poster");
     advance(SHOWCASE_ADVANCE_MS);
     expect(showcase).toHaveAttribute("data-index", "1");
   });
 
-  it("waits again for a clip that loaded on an earlier visit and stalls when the show comes back to it", () => {
-    const showcase = mountNotes([NOTES[0], NOTES[2]]);
-    fireEvent.loadedData(showcase.querySelector("video")!);
-    advance(SHOWCASE_ADVANCE_MS);
-    expect(showcase).toHaveAttribute("data-index", "1");
-    advance(SHOWCASE_ADVANCE_MS);
-    expect(showcase).toHaveAttribute("data-index", "0");
-    expect(stage(showcase)).toHaveAttribute("data-view", "clip");
-    // No first frame this time: the show waits for the clip's own watchdog.
-    advance(SHOWCASE_ADVANCE_MS);
-    expect(showcase).toHaveAttribute("data-index", "0");
-    expect(stage(showcase)).toHaveAttribute("data-view", "clip");
-    advance(SHOWCASE_MEDIA_TIMEOUT_MS - SHOWCASE_ADVANCE_MS);
-    expect(stage(showcase)).toHaveAttribute("data-view", "points");
-    advance(SHOWCASE_ADVANCE_MS);
-    expect(showcase).toHaveAttribute("data-index", "1");
-  });
-
-  it("moves on from a clip that showed its first frame as it does from a picture", () => {
+  it("moves on from a clip once it has ended", () => {
     const showcase = mountNotes();
     fireEvent.loadedData(showcase.querySelector("video")!);
-    advance(SHOWCASE_ADVANCE_MS);
+    advance(SHOWCASE_ADVANCE_MS * 2);
+    expect(showcase).toHaveAttribute("data-index", "0");
+    fireEvent.ended(showcase.querySelector("video")!);
+    advance(0);
     expect(showcase).toHaveAttribute("data-index", "1");
   });
 
-  it("plays the active slide's clip, muted and looping, with its poster first — the only video on the page", () => {
+  it("plays the active slide's clip, muted, over its poster — and loads the next one's, no other", () => {
     const showcase = mountNotes();
     expect(within(showcase).getByTestId("whats-new-showcase-count")).toHaveTextContent("01 / 04 · New in 4.6.0");
     // The highlight this build's catalogue also tells keeps its chip; the others are named by their titles.
     expect(within(showcase).getAllByRole("tab").map((chip) => chip.textContent)).toEqual(["Record the screen", CHIPS[1], "Calmer chat", "Moving tiles"]);
     expect(stage(showcase)).toHaveAttribute("data-view", "clip");
     const videos = showcase.querySelectorAll("video");
-    expect(videos).toHaveLength(1);
+    expect(videos).toHaveLength(2);
     const video = videos[0];
     expect(stage(showcase).contains(video)).toBe(true);
     expect(video).toHaveAttribute("src", NOTES[0].media!.src);
     expect(video).toHaveAttribute("poster", NOTES[0].media!.poster);
     expect(video.muted).toBe(true);
-    expect(video.loop).toBe(true);
-    expect(video.autoplay).toBe(true);
     expect(video).toHaveAttribute("playsinline");
-    expect(video).toHaveAttribute("preload", "metadata");
-    // No other slide's clip is fetched before it is on show: only posters wait.
-    expect(showcase.querySelector(`[src="${NOTES[1].media!.src}"]`)).toBeNull();
+    expect(stage(showcase).querySelector("img[data-showcase-poster]")).toHaveAttribute("src", NOTES[0].media!.poster);
+    expect(vi.mocked(HTMLMediaElement.prototype.play).mock.contexts).toEqual([video]);
+    expect(videos[1]).toHaveAttribute("src", NOTES[1].media!.src);
     expect(showcase.querySelector(`[src="${NOTES[3].media!.src}"]`)).toBeNull();
   });
 
-  it("stops the clip it leaves and starts the next one's: one video at a time", () => {
+  it("stops the clip it leaves, which it keeps, and starts the next one's: one video plays at a time", () => {
     const showcase = mountNotes();
     const first = showcase.querySelector("video")!;
     fireEvent.loadedData(first);
     pick(showcase, 1);
-    expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled();
-    expect(first.hasAttribute("src")).toBe(false);
-    expect(first.isConnected).toBe(false);
-    const videos = showcase.querySelectorAll("video");
-    expect(videos).toHaveLength(1);
-    expect(videos[0]).toHaveAttribute("src", NOTES[1].media!.src);
-    // An animated picture plays as an <img>, and no video is left on the page.
+    expect(vi.mocked(HTMLMediaElement.prototype.pause).mock.contexts).toContain(first);
+    // Still there for the next round, when the box may be down.
+    expect(first).toHaveAttribute("src", NOTES[0].media!.src);
+    expect(stage(showcase).querySelector("video")).toHaveAttribute("src", NOTES[1].media!.src);
+    expect(vi.mocked(HTMLMediaElement.prototype.play).mock.contexts.at(-1)).toBe(stage(showcase).querySelector("video"));
+    // An animated picture plays as an <img>.
     pick(showcase, 3);
-    expect(showcase.querySelectorAll("video")).toHaveLength(0);
+    expect(stage(showcase).querySelector("video")).toBeNull();
     expect(stage(showcase).querySelector("img[data-showcase-clip]")).toHaveAttribute("src", NOTES[3].media!.src);
   });
 
@@ -901,7 +884,7 @@ describe("UpdateWhatsNewShowcase — the target release's clips", () => {
   it("falls back, per slide, from the clip to this build's screenshot of the same highlight, then to points", () => {
     const showcase = mountNotes();
     pick(showcase, 1);
-    fireEvent.error(showcase.querySelector("video")!);
+    fireEvent.error(stage(showcase).querySelector("video")!);
     expect(stage(showcase)).toHaveAttribute("data-view", "image");
     expect(within(showcase).getByTestId("update-whats-new-image")).toHaveAttribute("src", WHATS_NEW_HIGHLIGHTS[1].fullImage);
     // Told as this build tells it: the owner's language, and its demo over the screenshot.
@@ -912,11 +895,13 @@ describe("UpdateWhatsNewShowcase — the target release's clips", () => {
     expect(points(showcase)).toEqual(bulletPoints(whatsNewEn[WHATS_NEW_HIGHLIGHTS[1].body]));
   });
 
-  it("shows a clip with no screenshot behind it as points when it fails, and its body only to a screen reader", () => {
+  it("shows a clip with no screenshot behind it as its poster when it fails, then as points, and its body only to a screen reader", () => {
     const showcase = mountNotes();
     fireEvent.error(showcase.querySelector("video")!);
+    expect(stage(showcase)).toHaveAttribute("data-view", "poster");
+    expect(stage(showcase).querySelector("video")).toBeNull();
+    fireEvent.error(stage(showcase).querySelector("img[data-showcase-poster]")!);
     expect(stage(showcase)).toHaveAttribute("data-view", "points");
-    expect(showcase.querySelector("video")).toBeNull();
     expect(points(showcase))
       .toEqual(["One click records the desktop.", "The clip lands in Files.", "Share it with a link."]);
     expect(within(showcase).getByText(NOTES[0].body)).toHaveClass("sr-only");
@@ -935,7 +920,7 @@ describe("UpdateWhatsNewShowcase — the target release's clips", () => {
     advance(SHOWCASE_MEDIA_TIMEOUT_MS - 1);
     expect(stage(showcase)).toHaveAttribute("data-view", "clip");
     advance(1);
-    expect(stage(showcase)).toHaveAttribute("data-view", "points");
+    expect(stage(showcase)).toHaveAttribute("data-view", "poster");
   });
 
   it("keeps a clip that showed its first frame, however long it plays", () => {
@@ -957,7 +942,7 @@ describe("UpdateWhatsNewShowcase — the target release's clips", () => {
     pick(showcase, 1);
     expect(stage(showcase)).toHaveAttribute("data-view", "frame");
     const video = showcase.querySelector("video")!;
-    expect(video.autoplay).toBe(false);
+    expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled();
     expect(video).toHaveAttribute("preload", "auto");
     // Its metadata is not a frame: the watchdog still gives up on it.
     fireEvent.loadedMetadata(video);
@@ -983,7 +968,7 @@ describe("UpdateWhatsNewShowcase — the target release's clips", () => {
       <UpdateWhatsNewPanel variant="grid" headingLevel="h3" panel={updateWhatsNewPanel({ version: "4.6.0", channel: "beta", source: "notes", highlights, releaseUrl: releasePageUrl("4.6.0") })} />,
     );
     const playing = screen.getByTestId("whats-new-showcase").querySelector("video")!;
-    expect(playing.autoplay).toBe(true);
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
     reducedMotion(true);
     rerender(<UpdateWhatsNewPanel variant="grid" headingLevel="h3" panel={updateWhatsNewPanel({ version: "4.6.0", channel: "beta", source: "notes", highlights: [...highlights], releaseUrl: releasePageUrl("4.6.0") })} />);
     // The media query is read again on render: the playing clip is gone, a held frame in its place.
@@ -992,7 +977,7 @@ describe("UpdateWhatsNewShowcase — the target release's clips", () => {
     expect(held).not.toBe(playing);
     expect(playing.isConnected).toBe(false);
     expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled();
-    expect(held.autoplay).toBe(false);
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
   });
 
   it("draws notes without a clip as before: cards for another release line, no showcase", () => {

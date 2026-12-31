@@ -240,6 +240,11 @@ function settleFrames(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 20));
 }
 
+/** The provider loads its texts after the first paint, late on a busy machine: until then a sentence is its bare key. */
+async function textsLoaded() {
+  await waitFor(() => expect(document.body.innerHTML).not.toMatch(/\bchat\.[a-z]/), { timeout: 10_000 });
+}
+
 async function mountReady(props: { mobile?: boolean } = {}) {
   // Inside the real provider, so the card's sentences are asserted as the
   // owner reads them rather than as translation keys — which is also what
@@ -251,6 +256,7 @@ async function mountReady(props: { mobile?: boolean } = {}) {
   );
   await waitFor(() => expect(socket()).not.toBeNull());
   await screen.findByText(SEED_TEXT);
+  await textsLoaded();
 }
 
 /** Raise the question the way the gateway does. */
@@ -985,6 +991,7 @@ describe("the agent's ask_user question in the desktop Chat app (TASK-2943)", ()
     );
     await waitFor(() => expect(socket()).not.toBeNull());
     await screen.findByText(SEED_TEXT);
+    await textsLoaded();
   }
 
   it("draws the card and sends the chosen option back to the waiting ask_user call", async () => {

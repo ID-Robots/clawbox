@@ -1,6 +1,7 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import nextConfig from "../../../next.config";
 import { PORTAL_PLANS_URL } from "@/lib/clawai-usage";
 import {
   displayVersion,
@@ -101,6 +102,19 @@ describe("which versions the card is about", () => {
     expect(new Set(pictures).size).toBe(files.length);
   });
 
+  it("names every clip and caption file there is, beside its highlight's picture, each a small MP4 that starts before it is whole", () => {
+    for (const { image, video, captions } of WHATS_NEW_HIGHLIGHTS) {
+      const beside = (extension: string) => image.replace(/\.webp$/, extension);
+      const there = (file: string) => existsSync(path.join(process.cwd(), "public", file));
+      expect([video, captions], image).toEqual([".mp4", ".vtt"].map((extension) => (there(beside(extension)) ? beside(extension) : undefined)));
+      if (!video) continue;
+      const bytes = readFileSync(path.join(process.cwd(), "public", video));
+      expect(bytes.length, video).toBeLessThan(1.5 * 1024 * 1024);
+      expect(bytes.indexOf("moov"), video).toBeGreaterThan(0);
+      expect(bytes.indexOf("moov"), video).toBeLessThan(bytes.indexOf("mdat"));
+    }
+  });
+
   it("prints the version without its tag prefix", () => {
     expect(displayVersion("v4.5.0")).toBe("4.5.0");
     expect(displayVersion("4.5.0")).toBe("4.5.0");
@@ -138,5 +152,13 @@ describe("isWhatsNewState: the route's answer off the wire", () => {
     ["no freeMonthCode field", { ...VALID, freeMonthCode: undefined }],
   ])("refuses %s", (_label, value) => {
     expect(isWhatsNewState(value)).toBe(false);
+  });
+});
+
+describe("the clips and pictures a box serves", () => {
+  it("are kept by the browser for an hour, so a clip plays again while an update has the server down", async () => {
+    const group = (await nextConfig.headers!()).find(({ source }) => source === "/whats-new/:path*");
+    expect(group?.headers).toEqual([{ key: "Cache-Control", value: "private, max-age=3600" }]);
+    for (const { image, video } of WHATS_NEW_HIGHLIGHTS) expect([image, video ?? image].every((src) => src.startsWith("/whats-new/")), image).toBe(true);
   });
 });

@@ -7567,6 +7567,8 @@ const table: Record<string, string> = {
   "whatsNew.checkedBody": "较大的编程运行结束后，会有一个独立的检查者逐项核对您的要求，并把不合格的退回。编程助手打开时显示正在运行的内容，一个项目就是一个带概览的对话；运行卡住时，助手会先帮忙，最后才来问您。",
   "whatsNew.checkedSummary": "独立的检查者逐项核对您的要求，运行卡住时助手会先帮忙。",
   "whatsNew.checkedTitle": "会检查自己工作的编程运行",
+  "whatsNew.clipSound": "播放并开启声音",
+  "whatsNew.clipSoundTaken": "通话中或助手说话时不播放声音",
   "whatsNew.closeFullscreen": "关闭全屏",
   "whatsNew.desktopBody": "动态壁纸在图标后面显示缓慢移动的场景：可从十款中选择，也可让 AI 按您的描述制作。在设置 → 外观和语言中选择之前，它是关闭的。右键点击图标并选择“更改图标”，ClawBox AI 就会按您的描述画一个新图标。“恢复原始图标”会换回原来的图标。",
   "whatsNew.desktopSummary": "在图标后面放上动态场景（十款之一或您自己的），并让 ClawBox AI 按您的描述重画图标。",

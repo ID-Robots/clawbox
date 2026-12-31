@@ -118,6 +118,8 @@ export const whatsNewEn: Record<string, string> = {
   "whatsNew.closeFullscreen": "Close full screen",
   "whatsNew.previousScreenshot": "Previous screenshot",
   "whatsNew.nextScreenshot": "Next screenshot",
+  "whatsNew.clipSound": "Play with sound",
+  "whatsNew.clipSoundTaken": "No sound during a call or while the assistant speaks",
 
   "whatsNew.readMore": "Read what's new in 4.6",
 

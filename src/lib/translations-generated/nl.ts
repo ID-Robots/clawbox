@@ -7567,6 +7567,8 @@ const table: Record<string, string> = {
   "whatsNew.checkedBody": "Na een grotere codeerrun loopt een aparte controleur na wat u hebt gevraagd en stuurt terug wat niet klopt. De codeeragent opent met wat er nu loopt, een project is één gesprek met een overzicht, en als een run vastloopt helpt eerst de assistent en vraagt hij u pas als laatste.",
   "whatsNew.checkedSummary": "Een aparte controleur loopt na wat u hebt gevraagd, en de assistent helpt een vastgelopen run als eerste.",
   "whatsNew.checkedTitle": "Codeerruns die hun eigen werk controleren",
+  "whatsNew.clipSound": "Met geluid afspelen",
+  "whatsNew.clipSoundTaken": "Geen geluid tijdens een gesprek of terwijl de assistent spreekt",
   "whatsNew.closeFullscreen": "Volledig scherm sluiten",
   "whatsNew.desktopBody": "De live-achtergrond zet een langzaam bewegend tafereel achter de pictogrammen: een van de tien, of een dat uw AI maakt op basis van uw beschrijving. Die staat uit tot u er een kiest bij Instellingen → Uiterlijk en taal. Klik met rechts op een pictogram en kies ‘Pictogram wijzigen’, en ClawBox AI tekent een nieuw op basis van uw beschrijving. ‘Origineel herstellen’ zet het oude terug.",
   "whatsNew.desktopSummary": "Zet een bewegend tafereel achter uw pictogrammen, een van de tien of uw eigen, en laat ClawBox AI een pictogram opnieuw tekenen.",

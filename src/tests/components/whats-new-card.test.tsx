@@ -407,6 +407,11 @@ describe("WhatsNewCard", () => {
   describe("the screenshot, full screen", () => {
     const view = () => screen.getByTestId("whats-new-lightbox");
     const viewImage = () => screen.getByTestId("whats-new-lightbox-image");
+    // The first two highlights without their clips: a clip full screen is whats-new-clips.test.tsx's.
+    const stills = WHATS_NEW_HIGHLIGHTS.slice(0, 2) as { video?: string }[];
+    const clips = stills.map(({ video }) => video);
+    beforeEach(() => stills.forEach((item) => { item.video = undefined; }));
+    afterEach(() => stills.forEach((item, i) => { item.video = clips[i]; }));
     const open = () => fireEvent.click(screen.getByRole("button", { name: "View screenshot full screen" }));
 
     it("every slide has an expand button in its screenshot's corner", () => {
@@ -487,8 +492,10 @@ describe("WhatsNewCard", () => {
       // Each step shows that feature's picture, named for it: the name tells
       // two features apart that share the generic picture.
       const shows = (i: number) => {
-        expect(viewImage()).toHaveAttribute("src", WHATS_NEW_HIGHLIGHTS[i].fullImage);
-        expect(viewImage()).toHaveAttribute("alt", en[WHATS_NEW_HIGHLIGHTS[i].title]);
+        const { video, fullImage, title } = WHATS_NEW_HIGHLIGHTS[i];
+        const shown = video ? screen.getByTestId("whats-new-lightbox-video") : viewImage();
+        expect(shown).toHaveAttribute(video ? "poster" : "src", fullImage);
+        expect(shown).toHaveAttribute(video ? "aria-label" : "alt", en[title]);
       };
       fireEvent.click(next());
       shows(1);
