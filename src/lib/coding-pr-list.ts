@@ -63,7 +63,8 @@ export const MERGED_DAYS = 7;
 /** GitHub gives up after ten seconds; what is not here by then is not coming. */
 const ASK_TIMEOUT_MS = 20_000;
 const PAGE = 50;
-const MAX_PAGES = 6;
+/** Every open one is read: that limit (2000) only keeps a read from never ending. */
+const MAX_PAGES = { open: 40, ended: 6 };
 /** Pull requests asked about by number in one question. */
 const BATCH = 25;
 /** Repositories asked at the same time. */
@@ -106,9 +107,11 @@ type Refusal = PrUnread | "signedOut";
 
 const FIELDS = "number,title,state,isDraft,reviewDecision,createdAt,updatedAt,mergedAt,closedAt,headRefName,baseRefName,headRefOid";
 const CHECKS = "head:commits(last:1){nodes{commit{statusCheckRollup{state}}}}";
+// The open ones by when they were made: one that changes between two pages would leap over the next.
+const NEWEST = `first:${PAGE},orderBy:{field:CREATED_AT,direction:DESC}`;
 const LATEST = `first:${PAGE},orderBy:{field:UPDATED_AT,direction:DESC}`;
 const LIST_QUERY = "query($owner:String!,$repo:String!,$open:String,$ended:String,$wantOpen:Boolean!,$wantEnded:Boolean!){repository(owner:$owner,name:$repo){nameWithOwner,"
-  + `open:pullRequests(states:OPEN,after:$open,${LATEST})@include(if:$wantOpen){pageInfo{hasNextPage,endCursor},nodes{${FIELDS},${CHECKS}}},`
+  + `open:pullRequests(states:OPEN,after:$open,${NEWEST})@include(if:$wantOpen){pageInfo{hasNextPage,endCursor},nodes{${FIELDS},${CHECKS}}},`
   + `ended:pullRequests(states:[MERGED,CLOSED],after:$ended,${LATEST})@include(if:$wantEnded){pageInfo{hasNextPage,endCursor},nodes{${FIELDS}}}}}`;
 
 /** Why a call gave no list. Only `gh`'s own words are read, never the answer: a title may say anything. */
@@ -176,7 +179,8 @@ async function readRepo(asked: string, since: number): Promise<RepoRead | { refu
   let repo = asked;
   const at: Record<"open" | "ended", string | null> = { open: null, ended: null };
   const want = { open: true, ended: true };
-  for (let page = 0; page < MAX_PAGES && (want.open || want.ended); page += 1) {
+  let cut = false;
+  for (let page = 1; want.open || want.ended; page += 1) {
     const answer = await ask(LIST_QUERY, asked, [
       "-F", `wantOpen=${want.open}`, "-F", `wantEnded=${want.ended}`,
       ...(at.open ? ["-f", `open=${at.open}`] : []), ...(at.ended ? ["-f", `ended=${at.ended}`] : []),
@@ -192,9 +196,10 @@ async function readRepo(asked: string, since: number): Promise<RepoRead | { refu
       at[side] = text(more.endCursor);
       // By latest change, and an ended one never changed before it ended: past `since` nothing else ended after it.
       want[side] = more.hasNextPage === true && at[side] !== null && (side === "open" || ms(read.at(-1)?.updatedAt) >= since);
+      if (want[side] && page === MAX_PAGES[side]) { want[side] = false; cut = true; }
     }
   }
-  return { repo, facts: [...facts.values()], cut: want.open || want.ended };
+  return { repo, facts: [...facts.values()], cut };
 }
 
 /** These, by number, with what they changed. Null for one GitHub does not know; nothing at all for the ones it gave no answer about. */
@@ -365,7 +370,8 @@ function madeBy(): (is: Fact) => { run: string; team: string | null } | { run: n
 
 /**
  * Add a line for every pull request that is new or has changed since its last
- * one, the ones that left the open list while nobody looked included.
+ * one, the ones that left the open list while nobody looked included. A line
+ * says what the LIST said; asking by number adds what the list does not hold.
  *
  * Under "standard" the file keeps what the runs list does: beside the open
  * ones and the last week's, the newest HISTORY_LIVE_RUNS_KEPT that ended.
@@ -391,22 +397,29 @@ async function keep(reads: readonly RepoRead[], since: number): Promise<void> {
     });
     // Open when last seen and on neither list now: it ended longer ago than this read looked back.
     const gone = [...last.values()].filter((l) => l.repo === repo && l.state === "open" && !seen.has(l.number)).map((l) => l.number).slice(0, 4 * BATCH);
-    // The same commit changed the same lines: they are asked for once.
-    const known = (f: Fact) => { const was = last.get(idOf(f)); return was && was.head === f.head && was.files !== null ? was : null; };
+    // While it is open, the same commit on the same base changed the same lines: they are asked for once.
+    const known = (f: Fact) => { const was = last.get(idOf(f)); return f.state === "open" && was && was.head === f.head && was.base === f.base && was.files !== null ? was : null; };
     const read = await readByNumber(repo, [...due.filter((f) => !known(f)).map((f) => f.number), ...gone]);
     const now = [
-      ...due.flatMap((f) => (known(f) ? f : read.has(f.number) ? read.get(f.number) ?? f : [])),
+      ...due.flatMap((f): Fact[] => {
+        const was = known(f), more = read.get(f.number);
+        if (was) return [{ ...f, lines: { files: was.files, additions: was.additions, deletions: was.deletions } }];
+        if (!more) return read.has(f.number) ? [f] : [];
+        // It may have moved on since the list was read: that is the next read's line, and its numbers are not this one's.
+        const same = more.head === f.head && more.base === f.base;
+        return [{ ...f, commits: more.commits, ...(same ? { lines: more.lines, checks: f.checks === undefined ? more.checks : f.checks } : {}) }];
+      }),
       ...gone.flatMap((n) => read.get(n) ?? []),
     ];
     for (const f of now) {
-      const was = last.get(idOf(f)), same = f.lines ? null : known(f);
+      const was = last.get(idOf(f));
       if (was && changeOf(was) === changeOf(f)) continue;
       const by = (who ??= madeBy())(f);
       const line: PrHistoryLine = {
         seenAt: new Date().toISOString(), repo, number: f.number, branch: f.branch, base: f.base, head: f.head,
-        state: f.state, draft: f.draft, checks: f.checks === undefined ? same?.checks ?? null : f.checks, review: f.review,
+        state: f.state, draft: f.draft, checks: f.checks ?? null, review: f.review,
         createdAt: f.createdAt, mergedAt: f.mergedAt, closedAt: f.closedAt,
-        files: (f.lines ?? same)?.files ?? null, additions: (f.lines ?? same)?.additions ?? null, deletions: (f.lines ?? same)?.deletions ?? null,
+        files: f.lines?.files ?? null, additions: f.lines?.additions ?? null, deletions: f.lines?.deletions ?? null,
         run: by ? by.run : was?.run ?? null, team: by ? by.team : was?.team ?? null,
       };
       last.set(idOf(line), line);

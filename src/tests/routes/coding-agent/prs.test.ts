@@ -157,6 +157,23 @@ describe("the list", () => {
     expect(asked.filter((a) => !a.byNumber)).toHaveLength(2);
   });
 
+  it("holds every open one, however many there are", async () => {
+    github["acme/shop"] = Array.from({ length: 301 }, (_, i) => pr(i + 1));
+    const res = await route.GET(new Request("http://localhost/setup-api/coding-agent/prs", { headers: { Cookie: session.cookie } }));
+    const list = await res.json() as { open: { number: number }[]; cut: string[] };
+    expect(list.open.map((r) => r.number)).toEqual(Array.from({ length: 301 }, (_, i) => i + 1));
+    expect(list.cut).toEqual([]);
+    await (await lib.readPullRequests()).kept;
+    expect(lines()).toHaveLength(301);
+  });
+
+  it("ends at 2000 open ones, and says that there are more", async () => {
+    github["acme/shop"] = Array.from({ length: 2001 }, (_, i) => pr(i + 1));
+    const { list } = await lib.readPullRequests();
+    expect(list.open).toHaveLength(2000);
+    expect(list.cut).toEqual(["acme/shop"]);
+  });
+
   it("names a repository that cannot be read and shows the others", async () => {
     project("gone", "https://github.com/globex/gone");
     github["acme/shop"] = [pr(1)];
@@ -272,6 +289,45 @@ describe("the history", () => {
     await readAgain();
     await readAgain();
     expect(lines().map((l) => [l.number, l.state])).toEqual([[1, "open"], [1, "closed"]]);
+  });
+
+  /** GitHub as it is, but changed by `change` between the list and the question by number. */
+  const changedMeanwhile = (change: (one: Json) => void) => gh.mockImplementation((args) => {
+    if (varOf(args, "query")?.includes("pullRequest(")) change((github["acme/shop"] as Json[])[0]);
+    return answer(args);
+  });
+
+  it("says what the list said when one changes in between, and the change at the next read", async () => {
+    github["acme/shop"] = [pr(1, { isDraft: true })];
+    changedMeanwhile((one) => { one.isDraft = false; });
+    expect((await readAgain()).open[0].standing).toBe("draft");
+    await readAgain();
+    await readAgain();
+    expect(lines().map((l) => [l.draft, l.files])).toEqual([[true, 3], [false, 3]]);
+
+    // A push in between: the changed lines are the new commit's, not this line's.
+    github["acme/shop"] = [pr(2), pr(1)];
+    changedMeanwhile((one) => Object.assign(one, { headRefOid: sha(8), additions: 99 }));
+    await readAgain();
+    await readAgain();
+    expect(lines().slice(2).map((l) => [l.head, l.additions])).toEqual([[sha(2), null], [sha(8), 99]]);
+  });
+
+  it("asks again what changed when the base is another one", async () => {
+    github["acme/shop"] = [pr(1, { changedFiles: 1, additions: 7 })];
+    await readAgain();
+    Object.assign((github["acme/shop"] as Json[])[0], { baseRefName: "beta", changedFiles: 5, additions: 81 });
+    await readAgain();
+    expect(lines().map((l) => [l.base, l.files, l.additions])).toEqual([["main", 1, 7], ["beta", 5, 81]]);
+  });
+
+  it("asks how the checks of one that has ended came out", async () => {
+    github["acme/shop"] = [pr(1, { head: checks("PENDING") })];
+    await readAgain();
+    // They passed, then it was merged, and nobody pushed.
+    github["acme/shop"] = [merged(1, 0, { head: checks("SUCCESS") })];
+    await readAgain();
+    expect(lines().map((l) => [l.state, l.checks, l.files])).toEqual([["open", "running", 3], ["merged", "passed", 3]]);
   });
 
   it("waits for the next read when GitHub does not say what changed", async () => {
