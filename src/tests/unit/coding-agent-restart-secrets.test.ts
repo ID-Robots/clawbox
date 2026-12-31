@@ -2199,3 +2199,205 @@ describe("a run paused with acceptance checks off, its own secret replaced in th
     expect(await kept(id)).not.toContain(STORED);
   });
 });
+
+describe("a run that gave up, its own secret replaced before it is resumed (TASK-4155)", () => {
+  const REPLACED = "a-new-token-saved-since-it-gave-up-0123";
+  const GONE_UP = { deliverable: { kind: "paths", paths: ["app.js"] } } as const;
+  const failedVerdict = (evidence = "it fails") => verdict(evidence).replace('"result":"pass"', '"result":"fail"');
+
+  /** The next turn of the builder's session quotes `values`. */
+  function nextQuotes(...values: string[]): void {
+    fs.writeFileSync(path.join(base, `builder-${turns("builder") + 1}.jsonl`), stream([init("sess-builder"), said(`token.txt holds ${values.join(", ")}`), result(`Done; it held ${values.join(", ")}.`)]));
+  }
+  /** A builder that held DEPLOY_TOKEN — and ONE_RUN_TOKEN with `oneRun` — and gave up: with no checks it never left its deliverable, else its check failed again after its fix round. */
+  async function gaveUp({ oneRun = false, checks = false } = {}): Promise<string> {
+    await withSecrets(oneRun);
+    writeConfig({ coding_agent_inject_secrets: true, ...(checks ? {} : { coding_agent_acceptance_checks: false }) });
+    for (const n of [1, 2]) fs.writeFileSync(path.join(base, `checker-${n}.jsonl`), stream([init("sess-checker"), result(failedVerdict())]));
+    fs.writeFileSync(path.join(base, "checker.jsonl"), stream([init("sess-checker"), result(verdict(`token.txt holds ${STORED}`))]));
+    const { id } = await lib.startRun({ task: "build", projectId: "site", source: "owner", ...(checks ? { acceptance: GIVEN } : GONE_UP) });
+    await leftOnDisk(id, (r) => r.status === "gave_up");
+    await settled(id);
+    expect(lib.getRun(id)?.acceptance != null).toBe(checks);
+    expect(lib.getRun(id)?.secretNames).toEqual(oneRun ? ["DEPLOY_TOKEN", "ONE_RUN_TOKEN"] : ["DEPLOY_TOKEN"]);
+    return id;
+  }
+  const save = async (value: string, name = "DEPLOY_TOKEN") => (await import("@/lib/project-secrets")).setSecret({ name, value, scope: "site", inject: true });
+  const leaveDeliverable = (id: string) => fs.writeFileSync(path.join(lib.getRun(id)!.directory, "app.js"), "1\n");
+  /** The web server restarts over the run that gave up; `as` and `secrets`: its record, and the store, as they lay then. */
+  async function restartNow(id: string, as: Record<string, unknown> = {}, secrets?: string): Promise<void> {
+    const left = await leftOnDisk(id, (r) => r.status === "gave_up");
+    const files = streamFiles();
+    await lib._resetCodingAgentStateForTests();
+    fs.writeFileSync(runsFile(), JSON.stringify(left.runs.map((r) => (r.id === id ? { ...r, ...as } : r))));
+    if (secrets !== undefined) fs.writeFileSync(secretsFile(), secrets);
+    putBackStreamFiles(files);
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    expect(await lib.reconcileAfterRestart()).toBe(0);
+    expect(lib.getRun(id)?.status).toBe("gave_up");
+  }
+  async function expectHidden(id: string, ...values: string[]): Promise<void> {
+    const text = `${await kept(id)}\n${fs.readFileSync(runsFile(), "utf-8")}`;
+    for (const value of values) expect(text).not.toContain(value);
+  }
+  async function resumedTo(id: string, status: string): Promise<Run> {
+    await lib.resumeRun(id);
+    const done = await settled(id);
+    expect(done.status).toBe(status);
+    return done;
+  }
+  /** The resume is refused for `names`, no turn is started and the run stays given up. */
+  async function expectRefused(id: string, names: string, ...values: string[]): Promise<void> {
+    const before = turns("builder");
+    nextQuotes(...values);
+    const refused = await lib.resumeRun(id).then(() => null, (err: unknown) => err);
+    // Taken, it is played to its end: what it printed must be masked all the same.
+    if (refused === null) await settled(id);
+    await expectHidden(id, ...values);
+    expect(String(refused)).toMatch(new RegExp(`Not resumed: .*\\(${names}\\).*It stays given up`));
+    expect(lib.getRun(id)).toMatchObject({ status: "gave_up", resumable: true });
+    expect(turns("builder")).toBe(before);
+  }
+  /** Every file under the data folder, and what the sealed copy of the run holds once it is opened. */
+  async function allOnDisk(id: string): Promise<string> {
+    const data = path.join(root, "data");
+    const texts = (fs.readdirSync(data, { recursive: true }) as string[]).map((n) => path.join(data, n)).filter((f) => fs.statSync(f).isFile()).map((f) => fs.readFileSync(f, "latin1"));
+    const { openText } = await import("@/lib/project-secrets");
+    const copy = await openText(id, fs.readFileSync(path.join(streamDir(), `${id}.credentials`), "utf-8"));
+    expect(copy).toContain(STORED);
+    return [...texts, copy].join("\n");
+  }
+
+  describe.each([["off", false], ["on", true]] as const)("acceptance checks %s", (_how, checks) => {
+    it.each([["with no restart", false], ["after a web server restart", true]] as const)("masks the old value and the new one, %s", async (_when, restarted) => {
+      const id = await gaveUp({ checks });
+      await save(REPLACED);
+      if (restarted) await restartNow(id);
+      if (!checks) leaveDeliverable(id);
+      nextQuotes(STORED, REPLACED);
+      const done = await resumedTo(id, "completed");
+      expect(done.summary).toBe("Done; it held <secret:DEPLOY_TOKEN>, <secret:DEPLOY_TOKEN>.");
+      await expectHidden(id, STORED, REPLACED);
+      // Its checker quotes the old value from the work: masked in both records.
+      if (checks) expect(done.acceptance?.results.find((r) => r.id === "c1")?.evidence).toContain("<secret:DEPLOY_TOKEN>");
+      // It is over: no copy of it is kept.
+      await vi.waitFor(() => expect(Object.keys(streamFiles())).toEqual([]), { timeout: 10_000, interval: 20 });
+    });
+  });
+
+  it("masks the old value in the fix round of a run whose secret was replaced while its checker looked", async () => {
+    await withSecrets(false);
+    fs.writeFileSync(path.join(base, "checker-1.jsonl"), stream([init("sess-checker"), result(failedVerdict())]));
+    fs.writeFileSync(path.join(base, "checker.jsonl"), stream([init("sess-checker"), result(verdict("ran it"))]));
+    hold("checker", 1);
+    const { id } = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await leftOnDisk(id, (r) => (r.acceptance as { state?: string }).state === "checking" && turns("checker") === 1);
+    nextQuotes(STORED, REPLACED);
+    await save(REPLACED);
+    fs.writeFileSync(path.join(base, "release-checker-1"), "");
+    await leftOnDisk(id, (r) => (r.acceptance as { state?: string }).state === "passed");
+    expect((await settled(id)).summary).toBe("Done; it held <secret:DEPLOY_TOKEN>, <secret:DEPLOY_TOKEN>.");
+    await expectHidden(id, STORED, REPLACED);
+  });
+
+  it("keeps a one-run secret out of every file once the run gave up, and hides it when the same server resumes the run", async () => {
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([init("sess-builder"), said(`token.txt holds ${ONE_RUN}`), result("Done.")]));
+    const id = await gaveUp({ oneRun: true });
+    await vi.waitFor(() => expect(fs.readFileSync(secretsFile(), "utf-8")).not.toContain("ONE_RUN_TOKEN"), { timeout: 10_000, interval: 20 });
+    expect(await allOnDisk(id)).not.toContain(ONE_RUN);
+    leaveDeliverable(id);
+    nextQuotes(ONE_RUN);
+    expect((await resumedTo(id, "completed")).summary).toBe("Done; it held <secret:ONE_RUN_TOKEN>.");
+    await expectHidden(id, ONE_RUN);
+  });
+
+  it("refuses the resume of a run that held a one-run secret after a restart, and after a second one: it stays given up", async () => {
+    const id = await gaveUp({ oneRun: true });
+    for (let n = 0; n < 2; n++) {
+      await restartNow(id);
+      await expectRefused(id, "ONE_RUN_TOKEN", ONE_RUN);
+    }
+    expect(await allOnDisk(id)).not.toContain(ONE_RUN);
+  });
+
+  it("refuses it too when another value was saved under the one-run secret's name and handed to a turn in between", async () => {
+    const id = await gaveUp({ oneRun: true });
+    await save(REPLACED, "ONE_RUN_TOKEN");
+    nextQuotes(ONE_RUN);
+    await resumedTo(id, "gave_up");
+    await expectHidden(id, ONE_RUN);
+    await restartNow(id);
+    await expectRefused(id, "ONE_RUN_TOKEN", ONE_RUN);
+  });
+
+  it("lets go at the next boot of a one-run copy whose run gave up just before the last server died", async () => {
+    const id = await gaveUp();
+    await withSecrets(true);
+    const rows = (JSON.parse(fs.readFileSync(secretsFile(), "utf-8")) as Array<Record<string, unknown>>).map((r) => (r.name === "ONE_RUN_TOKEN" ? { ...r, usedBy: id } : r));
+    expect(rows.map((r) => r.usedBy)).toContain(id);
+    await restartNow(id, {}, JSON.stringify(rows));
+    expect(fs.readFileSync(secretsFile(), "utf-8")).not.toContain("ONE_RUN_TOKEN");
+    expect(fs.readFileSync(secretsFile(), "utf-8")).toContain("DEPLOY_TOKEN");
+  });
+
+  it.each([["could not be written", { credentialsCopy: null }], ["is of an earlier version", { credentialsCopy: undefined }]])("with a copy that %s, refuses the resume after a restart when the secret was replaced, and resumes masked when it was not", async (_how, as) => {
+    const id = await gaveUp();
+    const store = fs.readFileSync(secretsFile(), "utf-8");
+    await save(REPLACED);
+    await restartNow(id, as);
+    await expectRefused(id, "DEPLOY_TOKEN", STORED);
+    await restartNow(id, as, store);
+    leaveDeliverable(id);
+    nextQuotes(STORED);
+    expect((await resumedTo(id, "completed")).summary).toBe("Done; it held <secret:DEPLOY_TOKEN>.");
+    await expectHidden(id, STORED);
+  });
+
+  it("goes on hiding both values when it gives up again, over a pause and over a restart", async () => {
+    const id = await gaveUp();
+    await save(REPLACED);
+    hold("builder", 2);
+    const gate = fs.readFileSync(path.join(base, "builder-2.sh"), "utf-8");
+    fs.writeFileSync(path.join(base, "builder-2.sh"), `printf '%s\\n' '${JSON.stringify(init("sess-builder"))}'\n${gate}`);
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), "");
+    await lib.resumeRun(id);
+    await leftOnDisk(id, (r) => r.status === "running" && turns("builder") === 2);
+    lib.pauseRun(id);
+    fs.writeFileSync(path.join(base, "release-builder-2"), "");
+    await vi.waitFor(() => expect(lib.getRun(id)?.status).toBe("paused"), { timeout: 20_000, interval: 20 });
+    expect(await lib.waitForRunSettled(id, 20_000)).toBe(true);
+    // The same server resumes the paused run as before, and it gives up again.
+    nextQuotes(STORED, REPLACED);
+    expect((await resumedTo(id, "gave_up")).summary).toBe("Done; it held <secret:DEPLOY_TOKEN>, <secret:DEPLOY_TOKEN>.");
+    await restartNow(id);
+    leaveDeliverable(id);
+    nextQuotes(STORED, REPLACED);
+    expect((await resumedTo(id, "completed")).summary).toBe("Done; it held <secret:DEPLOY_TOKEN>, <secret:DEPLOY_TOKEN>.");
+    await expectHidden(id, STORED, REPLACED);
+  });
+
+  it("does not read on what the resumed run prints when the web server restarts under it", async () => {
+    const id = await gaveUp();
+    await save(REPLACED);
+    hold("builder", 2);
+    await lib.resumeRun(id);
+    const left = { ...(await leftOnDisk(id, (r) => r.status === "running" && turns("builder") === 2)), files: streamFiles() };
+    fs.writeFileSync(path.join(base, "release-builder-2"), "");
+    await restart(left, id);
+    await printsThenEnds(id, [init("sess-builder"), said(`token.txt holds ${STORED}`), result(`Done; it held ${STORED}.`)]);
+    expect((await settled(id)).outputUnread).toBe(true);
+    await expectHidden(id, STORED);
+  });
+
+  it("resumes a run that gave up and held no secret after a restart as before", async () => {
+    fs.writeFileSync(secretsFile(), "[]");
+    writeConfig({ coding_agent_inject_secrets: true, coding_agent_acceptance_checks: false });
+    const { id } = await lib.startRun({ task: "build", projectId: "site", source: "owner", ...GONE_UP });
+    await leftOnDisk(id, (r) => r.status === "gave_up");
+    await settled(id);
+    await restartNow(id);
+    leaveDeliverable(id);
+    expect(await resumedTo(id, "completed")).toMatchObject({ summary: "Done.", secretNames: [] });
+  });
+});

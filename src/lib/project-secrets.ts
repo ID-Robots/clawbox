@@ -682,6 +682,8 @@ export interface ResolvedRunSecrets {
    * (TASK-2501 PR-E, CodeRabbit's finding on #1511).
    */
   claimed: RunSecretClaim[];
+  /** Those of `names` that are a one-run copy, claimed now or before: no other copy of such a value may be put on disk. Absent when none is. */
+  oneRun?: string[];
 }
 
 /** One one-run copy a resolve took for a run: a name IN a scope, never a bare name. */
@@ -829,7 +831,8 @@ async function resolveRunSecrets(run: { project?: string | null; runId?: string 
       }
     }
   }
-  return { env, names: Object.keys(env), unreadable, scopes, expiresAt, claimed };
+  const oneRun = [...claims.keys()].filter((name) => name in env);
+  return { env, names: Object.keys(env), unreadable, scopes, expiresAt, claimed, ...(oneRun.length > 0 ? { oneRun } : {}) };
 }
 
 /** What `readRunSecretsBack` answers: the values put back, and the names that could not be. */
