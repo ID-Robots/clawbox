@@ -7572,6 +7572,8 @@ const table: Record<string, string> = {
   "whatsNew.checkedBody": "After a larger coding run, a separate checker goes through what you asked for and sends back what fails. The Coding Agent opens on what runs now, a project is one conversation with an overview, and when a run is stuck the assistant helps first and asks you last.",
   "whatsNew.checkedSummary": "A separate checker goes through what you asked for, and the assistant helps a stuck run first.",
   "whatsNew.checkedTitle": "Coding runs that check their own work",
+  "whatsNew.clipSound": "Play with sound",
+  "whatsNew.clipSoundTaken": "No sound during a call or while the assistant speaks",
   "whatsNew.closeFullscreen": "Close full screen",
   "whatsNew.desktopBody": "Live wallpaper puts a slowly moving scene behind the icons: one of ten, or one your AI makes from your description. It is off until you choose one in Settings → Look and language. Right-click an icon and choose Change icon, and ClawBox AI draws a new one from your description. Restore original icon brings the old one back.",
   "whatsNew.desktopSummary": "Put a moving scene behind your icons, one of ten or your own, and have ClawBox AI redraw an icon from your description.",

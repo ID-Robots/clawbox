@@ -17,8 +17,8 @@ import { WHATS_NEW_HIGHLIGHTS } from "../src/lib/whats-new";
  * its highlights scrolled inside a 320 px column and the offer was pushed off
  * the bottom of the screen beneath it.
  *
- * No 4.6 highlight has a live demo: each shows its picture, still, on the card
- * and in the showcase.
+ * No 4.6 highlight has a live demo: each shows its picture, and most a short
+ * clip over it (TASK-4182), on the card and in the showcase.
  * The 4.3 demos stay covered by the showcase's component tests.
  */
 
@@ -153,9 +153,12 @@ for (const size of [
       const view = page.getByTestId("whats-new-lightbox");
       await expect(view).toBeVisible();
       await expect(view).toHaveAccessibleName(`Screenshot: ${SHOWCASE_TITLES[0]}`);
-      const image = view.getByTestId("whats-new-lightbox-image");
+      // The highlight's clip over its picture, or the picture alone: it has no clip, or this browser cannot play one.
+      const image = view.locator('[data-testid="whats-new-lightbox-video"], [data-testid="whats-new-lightbox-image"]');
+      const naturalWidth = () => image.evaluate((el: HTMLVideoElement | HTMLImageElement) => (el instanceof HTMLVideoElement ? el.videoWidth : el.complete && el.naturalWidth));
+      const picture = () => image.evaluate((el) => el.getAttribute(el instanceof HTMLVideoElement ? "poster" : "src"));
       // The full-resolution file, loaded, and drawn whole inside the screen.
-      await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBeGreaterThan(1024);
+      await expect.poll(naturalWidth).toBeGreaterThan(1024);
       const box = await image.boundingBox();
       expect(box).not.toBeNull();
       expect(box!.x).toBeGreaterThanOrEqual(0);
@@ -163,16 +166,15 @@ for (const size of [
       expect(box!.x + box!.width).toBeLessThanOrEqual(size.width);
       expect(box!.y + box!.height).toBeLessThanOrEqual(size.height);
       // Never drawn larger than the file is.
-      const natural = await image.evaluate((img: HTMLImageElement) => img.naturalWidth);
-      expect(box!.width).toBeLessThanOrEqual(natural + 1);
+      expect(box!.width).toBeLessThanOrEqual(Number(await naturalWidth()) + 1);
 
       // The next feature's screenshot, by key; the previous one by its button.
       await page.keyboard.press("ArrowRight");
       await expect(view).toHaveAccessibleName(`Screenshot: ${SHOWCASE_TITLES[1]}`);
-      await expect(image).toHaveAttribute("src", FULL_IMAGES[1]);
+      await expect.poll(picture).toBe(FULL_IMAGES[1]);
       await view.getByRole("button", { name: "Previous screenshot" }).click();
       await expect(view).toHaveAccessibleName(`Screenshot: ${SHOWCASE_TITLES[0]}`);
-      await expect(image).toHaveAttribute("src", FULL_IMAGES[0]);
+      await expect.poll(picture).toBe(FULL_IMAGES[0]);
 
       // Escape closes the view, and only the view.
       await page.keyboard.press("Escape");
@@ -402,8 +404,9 @@ test.describe("the update screen's What's new showcase", () => {
       await expectStageImage(page, FULL_IMAGES[index]);
     }
     await expect(showcase.getByTestId("whats-new-showcase-logo").locator("img")).toBeVisible();
-    // No screenshot, font or icon was asked of the server that is down.
-    expect(requested.filter((path) => !path.startsWith("/setup-api/"))).toEqual([]);
+    // Nothing was asked of the server that is down but the clips not seen yet, each with its poster and captions.
+    const clipFiles = WHATS_NEW_HIGHLIGHTS.flatMap(({ video, captions, fullImage }) => (video ? [video, captions, fullImage] : []));
+    expect(requested.filter((path) => !path.startsWith("/setup-api/") && !clipFiles.includes(path))).toEqual([]);
   });
 });
 

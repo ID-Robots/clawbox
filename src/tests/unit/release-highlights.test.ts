@@ -206,21 +206,29 @@ describe("parseReleaseHighlights on the releases this repo shipped", () => {
     // and its fallback (the card's keys) must say the same thing.
     const { whatsNewEn } = await import("@/lib/edition-translations/en-whats-new");
     const { WHATS_NEW_HIGHLIGHTS } = await import("@/lib/whats-new");
-    // Every highlight carries its picture.
-    const picture = (slug: string) => ({ src: `https://docs.clawbox.com/whats-new/4.6.0/${slug}.webp`, kind: "image" });
-    const media = ["look", "call", "live-words", "roles", "phone", "desktop", "coding-agent"].map(picture);
+    // Every highlight carries its picture, and its clip where the card has one.
+    const at = "https://docs.clawbox.com/whats-new/4.6.0/";
+    const media = ["look", "call", "live-words", "roles", "phone", "desktop", "coding-agent"].map((slug, i) => (WHATS_NEW_HIGHLIGHTS[i].video
+      ? { src: `${at}${slug}.mp4`, poster: `${at}${slug}.webp`, kind: "video" }
+      : { src: `${at}${slug}.webp`, kind: "image" }));
     expect(parseReleaseHighlights(notes("4.6.0"), 100)).toEqual(
       WHATS_NEW_HIGHLIGHTS.map((item, i) => ({ title: whatsNewEn[item.title], body: whatsNewEn[item.body], media: media[i] })),
     );
     // docs.clawbox.com is docs-site/'s static export: each file is in the repo, small.
-    for (const url of media.map((m) => m.src)) {
+    for (const url of media.flatMap((m) => [m.src, m.poster ?? m.src])) {
       const file = path.join(process.cwd(), "docs-site", new URL(url).pathname);
       expect(fs.statSync(file).size, url).toBeLessThan(1.5 * 1024 * 1024);
     }
-    // The docs page lists the same highlights, over the same pictures.
+    // The docs page lists the same highlights, over the same pictures and clips.
     const docs = fs.readFileSync(path.join(process.cwd(), "docs-site/whats-new.mdx"), "utf8");
     const section = docs.slice(docs.indexOf("\n## ClawBox 4.6\n"), docs.indexOf("\n## ClawBox 4.5.1\n"));
-    expect(parseReleaseHighlights(section.replaceAll("](/whats-new/", "](https://docs.clawbox.com/whats-new/"), 100)).toEqual(
+    for (const [, captions] of section.matchAll(/<track [^>]*src="([^"]+)"/g)) {
+      expect(fs.existsSync(path.join(process.cwd(), "docs-site", captions)), captions).toBe(true);
+    }
+    const shown = section
+      .replace(/<video controls playsInline [^>]*poster="([^"]+)" src="([^"]+)"[^>]*>(?:<track [^>]*>)?<\/video>/g, "![]($2) ![]($1)")
+      .replaceAll("](/whats-new/", "](https://docs.clawbox.com/whats-new/");
+    expect(parseReleaseHighlights(shown, 100)).toEqual(
       parseReleaseHighlights(notes("4.6.0"), 100),
     );
   });

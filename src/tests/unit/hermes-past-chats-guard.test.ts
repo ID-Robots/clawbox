@@ -141,12 +141,13 @@ afterEach(() => {
 
   it("keeps it for the desktop chat and the CLI", () => {
     approve("telegram", ["1001", "1002"]);
-    for (const session of [
+    const sessions: Record<string, string>[] = [
       { HERMES_SESSION_PLATFORM: "tui", HERMES_SESSION_SOURCE: "clawbox-chat" },
       { HERMES_SESSION_PLATFORM: "desktop" },
       { HERMES_SESSION_PLATFORM: "cli" },
       {},
-    ]) {
+    ];
+    for (const session of sessions) {
       expect(call({ session })).toBeNull();
     }
   });

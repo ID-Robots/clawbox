@@ -18,34 +18,34 @@ card.
   Settings → Look and language, and the desktop, the apps and the chat follow
   at once. Settings is sorted by what you want to do and has a search, and
   Health says in plain words how the box is doing.
-  ![A new look, dark or light](https://docs.clawbox.com/whats-new/4.6.0/look.webp)
+  ![A new look, dark or light](https://docs.clawbox.com/whats-new/4.6.0/look.mp4) ![](https://docs.clawbox.com/whats-new/4.6.0/look.webp)
 - **Call your assistant.** Press the call button beside the microphone in the
   chat and talk. The assistant answers out loud and can work on the box during
   the call, on OpenClaw and on Hermes. Two switches, both off at first, let the
   assistant call you and let you start a call by saying Hey Mycroft.
-  ![Call your assistant](https://docs.clawbox.com/whats-new/4.6.0/call.webp)
+  ![Call your assistant](https://docs.clawbox.com/whats-new/4.6.0/call.mp4) ![](https://docs.clawbox.com/whats-new/4.6.0/call.webp)
 - **Read along while it talks.** In a live call, what the assistant says appears
   in the chat while it says it, with the part it is at highlighted. So you can
   read along, or look back at a name or a time. Afterwards the Call ended card
   keeps the transcript. Live calls need OpenClaw with a ChatGPT sign-in, or a
   ClawBox AI account that offers them.
-  ![Read along while it talks](https://docs.clawbox.com/whats-new/4.6.0/live-words.webp)
+  ![Read along while it talks](https://docs.clawbox.com/whats-new/4.6.0/live-words.mp4) ![](https://docs.clawbox.com/whats-new/4.6.0/live-words.webp)
 - **Ready assistants, one click to install.** Agent roles in the store are
   ready assistants for one kind of work: customer support, inbox triage,
   research, bookkeeping help, meeting notes and ten more. Install one and chat
   with it in its own tab. Your own assistant stays as it is.
-  ![Ready assistants, one click to install](https://docs.clawbox.com/whats-new/4.6.0/roles.webp)
+  ![Ready assistants, one click to install](https://docs.clawbox.com/whats-new/4.6.0/roles.mp4) ![](https://docs.clawbox.com/whats-new/4.6.0/roles.webp)
 - **Your phone, paired with a scan.** Scan a code in Settings → From anywhere
   and ClawBox opens on your phone, signed in as you. The phone stays signed in
   while you use it, and can tell you when the Coding Agent needs you or has
   finished. You can take it off the list at any time.
-  ![Your phone, paired with a scan](https://docs.clawbox.com/whats-new/4.6.0/phone.webp)
+  ![Your phone, paired with a scan](https://docs.clawbox.com/whats-new/4.6.0/phone.mp4) ![](https://docs.clawbox.com/whats-new/4.6.0/phone.webp)
 - **A desktop of your own.** Live wallpaper puts a slowly moving scene behind
   the icons: one of ten, or one your AI makes from your description. It is off
   until you choose one in Settings → Look and language. Right-click an icon and
   choose Change icon, and ClawBox AI draws a new one from your description.
   Restore original icon brings the old one back.
-  ![A desktop of your own](https://docs.clawbox.com/whats-new/4.6.0/desktop.webp)
+  ![A desktop of your own](https://docs.clawbox.com/whats-new/4.6.0/desktop.mp4) ![](https://docs.clawbox.com/whats-new/4.6.0/desktop.webp)
 - **Coding runs that check their own work.** After a larger coding run, a
   separate checker goes through what you asked for and sends back what fails.
   The Coding Agent opens on what runs now, a project is one conversation with

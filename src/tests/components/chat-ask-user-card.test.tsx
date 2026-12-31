@@ -15,14 +15,13 @@
  * carries NO session key — and `question.resolve`'s
  * `{status: "answered", answers}`.
  */
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import userEvent from "@testing-library/user-event";
 import ChatPopup from "@/components/ChatPopup";
 import ChatApp from "@/components/ChatApp";
 import { I18nProvider } from "@/lib/i18n";
 import { resetHarnessCache } from "@/lib/client-harness";
-import { loadLocaleTable } from "@/lib/translation-chunks";
 import { SKILL_CHANGE_EVENT } from "@/lib/skill-change-message";
 import { CHAT_ATTACH_EVENT, CHAT_MESSAGE_EVENT } from "@/lib/ui-events";
 
@@ -241,8 +240,10 @@ function settleFrames(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 20));
 }
 
-// The words come in a chunk of their own: without them the first test reads keys on a slow machine.
-beforeAll(async () => { await loadLocaleTable("en"); });
+/** The provider loads its texts after the first paint, late on a busy machine: until then a sentence is its bare key. */
+async function textsLoaded() {
+  await waitFor(() => expect(document.body.innerHTML).not.toMatch(/\bchat\.[a-z]/), { timeout: 10_000 });
+}
 
 async function mountReady(props: { mobile?: boolean } = {}) {
   // Inside the real provider, so the card's sentences are asserted as the
@@ -255,6 +256,7 @@ async function mountReady(props: { mobile?: boolean } = {}) {
   );
   await waitFor(() => expect(socket()).not.toBeNull());
   await screen.findByText(SEED_TEXT);
+  await textsLoaded();
 }
 
 /** Raise the question the way the gateway does. */
@@ -989,6 +991,7 @@ describe("the agent's ask_user question in the desktop Chat app (TASK-2943)", ()
     );
     await waitFor(() => expect(socket()).not.toBeNull());
     await screen.findByText(SEED_TEXT);
+    await textsLoaded();
   }
 
   it("draws the card and sends the chosen option back to the waiting ask_user call", async () => {
