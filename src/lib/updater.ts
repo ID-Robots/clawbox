@@ -168,6 +168,7 @@ import { OFFICIAL_CHANNEL_PLUGINS } from "./openclaw-channels";
 import { openclawStateDir, readAgentSchemaVersions, readStateSchemaVersion, statePath } from "./openclaw-state-store";
 import {
   assessHarnessDowngrade,
+  compareHarnessVersions,
   HARNESS_DOWNGRADE_BACKUP_FAILED_CODE,
   HARNESS_DOWNGRADE_CODE,
   harnessDowngradeMessage,
@@ -6092,6 +6093,14 @@ export async function getVersionInfo(): Promise<VersionInfo> {
       : `${pinnedBranchTarget.branch}@${pinnedBranchTarget.targetSha.slice(0, 7)}`
     : taggedClawboxTarget;
 
+  // Offered only when the pin is NEWER than the core on the box: one that is
+  // ahead of it (updated by hand) was offered the older pin as an update. What
+  // cannot be put in order (no plain version in the banner) is compared as text.
+  const installedCore = openclawCurrent?.match(/\d+(?:\.\d+)+(?:-\d+)?/)?.[0];
+  const pinOrder = compareHarnessVersions(openclawTarget, installedCore);
+  const openclawBehindPin = !!(openclawTarget && openclawCurrent)
+    && (pinOrder === null ? !openclawCurrent.includes(openclawTarget) : pinOrder > 0);
+
   cachedVersionInfo = {
     clawbox: {
       current: rawVersion,
@@ -6107,8 +6116,8 @@ export async function getVersionInfo(): Promise<VersionInfo> {
     },
     openclaw: {
       current: openclawCurrent,
-      target: openclawTarget && openclawCurrent && openclawCurrent.includes(openclawTarget) ? null : openclawTarget,
-      updateAvailable: !!(openclawTarget && openclawCurrent && !openclawCurrent.includes(openclawTarget)),
+      target: openclawCurrent && !openclawBehindPin ? null : openclawTarget,
+      updateAvailable: openclawBehindPin,
     },
     // Hermes IS pinned by ClawBox — `HERMES_PIN_COMMIT` in install.sh, which
     // `step_hermes_install` re-checks and repairs on every update, exactly as
