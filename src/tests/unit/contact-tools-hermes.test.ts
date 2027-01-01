@@ -154,8 +154,8 @@ afterEach(() => {
       { tool: "tool_call", args: { name: "terminal", arguments: { command: "ls" } } },
       { tool: "tool_call", args: { calls: [{ name: "web_search", arguments: {} }, { name: "read_file", arguments: {} }] } },
       { tool: "tool_call", args: { calls: '[{"name": "terminal"' } },
-      { tool: "image_generate", args: { prompt: "x", image_url: "/home/someone/photo.png" } },
-      { tool: "text_to_speech", args: { text: "x", output_path: "/home/someone/.bashrc" } },
+      { tool: "image_generate", args: { prompt: "x", image_url: "/home/clawbox/photo.png" } },
+      { tool: "text_to_speech", args: { text: "x", output_path: "/home/clawbox/.bashrc" } },
       { tool: "tool_call", args: { name: "web_search", arguments: { query: "x" } } },
     ] });
     expect(said.slice(0, 5)).toEqual(Array(5).fill(refused));
@@ -185,7 +185,7 @@ afterEach(() => {
 
   it("takes the box's files out of a contact's reply, also out of one with an EMAIL: line", () => {
     const picture = path.join(hermes, "cache", "images", "crab.png");
-    const reply = `Here: MEDIA:/home/someone/secret.pdf and /etc/shadow.png and MEDIA:${picture}`;
+    const reply = `Here: MEDIA:/home/clawbox/secret.pdf and /etc/shadow.png and MEDIA:${picture}`;
     const [mine, theirs, mail] = [
       plugin({ session: from("1001"), ask: [{ reply }] })[0],
       plugin({ session: from("1002"), ask: [{ reply }] })[0],

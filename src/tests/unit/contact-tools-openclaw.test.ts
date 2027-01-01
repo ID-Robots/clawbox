@@ -165,7 +165,7 @@ describe("what a contact's turn may use on OpenClaw", () => {
       expect(may("tool_call", ...turn, { id: "openclaw:core:exec", args: { command: "id" } })).toBe(false);
       expect(may("tool_call", ...turn, { id: "mcp:docs:web_search", args: {} })).toBe(false);
       expect(may("tool_call", ...turn, { id: "openclaw:core:web_search", args: { query: "x" } })).toBe(true);
-      expect(may("image_generate", ...turn, { prompt: "x", image: "/home/someone/photo.png" })).toBe(false);
+      expect(may("image_generate", ...turn, { prompt: "x", image: "/home/clawbox/photo.png" })).toBe(false);
       expect(may("image_generate", ...turn, { prompt: "x", images: ["https://example.com/a.png"] })).toBe(true);
     });
 
@@ -177,7 +177,7 @@ describe("what a contact's turn may use on OpenClaw", () => {
 
     it("gets no file of the box in a reply, only what the assistant made", () => {
       const made = path.join(state.home, "media", "outbound", "crab.png");
-      const payload = { text: "Here", mediaUrls: ["/home/someone/state.db", made, "https://example.com/a.png"], mediaUrl: "/home/someone/state.db" };
+      const payload = { text: "Here", mediaUrls: ["/home/clawbox/state.db", made, "https://example.com/a.png"], mediaUrl: "/home/clawbox/state.db" };
       expect(withoutFiles(payload, state.home)).toEqual({ text: "Here", mediaUrls: [made, "https://example.com/a.png"] });
       const event = { channel: "telegram", sessionKey: "agent:main:telegram:direct:1003", payload: { mediaUrl: "/etc/passwd" } };
       expect(onContactReply(event, { channelId: "telegram", senderId: "1003" }, config)).toEqual({ payload: {} });
