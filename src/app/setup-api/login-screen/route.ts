@@ -17,7 +17,8 @@ export const dynamic = "force-dynamic";
  *   PUT { seconds }      → how long a new sign-in lasts
  *   PUT { wallpaper: true, look } → the wallpaper is shown there: the one the owner sees on the page (SeenWallpaper)
  *   PUT { wallpaper: false } → it is not
- *   PUT { id, picture, print } → the box's copy of an uploaded picture, and what its browser calls it; picture null: another one is coming
+ *   PUT { id, picture, print, count } → the box's copy of an uploaded picture, what its browser calls it, and the count its page was
+ *                          answered: one that comes too late changes nothing. picture null: another one is coming
  *   PUT { removed }      → the uploaded picture its browser calls that was removed
  */
 
@@ -39,7 +40,8 @@ export async function PUT(request: Request) {
 
   const read = await readJsonObject(request, MAX_BODY_BYTES);
   if (!read.ok) return refuse("That could not be read.", "bad_request", read.reason === "too_long" ? 413 : 400);
-  const { seconds, wallpaper, look, id, picture, removed, print } = read.body;
+  const { seconds, wallpaper, look, id, picture, removed, count } = read.body;
+  const print = isPrint(read.body.print) ? read.body.print : undefined;
   try {
     if (isSessionSeconds(seconds)) await set(SESSION_SECONDS_KEY, seconds);
     else if (typeof wallpaper === "boolean") {
@@ -48,8 +50,8 @@ export async function PUT(request: Request) {
       await showLoginWallpaper(seen);
     }
     else if (isPrint(removed)) await removeLoginPicture(removed);
-    else if (typeof id === "string" && picture === null) await dropLoginPicture(id);
-    else if (typeof id !== "string" || typeof picture !== "string" || !(await keepLoginPicture(id, picture, isPrint(print) ? print : undefined))) return refuse("That is not a setting of the sign-in screen.", "bad_request", 400);
+    else if (typeof id === "string" && typeof count === "number" && picture === null) await dropLoginPicture(id, print, count);
+    else if (typeof id !== "string" || typeof count !== "number" || typeof picture !== "string" || !(await keepLoginPicture(id, picture, print, count))) return refuse("That is not a setting of the sign-in screen.", "bad_request", 400);
     return await answer();
   } catch (err) {
     console.error("[login-screen] not saved:", err instanceof Error ? err.message : err);

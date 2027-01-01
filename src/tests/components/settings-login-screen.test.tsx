@@ -25,7 +25,7 @@ const puts: Record<string, unknown>[] = [];
 const ask = vi.fn();
 
 beforeEach(() => {
-  box = { seconds: 43200, wallpaper: false, chosen: null, picture: null, missing: false };
+  box = { seconds: 43200, wallpaper: false, chosen: null, picture: null, count: 7, missing: false };
   broken = false;
   print = undefined;
   puts.length = 0;
@@ -108,12 +108,12 @@ describe("the wallpaper on the sign-in screen", () => {
   it("ticked with an uploaded picture, the box gets a copy, once; ticked again, again", async () => {
     render(<LoginWallpaperCheck {...props} wallpaperId="custom-1" pictures={["a", "b"]} />);
     fireEvent.click(await check());
-    await waitFor(() => expect(puts).toEqual([{ wallpaper: true, look: { ...look, wp_id: "custom-1" } }, { id: "custom-1", picture: "copy of b", print: PRINT }]));
+    await waitFor(() => expect(puts).toEqual([{ wallpaper: true, look: { ...look, wp_id: "custom-1" } }, { id: "custom-1", picture: "copy of b", print: PRINT, count: 7 }]));
     await waitFor(async () => expect(await check()).toBeEnabled());
     fireEvent.click(await check());
     await waitFor(async () => expect(await check()).not.toBeChecked());
     fireEvent.click(await check());
-    await waitFor(() => expect(puts.slice(2)).toEqual([{ wallpaper: false }, { wallpaper: true, look: { ...look, wp_id: "custom-1" } }, { id: "custom-1", picture: "copy of b", print: PRINT }]));
+    await waitFor(() => expect(puts.slice(2)).toEqual([{ wallpaper: false }, { wallpaper: true, look: { ...look, wp_id: "custom-1" } }, { id: "custom-1", picture: "copy of b", print: PRINT, count: 7 }]));
   });
 
   it("sends a picture picked here; the one before it with the same number goes off the box first", async () => {
@@ -121,16 +121,16 @@ describe("the wallpaper on the sign-in screen", () => {
     const { rerender } = render(<LoginWallpaperCheck {...props} />);
     await check();
     rerender(<LoginWallpaperCheck {...props} picked wallpaperId="custom-0" pictures={["new"]} />);
-    await waitFor(() => expect(puts).toEqual([{ id: "custom-0", picture: null }, { id: "custom-0", picture: "copy of new", print: PRINT }]));
+    await waitFor(() => expect(puts).toEqual([{ id: "custom-0", picture: null, print: PRINT, count: 7 }, { id: "custom-0", picture: "copy of new", print: PRINT, count: 7 }]));
   });
 
   it("goes back to an uploaded picture after another wallpaper: it is sent again, the box let go of it", async () => {
     box = { ...box, wallpaper: true };
     const { rerender } = render(<LoginWallpaperCheck {...props} picked wallpaperId="custom-0" pictures={["a"]} />);
-    await waitFor(() => expect(puts).toEqual([{ id: "custom-0", picture: "copy of a", print: PRINT }]));
+    await waitFor(() => expect(puts).toEqual([{ id: "custom-0", picture: "copy of a", print: PRINT, count: 7 }]));
     rerender(<LoginWallpaperCheck {...props} picked wallpaperId="hermes" pictures={["a"]} />);
     rerender(<LoginWallpaperCheck {...props} picked wallpaperId="custom-0" pictures={["a"]} />);
-    await waitFor(() => expect(puts.at(-1)).toEqual({ id: "custom-0", picture: "copy of a", print: PRINT }));
+    await waitFor(() => expect(puts.at(-1)).toEqual({ id: "custom-0", picture: "copy of a", print: PRINT, count: 7 }));
     await waitFor(() => expect(puts.length).toBeGreaterThan(1));
   });
 
@@ -167,7 +167,7 @@ describe("the wallpaper on the sign-in screen", () => {
     expect(puts).toHaveLength(1);
     broken = false;
     fireEvent.click(screen.getByRole("button", { name: "set.tryAgain" }));
-    await waitFor(() => expect(puts.slice(2)).toEqual([{ id: "custom-0", picture: "copy of a", print: PRINT }]));
+    await waitFor(() => expect(puts.slice(2)).toEqual([{ id: "custom-0", picture: "copy of a", print: PRINT, count: 7 }]));
   });
 
   it("one before it is removed while it is being copied: it still goes, and it does not when it is that one", async () => {
@@ -180,7 +180,7 @@ describe("the wallpaper on the sign-in screen", () => {
       rerender(<LoginWallpaperCheck {...props} wallpaperId="custom-0" pictures={["a", "big"].filter((one) => one !== removed)} removed={{ picture: removed }} />);
       await new Promise((resolve) => setTimeout(resolve, 120));
       // Under the number it was picked by, the one the box has as chosen.
-      expect(puts.filter((body) => body.picture !== null)).toEqual(removed === "a" ? [gone, { id: "custom-1", picture: "copy of big", print: PRINT }] : [gone]);
+      expect(puts.filter((body) => body.picture !== null)).toEqual(removed === "a" ? [gone, { id: "custom-1", picture: "copy of big", print: PRINT, count: 7 }] : [gone]);
       unmount();
     }
   });
@@ -193,7 +193,7 @@ describe("the wallpaper on the sign-in screen", () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     rerender(<LoginWallpaperCheck {...props} picked wallpaperId="custom-1" pictures={["big", "b"]} />);
     await new Promise((resolve) => setTimeout(resolve, 120));
-    expect(puts).toEqual([{ id: "custom-1", picture: "copy of b", print: PRINT }]);
+    expect(puts).toEqual([{ id: "custom-1", picture: "copy of b", print: PRINT, count: 7 }]);
   });
 
   it("unticked while the picture is still being copied, nothing is sent after it", async () => {
@@ -253,6 +253,11 @@ describe("the wallpaper on the sign-in screen", () => {
     await screen.findByTestId("login-screen-unsaved");
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(puts).toHaveLength(1);
+    // Tried again, it asks the box anew: what it was answered before may be too old.
+    broken = false;
+    box = { ...box, count: 9 };
+    fireEvent.click(screen.getByRole("button", { name: "set.tryAgain" }));
+    await waitFor(() => expect(puts.slice(1)).toEqual([{ id: "custom-0", picture: "copy of a", print: PRINT, count: 9 }]));
   });
 });
 
@@ -308,7 +313,7 @@ describe("what counts as picked, in Look and language", () => {
     render(<Page mine={["a", "private"]} file={null} chosen="hermes" fallback={null} />);
     await check();
     fireEvent.click(screen.getByRole("button", { name: "settings.customWallpaper 1" }));
-    await waitFor(() => expect(puts).toEqual([{ id: "custom-0", picture: "copy of a", print: PRINT }]));
+    await waitFor(() => expect(puts).toEqual([{ id: "custom-0", picture: "copy of a", print: PRINT, count: 7 }]));
     fireEvent.click(screen.getByRole("button", { name: "settings.removeCustomWallpaper 1" }));
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(puts.slice(1)).toEqual([gone]);
@@ -328,12 +333,12 @@ describe("what counts as picked, in Look and language", () => {
     await check();
     const tile = screen.getByRole("button", { name: "settings.customWallpaper 1" });
     fireEvent.click(tile);
-    await waitFor(() => expect(puts.at(-1)).toEqual({ id: "custom-0", picture: "copy of a", print: PRINT }));
+    await waitFor(() => expect(puts.at(-1)).toEqual({ id: "custom-0", picture: "copy of a", print: PRINT, count: 7 }));
     // The phone's first picture, which this page knows nothing of.
     print = "the phone's";
     puts.length = 0;
     fireEvent.click(tile);
-    await waitFor(() => expect(puts).toEqual([{ id: "custom-0", picture: null }, { id: "custom-0", picture: "copy of a", print: PRINT }]));
+    await waitFor(() => expect(puts).toEqual([{ id: "custom-0", picture: null, print: PRINT, count: 7 }, { id: "custom-0", picture: "copy of a", print: PRINT, count: 7 }]));
     expect(print).not.toBe("the phone's");
     // Drawn again, or renumbered, it is not sent once more.
     await new Promise((resolve) => setTimeout(resolve, 30));
@@ -348,11 +353,11 @@ describe("what counts as picked, in Look and language", () => {
   });
 
   it("an upload and a click on a picture are sent, and after a removal only that", async () => {
-    expect(await after("settings.upload", ["a"], "new")).toEqual([{ id: "custom-1", picture: "copy of new", print: PRINT }]);
+    expect(await after("settings.upload", ["a"], "new")).toEqual([{ id: "custom-1", picture: "copy of new", print: PRINT, count: 7 }]);
     cleanup();
     puts.length = 0;
     box = { ...box, picture: "custom-0" };
-    expect(await after("settings.customWallpaper 1", ["a"])).toEqual([{ id: "custom-0", picture: null }, { id: "custom-0", picture: "copy of a", print: PRINT }]);
+    expect(await after("settings.customWallpaper 1", ["a"])).toEqual([{ id: "custom-0", picture: null, print: PRINT, count: 7 }, { id: "custom-0", picture: "copy of a", print: PRINT, count: 7 }]);
     cleanup();
     puts.length = 0;
     box = { ...box, chosen: "custom-1", picture: "custom-1" };

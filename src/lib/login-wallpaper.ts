@@ -44,6 +44,12 @@ const PICTURE_SIDE = 2560;
 const IMAGE_TYPES: Record<string, string> = { ".jpeg": "image/jpeg", ".webp": "image/webp" };
 const withLock = createSerialLock();
 
+/** {@link LoginScreenSettings.count}. From the clock, so what was answered before a restart is too old after it. */
+let count = Date.now();
+/** What it was at the last tick or untick, and since then at the removal of each picture (`printOf`). */
+let ticked = count;
+const removed = new Map<string, number>();
+
 /** The owner's choice, or null: the checkbox is off. */
 const lookOf = (saved: unknown): Look | null => (saved !== null && typeof saved === "object" && !Array.isArray(saved) ? saved : null);
 
@@ -107,6 +113,8 @@ export async function loginWallpaperFile(): Promise<{ body: Uint8Array<ArrayBuff
 }
 
 export async function loginScreenSettings(): Promise<LoginScreenSettings> {
+  // Before the rest is read: what changes meanwhile is newer than this answer.
+  const now = count;
   const owners = lookOf(await get(LOGIN_WALLPAPER_KEY));
   const picture = await get(PICTURE_KEY);
   return {
@@ -114,6 +122,7 @@ export async function loginScreenSettings(): Promise<LoginScreenSettings> {
     wallpaper: owners !== null,
     chosen: typeof owners?.wp_id === "string" ? owners.wp_id : null,
     picture: typeof picture === "string" ? picture : null,
+    count: now,
     missing: owners !== null && (await loginWallpaper()) === null,
   };
 }
@@ -132,6 +141,8 @@ export function seenWallpaper(sent: unknown): Look | null {
 /** The checkbox. On with the wallpaper the owner saw (`seenWallpaper`), null is off, which also takes the copy of an uploaded picture off the box. */
 export function showLoginWallpaper(look: Look | null): Promise<void> {
   return withLock(async () => {
+    ticked = ++count;
+    removed.clear();
     await set(LOGIN_WALLPAPER_KEY, look ?? undefined);
     // Also the one under the same number, which may be another browser's: the one that was ticked sends its own.
     await dropCopy();
@@ -160,21 +171,26 @@ async function dropCopy(): Promise<void> {
   await fsp.rm(PICTURE_FILE, { force: true });
 }
 
+/** A picture that was sent before the last tick or untick, or before it was removed in another window: the owner has decided since. */
+const tooLate = (seen: number, print?: string) => seen < ticked || seen < (removed.get(print ?? "") ?? 0);
+
 /** The owner is about to send another picture under this number, so the one the box has is no longer the chosen one. */
-export function dropLoginPicture(id: string): Promise<void> {
+export function dropLoginPicture(id: string, print: string | undefined, seen: number): Promise<void> {
   return withLock(async () => {
-    if ((await get(PICTURE_KEY)) === id) await dropCopy();
+    if (!tooLate(seen, print) && (await get(PICTURE_KEY)) === id) await dropCopy();
   });
 }
 
 /**
  * The owner removed an uploaded picture, in any browser. When it is the one the
  * copy was made of, the copy goes and the choice of it is forgotten; any other
- * changes nothing, whatever number either has by now. A copy that does not say
- * what it was made of goes too.
+ * changes nothing, whatever number either has by now. The same picture uploaded
+ * twice is one picture here, and goes with either. A copy that does not say
+ * what it was made of goes too, and one still on its way is not kept.
  */
 export function removeLoginPicture(print: string): Promise<void> {
   return withLock(async () => {
+    removed.set(print, ++count);
     const owners = lookOf(await get(LOGIN_WALLPAPER_KEY));
     const copied = await get(PICTURE_KEY);
     if (!owners || !copied || ((await get(PRINT_KEY)) ?? print) !== print) return;
@@ -184,9 +200,10 @@ export function removeLoginPicture(print: string): Promise<void> {
   });
 }
 
-/** Keeps the box's copy of an uploaded picture. False: the checkbox is off, or it is no picture. */
-export function keepLoginPicture(id: string, picture: string, print: string | undefined): Promise<boolean> {
+/** Keeps the box's copy of an uploaded picture, unless it comes too late, which is no fault. False: the checkbox is off, or it is no picture. */
+export function keepLoginPicture(id: string, picture: string, print: string | undefined, seen: number): Promise<boolean> {
   return withLock(async () => {
+    if (tooLate(seen, print)) return true;
     const data = /^data:image\/(?:webp|png|jpeg);base64,([A-Za-z0-9+/=]+)$/.exec(picture)?.[1];
     if (customWallpaperIndex(id) === null || !lookOf(await get(LOGIN_WALLPAPER_KEY))) return false;
     // Whatever becomes of the new one, the one before it is no longer chosen.

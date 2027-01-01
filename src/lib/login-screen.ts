@@ -44,6 +44,8 @@ export interface LoginScreenSettings {
   chosen: string | null;
   /** Which uploaded picture (`custom-<n>`) the box has a copy of. */
   picture: string | null;
+  /** Goes up with every tick, untick and removed picture. A picture is sent with the one its page was answered, so one that comes too late is known. */
+  count: number;
   /** The checkbox is on, but the box has nothing it could show. */
   missing: boolean;
 }

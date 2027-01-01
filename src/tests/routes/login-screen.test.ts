@@ -30,8 +30,12 @@ async function seen() {
   const res = await file.GET();
   return { wallpaper, status: res.status, type: res.headers.get("content-type"), body: Buffer.from(await res.arrayBuffer()) };
 }
-const put = (body: unknown, headers: Record<string, string> = { cookie: session.cookie }) =>
-  settings.PUT(new Request("http://localhost/setup-api/login-screen", { method: "PUT", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) }));
+const asked = async (): Promise<number> => (await (await settings.GET(new Request("http://localhost/setup-api/login-screen", { headers: { cookie: session.cookie } }))).json()).count;
+/** A picture is sent as the page does it: with what the box answered just before, unless the test says what. */
+const put = async (body: Record<string, unknown>, headers: Record<string, string> = { cookie: session.cookie }) => {
+  if ("picture" in body && !("count" in body)) body = { ...body, count: await asked() };
+  return settings.PUT(new Request("http://localhost/setup-api/login-screen", { method: "PUT", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) }));
+};
 
 /** The checkbox ticked on a page that shows this wallpaper. */
 const tick = (look: Record<string, unknown>) => ({ wallpaper: true, look: { wp_fit: "fill", wp_opacity: 80, wp_bg_color: "#000000", wp_live: "", ...look } });
@@ -177,7 +181,7 @@ describe("who decides", () => {
     expect(fs.readFileSync(configFile(), "utf8")).toBe(before);
     expect((await settings.GET(new Request("http://localhost/setup-api/login-screen", { headers: { cookie: bobCookie() } }))).status).toBe(403);
 
-    expect(await (await put({ seconds: 86400 })).json()).toEqual({ seconds: 86400, wallpaper: false, chosen: null, picture: null, missing: false });
+    expect(await (await put({ seconds: 86400 })).json()).toEqual({ seconds: 86400, wallpaper: false, chosen: null, picture: null, missing: false, count: expect.any(Number) });
     expect(config().login_session_seconds).toBe(86400);
     expect((await put(tick({ wp_id: "hermes" }))).status).toBe(200);
     expect(config().login_wallpaper).toEqual(tick({ wp_id: "hermes" }).look);
@@ -405,6 +409,42 @@ describe("the copy of an uploaded picture", () => {
       expect((await seen()).status).toBe(200);
       await put({ removed: "red" });
       await gone();
+    });
+
+    it("when it was removed in another window while it was on its way; no error, and uploaded again later it is shown", async () => {
+      const late = { id: "custom-1", picture: await photo("#ff0000"), print: "red", count: await asked() };
+      await put({ removed: "red" });
+      const before = await seen();
+      for (const picture of [null, late.picture]) expect((await put({ ...late, picture })).status).toBe(200);
+      expect(await seen()).toEqual(before);
+      expect((await put({ ...late, count: await asked() })).status).toBe(200);
+      expect((await seen()).body.equals(before.body)).toBe(false);
+      await put({ removed: "red" });
+      await gone();
+    });
+
+    it("nor is one on its way from before the box was unticked, or ticked again: what it has now stays", async () => {
+      const late = { id: "custom-1", picture: await photo("#ff0000"), print: "red", count: await asked() };
+      const tooLate = async () => { for (const picture of [null, late.picture]) expect((await put({ ...late, picture })).status).toBe(200); };
+      await put({ wallpaper: false });
+      await tooLate();
+      await gone();
+      await put(tick({ wp_id: "custom-1" }));
+      await put({ id: "custom-1", picture: await photo("#3366cc"), print: "blue" });
+      const now = await seen();
+      expect(now.status).toBe(200);
+      await tooLate();
+      expect(await seen()).toEqual(now);
+    });
+
+    it("but one on its way is kept when another picture was removed meanwhile, and refused when it says no count", async () => {
+      const sent = { id: "custom-1", picture: await photo("#ff0000"), print: "red", count: await asked() };
+      const before = await seen();
+      await put({ removed: "green" });
+      expect((await put({ ...sent, count: undefined })).status).toBe(400);
+      expect(await seen()).toEqual(before);
+      expect((await put(sent)).status).toBe(200);
+      expect((await seen()).body.equals(before.body)).toBe(false);
     });
 
     it("when the box is ticked again in another browser, whose photo has the same number", async () => {

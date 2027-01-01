@@ -27,7 +27,9 @@ let file: typeof import("@/app/login-api/wallpaper/file/route");
 let stores: Record<Name, Record<string, string>>;
 let who: Name;
 let broken: boolean;
-/** Requests without an answer yet. */
+/** Uploads wait for this, when a test holds one back. */
+let held: Promise<void> | null;
+/** Requests without an answer yet, but for the one that is held. */
 let asking: number;
 /** `number` or `removed`: what of a removal the box gets last. */
 let late: "number" | "removed";
@@ -50,6 +52,7 @@ beforeEach(async () => {
   stores = { laptop: {}, phone: {} };
   broken = false;
   asking = 0;
+  held = null;
   late = "number";
   vi.spyOn(Storage.prototype, "getItem").mockImplementation((key) => stores[who][key] ?? null);
   vi.spyOn(Storage.prototype, "setItem").mockImplementation((key, value) => { stores[who][key] = value; });
@@ -61,6 +64,7 @@ beforeEach(async () => {
     return init.method === "POST" ? preferences.POST(request) : new Response("{}");
   };
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
+    if (held && String(init.body).includes("base64")) await held;
     asking++;
     try { return await box(url, init); } finally { asking--; }
   });
@@ -155,6 +159,54 @@ describe("the owner in two browsers", () => {
     // And off again, nothing is.
     await phone.tick();
     await laptop.pick(0);
+    expect(await shown()).toBeNull();
+  });
+
+  it.each(["removed in another window", "unticked and ticked again in another browser"])("a photo still on its way when it is %s: not kept, and that is no error", async (what) => {
+    const laptop = await open("laptop", ["red"]);
+    await laptop.tick();
+    expect(await shown()).toBe("hermes");
+    const other = what.startsWith("removed") ? await open("laptop", ["red"]) : await open("phone", ["blue"], "custom-0");
+    let release = () => {};
+    held = new Promise((resolve) => { release = resolve; });
+    await laptop.pick(0);
+    held = null;
+    if (what.startsWith("removed")) await other.remove(0);
+    else { await other.tick(); if (await shown() !== "blue") await other.tick(); }
+    const before = await shown();
+    expect(before).toBe(what.startsWith("removed") ? null : "blue");
+    release();
+    await settle();
+    expect(await shown()).toBe(before);
+    expect(document.querySelector("[data-testid=login-screen-unsaved]")).toBeNull();
+    if (!what.startsWith("removed")) return;
+    await laptop.pick(0);
+    expect(await shown()).toBe("red");
+  });
+
+  it("a photo picked just before another one is removed is shown", async () => {
+    const laptop = await open("laptop", ["grey", "red"]);
+    await laptop.tick();
+    let release = () => {};
+    held = new Promise((resolve) => { release = resolve; });
+    await laptop.pick(1);
+    await laptop.remove(0);
+    release();
+    await settle();
+    expect(await shown()).toBe("red");
+  });
+
+  it("intended: the same picture uploaded twice is one picture, so removing either takes it off", async () => {
+    const laptop = await open("laptop", ["red", "red"]);
+    await laptop.pick(1);
+    await laptop.tick();
+    expect(await shown()).toBe("red");
+    const phone = await open("phone", ["red"]);
+    await phone.remove(0);
+    expect(await shown()).toBeNull();
+    await laptop.pick(1);
+    expect(await shown()).toBe("red");
+    await laptop.remove(0);
     expect(await shown()).toBeNull();
   });
 

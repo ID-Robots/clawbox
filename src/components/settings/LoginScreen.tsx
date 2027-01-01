@@ -102,11 +102,11 @@ export function LoginWallpaperCheck({ who, wallpaperId, look, pictures, picked, 
       // Not on the sign-in screen: the picture stays in this browser. No answer: the box refuses it itself, and that is said.
       if (sent.current !== one || now?.wallpaper === false) return;
       // Another picture takes the same number: the one before it is not shown until this one is there.
-      if (now?.picture === one.id) await save({ id: one.id, picture: null });
+      if (now?.picture === one.id) await save({ id: one.id, picture: null, print: printOf(one.picture), count: now.count });
       const copy = sent.current === one ? await wallpaperCopy(one.picture).catch(() => null) : null;
       // Another one was picked meanwhile, or the box was unticked.
       if (sent.current !== one) return;
-      await save({ id: one.id, picture: copy ?? "", print: printOf(one.picture) });
+      await save({ id: one.id, picture: copy ?? "", print: printOf(one.picture), count: now?.count });
     });
   }, [refresh, save]);
   // One of this browser's pictures was removed. Whether the sign-in screen shows it is the box's to say: what this page knows may be old.
@@ -144,7 +144,7 @@ export function LoginWallpaperCheck({ who, wallpaperId, look, pictures, picked, 
     <div id="set-login-wallpaper">
       <Check on={on} disabled={saving} testId="login-wallpaper-check" label={t("set.login.wallpaper")} help={t("set.login.wallpaperHelp")} onChange={mark} />
       {on && saved.missing && customWallpaperIndex(saved.chosen ?? "") !== null && !coming && <Pad><Note tone="warn" testId="login-wallpaper-elsewhere">{t("set.login.elsewhere")}</Note></Pad>}
-      <NotSaved unsaved={unsaved} save={(change) => ("look" in change ? mark(true) : save(change))} />
+      <NotSaved unsaved={unsaved} save={(change) => ("look" in change ? mark(true) : "id" in change && sent.current ? send(sent.current) : save(change))} />
     </div>
   );
 }
