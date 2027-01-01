@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Check, Note, Pad, Picker, Row, Section } from "@/components/kit";
 import { customWallpaperIndex } from "@/lib/custom-wallpapers";
 import { useT } from "@/lib/i18n";
-import { SESSION_SECONDS, type LoginScreenSettings } from "@/lib/login-screen";
+import { SESSION_SECONDS, type LoginScreenSettings, type SeenWallpaper } from "@/lib/login-screen";
 import { wallpaperCopy } from "@/lib/wallpaper-image";
 import type { SettledSessionUser } from "./page-props";
 
@@ -60,7 +60,7 @@ function NotSaved({ unsaved, save }: Pick<ReturnType<typeof useLoginScreen>, "un
  * Never just because this page is open: a number says nothing about whose
  * picture it is, in another browser or after somebody else changed the desktop.
  */
-export function LoginWallpaperCheck({ who, wallpaperId, pictures, picked, removed }: { who: SettledSessionUser; wallpaperId: string; pictures: readonly string[]; picked: boolean; removed?: { index: number } | null }) {
+export function LoginWallpaperCheck({ who, wallpaperId, look, pictures, picked, removed }: { who: SettledSessionUser; wallpaperId: string; look: Omit<SeenWallpaper, "wp_id">; pictures: readonly string[]; picked: boolean; removed?: { index: number } | null }) {
   const { t } = useT();
   const { saved, unsaved, saving, save } = useLoginScreen(who);
   const on = saved?.wallpaper === true;
@@ -105,7 +105,7 @@ export function LoginWallpaperCheck({ who, wallpaperId, pictures, picked, remove
   if (!saved) return null;
   return (
     <div id="set-login-wallpaper">
-      <Check on={on} disabled={saving} testId="login-wallpaper-check" label={t("set.login.wallpaper")} help={t("set.login.wallpaperHelp")} onChange={(next) => { mark(next); setTicked(next); void save({ wallpaper: next }); }} />
+      <Check on={on} disabled={saving} testId="login-wallpaper-check" label={t("set.login.wallpaper")} help={t("set.login.wallpaperHelp")} onChange={(next) => { mark(next); setTicked(next); void save(next ? { wallpaper: true, look: { ...look, wp_id: wallpaperId } } : { wallpaper: false }); }} />
       {on && saved.missing && customWallpaperIndex(saved.chosen ?? "") !== null && !picture && !picked && <Pad><Note tone="warn" testId="login-wallpaper-elsewhere">{t("set.login.elsewhere")}</Note></Pad>}
       <NotSaved unsaved={unsaved} save={save} />
     </div>

@@ -16,15 +16,12 @@ vi.mock("@/lib/wallpaper-image", () => ({
 const OWNER = { username: "clawbox", isOwner: true } as never;
 const BOB = { username: "bob", isOwner: false } as never;
 let box: LoginScreenSettings;
-/** The picture on the desktop, which ticking takes over. */
-let desktop: string | null;
 let broken: boolean;
 const puts: Record<string, unknown>[] = [];
 const ask = vi.fn();
 
 beforeEach(() => {
   box = { seconds: 43200, wallpaper: false, chosen: null, picture: null, missing: false };
-  desktop = null;
   broken = false;
   puts.length = 0;
   ask.mockReset().mockImplementation(async (_: string, init?: RequestInit) => {
@@ -32,7 +29,7 @@ beforeEach(() => {
       const body = JSON.parse(String(init.body));
       puts.push(body);
       if (broken) return { ok: false, json: async () => ({}) };
-      if ("wallpaper" in body) box = { ...box, wallpaper: body.wallpaper, chosen: body.wallpaper ? desktop : null, picture: null, missing: body.wallpaper };
+      if ("wallpaper" in body) box = { ...box, wallpaper: body.wallpaper, chosen: body.wallpaper ? body.look.wp_id : null, picture: null, missing: body.wallpaper };
       if ("id" in body) box = { ...box, picture: body.picture === null ? null : body.id, missing: body.picture === null };
       if ("removed" in body) {
         // As login-wallpaper.ts: the removed one is none, the ones after it move down.
@@ -48,7 +45,8 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 const check = () => screen.findByRole("checkbox", { name: "set.login.wallpaper" });
-const props = { who: OWNER, wallpaperId: "hermes", pictures: [] as string[], picked: false };
+const look = { wp_fit: "fill", wp_opacity: 50, wp_bg_color: "#000000", wp_live: "live:aurora" };
+const props = { who: OWNER, wallpaperId: "hermes", look, pictures: [] as string[], picked: false };
 
 describe("the time a sign-in lasts", () => {
   const time = () => screen.findByRole("button", { name: /login\.duration/ });
@@ -100,19 +98,19 @@ describe("the wallpaper on the sign-in screen", () => {
     expect(await check()).not.toBeChecked();
     fireEvent.click(await check());
     await waitFor(async () => expect(await check()).toBeChecked());
-    expect(puts).toEqual([{ wallpaper: true }]);
+    // With what the page shows: the box may have another by now.
+    expect(puts).toEqual([{ wallpaper: true, look: { ...look, wp_id: "hermes" } }]);
   });
 
   it("ticked with an uploaded picture, the box gets a copy, once; ticked again, again", async () => {
-    desktop = "custom-1";
     render(<LoginWallpaperCheck {...props} wallpaperId="custom-1" pictures={["a", "b"]} />);
     fireEvent.click(await check());
-    await waitFor(() => expect(puts).toEqual([{ wallpaper: true }, { id: "custom-1", picture: "copy of b" }]));
+    await waitFor(() => expect(puts).toEqual([{ wallpaper: true, look: { ...look, wp_id: "custom-1" } }, { id: "custom-1", picture: "copy of b" }]));
     await waitFor(async () => expect(await check()).toBeEnabled());
     fireEvent.click(await check());
     await waitFor(async () => expect(await check()).not.toBeChecked());
     fireEvent.click(await check());
-    await waitFor(() => expect(puts.slice(2)).toEqual([{ wallpaper: false }, { wallpaper: true }, { id: "custom-1", picture: "copy of b" }]));
+    await waitFor(() => expect(puts.slice(2)).toEqual([{ wallpaper: false }, { wallpaper: true, look: { ...look, wp_id: "custom-1" } }, { id: "custom-1", picture: "copy of b" }]));
   });
 
   it("sends a picture picked here; the one before it with the same number goes off the box first", async () => {
@@ -218,14 +216,14 @@ describe("the wallpaper on the sign-in screen", () => {
 
 describe("what counts as picked, in Look and language", () => {
   /** The page over a browser's own pictures, as the desktop runs it. `file`: what the chooser answers, null when it is closed. */
-  function Page({ mine, file, chosen, fallback = "hermes" }: { mine: string[]; file: string | null; chosen: string; fallback?: string | null }) {
+  function Page({ mine, file, chosen, fallback = "hermes", live }: { live?: string; mine: string[]; file: string | null; chosen: string; fallback?: string | null }) {
     const [pictures, setPictures] = useState(mine);
     const [id, setId] = useState(chosen);
     const ui = {
       wallpapers: [{ id: "hermes", name: "Hermes", image: "/hermes.jpeg" }], customWallpapers: pictures, wallpaperId: id, onWallpaperChange: setId,
       onWallpaperUpload: () => { if (file) { setPictures([...pictures, file]); setId(`custom-${pictures.length}`); } },
       onCustomWallpaperDelete: (index: number) => { setPictures(pictures.filter((_, i) => i !== index)); setId(wallpaperIdAfterDelete(id, index, pictures, fallback)); },
-      wpFit: "fill", onWpFitChange: vi.fn(), wpOpacity: 50, onWpOpacityChange: vi.fn(), wpBgColor: "#000000", onWpBgColorChange: vi.fn(), mascotHidden: false, onMascotToggle: vi.fn(),
+      wpFit: "fill", onWpFitChange: vi.fn(), wpOpacity: 50, onWpOpacityChange: vi.fn(), wpBgColor: "#000000", onWpBgColorChange: vi.fn(), mascotHidden: false, onMascotToggle: vi.fn(), liveWallpaperId: live,
     };
     return <Appearance {...({ titleId: "t", ui, state: { t: (key: string, more?: { n: number }) => (more ? `${key} ${more.n}` : key) }, sessionUser: OWNER } as unknown as React.ComponentProps<typeof Appearance>)} />;
   }
@@ -238,6 +236,13 @@ describe("what counts as picked, in Look and language", () => {
   };
   // The copy on the box was made in another browser, whose first picture is a different one.
   beforeEach(() => { box = { ...box, wallpaper: true, chosen: "custom-0", picture: "custom-0" }; });
+
+  it("ticked, it sends all of the wallpaper this page shows, the live one where there is one", async () => {
+    box = { ...box, wallpaper: false, chosen: null, picture: null };
+    render(<Page mine={[]} file={null} chosen="hermes" live="own:mine" />);
+    fireEvent.click(await check());
+    await waitFor(() => expect(puts).toEqual([{ wallpaper: true, look: { wp_id: "hermes", wp_fit: "fill", wp_opacity: 50, wp_bg_color: "#000000", wp_live: "own:mine" } }]));
+  });
 
   it("a file chooser that was closed again sends nothing", async () => {
     expect(await after("settings.upload", ["the phone's"])).toEqual([]);

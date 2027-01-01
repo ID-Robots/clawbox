@@ -75,7 +75,7 @@ export default function Appearance({ titleId, ui, state, block, sessionUser }: P
             <div><button type="button" className="set-picture-add" onClick={() => { setAsked((first) => first ?? now); ui.onWallpaperUpload(); }}><Icon name="add_photo_alternate" /><span className="k-sr">{t("settings.upload")}</span></button><span className="k-small" aria-hidden="true">{t("settings.upload")}</span></div>
           </div>
         </div>
-        <LoginWallpaperCheck who={sessionUser} wallpaperId={ui.wallpaperId} pictures={ui.customWallpapers} picked={picked || changed} removed={removed} />
+        <LoginWallpaperCheck who={sessionUser} wallpaperId={ui.wallpaperId} look={{ wp_fit: ui.wpFit, wp_opacity: ui.wpOpacity, wp_bg_color: ui.wpBgColor, wp_live: ui.liveWallpaperId }} pictures={ui.customWallpapers} picked={picked || changed} removed={removed} />
         <Row label={t("set.look.fit")} stack><Segments label={t("settings.fitMode")} value={ui.wpFit} onPick={ui.onWpFitChange} options={FITS.map((id) => ({ id, label: sentence(t(`settings.${id}`)) }))} /></Row>
         <Row label={t("set.look.strength")} help={t("set.look.strengthHelp")} stack><Slider min={0} max={100} value={ui.wpOpacity} aria-label={t("settings.opacity")} onChange={(e) => ui.onWpOpacityChange(parseInt(e.target.value, 10))} /><span className="k-row-value" style={{ flex: "none", width: 44 }}>{ui.wpOpacity}%</span></Row>
         <Row label={t("set.look.colour")}><span className="k-mono">{ui.wpBgColor}</span><input type="color" className="set-colour" value={ui.wpBgColor} aria-label={t("settings.bgColor")} onChange={(e) => ui.onWpBgColorChange(e.target.value)} /></Row>

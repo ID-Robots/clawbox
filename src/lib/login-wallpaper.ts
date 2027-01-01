@@ -8,7 +8,7 @@ import { LIVE_WALLPAPERS, liveWallpaperUrl } from "@/lib/live-wallpapers";
 import { LOGIN_WALLPAPER_KEY, SESSION_SECONDS_KEY, sessionSecondsFrom, type LoginScreenSettings, type LoginWallpaper } from "@/lib/login-screen";
 import { ownLiveWallpaperPage } from "@/lib/own-live-wallpaper-page";
 import { ownDrawing } from "@/lib/own-live-wallpapers";
-import { WALLPAPER_FITS } from "@/lib/preference-schema";
+import { validatePreference, WALLPAPER_FITS } from "@/lib/preference-schema";
 import path from "@/lib/runtime-path";
 import { createSerialLock } from "@/lib/serial-lock";
 
@@ -21,8 +21,9 @@ import { createSerialLock } from "@/lib/serial-lock";
  *
  * What is saved is the OWNER's choice, apart from the desktop's: everybody on a
  * box shares one desktop wallpaper and may change it, but what strangers see is
- * the owner's to say. Ticking keeps the wallpaper that is on, and the owner's
- * own later changes follow (`followOwnersWallpaper`); nobody else's do.
+ * the owner's to say. Ticking keeps the wallpaper the owner had before them on
+ * the page, which somebody else may have changed on the box since, and the
+ * owner's own later changes follow (`followOwnersWallpaper`); nobody else's do.
  *
  * An uploaded picture is in the browser it was uploaded in and nowhere else, so
  * the owner's Settings sends the box a copy while the checkbox is on. The copy
@@ -115,15 +116,22 @@ export async function loginScreenSettings(): Promise<LoginScreenSettings> {
   };
 }
 
-/** The checkbox. On keeps the wallpaper the desktop has now; off also takes the copy of an uploaded picture off the box. */
-export function showLoginWallpaper(on: boolean): Promise<void> {
+/**
+ * What the page that was ticked showed, or null when it does not say or it is
+ * none. Never filled in from the box: the owner has not seen what that has.
+ */
+export function seenWallpaper(sent: unknown): Look | null {
+  const seen = lookOf(sent);
+  if (typeof seen?.wp_id !== "string") return null;
+  const look = Object.fromEntries(LOOK_KEYS.flatMap((key) => (seen[key] === undefined ? [] : [[key, seen[key]]])));
+  return Object.entries(look).every(([key, value]) => validatePreference(key, value).ok) ? look : null;
+}
+
+/** The checkbox. On with the wallpaper the owner saw (`seenWallpaper`), null is off, which also takes the copy of an uploaded picture off the box. */
+export function showLoginWallpaper(look: Look | null): Promise<void> {
   return withLock(async () => {
-    if (on) {
-      const store = await getAll();
-      return set(LOGIN_WALLPAPER_KEY, Object.fromEntries(LOOK_KEYS.flatMap((key) => (store[`pref:${key}`] === undefined ? [] : [[key, store[`pref:${key}`]]]))));
-    }
-    await setMany({ [LOGIN_WALLPAPER_KEY]: undefined, [PICTURE_KEY]: undefined });
-    await fsp.rm(PICTURE_FILE, { force: true });
+    await set(LOGIN_WALLPAPER_KEY, look ?? undefined);
+    if (!look || look.wp_id !== (await get(PICTURE_KEY))) await dropCopy();
   });
 }
 

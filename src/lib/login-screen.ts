@@ -22,6 +22,19 @@ export function sessionSecondsFrom(saved: unknown): SessionSeconds {
   return isSessionSeconds(saved) ? saved : DEFAULT_SESSION_SECONDS;
 }
 
+/**
+ * The wallpaper as the page the owner ticks the checkbox on shows it, sent with
+ * the tick. By the desktop's preference names; `wp_live` only from a page that
+ * shows the live ones.
+ */
+export interface SeenWallpaper {
+  wp_id: string;
+  wp_fit: string;
+  wp_opacity: number;
+  wp_bg_color: string;
+  wp_live?: string;
+}
+
 /** The owner's two settings (GET and PUT /setup-api/login-screen). */
 export interface LoginScreenSettings {
   seconds: SessionSeconds;

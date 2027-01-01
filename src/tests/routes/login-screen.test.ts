@@ -33,6 +33,9 @@ async function seen() {
 const put = (body: unknown, headers: Record<string, string> = { cookie: session.cookie }) =>
   settings.PUT(new Request("http://localhost/setup-api/login-screen", { method: "PUT", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) }));
 
+/** The checkbox ticked on a page that shows this wallpaper. */
+const tick = (look: Record<string, unknown>) => ({ wallpaper: true, look: { wp_fit: "fill", wp_opacity: 80, wp_bg_color: "#000000", wp_live: "", ...look } });
+
 /** A signed-in ClawBox user who is not the owner. */
 function bobCookie(): string {
   const payload = Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600, gen: 0, u: "bob", sv: BOB_SV })).toString("base64url");
@@ -165,7 +168,7 @@ describe("who decides", () => {
   it("the owner; nobody else, another ClawBox user nor the agent, and only from the box's own pages", async () => {
     const { getMcpToken } = await import("@/lib/mcp-token");
     const before = fs.readFileSync(configFile(), "utf8");
-    for (const change of [{ seconds: 86400 }, { wallpaper: true }, { id: "custom-0", picture: await photo("#123") }]) {
+    for (const change of [{ seconds: 86400 }, tick({ wp_id: "hermes" }), { id: "custom-0", picture: await photo("#123") }]) {
       expect((await put(change, {})).status).toBe(401);
       expect((await put(change, { cookie: bobCookie() })).status).toBe(403);
       expect((await put(change, { authorization: `Bearer ${getMcpToken()}` })).status).toBe(403);
@@ -176,8 +179,8 @@ describe("who decides", () => {
 
     expect(await (await put({ seconds: 86400 })).json()).toEqual({ seconds: 86400, wallpaper: false, chosen: null, picture: null, missing: false });
     expect(config().login_session_seconds).toBe(86400);
-    expect((await put({ wallpaper: true })).status).toBe(200);
-    expect(config().login_wallpaper).toEqual({});
+    expect((await put(tick({ wp_id: "hermes" }))).status).toBe(200);
+    expect(config().login_wallpaper).toEqual(tick({ wp_id: "hermes" }).look);
   });
 
   it("only one of the four times is taken, and the preferences route writes none of it", async () => {
@@ -197,7 +200,7 @@ describe("whose wallpaper it is", () => {
   const bob = () => ({ cookie: bobCookie() });
   beforeEach(async () => {
     store({ "pref:wp_id": "hermes", "pref:wp_opacity": 80 });
-    await put({ wallpaper: true });
+    await put(tick({ wp_id: "hermes" }));
   });
 
   it("the owner's: another person, or the agent, changes the desktop's and not this one", async () => {
@@ -211,6 +214,26 @@ describe("whose wallpaper it is", () => {
       }
     }
     expect(config()).toMatchObject({ "pref:wp_id": "deep-space", "pref:wp_live": "own:other" });
+  });
+
+  it("ticked on a page that somebody else's change has not reached: what the owner saw there, never theirs", async () => {
+    await put({ wallpaper: false });
+    for (const theirs of [{ wp_id: "deep-space" }, { wp_live: "own:other" }, { wp_fit: "center", wp_opacity: 3, wp_bg_color: "#ff0000" }]) await save(theirs, bob());
+    expect((await put(tick({ wp_id: "hermes" }))).status).toBe(200);
+    const { wallpaper, body } = await seen();
+    expect([wallpaper, body.toString()]).toEqual([{ kind: "picture", fit: "fill", opacity: 80, color: "#000000" }, HERMES]);
+    // A page without the live ones says nothing of them, and then there is none.
+    await put({ wallpaper: false });
+    await put(tick({ wp_id: "hermes", wp_live: undefined }));
+    expect((await seen()).body.toString()).toBe(HERMES);
+  });
+
+  it("a tick that does not say what was seen, or says what is no wallpaper, shows nothing", async () => {
+    await put({ wallpaper: false });
+    for (const look of [undefined, null, [], "hermes", {}, { wp_id: 1 }, { wp_id: "hermes", wp_fit: "private" }]) {
+      expect((await put({ wallpaper: true, look })).status).toBe(400);
+      expect(await seen()).toMatchObject({ wallpaper: null, status: 404 });
+    }
   });
 
   it("the owner's desktop, opened after that, writes back what it found, and that is no choice", async () => {
@@ -255,7 +278,7 @@ describe("the copy of an uploaded picture", () => {
     expect((await put({ id: "custom-1", picture })).status).toBe(400);
     expect(fs.existsSync(copy())).toBe(false);
 
-    expect((await (await put({ wallpaper: true })).json()).missing).toBe(true);
+    expect((await (await put(tick({ wp_id: "custom-1" }))).json()).missing).toBe(true);
     expect(await (await put({ id: "custom-1", picture })).json()).toMatchObject({ picture: "custom-1", missing: false });
     const { wallpaper, type, body } = await seen();
     expect([wallpaper.kind, type]).toEqual(["picture", "image/webp"]);
@@ -268,7 +291,7 @@ describe("the copy of an uploaded picture", () => {
   });
 
   it("is a picture or nothing", async () => {
-    await put({ wallpaper: true });
+    await put(tick({ wp_id: "custom-0" }));
     for (const picture of ["", "data:text/html;base64,PGI+", "data:image/svg+xml;base64,PHN2Zz4=", "data:image/png;base64,bm90IGEgcGljdHVyZQ==", "/etc/passwd"]) {
       expect((await put({ id: "custom-0", picture })).status).toBe(400);
     }
@@ -280,7 +303,7 @@ describe("the copy of an uploaded picture", () => {
     const look = () => config().login_wallpaper as { wp_id?: string };
     beforeEach(async () => {
       store({ "pref:wp_id": "custom-1" });
-      await put({ wallpaper: true });
+      await put(tick({ wp_id: "custom-1" }));
       await put({ id: "custom-1", picture: await photo("#3366cc") });
       expect((await seen()).status).toBe(200);
     });
