@@ -143,6 +143,7 @@ afterEach(() => {
 const viewUp = () => waitFor(() => expect(contexts).not.toHaveLength(0));
 
 async function mount(onOpenPage = vi.fn(), onIngest = vi.fn()) {
+  contexts = []; // a map mounted before this one does not count
   const view = render(
     <I18nProvider>
       <PrimeRadiantMap revision={0} onOpenPage={onOpenPage} onIngest={onIngest} />
@@ -696,6 +697,9 @@ describe("PrimeRadiantMap", () => {
     );
     await waitFor(() => expect(screen.getByTestId("prime-radiant-map-status")).toHaveTextContent("Pages: 101 of 200"), { timeout: 15_000 });
     first.unmount();
+    // Only the second map counts from here.
+    contexts = [];
+    setStates.mockClear();
     graph = { ...CHAIN, revision: "4".repeat(40) };
     verifiedFails = true;
     render(
