@@ -627,6 +627,7 @@ import {
   ensureRunInbox,
   inboxPending,
   inboxReceipts,
+  KEEP_ALIVE_REFUSALS,
   postToInbox,
   reclaimInbox,
   removeRunInbox,
@@ -10233,6 +10234,7 @@ export function buildRunEnv(opts: { effort?: CodingEffort; artifactsDir?: string
     // No update checks, no telemetry: the appliance may be offline, and a run
     // that stalls on a version check is a run that looks hung.
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: String(KEEP_ALIVE_REFUSALS),
   };
   // The device's own overrides for the wrapper, when the owner set them.
   for (const key of ["CLAWBOX_AI_PROXY_URL", "CLAUDE_DS_MODEL", "CLAUDE_DS_SMALL_MODEL", "CLAUDE_DS_EFFORT", "CLAUDE_DS_CONFIG_DIR"]) {
@@ -10780,13 +10782,15 @@ function prunedPaths(pruned: PrunedArtifact[]): string {
 /**
  * What the keep-alive Stop hook did for this run (scripts/coding-run-hook.mjs
  * writes `<evidence>/.run-jobs/stop-blocks.json`), said on the run's timeline:
- * how often it kept the run working, and — when it ran out of refusals —
- * that the run ENDED with its own work still live, so whoever reads the
- * status never takes a half-done run for a finished one. Read once, at the
- * settle; a missing or unreadable file says nothing.
+ * how often it kept the run working, and that the run ENDED with its own work
+ * still live, so whoever reads the status never takes a half-done run for a
+ * finished one: the hook ran out of refusals, or the harness ended the turn
+ * over its last one (a cap of its own, a hook out of time). A job the run was
+ * told about and then killed itself is said too. Read once, at the settle; a
+ * missing or unreadable file says nothing.
  */
 function noteKeepAlive(run: CodingRun): void {
-  let blocks: { count?: unknown; capped?: unknown; last?: { jobs?: unknown; procs?: unknown } | null } | null = null;
+  let blocks: { count?: unknown; first?: unknown; capped?: unknown; released?: unknown; last?: { jobs?: unknown; procs?: unknown } | null; named?: unknown } | null = null;
   try {
     blocks = JSON.parse(fs.readFileSync(path.join(artifactsDir(run.id), ".run-jobs", "stop-blocks.json"), "utf8"));
   } catch {
@@ -10795,13 +10799,30 @@ function noteKeepAlive(run: CodingRun): void {
   if (!blocks || typeof blocks !== "object") return;
   const count = Number(blocks.count) || 0;
   if (count > 0) pushProgress(run, RUNNER_STEP.keptAlive(count));
-  if (blocks.capped === true) {
-    const items = [
-      ...(Array.isArray(blocks.last?.jobs) ? blocks.last.jobs : []),
-      ...(Array.isArray(blocks.last?.procs) ? blocks.last.procs : []),
-    ].filter((x): x is string => typeof x === "string");
+  const strings = (list: unknown): string[] => (Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : []);
+  const items = [...strings(blocks.last?.jobs), ...strings(blocks.last?.procs)];
+  if (blocks.capped === true || (run.status === "completed" && typeof blocks.released !== "number" && items.length > 0)) {
     pushProgress(run, RUNNER_STEP.endedWithLiveWork(items.slice(0, 3).join("; ") || "unnamed work"));
+    return;
   }
+  const killed = killedByRun(run, strings(blocks.named), Number(blocks.first) || 0);
+  if (killed.length > 0) pushProgress(run, RUNNER_STEP.stoppedOwnWork(killed.slice(0, 3).join("; ")));
+}
+
+/** Which of `work` ("pid N: argv", "name (pid N)") the run ended itself after `since`, by the commands on its timeline: a kill that names the pid, a pkill that names the command line, or the harness's own stop for a shell it keeps. */
+function killedByRun(run: CodingRun, work: string[], since: number): string[] {
+  const steps = run.progress.filter((_, i) => (run.progressAt[i] ?? 0) >= since);
+  const kills = steps.filter((l) => l.startsWith("$ ")).flatMap((l) => l.match(/\b(?:kill(?! +-0\b)|pkill|killall) [^;|&]*/g) ?? []);
+  const shellStopped = steps.some((l) => l === "TaskStop" || l === "KillShell");
+  return work.filter((item) => {
+    const pid = /\bpid (\d+)/.exec(item)?.[1];
+    return (shellStopped && item.includes("/shell-snapshots/"))
+      || kills.some((cmd) => {
+        if (pid && new RegExp(`\\b${pid}\\b`).test(cmd)) return true;
+        const pattern = /^(?:pkill|killall) (?:-\S+ )*(?:"([^"]+)"|'([^']+)'|(\S+))/.exec(cmd)?.slice(1).find(Boolean)?.replace(/[[\]]/g, "");
+        return !!pattern && item.includes(pattern);
+      });
+  });
 }
 
 function pushProgress(run: CodingRun, line: string): void {

@@ -28,7 +28,7 @@
  *     final merge; `--disallowedTools` refuses the plain prefixes too, and this
  *     catches the same commands inside `bash -c`, after `&&`, behind `env`.
  *
- *   node coding-run-hook.mjs keepalive <state-dir> [<inbox-dir>] [--first-command=<file>]
+ *   node coding-run-hook.mjs keepalive <state-dir> [<inbox-dir>] [--first-command=<file>] [--hold=<seconds>]
  *     Stop. A run is `claude -p`: once the model ends its turn the process
  *     exits and nothing wakes it again, so a run that started a long job in
  *     the background (a board test matrix, an in-app update, a review
@@ -70,10 +70,20 @@
  *     that is not under the harness (no command shell of it is still above
  *     it). A job the run starts never carries that flag with that folder, so
  *     it is still caught; this holds with or without a clock.
+ *     A model that was told about its work and ends its turn again without
+ *     waiting is not told a second time at once: answers of a few seconds
+ *     each spent every refusal while a 3-minute job ran (TASK-4194). The hook
+ *     then WAITS itself, up to `--hold` seconds, for the work to end or a
+ *     message to come, and only then answers.
  *     Bounded: at most MAX_BLOCKS refusals and MAX_BLOCK_SPAN_MS from the
- *     first one, counted in <state-dir>/.run-jobs/stop-blocks.json (the box
- *     reads that file to say a run ended with work still live). A sub-agent's
- *     stop (`agent_id` in the input) is not the run's.
+ *     first one in each spawn, counted in
+ *     <state-dir>/.run-jobs/stop-blocks.json. Claude
+ *     Code has a cap of its own, 8 refusals in a row unless told otherwise:
+ *     the run's environment raises it to MAX_BLOCKS (coding-run-inbox.ts
+ *     KEEP_ALIVE_REFUSALS). The box reads that file to say a run ended with
+ *     work still live: `capped`, or a last refusal never followed by
+ *     `released`, the stop this hook let go. A sub-agent's stop (`agent_id`
+ *     in the input) is not the run's.
  *
  *   node coding-run-hook.mjs leftovers --first-command=<file> [--unit=<scope>] [--pgid=<n>]
  *     Not a hook: the web server asks this once the harness has gone, to
@@ -128,9 +138,11 @@ function hookInput() {
   }
 }
 
-/** How many times one run's stop may be refused, and for how long after the first refusal. */
+/** How many times one spawn's stop may be refused, and for how long after the first refusal. */
 const MAX_BLOCKS = 20;
 const MAX_BLOCK_SPAN_MS = 4 * 60 * 60 * 1000;
+/** How often a refusal that waits (`--hold`) looks again. */
+const HOLD_POLL_MS = 2000;
 /** A registered job with no pid counts as running for this long after it was written. */
 const JOB_MAX_AGE_MS = 3 * 60 * 60 * 1000;
 const SHELLS = new Set(["bash", "sh", "dash", "zsh"]);
@@ -562,9 +574,9 @@ function liveJobs(jobsDir, now) {
 function readBlocks(file) {
   try {
     const b = JSON.parse(fs.readFileSync(file, "utf8"));
-    return { count: Number(b.count) || 0, first: Number(b.first) || 0, capped: b.capped === true, last: b.last ?? null };
+    return { count: Number(b.count) || 0, first: Number(b.first) || 0, capped: b.capped === true, last: b.last ?? null, named: Array.isArray(b.named) ? b.named : [] };
   } catch {
-    return { count: 0, first: 0, capped: false, last: null };
+    return { count: 0, first: 0, capped: false, last: null, named: [] };
   }
 }
 
@@ -579,7 +591,11 @@ function writeBlocks(file, blocks) {
   }
 }
 
-function keepalive(stateDir, inboxDir, input, clockFile) {
+function pause(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function keepalive(stateDir, inboxDir, input, clockFile, holdMs) {
   if (!stateDir || typeof input.agent_id === "string") return null;
   const chain = ancestors(process.pid);
   const harness = harnessPid(chain);
@@ -600,23 +616,56 @@ function keepalive(stateDir, inboxDir, input, clockFile) {
   const jobsDir = path.join(stateDir, ".run-jobs");
   const blocksFile = path.join(jobsDir, "stop-blocks.json");
   const now = Date.now();
-  const messages = inboxDir ? takeInbox(inboxDir) : [];
-  const jobs = liveJobs(jobsDir, now);
-  const procs = liveRunProcesses({ chain, harness, since: commandClock(clockFile), sessions });
-  if (!messages.length && !jobs.length && !procs.length) return null;
   const blocks = readBlocks(blocksFile);
   const first = blocks.first || now;
-  if (blocks.count >= MAX_BLOCKS || now - first > MAX_BLOCK_SPAN_MS) {
-    // Out of refusals: let the run stop, and leave the box the fact that it
-    // ended with work still live.
-    writeBlocks(blocksFile, { ...blocks, first, capped: true, last: { at: now, jobs, procs: procs.map(describe) } });
+  const spent = blocks.count >= MAX_BLOCKS || now - first > MAX_BLOCK_SPAN_MS;
+  const look = () => ({
+    // Out of refusals, a message is left for the box to deliver (reclaimInbox): taken here it would be said to nobody.
+    messages: inboxDir && !spent ? takeInbox(inboxDir) : [],
+    jobs: liveJobs(jobsDir, Date.now()),
+    procs: liveRunProcesses({ chain, harness, since: commandClock(clockFile), sessions }).map(describe),
+  });
+  let { messages, jobs, procs } = look();
+  if (!messages.length && !jobs.length && !procs.length) {
+    // Let go, and said so where the run was refused before: the box tells it
+    // from a run that ended over a refusal (coding-agent.ts noteKeepAlive).
+    if (blocks.count || blocks.capped) writeBlocks(blocksFile, { ...blocks, capped: false, released: now });
     return null;
   }
-  writeBlocks(blocksFile, { count: blocks.count + 1, first, capped: false, last: { at: now, jobs, procs: procs.map(describe) } });
+  if (spent) {
+    // Out of refusals: let the run stop, and leave the box the fact that it
+    // ended with work still live.
+    writeBlocks(blocksFile, { ...blocks, first, capped: true, last: { at: now, jobs, procs } });
+    return null;
+  }
+  // `named`: all the work this run was ever told about, so the box can say which of it the run then killed.
+  const named = [...new Set([...blocks.named, ...jobs, ...procs])].slice(-50);
+  const refused = () => writeBlocks(blocksFile, { count: blocks.count + 1, first, capped: false, last: { at: Date.now(), jobs, procs }, named });
+  refused();
+  // Told about all of it already, and it ended its turn again: wait here.
+  const told = [...(blocks.last?.jobs ?? []), ...(blocks.last?.procs ?? [])];
+  let waited = false;
+  if (holdMs > 0 && !messages.length && [...jobs, ...procs].every((work) => told.includes(work))) {
+    waited = true;
+    const until = Math.min(now + holdMs, first + MAX_BLOCK_SPAN_MS);
+    while (!messages.length && (jobs.length || procs.length) && Date.now() < until) {
+      pause(Math.min(HOLD_POLL_MS, until - Date.now()));
+      // Stopped or paused meanwhile: the next spawn's messages are not this hook's to take.
+      if (harness !== null && !alive(harness)) return null;
+      ({ messages, jobs, procs } = look());
+    }
+    refused();
+  }
   const parts = [];
   if (messages.length) parts.push(`New messages for you arrived:\n\n${messages.join("\n\n")}`);
   if (jobs.length) parts.push(`Jobs you registered are still running: ${jobs.join(", ")}.`);
-  if (procs.length) parts.push(`Processes you started are still running:\n${procs.map((p) => `- ${describe(p)}`).join("\n")}`);
+  if (procs.length) parts.push(`Processes you started are still running:\n${procs.map((p) => `- ${p}`).join("\n")}`);
+  if (waited && !jobs.length && !procs.length) {
+    parts.push(`While this stop waited, the work you started ended (or is a server that listens now): ${told.join("; ")}. Read its result and finish with it before you end your turn.`);
+    return parts.join("\n\n");
+  } else if (waited && !messages.length) {
+    parts.push("This stop already waited for it. If it is not work but a program left behind, end it.");
+  }
   parts.push(
     "Do not end your turn yet: once you stop, this run exits and nothing wakes you again, so the work above would be left half done. " +
       "Wait for it in this turn (poll it with sleep in a loop, in steps of a few minutes), read its result and finish with it. " +
@@ -695,7 +744,7 @@ function main() {
     return;
   }
   if (mode === "keepalive") {
-    const reason = keepalive(dir, words[2], input, options["first-command"] || null);
+    const reason = keepalive(dir, words[2], input, options["first-command"] || null, (Number(options.hold) || 0) * 1000);
     if (reason) process.stdout.write(JSON.stringify({ decision: "block", reason }));
     return;
   }

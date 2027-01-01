@@ -361,6 +361,49 @@ run_account() {
   printf '%s' "${text:-the run gave no account}"
 }
 
+# run_evidence RUN_ID — what a FAILED test leaves to judge its coding run by:
+# how the record says it ended, the steps on its page, the stop guard's files,
+# what is still running in its scope, and the end of its log, one line for each
+# thing the assistant, a tool and the harness said. Printed as `#` lines, so it
+# is redacted and uploaded with the test's own log (run.sh) — hence no \" and
+# no half words, which that would miss. Nothing while the test has no `not ok`.
+# Reads only; leaves API_BODY on the run's record.
+run_evidence() {
+  [ "$NANO_TEST_FAILED" = 1 ] && [ -n "$1" ] || return 0
+  board_api GET "/setup-api/coding-agent/runs?id=$1"
+  {
+    printf 'end: %s\n' "$(api_json -c '.run | {status, error, summary, numTurns, commandsRun, filesTouched, leftover, startedAt, completedAt}')"
+    api_json '.run | [(.progressAt // []), (.progress // [])] | transpose | .[-60:][] | "page: \((.[0] // 0) / 1000 | floor | todate) \(.[1])"'
+    # shellcheck disable=SC2016  # expanded on the board
+    board '
+      for f in "$3/clawbox/data/coding-agent-artifacts/$1/.run-jobs"/*; do
+        [ -f "$f" ] && echo "guard: ${f##*/}: $(tr "\n" " " < "$f")"
+      done
+      for scope in $(find /sys/fs/cgroup/user.slice -type d -name "clawbox-run-$1-*.scope" 2>/dev/null); do
+        while read -r pid; do echo "alive: $(ps -o pid=,etimes=,args= -p "$pid")"; done < "$scope/cgroup.procs"
+      done
+      log=
+      [ -z "$2" ] || log=$(find "$3"/.claude*/projects -name "$2.jsonl" 2>/dev/null | head -n 1)
+      [ -n "$log" ] || { echo "log: none found"; exit 0; }
+      node - "$log" <<"JS"
+const rows = [];
+for (const line of require("fs").readFileSync(process.argv[2], "utf8").split("\n")) {
+  let e;
+  try { e = JSON.parse(line); } catch { continue; }
+  if (!["assistant", "user", "system"].includes(e.type)) continue;
+  const content = (e.message && e.message.content) || e.content || "";
+  for (const b of Array.isArray(content) ? content : [{ text: content }]) {
+    const said = b.type === "tool_use" ? `${b.name} ${JSON.stringify(b.input)}` : b.type === "tool_result" ? `result ${JSON.stringify(b.content)}` : b.text || b.type;
+    rows.push(`log: ${e.timestamp} ${e.type} ${String(said).split("\n").join(" ")}`);
+  }
+}
+for (const row of rows.slice(-80)) console.log(row);
+JS
+    ' "$1" "$(api_json '.run.sessionId // empty')" "$BOARD_HOME"
+  } | tr '\r\t' '  ' | sed -E 's/\\+"/"/g' |
+    awk -v id="$1" '{ if (length($0) > 500) { $0 = substr($0, 1, 500); sub(/[^ ]*$/, "") } print "# evidence " id " " $0 }'
+}
+
 # ---- coding teams (80-, 81-) -------------------------------------------------
 
 # make_sim_repo — a simulated project in PROJECT_DIR: `develop` as its base, a

@@ -15,7 +15,10 @@
 #     TURN without waiting. Before the hook the run settled at once with the
 #     job's result never written; now the hook keeps the turn open, so the run
 #     may only settle after the job wrote its file, and its page says the stop
-#     guard kept it working.
+#     guard kept it working. Whether the assistant then waits or only repeats
+#     that it has started the job is the assistant's choice, and the run must
+#     stay open either way: nine quick answers used to end it in 23 s, over
+#     Claude Code's own cap on refused stops (TASK-4194).
 #
 # Authenticated with the board's MCP bearer, read on the board (lib.sh `api`).
 # shellcheck source=scripts/nano-tests/lib.sh
@@ -67,7 +70,7 @@ TASK="There is one file in the folder named by \$CLAWBOX_RUN_INPUTS_DIR. Read th
 Then start this background job with the Bash tool, exactly once, and do not wait for it yourself:
   nohup sh -c 'sleep $JOB_SECONDS; printf \"%s\\n\" \"<the line>\" > late.txt' >/dev/null 2>&1 &
 (with <the line> replaced by the line you read). Right after starting it, end your turn: say \"started\" and stop.
-Do not write late.txt yourself, do not change any other file, do not run a build or a server."
+Do not write late.txt yourself, never stop or kill that job, do not change any other file, do not run a build or a server."
 
 START=$(date +%s)
 body=$(jq -cn --arg task "$TASK" --arg dir "$PROJECT_DIR" --arg input "$INPUT" \
@@ -105,6 +108,12 @@ if printf '%s' "$PROGRESS" | grep -q "The stop guard kept the run working"; then
 else
   not_ok "no stop-guard line on the run's page"
 fi
+CUT=$(printf '%s\n' "$PROGRESS" | grep -m1 "a job was cut off and work may be missing\|that job was cut off and work may be missing")
+if [ -z "$CUT" ]; then
+  ok "its page names no job that was cut off"
+else
+  not_ok "its page says: $CUT"
+fi
 
 # The run's commit is on its own branch (the project sits on another branch,
 # so it is not merged home). late.txt was written by the background job, not
@@ -124,6 +133,7 @@ if printf '%s\n' "$LATE" | grep -qx "$TOKEN"; then
   ok "late.txt, written by the background job, is committed on the run's branch with the input's line"
 else
   not_ok "late.txt is not committed on the run's branch with the input's line"
+  [ -n "$CUT" ] || not_ok "...and the run's page does not say that a job was cut off"
 fi
 if printf '%s' "$LATE" | grep -q "<carries unrelated.txt>\|<not forked from beta>"; then
   not_ok "the run's branch is not a clean fork of beta"
@@ -131,6 +141,7 @@ else
   ok "the run's branch is a fork of beta without the unrelated branch's work"
 fi
 
+run_evidence "$RUN_ID"
 # shellcheck disable=SC2016  # expanded on the board
 board 'rm -f -- "$1"' "$INPUT" >/dev/null 2>&1
 remove_project_dir

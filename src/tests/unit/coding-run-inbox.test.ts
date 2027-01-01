@@ -316,6 +316,87 @@ setTimeout(() => {
     expect(blockOf(kept.stdout).reason).not.toMatch(/\.run-jobs\/keep/);
   });
 
+  it("tells a run about its work at once, then waits for it itself, and hands the end of it over", () => {
+    const sleeper = spawn("sleep", ["3"], { stdio: "ignore" });
+    try {
+      fs.mkdirSync(jobs, { recursive: true });
+      fs.writeFileSync(path.join(jobs, "board.json"), JSON.stringify({ name: "board matrix", pid: sleeper.pid }));
+      const args = ["keepalive", state, "--hold=8"];
+      const started = Date.now();
+      expect(blockOf(hook(args, STOP)).reason).toMatch(/Jobs you registered are still running: board matrix/);
+      expect(Date.now() - started).toBeLessThan(2_500);
+      // The model ended its turn again: the answer is held until the job is over.
+      const ended = blockOf(hook(args, STOP)).reason;
+      expect(Date.now() - started).toBeGreaterThan(2_500);
+      expect(ended).toMatch(/While this stop waited, the work you started ended[^\n]*board matrix/);
+      expect(ended).not.toMatch(/still running|Do not end your turn yet/);
+      const blocks = () => JSON.parse(fs.readFileSync(path.join(jobs, "stop-blocks.json"), "utf8")) as { count: number; released?: number; last: { jobs: string[] } };
+      expect(blocks()).toMatchObject({ count: 2, last: { jobs: [] }, named: [`board matrix (pid ${sleeper.pid})`] });
+      expect(blocks().released).toBeUndefined();
+      // Nothing left: let go, and the box can tell.
+      expect(hook(args, STOP)).toBe("");
+      expect(blocks().released).toBeGreaterThan(started);
+    } finally {
+      sleeper.kill("SIGKILL");
+    }
+  });
+
+  it("a wait ends at its limit, for a message, and not at all where there is none or the work is new", async () => {
+    const dir = inbox.ensureRunInbox(RUN);
+    fs.mkdirSync(jobs, { recursive: true });
+    fs.writeFileSync(path.join(jobs, "update.json"), JSON.stringify({ name: "in-app update" }));
+    const took = async (hold: string[]) => {
+      const at = Date.now();
+      const { reason } = blockOf(await hookAsync(["keepalive", state, dir, ...hold], STOP));
+      return { reason, ms: Date.now() - at };
+    };
+    await took(["--hold=20"]);
+    // Still running at the limit: refused again, as before.
+    const limit = await took(["--hold=1"]);
+    expect(limit.reason).toMatch(/still running: in-app update[\s\S]*already waited for it[\s\S]*Do not end your turn yet/);
+    expect(limit.ms).toBeGreaterThan(1_000);
+    // A run spawned before the wait existed has a hook with ten seconds to live: it is answered at once.
+    expect((await took([])).ms).toBeLessThan(5_000);
+    // A message does not wait for the job.
+    const told = took(["--hold=20"]);
+    setTimeout(() => inbox.postToInbox(RUN, { id: "m-00000002", at: 2, context: "stop the update" }), 500);
+    const message = await told;
+    expect(message.reason).toContain("stop the update");
+    expect(message.ms).toBeLessThan(10_000);
+    // Work the run was never told about is said at once.
+    fs.writeFileSync(path.join(jobs, "build.json"), JSON.stringify({ name: "build" }));
+    expect((await took(["--hold=20"])).ms).toBeLessThan(10_000);
+  });
+
+  it("leaves a message for the box when it is out of refusals, and the next spawn starts with all of them", () => {
+    const dir = inbox.ensureRunInbox(RUN);
+    fs.mkdirSync(jobs, { recursive: true });
+    fs.writeFileSync(path.join(jobs, "update.json"), JSON.stringify({ name: "in-app update" }));
+    fs.writeFileSync(path.join(jobs, "stop-blocks.json"), JSON.stringify({ count: 20, first: Date.now() }));
+    inbox.postToInbox(RUN, { id: "m-00000003", at: 3, context: "one more thing" });
+    expect(hook(["keepalive", state, dir], STOP)).toBe("");
+    expect(inbox.inboxPending(RUN)).toEqual(["m-00000003"]);
+    expect(inbox.inboxReceipts(RUN)).toEqual([]);
+    // Resumed, or sent back for a fix round: a new spawn, whose job is waited for again.
+    inbox.createCommandClock(state, "next");
+    expect(blockOf(hook(["keepalive", state], STOP)).reason).toContain("in-app update");
+  });
+
+  it("is given the time its wait takes, inside every other limit on a run", () => {
+    const script = fs.readFileSync(SCRIPT, "utf8");
+    const s = JSON.parse(inbox.runHookSettings({ node: "/usr/bin/node", inbox: "/d/in", mergeGuard: true, keepAlive: "/e/run" })!) as {
+      hooks: Record<string, Array<{ hooks: Array<{ command: string; timeout: number }> }>>;
+    };
+    const stop = s.hooks.Stop[0].hooks[0];
+    expect(stop.timeout).toBeGreaterThan(inbox.KEEP_ALIVE_HOLD_SECONDS);
+    // A silent run is stopped after thirty minutes (RUN_IDLE_TIMEOUT_MS).
+    expect(stop.timeout).toBeLessThan(25 * 60);
+    expect(s.hooks.PreToolUse[0].hooks[0].timeout).toBe(10);
+    // Claude Code's cap on refusals in a row is the hook's own number, and that many waits fit the hook's four hours.
+    expect(Number(/const MAX_BLOCKS = (\d+);/.exec(script)?.[1])).toBe(inbox.KEEP_ALIVE_REFUSALS);
+    expect((inbox.KEEP_ALIVE_REFUSALS * inbox.KEEP_ALIVE_HOLD_SECONDS) / 3600).toBeLessThanOrEqual(4);
+  });
+
   it("is not the run's stop when a sub-agent stops", () => {
     fs.mkdirSync(jobs, { recursive: true });
     fs.writeFileSync(path.join(jobs, "update.json"), JSON.stringify({ name: "in-app update" }));
@@ -327,7 +408,7 @@ setTimeout(() => {
       hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>>;
     };
     expect(Object.keys(s.hooks)).toEqual(["PostToolUse", "Stop"]);
-    expect(s.hooks.Stop[0].hooks[0].command).toBe("'/usr/bin/node' '/x/hook.mjs' 'keepalive' '/e/run' '/d/in'");
+    expect(s.hooks.Stop[0].hooks[0].command).toBe("'/usr/bin/node' '/x/hook.mjs' 'keepalive' '/e/run' '/d/in' '--hold=720'");
     const none = JSON.parse(inbox.runHookSettings({ node: "/usr/bin/node", script: "/x/hook.mjs", inbox: "/d/in", mergeGuard: false, keepAlive: null })!) as { hooks: Record<string, unknown> };
     expect(Object.keys(none.hooks)).toEqual(["PostToolUse"]);
   });
@@ -388,7 +469,7 @@ describe("the command clock", () => {
     expect(Object.keys(team.hooks)).toEqual(["PostToolUse", "PreToolUse", "Stop"]);
     expect(team.hooks.PreToolUse.map((m) => m.matcher)).toEqual(["*", "Bash"]);
     expect(team.hooks.PreToolUse[1].hooks[0].command).toBe("'/usr/bin/node' '/x/hook.mjs' 'merge-guard'");
-    expect(stopOf(team)).toBe("'/usr/bin/node' '/x/hook.mjs' 'keepalive' '/e/run' '/d/in' '--first-command=/e/run/.run-jobs/first-command-a'");
+    expect(stopOf(team)).toBe("'/usr/bin/node' '/x/hook.mjs' 'keepalive' '/e/run' '/d/in' '--first-command=/e/run/.run-jobs/first-command-a' '--hold=720'");
     // No keep-alive hook (a read-only run): nothing reads a clock, so none is stamped.
     const readOnly = JSON.parse(inbox.runHookSettings({ node: "/usr/bin/node", script: "/x/hook.mjs", inbox: "/d/in", mergeGuard: false, keepAlive: null, commandClock: "/e/c" })!) as Settings;
     expect(Object.keys(readOnly.hooks)).toEqual(["PostToolUse"]);

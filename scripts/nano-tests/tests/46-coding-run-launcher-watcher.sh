@@ -14,7 +14,10 @@
 #
 #   - a run that only writes a file must settle `completed` promptly, with no
 #     stop-guard line on its page and nothing left running on its record, while
-#     the watcher was in its scope for the whole run;
+#     the watcher was in its scope for the whole run. The file must hold a word
+#     the run can only learn with a tool call: the command clock is stamped by
+#     the first one, and a run that says "done" without any (it settled in 7 s,
+#     TASK-4194) has nothing to stamp it with;
 #   - a run that leaves a server listening on a port (the documented exception)
 #     must settle `completed` too, its record must say it left something
 #     running, and the owner's Kill must end the server.
@@ -89,8 +92,15 @@ if ! fresh_project_dir "-launcher"; then
   not_ok "could not create $PROJECT_DIR on the board"
   finish
 fi
+WORD="launcher-$RANDOM$RANDOM"
+# shellcheck disable=SC2016  # expanded on the board
+if ! board 'printf "%s\n" "$2" > "$1/word.txt"' "$PROJECT_DIR" "$WORD"; then
+  not_ok "could not write word.txt in $PROJECT_DIR"
+  remove_project_dir
+  finish
+fi
 START=$(date +%s)
-if ! start_coding_run "Write the single word done into a new file named done.txt in this folder, then end your turn. Do not start any background process, server or job."; then
+if ! start_coding_run "Read the single line in the file word.txt in this folder and write that same line into a new file named done.txt in this folder, then end your turn. Do not start any background process, server or job."; then
   not_ok "the run did not start: HTTP $API_STATUS $(api_error)"
   remove_project_dir
   finish
@@ -128,6 +138,13 @@ if printf '%s\n' "$SEEN" | grep -q "^start .*clawbox-run-$RUN_ID-"; then
 else
   not_ok "no watcher was seen in the run's scope, so this run proves nothing"
 fi
+# shellcheck disable=SC2016  # expanded on the board
+DONE=$(board 'cat "$1/done.txt" 2>/dev/null || cat "$1"/.clawbox/worktrees/*/done.txt 2>/dev/null' "$PROJECT_DIR" | head -n 1)
+if [ "$DONE" = "$WORD" ]; then
+  ok "the run read word.txt and wrote done.txt: it called its tools"
+else
+  not_ok "done.txt holds '$DONE', not the word in word.txt: the run ended without the work, so its command clock proves nothing"
+fi
 if printf '%s\n' "$SEEN" | grep -q "^clock first-command-[a-z0-9]*: [0-9]"; then
   ok "the spawn's command clock was stamped before its first command"
 else
@@ -138,6 +155,7 @@ if printf '%s\n' "$SEEN" | grep -q "^stop-blocks:"; then
 else
   ok "the stop guard never refused this run's stop"
 fi
+run_evidence "$RUN_ID"
 remove_project_dir
 
 # --- 2. a run that leaves a server listening ---------------------------------
@@ -169,6 +187,13 @@ if [ "$UP" = 200 ]; then
 else
   not_ok "nothing answers on $PORT ($UP)"
 fi
+# This run cannot have left a server without a command, whatever it says.
+# shellcheck disable=SC2016  # expanded on the board
+if board 'grep -q "^[0-9]" "$HOME/clawbox/data/coding-agent-artifacts/$1"/.run-jobs/first-command-*' "$RUN_ID"; then
+  ok "the server run's command clock was stamped too"
+else
+  not_ok "the server run ran a command and its command clock was not stamped"
+fi
 board_api POST /setup-api/coding-agent/kill "$(jq -cn --arg id "$RUN_ID" '{runId: $id}')"
 sleep 5
 # shellcheck disable=SC2016  # expanded on the board
@@ -180,6 +205,7 @@ else
   # shellcheck disable=SC2016  # expanded on the board
   board 'pkill -f "http.server $1" 2>/dev/null; true' "$PORT" >/dev/null 2>&1
 fi
+run_evidence "$RUN_ID"
 remove_project_dir
 
 restore_wrapper

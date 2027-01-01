@@ -286,6 +286,34 @@ check "...but fails a release whose install.sh the board could not read" contain
 check "...and a hop that answered nothing" contains "$WORK/lib-release-none.out" "rc=1 failed=1"
 check "...and lets a release that has the mode run" contains "$WORK/lib-release-2.out" "rc=0 failed=0"
 
+# run_evidence: a failed coding-run test leaves the run's end, page, stop guard
+# and log in its own log, redacted like the rest of it; a green one nothing.
+EV=$WORK/tests-evidence EVHOME=$WORK/evidence-home
+mkdir -p "$EVHOME/clawbox/data/coding-agent-artifacts/run-abcd1234/.run-jobs" "$EVHOME/.claude-ds/projects/-p"
+echo '{"count":9,"capped":false}' > "$EVHOME/clawbox/data/coding-agent-artifacts/run-abcd1234/.run-jobs/stop-blocks.json"
+{
+  echo '{"type":"assistant","timestamp":"2027-01-01T00:00:01Z","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"curl -d \"{\\\"token\\\":\\\"s3cr3t\\\"}\" http://192.168.7.9/"}}]}}' # public-hygiene: allow a made-up address the redactor must catch
+  echo '{"type":"user","timestamp":"2027-01-01T00:00:02Z","message":{"content":[{"type":"tool_result","content":"password: hunter2"}]}}'
+  echo '{"type":"system","timestamp":"2027-01-01T00:00:03Z","content":"A hook blocked the turn from ending 9 consecutive times"}'
+} > "$EVHOME/.claude-ds/projects/-p/sess-1.jsonl"
+EVTEST='source "$NANO_SELFTEST_LIB"; BOARD_HOME='$EVHOME'
+board_api() { API_BODY="{\"run\":{\"status\":\"completed\",\"error\":null,\"sessionId\":\"sess-1\",\"progressAt\":[1000,2000],\"progress\":[\"Started\",\"Finished: completed\"]}}"; }'
+fixture "$EV" 43-red.sh "$EVTEST; not_ok 'the run settled early'; run_evidence run-abcd1234; finish"
+fixture "$EV" 46-green.sh "$EVTEST; ok 'fine'; run_evidence run-abcd1234; finish"
+NANO_TESTS_DIR=$EV bash "$RUN" --results "$WORK/res-evidence" SERIAL-E > "$WORK/out-evidence.txt" 2>&1
+L=$WORK/res-evidence/43-red.log
+check "a failed coding-run test leaves how its run ended" line_matches "$L" '^# evidence run-abcd1234 end: \{"status":"completed"'
+check "...the run's page, with times" contains "$L" "page: 1970-01-01T00:00:02Z Finished: completed"
+check "...the stop guard's count" contains "$L" 'guard: stop-blocks.json: {"count":9,"capped":false}'
+check "...and the run's log, the harness's own words in it" contains "$L" "log: 2027-01-01T00:00:03Z system A hook blocked the turn from ending 9 consecutive times"
+check "the run's log is redacted like the rest: a token in a command" lacks "$L" "s3cr3t"
+check "...a password in a tool's answer" lacks "$L" "hunter2"
+check "...and a private address" lacks "$L" "192.168.7.9" # public-hygiene: allow the same one
+check "a green one leaves none of it" lacks "$WORK/res-evidence/46-green.log" "evidence"
+for name in 43-coding-run-keepalive 46-coding-run-launcher-watcher; do
+  check "tests/$name.sh leaves its run's evidence when it fails" grep -q '^run_evidence "$RUN_ID"$' "$HERE/tests/$name.sh"
+done
+
 # ---- summary.sh -------------------------------------------------------------
 NANO_SERIAL=SERIAL-1 NANO_IP=192.0.2.10 NANO_LAB=lab-x NANO_SHA=abc1234 \
   bash "$HERE/summary.sh" "$S" > "$WORK/summary.md" 2>&1
