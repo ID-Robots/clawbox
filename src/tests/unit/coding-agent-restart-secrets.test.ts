@@ -262,10 +262,11 @@ async function settled(id: string): Promise<Run> {
   return lib.getRun(id)!;
 }
 
-/** Everything the box keeps of a run that a reader can reach: its record, and its report. */
-async function kept(id: string): Promise<string> {
+/** Everything the box keeps of a run that a reader can reach: its record, and its report. `reported`: the case speaks of the report, so there is one. */
+async function kept(id: string, reported = false): Promise<string> {
   const { artifactsDir } = await import("@/lib/coding-agent-artifacts");
   const report = path.join(artifactsDir(id), "report.md");
+  if (reported) expect(fs.existsSync(report)).toBe(true);
   return `${JSON.stringify(lib.getRun(id))}\n${fs.existsSync(report) ? fs.readFileSync(report, "utf-8") : ""}`;
 }
 
@@ -422,14 +423,14 @@ describe("a web server restart under a live builder", () => {
     // The builder: read after the restart, and masked.
     expect(done.status).toBe("completed");
     expect(done.summary).toContain("<secret:DEPLOY_TOKEN>");
-    expect(await kept(started.id)).not.toContain(STORED);
+    expect(await kept(started.id, true)).not.toContain(STORED);
     // Its checker, started by this server: its answer read, and masked.
     expect(turns("checker")).toBe(1);
     const checkerId = done.acceptance!.checkerRunId!;
     expect(done.acceptance?.state).toBe("passed");
     expect(done.acceptance?.results.find((r) => r.id === "c1")?.evidence).toContain("<secret:DEPLOY_TOKEN>");
-    expect(await kept(checkerId)).not.toContain(STORED);
-    expect(await kept(started.id)).not.toContain(STORED);
+    expect(await kept(checkerId, true)).not.toContain(STORED);
+    expect(await kept(started.id, true)).not.toContain(STORED);
   });
 
   it("fails closed for a one-run secret: nothing the builder prints after the restart is read, the record says so, and no checker reads its work", async () => {
@@ -1675,7 +1676,7 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
   /** Neither value in the record, its log or its report, each masked where it stood. */
   async function expectMasked(id: string, masked: string): Promise<void> {
     const done = lib.getRun(id)!;
-    const text = await kept(id);
+    const text = await kept(id, true);
     expect(text).not.toContain(OLD);
     expect(text).not.toContain(NEW);
     expect(done.status).toBe("completed");
@@ -2182,12 +2183,12 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
       await settled(id);
       return id;
     }
-    /** The web server restarts with every run over; `as`: what the record of `id` is made to say. */
-    async function restartOver(id: string, as: Record<string, unknown> = {}): Promise<void> {
+    /** The web server restarts with every run over; `as`: what the record of `id` is made to say, `list`: the records it finds. */
+    async function restartOver(id: string, as: Record<string, unknown> = {}, list = (runs: DiskRun[]) => runs): Promise<void> {
       const files = streamFiles();
       const { runs, secrets } = await leftOnDisk(id, () => true);
       await lib._resetCodingAgentStateForTests();
-      fs.writeFileSync(runsFile(), JSON.stringify(runs.map((r) => (r.id === id ? { ...r, ...as } : r))));
+      fs.writeFileSync(runsFile(), JSON.stringify(list(runs.map((r) => (r.id === id ? { ...r, ...as } : r)))));
       fs.writeFileSync(secretsFile(), secrets);
       putBackStreamFiles(files);
       vi.resetModules();
@@ -2202,9 +2203,9 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
       expect(nextId).not.toBe(id);
       return { next: await settled(nextId), turn };
     }
-    /** None of `values` in the run's record, log, summary or report, nor anywhere in the runs file. */
+    /** None of `values` in the run's record, log, summary or report, nor anywhere in the runs file. A run whose output is not read has no report. */
     async function expectNowhere(id: string, ...values: string[]): Promise<void> {
-      const text = `${await kept(id)}\n${fs.readFileSync(runsFile(), "utf-8")}`;
+      const text = `${await kept(id, !lib.getRun(id)?.outputUnread)}\n${fs.readFileSync(runsFile(), "utf-8")}`;
       for (const value of values) expect(text).not.toContain(value);
     }
     /** All the box has on disk. */
@@ -2346,7 +2347,7 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
     const TYPED = `build it with ${OLD} as its key`;
     /** `went` started fresh, told `asked`, and the value typed into the first task is nowhere in it. */
     async function expectToldMasked(went: { next: Run; turn: number }, id: string, asked: string): Promise<void> {
-      const text = await kept(went.next.id);
+      const text = await kept(went.next.id, true);
       for (const value of [OLD, NEW]) expect(text).not.toContain(value);
       expectFresh(went, id);
       expect(went.next.task).toContain(asked);
@@ -2432,6 +2433,109 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
       } finally {
         vi.doUnmock("@/lib/anthropic-accounts");
       }
+    });
+
+    it.each(Object.keys(KINDS))("continued twice, goes on in the old session with what the run between held hidden too: %s", async (what) => {
+      const { masked, replace } = KINDS[what];
+      const first = await over(what, "completed");
+      await replace(BETWEEN);
+      await goOn(first, [OLD, BETWEEN]);
+      await replace();
+      const went = await goOn(first, [OLD, BETWEEN, NEW]);
+      await expectNowhere(went.next.id, OLD, BETWEEN, NEW);
+      expect(sessionOf(went.turn)).toBe("old");
+      expect(went.next.summary).toBe(`Done with ${masked}, then ${masked}, then ${masked}.`);
+      // After a restart nothing has the one between back.
+      await restartOver(first);
+      const after = await goOn(first, [OLD, BETWEEN, NEW]);
+      await expectNowhere(after.next.id, OLD, BETWEEN, NEW);
+      expectFresh(after, first);
+    });
+
+    it.each(Object.keys(KINDS).flatMap((what) => [[what, "replaced since", "new"], [what, "not replaced", what === ONE_RUN_KIND ? "new" : "old"]] as const))("continued twice, after a restart, where only the run between held a value: %s, %s, goes on in the %s session", async (what, since, session) => {
+      const first = await over(null, "completed");
+      await KINDS[what].arm();
+      await goOn(first, [OLD, OLD], { provider: KINDS[what].provider });
+      if (since === "replaced since") await KINDS[what].replace();
+      await restartOver(first);
+      const went = await goOn(first, [OLD, OLD]);
+      await expectNowhere(went.next.id, OLD);
+      if (session === "old") expectOldSessionMasked(went, KINDS[what].masked);
+      else expectFresh(went, first);
+    });
+
+    it("keeps on the record of the run that continues another twice what the one between held: the next one after a restart starts fresh", async () => {
+      const first = await over(null, "completed");
+      await token(OLD, "DEPLOY_TOKEN");
+      await goOn(first, [OLD, OLD]);
+      await (await import("@/lib/project-secrets")).setSecretInject({ name: "DEPLOY_TOKEN", scope: "site", inject: false });
+      const { next: second } = await goOn(first, [OLD, OLD]);
+      await token(NEW, "DEPLOY_TOKEN");
+      await restartOver(second.id);
+      const went = await goOn(second.id, [OLD, OLD]);
+      await expectNowhere(went.next.id, OLD);
+      expectFresh(went, second.id);
+    });
+
+    it("does not hand on a value the first run was told and said, which only the one between held", async () => {
+      fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([init("sess-builder"), result(`Built with ${OLD}.`)]));
+      const first = await over(null, "completed", TYPED);
+      await token(OLD, "DEPLOY_TOKEN");
+      await goOn(first, [OLD, OLD]);
+      await token(NEW, "DEPLOY_TOKEN");
+      await restartOver(first);
+      const went = await goOn(first, [OLD, NEW]);
+      await expectToldMasked(went, first, "What was asked there:\nbuild it with <secret:DEPLOY_TOKEN> as its key");
+      expect(went.next.task).toContain(`How ${first} ended is left out: its summary may hold a secret value the box can no longer tell.`);
+    });
+
+    it("goes on in the old session after a restart when the last run left a copy, which has the replaced value of the one before it", async () => {
+      const first = await over("the project's secret", "completed");
+      await token(NEW, "DEPLOY_TOKEN");
+      const { next: second } = await goOn(first, [OLD, NEW], { deliverable: { kind: "paths", paths: ["app.js"] } });
+      expect(second.status).toBe("gave_up");
+      await restartOver(second.id);
+      const went = await goOn(second.id, [OLD, NEW]);
+      await expectNowhere(went.next.id, OLD, NEW);
+      expectOldSessionMasked(went, "<secret:DEPLOY_TOKEN>");
+    });
+
+    /** A chain of two that an earlier version ran: neither record has marks, and the second tells of its own secrets only. */
+    async function olderChain(what: string, since: "replaced" | "not replaced"): Promise<{ first: string; second: string; as: (r: DiskRun) => DiskRun }> {
+      const first = await over(what, "completed");
+      if (since === "replaced") await KINDS[what].replace();
+      const { next: second } = await goOn(first, [NEW, NEW]);
+      const as = (r: DiskRun): DiskRun => ({ ...r, taskMasked: undefined, credentialMarks: undefined, secretScopes: Object.fromEntries((r.secretNames as string[]).map((n) => [n, "site"])), ...(r.id === second.id ? { summary: `It said ${OLD}.` } : {}) });
+      return { first, second: second.id, as };
+    }
+
+    it.each(["the project's secret", "an account's key"].flatMap((what) => [[what, "on the list"], [what, "no longer on the list"]] as const))("a run an earlier version continued, which did not know the first one's replaced value, starts fresh after a restart: %s, the first one %s", async (what, where) => {
+      const { first, second, as } = await olderChain(what, "replaced");
+      await restartOver(second, {}, (runs) => runs.map(as).filter((r) => where === "on the list" || r.id !== first));
+      const went = await goOn(second, [OLD, NEW]);
+      await expectToldMasked(went, second, `How ${second} ended is left out: its summary may hold a secret value the box can no longer tell.`);
+      expect(went.next.task).toContain(`What was asked there is left out: ${where === "on the list" ? first : second} was started by an earlier version of ClawBox`);
+    });
+
+    it.each(["the project's secret", "an account's key"])("a run an earlier version continued goes on in the old session after a restart when nothing was replaced: %s", async (what) => {
+      const { second, as } = await olderChain(what, "not replaced");
+      await restartOver(second, {}, (runs) => runs.map(as));
+      const went = await goOn(second, [OLD, OLD]);
+      expect(await kept(went.next.id, true)).not.toContain(OLD);
+      expectOldSessionMasked(went, KINDS[what].masked);
+    });
+
+    it("does not read on, with its copy gone, what a run that continues another prints, when only the first one's key was replaced", async () => {
+      const first = await over("an account's key", "completed");
+      await KINDS["an account's key"].replace();
+      hold("builder", 2);
+      const { id } = await lib.startRun({ task: "go on", projectId: "site", source: "owner", resumeRunId: first });
+      const left = { ...(await leftOnDisk(id, (r) => r.status === "running" && turns("builder") === 2)), files: {} };
+      fs.writeFileSync(path.join(base, "release-builder-2"), "");
+      await restart(left, id);
+      await printsThenEnds(id, quotes);
+      expect((await settled(id)).outputUnread).toBe(true);
+      expect(JSON.stringify(lib.getRun(id))).not.toContain(OLD);
     });
 
     it("does not read on what a run that continues another prints when the web server restarts under it", async () => {

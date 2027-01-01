@@ -2345,8 +2345,8 @@ export interface CodingRun {
   /**
    * One-way marks of the credentials it was handed beside the owner's secrets,
    * sealed (keepRunCredentials). They stay when the sealed copy goes, and give
-   * no value back: they only tell a new run that continues its session after a
-   * restart whether every one is still known (heldByEarlierRun). Absent on a
+   * no value back: they only tell after a restart whether every one is still
+   * known, as to a new run that continues its session (heldByEarlierRun). Absent on a
    * record of an earlier version, or when they could not be sealed.
    */
   credentialMarks?: string;
@@ -7549,9 +7549,11 @@ async function restoreSecretsAfterRestart(run: CodingRun, mcpFile: RunSecret[] |
  * written or opened — what it holds is what the store says has not been saved
  * again since its start; a value that cannot be said of is `missing`, and so is
  * one only its feed still tells of: an account it was on before, an MCP server
- * whose config file is gone. Never throws.
+ * whose config file is gone. `lost`: those the marks on its record name, what it
+ * had from the runs before it in its session too; they alone say it for a run
+ * that is over (heldByEarlierRun). Never throws.
  */
-async function credentialsAfterRestart(run: CodingRun, mcpFile: RunSecret[] | null | undefined): Promise<{ values: KeptSecret[]; missing: string[] }> {
+async function credentialsAfterRestart(run: CodingRun, mcpFile: RunSecret[] | null | undefined): Promise<{ values: KeptSecret[]; missing: string[]; lost?: string[] }> {
   const sealed = await readRunCredentials(run);
   const values: KeptSecret[] = [...sealed.values, ...(mcpFile ?? [])];
   const missing: string[] = [];
@@ -7592,7 +7594,17 @@ async function credentialsAfterRestart(run: CodingRun, mcpFile: RunSecret[] | nu
     console.error(`[coding-agent] ${run.id}: the credentials it may hold could not be read after the restart:`, err instanceof Error ? err.message : err);
     unsure("its credentials");
   }
-  return { values, missing };
+  if (sealed.current || !(run.credentialMarks || (run.credentialsCopy === null && run.resumedFrom))) return { values, missing };
+  let lost: string[];
+  try {
+    const marks = JSON.parse((await openText(`${run.id}.marks`, run.credentialMarks ?? "")) ?? "") as Array<{ name: string; mark: string; until: number | null }>;
+    values.push(...(await accountSecretsNow()).filter((s) => marks.some((m) => m.mark === markOf(s.value))));
+    lost = marks.filter((m) => !(m.until && m.until <= Date.now()) && !values.some((s) => markOf(s.value) === m.mark)).map((m) => m.name);
+  } catch {
+    // Marks that cannot be opened, or could not be made: what the runs before it held is not known either.
+    lost = ["(its credentials)"];
+  }
+  return { values, missing: [...missing, ...lost], lost };
 }
 
 /**
@@ -10118,27 +10130,38 @@ async function accountSecretsNow(): Promise<KeptSecret[]> {
 /**
  * What the session of `previous` may know, for a NEW run about to continue it
  * (startRun) to hide beside its own: a secret replaced since is not one the
- * new run is handed. This server still has it all in memory. After a restart
- * the sealed copy of a run that gave up or is paused has it; one that is over
- * left none, and what it held is what the store still has unchanged and what
- * the marks on its record find again. `missing`: what cannot be had back, a
- * one-run secret always — that session cannot be continued. Never throws.
+ * new run is handed. Every run on the list with that session put its own in:
+ * one may be continued twice. This server still has it all in memory. After a
+ * restart the sealed copy of a run that gave up or is paused has it; one that
+ * is over left none, and what it held is what the store still has unchanged and
+ * what the marks on its record find again. `missing`: what cannot be had back,
+ * a one-run secret always — that session cannot be continued. `vouched`: the
+ * summary of `previous` can be handed on. Not one an earlier version masked
+ * without the runs before it, nor where a value only another run held is gone:
+ * it may quote that. Never throws.
  */
-async function heldByEarlierRun(previous: CodingRun): Promise<{ values: KeptSecret[]; missing: string[] }> {
-  const held = await heldSecretsKept(previous);
-  const kept = runCredentialScrub.get(previous.id);
-  let { values, missing } = kept ? { values: [...kept], missing: [] } : await credentialsAfterRestart(previous, undefined);
-  if (!kept && (previous.credentialMarks || previous.credentialsCopy === null)) {
-    try {
-      const marks = JSON.parse((await openText(`${previous.id}.marks`, previous.credentialMarks ?? "")) ?? "") as Array<{ name: string; mark: string; until: number | null }>;
-      values = [...values, ...(await accountSecretsNow())].filter((s) => s.own || marks.some((m) => m.mark === markOf(s.value)));
-      missing = marks.filter((m) => !(m.until && m.until <= Date.now()) && !values.some((s) => markOf(s.value) === m.mark)).map((m) => m.name);
-    } catch {
-      // Marks that cannot be opened, or could not be made: what the runs before it held is not known either.
-      missing = ["(its credentials)"];
-    }
+async function heldByEarlierRun(previous: CodingRun): Promise<{ values: KeptSecret[]; missing: string[]; vouched: boolean }> {
+  const runs = loadRuns();
+  const session = runs.filter((r) => r.sessionId === previous.sessionId);
+  // Started by this version, which gave it all its session knew then, and able to say what that was.
+  const tellsAll = (r: CodingRun) => r.taskMasked !== undefined && (r.credentialMarks !== undefined || runCredentialScrub.has(r.id));
+  const values: KeptSecret[] = [];
+  const missing: string[] = [];
+  let vouched = tellsAll(previous) || !previous.resumedFrom;
+  for (const run of session) {
+    // Not asked where a run that tells all started after its last turn: that one was given what this one held.
+    if (session.some((later) => later.id !== run.id && tellsAll(later) && later.progressAt[0] > (run.secretsResolvedAt ?? run.startedAt))) continue;
+    const held = await heldSecretsKept(run);
+    const kept = runCredentialScrub.get(run.id);
+    const credentials: Awaited<ReturnType<typeof credentialsAfterRestart>> = kept ? { values: [...kept], missing: [] } : await credentialsAfterRestart(run, undefined);
+    const gone = [...(credentials.lost ?? credentials.missing), ...held.missing];
+    // One of an earlier version tells of its own only, and the run it went on from is not there to ask.
+    if (!tellsAll(run) && run.resumedFrom && !runs.some((r) => r.id === run.resumedFrom)) gone.push(`(what ${run.resumedFrom} held)`);
+    if (run.id !== previous.id && gone.length > 0) vouched = false;
+    values.push(...[...credentials.values, ...held.values].filter((s) => s.value));
+    missing.push(...gone);
   }
-  return { values: [...values, ...held.values].filter((s) => s.value), missing: [...missing, ...held.missing] };
+  return { values, missing: [...new Set(missing)], vouched };
 }
 
 /** The same values for the next server, SEALED under the secret store's key (sealText) — beside the stream logs, which no run may read. */
@@ -14414,6 +14437,10 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot, autoMergeRea
     status: seed.status,
     resumable: seed.resumable,
   });
+  // Asked before the feedback is written, as startRun asks it: with anything missing the session is there, and left behind all the same.
+  const took = fixPath.mode === "resumed" && (await heldByEarlierRun(seed)).missing.length > 0
+    ? { mode: "fresh" as const, detail: `A secret run ${seed.id} used has changed or is gone, so a fresh run took the round on the same branch.` }
+    : fixPath;
 
   const task = buildReviewFeedback({
     prNumber: review.prNumber,
@@ -14429,7 +14456,7 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot, autoMergeRea
     // A run starting cold is TOLD it is starting cold, and told to read the
     // diff first. The findings are the same either way; what changes is that
     // one of the two readers has never seen this branch.
-    fresh: fixPath.mode === "fresh",
+    fresh: took.mode === "fresh",
     reviewBots: snapshot.reviewBots,
     givenBy: live.review.anotherRoundBy === ASSISTANT ? null : live.review.anotherRoundBy,
     guidance: live.helpRounds?.findLast((r) => r.outcome === "working")?.guidance,
@@ -14448,10 +14475,6 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot, autoMergeRea
       reviewLoopOf: live.id,
       reviewRound: round,
     });
-    // The session was there, and startRun left it behind all the same.
-    const took = fix.progress.includes(RUNNER_STEP.startingFreshSecrets(seed.id))
-      ? { mode: "fresh" as const, detail: `A secret run ${seed.id} used has changed or is gone, so a fresh run took the round on the same branch.` }
-      : fixPath;
     // Written only after the spawn succeeded, so a refused start leaves the
     // loop polling with its round unspent.
     const after = loadRuns().find((r) => r.id === runId);
@@ -19930,18 +19953,19 @@ function chainOf(run: CodingRun): CodingRun[] {
  * What a run is told when the session of the run it goes on from had to be
  * left behind (heldByEarlierRun): that one's words, as its record has them,
  * without a value it was handed — nothing in the new run would hide it.
- * `known`: the earlier values the box still has.
  */
-function leftSessionNotes(previous: CodingRun, known: readonly KeptSecret[]): string {
+function leftSessionNotes(previous: CodingRun, earlier: Awaited<ReturnType<typeof heldByEarlierRun>>): string {
   const first = chainOf(previous).at(-1)!;
   // A key pasted there that was never one of the box's is known by its shape only. A mask reads like one too, and stays: it names the secret.
-  const clean = (text: string) => redactSecrets(text, known).split(/(<secret:[\w.]+>)/).map((part, i) => (i % 2 ? part : redactCredentialShapes(part))).join("");
+  const clean = (text: string) => redactSecrets(text, earlier.values).split(/(<secret:[\w.]+>)/).map((part, i) => (i % 2 ? part : redactCredentialShapes(part))).join("");
   return [
     `You start in a new session: the one of ${previous.id}, which this work goes on from, could not be carried on. You remember nothing of it, but its work is in this folder: read that first.`,
     first.taskMasked === undefined
       ? `What was asked there is left out: ${first.id} was started by an earlier version of ClawBox, and its task may hold a secret value the box can no longer tell.`
       : `What was asked there:\n${clean(first.taskMasked ?? first.task)}`,
-    ...(previous.summary ? [`How ${previous.id} ended:\n${clean(previous.summary)}`] : []),
+    ...(!previous.summary ? [] : [earlier.vouched
+      ? `How ${previous.id} ended:\n${clean(previous.summary)}`
+      : `How ${previous.id} ended is left out: its summary may hold a secret value the box can no longer tell.`]),
   ].join("\n\n");
 }
 
@@ -20079,7 +20103,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
       if (earlier && earlier.missing.length > 0) {
         console.error(`[coding-agent] the session of ${previous.id} is not continued: what hides ${earlier.missing.join(", ")} is gone; starting fresh`);
         resumeSessionId = null;
-        task = normalizeTask(`${task}\n\n${leftSessionNotes(previous, earlier.values)}`, true);
+        task = normalizeTask(`${task}\n\n${leftSessionNotes(previous, earlier)}`, true);
       }
       inherited = { provider: previous.provider, model: previous.requestedModel };
     } else {
@@ -20361,7 +20385,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     // in the first thing the app reads rather than appearing a poll later.
     stepCodingStart(run.id, "launching");
     // The names that session held go on the record as an earlier turn's of this run (prepareRunSecrets).
-    if (resumeSessionId) run.secretScopes = { ...previous?.secretScopes };
+    if (resumeSessionId) run.secretScopes = Object.fromEntries(loadRuns().filter((r) => r.sessionId === resumeSessionId).flatMap((r) => heldNamesOf(r).map((n) => [n, r.secretScopes?.[n] ?? ""])));
     await prepareRunSecrets(run, resumeSessionId ? earlier?.values : []);
     // Where the folder stood as the run began — see CodingRun.headAtStart.
     // A multi-folder run's folder is no repository (its copies are, one each).

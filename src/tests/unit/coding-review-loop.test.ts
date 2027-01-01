@@ -1487,7 +1487,12 @@ describe("a round whose run can no longer be resumed", () => {
 
     expect(fs.readFileSync(path.join(base, "last-argv.txt"), "utf-8")).not.toContain("--resume");
     expect(lib.getRun(RUN_ID)?.review).toMatchObject({ round: 1, fixMode: "fresh", fixDetail: expect.stringMatching(/^A secret run \S+ used has changed or is gone/) });
-    expect(fs.readFileSync(path.join(base, "last-task.txt"), "utf-8")).toMatch(/You start in a new session.*What was asked there:.*build the thing/);
+    const task = fs.readFileSync(path.join(base, "last-task.txt"), "utf-8");
+    expect(task).toMatch(/You start in a new session.*What was asked there:.*build the thing/);
+    // It is not told the pull request is its own, and it is told to read the branch first.
+    expect(task).toContain(`The pull request #${PR_NUMBER}`);
+    expect(task).toContain("git fetch origin");
+    expect(task).toContain("git diff origin/beta...HEAD");
   });
 
   it("seeds the round from the ORIGIN when the previous round's record is gone", async () => {
