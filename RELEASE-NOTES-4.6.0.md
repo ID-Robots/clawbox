@@ -1,6 +1,6 @@
 # ClawBox 4.6.0
 
-Previous release: v4.5.1, 16 December 2026. 2130 commits.
+Previous release: v4.5.1, 16 December 2026. 2435 commits.
 
 4.6.0 gives ClawBox a new look, dark or light, and Settings in a new order
 with a search. You can call your assistant from the chat and talk, install a
@@ -193,6 +193,8 @@ card.
   and Store (Hermes Skills on Hermes). Hold an app's icon and choose **Add to
   dock** to put another one in, or hold one in the dock and choose **Remove from
   dock**. It holds four apps, and each user has their own.
+- On a phone held upright, the update screen shows the progress and What's new
+  together, without scrolling. Tap the clip to see it full screen.
 
 ### Coding Agent
 
