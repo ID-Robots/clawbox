@@ -67,6 +67,7 @@ By hand, which ClawBox then leaves alone and shows as "Set by hand in the settin
 Not covered:
 
 - **OpenClaw**: a reminder a contact had put into the shared MAIN conversation before the update (TASK-4149) is text in that conversation by now and runs as the box's own. Look through the automations once.
+- **OpenClaw**: somebody let in only by ONE Telegram group's or topic's own `allowFrom` (set by hand; ClawBox writes none) is held by the plugin, but Settings does not list them. They are allowed by an entry under `tools.toolsBySender`, or by approving them.
 - **Hermes**: a messaging gateway somebody started by hand (`hermes gateway run`, or the one `hermes chat` starts where there is no service) is theirs to end, so it keeps the old guard, and contacts the tools, until it is restarted. The log says so, the notice waits, and both follow within a minute of its end. An update that reboots the box ends it anyway, but most updates do not reboot.
 - **Both**: `/update`, the code under an e-mail draft and a Coding Agent decision's buttons are answered by ClawBox for everybody on the approved Telegram list, as before. None of them gives a shell or a file.
 - **Both**: a box whose first and only approved contact is not its owner has them on record as the owner. Settings has no switch for the owner; the records above are where it is changed.
