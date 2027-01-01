@@ -245,6 +245,31 @@ describe("where the browser lets a page choose the output", () => {
     expect(setSinkId).not.toHaveBeenCalled();
     expect(open()).toHaveLength(1);
   });
+
+  it.each(["Headphones", "Bluetooth headset", "Earbuds speaker", "USB audio"])("raises the volume instead where \"%s\" is listed beside the earpiece and the loudspeaker", async (other) => {
+    localStorage.setItem("clawbox-call-louder", "1");
+    const setSinkId = outputs("Headset earpiece", "Speakerphone", other);
+    show();
+    await act(async () => {});
+    expect(setSinkId).not.toHaveBeenCalled();
+    expect(open()).toHaveLength(1);
+  });
+
+  it("leaves the loudspeaker when headphones are put in during the call", async () => {
+    const setSinkId = outputs("Headset earpiece", "Speakerphone");
+    const listed = navigator.mediaDevices;
+    const devices = Object.assign(new EventTarget(), { enumerateDevices: listed.enumerateDevices });
+    Object.defineProperty(navigator, "mediaDevices", { value: devices, configurable: true });
+    show();
+    await act(async () => {});
+    press();
+    await waitFor(() => expect(setSinkId).toHaveBeenLastCalledWith("Speakerphone"));
+    const before = await listed.enumerateDevices();
+    devices.enumerateDevices = async () => [...before, { kind: "audiooutput", deviceId: "h", label: "Wired headphones" } as MediaDeviceInfo];
+    await act(async () => { devices.dispatchEvent(new Event("devicechange")); });
+    await waitFor(() => expect(setSinkId).toHaveBeenLastCalledWith(""));
+    expect(open()).toHaveLength(1);
+  });
 });
 
 it.each([

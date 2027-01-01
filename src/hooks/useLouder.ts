@@ -26,6 +26,9 @@ const toggle = () => {
   window.dispatchEvent(new Event(ON_KEY));
 };
 
+const isEarpiece = ({ label }: MediaDeviceInfo) => /earpiece/i.test(label);
+const isSpeaker = ({ label }: MediaDeviceInfo) => /speaker/i.test(label) && !/ear/i.test(label);
+
 type Output = HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
 
 /**
@@ -45,14 +48,22 @@ export function useLouder({ state: { phase }, output }: Pick<CallControls, "stat
   const [speakerId, setSpeakerId] = useState<string | null>(null);
   useEffect(() => {
     if (!connected || typeof HTMLMediaElement === "undefined" || !("setSinkId" in HTMLMediaElement.prototype)) return;
-    let gone = false;
-    navigator.mediaDevices?.enumerateDevices?.().then((devices) => {
-      if (gone) return;
-      const outputs = devices.filter((d) => d.kind === "audiooutput" && d.deviceId && d.deviceId !== "default" && d.deviceId !== "communications");
-      const speaker = outputs.find((d) => /speaker/i.test(d.label) && !/ear/i.test(d.label));
-      setSpeakerId(speaker && outputs.some((d) => /earpiece/i.test(d.label)) ? speaker.deviceId : null);
-    }).catch(() => { /* no list: more volume, then */ });
-    return () => { gone = true; };
+    const devices = navigator.mediaDevices;
+    let asked = 0;
+    const look = () => {
+      const mine = ++asked;
+      devices?.enumerateDevices?.().then((list) => {
+        if (mine !== asked) return;
+        const outputs = list.filter((d) => d.kind === "audiooutput" && d.deviceId && d.deviceId !== "default" && d.deviceId !== "communications");
+        const speaker = outputs.find(isSpeaker);
+        // Anything else in the list may be headphones, and which one is in use is not told.
+        setSpeakerId(speaker && outputs.some(isEarpiece) && outputs.every((d) => isSpeaker(d) || isEarpiece(d)) ? speaker.deviceId : null);
+      }).catch(() => { /* no list: more volume, then */ });
+    };
+    look();
+    // Headphones put in during the call.
+    devices?.addEventListener?.("devicechange", look);
+    return () => { asked++; devices?.removeEventListener?.("devicechange", look); };
   }, [connected]);
 
   /** One change of the output after another: pressed quickly, an earlier one must not land last. */
