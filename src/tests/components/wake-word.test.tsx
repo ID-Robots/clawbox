@@ -69,6 +69,17 @@ const held = (phrase: WakePhrase): WakeStatus => ({
   ...(phrase === status.phrase ? status : { voice: `v-${phrase}`, samples: [], check: null, ...others.get(phrase) }), phrase, version: missing.has(phrase) ? null : "1",
 });
 
+/** What the box does to one phrase's recordings, the chosen one's or not. */
+const change = (phrase: WakePhrase, to: Partial<WakeStatus>) => { if (phrase === status.phrase) status = { ...status, ...to }; else others.set(phrase, { ...held(phrase), ...to }); };
+/** The owner picks another phrase in another tab. */
+let picks = 0;
+function pickElsewhere(phrase: WakePhrase) {
+  const chosen = held(phrase);
+  others.set(status.phrase, status);
+  status = chosen;
+  act(() => { window.dispatchEvent(new StorageEvent("storage", { key: "clawbox-wake-phrase", newValue: `${phrase} ${picks += 1}` })); });
+}
+
 let workers: FakeWorker[];
 class FakeWorker {
   onmessage: ((event: { data: WakeWorkerAnswer }) => void) | null = null;
@@ -198,19 +209,20 @@ beforeEach(() => {
     if (url.includes("/call/live") && method === "GET") { await new Promise<void>((done) => { assistantEnds = done; }); return Response.json({ end: true }); }
     if (url.includes("&sample=")) return new Response(new Uint8Array(8));
     if (method === "GET") await statusRead?.(init?.signal);
-    const named = new URL(url, "https://box.example").searchParams.get("phrase") as WakePhrase | null;
+    const query = new URL(url, "https://box.example").searchParams;
+    const named = (query.get("phrase") ?? WAKE_PHRASES.find((one) => held(one).voice === query.get("voice")) ?? status.phrase) as WakePhrase;
     if (method === "PATCH") {
       if (patchFails) return new Response(null, { status: 500 });
-      const chosen = held(named!);
+      const chosen = held(named);
       others.set(status.phrase, status);
       status = chosen;
     }
     const kind = /kind=(phrase|other)/.exec(url)?.[1] as "phrase" | "other" | undefined;
     if (method === "POST" && (uploads -= 1) < 0) return new Response(null, { status: 500 });
-    if (method === "POST" && kind) status = { ...status, samples: [...status.samples, { id: `${kind}-${status.samples.length + 1}`, kind }] };
-    if (method === "PUT") status = { ...status, check: JSON.parse(String(init?.body)) };
-    if (method === "DELETE") status = { ...status, samples: [], check: null };
-    return Response.json(held(named ?? status.phrase));
+    if (method === "POST" && kind) change(named, { samples: [...held(named).samples, { id: `${kind}-${held(named).samples.length + 1}`, kind }] });
+    if (method === "PUT") change(named, { check: JSON.parse(String(init?.body)) });
+    if (method === "DELETE") change(named, { samples: [], check: null });
+    return Response.json(held(named));
   });
   vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
@@ -1341,13 +1353,68 @@ describe("the choice of the phrase", () => {
     act(() => switchWakeWord(true));
     await listening();
     await screen.findByTestId("wake-word-phrase");
-    status = held("Hey Rhasspy");
-    act(() => { window.dispatchEvent(new StorageEvent("storage", { key: "clawbox-wake-phrase", newValue: "Hey Rhasspy 1" })); });
+    pickElsewhere("Hey Rhasspy");
     await listening(2);
     await settled("Hey Rhasspy");
     expect(wakeMics).toHaveLength(2);
     expect(wakeMics[0].live).toBe(false);
     await waitFor(() => expect(screen.getByTestId("wake-word-sign").textContent).toContain("“Hey Rhasspy”"));
+  });
+
+  it("while it loads, no recording starts: it would be the last phrase's", async () => {
+    status = { ...status, samples: [{ id: "phrase-1", kind: "phrase" }] };
+    render(<CallSettings />);
+    const record = await screen.findByTestId<HTMLButtonElement>("wake-word-record");
+    let go = () => {};
+    statusRead = () => new Promise((done) => { go = done; });
+    pick("Hey Jarvis");
+    for (const id of ["wake-word-record", "wake-word-record-talk", "wake-word-delete"]) expect(screen.getByTestId<HTMLButtonElement>(id).disabled, id).toBe(true);
+    fireEvent.click(record);
+    statusRead = null;
+    go();
+    await settled("Hey Jarvis");
+    expect(wakeMics).toHaveLength(0);
+    expect(record.disabled).toBe(false);
+  });
+
+  it.each<[string, WakeStatus["samples"]]>([
+    ["learned from", [{ id: "other-1", kind: "other" }]],
+    ["only saved", []],
+  ])("made in another tab during a recording that is %s: that one stays with its phrase, and the choice shows when it is over", async (_, samples) => {
+    status = { ...status, samples };
+    render(<CallSettings />);
+    fireEvent.click(await screen.findByTestId("wake-word-record"));
+    await waitFor(() => expect(wakeMics[0]?.chunks.onmessage).toBeTruthy());
+    const hear = (chunks: number) => act(async () => { for (let i = 0; i < chunks; i += 1) wakeMics[0].chunks.onmessage?.({ data: new Float32Array(WAKE_CHUNK) }); });
+    await hear(26);
+    pickElsewhere("Hey Jarvis");
+    await hear(38);
+    expect(screen.getByTestId("wake-word-doing").textContent).toBe("Say “Hey Mycroft” now (2 of 10)");
+    expect(shown()).toEqual(["Hey Mycroft", "Hey Mycroft"]);
+    await hear(345);
+    await settled("Hey Jarvis");
+    expect(screen.queryByTestId("wake-word-samples")).toBeNull();
+    expect(asked.filter((one) => one.method === "POST").map((one) => one.path)).toEqual(Array(10).fill("/setup-api/call/wake-word?kind=phrase&voice=v1"));
+    expect(held("Hey Mycroft").samples).toHaveLength(samples.length + 10);
+    expect(held("Hey Mycroft").check !== null).toBe(samples.length > 0);
+    expect(held("Hey Jarvis")).toMatchObject({ samples: [], check: null });
+  });
+
+  it("made in another tab takes back the question about deleting the last phrase's recordings", async () => {
+    status = { ...status, samples: [{ id: "phrase-1", kind: "phrase" }] };
+    others.set("Hey Jarvis", { samples: [{ id: "phrase-2", kind: "phrase" }] });
+    render(<CallSettings />);
+    fireEvent.click(await screen.findByTestId("wake-word-delete"));
+    expect(screen.getByTestId("wake-word-delete").textContent).toContain("Delete all of them?");
+    pickElsewhere("Hey Jarvis");
+    await settled("Hey Jarvis");
+    expect(screen.getByTestId("wake-word-delete").textContent).toContain("Delete my recordings of “Hey Jarvis”");
+    fireEvent.click(screen.getByTestId("wake-word-delete"));
+    await act(async () => {});
+    expect(asked.some((one) => one.method === "DELETE")).toBe(false);
+    fireEvent.click(screen.getByTestId("wake-word-delete"));
+    await waitFor(() => expect(screen.queryByTestId("wake-word-samples")).toBeNull());
+    expect(held("Hey Mycroft").samples).toHaveLength(1);
   });
 
   it("made in another browser is found out by the one that listens", async () => {

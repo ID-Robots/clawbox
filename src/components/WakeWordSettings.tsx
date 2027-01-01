@@ -127,15 +127,19 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
   /** The choice while it is tried, and the last one that came to nothing. */
   const [picked, setPicked] = useState<{ phrase: WakePhrase; failed: boolean } | null>(null);
   const [doing, setDoing] = useState<Doing>(null);
-  const [sure, setSure] = useState(false);
+  /** The phrase whose recordings "Delete all of them?" asks about. */
+  const [sure, setSure] = useState<WakePhrase | null>(null);
   const abort = useRef<AbortController | null>(null);
   const changes = useRef(0);
+  const changing = useRef(false);
+  const [over, setOver] = useState(0);
 
   // Again when a training ends: the panel may have been opened in the middle of it. And when it was out of sight: another browser may have chosen.
+  // Not in the middle of a recording: the words asked for stay those of the phrase it is saved for, and a choice made meanwhile shows when it is over.
   useEffect(() => {
     let gone = false;
     const read = () => {
-      if (document.visibilityState !== "visible") return;
+      if (document.visibilityState !== "visible" || changing.current) return;
       const before = changes.current;
       // An answer from before a delete would show the recordings again.
       readWakeWord().then((answer) => { if (!gone && changes.current === before) { setStatus(answer); setUnread(false); } }, () => { if (!gone) setUnread(true); });
@@ -143,7 +147,7 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
     read();
     document.addEventListener("visibilitychange", read);
     return () => { gone = true; document.removeEventListener("visibilitychange", read); };
-  }, [training, round]);
+  }, [training, round, over]);
   // Closed, a recording stops as with Stop. What is whole is still saved and learned from.
   // A message that was on screen has been read; one that comes later waits for the next panel.
   useEffect(() => () => { abort.current?.abort(); setSaid(null); }, []);
@@ -159,6 +163,8 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
     );
   }
   const { phrase, samples } = status;
+  // Chosen elsewhere meanwhile: the question was about the other one's.
+  if (sure && sure !== phrase) setSure(null);
   const count = (kind: WakeSampleKind) => samples.filter((one) => one.kind === kind).length;
 
   /**
@@ -170,9 +176,10 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
     const line = claimCallLine();
     if (!line) return;
     changes.current += 1;
+    changing.current = true;
     abort.current = new AbortController();
     setSaid(null);
-    setSure(false);
+    setSure(null);
     try {
       const changed = await work(abort.current.signal);
       if (!changed) return;
@@ -186,6 +193,8 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
       setSaid(mic === "denied" ? CALL_ERROR_TEXTS.mic_denied : mic === "no_mic" ? ["call.wake.noMic", "No microphone was found. A ClawBox has none of its own: connect a USB microphone."] : ["call.settings.saveFailed", "That could not be saved. Try again."]);
     } finally {
       line.release();
+      changing.current = false;
+      setOver((times) => times + 1);
       setDoing(null);
       setWakePage({ training: false });
     }
@@ -216,7 +225,7 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
   const choose = async (next: WakePhrase) => {
     setPicked({ phrase: next, failed: false });
     setSaid(null);
-    setSure(false);
+    setSure(null);
     try {
       setStatus(await chooseWakePhrase(next));
       setPicked(null);
@@ -227,7 +236,7 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
   const trying = picked !== null && !picked.failed;
 
   // Deleting needs no microphone.
-  const held = doing !== null || training || taken;
+  const held = trying || doing !== null || training || taken;
   const busy = insecure || held;
   const doingText = training || !doing ? tr("call.wake.training", "Learning your voice…") : (
     doing.t === "ready" ? tr("call.wake.ready", "Get ready…")
@@ -288,7 +297,7 @@ export default function WakeWordSettings({ insecure }: { /** No microphone on th
             )}
             {samples.length > 0 && (
               <Button small tone="bad" icon="delete" disabled={held} testId="wake-word-delete" onClick={() => {
-                if (!sure) { setSure(true); return; }
+                if (!sure) { setSure(phrase); return; }
                 void change(async () => { setStatus(await sendWakeWord(phraseQuery(phrase), "DELETE")); return null; });
               }}>{sure ? tr("call.wake.deleteSure", "Delete all of them?") : tr("call.wake.delete", "Delete my recordings of “{phrase}”", { phrase })}</Button>
             )}

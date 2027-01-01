@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,8 +21,11 @@ import { DELETE, GET, PATCH, POST, PUT } from "@/app/setup-api/call/wake-word/ro
 import { WAKE_FEATURES } from "@/lib/call/wake-detector";
 import { WAKE_PHRASES } from "@/lib/call/wake-phrases";
 import { WAKE_WORD_ENABLED_ENV, wakeWordEnabled } from "@/lib/call/wake-word-switch";
-import { WAKE_SAMPLE_MAX_BYTES, WAKE_SAMPLES_MAX } from "@/lib/call/wake-store";
+import { WAKE_MODEL_SHA256, WAKE_SAMPLE_MAX_BYTES, WAKE_SAMPLES_MAX } from "@/lib/call/wake-store";
 
+/** What the repository holds. */
+const shipped = (file = "") => join(process.cwd(), "config", "wake-word", file);
+const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const models = () => join(box.root, "config", "wake-word");
 const root = () => join(box.data, "wake-word");
 const voice = (phrase = "hey_mycroft") => join(root(), "voice", phrase);
@@ -34,6 +37,8 @@ const call = (handler: (request: Request) => Promise<Response>, method: string, 
 const record = async (kind: string, pcm: BodyInit = sound(), voice?: string) =>
   call(POST, "POST", `?kind=${kind}&voice=${encodeURIComponent(voice ?? (await status()).voice)}`, pcm);
 const sound = (seconds = 3) => new Uint8Array(seconds * 32_000).fill(7);
+/** A training names its phrase. */
+const MYCROFT = "?phrase=Hey+Mycroft";
 const CHECK = { weights: Array(WAKE_FEATURES).fill(0.5), bias: -1, threshold: 0.7 };
 
 const FILES = { mel: "melspectrogram.onnx", embedding: "speech_embedding.onnx", "Hey Mycroft": "hey_mycroft.onnx", "Hey Jarvis": "hey_jarvis.onnx", "Hey Rhasspy": "hey_rhasspy.onnx" };
@@ -50,8 +55,7 @@ beforeEach(() => {
   vi.stubEnv(WAKE_WORD_ENABLED_ENV, "1");
   owner.mockReset().mockResolvedValue(true);
   box.store.clear();
-  mkdirSync(models(), { recursive: true });
-  for (const [which, file] of Object.entries(FILES)) writeFileSync(join(models(), file), which);
+  cpSync(shipped(), models(), { recursive: true });
 });
 afterEach(() => { vi.unstubAllEnvs(); rmSync(box.root, { recursive: true, force: true }); });
 
@@ -87,8 +91,10 @@ describe("who may", () => {
 
 describe("the models", () => {
   it("come with ClawBox as they were cleared, with their credits, and no others", () => {
-    const shipped = join(process.cwd(), "config", "wake-word");
-    expect(Object.fromEntries(readdirSync(shipped).map((name) => [name, createHash("sha256").update(readFileSync(join(shipped, name))).digest("hex")]))).toEqual({
+    const held = Object.fromEntries(readdirSync(shipped()).map((name) => [name, sha256(readFileSync(shipped(name)))]));
+    // The box goes by this list: a file that is not on it as it is counts as damaged.
+    expect({ "CREDITS.md": held["CREDITS.md"], ...WAKE_MODEL_SHA256 }).toEqual(held);
+    expect(held).toEqual({
       "CREDITS.md": "c6fe6c0bc17f5e0ff19a2c6b63b85635d74b24de1db25893c4dcb268251599c3",
       "hey_jarvis.onnx": "0e025e969884bee57f1ad355dd0d1858803f147b890f0d2472489fec4a00fabf",
       "hey_mycroft.onnx": "0411e72f52914400deb23d1816f3ca567f54ef7ef2d82b31cad8872866816ecd",
@@ -101,8 +107,10 @@ describe("the models", () => {
   it("are there for every phrase with nothing in data/wake-word", async () => {
     expect(await status()).toMatchObject({ phrase: "Hey Mycroft", version: expect.any(String), samples: [], check: null });
     for (const phrase of WAKE_PHRASES) {
-      for (const which of ["mel", "embedding"]) expect(await (await call(GET, "GET", `?model=${which}&phrase=${phrase}`)).text()).toBe(which);
-      expect(await (await call(GET, "GET", `?model=word&phrase=${phrase}`)).text()).toBe(phrase);
+      for (const [which, file] of [["mel", FILES.mel], ["embedding", FILES.embedding], ["word", FILES[phrase]]]) {
+        const answer = await call(GET, "GET", `?model=${which}&phrase=${phrase}`);
+        expect(sha256(new Uint8Array(await answer.arrayBuffer())), file).toBe(WAKE_MODEL_SHA256[file]);
+      }
     }
     expect((await call(GET, "GET", "?model=word&phrase=Alexa")).status).toBe(400);
     expect(readdirSync(box.root)).toEqual(["config"]);
@@ -119,8 +127,25 @@ describe("the models", () => {
   it.each(["mel", "embedding", "Hey Mycroft"] as const)("with %s missing the box says so, and has the phrase again once it is back", async (missing) => {
     rmSync(join(models(), FILES[missing]));
     expect(await status()).toMatchObject({ phrase: "Hey Mycroft", version: null });
-    writeFileSync(join(models(), FILES[missing]), missing);
+    copyFileSync(shipped(FILES[missing]), join(models(), FILES[missing]));
     expect((await status()).version).toEqual(expect.any(String));
+  });
+
+  it.each(["mel", "embedding", "Hey Jarvis"] as const)("with %s damaged the box says the same, whatever the file still answers, and refuses the phrase", async (which) => {
+    const file = join(models(), FILES[which]);
+    const query = `?model=${which === "Hey Jarvis" ? "word" : which}&phrase=Hey+Jarvis`;
+    const { version } = await status("?phrase=Hey+Jarvis");
+    const { size, mtime } = statSync(file);
+    writeFileSync(file, readFileSync(file).fill(0, size >> 1, (size >> 1) + 65_536));
+    expect(await status("?phrase=Hey+Jarvis")).toMatchObject({ phrase: "Hey Jarvis", version: null });
+    expect((await call(GET, "GET", query)).status).toBe(404);
+    expect((await choose("Hey Jarvis")).status).toBe(409);
+    // By size and time still the one that was found whole: it is not handed out all the same.
+    utimesSync(file, mtime, mtime);
+    expect((await call(GET, "GET", `${query}&v=${encodeURIComponent(version)}`)).status).toBe(404);
+    copyFileSync(shipped(FILES[which]), file);
+    expect((await choose("Hey Jarvis")).status).toBe(200);
+    expect((await call(GET, "GET", query)).status).toBe(200);
   });
 });
 
@@ -147,7 +172,7 @@ describe("the phrase", () => {
     expect(held).toMatchObject({ phrase, samples: [{ id: "phrase-1" }, { id: "phrase-2" }, { id: "other-3" }], check: CHECK });
     expect(await (await call(GET, "GET", "?sample=phrase-2")).text()).toBe("phrase-2.pcm");
     // The models are ours, not those that were put there.
-    expect(await (await call(GET, "GET", "?model=mel")).text()).toBe("mel");
+    expect(sha256(new Uint8Array(await (await call(GET, "GET", "?model=mel")).arrayBuffer()))).toBe(WAKE_MODEL_SHA256[FILES.mel]);
     expect(readdirSync(root(), { recursive: true })).toEqual(before);
     expect((await (await record("phrase")).json()).samples).toHaveLength(4);
     expect(readdirSync(join(root(), "voice"))).toEqual([word]);
@@ -172,14 +197,14 @@ describe("the owner's recordings", () => {
     expect(new Uint8Array(await back.arrayBuffer())).toEqual(pcm);
     expect(back.headers.get("cache-control")).toBe("no-store");
 
-    expect((await (await call(PUT, "PUT", "", trained)).json()).check).toEqual(CHECK);
+    expect((await (await call(PUT, "PUT", MYCROFT, trained)).json()).check).toEqual(CHECK);
     for (const name of readdirSync(voice())) expect(statSync(join(voice(), name)).mode & 0o077).toBe(0);
     expect(statSync(voice()).mode & 0o077).toBe(0);
 
     expect(await (await call(DELETE, "DELETE")).json()).toMatchObject({ phrase: "Hey Mycroft", samples: [], check: null });
     expect(readdirSync(join(root(), "voice"))).toEqual([]);
     // A tab that was still learning from them comes too late.
-    expect((await call(PUT, "PUT", "", trained)).status).toBe(400);
+    expect((await call(PUT, "PUT", MYCROFT, trained)).status).toBe(400);
     expect(readdirSync(join(root(), "voice"))).toEqual([]);
   });
 
@@ -187,10 +212,10 @@ describe("the owner's recordings", () => {
     const { samples } = await (await record("phrase", sound())).json();
     await call(DELETE, "DELETE");
     const { samples: anew } = await (await record("phrase", sound())).json();
-    const save = (from: { id: string }[]) => call(PUT, "PUT", "", JSON.stringify({ ...CHECK, samples: from.map((one) => one.id) }));
+    const save = (from: { id: string }[]) => call(PUT, "PUT", MYCROFT, JSON.stringify({ ...CHECK, samples: from.map((one) => one.id) }));
     expect((await save([...samples, ...anew])).status).toBe(400);
     expect((await save([])).status).toBe(400);
-    expect((await call(PUT, "PUT", "", JSON.stringify(CHECK))).status).toBe(400);
+    expect((await call(PUT, "PUT", MYCROFT, JSON.stringify(CHECK))).status).toBe(400);
     expect(readdirSync(voice())).not.toContain("check.json");
     expect((await save(anew)).status).toBe(200);
   });
@@ -236,7 +261,7 @@ describe("the owner's recordings", () => {
     const { samples } = await (await call(GET, "GET")).json();
     expect(samples).toHaveLength(WAKE_SAMPLES_MAX);
     const ids = samples.map((one: { id: string }) => one.id);
-    const saves = await Promise.all([0.1, 0.2, 0.3].map((bias) => call(PUT, "PUT", "", JSON.stringify({ ...CHECK, bias, samples: ids }))));
+    const saves = await Promise.all([0.1, 0.2, 0.3].map((bias) => call(PUT, "PUT", MYCROFT, JSON.stringify({ ...CHECK, bias, samples: ids }))));
     expect(saves.map((one) => one.status)).toEqual([200, 200, 200]);
     expect((await (await call(GET, "GET")).json()).check.bias).toBe(0.3);
     expect(readdirSync(voice()).filter((name) => name.endsWith(".tmp"))).toEqual([]);
@@ -264,8 +289,9 @@ describe("the owner's recordings", () => {
   });
 
   it("a training that is not one is not saved", async () => {
-    expect((await call(PUT, "PUT", "", "not json")).status).toBe(400);
-    expect((await call(PUT, "PUT", "", JSON.stringify({ ...CHECK, weights: [1] }))).status).toBe(400);
-    expect((await call(PUT, "PUT", "", "x".repeat(200_000))).status).toBe(413);
+    expect((await call(PUT, "PUT", MYCROFT, "not json")).status).toBe(400);
+    expect((await call(PUT, "PUT", MYCROFT, JSON.stringify({ ...CHECK, weights: [1] }))).status).toBe(400);
+    expect((await call(PUT, "PUT", MYCROFT, "x".repeat(200_000))).status).toBe(413);
+    expect((await call(PUT, "PUT", "", JSON.stringify(CHECK))).status).toBe(400);
   });
 });

@@ -55,7 +55,7 @@ const unknownPhrase = () => refuse("There is no such wake phrase.", "bad_phrase"
 /**
  * GET /setup-api/call/wake-word → the owner's phrase, the recordings and the
  * trained check; `?model=mel|embedding|word` → a model; `?sample=<id>` → a
- * recording. `?phrase=` asks about another phrase, here and in PUT and DELETE.
+ * recording. `?phrase=` asks about another phrase, here and in DELETE.
  */
 export async function GET(request: Request) {
   const refused = await closedTo(request);
@@ -93,13 +93,14 @@ export async function POST(request: Request) {
   });
 }
 
-/** PUT the check the owner's browser trained from those recordings. */
+/** PUT ?phrase=, the check the owner's browser trained from the recordings of that phrase. */
 export async function PUT(request: Request) {
   const refused = await closedTo(request);
   if (refused) return refused;
   return answer("save the training", async () => {
-    const phrase = await phraseOf(new URL(request.url).searchParams);
-    if (!phrase) return unknownPhrase();
+    // Always named: looking up the owner's choice here would let one training overtake another.
+    const phrase = new URL(request.url).searchParams.get("phrase");
+    if (!isWakePhrase(phrase)) return unknownPhrase();
     const body = await readBody(request, CHECK_MAX_BYTES);
     if (!body) return refuse("The training is too large.", "too_large", 413);
     let check: unknown = null;

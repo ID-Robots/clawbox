@@ -62,10 +62,9 @@ async function startModels(files: Uint8Array[]): Promise<WakeModels> {
     embed: (frames) => embed(frames, [1, 76, 32, 1]),
     word: async (features) => (await word(features, [1, 16, 96]))[0],
   };
-  // A damaged one may load and fail at the first sound, when the page already says that it listens.
-  await models.mel(new Float32Array(1_760));
-  await models.embed(new Float32Array(76 * 32));
-  await models.word(new Float32Array(WAKE_FEATURES));
+  // A damaged one may load and fail at the first sound, when the page already says that it listens: it throws, or what it answers is no number.
+  const first = [...await models.mel(new Float32Array(1_760)), ...await models.embed(new Float32Array(76 * 32)), await models.word(new Float32Array(WAKE_FEATURES))];
+  if (!first.every(Number.isFinite)) throw new Error("not a number");
   return models;
 }
 

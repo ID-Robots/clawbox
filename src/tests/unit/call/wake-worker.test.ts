@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { WakeWorkerAnswer, WakeWorkerRequest } from "@/lib/call/wake-worker";
 
-/** What a model file holds here: "ok", "damaged" (it does not load) or "broken" (it loads and does not run). */
+/** What a model file holds here: "ok", "damaged" (it does not load), "broken" (it loads and does not run) or "nonsense" (it runs and answers no number). */
 let files: Record<string, string | number>;
 vi.mock("onnxruntime-web/wasm", () => ({
   env: { wasm: {} },
@@ -9,7 +9,7 @@ vi.mock("onnxruntime-web/wasm", () => ({
   InferenceSession: { create: async (bytes: Uint8Array) => {
     const held = new TextDecoder().decode(bytes);
     if (held === "damaged") throw new Error("protobuf parsing failed");
-    return { inputNames: ["in"], outputNames: ["out"], run: async () => { if (held === "broken") throw new Error("shape"); return { out: { data: new Float32Array(1) } }; } };
+    return { inputNames: ["in"], outputNames: ["out"], run: async () => { if (held === "broken") throw new Error("shape"); return { out: { data: new Float32Array(1).fill(held === "nonsense" ? NaN : 0) } }; } };
   } },
 }));
 vi.mock("@/lib/call/wake-detector", () => ({ WAKE_FEATURES: 1_536, createWakeDetector: () => ({ push: async () => ({ hit: false }), skip() {} }) }));
@@ -46,8 +46,8 @@ it("says that it hears at the first sound, once, and not for a microphone that o
   expect(asked.map((query) => query.get("phrase"))).toEqual(["Hey Jarvis", "Hey Jarvis", "Hey Jarvis"]);
 });
 
-it.each(["mel", "embedding", "word"])("with %s missing, damaged or not running it is not ready, and is once that is mended", async (which) => {
-  for (const held of [404, "damaged", "broken"]) {
+it.each(["mel", "embedding", "word"])("with %s missing, damaged, not running or answering nonsense it is not ready, and is once that is mended", async (which) => {
+  for (const held of [404, "damaged", "broken", "nonsense"]) {
     files[which] = held;
     await load();
     expect(said.splice(0), String(held)).toEqual([{ t: "no_model" }]);

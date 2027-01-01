@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import fs from "fs/promises";
 import path, { untraced } from "@/lib/runtime-path";
 import { CONFIG_ROOT, DATA_DIR, get, set } from "@/lib/config-store";
@@ -30,6 +30,14 @@ import { isWakePhrase, WAKE_PHRASES, type WakePhrase } from "./wake-phrases";
 export const WAKE_PHRASE_KEY = "call_wake_phrase";
 
 const MODELS = path.join(CONFIG_ROOT, "config", "wake-word");
+/** The files as they are shipped. A damaged one may still load, run and answer nonsense. */
+export const WAKE_MODEL_SHA256: Record<string, string> = {
+  "hey_jarvis.onnx": "0e025e969884bee57f1ad355dd0d1858803f147b890f0d2472489fec4a00fabf",
+  "hey_mycroft.onnx": "0411e72f52914400deb23d1816f3ca567f54ef7ef2d82b31cad8872866816ecd",
+  "hey_rhasspy.onnx": "1327d76deff084b6abb94b3d3e7c65d665b82c82e6c148a9bf251f0a89b76387",
+  "melspectrogram.onnx": "e67e26ab4af7b0b87381a6a780ed64740ab7a390aa8e200499494cdc2bab5f7c",
+  "speech_embedding.onnx": "2eccd562a5c4b291f7245071f67b9a4adfec2969551ce55337b902c023b4d1c6",
+};
 const ROOT = path.join(DATA_DIR, "wake-word");
 const VOICE = path.join(ROOT, "voice");
 
@@ -46,7 +54,7 @@ export type WakeModelFile = (typeof WAKE_MODEL_FILES)[number];
 export interface WakeStatus {
   /** What to say: the owner's choice, or the phrase that was asked about. */
   phrase: WakePhrase;
-  /** Changes with the phrase's model files, so a browser may keep them until then; null when one of them is missing. */
+  /** Changes with the phrase's model files, so a browser may keep them until then; null when one of them is missing or damaged. */
   version: string | null;
   /** Another one after every delete and for every phrase: a recording made before that is not taken after it. */
   voice: string;
@@ -73,11 +81,27 @@ export async function writeWakePhrase(phrase: WakePhrase): Promise<void> {
   await set(WAKE_PHRASE_KEY, phrase);
 }
 
-const modelPath = (phrase: WakePhrase, which: WakeModelFile) =>
-  path.join(MODELS, `${which === "mel" ? "melspectrogram" : which === "embedding" ? "speech_embedding" : fileOf(phrase)}.onnx`);
+const modelFile = (phrase: WakePhrase, which: WakeModelFile) =>
+  `${which === "mel" ? "melspectrogram" : which === "embedding" ? "speech_embedding" : fileOf(phrase)}.onnx`;
 
+/** Null for a file that is missing, and for one that is not as it was shipped. */
 export async function readWakeModel(phrase: WakePhrase, which: WakeModelFile): Promise<Buffer | null> {
-  return fs.readFile(modelPath(phrase, which)).catch(() => null);
+  const file = modelFile(phrase, which);
+  const bytes = await fs.readFile(path.join(MODELS, file)).catch(() => null);
+  return bytes && createHash("sha256").update(bytes).digest("hex") === WAKE_MODEL_SHA256[file] ? bytes : null;
+}
+
+/** The size and time each file had when it was last found whole: a page that listens asks every minute, and only a changed file is read again for it. */
+const whole = new Map<string, string>();
+async function modelVersion(phrase: WakePhrase, which: WakeModelFile): Promise<string | null> {
+  const file = modelFile(phrase, which);
+  const stat = await fs.stat(path.join(MODELS, file)).catch(() => null);
+  if (!stat) return null;
+  const version = `${stat.size}-${Math.round(stat.mtimeMs)}`;
+  if (whole.get(file) === version) return version;
+  if (!(await readWakeModel(phrase, which))) return null;
+  whole.set(file, version);
+  return version;
 }
 
 /** Recordings of one phrase are no use to another, so each has its own folder, and keeps the one it had. */
@@ -107,12 +131,12 @@ let deletion = randomUUID();
 const voiceOf = (phrase: WakePhrase) => `${deletion}.${phrase}`;
 
 export async function readWakeStatus(phrase: WakePhrase): Promise<WakeStatus> {
-  const stats = await Promise.all(WAKE_MODEL_FILES.map((which) => fs.stat(modelPath(phrase, which)).catch(() => null)));
+  const versions = await Promise.all(WAKE_MODEL_FILES.map((which) => modelVersion(phrase, which)));
   const dir = await voiceDir(phrase);
   const check = await fs.readFile(path.join(dir, "check.json"), "utf8").then((text) => parseWakeCheck(JSON.parse(text), WAKE_FEATURES)).catch(() => null);
   return {
     phrase,
-    version: stats.every((stat) => stat?.isFile()) ? stats.map((stat) => `${stat!.size}-${Math.round(stat!.mtimeMs)}`).join(".") : null,
+    version: versions.includes(null) ? null : versions.join("."),
     voice: voiceOf(phrase),
     samples: await listSamples(dir),
     check,
