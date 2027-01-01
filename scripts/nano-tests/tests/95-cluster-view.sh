@@ -500,6 +500,17 @@ cat "$out"
 rm -f "$out" "$out.end"
 '
 COUT=$(board "$CONCURRENT" "$DIR")
+# An open chat on a Hermes box has its models reconciled after a web server
+# restart; an engine read that meets this says "changing" and names no gate.
+# That is the right answer, not the one this test is about: ask again once the
+# remembered answer is too old to be shown (30 s), with the cleanup's time kept.
+for _ in 1 2 3; do
+  [ "$(printf '%s\n' "$COUT" | tail -n +11 | jq -r '.engine.unread // empty' 2>/dev/null)" = changing ] || break
+  [ "$(left_s)" -gt 400 ] || break
+  note "the engine's settings were being changed during the read; reading again"
+  sleep 31
+  COUT=$(board "$CONCURRENT" "$DIR")
+done
 STATS_STATUS=$(printf '%s\n' "$COUT" | sed -n 1p)
 STATS_MS=$(printf '%s\n' "$COUT" | sed -n 2p)
 CLUSTER_MS=$(printf '%s\n' "$COUT" | sed -n 3p)
