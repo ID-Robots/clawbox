@@ -1476,6 +1476,63 @@ describe("a round whose run can no longer be resumed", () => {
     expect(review.pushBranch).toHaveBeenCalledWith(expect.any(String), runBranchName(RUN_ID));
   });
 
+  it("says the round took a fresh run when a secret its session knew is gone, though that session was there to resume (TASK-4156)", async () => {
+    const file = path.join(root, "data", "coding-agent-runs.json");
+    const [record] = JSON.parse(fs.readFileSync(file, "utf-8"));
+    fs.writeFileSync(file, JSON.stringify([{ ...record, taskMasked: null, status: "completed", error: null, secretNames: ["DEPLOY_TOKEN"], secretScopes: { DEPLOY_TOKEN: "@box" } }]));
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    lib.resumePullRequestWatches();
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("clean"); }, { timeout: 20_000 });
+
+    expect(fs.readFileSync(path.join(base, "last-argv.txt"), "utf-8")).not.toContain("--resume");
+    expect(lib.getRun(RUN_ID)?.review).toMatchObject({ round: 1, fixMode: "fresh", fixDetail: expect.stringMatching(/^A secret run \S+ used has changed or is gone/) });
+    const task = fs.readFileSync(path.join(base, "last-task.txt"), "utf-8");
+    expect(task).toMatch(/You start in a new session.*What was asked there:.*build the thing/);
+    // It is not told the pull request is its own, and it is told to read the branch first.
+    expect(task).toContain(`The pull request #${PR_NUMBER}`);
+    expect(task).toContain("git fetch origin");
+    expect(task).toContain("git diff origin/beta...HEAD");
+  });
+
+  it("tells the round what it is when a secret its session knew is replaced right after it was read (TASK-4156)", async () => {
+    const store = await import("@/lib/project-secrets");
+    await store.setSecret({ name: "DEPLOY_TOKEN", value: "made-up-value-the-run-started-with-01234567", scope: "@box", inject: true });
+    const file = path.join(root, "data", "coding-agent-runs.json");
+    const [record] = JSON.parse(fs.readFileSync(file, "utf-8"));
+    fs.writeFileSync(file, JSON.stringify([{ ...record, taskMasked: null, status: "completed", error: null, secretNames: ["DEPLOY_TOKEN"], secretScopes: { DEPLOY_TOKEN: "@box" }, secretsResolvedAt: Date.now() }]));
+    let asked = 0;
+    vi.resetModules();
+    vi.doMock("@/lib/project-secrets", async () => {
+      const real = await vi.importActual<typeof import("@/lib/project-secrets")>("@/lib/project-secrets");
+      return { ...real, readRunSecretsBack: async (run: Parameters<typeof real.readRunSecretsBack>[0]) => {
+        const back = await real.readRunSecretsBack(run);
+        asked += 1;
+        if (asked === 1) {
+          await new Promise((resolve) => setTimeout(resolve, 5)); // saved later than the run resolved it
+          await real.setSecret({ name: "DEPLOY_TOKEN", value: "made-up-value-put-in-its-place-since-76543210", scope: "@box", inject: true });
+        }
+        return back;
+      } };
+    });
+    try {
+      lib = await import("@/lib/coding-agent");
+      lib.resumePullRequestWatches();
+      await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("clean"); }, { timeout: 20_000 });
+    } finally {
+      vi.doUnmock("@/lib/project-secrets");
+    }
+
+    expect(asked).toBeGreaterThan(0);
+    const resumed = fs.readFileSync(path.join(base, "last-argv.txt"), "utf-8").includes("--resume");
+    const task = fs.readFileSync(path.join(base, "last-task.txt"), "utf-8");
+    expect(lib.getRun(RUN_ID)?.review?.fixMode).toBe(resumed ? "resumed" : "fresh");
+    expect(lib.getRun(RUN_ID)?.review?.fixDetail).toMatch(resumed ? /^Resumed run/ : /^A secret run/);
+    expect(task).toContain(`${resumed ? "Your" : "The"} pull request #${PR_NUMBER}`);
+    expect(task.includes("git fetch origin")).toBe(!resumed);
+    expect(task.includes("You start in a new session")).toBe(!resumed);
+  });
+
   it("seeds the round from the ORIGIN when the previous round's record is gone", async () => {
     // `review.fixRunId` names a run the owner cleared out of the history. The
     // seed has to fall back to the origin, which is the record the loop is

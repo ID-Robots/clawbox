@@ -3232,6 +3232,7 @@ const table: Record<string, string> = {
   "codingAgent.stepStartedWithOn": "Стартирано с {model} в {provider}",
   "codingAgent.stepStartedWithRole": "Стартирано с {model} в {provider} ({role})",
   "codingAgent.stepStartingFresh": "Започва отначало: {id} не можеше просто да продължи",
+  "codingAgent.stepStartingFreshSecrets": "Започва отначало: тайна, която {id} използваше, е сменена или вече я няма",
   "codingAgent.stepStopRequested": "Помолен да спре",
   "codingAgent.stepSubagentFinished": "Помощник приключи",
   "codingAgent.stepSubagentRefused": "Помощник е отказан",

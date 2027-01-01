@@ -3232,6 +3232,7 @@ const table: Record<string, string> = {
   "codingAgent.stepStartedWithOn": "Gestartet mit {model} bei {provider}",
   "codingAgent.stepStartedWithRole": "Gestartet mit {model} bei {provider} ({role})",
   "codingAgent.stepStartingFresh": "Beginnt neu: {id} konnte nicht einfach weiterlaufen",
+  "codingAgent.stepStartingFreshSecrets": "Beginnt neu: Ein Geheimnis, das {id} genutzt hat, ist geändert oder nicht mehr da",
   "codingAgent.stepStopRequested": "Um Stopp gebeten",
   "codingAgent.stepSubagentFinished": "Helfer fertig",
   "codingAgent.stepSubagentRefused": "Helfer abgelehnt",

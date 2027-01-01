@@ -1062,6 +1062,7 @@ export const sv: Record<string, string> = {
   "codingAgent.stepWorkflowRefused": "Hjälparna nekades",
   "codingAgent.stepResuming": "Fortsätter där den slutade",
   "codingAgent.stepStartingFresh": "Börjar om från början: {id} kunde inte bara fortsätta",
+  "codingAgent.stepStartingFreshSecrets": "Börjar om från början: en hemlighet som {id} använde har ändrats eller finns inte längre",
   "codingAgent.stepNoRepository": "Mappen har ingen ändringshistorik än (git)",
   "codingAgent.stepNotRepositoryRoot": "En del av kodförrådet i {root}, inte ett eget",
   "codingAgent.stepWorktree": "Arbetar i en egen kopia av projektet, på {branch} från {base}",

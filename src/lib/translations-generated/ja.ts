@@ -3232,6 +3232,7 @@ const table: Record<string, string> = {
   "codingAgent.stepStartedWithOn": "{provider} の {model} で開始しました",
   "codingAgent.stepStartedWithRole": "{provider} の {model} で開始しました（{role}）",
   "codingAgent.stepStartingFresh": "新しく始めます：{id}はそのまま続けられませんでした",
+  "codingAgent.stepStartingFreshSecrets": "新しく始めます：{id}が使っていたシークレットが変わったか、もうありません",
   "codingAgent.stepStopRequested": "停止を依頼しました",
   "codingAgent.stepSubagentFinished": "ヘルパーが終わりました",
   "codingAgent.stepSubagentRefused": "ヘルパーは拒否されました",

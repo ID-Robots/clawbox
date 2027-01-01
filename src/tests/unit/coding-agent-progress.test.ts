@@ -239,6 +239,7 @@ describe("the runner's own sentences are keyed", () => {
     [RUNNER_STEP.started("deepseek-v4-flash[1m]"), "startedWith"],
     [RUNNER_STEP.reviewPass("run-gywqvpbg"), "reviewPass"],
     [RUNNER_STEP.startingFresh("run-abc"), "startingFresh"],
+    [RUNNER_STEP.startingFreshSecrets("run-abc"), "startingFreshSecrets"],
     [RUNNER_STEP.workingOnBranch("clawbox/run-1", "main"), "workingOnBranch"],
     [RUNNER_STEP.noPullRequest("no remote"), "noPullRequest"],
     [RUNNER_STEP.committed("4f21ab9", false), "committed"],
