@@ -27,6 +27,25 @@ describe("openclawUpdateSkip", () => {
       .toEqual({ skip: true, version: "2026.5.3-1" });
   });
 
+  it.each([
+    ["a note before it", "Config note: read only\nOpenClaw 2026.11.1 (abc)\n"],
+    ["a note before it that names another version", "Update available: 2026.12.1\r\nOpenClaw 2026.11.1 (abc)\r\n"],
+    ["a note after it", "OpenClaw 2026.11.1 (abc)\nUpdate available: 2026.12.1\n"],
+  ])("reads the banner line with %s", (_what, output) => {
+    expect(installedOpenclawVersion(output)).toBe("2026.11.1");
+  });
+
+  it("answers null when no line is the banner, whatever versions the lines name", () => {
+    for (const output of [
+      "Config note: read only\nUpdate available: 2026.12.1",
+      "Error: Cannot find module 'openclaw'\n    at node:internal 2026.12.1",
+      "Config note: read only\n2026.11.1",
+      "OpenClaw\n2026.11.1",                          // never put together from two lines
+    ]) {
+      expect(installedOpenclawVersion(output), output).toBeNull();
+    }
+  });
+
   it("compares by exact equality, never by substring", () => {
     // The pin is a substring of the installed version, and the other way round.
     expect(openclawUpdateSkip("OpenClaw 2026.10.10 (abc)", "2026.10.1").skip).toBe(false);

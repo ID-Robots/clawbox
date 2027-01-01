@@ -8769,6 +8769,11 @@ describe("OpenClaw update scope: offered exactly where the full update installs 
     expect(info.openclawKept).toEqual(installed === PIN ? undefined : { installed, tested: PIN });
   });
 
+  it("says the newer core is kept when its version answer starts with a note", async () => {
+    setupExecFileMock({ openclaw: { stdout: "Config note: read only\nOpenClaw 2026.11.1 (aaaaaaa)", stderr: "" } });
+    expect((await boxFor("openclaw")).info.openclawKept).toEqual({ installed: "2026.11.1", tested: PIN });
+  });
+
   it.each([STALE, "2026.11.1-beta.1", "nightly"])("says nothing is kept over a core not provably newer (%s)", async (installed) => {
     setupExecFileMock({ openclaw: { stdout: `OpenClaw ${installed} (aaaaaaa)`, stderr: "" } });
     expect((await boxFor("openclaw")).info).not.toHaveProperty("openclawKept");
