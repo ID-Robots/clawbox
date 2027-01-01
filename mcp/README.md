@@ -1576,8 +1576,13 @@ which wins nothing). For a review item that own answer is a tool of its own,
 `prime_radiant_review_answer`: only for the items the night put to the assistant
 (`put_to_you` in `prime_radiant_review_list`, whose `ids` reads just those), with
 a reason and the source that proves it, or `cannot` with a reason, which leaves
-the item for a person for good. The route enforces it (409 `not_sent`, 409
-`person_verified` for an item with a side a person verified, 409 `reworded` for a
+the item for a person for good. `dismiss` also takes any other open item, when
+the sources show there is no conflict, and up to 50 in one call (`more`), each
+with a reason and a source of its own and a result of its own; `reopen` takes
+back a dismissal of its own, with a reason. The owner opens one again in
+**Review → Settled**, and only people close it then. The route enforces it (409
+`not_sent`, 409 `person_verified` for an item with a side a person verified or
+one a person put off, answered or opened again, 409 `reworded` for a
 pick when one of the item's answers does not read on its page as the item has it
 (put in other words since, or masked or cut in the item), 400 without a reason or
 a source). Undo is the owner's: the bearer may revert only a commit
@@ -1640,7 +1645,7 @@ owner when it touches a verified page.
 | — add / edit / delete a claim | `POST claims`, `PATCH` / `DELETE claims/<id>` | `prime_radiant_claim_add` / `_edit` / `_delete` |
 | Review: pick / new answer (verifies); — verify a claim directly | `POST review/<id>/resolve`; `POST claims/verify` | `prime_radiant_review_resolve`, `prime_radiant_claim_verify` |
 | Review: later / dismiss | `POST review/<id>/resolve` | `prime_radiant_review_resolve` |
-| — the assistant's own answer to an item put to it, or `cannot` | `POST review/<id>/resolve` (no `confirm`) | `prime_radiant_review_answer` |
+| — the assistant's own answer to an item put to it, or `cannot`; its dismissal of any open item that is no conflict, and `reopen` of one | `POST review/<id>/resolve` (no `confirm`); several: `POST review/dismiss` | `prime_radiant_review_answer` |
 | — raise a review item | `POST review` | `prime_radiant_review_raise` |
 | History: Undo (never a verification) | `POST revert` | `prime_radiant_undo` (own commits only; a verification is refused) |
 | Add: count a folder (preview) | `POST ingest/preview` | `prime_radiant_ingest_preview` |

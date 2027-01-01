@@ -19,15 +19,19 @@
  *             dismissed so is not raised again while its two texts stay as
  *             they were (review-store.ts `keepDismissed`).
  * Any of them may carry the settler's `reason`, kept as `resolution.note`.
- *   reopen  — a person's only: an item the night closed as no contradiction
- *             (auto-settle.ts `both-hold`) is open again, and theirs. What the
- *             night settled with a commit is undone in History instead.
+ *   reopen  — a person's: an item the night closed as no contradiction
+ *             (auto-settle.ts `both-hold`), or one the assistant dismissed, is
+ *             open again, and theirs. What the night settled with a commit is
+ *             undone in History instead. The assistant may take back its OWN
+ *             dismissal, with a reason: the item is open as it was before.
  *
  * THE ASSISTANT'S OWN ANSWER (`person: false`: the MCP bearer with no
  * `confirm`) is taken only for an item the night put to it
- * (assistant-batch.ts), with a reason and the source that proves it, and never
- * for one with a side a person verified: that is theirs. It may not put an
- * item off; what it cannot settle it answers `cannot` with a reason, and the
+ * (assistant-batch.ts) — a dismissal for any open item, up to
+ * {@link MAX_DISMISSALS} in one call ({@link dismissReviewItems}) —, with a
+ * reason and the source that proves it, and never for one that is a person's
+ * (`onlyForPeople`): a side they verified, or an item they put off, answered
+ * or opened again. It may not put an item off; what it cannot settle it answers `cannot` with a reason, and the
  * item stays open for people. All of it is checked here, whatever a caller
  * says, and the verified side again under the vault's lock.
  *
@@ -49,19 +53,24 @@ import { notifyVaultChanged } from "./reindex-hook";
 import { verifiedIndex } from "./rejudge";
 import {
   addReviewItem,
+  assistantDismissed,
   cleanCandidates,
   closeItemsForRetired,
+  dismissAsAssistant,
   getReviewItem,
+  listReviewItems,
   noteAssistantAnswer,
-  reopenBothHold,
+  reopenDismissed,
   RAISED_REVIEW_KINDS,
   settleReviewItem,
+  SETTLE_UNDONE,
+  takeBackDismissal,
   type RaisedReviewKind,
   type ReviewItem,
   type ReviewResolution,
 } from "./review-store";
 import type { ClaimEvidence } from "./schema";
-import { readClaimPages } from "./state-db";
+import { readClaimPages, readRetiredLedger } from "./state-db";
 import { readPage, readVaultSnapshot, type VaultPage, type VaultSnapshot } from "./vault";
 import { cleanVerifiedText, MAX_VERIFIED_TEXT, verifyClaim, VerifyError } from "./verify";
 
@@ -82,6 +91,8 @@ export type ResolveAction = (
 /** The longest reason kept on an item. */
 export const MAX_RESOLVE_REASON = 500;
 export const MAX_RESOLVE_SOURCE = 300;
+/** Items the assistant may dismiss in one call. */
+export const MAX_DISMISSALS = 50;
 
 export class ReviewError extends Error {
   constructor(
@@ -141,7 +152,7 @@ export interface ResolveResult {
 /** Refuse the assistant's own answer to an item it may not answer. */
 function assistantMayAnswer(item: ReviewItem, action: ResolveAction): void {
   if (action.action === "later") throw new ReviewError("invalid", "Only a person puts an item off. Answer cannot with a reason when you cannot settle it.", 400);
-  if (!item.sentAt) throw new ReviewError("not_sent", "This item was not put to you: it needs a person's answer.", 409);
+  if (!item.sentAt && action.action !== "dismiss") throw new ReviewError("not_sent", "This item was not put to you: you may only dismiss it, when the sources show there is no conflict. Any other answer is a person's.", 409);
   if (item.assistant?.answer === "cannot") throw new ReviewError("not_sent", "You answered that you cannot settle this item: it waits for a person's answer.", 409);
   if (!action.reason) throw new ReviewError("invalid", "Say why: an answer of your own needs a reason.", 400);
   if (action.action !== "cannot" && !action.source) throw new ReviewError("invalid", "Name the source that proves it: an answer of your own needs one.", 400);
@@ -154,7 +165,72 @@ const reworded = () =>
     409,
   );
 
-const personsOwn = () => new ReviewError("person_verified", "A person verified a side of this item: only a person can answer it.", 409);
+const notFound = () => new ReviewError("not_found", "No such review item.", 404);
+const alreadyResolved = () => new ReviewError("already_resolved", "That item was already resolved.", 409);
+
+const personsOwn = (item: ReviewItem) =>
+  new ReviewError(
+    "person_verified",
+    item.status === "later" || item.resolution || item.evidence.some((e) => e.kind === SETTLE_UNDONE)
+      ? "A person put this item off, answered it or opened it again: only a person can answer it."
+      : "A person verified a side of this item: only a person can answer it.",
+    409,
+  );
+
+/** One item the assistant asks to dismiss on its own answer. */
+export interface Dismissal {
+  id: string;
+  reason?: string;
+  source?: string;
+}
+
+/**
+ * The assistant's own dismissals, under the review lock: what may be closed
+ * is, in one write; each other one is left as it is, with why in its place.
+ */
+async function dismissOwn(vault: string, asked: readonly Dismissal[], at: string): Promise<Array<ReviewError | null>> {
+  // The pages first: nothing may come between looking at the items and closing them.
+  const verified = verifiedIndex(await readVaultSnapshot(vault));
+  const items = new Map(listReviewItems(vault, { status: "all", ids: asked.map((a) => a.id), limit: asked.length }).items.map((item) => [item.id, item]));
+  const closing = new Map<string, { id: string; reason: string; source: string }>();
+  const refuse = ({ id, reason = "", source = "" }: Dismissal): ReviewError | null => {
+    const item = items.get(id);
+    if (!item) return notFound();
+    if (item.status === "resolved" || closing.has(id)) return alreadyResolved();
+    try {
+      assistantMayAnswer(item, { action: "dismiss", reason, source });
+    } catch (err) {
+      if (err instanceof ReviewError) return err;
+      throw err;
+    }
+    if (item.status !== "open" || onlyForPeople(item, verified)) return personsOwn(item);
+    closing.set(id, { id, reason, source });
+    return null;
+  };
+  const refused = asked.map(refuse);
+  const closed = dismissAsAssistant(vault, [...closing.values()], at);
+  return refused.map((error, i) => error ?? (closed.has(asked[i].id) ? null : alreadyResolved()));
+}
+
+/** A dismiss body read: up to {@link MAX_DISMISSALS} items. What one of them lacks is that item's refusal, not the call's. */
+export function readDismissals(body: unknown): Dismissal[] {
+  const list = body && typeof body === "object" ? (body as { items?: unknown }).items : undefined;
+  if (!Array.isArray(list) || list.length === 0 || list.length > MAX_DISMISSALS) {
+    throw new ReviewError("invalid", `Name between 1 and ${MAX_DISMISSALS} items, each with its id, reason and source.`, 400);
+  }
+  const words = (v: unknown) => (typeof v === "string" ? v : undefined);
+  return list.map((raw) => {
+    const e = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+    const { reason, source } = readResolveAction({ action: "dismiss", reason: words(e.reason), source: words(e.source) });
+    return { id: words(e.id)?.slice(0, 40) ?? "", reason, source };
+  });
+}
+
+/** Dismiss several items on the assistant's own answer; why each one that was not is in `error`. */
+export async function dismissReviewItems(asked: readonly Dismissal[], options: { vault?: string; now?: Date } = {}): Promise<Array<{ id: string; error: ReviewError | null }>> {
+  const refused = await lockStore.lock(() => dismissOwn(options.vault ?? vaultDir(), asked, (options.now ?? new Date()).toISOString()));
+  return asked.map(({ id }, i) => ({ id, error: refused[i] }));
+}
 
 export async function resolveReviewItem(
   id: string,
@@ -164,26 +240,42 @@ export async function resolveReviewItem(
   const vault = options.vault ?? vaultDir();
   return lockStore.lock(async () => {
     const item = getReviewItem(vault, id);
-    if (!item) throw new ReviewError("not_found", "No such review item.", 404);
+    if (!item) throw notFound();
+    const own = options.person === false;
     const at = (options.now ?? new Date()).toISOString();
     if (action.action === "reopen") {
-      if (options.person === false) throw new ReviewError("invalid", "Only a person opens a question again.", 403);
-      // Open already: a second tab, and nothing to do.
-      if (item.status !== "open" && !reopenBothHold(vault, id, { by: options.by, ...(options.via ? { via: options.via } : {}) }, at)) {
-        throw new ReviewError("invalid", "Only a question the night closed as no contradiction can be opened again.", 409);
+      // Its fact was retired since: nothing could be picked for it any more.
+      const gone = () => {
+        if (item.status === "resolved" && item.claimId && readRetiredLedger(vault).includes(item.claimId)) throw new ReviewError("invalid", "The fact this question is about is gone: it was replaced or removed since.", 409);
+      };
+      if (own) {
+        if (!assistantDismissed(item)) throw new ReviewError("invalid", "You open again only a question you dismissed yourself. Any other is a person's to open.", 403);
+        if (!action.reason) throw new ReviewError("invalid", "Say why: opening your own dismissal again needs a reason.", 400);
+        gone();
+        takeBackDismissal(vault, id, action.reason, at);
+      } else {
+        gone();
+        // (Open already and a person's: a second tab, and nothing to do.)
+        if (!reopenDismissed(vault, id, { by: options.by, ...(options.via ? { via: options.via } : {}) }, at) && item.status !== "open") {
+          throw new ReviewError("invalid", "Only a question the night closed as no contradiction, or one the assistant dismissed, can be opened again.", 409);
+        }
       }
       return { item: getReviewItem(vault, id) ?? item, commit: null, retired: [] };
     }
-    if (item.status === "resolved") throw new ReviewError("already_resolved", "That item was already resolved.", 409);
-    const own = options.person === false;
+    if (own && action.action === "dismiss") {
+      const [refused] = await dismissOwn(vault, [{ id, reason: action.reason, source: action.source }], at);
+      if (refused) throw refused;
+      return { item: getReviewItem(vault, id) ?? item, commit: null, retired: [] };
+    }
+    if (item.status === "resolved") throw alreadyResolved();
     if (own) assistantMayAnswer(item, action);
     // The page an answer of its own words names is a side too: it may be where the fact lands.
     const named = action.action === "new" ? safePagePath(action.page) : null;
     const allowed = (snapshot: VaultSnapshot) => {
-      if (onlyForPeople(named ? { ...item, pages: [...item.pages, named] } : item, verifiedIndex(snapshot))) throw personsOwn();
+      if (onlyForPeople(named ? { ...item, pages: [...item.pages, named] } : item, verifiedIndex(snapshot))) throw personsOwn(item);
     };
-    // An answer that writes the vault is checked under its lock; these write none.
-    if (own && (action.action === "dismiss" || action.action === "cannot")) allowed(await readVaultSnapshot(vault));
+    // An answer that writes the vault is checked under its lock; this writes none.
+    if (own && action.action === "cannot") allowed(await readVaultSnapshot(vault));
     const answered = { at, reason: action.reason ?? "", ...(action.source ? { source: action.source } : {}) };
 
     if (action.action === "cannot") {
@@ -197,10 +289,8 @@ export async function resolveReviewItem(
         by: options.by,
         ...(options.via ? { via: options.via } : {}),
         ...(action.reason ? { note: action.reason } : {}),
-        ...(own && action.source ? { source: action.source } : {}),
       };
       settleReviewItem(vault, id, action.action === "later" ? "later" : "resolved", resolution, at);
-      if (own) noteAssistantAnswer(vault, id, { answer: "settled", ...answered });
       return { item: getReviewItem(vault, id) ?? item, commit: null, retired: [] };
     }
 

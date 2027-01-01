@@ -4762,6 +4762,7 @@ const table: Record<string, string> = {
   "primeRadiant.review.addNew": "Neither, I will write it",
   "primeRadiant.review.answerLabel": "The right answer, in one line",
   "primeRadiant.review.bothHold": "No contradiction: both can be true. The box closed this question by itself and changed no page.",
+  "primeRadiant.review.byAssistant": "Closed by your assistant, on its own reading of the sources.",
   "primeRadiant.review.candidates": "Which one is right?",
   "primeRadiant.review.dismiss": "Dismiss",
   "primeRadiant.review.disputed": "Disputed fact",

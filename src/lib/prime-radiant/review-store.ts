@@ -98,9 +98,10 @@ export const SETTLE_UNDONE = "settle-undone";
 /** The night's reason (`settled`) for closing an item that is no contradiction (auto-settle.ts): nothing was written, so it has no `commit` to undo. */
 export const BOTH_HOLD = "both-hold";
 
-/** What the assistant answered to an item the night put to it. */
+/** What the assistant last did about an item of its own accord. */
 export interface AssistantAnswer {
-  answer: "settled" | "cannot";
+  /** `reopened`: it took its own dismissal back, and the item is open as it was before that. */
+  answer: "settled" | "cannot" | "reopened";
   reason: string;
   /** Required for `settled`. */
   source?: string;
@@ -317,6 +318,9 @@ const candidateTexts = (list: readonly ReviewCandidate[]) => JSON.stringify(list
 function wasDismissed({ resolution: r }: ReviewItem): boolean {
   return !!r && r.action === "dismiss" && r.by !== "auto" && !r.retired?.length && !r.removed?.length;
 }
+
+/** Whether the ASSISTANT dismissed it, on its own answer. */
+export const assistantDismissed = (item: ReviewItem): boolean => item.status === "resolved" && wasDismissed(item) && item.resolution?.by === ASSISTANT_VERIFIER;
 
 /** Whether a PERSON dismissed it: the assistant's own answer is no person's. */
 const personDismissed = (item: ReviewItem): boolean => wasDismissed(item) && item.resolution?.by !== ASSISTANT_VERIFIER;
@@ -555,6 +559,23 @@ export function settleReviewItem(
   });
 }
 
+/** Close these items as the assistant's own dismissals, with its answer on each, in one transaction. Answers which were still open and so are closed. */
+export function dismissAsAssistant(vault: string, closing: ReadonlyArray<{ id: string; reason: string; source: string }>, at: string): Set<string> {
+  const closed = new Set<string>();
+  if (closing.length === 0) return closed;
+  withStateDb(vault, (db) => {
+    const stmt = db.prepare("UPDATE review_items SET status = 'resolved', resolved_at = ?, resolution = ?, came_back = ? WHERE id = ? AND status = 'open'");
+    runInTransaction(db, () => {
+      for (const { id, reason, source } of closing) {
+        const resolution: ReviewResolution = { action: "dismiss", by: ASSISTANT_VERIFIER, note: reason, source };
+        const r = stmt.run(at, JSON.stringify(resolution), JSON.stringify({ answer: "settled", at, reason, source } satisfies AssistantAnswer), id);
+        if (Number(r.changes) > 0) closed.add(id);
+      }
+    });
+  });
+  return closed;
+}
+
 const SETTLED_ROWS = "FROM review_items WHERE kind = 'contradiction' AND status = 'resolved' AND resolution LIKE '%\"settled\"%'";
 
 /** The commits of the items the night settled and nobody opened again: what {@link reopenSettled} can still open. */
@@ -591,21 +612,34 @@ export function reopenSettled(vault: string, commit: string, page: string | null
 }
 
 /**
- * Open again one item the night closed as {@link BOTH_HOLD}, as
- * {@link reopenSettled} does for those with a commit to undo: it is that
- * person's from now on. Answers whether it opened.
+ * A person opens again one item the night closed as {@link BOTH_HOLD}, or one
+ * the assistant dismissed, as {@link reopenSettled} does for those with a
+ * commit to undo: it is that person's from now on. So is one the assistant
+ * took back a moment before that person did. Answers whether it is now.
  */
-export function reopenBothHold(vault: string, id: string, resolution: Pick<ReviewResolution, "by" | "via">, at: string = new Date().toISOString()): boolean {
+export function reopenDismissed(vault: string, id: string, resolution: Pick<ReviewResolution, "by" | "via">, at: string = new Date().toISOString()): boolean {
   return withStateDb(vault, (db) => {
-    const row = db.prepare(`SELECT ${COLUMNS} FROM review_items WHERE id = ? AND status = 'resolved'`).get(id) as Row | undefined;
+    const row = db.prepare(`SELECT ${COLUMNS} FROM review_items WHERE id = ?`).get(id) as Row | undefined;
     const item = row ? fromRow(row) : null;
-    if (!item || !systemSettled(item) || item.resolution?.settled !== BOTH_HOLD) return false;
+    const assistants = !!item && (assistantDismissed(item) || (item.status === "open" && item.assistant?.answer === "reopened"));
+    if (!item || (!assistants && (!systemSettled(item) || item.resolution?.settled !== BOTH_HOLD))) return false;
+    const why = [item.resolution?.note ?? item.assistant?.reason, item.resolution?.source && `source: ${item.resolution.source}`].filter(Boolean).join("; ");
+    const whose = assistants ? `the assistant's own answer was taken back${why && ` (${why})`}` : "the system's own answer was taken back";
     const evidence = [{ kind: SETTLE_UNDONE }, ...item.evidence].slice(0, MAX_EVIDENCE_ITEMS);
     const r = db
-      .prepare("UPDATE review_items SET status = 'open', resolved_at = NULL, resolution = ?, evidence = ? WHERE id = ? AND status = 'resolved'")
-      .run(JSON.stringify({ action: "later", ...resolution, note: `opened again ${at.slice(0, 10)}: the system's own answer was taken back` } satisfies ReviewResolution), JSON.stringify(evidence), id);
+      .prepare("UPDATE review_items SET status = 'open', resolved_at = NULL, resolution = ?, evidence = ?, came_back = NULL WHERE id = ?")
+      .run(JSON.stringify({ action: "later", ...resolution, note: `opened again ${at.slice(0, 10)}: ${whose}` } satisfies ReviewResolution), JSON.stringify(evidence), id);
     return Number(r.changes) > 0;
   });
+}
+
+/** The assistant takes its own dismissal back: the item is open as it was, and nobody's yet. Only the reason is new, kept as its answer. */
+export function takeBackDismissal(vault: string, id: string, reason: string, at: string): void {
+  withStateDb(vault, (db) =>
+    db
+      .prepare("UPDATE review_items SET status = 'open', resolved_at = NULL, resolution = NULL, came_back = ? WHERE id = ? AND status = 'resolved'")
+      .run(JSON.stringify({ answer: "reopened", reason, at } satisfies AssistantAnswer), id),
+  );
 }
 
 /**

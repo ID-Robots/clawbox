@@ -4762,6 +4762,7 @@ const table: Record<string, string> = {
   "primeRadiant.review.addNew": "Нито едно, ще го напиша",
   "primeRadiant.review.answerLabel": "Верният отговор, на един ред",
   "primeRadiant.review.bothHold": "Няма противоречие: и двете може да са верни. Кутията сама затвори въпроса и не промени нито една страница.",
+  "primeRadiant.review.byAssistant": "Затворен от асистента ви, по собствения му прочит на източниците.",
   "primeRadiant.review.candidates": "Кое е вярно?",
   "primeRadiant.review.dismiss": "Отхвърли",
   "primeRadiant.review.disputed": "Спорен факт",

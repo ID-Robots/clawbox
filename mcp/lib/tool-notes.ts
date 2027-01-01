@@ -95,6 +95,10 @@ export const TOOL_NOTES: readonly ToolNote[] = [
     note: "A verification is final for the wiki: a later import never overwrites the page, and only verifying again changes the text. Verify only what the user confirmed; when you are unsure, `prime_radiant_review_raise` asks the owner instead.",
   },
   {
+    tool: "prime_radiant_review_answer",
+    note: "Dismiss an item nobody put to you only after you read the pages and documents it names and they show there is no conflict: two different orders, dates or subjects. Two values for one thing are a real conflict: leave it open. What a person verified, put off, answered or opened again is refused. The owner sees each of your dismissals with its reason under Review → Settled and can open it again; only people close it then.",
+  },
+  {
     tool: "prime_radiant_undo",
     note: "Only the commits you made can be undone here — the answer refuses any other as the owner's. A later commit that touched the same lines blocks the undo: undo that one first. A verification — a `verify:` commit, a settled review question — is never undone, whole or one page of it, by you or the owner: to change the fact, verify the right answer once the user confirms it.",
   },

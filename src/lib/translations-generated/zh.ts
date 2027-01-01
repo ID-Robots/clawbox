@@ -4762,6 +4762,7 @@ const table: Record<string, string> = {
   "primeRadiant.review.addNew": "写出正确答案",
   "primeRadiant.review.answerLabel": "正确的事实（一行）",
   "primeRadiant.review.bothHold": "并无矛盾：两者可以同时成立。设备已自行关闭此问题，没有更改任何页面。",
+  "primeRadiant.review.byAssistant": "由你的助手自行阅读来源后关闭。",
   "primeRadiant.review.candidates": "可能的答案",
   "primeRadiant.review.dismiss": "忽略",
   "primeRadiant.review.disputed": "有争议的事实",

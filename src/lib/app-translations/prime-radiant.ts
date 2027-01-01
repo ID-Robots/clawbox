@@ -104,6 +104,7 @@ export const primeRadiantWords = words({
   "primeRadiant.review.done.dismiss": ["Dismissed. Nothing was changed.", "Отхвърлено. Нищо не е променено."],
   "primeRadiant.review.done.reopen": ["Open again. From now on it is yours to answer.", "Отново е отворен. Оттук нататък отговорът е ваш."],
   "primeRadiant.review.bothHold": ["No contradiction: both can be true. The box closed this question by itself and changed no page.", "Няма противоречие: и двете може да са верни. Кутията сама затвори въпроса и не промени нито една страница."],
+  "primeRadiant.review.byAssistant": ["Closed by your assistant, on its own reading of the sources.", "Затворен от асистента ви, по собствения му прочит на източниците."],
   "primeRadiant.review.reopen": ["Open it again", "Отвори го отново"],
   "primeRadiant.error.reworded": ["One of these answers reads differently on its page: it was changed after this question came up, or not all of it is shown here. Read the pages, then write the right answer yourself.", "Един от тези отговори е различен на страницата си: променен е, след като въпросът се появи, или тук не се вижда целият. Прочетете страниците и напишете верния отговор сами."],
   "primeRadiant.evidence.kind.settleUndone": ["Opened again", "Отворен отново"],
