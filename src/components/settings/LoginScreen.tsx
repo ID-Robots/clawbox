@@ -77,13 +77,16 @@ export function LoginWallpaperCheck({ who, wallpaperId, look, pictures, picked, 
   const shown = copied ?? saved?.chosen ?? null;
   const shownIndex = shown === null ? null : customWallpaperIndex(shown);
   const told = useRef(removed);
+  // Removals the box has not answered yet: the list is shorter already, the number shown is still the old one.
+  const unanswered = useRef(0);
   useEffect(() => {
     if (!saved || !removed || told.current === removed) return;
     told.current = removed;
     // The list is one shorter already; a number past its end is another browser's.
-    if (!on || shownIndex === null || removed.index > shownIndex || shownIndex > pictures.length) return;
+    if (!on || shownIndex === null || removed.index > shownIndex || shownIndex > pictures.length + unanswered.current) return;
     sent.current = null;
-    void save({ removed: removed.index });
+    unanswered.current += 1;
+    void save({ removed: removed.index }).then(() => { unanswered.current -= 1; });
   }, [saved, removed, on, shownIndex, pictures.length, save]);
   useEffect(() => {
     // Another kind of wallpaper was picked: the box lets go of the copy, so the same picture is sent again when it is picked again.

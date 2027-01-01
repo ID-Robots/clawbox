@@ -131,6 +131,21 @@ describe("the wallpaper on the sign-in screen", () => {
     await waitFor(() => expect(puts.length).toBeGreaterThan(1));
   });
 
+  it("two pictures removed before the box answers: both are told, so the shown one does not stay", async () => {
+    const quick = ask.getMockImplementation()!;
+    ask.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(init?.body).includes("removed")) await new Promise((resolve) => setTimeout(resolve, 60));
+      return quick(url, init);
+    });
+    box = { ...box, wallpaper: true, chosen: "custom-2", picture: "custom-2" };
+    const { rerender } = render(<LoginWallpaperCheck {...props} pictures={["a", "b", "c"]} />);
+    await check();
+    rerender(<LoginWallpaperCheck {...props} pictures={["b", "c"]} removed={{ index: 0 }} />);
+    rerender(<LoginWallpaperCheck {...props} pictures={["b"]} removed={{ index: 1 }} />);
+    await waitFor(() => expect(puts).toEqual([{ removed: 0 }, { removed: 1 }]));
+    await waitFor(() => expect(box.picture).toBeNull());
+  });
+
   it("an uploaded picture that is removed is told to the box, also while the desktop has another wallpaper", async () => {
     box = { ...box, wallpaper: true, chosen: "custom-1", picture: "custom-1" };
     const { rerender } = render(<LoginWallpaperCheck {...props} pictures={["a", "b", "c"]} />);
