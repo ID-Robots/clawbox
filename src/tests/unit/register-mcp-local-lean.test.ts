@@ -36,12 +36,12 @@ let home: string;
 let configPath: string;
 let pluginsDir: string;
 
-function run() {
+function run(bin = "") {
   const hermesBin = path.join(home, "fake-hermes");
   const r = spawnSync("bash", [SCRIPT], {
     encoding: "utf-8",
     env: testEnv({
-      PATH: process.env.PATH ?? "",
+      PATH: bin + (process.env.PATH ?? ""),
       HOME: home,
       CLAWBOX_ROOT: REPO,
       HERMES_CONFIG: configPath,
@@ -127,6 +127,23 @@ d("register-mcp.sh — the lean-mode plugin", () => {
 // directory recorded beside it, and enabled after the lean plugin.
 d("register-mcp.sh — the staff guard", () => {
   const STAFF = "clawbox_staff_guard";
+
+  it("keeps the guard of the last start when the new one cannot be copied (TASK-4226)", () => {
+    run();
+    const dir = path.join(pluginsDir, STAFF);
+    const files = () => Object.fromEntries(fs.readdirSync(dir).map((file) => [file, fs.readFileSync(path.join(dir, file), "utf-8")]));
+    const before = files();
+    // A full disk: cp writes a part of a file, and fails.
+    const bin = path.join(home, "bin");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, "cp"), `#!/bin/bash\n[[ "\${!#}" == *${STAFF}* ]] || exec /bin/cp "$@"\necho half > "\${!#}/contact_tools.py"\nexit 1\n`, { mode: 0o755 });
+    const r = run(`${bin}:`);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain(`could not install the ${STAFF} plugin`);
+    expect(files()).toEqual(before);
+    expect(fs.readdirSync(path.dirname(pluginsDir)).filter((name) => name.includes(STAFF))).toEqual([]);
+    expect((readConfig().plugins as { enabled: string[] }).enabled).toContain(STAFF);
+  });
 
   it("installs the plugin, the policy table and where the attachments are staged, and enables it", () => {
     fs.writeFileSync(configPath, "plugins:\n  enabled:\n    - clawai\n");

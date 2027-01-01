@@ -13,6 +13,7 @@
 
 import { createHash } from "crypto";
 import { promises as fs } from "fs";
+import yaml from "js-yaml";
 import path, { untraced } from "@/lib/runtime-path";
 import type { ContactTools } from "@/lib/contact-tools-policy";
 import { restartHermesGatewayIfRunning } from "@/lib/clawbox-mcp-registration";
@@ -21,9 +22,11 @@ import { DISCORD_ENV_ALLOWED_USERS, parseDiscordAllowedUsers } from "@/lib/herme
 import { hermesHome, parseHermesEnv, readHermesEnv } from "@/lib/hermes-env";
 import { readHermesGatewayStatus, readHermesPairingApprovals } from "@/lib/hermes-telegram";
 import { pairedIdentityAllowlistEntries, parseAllowedUsers, readPairedWhatsappIdentity, WHATSAPP_ENV_ALLOWED_USERS } from "@/lib/hermes-whatsapp";
+import { processStore } from "@/lib/process-store";
 import { createSerialLock } from "@/lib/serial-lock";
 
 const CHANNELS = ["telegram", "discord", "whatsapp"] as const;
+const GUARD = "clawbox_staff_guard";
 /** The installed files whose change a running messaging gateway has not loaded. */
 const GUARD_FILES = [
   "clawbox_staff_guard/__init__.py",
@@ -57,9 +60,11 @@ interface ContactRecord {
 }
 
 const recordFile = () => path.join(DATA_DIR, "hermes-contacts.json");
-const withRecord = createSerialLock();
+/** Of the process: the sweep and Settings each load a copy of this module. */
+const withRecord = processStore("hermes-contacts.lock", createSerialLock);
 let guardRetryAt = 0;
 let ownerError = "";
+let saidNotEnabled = false;
 
 const isPerson = (value: unknown): value is Person =>
   typeof value === "object" && value !== null
@@ -256,6 +261,13 @@ const anyRuns = (pids: number[]) => pids.some((pid) => {
   }
 });
 
+/** Does Hermes load the guard? It loads what the list `plugins.enabled` names, and nothing `plugins.disabled` names too. */
+async function guardIsEnabled(): Promise<boolean> {
+  const config = yaml.load(await fs.readFile(path.join(hermesHome(), "config.yaml"), "utf-8")) as { plugins?: { enabled?: unknown; disabled?: unknown } } | undefined;
+  const { enabled, disabled } = config?.plugins ?? {};
+  return Array.isArray(enabled) && enabled.includes(GUARD) && !(Array.isArray(disabled) && disabled.includes(GUARD));
+}
+
 /**
  * Has the messaging gateway loaded the guard that is installed? It is restarted
  * once when not: an update that leaves the Hermes version alone restarts only the
@@ -272,6 +284,15 @@ export async function reloadHermesContactGuard(now = Date.now()): Promise<boolea
   } catch {
     return false; // Not installed (yet): scripts/register-mcp.sh says so in the log.
   }
+  if (!await guardIsEnabled()) {
+    if (!saidNotEnabled) console.error(`[hermes-contacts] the ${GUARD} plugin is not enabled in Hermes' config.yaml (or is on plugins.disabled): contacts keep commands and files until \`hermes plugins enable ${GUARD}\``);
+    saidNotEnabled = true;
+    // Enabled again, it needs a restart to be loaded.
+    if (await configGet(GUARD_KEY)) await configSet(GUARD_KEY, undefined);
+    if (await configGet(BY_HAND_KEY)) await configSet(BY_HAND_KEY, undefined);
+    return false;
+  }
+  saidNotEnabled = false;
   const guard = hash.digest("hex");
   if (await configGet(GUARD_KEY) === guard) return true;
   const byHand = await configGet(BY_HAND_KEY) as { guard?: string; pids?: number[] } | undefined;

@@ -124,6 +124,7 @@ beforeEach(async () => {
   }
   for (const table of ["contact-tools.json", "org-staff-policy.json"]) fs.copyFileSync(path.join(REPO, "config", table), path.join(hermes, "plugins", "clawbox_staff_guard", table));
   write(path.join(hermes, "plugins", "clawbox_staff_guard", "clawbox-paths.json"), { contacts: record() });
+  write(path.join(hermes, "config.yaml"), "plugins:\n  enabled: [clawbox_staff_guard]\n");
   loaded = path.join(hermes, "plugins");
   process.env.CLAWBOX_ROOT = root;
   process.env.HERMES_HOME = hermes;
@@ -431,6 +432,45 @@ afterEach(() => {
     fs.appendFileSync(path.join(hermes, "plugins", "clawbox_staff_guard", "contact_tools.py"), "\n# the next release\n");
     await contacts.reloadHermesContactGuard(33 * 60_000);
     expect(gateway.restartHermesGatewayIfRunning).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not call a guard active that Hermes does not load, and restarts the gateway once it is enabled again", async () => {
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await contacts.reloadHermesContactGuard(0)).toBe(true);
+    for (const plugins of ["enabled: [clawbox_staff_guard]\n  disabled: [clawbox_staff_guard]", "enabled: [another]"]) {
+      write(path.join(hermes, "config.yaml"), `plugins:\n  ${plugins}\n`);
+      expect(await contacts.reloadHermesContactGuard(0)).toBe(false);
+    }
+    expect(said.mock.calls.map(String).join("\n")).toContain("hermes plugins enable clawbox_staff_guard");
+    expect(said).toHaveBeenCalledTimes(1);
+    said.mockRestore();
+    expect(gateway.restartHermesGatewayIfRunning).toHaveBeenCalledTimes(1);
+    write(path.join(hermes, "config.yaml"), "plugins:\n  enabled: [clawbox_staff_guard]\n  disabled: [another]\n");
+    expect(await contacts.reloadHermesContactGuard(0)).toBe(true);
+    expect(gateway.restartHermesGatewayIfRunning).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps an owner's no that came while the check in another copy of the module was recording the owner", async () => {
+    approve("telegram", { "1001": 100, "1002": 200 });
+    write(record(), { allowed: [{ channel: "telegram", id: "1002" }] });
+    vi.resetModules();
+    const settings = await import("@/lib/hermes-contact-tools");
+    // The check is slow to read who was approved.
+    const { readFile } = fs.promises;
+    let held = false;
+    const slow = vi.spyOn(fs.promises, "readFile").mockImplementation((async (...args: Parameters<typeof readFile>) => {
+      if (!held && String(args[0]).endsWith("telegram-approved.json")) {
+        held = true;
+        await new Promise((done) => setTimeout(done, 500));
+      }
+      return readFile(...args);
+    }) as typeof readFile);
+    const check = contacts.recordHermesOwner();
+    await vi.waitFor(() => expect(held).toBe(true));
+    await settings.setHermesContactTools("telegram", "1002", false);
+    await check;
+    slow.mockRestore();
+    expect(JSON.parse(fs.readFileSync(record(), "utf-8"))).toEqual({ owner: { channel: "telegram", id: "1001" }, allowed: [] });
   });
 
   describe("whose messaging gateway somebody started by hand", () => {
