@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { kvGet, kvSet, kvDelete, kvGetAll, kvSetMany } from "@/lib/kv-store";
-import { pushPendingAction } from "@/lib/pending-actions";
+import { desktopAsksForNotices } from "@/lib/contact-tools-notice";
+import { PENDING_ACTIONS_KEY, pushPendingAction } from "@/lib/pending-actions";
 
 export const dynamic = "force-dynamic";
 
@@ -62,6 +63,8 @@ export async function GET(req: Request) {
   const key = url.searchParams.get("key");
   if (key) {
     if (!isValidKey(key)) return NextResponse.json({ error: "Invalid key" }, { status: 400 });
+    // An open desktop, not a tool with the box's bearer: a notice that waits for one goes in now.
+    if (key === PENDING_ACTIONS_KEY && !req.headers.has("authorization")) await desktopAsksForNotices();
     return NextResponse.json({ key, value: kvGet(key) });
   }
   const prefix = url.searchParams.get("prefix") ?? undefined;

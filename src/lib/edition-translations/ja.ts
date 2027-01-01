@@ -2234,6 +2234,7 @@ export const ja: Record<string, string> = {
   "users.audit.event.openclawSharing": "OpenClaw を全ユーザーと共有",
   "users.audit.event.userLimits": "ほかのユーザーの上限を変更",
   "users.audit.event.decisionAnswerers": "Coding Agent の判断に回答できる人を変更",
+  "users.audit.event.contactTools": "コマンドとファイルを使える連絡先を変更",
   "users.audit.event.adminUsers": "管理者を変更",
   "users.audit.event.factoryReset": "工場出荷時の状態にリセット",
   "users.audit.event.updateStart": "アップデートを開始",

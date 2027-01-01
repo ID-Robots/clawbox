@@ -1,0 +1,317 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { saveEnv } from "@/tests/helpers/env";
+
+// TASK-4226 on Hermes: a contact who is not the owner has no commands and no
+// files. The record ClawBox keeps is written by the real module, and the plugin
+// is driven by its hooks as Hermes drives it, installed the way
+// scripts/register-mcp.sh installs it. Stand-ins: Hermes' own modules.
+
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
+const gateway = vi.hoisted(() => ({ restartHermesGatewayIfRunning: vi.fn<() => Promise<boolean | null>>() }));
+vi.mock("@/lib/clawbox-mcp-registration", () => gateway);
+
+const REPO = path.resolve(__dirname, "../../..");
+const hasPython3 = spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0;
+
+const STUBS: Record<string, string> = {
+  "hermes_constants.py": "import os\ndef get_hermes_home():\n    return os.environ['HERMES_HOME']\n",
+  "gateway/__init__.py": "",
+  "gateway/session_context.py": `
+from contextvars import ContextVar
+values = {}
+NON_MESSAGING_SESSION_SURFACES = frozenset({"", "cli", "desktop", "gateway", "local", "tui"})
+def get_session_env(name, default=""):
+    return values.get(name, default)
+`,
+  "gateway/session_cron.py": "execution = None\ndef current_execution():\n    return execution\n",
+  "gateway/platforms/__init__.py": "",
+  "gateway/platforms/base.py": `
+import os, re
+MEDIA_DELIVERY_SAFE_ROOTS = (os.path.join(os.environ["HERMES_HOME"], "cache", "images"),)
+class BasePlatformAdapter:
+    @staticmethod
+    def extract_media(text):
+        return [(p, False) for p in re.findall(r"MEDIA:([/~]\\S+)", text)], text
+    @staticmethod
+    def extract_local_files(text):
+        return re.findall(r"(?<!\\S)(/\\S+\\.(?:png|pdf))", text), text
+    @staticmethod
+    def extract_images(text):
+        return [(u, a) for a, u in re.findall(r"!\\[(.*?)\\]\\((https?://.*?)\\)", text)], text
+`,
+  "agent/__init__.py": "",
+  "agent/context_references.py": "def inert_references(text, within=None):\n    return text.replace('@file:', '\\uff20file:')\n",
+};
+
+const PROGRAM = `
+import json, sys
+from types import SimpleNamespace as Bag
+sys.path[:0] = [sys.argv[1], sys.argv[2]]
+a = json.loads(sys.stdin.read())
+import clawbox_staff_guard as guard
+import clawbox_email_directives as email
+from gateway import session_context, session_cron
+session_context.values.update(a.get("session") or {})
+if a.get("job"):
+    session_cron.execution = (None, "s", a["job"], "e1")
+out = []
+for one in a["ask"]:
+    if "tool" in one:
+        said = guard.pre_tool_call(tool_name=one["tool"], args=one.get("args", {}), session_id="s", task_id="t")
+    elif "reply" in one:
+        said = (email if one.get("email") else guard).transform_llm_output(response_text=one["reply"], session_id="s", platform="telegram")
+    else:
+        said = guard.pre_gateway_dispatch(event=Bag(text=one["message"], source=Bag(platform=Bag(value=one["platform"]), user_id=one["from"])))
+    out.append(said)
+print(json.dumps(out))
+`;
+
+let root: string;
+let hermes: string;
+let restoreEnv: () => void;
+let contacts: typeof import("@/lib/hermes-contact-tools");
+
+const record = () => path.join(root, "data", "hermes-contacts.json");
+const write = (file: string, value: unknown) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value));
+};
+/** Who was approved by pairing, and when, as Hermes stores it. */
+const approve = (platform: string, people: Record<string, number>) => write(
+  path.join(hermes, "platforms", "pairing", `${platform}-approved.json`),
+  Object.fromEntries(Object.entries(people).map(([id, at]) => [id, { user_name: `Person ${id}`, approved_at: at }])),
+);
+const plugin = (input: Record<string, unknown>) => JSON.parse(execFileSync("python3", ["-I", "-c", PROGRAM, path.join(hermes, "plugins"), path.join(root, "stubs")], {
+  input: JSON.stringify(input),
+  encoding: "utf-8",
+  stdio: ["pipe", "pipe", "pipe"],
+  env: { PATH: process.env.PATH ?? "", PYTHONDONTWRITEBYTECODE: "1", HERMES_HOME: hermes, HOME: root } as unknown as NodeJS.ProcessEnv,
+})) as Array<null | { action: string; message?: string; text?: string } | string>;
+
+const from = (id: string, platform = "telegram") => ({ HERMES_SESSION_PLATFORM: platform, HERMES_SESSION_ACTOR_ID: id, HERMES_SESSION_USER_ID: id, HERMES_SESSION_CHAT_TYPE: "dm" });
+
+/** The tools of the box a contact's turn must not have. Past chats are not here: nobody on a chat app has them once there are two contacts (TASK-4152). */
+const OF_THE_BOX = [
+  "terminal", "process", "execute_code", "read_file", "write_file", "patch", "search_files",
+  "delegate_task", "cronjob", "send_message", "browser_navigate", "computer_use", "skill_view",
+  "mcp_clawbox_code_read_file", "mcp_clawbox_coding_agent_run", "mcp_notes_read",
+];
+/** Which of them a turn may use. */
+const has = (session: Record<string, string>, more: Record<string, unknown> = {}) => {
+  const said = plugin({ session, ...more, ask: OF_THE_BOX.map((tool) => ({ tool })) });
+  return OF_THE_BOX.filter((_, i) => said[i] === null);
+};
+
+beforeEach(async () => {
+  restoreEnv = saveEnv("CLAWBOX_ROOT", "HERMES_HOME");
+  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "contact-tools-hermes-")));
+  hermes = path.join(root, ".hermes");
+  for (const [file, text] of Object.entries(STUBS)) write(path.join(root, "stubs", file), text);
+  for (const name of ["clawbox_staff_guard", "clawbox_email_directives"]) {
+    fs.cpSync(path.join(REPO, "scripts", "hermes-plugins", name), path.join(hermes, "plugins", name), { recursive: true });
+  }
+  for (const table of ["contact-tools.json", "org-staff-policy.json"]) fs.copyFileSync(path.join(REPO, "config", table), path.join(hermes, "plugins", "clawbox_staff_guard", table));
+  write(path.join(hermes, "plugins", "clawbox_staff_guard", "clawbox-paths.json"), { contacts: record() });
+  process.env.CLAWBOX_ROOT = root;
+  process.env.HERMES_HOME = hermes;
+  gateway.restartHermesGatewayIfRunning.mockReset().mockResolvedValue(true);
+  vi.resetModules();
+  contacts = await import("@/lib/hermes-contact-tools");
+});
+
+afterEach(() => {
+  restoreEnv();
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+(hasPython3 ? describe : describe.skip)("what a contact's turn may use on Hermes", () => {
+  beforeEach(async () => {
+    approve("telegram", { "1001": 100, "1002": 200, "1003": 300 });
+    await contacts.recordHermesOwner();
+  });
+
+  it("gives a contact no shell, file, helper, automation or MCP tool, and the owner all of them", () => {
+    expect(has(from("1002"))).toEqual([]);
+    expect(has(from("1001"))).toEqual(OF_THE_BOX);
+    // The desktop chat and the command line are not a chat app, whoever is on record.
+    expect(has({ HERMES_SESSION_PLATFORM: "tui" })).toEqual(OF_THE_BOX);
+    expect(has({})).toEqual(OF_THE_BOX);
+  });
+
+  it("keeps a contact's chat useful: web search, pictures and speech", () => {
+    const ask = [{ tool: "web_search", args: { query: "x" } }, { tool: "web_extract" }, { tool: "image_generate", args: { prompt: "a crab" } }, { tool: "text_to_speech" }, { tool: "clarify" }];
+    expect(plugin({ session: from("1002"), ask })).toEqual(ask.map(() => null));
+  });
+
+  it("refuses the ways around: the dispatcher, a file as a picture's source, a place to write to", () => {
+    const refused = { action: "block", message: expect.stringContaining("is a contact of this ClawBox") };
+    const said = plugin({ session: from("1002"), ask: [
+      { tool: "tool_call", args: { name: "terminal", arguments: { command: "ls" } } },
+      { tool: "tool_call", args: { calls: [{ name: "web_search", arguments: {} }, { name: "read_file", arguments: {} }] } },
+      { tool: "tool_call", args: { calls: '[{"name": "terminal"' } },
+      { tool: "image_generate", args: { prompt: "x", image_url: "/home/someone/photo.png" } },
+      { tool: "text_to_speech", args: { text: "x", output_path: "/home/someone/.bashrc" } },
+      { tool: "tool_call", args: { name: "web_search", arguments: { query: "x" } } },
+    ] });
+    expect(said.slice(0, 5)).toEqual(Array(5).fill(refused));
+    expect(said[5]).toBeNull();
+  });
+
+  it("holds a contact in a group, a turn two people wrote, and a person on any other chat app", () => {
+    expect(has({ ...from("1002"), HERMES_SESSION_CHAT_TYPE: "group" })).toEqual([]);
+    // Two people's messages in one turn: Hermes names nobody.
+    expect(has({ ...from("1001"), HERMES_SESSION_ACTOR_ID: "", HERMES_SESSION_CHAT_TYPE: "group" })).toEqual([]);
+    expect(has(from("1001", "discord"))).toEqual([]);
+    expect(has(from("1001", "signal"))).toEqual([]);
+  });
+
+  it("gives an automation the rights of whoever made it", () => {
+    const job = (id: string, origin: unknown) => ({ id, origin });
+    write(path.join(hermes, "cron", "jobs.json"), { jobs: [
+      job("theirs", { platform: "telegram", chat_id: "1002" }), job("owners", { platform: "telegram", chat_id: "1001" }), job("desktop", null),
+      // Hermes' own API and the desktop chat name themselves.
+      job("api", { platform: "api_server", chat_id: "api" }), job("chat", { platform: "clawbox-chat", chat_id: "1" }),
+    ] });
+    expect(has({}, { job: "theirs" })).toEqual([]);
+    expect(has({}, { job: "owners" })).toEqual(OF_THE_BOX);
+    for (const own of ["desktop", "api", "chat"]) expect(has({}, { job: own })).toEqual(OF_THE_BOX);
+    expect(has({}, { job: "gone" })).toEqual([]);
+  });
+
+  it("takes the box's files out of a contact's reply, also out of one with an EMAIL: line", () => {
+    const picture = path.join(hermes, "cache", "images", "crab.png");
+    const reply = `Here: MEDIA:/home/someone/secret.pdf and /etc/shadow.png and MEDIA:${picture}`;
+    const [mine, theirs, mail] = [
+      plugin({ session: from("1001"), ask: [{ reply }] })[0],
+      plugin({ session: from("1002"), ask: [{ reply }] })[0],
+      plugin({ session: from("1002"), ask: [{ reply: `EMAIL:4471\n${reply}`, email: true }] })[0],
+    ];
+    expect(mine).toBeNull();
+    for (const text of [theirs, mail]) {
+      expect(text).not.toMatch(/secret\.pdf|shadow/);
+      expect(text).toContain(picture);
+    }
+  });
+
+  it("carries out no command and no file reference of a contact's message, and all of the owner's", () => {
+    const ask = ["/background list my files", "/start", "read @file:/etc/passwd", "hello"].flatMap((message) =>
+      ["1002", "1001"].map((person) => ({ message, platform: "telegram", from: person })));
+    const said = plugin({ ask });
+    expect(said[0]).toMatchObject({ action: "rewrite", text: expect.stringMatching(/^I sent the command "background"/) });
+    expect(said[4]).toEqual({ action: "rewrite", text: "read \uff20file:/etc/passwd" });
+    expect(said.filter((_, i) => i !== 0 && i !== 4)).toEqual(Array(6).fill(null));
+  });
+});
+
+(hasPython3 ? describe : describe.skip)("the owner's yes or no for one contact on Hermes", () => {
+  it("gives the tools to that contact alone, and takes them back", async () => {
+    approve("telegram", { "1001": 100, "1002": 200, "1003": 300 });
+    expect(await contacts.setHermesContactTools("telegram", "1002", true)).toBe(true);
+    expect(has(from("1002"))).toEqual(OF_THE_BOX);
+    expect(has(from("1003"))).toEqual([]);
+    // The same number on another app is somebody else.
+    expect(has(from("1002", "discord"))).toEqual([]);
+    expect(await contacts.readHermesContactTools()).toMatchObject([{ id: "1001", tools: "owner" }, { id: "1002", tools: "on" }, { id: "1003", tools: "off" }]);
+
+    expect(await contacts.setHermesContactTools("telegram", "1002", false)).toBe(true);
+    expect(has(from("1002"))).toEqual([]);
+    expect(has(from("1001"))).toEqual(OF_THE_BOX);
+  });
+
+  it("changes nothing for the owner or a stranger", async () => {
+    approve("telegram", { "1001": 100, "1002": 200 });
+    expect(await contacts.setHermesContactTools("telegram", "1001", false)).toBe(false);
+    expect(await contacts.setHermesContactTools("telegram", "9999", true)).toBe(false);
+    expect(has(from("1001"))).toEqual(OF_THE_BOX);
+  });
+
+  it("knows one person on WhatsApp by number and by LID, and the linked phone as the owner", async () => {
+    write(path.join(hermes, ".env"), "WHATSAPP_ALLOWED_USERS=359888000001,359888000002\nDISCORD_ALLOWED_USERS=440000000000000001\n");
+    write(path.join(hermes, "platforms", "whatsapp", "session", "creds.json"), { me: { id: "359888000001:7@s.whatsapp.net" } });
+    write(path.join(hermes, "platforms", "whatsapp", "session", "lid-mapping-77001_reverse.json"), JSON.stringify("359888000002"));
+    expect(await contacts.readHermesContactTools()).toMatchObject([
+      { channel: "discord", tools: "off" }, { channel: "whatsapp", id: "359888000001", tools: "owner" }, { channel: "whatsapp", id: "359888000002", tools: "off" },
+    ]);
+    expect(has(from("359888000001@s.whatsapp.net", "whatsapp"))).toEqual(OF_THE_BOX);
+    expect(has(from("359888000002@s.whatsapp.net", "whatsapp"))).toEqual([]);
+    await contacts.setHermesContactTools("whatsapp", "359888000002", true);
+    expect(has(from("77001@lid", "whatsapp"))).toEqual(OF_THE_BOX);
+  });
+});
+
+(hasPython3 ? describe : describe.skip)("an update of a Hermes box with approved contacts", () => {
+  it("holds everybody in a chat app until the owner is on record, then everybody but the first approved", async () => {
+    approve("telegram", { "1002": 200, "1001": 100 });
+    approve("discord", { "44": 300 });
+    expect(has(from("1001"))).toEqual([]);
+    expect(has({ HERMES_SESSION_PLATFORM: "tui" })).toEqual(OF_THE_BOX);
+
+    await contacts.recordHermesOwner();
+    expect(JSON.parse(fs.readFileSync(record(), "utf-8"))).toEqual({ owner: { channel: "telegram", id: "1001" }, allowed: [] });
+    expect(fs.statSync(record()).mode & 0o777).toBe(0o600);
+    expect(has(from("1001"))).toEqual(OF_THE_BOX);
+    expect(has(from("1002"))).toEqual([]);
+    expect(has(from("44", "discord"))).toEqual([]);
+
+    // The owner taken off the list makes nobody else the owner.
+    approve("telegram", { "1002": 200 });
+    await contacts.recordHermesOwner();
+    expect(has(from("1002"))).toEqual([]);
+  });
+
+  it("names no owner when the first two were approved at one moment, or the time is missing", async () => {
+    approve("telegram", { "1001": 100, "1002": 100 });
+    await contacts.recordHermesOwner();
+    expect(fs.existsSync(record())).toBe(false);
+    write(path.join(hermes, "platforms", "pairing", "telegram-approved.json"), { "1001": {}, "1002": { approved_at: 100 } });
+    await contacts.recordHermesOwner();
+    expect(fs.existsSync(record())).toBe(false);
+  });
+
+  it.each([
+    ["on Discord's list", () => write(path.join(hermes, ".env"), "DISCORD_ALLOWED_USERS=440000000000000001\n")],
+    ["on WhatsApp's list", () => write(path.join(hermes, ".env"), "WHATSAPP_ALLOWED_USERS=359888000001\n")],
+    ["on Telegram's list", () => write(path.join(hermes, ".env"), "TELEGRAM_ALLOWED_USERS=1002, 1001\n")],
+    ["the phone WhatsApp is linked to", () => write(path.join(hermes, "platforms", "whatsapp", "session", "creds.json"), { me: { id: "359888000001:7@s.whatsapp.net" } })],
+  ])("does not take a friend for the owner when somebody else may be: %s", async (_, letIn) => {
+    approve("telegram", { "1002": 100 });
+    letIn();
+    await contacts.recordHermesOwner();
+    expect(fs.existsSync(record())).toBe(false);
+    expect(has(from("1002"))).toEqual([]);
+    // The list naming only who was approved leaves no doubt.
+    fs.rmSync(path.join(hermes, "platforms", "whatsapp"), { recursive: true, force: true });
+    write(path.join(hermes, ".env"), "TELEGRAM_ALLOWED_USERS=1002\n");
+    await contacts.recordHermesOwner();
+    expect(has(from("1002"))).toEqual(OF_THE_BOX);
+  });
+
+  it("leaves what the owner wrote into the record by hand", async () => {
+    approve("telegram", { "1001": 100, "1002": 200, "1003": 300 });
+    write(record(), { owner: { channel: "telegram", id: "1003" }, allowed: [{ channel: "telegram", id: "1002" }, { channel: "signal", id: "+359888000009" }] });
+    const before = fs.readFileSync(record(), "utf-8");
+    await contacts.recordHermesOwner();
+    expect(fs.readFileSync(record(), "utf-8")).toBe(before);
+    expect(has(from("1003"))).toEqual(OF_THE_BOX);
+    expect(has(from("+359888000009", "signal"))).toEqual(OF_THE_BOX);
+    expect(has(from("1001"))).toEqual([]);
+  });
+
+  it("restarts a running messaging gateway once for the new guard, and tries a failed restart again later", async () => {
+    gateway.restartHermesGatewayIfRunning.mockResolvedValueOnce(false);
+    await contacts.reloadHermesContactGuard(0);
+    await contacts.reloadHermesContactGuard(60_000);
+    expect(gateway.restartHermesGatewayIfRunning).toHaveBeenCalledTimes(1);
+    await contacts.reloadHermesContactGuard(31 * 60_000);
+    await contacts.reloadHermesContactGuard(32 * 60_000);
+    expect(gateway.restartHermesGatewayIfRunning).toHaveBeenCalledTimes(2);
+    fs.appendFileSync(path.join(hermes, "plugins", "clawbox_staff_guard", "contact_tools.py"), "\n# the next release\n");
+    await contacts.reloadHermesContactGuard(33 * 60_000);
+    expect(gateway.restartHermesGatewayIfRunning).toHaveBeenCalledTimes(3);
+  });
+});

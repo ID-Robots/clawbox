@@ -347,7 +347,9 @@ fi
 # src/lib/hermes-staff-profile.ts), refuses every tool config/org-staff-policy.json
 # does not allow and holds the file tools to that member's folder. On every other
 # profile — the owner's — it only keeps one chat-app contact from searching
-# another's chats (TASK-4152). Installed on every box, so turning
+# another's chats (TASK-4152), and commands and files from contacts the owner
+# has not allowed them (TASK-4226, docs/agents/contacts.md); who they are is in
+# the "contacts" file, which the web server keeps. Installed on every box, so turning
 # the organisation switch on needs no restart; the policy table is copied in
 # beside it, and the chat's staging directory and attachment owner record
 # (src/lib/chat-media-owners.ts) are recorded for it, because the dashboard
@@ -356,14 +358,14 @@ fi
 STAFF_GUARD_PLUGIN="clawbox_staff_guard"
 STAFF_GUARD_SRC="$PROJECT_DIR/scripts/hermes-plugins/$STAFF_GUARD_PLUGIN"
 STAFF_GUARD_DST="$HERMES_PLUGINS_DIR/$STAFF_GUARD_PLUGIN"
-STAFF_GUARD_SOURCES=("$STAFF_GUARD_SRC/__init__.py" "$STAFF_GUARD_SRC/plugin.yaml" "$STAFF_GUARD_SRC/staff_guard.py" "$PROJECT_DIR/config/org-staff-policy.json")
+STAFF_GUARD_SOURCES=("$STAFF_GUARD_SRC/__init__.py" "$STAFF_GUARD_SRC/plugin.yaml" "$STAFF_GUARD_SRC/staff_guard.py" "$STAFF_GUARD_SRC/contact_tools.py" "$PROJECT_DIR/config/org-staff-policy.json" "$PROJECT_DIR/config/contact-tools.json")
 STAFF_GUARD_INSTALLED=0
 
 if [ "${1:-}" = "--config-only" ]; then :
 elif ! cat "${STAFF_GUARD_SOURCES[@]}" >/dev/null 2>&1; then
   log "WARNING: $STAFF_GUARD_SRC is not a complete, readable plugin — leaving whatever is already installed in place; a member of staff's file tools are held only by their profile's toolsets"
 elif mkdir -p "$STAFF_GUARD_DST" 2>/dev/null && cp -f "${STAFF_GUARD_SOURCES[@]}" "$STAFF_GUARD_DST/" 2>/dev/null \
-  && python3 -c 'import json,sys; print(json.dumps({"attachments": sys.argv[1], "mediaOwners": sys.argv[2]}))' "$PROJECT_DIR/data/chat-media/chat-attachments" "$PROJECT_DIR/data/chat-media-owners.json" > "$STAFF_GUARD_DST/clawbox-paths.json" 2>/dev/null; then
+  && python3 -c 'import json,sys; print(json.dumps({"attachments": sys.argv[1], "mediaOwners": sys.argv[2], "contacts": sys.argv[3]}))' "$PROJECT_DIR/data/chat-media/chat-attachments" "$PROJECT_DIR/data/chat-media-owners.json" "$PROJECT_DIR/data/hermes-contacts.json" > "$STAFF_GUARD_DST/clawbox-paths.json" 2>/dev/null; then
   rm -rf "$STAFF_GUARD_DST/__pycache__" 2>/dev/null || true
   STAFF_GUARD_INSTALLED=1
 elif rm -rf "$STAFF_GUARD_DST" 2>/dev/null; then

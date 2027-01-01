@@ -4,6 +4,7 @@ import { BackgroundTaskInline } from "@/components/BackgroundTaskProgress";
 import { Button, ButtonLink, Buttons, Check, Loading, Note, Pad, Row, SecretField, Section, State, Status, Steps, Verdict, type Tone } from "@/components/kit";
 import type { PageProps } from "../SettingsPage";
 import { ChannelTop } from "./Channels";
+import ContactTools from "./ContactTools";
 
 const PORTAL = <a className="k-link" href="https://discord.com/developers/applications" target="_blank" rel="noopener noreferrer">discord.com/developers</a>;
 
@@ -83,6 +84,8 @@ export default function Discord(props: PageProps) {
           )}
         </Section>
       )}
+
+      {setUp && <ContactTools t={t} channel="discord" people={`${dc.dcMembersSaving}:${dc.dcMembers.length}`} names={Object.fromEntries(dc.dcMembers.map((member) => [member.id, member.displayName || member.username || ""]))} />}
 
       {(dc.dcConfigured === false || dc.dcReconfigure) && (
         <Section title={t(dc.dcReconfigure ? "settings.reconfigureBot" : "settings.discordGuideTitle")}>

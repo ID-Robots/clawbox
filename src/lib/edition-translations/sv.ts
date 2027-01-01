@@ -2230,6 +2230,7 @@ export const sv: Record<string, string> = {
   "users.audit.event.openclawSharing": "Dela OpenClaw med alla användare",
   "users.audit.event.userLimits": "Ändrade gränserna för andra användare",
   "users.audit.event.decisionAnswerers": "Ändrade vem som får besvara Coding Agents beslut",
+  "users.audit.event.contactTools": "Ändrade vilka kontakter som får använda kommandon och filer",
   "users.audit.event.adminUsers": "Ändrade vem som är administratör",
   "users.audit.event.factoryReset": "Fabriksåterställning",
   "users.audit.event.updateStart": "Startade en uppdatering",

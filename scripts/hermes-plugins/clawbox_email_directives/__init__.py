@@ -28,6 +28,7 @@ and knowable; everything outside it is a surface where a card cannot render.
 from __future__ import annotations
 
 import logging
+import sys
 
 from .approvals import pre_gateway_dispatch as approvals_pre_gateway_dispatch
 from .decision_commands import register_telegram_handlers as register_decision_telegram_handlers
@@ -91,6 +92,15 @@ KEEP_PLATFORMS = frozenset(
 EMPTY_REPLY_PLACEHOLDER = "…"
 
 
+def _without_box_files(text, platform, kwargs):
+    """What clawbox_staff_guard takes out of a contact's reply (TASK-4226). Hermes
+    keeps the first plugin's rewrite alone and this plugin is loaded first, so a
+    reply with an `EMAIL:` line would pass by the guard."""
+    guard = sys.modules.get(__name__.replace("clawbox_email_directives", "clawbox_staff_guard"))
+    kept = guard.transform_llm_output(response_text=text, platform=platform, **kwargs) if guard else None
+    return text if kept is None else kept
+
+
 def transform_llm_output(response_text=None, platform=None, **kwargs):
     """The reply without its `EMAIL:` directives, or `None` to leave it alone.
 
@@ -108,7 +118,7 @@ def transform_llm_output(response_text=None, platform=None, **kwargs):
         stripped = strip_draft_directives(strip_email_directives(response_text))
         if stripped == response_text:
             return None
-        return stripped or EMPTY_REPLY_PLACEHOLDER
+        return _without_box_files(stripped, platform, kwargs) or EMPTY_REPLY_PLACEHOLDER
     except Exception:
         # Belt AND braces: Hermes already catches this (plugins.py:5140), and
         # catching it here too keeps the failure attributable to this plugin in

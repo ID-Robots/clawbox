@@ -931,6 +931,16 @@ export async function register() {
     console.error('[instrumentation] Could not arm the spending-cap notices:', err instanceof Error ? err.message : err)
   }
   try {
+    // Contacts in the chat apps who are not the owner get no commands and no
+    // files of this box (src/lib/contact-tools.ts): every minute, whoever has no
+    // limit on record yet gets it, and on Hermes the guard in use is the one installed.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const contactTools = require('./lib/contact-tools')
+    contactTools.startContactToolsSweep()
+  } catch (err) {
+    console.error('[instrumentation] Could not arm the limits on contacts:', err instanceof Error ? err.message : err)
+  }
+  try {
     // One warning per week when a Claude account is close to a weekly limit
     // (src/lib/anthropic-weekly-warning.ts), from the readings the pool keeps.
     // eslint-disable-next-line @typescript-eslint/no-require-imports

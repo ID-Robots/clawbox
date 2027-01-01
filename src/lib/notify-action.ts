@@ -35,7 +35,7 @@
  * screen reader still heard in English (UI sweep 2026-09-07, shell-7).
  */
 export const NOTIFY_ACTION_TARGETS = {
-  settings: { email: "settings.email", ai: "set.ai", harness: "set.harness", update: "set.update", password: "set.password" },
+  settings: { email: "settings.email", ai: "set.ai", harness: "set.harness", update: "set.update", password: "set.password", telegram: "settings.telegram", discord: "settings.discord", whatsapp: "settings.whatsapp" },
 } as const;
 
 type NotifyActionApp = keyof typeof NOTIFY_ACTION_TARGETS;

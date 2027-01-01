@@ -1,0 +1,44 @@
+{
+  "_readme": [
+    "THE DEFINITION of what the assistant may do for a contact in a chat app who is",
+    "not the box's owner (docs/agents/contacts.md). One table for both runtimes;",
+    "JSON because its readers are three languages:",
+    "  src/lib/contact-tools-policy.ts                 the OpenClaw setting per contact (TypeScript)",
+    "  scripts/openclaw-plugins/clawbox-staff-guard    contacts with no setting yet (JavaScript)",
+    "  scripts/hermes-plugins/clawbox_staff_guard      every contact on Hermes (Python)",
+    "An ALLOW-list: a tool a runtime, a plugin or an MCP server adds later is the",
+    "owner's until it is named here. No tool named here may run a command, open,",
+    "write or search a file, start a helper or an automation, or send to another",
+    "chat. Whoever the owner allows gets everything back, this table is not read."
+  ],
+
+  "_openclaw": [
+    "allow: the `allow` of the contact's tools.toolsBySender entry (core tool ids).",
+    "fileParams: parameters of those tools that take a file of the box as well as a",
+    "web address; for a contact only the web address is accepted."
+  ],
+  "openclaw": {
+    "allow": [
+      "web_search", "web_fetch", "x_search",
+      "image_generate", "music_generate", "video_generate", "tts",
+      "ask_user", "progress_card"
+    ],
+    "fileParams": ["image", "images", "video", "videos", "audioRef", "audioRefs"]
+  },
+
+  "_hermes": [
+    "allow and fileParams: as above, in Hermes' names. writeParams: parameters that",
+    "say where to write a file; never accepted from a contact. commands: the slash",
+    "commands a contact may send; any other reaches the assistant as a sentence."
+  ],
+  "hermes": {
+    "allow": [
+      "web_search", "web_extract", "x_search",
+      "image_generate", "video_generate", "text_to_speech",
+      "clarify", "todo_list"
+    ],
+    "fileParams": ["image_url", "reference_image_urls", "video_url"],
+    "writeParams": ["output_path"],
+    "commands": ["start", "new", "reset", "stop", "retry", "undo", "compress", "title", "help", "whoami", "status"]
+  }
+}

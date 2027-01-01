@@ -2245,6 +2245,7 @@ export const it: Record<string, string> = {
   "users.audit.event.openclawSharing": "Condivisione di OpenClaw con tutti gli utenti",
   "users.audit.event.userLimits": "Limiti degli altri utenti cambiati",
   "users.audit.event.decisionAnswerers": "Modificato chi può rispondere alle decisioni di Coding Agent",
+  "users.audit.event.contactTools": "Modificato quali contatti possono usare comandi e file",
   "users.audit.event.adminUsers": "Modificato chi è amministratore",
   "users.audit.event.factoryReset": "Ripristino alle impostazioni di fabbrica",
   "users.audit.event.updateStart": "Aggiornamento avviato",

@@ -7,6 +7,7 @@ import { Button, ButtonLink, Buttons, Field, Loading, Note, Pad, Row, SecretFiel
 import type { PageProps } from "../SettingsPage";
 import { between } from "../words";
 import { ChannelTop } from "./Channels";
+import ContactTools from "./ContactTools";
 
 export default function Telegram(props: PageProps) {
   const { state, links } = props;
@@ -74,6 +75,7 @@ export default function Telegram(props: PageProps) {
               <Verdict said={tg.tgPairingStatus} />
             </Pad>
           </Section>
+          <ContactTools t={t} channel="telegram" people={tg.tgApproved.map((one) => one.id).join()} />
         </>
       )}
 

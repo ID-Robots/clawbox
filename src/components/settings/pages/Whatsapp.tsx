@@ -6,6 +6,7 @@ import { BackgroundTaskInline } from "@/components/BackgroundTaskProgress";
 import { Button, Buttons, Choices, Dialog, Field, Fold, Loading, Note, Pad, Row, Section, State, Status, Steps, Switch, Verdict } from "@/components/kit";
 import type { PageProps } from "../SettingsPage";
 import { ChannelTop } from "./Channels";
+import ContactTools from "./ContactTools";
 
 export default function Whatsapp(props: PageProps) {
   const { state } = props;
@@ -108,6 +109,8 @@ export default function Whatsapp(props: PageProps) {
               </div>
             </Pad>
           </Section>
+
+          <ContactTools t={t} channel="whatsapp" people={(waStatus.allowedUsers ?? []).join()} />
 
           <Section title={t("settings.whatsappModeTitle")}>
             <Choices label={t("settings.whatsappModeTitle")} name="settings-whatsapp-mode" value={waStatus.mode} disabled={held} onPick={(mode) => void wa.saveWhatsapp({ mode })}

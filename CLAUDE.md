@@ -109,6 +109,7 @@ The area files under `docs/agents/` (moved verbatim out of this file on 2026-10-
 - [voice.md](docs/agents/voice.md) — read this when you touch `tts`, `stt`, spoken replies, hold-to-talk, Kokoro or Whisper.
 - [email.md](docs/agents/email.md) — read this when you touch `email/*`, `email-*.ts`, the SMTP/IMAP clients or draft approval.
 - [channels.md](docs/agents/channels.md) — read this when you touch `telegram/*`, `discord/*` or which Telegram bot the box polls.
+- [contacts.md](docs/agents/contacts.md) — read this when you touch what a contact in a chat app may have the assistant use: `config/contact-tools.json`, `contact-tools*.ts` or the `clawbox-staff-guard` plugins' contact rules.
 - [google-connect.md](docs/agents/google-connect.md) — read this when you touch "Connect Google": `google-connect.ts`, the `google/connect/*` routes, the Google card in Settings, gog/google-workspace hand-off or the clawbox.com OAuth relay contract.
 - [connections.md](docs/agents/connections.md) — read this when you touch Settings → Connections beside Google: `src/lib/connections/*`, the `microsoft/*`, `slack/*` and `connections` routes, the `microsoft_*` and `slack_*` tools, the clawbox.com relay contract for Slack.
 - [files.md](docs/agents/files.md) — read this when you touch `files/*`, `file-guard.ts` (what no file surface may touch), the Files app or `CodeEditor.tsx`.

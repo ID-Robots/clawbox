@@ -20,6 +20,7 @@ import {
   notifyHermesTelegramUser,
   type HermesPairingRequest,
 } from "@/lib/hermes-telegram";
+import { recordHermesOwner } from "@/lib/hermes-contact-tools";
 import { readActiveTelegramBot } from "@/lib/telegram-bot-identity";
 import { PAIRING_TOKEN_RE, normalizePairingToken, samePairingToken } from "@/lib/telegram-pairing-token";
 import { isSameOriginRequest } from "@/lib/same-origin";
@@ -213,6 +214,8 @@ export async function POST(request: Request) {
         // Hermes echoes the granted user back; trust it over the store read.
         approvedId = result.userId ?? approvedId;
         approvedName = result.userName ?? approvedName;
+        // The first one approved is the owner; the check every minute does it if this cannot.
+        await recordHermesOwner().catch((err: unknown) => console.error("[telegram/pairing] the owner could not be recorded:", err));
         if (approvedId) {
           // Never let a failed courtesy DM undo a completed approval.
           await notifyHermesTelegramUser(approvedId, APPROVED_NOTICE);

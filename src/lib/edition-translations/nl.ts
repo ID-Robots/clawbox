@@ -2234,6 +2234,7 @@ export const nl: Record<string, string> = {
   "users.audit.event.openclawSharing": "OpenClaw delen met alle gebruikers",
   "users.audit.event.userLimits": "Limieten voor andere gebruikers gewijzigd",
   "users.audit.event.decisionAnswerers": "Gewijzigd wie beslissingen van Coding Agent mag beantwoorden",
+  "users.audit.event.contactTools": "Gewijzigd welke contacten opdrachten en bestanden mogen gebruiken",
   "users.audit.event.adminUsers": "Gewijzigd wie beheerder is",
   "users.audit.event.factoryReset": "Fabrieksinstellingen hersteld",
   "users.audit.event.updateStart": "Update gestart",
