@@ -5668,7 +5668,8 @@ function ChromeDesktopInner() {
           }),
         } : undefined}
         onDockAppClick={openApp}
-        onDockRemove={removeAppFromDock}
+        // Not before the saved dock is read: that answer would undo the change.
+        onDockRemove={prefsRead ? removeAppFromDock : undefined}
       />
 
 
@@ -5785,7 +5786,7 @@ function ChromeDesktopInner() {
                   <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>keep</span></DeskGlyph> {t("shelf.pinToShelf")}
                 </button>
               )}
-              {phonePortrait && (phoneDockIds.includes(resolvedAppId) ? (
+              {phonePortrait && prefsRead && (phoneDockIds.includes(resolvedAppId) ? (
                 <button onClick={() => removeAppFromDock(resolvedAppId)} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
                   <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>keep_off</span></DeskGlyph> {t("shelf.removeFromDock")}
                 </button>

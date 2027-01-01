@@ -353,8 +353,8 @@ export function PhoneNavHandle({ compact = false, recentsOpen = false, onHome, o
         // The two sides are equal whatever they hold, which is what keeps the
         // handle in the middle; every button in the row is at least 44px. On a
         // 280px cover screen the handle gives way to them, on a 320px phone to
-        // the repair's spinner.
-        ? "grid w-full grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center px-1 select-none [&_button]:h-11 [&_button]:min-w-11 @max-[18.5rem]:[&>button]:w-18 @max-[21rem]:has-[[role=status]]:[&>button]:w-16"
+        // the repair's spinner, and with both to its own 44px.
+        ? "grid w-full grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center px-1 select-none [&_button]:h-11 [&_button]:min-w-11 @max-[18.5rem]:[&>button]:w-18 @max-[21rem]:has-[[role=status]]:[&>button]:w-16 @max-[18.5rem]:has-[[role=status]]:[&>button]:w-11"
         : compact
         ? "flex w-full min-w-0 items-center justify-between select-none"
         : "flex-1 min-w-0 flex items-center justify-center gap-2 self-stretch select-none"}

@@ -1059,9 +1059,11 @@ export default function ChromeShelf({
           <button onClick={() => onDockAppClick?.(dockMenu.app.id)} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
             <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>open_in_new</span></DeskGlyph> {t("shelf.open")}
           </button>
-          <button onClick={() => onDockRemove?.(dockMenu.app.id)} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
-            <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>keep_off</span></DeskGlyph> {t("shelf.removeFromDock")}
-          </button>
+          {onDockRemove && (
+            <button onClick={() => onDockRemove(dockMenu.app.id)} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
+              <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>keep_off</span></DeskGlyph> {t("shelf.removeFromDock")}
+            </button>
+          )}
         </div>
       )}
 

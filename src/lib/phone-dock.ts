@@ -59,8 +59,12 @@ export function addToPhoneDock(dock: readonly string[], onHome: readonly string[
   return dock.map((id, i) => (i === free ? appId : id === appId ? "" : id));
 }
 
-/** The dock with the place that draws `appId` left empty. */
+/**
+ * The dock with the place that draws `appId` left empty. Hermes Skills takes a
+ * Store that draws nothing beside it along, or the Store's place would draw it
+ * again at once.
+ */
 export function removeFromPhoneDock(dock: readonly string[], onHome: readonly string[], appId: string): string[] {
   const drawn = phoneDockApps(dock, onHome);
-  return dock.map((id, i) => (drawn[i] === appId ? "" : id));
+  return dock.map((id, i) => (drawn[i] === appId || (appId === "hermes-skills" && id === "store" && drawn[i] === null) ? "" : id));
 }

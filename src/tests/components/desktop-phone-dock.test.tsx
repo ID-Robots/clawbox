@@ -24,6 +24,8 @@ function answer(body: unknown) {
 
 /** What the box holds: every preference write lands here and the next load reads it. */
 let prefs: Record<string, unknown>;
+/** What the preferences' answer waits for. */
+let prefsGate: Promise<void>;
 
 const size = (width: number, height: number) => {
   Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
@@ -37,6 +39,7 @@ beforeEach(() => {
   // Closed last time: the load lands on the home screen, not in the chat.
   rememberPhoneChatClosed(true);
   size(412, 915);
+  prefsGate = Promise.resolve();
   prefs = {
     desktop_apps: ["settings", "files", "store", "clawbox"],
     installed_apps: ["notes"],
@@ -48,6 +51,7 @@ beforeEach(() => {
     if (url.includes("/setup-api/desktop/state")) return answer(read ? { user: "clawbox", state: null } : { ok: true });
     if (url.includes("/setup-api/preferences")) {
       if (!read) Object.assign(prefs, JSON.parse(String(init?.body)));
+      if (read) await prefsGate;
       return answer(read ? prefs : { ok: true });
     }
     if (url.includes("/setup-api/users/me")) return answer({ username: "clawbox", isOwner: true, multiUser: false });
@@ -134,6 +138,21 @@ describe("the dock of a phone held upright", () => {
     } finally {
       window.removeEventListener(TOAST_EVENT, listen);
     }
+  });
+
+  it("offers no change before the saved dock is read", async () => {
+    let readPrefs = () => {};
+    prefsGate = new Promise((resolve) => { readPrefs = resolve; });
+    prefs.ui_phone_dock = ["files", "", "clawbox", "settings"];
+    render(<ChromeDesktop />);
+    const hold = async () => {
+      fireEvent.contextMenu(await screen.findByTestId("phone-dock-app-settings"), { clientX: 150, clientY: 820 });
+      return within(await screen.findByTestId("phone-dock-menu"));
+    };
+    expect((await hold()).queryByText("Remove from dock")).toBeNull();
+    await act(async () => { readPrefs(); });
+    await waitFor(() => expect(dockIds()).toEqual(["files", null, "clawbox", "settings"]));
+    expect((await hold()).getByText("Remove from dock")).toBeInTheDocument();
   });
 
   it("stands clear of the pages and their dots, over the phone's own home indicator", async () => {

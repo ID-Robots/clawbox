@@ -29,6 +29,14 @@ describe("the places", () => {
     expect(removeFromPhoneDock(DEFAULT_PHONE_DOCK, hermes, "hermes-skills")).toEqual(["clawbox", "settings", "files", ""]);
   });
 
+  it("do not draw Hermes Skills again from the Store's place once it is taken out", () => {
+    const saved = ["store", "hermes-skills", "files", "settings"];
+    const hermes = ["clawbox", "settings", "files", "hermes-skills"];
+    expect(removeFromPhoneDock(saved, hermes, "hermes-skills")).toEqual(["", "", "files", "settings"]);
+    // Where both are on the home pages the Store is an app of its own and stays.
+    expect(removeFromPhoneDock(saved, [...hermes, "store"], "hermes-skills")).toEqual(["store", "", "files", "settings"]);
+  });
+
   it("stay where they are when one is taken out or its app is uninstalled", () => {
     expect(removeFromPhoneDock(DEFAULT_PHONE_DOCK, HOME, "settings")).toEqual(["clawbox", "", "files", "store"]);
     expect(phoneDockApps(["clawbox", "installed-gone", "files", "store"], HOME)).toEqual(["clawbox", null, "files", "store"]);
