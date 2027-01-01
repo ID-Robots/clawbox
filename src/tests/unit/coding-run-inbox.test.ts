@@ -334,17 +334,18 @@ setTimeout(() => {
       await gone;
       let answered = false;
       const second = hookAsync(args, STOP).then((out) => { answered = true; return out; });
-      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      const blocks = () => JSON.parse(fs.readFileSync(path.join(jobs, "stop-blocks.json"), "utf8")) as { count: number; released?: number; last: { jobs: string[] } };
+      // Its second refusal is written once it has looked, right before it waits.
+      await vi.waitFor(() => expect(blocks().count).toBe(2), { timeout: 10_000, interval: 50 });
       expect(answered).toBe(false);
       // Work that starts and ends inside the wait is handed over too.
       fs.writeFileSync(path.join(jobs, "report.json"), JSON.stringify({ name: "report" }));
-      await new Promise((resolve) => setTimeout(resolve, 2_500));
+      await new Promise((resolve) => setTimeout(resolve, 5_000));
       fs.rmSync(path.join(jobs, "report.json"));
       fs.writeFileSync(over, "");
       const ended = blockOf(await second).reason;
       expect(ended).toMatch(/While this stop waited, the work you started ended[^\n]*board matrix[^\n]*report/);
       expect(ended).not.toMatch(/build \(pid|still running|Do not end your turn yet/);
-      const blocks = () => JSON.parse(fs.readFileSync(path.join(jobs, "stop-blocks.json"), "utf8")) as { count: number; released?: number; last: { jobs: string[] } };
       // Only the one it ended itself stays named, for the run's page.
       expect(blocks()).toMatchObject({ count: 2, last: { jobs: [] }, named: [`build (pid ${killed.pid})`] });
       expect(blocks().released).toBeUndefined();

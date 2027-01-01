@@ -10833,17 +10833,22 @@ const MAY_STOP_RE = /^(?:\$ .*\b(?:kill|pkill|killall) |TaskStop$|KillShell$)/;
 function killedByRun(run: CodingRun, stops: OwnStops, work: string[], since: number): string[] {
   const refused = new Set(stops.refused.flatMap((line) => [line, clipStep(line)]));
   const steps = [...stops.steps.filter((s) => s.at >= since).map((s) => s.line), ...run.progress.filter((_, i) => (run.progressAt[i] ?? 0) >= since)].filter((line) => !refused.has(line));
-  const kills = steps.filter((l) => l.startsWith("$ ")).flatMap((l) => l.match(/\b(?:kill(?! +-(?:[sn] *|-signal[ =])?0\b)|pkill|killall) [^;|&]*/g) ?? []);
+  const kills = steps.filter((l) => l.startsWith("$ ")).flatMap((l) => withoutQuotedText(l).match(/\b(?:kill(?! +-(?:[sn] *|-signal[ =])?(?:0|(?:SIG)?CONT)\b)|pkill|killall) [^;|&]*/g) ?? []);
   const shellStopped = steps.some((l) => l === "TaskStop" || l === "KillShell");
   return work.filter((item) => {
     const pid = /\bpid (\d+)/.exec(item)?.[1];
     return (shellStopped && item.includes("/shell-snapshots/"))
       || kills.some((cmd) => {
-        if (pid && new RegExp(`\\b${pid}\\b`).test(cmd)) return true;
+        if (pid && new RegExp(`\\b${pid}\\b`).test(cmd.replace(/^kill +-(?:[sn] +\S+|-signal[ =]\S+|[^\s-]\S*)/, ""))) return true;
         const pattern = /^(?:pkill|killall) (?:-\S+ )*(?:"([^"]+)"|'([^']+)'|(\S+))/.exec(cmd)?.slice(1).find(Boolean)?.replace(/[[\]]/g, "");
         return !!pattern && item.includes(pattern);
       });
   });
+}
+
+/** A command without the text it only quotes (an echo, a commit message): what a kill is aimed at stays, and so does a script for `sh -c`. */
+function withoutQuotedText(command: string): string {
+  return command.replace(/(\b(?:p?kill|killall) [^;|&"']*|-\w*c )?(?:"[^"]*"|'[^']*')/g, (text, kept?: string) => (kept ? text : '""'));
 }
 
 /** A step as `ownStops` and the feed keep it: masked, on one line. */
