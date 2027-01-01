@@ -93,13 +93,13 @@ async function drag(page: Page, canvas: Locator, from: [number, number], to: [nu
   await page.mouse.up();
 }
 
-/** How many pixels of a drawn canvas are not the white page. */
+/** How many pixels of a drawn canvas are not the white page, nor the empty ground beside it. */
 function inkOf(canvas: Locator): Promise<number> {
   return canvas.evaluate((el) => {
     const c = el as HTMLCanvasElement;
     const data = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
     let ink = 0;
-    for (let i = 0; i < data.length; i += 4) if (data[i] < 200 || data[i + 1] < 200 || data[i + 2] < 200) ink += 1;
+    for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 0 && (data[i] < 200 || data[i + 1] < 200 || data[i + 2] < 200)) ink += 1;
     return ink;
   });
 }

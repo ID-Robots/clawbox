@@ -419,19 +419,20 @@ export function nextStepNumber(annotations: readonly Annotation[]): number {
 
 /**
  * Whether a finished gesture left something worth keeping. A press without a
- * drag must not litter the image with zero-length arrows and empty boxes.
+ * drag must not litter the image with zero-length arrows and empty boxes:
+ * `least` is how far it had to go, less for one drawn zoomed in.
  */
-export function isMeaningful(a: Annotation): boolean {
+export function isMeaningful(a: Annotation, least = 4): boolean {
   switch (a.type) {
     case "arrow":
     case "line":
-      return distance(a.from, a.to) >= 4;
+      return distance(a.from, a.to) >= least;
     case "rect":
     case "ellipse":
     case "blur":
     case "pixelate": {
       const r = normalizeRect(a.rect);
-      return r.width >= 4 && r.height >= 4;
+      return r.width >= least && r.height >= least;
     }
     case "pen":
     case "highlighter":
