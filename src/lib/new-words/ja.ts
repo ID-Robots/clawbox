@@ -1062,6 +1062,7 @@ export const ja: Record<string, string> = {
   "codingAgent.stepWorkflowRefused": "ヘルパーたちは拒否されました",
   "codingAgent.stepResuming": "止まったところから続けています",
   "codingAgent.stepStartingFresh": "新しく始めます：{id}はそのまま続けられませんでした",
+  "codingAgent.stepStartingFreshSecrets": "新しく始めます：{id}が使っていたシークレットが変わったか、もうありません",
   "codingAgent.stepNoRepository": "このフォルダーにはまだ変更履歴（git）がありません",
   "codingAgent.stepNotRepositoryRoot": "{root}にあるリポジトリの一部で、独立したものではありません",
   "codingAgent.stepWorktree": "{base}から作った{branch}で、プロジェクトの専用コピーを使って作業しています",

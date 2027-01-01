@@ -51,7 +51,7 @@ card.
   The Coding Agent opens on what runs now, a project is one conversation with
   an overview, and when a run is stuck the assistant helps first and asks you
   last.
-  ![Coding runs that check their own work](https://docs.clawbox.com/whats-new/4.6.0/coding-agent.webp)
+  ![Coding runs that check their own work](https://docs.clawbox.com/whats-new/4.6.0/coding-agent.mp4) ![](https://docs.clawbox.com/whats-new/4.6.0/coding-agent.webp)
 
 ## New features
 

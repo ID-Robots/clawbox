@@ -242,6 +242,40 @@ describe("an OpenAI run", () => {
     expect(lib.getRun(run.id)).toMatchObject({ provider: "openai", sessionId: THREAD, tokensUsed: 12_500 });
   });
 
+  it.each([
+    ["an API key replaced since, with no restart", true, false, "resume"],
+    ["an API key replaced since, after a web server restart", true, true, "fresh"],
+    ["the same API key, after a web server restart", false, true, "resume"],
+    ["the ChatGPT sign-in, after a web server restart", null, true, "resume"],
+  ] as const)("a new run that continues a completed one never shows a key that one held: %s (TASK-4156)", async (_what, replaced, restarted, session) => {
+    const next = "sk-proj-codex-run-test-saved-since-1111111";
+    makeGitProject("site");
+    const openai = await import("@/lib/coding-openai");
+    if (replaced === null) signInWithChatGPT();
+    else await openai.setOpenAIKey(KEY);
+    const first = await finished((await lib.startRun({ task: "add hello.txt", directory: "site", source: "owner" })).id);
+    expect(first.status).toBe("completed");
+    expect(await lib.waitForRunSettled(first.id, 20_000)).toBe(true);
+    if (replaced) await openai.setOpenAIKey(next);
+    if (restarted) {
+      const file = path.join(root, "data", "coding-agent-runs.json");
+      const runs = fs.readFileSync(file, "utf8");
+      await lib._resetCodingAgentStateForTests();
+      fs.writeFileSync(file, runs);
+      vi.resetModules();
+      lib = await import("@/lib/coding-agent");
+      await lib.reconcileAfterRestart();
+    }
+    // The old thread remembers both keys; a new one knows neither.
+    const says = (text: string) => `printf '%s\\n' '${JSON.stringify({ type: "thread.started", thread_id: THREAD })}' '${JSON.stringify({ type: "item.completed", item: { id: "item_0", type: "agent_message", text } })}' '${JSON.stringify({ type: "turn.completed", usage: { input_tokens: 10, cached_input_tokens: 0, output_tokens: 5 } })}'`;
+    fs.writeFileSync(path.join(binDir, "codex"), ["#!/usr/bin/env bash", "cat > /dev/null", `if [ "$2" = resume ]; then ${says(`The keys were ${KEY} and ${next}.`)}; else ${says("Read the folder.")}; fi`].join("\n"), { mode: 0o755 });
+
+    const second = await finished((await lib.startRun({ task: "go on", resumeRunId: first.id, source: "owner" })).id);
+    const hidden = (key: string, known: boolean) => (known ? "<secret:OPENAI_API_KEY>" : key);
+    expect(second).toMatchObject({ status: "completed", summary: session === "fresh" ? "Read the folder." : `The keys were ${hidden(KEY, replaced !== null)} and ${hidden(next, replaced === true)}.` });
+    if (replaced !== null) expect(fs.readFileSync(path.join(root, "data", "coding-agent-runs.json"), "utf8")).not.toContain(KEY);
+  });
+
   it("goes back into the same Codex thread on a resume, and bills only what it added", async () => {
     makeGitProject("site");
     signInWithChatGPT();

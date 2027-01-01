@@ -373,6 +373,7 @@ export const codingWords = words({
   "codingAgent.stepWorkflowRefused": ["The helpers were refused", "Помощниците са отказани"],
   "codingAgent.stepResuming": ["Going on where it stopped", "Продължава оттам, където е спрял"],
   "codingAgent.stepStartingFresh": ["Starting fresh: {id} could not simply go on", "Започва отначало: {id} не можеше просто да продължи"],
+  "codingAgent.stepStartingFreshSecrets": ["Starting fresh: a secret {id} used has changed or is gone", "Започва отначало: тайна, която {id} използваше, е сменена или вече я няма"],
   "codingAgent.stepNoRepository": ["The folder has no history of changes yet (git)", "Папката още няма история на промените (git)"],
   "codingAgent.stepNotRepositoryRoot": ["Part of the repository at {root}, not one of its own", "Част от хранилището в {root}, няма свое"],
   "codingAgent.stepWorktree": ["Working in its own copy of the project, on {branch} from {base}", "Работи в свое копие на проекта, в {branch} от {base}"],

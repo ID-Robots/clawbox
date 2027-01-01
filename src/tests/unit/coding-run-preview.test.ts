@@ -462,6 +462,20 @@ describe("coding-run-preview, in Claude Code's form", () => {
     }
   });
 
+  it("draws a whole Claude run as TASK-4101 left it, now that an OpenAI run has a form of its own", async () => {
+    const own = workdir();
+    runsFile(own, { id: "run-k3x9q2ab", sessionId: SESSION, status: "completed", startedAt: 1_000, completedAt: 61_000 });
+    const { out } = await watch([transcript(own)], { CLAWBOX_ROOT: own }, CEILING_MS, { until: (o) => o.includes("Run completed") });
+    expect(out).toBe([
+      "✻ Claude Code · coding run, view only", "  Ctrl-C closes this view; the run goes on.", "",
+      "❯ Build a countdown timer", "", "  Work entirely inside this folder.", "",
+      "✻ Let me start by understanding the task: 1. Build a polished timer 2. Verify it", "",
+      "● Update Todos", "  ⎿  ✔ Scaffold", "     ◼ Wire the loop", "",
+      "● Bash(npm test)", "  ⎿  Error: 1 failing", "",
+      "✻ Run completed · took 1m 0s", "",
+    ].join("\n"));
+  });
+
   it("marks a command and a result it had to cut", async () => {
     const { out } = await plain();
     expect(out).toContain("● Bash(echo START many words");
@@ -1338,5 +1352,372 @@ describe("coding-run-preview, in Claude Code's form", () => {
     expect(times(screen, "◼ Entry 2"), screen).toBe(1);
     expect(screen).toMatch(/[·✢✶✻✽] Entry 2/); // the status line, named after it
     expect(screen).toMatch(/turn \d/);
+  });
+});
+
+// ── an OpenAI run: Codex's events, in Codex's form (TASK-4102) ───────────────
+
+const THREAD = "0199a1b2-0000-7000-8000-00000000c0de";
+const CODEX_RUN = "run-c0dex123";
+type CodexEvent = Record<string, unknown>;
+const jsonl = (lines: unknown[]) => lines.map((l) => JSON.stringify(l) + "\n").join("");
+
+/** Codex's `exec --json` events, as codex-rs/exec/src/exec_events.rs (0.177.3) writes them. */
+const item = (phase: "started" | "updated" | "completed", id: number, type: string, more: CodexEvent): CodexEvent => ({ type: `item.${phase}`, item: { id: `item_${id}`, type, ...more } });
+const ran = (id: number, script: string, output: string, exit = 0): CodexEvent[] => {
+  const command = `/bin/bash -lc '${script}'`;
+  return [
+    item("started", id, "command_execution", { command, aggregated_output: "", exit_code: null, status: "in_progress" }),
+    item("completed", id, "command_execution", { command, aggregated_output: output, exit_code: exit, status: exit ? "failed" : "completed" }),
+  ];
+};
+const changed = (id: number, ...paths: string[]) => item("completed", id, "file_change", { changes: paths.map((p) => ({ path: p, kind: "update" })), status: "completed" });
+const planned = (phase: "started" | "updated" | "completed", ...done: boolean[]) =>
+  item(phase, 3, "todo_list", { items: ["Scaffold", "Wire the loop", "Look at it"].map((text, i) => ({ text, completed: done[i] ?? false })) });
+const said = (id: number, text: string) => item("completed", id, "agent_message", { text });
+const opened = [{ type: "thread.started", thread_id: THREAD }, { type: "turn.started" }];
+
+/** A box with one Codex run at work: its events, its record, and its thread's own file with the diffs. */
+function codexBox(root: string, events: CodexEvent[], patches: [path: string, diff: string][] = [], run = {}): string {
+  const streams = path.join(root, "data", "coding-agent-streams");
+  const day = path.join(root, "data", "coding-agent-codex", "sessions", "2026", "12", "31");
+  for (const dir of [streams, day]) fs.mkdirSync(dir, { recursive: true });
+  const now = Date.now();
+  runsFile(root, { id: CODEX_RUN, provider: "openai", sessionId: THREAD, status: "running", startedAt: now - 192_000, lastActivityAt: now, directory: "/work/timer", task: "Build a countdown timer", ...run });
+  const event = (payload: CodexEvent) => ({ timestamp: "2026-12-31T10:00:00Z", type: "event_msg", payload });
+  const patch = (file: string, unified_diff: string, i = 0) =>
+    event({ type: "item_completed", turn_id: "t1", completed_at_ms: now, item: { type: "FileChange", id: `call_${i}`, status: "completed", changes: { [file]: { type: "update", unified_diff, move_path: null } } } });
+  fs.writeFileSync(path.join(day, `rollout-2026-12-31T10-00-00-${THREAD}.jsonl`), jsonl([
+    event({ type: "task_started", turn_id: "t0" }),
+    patch("/work/timer/timer.js", "@@ -1 +1 @@\n-an earlier turn\n+of this thread\n"),
+    event({ type: "task_started", turn_id: "t1" }),
+    ...patches.map(([file, diff], i) => patch(file, diff, i)),
+  ]));
+  const file = path.join(streams, `${CODEX_RUN}.jsonl`);
+  fs.writeFileSync(file, jsonl([...opened, ...events]));
+  return file;
+}
+
+describe("coding-run-preview, an OpenAI run in Codex's form", () => {
+  const working = (out: string) => /(?:Working|Checking the clock) \(/.test(out);
+  const plain = (file: string, root: string, env = {}) => watch([file], { CLAWBOX_ROOT: root, ...env }, CEILING_MS, { until: working });
+  const steps = [
+    item("completed", 0, "reasoning", { text: "**Checking the clock**\n\nThe loop comes first." }),
+    ...ran(1, "ls src", "index.html\ntimer.js\n"),
+    planned("started"),
+    item("started", 2, "file_change", { changes: [{ path: "/work/timer/timer.js", kind: "update" }], status: "in_progress" }),
+    changed(2, "/work/timer/timer.js"),
+    planned("updated", true),
+    changed(7, "/work/timer/clock.js"),
+    ...ran(4, "npm run lint", "one warning", 1),
+    ...ran(5, `echo START ${"many words ".repeat(60)}FINISH`, Array.from({ length: 90 }, (_, i) => `row ${i}`).join("\n")),
+    said(6, LAST),
+    planned("completed", true),
+  ];
+  const diffs: [string, string][] = [["/work/timer/timer.js", "@@ -7,2 +7,2 @@\n // the clock\n-let left = 10;\n+let left = 60;\n@@ -31 +31,2 @@\n tick();\n+draw();\n"], ["/work/timer/clock.js", "@@ -4 +3,0 @@\n-old();\n"]];
+  let root: string;
+  let file: string;
+  beforeAll(() => {
+    root = workdir();
+    file = codexBox(root, steps, diffs);
+  });
+
+  it("shows a command with its result, a file change and the plan, each once", async () => {
+    const { out } = await plain(file, root);
+    for (const step of [
+      ">_ OpenAI Codex · coding run, view only\n",
+      "› Build a countdown timer\n",
+      "• The loop comes first.\n",
+      "• Ran ls src\n  └ index.html\n    timer.js\n",
+      "• Edited timer.js (+2 -1)\n     7  // the clock\n     8 -let left = 10;\n     8 +let left = 60;\n       ⋮\n    31  tick();\n    32 +draw();\n",
+      "• Edited clock.js (+0 -1)\n    4 -old();\n",
+      "• Updated Plan\n  └ □ Scaffold\n    □ Wire the loop\n    □ Look at it\n",
+      "• Updated Plan\n  └ ✔ Scaffold\n\n", // later, only what changed in it
+      "• Ran npm run lint (exit 1)\n  └ one warning\n",
+      `• ${LAST}\n`,
+    ]) expect(times(out, step), `${step}\n---\n${out}`).toBe(1);
+    expect(out).not.toContain("an earlier turn");
+    expect(out).not.toContain("Claude");
+
+    const { rows, bytes } = await inTerminal(file, root, 120, { until: (o) => o.includes(LAST) && o.includes("Look at it") });
+    const screen = rows.join("\n");
+    for (const once of ["• Ran ls src", "index.html", "• Edited timer.js (+2 -1)", "8 +let left = 60;", "• Updated Plan", "✔ Scaffold", "□ Wire the loop", "□ Look at it", LAST]) {
+      expect(times(screen, once), `${once}\n---\n${screen}`).toBe(1);
+    }
+    expect(bytes).toContain("\u001b[32;1m• \u001b[0m\u001b[1mRan "); // Codex's green bullet on a command that went well
+    expect(bytes).toContain("48;2;33;58;43m+"); // and its green ground under an added line
+  });
+
+  it("marks what it cut, and fits a phone's 40 columns and a desktop's 120", async () => {
+    const { out } = await plain(file, root, { COLUMNS: "40" });
+    expect(out).toMatch(/\n {2}│ … \+\d+ characters\n/);
+    expect(out).not.toContain("FINISH");
+    expect(out).toContain("row 2\n    … +87 lines\n");
+    expect(out).not.toContain("row 3");
+    expect(out).not.toContain("\u001b");
+    expect(Math.max(...out.split("\n").map((l) => [...l].length))).toBeLessThanOrEqual(40);
+    for (const cols of [40, 120]) {
+      const { rows, ranOver } = await inTerminal(file, root, cols, { until: (o) => o.includes(LAST), resize: { cols: cols - 12, until: (o) => o.includes(LAST) } });
+      expect(ranOver, rows.join("\n")).toBe(0);
+      expect(times(rows.join("\n"), "• Ran ls src")).toBe(1);
+    }
+  });
+
+  it("lets no escape code and no secret of the events, the diff or the task reach the screen", async () => {
+    const box = workdir();
+    vi.stubEnv("CLAWBOX_ROOT", box);
+    vi.resetModules();
+    const { setSecret } = await import("@/lib/project-secrets");
+    await setSecret({ name: "DEPLOY_WORDS", value: STORED });
+    vi.unstubAllEnvs();
+    const at = codexBox(box, [
+      ...ran(1, `curl -H "X-Key: ${TOKEN}" x.test \u001b]0;owned\u0007\u001b[2J`, `\u001b[31mred\u001b[0m\u009b5m ${TOKEN.slice(0, 9)}\u001b[1m${TOKEN.slice(9)} \u202ekey=${STORED.replace("monkey", "mon\u200bkey")} 日本語の行`),
+      changed(2, "/work/timer/.env"),
+      item("completed", 4, "mcp_tool_call", { server: "mail", tool: "send", arguments: { text: STORED }, result: { content: [{ type: "text", text: `sent \u001b[5m${TOKEN}` }], structured_content: null }, error: null, status: "completed" }),
+      item("completed", 5, "reasoning", { text: `**Checking the clock**\n\nI use ${STORED}.` }),
+      said(6, LAST),
+    ], [["/work/timer/.env", `@@ -1 +1 @@\n-WORDS="old"\n+WORDS="${STORED}\u001b[2J"\n`]], { startedAt: Date.now(), secretNames: ["DEPLOY_WORDS"], secretScopes: { DEPLOY_WORDS: "@box" }, task: `Send it with ${STORED}` });
+    const terminal = await inTerminal(at, box, 120, { until: (o) => o.includes(LAST) });
+    const { out } = await plain(at, box);
+    for (const text of [terminal.rows.join("\n"), out]) {
+      expect(text).toContain("red [REDACTED] key=<secret:DEPLOY_WORDS> 日本語の行");
+      expect(text).toContain('+WORDS="<secret:DEPLOY_WORDS>"');
+      expect(text).toContain("Send it with <secret:DEPLOY_WORDS>");
+      expect(text).toContain("• Called mail.send(");
+    }
+    for (const text of [terminal.bytes, out]) {
+      for (const secret of [TOKEN, TOKEN.slice(9), STORED, "owned", "\u009b", "\u202e", "\u001b[5m", "\u001b[2J"]) expect(text).not.toContain(secret);
+    }
+  });
+
+  it("holds the text back when the run's own secrets cannot be read", async () => {
+    const box = workdir();
+    const at = codexBox(box, steps, diffs, { secretNames: ["DEPLOY_WORDS"] });
+    const { out } = await plain(at, box);
+    expect(out).toContain("• Ran not shown\n  └ 2 lines, not shown: this run's secrets could not be read here");
+    expect(out).toContain("• Edited a file, not shown (+2 -1)\n");
+    for (const text of ["index.html", "timer", "Scaffold", "let left", LAST, "Checking the clock"]) expect(out).not.toContain(text);
+  });
+
+  it("names a changed file when its diff is not to be had", async () => {
+    const box = workdir();
+    const at = codexBox(box, [changed(1, "/work/timer/a.js", "/work/timer/b.js"), said(2, LAST)]);
+    expect((await plain(at, box)).out).toContain("• Edited 2 files\n  └ a.js\n  └ b.js\n\n");
+  });
+
+  describe("the diffs in the thread's file", () => {
+    const js = "/work/timer/a.js";
+    const diff = (n: number, made: number) => ({ type: "event_msg", payload: { type: "item_completed", completed_at_ms: made, item: { type: "FileChange", status: "completed", changes: { [js]: { type: "update", unified_diff: `@@ -1 +1 @@\n-step ${n - 1}\n+step ${n}\n` } } } } });
+    const drawn = (n: number) => `• Edited a.js (+1 -1)\n    1 -step ${n - 1}\n    1 +step ${n}\n`;
+    const threadOf = (box: string) => path.join(box, "data", fs.readdirSync(path.join(box, "data"), { recursive: true, encoding: "utf8" }).find((f) => f.includes("rollout-"))!);
+
+    it("never shows a diff that came too late under a later change of the same file", async () => {
+      const box = workdir();
+      const made = Date.now();
+      const at = codexBox(box, [changed(1, js), changed(2, js)]);
+      let late = false;
+      const { out } = await watch([at], { CLAWBOX_ROOT: box }, CEILING_MS, {
+        heartbeatS: 1,
+        onOutput: (o) => {
+          if (late || times(o, "• Edited a.js") < 2) return;
+          late = true; // both were drawn without their diff
+          fs.appendFileSync(threadOf(box), jsonl([diff(1, made), diff(2, made)]));
+          setTimeout(() => {
+            fs.appendFileSync(threadOf(box), jsonl([diff(3, Date.now())]));
+            fs.appendFileSync(at, jsonl([changed(3, js), said(4, LAST)]));
+          }, 1500);
+        },
+        until: (o) => o.includes(LAST) && working(o),
+      });
+      expect(times(out, "• Edited a.js"), out).toBe(3);
+      expect(out).toContain(drawn(3));
+      expect(out).not.toMatch(/step [01]/);
+    });
+
+    it("tells a late diff that comes together with the next change from that change's own, which follows", async () => {
+      const box = workdir();
+      const made = Date.now();
+      const at = codexBox(box, [changed(1, js)]);
+      let next = false;
+      const { out } = await watch([at], { CLAWBOX_ROOT: box }, CEILING_MS, {
+        heartbeatS: 1,
+        onOutput: (o) => {
+          if (next || !o.includes("• Edited a.js")) return;
+          next = true;
+          const second = Date.now();
+          fs.appendFileSync(threadOf(box), jsonl([diff(1, made)]));
+          fs.appendFileSync(at, jsonl([changed(2, js), said(4, LAST)]));
+          setTimeout(() => fs.appendFileSync(threadOf(box), jsonl([diff(2, second)])), 700);
+        },
+        until: (o) => o.includes(LAST) && working(o),
+      });
+      expect(times(out, "• Edited a.js"), out).toBe(2);
+      expect(out).toContain(drawn(2));
+      expect(out).not.toContain("step 0");
+    });
+
+    it("shows a diff that comes with the next change under its own, when that change's never comes", async () => {
+      const box = workdir();
+      const made = Date.now();
+      const at = codexBox(box, [changed(1, js)]);
+      setTimeout(() => {
+        fs.appendFileSync(at, jsonl([changed(2, js), said(4, LAST)]));
+        fs.appendFileSync(threadOf(box), jsonl([diff(1, made)]));
+      }, 700);
+      const { out } = await watch([at], { CLAWBOX_ROOT: box }, CEILING_MS, { heartbeatS: 1, until: (o) => o.includes(LAST) && working(o) });
+      expect(out).toContain(`${drawn(1)}\n• Edited a.js\n\n• ${LAST}\n`);
+      expect(times(out, "• Edited a.js"), out).toBe(2);
+    });
+
+    it("keeps the diffs of the later changes of a file when an earlier one never came", async () => {
+      const box = workdir();
+      const at = codexBox(box, [changed(1, js)]);
+      let n = 1;
+      const { out } = await watch([at], { CLAWBOX_ROOT: box }, CEILING_MS, {
+        heartbeatS: 1,
+        onOutput: (o) => {
+          if (n > 2 || times(o, "• Edited a.js") < n) return;
+          n += 1;
+          fs.appendFileSync(at, jsonl([changed(n, js), ...(n > 2 ? [said(4, LAST)] : [])]));
+          fs.appendFileSync(threadOf(box), jsonl([diff(n, Date.now() - 1)]));
+        },
+        until: (o) => o.includes(LAST) && working(o),
+      });
+      expect(times(out, "• Edited a.js"), out).toBe(3);
+      expect(out).toContain(drawn(2));
+      expect(out).toContain(drawn(3));
+    });
+
+    // Codex 0.143 and older, in both forms it wrote.
+    it("names the files once, never with a diff, when the changes do not say when they were made", async () => {
+      const box = workdir();
+      const at = codexBox(box, [changed(1, js), changed(2, js), ...ran(3, "ls src", "index.html"), said(4, LAST)]);
+      const [one, two] = [1, 2].map((n) => diff(n, 0).payload.item);
+      fs.appendFileSync(threadOf(box), jsonl([{ type: "item_completed", item: one }, { ...two, type: "patch_apply_end", success: true }].map((payload) => ({ type: "event_msg", payload }))));
+      const { out } = await plain(at, box);
+      expect(out).toContain(`• Edited a.js\n\n• Edited a.js\n\n• Ran ls src\n  └ index.html\n\n• ${LAST}\n`);
+      expect(times(out, "• Edited a.js"), out).toBe(2);
+      expect(out).not.toContain("step");
+    });
+  });
+
+  it.each([
+    ["in a new file", []],
+    ["over the old one, already past its length", ran(1, "true", "x".repeat(2000))],
+  ] as const)("goes on with the run's next attempt, which counts from 0 again: %s", async (_, more) => {
+    const box = workdir();
+    const at = codexBox(box, [...ran(0, "ls one", "first"), { type: "error", message: "Out of tokens" }, { type: "turn.failed", error: { message: "Out of tokens" } }]);
+    fs.appendFileSync(at, '{"type":"item.st'); // it ended in the middle of a line
+    let again = false;
+    const { out } = await watch([at], { CLAWBOX_ROOT: box }, CEILING_MS, {
+      heartbeatS: 1,
+      onOutput: (o) => {
+        if (again || !o.includes("first")) return;
+        again = true;
+        if (!more.length) fs.rmSync(at);
+        fs.writeFileSync(at, jsonl([...opened, ...ran(0, "ls two", "second"), ...more]));
+      },
+      until: (o) => o.includes("second") && working(o),
+    });
+    for (const once of ["› Build a countdown timer", "• Ran ls one\n  └ first\n", "Out of tokens", "• Ran ls two\n  └ second\n"]) expect(times(out, once), `${once}\n---\n${out}`).toBe(1);
+  });
+
+  it("shows a next attempt from its start when it came while the view waited for a diff", async () => {
+    const box = workdir();
+    const at = codexBox(box, ran(0, "ls one", "first"));
+    let again = false;
+    const { out } = await watch([at], { CLAWBOX_ROOT: box }, CEILING_MS, {
+      heartbeatS: 1,
+      onOutput: (o) => {
+        if (again || !o.includes("first")) return;
+        again = true;
+        fs.appendFileSync(at, jsonl([changed(1, "a.js")])); // its diff never comes: the view waits up to 2 s
+        setTimeout(() => fs.writeFileSync(at, jsonl([...opened, ...ran(0, "ls two", "second"), ...ran(1, "true", "x".repeat(2000)), said(2, LAST)])), 900);
+      },
+      until: (o) => o.includes(LAST) && working(o),
+    });
+    expect(times(out, "• Ran ls two\n  └ second\n"), out).toBe(1);
+  });
+
+  it("shows the error of each attempt, also when the second fails with the same words", async () => {
+    const box = workdir();
+    const failed = [...opened, { type: "error", message: "Out of tokens" }, { type: "turn.failed", error: { message: "Out of tokens" } }];
+    const at = codexBox(box, failed.slice(2));
+    let again = false;
+    const { out } = await watch([at], { CLAWBOX_ROOT: box }, CEILING_MS, {
+      heartbeatS: 1,
+      onOutput: (o) => {
+        if (again || !o.includes("Out of tokens")) return;
+        again = true;
+        fs.rmSync(at);
+        fs.writeFileSync(at, jsonl([...failed, said(1, LAST)]));
+      },
+      until: (o) => o.includes(LAST) && working(o),
+    });
+    expect(times(out, "Out of tokens"), out).toBe(2);
+  });
+
+  it("does not keep the plan of a failed attempt for the next one", async () => {
+    const box = workdir();
+    const failed = [planned("started", true), { type: "turn.failed", error: { message: "Out of tokens" } }];
+    const at = codexBox(box, failed);
+    let again = false;
+    const { out } = await watch([at], { CLAWBOX_ROOT: box }, CEILING_MS, {
+      heartbeatS: 1,
+      onOutput: (o) => {
+        if (again || !o.includes("Out of tokens")) return;
+        again = true;
+        fs.rmSync(at);
+        fs.writeFileSync(at, jsonl([...opened, planned("started", true), said(4, LAST)]));
+      },
+      until: (o) => o.includes(LAST) && working(o),
+    });
+    expect(times(out, "Scaffold"), out).toBe(2); // the same plan again is the new attempt's own
+  });
+
+  it("keeps one live status line under the command at work, says how the run ended, and leaves its files alone", async () => {
+    const box = workdir();
+    const at = codexBox(box, [...steps, ran(8, "npm run build", "")[0]], diffs);
+    const files = [at, ...fs.readdirSync(path.join(box, "data"), { recursive: true, encoding: "utf8" }).filter((f) => f.includes("rollout-")).map((f) => path.join(box, "data", f))];
+    const before = files.map((f) => fs.readFileSync(f, "utf8"));
+    const live = await inTerminal(at, box, 120, { until: (o) => times(o, "Checking the clock") >= 3 });
+    expect(live.rows.filter((r) => /^[•◦] Checking the clock \(3m \d+s • last activity \d+s ago\)$/.test(r)), live.rows.join("\n")).toHaveLength(1);
+    expect(times(live.rows.join("\n"), "• Running npm run build")).toBe(1);
+    expect(live.code).toBe(0);
+    expect(files.map((f) => fs.readFileSync(f, "utf8"))).toEqual(before);
+
+    const now = Date.now();
+    codexBox(box, steps, diffs, { status: "completed", startedAt: now - 192_000, completedAt: now });
+    const { out } = await watch([at], { CLAWBOX_ROOT: box }, CEILING_MS, { until: (o) => o.includes("Run completed") });
+    expect(out).toContain("  Run completed • Worked for 3m 12s\n");
+  });
+
+  it("says how the run ended when its record has already moved to the older runs", async () => {
+    const box = workdir();
+    const at = codexBox(box, steps, diffs);
+    let moved = false;
+    const { out } = await watch([at], { CLAWBOX_ROOT: box }, CEILING_MS, {
+      heartbeatS: 1,
+      onOutput: (o) => {
+        if (moved || !working(o)) return;
+        moved = true;
+        const runs = path.join(box, "data", "coding-agent-runs.json");
+        const [run] = JSON.parse(fs.readFileSync(runs, "utf8"));
+        const older = path.join(box, "data", "coding-agent-history");
+        fs.mkdirSync(older);
+        fs.writeFileSync(path.join(older, `${CODEX_RUN}.json`), JSON.stringify({ ...run, status: "completed", completedAt: run.startedAt + 192_000 }));
+        runsFile(box, { id: "run-k3x9q2ab", status: "running" });
+      },
+      until: (o) => o.includes("Run completed"),
+    });
+    expect(out).toContain("  Run completed • Worked for 3m 12s\n");
+  });
+
+  it("keeps back a task's summary too while the run's secrets cannot be read", async () => {
+    const box = workdir();
+    const at = codexBox(box, steps, diffs, { task: "<task-notification><summary>plain words of it</summary></task-notification>", secretNames: ["DEPLOY_WORDS"], credentialsCopy: "c1" });
+    const { out } = await plain(at, box);
+    expect(out).toContain("• 1 line, not shown\n");
+    expect(out).not.toContain("plain words of it");
   });
 });

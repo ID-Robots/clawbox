@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { clearFinishedRuns, getRun, listOlderRuns, listRuns, MAX_WAIT_MS, runChainOpen, transcriptPath, waitForRun } from "@/lib/coding-agent";
+import { clearFinishedRuns, getRun, listOlderRuns, listRuns, liveViewPath, MAX_WAIT_MS, runChainOpen, waitForRun } from "@/lib/coding-agent";
 import { listArtifacts } from "@/lib/coding-agent-artifacts";
 import type { CodingRunStatus } from "@/lib/coding-agent-status";
 import { proofPackView } from "@/lib/coding-proof-pack-run";
@@ -96,10 +96,10 @@ export async function DELETE(request: Request) {
  *  run's pack parsed (never the evidence folder's export a run can write),
  *  `{ complete: false, reason }` for a settled run that has none, and
  *  null while the run is live. */
-function withDerived<T extends { id: string; status: CodingRunStatus; summary?: string | null; resultText?: string | null } & Parameters<typeof transcriptPath>[0]>(run: T, withArtifacts: boolean, withProof = withArtifacts) {
+function withDerived<T extends { id: string; status: CodingRunStatus; summary?: string | null; resultText?: string | null } & Parameters<typeof liveViewPath>[0]>(run: T, withArtifacts: boolean, withProof = withArtifacts) {
   return {
     ...run,
-    transcriptPath: transcriptPath(run),
+    transcriptPath: liveViewPath(run),
     // The result's first sentence, for the chat's settled card: worked out
     // here so the card never parses the result text (a slim read has none).
     summaryLine: runSummaryLine(run),

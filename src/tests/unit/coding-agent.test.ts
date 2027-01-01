@@ -510,6 +510,8 @@ describe("a run", () => {
     expect(env.SESSION_SECRET).toBeUndefined();
     expect(env.CLAWBOX_MCP_TOKEN).toBeUndefined();
     expect(env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe("1");
+    // Claude Code ends a turn by itself after 8 refused stops in a row; the keep-alive hook refuses up to 20 (TASK-4194).
+    expect(env.CLAUDE_CODE_STOP_HOOK_BLOCK_CAP).toBe("20");
   });
 
   // TASK-1749: a NEW run gets the lean brief, the lean helper sentence and

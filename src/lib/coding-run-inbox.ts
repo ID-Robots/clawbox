@@ -200,13 +200,16 @@ export function commandClockPath(stateDir: string, token: string): string {
  * Create the spawn's command clock EMPTY, before the harness starts: an empty
  * clock tells the hook "no command has run yet", which a missing one cannot
  * (a missing clock is the old rule — everything in the cgroup counts). An
- * earlier spawn's `<clock>.stop-ran`, and the session folder in it, go.
+ * earlier spawn's `<clock>.stop-ran`, and the session folder in it, go, and so
+ * does its count of refused stops: a run resumed, or sent back for a fix round,
+ * hours later had none left and lost its job at the first stop (TASK-4194).
  */
 export function createCommandClock(stateDir: string, token: string): string {
   const file = commandClockPath(stateDir, token);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   fs.writeFileSync(file, "", { mode: 0o600 });
   fs.rmSync(untraced(`${file}.stop-ran`), { force: true });
+  fs.rmSync(untraced(path.join(path.dirname(file), "stop-blocks.json")), { force: true });
   return file;
 }
 
@@ -233,6 +236,23 @@ export function commandClockAnswers(file: string | null): boolean {
 }
 
 /**
+ * How many stops the keep-alive hook refuses in one spawn (MAX_BLOCKS in
+ * scripts/coding-run-hook.mjs). Claude Code ends the turn on its own after 8
+ * refusals in a row, and a model that only answers "started" gets there in
+ * twenty seconds with its job still running (TASK-4194): the run's environment
+ * raises that cap to this number (buildRunEnv, CLAUDE_CODE_STOP_HOOK_BLOCK_CAP),
+ * so the hook's own limit, which the run's page reports, is the one reached.
+ */
+export const KEEP_ALIVE_REFUSALS = 20;
+/**
+ * How long one refusal may wait for work the run was already told about: the
+ * refusals together last about the hook's four hours, and one wait stays well
+ * under the thirty minutes after which a silent run is stopped
+ * (RUN_IDLE_TIMEOUT_MS).
+ */
+export const KEEP_ALIVE_HOLD_SECONDS = 12 * 60;
+
+/**
  * The `--settings` JSON a run is spawned with: its PostToolUse inbox hook,
  * and — for a coding team's run — the PreToolUse guard that denies any
  * command merging a pull request. `node` is the binary that runs the hook (the
@@ -253,7 +273,9 @@ export function commandClockAnswers(file: string | null): boolean {
  * run still has work of its own going on — a message in its inbox, a job it
  * registered, a background process it started — because a `claude -p` run
  * that stops is never woken again. Bounded inside the script (MAX_BLOCKS,
- * MAX_BLOCK_SPAN_MS); see scripts/coding-run-hook.mjs.
+ * MAX_BLOCK_SPAN_MS); see scripts/coding-run-hook.mjs. Its timeout covers the
+ * wait it may do (KEEP_ALIVE_HOLD_SECONDS) and a minute more: a hook that runs
+ * out of time lets the stop through.
  *
  * `commandClock` (with `keepAlive`) is the spawn's command clock
  * (`createCommandClock`): the Stop hook is told where it is, and a PreToolUse
@@ -266,7 +288,7 @@ export function commandClockAnswers(file: string | null): boolean {
  */
 export function runHookSettings(opts: { node: string; script?: string; inbox: string | null; mergeGuard: boolean; keepAlive?: string | null; commandClock?: string | null }): string | null {
   const script = opts.script ?? runHookScriptPath();
-  const hook = (...args: string[]) => ({ type: "command", command: [opts.node, script, ...args].map(shellWord).join(" "), timeout: 10 });
+  const hook = (timeout: number, ...args: string[]) => ({ type: "command", command: [opts.node, script, ...args].map(shellWord).join(" "), timeout });
   const inboxHook = (dir: string) => ({
     type: "command",
     command: `set -- ${shellWord(dir)}/pending/*.json; [ -e "$1" ] && exec ${[opts.node, script, "inbox", dir].map(shellWord).join(" ")}; :`,
@@ -282,10 +304,10 @@ export function runHookSettings(opts: { node: string; script?: string; inbox: st
   if (opts.inbox) hooks.PostToolUse = [{ matcher: "*", hooks: [inboxHook(opts.inbox)] }];
   const pre: unknown[] = [];
   if (clock) pre.push({ matcher: "*", hooks: [clockHook(clock)] });
-  if (opts.mergeGuard) pre.push({ matcher: "Bash", hooks: [hook("merge-guard")] });
+  if (opts.mergeGuard) pre.push({ matcher: "Bash", hooks: [hook(10, "merge-guard")] });
   if (pre.length) hooks.PreToolUse = pre;
   if (opts.keepAlive) {
-    hooks.Stop = [{ hooks: [hook("keepalive", opts.keepAlive, ...(opts.inbox ? [opts.inbox] : []), ...(clock ? [`--first-command=${clock}`] : []))] }];
+    hooks.Stop = [{ hooks: [hook(KEEP_ALIVE_HOLD_SECONDS + 60, "keepalive", opts.keepAlive, ...(opts.inbox ? [opts.inbox] : []), ...(clock ? [`--first-command=${clock}`] : []), `--hold=${KEEP_ALIVE_HOLD_SECONDS}`)] }];
   }
   return Object.keys(hooks).length ? JSON.stringify({ hooks }) : null;
 }

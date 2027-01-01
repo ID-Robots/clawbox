@@ -67,7 +67,7 @@ type LoginError = { key: string; params?: Record<string, string> } | { text: str
 const noLayout = () => null;
 
 function LoginForm() {
-  const { t } = useT();
+  const { t, locale } = useT();
   useFollowSessionSwitch(followSignInElsewhere);
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -236,7 +236,7 @@ function LoginForm() {
   }
 
   const timeStr = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
-  const dateStr = now.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
+  const dateStr = now.toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" });
 
   return frame(
     <div

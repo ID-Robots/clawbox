@@ -543,6 +543,32 @@ describe("spawning", () => {
     );
   });
 
+  it("records no leftover when the last process of the scope went while the box was asking about it (TASK-4194)", async () => {
+    // A launcher's watcher outlives the harness by up to two seconds: the scope
+    // was active, and empty by the time it was looked into.
+    fs.mkdirSync(path.join(root, "scripts"), { recursive: true });
+    fs.copyFileSync(path.resolve(__dirname, "../../../scripts/coding-run-hook.mjs"), path.join(root, "scripts", "coding-run-hook.mjs"));
+    installSystemdRun();
+    installSystemctl("active");
+    // Active once, gone from the next question on.
+    const shim = path.join(shimDir, "systemctl");
+    fs.writeFileSync(shim, fs.readFileSync(shim, "utf-8").replace("; exit 0; fi", `; printf inactive > ${JSON.stringify(activeState())}; exit 0; fi`));
+    writeConfig({ clawai_token: "claw_test_token", coding_agent_enabled: true });
+    installWrapper([
+      `guard=$(${JSON.stringify(process.execPath)} -e 'const a=process.argv;const i=a.indexOf("--settings");const m=(JSON.parse(a[i+1]).hooks.PreToolUse||[]).find((x)=>x.matcher==="*");process.stdout.write(m.hooks[0].command)' -- "$@")`,
+      'sh -c "$guard" </dev/null',
+      `echo '${RESULT}'`,
+      "exit 0",
+    ].join("\n"));
+    const started = await lib.startRun({ task: "Build it", directory: path.join(home, "Projects", "site"), source: "owner" });
+    const settled = await lib.waitForRun(started.id, 25_000);
+    expect(settled?.status).toBe("completed");
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.unit).toBeNull(), { timeout: 10_000 });
+    const run = lib.getRun(started.id);
+    expect(run?.leftover).toBe(false);
+    expect(run?.progress.join(" ")).not.toMatch(/still running/i);
+  });
+
   it("forgets the unit of a run that finished with its scope empty", async () => {
     installSystemdRun();
     installSystemctl("inactive");

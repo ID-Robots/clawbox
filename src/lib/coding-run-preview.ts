@@ -1,11 +1,13 @@
 /**
  * The command a terminal runs to follow a coding run.
  *
- * Live: `scripts/coding-run-preview <transcript>` tails the run's stream-json
- * transcript as it is written. Settled with a session: `claude-ds --resume`
- * in the run's folder, on the run's own provider, so the owner continues the
- * conversation — or, for an OpenAI run, `codex resume` in the coding agent's
- * own Codex home, where that run's thread is. Settled with
+ * Live: `scripts/coding-run-preview <file>` follows the run's transcript as it
+ * is written — for an OpenAI run, the events Codex writes (`liveViewPath` in
+ * coding-agent.ts) — and draws it as that run's own tool does.
+ * Settled with a session: `claude-ds --resume` in the run's folder, on the
+ * run's own provider, so the owner continues the conversation — or, for an
+ * OpenAI run, `codex resume` in the coding agent's own Codex home, where that
+ * run's thread is. Settled with
  * only a transcript: the tail again, which prints what happened and stops.
  * Null when the run has none of that yet (a run that has not written its
  * first line).
@@ -44,8 +46,8 @@ export function livePreviewCommand(run: {
     // A Codex thread, in the coding agent's own Codex home (never ~/.codex),
     // continued with the CLI install.sh puts in ~/.local/bin — once the run
     // has settled. A live run is still writing that thread, and a second
-    // session on it would interleave turns with the run's own. Codex keeps no
-    // transcript a terminal could tail, so a live one has nothing to open.
+    // session on it would interleave turns with the run's own: until its first
+    // event is there to follow, a live one has nothing to open.
     if (run.live || !run.sessionId || !run.directory || !SESSION_ID.test(run.sessionId)) return null;
     return `cd ${quoted(run.directory)} && CODEX_HOME=${quoted(CODEX_HOME)} "$HOME/${CODEX_BINARY_PATH}" resume ${quoted(run.sessionId)}`;
   }

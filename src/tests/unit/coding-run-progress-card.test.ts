@@ -62,7 +62,7 @@ import {
   type CardStep,
 } from "@/lib/coding-run-progress-card";
 import { announceCodingAgent, announceCodingRunToChat, recordRunChatOrigin } from "@/lib/coding-agent-notify";
-import { ENDED_WITH_LIVE_WORK } from "@/lib/coding-agent-progress";
+import { ENDED_WITH_LIVE_WORK, RUNNER_STEP } from "@/lib/coding-agent-progress";
 
 const TAB = "agent:main:clawbox-abc123def456";
 const HOUR = 3_600_000;
@@ -372,6 +372,7 @@ describe("announceCodingAgent ticks the step at once", () => {
     await announceCodingAgent(run({ status: "failed" }));
     await announceCodingAgent(run({ deliverable: { files: ["app.js"] }, deliverableCheck: { ok: false } } as unknown as Partial<CodingRun>));
     await announceCodingAgent(run({ progress: [`${ENDED_WITH_LIVE_WORK}: npm run dev`] } as Partial<CodingRun>));
+    await announceCodingAgent(run({ progress: [RUNNER_STEP.stoppedOwnWork("pid 7: sh")] } as Partial<CodingRun>));
     await announceCodingAgent(run({ originSessionKey: undefined }));
     expect(puts).toEqual([]);
   });
