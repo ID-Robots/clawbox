@@ -25,7 +25,7 @@ test("a live call from the desktop chat: works, mutes, and leaves its card", asy
   await page.getByRole("button", { name: "Call Clawby" }).click();
 
   const status = page.getByTestId("call-status");
-  await expect(status).toHaveText("Say hello");
+  await expect(status).toHaveText("Listening");
   expect(offers).toHaveLength(1);
   expect(offers[0]).toMatchObject({ authorization: "Bearer one-use", "content-type": "application/sdp" });
   await expect(page.getByTestId("call-card")).toBeVisible();

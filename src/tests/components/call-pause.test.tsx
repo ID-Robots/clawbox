@@ -240,14 +240,14 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-/** TASK-4243. Where the assistant speaks first: once for each line that comes up, in the words for it. */
-describe.each(["simple", "clawbox-ai-live"] as const)("the first line of a %s call", (id) => {
+/** TASK-4243. The assistant speaks first: once for each line that comes up, in the words for it. */
+describe.each(ENGINES)("the first line of a %s call", (id) => {
   let count = 0;
   const greeting = (resumed: boolean, name = "nobody") => `${resumed ? "Back" : "New"} ${++count}, ${name}.`;
   const rigUp = () => { count = 0; const rig = call(id, { greeting }); rig.boxSays(Promise.resolve({ voice: "cove", callerName: "Ivan" })); return rig; };
   const greetings = (rig: ReturnType<typeof call>) => (id === "simple"
     ? rig.spoken
-    : rig.peers.flatMap((peer) => peer.sent.flatMap((event) => /^You speak first.*: "(.*)"$/.exec(String(event.content))?.slice(1) ?? [])));
+    : rig.peers.flatMap((peer) => peer.sent.flatMap((event) => /You speak first[^"]*: "([^"]*)"/.exec(JSON.stringify(event).replaceAll('\\"', '"'))?.slice(1) ?? [])));
 
   it("is said once in a new call and once after each pause, never at the pause itself", async () => {
     const rig = rigUp();
@@ -295,14 +295,6 @@ describe.each(["simple", "clawbox-ai-live"] as const)("the first line of a %s ca
     await pass(5_000);
     expect(greetings(rig).at(-1)).toBe("Back 1, Ivan.");
   });
-});
-
-it("leaves the first word of an openclaw-live call to the owner (TASK-4243)", async () => {
-  const rig = call("openclaw-live", { greeting: () => "Hi." });
-  await rig.press();
-  await pass(5_000);
-  expect(rig.now().sayHello).toBe(true);
-  expect(rig.peers[0].sent).toEqual([]);
 });
 
 describe.each(ENGINES)("a pause of a %s call", (id) => {

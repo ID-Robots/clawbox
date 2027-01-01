@@ -113,7 +113,7 @@ function mountChat(overrides: Partial<ChatCallOptions> = {}, messages: ChatMessa
     openTab: (key: string) => { chat.active = key; view.rerender(<Chat activeKey={key} />); },
     call: async () => {
       fireEvent.click(await screen.findByTestId("chat-call"));
-      await waitFor(() => expect(screen.getByTestId("call-status").textContent).toMatch(/^(?:Say hello|Listening)$/));
+      await waitFor(() => expect(screen.getByTestId("call-status").textContent).toBe("Listening"));
     },
     hear: (role: "user" | "assistant", text: string) => act(() => peers.at(-1)!.event({ type: "turn.done", turn: { role, transcript: text } })),
   };
@@ -483,7 +483,7 @@ describe("the full screen of a phone", () => {
     expect(document.activeElement).toBe(last);
     expect(screen.getByTestId("log").closest("[inert]")).not.toBeNull();
     fireEvent.keyDown(last, { key: "Escape" });
-    expect(screen.getByTestId("call-status").textContent).toBe("Say hello");
+    expect(screen.getByTestId("call-status").textContent).toBe("Listening");
     expect(mics[0].tracks[0].readyState).toBe("live");
   });
 
@@ -725,7 +725,7 @@ describe("a pause after silence (TASK-4114)", () => {
     await pass(100);
     fireEvent.click(screen.getByTestId("chat-call"));
     await pass(100);
-    expect(screen.getByTestId("call-status").textContent).toBe(box.engine === "clawbox-ai-live" ? "Listening" : "Say hello");
+    expect(screen.getByTestId("call-status").textContent).toBe("Listening");
     return chat;
   }
   afterEach(() => { vi.useRealTimers(); });
@@ -947,7 +947,7 @@ describe("on Automatic, a live check that said no at the press", () => {
     expect(screen.getByTestId("call-card").dataset.phase).toBe("connecting");
     readiness = {};
     await pass(1_000);
-    expect(status()).toBe("Say hello");
+    expect(status()).toBe("Listening");
     expect(chat.gateway.of("talk.client.create")).toHaveLength(1);
     expect(told()).toEqual([]);
   });
@@ -990,7 +990,7 @@ describe("on Automatic, a live check that said no at the press", () => {
     expect(screen.getByTestId("call-card").dataset.phase).toBe("connecting");
     readiness = {};
     await pass(1_000);
-    expect(status()).toBe("Say hello");
+    expect(status()).toBe("Listening");
     expect(chat.gateway.of("talk.client.create")).toHaveLength(1);
     cleanup();
     await press(none, {});
@@ -1008,7 +1008,7 @@ describe("on Automatic, a live check that said no at the press", () => {
     expect(screen.getByTestId("call-card").dataset.phase).toBe("connecting");
     readiness = {};
     await pass(1_000);
-    expect(status()).toBe("Say hello");
+    expect(status()).toBe("Listening");
     expect(chat.gateway.of("talk.client.create")).toHaveLength(1);
   });
 

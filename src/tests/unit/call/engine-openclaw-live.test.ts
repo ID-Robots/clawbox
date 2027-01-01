@@ -29,8 +29,8 @@ function rig(options: { answers?: (() => Response)[]; sessionKey?: string } = {}
     fetch: doFetch as unknown as typeof fetch,
   });
   const mic = new FakeMic();
-  const start = (opening?: string, openingInChat?: boolean) => engine.start({
-    opening, openingInChat,
+  const start = (opening?: string, openingInChat?: boolean, greeting?: string) => engine.start({
+    opening, openingInChat, greeting,
     sessionKey: options.sessionKey ?? KEY, mic: mic as unknown as MediaStream, output: output as unknown as HTMLAudioElement, signal: abort.signal, on: (event) => events.push(event),
   });
   const states = () => events.flatMap((event) => (event.t === "state" ? [event.s] : []));
@@ -293,6 +293,134 @@ describe("speaking", () => {
     call.peers[0].level = 0;
     await vi.advanceTimersByTimeAsync(LIVE_SPEAKING_HOLD_MS + LIVE_LEVEL_POLL_MS * 2);
     expect(call.states()).toEqual(["listening", "working", "speaking", "working"]);
+  });
+});
+
+describe("the first line (TASK-4243)", () => {
+  const HI = "Hi, Ivan! I'm listening.";
+  const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+  /** A call that is up, with what its page has told the voice. */
+  async function placed({ slow = 0, opening }: { slow?: number; opening?: string } = {}) {
+    const call = rig();
+    const sent: { type: string; channel: string; content: { text: string }[] }[] = [];
+    const starting = call.start(opening, undefined, opening ? undefined : HI);
+    await pass(0);
+    const peer = call.peers[0];
+    Object.assign(peer.channel!, { send: (raw: string) => { sent.push(JSON.parse(raw)); } });
+    if (slow) {
+      const now = peer.getStats.bind(peer);
+      peer.getStats = async () => { const taken = await now(); await new Promise((r) => { setTimeout(r, slow); }); return taken; };
+    }
+    await starting;
+    const hears = (text: string) => peer.event({ type: "input_transcript.added", item: { text } });
+    const greetings = () => sent.filter((event) => event.content[0].text.includes(JSON.stringify(HI)));
+    return { ...call, peer, sent, hears, greetings, track: call.mic.tracks[0] };
+  }
+
+  it("is given to the voice once, to be said, however often the line says that it is open", async () => {
+    const call = await placed();
+    expect(call.events).toContainEqual({ t: "greeting", spoken: true });
+    expect(call.sent).toEqual([]);
+    await pass(1_000);
+    expect(call.sent).toEqual([{ type: "session.context.append", channel: "speakable", content: [{ type: "input_text", text: expect.stringMatching(/^You speak first/) }] }]);
+    expect(call.greetings()).toHaveLength(1);
+    call.peer.connect();
+    await pass(30_000);
+    expect(call.sent).toHaveLength(1);
+  });
+
+  it.each([[0, 0], [0, 650], [30, 680], [820, 300]])("is not said to an owner who was first (a reading takes %i ms, they begin at %i ms)", async (slow, begins) => {
+    const call = await placed({ slow });
+    await pass(begins);
+    call.peer.microphone = 0.2;
+    await pass(3_000);
+    call.peer.microphone = 0;
+    await pass(1_000);
+    call.hears(" What is on today?");
+    await pass(30_000);
+    expect(call.sent).toEqual([]);
+    expect(call.track.enabled).toBe(true);
+  });
+
+  it.each(["input_transcript.added", "output_transcript.added"])("is not said once there are words (%s)", async (type) => {
+    const call = await placed();
+    call.peer.event({ type, item: { text: " " } });
+    call.peer.event({ type, item: { text: " Hello" } });
+    await pass(30_000);
+    expect(call.sent).toEqual([]);
+  });
+
+  it("is not said beside what the assistant rang for, nor in a call that is over before it", async () => {
+    const rang = await placed({ opening: "The backup has failed twice." });
+    const over = await placed();
+    void over.engine.stop("paused");
+    await pass(30_000);
+    expect([...rang.sent, ...over.sent]).toEqual([]);
+  });
+
+  it("does not reach the provider through the microphone, which is the owner's again right after it", async () => {
+    const call = await placed();
+    call.hears(" "); // nobody has said anything
+    await pass(2_000);
+    expect(call.track.enabled).toBe(true); // given to the voice, and not heard yet
+    call.peer.level = 0.3;
+    call.peer.microphone = 0.2; // the loudspeaker
+    await pass(200);
+    expect(call.track.enabled).toBe(false);
+    call.peer.level = 0;
+    call.peer.microphone = 0;
+    await pass(600);
+    expect(call.track.enabled).toBe(true);
+    call.peer.level = 0.3; // any later answer
+    await pass(1_000);
+    expect(call.track.enabled).toBe(true);
+  });
+
+  it.each([1_000, 1_900])("leaves the microphone to an owner who begins %i ms after the line opened, before the voice does and without a word written down yet", async (begins) => {
+    const call = await placed();
+    await pass(begins);
+    expect(call.greetings()).toHaveLength(1);
+    call.peer.microphone = 0.2;
+    await pass(2_000 - begins);
+    call.peer.level = 0.3;
+    for (let ms = 0; ms < 2_000; ms += 50) {
+      await pass(50);
+      expect(call.track.enabled).toBe(true);
+    }
+    await pass(30_000);
+    expect(call.sent).toHaveLength(1);
+  });
+
+  it("leaves a muted microphone off", async () => {
+    const call = await placed();
+    await pass(1_000);
+    call.peer.level = 0.3;
+    await pass(200);
+    call.track.enabled = false; // as the page does it
+    call.engine.setMuted(true);
+    call.peer.level = 0;
+    await pass(1_000);
+    expect(call.track.enabled).toBe(false);
+  });
+
+  it("comes before what the assistant finished during a pause", async () => {
+    const call = await placed();
+    call.engine.tell!("The report is ready.");
+    await pass(2_500); // as long as the voice takes to begin
+    expect(call.sent).toHaveLength(1);
+    call.peer.level = 0.3;
+    await pass(1_500);
+    expect(call.sent).toHaveLength(1);
+    call.peer.level = 0;
+    await pass(1_000);
+    expect(call.sent.slice(1).map((event) => [event.channel, event.content[0].text])).toEqual([["speakable", expect.stringContaining("The report is ready.")]]);
+  });
+
+  it("is the owner's when nobody can tell whether they speak", async () => {
+    const call = await placed({ slow: 820 });
+    await pass(30_000);
+    expect(call.sent).toEqual([]);
+    expect(call.events.filter((event) => event.t === "greeting").at(-1)).toEqual({ t: "greeting", spoken: false });
   });
 });
 

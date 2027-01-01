@@ -15,7 +15,7 @@ import {
   toldAfterPause,
 } from "./engine";
 import { asksToEndCall, asksToPauseCall, speaksOfEndingCall, speaksOfPausingCall, speaksOfStoppingShare } from "./end-request";
-import { LIVE_LEVEL_POLL_MS, LIVE_SPEAKING_HOLD_MS, LIVE_SPEAKING_LEVEL, voiceFinished } from "./engine-openclaw-live";
+import { LIVE_LEVEL_POLL_MS, LIVE_SPEAKING_HOLD_MS, LIVE_SPEAKING_LEVEL, sayFirst, voiceFinished } from "./engine-openclaw-live";
 import { askAssistant, withDeadline, type SimpleCallOptions } from "./engine-simple";
 import type { ClawboxAiLive } from "./pick";
 import { hasWords } from "./silence";
@@ -70,22 +70,8 @@ const FAILED = `${REQUEST_FAILED} Tell the user that it did not work and that th
 const rangNote = (about: string) => `You rang the user a moment ago and they have just answered. You rang to tell them: ${JSON.stringify(about)}. Asked why you called, say that.`;
 /** The service's session after a pause is a new one, and remembers nothing. */
 const RECAP = "This call goes on after a pause. Do not greet the user by yourself: you are told the first line. Said in it before the pause:";
-/** As something to say aloud: the wording OpenAI has for this, an instruction, is refused on the page's side of the line (`event_not_allowed`). */
-const firstLine = (line: string) => `You speak first in this call. Say this to the user now, word for word and nothing else: ${JSON.stringify(line)}`;
-/** The owner may be speaking already as the line opens: so long it takes to hear that. */
-const GREET_AFTER_MS = 700;
-/** A reading that took longer says nothing about now. */
-const GREET_FRESH_MS = 100;
-/** Somebody makes a noise all the time, or the browser says nothing about it: the owner has the first word. */
-const GREET_GIVES_UP_MS = 10_000;
-/** Only now and then is a noise this long no voice. */
-const GREET_OWNER_MS = 300;
-/** Quietly: the line has gone out, and the voice has not begun with it. */
+/** Quietly: the first line has gone out, and the voice has not begun with it. */
 const OWNER_FIRST = "The user has begun to speak before you did. Leave the first line out, listen, and answer what they say.";
-/** The voice begins 1.2 to 1.5 s after it was given something to say. */
-const GREET_BEGINS_MS = 4_000;
-/** No first line is longer. */
-const GREET_SOUNDS_MS = 5_000;
 const REST_IN_CHAT = " (The rest of the answer is in the chat.)";
 
 export interface ClawboxAiLiveOptions extends Pick<SimpleCallOptions, "sendTurn" | "gateway" | "onTurnSettled" | "newId"> {
@@ -315,41 +301,19 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
       channel?.send(JSON.stringify({ type: `session.${type}.append`, event_id: options.newId(), delegation_id: delegationId, content }));
     } catch { /* the line has just gone: its own event says so, and an answer is in the chat */ }
   };
-  /** The first line, once. Whoever has said something by then was quicker, and a noise is waited for until it is clear that nobody did. */
-  const greet = async (line: string) => {
-    const from = Date.now();
-    const left = () => GREET_GIVES_UP_MS - (Date.now() - from);
-    const over = () => stopped || deaf || runs.some((run) => hasWords(run.text, false));
-    const heard = () => microphone.hears(Date.now());
-    // Measured once more at the very end: the last reading is as old as the browser is slow, and the owner may have begun since.
-    const quiet = async () => {
-      const asked = Date.now();
-      return !heard() && await Promise.race([measure(), sleep(left()).then(() => false)]) && !heard() && Date.now() - asked <= GREET_FRESH_MS;
-    };
-    do {
-      await sleep(LIVE_LEVEL_POLL_MS);
-      if (over()) return;
-      if (left() <= 0) { emit({ t: "greeting", spoken: false }); return; }
-    } while (Date.now() - from < GREET_AFTER_MS || !await quiet());
-    if (over()) return;
-    append("commentary", null, firstLine(line));
-    const wait = async (done: () => boolean, ms: number) => {
-      for (const since = Date.now(); !stopped && !done() && Date.now() - since < ms;) await sleep(LIVE_LEVEL_POLL_MS);
-    };
-    const said = () => runs.some((run) => run.role === "user" && hasWords(run.text, false));
-    /** Since when the owner is heard, 0 for nobody. The level is not looked at once the voice sounds: the microphone hears that as well. */
-    let owner = 0;
-    await wait(() => {
-      if (!speaking) owner = heard() || said() ? owner || Date.now() : 0;
-      return speaking || (owner > 0 && Date.now() - owner >= GREET_OWNER_MS);
-    }, GREET_BEGINS_MS);
-    if (owner && !speaking) append("thinking", null, OWNER_FIRST);
-    // The first sound of a call: the browser has not learnt yet to take it out of the microphone, and the voice
-    // answered to its own "Hi". As long as it sounds the provider is sent silence, unless the owner is in between.
-    const open = owner || said() ? [] : call?.mic.getAudioTracks().filter((track) => track.enabled) ?? [];
-    for (const track of open) track.enabled = false;
-    await wait(() => !speaking, GREET_SOUNDS_MS);
-    if (!muted) for (const track of open) track.enabled = true;
+  const greet = async (line: string, mic: MediaStream) => {
+    await sayFirst(line, {
+      mic,
+      measure: () => measure(),
+      heard: () => microphone.hears(Date.now()),
+      speaking: () => speaking,
+      said: (by) => runs.some((run) => (by === "anybody" || run.role === "user") && hasWords(run.text, false)),
+      ending: () => stopped || deaf,
+      muted: () => muted,
+      say: (told) => append("commentary", null, told),
+      ownerFirst: () => append("thinking", null, OWNER_FIRST),
+      giveUp: () => emit({ t: "greeting", spoken: false }),
+    });
     // It asks nothing: a short first request goes to the chat without it (`takeRequest`).
     for (const run of runs) if (run.role === "assistant") run.sent = run.text.length;
   };
@@ -595,7 +559,7 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
       for (const part of recapOf(call.before ?? [])) append("thinking", null, part);
       show();
       emit({ t: "greeting", spoken: Boolean(call.greeting) });
-      if (call.greeting) greeted = greet(call.greeting);
+      if (call.greeting) greeted = greet(call.greeting, call.mic);
     },
     // The shell switches the track off, and that is all the provider needs.
     setMuted(on) { muted = on; },

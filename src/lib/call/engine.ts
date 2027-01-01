@@ -57,15 +57,15 @@ export interface CallStartOptions {
   on: (event: CallEvent) => void;
   /**
    * What the assistant rang about: an engine that speaks given words opens the
-   * call with it. GPT-Live cannot be given words: `openclaw-live` files it as
-   * the call's first line for the agent, and the owner speaks first and reads it;
+   * call with it. The two live ones do not: `openclaw-live` files it as the
+   * call's first line for the agent, and the owner speaks first and reads it;
    * `clawbox-ai-live` tells the voice, which mostly opens with it by itself.
    */
   opening?: string;
   /**
    * The assistant's first line in any other call, in the owner's language. Said
    * once, as soon as sound works both ways, and not at all when the owner is
-   * quicker. `openclaw-live` leaves it: there the owner speaks first.
+   * quicker.
    */
   greeting?: string;
   /** The box has put `opening` into this very conversation already. */
