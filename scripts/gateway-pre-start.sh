@@ -11138,9 +11138,10 @@ fi
 # ── The model call behind the chat's suggested replies ────────────────────
 #
 # scripts/openclaw-plugins/clawbox-reply-suggestions (TASK-3847): one gateway
-# method and no hook. Its one grant lets the box name the agent whose model is
-# asked: with a role installed the core has several and chooses none. Without
-# the plugin the chat has no suggestions.
+# method, and two hooks that need no grant and note which account wrote an
+# answer. Its one grant lets the box name the agent whose model is asked: with a
+# role installed the core has several and chooses none. Without the plugin the
+# chat has no suggestions.
 CLAWBOX_REPLY_SUGGESTIONS_ID="clawbox-reply-suggestions"
 CLAWBOX_REPLY_SUGGESTIONS_SRC="$CLAWBOX_ROOT/scripts/openclaw-plugins/$CLAWBOX_REPLY_SUGGESTIONS_ID"
 CLAWBOX_HOOK_PLUGIN_AGENT_ID=1 install_clawbox_hook_plugin "$CLAWBOX_REPLY_SUGGESTIONS_ID" "$OPENCLAW_HOME_DIR/extensions/$CLAWBOX_REPLY_SUGGESTIONS_ID" \

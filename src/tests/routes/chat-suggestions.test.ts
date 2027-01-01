@@ -338,6 +338,13 @@ describe("no call at all", () => {
     expect((await ask()).body).toEqual({ suggestions: GOOD });
   });
 
+  it("when the gateway cannot prove that the account it would ask wrote the answer, on OpenClaw", async () => {
+    box.model.mockRejectedValue(new Error("ACCOUNT_NOT_PROVEN"));
+    expect((await ask()).body).toEqual({ suggestions: [] });
+    // By the run that wrote it, and the provider its row names.
+    expect(box.model.mock.calls).toEqual([["clawbox.replySuggestions", expect.objectContaining({ runId: "a1", answeredBy: "deepseek", provider: "deepseek" }), expect.anything()]]);
+  });
+
   it("from what another account answered earlier in the chat, on OpenClaw", async () => {
     box.history = [
       { role: "user", content: "Read my private notes" },
@@ -349,6 +356,15 @@ describe("no call at all", () => {
     const input = JSON.stringify(box.model.mock.calls.at(-1));
     expect(input).toContain("Plan my launch");
     expect(input).not.toMatch(/private notes|secret garden/);
+  });
+
+  it("from another run's answer to the same question, which another account may have written, on OpenClaw", async () => {
+    const [question, newest] = answer();
+    box.history = [question, { ...newest, content: [{ type: "text", text: "The notes say: secret garden." }], __openclaw: { id: "m0", runId: "a0" } }, newest];
+    expect((await ask()).body).toEqual({ suggestions: GOOD });
+    const input = JSON.stringify(box.model.mock.calls.at(-1));
+    expect(input).toContain("Shall I draft it?");
+    expect(input).not.toContain("secret garden");
   });
 
   it("for a member who has used up the owner's chat limit for them, and never for the owner", async () => {
