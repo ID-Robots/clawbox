@@ -1271,15 +1271,16 @@ def change_key(item):
 class Patches:
     """The diffs of the turn at work. The events only name the files; Codex
     keeps each change with its diff in the thread's own file, which is read here
-    and never written."""
+    and never written. Codex 0.143 and older does not say there when a change was
+    made, so whose diff it is cannot be told: those files are only named."""
 
     def __init__(self, thread):
         self.thread = thread if re.fullmatch(r"[0-9a-fA-F-]{36}", str(thread), re.A) else None
         self.path = None
         self.at = 0
-        self.kept = []  # (whether it was applied, {path: change}, when it was made: 0 in an older thread) not asked for yet
-        self.owed = []  # what `pick` was asked for in vain: that diff can still come, and is no later change's
-        self.asked = []
+        self.kept = []  # (whether it was applied, {path: change}, when it was made) not asked for yet
+        self.owed = []  # what `take` was asked for in vain: that diff can still come, and is no later change's
+        self.untimed = False  # the turn's changes do not say when they were made: nothing to wait for
         self.waits = 20  # a change is written in the same moment as its event: how many tenths of a second are waited in vain
 
     def look(self):
@@ -1300,83 +1301,47 @@ class Patches:
                 if not isinstance(said, dict):
                     continue
                 if said.get("type") in ("task_started", "turn_started"):
-                    self.kept = []  # those before are of an earlier run of the thread
+                    self.kept, self.untimed = [], False  # those before are of an earlier run of the thread
                 item = said.get("item") if said.get("type") == "item_completed" else said
                 if isinstance(item, dict) and item.get("type") in ("patch_apply_end", "FileChange") and isinstance(item.get("changes"), dict):
-                    self.kept.append((item.get("status", "completed") == "completed", item["changes"], (number(said.get("completed_at_ms")) or 0) / 1000))
+                    made = number(said.get("completed_at_ms"))
+                    self.untimed = not made
+                    if made:
+                        self.kept.append((item.get("status", "completed") == "completed", item["changes"], made / 1000))
 
     def fits(self, applied, paths, read):
         """The changes of these files, but for those made after `read`, when the
         event was read: they are of later events."""
         return [k for k in self.kept if k[0] == applied and set(k[1]) == paths and k[2] <= read]
 
-    def late(self, timed):
+    def late(self):
         """Drop the diffs of changes already drawn without them."""
         for due in list(self.owed):
-            for change in [k for k in self.fits(*due) if k[2] or not timed][:1]:
+            for change in self.fits(*due)[:1]:
                 self.kept.remove(change)
                 self.owed.remove(due)
                 self.waits = 20
 
-    def between(self):
-        """No event waits for its diff now: what comes for one drawn without it
-        is late, also when it does not say when it was made."""
-        if self.owed:
-            try:
-                self.look()
-            except OSError:
-                return
-            self.late(timed=False)
-
-    def ahead(self, key):
-        """How many more changes of these files the events tell of than were asked for."""
-        try:
-            with open(FILE, "rb") as fh:
-                events = [parse(raw.decode("utf-8", "replace")) or {} for raw in fh if b'"file_change"' in raw and raw.endswith(b"\n")]
-        except OSError:
-            return 0  # it goes with the run's end
-        return max(0, sum(d.get("type") == "item.completed" and change_key(d["item"]) == key for d in events) - self.asked.count(key))
-
-    def own(self, found, due, waited):
-        """Which of `found` is the change asked for: its place, -1 when its diff
-        is none of them, None when that cannot be told yet."""
-        owed = sum(o[:2] == due[:2] for o in self.owed)
-        if found and (found[0][2] or not owed and not waited):
-            return 0  # by the time it was made, or as they are written: in order
-        if not found:
-            return None
-        # One of an older thread, with an earlier one still to come. With as many
-        # there as changes, each has its own; else the last ones have, once no more come.
-        later = self.ahead(due[:2])
-        if len(found) > owed + later or time.time() - due[2] > 2:
-            return max(-1, len(found) - 1 - later)
-        return None
-
     def take(self, item):
         """The change of an event's files, or {} when its diff cannot be had."""
         key = change_key(item)
-        due, waited = (*key, time.time()), False
-        self.asked.append(key)
+        due = *key, time.time()
         while True:
             try:
                 self.look()
-                late = self.path and time.time() - os.stat(self.path).st_mtime < 5
+                late = self.path and not self.untimed and time.time() - os.stat(self.path).st_mtime < 5
             except OSError:
                 late = False
-            self.late(timed=True)
-            found = self.fits(*due)
-            n = self.own(found, due, waited)
-            if n is not None and n >= 0:
-                for change in found[:n + 1]:
-                    self.kept.remove(change)
+            self.late()
+            for change in self.fits(*due)[:1]:
+                self.kept.remove(change)
                 self.owed = [o for o in self.owed if o[:2] != key]  # they are written in order: none of before comes now
                 self.waits = 20
-                return found[n][1]
-            if n is not None or not found and (not late or not self.waits):
+                return change[1]
+            if not late or not self.waits:
                 self.owed.append(due)
                 return {}
-            self.waits -= not found
-            waited = True
+            self.waits -= 1
             time.sleep(0.1)
 
 
@@ -1708,8 +1673,6 @@ def follow(view, status):
                     view.read(d)
                 except Exception:
                     pass  # one odd entry never ends the view
-            if CODEX:
-                view.patches.between()
             # After the text was read and before it is drawn: what a resume or
             # the owner put in place was written before any text that has it.
             quiet = time.time() - status.last_line > 2 * POLL

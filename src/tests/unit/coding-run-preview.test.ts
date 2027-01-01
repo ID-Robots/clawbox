@@ -1385,11 +1385,8 @@ function codexBox(root: string, events: CodexEvent[], patches: [path: string, di
   const now = Date.now();
   runsFile(root, { id: CODEX_RUN, provider: "openai", sessionId: THREAD, status: "running", startedAt: now - 192_000, lastActivityAt: now, directory: "/work/timer", task: "Build a countdown timer", ...run });
   const event = (payload: CodexEvent) => ({ timestamp: "2026-12-31T10:00:00Z", type: "event_msg", payload });
-  // As Codex files a change today, and as it did (and still does for an older thread).
-  const patch = (file: string, unified_diff: string, i = 0) => {
-    const change = { status: "completed", changes: { [file]: { type: "update", unified_diff, move_path: null } } };
-    return event(i % 2 ? { type: "patch_apply_end", success: true, ...change } : { type: "item_completed", turn_id: "t1", item: { type: "FileChange", id: `call_${i}`, ...change } });
-  };
+  const patch = (file: string, unified_diff: string, i = 0) =>
+    event({ type: "item_completed", turn_id: "t1", completed_at_ms: now, item: { type: "FileChange", id: `call_${i}`, status: "completed", changes: { [file]: { type: "update", unified_diff, move_path: null } } } });
   fs.writeFileSync(path.join(day, `rollout-2026-12-31T10-00-00-${THREAD}.jsonl`), jsonl([
     event({ type: "task_started", turn_id: "t0" }),
     patch("/work/timer/timer.js", "@@ -1 +1 @@\n-an earlier turn\n+of this thread\n"),
@@ -1508,10 +1505,9 @@ describe("coding-run-preview, an OpenAI run in Codex's form", () => {
     expect((await plain(at, box)).out).toContain("• Edited 2 files\n  └ a.js\n  └ b.js\n\n");
   });
 
-  // Codex says of each change when it was made; in an older thread it does not.
-  describe.each([["with the time of each change", true], ["of an older thread", false]])("a thread's file %s", (_, timed) => {
+  describe("the diffs in the thread's file", () => {
     const js = "/work/timer/a.js";
-    const diff = (n: number, made: number) => ({ type: "event_msg", payload: { type: "item_completed", ...(timed && { completed_at_ms: made }), item: { type: "FileChange", status: "completed", changes: { [js]: { type: "update", unified_diff: `@@ -1 +1 @@\n-step ${n - 1}\n+step ${n}\n` } } } } });
+    const diff = (n: number, made: number) => ({ type: "event_msg", payload: { type: "item_completed", completed_at_ms: made, item: { type: "FileChange", status: "completed", changes: { [js]: { type: "update", unified_diff: `@@ -1 +1 @@\n-step ${n - 1}\n+step ${n}\n` } } } } });
     const drawn = (n: number) => `• Edited a.js (+1 -1)\n    1 -step ${n - 1}\n    1 +step ${n}\n`;
     const threadOf = (box: string) => path.join(box, "data", fs.readdirSync(path.join(box, "data"), { recursive: true, encoding: "utf8" }).find((f) => f.includes("rollout-"))!);
 
@@ -1560,6 +1556,19 @@ describe("coding-run-preview, an OpenAI run in Codex's form", () => {
       expect(out).not.toContain("step 0");
     });
 
+    it("shows a diff that comes with the next change under its own, when that change's never comes", async () => {
+      const box = workdir();
+      const made = Date.now();
+      const at = codexBox(box, [changed(1, js)]);
+      setTimeout(() => {
+        fs.appendFileSync(at, jsonl([changed(2, js), said(4, LAST)]));
+        fs.appendFileSync(threadOf(box), jsonl([diff(1, made)]));
+      }, 700);
+      const { out } = await watch([at], { CLAWBOX_ROOT: box }, CEILING_MS, { heartbeatS: 1, until: (o) => o.includes(LAST) && working(o) });
+      expect(out).toContain(`${drawn(1)}\n• Edited a.js\n\n• ${LAST}\n`);
+      expect(times(out, "• Edited a.js"), out).toBe(2);
+    });
+
     it("keeps the diffs of the later changes of a file when an earlier one never came", async () => {
       const box = workdir();
       const at = codexBox(box, [changed(1, js)]);
@@ -1577,6 +1586,18 @@ describe("coding-run-preview, an OpenAI run in Codex's form", () => {
       expect(times(out, "• Edited a.js"), out).toBe(3);
       expect(out).toContain(drawn(2));
       expect(out).toContain(drawn(3));
+    });
+
+    // Codex 0.143 and older, in both forms it wrote.
+    it("names the files once, never with a diff, when the changes do not say when they were made", async () => {
+      const box = workdir();
+      const at = codexBox(box, [changed(1, js), changed(2, js), ...ran(3, "ls src", "index.html"), said(4, LAST)]);
+      const [one, two] = [1, 2].map((n) => diff(n, 0).payload.item);
+      fs.appendFileSync(threadOf(box), jsonl([{ type: "item_completed", item: one }, { ...two, type: "patch_apply_end", success: true }].map((payload) => ({ type: "event_msg", payload }))));
+      const { out } = await plain(at, box);
+      expect(out).toContain(`• Edited a.js\n\n• Edited a.js\n\n• Ran ls src\n  └ index.html\n\n• ${LAST}\n`);
+      expect(times(out, "• Edited a.js"), out).toBe(2);
+      expect(out).not.toContain("step");
     });
   });
 
