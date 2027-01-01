@@ -474,8 +474,17 @@ describe("what a run left running, by its command clock", () => {
     it("says a job was cut off when the assistant kills it instead of waiting", async () => {
       const kill = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "kill PID" } }] } });
       const { page } = await runWith(assistant("sleep 60; echo done > late.txt", `echo '${kill}' | sed "s/PID/$job/"; kill $(cat /proc/$job/task/$job/children) $job; sleep 0.5`));
-      expect(page).toMatch(/Stopped a job it had started, so that job was cut off and work may be missing: pid \d+: sh -c sleep 60/);
+      expect(page).toMatch(/Told a job it had started to stop\. If that job was not done yet, it was cut off and work may be missing: pid \d+: sh -c sleep 60/);
       expect(page).not.toContain(ENDED_WITH_LIVE_WORK);
+    });
+
+    it("says nothing of the kind when the job was done before the assistant stopped it", async () => {
+      const kill = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "kill PID" } }] } });
+      // The guard held the second stop until the job was over; only then does the assistant clean up.
+      const { dir, page } = await runWith(assistant("sleep 3; echo done > late.txt", `[ "$refused" = 1 ] || echo '${kill}' | sed "s/PID/$job/"`));
+      expect(fs.readFileSync(path.join(dir, "late.txt"), "utf8")).toBe("done\n");
+      expect(page).toMatch(/\$ kill \d+/);
+      expect(page).not.toMatch(/cut off/);
     });
 
     it("says nothing of the kind when the assistant waits for it, and looks at it with kill -0", async () => {

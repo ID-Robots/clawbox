@@ -296,7 +296,7 @@ export const RUNNER_STEP = {
   ciFix: (runId: string, attempt: number, max: number) => `Fixing the failed CI of ${runId} (attempt ${attempt} of ${max})`,
   keptAlive: (n: number) => `The stop guard kept the run working ${n === 1 ? "once" : `${n} times`} while work it had started was still running`,
   endedWithLiveWork: (what: string) => `${ENDED_WITH_LIVE_WORK}, so a job was cut off and work may be missing: ${what}`,
-  stoppedOwnWork: (what: string) => `Stopped a job it had started, so that job was cut off and work may be missing: ${what}`,
+  stoppedOwnWork: (what: string) => `Told a job it had started to stop. If that job was not done yet, it was cut off and work may be missing: ${what}`,
   leftoverRunning:
     "Something this run started is still running — a server it left listening? The run's page can end it.",
   endedLeftovers: "Ended what the run had left running",

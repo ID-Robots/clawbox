@@ -639,7 +639,7 @@ function keepalive(stateDir, inboxDir, input, clockFile, holdMs) {
     return null;
   }
   // `named`: all the work this run was ever told about, so the box can say which of it the run then killed.
-  const named = [...new Set([...blocks.named, ...jobs, ...procs])].slice(-50);
+  let named = [...new Set([...blocks.named, ...jobs, ...procs])].slice(-50);
   const refused = () => writeBlocks(blocksFile, { count: blocks.count + 1, first, capped: false, last: { at: Date.now(), jobs, procs }, named });
   refused();
   // Told about all of it already, and it ended its turn again: wait here.
@@ -654,6 +654,8 @@ function keepalive(stateDir, inboxDir, input, clockFile, holdMs) {
       if (harness !== null && !alive(harness)) return null;
       ({ messages, jobs, procs } = look());
     }
+    // What ended while this stop waited ended by itself: the run had no turn to kill it in.
+    named = named.filter((work) => !told.includes(work) || jobs.includes(work) || procs.includes(work));
     refused();
   }
   const parts = [];

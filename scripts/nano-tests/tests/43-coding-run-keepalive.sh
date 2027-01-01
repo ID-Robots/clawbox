@@ -108,7 +108,7 @@ if printf '%s' "$PROGRESS" | grep -q "The stop guard kept the run working"; then
 else
   not_ok "no stop-guard line on the run's page"
 fi
-CUT=$(printf '%s\n' "$PROGRESS" | grep -m1 "a job was cut off and work may be missing\|that job was cut off and work may be missing")
+CUT=$(printf '%s\n' "$PROGRESS" | grep -m1 "was cut off and work may be missing")
 if [ -z "$CUT" ]; then
   ok "its page names no job that was cut off"
 else

@@ -331,7 +331,7 @@ setTimeout(() => {
       expect(ended).toMatch(/While this stop waited, the work you started ended[^\n]*board matrix/);
       expect(ended).not.toMatch(/still running|Do not end your turn yet/);
       const blocks = () => JSON.parse(fs.readFileSync(path.join(jobs, "stop-blocks.json"), "utf8")) as { count: number; released?: number; last: { jobs: string[] } };
-      expect(blocks()).toMatchObject({ count: 2, last: { jobs: [] }, named: [`board matrix (pid ${sleeper.pid})`] });
+      expect(blocks()).toMatchObject({ count: 2, last: { jobs: [] }, named: [] });
       expect(blocks().released).toBeUndefined();
       // Nothing left: let go, and the box can tell.
       expect(hook(args, STOP)).toBe("");
