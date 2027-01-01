@@ -408,17 +408,27 @@ describe("the first line (TASK-4243)", () => {
     expect(call.said()).toEqual([`assistant: ${HI}`]);
   });
 
-  it("is not taken for the owner when the end of it leaks into the microphone; an owner who goes on is heard", async () => {
-    for (const [after, written] of [[180, 0], [1_000, 1]]) {
-      const call = await greeted();
-      await call.hear(QUIET, 1_200);
-      await call.hear(LOUD, 200);
-      call.played[0].end();
-      await call.flush();
-      await call.hear(LOUD, after);
-      await call.hear(QUIET, 800);
-      expect(call.requests.filter(({ url }) => url.endsWith("/chat/transcribe")), `${after} ms`).toHaveLength(written);
-    }
+  it("is not cut short by its own sound in the microphone, nor taken for the owner, who is heard right after it", async () => {
+    const call = await greeted();
+    await call.hear(QUIET, 1_200);
+    await call.hear(LOUD, 1_000);
+    expect(call.played[0].stopped).toBe(false);
+    call.played[0].end();
+    await call.flush();
+    await call.hear(LOUD, 100); // the last of it
+    await call.hear(QUIET, 800);
+    expect(call.recordings.every(({ discarded }) => discarded)).toBe(true);
+    await call.say("What is on today?");
+    expect(call.turns.map(({ text }) => text)).toEqual(["What is on today?"]);
+  });
+
+  it("is stopped by a tap, and the owner is heard", async () => {
+    const call = await greeted();
+    call.engine.interrupt();
+    await call.flush();
+    expect(call.played[0].stopped).toBe(true);
+    await call.say("What is on today?");
+    expect(call.turns.map(({ text }) => text)).toEqual(["What is on today?"]);
   });
 
   it("comes before what the assistant finished during a pause", async () => {

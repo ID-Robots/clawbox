@@ -292,6 +292,8 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
   let owing: string | null = null;
   /** The first line (`CallStartOptions.greeting`) until it is said, or the owner has said something first. */
   let greeting: { words: string; clip: Blob | null; signal: AbortController } | null = null;
+  /** It is being played. The browser has not learnt yet to take the first sound of a call out of the microphone: nothing heard meanwhile counts. */
+  let greets = false;
 
   const emit = (event: CallEvent) => { if (!stopped) call?.on(event); };
 
@@ -354,16 +356,14 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
     greeting = null;
     exchange = mine;
     emit({ t: "transcript", role: "assistant", text: words, final: true });
+    greets = true;
     try {
       await play(clip!, mine.signal);
     } catch { /* not heard, but on the screen */ }
+    greets = false;
     if (exchange !== mine) return;
     exchange = null;
-    if (mine.signal.aborted) return;
-    // The first sound of a call: the browser has not learnt yet to take it out of the microphone, and a scrap of it is not the owner.
-    vad.reset();
-    dropRecording();
-    listen();
+    if (!mine.signal.aborted) listen();
   };
 
   const fetchSpeech = async (text: string, signal: AbortSignal): Promise<Blob | null> => {
@@ -381,7 +381,7 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
     }
   };
 
-  /** The owner may talk over it. */
+  /** The owner may talk over it, but not over the first line. */
   const play = async (clip: Blob, signal: AbortSignal): Promise<void> => {
     if (ears !== "speaking") {
       ears = "speaking";
@@ -486,7 +486,7 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
   };
 
   const onLevel = (rms: number, at: number) => {
-    if (stopped || muted || ears === "busy" || !call) return;
+    if (stopped || muted || greets || ears === "busy" || !call) return;
     const heard = vad.push(rms, at);
     if (!heard) return;
     switch (heard.t) {
