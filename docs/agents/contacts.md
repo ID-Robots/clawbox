@@ -29,7 +29,7 @@ Settings → Telegram, Discord or WhatsApp → **Commands and files**, under the
 
 By hand, which ClawBox then leaves alone and shows as "Set by hand in the settings file":
 
-- OpenClaw: a `tools.toolsBySender` entry of another shape than ClawBox's two (`{"allow": [the table]}` and `{}`), under `channel:<app>:<id>`, `id:<id>`, `e164:<number>` (never somebody on Telegram or Discord, whose ids are digits too) or `"*"`. Never write `"*"` from ClawBox: it also matches a turn with no sender, the box's own work among them. An entry under `username:` or `name:` cannot be matched to an id here, so that person gets ClawBox's entry as well, and the core takes the id's first.
+- OpenClaw: a `tools.toolsBySender` entry of another shape than ClawBox's two (`{"allow": [the table]}` and `{}`), under `channel:<app>:<id>`, `id:<id>`, `e164:<number>` (never somebody on Telegram or Discord, whose ids are digits too) or `"*"`. Never write `"*"` from ClawBox: it also matches a turn with no sender, the box's own work among them. An automation has no sender, so one made by a contact with such an entry gets the table, not the entry. An entry under `username:` or `name:` cannot be matched to an id here, so that person gets ClawBox's entry as well, and the core takes the id's first.
 - Hermes: `data/hermes-contacts.json`, `{"owner": {"channel", "id"}, "allowed": [{"channel", "id"}]}`. Also the only way for an app ClawBox does not connect (Signal, e-mail through Hermes). A slip in the JSON holds everybody and is not written over, until the owner uses a switch in Settings. An id may be a bare number: it is read digit by digit, never as a JavaScript number.
 
 ## Where it is enforced

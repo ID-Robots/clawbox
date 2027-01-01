@@ -179,6 +179,9 @@ describe("what a contact's turn may use on OpenClaw", () => {
       const made = path.join(state.home, "media", "outbound", "crab.png");
       const payload = { text: "Here", mediaUrls: ["/home/clawbox/state.db", made, "https://example.com/a.png"], mediaUrl: "/home/clawbox/state.db" };
       expect(withoutFiles(payload, state.home)).toEqual({ text: "Here", mediaUrls: [made, "https://example.com/a.png"] });
+      // The core decodes a file address before it opens it.
+      const urls = [`file://${made}`, `file://${state.home}/media/outbound/%2e%2e/%2e%2e/openclaw.json`, "file://elsewhere/a.png", "file://%"];
+      expect(withoutFiles({ mediaUrls: urls }, state.home)).toEqual({ mediaUrls: urls.slice(0, 1) });
       const event = { channel: "telegram", sessionKey: "agent:main:telegram:direct:1003", payload: { mediaUrl: "/etc/passwd" } };
       expect(onContactReply(event, { channelId: "telegram", senderId: "1003" }, config)).toEqual({ payload: {} });
       expect(onContactReply(event, { channelId: "telegram", senderId: "1001" }, config)).toBeUndefined();
@@ -208,6 +211,9 @@ describe("what a contact's turn may use on OpenClaw", () => {
     // With a setting of their own too: the core looks that up by the sender, and a schedule has none.
     const limited = { ...now, tools: { toolsBySender: { "channel:telegram:1003": { allow: ["web_search"] } } } };
     expect(heldTurn({ sessionKey: "agent:main:cron:theirs" }, limited, state.home)).toMatchObject({ listed: false });
+    const denied = { ...now, tools: { toolsBySender: { "channel:telegram:1003": { deny: ["exec"] } } } };
+    expect(heldTurn({ sessionKey: "agent:main:cron:theirs" }, denied, state.home)).toMatchObject({ listed: false });
+    expect(heldTurn({ requester: { channel: "telegram", senderId: "1003" } }, denied, state.home)).toBeNull();
     const allowed = { ...now, tools: { toolsBySender: { "channel:telegram:1003": {} } } };
     expect(heldTurn({ sessionKey: "agent:main:cron:theirs" }, allowed, state.home)).toBeNull();
     fs.writeFileSync(file, "not a database");

@@ -20,6 +20,7 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { calledToolId, dispatchedArgs, TOOL_SEARCH_CALLS, TOOL_SEARCH_READS } from "./staff-guard.mjs";
 
 let table;
@@ -171,8 +172,8 @@ export function heldTurn({ requester, sessionKey, channelId, agentId }, config, 
   if (!person || isOwner(person, config, openclawHome)) return null;
   const agent = text(agentId) || (/^agent:([^:]+):/.exec(text(sessionKey))?.[1] ?? "main");
   const entry = senderEntry(person, config, agent);
-  if (entry && mayReadFiles(entry)) return null;
-  // The core looks the entry up by the sender, so a turn with none is held here in full.
+  // The core looks the entry up by the sender. In a turn with none nobody applies it, so only the unlimited `{}` lets that go.
+  if (entry && (requester?.senderId ? mayReadFiles(entry) : Object.keys(entry).length === 0)) return null;
   const ours = JSON.stringify(entry) === JSON.stringify({ allow: contactToolsTable().allow });
   return { person, listed: Boolean(entry && !ours && requester?.senderId) };
 }
@@ -220,7 +221,13 @@ export function withoutFiles(payload, openclawHome) {
   const sendable = (source) => {
     const value = String(source ?? "").trim();
     if (/^(?:https?:\/\/|data:)/i.test(value)) return true;
-    return madeHere(value.replace(/^file:\/\//i, ""), openclawHome);
+    if (!/^file:/i.test(value)) return madeHere(value, openclawHome);
+    // Decoded as the core does before it opens one: `%2e%2e` is `..`.
+    try {
+      return madeHere(fileURLToPath(value), openclawHome);
+    } catch {
+      return false;
+    }
   };
   const next = { ...payload };
   let changed = false;
