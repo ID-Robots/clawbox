@@ -9,8 +9,8 @@ import { assistantLevel, fakeMicrophone, gatewayEvent, installFakeCallWorld, mic
  * ever called.
  */
 
-/** Said once, 1.5 s after the call opens the microphone. */
-const SAID = voiceWav([{ quietMs: 1_500 }, { voiceMs: 1_400 }, { quietMs: 20_000 }]);
+/** Said once, 3 s after the call opens the microphone: the assistant's first line is over by then. */
+const SAID = voiceWav([{ quietMs: 3_000 }, { voiceMs: 1_400 }, { quietMs: 20_000 }]);
 test.use({ launchOptions: { args: fakeMicrophone(SAID) }, permissions: ["microphone"] });
 
 test("a live call from the desktop chat: works, mutes, and leaves its card", async ({ page }) => {
@@ -74,13 +74,16 @@ test.describe("on a phone", () => {
     await page.getByRole("button", { name: "Call Clawby" }).click();
 
     const status = page.getByTestId("call-status");
-    await expect(status).toHaveText("Say hello");
-    await expect(page.getByTestId("call-slow-mode")).toBeVisible();
+    // The assistant has the first word, which is no turn of the chat.
     await expect(status).toHaveText("Speaking");
+    await expect(page.getByTestId("call-slow-mode")).toBeVisible();
+    await expect(status).toHaveText("Listening");
+    expect(recorded).toBe(0);
+    await expect(status).toHaveText("Speaking", { timeout: 15_000 });
     await expect(status).toHaveText("Listening");
     // A second of sound as the browser records it, not an empty container.
     expect(recorded).toBeGreaterThan(2_000);
-    expect(spoken).toMatchObject([{ text: "It is ten past six.", purpose: "call" }]);
+    expect(spoken).toMatchObject([{ text: "Hi! I'm listening.", purpose: "call" }, { text: "It is ten past six.", purpose: "call" }]);
     expect(await requested(page, "chat.send")).toMatchObject([{ sessionKey: "main", message: "What time is it?" }]);
 
     await page.getByRole("button", { name: "End", exact: true }).click();
