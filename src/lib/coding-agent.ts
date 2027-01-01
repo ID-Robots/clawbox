@@ -13422,7 +13422,7 @@ function firstLineOf(task: string): string {
 function prBody(origin: CodingRun, last: CodingRun, taskMode: PrBodyTaskMode, proof: string | null = null): string {
   const hostNames = boxHostNames();
   const body = composePullRequestBody({
-    task: origin.task,
+    task: ownWords(origin),
     runId: origin.id,
     commit: origin.commit,
     reviewRunId: last.reviewOf ? last.id : null,

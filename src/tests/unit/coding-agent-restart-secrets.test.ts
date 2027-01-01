@@ -2780,6 +2780,32 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
       expect(lib.getRun(next.id)!.task.slice(0, lib.getRun(next.id)!.taskOwnLength)).toBe(task);
     });
 
+    it("quotes the new request alone in the pull request, not what the run was told of the session it left behind", async () => {
+      const first = await over("the project's secret", "completed", "build the invoice page");
+      await token(NEW, "DEPLOY_TOKEN");
+      const config = path.join(root, "data", "config.json");
+      fs.writeFileSync(config, JSON.stringify({ ...JSON.parse(fs.readFileSync(config, "utf-8")), coding_agent_auto_pr: true }));
+      await restartOver(first);
+      const { openPullRequest } = await import("@/lib/coding-pr");
+      commit.sha = "abc1234";
+      const turn = turns("builder") + 1;
+      knows(turn, OLD, NEW);
+      fs.writeFileSync(path.join(base, `builder-${turn}.jsonl`), stream([
+        init("sess-new"),
+        { type: "assistant", message: { content: [{ type: "tool_use", id: "w-1", name: "Write", input: { file_path: path.join(root, "data", "code-projects", "site", "index.html") } }] } },
+        { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "w-1", content: "ok" }] } },
+        result("Added it."),
+      ]));
+      const { id } = await lib.startRun({ task: "add a totals line", projectId: "site", source: "owner", resumeRunId: first });
+      const next = await settled(id);
+      expect(sessionOf(turn)).toBe("new");
+      await vi.waitFor(() => expect(openPullRequest).toHaveBeenCalled(), { timeout: 20_000, interval: 20 });
+      const { body } = vi.mocked(openPullRequest).mock.calls.at(-1)![0];
+      expect(next.task).toContain("You start in a new session");
+      expect(body).toMatch(/\*\*Task\*\*\s+add a totals line\s+Run `/);
+      for (const told of ["You start in a new session", "build the invoice page"]) expect(body).not.toContain(told);
+    });
+
     it.each([["a very long chain", null], ["a chain that closes on itself", "run-link0001"]] as const)("tells the run that starts fresh the first task of %s", async (_what, before) => {
       const id = await over("the project's secret", "completed", "the last task");
       await token(NEW, "DEPLOY_TOKEN");
