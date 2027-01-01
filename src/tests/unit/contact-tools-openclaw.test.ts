@@ -295,6 +295,18 @@ describe.each(["through the running gateway", "through the CLI"])("the owner's y
     expect([has(...telegram("7777")), has(...discord)]).toEqual([OF_THE_BOX, OF_THE_BOX]);
     await lib.setOpenclawContactTools("telegram", "7777", false);
     expect([has(...telegram("7777")), has(...discord)]).toEqual([[], OF_THE_BOX]);
+    // Nor does a member of a server lose it, whom no list names.
+    write("openclaw.json", { ...config(), tools: { toolsBySender: { [`id:${digits}`]: {} } } });
+    await lib.setOpenclawContactTools("telegram", digits, false);
+    expect([has(...telegram(digits)), has({ channel: "discord", senderId: digits }, "agent:main:discord:channel:5")]).toEqual([[], OF_THE_BOX]);
+  });
+
+  it("finds the people a group, its topic and a second account name", async () => {
+    write("openclaw.json", { ...config(), channels: { telegram: {
+      groups: { "-1001": { allowFrom: ["5001"], topics: { "7": { allowFrom: [5002] } } } },
+      accounts: { second: { groups: { "-1002": { allowFrom: ["telegram:5003", "*"] } } } },
+    } } });
+    for (const id of ["5001", "5002", "5003"]) expect(await lib.setOpenclawContactTools("telegram", id, true), id).toBe(true);
   });
 
   it("changes nothing for the owner or a stranger", async () => {

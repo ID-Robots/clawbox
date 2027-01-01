@@ -44,6 +44,29 @@ describe("ContactTools", () => {
     expect(sw("1003")).toHaveAttribute("aria-checked", "false");
   });
 
+  it("keeps a saved change when a list asked for before it comes late, and asks again when the answer has no list", async () => {
+    const list = (tools: string) => ({ contacts: [{ channel: "telegram", id: "1003", tools }] });
+    let late: (res: Response) => void = () => {};
+    const answers: Array<Response | Promise<Response>> = [json(list("off")), new Promise<Response>((done) => { late = done; }), json(list("on"))];
+    let saved: unknown = list("on");
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => (init?.method === "POST" ? json(saved) : answers.shift() ?? json({}, 500))));
+    const { rerender } = render(<ContactTools t={t} channel="telegram" people="1003" />);
+    const one = () => screen.getByRole("switch");
+    await waitFor(() => expect(one()).toHaveAttribute("aria-checked", "false"));
+    rerender(<ContactTools t={t} channel="telegram" people="1003,1004" />);
+    fireEvent.click(one());
+    await waitFor(() => expect(one()).toHaveAttribute("aria-checked", "true"));
+    late(json(list("off")));
+    await waitFor(() => expect(answers).toHaveLength(0));
+    expect(one()).toHaveAttribute("aria-checked", "true");
+
+    saved = {};
+    answers.push(json(list("off")));
+    fireEvent.click(one());
+    await waitFor(() => expect(one()).toHaveAttribute("aria-checked", "false"));
+    expect(screen.queryByTestId("contact-tools-failed")).toBeNull();
+  });
+
   it("names a person by what the page knows when the box has only an id", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => json({ contacts: [{ channel: "discord", id: "44", tools: "off" }] })));
     render(<ContactTools t={t} channel="discord" people="1" names={{ "44": "Example Person" }} />);

@@ -4093,15 +4093,15 @@ async function readContacts(config: OpenClawConfig): Promise<Array<{ channel: st
     contacts.set(`${channel}:${id}`, { channel, id });
   };
   for (const { channel, entry } of await readApprovedSenders()) add(channel, entry);
-  for (const [channel, block] of channelBlocks(config)) {
-    for (const list of [block.allowFrom, block.groupAllowFrom]) {
-      if (Array.isArray(list)) list.forEach((entry) => add(channel, entry));
+  // At every level, as in letsInOthers: an account, a group, its topics, a server and its rooms.
+  const addListed = (channel: string, block: unknown) => {
+    if (!isPlainObject(block)) return;
+    for (const [key, value] of Object.entries(block)) {
+      if (!Array.isArray(value)) addListed(channel, value);
+      else if (/^(?:allowFrom|groupAllowFrom|users)$/.test(key)) value.forEach((entry) => add(channel, entry));
     }
-    for (const guild of isPlainObject(block.guilds) ? Object.values(block.guilds).filter(isPlainObject) : []) {
-      const rooms = isPlainObject(guild.channels) ? Object.values(guild.channels).filter(isPlainObject) : [];
-      for (const { users } of [guild, ...rooms]) if (Array.isArray(users)) users.forEach((entry) => add(channel, entry));
-    }
-  }
+  };
+  for (const [channel, block] of Object.entries(config.channels ?? {})) addListed(channel, block);
   return [...contacts.values()];
 }
 
@@ -4219,14 +4219,15 @@ export async function setOpenclawContactTools(channel: string, id: string, allow
     const contact = contacts.find((c) => c.channel === channel && c.id === bareContactId(id));
     if (!contact || contact.owner || contactToolsOf(contact.entry) === "custom") return false;
     const key = contactToolsKey(channel, id);
-    // `id:123` by hand names this contact too: the entry in use is the one that changes hands.
+    // The entry in use is the one that changes hands. `id:123` by hand also names whoever has that id in another
+    // app, a member of a server among them: it stays where the new entry comes before it, so not on WhatsApp.
     const others = Object.entries(config.tools?.toolsBySender ?? {})
-      .filter(([other]) => contactToolsEntry({ [other]: true }, channel, id) === undefined || other.trim() === "*");
+      .filter(([other]) => contactToolsEntry({ [other]: true }, channel, id) === undefined || other.trim() === "*" || (channel !== "whatsapp" && /^\s*id:/i.test(other)));
     const next: Record<string, unknown> = {
       ...Object.fromEntries(others),
       [key]: allowed ? { ...CONTACT_TOOLS_ON } : { allow: [...CONTACT_TOOLS_OFF.allow] },
     };
-    // And `id:123` names whoever has that id in another app as well: they keep what they had.
+    // Where it goes, the others it named keep what they had.
     for (const one of contacts) {
       if (one !== contact && one.entry !== undefined && contactToolsEntry(next, one.channel, one.id) !== one.entry) next[contactToolsKey(one.channel, one.id)] = one.entry;
     }

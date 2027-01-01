@@ -50,7 +50,9 @@ export async function POST(req: Request) {
   try {
     if (!await setContactTools(body.channel, body.id, body.allowed)) return refuse(404, "not_found", "No such contact, or what they may use was set by hand.");
     await recordAudit({ event: "contact_tools", actor: who.username, target: `${body.channel}:${body.id}`, detail: { on: body.allowed } }, req);
-    return NextResponse.json({ contacts: await readContactTools() }, { headers: NO_STORE });
+    // Saved: a list that cannot be read now is the page's to ask for again.
+    const contacts = await readContactTools().catch(() => undefined);
+    return NextResponse.json({ contacts }, { headers: NO_STORE });
   } catch (err) {
     console.error("[contact-tools] the change could not be saved:", err instanceof Error ? err.message : err);
     return refuse(500, "write_failed", "The change could not be saved. Try again in a moment.");

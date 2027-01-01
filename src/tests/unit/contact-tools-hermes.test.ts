@@ -359,6 +359,15 @@ afterEach(() => {
     expect(JSON.parse(fs.readFileSync(record(), "utf-8")).owner).toEqual({ channel: "telegram", id: "1001" });
   });
 
+  it("looks in every home also when its own is a profile", async () => {
+    approve("telegram", { "1001": 100 });
+    const work = path.join(hermes, "profiles", "work");
+    write(path.join(work, "pairing", "telegram-approved.json"), { "1002": { approved_at: 200 } });
+    process.env.HERMES_HOME = work;
+    await contacts.recordHermesOwner();
+    expect(JSON.parse(fs.readFileSync(record(), "utf-8")).owner).toEqual({ channel: "telegram", id: "1001" });
+  });
+
   it.each([
     ["an earlier approval", "platforms/pairing/discord-approved.json", JSON.stringify({ "44": { approved_at: 50 } }), "discord:44"],
     ["a list in .env", ".env", "TELEGRAM_ALLOWED_USERS=1002\n", "telegram:1002"],

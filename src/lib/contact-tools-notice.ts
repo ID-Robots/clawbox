@@ -38,6 +38,8 @@ export async function desktopAsksForNotices(req: Request): Promise<void> {
   if (!channel) return;
   waiting.channel = null;
   try {
+    // The check every minute may have asked for it again while another desktop was being shown it.
+    if (await configGet(NOTICE_KEY) === "done") return;
     const { loadLocaleTable } = await import("@/lib/translation-chunks");
     const lang = await configGet(`${PREFERENCE_KEY_PREFIX}ui_language`);
     const words = await loadLocaleTable(isPreferenceLanguage(lang) ? lang : "en");

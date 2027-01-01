@@ -155,7 +155,10 @@ function notThere(err: NodeJS.ErrnoException): undefined {
 
 /** Hermes' main home and every profile's. */
 async function hermesHomes(): Promise<string[]> {
-  const main = hermesHome();
+  const home = hermesHome();
+  const above = path.dirname(home);
+  // HERMES_HOME may name a profile, as in the plugin's `_homes`.
+  const main = path.basename(above) === "profiles" ? path.dirname(above) : home;
   return [main, ...(await listIfThere(path.join(main, "profiles"))).map((name) => path.join(main, "profiles", name))];
 }
 

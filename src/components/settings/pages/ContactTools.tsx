@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Note, Pad, Row, Section, Switch } from "@/components/kit";
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
@@ -20,16 +20,20 @@ export default function ContactTools({ t, channel, people, names = {} }: { t: Tr
   const [failed, setFailed] = useState<"unread" | "unsaved" | null>(null);
   const [saving, setSaving] = useState("");
   const [attempt, setAttempt] = useState(0);
+  /** Goes up when a change is sent and when it is answered: a list asked for before that may be older than the change. */
+  const changes = useRef(0);
 
   useEffect(() => {
     let current = true;
+    const before = changes.current;
     void (async () => {
       const res = await fetch(ROUTE, { cache: "no-store" }).catch(() => null);
       // Somebody who is not the owner has nothing to decide here.
       if (!current || res?.status === 401 || res?.status === 403) return;
       const body = res?.ok ? await res.json().catch(() => null) as { contacts?: Contact[] } | null : null;
       if (!current) return;
-      if (Array.isArray(body?.contacts)) { setContacts(body.contacts); setFailed(null); } else setFailed("unread");
+      if (changes.current !== before) { setAttempt((n) => n + 1); return; }
+      if (Array.isArray(body?.contacts)) { setContacts(body.contacts); setFailed((was) => (was === "unsaved" ? was : null)); } else setFailed("unread");
     })();
     return () => { current = false; };
   }, [people, attempt]);
@@ -37,9 +41,11 @@ export default function ContactTools({ t, channel, people, names = {} }: { t: Tr
   const allow = async ({ id }: Contact, allowed: boolean) => {
     setSaving(id);
     setFailed(null);
+    changes.current += 1;
     const res = await fetch(ROUTE, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channel, id, allowed }) }).catch(() => null);
     const body = res?.ok ? await res.json().catch(() => null) as { contacts?: Contact[] } | null : null;
-    if (Array.isArray(body?.contacts)) setContacts(body.contacts); else setFailed("unsaved");
+    changes.current += 1;
+    if (Array.isArray(body?.contacts)) setContacts(body.contacts); else if (res?.ok) setAttempt((n) => n + 1); else setFailed("unsaved");
     setSaving("");
   };
 

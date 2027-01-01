@@ -81,6 +81,13 @@ describe("who may see and change what contacts may use", () => {
     openclaw.setOpenclawContactTools.mockRejectedValueOnce(new Error("disk full"));
     expect((await route.POST(req(as.owner, ALLOW))).status).toBe(500);
   });
+
+  it("does not call a change unsaved when only the list could not be read after it", async () => {
+    openclaw.readOpenclawContactTools.mockRejectedValueOnce(new Error("busy"));
+    const res = await route.POST(req(as.owner, ALLOW));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({});
+  });
 });
 
 describe("the notice after an update", () => {
@@ -110,14 +117,20 @@ describe("the notice after an update", () => {
     expect(config().contact_tools_notice).toBe("done");
     await sweep();
     expect((await notices()).desktop).toHaveLength(1);
+
+    // A check that ran while it was being shown asked for it again.
+    const { processStore } = await import("@/lib/process-store");
+    processStore("contact-tools-notice", () => ({ channel: null as string | null })).channel = "telegram";
+    expect((await notices()).desktop).toHaveLength(1);
   });
 
   it("is never shown on a box that had nobody to limit, whoever is approved later", async () => {
     forget();
+    const { desktop: before } = await notices();
     openclaw.readOpenclawContactTools.mockResolvedValueOnce([{ channel: "telegram", id: "1001", tools: "owner" }, { channel: "telegram", id: "1003", tools: "custom" }]);
     await sweep();
     expect(config().contact_tools_notice).toBe("done");
     await sweep();
-    expect((await notices()).desktop).toHaveLength(1);
+    expect((await notices()).desktop).toEqual(before);
   });
 });
