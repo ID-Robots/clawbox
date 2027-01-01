@@ -1,6 +1,6 @@
 # ClawBox 4.6.0
 
-Previous release: v4.5.1, 16 December 2026. 2438 commits.
+Previous release: v4.5.1, 16 December 2026. 2448 commits.
 
 4.6.0 gives ClawBox a new look, dark or light, and Settings in a new order
 with a search. You can call your assistant from the chat and talk, install a
@@ -236,6 +236,8 @@ card.
 - The launcher's search finds apps, files and documents.
 - The Agent Browser lists its open tabs, and the Remote Desktop has a taskbar.
 - Files opens in list view and remembers your choice.
+- In list view, click **Name**, **Type**, **Size** or **Changed** to sort by it,
+  and click it again to reverse the order. The **Type** column is new.
 - The crab stands still most of the time.
 - Apps you write can use the box's own model, each with a key you can revoke.
 - **Settings → Help and about** says since when the box has been running and has
