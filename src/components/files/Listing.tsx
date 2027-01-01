@@ -3,7 +3,7 @@
 import type { DragEvent, HTMLAttributes, MouseEvent, TouchEvent } from "react";
 import { useT } from "@/lib/i18n";
 import { Icon } from "@/components/kit";
-import { entryId, formatDate, kindOf, parentDirOf, type FileEntry, type ViewMode } from "./model";
+import { entryId, formatDate, kindOf, parentDirOf, typeLabel, type Column, type FileEntry, type Sort, type ViewMode } from "./model";
 import { useSizes } from "./size";
 
 /** The name without its ending: a long one breaks before ".mp4", not inside it. */
@@ -75,23 +75,44 @@ function GridView(p: ListingProps) {
   );
 }
 
-function ListView({ narrow, ...p }: ListingProps & { /** The window, not the screen. */ narrow?: boolean }) {
+interface ListProps {
+  /** The window, not the screen. */
+  narrow: boolean;
+  sort: Sort;
+  onSort: (by: Column) => void;
+}
+
+function ListView({ narrow, sort, onSort, ...p }: ListingProps & ListProps) {
   const { t, locale } = useT();
   const formatSize = useSizes();
-  // 80 px of size and 160 px of date are fixed, so in a 300 px-wide window
-  // they left the name one letter. The date is the column that goes: it is the
-  // widest and the least of the three, and it is still in the tooltip.
-  const columns = { gridTemplateColumns: narrow ? "1fr 80px" : "1fr 80px 160px" };
+  // The columns beside the name have fixed widths (files.css), so in a 300 px-wide
+  // window they left the name one letter. The type and the date are the columns that
+  // go: the name ends in the one, and the other is still in the tooltip.
+  const header = (by: Column, label: string, end?: boolean) => {
+    const active = sort.by === by;
+    return (
+      <span role="columnheader" aria-sort={active ? (sort.down ? "descending" : "ascending") : undefined}>
+        {/* What is chosen stays chosen: a press here is not one on the empty area. */}
+        <button type="button" data-end={end || undefined} onClick={(e) => { e.stopPropagation(); onSort(by); }}>
+          <span className="fl-one">{label}</span>
+          {active && <Icon name={sort.down ? "arrow_downward" : "arrow_upward"} />}
+        </button>
+      </span>
+    );
+  };
   return (
     <div className="fl-list" data-testid="files-list" data-narrow={narrow || undefined} onClick={p.onBackgroundClick}>
-      <div className="fl-list-head" style={columns} aria-hidden="true">
-        <span>{t("files.name")}</span>
-        <span className="fl-end">{t("files.size")}</span>
-        {!narrow && <span className="fl-end">{t("files.modified")}</span>}
+      <div className="fl-list-head" role="table" aria-label={t("files.inFolder")}>
+        <div className="fl-columns" role="row">
+          {header("name", t("files.name"))}
+          {!narrow && header("type", t("files.type"))}
+          {header("size", t("files.size"), true)}
+          {!narrow && header("changed", t("files.modified"), true)}
+        </div>
       </div>
       <div role="listbox" aria-multiselectable="true" aria-label={t("files.inFolder")}>
         {p.files.map((entry) => (
-          <div key={entryId(entry)} {...itemProps(p, entry)} className="fl-row" style={columns} title={`${entry.path ?? entry.name}\n${formatDate(entry.modified, locale)}`}>
+          <div key={entryId(entry)} {...itemProps(p, entry)} className="fl-row fl-columns" title={`${entry.path ?? entry.name}\n${formatDate(entry.modified, locale)}`}>
             <span className="fl-row-name">
               {p.checkmarks && <span className="fl-tick" aria-hidden="true"><Icon name="check" /></span>}
               <Glyph entry={entry} open={p.isDropTarget(entry)} />
@@ -100,6 +121,7 @@ function ListView({ narrow, ...p }: ListingProps & { /** The window, not the scr
                 {p.showLocation && <span className="fl-one fl-where">{parentDirOf(entry.path) || t("files.home")}</span>}
               </span>
             </span>
+            {!narrow && <span className="fl-one fl-type">{typeLabel(t, entry)}</span>}
             <span className="fl-end">{entry.type === "directory" ? "" : formatSize(entry.size)}</span>
             {!narrow && <span className="fl-end">{formatDate(entry.modified, locale)}</span>}
           </div>
@@ -109,6 +131,6 @@ function ListView({ narrow, ...p }: ListingProps & { /** The window, not the scr
   );
 }
 
-export function Listing({ view, narrow, ...p }: ListingProps & { view: ViewMode; narrow: boolean }) {
-  return view === "grid" ? <GridView {...p} /> : <ListView {...p} narrow={narrow} />;
+export function Listing({ view, narrow, sort, onSort, ...p }: ListingProps & ListProps & { view: ViewMode }) {
+  return view === "grid" ? <GridView {...p} /> : <ListView {...p} narrow={narrow} sort={sort} onSort={onSort} />;
 }

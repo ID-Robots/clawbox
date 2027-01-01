@@ -585,6 +585,7 @@ export const nl: Record<string, string> = {
   "files.kind.sound": "Geluid",
   "files.kind.archive": "Archief",
   "files.kind.code": "Code",
+  "files.type": "Type",
   "files.where": "Waar",
   "files.thisFolder": "Deze map",
   "files.inside": "Bestanden en mappen",

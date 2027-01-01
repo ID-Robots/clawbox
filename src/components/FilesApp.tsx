@@ -7,7 +7,7 @@ import { useT } from "@/lib/i18n";
 import { overlayMounted, subscribeOverlays } from "@/lib/screenshot/session";
 import { canMoveInto, clickSelection, parentOf, selectAll } from "@/lib/files-selection";
 import { Button, Icon, Loading, State, Working } from "./kit";
-import { annotateInClawdle, canAnnotate, entryId, landing, type FileEntry } from "./files/model";
+import { annotateInClawdle, canAnnotate, entryId, landing, pressColumn, type FileEntry, type Sort } from "./files/model";
 import { doingsFor } from "./files/doings";
 import { useActions } from "./files/use-actions";
 import { shieldDrag, useDrops } from "./files/use-drops";
@@ -20,6 +20,8 @@ import { Listing } from "./files/Listing";
 import { ChosenOne, Found, Head, Places, SelectionBar, Tools } from "./files/Toolbar";
 import { Viewer } from "./files/Viewer";
 import { useSizes } from "./files/size";
+
+const BY_NAME: Sort = { by: "name", down: false };
 
 /** The one question that is up, if any. */
 type Asking =
@@ -57,10 +59,13 @@ export default function FilesApp({ initialPath = "" }: { initialPath?: string } 
   const size = useSize(root);
   const narrow = size === "narrow";
   const [said, say] = useSaid();
-  const folder = useFolder(initialPath, say);
+  const [view, setView] = useView();
+  const [pressed, setSort] = useState<Sort>(BY_NAME);
+  // A narrow window has no Type and no Changed to show an arrow on: by name until it is wide again.
+  const sort = narrow && (pressed.by === "type" || pressed.by === "changed") ? BY_NAME : pressed;
+  const folder = useFolder(initialPath, say, view === "list" ? sort : null);
   const actions = useActions(folder, say);
   const drops = useDrops(folder, actions);
-  const [view, setView] = useView();
   // A touch screen has no Ctrl key: "Select" in an item's menu makes a tap
   // add or remove items until the selection is empty again.
   const [selectMode, setSelectMode] = useState(false);
@@ -234,7 +239,7 @@ export default function FilesApp({ initialPath = "" }: { initialPath?: string } 
               </div>
             ) : shown.length > 0 ? (
               <Listing
-                view={view} narrow={narrow} files={shown} showLocation={search.recursive} selectedIds={selection.ids} checkmarks={multi}
+                view={view} narrow={narrow} sort={sort} onSort={(by) => { setMenu(null); setSort(pressColumn(sort, by)); }} files={shown} showLocation={search.recursive} selectedIds={selection.ids} checkmarks={multi}
                 onItemClick={clickItem} onBackgroundClick={clearSelection} onOpen={open}
                 onContextMenu={(e, entry) => { e.preventDefault(); e.stopPropagation(); openMenu(entry, e.clientX, e.clientY); }}
                 onLongPressStart={startPress} onLongPressEnd={endPress} onItemDragStart={drops.item.onDragStart} onItemDragEnd={drops.item.onDragEnd}

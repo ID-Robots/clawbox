@@ -3735,6 +3735,7 @@ const table: Record<string, string> = {
   "files.switchToList": "リスト表示に切替",
   "files.thisFolder": "このフォルダー",
   "files.top": "すべての場所",
+  "files.type": "種類",
   "files.unsavedAbout": "{name}の変更はまだ保存されていません。",
   "files.unsavedChanges": "保存していない変更を破棄しますか？",
   "files.upload": "アップロード",

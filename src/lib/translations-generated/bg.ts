@@ -3735,6 +3735,7 @@ const table: Record<string, string> = {
   "files.switchToList": "Превключи към списък",
   "files.thisFolder": "Тази папка",
   "files.top": "Всички места",
+  "files.type": "Тип",
   "files.unsavedAbout": "Промените ви в {name} още не са запазени.",
   "files.unsavedChanges": "Да изхвърля ли незапазеното?",
   "files.upload": "Качи",

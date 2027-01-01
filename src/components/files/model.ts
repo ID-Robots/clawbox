@@ -111,6 +111,35 @@ export function sortEntries(files: readonly FileEntry[], by: (e: FileEntry) => s
   return [...files].sort((a, b) => (a.type !== b.type ? (a.type === "directory" ? -1 : 1) : by(a).localeCompare(by(b))));
 }
 
+// ── The list view's columns ──
+
+export type Column = "name" | "type" | "size" | "changed";
+export interface Sort { by: Column; down: boolean }
+
+/** A column pressed: the one already sorted by turns round; another starts A to Z, or with the largest or newest. */
+export const pressColumn = (was: Sort, by: Column): Sort => ({ by, down: was.by === by ? !was.down : by === "size" || by === "changed" });
+
+/** What the Type column says: the name's ending in capitals, else "Folder" or "File". A leading dot hides a file, it is no ending. */
+export function typeLabel(t: T, entry: Pick<FileEntry, "name" | "type">): string {
+  if (entry.type === "directory") return t("files.kind.folder");
+  return (entry.name.lastIndexOf(".") > 0 && fileExtension(entry.name).toUpperCase()) || t("files.kind.file");
+}
+
+/** As the list view shows them: folders first either way, and equals by name, A to Z. */
+export function sortByColumn(files: readonly FileEntry[], { by, down }: Sort, t: T, locale?: string): FileEntry[] {
+  const words = new Intl.Collator(locale, { numeric: true });
+  const compare: Record<Column, (a: FileEntry, b: FileEntry) => number> = {
+    name: (a, b) => words.compare(a.name, b.name),
+    type: (a, b) => words.compare(typeLabel(t, a), typeLabel(t, b)),
+    // An unknown size or time comes below every known one.
+    size: (a, b) => (a.size ?? -1) - (b.size ?? -1),
+    changed: (a, b) => (Date.parse(a.modified) || 0) - (Date.parse(b.modified) || 0),
+  };
+  return [...files].sort((a, b) =>
+    a.type !== b.type ? (a.type === "directory" ? -1 : 1)
+      : compare[by](a, b) * (down ? -1 : 1) || words.compare(a.name, b.name) || words.compare(entryId(a), entryId(b)));
+}
+
 const KIND_OF_ICON: Record<string, string> = {
   picture_as_pdf: "pdf", article: "document", table_chart: "table", slideshow: "slides", text_snippet: "text", image: "picture",
   movie: "video", music_note: "sound", folder_zip: "archive", code: "code", data_object: "code", terminal: "code", settings: "code",

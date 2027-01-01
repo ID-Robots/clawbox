@@ -585,6 +585,7 @@ export const zh: Record<string, string> = {
   "files.kind.sound": "音频",
   "files.kind.archive": "压缩包",
   "files.kind.code": "代码",
+  "files.type": "类型",
   "files.where": "位置",
   "files.thisFolder": "这个文件夹",
   "files.inside": "文件和文件夹",

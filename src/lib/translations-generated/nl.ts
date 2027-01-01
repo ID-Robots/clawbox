@@ -3735,6 +3735,7 @@ const table: Record<string, string> = {
   "files.switchToList": "Naar lijstweergave",
   "files.thisFolder": "Deze map",
   "files.top": "Alle plaatsen",
+  "files.type": "Type",
   "files.unsavedAbout": "Wat je in {name} hebt gewijzigd, is nog niet opgeslagen.",
   "files.unsavedChanges": "Niet-opgeslagen wijzigingen verwerpen?",
   "files.upload": "Uploaden",
