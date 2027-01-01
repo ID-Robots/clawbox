@@ -178,6 +178,7 @@ describe("the first line (TASK-4243)", () => {
   it("does not reach the provider through the microphone, which is the owner's again right after it", async () => {
     const { connect, track } = setup({ greeting: HI });
     await connect();
+    heard(" "); // as the provider begins: nobody has said anything
     await pass(2_000);
     expect(track.enabled).toBe(true); // given to the voice, and not heard yet
     peer.level = 0.3;

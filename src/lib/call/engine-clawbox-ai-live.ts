@@ -319,7 +319,7 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     await wait(() => speaking, GREET_BEGINS_MS);
     // The first sound of a call: the browser has not learnt yet to take it out of the microphone, and the voice
     // answered to its own "Hi". As long as it sounds the provider is sent silence, unless the owner is in between.
-    const open = runs.some((run) => run.role === "user") ? [] : call?.mic.getAudioTracks().filter((track) => track.enabled) ?? [];
+    const open = runs.some((run) => run.role === "user" && hasWords(run.text, false)) ? [] : call?.mic.getAudioTracks().filter((track) => track.enabled) ?? [];
     for (const track of open) track.enabled = false;
     await wait(() => !speaking, GREET_SOUNDS_MS);
     if (!muted) for (const track of open) track.enabled = true;
