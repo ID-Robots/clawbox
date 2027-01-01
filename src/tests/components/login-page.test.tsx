@@ -9,7 +9,7 @@ vi.mock("next/image", () => ({
 
 vi.mock("@/lib/i18n", () => ({
   I18nProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
-  useT: () => ({ t: (key: string) => key }),
+  useT: () => ({ t: (key: string) => key, locale: "de" }),
 }));
 
 describe("LoginPage", () => {
@@ -66,6 +66,9 @@ describe("LoginPage", () => {
     await waitFor(() => {
       expect(container.querySelector("#login-password")).not.toBeNull();
     });
+    // The date speaks the box's language, not the browser's.
+    const day = new Date().toLocaleDateString("de", { month: "long" });
+    expect(container.textContent).toMatch(new RegExp(`\\d+\\. ${day}`));
     expect(replaceMock).not.toHaveBeenCalled();
   });
 });

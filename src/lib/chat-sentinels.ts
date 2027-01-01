@@ -107,6 +107,15 @@ function hasInterSessionProvenance(value: unknown): boolean {
 }
 
 /**
+ * OpenClaw's own line in the main chat about a check-in (`heartbeat-<agent>`)
+ * that could not run, where it names nothing an owner can use. A new box has no
+ * AI until its owner connects one, and "No model is configured" was written
+ * there every half hour before the first hello. A failure with a cause stays.
+ */
+const HEARTBEAT_NOISE_RE =
+  /^\s*Automation "heartbeat-[^"\n]+" (?:did not start: Error: No model is configured\b|failed(?: \d+ times in a row)?\s+(?:Cause: unknown|Check automation history))/;
+
+/**
  * True when a chat message is an inter-session routing envelope and must be
  * kept out of the transcript entirely.
  *
@@ -130,6 +139,8 @@ export function isInterSessionEnvelope(
 ): boolean {
   if (hasInterSessionProvenance(message)) return true;
   if (!text) return false;
+  // A person may quote the line to ask about it.
+  if (HEARTBEAT_NOISE_RE.test(text) && (message as { role?: unknown } | undefined)?.role !== "user") return true;
   if (INTER_SESSION_HEADER_RE.test(text)) return true;
   return text.includes(INTER_SESSION_EXPLANATION);
 }

@@ -172,6 +172,18 @@ describe("isInterSessionEnvelope", () => {
     expect(isInterSessionEnvelope(reply)).toBe(false);
   });
 
+  it("drops a check-in's failure on a box without an AI, and keeps one with a cause", () => {
+    const noModel = 'Automation "heartbeat-main" did not start: Error: No model is configured. Choose one in Settings → Models.';
+    const own = { role: "assistant" };
+    expect(isInterSessionEnvelope(noModel, own)).toBe(true);
+    expect(isInterSessionEnvelope('Automation "heartbeat-main" failed\nCheck automation history for details.', own)).toBe(true);
+    expect(isInterSessionEnvelope('Automation "heartbeat-main" failed 3 times in a row\nCause: unknown', own)).toBe(true);
+    expect(isInterSessionEnvelope('Automation "heartbeat-main" failed\nCause: the quota is used up', own)).toBe(false);
+    expect(isInterSessionEnvelope(noModel.replace("heartbeat-main", "Morning report"), own)).toBe(false);
+    // Quoted by the owner, who asks what it means.
+    expect(isInterSessionEnvelope(noModel, { role: "user" })).toBe(false);
+  });
+
   it("treats empty, null and undefined text as ordinary content", () => {
     expect(isInterSessionEnvelope("")).toBe(false);
     expect(isInterSessionEnvelope(null)).toBe(false);

@@ -429,9 +429,29 @@ interface SetupWizardProps {
   onComplete?: () => void;
 }
 
+const PICKED_LANGUAGE_KEY = "clawbox-setup-language";
+
+function pickedLanguage(): Locale | null {
+  try { return sessionStorage.getItem(PICKED_LANGUAGE_KEY) as Locale | null; } catch { return null; }
+}
+
+function rememberLanguage(locale: Locale | null) {
+  try {
+    if (locale) sessionStorage.setItem(PICKED_LANGUAGE_KEY, locale);
+    else sessionStorage.removeItem(PICKED_LANGUAGE_KEY);
+  } catch { /* storage blocked: the pick holds for this load only */ }
+}
+
 function SetupWizardInner({ onComplete }: SetupWizardProps = {}) {
   const { t, locale, setLocale } = useT();
   const tr = useTr();
+  // A language picked in an earlier load of this page: the update step reloads
+  // it, and the box refuses to save a language before the password exists
+  // (proxy.ts, the bootstrap allow-list).
+  useEffect(() => {
+    const picked = pickedLanguage();
+    if (picked) setLocale(picked);
+  }, [setLocale]);
   // Hold a live reference to t so the completion effect can translate without
   // re-running (and re-POSTing) on every locale change.
   const tRef = useRef(t);
@@ -843,7 +863,7 @@ function SetupWizardInner({ onComplete }: SetupWizardProps = {}) {
                 <LanguageMenu
                   onClose={() => setShowLang(false)}
                   locale={locale}
-                  setLocale={setLocale}
+                  setLocale={(next) => { rememberLanguage(next); setLocale(next); }}
                 />
               )}
             </div>
@@ -901,7 +921,16 @@ function SetupWizardInner({ onComplete }: SetupWizardProps = {}) {
               <UpdateStep onNext={() => void leaveUpdateStep()} />
             )}
             {currentStep === 3 && !choosingAssistant && (
-              <CredentialsStep onNext={() => goToStep(4)} hermes={isHermesEdition} />
+              <CredentialsStep
+                onNext={() => goToStep(4)}
+                onPasswordSaved={() => {
+                  // Signed in from here on: now the box takes it.
+                  const picked = pickedLanguage();
+                  if (picked) setLocale(picked);
+                  rememberLanguage(null);
+                }}
+                hermes={isHermesEdition}
+              />
             )}
             {currentStep === 4 && !choosingAssistant && (
               // "Hide cloud AI providers" (TASK-2497): the box's own AI instead.

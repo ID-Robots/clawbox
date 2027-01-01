@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SetupWizard from "@/components/SetupWizard";
 import { resetHarnessCache } from "@/lib/client-harness";
 
+const setLocale = vi.hoisted(() => vi.fn());
+
 vi.mock("@/lib/i18n", () => ({
   I18nProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
   // The header now owns the language control, so the shell reads locale and
@@ -15,7 +17,7 @@ vi.mock("@/lib/i18n", () => ({
   useT: () => ({
     t: (key: string) => key,
     locale: "en",
-    setLocale: vi.fn(),
+    setLocale,
   }),
 }));
 
@@ -40,7 +42,12 @@ vi.mock("@/components/UpdateStep", () => ({
 }));
 
 vi.mock("@/components/CredentialsStep", () => ({
-  default: ({ onNext }: { onNext: () => void }) => <button onClick={onNext}>credentials-next</button>,
+  default: ({ onNext, onPasswordSaved }: { onNext: () => void; onPasswordSaved?: () => void }) => (
+    <>
+      <button onClick={onNext}>credentials-next</button>
+      <button onClick={onPasswordSaved}>password-saved</button>
+    </>
+  ),
 }));
 
 vi.mock("@/components/AIModelsStep", () => ({
@@ -192,6 +199,33 @@ describe("SetupWizard", () => {
 
     expect(await screen.findByText("credentials-next")).toBeInTheDocument();
     expect(screen.getByTestId("progress-step")).toHaveTextContent("3");
+  });
+
+  // The box refuses the language before a password exists, the update step
+  // reloads the page in between, and the pick was never sent again.
+  it("keeps a language picked before the password across a reload, and saves it with the password", async () => {
+    setLocale.mockClear();
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ setup_complete: false, wifi_configured: true, update_completed: true })));
+
+    const first = render(<SetupWizard />);
+    await screen.findByText("credentials-next");
+    fireEvent.click(screen.getByText("language").closest("button")!);
+    fireEvent.click(screen.getByText("Български"));
+    first.unmount();
+
+    setLocale.mockClear();
+    const reloaded = render(<SetupWizard />);
+    await screen.findByText("password-saved");
+    expect(setLocale.mock.calls).toEqual([["bg"]]);
+    fireEvent.click(screen.getByText("password-saved"));
+    expect(setLocale.mock.calls).toEqual([["bg"], ["bg"]]);
+    reloaded.unmount();
+
+    // Saved: a later visit says nothing about the language.
+    setLocale.mockClear();
+    render(<SetupWizard />);
+    fireEvent.click(await screen.findByText("password-saved"));
+    expect(setLocale).not.toHaveBeenCalled();
   });
 
   // `telegram_configured` changed meaning: it used to be written only by the
