@@ -1563,6 +1563,7 @@ class CodexView(View):
                 self.settle(key, "", {}, None)
             self.spawn += 1
             self.patches, self.heading, self.trouble = Patches(d.get("thread_id")), None, None
+            self.todos, self.plan_read = [], []
             task = (self.status.record or {}).get("task")
             if isinstance(task, str) and self.once("task", hash(task)):
                 self.prompt(task)
