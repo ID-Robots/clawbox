@@ -136,20 +136,44 @@ const unquoted = (word: string) => word.replace(/(["'])[,;:)\]}.]+$/, "$1").repl
 /** A flag that carries a password, after its own program only: "-p" is a port to one, a folder or a process to the next. */
 const flagOf = (program: string, flag: string, between = "[^|;&]") => ({ value: new RegExp(String.raw`\s-${flag}${WORD}`, "g"), program: new RegExp(String.raw`(?<![\w-])(?:${program})(?![\w-])${between}*$`), name: new RegExp(String.raw`(?<![\w-])(?:${program})(?![\w-])`) });
 const echoedTo = (program: string) => ({ value: new RegExp(String.raw`(?<![\w-])(?:echo|printf)\s+(?:-\w+\s+|["']%s(?:\\n)?["']\s+){0,2}${WORD}\s*\|\s*${program}(?![\w-])`, "g") });
+/** One argument that is no password: the user, a file. */
+const SKIP = String.raw`(?:"[^"\n]{0,200}"|'[^'\n]{0,200}'|[^\s"'|;&<>]{1,200})\s+`;
 /** Passwords on a command line; `pair` is what stands between the user and the password where one word holds both. */
 const COMMANDS: readonly { value: RegExp; program?: RegExp; name?: RegExp; pair?: string }[] = [
   { value: new RegExp(String.raw`(?<![\w-])sshpass(?:\s+-(?:P\s*)?[^\sp]\S*){0,4}\s+-v?p\s*${WORD}`, "g") },
   flagOf("mysql(?:dump|admin|import|check|show)?|mariadb(?:-dump|-admin)?|7z[az]?", "p"),
-  flagOf("mosquitto_(?:pub|sub|rr)|(?:un)?zip|sqlcmd|ipmitool", String.raw`\w{0,8}P\s*`),
+  flagOf("(?:un)?rar", "h?p"),
+  flagOf("mosquitto_(?:pub|sub|rr)|(?:un)?zip|sqlcmd|ipmitool|isql|bcp", String.raw`\w{0,8}P\s*`),
   flagOf("ldap(?:search|add|modify|delete|passwd|whoami|compare|modrdn)", String.raw`\w{0,8}w\s*`),
-  flagOf(String.raw`(?:docker|podman)\s+login|mongo(?:sh|dump|restore|export|import)?`, String.raw`p\s*`),
+  flagOf(String.raw`(?:docker|podman|nerdctl|buildah|skopeo|oc|az|crane\s+auth|helm\s+registry)\s+login|mongo(?:sh|dump|restore|export|import)?|cqlsh|cypher-shell|rabbitmqadmin|rdesktop|ncftp(?:get|put|ls)?|user(?:add|mod)`, String.raw`p\s*`),
   flagOf("redis-cli", String.raw`a\s*`),
   { ...flagOf("curl", String.raw`(?:\w{0,8}[uU]\s*|-(?:proxy-)?user[\s=]+)`, String.raw`(?:\\[\s\S]|\\$|"[^"\n]*"|'[^'\n]*'|[^|;&"'\\])`), pair: ":" },
-  { ...flagOf("smbclient|smbget|rpcclient", String.raw`(?:U\s*|-user[\s=]+)`), pair: "%" },
+  { ...flagOf("https?(?!:)|xhs?", String.raw`(?:a\s*|-auth[\s=]+)`), pair: ":" },
+  { ...flagOf("ab", String.raw`[AP]\s*`), pair: ":" },
+  { ...flagOf("lftp", String.raw`(?:u\s*|-user[\s=]+)`), pair: "," },
+  flagOf("plink|pscp|psftp|putty", String.raw`pw\s+`),
+  flagOf("keytool|jarsigner", String.raw`\w{0,9}(?:store|key)pass(?:wd)?\s+`),
+  flagOf(String.raw`openssl\s+enc`, String.raw`[kK]\s+`),
+  flagOf(String.raw`snmp\w{2,12}`, String.raw`[AX]\s*`),
+  flagOf(String.raw`pdf(?:to\w{2,6}|info|images|fonts|detach)`, String.raw`[uo]pw\s+`),
+  { ...flagOf(String.raw`(?:x|wl|sdl-?)?freerdp3?`, ""), value: new RegExp(String.raw`\s/p:${WORD}`, "g") },
+  { ...flagOf("pdftk", ""), value: new RegExp(String.raw`\s(?:input|user|owner)_pw\s+${WORD}`, "g") },
+  // The password stands on its own, at its place among the arguments.
+  { value: new RegExp(String.raw`(?<![\w-])(?:htpasswd|mosquitto_passwd)\s+(?=(?:-\w+\s+(?:\d+\s+)?){0,5}-\w*b)(?:-(?:(?!\w*n)\w+\s+(?:\d+\s+)?)){1,6}${SKIP}${SKIP}${WORD}`, "g") },
+  { value: new RegExp(String.raw`(?<![\w-])htpasswd\s+(?=(?:-\w+\s+(?:\d+\s+)?){0,5}-\w*b)(?=(?:-\w+\s+(?:\d+\s+)?){0,5}-\w*n)(?:-\w+\s+(?:\d+\s+)?){1,6}${SKIP}${WORD}`, "g") },
+  { value: new RegExp(String.raw`(?<![\w-])openssl\s+passwd(?:\s+-(?:salt\s+\S{1,64}|(?!salt|in(?!\w))\w+)){0,4}\s+${WORD}`, "g") },
+  { value: new RegExp(String.raw`(?<![\w-])wpa_passphrase\s+${SKIP}${WORD}`, "g") },
+  { value: new RegExp(String.raw`(?:wifi-sec|wireless-security)\.psk\s+${WORD}`, "g") },
+  { value: new RegExp(String.raw`(?<![\w-])rabbitmqctl\s+(?:add_user|change_password|authenticate_user)\s+${SKIP}${WORD}`, "g") },
+  { value: new RegExp(String.raw`(?<![\w-])mc\s+(?:alias\s+set|config\s+host\s+add)\s+${SKIP}${SKIP}${SKIP}${WORD}`, "g") },
+  { value: new RegExp(String.raw`(?<![\w-])qpdf\s[^|;&]{0,200}?--encrypt\s+(?:(?:""|'')\s+)?${WORD}`, "g") },
+  { value: new RegExp(String.raw`(?<![\w-])net\s+use\s+(?:[\w*]:?\s+)?\\\\\S{1,200}\s+(?:/user:\S{1,80}\s+)?(?!/)${WORD}`, "gi") },
+  { value: new RegExp(String.raw`(?<![\w-])sqlplus\s+(?:-\w+\s+){0,3}(?!/)${WORD}`, "g"), pair: "/" },
+  { ...flagOf(String.raw`smbclient|smbget|rpcclient|winexe|net\s+(?:rpc|ads)`, String.raw`(?:U\s*|-user[\s=]+)`), pair: "%" },
   echoedTo(String.raw`sudo(?![\w-])[^|;&]{0,80}?\s(?:-\w*S|--stdin)`),
   { ...echoedTo(String.raw`(?:[\w./-]+\s+){0,4}chpasswd`), pair: ":" },
-  echoedTo(String.raw`(?:[^|;&]{0,200}?\s--password-stdin|(?:[\w./-]+\s+){0,4}passwd\s[^|;&]{0,80}?--stdin)`),
-  { value: new RegExp(String.raw`\s--password-stdin\s*<<<\s*${WORD}`, "g") },
+  echoedTo(String.raw`(?:[^|;&]{0,200}?\s--password-stdin|(?:[\w./-]+\s+){0,4}(?:(?:smb)?passwd(?![\w-])|kinit(?![\w-])|cryptsetup(?![\w-])|su\s[^|;&]{0,80}?-c|gpg2?\s[^|;&]{0,200}?--passphrase-fd|openssl\s[^|;&]{0,200}?-pass(?:in|out)?\s+stdin))`),
+  { value: new RegExp(String.raw`(?:\s--password-stdin|(?<![\w-])(?:sudo\s[^|;&<]{0,80}?-\w*S|(?:smb)?passwd|kinit|cryptsetup\s)[^|;&<]{0,200})\s*<<<\s*${WORD}`, "g") },
   // In a script: `auth=("admin", "…")`, `HTTPBasicAuth("admin", "…")`, `server.login("bot", "…")`.
   { value: /(?:(?<![\w-])auth\s{0,9}=\s{0,9}|(?:Basic|Digest)Auth|\.login)\(\s{0,9}(?:[bru]?"[^"\n]{0,200}"|[bru]?'[^'\n]{0,200}'|[^\s"'(),]{1,100})\s{0,9},\s{0,9}(?:password\s{0,9}=\s{0,9})?[bru]?("[^"\n]{1,200}"|'[^'\n]{1,200}')/g },
 ];
