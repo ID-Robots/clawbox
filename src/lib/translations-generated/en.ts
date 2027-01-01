@@ -7633,7 +7633,7 @@ const table: Record<string, string> = {
   "whatsNew.agentChartSummary": "Watch the Coding Agent's runs at work on a live chart, and message a run while it works.",
   "whatsNew.agentChartTitle": "The Coding Agent, on a live chart",
   "whatsNew.back": "Back",
-  "whatsNew.callBody": "Press the call button beside the microphone in the chat and talk. The assistant answers out loud and can work on the box during the call, on OpenClaw and on Hermes. Two switches, both off at first, let the assistant call you and let you start a call by saying Hey Mycroft.",
+  "whatsNew.callBody": "Press the call button beside the microphone in the chat and talk. The assistant answers out loud and can work on the box during the call, on OpenClaw and on Hermes. One switch, off at first, lets the assistant call you.",
   "whatsNew.callSummary": "Press the call button in the chat and talk. The assistant answers out loud and can work during the call.",
   "whatsNew.callTitle": "Call your assistant",
   "whatsNew.checkedBody": "After a larger coding run, a separate checker goes through what you asked for and sends back what fails. The Coding Agent opens on what runs now, a project is one conversation with an overview, and when a run is stuck the assistant helps first and asks you last.",

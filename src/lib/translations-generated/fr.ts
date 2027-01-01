@@ -7633,7 +7633,7 @@ const table: Record<string, string> = {
   "whatsNew.agentChartSummary": "Suivez les exécutions de l'agent de code sur un graphique en direct, et écrivez à une exécution pendant qu'elle travaille.",
   "whatsNew.agentChartTitle": "L'agent de code, en graphique en direct",
   "whatsNew.back": "Retour",
-  "whatsNew.callBody": "Appuyez sur le bouton d'appel à côté du micro dans le chat et parlez. L'assistant répond à voix haute et peut travailler sur la box pendant l'appel, sous OpenClaw et Hermes. Deux interrupteurs, éteints au départ, permettent à l'assistant de vous appeler et à vous de lancer un appel en disant Hey Mycroft.",
+  "whatsNew.callBody": "Appuyez sur le bouton d'appel à côté du micro dans le chat et parlez. L'assistant répond à voix haute et peut travailler sur la box pendant l'appel, sous OpenClaw et Hermes. Un interrupteur, éteint au départ, permet à l'assistant de vous appeler.",
   "whatsNew.callSummary": "Appuyez sur le bouton d'appel dans le chat et parlez. L'assistant répond à voix haute et peut travailler pendant l'appel.",
   "whatsNew.callTitle": "Appelez votre assistant",
   "whatsNew.checkedBody": "Après une exécution de code importante, un vérificateur à part reprend ce que vous avez demandé et renvoie ce qui ne va pas. L'agent de code s'ouvre sur ce qui tourne, un projet est une seule conversation avec un aperçu, et quand une exécution est bloquée, l'assistant aide d'abord et vous demande en dernier.",

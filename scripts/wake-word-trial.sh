@@ -35,4 +35,4 @@ fetch() { # <file in the release> <sha256> <place>
 fetch melspectrogram.onnx ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f melspectrogram.onnx
 fetch embedding_model.onnx 70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f embedding_model.onnx
 fetch hey_mycroft_v0.1.onnx c2a311e8fa1338de89c31b3b46dc4dffd4af2f9a8d6ddead48893c2d301b1f18 word/hey_mycroft_v0.1.onnx
-echo "Ready. Reload ClawBox, then Settings -> Voice -> Calls -> Wake phrase."
+echo "Ready. With CLAWBOX_WAKE_WORD_ENABLED=1 in .env, restart ClawBox, then Settings -> Voice -> Calls -> Wake phrase."
