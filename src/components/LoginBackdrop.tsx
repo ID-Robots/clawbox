@@ -32,7 +32,7 @@ export default function LoginBackdrop({ wallpaper, onFailed }: { wallpaper: Logi
   const { kind, fit, opacity, color } = wallpaper;
   // A picture is shown once it is there: no black screen while a slow line brings it.
   const [loaded, setLoaded] = useState(false);
-  if (kind === "live") return <LiveWallpaper url={LOGIN_WALLPAPER_FILE} covered={false} opacity={opacity} bgColor={color} title={t("settings.liveWallpaper")} />;
+  if (kind === "live") return <LiveWallpaper url={LOGIN_WALLPAPER_FILE} covered={false} opacity={opacity} bgColor={color} title={t("settings.liveWallpaper")} onFailed={onFailed} />;
   if (kind === "stars") {
     const space = builtinWallpapers(null).find((one) => one.id === DEEP_SPACE_WALLPAPER_ID);
     return <div data-testid="login-wallpaper" className={`absolute inset-0 z-0 pointer-events-none ${space?.gradient}`}><div className="absolute inset-0 bg-stars" /></div>;

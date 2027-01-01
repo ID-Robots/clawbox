@@ -19,8 +19,9 @@ export default function Appearance({ titleId, ui, state, block, sessionUser }: P
   const { t } = state;
   const { locale, setLocale } = useT();
   const [theme, setTheme, themeUnsaved] = useTheme();
-  // A picture was chosen on this very page, so the sign-in screen gets this browser's.
-  const [picked, setPicked] = useState(false);
+  // A picture was chosen on this very page, so the sign-in screen gets this browser's. Counted: each click is a choice,
+  // also of the one that is chosen already, whose number another browser's may have by now.
+  const [picked, setPicked] = useState<number | boolean>(false);
   // What was chosen when Upload was pressed: a closed file chooser is no choice.
   const [asked, setAsked] = useState<{ id: string; image?: string } | null>(null);
   const pictures = [
@@ -62,7 +63,7 @@ export default function Appearance({ titleId, ui, state, block, sessionUser }: P
               const chosen = ui.wallpaperId === one.id;
               return (
                 <div key={one.id}>
-                  <button type="button" data-testid={one.own < 0 ? "wallpaper-tile" : undefined} data-wallpaper-id={one.id} aria-pressed={chosen} aria-label={one.name} onClick={() => { setPicked(true); ui.onWallpaperChange(one.id); }}>
+                  <button type="button" data-testid={one.own < 0 ? "wallpaper-tile" : undefined} data-wallpaper-id={one.id} aria-pressed={chosen} aria-label={one.name} onClick={() => { setPicked((n) => Number(n) + 1); ui.onWallpaperChange(one.id); }}>
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     {one.image ? <img src={one.image} alt="" /> : <i />}
                     {chosen && <Icon name="check" />}
@@ -75,7 +76,7 @@ export default function Appearance({ titleId, ui, state, block, sessionUser }: P
             <div><button type="button" className="set-picture-add" onClick={() => { setAsked((first) => first ?? now); ui.onWallpaperUpload(); }}><Icon name="add_photo_alternate" /><span className="k-sr">{t("settings.upload")}</span></button><span className="k-small" aria-hidden="true">{t("settings.upload")}</span></div>
           </div>
         </div>
-        <LoginWallpaperCheck who={sessionUser} wallpaperId={ui.wallpaperId} look={{ wp_fit: ui.wpFit, wp_opacity: ui.wpOpacity, wp_bg_color: ui.wpBgColor, wp_live: ui.liveWallpaperId }} pictures={ui.customWallpapers} picked={picked || changed} removed={removed} />
+        <LoginWallpaperCheck who={sessionUser} wallpaperId={ui.wallpaperId} look={{ wp_fit: ui.wpFit, wp_opacity: ui.wpOpacityUnset ? undefined : ui.wpOpacity, wp_bg_color: ui.wpBgColor, wp_live: ui.liveWallpaperId }} pictures={ui.customWallpapers} picked={picked || changed} removed={removed} />
         <Row label={t("set.look.fit")} stack><Segments label={t("settings.fitMode")} value={ui.wpFit} onPick={ui.onWpFitChange} options={FITS.map((id) => ({ id, label: sentence(t(`settings.${id}`)) }))} /></Row>
         <Row label={t("set.look.strength")} help={t("set.look.strengthHelp")} stack><Slider min={0} max={100} value={ui.wpOpacity} aria-label={t("settings.opacity")} onChange={(e) => ui.onWpOpacityChange(parseInt(e.target.value, 10))} /><span className="k-row-value" style={{ flex: "none", width: 44 }}>{ui.wpOpacity}%</span></Row>
         <Row label={t("set.look.colour")}><span className="k-mono">{ui.wpBgColor}</span><input type="color" className="set-colour" value={ui.wpBgColor} aria-label={t("settings.bgColor")} onChange={(e) => ui.onWpBgColorChange(e.target.value)} /></Row>

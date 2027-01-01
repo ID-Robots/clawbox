@@ -8,12 +8,30 @@ import { SESSION_SECONDS, type LoginScreenSettings, type SeenWallpaper } from "@
 import { wallpaperCopy } from "@/lib/wallpaper-image";
 import type { SettledSessionUser } from "./page-props";
 
+const BROWSER_KEY = "clawbox-browser-id";
+
 /**
  * What the owner decides about the sign-in screen (TASK-4249): the wallpaper on
  * it, in Look and language, and how long a new sign-in lasts, in Health. Nobody
  * else is shown either, and the box refuses everybody else
  * (/setup-api/login-screen).
  */
+/**
+ * Which browser this is, for the box's copy of an uploaded picture: those are
+ * numbered in each browser for itself. Null when this one cannot keep it, and
+ * then the box lets go of the copy whichever picture was removed.
+ */
+function browserId(): string | null {
+  try {
+    const made = localStorage.getItem(BROWSER_KEY);
+    if (made) return made;
+    localStorage.setItem(BROWSER_KEY, Array.from(crypto.getRandomValues(new Uint8Array(16)), (one) => one.toString(16).padStart(2, "0")).join(""));
+    return localStorage.getItem(BROWSER_KEY);
+  } catch {
+    return null;
+  }
+}
+
 function useLoginScreen(who: SettledSessionUser) {
   const owner = who !== undefined && who?.isOwner !== false;
   // Null until the box has answered, and for good when it refuses.
@@ -32,19 +50,24 @@ function useLoginScreen(who: SettledSessionUser) {
   }, [owner]);
   // One after the other: the last choice is the one the box keeps, and its answer the one shown.
   const last = useRef<Promise<void>>(Promise.resolve());
+  // The box may have missed a removal, so the numbers here and there no longer fit: the next one says no browser.
+  const missed = useRef(false);
   const save = useCallback((change: object) => (last.current = last.current.then(async () => {
     setSaving(true);
     setUnsaved(null);
+    const removal = "removed" in change;
     try {
-      const res = await fetch("/setup-api/login-screen", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change) });
+      const res = await fetch("/setup-api/login-screen", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(removal && missed.current ? { ...change, browser: null } : change) });
       if (!res.ok) throw new Error();
       setSaved(await res.json());
+      if (removal) missed.current = false;
     } catch {
+      if (removal) missed.current = true;
       setUnsaved(change);
     }
     setSaving(false);
   })), []);
-  return { saved, unsaved, saving, save };
+  return { owner, saved, unsaved, saving, save };
 }
 
 function NotSaved({ unsaved, save }: Pick<ReturnType<typeof useLoginScreen>, "unsaved" | "save">) {
@@ -60,9 +83,9 @@ function NotSaved({ unsaved, save }: Pick<ReturnType<typeof useLoginScreen>, "un
  * Never just because this page is open: a number says nothing about whose
  * picture it is, in another browser or after somebody else changed the desktop.
  */
-export function LoginWallpaperCheck({ who, wallpaperId, look, pictures, picked, removed }: { who: SettledSessionUser; wallpaperId: string; look: Omit<SeenWallpaper, "wp_id">; pictures: readonly string[]; picked: boolean; removed?: { index: number } | null }) {
+export function LoginWallpaperCheck({ who, wallpaperId, look, pictures, picked, removed }: { who: SettledSessionUser; wallpaperId: string; look: Omit<SeenWallpaper, "wp_id">; pictures: readonly string[]; picked: number | boolean; removed?: { index: number } | null }) {
   const { t } = useT();
-  const { saved, unsaved, saving, save } = useLoginScreen(who);
+  const { owner, saved, unsaved, saving, save } = useLoginScreen(who);
   const on = saved?.wallpaper === true;
   const copied = saved?.picture ?? null;
   const [ticked, setTicked] = useState(false);
@@ -73,22 +96,20 @@ export function LoginWallpaperCheck({ who, wallpaperId, look, pictures, picked, 
   const sent = useRef<{ id: string; picture: string } | null>(null);
   // One after the other, so the last one picked is the one the box keeps.
   const sending = useRef<Promise<void>>(Promise.resolve());
-  // One of this browser's pictures was removed, at or before the one the sign-in screen shows: whichever the desktop has now.
-  const shown = copied ?? saved?.chosen ?? null;
-  const shownIndex = shown === null ? null : customWallpaperIndex(shown);
+  // One of this browser's pictures was removed. Whether the sign-in screen shows it is the box's to say: this page may not know what it has by now.
   const told = useRef(removed);
-  // Removals the box has not answered yet: the list is shorter already, the number shown is still the old one.
-  const unanswered = useRef(0);
   useEffect(() => {
-    if (!saved || !removed || told.current === removed) return;
+    if (!owner || !removed || told.current === removed) return;
     told.current = removed;
-    // The list is one shorter already; a number past its end is another browser's.
-    if (!on || shownIndex === null || removed.index > shownIndex || shownIndex > pictures.length + unanswered.current) return;
-    sent.current = null;
-    unanswered.current += 1;
-    void save({ removed: removed.index }).then(() => { unanswered.current -= 1; });
-  }, [saved, removed, on, shownIndex, pictures.length, save]);
+    // Not sent if it was about to be; one after it in the list goes under its new number.
+    if (removed.index <= (customWallpaperIndex(sent.current?.id ?? "") ?? -1)) sent.current = null;
+    void save({ removed: removed.index, browser: browserId() });
+  }, [owner, removed, save]);
+  const lastPick = useRef(picked);
   useEffect(() => {
+    // Picked once more: it is sent once more, in the place of what another browser may have sent meanwhile.
+    if (lastPick.current !== picked) sent.current = null;
+    lastPick.current = picked;
     // Another kind of wallpaper was picked: the box lets go of the copy, so the same picture is sent again when it is picked again.
     if (on && picked && index === null) sent.current = null;
     if (!on || !picture || (copied === wallpaperId && !picked)) return;
@@ -100,7 +121,7 @@ export function LoginWallpaperCheck({ who, wallpaperId, look, pictures, picked, 
       if (sent.current === one && copied === one.id) await save({ id: one.id, picture: null });
       const copy = sent.current === one ? await wallpaperCopy(picture).catch(() => null) : null;
       // Another one was picked meanwhile, or the box was unticked.
-      if (sent.current === one) await save({ id: one.id, picture: copy ?? "" });
+      if (sent.current === one) await save({ id: one.id, picture: copy ?? "", browser: browserId() });
     });
   }, [on, copied, wallpaperId, index, picture, picked, save]);
   // Unticked counts as sent, so a picture that was about to go stays here; ticked again, it goes.

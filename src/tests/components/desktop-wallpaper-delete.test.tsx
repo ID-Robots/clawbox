@@ -241,6 +241,8 @@ describe("deleting a custom wallpaper", () => {
     // And the box hears about it — the selection is SQLite-backed, so a
     // re-index that never left the tab would come back wrong on the next boot.
     await waitFor(() => expect(lastSavedWallpaperId()).toBe("custom-1"));
+    // A new number and no pick: the sign-in screen does not follow it (TASK-4249).
+    expect(saved.at(-1)).toEqual({ wp_id: "custom-1", picked: false });
   });
 
   it("falls back to the HERMES art on a Hermes box", async () => {

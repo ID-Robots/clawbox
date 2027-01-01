@@ -25,12 +25,12 @@ export function sessionSecondsFrom(saved: unknown): SessionSeconds {
 /**
  * The wallpaper as the page the owner ticks the checkbox on shows it, sent with
  * the tick. By the desktop's preference names; `wp_live` only from a page that
- * shows the live ones.
+ * shows the live ones, `wp_opacity` only when a strength was ever set.
  */
 export interface SeenWallpaper {
   wp_id: string;
   wp_fit: string;
-  wp_opacity: number;
+  wp_opacity?: number;
   wp_bg_color: string;
   wp_live?: string;
 }

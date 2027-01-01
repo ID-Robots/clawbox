@@ -259,6 +259,52 @@ describe("whose wallpaper it is", () => {
     }
   });
 
+  it("the number the desktop has after a removal is no pick of the owner's", async () => {
+    const before = await seen();
+    await save({ wp_id: "custom-0" }, bob());
+    await save({ wp_id: "clawbox", picked: false }, owner());
+    expect(config()["pref:wp_id"]).toBe("clawbox");
+    expect(await seen()).toEqual(before);
+  });
+
+  it.each([["removal", "number"], ["number", "removal"]])("a photo before the shown one is removed, the %s reaches the box before the %s: it stays", async (first) => {
+    await save({ wp_id: "custom-1" }, owner());
+    await put({ id: "custom-1", picture: await photo("#3366cc"), browser: "laptop" });
+    const before = await seen();
+    expect(before.type).toBe("image/webp");
+    const told = [() => put({ removed: 0, browser: "laptop" }), () => save({ wp_id: "custom-0", picked: false }, owner())];
+    for (const tell of first === "removal" ? told : told.reverse()) await tell();
+    expect(await seen()).toEqual(before);
+    // And it is known by its new number: removed next, it is gone.
+    await put({ removed: 0, browser: "laptop" });
+    expect(await seen()).toMatchObject({ wallpaper: null, status: 404 });
+  });
+
+  it("ticked with no strength set, each wallpaper is drawn with its own; a strength that was set stays", async () => {
+    const strength = async () => (await seen()).wallpaper.opacity;
+    fs.writeFileSync(path.join(session.root, "public", "lobster-orbital-wallpaper.jpeg"), "the lobster");
+    // No two that ship differ today.
+    vi.resetModules();
+    vi.doMock("@/lib/builtin-wallpapers", async (actual) => {
+      const real = await actual<typeof import("@/lib/builtin-wallpapers")>();
+      return { ...real, builtinWallpapers: (harness: string | null) => real.builtinWallpapers(harness).map((one) => (one.id === "lobster-orbital" ? { ...one, defaultOpacity: 90 } : one)) };
+    });
+    what = await import("@/app/login-api/wallpaper/route");
+    file = await import("@/app/login-api/wallpaper/file/route");
+    settings = await import("@/app/setup-api/login-screen/route");
+    await put({ wallpaper: false });
+    await put(tick({ wp_id: "hermes", wp_opacity: undefined }));
+    expect(config().login_wallpaper).not.toHaveProperty("wp_opacity");
+    expect(await strength()).toBe(50);
+    await save({ wp_id: "lobster-orbital" }, owner());
+    expect(await strength()).toBe(90);
+    await save({ wp_opacity: 35 }, owner());
+    expect(await strength()).toBe(35);
+    await save({ wp_id: "hermes" }, owner());
+    expect(await strength()).toBe(35);
+    vi.doUnmock("@/lib/builtin-wallpapers");
+  });
+
   it("follows the owner's own change, and only while the checkbox is on", async () => {
     await save({ wp_live: "live:aurora" }, owner());
     expect((await seen()).body.toString()).toBe(AURORA);
@@ -304,7 +350,7 @@ describe("the copy of an uploaded picture", () => {
     beforeEach(async () => {
       store({ "pref:wp_id": "custom-1" });
       await put(tick({ wp_id: "custom-1" }));
-      await put({ id: "custom-1", picture: await photo("#3366cc") });
+      await put({ id: "custom-1", picture: await photo("#3366cc"), browser: "laptop" });
       expect((await seen()).status).toBe(200);
     });
     const gone = async () => {
@@ -330,18 +376,51 @@ describe("the copy of an uploaded picture", () => {
       store({ "pref:wp_id": "hermes" });
       const before = await seen();
       // After it in the list: nothing. Before it: the same photo, one number down.
-      expect((await put({ removed: 2 })).status).toBe(200);
+      expect((await put({ removed: 2, browser: "laptop" })).status).toBe(200);
       expect(await seen()).toEqual(before);
-      expect((await (await put({ removed: 0 })).json()).picture).toBe("custom-0");
+      expect((await (await put({ removed: 0, browser: "laptop" })).json()).picture).toBe("custom-0");
       expect(look().wp_id).toBe("custom-0");
       expect(await seen()).toEqual(before);
       // And the number is not kept for the next picture that has it, though another person may put it on the desktop.
-      expect(await (await put({ removed: 0 })).json()).toMatchObject({ chosen: null, picture: null, missing: true });
+      expect(await (await put({ removed: 0, browser: "laptop" })).json()).toMatchObject({ chosen: null, picture: null, missing: true });
       await gone();
       const preferences = await import("@/app/setup-api/preferences/route");
       await preferences.POST(new Request("http://localhost/setup-api/preferences", { method: "POST", headers: { cookie: bobCookie() }, body: JSON.stringify({ wp_id: "custom-0" }) }));
       expect(await (await settings.GET(new Request("http://localhost/setup-api/login-screen", { headers: { cookie: session.cookie } }))).json()).toMatchObject({ chosen: null });
       await gone();
+    });
+
+    it("when it is removed in the browser it came from, whatever was removed in another one; no one is told which that is", async () => {
+      const before = await seen();
+      for (const removed of [0, 1, 0]) expect((await put({ removed, browser: "phone" })).status).toBe(200);
+      expect(await seen()).toEqual(before);
+      for (const res of [await what.GET(), await file.GET()]) expect(JSON.stringify([...res.headers]) + Buffer.from(await res.arrayBuffer()).toString("latin1")).not.toContain("laptop");
+      await put({ removed: 1, browser: "laptop" });
+      await gone();
+      // The next one is the phone's, and then only the phone's removal counts.
+      await put(tick({ wp_id: "custom-0" }));
+      await put({ id: "custom-0", picture: await photo("#123"), browser: "phone" });
+      await put({ removed: 0, browser: "laptop" });
+      expect((await seen()).status).toBe(200);
+      await put({ removed: 0, browser: "phone" });
+      await gone();
+    });
+
+    it.each([["the copy does not say", undefined, "laptop"], ["the removal does not say", "laptop", null], ["what it says is no id", "laptop", "../laptop"]])("when any is removed and %s which browser it is from", async (_, from, browser) => {
+      await put({ id: "custom-1", picture: await photo("#123"), browser: from });
+      expect((await seen()).status).toBe(200);
+      expect(await (await put({ removed: 2, browser })).json()).toMatchObject({ chosen: null, picture: null });
+      await gone();
+    });
+
+    it("when the box is ticked again in another browser, whose photo has the same number", async () => {
+      await put(tick({ wp_id: "custom-1" }));
+      await gone();
+    });
+
+    it("and when there was none yet, its number is not kept either", async () => {
+      await put({ id: "custom-1", picture: null });
+      expect(await (await put({ removed: 1, browser: "laptop" })).json()).toMatchObject({ chosen: null });
     });
 
     it("but another person cannot take it off", async () => {

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import LoginPage from "@/app/login/page";
 
 vi.mock("next/image", () => ({ default: () => null }));
@@ -85,6 +85,21 @@ describe("the sign-in screen", () => {
     // It is under the form, not around it.
     expect(frame.contains(container.querySelector("#login-password"))).toBe(false);
     expect(container.querySelectorAll("iframe")).toHaveLength(1);
+    await signInWorks();
+  });
+
+  it("goes back to what it was when a live one says it failed, which only its own frame can", async () => {
+    wallpaper = { ...picture, kind: "live" };
+    const { container } = await open();
+    const frame = (await screen.findByTestId("live-wallpaper")).querySelector("iframe")!;
+    const says = (clawboxWallpaper: object, source: Window | null, origin = "null") => act(() => { window.dispatchEvent(new MessageEvent("message", { data: { clawboxWallpaper }, source, origin })); });
+    says({ failed: true }, window);
+    says({ failed: true }, null);
+    says({ failed: true }, frame.contentWindow, window.location.origin);
+    says({ picture: "data:image/webp;base64,AAAA" }, frame.contentWindow);
+    expect(screen.getByTestId("live-wallpaper")).toBeInTheDocument();
+    says({ failed: true }, frame.contentWindow);
+    expect(container.querySelector("iframe, [data-testid=live-wallpaper], [data-testid=login-plate]")).toBeNull();
     await signInWorks();
   });
 });

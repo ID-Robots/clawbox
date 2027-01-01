@@ -40,6 +40,7 @@ interface StubUi {
   wpFit: string;
   wpBgColor: string;
   wpOpacity: number;
+  wpOpacityUnset?: boolean;
   mascotHidden: boolean;
   wallpapers: { id: string; name: string }[];
   customWallpapers: string[];
@@ -57,7 +58,7 @@ vi.mock("@/components/SettingsApp", () => ({
       <div>
         <span data-testid="ui-wallpaper">{ui.wallpaperId}</span>
         <span data-testid="ui-fit">{ui.wpFit}</span>
-        <span data-testid="ui-opacity">{ui.wpOpacity}</span>
+        <span data-testid="ui-opacity" data-unset={String(ui.wpOpacityUnset)}>{ui.wpOpacity}</span>
         <span data-testid="ui-bg">{ui.wpBgColor}</span>
         <span data-testid="ui-mascot">{ui.mascotHidden ? "hidden" : "shown"}</span>
         <span data-testid="ui-wallpapers">{ui.wallpapers.map((w) => w.id).join(",")}</span>
@@ -146,6 +147,7 @@ describe("/app/settings — Appearance", () => {
     render(<StandaloneAppPage />);
     await waitFor(() => expect(screen.getByTestId("ui-wallpaper").textContent).toBe("lobster-orbital"));
     expect(screen.getByTestId("ui-opacity").textContent).toBe("50");
+    expect(screen.getByTestId("ui-opacity").dataset.unset).toBe("true");
 
     fireEvent.click(screen.getByTestId("pick-center"));
     await waitFor(() => expect(posts.at(-1)).toMatchObject({ wp_fit: "center" }), SAVED_SOON);
@@ -154,6 +156,7 @@ describe("/app/settings — Appearance", () => {
     // The owner's own move is what writes it.
     fireEvent.click(screen.getByTestId("pick-opacity"));
     await waitFor(() => expect(posts.at(-1)).toEqual({ wp_opacity: 80 }), SAVED_SOON);
+    expect(screen.getByTestId("ui-opacity").dataset.unset).toBe("false");
   });
 
   it("saves a wallpaper, a fit and an opacity to the preferences the desktop reads", async () => {
@@ -236,6 +239,8 @@ describe("/app/settings — Appearance", () => {
     fireEvent.click(screen.getByTestId("delete-custom-0"));
     expect(screen.getByTestId("ui-custom").textContent).toBe("1");
     expect(screen.getByTestId("ui-wallpaper").textContent).toBe("custom-0");
+    // A new number and no pick, in the place of the pick before it: the sign-in screen does not follow it (TASK-4249).
+    await waitFor(() => expect(posts).toEqual([{ wp_id: "custom-0", picked: false }]), SAVED_SOON);
   });
 
   it("falls back to a built-in wallpaper when the deleted upload is the one on screen", async () => {

@@ -4326,6 +4326,7 @@ function ChromeDesktopInner() {
     wpFit,
     wpBgColor,
     wpOpacity: paintedWpOpacity,
+    wpOpacityUnset: wpOpacity === null,
     mascotHidden,
     wallpapers,
     customWallpapers,
@@ -4370,9 +4371,10 @@ function ChromeDesktopInner() {
       const left = wallpaperIdAfterDelete(wallpaperId, idx, before, persistableFallbackWallpaperId);
       if (left === wallpaperId) return;
       setWallpaperId(left);
-      savePreferences({ wp_id: left });
+      // No pick (the sign-in screen), but in the place of one still waiting to be saved.
+      savePreferences({ wp_id: left, picked: false }, "wp_id");
     },
-  }), [renderedWallpaperId, wpFit, wpBgColor, paintedWpOpacity, mascotHidden, wallpapers, customWallpapers, storeCustomWallpapers, wallpaperId, persistableFallbackWallpaperId, liveWallpaper, savePreferences]);
+  }), [renderedWallpaperId, wpFit, wpBgColor, wpOpacity, paintedWpOpacity, mascotHidden, wallpapers, customWallpapers, storeCustomWallpapers, wallpaperId, persistableFallbackWallpaperId, liveWallpaper, savePreferences]);
 
   // The desktop's side of every window, one value for the page's life — every
   // member is a callback with one identity — so a window's memo (DesktopWindow,
