@@ -148,6 +148,19 @@ The guides have the details: [Voice Calls](/guides/voice-calls), [Your Phone](/g
   no calls.
 - Say "close the call" to hang up. Afterwards a **Call ended** card in the chat
   has the length and the transcript.
+- Press **Pause** in a call, or say "pause", and carry on with **Continue**.
+  Nothing is said or heard meanwhile, and work you asked for goes on. A call
+  pauses by itself after 5 minutes without a word from you; **Settings → Voice →
+  Calls** changes that. A pause of 30 minutes ends the call. With **Wake phrase**
+  on, the browser still listens for the phrase, which also continues the call.
+- **Louder** in a call raises the assistant's voice, for when it is too quiet
+  with the volume all the way up. One tap turns it on or off, and the browser
+  remembers it for the next calls.
+- **Share screen** in a call lets the assistant look at a screen, a window or a
+  tab when you ask about it. **Stop** is there for as long as you share. Each
+  look is one picture for the model your box uses for pictures, and the box does
+  not keep it. The button needs the box's Remote Access address or the box's own
+  screen, and most phone browsers cannot share a screen.
 - **Let the assistant call you** and **Wake phrase** are in **Settings → Voice →
   Calls**. You choose what the assistant may call about, how often, and the
   quiet hours. A ring reaches the ClawBox pages you have open, not a locked
@@ -197,13 +210,19 @@ The guides have the details: [Voice Calls](/guides/voice-calls), [Your Phone](/g
   it explains.
 - **Apps in a style.** Every app it builds comes out in one of 20 ClawBox app
   styles. Name one, or let it choose.
-- **Connect Microsoft and Slack.** In **Settings → Connections** you sign in, and
-  the assistant can read your Outlook mail and OneDrive files, read your calendar
-  and add events, and search, read and post in Slack as you. It cannot send mail.
-  The sign-ins stay on the box. Many companies do not allow the way of signing in
-  that the Microsoft card uses, and then it does not connect. On Hermes, a contact
-  you approved in a chat app can reach these accounts too, so approve only people
-  you trust.
+- **Your own skills.** **My skills**, in the **Store** on OpenClaw and in
+  **Skills** on Hermes, shows the owner the skills made on the box and can upload
+  one to the ClawBox Store. You see every file first. A password, key or token
+  the check recognises stops the upload, and what looks private needs your yes.
+  The check cannot recognise everything, so read the files before you upload.
+- **Connect Microsoft and Slack.** In **Settings → Connections** you sign in,
+  and the assistant can read your Outlook mail and OneDrive files, read your
+  calendar and add events, and search, read and post in Slack as you. It cannot
+  send mail. The sign-ins stay on the box. For a company Microsoft account,
+  connect while the box is open at its local address: at the Remote Access
+  address the card gives a code to type, which many companies block. On Hermes,
+  a contact you approved in a chat app can reach these accounts too, so approve
+  only people you trust.
 
 ### Smaller things
 
@@ -232,6 +251,8 @@ The guides have the details: [Voice Calls](/guides/voice-calls), [Your Phone](/g
   and Store (Hermes Skills on Hermes). Hold an app's icon and choose **Add to
   dock** to put another one in, or hold one in the dock and choose **Remove from
   dock**. It holds four apps, and each user has their own.
+- On a phone held upright, the update screen shows the progress and What's new
+  together, without scrolling. Tap the clip to see it full screen.
 - What waits on a person is one question with buttons, in the app, on the
   desktop and in Telegram, and closes by itself when it no longer matters. The
   owner can choose other users who may answer.
@@ -241,6 +262,14 @@ The guides have the details: [Voice Calls](/guides/voice-calls), [Your Phone](/g
   what was checked, what changed, and screenshots where there is a page.
 - A message your assistant sends to a run stands under the assistant's name, with
   its model and effort when they are known. Before, it looked like yours.
+- The terminal view of a working Claude run looks like Claude Code: each step with
+  a short result, file changes in colour and the to-do list. It is there to
+  watch, not to type in.
+- A working OpenAI run has a terminal view too, in the look of Codex: its commands,
+  file changes in colour, the plan and a status line. This one is also only to
+  watch.
+- A **Pull requests** tab lists the open pull requests of your projects on
+  GitHub, and one press opens one there. It needs the GitHub sign-in on the box.
 - When every slot is busy, new runs and teams wait in line, without a limit.
 - On OpenClaw, runs on OpenAI can use the ChatGPT sign-in from Settings → AI.
 - Each run that opens a web page has its own clean browser, without your
@@ -253,6 +282,8 @@ The guides have the details: [Voice Calls](/guides/voice-calls), [Your Phone](/g
   Updates → Advanced options**, off by default.
 - Prime Radiant's nightly pass settles more by itself, asks the assistant next and people
   last. One page with a problem no longer holds back the night's other changes.
+- In Prime Radiant the assistant can close a false alarm under its own name, and
+  you can open it again.
 - The launcher's search finds apps, files and documents.
 - The Agent Browser lists its open tabs, and the Remote Desktop has a taskbar.
 - Files opens in list view and remembers your choice.
@@ -275,16 +306,26 @@ The guides have the details: [Voice Calls](/guides/voice-calls), [Your Phone](/g
 - The weekly update message gathers the highlights of every release you skipped.
 - After an update that failed, password changes and other system steps work
   again without a successful update first.
+- An OpenClaw older than the one on the box is no longer offered as an update.
 - An owner's own Discord allowlist is kept when the box restarts.
 - Installing ClawBox on a new PC works again: the installer no longer stops while
   it builds the local AI.
 - A ChatGPT, Claude or Google sign-in is no longer undone by another part of the
   box restarting the assistant in the middle of it.
 - The first chat on a new box no longer hangs on its first message.
+- The chat of a new box no longer fills with error lines before an AI is
+  connected.
+- The language you pick in the first setup is kept, and the date on the sign-in
+  page is in the box's language.
+- On a phone, the two-factor status in Settings is readable again.
 - On OpenClaw, Telegram voice notes are transcribed by the ClawBox cloud again.
 - Coding runs keep their secrets hidden in logs after the web server restarts.
 - A coding run that gave up and is resumed keeps an old secret hidden, also when
   you have replaced it since.
+- A new coding run that continues an older one keeps the older run's secrets
+  hidden too, also when you have replaced them since.
+- A coding run no longer ends while a job it started is still working. When a job
+  was cut off, the run's page says so.
 - When a coding team stops or continues after a restart, work a helper had not
   saved yet is kept. Before, its folder could be deleted.
 - Coding Agent settings: every saved "Allow next time" rule is listed, and
@@ -335,6 +376,8 @@ The guides have the details: [Voice Calls](/guides/voice-calls), [Your Phone](/g
 ### Not available yet
 
 - Connecting Google in **Settings → Connections** is not offered in 4.6.0.
+- A skill somebody uploaded from **My skills** cannot be installed on another
+  ClawBox from the Store yet.
 
 ### What works differently
 
