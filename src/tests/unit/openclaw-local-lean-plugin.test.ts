@@ -431,6 +431,11 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
     await begins(400_000, "call-1-11", "agent:main:main");
     for (let n = 0; n < 250; n += 1) await begins(401_000, `going-${n}`, `agent:main:going-${n}`);
     expect(await begins(420_000, "talk-8", "agent:main:main"), "behind one still going, with all the others going too").toBe("400000");
+    await ends(430_000, "talk-8");
+    await begins(500_000, "call-1-12", "agent:main:ann");
+    await ends(510_000, "call-1-12");
+    for (let n = 0; n < 5; n += 1) await begins(511_000, `more-${n}`, `agent:main:more-${n}`);
+    expect(await begins(512_000, "talk-9", "agent:main:ann"), "behind one just over, with all the others going").toBe("500000");
     clock.mockRestore();
     expect(await looks("talk-never-heard-of")).toEqual({ params: { conversation: mark(`run=talk-never-heard-of ${asker.sessionKey}`) } });
     for (const requester of [{ channel: "telegram", senderId: "6", senderIsOwner: true }, { channel: "webchat", senderId: "x" }]) {
