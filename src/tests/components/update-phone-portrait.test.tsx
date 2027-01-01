@@ -331,6 +331,18 @@ describe("the clip full screen on a phone", () => {
     expect(viewer()).toBeNull();
   });
 
+  it("hands the focus to the failure's heading when the update fails under it, and only then", async () => {
+    const update = await mount(running(2));
+    touch(stage(), 150);
+    expect(viewer()).toContainElement(document.activeElement as HTMLElement);
+    update(FAILED);
+    expect(screen.getByRole("heading", { name: "Update failed" })).toHaveFocus();
+    cleanup();
+    const closed = await mount(running(2));
+    closed(FAILED);
+    expect(screen.getByRole("heading", { name: "Update failed" })).not.toHaveFocus();
+  });
+
   it("stays open when a notice clears and an older warning remains", async () => {
     const warned = { ...running(2), warnings: [{ code: "repin-failed", message: "The pin was missing." }] } as UpdateState;
     const update = await mount(warned, { notice: { icon: "pending_actions", tone: "warn", title: "Waiting for 1 agent run…" } });

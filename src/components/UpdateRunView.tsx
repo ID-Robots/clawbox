@@ -1110,6 +1110,7 @@ export function UpdateRunView({
   // asked for, and connected only while it is open.
   const [logOpen, setLogOpen] = useState(false);
   const logId = useId();
+  const titleRef = useRef<HTMLHeadingElement>(null);
   // Asked only while a run is on screen: the route reads the target's notes,
   // and an idle System Update window has no target to ask about. Asked again
   // after an outage: the first answer can predate the updater's own fetch,
@@ -1176,7 +1177,7 @@ export function UpdateRunView({
       <p className="us-eyebrow m-0 mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-orange-400">
         {tr("set.update", "Updates")}
       </p>
-      <Heading className="us-title m-0 font-display text-[32px] font-bold leading-tight tracking-[-0.02em] text-[var(--text-primary)]">
+      <Heading ref={titleRef} tabIndex={failed ? -1 : undefined} className="us-title m-0 outline-none font-display text-[32px] font-bold leading-tight tracking-[-0.02em] text-[var(--text-primary)]">
         {headline}
       </Heading>
       <p className="us-lede m-0 mt-2 text-[15px] leading-relaxed text-[var(--text-secondary)]">{lede}</p>
@@ -1481,7 +1482,7 @@ export function UpdateRunView({
   );
   // What the owner has to see now: a new one closes What's new where it covers the screen.
   const attention = [status === "completed" ? status : "", warn ? bar?.icon : "", ...warnings.map((w) => w.code)].filter(Boolean).join(" ");
-  const showcase = whatsNew.settled && <UpdateWhatsNewPanel panel={panel} variant="grid" headingLevel={SubHeading} attention={attention} />;
+  const showcase = whatsNew.settled && <UpdateWhatsNewPanel panel={panel} variant="grid" headingLevel={SubHeading} attention={attention} screenTitle={titleRef} />;
   const screenCss = updateScreenCss(screen);
 
   const noticeBody = bar && (

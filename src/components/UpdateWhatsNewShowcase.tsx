@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactNode, type TouchEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactNode, type RefObject, type TouchEvent } from "react";
 import type { ReleaseMedia } from "@/lib/release-highlights";
 import { whatsNewEn } from "@/lib/edition-translations/en-whats-new";
 import { useClipSound, type ClipSound } from "@/lib/use-clip-sound";
@@ -1020,6 +1020,7 @@ export default function UpdateWhatsNewShowcase({
   headingLevel,
   releaseLink,
   attention = "",
+  screenTitle,
 }: {
   items: readonly ShowcaseItem[];
   release: string;
@@ -1028,6 +1029,8 @@ export default function UpdateWhatsNewShowcase({
   releaseLink: ReactNode;
   /** What the screen around it has to tell the owner now ("" for nothing): a new one closes the full-screen viewer. */
   attention?: string;
+  /** The screen's own heading: it takes the focus when the showcase goes away under its open viewer (the update failed). */
+  screenTitle?: RefObject<HTMLElement | null>;
 }) {
   const Heading = headingLevel;
   const count = items.length;
@@ -1167,6 +1170,9 @@ export default function UpdateWhatsNewShowcase({
     }
     wasOpen.current = viewing;
   }, [viewing]);
+  useEffect(() => () => {
+    if (wasOpen.current) screenTitle?.current?.focus({ preventScroll: true });
+  }, [screenTitle]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
