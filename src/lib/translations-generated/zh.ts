@@ -3725,6 +3725,7 @@ const table: Record<string, string> = {
   "files.switchToList": "切换到列表视图",
   "files.thisFolder": "这个文件夹",
   "files.top": "所有位置",
+  "files.type": "类型",
   "files.unsavedAbout": "你在 {name} 中的更改尚未保存。",
   "files.unsavedChanges": "放弃未保存的更改？",
   "files.upload": "上传",

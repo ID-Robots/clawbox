@@ -70,8 +70,16 @@
 [data-selected] .fl-tick { background: var(--k-on); box-shadow: var(--k-on-edge); }
 [data-selected] .fl-tick .k-i { color: var(--k-on-mark); }
 .fl-list { min-height: 100%; padding: 0 10px 14px; }
-.fl-list-head { position: sticky; top: 0; z-index: 2; display: grid; gap: 12px; padding: 8px 10px 6px; background: var(--k-solid); color: var(--k-ink-3); font-size: 12.5px; }
-.fl-row { display: grid; align-items: center; gap: 12px; min-height: 40px; padding: 4px 10px; border-radius: var(--k-r-in); cursor: pointer; user-select: none; -webkit-touch-callout: none; color: var(--k-ink-2); font-size: 13px; content-visibility: auto; contain-intrinsic-size: auto 40px; }
+.fl-columns { display: grid; grid-template-columns: minmax(0, 1fr) 68px 80px 160px; gap: 12px; }
+.fl-list[data-narrow] .fl-columns { grid-template-columns: minmax(0, 1fr) 80px; }
+.fl-list-head { position: sticky; top: 0; z-index: 2; padding: 0 10px; background: var(--k-solid); color: var(--k-ink-3); font-size: 12.5px; }
+.fl-list-head button { display: flex; align-items: center; gap: 3px; width: calc(100% + 12px); margin-inline: -6px; padding: 8px 6px 6px; border: 0; border-radius: 6px; background: none; text-align: start; cursor: pointer; }
+/* The arrow goes before a word at the end edge, which then stays over its numbers. */
+.fl-list-head button[data-end] { flex-direction: row-reverse; }
+.fl-list-head button:hover, .fl-list-head [aria-sort] button { color: var(--k-ink); }
+.fl-list-head button:focus-visible { outline-offset: -2px; }
+.fl-list-head .k-i { flex: none; font-size: 15px; }
+.fl-row { align-items: center; min-height: 40px; padding: 4px 10px; border-radius: var(--k-r-in); cursor: pointer; user-select: none; -webkit-touch-callout: none; color: var(--k-ink-2); font-size: 13px; content-visibility: auto; contain-intrinsic-size: auto 40px; }
 .fl-row + .fl-row:not([data-selected], [data-drop-target]) { box-shadow: 0 -1px 0 var(--k-line); }
 .fl-row-name { display: flex; align-items: center; gap: 11px; min-width: 0; color: var(--k-ink); font-size: 14px; }
 .fl-row-name > span:last-child { min-width: 0; line-height: 1.3; }
@@ -162,8 +170,14 @@
   .k-app.k-app .fl-crumbs span > button, .k-app.k-app .fl-view > button { min-height: 44px; }
   .k-app.k-app .fl-view > button { width: 44px; }
   .k-app.k-app .fl-row { min-height: 52px; }
+  .k-app.k-app .fl-list-head button { min-height: 44px; }
   .fl-folders li > button { min-height: 46px; }
   .fl-crumbs span > button { min-height: 40px; }
+}
+/* No room for the type's words: the name takes their place, and its header stays to press. */
+@container k-main (max-width: 500px) {
+  .fl-list:not([data-narrow]) .fl-columns { grid-template-columns: minmax(0, 1fr) 52px 80px 160px; gap: 8px; }
+  .fl-row .fl-type { display: none; } .fl-list:not([data-narrow]) .fl-row-name { grid-column: span 2; }
 }
 @container k-main (max-width: 420px) {
   .fl-head { padding-inline: 6px; } .fl-tools { padding-inline: 10px; gap: 6px; } .fl-grid { gap: 2px; padding: 10px 8px; }

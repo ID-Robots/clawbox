@@ -87,6 +87,7 @@
     { "key": "files.kind.text", "locales": ["de", "sv"], "reason": "\"Text\" is the German and Swedish word too." },
     { "key": "files.kind.video", "locales": ["de", "it", "nl", "sv"], "reason": "\"Video\" is the German, Italian, Dutch and Swedish word too." },
     { "key": "files.name", "locales": ["de"], "reason": "\"Name\" is the German word." },
+    { "key": "files.type", "locales": ["fr", "nl"], "reason": "\"Type\" is the French and Dutch word too." },
     { "key": "installed.active", "locales": ["fr"], "reason": "\"Active\" is the French feminine form." },
     { "key": "launcher.groupApps", "locales": ["de", "nl"], "reason": "\"Apps\" is the word German and Dutch use." },
     { "key": "launcher.groupDocuments", "locales": ["fr"], "reason": "\"Documents\" is the French plural." },

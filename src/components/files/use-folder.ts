@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useT } from "@/lib/i18n";
 import { EMPTY_SELECTION, type FilesSelection } from "@/lib/files-selection";
-import { entryId, noteView, refusalWords, seenAsMember, sortEntries, type FileEntry, type ViewMode } from "./model";
+import { entryId, noteView, refusalWords, seenAsMember, sortByColumn, sortEntries, type FileEntry, type Sort, type ViewMode } from "./model";
 
 // ── How wide the window is ──
 
@@ -81,10 +81,12 @@ const FILES_CHANGED_EVENT = "clawbox:files-changed";
 
 // ── The folder on screen ──
 
-export function useFolder(initialPath: string, say: Say) {
-  const { t } = useT();
+/** `sort`: the list view's column; null leaves the order the grid has. */
+export function useFolder(initialPath: string, say: Say, sort: Sort | null) {
+  const { t, locale } = useT();
   const [path, setPath] = useState("");
-  const [files, setFiles] = useState<FileEntry[]>([]);
+  const [read, setFiles] = useState<FileEntry[]>([]);
+  const files = useMemo(() => (sort ? sortByColumn(read, sort, t, locale) : read), [read, sort, t, locale]);
   const [memberView, setMemberView] = useState(seenAsMember);
   const [free, setFree] = useState<number | null>(null);
   /** The folder being read; null when none is. */
@@ -124,7 +126,8 @@ export function useFolder(initialPath: string, say: Say) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [recursive, setRecursive] = useState(false);
-  const [results, setResults] = useState<FileEntry[]>([]);
+  const [found, setResults] = useState<FileEntry[]>([]);
+  const results = useMemo(() => (sort ? sortByColumn(found, sort, t, locale) : found), [found, sort, t, locale]);
   const [searching, setSearching] = useState(false);
   // Why the walk ended: "matches" (the cap — there are more) or "scanned"
   // (the tree was too big to finish, so parts of it were never looked at).

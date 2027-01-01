@@ -3725,6 +3725,7 @@ const table: Record<string, string> = {
   "files.switchToList": "Byt till listvy",
   "files.thisFolder": "Den här mappen",
   "files.top": "Alla platser",
+  "files.type": "Typ",
   "files.unsavedAbout": "Det du ändrade i {name} är inte sparat än.",
   "files.unsavedChanges": "Kasta bort osparade ändringar?",
   "files.upload": "Ladda upp",

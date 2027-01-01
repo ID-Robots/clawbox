@@ -585,6 +585,7 @@ export const sv: Record<string, string> = {
   "files.kind.sound": "Ljud",
   "files.kind.archive": "Arkiv",
   "files.kind.code": "Kod",
+  "files.type": "Typ",
   "files.where": "Var",
   "files.thisFolder": "Den här mappen",
   "files.inside": "Filer och mappar",
