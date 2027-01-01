@@ -646,6 +646,7 @@ function keepalive(stateDir, inboxDir, input, clockFile, holdMs) {
   // Told about all of it already, and it ended its turn again: wait here.
   const told = [...(blocks.last?.jobs ?? []), ...(blocks.last?.procs ?? [])];
   const atStart = [...jobs, ...procs];
+  const seen = new Set(atStart);
   let waited = false;
   if (holdMs > 0 && !messages.length && atStart.every((work) => told.includes(work))) {
     waited = true;
@@ -655,6 +656,7 @@ function keepalive(stateDir, inboxDir, input, clockFile, holdMs) {
       // Stopped or paused meanwhile: the next spawn's messages are not this hook's to take.
       if (harness !== null && !alive(harness)) return null;
       ({ messages, jobs, procs } = look());
+      for (const work of [...jobs, ...procs]) seen.add(work);
     }
     // What ended while this stop waited ended by itself: the run had no turn to kill it in.
     // What it ended before this stop stays named, and so does work that first showed up during the wait.
@@ -666,7 +668,7 @@ function keepalive(stateDir, inboxDir, input, clockFile, holdMs) {
   if (jobs.length) parts.push(`Jobs you registered are still running: ${jobs.join(", ")}.`);
   if (procs.length) parts.push(`Processes you started are still running:\n${procs.map((p) => `- ${p}`).join("\n")}`);
   if (waited && !jobs.length && !procs.length) {
-    parts.push(`While this stop waited, the work you started ended (or is a server that listens now): ${atStart.join("; ")}. Read its result and finish with it before you end your turn.`);
+    parts.push(`While this stop waited, the work you started ended (or is a server that listens now): ${[...seen].join("; ")}. Read its result and finish with it before you end your turn.`);
     return parts.join("\n\n");
   } else if (waited && !messages.length) {
     parts.push("This stop already waited for it. If it is not work but a program left behind, end it.");

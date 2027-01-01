@@ -505,8 +505,18 @@ describe("what a run left running, by its command clock", () => {
       expect(page).not.toMatch(/cut off/);
     });
 
-    it("says nothing of the kind when the assistant waits for it, and looks at it with kill -0", async () => {
-      const look = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "while kill -0 PID; do sleep 1; done" } }] } });
+    it("says nothing of the kind when the kill was refused", async () => {
+      const command = "pkill -f late.txt";
+      const kill = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command } }] } });
+      const result = JSON.stringify({ ...JSON.parse(RESULT), permission_denials: [{ tool_name: "Bash", tool_use_id: "t1", tool_input: { command } }] });
+      const { dir, page } = await runWith(assistant("sleep 2; echo done > late.txt", `echo '${kill}'; wait $job`).replace(RESULT, () => result));
+      expect(fs.readFileSync(path.join(dir, "late.txt"), "utf8")).toBe("done\n");
+      expect(page).toContain(`$ ${command}`);
+      expect(page).not.toMatch(/cut off/);
+    });
+
+    it.each(["-0", "-s 0"])("says nothing of the kind when the assistant waits for it, and looks at it with kill %s", async (signal) => {
+      const look = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: `while kill ${signal} PID; do sleep 1; done` } }] } });
       const { dir, page } = await runWith(assistant("sleep 2; echo done > late.txt", `echo '${look}' | sed "s/PID/$job/"; wait $job`));
       expect(fs.readFileSync(path.join(dir, "late.txt"), "utf8")).toBe("done\n");
       expect(page).toMatch(/The stop guard kept the run working once/);

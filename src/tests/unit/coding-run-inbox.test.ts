@@ -336,9 +336,13 @@ setTimeout(() => {
       const second = hookAsync(args, STOP).then((out) => { answered = true; return out; });
       await new Promise((resolve) => setTimeout(resolve, 1_500));
       expect(answered).toBe(false);
+      // Work that starts and ends inside the wait is handed over too.
+      fs.writeFileSync(path.join(jobs, "report.json"), JSON.stringify({ name: "report" }));
+      await new Promise((resolve) => setTimeout(resolve, 2_500));
+      fs.rmSync(path.join(jobs, "report.json"));
       fs.writeFileSync(over, "");
       const ended = blockOf(await second).reason;
-      expect(ended).toMatch(/While this stop waited, the work you started ended[^\n]*board matrix/);
+      expect(ended).toMatch(/While this stop waited, the work you started ended[^\n]*board matrix[^\n]*report/);
       expect(ended).not.toMatch(/build \(pid|still running|Do not end your turn yet/);
       const blocks = () => JSON.parse(fs.readFileSync(path.join(jobs, "stop-blocks.json"), "utf8")) as { count: number; released?: number; last: { jobs: string[] } };
       // Only the one it ended itself stays named, for the run's page.

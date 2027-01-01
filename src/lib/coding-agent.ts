@@ -10798,7 +10798,7 @@ function prunedPaths(pruned: PrunedArtifact[]): string {
  * missing or unreadable file says nothing.
  */
 function noteKeepAlive(run: CodingRun): void {
-  const stops = ownStops.get(run.id) ?? [];
+  const stops = ownStops.get(run.id) ?? { steps: [], refused: [] };
   ownStops.delete(run.id);
   let blocks: { count?: unknown; first?: unknown; capped?: unknown; released?: unknown; last?: { jobs?: unknown; procs?: unknown } | null; named?: unknown } | null = null;
   try {
@@ -10819,14 +10819,16 @@ function noteKeepAlive(run: CodingRun): void {
   if (killed.length > 0) pushProgress(run, RUNNER_STEP.stoppedOwnWork(killed.slice(0, 3).join("; ")));
 }
 
-/** The steps that may have ended a job, whole: the feed clips a long command and drops its middle steps. In memory only; after a restart of the web server the feed is what is left. */
-const ownStops = new Map<string, { at: number; line: string }[]>();
+/** The steps that may have ended a job, whole: the feed clips a long command and drops its middle steps. In memory only; after a restart of the web server the feed is what is left. `refused`: those the run was not allowed to do. Shared by both copies of this module (process-store.ts). */
+type OwnStops = { steps: { at: number; line: string }[]; refused: string[] };
+const ownStops = processStore("coding-agent:own-stops", () => new Map<string, OwnStops>());
 const MAY_STOP_RE = /^(?:\$ .*\b(?:kill|pkill|killall) |TaskStop$|KillShell$)/;
 
 /** Which of `work` ("pid N: argv", "name (pid N)") the run ended itself after `since`, by its commands (`stops`, and its timeline): a kill that names the pid, a pkill that names the command line, or the harness's own stop for a shell it keeps. */
-function killedByRun(run: CodingRun, stops: { at: number; line: string }[], work: string[], since: number): string[] {
-  const steps = [...stops.filter((s) => s.at >= since).map((s) => s.line), ...run.progress.filter((_, i) => (run.progressAt[i] ?? 0) >= since)];
-  const kills = steps.filter((l) => l.startsWith("$ ")).flatMap((l) => l.match(/\b(?:kill(?! +-0\b)|pkill|killall) [^;|&]*/g) ?? []);
+function killedByRun(run: CodingRun, stops: OwnStops, work: string[], since: number): string[] {
+  const refused = new Set(stops.refused.flatMap((line) => [line, clipStep(line)]));
+  const steps = [...stops.steps.filter((s) => s.at >= since).map((s) => s.line), ...run.progress.filter((_, i) => (run.progressAt[i] ?? 0) >= since)].filter((line) => !refused.has(line));
+  const kills = steps.filter((l) => l.startsWith("$ ")).flatMap((l) => l.match(/\b(?:kill(?! +-(?:[sn] *|-signal[ =])?0\b)|pkill|killall) [^;|&]*/g) ?? []);
   const shellStopped = steps.some((l) => l === "TaskStop" || l === "KillShell");
   return work.filter((item) => {
     const pid = /\bpid (\d+)/.exec(item)?.[1];
@@ -10839,16 +10841,28 @@ function killedByRun(run: CodingRun, stops: { at: number; line: string }[], work
   });
 }
 
+/** A step as `ownStops` and the feed keep it: masked, on one line. */
+function cleanStep(run: CodingRun, line: string): string {
+  return redactForRun(run.id, line).replace(/\s+/g, " ").trim();
+}
+
+function clipStep(line: string): string {
+  return line.length > MAX_PROGRESS_LINE_CHARS ? `${line.slice(0, MAX_PROGRESS_LINE_CHARS - 1)}…` : line;
+}
+
 function pushProgress(run: CodingRun, line: string): void {
   // Scrubbed FIRST, before the collapse and the cap: this feed is persisted on
   // the run record and answered by a route the MCP bearer reaches, and a tool
   // name or an agent sentence is exactly where an echoed token turns up. A cap
   // applied first could also cut a value in half and leave the front of it in
   // the line unmatched. No-op on every run that holds no secrets.
-  const cleaned = redactForRun(run.id, line).replace(/\s+/g, " ").trim();
+  const cleaned = cleanStep(run, line);
   if (!cleaned) return;
-  if (MAY_STOP_RE.test(cleaned)) ownStops.set(run.id, [...(ownStops.get(run.id) ?? []), { at: Date.now(), line: cleaned }].slice(-50));
-  run.progress.push(cleaned.length > MAX_PROGRESS_LINE_CHARS ? `${cleaned.slice(0, MAX_PROGRESS_LINE_CHARS - 1)}…` : cleaned);
+  if (MAY_STOP_RE.test(cleaned)) {
+    const own = ownStops.get(run.id) ?? { steps: [], refused: [] };
+    ownStops.set(run.id, { ...own, steps: [...own.steps, { at: Date.now(), line: cleaned }].slice(-50) });
+  }
+  run.progress.push(clipStep(cleaned));
   // When it happened, kept in step with the line: the timeline shows it on hover.
   run.progressAt.push(Date.now());
   trimProgress(run);
@@ -11870,6 +11884,9 @@ function handleEvent(run: CodingRun, state: LiveRun, event: StreamEvent): void {
       let looked = 0;
       event.permission_denials.forEach((entry, i) => {
         const e = (entry && typeof entry === "object" ? entry : {}) as { tool_name?: unknown; tool_input?: unknown };
+        const command = (e.tool_input as { command?: unknown } | null | undefined)?.command;
+        // A kill that was refused ended nothing (killedByRun).
+        if (typeof command === "string") ownStops.get(run.id)?.refused.push(cleanStep(run, `$ ${command}`));
         const counterpart = worktreeHintFor(run.directory, e.tool_name, e.tool_input);
         if (!counterpart) {
           if (readOnlyDenial(wholeDenial(entry))) looked += 1;
