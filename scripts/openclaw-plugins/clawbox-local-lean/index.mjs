@@ -77,19 +77,21 @@ const talkBegan = new Map();
 const lastRuns = new Map();
 /** Ten times what a run that waited takes to begin once the one before it is over, as measured on a device: OpenClaw promises no limit. */
 const WAITED_MS = 10_000;
+/** OpenClaw's own limit for a run (`agents.defaults.timeoutSeconds`): one this old without an end was never heard to end. */
+const RUN_MAX_MS = 48 * 3_600_000;
 function noteBegan(runId, sessionKey) {
   if (!runId || talkBegan.has(runId)) return;
   const live = String(runId).startsWith("talk-");
   const queues = [sessionKey, live && "talk-"].filter(Boolean);
   const now = Date.now();
-  const before = queues.map((queue) => lastRuns.get(queue)).filter((run) => run && (run.ended === undefined || now - run.ended < WAITED_MS));
+  const before = queues.map((queue) => lastRuns.get(queue)).filter((run) => run && (run.ended === undefined ? now - run.at < RUN_MAX_MS : now - run.ended < WAITED_MS));
   // `before` has the run itself when a fallback begins it anew.
-  const run = { runId, began: Math.min(now, ...before.map((one) => one.began)), ended: undefined };
+  const run = { runId, at: now, began: Math.min(now, ...before.map((one) => one.began)), ended: undefined };
   for (const queue of queues) { lastRuns.delete(queue); lastRuns.set(queue, run); }
   if (live) talkBegan.set(runId, run.began);
   if (talkBegan.size > 200) talkBegan.delete(talkBegan.keys().next().value);
-  // One that is still going goes last: another may be waiting for it.
-  if (lastRuns.size > 200) lastRuns.delete(([...lastRuns].find(([, one]) => one.ended !== undefined) ?? [lastRuns.keys().next().value])[0]);
+  // Never one that still counts for the next, as `before` has it: another may be waiting for it.
+  if (lastRuns.size > 200) lastRuns.delete([...lastRuns].find(([, one]) => now - (one.ended ?? one.at + RUN_MAX_MS) >= WAITED_MS)?.[0]);
 }
 function noteEnded(runId) {
   for (const run of lastRuns.values()) if (run.runId === runId) run.ended = Date.now();

@@ -430,7 +430,7 @@ describe("a trial box waiting for its claim", () => {
   const CLAIM = {
     claimId: "claim-1",
     journeyId: "journey-1",
-    claimedAt: "2026-01-01T00:00:00.000Z",
+    claimedAt: new Date().toISOString(),
     loginTokenSha256: "a".repeat(64),
     loginTokenExpiresAt: "2026-01-01T01:00:00.000Z",
     portalUrl: "https://portal.invalid",
@@ -470,6 +470,7 @@ describe("a trial box waiting for its claim", () => {
   afterEach(async () => {
     await configStore.set("trial", undefined);
     await configStore.set("clawai_token", CLAWAI_TOKEN);
+    await configStore.set("trial_clawai_pending", undefined);
   });
 
   it("keeps its named tunnel without an account, beat after beat", async () => {
@@ -483,6 +484,61 @@ describe("a trial box waiting for its claim", () => {
   it("drops it once claimed, when the account is gone", async () => {
     box("there", "there");
     await configStore.set("trial", CLAIM);
+    await beat(`https://${HOST}`);
+    await expectDropped();
+  });
+
+  it("keeps it through a claim whose ClawBox AI token is still being saved, and no longer", async () => {
+    box("there", "there");
+    await configStore.set("trial", CLAIM);
+    await configStore.set("trial_clawai_pending", CLAIM.claimId);
+    await beat(`https://${HOST}`);
+    await expectKept();
+    await configStore.set("trial_clawai_pending", undefined);
+    await beat(`https://${HOST}`);
+    await expectDropped();
+  });
+
+  it("keeps it for the 40 minutes a claim's sign-in can take, and drops it after them with the mark left behind", async () => {
+    box("there", "there");
+    const claimedAgo = (minutes: number) => ({ ...CLAIM, claimedAt: new Date(Date.now() - minutes * 60_000).toISOString() });
+    await configStore.set("trial_clawai_pending", CLAIM.claimId);
+    await configStore.set("trial", claimedAgo(39));
+    await beat(`https://${HOST}`);
+    await expectKept();
+    await configStore.set("trial", claimedAgo(41));
+    await beat(`https://${HOST}`);
+    await expectDropped();
+  });
+
+  it("drops it when the claim's time on file is damaged", async () => {
+    box("there", "there");
+    await configStore.set("trial", { ...CLAIM, claimedAt: { toString: null } });
+    await configStore.set("trial_clawai_pending", CLAIM.claimId);
+    await beat(`https://${HOST}`);
+    await expectDropped();
+  });
+
+  it("drops it when the claim's time on file is still to come", async () => {
+    box("there", "there");
+    await configStore.set("trial", { ...CLAIM, claimedAt: new Date(Date.now() + 60 * 60_000).toISOString() });
+    await configStore.set("trial_clawai_pending", CLAIM.claimId);
+    await beat(`https://${HOST}`);
+    await expectDropped();
+  });
+
+  it("drops it when the token still to come is another claim's", async () => {
+    box("there", "there");
+    await configStore.set("trial", CLAIM);
+    await configStore.set("trial_clawai_pending", "claim-0");
+    await beat(`https://${HOST}`);
+    await expectDropped();
+  });
+
+  it("a normal box with a leftover mark still drops it", async () => {
+    box("absent");
+    await configStore.set("trial", CLAIM);
+    await configStore.set("trial_clawai_pending", CLAIM.claimId);
     await beat(`https://${HOST}`);
     await expectDropped();
   });

@@ -701,6 +701,7 @@ export const ja: Record<string, string> = {
   "primeRadiant.review.done.dismiss": "却下しました。何も変更されていません。",
   "primeRadiant.review.done.reopen": "もう一度開きました。これからはあなたが答えます。",
   "primeRadiant.review.bothHold": "矛盾ではありません。どちらも正しい可能性があります。ボックスがこの質問を自動で閉じ、ページは変更していません。",
+  "primeRadiant.review.byAssistant": "アシスタントが自分で情報源を読んで閉じました。",
   "primeRadiant.review.reopen": "もう一度開く",
   "primeRadiant.error.reworded": "回答の一つがページの内容と違います。この質問が出たあとで書き換えられたか、ここに全文が表示されていません。ページを確認して、正しい回答をご自分で書いてください。",
   "primeRadiant.lint.about": "ボックスが自分のページを読み直し、足りないところや長すぎるところを知らせます。",

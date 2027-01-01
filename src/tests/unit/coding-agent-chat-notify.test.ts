@@ -16,6 +16,9 @@ import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodingRun } from "@/lib/coding-agent";
 
+// A data folder of this file's own: the run's shared one is cleared by other test files while this one runs.
+vi.hoisted(() => { process.env.CLAWBOX_ROOT = `${process.env.CLAWBOX_ROOT}-chat-notify`; });
+
 const getActiveHarness = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/harness", () => ({ getActiveHarness, getEdition: vi.fn(() => "openclaw") }));
 

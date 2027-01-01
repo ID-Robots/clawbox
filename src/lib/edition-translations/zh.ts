@@ -2023,6 +2023,8 @@ export const zh: Record<string, string> = {
   "whatsNew.nextScreenshot": "下一张截图",
   "whatsNew.clipSound": "播放并开启声音",
   "whatsNew.clipSoundTaken": "通话中或助手说话时不播放声音",
+  "whatsNew.clipPause": "暂停视频",
+  "whatsNew.clipPlay": "播放视频",
   // Chat while Local AI answers: the first-reply note and the waiting line.
   "localModels.chatBannerTitle": "在这台 ClawBox 上运行。",
   "localModels.chatBannerBody": "本地模型加载时，第一条回复可能需要最多一分钟。之后会更快。",

@@ -4,7 +4,7 @@
  * buttons call, as of its last drawing. Nothing here knows what they do.
  */
 
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import type { Asked } from "@/components/prime-radiant/Start";
 import type { Pages } from "@/components/prime-radiant/use-pages";
 import type { MapHands } from "@/components/prime-radiant-map/use-map";
@@ -45,7 +45,8 @@ export const radiantView = (id: string): RadiantView | null => windows.get(id)?.
 /** Tells the hands of this window for as long as it is on the page. `id` is the desktop's; there is none on a page of its own. */
 export function useRadiantWindow(id: string | undefined, view: RadiantView): void {
   const latest = useRef(view);
-  useEffect(() => { latest.current = view; });
+  // With the drawing itself, not some time after it: the hands wait for the page on the screen, then read its name here.
+  useLayoutEffect(() => { latest.current = view; });
   useEffect(() => {
     if (!id) return;
     windows.set(id, () => latest.current);

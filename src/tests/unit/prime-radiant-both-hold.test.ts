@@ -176,6 +176,28 @@ describe("two different documents, both true", () => {
     expect(listReviewItems(vaultDir(), { status: "all" })).toMatchObject({ total: 1, counts: { open: 0, resolved: 1 } });
   });
 
+  it("is not raised again after the assistant dismissed it either, nor beside the one it opened again", async () => {
+    await seed([twoDocuments()]);
+    withStateDb(vaultDir(), (db) => db.exec("DELETE FROM review_items"));
+    const all = () => listReviewItems(vaultDir(), { status: "all" }).items;
+    const raised = async (day: number) => {
+      // Every pair is compared, as on a first night.
+      withStateDb(vaultDir(), (db) => db.exec("DELETE FROM pass_state"));
+      return (await night(always(), { enabled: false }, { now: () => new Date(NOW.getTime() + day * 86_400_000) }, true)).summary;
+    };
+    await raised(0);
+    expect(all()).toMatchObject([{ kind: "contradiction", status: "open", sentAt: null }]);
+    const own = { by: "assistant", person: false };
+    const { id } = all()[0];
+    await resolveReviewItem(id, { action: "dismiss", reason: "Two documents, both true.", source: "order 4100 and invoice 7100" }, own);
+    const closed = all();
+    await raised(1);
+    expect(all()).toEqual(closed);
+    await resolveReviewItem(id, { action: "reopen", reason: "I misread the order." }, own);
+    await raised(2);
+    expect(all()).toMatchObject([{ id, status: "open", resolution: null }]);
+  });
+
   it("asks with the measured words, the source's day when it is known, and every text redacted", () => {
     expect(BOTH_HOLD_SYSTEM_PROMPT).toMatch(/^You check pairs of facts from a company wiki that an earlier, quicker check called a contradiction\./);
     const pair = twoDocuments();

@@ -213,7 +213,7 @@ describe("the end of a shared screen (TASK-4113)", () => {
       "Can you see my screen?", "Stop.", "Stop sharing the document with Peter.", "Споделям екрана си.", "Сподели екрана.",
       "Как да спра споделянето на документа?", "Не спирай споделянето.", "Спри.", "Спри музиката.", "Teile meinen Bildschirm.",
       "Comparte mi pantalla.", "Partage mon écran.", "Condividi lo schermo.", "画面を共有して", "Deel mijn scherm.", "Dela skärmen.", "共享屏幕",
-      "Hör nicht auf zu teilen.", "不要停止共享", "They stopped sharing last week.",
+      "Hör nicht auf zu teilen.", "不要停止共享", "They stopped sharing last week.", "屏幕共享停止了吗？", "螢幕分享停了嗎？",
     ]) expect(asksToStopSharing(line), line).toBe(false);
   });
 
@@ -243,7 +243,7 @@ describe("the end of a shared screen (TASK-4113)", () => {
   });
 
   it("is noticed in other words too, and a wish to share is not", () => {
-    for (const line of ["You can stop having a look at what I share now.", "I think I no longer want to share this.", "Ich möchte das nicht mehr teilen.", "I don’t want to share it with you.", "Не искам да споделям това."]) expect(speaksOfStoppingShare(line), line).toBe(true);
-    for (const line of ["Share my screen.", "Сподели екрана ми.", "画面を共有して。", "What does it say about sharing?", "Stop."]) expect(speaksOfStoppingShare(line), line).toBe(false);
+    for (const line of ["You can stop having a look at what I share now.", "I think I no longer want to share this.", "Ich möchte das nicht mehr teilen.", "I don’t want to share it with you.", "Не искам да споделям това.", "Ya no quiero compartir esto.", "Ik wil dit niet meer delen.", "Jag vill inte dela det här.", "Can we stop the screenshare?"]) expect(speaksOfStoppingShare(line), line).toBe(true);
+    for (const line of ["Share my screen.", "Сподели екрана ми.", "画面を共有して。", "What does it say about sharing?", "Stop.", "There is no delay.", "I don't want to delay this.", "Do not open the compartment.", "The shareholders do not agree."]) expect(speaksOfStoppingShare(line), line).toBe(false);
   });
 });

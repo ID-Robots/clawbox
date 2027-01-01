@@ -2015,6 +2015,8 @@ export const nl: Record<string, string> = {
   "whatsNew.nextScreenshot": "Volgende schermafbeelding",
   "whatsNew.clipSound": "Met geluid afspelen",
   "whatsNew.clipSoundTaken": "Geen geluid tijdens een gesprek of terwijl de assistent spreekt",
+  "whatsNew.clipPause": "Video pauzeren",
+  "whatsNew.clipPlay": "Video afspelen",
   // Chat while Local AI answers: the first-reply note and the waiting line.
   "localModels.chatBannerTitle": "Draait op deze ClawBox.",
   "localModels.chatBannerBody": "Het eerste antwoord kan tot een minuut duren terwijl het lokale model laadt. Daarna gaat het sneller.",

@@ -41,6 +41,12 @@ const TARGET = `${WHATS_NEW_RELEASE}.0`;
 const speaker = () => screen.getByRole("button", { name: /Play with sound|whatsNew\.clipSound/ });
 const noSpeaker = () => expect(screen.queryByRole("button", { name: /Play with sound|whatsNew\.clipSound/ })).toBeNull();
 
+const PAUSE = /Pause the video|whatsNew\.clipPause/;
+const PLAY = /Play the video|whatsNew\.clipPlay/;
+const pauseButton = () => screen.getByRole("button", { name: PAUSE });
+const playButton = () => screen.getByRole("button", { name: PLAY });
+const noPauseButton = () => expect(screen.queryByRole("button", { name: new RegExp(`${PAUSE.source}|${PLAY.source}`) })).toBeNull();
+
 function mountCard() {
   return render(<WhatsNewCard state={{ show: true, release: WHATS_NEW_RELEASE, version: TARGET, edition: "openclaw", cta: { paidFeatures: false, editionSwitch: null }, freeMonthCode: null }} onDismiss={() => {}} />);
 }
@@ -63,6 +69,18 @@ function reduceMotion() {
   window.matchMedia = ((query: string) => ({
     matches: query === "(prefers-reduced-motion: reduce)", media: query, addEventListener: () => {}, removeEventListener: () => {},
   })) as unknown as typeof window.matchMedia;
+}
+
+/** The preference turned on while the page is open: call what it returns. */
+function motionPreference() {
+  let matches = false;
+  const listeners = new Set<() => void>();
+  window.matchMedia = ((query: string) => ({
+    get matches() { return matches && query === "(prefers-reduced-motion: reduce)"; }, media: query,
+    addEventListener: (_: string, listener: () => void) => { listeners.add(listener); },
+    removeEventListener: (_: string, listener: () => void) => { listeners.delete(listener); },
+  })) as unknown as typeof window.matchMedia;
+  return () => act(() => { matches = true; for (const listener of [...listeners]) listener(); });
 }
 
 const realMatchMedia = window.matchMedia;
@@ -288,6 +306,239 @@ describe("a highlight's clip on the What's new card", () => {
     fireEvent.click(screen.getByTestId("whats-new-expand"));
     expect(screen.getByTestId("whats-new-lightbox-video")).toHaveAttribute("poster", TWO.fullImage);
     expect(play).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the pause button on the What's new card", () => {
+  it("stops the clip and its voice where it is, and plays it on from there", () => {
+    mountCard();
+    const video = loads(slideVideo());
+    fireEvent.click(speaker());
+    video.currentTime = 4;
+    pause.mockClear();
+    play.mockClear();
+    fireEvent.click(pauseButton());
+    expect(pause.mock.contexts).toEqual([video]);
+    // The browser tells of the pause: it is the owner's, and the sound stays theirs.
+    fireEvent.pause(video);
+    expect(speaker()).toHaveAttribute("aria-pressed", "true");
+    expect(play).not.toHaveBeenCalled();
+
+    fireEvent.click(playButton());
+    expect(play.mock.contexts).toEqual([video]);
+    expect([video.currentTime, video.muted]).toEqual([4, false]);
+    expect(pauseButton()).toBeInTheDocument();
+  });
+
+  it("is started again by neither the timer, the return to the page nor the speaker button", () => {
+    mountCard();
+    const video = loads(slideVideo());
+    video.currentTime = 4;
+    fireEvent.click(pauseButton());
+    play.mockClear();
+    advance(CLIP_TIMEOUT_MS * 3);
+    hidePage();
+    hidden = false;
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    advance(CLIP_TIMEOUT_MS * 3);
+    fireEvent.click(speaker());
+    expect(video.muted).toBe(false);
+    fireEvent.click(speaker());
+    fireEvent.click(speaker());
+    expect(play).not.toHaveBeenCalled();
+    expect(slideVideo()).toBe(video);
+
+    // The sound came on meanwhile: the clip still goes on from its place, and now speaks.
+    fireEvent.click(playButton());
+    expect(play).toHaveBeenCalledTimes(1);
+    expect([video.currentTime, video.muted]).toEqual([4, false]);
+  });
+
+  it("holds the next highlights too, however slowly they load, until play is pressed; the focus stays on it", () => {
+    mountCard();
+    act(() => pauseButton().focus());
+    fireEvent.click(pauseButton());
+    play.mockClear();
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(slideVideo()).toHaveAttribute("src", TWO.video);
+    expect(document.activeElement).toBe(playButton());
+    advance(CLIP_TIMEOUT_MS * 3);
+    expect(slideVideo()).not.toBeNull();
+    expect(play).not.toHaveBeenCalled();
+    fireEvent.click(playButton());
+    expect(play.mock.contexts).toEqual([slideVideo()]);
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(play.mock.contexts.at(-1)).toBe(slideVideo());
+    expect(pauseButton()).toBeInTheDocument();
+  });
+
+  it("holds the clip full screen as well, and it is where it was after that", () => {
+    mountCard();
+    const video = loads(slideVideo());
+    video.currentTime = 4;
+    fireEvent.click(pauseButton());
+    play.mockClear();
+    fireEvent.click(screen.getByTestId("whats-new-expand"));
+    expect(screen.getByTestId<HTMLVideoElement>("whats-new-lightbox-video").controls).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "whatsNew.closeFullscreen" }));
+    expect(play).not.toHaveBeenCalled();
+    fireEvent.click(playButton());
+    expect(video.currentTime).toBe(4);
+  });
+
+  it("offers to pause again when a media key plays the clip on", () => {
+    mountCard();
+    fireEvent.click(pauseButton());
+    const video = slideVideo()!;
+    Object.defineProperty(video, "paused", { value: false });
+    fireEvent.play(video);
+    expect(pauseButton()).toBeInTheDocument();
+  });
+
+  it.each([["the card", mountCard, slideVideo], ["the update screen", mountShow, stageVideo]])("is not undone on %s by the news of a start that came before it", (_, mount, video) => {
+    mount();
+    fireEvent.click(pauseButton());
+    play.mockClear();
+    // The browser tells of a start a moment later: by now the clip stands.
+    Object.defineProperty(video()!, "paused", { value: true });
+    fireEvent.play(video()!);
+    expect(playButton()).toBeInTheDocument();
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it("does not cover the captions: they keep to the left of the clip's buttons", () => {
+    mountCard();
+    const track = slideVideo()!.querySelector("track")!;
+    const cue = { position: "auto", size: 100 };
+    Object.defineProperty(track, "track", { value: { cues: [cue] } });
+    fireEvent.load(track);
+    expect(cue).toEqual({ position: 30, size: 60 });
+  });
+
+  it("is not there without a clip or once the clip failed", () => {
+    mountCard();
+    fireEvent.error(slideVideo()!);
+    noPauseButton();
+    fireEvent.click(screen.getAllByTestId("whats-new-dot")[2]);
+    noPauseButton();
+    fireEvent.click(screen.getAllByTestId("whats-new-dot")[1]);
+    expect(pauseButton()).toBeInTheDocument();
+  });
+
+  it("is not there with reduced motion, where the speaker button starts and stops the clip", () => {
+    reduceMotion();
+    mountCard();
+    noPauseButton();
+    fireEvent.click(speaker());
+    expect(slideVideo()).not.toBeNull();
+    noPauseButton();
+    fireEvent.click(speaker());
+    expect(slideVideo()).toBeNull();
+  });
+});
+
+describe("a paused clip when reduced motion is turned on", () => {
+  it.each([["the card", mountCard, slideVideo], ["the update screen", mountShow, stageVideo]])("gives way to its still on %s, and one press plays it with its voice", (_, mount, video) => {
+    const reduce = motionPreference();
+    mount();
+    fireEvent.click(speaker());
+    fireEvent.click(pauseButton());
+    play.mockClear();
+    reduce();
+    expect(play).not.toHaveBeenCalled();
+    expect(video()).toBeNull();
+    fireEvent.click(speaker());
+    expect(play.mock.contexts).toEqual([video()]);
+    expect(video()!.muted).toBe(false);
+  });
+});
+
+describe("the pause button on the update screen", () => {
+  it("holds the clip and the show with it, and lets both go on from there", () => {
+    const show = mountShow();
+    const video = loads(stageVideo());
+    video.currentTime = 4;
+    act(() => pauseButton().focus());
+    fireEvent.click(pauseButton());
+    expect(pause.mock.contexts).toContain(video);
+    play.mockClear();
+    advance(CLIP_TIMEOUT_MS * 3);
+    fireEvent.click(speaker());
+    expect(play).not.toHaveBeenCalled();
+    expect(show).toHaveAttribute("data-index", "0");
+
+    fireEvent.click(playButton());
+    expect(play.mock.contexts).toEqual([video]);
+    expect([video.currentTime, video.muted]).toEqual([4, false]);
+    // The focus is still on the button, and does not hold the show.
+    fireEvent.ended(video);
+    advance(0);
+    expect(show).toHaveAttribute("data-index", "1");
+    expect(document.activeElement).toBe(pauseButton());
+  });
+
+  it("stays on a clip paused after it ended while the show was held, until play is pressed", () => {
+    const show = mountShow();
+    const video = loads(stageVideo());
+    const tab = within(show).getAllByRole("tab")[0];
+    fireEvent.click(speaker());
+    act(() => tab.focus());
+    expect(show).toHaveAttribute("data-paused", "true");
+    fireEvent.ended(video);
+    fireEvent.click(pauseButton());
+    act(() => tab.blur());
+    expect(show).toHaveAttribute("data-paused", "false");
+    advance(CLIP_TIMEOUT_MS * 3);
+    expect(show).toHaveAttribute("data-index", "0");
+
+    fireEvent.click(playButton());
+    fireEvent.ended(video);
+    advance(0);
+    expect(show).toHaveAttribute("data-index", "1");
+  });
+
+  it("holds the next clips too, and is not there without a clip or once it failed", () => {
+    const show = mountShow();
+    fireEvent.click(pauseButton());
+    play.mockClear();
+    fireEvent.click(within(show).getAllByRole("tab")[1]);
+    expect(playButton()).toBeInTheDocument();
+    expect(play).not.toHaveBeenCalled();
+    fireEvent.error(stageVideo()!);
+    noPauseButton();
+    fireEvent.click(within(show).getAllByRole("tab")[2]);
+    noPauseButton();
+  });
+
+  it("has a clip left while it played back at its top, and one left paused where it was", () => {
+    const show = mountShow();
+    const tab = (at: number) => fireEvent.click(within(show).getAllByRole("tab")[at]);
+    const video = loads(stageVideo());
+    video.currentTime = 4;
+    tab(1);
+    fireEvent.click(pauseButton());
+    play.mockClear();
+    tab(0);
+    expect(stageVideo()).toBe(video);
+    expect(play).not.toHaveBeenCalled();
+    expect(video.currentTime).toBe(0);
+
+    video.currentTime = 3;
+    tab(1);
+    tab(0);
+    expect(video.currentTime).toBe(3);
+    fireEvent.click(playButton());
+    expect(play.mock.contexts).toEqual([video]);
+    expect(video.currentTime).toBe(3);
+  });
+
+  it("is not there with reduced motion", () => {
+    reduceMotion();
+    mountShow();
+    noPauseButton();
+    fireEvent.click(speaker());
+    expect(stageVideo()).not.toBeNull();
+    noPauseButton();
   });
 });
 

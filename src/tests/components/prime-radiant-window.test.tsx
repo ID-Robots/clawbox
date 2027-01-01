@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, renderHook, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import PrimeRadiantApp from "@/components/PrimeRadiantApp";
@@ -10,7 +10,7 @@ import { runDesktopCommand, type DeskControls } from "@/lib/desktop-hands";
 import { ANSWER_WAIT_MS } from "@/lib/desktop-line";
 import { I18nProvider } from "@/lib/i18n";
 import { LIST_MAX_CHARS } from "../../../mcp/lib/register";
-import { radiantView } from "@/lib/radiant-window";
+import { radiantView, useRadiantWindow, type RadiantView } from "@/lib/radiant-window";
 
 /**
  * TASK-4107: the Prime Radiant window worked by the assistant. The window, its
@@ -200,6 +200,8 @@ describe("the tabs, from the assistant", () => {
     expect(tabOnScreen()).toBe("review");
     desk.minimizeWindow(WINDOW);
     await waitFor(() => expect(screen.queryByTestId("prime-radiant-app")).toBeNull());
+    // The desktop's own list follows in an effect, just after the window has gone.
+    await waitFor(() => expect(desk.windows).toMatchObject([{ minimized: true }]));
     expect(await look()).toEqual({ window: "minimized" });
     expect(await did("map_zoom_in")).toContain("Prime Radiant shows the Map");
     expect(tabOnScreen()).toBe("map");
@@ -535,6 +537,16 @@ describe("pages and the search, from the assistant", () => {
     wiki = [{ path: "concepts/hr.md", title: "HR", domain: "acme" }, { path: "concepts/pages.md", title: "All pages", domain: "acme" }];
     desktop();
     expect(await did("open_page", "the HR page")).toContain('"HR" (concepts/hr.md)');
+  });
+
+  it("hands out a page's own name from the moment the page is drawn", () => {
+    const seen: (string | undefined)[] = [];
+    const { rerender } = renderHook(({ title }) => {
+      useRadiantWindow(WINDOW, { page: { path: "concepts/hr.md", title, history: false } } as RadiantView);
+      useLayoutEffect(() => { seen.push(radiantView(WINDOW)?.page?.title); });
+    }, { initialProps: { title: "Hr" } });
+    rerender({ title: "HR" });
+    expect(seen.at(-1)).toBe("HR");
   });
 
   it("tells of the page whose history was chosen in the history itself, and goes back to the one it was opened from", async () => {

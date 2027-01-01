@@ -701,6 +701,7 @@ export const de: Record<string, string> = {
   "primeRadiant.review.done.dismiss": "Verworfen. Es wurde nichts geändert.",
   "primeRadiant.review.done.reopen": "Wieder offen. Ab jetzt entscheiden Sie darüber.",
   "primeRadiant.review.bothHold": "Kein Widerspruch: Beides kann stimmen. Die Box hat diese Frage selbst geschlossen und keine Seite geändert.",
+  "primeRadiant.review.byAssistant": "Von Ihrem Assistenten geschlossen, nach eigener Prüfung der Quellen.",
   "primeRadiant.review.reopen": "Wieder öffnen",
   "primeRadiant.error.reworded": "Eine dieser Antworten lautet auf ihrer Seite anders: Sie wurde geändert, nachdem die Frage aufkam, oder sie ist hier nicht vollständig zu sehen. Lesen Sie die Seiten und schreiben Sie die richtige Antwort selbst.",
   "primeRadiant.lint.about": "Die Box liest ihre eigenen Seiten noch einmal und sagt, was fehlt oder zu lang ist.",

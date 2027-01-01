@@ -276,7 +276,8 @@ function installFetch() {
     if (url.startsWith(`${p}/review?`)) {
       if (reviewGate && url.includes("status=open")) await reviewGate;
       const items = reviewItems;
-      return ok({ total: items.length, counts: { open: items.length, later: 0, resolved: 0 }, items });
+      const from = Number(new URL(url, "http://clawbox.local").searchParams.get("offset") ?? 0);
+      return ok({ total: items.length, counts: { open: items.length, later: 0, resolved: 0 }, items: items.slice(from, from + 100) });
     }
     if (url.startsWith(`${p}/review/`) && method === "POST") {
       reviewItems = [];
@@ -951,6 +952,41 @@ describe("PrimeRadiantApp", () => {
     fireEvent.click(within(items[0]).getByTestId("prime-radiant-review-reopen"));
     await waitFor(() => expect(calls.find((c) => c.url.includes("/review/rev-0123456789ab/resolve"))?.body).toEqual({ action: "reopen" }));
     expect(await screen.findByTestId("prime-radiant-review-said")).toHaveTextContent("Open again.");
+  });
+
+  it("says what the assistant closed and why, and opens its dismissals again", async () => {
+    const closed = { ...REVIEW_ITEM, status: "resolved", resolvedAt: "2026-01-05T03:00:00.000Z" };
+    const own = { by: "assistant", note: "Two different orders.", source: "order 17, line 2" };
+    reviewItems = [
+      { ...closed, resolution: { action: "dismiss", ...own } },
+      { ...closed, id: "rev-0123456789ac", resolution: { action: "pick", commit: "0123456789ab", ...own } },
+      { ...closed, id: "rev-0123456789ad", resolution: { action: "dismiss", by: "assistant", retired: ["acme/old"] } },
+      { ...closed, id: "rev-0123456789ae", resolution: { action: "dismiss", by: "owner", via: "assistant", note: "Both are fine." } },
+    ];
+    await mount();
+    await openTab("review");
+    fireEvent.click(screen.getByTestId("prime-radiant-review-status-resolved"));
+    const items = await screen.findAllByTestId("prime-radiant-review-item");
+    expect(items.map((x) => within(x).queryByTestId("prime-radiant-review-reopen") !== null)).toEqual([true, false, false, false]);
+    expect(items.map((x) => within(x).queryByTestId("prime-radiant-review-by-assistant") !== null)).toEqual([true, true, true, false]);
+    const said = within(items[0]).getByTestId("prime-radiant-review-by-assistant");
+    expect(said).toHaveTextContent("Closed by your assistant");
+    expect(said).toHaveTextContent("Two different orders.");
+    expect(said).toHaveTextContent("Source · order 17, line 2");
+    fireEvent.click(within(items[0]).getByTestId("prime-radiant-review-reopen"));
+    await waitFor(() => expect(calls.find((c) => c.url.includes("/review/rev-0123456789ab/resolve"))?.body).toEqual({ action: "reopen" }));
+    expect(await screen.findByTestId("prime-radiant-review-said")).toHaveTextContent("Open again.");
+  });
+
+  it("shows more settled questions than one read holds", async () => {
+    reviewItems = Array.from({ length: 130 }, (_, i) => ({ ...REVIEW_ITEM, id: `rev-${String(i).padStart(12, "0")}`, status: "resolved", resolution: { action: "dismiss", by: "assistant" } }));
+    await mount();
+    await openTab("review");
+    fireEvent.click(screen.getByTestId("prime-radiant-review-status-resolved"));
+    await waitFor(() => expect(screen.getAllByTestId("prime-radiant-review-item")).toHaveLength(100));
+    fireEvent.click(screen.getByTestId("prime-radiant-review-more"));
+    await waitFor(() => expect(screen.getAllByTestId("prime-radiant-review-item")).toHaveLength(130));
+    expect(screen.queryByTestId("prime-radiant-review-more")).toBeNull();
   });
 
   it("writes a new answer, and sets an item aside for later", async () => {

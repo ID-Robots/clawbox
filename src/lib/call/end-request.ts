@@ -85,7 +85,7 @@ const PHRASES: readonly Phrases[] = [
     polite: "ok|好|好的|好了|行|可以了|嗯|那|现在|現在|马上|馬上|请|請|谢谢|謝謝|谢谢你|謝謝你|再见|再見|拜拜|晚安|就这样|就這樣|没事了|沒事了",
     request: "(?:请|請|你可以|可以|帮我|幫我|我想|我要)?(?:(?:挂断|掛斷|结束|結束|关闭|關閉)(?:这个|這個|这次|這次)?(?:电话|電話|通话|通話|对话|對話)|挂断|掛斷|挂电话|掛電話|把(?:电话|電話)(?:挂了|掛了|挂断|掛斷|挂掉|掛掉))(?:吧|了吧)?",
     pause: "(?:请|請|你可以|可以|能不能|能|帮我|幫我|我想|我要|我们|我們|先)*(?:(?:把)?(?:这个|這個|这次|這次)?(?:电话|電話|通话|通話|对话|對話)(?:先)?(?:暂停|暫停)|(?:暂停|暫停)(?:这个|這個|这次|這次)?(?:电话|電話|通话|通話|对话|對話)?|(?:稍|稍微)?等(?:我)?(?:一下|一会儿|一會兒|一会|一會|一分钟|一分鐘|片刻)|稍等|休息一下)(?:一下|吧|一会儿|一會兒|好吗|好嗎|吗|嗎)*",
-    share: "(?:请|請|你可以|可以|能不能|能|帮我|幫我|我想|我要|我们|我們|先)*(?:(?:把)?(?:我的|这个|這個)?(?:屏幕|螢幕|荧幕|画面|畫面|窗口|視窗)?(?:的)?(?:共享|分享)(?:给|給)?(?:停止|停了|停掉|关掉|關掉|关了|關了|关闭|關閉|结束|結束|取消)|(?:停止|停掉|结束|結束|关闭|關閉|关掉|關掉|取消|中止|不要再|别再|別再|不要|别|別)(?:(?:共享|分享)(?:我的|这个|這個)?(?:屏幕|螢幕|荧幕|画面|畫面|窗口|視窗)?|(?:我的|这个|這個)?(?:屏幕|螢幕|荧幕|画面|畫面|窗口|視窗)(?:的)?(?:共享|分享)))(?:了|吧|一下|好吗|好嗎|吗|嗎)*",
+    share: "(?!.*了[吗嗎])(?:请|請|你可以|可以|能不能|能|帮我|幫我|我想|我要|我们|我們|先)*(?:(?:把)?(?:我的|这个|這個)?(?:屏幕|螢幕|荧幕|画面|畫面|窗口|視窗)?(?:的)?(?:共享|分享)(?:给|給)?(?:停止|停了|停掉|关掉|關掉|关了|關了|关闭|關閉|结束|結束|取消)|(?:停止|停掉|结束|結束|关闭|關閉|关掉|關掉|取消|中止|不要再|别再|別再|不要|别|別)(?:(?:共享|分享)(?:我的|这个|這個)?(?:屏幕|螢幕|荧幕|画面|畫面|窗口|視窗)?|(?:我的|这个|這個)?(?:屏幕|螢幕|荧幕|画面|畫面|窗口|視窗)(?:的)?(?:共享|分享)))(?:了|吧|一下|好吗|好嗎|吗|嗎)*",
   },
 ];
 
@@ -195,7 +195,7 @@ export function withoutPauseWord(answer: string): string {
 const PAUSE_RE = /(?<!\p{L})(?:paus|pauz|пауз|on hold|hold the (?:line|call)|en (?:espera|attente)|in (?:attesa|de wacht)|vänteläge|unterbrech)|一時停止|一時中断|ポーズ|保留|暂停|暫停/u;
 
 /** "Now you can stop looking at what I share": sharing, and an end of it, in one sentence of any of the languages. */
-const SHARE_RE = /(?<!\p{L})(?:shar(?:e|ing)|screen ?shar|споделя|teilen|(?:bildschirm)?freigabe|compart|partag|condivi|delen|deel|dela|(?:skärm)?delning|schermdel)|共有|シェア|共享|分享/u;
+const SHARE_RE = /(?<!\p{L})(?:(?:screen ?)?(?:share[sd]?(?!\p{L})|sharing)|споделя|teilen|(?:bildschirm)?freigabe|compart(?!i?ment)|partag|condivi|(?:delen|deel|dela(?:r|t|de)?)(?!\p{L})|(?:skärm)?delning|schermdel)|共有|シェア|共享|分享/u;
 const STOP_RE = /(?<!\p{L})(?:stop|end|quit|turn off|switch off|any ?more|no longer|спр(?:и|е|а)|прек|изключ|край|повече|beend|aufhör|hör|nicht mehr|dej|det[eé]n|termin|arrêt|cess|coup|plus|smett|interromp|ferm|basta|più|beëind|niet meer|slut|avslut|inte (?:längre|mer))|停止|終了|やめ|止め|结束|結束|关|關|停|不要|别|別/u;
 
 const NOT_RE = /(?<!\p{L})(?:don't|do not|not|never|не|недей|недейте|nicht|kein|keine|no|nunca|ne|pas|non|niet|geen|inte)(?!\p{L})|不|別|别|ない/u;

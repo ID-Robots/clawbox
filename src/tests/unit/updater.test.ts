@@ -8727,6 +8727,15 @@ describe("OpenClaw update scope: offered exactly where the full update installs 
     expect(info.openclaw).toEqual({ current: STALE_BANNER, target: PIN, updateAvailable: true });
   });
 
+  it.each(["2026.10.16", "2026.10.9-1", "2026.11.1", PIN])("offers no OpenClaw update to a core at or ahead of the pin (%s)", async (installed) => {
+    const banner = `OpenClaw ${installed} (aaaaaaa)`;
+    setupExecFileMock({ openclaw: { stdout: banner, stderr: "" } });
+
+    const { info } = await boxFor("dual");
+
+    expect(info.openclaw).toEqual({ current: banner, target: null, updateAvailable: false });
+  });
+
   it("dual with OpenClaw active: Hermes is kept current too", async () => {
     mockGet.mockImplementation(async (key: string) => (key === "active_harness" ? "openclaw" : undefined));
 

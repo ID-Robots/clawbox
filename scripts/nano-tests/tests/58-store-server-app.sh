@@ -642,12 +642,17 @@ const say = (line) => process.stdout.write("RESULT " + line + "\n");
     await click("nav-plain"); if (!(await at("a plain link the frame follows itself", "plain"))) return;
     await click("plain-back"); if (!(await at("a second plain link", "books"))) return;
     await click("nav-home"); if (!(await at("a <Link> home", "home"))) return;
-    await click("api-btn");
+    // A click before the page has attached its own script does nothing: click
+    // again, but only while the page has sent no request (one that hangs fails).
+    let asked = 0;
+    page.on("request", (r) => { if (r.url().includes("/api/echo")) asked += 1; });
+    for (let i = 0; i < 20 && asked === 0; i++) { await click("api-btn"); await page.waitForTimeout(3000); }
     try {
+      if (asked === 0) throw new Error("no request");
       await fl.locator("#api-out").filter({ hasText: "api 200 true" }).waitFor({ timeout: 60000 });
       say("ok - window: the app fetches its own /api");
     } catch {
-      say("not ok - window: the app fetch of its own /api: " + (await fl.locator("#api-out").innerText().catch(() => "?")));
+      say("not ok - window: the app fetch of its own /api, " + asked + " request(s) sent: " + (await fl.locator("#api-out").innerText().catch(() => "?")));
     }
     const img = await fl.locator("#dot").evaluate((el) => el.complete && el.naturalWidth > 0).catch(() => false);
     say((img ? "ok" : "not ok") + " - window: an image under the app path loads");
@@ -680,6 +685,7 @@ const say = (line) => process.stdout.write("RESULT " + line + "\n");
 })().catch((e) => say("not ok - window: the browser check failed: " + String((e && e.message) || e).split("\n")[0].slice(0, 200)));
 EOF
 OWNER_COOKIE="$COOKIE" NODE_PATH="$REPO/node_modules" timeout "$(left)" node "$DIR/.click.cjs" "$SITE" "$APP" "Nano Window" "$EXE" 2>&1 | grep "^RESULT " | sed "s/^RESULT //" | while IFS= read -r line; do printf "RESULT %s\n" "$line"; done
+[ "${PIPESTATUS[0]}" != 124 ] || say "not ok - window: the browser ran out of time, the checks after the last line above did not run"
 '
 
 # report OUT LABEL — the RESULT lines a flow printed, as TAP; its tail when it printed none.
