@@ -13,7 +13,8 @@ const boxSource: ReplySuggestionSource = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ sessionKey, answerId }),
-      signal: AbortSignal.any([signal, AbortSignal.timeout(ASK_TIMEOUT_MS)]),
+      // `any` is missing on phones still in use: without the time limit there.
+      signal: AbortSignal.any?.([signal, AbortSignal.timeout(ASK_TIMEOUT_MS)]) ?? signal,
     });
     return res.ok ? ((await res.json()) as { suggestions?: unknown }).suggestions : [];
   },
