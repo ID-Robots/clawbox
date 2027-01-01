@@ -84,10 +84,12 @@ export function LoginWallpaperCheck({ who, wallpaperId, pictures, picked }: { wh
       if (sent.current === one) await save({ id: one.id, picture: copy ?? "" });
     });
   }, [on, copied, wallpaperId, picture, picked, save]);
+  // Unticked counts as sent, so a picture that was about to go stays here; ticked again, it goes.
+  const mark = (next: boolean) => { sent.current = next || !picture ? null : { id: wallpaperId, picture }; };
   if (!saved) return null;
   return (
     <div id="set-login-wallpaper">
-      <Check on={on} disabled={saving} testId="login-wallpaper-check" label={t("set.login.wallpaper")} help={t("set.login.wallpaperHelp")} onChange={(next) => { sent.current = null; void save({ wallpaper: next }); }} />
+      <Check on={on} disabled={saving} testId="login-wallpaper-check" label={t("set.login.wallpaper")} help={t("set.login.wallpaperHelp")} onChange={(next) => { mark(next); void save({ wallpaper: next }); }} />
       {on && saved.missing && !picture && !picked && <Pad><Note tone="warn" testId="login-wallpaper-elsewhere">{t("set.login.elsewhere")}</Note></Pad>}
       <NotSaved unsaved={unsaved} save={save} />
     </div>

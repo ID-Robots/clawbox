@@ -137,6 +137,26 @@ describe("the wallpaper on the sign-in screen", () => {
     expect(puts).toEqual([{ wallpaper: false }]);
   });
 
+  it("unticked the moment the checkbox is drawn, nothing is sent after it", async () => {
+    box = { ...box, wallpaper: true, chosen: "custom-0" };
+    // Outside act, as in a browser: the click comes before the effect that sends the picture.
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+    const clicked = new Promise<void>((done) => {
+      const drawn = new MutationObserver(() => {
+        const input = document.querySelector<HTMLInputElement>("#set-login-wallpaper input");
+        if (!input) return;
+        drawn.disconnect();
+        input.click();
+        done();
+      });
+      drawn.observe(document.body, { childList: true, subtree: true });
+    });
+    render(<LoginWallpaperCheck {...props} wallpaperId="custom-0" pictures={["a"]} />);
+    await clicked;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(puts).toEqual([{ wallpaper: false }]);
+  });
+
   it("another browser with a picture of its own in that place sends nothing by being opened", async () => {
     box = { ...box, wallpaper: true, chosen: "custom-0", picture: "custom-0" };
     render(<LoginWallpaperCheck {...props} wallpaperId="custom-0" pictures={["the phone's"]} />);
