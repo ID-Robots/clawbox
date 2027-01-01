@@ -1,5 +1,3 @@
-import { WORD } from "./live-words";
-
 /**
  * A forgotten call pauses by itself (TASK-4114): how long the owner has said
  * nothing, the sign shortly before, and the moment it is long enough. The shell
@@ -29,6 +27,7 @@ const LOOK_MS = 1_000;
 const SOUNDS = /\[[^\]]*\]|\([^)]*\)|（[^）]*）|【[^】]*】|\*[^*]*\*/g;
 /** One that has only begun: "[Mus". */
 const SOUND_BEGUN = /[[(（【*][\s\S]*$/;
+export const WORD = /[\p{L}\p{N}]/u;
 /** `whole`: false while more of the text may come. */
 export const hasWords = (text: string, whole = true): boolean => {
   const said = text.replace(SOUNDS, "");

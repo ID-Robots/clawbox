@@ -1,4 +1,5 @@
 import { LIVE_LEVEL_POLL_MS, LIVE_SPEAKING_LEVEL } from "./engine-openclaw-live";
+import { WORD } from "./silence";
 
 /**
  * What the assistant says in a live call, while it says it: one growing row a
@@ -63,7 +64,6 @@ const CLOCK_SLACK_MS = 150;
 const NEXT_ANSWER_MS = 1_200;
 /** The words of an answer run on for about this long after the owner's first word over it. */
 const OWNER_NEAR_MS = 1_000;
-export const WORD = /[\p{L}\p{N}]/u;
 
 export type LiveWords = ReturnType<typeof createLiveWords>;
 
