@@ -261,9 +261,9 @@ const anyRuns = (pids: number[]) => pids.some((pid) => {
  * once when not: an update that leaves the Hermes version alone restarts only the
  * web server, and Hermes loads a plugin when it starts.
  *
- * A gateway somebody started by hand is theirs to end (see ensureHermesGateway):
- * it is left alone and keeps the guard it has. Its process is remembered, so that
- * the next check knows when it is gone; whatever runs then has loaded this guard.
+ * So is one with no service, which ensureHermesGateway leaves alone. It may refuse,
+ * or finish a turn first: its process is remembered, so that the next check knows
+ * when it is gone. Whatever runs then has loaded this guard.
  */
 export async function reloadHermesContactGuard(now = Date.now()): Promise<boolean> {
   const hash = createHash("sha256");
@@ -283,12 +283,14 @@ export async function reloadHermesContactGuard(now = Date.now()): Promise<boolea
     if (answered && !(value.installed && value.running) && /Gateway (?:process )?is running/i.test(text)) {
       const pids = (/(?:\(PID|PID\(s\)): ([\d, ]+)/.exec(text)?.[1].match(/\d+/g) ?? []).map(Number);
       await configSet(BY_HAND_KEY, { guard, pids });
-      guardRetryAt = now + GUARD_RETRY_MS;
-      console.error("[hermes-contacts] the messaging gateway was started by hand and still has the guard from before the update: contacts keep commands and files until it is restarted. End it where it was started (or `hermes gateway stop`) and start it again");
-      return false;
-    }
-    // null: no gateway is running, and the next one loads what is installed.
-    if (await restartHermesGatewayIfRunning() === false) {
+      const { restartHermesGatewayWithoutService } = await import("@/lib/hermes-local-only");
+      if (!await restartHermesGatewayWithoutService().catch(() => false) || anyRuns(pids)) {
+        guardRetryAt = now + GUARD_RETRY_MS;
+        console.error("[hermes-contacts] the messaging gateway was started by hand, still has the guard from before the update and did not restart: contacts keep commands and files until it does. End it where it was started (or `hermes gateway stop`) and start it again");
+        return false;
+      }
+    } else if (await restartHermesGatewayIfRunning() === false) {
+      // null: no gateway is running, and the next one loads what is installed.
       guardRetryAt = now + GUARD_RETRY_MS;
       console.error("[hermes-contacts] the messaging gateway could not be restarted: until it is, contacts keep commands and files");
       return false;

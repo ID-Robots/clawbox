@@ -78,6 +78,8 @@ print(json.dumps(out))
 
 let root: string;
 let hermes: string;
+/** The plugins the gateway runs: the installed ones, but where a test has it start before the update. */
+let loaded: string;
 let restoreEnv: () => void;
 let contacts: typeof import("@/lib/hermes-contact-tools");
 
@@ -91,7 +93,7 @@ const approve = (platform: string, people: Record<string, number>) => write(
   path.join(hermes, "platforms", "pairing", `${platform}-approved.json`),
   Object.fromEntries(Object.entries(people).map(([id, at]) => [id, { user_name: `Person ${id}`, approved_at: at }])),
 );
-const plugin = (input: Record<string, unknown>) => JSON.parse(execFileSync("python3", ["-I", "-c", PROGRAM, path.join(hermes, "plugins"), path.join(root, "stubs")], {
+const plugin = (input: Record<string, unknown>) => JSON.parse(execFileSync("python3", ["-I", "-c", PROGRAM, loaded, path.join(root, "stubs")], {
   input: JSON.stringify(input),
   encoding: "utf-8",
   stdio: ["pipe", "pipe", "pipe"],
@@ -122,6 +124,7 @@ beforeEach(async () => {
   }
   for (const table of ["contact-tools.json", "org-staff-policy.json"]) fs.copyFileSync(path.join(REPO, "config", table), path.join(hermes, "plugins", "clawbox_staff_guard", table));
   write(path.join(hermes, "plugins", "clawbox_staff_guard", "clawbox-paths.json"), { contacts: record() });
+  loaded = path.join(hermes, "plugins");
   process.env.CLAWBOX_ROOT = root;
   process.env.HERMES_HOME = hermes;
   gateway.restartHermesGatewayIfRunning.mockReset().mockResolvedValue(true);
@@ -410,6 +413,13 @@ afterEach(() => {
     expect(has(from("1001"))).toEqual([]);
   });
 
+  it("starts no messaging gateway where none runs", async () => {
+    gateway.restartHermesGatewayIfRunning.mockResolvedValue(null);
+    cli.runHermesCli.mockResolvedValue({ code: 1, stdout: "✗ Gateway is not running\n", stderr: "" });
+    expect(await contacts.reloadHermesContactGuard(0)).toBe(true);
+    expect(cli.runHermesCli.mock.calls.map(([args]) => args.join(" "))).toEqual(["gateway status"]);
+  });
+
   it("restarts a running messaging gateway once for the new guard, and tries a failed restart again later", async () => {
     gateway.restartHermesGatewayIfRunning.mockResolvedValueOnce(false);
     await contacts.reloadHermesContactGuard(0);
@@ -436,7 +446,13 @@ afterEach(() => {
       child.kill("SIGKILL");
       await gone;
     };
-    const status = (stdout: string) => cli.runHermesCli.mockResolvedValue({ code: 0, stdout, stderr: "" });
+    const RESTART = "gateway restart --detach --yes";
+    /** What Hermes says of its gateway, and what it does when asked to restart it. */
+    const answers = (stdout: string, restart: () => number | Promise<number>) => cli.runHermesCli.mockImplementation(async (args) => args.join(" ") === RESTART
+      ? { code: await restart(), stdout: "", stderr: "" }
+      : { code: 0, stdout, stderr: "" });
+    /** Everything asked of Hermes but its status. */
+    const asked = () => cli.runHermesCli.mock.calls.map(([args]) => args.join(" ")).filter((args) => args !== "gateway status");
     const sweep = async () => (await import("@/lib/contact-tools")).sweepContactTools();
     const config = () => JSON.parse(fs.readFileSync(path.join(root, "data", "config.json"), "utf-8")) as Record<string, unknown>;
     let errors: ReturnType<typeof vi.spyOn>;
@@ -455,36 +471,74 @@ afterEach(() => {
       children.splice(0).forEach((child) => child.kill("SIGKILL"));
     });
 
-    it.each<[string, (pid: number) => string]>([
+    const SHAPES: Array<[string, (pid: number) => string]> = [
       ["with no service", (pid) => `✓ Gateway is running (PID: ${pid})\n  (Running manually, not as a system service)\n`],
       ["beside a service that is stopped", (pid) => `  Main PID: 1 (code=exited, status=0/SUCCESS)\n✗ User gateway service is stopped\n\n⚠ Gateway process is running for this profile, but the service is not active\n  PID(s): ${pid}\n`],
       ["by another Hermes version", (pid) => `✗ Gateway is running (PID: ${pid}) but cannot serve this Hermes (older)\n`],
-    ])("leaves it alone and says nothing until it is gone or another one runs: %s", async (_, says) => {
-      for (const next of ["gone", "restarted"]) {
+    ];
+
+    it.each(SHAPES)("restarts it once, and the limit applies: %s", async (_, says) => {
+      // The guard from before the update held nobody.
+      loaded = path.join(root, "before");
+      for (const name of ["clawbox_staff_guard", "clawbox_email_directives"]) write(path.join(loaded, name, "__init__.py"), "def pre_tool_call(**_):\n    return None\n");
+      const byHand = '{ "owner": {"channel": "telegram", "id": "1001"}, "allowed": [{"channel": "discord", "id": 440000000000000001}] }';
+      write(record(), byHand);
+      const counts = () => [from("1001"), from("1002"), from("440000000000000001", "discord")].map((turn) => has(turn).length);
+      const all = OF_THE_BOX.length;
+      expect(counts()).toEqual([all, all, all]);
+
+      const old = start();
+      answers(says(old.pid!), async () => {
+        await end(old);
+        loaded = path.join(hermes, "plugins");
+        answers(says(start().pid!), () => 1);
+        return 0;
+      });
+      await sweep();
+      expect(asked()).toEqual([RESTART]);
+      expect(counts()).toEqual([all, 0, all]);
+      expect(config()).toMatchObject({ contact_tools_notice: "due", hermes_contact_guard: expect.stringMatching(/^[0-9a-f]{64}$/) });
+      expect(fs.readFileSync(record(), "utf-8")).toBe(byHand);
+      expect(errors).not.toHaveBeenCalled();
+
+      await sweep();
+      vi.resetModules();
+      await sweep();
+      expect(asked()).toEqual([RESTART]);
+    });
+
+    it.each(SHAPES)("says nothing when it does not restart, until it is gone or another one runs: %s", async (_, says) => {
+      // Hermes refuses, or answers while the old one still finishes a turn.
+      for (const [next, code] of [["gone", 1], ["restarted", 0]] as const) {
+        vi.resetModules();
         write(path.join(root, "data", "config.json"), {});
         const before = fs.readFileSync(record(), "utf-8");
         const old = start();
-        status(says(old.pid!));
+        answers(says(old.pid!), () => code);
         errors.mockClear();
+        cli.runHermesCli.mockClear();
         await sweep();
         await sweep();
-        // And the web server started again meanwhile.
+        expect(asked()).toEqual([RESTART]);
+        // The web server started again meanwhile, and tries again.
         vi.resetModules();
         await sweep();
-        expect(cli.runHermesCli.mock.calls.map(([args]) => args.join(" ")).filter((args) => args !== "gateway status")).toEqual([]);
+        await sweep();
+        expect(asked()).toEqual([RESTART, RESTART]);
         expect(old.exitCode ?? old.signalCode).toBeNull();
         expect(config().contact_tools_notice).toBeUndefined();
         expect(config().hermes_contact_guard).toBeUndefined();
-        expect(errors.mock.calls.flat().join("\n")).toMatch(/started by hand .* until it is restarted/);
+        expect(errors.mock.calls.flat().join("\n")).toMatch(/started by hand, .* did not restart/);
         expect(fs.readFileSync(record(), "utf-8")).toBe(before);
 
         await end(old);
-        status(next === "gone" ? "✗ Gateway is not running\n" : says(start().pid!));
+        answers(next === "gone" ? "✗ Gateway is not running\n" : says(start().pid!), () => 1);
         await sweep();
         expect(config()).toMatchObject({ contact_tools_notice: "due", hermes_contact_guard: expect.stringMatching(/^[0-9a-f]{64}$/) });
-        const asked = cli.runHermesCli.mock.calls.length;
+        const calls = cli.runHermesCli.mock.calls.length;
         await sweep();
-        expect(cli.runHermesCli.mock.calls).toHaveLength(asked);
+        expect(cli.runHermesCli.mock.calls).toHaveLength(calls);
+        expect(asked()).toEqual([RESTART, RESTART]);
         expect(fs.readFileSync(record(), "utf-8")).toBe(before);
       }
     });

@@ -456,13 +456,15 @@ async function loadsGuard(home: string, config: string | undefined): Promise<boo
   return guard.includes("local_only_model") && names(plugins?.enabled) && !names(plugins?.disabled);
 }
 
+/** No service: the one `hermes chat` starts in the background by itself, or somebody by hand. The next one runs in the background. */
+export const restartHermesGatewayWithoutService = async () => (await runHermesCli(["gateway", "restart", "--detach", "--yes"], { timeoutMs: 120_000 })).code === 0;
+
 /** False when a gateway that runs did not restart. */
 async function restartGateway(): Promise<boolean> {
   const { value, answered } = await readHermesGatewayStatus();
   if (!answered || !value.running) return answered;
   if (value.installed) return (await ensureHermesGateway()).applied;
-  // No service: the one `hermes chat` starts in the background by itself.
-  return (await runHermesCli(["gateway", "restart", "--detach", "--yes"], { timeoutMs: 120_000 })).code === 0;
+  return restartHermesGatewayWithoutService();
 }
 
 export async function turnHermesLocalOnlyOn(): Promise<{ warning?: string }> {
