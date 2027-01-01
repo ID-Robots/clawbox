@@ -28,7 +28,7 @@ const MAX_TOKENS = 1_000;
 
 const text = (value) => (typeof value === "string" && value.length <= MAX_CHARS ? value.trim() : "");
 
-/** The prepared model of the config it was made from: preparing holds resources until the gateway stops, so it is done once. */
+/** The prepared model of the config and agent it was made from: preparing holds resources until the gateway stops, so it is done once. */
 let prepared = null;
 
 /** Fails when the signal ends: at the deadline, or when the caller hung up. */
@@ -40,7 +40,7 @@ const ended = (signal) => new Promise((_, fail) => {
 
 async function completeOnDeepSeek({ cfg, agentId, instructions, input, signal }) {
   const sdk = await import("openclaw/plugin-sdk/simple-completion-runtime");
-  if (prepared?.cfg !== cfg) prepared = { cfg, model: sdk.prepareSimpleCompletionModelForAgent({ cfg, agentId }) };
+  if (prepared?.cfg !== cfg || prepared.agentId !== agentId) prepared = { cfg, agentId, model: sdk.prepareSimpleCompletionModelForAgent({ cfg, agentId }) };
   const mine = prepared;
   let ready = false;
   try {

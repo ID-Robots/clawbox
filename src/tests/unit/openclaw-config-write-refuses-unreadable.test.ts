@@ -29,6 +29,7 @@ vi.mock("fs/promises", () => ({
     // has to answer both.
     chmod: vi.fn(),
     rm: vi.fn(),
+    readdir: vi.fn(async () => []),
   },
 }));
 

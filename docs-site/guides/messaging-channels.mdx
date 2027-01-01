@@ -1,14 +1,14 @@
 ---
 title: "Messaging Channels"
 icon: "comments"
-summary: "Message your ClawBox from Telegram, Discord, WhatsApp or email — all set up from Settings → Channels — or from the built-in web chat."
+summary: "Message your ClawBox from Telegram, Discord, WhatsApp or email — all set up from Settings → Chat apps and email — or from the built-in web chat."
 ---
 
-Your ClawBox answers where you already are. **Settings → Channels** sets up each one, on
+Your ClawBox answers where you already are. **Settings → Chat apps and email** sets up each one, on
 both [editions](/editions/overview), and each panel shows what the channel is doing right
 now rather than only whether it saved.
 
-<Frame caption="Settings → Channels: every channel with what it is doing right now">
+<Frame caption="Settings → Chat apps and email: every channel with what it is doing right now">
   <img src="/images/4.0/settings-channels.png" alt="The Channels settings panel headed Connect a channel, with rows for Telegram, Email, WhatsApp and Discord, each showing whether it is configured." />
 </Frame>
 
@@ -37,7 +37,7 @@ Web chat is built into the ClawBox desktop and needs no setup — see [Chat](/gu
     The panel shows a QR code that opens BotFather on your phone.
   </Step>
   <Step title="Paste the token">
-    **Settings → Channels → Telegram**. The box checks the token with Telegram and waits
+    **Settings → Chat apps and email → Telegram**. The box checks the token with Telegram and waits
     for the channel to come up.
   </Step>
   <Step title="Approve who may talk to it">
@@ -71,7 +71,7 @@ Discord itself and builds the invite link for you.
     explicitly if it is missing.
   </Step>
   <Step title="Paste the token">
-    **Settings → Channels → Discord**. There is no Application ID field to fill in.
+    **Settings → Chat apps and email → Discord**. There is no Application ID field to fill in.
   </Step>
   <Step title="Add the bot to a server">
     Use the button in the panel, pick your server in Discord and authorize. The panel
@@ -93,24 +93,24 @@ read history, attach files, embed links, add reactions, use external emojis.
 
 ## WhatsApp
 
-**Settings → Channels → WhatsApp** pairs the box with your WhatsApp account and shows
+**Settings → Chat apps and email → WhatsApp** pairs the box with your WhatsApp account and shows
 whether it is paired, enabled but unpaired, or actively receiving.
 
 ## Email
 
-**Settings → Channels → Email** connects a mailbox and offers three modes, under *What the
+**Settings → Chat apps and email → Email** connects a mailbox and offers three modes, under *What the
 assistant may do with this mailbox*:
 
 | Mode | What it allows |
 |---|---|
-| **Send only** | The assistant can send email from this account. It never opens the mailbox. |
-| **Read on demand** | It can also look at recent messages, but only when you ask it to. It never checks the mailbox on its own. |
+| **Only send** | The assistant can send email from this account. It never opens the mailbox. |
+| **Send, and read when you ask** | It can also look at recent messages, but only when you ask it to. It never checks the mailbox on its own. |
 | **Answer senders** | It watches the mailbox and replies to the people you list, without asking you first. Hermes edition only. |
 
 <Warning>
 Whether the assistant may put a message on the wire by itself is one switch: **Ask me
 before sending**, on by default. While it is on, every message the assistant writes waits
-as a draft in **Settings → Channels → Email** and in the chat, where you read it and choose **Send
+as a draft in **Settings → Chat apps and email → Email** and in the chat, where you read it and choose **Send
 it** or **Delete it without sending**. You can also have every waiting draft posted to a
 second Telegram bot with an Approve button, so you can send it without opening the page. Turn the switch off and the assistant
 sends on its own — the panel says so under the switch.
@@ -122,7 +122,7 @@ list, without asking you first.
 
 <Note>
 **Answer senders** is a Hermes-edition feature. On other editions it is shown greyed out,
-with the reason, rather than being offered and doing nothing; sending and **Read on demand**
+with the reason, rather than being offered and doing nothing; sending and **Send, and read when you ask**
 work on every edition.
 </Note>
 

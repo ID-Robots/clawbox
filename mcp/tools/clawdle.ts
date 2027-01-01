@@ -36,12 +36,16 @@ import {
   MAX_SIZE,
   MAX_TEXT_LENGTH,
   MAX_TITLE_LENGTH,
+  POINT_WAYS,
+  areaOf,
+  pointedPart,
   type AppliedOp,
   type ClawdleDoc,
   type ClawdleObject,
   type ClawdleObjectType,
   type ImageObject,
   type Point,
+  type PointWay,
   type Rect,
 } from "../../src/lib/clawdle/model";
 import { api, apiBytes, apiUpload } from "../lib/api";
@@ -754,6 +758,29 @@ export function placeFor(
   };
 }
 
+/** Present mode's `point` as the desktop reads it, every entry found on the page as it is now. */
+function pointOn(view: CanvasView, entries: readonly string[]): string {
+  const { doc } = view;
+  // An id holds no comma, so `100,100,300,160` is an area written the other way.
+  const parts = entries.map((entry) => entry.replace(/[\s,]+/g, " ").trim());
+  for (const entry of parts) {
+    if (!doc.objects.some((o) => o.id === entry) && !areaOf(entry)) {
+      throw new ToolError(
+        "NOT_FOUND",
+        `There is nothing to point at called "${entry}" on ${named(view)}: it is neither an object on it nor an area. Nothing was changed.`,
+        "Call clawdle_view for the ids on it now, or give an area of the page as X Y WIDTH HEIGHT, like 100 100 300 160.",
+      );
+    }
+    if (!pointedPart(doc, entry)) {
+      throw bad(`"${entry}" is outside the page of ${named(view)}, which is ${doc.width}×${doc.height} px. Nothing was changed.`, "Point at a part of the page.");
+    }
+  }
+  const point = parts.join(",");
+  // The desktop takes no longer word than this (readCommand, src/lib/desktop-command.ts).
+  if (point.length > 300) throw bad("That is too much to point at in one go. Nothing was changed.", "Name fewer objects, or give the area round them.");
+  return point;
+}
+
 // ── the picture of a canvas ────────────────────────────────────────────────
 
 type Snapshot = { ok: true; data: string; rev: string | null; edge: number } | { ok: false; why: string };
@@ -870,10 +897,13 @@ export function registerClawdleTools(reg: Registrar): void {
 
   reg.tool(
     "clawdle_open",
-    "Show a Clawdle canvas to the owner: in a window (default), a small mini window, or as a live card in the chat (`mode`). `new: true` starts a blank white canvas first, which becomes current.",
+    "Show a Clawdle canvas to the owner: in a window (default), a small mini window, as a live card in the chat, or in present mode, the drawing alone over the whole desktop (`mode`). While you explain it there, call again with `point` for each part you talk about; mode window ends present mode. `new: true` starts a blank white canvas first, which becomes current.",
     {
       canvas: zCanvas(),
-      mode: zEnumOf(["window", "mini", "chat"], "window (default), mini (a small window), or chat (a live card in the chat).").default("window"),
+      mode: zEnumOf(["window", "mini", "chat", "present"], "window (default; ends present mode), mini (small window), chat (live card), present (only the drawing).").default("window"),
+      point: z.array(z.string().min(1).max(80)).min(1).max(10).optional()
+        .describe("present: the part to point at, as object ids from clawdle_view or areas X Y WIDTH HEIGHT. Changes nothing."),
+      point_style: zEnumOf(POINT_WAYS, "present: dim (default) darkens the rest, frame puts a frame round the part.").default("dim"),
       new: zBool(false, "Start a new blank canvas instead of showing an existing one."),
       title: zOptText(MAX_TITLE_LENGTH, "Title of the new canvas (new: true only)."),
       width: zInt(1, MAX_CANVAS_SIDE, 1600, "Page width in pixels of the new canvas (new: true only)."),
@@ -882,8 +912,12 @@ export function registerClawdleTools(reg: Registrar): void {
       conversation: zConversation,
     },
     {},
-    async (args: { canvas?: string; mode: "window" | "mini" | "chat"; new: boolean; title?: string; width: number; height: number; conversation?: string } & OpenPlace) => {
+    async (args: { canvas?: string; mode: "window" | "mini" | "chat" | "present"; point?: string[]; point_style?: PointWay; new: boolean; title?: string; width: number; height: number; conversation?: string } & OpenPlace) => {
       const where = openPlace(args);
+      const presenting = args.mode === "present";
+      if (args.point && !presenting) throw bad("point is for present mode.", 'Add mode: "present", or leave point out.');
+      if (args.point && args.new) throw bad("A new canvas has nothing on it to point at.", "Draw on it first, then point.");
+      if (presenting && args.state === "minimized") throw bad("Present mode fills the desktop, so its window cannot be minimized.", "Leave state out.");
       let view: CanvasView;
       if (args.new) {
         if (args.canvas) throw bad("canvas names an existing canvas, and new makes another.", "Leave canvas out with new: true.");
@@ -897,6 +931,8 @@ export function registerClawdleTools(reg: Registrar): void {
         if (args.title) throw bad("title is for a new canvas.", "Add new: true, or rename this one with clawdle_page (action rename).");
         view = await readCanvas(args.canvas);
       }
+      const point = args.point ? pointOn(view, args.point) : "";
+      const way = args.point_style === "frame" ? "frame" : "dim";
       const made = args.new
         ? `Made a new blank canvas ${named(view)}, ${view.doc.width}×${view.doc.height} px, now the current one. `
         : "";
@@ -905,10 +941,11 @@ export function registerClawdleTools(reg: Registrar): void {
       try {
         if (args.mode !== "chat") {
           asked = true;
-          ({ said } = await askDesktop({ action: "open", target: "clawdle", inside: { canvasId: view.doc.id, mode: args.mode }, ...where }, args.conversation));
+          ({ said } = await askDesktop({ action: "open", target: "clawdle", inside: { canvasId: view.doc.id, mode: args.mode, ...(point ? { point, way } : {}) }, ...where }, args.conversation));
         }
         // Recorded only once it is there: a refused window leaves the chat card where it was.
         // `ask: false`: opened above, on the asker's desktop alone.
+        // Present mode, and the window that ends it, only make the canvas current (presentCanvas, src/lib/clawdle/store.ts).
         await api(`${canvasPath(view.doc.id)}/present`, {
           method: "POST",
           body: { surface: args.mode, ...(args.mode === "chat" ? {} : { ask: false }) },
@@ -933,6 +970,13 @@ export function registerClawdleTools(reg: Registrar): void {
       }
       if (args.mode === "chat") {
         return text(`${made}Canvas ${named(view)} is set to show as a live card in the chat; what you draw appears on it as you draw. It opens no window.`);
+      }
+      if (presenting) {
+        const pointing = !point ? "" : `, pointing at ${args.point!.join(", ")} (${way === "frame" ? "in a frame" : "the rest dimmed"})`;
+        return text(
+          `${made}${said} It was asked to show canvas ${named(view)} in present mode: the drawing alone over the whole desktop, the chat and other windows covered${pointing}; what is on it was not checked.`
+          + ` What you draw appears there live. Call again with mode "present" and another point to move on, without point to point at nothing, or with mode "window" to leave it; the user leaves with Escape or the corner button.`,
+        );
       }
       return text(`${made}${said} It was asked for canvas ${named(view)}${args.mode === "mini" ? " in the small mini window" : ""}; what is inside the window was not checked. What you draw on that canvas goes to it live.`);
     },

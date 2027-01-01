@@ -270,6 +270,19 @@ async function say(box: DemoBox, text: string) {
 const ended = () => waitFor(() => expect(document.querySelector(".chat-status")).toBeNull());
 const settle = (ms = 60) => act(async () => { await new Promise((done) => setTimeout(done, ms)); });
 
+it("the box is asked on a phone whose browser has no AbortSignal.any", async () => {
+  const any = AbortSignal.any;
+  Object.assign(AbortSignal, { any: undefined });
+  try {
+    const { box, asks } = await openBox(...([surfaces[0][1], surfaces[0][2]] as const));
+    const turn = await say(box, "And the first one?");
+    act(() => { turn.finish({ text: "On Friday at ten." }); });
+    await waitFor(() => expect(asks).toHaveLength(1));
+  } finally {
+    Object.assign(AbortSignal, { any });
+  }
+});
+
 describe.each(surfaces)("the box is asked for them in %s", (_name, surface, harness) => {
   it("once, after the finished answer, and shows the whole message", async () => {
     const { box, asks } = await openBox(surface, harness);

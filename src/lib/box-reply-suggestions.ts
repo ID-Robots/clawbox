@@ -13,7 +13,8 @@ const boxSource: ReplySuggestionSource = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ sessionKey, answerId }),
-      signal: AbortSignal.any([signal, AbortSignal.timeout(ASK_TIMEOUT_MS)]),
+      // `any` is missing on phones still in use: without the time limit there.
+      signal: AbortSignal.any?.([signal, AbortSignal.timeout(ASK_TIMEOUT_MS)]) ?? signal,
     });
     return res.ok ? ((await res.json()) as { suggestions?: unknown }).suggestions : [];
   },
@@ -22,12 +23,13 @@ const boxSource: ReplySuggestionSource = {
 /**
  * This box's suggested replies (TASK-3847), or undefined while the box has none
  * to offer: switched off, or a chat on an account they may not use. Read each
- * time the chat opens; until the box says yes the chat is what it was.
+ * time the chat opens, whatever `windows` with chats of their own are open beside
+ * it; until the box says yes the chat is what it was.
  */
-export function useBoxReplySuggestions(open: boolean): ReplySuggestionSource | undefined {
+export function useBoxReplySuggestions(open: boolean, windows = 0): ReplySuggestionSource | undefined {
   const [enabled, setEnabled] = useState(false);
   useEffect(() => {
-    if (!open) return;
+    if (!open && !windows) return;
     const left = new AbortController();
     void (async () => {
       try {
@@ -37,6 +39,6 @@ export function useBoxReplySuggestions(open: boolean): ReplySuggestionSource | u
       } catch { /* not answered: as it was */ }
     })();
     return () => left.abort();
-  }, [open]);
+  }, [open, windows]);
   return enabled ? boxSource : undefined;
 }

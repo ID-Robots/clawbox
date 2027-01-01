@@ -364,6 +364,17 @@ describe("an end", () => {
     expect(service.ends).toHaveLength(4);
   });
 
+  it("is waited for by the next start, as after a short pause: the service has one call at a time", async () => {
+    service.endsAfter = 1;
+    const id = await open();
+    expect((await end(id)).status).toBe(202);
+    const next = start();
+    await pass(1_900);
+    expect(service.requests.filter((request) => /live\/sessions$/.test(request.path) && request.method === "POST")).toHaveLength(1);
+    await pass(500);
+    expect((await next).status).toBe(201);
+  });
+
   it("is asked for as long as the service may need to confirm it", async () => {
     service.endsAfter = 200;
     await end(await open());

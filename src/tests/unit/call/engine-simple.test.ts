@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CallEvent, CallTurn, CallTurnAnswer } from "@/lib/call/engine";
-import { createSimpleCallEngine, SIMPLE_ANSWER_MAX_MS, SPEECH_TIMEOUT_MS, spokenSentences, type SimpleCallMedia } from "@/lib/call/engine-simple";
+import { browserCallMedia, createSimpleCallEngine, SIMPLE_ANSWER_MAX_MS, SPEECH_TIMEOUT_MS, spokenSentences, type SimpleCallMedia } from "@/lib/call/engine-simple";
 import { gatewayFromSocket } from "@/hooks/useCall";
 import { FakeGatewaySocket, FakeMic } from "@/tests/helpers/fake-call";
 
@@ -398,4 +398,31 @@ describe("the goodbye", () => {
     await expect(call.engine.goodbye!("Goodbye!")).resolves.toBeUndefined();
     expect(call.played).toHaveLength(0);
   });
+});
+
+// TASK-4112, with the browser's own player: a press on Pause can come between `play()` and the first sound.
+it.each<[string, boolean, string[]]>([
+  ["has not begun with", false, ["They open at ten.", "It costs nine euros."]],
+  ["has begun with", true, ["It costs nine euros."]],
+])("a pause hands back every answer the browser %s", async (_what, begins, kept) => {
+  vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL: () => "blob:clip", revokeObjectURL: () => {} }));
+  let begin = () => {};
+  const output = { play: vi.fn(() => new Promise<void>((resolve) => { begin = resolve; })), pause: () => {}, removeAttribute: () => {} };
+  const late: string[] = [];
+  const engine = createSimpleCallEngine({
+    sendTurn: vi.fn(), gateway: null, newId: () => "turn",
+    media: { ...browserCallMedia, watchLevel: () => () => {} },
+    fetch: (async () => ({ ok: true, blob: async () => new Blob(["voice"]) })) as unknown as typeof fetch,
+  });
+  await engine.start({ sessionKey: KEY, mic: new FakeMic() as unknown as MediaStream, output: output as unknown as HTMLAudioElement, signal: new AbortController().signal, on: () => {}, onLateAnswer: (text) => { late.push(text); return true; } });
+  engine.tell!("They open at ten.");
+  engine.tell!("It costs nine euros.");
+  await vi.waitFor(() => expect(output.play).toHaveBeenCalledTimes(1));
+  if (begins) begin();
+  await vi.advanceTimersByTimeAsync(0);
+  await engine.stop("paused");
+  // The browser says so too late: it is with the shell already.
+  begin();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(late).toEqual(kept);
 });

@@ -147,7 +147,7 @@ ClawBox adds no web tools on this harness. Reach the web with whatever your Herm
 ### 🎨 Clawdle (the canvas you share with the owner)
 
 - What the owner draws in the **Clawdle** app and what you draw land on one page, live. Asked about their drawing, `clawdle_view()` first (a picture plus every object) and answer from what you see.
-- `clawdle_open(mode?, new?)` shows it (window, mini window or chat card); `clawdle_draw(shapes[])` draws while they watch: `rect 100 100 300 160`, `arrow 400 180 600 180`, `text 120 140 Login`. `clawdle_update`, `clawdle_erase`, `clawdle_undo`, `clawdle_page`, `clawdle_image` and `clawdle_export` do the rest.
+- `clawdle_open(mode?, new?)` shows it (window, mini window or chat card; `mode: "present"` is the drawing alone over the whole desktop: explaining it, call again with `point` for each part, and `mode: "window"` to leave); `clawdle_draw(shapes[])` draws while they watch: `rect 100 100 300 160`, `arrow 400 180 600 180`, `text 120 140 Login`. `clawdle_update`, `clawdle_erase`, `clawdle_undo`, `clawdle_page`, `clawdle_image` and `clawdle_export` do the rest.
 
 ### 🏪 Apps & webapps
 

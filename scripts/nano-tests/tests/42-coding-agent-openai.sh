@@ -128,15 +128,24 @@ const out = (line) => process.stdout.write(line + "\n");
     await context.addCookies([{ name: "clawbox_session", value: process.env.OWNER_COOKIE, url: "http://127.0.0.1" }]);
     const page = await context.newPage();
     await page.goto("http://127.0.0.1/app/coding", { waitUntil: "domcontentloaded", timeout: 60000 });
-    await page.locator("[data-testid=coding-agent-open-settings]").first().click({ timeout: 60000 });
+    await page.locator("[data-testid=coding-agent-settings-open], [data-testid=coding-agent-panel-nav-settings]").first().click({ timeout: 60000 });
+    // The accounts are two folds down: Advanced, then Accounts.
+    await page.locator("[data-testid=coding-agent-settings-advanced-open]").first().click({ timeout: 60000 });
+    await page.locator("[data-testid=coding-agent-settings-accounts]").first().click({ timeout: 60000 });
     const row = page.locator("[data-testid=coding-agent-provider-openai]").first();
     await row.waitFor({ timeout: 60000 });
     const connect = page.locator("[data-testid=coding-agent-provider-connect-openai]");
     const hasConnect = (await connect.count()) > 0;
+    // An account with no credential yet has "Set up" in the place of Connect: it opens the card.
+    const setup = page.locator("[data-testid=coding-agent-provider-setup-openai]");
+    const hasSetup = (await setup.count()) > 0;
     const notSetUp = page.locator("[data-testid=coding-agent-provider-openai-not-set-up]");
     out("ROW connected=" + (await row.getAttribute("data-connected"))
       + " connect=" + (hasConnect ? (await connect.first().isDisabled() ? "disabled" : "enabled") : "none")
+      + " setup=" + (hasSetup ? "offered" : "none")
       + " not-set-up=" + ((await notSetUp.count()) > 0 ? JSON.stringify((await notSetUp.first().innerText()).slice(0, 160)) : "none"));
+    // The card is a fold, shut until it is opened.
+    await (hasSetup ? setup : page.locator("[data-testid=coding-agent-openai-open]")).first().click({ timeout: 60000 });
     await page.locator("[data-testid=coding-agent-openai-card]").first().waitFor({ timeout: 60000 });
     const state = page.locator("[data-testid=coding-agent-openai-state][data-status]").first();
     await state.waitFor({ timeout: 60000 });
@@ -179,7 +188,7 @@ else
   [ -n "$ERR" ] && say "not ok - the Coding Agent app → Settings could not be read: $ERR"
   case "$ROW" in
     *"connected=true"*) say "ok - the Coding Agent app → Settings lists OpenAI, connected ($ROW)" ;;
-    *"connected=false"*"connect=enabled"*|*"connected=false"*"connect=disabled"*"not-set-up=\""*) say "ok - the Coding Agent app → Settings lists OpenAI with its Connect button ($ROW)" ;;
+    *"connected=false"*"connect=enabled"*|*"connected=false"*"setup=offered"*"not-set-up=\""*) say "ok - the Coding Agent app → Settings lists OpenAI with its Connect or Set up button ($ROW)" ;;
     *) say "not ok - the Coding Agent app → Settings shows no usable OpenAI row: ${ROW:-<none>}" ;;
   esac
   case "$CARD" in

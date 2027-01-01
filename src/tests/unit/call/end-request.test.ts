@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { asksToEndCall, saysOnlyGoodbye, speaksOfEndingCall } from "@/lib/call/end-request";
+import { asksToEndCall, asksToPauseCall, saysOnlyGoodbye, speaksOfEndingCall, speaksOfPausingCall, withoutPauseWord } from "@/lib/call/end-request";
 
 /** "Close the call" in the owner's finished sentence: the request itself, in every language of the interface, and nothing near it. */
 
@@ -39,6 +39,78 @@ const NOT_REQUESTS = [
   // More than the request: the assistant's to answer.
   "Close the call and open the browser.", "Read me the mail and hang up.", "Close the window.", "Затвори прозореца.",
 ];
+
+/** The same of a pause (TASK-4112): of this call, or with nothing named. */
+const PAUSES: Record<string, string[]> = {
+  en: ["Pause.", "Pause please", "Can you put the conversation on pause?", "Put the call on hold, please.", "Please pause the call.", "Hold on.", "Hold on a second.", "Wait a minute, please.", "One moment, please.", "Okay, let's take a short break.", "ClawBox, pause.", "Could you pause for a minute?", "Give me a minute.", "Can we pause the conversation for a moment?", "Hang on a sec", "Just a moment", "Just a minute.", "One second."],
+  bg: ["Пауза.", "Може ли да сложиш разговора на пауза?", "Можеш ли да паузираш разговора?", "Изчакай малко.", "Изчакай ме малко, моля.", "Почакай една минута.", "Чакай малко", "Добре, направи пауза.", "Един момент, моля.", "Да направим една пауза.", "Сложи разговора на пауза, моля те.", "Паузирай разговора за малко", "Искам да направим кратка пауза", "Може ли пауза?", "Само секундичка", "Остави ме на изчакване", "Pauza.", "Izčekaj malo, molja.", "Iščakaj malo.", "Isčekaj malko, mola.", "Iščakaj malo, Mora.", "Iščakej malo, mora.", "Izčekaj malo, fora.", "Сложи, разговора на паузу."],
+  de: ["Pause bitte.", "Mach mal Pause.", "Kannst du bitte kurz Pause machen?", "Kannst du das Gespräch pausieren?", "Warte kurz.", "Warte bitte einen Moment.", "Einen Moment bitte.", "Moment, bitte", "Pausiere den Anruf.", "Setz das Gespräch bitte auf Pause.", "Lass uns eine kurze Pause machen.", "Können wir das Gespräch kurz unterbrechen?", "Eine Sekunde"],
+  es: ["Pausa.", "Haz una pausa, por favor.", "¿Puedes poner la conversación en pausa?", "Pon la llamada en pausa.", "Pausa la llamada.", "Espera un momento.", "Un momento, por favor.", "Dame un minuto", "Espera un poco"],
+  fr: ["Pause, s'il te plaît.", "Peux-tu mettre la conversation en pause ?", "Mets l'appel en pause.", "Attends un peu.", "Un instant, s'il te plaît.", "Faisons une pause.", "Attendez une minute", "Mets en pause"],
+  it: ["Pausa.", "Metti in pausa la chiamata.", "Puoi mettere in pausa la conversazione?", "Aspetta un attimo.", "Un momento, per favore.", "Facciamo una pausa.", "Aspetta un po'."],
+  ja: ["一時停止。", "一時停止してください。", "通話を一時停止して。", "会話を一時停止できますか？", "ちょっと待って。", "ちょっと待ってください。", "少々お待ちください。", "少し待ってもらえますか？", "電話を保留にして。", "ポーズ。", "少し休憩しましょう", "パーズ", "1時停止してください。"],
+  nl: ["Pauze.", "Kun je het gesprek pauzeren?", "Zet het gesprek op pauze.", "Wacht even.", "Wacht een momentje.", "Een momentje alsjeblieft.", "Laten we even pauze nemen.", "Zet het gesprek in de wacht", "Pauzeer het gesprek"],
+  sv: ["Paus.", "Kan du pausa samtalet?", "Pausa samtalet, tack.", "Vänta lite.", "Vänta ett ögonblick.", "Ta en paus.", "Ett ögonblick, tack", "Lägg samtalet på paus"],
+  zh: ["暂停。", "请暂停通话。", "把通话暂停一下。", "暂停一下", "等一下。", "稍等一下", "请稍等", "等我一下", "能不能把对话暂停一下？", "暫停通話", "請等一下", "我们先暂停一下吧"],
+};
+
+/** Only mentioned, refused, somebody else's, of something else, or more than the request. */
+const NOT_PAUSES = [
+  "Don't pause.", "Pause the music.", "What does pause mean?", "There was a long pause after the question.", "\"Pause\"", "He said: pause.", "The video is on pause.", "Wait.", "Stop.", "Wait a minute, that's not right.", "Tell me about the pause button.", "Take a break from the news and tell me the weather.", "When is the coffee break?", "Hold on to that thought.", "Put the washing machine on pause.", "After the pause, call John.", "Wait for the email from Ivan.",
+  // How long something is to take.
+  "One minute.", "A minute.", "A second.", "Една минута.", "Eine Minute.", "Un minuto.", "Une minute, s'il te plaît.", "Een minuutje.", "En stund.", "En minut.", "1分。", "一分钟。",
+  "Не прави пауза.", "Паузата в срещата е в десет часа.", "Пусни музиката след паузата.", "Сложи музиката на пауза.", "Той каза пауза.", "Кога е обедната пауза?", "Колко е дълга паузата?", "Чакай.", "Изчакай имейла от Иван.", "Не слагай разговора на пауза.", "Искам да знам какво е пауза.",
+  "Die Pause ist um zehn Uhr.", "Mach keine Pause.", "Wann ist die Mittagspause?", "Mach die Musik auf Pause.", "Pausiere die Musik.", "Moment mal.", "Er hat Pause gesagt.", "Warte auf die E-Mail.", "In der Pause habe ich Kaffee getrunken.",
+  "音楽を一時停止して。", "会議の休憩は何時ですか？", "一時停止しないで。", "一時停止ボタンはどこですか？", "彼は待ってと言った。", "パス", "動画を一時停止してください。", "待って。",
+  "La pausa es a las diez.", "No hagas una pausa.", "Pausa la música.", "La pause est à dix heures.", "Mets la musique en pause.", "Ne fais pas de pause.", "La pausa pranzo è a mezzogiorno.", "Metti in pausa la musica.", "De pauze is om tien uur.", "Pauzeer de muziek.", "Pausen är klockan tio.", "Pausa musiken.", "不要暂停。", "暂停音乐。", "暂停键在哪里？", "会议什么时候休息？",
+];
+
+describe("asksToPauseCall", () => {
+  it.each(Object.entries(PAUSES))("hears the request in %s, and no end in it", (_language, said) => {
+    for (const line of said) expect([asksToPauseCall(line), asksToEndCall(line)], line).toEqual([true, false]);
+  });
+
+  it("is not moved by a sentence that only mentions a pause, by a no, or by the pause of something else", () => {
+    for (const line of [...NOT_PAUSES, ...Object.values(REQUESTS).flat()]) expect(asksToPauseCall(line), line).toBe(false);
+  });
+});
+
+describe("speaksOfPausingCall", () => {
+  it("hears a wish the voice alone answered, in a longer sentence too", () => {
+    for (const line of ["Let's pause the call there, there is somebody at the door.", "Нека сложим разговора на пауза, че звънят.", "Pause, bitte. Es klingelt.", "請把通話暫停，有人來了。"]) expect(speaksOfPausingCall(line), line).toBe(true);
+    for (const line of ["", "Hang on a second, that is wrong.", "Don't pause the call.", "Pause the music.", "The break is at ten.", "He said: pause.", "Той каза: пауза.", "Er sagte: Pause.", "彼は言った：一時停止。"]) expect(speaksOfPausingCall(line), line).toBe(false);
+  });
+});
+
+describe("withoutPauseWord", () => {
+  it("leaves nothing of an answer that only says that the call is paused", () => {
+    for (const answer of [
+      "Paused.", "**Paused.**", "Call paused — nothing is heard in it until you press Continue on the call.", "Paused. I'll be here when you press Continue.",
+      "Done — the call is on hold. Press Continue whenever you're ready.", "Sure! Your call's on hold now. 👍", "Добре, разговорът е на пауза. Натисни „Продължи“, когато си готов.",
+      "Alles klar, das Gespräch ist pausiert. Drücke auf Weiter, wenn du bereit bist.", "La llamada está en pausa. Pulsa Continuar cuando quieras.",
+      "L’appel est en pause. Appuyez sur Continuer quand vous êtes prêt.", "La chiamata è in pausa. Premi Continua quando sei pronto.",
+      "通話を一時停止しました。準備ができたら「続ける」を押してください。", "Het gesprek staat op pauze. Druk op Doorgaan als je klaar bent.",
+      "Samtalet är pausat. Tryck på Fortsätt när du är redo.", "通话已暂停。准备好后请按继续。",
+      // The app's own word for it, which the tool asks for.
+      "На пауза.", "Pausiert.", "En pausa.", "En pause.", "In pausa.", "一時停止中", "Gepauzeerd.", "Pausat.", "已暂停。",
+    ]) expect(withoutPauseWord(answer), answer).toBe("");
+  });
+
+  it("keeps whatever else is in it, and what is about another pause", () => {
+    for (const [answer, kept] of [
+      ["They open at ten."], ["Yes. The call is paused.", "Yes."], ["Paused. They open at ten.", "They open at ten."], ["The call is paused and they open at ten."],
+      ["The backup is paused because the disk is full."], ["The call with John is on hold."], ["You can continue."], ["Okay."],
+      ["Разговорът е на пауза. Отварят в десет.", "Отварят в десет."], ["Архивът е на пауза."], ["Das Gespräch ist pausiert. Sie öffnen um zehn.", "Sie öffnen um zehn."],
+      ["通話を一時停止しました。十時に開きます。", "十時に開きます。"], ["バックアップは一時停止中です。"], ["会议已暂停。"],
+      ["Of course! Got it. The call is paused. Your flight leaves at nine.", "Your flight leaves at nine."], ["Paused. Press Continue when you're ready. They open at ten.", "They open at ten."],
+      // A pause as a thing is a break.
+      ["Die Pause ist jetzt."], ["Jetzt ist die Pause."], ["Der Anruf ist pausiert. Die Pause ist jetzt.", "Die Pause ist jetzt."], ["Der Anruf ist pausiert, die Pause ist jetzt."],
+      ["The pause is now."], ["Пауза е сега."], ["La pausa es ahora."], ["La pause est maintenant."], ["La pausa è adesso."], ["De pauze is nu."], ["Paus är nu."], ["一時停止は今です。"],
+      // Paused, but who or what?
+      ["Nothing is paused."], ["You are on hold."], ["Je suis en pause."], ["On hold."], ["I checked the print job. Paused."], ["The call is paused, it's on now."],
+    ]) expect(withoutPauseWord(answer), answer).toBe(kept ?? answer);
+  });
+});
 
 describe("asksToEndCall", () => {
   it.each(Object.entries(REQUESTS))("hears the request in %s", (_language, said) => {

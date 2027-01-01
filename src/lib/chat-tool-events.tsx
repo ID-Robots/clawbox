@@ -143,7 +143,7 @@ export const TOOL_STEP_APPS: Readonly<Record<ToolBrand, ToolStepApp>> = Object.f
       prime_radiant_page_create: "create", prime_radiant_page_edit: "update", prime_radiant_page_delete: "remove",
       prime_radiant_page_merge: "update", prime_radiant_pages_bulk_edit: "update",
       prime_radiant_claim_add: "create", prime_radiant_claim_edit: "update", prime_radiant_claim_delete: "remove",
-      prime_radiant_claim_verify: "verify", prime_radiant_review_resolve: "review", prime_radiant_review_raise: "review",
+      prime_radiant_claim_verify: "verify", prime_radiant_review_resolve: "review", prime_radiant_review_answer: "review", prime_radiant_review_raise: "review",
       prime_radiant_undo: "undo", prime_radiant_ingest_preview: "import", prime_radiant_ingest_start: "import",
       prime_radiant_ingest_stop: "stop", prime_radiant_ingest_retry: "import", prime_radiant_nightly_run: "run",
       prime_radiant_nightly_merge: "update", prime_radiant_connect_run: "run", prime_radiant_settings_update: "settings",

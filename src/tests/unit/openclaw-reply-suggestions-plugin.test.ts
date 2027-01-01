@@ -119,6 +119,13 @@ describe("clawbox-reply-suggestions", () => {
     expect(sdk.prepare).toHaveBeenCalledTimes(2);
   });
 
+  it("prepares each agent's own model", async () => {
+    sdk.provider = "deepseek";
+    const ask = load(coreOnClawboxAi);
+    for (const agentId of ["main", "support"]) expect((await ask({ ...params, agentId }))[0]).toBe(true);
+    expect(sdk.prepare).toHaveBeenLastCalledWith({ cfg, agentId: "support" });
+  });
+
   it("does not ask ClawBox AI again when the call failed", async () => {
     Object.assign(sdk, { provider: "deepseek", fail: true });
     const complete = vi.fn(coreOnClawboxAi);

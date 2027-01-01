@@ -89,6 +89,8 @@ let project: string;
 let restore: () => void;
 let clock: number;
 let teamId: string;
+/** What the worker's folder name got added, where a folder kept by an earlier team has the usual one. */
+let own: string;
 let team: typeof import("@/lib/coding-team");
 let ec2: typeof import("@/lib/coding-machines-ec2");
 let budget: typeof import("@/lib/coding-machines-budget");
@@ -103,7 +105,7 @@ const subjects = (name: string) => {
     return null;
   }
 };
-const workspace = () => path.join(ssh.home, "clawbox-work", `${teamId}-t1-1`);
+const workspace = () => path.join(ssh.home, "clawbox-work", `${teamId}-t1-1${own}`);
 const kept = () => JSON.parse(fs.readFileSync(path.join(root, "data", "coding-machines-kept.json"), "utf8")).kept as Record<string, unknown>[];
 const held = () => JSON.parse(fs.readFileSync(path.join(root, "data", "coding-machines-holds.json"), "utf8")).holds as Record<string, unknown>[];
 const notes = () => team.getTeam(teamId)!.log.filter((e) => e.type === "note").map((e) => e.message);
@@ -136,7 +138,7 @@ async function pass(later = 0) {
  * the instance, whose connection was gone when the work was to come home: the
  * instance keeps it, and the worktree is removed as after any run.
  */
-beforeEach(async () => {
+beforeEach(async ({ task }) => {
   restore = saveEnv("CLAWBOX_ROOT");
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-kept-")));
   process.env.CLAWBOX_ROOT = root;
@@ -172,6 +174,8 @@ beforeEach(async () => {
   Object.assign(board.tasks[0], { attempts: 1, branch: branch() });
   board.status = "failed";
   boards.saveBoard(board);
+  own = task.name.includes("the folder's name was taken") ? teamId.replace("team", "") : "";
+  if (own) fs.mkdirSync(path.join(project, ".clawbox", "worktrees", "t1-1"), { recursive: true });
   const made = await trees.addWorkerWorktree(project, teamId, "t1", 1);
   if (!made.ok) throw new Error(made.detail);
   expect(await remote.sendCheckout({ machine: MACHINE, teamId, checkout: made })).toMatchObject({ ok: true });
@@ -219,6 +223,13 @@ describe("work kept on an EC2 instance", () => {
     await pass(9 * HOUR);
     expect(aws.calls).toEqual(["StopInstances", "StartInstances", "TerminateInstances"]);
     expect(ssh.ran).toEqual(["harvest", "wipe"]);
+  });
+
+  it("comes home the same when the folder's name was taken by an earlier team's kept one", async () => {
+    await pass(25 * MIN);
+    expect(git(project, "show", `${branch()}:left.txt`)).toBe("not committed");
+    expect(fs.existsSync(workspace())).toBe(false);
+    expect(kept()).toEqual([]);
   });
 
   it("of a team closed long ago is found again by a restarted server, also from a list written before tries were counted", async () => {

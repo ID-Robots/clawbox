@@ -6,8 +6,10 @@ import {
   CallAbout,
   CallCrab,
   CallCrabButton,
+  CallHint,
   CallLastMinute,
   CallMotion,
+  CallPauseButton,
   CallRoundButton,
   CallTimer,
   CloseIcon,
@@ -75,6 +77,7 @@ export default function CallScreen({ call, name }: CallViewProps) {
   const timeLeft = useCallTimeLeft(call);
   const { state } = call;
   const live = isCallLive(state.phase);
+  const paused = state.phase === "paused";
   const speaker = useSpeaker(call.output, live && state.phase !== "connecting");
   const up = state.phase !== "idle";
   const full = up && !state.minimised;
@@ -129,9 +132,11 @@ export default function CallScreen({ call, name }: CallViewProps) {
             </span>
           </span>
         </button>
-        <CallRoundButton label={state.muted ? tr("call.unmute", "Unmute") : tr("call.mute", "Mute")} size={44} tone={state.muted ? "off" : "glass"} pressed={state.muted} onClick={call.toggleMute} testId="call-mute">
-          <MicIcon size={20} off={state.muted} />
-        </CallRoundButton>
+        {paused ? <CallPauseButton call={call} size={44} icon={20} /> : (
+          <CallRoundButton label={state.muted ? tr("call.unmute", "Unmute") : tr("call.mute", "Mute")} size={44} tone={state.muted ? "off" : "glass"} pressed={state.muted} onClick={call.toggleMute} testId="call-mute">
+            <MicIcon size={20} off={state.muted} />
+          </CallRoundButton>
+        )}
         <CallRoundButton label={tr("call.end", "End")} size={44} tone="end" onClick={call.hangUp} testId="call-end">
           <HangUpIcon size={22} />
         </CallRoundButton>
@@ -190,11 +195,7 @@ export default function CallScreen({ call, name }: CallViewProps) {
 
         <div style={{ flex: "1 0 0" }} />
 
-        {live && !call.fullDuplex && state.phase !== "connecting" && (
-          <p data-testid="call-slow-mode" style={{ flexShrink: 0, margin: "0 28px 22px", fontSize: 14, lineHeight: 1.45, textAlign: "center", color: "rgba(255,255,255,0.8)" }}>
-            {tr("call.slowMode", "Simple call: a little slower. Tap the crab to interrupt.")}
-          </p>
-        )}
+        <CallHint call={call} style={{ flexShrink: 0, margin: "0 28px 22px", fontSize: 14, textAlign: "center", color: "rgba(255,255,255,0.8)" }} />
       </div>
       {live && (
         <div style={{ position: "relative", flexShrink: 0, width: "100%", display: "grid", gridAutoFlow: "column", gridAutoColumns: "minmax(0, 116px)", justifyContent: "center" }}>
@@ -205,10 +206,11 @@ export default function CallScreen({ call, name }: CallViewProps) {
               <SpeakerIcon size={30} />
             </CallRoundButton>
           )}
+          <CallPauseButton call={call} size={76} icon={30} showLabel />
           <CallRoundButton label={tr("call.end", "End")} size={76} tone="end" showLabel onClick={call.hangUp} testId="call-end">
             <HangUpIcon size={36} />
           </CallRoundButton>
-          <CallRoundButton label={state.muted ? tr("call.unmute", "Unmute") : tr("call.mute", "Mute")} size={76} tone={state.muted ? "off" : "glass"} pressed={state.muted} showLabel onClick={call.toggleMute} testId="call-mute">
+          <CallRoundButton label={state.muted ? tr("call.unmute", "Unmute") : tr("call.mute", "Mute")} size={76} tone={state.muted ? "off" : "glass"} pressed={state.muted} off={paused} showLabel onClick={call.toggleMute} testId="call-mute">
             <MicIcon size={30} off={state.muted} />
           </CallRoundButton>
         </div>

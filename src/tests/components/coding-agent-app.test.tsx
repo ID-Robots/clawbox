@@ -166,6 +166,7 @@ function stubFetch(
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
     const url = input.toString();
     if (url.startsWith("/setup-api/coding-agent/status")) return json(payload());
+    if (url === "/setup-api/coding-agent/history") return json({ usage: { pullRequests: 0 } });
     // The wizard's first step is behind the paid-plan gate (owner's decision,
     // 2026-09-14), so every box in this suite is on a paid plan. `flash` is
     // the plan marketed as Pro — the internal names are off by one.
@@ -1340,6 +1341,49 @@ describe("CodingAgentApp", () => {
       // columns, and a button that vanishes leaves a hole in it. A confirmed
       // tap still cannot answer with nothing, which is what this pins.
       expect(await screen.findByTestId("coding-agent-clear")).toBeDisabled();
+    });
+
+    it("offers to clear a history of pull requests with no task and no GitHub account", async () => {
+      stubFetch({ enabled: true, readiness: READY }, []);
+      const rest = globalThis.fetch;
+      const summary = { mode: "standard", liveKept: 30, counts: { live: 0, older: 0 }, usage: { pullRequests: 120, total: 120 }, disk: { freeBytes: null, totalBytes: null, minFreeBytes: 0, low: false }, transcripts: [] };
+      vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) =>
+        String(url).endsWith("/coding-agent/history") ? Promise.resolve(Response.json(summary)) : rest(url, init));
+      render(<CodingAgentApp />);
+      await toPage("settings");
+      await openAdvanced("reset");
+      await waitFor(() => expect(screen.getByTestId("coding-agent-clear")).toBeEnabled());
+    });
+
+    it("offers Clear when the box could not say whether there is a history", async () => {
+      stubFetch({ enabled: true, readiness: READY }, []);
+      const rest = globalThis.fetch;
+      vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) =>
+        String(url) === "/setup-api/coding-agent/history" ? Promise.resolve(Response.json({ error: "Could not read the run history" }, { status: 500 })) : rest(url, init));
+      render(<CodingAgentApp />);
+      await toPage("settings");
+      await openAdvanced("reset");
+      await waitFor(() => expect(screen.getByTestId("coding-agent-clear")).toBeEnabled());
+    });
+
+    it("goes by the latest answer about the history, not by the last to arrive", async () => {
+      stubFetch({ enabled: true, readiness: READY }, []);
+      const rest = globalThis.fetch;
+      const answers: ((bytes: number) => void)[] = [];
+      vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) =>
+        String(url) === "/setup-api/coding-agent/history"
+          ? new Promise<Response>((done) => { answers.push((bytes) => done(Response.json({ usage: { pullRequests: bytes } }))); })
+          : rest(url, init));
+      render(<CodingAgentApp />);
+      await toPage("settings");
+      await openAdvanced("reset");
+      const asked = answers.length;
+      act(() => { window.dispatchEvent(new Event(CODING_AGENT_CHANGED_EVENT)); });
+      await waitFor(() => expect(answers.length).toBeGreaterThan(asked));
+      await act(async () => { answers.slice(asked).forEach((say) => say(120)); });
+      await waitFor(() => expect(screen.getByTestId("coding-agent-clear")).toBeEnabled());
+      await act(async () => { answers.slice(0, asked).forEach((say) => say(0)); await new Promise((r) => setTimeout(r, 20)); });
+      expect(screen.getByTestId("coding-agent-clear")).toBeEnabled();
     });
 
     it("offers nothing to clear when only drafts and paused runs are left — the route keeps every one of them", async () => {

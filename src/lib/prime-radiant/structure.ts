@@ -57,7 +57,7 @@ import {
   type RecordInfo,
   type RecordType,
 } from "./records";
-import { isIsoDate, ownerVerified, type Claim, type PageFrontmatter, type PrivacyTier } from "./schema";
+import { hasVerification, isIsoDate, ownerVerified, type Claim, type PageFrontmatter, type PrivacyTier } from "./schema";
 import type { DomainSetting } from "./settings";
 import type { VaultSnapshot, VaultTx } from "./vault";
 import { addToIndex } from "./writer";
@@ -295,10 +295,6 @@ function domainLabel(name: string): string {
 
 function isEntity(p: Page): boolean {
   return p.fm.type === "entity" || p.path.startsWith("entities/");
-}
-
-function isVerifiedPage(fm: PageFrontmatter): boolean {
-  return !!fm.verified || fm.claims.some((c) => !!c.verified);
 }
 
 function stringList(v: unknown): string[] {
@@ -806,7 +802,7 @@ export function planStructure(snapshot: Pick<VaultSnapshot, "pages" | "indexBody
   const retired = new Set<string>(options.ledgerRetired ?? []);
   for (const p of pages) for (const id of p.fm.retiredClaimIds) retired.add(id);
   const leafByPath = new Map(leaves.map((l) => [l.page.path, l]));
-  const top = entities.filter((e) => e.inbound > 0 && !isVerifiedPage(e.page.fm)).slice(0, Math.max(0, options.enrichTop ?? DEFAULT_ENRICH_TOP));
+  const top = entities.filter((e) => e.inbound > 0 && !hasVerification(e.page.fm)).slice(0, Math.max(0, options.enrichTop ?? DEFAULT_ENRICH_TOP));
   const entityPaths = new Set(entities.map((e) => e.page.path));
   for (const { page: ent } of top) {
     const names = new Set([ent.fm.title, ...stringList(ent.fm.aliases)].map(normName).filter((n) => n.length >= 3));
@@ -1058,7 +1054,7 @@ export function planStructure(snapshot: Pick<VaultSnapshot, "pages" | "indexBody
   const writes: PlannedWrite[] = [];
   for (const [path, want] of [...next.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
     const original = byPath.get(path);
-    if (original && isVerifiedPage(original.fm)) {
+    if (original && hasVerification(original.fm)) {
       if (original.body.trim() !== want.body.trim() || JSON.stringify(original.fm) !== JSON.stringify(want.fm)) stats.skippedVerified++;
       next.set(path, { fm: original.fm, body: original.body, created: false });
       continue;

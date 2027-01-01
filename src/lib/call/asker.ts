@@ -5,7 +5,7 @@ import { liveTurnKeys, turnsCalling } from "@/lib/harness/hermes-live-turn";
 import { gatewayWsActiveSessions } from "@/lib/openclaw-gateway-ws";
 import { hasOpenCall } from "./open-calls";
 
-/** Whose assistant it is that uses `call_end`, `call_ring` or `call_state`: every person of the box has the same one. */
+/** Whose assistant it is that uses `call_end`, `call_pause`, `call_ring` or `call_state`: every person of the box has the same one. */
 
 /** The gateway answers in well under a second; the tool waits for this route. */
 const ACTIVE_SESSIONS_MS = 2_500;

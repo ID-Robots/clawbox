@@ -1808,10 +1808,69 @@ describe("the coding agent's shared copy of the ChatGPT sign-in (TASK-3850)", ()
     expect(raw).not.toContain("refresh-core");
 
     rotatedHome(expiringToken("acct-other", "rotated", 3600));
+    rmSync(codingAuth); // the live copy would stay: it is newer than core's
     runWithRoot();
     raw = readFileSync(codingAuth, "utf-8");
     expect(JSON.parse(raw).tokens.access_token).toBe(coreExpired);
     expect(raw).not.toContain("refresh-");
+  });
+
+  describe("with the copy holding a token that expires in 60 minutes", () => {
+    let held: string;
+    const copyToken = () => JSON.parse(readFileSync(codingAuth, "utf-8")).tokens.access_token;
+
+    beforeEach(() => {
+      held = expiringToken("acct-1", "held", 3600);
+      seedProfile(held);
+      runWithRoot();
+      expect(copyToken()).toBe(held);
+      // Only the store speaks from here on: no app-server home to adopt from.
+      rmSync(path.dirname(codexHomeAuthPath), { recursive: true, force: true });
+    });
+
+    it("leaves it alone when the store's token of the same account expires earlier", () => {
+      const before = readFileSync(codingAuth, "utf-8");
+      seedProfile(expiringToken("acct-1", "older", 600));
+      runWithRoot();
+      expect(readFileSync(codingAuth, "utf-8")).toBe(before);
+      expect(readdirSync(codingDir)).toEqual(["auth.json"]);
+    });
+
+    it("leaves a newer one alone that another pass wrote after this pass's first look", () => {
+      seedProfile(expiringToken("acct-1", "second", 5400));
+      const newest = JSON.stringify({ auth_mode: "chatgptAuthTokens", tokens: { access_token: expiringToken("acct-1", "newest", 7200), refresh_token: "" } });
+      // The other pass lands right after this one wrote its temp file.
+      const preload = path.join(home, "other-pass.cjs");
+      writeFileSync(preload, `
+        const fs = require("node:fs");
+        const real = fs.writeFileSync;
+        fs.writeFileSync = (file, ...rest) => {
+          real(file, ...rest);
+          if (String(file).endsWith(".tmp")) real(${JSON.stringify(codingAuth)}, ${JSON.stringify(newest)});
+        };
+      `);
+      execFileSync("node", ["--require", preload, SCRIPT, openclawHome, homeAuthPath], {
+        env: { ...process.env, OPENCLAW_STATE_DIR: "", CODEX_AUTH_MIRROR_QUIET: "1", CLAWBOX_ROOT: root },
+      });
+      expect(readFileSync(codingAuth, "utf-8")).toBe(newest);
+      expect(readdirSync(codingDir)).toEqual(["auth.json"]);
+    });
+
+    it("takes the store's token when it expires later, has no readable expiry, or is another account's", () => {
+      for (const next of [expiringToken("acct-1", "later", 7200), accessToken("acct-1", "no-expiry"), held, expiringToken("acct-2", "earlier", 600)]) {
+        seedProfile(next);
+        rmSync(path.dirname(codexHomeAuthPath), { recursive: true, force: true });
+        runWithRoot();
+        expect(copyToken()).toBe(next);
+      }
+    });
+
+    it("still goes when the share is switched off", () => {
+      seedProfile(expiringToken("acct-1", "older", 600));
+      setShare(false);
+      runWithRoot();
+      expect(readdirSync(codingDir)).toEqual([]);
+    });
   });
 });
 

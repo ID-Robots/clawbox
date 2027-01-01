@@ -101,6 +101,14 @@ describe("signing in through the relay", () => {
     expect((await box.ask(start, "owner", {})).body).toMatchObject({ code: "already_connected" });
   });
 
+  it("still says waiting while the answer is being exchanged, for a card told otherwise stops looking", async () => {
+    const seen: unknown[] = [];
+    box.answers.set(TOKEN, async () => { seen.push((await box.ask(status, "owner")).body); return { ok: true, authed_user: user(1) }; });
+    expect((await answered(await begin(), { code: "slack-code" })).status).toBe(200);
+    expect(seen).toEqual([{ configured: true, state: "waiting", account: null }]);
+    expect((await box.ask(status, "owner")).body.state).toBe("connected");
+  });
+
   it("takes a state once, only its own, and only in time", async () => {
     box.answers.set(TOKEN, () => ({ ok: false, error: "invalid_code" }));
     const url = await begin();
@@ -153,12 +161,19 @@ describe("signing in through the relay", () => {
     expect(box.files("slack")).toEqual([]);
   });
 
-  it("offers nothing without a client id", async () => {
+  it("signs in with the built-in id when the box names none", async () => {
     await box.close();
     await open("");
-    expect((await box.ask(status, "owner")).body).toEqual({ configured: false, state: "none", account: null });
-    expect(await box.ask(start, "owner", {})).toMatchObject({ status: 404, body: { code: "not_configured" } });
+    expect((await box.ask(status, "owner")).body).toEqual({ configured: true, state: "none", account: null });
+    expect((await begin()).searchParams.get("client_id")).toBe("4295345919840.13013058614823");
+  });
+
+  it("offers nothing when it is switched off", async () => {
+    await box.close();
+    await open("off");
     expect(await use("channels")).toMatchObject({ status: 409, body: { code: "not_connected" } });
+    expect(await box.ask(start, "owner", {})).toMatchObject({ status: 404, body: { code: "not_configured" } });
+    expect((await box.ask(status, "owner")).body).toEqual({ configured: false, state: "none", account: null });
     expect(box.asked).toEqual([]);
   });
 });

@@ -322,6 +322,27 @@ const CASES: Case[] = [
     bad: { id: REV, action: "dismiss", reason: 7, confirm: true },
   },
   {
+    tool: "prime_radiant_review_answer",
+    args: { id: REV, action: "pick", candidate: 2, reason: "The catalogue is newer.", source: "concepts/catalogue.md" },
+    reply: { item: { id: REV, status: "resolved", claimId: CLAIM }, commit: SHA, retired: ["acme-sales/catalogue/blue-widget"] },
+    method: "POST",
+    path: `${BASE}/review/${REV}/resolve`,
+    // No confirm: nobody's word but its own, and the route takes it as that.
+    sent: { body: { action: "pick", candidate: 1, reason: "The catalogue is newer.", source: "concepts/catalogue.md" } },
+    says: /Settled rev-0123456789ab: under acme-sales\/pricing\/blue-widget, stamped as your own answer, not a person's/,
+    bad: { id: REV, action: "later", reason: "x", source: "y" },
+  },
+  {
+    tool: "prime_radiant_review_answer",
+    args: { id: REV, action: "cannot", reason: "Neither page has a date." },
+    reply: { item: { id: REV, status: "open", claimId: CLAIM }, commit: null, retired: [] },
+    method: "POST",
+    path: `${BASE}/review/${REV}/resolve`,
+    sent: { body: { action: "cannot", reason: "Neither page has a date." } },
+    says: /rev-0123456789ab stays open, and a person is asked/,
+    bad: { id: REV, action: "cannot" },
+  },
+  {
     tool: "prime_radiant_review_raise",
     args: { claim_id: CLAIM, candidates: ["10 EUR", "12 EUR"], note: "The price list changed." },
     reply: { item: { id: REV } },
@@ -475,7 +496,7 @@ const CASES: Case[] = [
     method: "GET",
     path: `${BASE}/daily`,
     sent: { query: { owner: "Иван Иванов" } },
-    says: /"language": "bg"[\s\S]*"sending": "Sending is off[\s\S]*"ask": "Още ли е вярно\?[\s\S]*"tool": "prime_radiant_claim_verify",\s*"id": "acme-sales\/pricing\/blue-widget"/,
+    says: /"language": "bg"[\s\S]*"sending": "Asking in chat is off[\s\S]*"ask": "Още ли е вярно\?[\s\S]*"tool": "prime_radiant_claim_verify",\s*"id": "acme-sales\/pricing\/blue-widget"/,
     bad: { owner: "x".repeat(81) },
   },
 ];
@@ -572,13 +593,13 @@ describe.each(CASES)("$tool", (c) => {
 });
 
 describe("golden and daily questions", () => {
-  it("lists the owners and never offers to send while sending is off; says it may when the owner turned it on", async () => {
+  it("lists the owners and never offers to message anyone, with asking in chat off or on", async () => {
     api.mockResolvedValue({ initialised: true, outbound: false, perOwner: 5, owners: [{ owner: "Sales team", domains: ["acme-sales"], language: "en", waiting: 3 }] });
     const off = await harness().call("prime_radiant_daily_questions", {});
     expect(off.isError).toBe(false);
     if (off.isError) return;
     expect(JSON.parse(off.text)).toEqual({
-      sending: expect.stringMatching(/^Sending is off: .*do not message anyone\.$/),
+      sending: expect.stringMatching(/^Asking in chat is off: .*do not message anyone\.$/),
       per_owner: 5,
       owners: [{ owner: "Sales team", domains: ["acme-sales"], language: "en", waiting_today: 3 }],
     });
@@ -586,7 +607,7 @@ describe("golden and daily questions", () => {
     api.mockResolvedValue({ initialised: true, outbound: true, owner: "Sales team", language: "en", questions: [] });
     const on = await harness().call("prime_radiant_daily_questions", { owner: "Sales team" });
     if (on.isError) throw new Error(on.error.message);
-    expect(JSON.parse(on.text).sending).toMatch(/^Sending is on: you may send them .* not on a timer of your own\.$/);
+    expect(JSON.parse(on.text).sending).toMatch(/^Asking in chat is on: ClawBox itself gives you at most one question a day for a person, .*never send a message for one\.$/);
   });
 
   it("hands the assistant the answer path of each daily question, a review item with no claim fixed first, then dismissed", async () => {
@@ -970,6 +991,46 @@ describe("arguments the handler checks itself", () => {
     api.mockResolvedValue({ item: { id: REV, status: "resolved", claimId: CLAIM }, commit: SHA, retired: [] });
     await harness().call("prime_radiant_review_resolve", { id: REV, action: "own_answer", text: "11 EUR.", confirm: true });
     expect(call()[1].body).toEqual({ action: "new", text: "11 EUR.", confirm: true });
+  });
+
+  it("offers no undo of a verification, and still offers it of every other change", async () => {
+    const reply = { item: { id: REV, status: "resolved", claimId: CLAIM }, claimId: CLAIM, id: CLAIM, page: "concepts/pricing.md", commit: SHA, retired: [] };
+    const said = async (tool: string, args: Record<string, unknown>) => {
+      api.mockResolvedValue(reply);
+      const out = await harness().call(tool, args);
+      return out.isError ? out.error.message : out.text;
+    };
+    for (const [tool, args] of [
+      ["prime_radiant_claim_verify", { id: CLAIM, confirm: true }],
+      ["prime_radiant_review_resolve", { id: REV, action: "pick", candidate: 1, confirm: true }],
+      ["prime_radiant_review_resolve", { id: REV, action: "own_answer", text: "11 EUR.", confirm: true }],
+      ["prime_radiant_review_answer", { id: REV, action: "pick", candidate: 1, reason: "x", source: "x" }],
+    ] as const) {
+      const text = await said(tool, args);
+      expect(text).toMatch(/Commit 0123456789ab — in the page's History\. A verification is never undone: to change the fact, verify the right answer\./);
+      expect(text).not.toMatch(/prime_radiant_undo|take it back/);
+    }
+    expect(await said("prime_radiant_claim_delete", { id: CLAIM, page: "concepts/pricing.md", confirm: true })).toMatch(/History; prime_radiant_undo can take it back\./);
+  });
+
+  it("wants the candidate, the text and the source of an answer of its own, and never sends a confirm", async () => {
+    const own = { id: REV, reason: "The catalogue is newer." };
+    for (const args of [{ ...own, action: "pick", source: "x" }, { ...own, action: "own_answer", source: "x" }, { ...own, action: "pick", candidate: 1 }, { ...own, action: "dismiss" }]) {
+      const out = await harness().call("prime_radiant_review_answer", args);
+      expect(out.isError && out.error.code).toBe("BAD_ARGUMENT");
+    }
+    expect(api).not.toHaveBeenCalled();
+    api.mockResolvedValue({ item: { id: REV, status: "resolved", claimId: CLAIM }, commit: SHA, retired: [] });
+    await harness().call("prime_radiant_review_answer", { ...own, action: "own_answer", text: "11 EUR.", source: "x", confirm: true });
+    expect(call()[1].body).toEqual({ action: "new", text: "11 EUR.", reason: own.reason, source: "x" });
+  });
+
+  it("lists the items it is given by id, with what it answered before", async () => {
+    api.mockResolvedValue({ total: 1, counts: {}, items: [{ id: REV, kind: "contradiction", status: "open", sentAt: "2026-05-20T01:00:00.000Z", assistant: { answer: "cannot", reason: "No date." }, createdAt: "2026-05-01T00:00:00.000Z" }] });
+    const out = await harness().call("prime_radiant_review_list", { ids: [REV], status: "open", offset: 0, limit: 20 });
+    if (out.isError) throw new Error(out.error.message);
+    expect(call()[1].query).toMatchObject({ ids: REV });
+    expect(JSON.parse(out.text).items[0]).toMatchObject({ id: REV, put_to_you: "2026-05-20T01:00:00.000Z", you_answered: { answer: "cannot" } });
   });
 
   it("reads domains as name=owner", async () => {

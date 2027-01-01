@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { isSettled } from "@/lib/coding-agent-status";
 import { useT } from "@/lib/i18n";
-import { buildHarnessTestPrompt, dispatchChatMessage } from "@/lib/ui-events";
+import { buildHarnessTestPrompt, dispatchChatMessage, onCodingAgentChanged } from "@/lib/ui-events";
 import CodingAgentResetCard from "../CodingAgentResetCard";
 import CodingAgentSettingsPanel from "../CodingAgentSettingsPanel";
 import { Button, Dialog, Fold, PageHeader, Pad, Row } from "../kit";
@@ -17,7 +17,23 @@ export default function Settings({ app, onDelete }: { app: App; onDelete: (proje
   const { t } = useT();
   const { c, a, p } = app;
   const [asking, setAsking] = useState(false);
-  const nothing = !c.runs.some((r) => isSettled(r.status));
+  // A history of pull requests is there to clear too, finished tasks or not, signed in to GitHub or not.
+  const [prHistory, setPrHistory] = useState(false);
+  useEffect(() => {
+    let latest = 0;
+    const look = async () => {
+      const mine = ++latest;
+      const bytes = await fetch("/setup-api/coding-agent/history", { cache: "no-store" })
+        .then((res) => res.json())
+        .then((is: { usage?: { pullRequests?: number } | null }) => is.usage?.pullRequests)
+        .catch(() => undefined);
+      // Not told is not "none": Clear is offered then too.
+      if (mine === latest) setPrHistory(bytes !== 0);
+    };
+    void look();
+    return onCodingAgentChanged(() => void look());
+  }, []);
+  const nothing = !c.runs.some((r) => isSettled(r.status)) && !prHistory;
   const more = (
     <>
       <div className="co-folds" data-testid="coding-agent-owner-tools">

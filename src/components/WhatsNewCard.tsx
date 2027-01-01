@@ -30,8 +30,8 @@ interface WhatsNewCardProps {
 const SWIPE_PX = 40;
 
 /**
- * "What's new in 4.5": a dialog over the desktop, shown after a box lands on
- * 4.5 until the owner dismisses it (TASK-1059, TASK-1195).
+ * "What's new in 4.6": a dialog over the desktop, shown after a box lands on
+ * 4.6 until the owner dismisses it (TASK-1059, TASK-1195).
  *
  * A carousel, one highlight per slide: a screenshot of the feature, its title
  * and a line or two about it. The owner pages through with Back and Next, the
@@ -241,10 +241,10 @@ export default function WhatsNewCard({ state, onDismiss, onEngage }: WhatsNewCar
               data-testid="whats-new-slide"
               data-slide={index}
             >
-              {/* The frame keeps its shape while the picture loads, and its
-                  height is a share of the viewport, so a short screen gets a
-                  smaller picture rather than a dialog that runs off it. */}
-              <div className="relative mx-auto w-full max-h-[34dvh] aspect-[16/10] overflow-hidden rounded-xl border border-white/10 bg-black/40">
+              {/* The frame keeps its shape while the picture loads, and it
+                  is at most 34dvh high (54.4dvh wide), so a short screen gets
+                  a smaller picture, whole, rather than a dialog that runs off it. */}
+              <div className="relative mx-auto w-full max-w-[54.4dvh] aspect-[16/10] overflow-hidden rounded-xl border border-white/10 bg-black/40">
                 {/* A click on the picture opens it full screen too; the
                     button is the keyboard's and the screen reader's way. */}
                 {/* eslint-disable-next-line @next/next/no-img-element -- a fixed asset from public/, drawn at its own size */}

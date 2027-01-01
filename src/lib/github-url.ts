@@ -28,3 +28,13 @@ export function githubWebUrl(remote: string | null | undefined): string | null {
   const name = githubRepoName(remote);
   return name ? `https://github.com/${name}` : null;
 }
+
+/** `url` when it is a page on github.com over https, else null: the one kind of address the app's list of pull requests links to. */
+export function githubPage(url: string): string | null {
+  try {
+    const at = new URL(url);
+    return at.protocol === "https:" && at.host === "github.com" && !at.username && !at.password ? at.href : null;
+  } catch {
+    return null;
+  }
+}

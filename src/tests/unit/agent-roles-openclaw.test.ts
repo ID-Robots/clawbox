@@ -382,7 +382,7 @@ describe("install and uninstall on OpenClaw", () => {
     const soul = fs.readFileSync(path.join(ws, "SOUL.md"), "utf-8");
     expect(soul).toContain("You are Rae");
     expect(soul).toContain("`arxiv`: not installed");
-    expect(soul).toContain("Connection google: not connected");
+    expect(soul).toContain("Connection google: not available on this ClawBox yet");
     expect(fs.existsSync(path.join(ws, "MEMORY.md"))).toBe(false);
     expect(state.batches).toHaveLength(1);
     const after = state.config as { agents: { entries: Record<string, unknown> } };

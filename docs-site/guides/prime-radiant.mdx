@@ -8,7 +8,7 @@ summary: "A living wiki on your box: pages and facts written from your own docum
 writes a page for each one, with the facts it found listed on the page, each with
 where it came from and how sure it is.
 Every night it tidies the wiki, looks for facts that contradict each other, and asks
-you about anything it cannot settle alone.
+you about what neither it nor your assistant can settle.
 
 Open it from the **Prime Radiant** icon on the desktop, next to Memory Shard. The first
 time you open it, the box creates the wiki; there is nothing to set up.
@@ -19,7 +19,7 @@ want, and they do not come back.
 <Note>
 Prime Radiant writes its pages with ClawBox AI, or with this box's own model (Local AI or its
 External engine) when the box is not signed in to ClawBox AI, or with your own Anthropic account
-if you pick it under **Model that writes the pages**. Adding documents needs one of them.
+if you pick it under **Who writes the pages**. Adding documents needs one of them.
 Reading, reviewing and undoing work without any. See
 [ClawBox AI](/guides/clawbox-ai).
 </Note>
@@ -48,8 +48,8 @@ leaves out what the computer and your tools keep there.
   or `.sln`, or a `Makefile` next to source files — is not gone into. A folder you pick
   yourself is always read, even when it is a project: pick `~/Projects/acme` to read
   that project's documents. A notes vault kept in git (it has an `.obsidian` folder) is
-  not a code project. **Skip code projects** in Settings turns this off.
-- **Excluded folders** — the **Folders never read** list in Settings: version control,
+  not a code project. **Leave programming projects out** in Settings turns this off.
+- **Excluded folders** — the **Folders it never reads** list in Settings: version control,
   dependencies, caches, build output, logs, test data and examples (`test`, `tests`,
   `fixtures`, `e2e`, `examples` …), `snap` and `flatpak`, the Trash, and a few more.
 - **Boilerplate** kept as `.txt` or `.md`: `LICENSE`, `COPYING`, `NOTICE`, `AUTHORS`,
@@ -107,7 +107,7 @@ groups of pages that link most to each other), with its links drawn between them
 to turn it, scroll to zoom, right-drag to move it; hover a point to see its title, click
 it to light up its neighbours, and double-click it to open the page. The search box lights
 up matching pages and flies to them, the legend hides or shows a domain, and the
-**Insights** strip lists pages with no links, the most connected pages, and the pages
+**Worth a look** strip lists pages with no links, the most connected pages, and the pages
 that join one group to another. Where the browser cannot draw 3D, or when you have asked
 your system for less motion, the map is a still, flat picture of the same pages.
 
@@ -121,14 +121,25 @@ verified it. A page shows:
 
 - its **facts**, each with a confidence bar, its status and — when you have checked it —
   who verified it and when;
+- **how well each fact is backed** — well, partly or weakly — with the reasons: whether its
+  document is quoted, how recent it is, and whether a second, independent document says
+  the same. A second one counts only when there is no doubt: another page has the same
+  fact about the same thing, with the same value and unit (100 MB is not 100 Mb), and the
+  words quoted there say all of it and nothing else. A copy or another version of the same
+  document ("Lease - Copy (2)", "Lease version 2") does not count, and neither does a file
+  whose name differs only in a number or a date ("Invoice 417" and "Invoice 418"), nor a
+  file behind another version of the page, whatever it is called;
+- **Checked by the system** on a fact the nightly pass settled by itself, with the reason.
+  That is not a confirmation: only a person confirms a fact;
 - **where it came from**: the documents behind the page, and the evidence behind each fact;
 - **pages that link here** and the pages it links to;
 - anything the wiki's checks found on it.
 
 The search field on **Pages** narrows the list by title as you type. Press Enter, or
-**Search inside pages**, to find pages and facts through
-[Memory Shard](/guides/memory-shard), with verified answers first. Memory Shard has to
-be switched on for this; with it off, the results say so.
+**Search inside the pages**, to find pages and facts through
+[Memory Shard](/guides/memory-shard), with verified answers first and then better backed
+facts ahead of weaker ones. Memory Shard has to be switched on for this; with it off, the
+results say so.
 
 ## Settling disagreements
 
@@ -136,8 +147,8 @@ The **Review** tab holds the questions the wiki cannot answer alone: two pages t
 disagree about a fact, a nightly change to a page you have verified, or a failed check.
 Each item shows the disputed fact and the possible answers with their evidence. You can:
 
-- **Keep this answer** — that answer becomes the fact;
-- **Write the right answer** — your own one-line version becomes the fact;
+- **This is right** — that answer becomes the fact;
+- **Neither, I will write it** — your own one-line version becomes the fact;
 - **Later** — set it aside;
 - **Dismiss** — close it without changing anything.
 
@@ -149,9 +160,14 @@ by the nightly pass without asking you first.
 When a document behind a page you have verified changes, Prime Radiant tells you. An
 import keeps the page as you verified it, lists the document under **Left out**, and
 asks you in **Review**, showing what the document says now. The nightly pass, for the
-folders it reads each night, writes the change on its copy with your verified facts kept
-as they are, and holds the night: the **Review** item lists what the change adds and
-drops. Dismiss it, then **Merge** the night to take the change.
+folders it reads each night, does the same: your page stays as you verified it, the
+other pages of the night go into the wiki, and one **Review** item lists what the change
+would have added and dropped. To take it, edit the page, or add the new facts to it and
+verify them. Dismiss the item to leave the page as it is; you are asked again only when
+a document brings something new.
+
+The clear ones do not wait for you: the nightly pass settles them by itself, and gives
+your assistant a few of the rest (see [The nightly pass](#the-nightly-pass)).
 
 Below the questions, **Review** lists the wiki's failed checks (see [Checks](#checks)).
 
@@ -172,8 +188,9 @@ fact, verify the right answer.
 
 The **Checks**, under **Review**, run the wiki's rules over every page: pages that grew too long (with
 a suggested way to split them), missing summaries, pages nothing links to, pages without
-sources, pages past their re-check date, and anything that looks like a secret. Errors
-hold the nightly pass back; a secret is refused outright.
+sources, pages past their re-check date, and anything that looks like a secret. A page
+the nightly pass writes with an error in it is put back as it was, and the rest of the
+night goes in; a secret is refused outright.
 
 ## The nightly pass
 
@@ -184,10 +201,86 @@ other, runs its checks, and then merges the copy back. Only facts about the same
 are compared — the same customer, product or document — so two pages that merely word
 things alike (a black hole and a constitution) never become a question for you. Each
 comparison is a short, capped request to ClawBox AI; one that fails is asked again in
-smaller pieces, and what still fails is compared again the next night. When the copy would change a
-verified page, or a check fails, the night is **held**: its changes wait aside and its
-questions go to Review. Once you have settled them, **Merge** in the nightly card puts
-the night's work into the wiki. **Run now** starts a pass by hand.
+smaller pieces, and what still fails is compared again the next night. **Run now** starts
+a pass by hand.
+
+One bad page never keeps the others waiting. When the night would change a page you have
+verified, or writes one that fails a check, that page is put back as it was (a new one is
+left out) and everything else goes into the wiki. You get one question about it in
+**Review**, not a new one every night: it says what the night would have written, and you
+take it by editing or verifying the page.
+
+Only when the wiki as a whole would break — the merged pages would clash with something
+that changed during the night — is the night **held**: the wiki stays as it was and the
+night's changes wait aside. Settle its questions in Review, then **Take the changes in** in the nightly
+card tries again.
+
+Once the night is in the wiki, the pass goes through the open disagreements, old ones too,
+and settles the clear ones by itself:
+
+- both facts say the same in the same words, whatever order or notation they use: "the rent
+  of the north office is 300 EUR a month" and "the north office rent is €300 monthly";
+- both say the same and come from one document, or from two versions of it. Two versions
+  that disagree, a draft and its final too, stay with you;
+- one is an older price of the same thing, and both documents give the date;
+- a fact says something else than its own document does, and the other fact has what the
+  document says.
+
+Its rules are strict, so that a doubt always leaves the question open. Every word, number
+and unit of a fact must stand in the line of the document it was taken from: a line about
+"the office rent" is no proof for the rent of the north office. Two values are compared
+only when the two documents use the same sentence, word for word, apart from the value and
+its date. A fact must say itself which thing it is about, by a number, a direction or a
+colour ("flat 2", "the north office", "the red scanner"). A page's title never fills in
+what a line does not say. When ClawBox AI is asked about one of these, its answer alone
+settles nothing.
+
+Many open questions are no disagreement at all: two orders, two documents or two days, and
+both facts are true. The pass closes those too, when nothing speaks against it. It shows
+ClawBox AI the two facts with their pages' titles and the lines they come from, twice, the
+second time the other way round. Only when it says both times that both facts can be true
+is the question closed. No page and no fact is changed. A question is never closed this way
+when:
+
+- you or someone else has verified one of the facts or its page, or has answered the
+  question before;
+- both sides name the same invoice, order, waybill, declaration or receipt number, however
+  it is written;
+- both facts are on one page, or on two versions of one document;
+- a fact has no line of a document behind it;
+- the two facts are one sentence with two values, and neither names a document or a day.
+
+If you see it otherwise, open **Review**, choose **Settled** and press **Open it again**.
+The question is yours from then on, and the system does not close it again. What stays
+open waits in **Review** for you.
+
+No fact is deleted: an older one is marked as no longer current, a wrong one as disputed,
+and each is marked **Checked by the system**.
+Facts and pages you have confirmed are never touched, and a question about one of them
+stays yours. A night settles at most 200 questions, those that are no disagreement
+included; the rest wait for the next one. **Undo** in
+**History** takes such a change back and opens its questions again, and the system then
+leaves them to you.
+
+What is still open then goes to your assistant, at most ten questions a night, the most
+important first. It reads the pages and their documents, and either answers with a reason
+and the source that proves it, or says it cannot tell. Its answers carry the assistant's
+name, never yours, and do not count as **Confirmed**. A question about something a person has verified is never given to it.
+
+What the assistant cannot tell, or has not answered in two days, waits for a person in
+**Review**. The assistant can also ask that person itself, in the chat: turn on **The
+assistant may ask people in the chat** in **Test questions**. It is off by default, and only the
+owner can turn it on. Then the assistant asks at most one yes/no question a day for each
+person, at the end of an answer in a chat they are already having with it on this box. It
+never sends a message just to ask, and never asks in a group, in a messaging app such as
+Telegram, or in a guest's chat. The question goes to the page's owner when that name is a
+ClawBox username, or the box owner's name as the assistant knows it; on a box with one user
+it is always you. A question for anyone else stays in the app.
+
+Each night in the nightly card says in five numbers what it came to: pages merged, pages
+put back, questions settled alone, questions sent to the assistant, and questions waiting
+for people. When some of the questions settled alone were no disagreement at all, it says
+how many.
 
 Without an internet connection the pass still runs its checks and skips the steps that
 need ClawBox AI.
@@ -196,18 +289,18 @@ need ClawBox AI.
 
 | Setting | What it does |
 |---|---|
-| **Tidy the wiki every night**, and **At** | The nightly pass and its time. |
-| **Look for facts that contradict each other** | The contradiction search of the nightly pass. |
-| **Folders to read again each night** | New and changed documents in these folders are added during the nightly pass. |
-| **Domains and owners** | A new page in a domain gets that domain's owner. |
-| **Model calls at once** | How many writing requests run in parallel during an import. Lower it if the service reports too many requests. |
-| **Skip code projects** | On by default. A code project found inside a folder you add is not read; a project folder you add yourself always is. |
-| **Folders never read** | Folder names an import skips. **Restore the default list** brings back the shipped list. A list you never changed follows the shipped list as it grows; a list you changed is kept as it is. |
+| **Tidy up every night**, and **At what time** | The nightly pass and its time. |
+| **Look for facts that do not agree** | The contradiction search of the nightly pass. |
+| **Folders it reads again every night** | New and changed documents in these folders are added during the nightly pass. |
+| **Areas and who answers for them** | A new page in a domain gets that domain's owner. |
+| **Requests to the model at once** | How many writing requests run in parallel during an import. Lower it if the service reports too many requests. |
+| **Leave programming projects out** | On by default. A code project found inside a folder you add is not read; a project folder you add yourself always is. |
+| **Folders it never reads** | Folder names an import skips. **Put the usual list back** brings back the shipped list. A list you never changed follows the shipped list as it grows; a list you changed is kept as it is. |
 | **Memory** | Three switches, all off by default, that keep wiki data in the box's memory so a large wiki opens faster: each page's details and facts, page text as well, and the search index. Each one shows the memory it holds while it is on (on a wiki of 10,000 pages, roughly 70–180 MB for the details and facts, about as much again for the text, and 60–80 MB for the search index). Switching one off frees its memory at once; an edit made anywhere, in the app, by the nightly pass or in the files themselves, shows on the next read. |
 
 ## Usage
 
-**Settings** ends with **Model usage**: the tokens Prime Radiant's model calls sent and
+**Settings** ends with **How much AI it used**: the tokens Prime Radiant's model calls sent and
 received and how many calls there were — all told, by task and by model, and per import
 and per night. Each import in **Add** and each night in the nightly card shows its own
 tokens too. Prime Radiant shows tokens, never money. Embedding facts to compare them is
@@ -215,7 +308,7 @@ listed as **not measured**, because the embedding model reports no usage.
 
 Prime Radiant's model calls that go through ClawBox AI use the box's own sign-in, so they count
 against your plan's weekly allowance, the same pool a chat turn draws on. There is no
-separate Prime Radiant limit. **Model usage** shows how many tokens Prime Radiant used in
+separate Prime Radiant limit. **How much AI it used** shows how many tokens Prime Radiant used in
 the last seven days, next to how much of the weekly allowance is used. The count is
 approximate: only calls that got an answer are recorded. When the weekly allowance or
 the 5-hour burst limit runs out, an import stops after the first refused call. Nothing
@@ -223,7 +316,7 @@ is marked as failed: the documents it did not reach wait, and the next import of
 same folders, the nightly pass, or **Retry** picks them up once the allowance frees up.
 Each model step of the nightly pass stops the same way, notes "ClawBox AI allowance
 spent" with the time it frees up, and leaves the rest for the next night.
-**Settings → Providers** shows when that is.
+**Settings → AI** shows when that is.
 
 ## How the assistant uses it
 

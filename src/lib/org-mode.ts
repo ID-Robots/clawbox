@@ -170,6 +170,8 @@ const ORG_USER_API_READS: ReadonlySet<string> = new Set([
   "/setup-api/tts",
   "/setup-api/stt",
   "/setup-api/whisper",
+  // The page of a live wallpaper the owner had made; the route keeps the rest the owner's.
+  "/setup-api/live-wallpapers",
 ]);
 
 /** `/setup-api` trees a member of staff may READ: the mascot's pets (its sprites and thumbnails). */

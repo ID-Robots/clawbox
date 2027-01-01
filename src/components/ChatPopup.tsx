@@ -115,9 +115,9 @@ import { shouldPatchSessionDefaults } from '@/lib/harness/capabilities'
 // `extractText` stays with the gateway adapter: it strips that gateway's own
 // wrapper tags, which is genuinely OpenClaw-specific. `boundedAudio` is not,
 // and now lives with the rest of the media helpers.
-import { extractText, type GatewayLink } from '@/lib/harness/openclaw-gateway-adapter'
+import { extractText, helloScopes, type GatewayLink } from '@/lib/harness/openclaw-gateway-adapter'
 import { advanceChatStream, createChatStreamCursor } from '@/lib/chat-stream-message'
-import { chatKeyUser, defaultTranscriptKeyFor } from '@/lib/chat-scope'
+import { chatKeyUser, defaultTranscriptKeyFor, DESKTOP_OWN_TURN } from '@/lib/chat-scope'
 import { CallButton, mayCallFrom, useChatCall } from '@/components/ChatCall'
 import { isCallLineTaken, watchCallLine } from '@/lib/call/call-state'
 import { CHAT_TABS_ROUTE, chatOriginKey, cleanTabLabel, conversationToFollow, isChatTabKey, nextTabSeq, parseActiveRecord, parseTabList, sortTabs, tabLabelFromText, tabRoleAgentId, type ChatActiveRecord, type ChatTabRecord } from '@/lib/chat-tabs'
@@ -2583,6 +2583,8 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
   const wsRef = useRef<WebSocket | null>(null)
   const pendingRef = useRef<Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>>(new Map())
   const sessionKeyRef = useRef<string>('')
+  /** What the hello of `ws` granted; it says nothing about the socket after it. */
+  const grantedRef = useRef<{ ws: WebSocket | null; scopes?: string[] } | null>(null)
   // ── Tabs ──
   // `activeTabKeyRef` is what the hello handler binds the socket to on every
   // (re)connect — a gateway bounce or a provider switch must bring the owner
@@ -3188,6 +3190,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
   const gatewayLink = useMemo<GatewayLink>(() => ({
     request: (method, params) => wsRequest(method, params),
     sessionKey: () => sessionKeyRef.current,
+    grantedScopes: () => (wsRef.current && grantedRef.current?.ws === wsRef.current ? grantedRef.current.scopes : undefined),
     open: async () => { await connectRef.current() },
     close: () => { wsRef.current?.close(); wsRef.current = null; failPending('Not connected') },
     onStatus: (cb) => {
@@ -3264,7 +3267,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       // Without `previewUrl`: this turn's thumbnails were released when it
       // first went out, so its chip shows the image icon instead.
       const attachments = pending.attachments.map(a => ({ ...a, previewUrl: undefined }))
-      const item: QueuedSend = { id: uuid(), text: pending.text, attachments, voice: pending.voice, asked: pending.asked }
+      const item: QueuedSend = { id: uuid(), text: pending.text, attachments, voice: pending.voice, asked: pending.asked, background: pending.background }
       if (sessionKeyRef.current === key) {
         setQueuedSends(prev => [...prev, item])
         return
@@ -3818,6 +3821,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
           hasEverConnectedRef.current = true
 
           retryCountRef.current = 0
+          grantedRef.current = { ws, scopes: helloScopes(hello) }
           const h = hello as Record<string, unknown>
           const snapshot = h.snapshot as Record<string, unknown> | undefined
           const sessionDefaults = snapshot?.sessionDefaults as Record<string, unknown> | undefined
@@ -4979,7 +4983,11 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       // this read says otherwise, and only now may what is queued behind it go.
       const handedRun = handedRunRef.current
       handedRunRef.current = null
-      if (handedRun && activeRun !== false && !adapter.attachLiveTurn && !sendingRef.current) resumeRun(handedRun)
+      if (handedRun && activeRun !== false && !adapter.attachLiveTurn && !sendingRef.current) {
+        // The gateway took it before it came here: a drop is settled as for a run of this chat's own.
+        if (handedRun.runId) ackedRunsRef.current.add(handedRun.runId)
+        resumeRun(handedRun)
+      }
       setQueueHeld(false)
 
       // Open the FIRST conversation, but only on a box that actually has an
@@ -5351,6 +5359,8 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     handedRunRef.current = waits && stash ? stash : null
     if (stillRunning) {
       resumeRun(stash)
+      // Its end may have come before the tab was this chat's again: the read below says.
+      if (handed?.runId && !adapter.attachLiveTurn) cutOffRunRef.current = { runId: handed.runId, key, unread: true }
     }
     // A spoken question whose run finished while the owner was elsewhere:
     // the reply is in the history about to load, and it is still owed aloud.
@@ -5397,7 +5407,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
         setMessages(prev => [...prev, { role: 'system', text: storedError, timestamp: Date.now() }])
       }
     }
-  }, [input, queuedSends, attachments, clearTranscript, endImageWait, loadHistory, wsRequest, markActiveSeen, pinned, placeOf, focusPlace, commitSplit, mobile, onTabGoneProp, resumeRun, previewOwner])
+  }, [input, queuedSends, attachments, clearTranscript, endImageWait, loadHistory, wsRequest, markActiveSeen, pinned, placeOf, focusPlace, commitSplit, mobile, onTabGoneProp, resumeRun, previewOwner, adapter])
   useEffect(() => { switchSessionRef.current = switchSession }, [switchSession])
   // A tab handed back while it answers goes on being busy here, as one this chat
   // left mid-run is: Stop, and a composer that queues. Marked as it arrives, so
@@ -5460,16 +5470,20 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
   }, [pinned])
   useEffect(() => {
     const handed = handedRequestRef.current
-    if (!handed || !isOpen || status !== 'connected' || !mainSessionKey) return
-    if (handed.chatKey === mainSessionKey || tabKeys.includes(handed.chatKey)) {
+    if (!handed || !isOpen) return
+    const here = handed.chatKey === mainSessionKey || tabKeys.includes(handed.chatKey)
+    const connected = status === 'connected' && Boolean(mainSessionKey)
+    if (here && !connected) return
+    if (here) {
       handedRequestRef.current = null
       openRequest(handed)
       return
     }
     // Opened on another device: it is there once this chat has the box's list.
-    // One closed meanwhile never is, and a person who carries on is not moved.
+    // One closed meanwhile never is, and a person who carries on, before the
+    // chat has connected too, is not moved.
     const drop = () => { handedRequestRef.current = null }
-    const timer = window.setTimeout(drop, TAB_SYNC_TIMEOUT_MS)
+    const timer = connected ? window.setTimeout(drop, TAB_SYNC_TIMEOUT_MS) : undefined
     window.addEventListener('pointerdown', drop, true)
     window.addEventListener('keydown', drop, true)
     return () => {
@@ -7212,7 +7226,8 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
   useEffect(() => {
     if (pinned) return
     const handler = (e: Event) => {
-      if (!(e as CustomEvent<OpenChatDetail>).detail?.listen || !caps.canTranscribe) return
+      // During a call nothing could record, so words kept for Retry stay on screen.
+      if (!(e as CustomEvent<OpenChatDetail>).detail?.listen || !caps.canTranscribe || isCallLineTaken()) return
       if (voice.state === 'recording') sendRecording()
       else if (voice.state === 'idle' || voice.state === 'error') {
         // Words kept for Retry are given up by the next recording, not by the press.
@@ -8183,7 +8198,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     // On Local AI, a conversation too long for the local window holds the
     // message on its card for the owner's choice instead of starting a
     // minutes-long compaction on the box (TASK-2127).
-    if (longChatRef.current.admitTurn(sessionKeyRef.current, { text, attachments: sendAttachments, voice: origin.voice, asked: origin.asked })) return
+    if (longChatRef.current.admitTurn(sessionKeyRef.current, { text, attachments: sendAttachments, voice: origin.voice, asked: origin.asked, background: origin.background })) return
     // The owner chose where to be by speaking here: an arrival still waiting on
     // the box must not move this turn — queued until the gateway answers — or
     // the owner into another conversation afterwards (TASK-1364).
@@ -8202,7 +8217,9 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
       .map(a => `📎 ${a.name}`)
       .join('\n')
     const displayText = [fileNames, text].filter(Boolean).join('\n')
-    const idempotencyKey = origin.runKey ?? uuid()
+    // Its id says so when nobody wrote it: no question for the person rides along in it.
+    // A send asked again keeps the id it had, that mark included.
+    const idempotencyKey = origin.runKey ?? `${origin.background ? DESKTOP_OWN_TURN : ''}${uuid()}`
     // Stamped onto the bubble, not just sent with the request: it is how the
     // reconcile recognises the server's copy of this exact turn. Text cannot
     // do that job here — `displayText` carries the 📎 filenames while the
@@ -8446,7 +8463,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     // Nobody pressed Send on it: it waits out a reconnect until the open questions are read again.
     if (next.background && caps.hasLiveConnection && (status !== 'connected' || !questionsRead)) return
     setQueuedSends(rest)
-    startRun(next.text, next.attachments, { voice: next.voice === true, asked: next.asked === true, runKey: next.runKey })
+    startRun(next.text, next.attachments, { voice: next.voice === true, asked: next.asked === true, background: next.background === true, runKey: next.runKey })
   }, [holdSends, sending, queuedSends, questions, openQuestion, startRun, goneRole, caps.hasLiveConnection, status, questionsRead])
 
   const cancelQueuedSend = useCallback((id: string) => {
@@ -9240,7 +9257,7 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
     if (sendingRef.current) return
     sendingRef.current = true
     setSending(true)
-    const idempotencyKey = uuid()
+    const idempotencyKey = `${DESKTOP_OWN_TURN}${uuid()}`
     runIdRef.current = idempotencyKey
     void dispatchTurnRef.current(FIRST_CONVERSATION_OPENER, [], idempotencyKey)
   }, [caps.shouldOpenFirstConversation, caps.hasLiveConnection, status, transcriptReads])

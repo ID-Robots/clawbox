@@ -12,6 +12,10 @@ import History from "./History";
 import Overview from "./Overview";
 import { Job, ProjectMark, type App } from "./parts";
 import Standing from "./Standing";
+import type { FirstTab } from "./use-places";
+
+/** What the first page's tabs are called. */
+export const FIRST_TABS: Record<FirstTab, string> = { now: "codingAgent.app.now", projects: "codingAgent.app.projects", prs: "codingAgent.app.prs" };
 
 /** How many projects the page lists before "Show all". */
 const FIRST = 6;
@@ -24,7 +28,7 @@ export function Head({ app }: { app: App }) {
   const gear = t("codingAgent.openSettings"), solved = t("codingAgent.app.solved"), now = app.p.first === "now";
   return (
     <PageHeader
-      title={t(now ? "codingAgent.app.now" : "codingAgent.app.projects")} about={!now && app.c.status && t("codingAgent.app.projectsAbout")}
+      title={t(FIRST_TABS[app.p.first])} about={!now && app.c.status && t(app.p.first === "prs" ? "codingAgent.app.prsAbout" : "codingAgent.app.projectsAbout")}
       action={<Buttons>{(now ? app.c.projectsDir : app.c.projects.length > 0) && <Create app={app} />}<Button only kind="quiet" icon="fact_check" onClick={() => app.p.go("solved")} aria-label={solved} title={solved} testId="coding-agent-solved-open" /><Button only kind="quiet" icon="settings" onClick={() => app.p.showSettings(null)} aria-label={gear} title={gear} testId="coding-agent-settings-open" /></Buttons>}
     />
   );

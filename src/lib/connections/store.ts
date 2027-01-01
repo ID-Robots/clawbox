@@ -97,10 +97,11 @@ export const saveSignIn = (service: Service, signIn: SignIn) => writePrivate(sig
 
 /** What the card is told. `waiting` looks for a sign-in that is out; without a client id none can be. */
 export async function statusOf(service: Service, configured: boolean, waiting: () => Promise<Pick<ConnectionStatus, "code"> | null>): Promise<ConnectionStatus> {
+  // Looked for first: a sign-in that ends between the two looks is kept by the second.
+  const out = configured ? await waiting() : null;
   const signIn = await readSignIn(service);
   const base = { configured, account: signIn?.account ?? null };
   if (signIn?.accessToken) return { ...base, state: "connected" };
-  const out = configured ? await waiting() : null;
   return out ? { ...base, state: "waiting", ...out } : { ...base, state: signIn ? "expired" : "none" };
 }
 

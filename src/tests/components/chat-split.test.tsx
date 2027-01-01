@@ -1044,6 +1044,42 @@ describe("two chats in the docked panel", () => {
         expect(params(sentTo("chat.send", LISBON)[1]).message).toBe("and then");
       });
 
+      it("an answer the chat came back to and that ended while the line was down is not waited for: the queued message goes", async () => {
+        running = { [LISBON]: false };
+        putSplit(LISBON, "below");
+        mount();
+        await screen.findByText(LISBON_TEXT);
+        await waitFor(() => expect(composer(paneRoot()!).disabled).toBe(false));
+        for (const text of ["first question", "and then"]) {
+          const box = paneRoot()!.querySelector("textarea")!;
+          fireEvent.change(box, { target: { value: text } });
+          fireEvent.keyDown(box, { key: "Enter" });
+          await settle();
+        }
+        await waitFor(() => expect(within(paneRoot()!).getByTestId("chat-queued-send")).toBeTruthy());
+        running = { [LISBON]: true };
+        resizeTo(520);
+        await waitFor(() => expect(popups()).toHaveLength(1));
+        resizeTo(height);
+        await waitFor(() => expect(popups()).toHaveLength(2));
+        await waitFor(() => expect(within(paneRoot()!).getByTestId("chat-stop")).toBeTruthy());
+        await settle();
+        expect(sentTo("chat.send", LISBON)).toHaveLength(1);
+
+        down = true;
+        await act(async () => { for (const ws of [...sockets]) ws.onclose?.(); });
+        histories[LISBON] = [...histories[LISBON], { role: "user", content: [{ type: "text", text: "first question" }], timestamp: 800 }, assistantMessage("first answer", 900)];
+        running = { [LISBON]: false };
+        down = false;
+        await within(paneRoot()!).findByText("first answer", {}, { timeout: 15_000 });
+        await waitFor(() => expect(sentTo("chat.send", LISBON).map((f) => params(f).message)).toEqual(["first question", "and then"]));
+        const runId = params(sentTo("chat.send", LISBON)[1]).idempotencyKey;
+        await act(async () => {
+          for (const ws of sockets) ws.emit({ type: "event", event: "chat", payload: { sessionKey: LISBON, runId, state: "final", message: assistantMessage("second answer", 1000) } });
+        });
+        await waitFor(() => expect(within(paneRoot()!).queryByTestId("chat-stop")).toBeNull());
+      });
+
       it.each(["held", "refused"] as const)("a second message waits for the answer when the chat comes back mid-answer and its read is %s", async (how) => {
         running = { [LISBON]: false };
         putSplit(LISBON, "below");
@@ -1583,6 +1619,23 @@ describe("two chats in the docked panel", () => {
       await waitFor(() => expect(within(mainRoot()).getByTestId("chat-stop")).toBeTruthy());
       fireEvent.click(within(mainRoot()).getByTestId("chat-stop"));
       await waitFor(() => expect(sentTo("chat.abort", LISBON)).toHaveLength(1));
+    });
+
+    it("an answer that ended before its window, cut off, was sent back is not waited for", async () => {
+      const view = render(desk({ windowed: [LISBON], onBackToMain: vi.fn() }));
+      await ready();
+      fireEvent.change(composer(windowRoot()), { target: { value: "long question" } });
+      fireEvent.keyDown(composer(windowRoot()), { key: "Enter" });
+      await waitFor(() => expect(within(windowRoot()).getByTestId("chat-stop")).toBeTruthy());
+      await settle();
+      // The window missed the end, and the main chat had it before the tab was its own.
+      histories[LISBON] = [...histories[LISBON], assistantMessage("The long answer", 900)];
+      running = { [LISBON]: false };
+      fireEvent.click(within(windowRoot()).getByTestId("chat-window-back"));
+      view.rerender(desk({ window: false, windowed: [], openTab: { key: LISBON, seq: 1 } }));
+      await within(mainRoot()).findByText("The long answer");
+      await waitFor(() => expect(within(mainRoot()).queryByTestId("chat-stop")).toBeNull());
+      expect(within(tabEl(LISBON)).queryByTestId("chat-tab-busy")).toBeNull();
     });
 
     it.each(["the split", "its window"])("an answer that came back running from %s and ended while the line was down is not waited for", async (from) => {

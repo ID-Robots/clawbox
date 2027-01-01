@@ -142,7 +142,7 @@ function closingBrace(text: string, start: number): number {
  * The objects that may be verdicts: each one that names an index, and the
  * ones nested inside a wrapper that does not (`{"results": [...]}`).
  */
-function verdictObjects(objects: readonly Record<string, unknown>[], depth = 0): Record<string, unknown>[] {
+export function verdictObjects(objects: readonly Record<string, unknown>[], depth = 0): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = [];
   for (const o of objects) {
     if (readIndex(o) !== null || depth >= 3) {
@@ -160,7 +160,7 @@ function verdictObjects(objects: readonly Record<string, unknown>[], depth = 0):
   return out;
 }
 
-function readIndex(r: Record<string, unknown>): number | null {
+export function readIndex(r: Record<string, unknown>): number | null {
   for (const key of ["i", "id", "index", "pair"]) {
     const v = r[key];
     if (typeof v === "number" && Number.isInteger(v)) return v;

@@ -4,6 +4,7 @@ import ChromeDesktop from "@/app/page";
 import ChatPopup from "@/components/ChatPopup";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { _resetSessionUserForTest } from "@/lib/use-session-user";
+import { claimCallLine } from "@/lib/call/call-state";
 import { HOLD_TO_TALK_KEY } from "@/lib/chat-hold-to-talk";
 import { LEVEL_EVERY_MS, LISTEN_PENDING_MS, NO_SPEECH_MS, SEND_AFTER_QUIET_MS } from "@/lib/chat-voice-input";
 
@@ -534,6 +535,25 @@ describe("the microphone never outlives the chat", () => {
     expect(await screen.findByText(/No connection to the chat/)).toBeInTheDocument();
     expect(screen.getByTestId("voice-retry")).toBeInTheDocument();
     expect(transcribeCalls).toBe(0);
+  });
+
+  it("keeps those words for Retry when the button is pressed during a call", async () => {
+    const button = await pressAndListen();
+    await speak(500);
+    gatewayUp = false;
+    await act(async () => { FakeGatewayWs.last!.drop(); });
+    await screen.findByTestId("voice-retry");
+    let line: ReturnType<typeof claimCallLine> = null;
+    act(() => { line = claimCallLine(); });
+    try {
+      fireEvent.click(button);
+      await advance(300);
+      expect(screen.getByTestId("voice-retry")).toBeInTheDocument();
+      expect(screen.queryByTestId("voice-cancel")).toBeNull();
+      expect(streams).toBe(1);
+    } finally {
+      act(() => line?.release());
+    }
   });
 
   it("keeps those words for Retry when a held key is let go after the drop", async () => {

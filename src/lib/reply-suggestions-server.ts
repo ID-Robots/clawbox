@@ -266,11 +266,12 @@ export async function replySuggestionsFor(
     const input = suggestionInput(answer.turns);
     if (!input) return [];
 
+    // The owner's main chat is one chat, by its key, its short one or none.
+    const chat = `${harness}:${harness === "openclaw" && (key ?? "main") === "main" ? `agent:${await openclawDefaultAgentId()}:main` : key}`;
     // Read before the look-up: from there to `asks.set` nothing waits, so two pages cannot both miss.
     const limits = principal.isOwner ? null : await readUserLimits();
     if (signal.aborted) return [];
 
-    const chat = `${harness}:${key ?? ""}`;
     let ask = asks.get(chat);
     if (ask?.answerId !== answer.id || ask.cancel.signal.aborted) {
       // A member's calls are counted by the owner's chat limits, beside their messages.

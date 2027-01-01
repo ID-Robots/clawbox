@@ -66,13 +66,30 @@ export interface RunMessage {
   via?: RunMessageVia;
   /**
    * `"box"` for a note the RUNNER wrote itself — the retry hint a run in a
-   * worktree gets (coding-worktree-paths.ts) — and absent for everything a
-   * caller sent, the owner's message and a teammate's alike. Only the runner
-   * sets it (`appendRunMessage`'s last argument); the text is never read for
+   * worktree gets (coding-worktree-paths.ts); `"assistant"` or `"person"` for a
+   * caller's, by how they signed in, never by what they said; absent on a
+   * teammate's and on one from before senders were kept. Only the server
+   * sets it (`appendRunMessage`'s `from`); the text is never read for
    * it, so a message that merely starts like the box's note is framed as
    * whoever sent it.
    */
-  from?: "box";
+  from?: "box" | "assistant" | "person";
+  /** The model of the assistant's turn that sent it, and how hard that turn thought: its runtime's note says so (`takeTurnNote`). Absent where it does not. */
+  model?: string;
+  effort?: TurnEffort;
+}
+
+/** How hard a chat turn thinks, in the words of either chat runtime. */
+export const TURN_EFFORTS = ["none", "off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "adaptive"] as const;
+export type TurnEffort = (typeof TURN_EFFORTS)[number];
+
+/** What is known of the turn behind a message; a value that is neither a model's id nor a level is left out. */
+export function turnFacts(raw: { model?: unknown; effort?: unknown }): Pick<RunMessage, "model" | "effort"> {
+  const effort = TURN_EFFORTS.find((level) => level === raw.effort);
+  return {
+    ...(typeof raw.model === "string" && /^[\w.:/@+[\]-]{1,120}$/.test(raw.model) ? { model: raw.model } : {}),
+    ...(effort ? { effort } : {}),
+  };
 }
 
 /**
@@ -182,14 +199,14 @@ export function queuedMessages(messages: readonly RunMessage[]): RunMessage[] {
  * Returns a NEW list: the caller decides when it reaches the record, and a
  * refusal must not have half-written one.
  */
-export function appendRunMessage(messages: readonly RunMessage[], text: string, now: number, from?: "box"): RunMessage[] {
+export function appendRunMessage(messages: readonly RunMessage[], text: string, now: number, from?: RunMessage["from"], turn: Pick<RunMessage, "model" | "effort"> = {}): RunMessage[] {
   if (queuedMessages(messages).length >= MAX_QUEUED_RUN_MESSAGES) {
     throw new RunMessageError(
       "queue_full",
       `This run already has ${MAX_QUEUED_RUN_MESSAGES} messages waiting for it. Wait for it to read them.`,
     );
   }
-  return trimRunMessages([...messages, { id: newRunMessageId(), at: now, text, deliveredAt: null, ...(from === "box" ? { from } : {}) }]);
+  return trimRunMessages([...messages, { id: newRunMessageId(), at: now, text, deliveredAt: null, ...(from ? { from } : {}), ...(from === "assistant" ? turnFacts(turn) : {}) }]);
 }
 
 /**
@@ -240,8 +257,9 @@ export function parseRunMessages(raw: unknown): RunMessage[] {
       text,
       deliveredAt,
       ...(deliveredAt !== null && (m.via === "mid_turn" || m.via === "next_turn" || m.via === "with_start") ? { via: m.via } : {}),
-      // Only the one value the runner writes; anything else is a caller's message.
-      ...(m.from === "box" ? { from: "box" as const } : {}),
+      // Only the values the server writes; anything else is a message nobody is named for.
+      ...(m.from === "box" || m.from === "assistant" || m.from === "person" ? { from: m.from } : {}),
+      ...(m.from === "assistant" ? turnFacts(m) : {}),
     });
   }
   return trimRunMessages(out);

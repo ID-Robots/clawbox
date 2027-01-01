@@ -1,7 +1,9 @@
 /**
  * POST /setup-api/prime-radiant/revert `{ commit, path? }` — undo one commit
  * (or only its change to one page) as one new commit: `{ reverted, commit,
- * changed }`. The OWNER's (cookie AND same origin) — with one exception: the
+ * changed, reopened }`, with `reopenPending: true` when the change is undone but
+ * the contradictions it had settled did not open again (the next night, or the
+ * same request again, opens them). The OWNER's (cookie AND same origin) — with one exception: the
  * assistant, through the MCP bearer, may undo a commit it authored itself,
  * and its revert commit names it; any other commit answers it 403
  * `owner_only`. 409 `conflict` (a later change touched the same lines),

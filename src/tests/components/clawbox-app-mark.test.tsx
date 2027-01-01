@@ -76,7 +76,7 @@ const swap = (subscribed: boolean) => ({
   "harness/swap": { edition: "openclaw", active: "openclaw", locked: true, target: "hermes", swappable: true, inProgress: false, inProgressTarget: null, plan: { tier: null, planNameKey: "ai.planNameFree" }, maxPlanRequired: true, allowed: false, subscribed },
 });
 const freeAccount = { loading: false, loggedIn: true, tier: null, plan: "free", allowedModels: null } as const;
-const whatsNew = { show: true, release: "4.5", version: "4.5.0", edition: "openclaw", cta: { paidFeatures: true, editionSwitch: "hermes" }, freeMonthCode: null } as WhatsNewState;
+const whatsNew = { show: true, release: "4.6", version: "4.6.0", edition: "openclaw", cta: { paidFeatures: true, editionSwitch: "hermes" }, freeMonthCode: null } as WhatsNewState;
 const clawkeep = { ck: { busy: null, onUnpair: () => {} }, status: { server: "https://clawbox.com" } } as unknown as ClawKeepPageProps;
 
 interface Surface { ui: ReactNode; box?: Record<string, unknown>; act?: () => Promise<unknown>; /** Still said in the app: the reason, or what stays. */ stays: string }

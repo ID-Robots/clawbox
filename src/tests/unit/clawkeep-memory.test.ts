@@ -1231,6 +1231,186 @@ describe("the status from the running gateway, and the embedder's own probe", ()
     expect((await reload()).health).toBe("healthy");
     expect(probes()).toBe(2);
   });
+
+  /** TASK-4154: a rebuild that cannot work stopped the assistant for nothing. */
+  describe("the automatic rebuild of a keyword-only index", () => {
+    afterEach(() => {
+      delete process.env.CLAWKEEP_MEMORY_EMBED_LOCK;
+      delete process.env.CLAWKEEP_MEMORY_PTY_HOST;
+    });
+
+    /** `box()` over a keyword-only index, counting the passes started and the gateway stops. */
+    async function keywordOnlyBox(options: { baseUrl?: string } = {}) {
+      process.env.CLAWKEEP_MEMORY_EMBED_LOCK = path.join(tmpDir, "embed.lock");
+      process.env.CLAWKEEP_MEMORY_PTY_HOST = path.join(tmpDir, "no-such-script");
+      const at = await box(options);
+      at.gateway.status = gatewayStatus((legacy) => { legacy.vector.index.state = "empty"; });
+      const argv = path.join(tmpDir, "core-argv");
+      const indexer = path.join(tmpDir, "openclaw-indexes");
+      await fs.writeFile(indexer, `#!/bin/sh\nprintf '%s\\n' "$*" >> ${argv}\n`, { mode: 0o755 });
+      process.env.CLAWKEEP_MEMORY_OPENCLAW_BIN = indexer;
+      const ops = await import("@/lib/openclaw-auth-ops");
+      const stops = vi.mocked(ops.stopOpenclawGatewayForOffline).mockClear();
+      const { memoryPassSettled, startMemoryIndex } = await lib();
+      const rebuilds = async () => {
+        await memoryPassSettled();
+        return (await fs.readFile(argv, "utf8").catch(() => "")).split("\n").filter((line) => line.startsWith("memory index"));
+      };
+      return { ...at, stops, rebuilds, startMemoryIndex };
+    }
+    const FORCED = "memory index --agent main --force";
+
+    it.each([
+      ["failed", FAILED],
+      ["got no answer", new Error("socket hang up")],
+    ])("stops no gateway while the embedder's probe %s, and rebuilds once when a later read finds it good", async (_how, probe) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const t0 = Date.now();
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const { gateway, reload, rebuilds, stops } = await keywordOnlyBox();
+      gateway.probe = probe;
+      const status = await reload();
+      expect(status.errorCode).toBe("index_keyword_only");
+      expect(JSON.stringify(status)).not.toContain("autoRebuildHeld");
+      expect(await rebuilds()).toEqual([]);
+      expect(stops).not.toHaveBeenCalled();
+
+      gateway.probe = OK;
+      vi.setSystemTime(t0 + 11 * MINUTE);
+      await reload();
+      expect(await rebuilds()).toEqual([FORCED]);
+      await reload();
+      expect(await rebuilds()).toEqual([FORCED]);
+      expect(stops).toHaveBeenCalledTimes(1);
+      const asked = warn.mock.calls.map((call) => call.join(" ")).filter((line) => line.includes("one full rebuild"));
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).not.toContain("answers");
+    });
+
+    it("starts none with no embedder configured, until the core's default passes its probe", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const t0 = Date.now();
+      const { gateway, reload, rebuilds, stops, configure } = await keywordOnlyBox();
+      await configure({ provider: undefined, baseUrl: null });
+      gateway.status = gatewayStatus((legacy) => {
+        legacy.vector.index.state = "empty";
+        legacy.provider = legacy.requestedProvider = legacy.custom.providerState.requestedProvider = "openai";
+      });
+      gateway.probe = { ...FAILED, provider: "openai" };
+      expect((await reload()).errorCode).toBe("index_keyword_only");
+      expect(await rebuilds()).toEqual([]);
+      expect(stops).not.toHaveBeenCalled();
+      // An OpenAI key alone, or one agent's own "openai", reads the same but passes.
+      gateway.probe = { ...OK, provider: "openai" };
+      vi.setSystemTime(t0 + 11 * MINUTE);
+      await reload();
+      expect(await rebuilds()).toEqual([FORCED]);
+    });
+
+    it.each([
+      ["an embedder set", false],
+      ["no embedder configured", true],
+    ])("asks the probe over a keyword-only index the core calls ready, with %s", async (_how, unset) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const t0 = Date.now();
+      const { gateway, probes, reload, rebuilds, stops, configure } = await keywordOnlyBox();
+      if (unset) await configure({ provider: undefined, baseUrl: null });
+      gateway.status = gatewayStatus((legacy) => {
+        legacy.vector.index.state = "empty";
+        if (unset) legacy.provider = legacy.requestedProvider = legacy.custom.providerState.requestedProvider = "openai";
+      }, { status: "ready", message: null });
+      const provider = unset ? "openai" : FAILED.provider;
+      gateway.probe = { ...FAILED, provider };
+      expect((await reload()).errorCode).toBe("index_keyword_only");
+      expect(probes()).toBe(1);
+      expect(await rebuilds()).toEqual([]);
+      expect(stops).not.toHaveBeenCalled();
+      gateway.probe = { ...OK, provider };
+      vi.setSystemTime(t0 + 11 * MINUTE);
+      await reload();
+      expect(await rebuilds()).toEqual([FORCED]);
+    });
+
+    it("lets a newer held reading outweigh the older one it was asked with", async () => {
+      const { gateway, reload, rebuilds } = await keywordOnlyBox();
+      const { parseMemoryStatus, rebuildKeywordOnlyIndex, DEFAULT_MEMORY_SCHEDULE } = await lib();
+      const older = await parseMemoryStatus(KEYWORD_ONLY_STATUS, { status: "idle" } as never, DEFAULT_MEMORY_SCHEDULE, new Date(), null, "openai-compatible");
+      expect(older).toMatchObject({ agentId: "main", errorCode: "index_keyword_only", autoRebuildHeld: false });
+      gateway.probe = FAILED;
+      await reload();
+      expect(await rebuildKeywordOnlyIndex(older)).toBe(false);
+      expect(await rebuilds()).toEqual([]);
+    });
+
+    it("starts none over a reading with no embedder set and no probe in it", async () => {
+      const { parseMemoryStatus, DEFAULT_MEMORY_SCHEDULE } = await lib();
+      const [row] = KEYWORD_ONLY_STATUS as Array<{ status: Record<string, unknown> }>;
+      const read = (configured: string, probe?: boolean) => parseMemoryStatus(
+        [{ ...row, status: { ...row.status, provider: "openai", requestedProvider: "openai" }, embeddingProbe: probe === undefined ? undefined : { ok: probe } }],
+        { status: "idle" } as never, DEFAULT_MEMORY_SCHEDULE, new Date(), null, configured,
+      );
+      expect((await read("")).autoRebuildHeld).toBe(true);
+      expect((await read("", true)).autoRebuildHeld).toBe(false);
+      expect((await read("openai")).autoRebuildHeld).toBe(false);
+      expect((await read("openai", false)).autoRebuildHeld).toBe(true);
+    });
+
+    it("is not held for good by an on-box embedder that failed once and then went to sleep", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const t0 = Date.now();
+      embedder.healthy = true;
+      const { gateway, probes, reload, rebuilds } = await keywordOnlyBox({ baseUrl: PROXY });
+      gateway.probe = FAILED;
+      await reload();
+      embedder.healthy = false;
+      vi.setSystemTime(t0 + 9 * MINUTE);
+      await reload();
+      expect(await rebuilds()).toEqual([]);
+      vi.setSystemTime(t0 + 11 * MINUTE);
+      await reload();
+      expect(probes()).toBe(1);
+      expect(await rebuilds()).toEqual([FORCED]);
+    });
+
+    it("judges the retry of a failed rebuild on a fresh probe, not on the old reading it answers with", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const t0 = Date.now();
+      const { gateway, reload, rebuilds } = await keywordOnlyBox();
+      await fs.appendFile(process.env.CLAWKEEP_MEMORY_OPENCLAW_BIN as string, "exit 1\n");
+      await reload();
+      expect(await rebuilds()).toEqual([FORCED]);
+      gateway.probe = FAILED;
+      vi.setSystemTime(t0 + 31 * MINUTE);
+      const { getMemoryStatus, readMemoryRunState, warmMemoryStatusCache } = await lib();
+      expect((await getMemoryStatus()).errorCode).toBe("index_keyword_only");
+      await warmMemoryStatusCache();
+      // The status read asks behind its answer: time for a wrong ask to start.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(await rebuilds()).toEqual([FORCED]);
+      // Good again: the one read that finds it so is enough.
+      gateway.probe = OK;
+      vi.setSystemTime(t0 + 42 * MINUTE);
+      await getMemoryStatus();
+      // Nothing awaits that pass, and its process runs before it is registered:
+      // its own record says when it has ended, and `rebuilds` waits for the rest.
+      await vi.waitFor(async () => {
+        const run = await readMemoryRunState();
+        expect(run.startedAtMs).toBeGreaterThanOrEqual(t0 + 42 * MINUTE);
+        expect(run.status).toBe("failed");
+      }, { timeout: 10_000 });
+      expect(await rebuilds()).toEqual([FORCED, FORCED]);
+    });
+
+    it("leaves the owner's Full reindex and the rebuild after an embedder change alone", async () => {
+      const { gateway, reload, rebuilds, startMemoryIndex } = await keywordOnlyBox();
+      gateway.probe = FAILED;
+      await reload();
+      expect((await startMemoryIndex("full", "manual")).accepted).toBe(true);
+      expect(await rebuilds()).toEqual([FORCED]);
+      expect((await startMemoryIndex("full", "manual", { embedderChanged: true })).accepted).toBe(true);
+      expect(await rebuilds()).toEqual([FORCED, FORCED]);
+    });
+  });
 });
 
 describe("the status cache", () => {
@@ -3058,6 +3238,15 @@ describe("the OpenClaw index on a box where no gateway start comes round", () =>
     const succeeded = { ...(await readMemoryRunState()), status: "succeeded" as const, finishedAtMs: 0 };
     expect(await rebuildKeywordOnlyIndex({ ...status, run: succeeded })).toBe(false);
     expect(await indexRuns(argv)).toHaveLength(2);
+  });
+
+  it("asks for no rebuild over a CLI reading whose own embedding probe failed", async () => {
+    const [row] = KEYWORD_ONLY_STATUS as Array<Record<string, unknown>>;
+    const { argv } = await fakeCore([{ ...row, embeddingProbe: { ok: false, error: "embedding request timed out" } }]);
+    const { memoryPassSettled, warmMemoryStatusCache } = await lib();
+    await warmMemoryStatusCache();
+    await memoryPassSettled();
+    expect(await indexRuns(argv)).toEqual([]);
   });
 
   it("asks for no rebuild while the configured embedder does not answer: a pass could only fail", async () => {

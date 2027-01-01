@@ -146,3 +146,17 @@ export function isUserTabKey(key: unknown): boolean {
   if (typeof key !== "string") return false;
   return OPENCLAW_USER_TAB_RE.test(key) || HERMES_USER_TAB_RE.test(key);
 }
+
+/**
+ * What the id of a turn begins with that the desktop sends by itself: its first
+ * greeting, the question after a skill change. It goes out in the person's
+ * chat, but nobody wrote it and nobody may be reading: Prime Radiant asks a
+ * person nothing in it (prime-radiant/person-question.ts, and the OpenClaw
+ * plugin clawbox-prime-radiant-question, which has its own copy).
+ */
+export const DESKTOP_OWN_TURN = "clawbox-auto-";
+
+/** Whether a turn's id says the desktop sent it by itself. */
+export function isDesktopOwnTurn(turnId: string): boolean {
+  return turnId.startsWith(DESKTOP_OWN_TURN);
+}

@@ -116,9 +116,14 @@ async function run() {
     // 1. Settings → Local AI → External engine.
     await page.send("Page.navigate", { url: `${BASE}/app/settings?section=localAi` });
     try {
+      // The card is a fold, shut until it is opened: a shut one has no text to read.
+      await waitFor("the card AI on another computer of yours", () => page.evaluate(
+        `(() => { const b = document.querySelector('[data-testid="local-ai-external-card-open"]'); if (!b) return false; if (b.getAttribute("aria-expanded") !== "true") b.click(); return true; })()`,
+      ), 120_000, 1000);
       const text = await waitFor(
         "the summary of the card AI on another computer of yours",
-        () => page.evaluate(`document.querySelector('[data-testid="local-ai-external-summary"]')?.innerText ?? null`),
+        // The model's name is in the card's heading, the rest in its summary.
+        () => page.evaluate(`document.querySelector('[data-testid="local-ai-external-summary"]')?.innerText ? document.querySelector('[data-testid="local-ai-external-card"]').innerText : null`),
         120_000,
         1000,
       );

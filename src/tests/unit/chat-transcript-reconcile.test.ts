@@ -15,6 +15,7 @@ import {
   scheduleTranscriptReconcile,
   sessionMessagePush,
   withAssistantReply,
+  withMissedTurnEnd,
   withPushedSpokenReply,
   type HistoryReadOrder,
   type ReconcileTimer,
@@ -455,5 +456,37 @@ describe("the order history reads are painted in", () => {
     const restore = beginHistoryRead(order);
     beginHistoryRead(order); // a re-read that the gateway refuses
     expect(claimHistoryRead(order, restore)).toBe(true);
+  });
+});
+
+describe("a turn whose end was missed", () => {
+  const partial = assistant("Half of the ans", 2_000, { unconfirmed: true });
+  const ended = { ...note("No answer came.", 3_000), failedRun: "r1" };
+  const stored = { ...note("The model failed.", 2_500), failedRun: "r1" };
+  const asked = user("q1", 1_000, "r1:user");
+
+  it.each([false, true])("keeps what had streamed beside the box's own failure row, and adds no second one (interrupted: %s)", (interrupted) => {
+    const shown = withMissedTurnEnd([asked, stored], partial, ended, interrupted);
+    expect(shown).toEqual([asked, stored, partial]);
+    // The next read leaves it there.
+    expect(mergeRestoredTranscript(shown, [asked, stored], { keepUnconfirmedReplies: true, keepFailureNotes: true })).toEqual(shown);
+  });
+
+  it("drops it when the box stored the reply, whatever else is there", () => {
+    const answered = [asked, assistant("Half of the answer.", 2_100), stored];
+    expect(withMissedTurnEnd(answered, partial, ended, true)).toBe(answered);
+  });
+
+  it("keeps it out of a newer turn, another run's, and a transcript with no question", () => {
+    for (const shown of [[asked, stored, user("q2", 4_000, "r2:user")], [user("q2", 1_000, "r2:user"), { ...stored, failedRun: "r2" }], [stored]]) {
+      expect(withMissedTurnEnd(shown, partial, ended)).toBe(shown);
+    }
+  });
+
+  it("goes under the question with the note as before when the box stored nothing", () => {
+    expect(withMissedTurnEnd([asked], partial, ended)).toEqual([asked, partial]);
+    expect(withMissedTurnEnd([asked], partial, ended, true)).toEqual([asked, partial, ended]);
+    expect(withMissedTurnEnd([asked], null, ended)).toEqual([asked, ended]);
+    expect(withMissedTurnEnd([asked, stored], null, ended)).toEqual([asked, stored]);
   });
 });

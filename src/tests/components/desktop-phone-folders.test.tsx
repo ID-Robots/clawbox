@@ -190,6 +190,19 @@ describe("the open folder", () => {
     await waitFor(() => expect(screen.queryByTestId("phone-folder")).not.toBeInTheDocument());
   });
 
+  it("keeps the folder on the Back that closes an icon's menu over it", async () => {
+    store(FOLDER);
+    await home();
+    await open();
+    await menuOf("notes");
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    act(() => { window.history.back(); });
+    await waitFor(() => expect(screen.queryByTestId("desktop-context-menu")).not.toBeInTheDocument());
+    expect(screen.getByTestId("phone-folder")).toBeInTheDocument();
+    act(() => { window.history.back(); });
+    await waitFor(() => expect(screen.queryByTestId("phone-folder")).not.toBeInTheDocument());
+  });
+
   it("stays open over a window whose app is gone, and Back closes it alone", async () => {
     const window_ = { zIndex: 100, minimized: false, x: 40, y: 60, width: 400, height: 300 };
     desktop = snapshotDesktop([{ ...window_, id: "installed-gone-1", appId: "installed-gone" }], { savedAt: 1 });
@@ -293,6 +306,24 @@ describe("without dragging", () => {
     await waitFor(() => expect(screen.queryByTestId("phone-folder")).not.toBeInTheDocument());
     expect(stored()).not.toHaveProperty("folders");
     expect(cellOf("desktop-terminal")).toEqual({ row: 0, col: 0 });
+  });
+
+  it("a new folder made on its side gives an app only drawn upright the cell its second app left", async () => {
+    // Coding stands on the upright pages alone; on its side Todo, new, is drawn in that cell.
+    const rest = Object.fromEntries(DESKTOP.map((id, col) => [`desktop-${id}`, { row: 1, col }]));
+    store({ cells: { ...rest, "desktop-coding": { row: 0, col: 0 }, notes: { row: 0, col: 1 } } });
+    await home();
+    expect(cellOf("desktop-coding")).toEqual({ row: 0, col: 0 });
+    turn(740, 360);
+    await waitFor(() => expect(icon("desktop-coding")).toBeNull());
+    fireEvent.click(within(await menuOf("todo")).getByText("Move to folder"));
+    fireEvent.click(await screen.findByText("New folder"));
+    fireEvent.click(within(screen.getByTestId("desktop-context-menu")).getByText("Notes"));
+    await waitFor(() => expect(stored()!.folders).toEqual({ [F1]: { apps: ["todo", "notes"] } }));
+    expect(stored()!.cells).toEqual({ ...rest, [F1]: { row: 0, col: 0 }, "desktop-coding": { row: 0, col: 1 } });
+    turn(390, 844);
+    await waitFor(() => expect(icon("desktop-coding")).toBeTruthy());
+    expect([cellOf(F1), cellOf("desktop-coding")]).toEqual([{ row: 0, col: 0 }, { row: 0, col: 1 }]);
   });
 
   it("a finger's long press opens the menu in the folder, and the click at its end picks nothing", async () => {

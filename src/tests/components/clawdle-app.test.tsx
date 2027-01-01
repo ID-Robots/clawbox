@@ -12,6 +12,8 @@ import { renderHook } from "@testing-library/react";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import { stubLocation } from "@/tests/helpers/session-switch";
 import ClawdleApp from "@/components/ClawdleApp";
+import PopoutWindow from "@/components/PopoutWindow";
+import { useModalDialog } from "@/hooks/useModalDialog";
 import { ASSET_RETRY_MS, loadCanvasImages, useCanvasImages } from "@/components/clawdle/assets";
 import { DRAW_IN_MS, MAX_LAG_MS, drawnSoFar, useDrawIn } from "@/components/clawdle/draw-in";
 import { apps } from "@/lib/desktop-apps";
@@ -281,6 +283,201 @@ describe("ClawdleApp", () => {
       await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === "/setup-api/clawdle/c1/snapshot")).toBe(true));
     } finally {
       window.removeEventListener(NEW_APP_EVENT, onIdea);
+    }
+  });
+});
+
+describe("present mode", () => {
+  const drawn: ClawdleDoc = { ...doc0, rev: 1, objects: [box("b1")] };
+  const stage = () => screen.queryByTestId("clawdle-presenting");
+  const pointAt = () => {
+    const el = screen.getByTestId("clawdle-point");
+    const at = (side: "left" | "top" | "width" | "height") => `${Number(parseFloat(el.style[side]).toFixed(3))}%`;
+    return { way: el.dataset.way, left: at("left"), top: at("top"), width: at("width"), height: at("height") };
+  };
+  /** Everything sent that is no read. */
+  const writes = () => fetchMock.mock.calls.filter(([, init]) => ((init as RequestInit | undefined)?.method ?? "GET") !== "GET");
+  const three = (canvasId = "c1") => fetchMock.mockImplementation(async (url: string) => (url === "/setup-api/clawdle"
+    ? json({ current: canvasId, canvases: ["c3", "c1", "c2"].map((id) => ({ id, title: id, rev: 0, createdAt: Number(id[1]), updatedAt: 9, presented: null })) })
+    : json({ error: "not found" }, 404)));
+
+  it("shows the drawing alone from its button, live, and leaves by the corner button and by Escape", async () => {
+    await openWindow(drawn);
+    fireEvent.click(screen.getByTestId("clawdle-present"));
+    const shown = within(stage()!);
+    expect(stage()!.parentElement).toBe(document.body);
+    expect(shown.queryByTestId("clawdle-toolbar")).toBeNull();
+    expect(shown.queryByTestId("clawdle-switcher")).toBeNull();
+    expect(shown.getAllByRole("button").map((b) => b.dataset.testid)).toEqual(["clawdle-present-leave"]);
+
+    act(() => last().emit("op", frame(2, { op: "add", object: box("b2") })));
+    expect(shown.getByTestId("clawdle-present-canvas")).toHaveAttribute("data-objects", "2");
+    // One stream feeds both.
+    expect(FakeEventSource.instances).toHaveLength(1);
+
+    fireEvent.click(shown.getByTestId("clawdle-present-leave"));
+    expect(stage()).toBeNull();
+    fireEvent.click(screen.getByTestId("clawdle-present"));
+    fireEvent.keyDown(stage()!, { key: "Escape" });
+    expect(stage()).toBeNull();
+    expect(screen.getByTestId("clawdle-toolbar")).toBeInTheDocument();
+  });
+
+  it("points at three parts and leaves, with nothing sent to the canvas", async () => {
+    const { rerender } = await openWindow(drawn, { canvasId: "c1", present: "dim" });
+    expect(pointAt()).toMatchObject({ way: undefined });
+    // The box, its line's half and a hundredth of the page round it.
+    rerender(<ClawdleApp meta={{ canvasId: "c1", present: "dim", point: "b1" }} />);
+    expect(pointAt()).toEqual({ way: "dim", left: "0%", top: "0.2%", width: "20.5%", height: "23.6%" });
+    rerender(<ClawdleApp meta={{ canvasId: "c1", present: "frame", point: "800 500 400 250" }} />);
+    expect(pointAt()).toEqual({ way: "frame", left: "49%", top: "48.4%", width: "27%", height: "28.2%" });
+    rerender(<ClawdleApp meta={{ canvasId: "c1", present: "dim", point: "b1,800 500 400 250" }} />);
+    expect(pointAt()).toMatchObject({ way: "dim", left: "0%", width: "76%" });
+    // The editor's keys are not this mode's: no undo, nothing deleted.
+    fireEvent.keyDown(stage()!, { key: "z", ctrlKey: true });
+    fireEvent.keyDown(stage()!, { key: "Delete" });
+    // What it points at goes with the object.
+    act(() => last().emit("op", frame(2, { op: "remove", id: "b1" })));
+    expect(pointAt()).toMatchObject({ way: "dim", left: "49%" });
+    rerender(<ClawdleApp meta={{ canvasId: "c1" }} />);
+    expect(stage()).toBeNull();
+    expect(writes()).toEqual([]);
+  });
+
+  it("goes to the next canvas and back, in the order they were made, by key, button and finger", async () => {
+    three();
+    await openWindow({ ...drawn, id: "c1" }, { canvasId: "c1", present: "frame", point: "b1" });
+    await screen.findByTestId("clawdle-present-next");
+    expect(screen.getByTestId("clawdle-present-back")).toHaveAttribute("aria-disabled", "true");
+    const load = (id: string) => act(() => last().emit("doc", { doc: { ...drawn, id }, canUndo: false, canRedo: false }));
+
+    fireEvent.keyDown(stage()!, { key: "ArrowRight" });
+    expect(last().url).toBe("/setup-api/clawdle/c2/events");
+    load("c2");
+    // The part was the last canvas's.
+    expect(pointAt().way).toBeUndefined();
+    fireEvent.click(screen.getByTestId("clawdle-present-next"));
+    expect(last().url).toBe("/setup-api/clawdle/c3/events");
+    load("c3");
+    fireEvent.keyDown(stage()!, { key: "ArrowRight" });
+    expect(last().url).toBe("/setup-api/clawdle/c3/events");
+
+    const swipe = (from: number, to: number) => {
+      fireEvent.pointerDown(stage()!, { pointerType: "touch", isPrimary: true, clientX: from, clientY: 300 });
+      fireEvent.pointerUp(stage()!, { pointerType: "touch", isPrimary: true, clientX: to, clientY: 310 });
+    };
+    swipe(100, 130);
+    expect(last().url).toBe("/setup-api/clawdle/c3/events");
+    swipe(100, 260);
+    expect(last().url).toBe("/setup-api/clawdle/c2/events");
+    expect(writes()).toEqual([]);
+  });
+
+  it("is carried out once: a window put away and brought back is only a window", async () => {
+    const meta = { canvasId: "c1", present: "dim" };
+    const first = await openWindow(drawn, meta);
+    expect(stage()).toBeInTheDocument();
+    first.unmount();
+    expect(stage()).toBeNull();
+    await openWindow(drawn, meta);
+    expect(stage()).toBeNull();
+  });
+
+  it("ends when another window comes in front", async () => {
+    const meta = { canvasId: "c1", present: "dim" };
+    const { rerender } = render(<ClawdleApp meta={meta} front />);
+    expect(stage()).toBeInTheDocument();
+    rerender(<ClawdleApp meta={meta} front={false} />);
+    expect(stage()).toBeNull();
+  });
+
+  it("ends for a dialog that opens over it, which can then be answered", async () => {
+    function Upgrade() {
+      const ref = useModalDialog<HTMLDivElement>({ onClose: () => {} });
+      return <div ref={ref} role="dialog" aria-label="Upgrade"><button type="button">Not now</button></div>;
+    }
+    const page = (dialog: boolean) => <div><ClawdleApp meta={meta} front />{dialog && <Upgrade />}</div>;
+    const meta = { canvasId: "c1", present: "dim" };
+    const { rerender } = render(page(false));
+    expect(stage()).toBeInTheDocument();
+    rerender(page(true));
+    await waitFor(() => expect(stage()).toBeNull());
+    // By role: nothing round the dialog is inert any more.
+    expect(screen.getByRole("button", { name: "Not now" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Upgrade" })).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it("ends for a pop-out window that opens over the desktop", async () => {
+    await openWindow(drawn);
+    fireEvent.click(screen.getByTestId("clawdle-present"));
+    expect(stage()).toBeInTheDocument();
+    render(<PopoutWindow title="Planner" appId="planner" onClose={() => {}}>plan</PopoutWindow>);
+    await waitFor(() => expect(stage()).toBeNull());
+  });
+
+  it("leaves the covered editor unpainted, and paints it again on the way out", async () => {
+    const painted: HTMLCanvasElement[] = [];
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) { painted.push(this); return fakeContext() as never; });
+    const { canvas } = await openWindow(drawn);
+    await waitFor(() => expect(painted).toContain(canvas));
+    fireEvent.click(screen.getByTestId("clawdle-present"));
+    painted.length = 0;
+    act(() => last().emit("op", frame(2, { op: "add", object: box("b2") })));
+    await act(async () => { await new Promise((done) => setTimeout(done, 60)); });
+    expect(painted).toContain(screen.getByTestId("clawdle-present-canvas"));
+    expect(painted).not.toContain(canvas);
+    fireEvent.click(screen.getByTestId("clawdle-present-leave"));
+    await waitFor(() => expect(painted).toContain(canvas));
+  });
+
+  it("does not end another window's full screen with an answer that comes late", async () => {
+    let full: Element | null = null;
+    const answers: Array<() => void> = [];
+    const change = () => document.dispatchEvent(new Event("fullscreenchange"));
+    const exit = vi.fn(async () => { full = null; change(); });
+    Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => full });
+    Object.assign(document.documentElement, { requestFullscreen: () => new Promise<void>((done) => { answers.push(() => { full = document.documentElement; change(); done(); }); }) });
+    Object.assign(document, { exitFullscreen: exit });
+    try {
+      const first = await openWindow(drawn);
+      fireEvent.click(screen.getByTestId("clawdle-present"));
+      first.unmount();
+      await openWindow(drawn);
+      fireEvent.click(screen.getByTestId("clawdle-present"));
+      await act(async () => { answers[1](); });
+      await act(async () => { answers[0](); });
+      expect(exit).not.toHaveBeenCalled();
+      expect(stage()).toBeInTheDocument();
+    } finally {
+      for (const [on, key] of [[document, "fullscreenElement"], [document, "exitFullscreen"], [document.documentElement, "requestFullscreen"]] as const) Reflect.deleteProperty(on, key);
+    }
+  });
+
+  it("asks for the whole screen on the owner's click alone, gives it back, and ends with it", async () => {
+    let full: Element | null = null;
+    const change = () => document.dispatchEvent(new Event("fullscreenchange"));
+    const enter = vi.fn(async () => { full = document.documentElement; change(); });
+    const exit = vi.fn(async () => { full = null; change(); });
+    Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => full });
+    Object.assign(document.documentElement, { requestFullscreen: enter });
+    Object.assign(document, { exitFullscreen: exit });
+    try {
+      const { rerender } = await openWindow(drawn, { canvasId: "c1", present: "dim" });
+      expect(enter).not.toHaveBeenCalled();
+      rerender(<ClawdleApp meta={{ canvasId: "c1" }} />);
+      expect(exit).not.toHaveBeenCalled();
+
+      await act(async () => { fireEvent.click(screen.getByTestId("clawdle-present")); });
+      expect(enter).toHaveBeenCalledTimes(1);
+      await act(async () => { fireEvent.click(screen.getByTestId("clawdle-present-leave")); });
+      expect(exit).toHaveBeenCalledTimes(1);
+
+      await act(async () => { fireEvent.click(screen.getByTestId("clawdle-present")); });
+      // Escape in full screen: the browser ends it and says so.
+      act(() => { full = null; change(); });
+      expect(stage()).toBeNull();
+    } finally {
+      for (const [on, key] of [[document, "fullscreenElement"], [document, "exitFullscreen"], [document.documentElement, "requestFullscreen"]] as const) Reflect.deleteProperty(on, key);
     }
   });
 });

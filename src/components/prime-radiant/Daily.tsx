@@ -10,8 +10,9 @@ import { API, errorText, jsonInit, prJson, useStableT, type DailyAnswerBody, typ
  * What each owner is asked to confirm today, one owner at a time, in their
  * language — open review items, unverified key facts, pages due a re-check —
  * each opening the page or the question itself, where it is answered like any
- * other. The switch for the assistant sending them over chat sits here, off
- * until turned on; nothing is ever sent on its own.
+ * other. The switch for asking in chat sits here, off until turned on: then a
+ * page's owner gets at most one open question a day, inside a chat they
+ * already have; no message is ever sent for one.
  */
 export default function Daily({ revision, onOpenPage, onOpenReview }: { revision: number; onOpenPage: (path: string) => void; onOpenReview: () => void }) {
   const { t } = useT();
@@ -59,7 +60,7 @@ export default function Daily({ revision, onOpenPage, onOpenReview }: { revision
     return () => ctl.abort();
   }, [owner, revision, load]);
 
-  /** Settings the owner changes here: the language of one owner's questions, and whether the assistant may send them. */
+  /** Settings changed here: the language of one owner's questions, and (the box owner alone) whether people are asked in chat. */
   const saveSettings = async (patch: (s: PrimeRadiantSettings) => Record<string, unknown>) => {
     setSaving(true);
     try {

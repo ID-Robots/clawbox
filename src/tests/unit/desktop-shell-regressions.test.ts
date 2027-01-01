@@ -81,7 +81,7 @@ describe("chat-first on a phone", () => {
     expect(handler).toMatch(/if \(isMobile && chatOpen\) \{ if \(!runMobileBack\(CHAT_MOBILE_BACK\)\) setChatOpen\(false\); return; \}/);
     // Before any window: on a phone the chat is drawn above all of them.
     expect(handler.indexOf("isMobile && chatOpen")).toBeLessThan(handler.indexOf("closeWindow(top.id)"));
-    expect(src).toMatch(/\}, \[launcherOpen, trayOpen, openWindows, closeWindow, isMobile, chatOpen, phoneRecentsOpen, openFolder\]\);/);
+    expect(src).toMatch(/\}, \[launcherOpen, trayOpen, openWindows, closeWindow, isMobile, chatOpen, phoneRecentsOpen, openFolder, ctxMenu\]\);/);
   });
 });
 
@@ -261,7 +261,7 @@ describe("keyboard and screen-reader reach", () => {
     // The gesture and the bar's button walk history like the system's Back,
     // so the popstate order runs and the depth stays in step.
     expect(src).toMatch(/const phoneBack = useCallback\(\(\) => \{ window\.history\.back\(\); \}, \[\]\);/);
-    expect(src).toMatch(/\+ \(phoneRecentsOpen \? 1 : 0\) \+ visibleWindowCount \+ inAppBackDepth \+ \(openFolder \? 1 : 0\);/);
+    expect(src).toMatch(/\+ \(phoneRecentsOpen \? 1 : 0\) \+ visibleWindowCount \+ inAppBackDepth \+ \(openFolder \? \(ctxMenu \? 2 : 1\) : 0\);/);
     const handler = src.match(/const handleBack = [\s\S]*?window\.addEventListener\("popstate", handleBack\);/)?.[0] ?? "";
     expect(handler.indexOf("if (phoneRecentsOpen) { setRecentsOpen(false); return; }")).toBeGreaterThan(-1);
     expect(handler.indexOf("phoneRecentsOpen")).toBeLessThan(handler.indexOf("closeWindow(top.id)"));

@@ -205,7 +205,7 @@ describe("what a pick opens in the decision inbox", () => {
   it("a run is told who answered: the picked user by name, not the owner", async () => {
     await pick(as.owner, "alice", true);
     await answer(as.alice, { id: openQuestion().id, choice: "reply", text: "Use 8080." });
-    expect(engine.queueRunMessage).toHaveBeenCalledWith(RUN, "Answer to your question, from alice, whom the owner lets answer:\n\nUse 8080.", { answersDecision: true });
+    expect(engine.queueRunMessage).toHaveBeenCalledWith(RUN, "Answer to your question, from alice, whom the owner lets answer:\n\nUse 8080.", { answersDecision: true, fromAssistant: false });
   });
 
   it("a list that cannot be read is nobody: a mark that is not the box's own, or a file that does not parse", async () => {

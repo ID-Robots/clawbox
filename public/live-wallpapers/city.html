@@ -1,0 +1,82 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>City lights</title><style>html,body{margin:0;height:100%;background:#0a0d20;overflow:hidden}canvas{width:100%;height:100%;display:block}</style></head><body><canvas id="c"></canvas><script>
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+// Run again from the start when the browser lost its graphics (after sleep, say): every picture kept in a canvas is gone then.
+function run() {
+const c = document.getElementById("c"), x = c.getContext("2d", { alpha: false }), T = 33;
+let W, H, seed = 7;
+// The same picture every time it is drawn.
+const R = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+const layer = (w, h, paint) => { const l = document.createElement("canvas"); l.width = Math.max(1, Math.ceil(w)); l.height = Math.max(1, Math.ceil(h)); paint(l.getContext("2d"), l.width, l.height); return l; };
+const soft = (rgb, n = 64) => layer(n, n, (g) => { const l = g.createRadialGradient(n / 2, n / 2, 0, n / 2, n / 2, n / 2); l.addColorStop(0, `rgba(${rgb},1)`); l.addColorStop(.16, `rgba(${rgb},.7)`); l.addColorStop(.45, `rgba(${rgb},.14)`); l.addColorStop(1, `rgba(${rgb},0)`); g.fillStyle = l; g.fillRect(0, 0, n, n); });
+const white = soft("255,232,190"), red = soft("255,74,58"), lamp = soft("255,190,110");
+const cars = Array.from({ length: 34 }, (_, i) => [R(), .011 + R() * .006, i % 2, R() * 6]);
+const ROAD = .9;
+let town, front, rooms, beacons, stars;
+function make() {
+  const s = Math.sqrt(W * H); rooms = []; beacons = [];
+  stars = Array.from({ length: 70 }, () => [R() * W, R() * R() * H * .5, s * (.0004 + R() * .0007), R() * 6]);
+  town = layer(W, H, (g) => {
+    const l = g.createLinearGradient(0, 0, 0, H * .9);
+    l.addColorStop(0, "#070a1c"); l.addColorStop(.45, "#161a3e"); l.addColorStop(.75, "#3b2a55"); l.addColorStop(1, "#7a4558");
+    g.fillStyle = l; g.fillRect(0, 0, W, H);
+    const m = g.createRadialGradient(W * .55, H * .9, 0, W * .55, H * .9, Math.max(W, H) * .55); m.addColorStop(0, "rgba(255,160,110,.36)"); m.addColorStop(1, "rgba(255,160,110,0)"); g.fillStyle = m; g.fillRect(0, 0, W, H);
+    // Three rows of houses: the nearer, the darker, with more windows to see.
+    for (const [low, high, wide, wall, a, size, live] of [[.24, .5, .05, "#2b2650", .3, .0021, 0], [.2, .46, .062, "#191a3a", .55, .0028, .05], [.1, .34, .085, "#0c0f26", .85, .0036, .07]]) {
+      for (let px = -s * wide * R(); px < W;) {
+        const w = s * wide * (.55 + R() * .8), mid = 1 - Math.abs((px + w / 2) / W - .55) * 1.1, h = H * (low + (high - low) * R() * Math.max(.25, mid)), top = H * ROAD - h;
+        g.globalAlpha = 1; g.fillStyle = wall; g.fillRect(px, top, w + 1, H - top);
+        const roof = R();
+        if (roof < .3) g.fillRect(px + w * .2, top - s * .012, w * .6, s * .013);
+        else if (roof < .5 && h > H * .28) { g.fillRect(px + w * .48, top - s * .05, Math.max(1, w * .04), s * .05); if (live) beacons.push([px + w * .5, top - s * .05, R() * 6]); }
+        const step = size * s * 2.7, cols = Math.max(1, Math.floor((w - step * .8) / step)), gap = (w - cols * step) / 2, dark = .35 + R() * .4;
+        for (let i = 0; i < cols; i++) for (let y = top + step * .9; y < H * ROAD - step; y += step * 1.25) {
+          if (R() < dark) continue;
+          const tone = R(), col = tone < .62 ? "#ffcf8a" : tone < .85 ? "#ffe9c4" : "#a9c8ff", box = [px + gap + i * step + step * .22, y, size * s * 1.35, size * s * 1.7];
+          if (R() < live) { rooms.push([box, col, a, R() * 6, .05 + R() * .06]); continue; }
+          g.globalAlpha = a * (.35 + R() * .6); g.fillStyle = col; g.fillRect(...box);
+        }
+        px += w * (1 + R() * .12);
+      }
+      g.globalAlpha = 1;
+      const haze = g.createLinearGradient(0, H * .55, 0, H * ROAD); haze.addColorStop(0, "rgba(120,72,100,0)"); haze.addColorStop(1, `rgba(140,82,100,${low * .9})`); g.fillStyle = haze; g.fillRect(0, H * .5, W, H * .5);
+    }
+  });
+  // The road in front stands on piers over the dark river.
+  front = layer(W, H * .16, (g, w, h) => {
+    const y = h * .38; g.fillStyle = "#070918"; g.fillRect(0, y, w, h);
+    const q = g.createLinearGradient(0, y, 0, h); q.addColorStop(0, "#0a0d20"); q.addColorStop(1, "#04060f"); g.fillStyle = q; g.fillRect(0, y, w, h - y);
+    g.fillStyle = "#1a1c38"; g.fillRect(0, y, w, s * .0022);
+    for (let px = s * .05; px < w; px += s * .13) { g.fillStyle = "#14162e"; g.fillRect(px, y - s * .034, s * .0016, s * .034); g.fillRect(px - s * .008, y - s * .034, s * .017, s * .0014); g.globalCompositeOperation = "lighter"; g.globalAlpha = .7; g.drawImage(lamp, px - s * .024, y - s * .052, s * .034, s * .034); g.globalAlpha = .16; g.drawImage(lamp, px - s * .05, y - s * .01, s * .09, s * .03); g.globalAlpha = 1; g.globalCompositeOperation = "source-over"; }
+  });
+}
+function frame(t) {
+  const s = Math.sqrt(W * H);
+  x.drawImage(town, 0, 0);
+  x.fillStyle = "#fff"; for (const [px, py, r, p] of stars) { x.globalAlpha = .2 + .4 * Math.abs(Math.sin(t * .4 + p)); x.beginPath(); x.arc(px, py, r, 0, 7); x.fill(); }
+  // Somebody comes home, somebody goes to bed.
+  for (const [box, col, a, p, v] of rooms) { const on = Math.max(0, Math.min(1, .5 + 6 * Math.sin(t * v + p))); if (!on) continue; x.globalAlpha = a * on * .9; x.fillStyle = col; x.fillRect(...box); }
+  x.globalCompositeOperation = "lighter";
+  for (const [px, py, p] of beacons) { const r = s * .011; x.globalAlpha = .15 + .75 * Math.max(0, Math.sin(t * .9 + p)) ** 2; x.drawImage(red, px - r, py - r, r * 2, r * 2); }
+  // A late plane.
+  const px = W * (1.15 - (t * .008 % 1.4)), py = H * .13 + px * .03; x.globalAlpha = .8; x.drawImage(white, px - s * .005, py - s * .005, s * .01, s * .01);
+  x.globalAlpha = .7 * Math.max(0, Math.sin(t * 2.2)) ** 6; x.drawImage(red, px + s * .002, py - s * .009, s * .018, s * .018);
+  x.globalCompositeOperation = "source-over"; x.globalAlpha = 1; x.drawImage(front, 0, H * ROAD - front.height * .38);
+  x.globalCompositeOperation = "lighter";
+  for (const [at, v, back, p] of cars) {
+    const u = (at + t * v) % 1.1 - .05, cx = W * (back ? 1 - u : u), cy = H * ROAD + s * (back ? .0085 : .017) + front.height * .02, r = s * (back ? .011 : .013), img = back ? white : red;
+    x.globalAlpha = .85; x.drawImage(img, cx - r, cy - r, r * 2, r * 2); x.globalAlpha = .5; x.drawImage(img, cx + (back ? .006 : -.006) * s - r, cy - r, r * 2, r * 2);
+    // Its light on the river.
+    x.globalAlpha = .1 + .04 * Math.sin(t * 1.4 + p); x.drawImage(img, cx - r * .9, cy + s * .012, r * 1.8, s * .075);
+  }
+  x.globalAlpha = 1; x.globalCompositeOperation = "source-over";
+}
+// At most 30 frames a second and 1920 by 1080 pixels; one still frame where motion is not wanted.
+let due = 0, at = T, asked = 0;
+function tick(now) { asked = requestAnimationFrame(tick); if (now < due - 4) return; due = Math.max(due + 1000 / 30, now); frame(at = now / 1000 + T); }
+function start() { cancelAnimationFrame(asked); frame(at); if (!still.matches) asked = requestAnimationFrame(tick); }
+// A frame can start before it has a size, and is not told when it gets one.
+function size() { if (!innerWidth || !innerHeight) { asked = requestAnimationFrame(size); return; } const d = Math.min(devicePixelRatio || 1, 2), k = d * Math.min(1, Math.sqrt(2073600 / Math.max(1, innerWidth * innerHeight * d * d))); W = c.width = Math.max(1, Math.round(innerWidth * k)); H = c.height = Math.max(1, Math.round(innerHeight * k)); seed = 7; make(); start(); }
+onresize = size; still.onchange = start; c.oncontextrestored = () => { cancelAnimationFrame(asked); run(); }; size();
+}
+run();
+</script></body></html>

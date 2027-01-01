@@ -3,7 +3,12 @@
  *
  *   pick    — candidate `n` is the true answer: verified under the item's
  *             claim id; every OTHER candidate's claim id is retired (see
- *             verify.ts). One commit, `verify: <claimId>`.
+ *             verify.ts). One commit, `verify: <claimId>`. Refused
+ *             (`reworded`) when a fact it would write over or retire does
+ *             not read on its page as the item has it (put in other words
+ *             since, or masked or cut in the item): whoever picks never saw
+ *             those words. The right fact is verified on its page instead,
+ *             and the item dismissed.
  *   new     — none of them: the owner's own text is verified, every
  *             candidate's id retired.
  *
@@ -14,6 +19,17 @@
  *             dismissed so is not raised again while its two texts stay as
  *             they were (review-store.ts `keepDismissed`).
  * Any of them may carry the settler's `reason`, kept as `resolution.note`.
+ *   reopen  — a person's only: an item the night closed as no contradiction
+ *             (auto-settle.ts `both-hold`) is open again, and theirs. What the
+ *             night settled with a commit is undone in History instead.
+ *
+ * THE ASSISTANT'S OWN ANSWER (`person: false`: the MCP bearer with no
+ * `confirm`) is taken only for an item the night put to it
+ * (assistant-batch.ts), with a reason and the source that proves it, and never
+ * for one with a side a person verified: that is theirs. It may not put an
+ * item off; what it cannot settle it answers `cannot` with a reason, and the
+ * item stays open for people. All of it is checked here, whatever a caller
+ * says, and the verified side again under the vault's lock.
  *
  * Resolutions are serialised (one at a time per process), so two tabs
  * pressing "pick" on the same item verify once: the second finds the item
@@ -24,15 +40,20 @@
 
 import { processStore } from "@/lib/process-store";
 import { createSerialLock, type SerialLock } from "@/lib/serial-lock";
+import { onlyForPeople } from "./assistant-batch";
 import { isClaimId } from "./claims";
 import type { VaultAuthor } from "./git";
-import { vaultDir } from "./paths";
+import { safePagePath, vaultDir } from "./paths";
+import { pickRewords } from "./question-owner";
 import { notifyVaultChanged } from "./reindex-hook";
+import { verifiedIndex } from "./rejudge";
 import {
   addReviewItem,
   cleanCandidates,
   closeItemsForRetired,
   getReviewItem,
+  noteAssistantAnswer,
+  reopenBothHold,
   RAISED_REVIEW_KINDS,
   settleReviewItem,
   type RaisedReviewKind,
@@ -41,7 +62,7 @@ import {
 } from "./review-store";
 import type { ClaimEvidence } from "./schema";
 import { readClaimPages } from "./state-db";
-import { readPage, type VaultPage } from "./vault";
+import { readPage, readVaultSnapshot, type VaultPage, type VaultSnapshot } from "./vault";
 import { cleanVerifiedText, MAX_VERIFIED_TEXT, verifyClaim, VerifyError } from "./verify";
 
 export type ResolveAction = (
@@ -49,17 +70,22 @@ export type ResolveAction = (
   | { action: "new"; text: string; page?: string | null }
   | { action: "later" }
   | { action: "dismiss" }
+  | { action: "cannot" }
+  | { action: "reopen" }
 ) & {
   /** Why, in the settler's words: kept on the item (`resolution.note`). */
   reason?: string;
+  /** What the assistant's own answer rests on: a page, a document, a line in it (`resolution.source`). */
+  source?: string;
 };
 
 /** The longest reason kept on an item. */
 export const MAX_RESOLVE_REASON = 500;
+export const MAX_RESOLVE_SOURCE = 300;
 
 export class ReviewError extends Error {
   constructor(
-    readonly code: "invalid" | "not_found" | "already_resolved" | "no_claim" | "verify_failed",
+    readonly code: "invalid" | "not_found" | "already_resolved" | "no_claim" | "verify_failed" | "not_sent" | "person_verified" | "reworded",
     message: string,
     readonly status: number,
   ) {
@@ -72,9 +98,11 @@ export class ReviewError extends Error {
 export function readResolveAction(body: unknown): ResolveAction {
   const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   if (b.reason !== undefined && b.reason !== null && typeof b.reason !== "string") throw new ReviewError("invalid", "reason must be text.", 400);
-  const reason = typeof b.reason === "string" ? b.reason.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, MAX_RESOLVE_REASON) : "";
-  const action = readAction(b);
-  return reason ? { ...action, reason } : action;
+  if (b.source !== undefined && b.source !== null && typeof b.source !== "string") throw new ReviewError("invalid", "source must be text.", 400);
+  const line = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "");
+  const reason = line(b.reason, MAX_RESOLVE_REASON);
+  const source = line(b.source, MAX_RESOLVE_SOURCE);
+  return { ...readAction(b), ...(reason ? { reason } : {}), ...(source ? { source } : {}) };
 }
 
 function readAction(b: Record<string, unknown>): ResolveAction {
@@ -93,8 +121,12 @@ function readAction(b: Record<string, unknown>): ResolveAction {
       return { action: "later" };
     case "dismiss":
       return { action: "dismiss" };
+    case "cannot":
+      return { action: "cannot" };
+    case "reopen":
+      return { action: "reopen" };
     default:
-      throw new ReviewError("invalid", "action must be pick, new, later or dismiss.", 400);
+      throw new ReviewError("invalid", "action must be pick, new, later, dismiss or reopen.", 400);
   }
 }
 
@@ -106,6 +138,24 @@ export interface ResolveResult {
   retired: string[];
 }
 
+/** Refuse the assistant's own answer to an item it may not answer. */
+function assistantMayAnswer(item: ReviewItem, action: ResolveAction): void {
+  if (action.action === "later") throw new ReviewError("invalid", "Only a person puts an item off. Answer cannot with a reason when you cannot settle it.", 400);
+  if (!item.sentAt) throw new ReviewError("not_sent", "This item was not put to you: it needs a person's answer.", 409);
+  if (item.assistant?.answer === "cannot") throw new ReviewError("not_sent", "You answered that you cannot settle this item: it waits for a person's answer.", 409);
+  if (!action.reason) throw new ReviewError("invalid", "Say why: an answer of your own needs a reason.", 400);
+  if (action.action !== "cannot" && !action.source) throw new ReviewError("invalid", "Name the source that proves it: an answer of your own needs one.", 400);
+}
+
+const reworded = () =>
+  new ReviewError(
+    "reworded",
+    "A fact this answer would replace does not read on its page as this item has it: it was put in other words since the item was raised, or the item has it masked or cut short. Nobody was asked about the words on the page. Settle it with verify: verify the right fact on its own page, then dismiss this item.",
+    409,
+  );
+
+const personsOwn = () => new ReviewError("person_verified", "A person verified a side of this item: only a person can answer it.", 409);
+
 export async function resolveReviewItem(
   id: string,
   action: ResolveAction,
@@ -115,12 +165,42 @@ export async function resolveReviewItem(
   return lockStore.lock(async () => {
     const item = getReviewItem(vault, id);
     if (!item) throw new ReviewError("not_found", "No such review item.", 404);
-    if (item.status === "resolved") throw new ReviewError("already_resolved", "That item was already resolved.", 409);
     const at = (options.now ?? new Date()).toISOString();
+    if (action.action === "reopen") {
+      if (options.person === false) throw new ReviewError("invalid", "Only a person opens a question again.", 403);
+      // Open already: a second tab, and nothing to do.
+      if (item.status !== "open" && !reopenBothHold(vault, id, { by: options.by, ...(options.via ? { via: options.via } : {}) }, at)) {
+        throw new ReviewError("invalid", "Only a question the night closed as no contradiction can be opened again.", 409);
+      }
+      return { item: getReviewItem(vault, id) ?? item, commit: null, retired: [] };
+    }
+    if (item.status === "resolved") throw new ReviewError("already_resolved", "That item was already resolved.", 409);
+    const own = options.person === false;
+    if (own) assistantMayAnswer(item, action);
+    // The page an answer of its own words names is a side too: it may be where the fact lands.
+    const named = action.action === "new" ? safePagePath(action.page) : null;
+    const allowed = (snapshot: VaultSnapshot) => {
+      if (onlyForPeople(named ? { ...item, pages: [...item.pages, named] } : item, verifiedIndex(snapshot))) throw personsOwn();
+    };
+    // An answer that writes the vault is checked under its lock; these write none.
+    if (own && (action.action === "dismiss" || action.action === "cannot")) allowed(await readVaultSnapshot(vault));
+    const answered = { at, reason: action.reason ?? "", ...(action.source ? { source: action.source } : {}) };
 
+    if (action.action === "cannot") {
+      if (!own) throw new ReviewError("invalid", "Only the assistant answers cannot; put the item off with later instead.", 400);
+      noteAssistantAnswer(vault, id, { answer: "cannot", ...answered });
+      return { item: getReviewItem(vault, id) ?? item, commit: null, retired: [] };
+    }
     if (action.action === "later" || action.action === "dismiss") {
-      const resolution: ReviewResolution = { action: action.action, by: options.by, ...(options.via ? { via: options.via } : {}), ...(action.reason ? { note: action.reason } : {}) };
+      const resolution: ReviewResolution = {
+        action: action.action,
+        by: options.by,
+        ...(options.via ? { via: options.via } : {}),
+        ...(action.reason ? { note: action.reason } : {}),
+        ...(own && action.source ? { source: action.source } : {}),
+      };
       settleReviewItem(vault, id, action.action === "later" ? "later" : "resolved", resolution, at);
+      if (own) noteAssistantAnswer(vault, id, { answer: "settled", ...answered });
       return { item: getReviewItem(vault, id) ?? item, commit: null, retired: [] };
     }
 
@@ -128,6 +208,7 @@ export async function resolveReviewItem(
     let text: string;
     let evidence: ClaimEvidence[] = [];
     let page: string | null = null;
+    let pickedFrom: string | null = null;
     if (action.action === "pick") {
       const chosen = item.candidates[action.candidate];
       if (!chosen) throw new ReviewError("invalid", "There is no candidate with that number.", 400);
@@ -136,6 +217,8 @@ export async function resolveReviewItem(
       text = cleaned;
       evidence = chosen.evidence.map((e) => ({ kind: e.kind, ...(e.page ? { path: e.page } : {}), ...(e.note ? { note: e.note } : {}) }));
       page = chosen.claimId === item.claimId ? chosen.page : null;
+      // The disputed claim may be on no page that stands any more: the answer stays where it was read then.
+      pickedFrom = chosen.page;
     } else {
       text = action.text;
       page = action.page ?? null;
@@ -152,10 +235,16 @@ export async function resolveReviewItem(
         ...(options.via ? { via: options.via } : {}),
         retire,
         page: page ?? item.pages[0] ?? null,
+        pickedFrom,
         evidence,
-        note: `verified by ${options.via ? `${options.by} via ${options.via}` : options.by} from review ${item.id}`,
+        note: `verified by ${options.via ? `${options.by} via ${options.via}` : options.by} from review ${item.id}${own ? `, source: ${action.source}` : ""}`,
         author: options.author,
         person: options.person,
+        // Under the lock of the write: what is looked at is what it would change.
+        allowed: (snapshot) => {
+          if (own) allowed(snapshot);
+          if (action.action === "pick" && pickRewords(item, snapshot)) throw reworded();
+        },
         vault,
         now: options.now,
       });
@@ -174,8 +263,10 @@ export async function resolveReviewItem(
       by: options.by,
       ...(options.via ? { via: options.via } : {}),
       ...(action.reason ? { note: action.reason } : {}),
+      ...(own && action.source ? { source: action.source } : {}),
     };
     settleReviewItem(vault, id, "resolved", resolution, at);
+    if (own) noteAssistantAnswer(vault, id, { answer: "settled", ...answered });
     // Items still waiting on a claim this verification retired ask about nothing now.
     try {
       closeItemsForRetired(vault, verified.retired, options.by, at);

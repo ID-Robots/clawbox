@@ -883,7 +883,10 @@ jobs:
           # rest are reported as skips.
           NANO_TESTS_SELECT: ${{ needs.plan.outputs.tests || 'all' }}
           NANO_TESTS_SELECT_REASON: ${{ needs.plan.outputs.tests_reason }}
-        run: bash scripts/nano-tests/run.sh "$SERIAL"
+        # Not the runner's /tmp: that is private to its service, and a runner
+        # that outlives a restart of the service is left with a deleted one.
+        # Set here, not in `env:`, which the public log prints.
+        run: TMPDIR="$RUNNER_TEMP" bash scripts/nano-tests/run.sh "$SERIAL"
 
       # From here on every step is `always()`, which also runs on a cancel —
       # the run cancelled by hand, or the job's own timeout.

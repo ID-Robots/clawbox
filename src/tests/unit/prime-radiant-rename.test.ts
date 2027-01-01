@@ -261,11 +261,13 @@ describe("renameMeaninglessPages", () => {
       pages: ["concepts/x-3.md"],
       candidates: [{ text: CONTRACT_CLAIM.text, page: "concepts/x-3.md", claimId: CONTRACT_CLAIM.id, evidence: [] }],
     });
+    // One about the page as a whole names no fact to follow it by.
+    const { item: whole } = addReviewItem(vault, { kind: "lint", pages: ["concepts/x-3.md"] });
     recordStaleClaims(vault, [{ claimId: CONTRACT_CLAIM.id, page: "concepts/x-3.md", verifiedClaimId: "bg-legal/other/term", verifiedPage: "entities/3.md", why: "", at: "2026-10-01T00:00:00.000Z" }]);
     const before = await head();
     const r = await renameMeaninglessPages({ vault });
     expect(r.commit).toMatch(/^[0-9a-f]{40}$/);
-    expect(r.reviewItems).toBe(1);
+    expect(r.reviewItems).toBe(2);
     // One commit on top of the seed.
     expect((await git(vault, ["rev-list", "--count", `${before}..HEAD`])).stdout.trim()).toBe("1");
     expect((await git(vault, ["log", "-1", "--format=%s"])).stdout.trim()).toBe("rename: 2 pages with meaningless names");
@@ -285,8 +287,8 @@ describe("renameMeaninglessPages", () => {
     );
     expect(exists("concepts/2026.md")).toBe(true);
 
-    // The waiting item, the claim registry and the stale note name the new page.
-    expect(getReviewItem(vault, item.id)).toMatchObject({ status: "open", pages: [CONTRACT] });
+    // The waiting items, the claim registry and the stale note name the new page.
+    for (const { id } of [item, whole]) expect(getReviewItem(vault, id)).toMatchObject({ status: "open", pages: [CONTRACT] });
     const row = withStateDb(vault, (db) => db.prepare("SELECT page FROM claim_registry WHERE id = ?").get(CONTRACT_CLAIM.id) as { page: string } | undefined);
     expect(row?.page).toBe(CONTRACT);
     expect(readStaleClaims(vault)).toEqual([expect.objectContaining({ page: CONTRACT, verifiedPage: PERSON })]);
