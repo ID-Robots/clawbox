@@ -213,7 +213,7 @@ describe("the end of a shared screen (TASK-4113)", () => {
       "Can you see my screen?", "Stop.", "Stop sharing the document with Peter.", "Споделям екрана си.", "Сподели екрана.",
       "Как да спра споделянето на документа?", "Не спирай споделянето.", "Спри.", "Спри музиката.", "Teile meinen Bildschirm.",
       "Comparte mi pantalla.", "Partage mon écran.", "Condividi lo schermo.", "画面を共有して", "Deel mijn scherm.", "Dela skärmen.", "共享屏幕",
-      "Hör nicht auf zu teilen.", "不要停止共享", "They stopped sharing last week.",
+      "Hör nicht auf zu teilen.", "不要停止共享", "They stopped sharing last week.", "屏幕共享停止了吗？", "螢幕分享停了嗎？",
     ]) expect(asksToStopSharing(line), line).toBe(false);
   });
 
