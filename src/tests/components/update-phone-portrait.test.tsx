@@ -202,6 +202,22 @@ describe("the update screen on a phone held upright", () => {
     expect(show()).toHaveAttribute("data-paused", "false");
   });
 
+  it("folds the text again when the show itself goes on while the phone is turned", async () => {
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(120);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(40);
+    await mount(running(2));
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    turnTo(844, 390);
+    const clip = show().querySelector("video")!;
+    fireEvent.loadedData(clip);
+    fireEvent.ended(clip);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(show()).toHaveAttribute("data-index", "1");
+    turnTo(390, 844);
+    expect(screen.queryByRole("button", { name: "Show less" })).toBeNull();
+    expect(show()).toHaveAttribute("data-paused", "false");
+  });
+
   it.each([
     ["a desktop", 1440, 900],
     ["a small tablet held upright", 744, 1133],

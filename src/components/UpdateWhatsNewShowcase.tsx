@@ -1110,6 +1110,7 @@ export default function UpdateWhatsNewShowcase({
     setIndex((current + 1) % count);
     setShownClip(null);
     setEndedWith(null);
+    setUnfolded(false);
   }, [current, count]);
 
   useEffect(() => {
