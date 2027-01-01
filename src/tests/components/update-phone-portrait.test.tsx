@@ -330,4 +330,13 @@ describe("the clip full screen on a phone", () => {
     update(...next);
     expect(viewer()).toBeNull();
   });
+
+  it("stays open when a notice clears and an older warning remains", async () => {
+    const warned = { ...running(2), warnings: [{ code: "repin-failed", message: "The pin was missing." }] } as UpdateState;
+    const update = await mount(warned, { notice: { icon: "pending_actions", tone: "warn", title: "Waiting for 1 agent run…" } });
+    touch(stage(), 150);
+    expect(viewer()).not.toBeNull();
+    update(warned);
+    expect(viewer()).not.toBeNull();
+  });
 });

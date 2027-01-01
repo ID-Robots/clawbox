@@ -1007,7 +1007,7 @@ function Stage({ item, view, feature, active, behind, next, video, sound, paused
  * first, then the title, the chips and two lines of the text, and a tap on the
  * picture opens it full screen (WhatsNewLightbox) instead of holding the show.
  * The viewer stays open when the phone is turned, and closes when `attention`
- * changes to something the owner has to see on the screen under it.
+ * gains something the owner has to see on the screen under it.
  *
  * It must keep working while the box restarts: no font or icon font of its
  * own, every screenshot and the logo loaded the moment it is drawn and kept
@@ -1056,7 +1056,8 @@ export default function UpdateWhatsNewShowcase({
   const [told, setTold] = useState(attention);
   if (told !== attention) {
     setTold(attention);
-    if (attention) setViewer(false);
+    const before = told.split(" ");
+    if (attention && attention.split(" ").some((entry) => !before.includes(entry))) setViewer(false);
   }
   const id = useId();
   const tabs = useRef<(HTMLButtonElement | null)[]>([]);
