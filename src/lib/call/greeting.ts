@@ -25,7 +25,7 @@ const last = { new: -1, back: -1 };
 function next(kind: keyof typeof last, count: number): number {
   let before = last[kind];
   try { before = Number(localStorage.getItem(`${LAST_KEY}-${kind}`) ?? before); } catch { /* a browser that keeps nothing: this page remembers */ }
-  const now = Number.isInteger(before) ? (before + 1) % count : 0;
+  const now = Number.isInteger(before) && before >= 0 ? (before + 1) % count : 0;
   last[kind] = now;
   try { localStorage.setItem(`${LAST_KEY}-${kind}`, String(now)); } catch { /* as above */ }
   return now;

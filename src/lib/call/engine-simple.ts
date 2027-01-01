@@ -38,6 +38,8 @@ export const SPEECH_TIMEOUT_MS = 120_000;
 const MIN_SPOKEN_CHARS = 60;
 /** Exchanges in a row that broke — not transcribed, not answered, not spoken — before the call gives up. */
 const MAX_FAILURES = 3;
+/** No first line is longer: a clip that hangs must not keep the owner unheard. */
+const GREET_SOUNDS_MS = 5_000;
 
 export interface CallRecording {
   /** The finished recording; null when nothing was caught. */
@@ -357,9 +359,11 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
     exchange = mine;
     emit({ t: "transcript", role: "assistant", text: words, final: true });
     greets = true;
+    const longest = setTimeout(() => { greets = false; }, GREET_SOUNDS_MS);
     try {
       await play(clip!, mine.signal);
     } catch { /* not heard, but on the screen */ }
+    clearTimeout(longest);
     greets = false;
     if (exchange !== mine) return;
     exchange = null;

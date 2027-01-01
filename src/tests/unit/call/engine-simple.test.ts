@@ -422,6 +422,14 @@ describe("the first line (TASK-4243)", () => {
     expect(call.turns.map(({ text }) => text)).toEqual(["What is on today?"]);
   });
 
+  it("keeps nobody unheard for long when its sound hangs", async () => {
+    const call = await greeted();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await call.say("What is on today?");
+    expect(call.played[0].stopped).toBe(true);
+    expect(call.turns.map(({ text }) => text)).toEqual(["What is on today?"]);
+  });
+
   it("is stopped by a tap, and the owner is heard", async () => {
     const call = await greeted();
     call.engine.interrupt();

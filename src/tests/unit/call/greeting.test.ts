@@ -47,3 +47,10 @@ it("has other words after a reload too, and in a browser that keeps nothing", as
   const callGreeting = await load();
   expect(callGreeting(tr, false)).not.toBe(callGreeting(tr, false));
 });
+
+it("has words whatever the browser has kept", async () => {
+  for (const kept of ["-5", "2.5", "x", "", "99"]) {
+    vi.stubGlobal("localStorage", { getItem: () => kept, setItem: () => {} });
+    expect((await load())(trOf("en"), false), kept).toMatch(/^[A-Z]/);
+  }
+});
