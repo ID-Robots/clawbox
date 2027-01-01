@@ -16,6 +16,7 @@ import {
   writeLanguagePersona,
 } from "@/lib/language-persona";
 import { logSafe } from "@/lib/log-safe";
+import { PHONE_DOCK_PREF } from "@/lib/phone-dock";
 import { requireSession, sessionIdentity } from "@/lib/route-auth";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import { UI_LANGUAGE_READ } from "@/lib/ui-language-read";
@@ -139,10 +140,11 @@ const MAX_STORED_PREFERENCES = 500;
 // of their own instead (src/lib/user-language.ts).
 const LANGUAGE_KEY = "ui_language";
 
-// And the one whose answer is the asker's alone: how the screen reads, dark or
-// light, is each person's own on every box (src/lib/theme.ts). One who never
-// picked gets no answer, which is the default, never the owner's pick.
-const THEME_KEY = "ui_theme";
+// And the ones whose answer is the asker's alone, each person's own on every
+// box: how the screen reads, dark or light (src/lib/theme.ts), and the apps in
+// their phone's dock (src/lib/phone-dock.ts). One who never picked gets no
+// answer, which is the default, never the owner's pick.
+const PERSONAL_KEYS: readonly string[] = ["ui_theme", PHONE_DOCK_PREF];
 
 /**
  * Put the asker's own language in place of the box default in an answer about
@@ -166,16 +168,18 @@ async function answerLanguageFor(
   if (lang) result[LANGUAGE_KEY] = lang;
 }
 
-/** Put the asker's own theme in place of the owner's (`asked` as above). */
-async function answerThemeFor(
+/** Put the asker's own `PERSONAL_KEYS` in place of the owner's (`asked`: which of them the request named). */
+async function answerPersonalFor(
   req: Request,
-  asked: boolean,
+  asked: readonly string[],
   result: Record<string, unknown>,
   store: Record<string, unknown>,
 ): Promise<void> {
-  if (!asked) return;
+  if (asked.length === 0) return;
   const who = await sessionIdentity(req);
-  if (who && !who.isOwner) result[THEME_KEY] = userPreferencesFor(who.username, store)[THEME_KEY];
+  if (!who || who.isOwner) return;
+  const own = userPreferencesFor(who.username, store);
+  for (const key of asked) result[key] = own[key];
 }
 
 /**
@@ -250,7 +254,7 @@ export async function GET(req: Request) {
     }
     answerOwnPreferences(await orgMemberOf(req), null, result, allConfig);
     await answerLanguageFor(req, true, result, allConfig);
-    await answerThemeFor(req, true, result, allConfig);
+    await answerPersonalFor(req, PERSONAL_KEYS, result, allConfig);
     return preferencesJson(sanitizePreferences(result));
   }
 
@@ -281,7 +285,7 @@ export async function GET(req: Request) {
   // Not for the anonymous language read: nobody is asking.
   if (!isAnonymousReadable(allParam, keysParam)) answerOwnPreferences(await orgMemberOf(req), keys, result, allConfig);
   await answerLanguageFor(req, keys.includes(LANGUAGE_KEY), result, allConfig);
-  await answerThemeFor(req, keys.includes(THEME_KEY), result, allConfig);
+  await answerPersonalFor(req, PERSONAL_KEYS.filter((key) => keys.includes(key)), result, allConfig);
   return preferencesJson(sanitizePreferences(result));
 }
 
@@ -350,12 +354,12 @@ export async function POST(req: Request) {
     // the agent's bearer, the setup wizard before a password exists, the e2e
     // harness — set the box default exactly as before. Asked only when the
     // body names the key, so the desktop's other writes pay for no cookie check.
-    // Their theme is their own the same way, kept with their preferences.
-    const picks = [LANGUAGE_KEY, THEME_KEY].some((key) => Object.prototype.hasOwnProperty.call(body, key));
+    // Their `PERSONAL_KEYS` are their own the same way, kept with their preferences.
+    const picks = [LANGUAGE_KEY, ...PERSONAL_KEYS].some((key) => Object.prototype.hasOwnProperty.call(body, key));
     const picker = member === null && picks ? await sessionIdentity(req) : null;
     const pickerUsername = member ?? (picker && !picker.isOwner ? picker.username : null);
     let userLanguage: unknown;
-    let userTheme: unknown;
+    const personal: Record<string, unknown> = Object.create(null);
     // Null-prototype accumulator, like every other one that takes a name from
     // outside: the key written below is `pref:` + a rebuilt name, so it cannot
     // be `__proto__` today, but a later change that drops the prefix or adds a
@@ -399,8 +403,8 @@ export async function POST(req: Request) {
         userLanguage = value;
         continue;
       }
-      if (member === null && pickerUsername !== null && safeKey === THEME_KEY) {
-        userTheme = value;
+      if (member === null && pickerUsername !== null && PERSONAL_KEYS.includes(safeKey)) {
+        personal[safeKey] = value;
         continue;
       }
       entries[`${PREFERENCE_KEY_PREFIX}${safeKey}`] = value;
@@ -416,7 +420,7 @@ export async function POST(req: Request) {
           { status: 400 },
         );
       }
-    } else if (Object.keys(entries).length > 0 || userTheme !== undefined) {
+    } else if (Object.keys(entries).length > 0 || Object.keys(personal).length > 0) {
       // One read of the store before the write, and only for a body that
       // actually stores something: `setMany` is about to read the same file
       // anyway (read-modify-rewrite), so this costs one extra parse on the
@@ -435,8 +439,8 @@ export async function POST(req: Request) {
           { status: 400 },
         );
       }
-      const own = pickerUsername !== null && userTheme !== undefined ? userPreferencesFor(pickerUsername, stored) : {};
-      if (!(THEME_KEY in own) && Object.keys(own).length >= MAX_USER_PREFERENCES) {
+      const own = pickerUsername !== null && Object.keys(personal).length > 0 ? userPreferencesFor(pickerUsername, stored) : {};
+      if (Object.keys(own).length + Object.keys(personal).filter((key) => !(key in own)).length > MAX_USER_PREFERENCES) {
         console.error("[preferences] Rejected write: the user already holds the most preferences they may");
         return NextResponse.json({ error: `each user stores at most ${MAX_USER_PREFERENCES} preferences` }, { status: 400 });
       }
@@ -447,7 +451,7 @@ export async function POST(req: Request) {
       // persona, not the deferral flag. Their chat carries it per turn instead
       // (src/lib/user-language.ts).
       if (userLanguage !== undefined) await setUserLanguage(pickerUsername, userLanguage);
-      if (userTheme !== undefined) await setUserPreferences(pickerUsername, { [THEME_KEY]: userTheme });
+      if (Object.keys(personal).length > 0) await setUserPreferences(pickerUsername, personal);
       return NextResponse.json({ ok: true });
     }
     // When the BOX DEFAULT changes, update the persona files of the harness

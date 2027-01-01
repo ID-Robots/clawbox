@@ -6,7 +6,7 @@ import { installFakeGatewaySocket } from "./helpers/fake-gateway";
 /**
  * The phone held upright (TASK-3386): the home screen is EVERY app, on pages
  * that fill the screen — a swipe (finger or mouse) turns them with a snap, dots
- * above the bar say where you are — and there is no launcher. Closing the chat
+ * above the dock say where you are — and there is no launcher. Closing the chat
  * is remembered: the next load lands on the home screen. The chat composer's
  * microphone and Send are calm. The desktop and a phone on its side keep the
  * launcher and the grid as before.
@@ -15,11 +15,11 @@ import { installFakeGatewaySocket } from "./helpers/fake-gateway";
 const W = 390;
 const H = 844;
 // 844 px tall: 6 rows on a page between the 24 px top and the dots (28 px)
-// over the bar (56 px); 4 columns across the page.
+// over the dock (116 px, and 8 px clear under it); 4 columns across the page.
 const COLS = 4;
 const ROWS = 6;
 const CELL_W = W / COLS;
-const CELL_H = (H - 24 - 28 - 56) / ROWS;
+const CELL_H = (H - 24 - 28 - 124) / ROWS;
 const CELLS_KEY = "clawbox:phone-icon-cells:v1:clawbox";
 
 const SETUP = {
@@ -162,7 +162,7 @@ test.describe("on a phone held upright", () => {
     // The chat was closed: the next load is the home screen, not the chat.
     await page.reload();
     await expect(page.locator("[data-desktop-icon-id]").first()).toBeVisible();
-    await expect(page.getByTestId("shelf-chat-button")).toBeVisible();
+    await expect(page.getByTestId("phone-dock-app-clawbox")).toBeVisible();
     await page.waitForTimeout(1500);
     await expect(page.getByTestId("chat-popup")).toHaveCount(0);
     await expect(dots(page)).toHaveCount(2);
@@ -180,7 +180,7 @@ test.describe("on a phone held upright", () => {
     await expect(page.getByTestId("chat-popup")).toHaveCount(0);
 
     // Opened again, the chat is where the next load lands.
-    await page.getByTestId("shelf-chat-button").click();
+    await page.getByTestId("phone-dock-app-clawbox").click();
     await chatOpen(page);
     await page.reload();
     await chatOpen(page);

@@ -14,7 +14,9 @@ import { captureShortcutKeys } from "@/lib/screenshot/shortcuts";
 import { useCanRequestFullscreen, useIsFullscreen } from "@/lib/use-is-fullscreen";
 import BatteryIndicator from "./BatteryIndicator";
 import { PhoneNavHandle } from "./PhoneGestureLayer";
-import { PHONE_HANDLE_PX } from "@/lib/phone-gestures";
+import { PHONE_HANDLE_PX, TAP_SLOP_PX } from "@/lib/phone-gestures";
+import { PHONE_DOCK_BOTTOM, PHONE_DOCK_GAP_PX, PHONE_DOCK_PX } from "@/lib/phone-dock";
+import { PHONE_LIFT_MS } from "@/lib/phone-icon-grid";
 import { usePortrait } from "@/lib/use-portrait";
 import DeskGlyph, { useDeskMenu } from "@/components/DeskGlyph";
 
@@ -38,7 +40,8 @@ type AtRiskReason = Exclude<ProtectionReason, "ok">;
 const SHELF_FILL = "rgba(10, 14, 18, 0.8)";
 
 /**
- * The phone bar's fill, more opaque than the shelf's. On a phone the icon grid
+ * The phone bar's fill on its side, more opaque than the shelf's (upright the
+ * bar is the dock, PHONE_DOCK_FILL). On a phone the icon grid
  * scrolls UNDER the bar (its scroll area is the whole screen, padded 56 px at
  * the bottom; in landscape a row can sit under it before any scrolling), and
  * at the shelf's 0.8 the tiles and their white labels showed through sharp:
@@ -54,6 +57,15 @@ const SHELF_FILL = "rgba(10, 14, 18, 0.8)";
 const PHONE_BAR_FILL = "rgba(10, 14, 18, 0.93)";
 
 /**
+ * The phone dock's fill (TASK-4193), a flat tint like the bars' (see
+ * SHELF_FILL) but well see-through: held upright the icons stand on pages that
+ * end above the dock, so no tile and no label ever lies under it, only the
+ * wallpaper. 0.6 keeps the thin row's signs over 3:1 on a white wallpaper.
+ * Light in the light look (desk/theme.css).
+ */
+const PHONE_DOCK_FILL = "rgba(10, 14, 18, 0.6)";
+
+/**
  * THE ROOM A BAR HAS, NOT THE DEVICE IT IS ON.
  *
  * The bar is a row of three: the launcher, the apps and the tray. The tray is
@@ -66,7 +78,8 @@ const PHONE_BAR_FILL = "rgba(10, 14, 18, 0.93)";
  * BAR's own width falls: a CSS container query on the row, not a media query on
  * the viewport, so zoom, a narrow window and a docked panel all count the same.
  * It never sheds the chat crab (a phone's way back to the assistant),
- * fullscreen, the signed-in user or power.
+ * fullscreen, the signed-in user or power. The dock's thin row (TASK-4193)
+ * sheds by the same widths; its crab is the dock's Chat.
  *
  * Each width below is the room the bar needs to keep that button AND leave the
  * apps three icons, counting every button at its widest:
@@ -116,6 +129,13 @@ const AT_RISK_TITLE_KEY: Record<AtRiskReason, string> = {
   blocked: "shelf.clawkeepBlocked",
   never: "shelf.clawkeepNeverBackedUp",
 };
+
+/** One app in the phone's dock: `icon` is the home page's own tile. */
+export interface PhoneDockApp {
+  id: string;
+  name: string;
+  icon: ReactNode;
+}
 
 /** A backup the daemon would not upload — see `useClawkeepShieldStatus`. */
 interface ShieldRefusal {
@@ -206,6 +226,15 @@ interface ChromeShelfProps {
   onPhoneHome?: () => void;
   onPhoneRecents?: () => void;
   onPhoneBack?: () => void;
+  /**
+   * The phone held upright (TASK-4193): the dock's four places, null for an
+   * empty one, and the columns of the icon grid above it. Given, the home
+   * screen's bar is the dock with the thin row under it; without it (landscape)
+   * the bar is as it was.
+   */
+  phoneDock?: { apps: (PhoneDockApp | null)[]; cols: number };
+  onDockAppClick?: (id: string) => void;
+  onDockRemove?: (id: string) => void;
 }
 
 /**
@@ -249,6 +278,66 @@ function ShelfScreenshotButton({ iconSize, className = "" }: { iconSize: number;
   );
 }
 
+/** Four icons across: the grid's own columns where it has four or more to stand
+ *  them in, else (three columns, or five) four equal parts of the dock. */
+const dockPlaceStyle = (cols: number) =>
+  cols === 4 || cols > 5 ? { flex: "none", width: `calc(100vw / ${cols})` } : { flex: "1 1 0" };
+
+/**
+ * An icon in the dock: a tap opens the app, a long press (or a right click)
+ * opens its menu. The press is timed here, as the icon grid's is: iOS sends no
+ * contextmenu for a held finger.
+ */
+function PhoneDockButton({ app, onOpen, onMenu }: { app: PhoneDockApp; onOpen: () => void; onMenu: (x: number, y: number) => void }) {
+  const press = useRef<{ x: number; y: number; timer: ReturnType<typeof setTimeout> } | null>(null);
+  // The click that lets go of a long press is not a tap.
+  const held = useRef(false);
+  const endPress = () => {
+    if (press.current) clearTimeout(press.current.timer);
+    press.current = null;
+  };
+  useEffect(() => endPress, []);
+  return (
+    <button
+      type="button"
+      data-testid={`phone-dock-app-${app.id}`}
+      onPointerDown={(e) => {
+        endPress();
+        held.current = false;
+        if (e.button !== 0) return;
+        const { clientX: x, clientY: y } = e;
+        press.current = { x, y, timer: setTimeout(() => { press.current = null; held.current = true; onMenu(x, y); }, PHONE_LIFT_MS) };
+      }}
+      onPointerMove={(e) => {
+        if (press.current && Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) >= TAP_SLOP_PX) endPress();
+      }}
+      onPointerUp={endPress}
+      onPointerCancel={endPress}
+      onPointerLeave={endPress}
+      onClickCapture={(e) => {
+        // `detail` 0 is a key's click, never the end of a press.
+        if (!held.current || e.detail === 0) return;
+        held.current = false;
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      onClick={onOpen}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        endPress();
+        // Android sends this for the finger the timer already answered.
+        if (!held.current) onMenu(e.clientX, e.clientY);
+      }}
+      className="flex h-16 w-16 items-center justify-center rounded-2xl hover:bg-white/10 active:bg-white/15 transition-colors cursor-pointer select-none [-webkit-touch-callout:none]"
+      title={app.name}
+      aria-label={app.name}
+    >
+      {app.icon}
+    </button>
+  );
+}
+
 export default function ChromeShelf({
   apps,
   onAppClick,
@@ -271,6 +360,9 @@ export default function ChromeShelf({
   onPhoneHome,
   onPhoneRecents,
   onPhoneBack,
+  phoneDock,
+  onDockAppClick,
+  onDockRemove,
 }: ChromeShelfProps) {
   const { t } = useT();
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; app: ShelfApp } | null>(null);
@@ -284,7 +376,9 @@ export default function ChromeShelf({
   // The app whose name is showing, drawn below at the bar's level (see
   // `renderApp`): not inside the app row, which scrolls and so would clip it.
   const [appTip, setAppTip] = useState<{ id: string; name: string; x: number; y: number } | null>(null);
+  const [dockMenu, setDockMenu] = useState<{ x: number; y: number; app: PhoneDockApp } | null>(null);
   const ctxMenuRef = useDeskMenu(ctxMenu);
+  const dockMenuRef = useDeskMenu(dockMenu);
   const shelfMenuRef = useDeskMenu(shelfMenu);
   const deskScreens = useDeskScreens();
   const mainIns = deskScreens ? mainInsets() : null;
@@ -315,12 +409,13 @@ export default function ChromeShelf({
   }, []);
 
   useEffect(() => {
-    if (!ctxMenu && !shelfMenu) return;
+    if (!ctxMenu && !shelfMenu && !dockMenu) return;
     const close = (e: Event) => {
       if (Date.now() - openedAt.current < 100) return;
       e.preventDefault();
       setCtxMenu(null);
       setShelfMenu(null);
+      setDockMenu(null);
     };
     // Escape dismisses a menu, like it does everywhere else on the desktop.
     // Neither of these menus takes focus, so there was no key handler anywhere
@@ -329,6 +424,7 @@ export default function ChromeShelf({
       if (e.key !== "Escape") return;
       setCtxMenu(null);
       setShelfMenu(null);
+      setDockMenu(null);
     };
     window.addEventListener("click", close);
     window.addEventListener("contextmenu", close);
@@ -338,7 +434,7 @@ export default function ChromeShelf({
       window.removeEventListener("contextmenu", close);
       window.removeEventListener("keydown", onKey);
     };
-  }, [ctxMenu, shelfMenu]);
+  }, [ctxMenu, shelfMenu, dockMenu]);
 
   // The phone bar draws no app buttons (TASK-3302): pinned apps live on its
   // home grid and in the launcher, and every open one is a card in Recents.
@@ -557,6 +653,48 @@ export default function ChromeShelf({
     e.currentTarget.scrollLeft += e.deltaY * unit;
   };
 
+  // ClawKeep's OpenClaw repair, while it runs (TASK-3301): the desktop's
+  // bottom-right corner, off the shield's own 5 s answer. A still ring
+  // for an owner who asked for reduced motion.
+  const repairSpinner = clawkeepStatus.repairRunning && (
+      <span
+        role="status"
+        className="flex items-center justify-center w-8 h-10"
+        title={t("clawkeep.repair.running")}
+        aria-label={t("clawkeep.repair.running")}
+        data-testid="shelf-repair-spinner"
+      >
+        <span
+          aria-hidden="true"
+          className="block w-4 h-4 rounded-full border-2 border-white/25 border-t-emerald-300 motion-safe:animate-spin"
+        />
+      </span>
+  );
+  // As wide as the time it shows (`min-w-10`, not `w-10`): a 12-hour
+  // clock is wider than a 40px circle and spilled over its neighbours.
+  const renderClockButton = (phone: boolean) => (
+    <button
+      onClick={onTrayClick}
+      className={`flex items-center justify-center h-10 min-w-10 rounded-full hover:bg-white/10 active:bg-white/15 transition-colors cursor-pointer ${phone ? "px-1" : "px-3"} ${SHED_CLOCK}`}
+      title={t("shelf.systemSettings")}
+      aria-label={t("shelf.systemSettings")}
+      data-testid="shelf-tray-button"
+    >
+      <ShelfClock className={phone ? "text-xs text-white/80 font-medium tabular-nums" : "text-sm text-white/80 font-medium"} />
+    </button>
+  );
+  const renderPowerButton = (phone: boolean) => (
+    <button
+      onClick={onPowerClick}
+      className="flex items-center justify-center w-10 h-10 rounded-full hover:bg-white/10 active:bg-white/15 transition-colors cursor-pointer"
+      title={t("shelf.power")}
+      aria-label={t("shelf.power")}
+      data-testid="shelf-power-button"
+    >
+      <DeskGlyph><span className="material-symbols-rounded text-white/60" style={{ fontSize: phone ? 20 : 18 }}>power_settings_new</span></DeskGlyph>
+    </button>
+  );
+
   // The tray's buttons, for BOTH bars from one list so the two cannot drift:
   // only the glyph sizes differ. The ones the bar can do without carry the
   // `SHED_*` class that a narrow bar hides them by; each is a direct child of
@@ -576,51 +714,20 @@ export default function ChromeShelf({
         </button>
       )}
       {renderShieldButton(SHED_LAST)}
-      {/* ClawKeep's OpenClaw repair, while it runs (TASK-3301): the desktop's
-          bottom-right corner, off the shield's own 5 s answer. A still ring
-          for an owner who asked for reduced motion. */}
-      {clawkeepStatus.repairRunning && (
-        <span
-          role="status"
-          className="flex items-center justify-center w-8 h-10"
-          title={t("clawkeep.repair.running")}
-          aria-label={t("clawkeep.repair.running")}
-          data-testid="shelf-repair-spinner"
-        >
-          <span
-            aria-hidden="true"
-            className="block w-4 h-4 rounded-full border-2 border-white/25 border-t-emerald-300 motion-safe:animate-spin"
-          />
-        </span>
-      )}
+      {repairSpinner}
       <ShelfScreenshotButton iconSize={phone ? 22 : 18} className={SHED_FIRST} />
       {/* The laptop's battery, left of the clock; renders nothing on a box
           without one. */}
       <BatteryIndicator className={SHED_FIRST} />
-      {/* As wide as the time it shows (`min-w-10`, not `w-10`): a 12-hour
-          clock is wider than a 40px circle and spilled over its neighbours. */}
-      <button
-        onClick={onTrayClick}
-        className={`flex items-center justify-center h-10 min-w-10 rounded-full hover:bg-white/10 active:bg-white/15 transition-colors cursor-pointer ${phone ? "px-1" : "px-3"} ${SHED_CLOCK}`}
-        title={t("shelf.systemSettings")}
-        aria-label={t("shelf.systemSettings")}
-        data-testid="shelf-tray-button"
-      >
-        <ShelfClock className={phone ? "text-xs text-white/80 font-medium tabular-nums" : "text-sm text-white/80 font-medium"} />
-      </button>
+      {renderClockButton(phone)}
       {renderFullscreenButton(phone ? 20 : 18)}
       {renderUserBadge(22)}
-      <button
-        onClick={onPowerClick}
-        className="flex items-center justify-center w-10 h-10 rounded-full hover:bg-white/10 active:bg-white/15 transition-colors cursor-pointer"
-        title={t("shelf.power")}
-        aria-label={t("shelf.power")}
-        data-testid="shelf-power-button"
-      >
-        <DeskGlyph><span className="material-symbols-rounded text-white/60" style={{ fontSize: phone ? 20 : 18 }}>power_settings_new</span></DeskGlyph>
-      </button>
+      {renderPowerButton(phone)}
     </>
   );
+
+  // The dock on the home screen; under an app or Recents the bar is the strip.
+  const dock = isMobile && !phoneAppOpen ? phoneDock : undefined;
 
   return (
     <>
@@ -632,6 +739,7 @@ export default function ChromeShelf({
       <div
         data-desk-part="shelf"
         data-phone={isMobile || undefined}
+        data-dock={dock ? "" : undefined}
         data-mascot-ground
         className="fixed bottom-0 left-0 right-0 flex items-center justify-center px-2"
         style={{
@@ -651,10 +759,27 @@ export default function ChromeShelf({
           borderTop: "1px solid rgba(255, 255, 255, 0.1)",
           // Under a full-screen app the handle strip is see-through, no hairline.
           ...(isMobile && phoneAppOpen ? { background: "transparent", borderTop: "none" } : {}),
+          // The dock floats: rounded, clear of the sides and of the phone's
+          // own home indicator, one surface for the icons and the thin row.
+          ...(dock ? {
+            left: PHONE_DOCK_GAP_PX,
+            right: PHONE_DOCK_GAP_PX,
+            bottom: PHONE_DOCK_BOTTOM,
+            height: PHONE_DOCK_PX,
+            paddingLeft: 0,
+            paddingRight: 0,
+            paddingBottom: 0,
+            background: PHONE_DOCK_FILL,
+            borderLeft: "1px solid rgba(255, 255, 255, 0.1)",
+            borderRight: "1px solid rgba(255, 255, 255, 0.1)",
+            borderBottom: "1px solid rgba(255, 255, 255, 0.1)",
+            borderRadius: 28,
+          } : {}),
         }}
         onContextMenu={(e) => {
           e.preventDefault();
           openedAt.current = Date.now();
+          setDockMenu(null);
           setShelfMenu({ x: e.clientX, y: e.clientY });
         }}
       >
@@ -662,8 +787,49 @@ export default function ChromeShelf({
             viewport's, what the tray's `SHED_*` queries read — and it is a flex
             row of launcher, apps and tray, all in flow, so what the tray takes
             is what the apps do not get. */}
-        <div className="@container flex w-full min-w-0 items-center">
-        {isMobile && phoneAppOpen ? (
+        <div className={`@container flex w-full min-w-0 items-center ${dock ? "h-full flex-col justify-end" : ""}`}>
+        {dock ? (
+          <>
+            {/* As wide as the screen where the icons stand in the grid's own
+                columns: wider than the dock, and centred on it. */}
+            <div className="flex w-full justify-center" data-testid="phone-dock">
+              {dock.apps.map((app, i) => (
+                <div key={i} className="flex justify-center" style={dockPlaceStyle(dock.cols)}>
+                  {app && (
+                    <PhoneDockButton
+                      key={app.id}
+                      app={app}
+                      onOpen={() => onDockAppClick?.(app.id)}
+                      onMenu={(x, y) => { openedAt.current = Date.now(); setShelfMenu(null); setDockMenu({ x, y, app }); }}
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
+            {/* The tray around the handle: what a phone has little room for
+                sheds by the bar's width as in the tray, and the launcher and
+                the crab are the home pages and the dock's Chat. */}
+            <PhoneNavHandle
+              recentsOpen={phoneRecentsOpen}
+              onHome={onPhoneHome}
+              onRecents={onPhoneRecents}
+              row={{
+                start: <>
+                  {renderFullscreenButton(20)}
+                  {repairSpinner}
+                  <ShelfScreenshotButton iconSize={22} className={SHED_FIRST} />
+                  <BatteryIndicator className={SHED_FIRST} />
+                </>,
+                end: <>
+                  {renderShieldButton(SHED_LAST)}
+                  {renderClockButton(true)}
+                  {renderUserBadge(22)}
+                  {renderPowerButton(true)}
+                </>,
+              }}
+            />
+          </>
+        ) : isMobile && phoneAppOpen ? (
           // A full-screen app: back, the handle (Home, or Recents held) and
           // the recents button, in a strip of PHONE_HANDLE_PX.
           <PhoneNavHandle compact recentsOpen={phoneRecentsOpen} onHome={onPhoneHome} onRecents={onPhoneRecents} onBack={onPhoneBack} />
@@ -871,6 +1037,31 @@ export default function ChromeShelf({
               </button>
             </>
           )}
+        </div>
+      )}
+
+      {/* A dock icon's menu, above the icon. */}
+      {dock && dockMenu && (
+        <div
+          ref={dockMenuRef}
+          data-desk-part="menu"
+          data-testid="phone-dock-menu"
+          className="fixed min-w-[180px] py-1 bg-[#2d2d2d] rounded-lg shadow-2xl border border-white/10 text-sm text-white/90"
+          style={{
+            zIndex: DESKTOP_LAYERS.menu,
+            left: Math.min(dockMenu.x, window.innerWidth - 220),
+            bottom: `calc(${PHONE_DOCK_PX + PHONE_DOCK_GAP_PX}px + ${PHONE_DOCK_BOTTOM})`,
+          }}
+          onClick={() => setDockMenu(null)}
+        >
+          <div className="px-4 py-1.5 text-xs text-white/40 font-medium truncate">{dockMenu.app.name}</div>
+          <div className="border-t border-white/10 my-0.5" />
+          <button onClick={() => onDockAppClick?.(dockMenu.app.id)} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
+            <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>open_in_new</span></DeskGlyph> {t("shelf.open")}
+          </button>
+          <button onClick={() => onDockRemove?.(dockMenu.app.id)} className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3">
+            <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>keep_off</span></DeskGlyph> {t("shelf.removeFromDock")}
+          </button>
         </div>
       )}
 

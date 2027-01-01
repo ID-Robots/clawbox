@@ -22,7 +22,7 @@ import { MAX_PHONE_ROWS, phoneGridRows, type PhoneIconCells } from "@/lib/phone-
 
 /** The page dots' strip between the icons and the bar. */
 export const PHONE_PAGE_DOTS_PX = 28;
-/** The bar under the home screen (ChromeShelf's phone bar, without the safe-area inset). */
+/** The bar under the home screen (ChromeShelf's phone bar, without the safe-area inset). Upright it is the dock (src/lib/phone-dock.ts). */
 export const PHONE_BAR_PX = 56;
 /** Travel before a press on the home screen is a swipe rather than a tap (as an icon's lift slop). */
 export const PAGE_SWIPE_SLOP_PX = 10;
@@ -52,11 +52,11 @@ export function isPhonePortrait(width: number, height: number): boolean {
 
 /**
  * Rows on one page: as many rows of at least `cellH` as fit between the top
- * reserve and the dots above the bar. Never fewer than one.
+ * reserve and the dots above the bar, `barPx` tall. Never fewer than one.
  */
-export function phonePageRows(viewportHeight: number, topReserve: number, cellH: number): number {
+export function phonePageRows(viewportHeight: number, topReserve: number, cellH: number, barPx = PHONE_BAR_PX): number {
   if (!(cellH > 0)) return 1;
-  const room = viewportHeight - topReserve - PHONE_BAR_PX - PHONE_PAGE_DOTS_PX;
+  const room = viewportHeight - topReserve - barPx - PHONE_PAGE_DOTS_PX;
   return Math.max(1, Math.min(MAX_PHONE_ROWS, Math.floor(room / cellH) || 1));
 }
 

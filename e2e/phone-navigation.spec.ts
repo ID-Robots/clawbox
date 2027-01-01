@@ -251,11 +251,11 @@ test("a swipe up from the handle is Home: every window minimized and kept in Rec
 
   await touchDrag(page, handleCentre, { x: W / 2, y: H - 140 }, { steps: 6, stepMs: 12 });
   await expect(appWindow(page)).toHaveCount(0);
-  // The home bar: its height, the chat crab and power, and the handle and
-  // recents button in place of the open-apps row. Upright it has no launcher:
-  // the home screen is every app on pages (TASK-3386).
-  await expect.poll(async () => Math.round((await bar(page).boundingBox())?.height ?? 0)).toBe(56);
-  for (const id of ["shelf-chat-button", "shelf-power-button", "shelf-home-handle", "shelf-recents-button"]) {
+  // The home bar, upright the dock (TASK-4193): its height, its Chat, and the
+  // recents button, the handle and power in the thin row under the icons. It
+  // has no launcher: the home screen is every app on pages (TASK-3386).
+  await expect.poll(async () => Math.round((await bar(page).boundingBox())?.height ?? 0)).toBe(116);
+  for (const id of ["phone-dock-app-clawbox", "shelf-power-button", "shelf-home-handle", "shelf-recents-button"]) {
     await expect(page.getByTestId(id)).toBeVisible();
   }
   await expect(page.getByTestId("shelf-launcher-button")).toHaveCount(0);

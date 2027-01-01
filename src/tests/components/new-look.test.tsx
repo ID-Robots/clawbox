@@ -155,6 +155,17 @@ describe("the bottom bar", () => {
     expect(alpha(fills(part)[1])).toBeGreaterThanOrEqual(0.93);
   });
 
+  it.each([["dark", dark], ["light", light]])("is see-through as the phone's dock, and its clock and signs still read over any wallpaper, %s", (_theme, part) => {
+    const fill = /--now-dock: (rgba\([^)]+\))/.exec(part)![1];
+    expect(alpha(fill)).toBeLessThan(0.8);
+    for (const wall of [[0, 0, 0], [255, 255, 255]] as Rgb[]) {
+      for (const [ink, least] of [["ink", 4.5], ["ink-2", 3]] as const) {
+        const value = new RegExp(`--dk-${ink}: (#[0-9a-f]{6})`).exec(part)![1];
+        expect(contrast(paint(value, wall), paint(fill, wall)), `${ink} on ${wall}`).toBeGreaterThanOrEqual(least);
+      }
+    }
+  });
+
   it.each([["dark", dark], ["light", light]])("reads at 4.5 or better over the darkest and the lightest wallpaper, %s", (_theme, part) => {
     for (const wall of [[0, 0, 0], [255, 255, 255]] as Rgb[]) {
       for (const ink of ["ink", "ink-2"]) {
