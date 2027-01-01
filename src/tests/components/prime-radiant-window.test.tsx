@@ -200,6 +200,8 @@ describe("the tabs, from the assistant", () => {
     expect(tabOnScreen()).toBe("review");
     desk.minimizeWindow(WINDOW);
     await waitFor(() => expect(screen.queryByTestId("prime-radiant-app")).toBeNull());
+    // The desktop's own list follows in an effect, just after the window has gone.
+    await waitFor(() => expect(desk.windows).toMatchObject([{ minimized: true }]));
     expect(await look()).toEqual({ window: "minimized" });
     expect(await did("map_zoom_in")).toContain("Prime Radiant shows the Map");
     expect(tabOnScreen()).toBe("map");
