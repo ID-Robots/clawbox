@@ -21540,6 +21540,14 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
   let releaseDirectory: () => void = () => {};
   try {
     const tools = await requireSpawnTools();
+    // Another run may have gone on in its session since, and been handed what
+    // this one was not: hidden as well (startRun asks the same), or not resumed.
+    // Asked before its copy is put back: a refused one's record stays as it was.
+    const others = run.sessionId ? await heldByEarlierRun(run, true) : null;
+    if (others && others.missing.length > 0) {
+      console.error(`[coding-agent] ${run.id} is not resumed: what hides ${others.missing.join(", ")} is gone`);
+      throw new CodingAgentError("invalid", "Not resumed: another run has gone on in this run's session since, and that session may know a secret value the box can no longer hide. Start a new run instead.");
+    }
     // The folder must still be there. A team worker's worktree is removed when
     // its task is decided, and a run resumed into a cwd that no longer exists
     // makes Node report ENOENT against the EXECUTABLE — "spawn /usr/bin/setpriv
@@ -21560,13 +21568,6 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     // A review pass or checker of a run held to its checks resumes inside that
     // run's chain: the run's hold on the folder is not against it (as at its start).
     releaseDirectory = assertDirectoryFree(run.directory, chainOriginOf(run) ?? run.id, run.team ?? null, run.readOnly === true);
-    // Another run may have gone on in its session since, and been handed what
-    // this one was not: hidden as well (startRun asks the same), or not resumed.
-    const others = run.sessionId ? await heldByEarlierRun(run, true) : null;
-    if (others && others.missing.length > 0) {
-      console.error(`[coding-agent] ${run.id} is not resumed: what hides ${others.missing.join(", ")} is gone`);
-      throw new CodingAgentError("invalid", "Not resumed: another run has gone on in this run's session since, and that session may know a secret value the box can no longer hide. Start a new run instead.");
-    }
     // The one place a run's permission rules are RE-READ rather than kept.
     //
     // Everything else about a run is frozen on its record precisely so the tools

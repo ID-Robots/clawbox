@@ -2711,6 +2711,35 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
       expectFresh(went, first);
     });
 
+    it("after a restart, a run that gave up in a copy of its own is refused before that copy is put back: its record and the disk stay as they were", async () => {
+      const { git, dir } = await shopRepository();
+      writeConfig({ coding_agent_inject_secrets: true, coding_agent_acceptance_checks: false });
+      const save = async (value: string) => (await import("@/lib/project-secrets")).setSecret({ name: "DEPLOY_TOKEN", value, scope: "shop", inject: true });
+      const { id: first } = await lib.startRun({ task: "build the invoice page", directory: "shop", source: "owner", deliverable: { kind: "paths", paths: ["app.js"] } });
+      expect((await settled(first)).status).toBe("gave_up");
+      await save(OLD);
+      const { next: second } = await goOn(first, ["nothing", "nothing"], { projectId: undefined });
+      expect(second).toMatchObject({ status: "completed", sessionId: "sess-builder" });
+      await save(NEW);
+      await restartOver(first);
+      // It left nothing on its branch: its settle took the copy and the branch away.
+      const copy = lib.getRun(first)!.worktree!;
+      expect(copy).toMatchObject({ removed: true, branchRemoved: true });
+      expect(fs.existsSync(copy.path)).toBe(false);
+      // Saved once by this server first: it fills in the fields a record lacks.
+      await unrelated();
+      const before = onDisk().find((r) => r.id === first);
+      await expectNotResumed(first, OLD, NEW);
+      expect(fs.existsSync(copy.path)).toBe(false);
+      expect(git(dir, "branch", "--list", copy.branch)).toBe("");
+      // Nor does another run's start write a change down.
+      await unrelated();
+      expect(onDisk().find((r) => r.id === first)).toEqual(before);
+      const went = await goOn(first, [OLD, NEW], { projectId: undefined });
+      await expectNowhere(went.next.id, OLD, NEW);
+      expectFresh(went, first);
+    });
+
     it("after a restart, a run that gave up is resumed where nothing it or the other one held was replaced", async () => {
       const first = await over("the project's secret", "gave_up");
       await goOn(first, [OLD, OLD]);
