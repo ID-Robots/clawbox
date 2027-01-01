@@ -1242,7 +1242,7 @@ class Stream:
 
     def readline(self):
         line = self.fh.readline()
-        anew = line and self.idle and os.pread(self.fh.fileno(), len(self.last), self.fh.tell() - len(line) - len(self.last)) != self.last
+        anew = line and os.pread(self.fh.fileno(), len(self.last), self.fh.tell() - len(line) - len(self.last)) != self.last
         self.idle = not line.endswith(b"\n")  # all there is was read: until more comes the file can be another
         if not line or anew:
             try:

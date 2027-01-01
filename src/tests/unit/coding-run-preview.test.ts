@@ -1622,6 +1622,23 @@ describe("coding-run-preview, an OpenAI run in Codex's form", () => {
     for (const once of ["› Build a countdown timer", "• Ran ls one\n  └ first\n", "Out of tokens", "• Ran ls two\n  └ second\n"]) expect(times(out, once), `${once}\n---\n${out}`).toBe(1);
   });
 
+  it("shows a next attempt from its start when it came while the view waited for a diff", async () => {
+    const box = workdir();
+    const at = codexBox(box, ran(0, "ls one", "first"));
+    let again = false;
+    const { out } = await watch([at], { CLAWBOX_ROOT: box }, CEILING_MS, {
+      heartbeatS: 1,
+      onOutput: (o) => {
+        if (again || !o.includes("first")) return;
+        again = true;
+        fs.appendFileSync(at, jsonl([changed(1, "a.js")])); // its diff never comes: the view waits up to 2 s
+        setTimeout(() => fs.writeFileSync(at, jsonl([...opened, ...ran(0, "ls two", "second"), ...ran(1, "true", "x".repeat(2000)), said(2, LAST)])), 900);
+      },
+      until: (o) => o.includes(LAST) && working(o),
+    });
+    expect(times(out, "• Ran ls two\n  └ second\n"), out).toBe(1);
+  });
+
   it("shows the error of each attempt, also when the second fails with the same words", async () => {
     const box = workdir();
     const failed = [...opened, { type: "error", message: "Out of tokens" }, { type: "turn.failed", error: { message: "Out of tokens" } }];
