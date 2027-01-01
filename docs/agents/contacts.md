@@ -54,7 +54,7 @@ By hand, which ClawBox then leaves alone and shows as "Set by hand in the settin
 | --- | --- | --- |
 | The tool-search dispatcher (`tool_call`) | held, also the inner call, which names no sender (test) | held, also several calls in one and broken JSON (core) |
 | A helper or another session | no tool to start one; a child keeps its starter's limit (read) | no tool to start one; a child runs in the turn's context (read) |
-| An automation | no tool to make one; one made before the update is its maker's, found in the core's store (test) | the same, by the job's `origin` (test) |
+| An automation | no tool to make one; one made before the update is its maker's, found in the core's store (test); made in the shell it is the box's own, see below | the same, by the job's `origin` (test) |
 | A coding run, and MCP tools that list, read or search files | all MCP tools are off; a foreign server's tool with a known name does not pass (test) | all MCP tools are off (core) |
 | A file as the source of a picture or a video | only a web address passes (test) | the same, and no path to write speech to (test) |
 | A file's path written into the reply | the core reads only what the assistant made; the plugin for who has no entry (core, test) | taken out before Hermes looks for files, also beside an `EMAIL:` line (core) |
@@ -66,7 +66,8 @@ By hand, which ClawBox then leaves alone and shows as "Set by hand in the settin
 
 Not covered:
 
-- **OpenClaw**: a reminder a contact had put into the shared MAIN conversation before the update (TASK-4149) is text in that conversation by now and runs as the box's own. Look through the automations once.
+- **OpenClaw**: a reminder a contact had put into the shared MAIN conversation before the update (TASK-4149) is text in that conversation by now and runs as the box's own.
+- **Both**: an automation a contact had the assistant make in the SHELL before the update (`openclaw cron add`) is stored like one made on the box, with no word of who asked, and keeps commands and files. On Hermes so does one with no `origin`. So does anything else a command left behind. Look through the automations once, and delete what is not yours.
 - **Hermes**: a messaging gateway that does not restart, or is still finishing a turn, keeps the old guard, and contacts the tools. The log says so, the notice waits, and it is tried again every 30 minutes; the limit counts within a minute of the old process's end. One started by hand is a background process of ClawBox's web server after its restart, and ends when that is restarted; `hermes gateway install` makes it a service.
 - **Hermes**: a guard somebody takes off `plugins.enabled`, or puts on `plugins.disabled`, limits nobody. ClawBox leaves that choice, writes it to the log and sends no notice; `hermes plugins enable clawbox_staff_guard` puts the limit back within a minute.
 - **Both**: `/update`, the code under an e-mail draft and a Coding Agent decision's buttons are answered by ClawBox for everybody on the approved Telegram list, as before. None of them gives a shell or a file.
