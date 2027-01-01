@@ -25,7 +25,7 @@ const heard = (delta: string, start_ms = 0) => peer.event({ type: "session.input
 const spoken = (delta: string, start_ms = 0) => peer.event({ type: "session.output_transcript.delta", delta, start_ms, end_ms: start_ms + 200 });
 const delegation = (id: string, target = "client") => peer.event({ type: "session.delegation.created", event_id: `ev-${id}`, offset_ms: 0, delegation: { id, type: "delegation", target } });
 
-function setup({ gateway = false, opening }: { gateway?: boolean; opening?: string } = {}) {
+function setup({ gateway = false, opening, greeting }: { gateway?: boolean; opening?: string; greeting?: string } = {}) {
   let ids = 0;
   const controller = new AbortController();
   const settled = vi.fn();
@@ -41,7 +41,7 @@ function setup({ gateway = false, opening }: { gateway?: boolean; opening?: stri
     newId: () => `id-${++ids}`,
   });
   const start = () => engine.start({
-    sessionKey: KEY, mic: new FakeMic() as unknown as MediaStream, output: document.createElement("audio"), signal: controller.signal, opening, on: (event) => events.push(event),
+    sessionKey: KEY, mic: new FakeMic() as unknown as MediaStream, output: document.createElement("audio"), signal: controller.signal, opening, greeting, on: (event) => events.push(event),
   });
   return { engine, start, controller, settled, connect: async () => { const starting = start(); await pass(0); await starting; } };
 }
@@ -119,6 +119,77 @@ describe("the line", () => {
     await expect(setup().start()).rejects.toMatchObject({ code: "network" });
     await pass(120_000);
     expect(to("start")).toHaveLength(1);
+  });
+});
+
+describe("the first line (TASK-4243)", () => {
+  const HI = "Hi, Ivan! I'm listening.";
+  const greetings = () => sentOnLine.filter((event) => event.type === "session.instructions.append");
+
+  it("is given to the voice once, as it is to be said, however often the line says that it is open", async () => {
+    const { connect } = setup({ greeting: HI });
+    await connect();
+    expect(last("greeting")).toEqual({ t: "greeting", spoken: true });
+    expect(greetings()).toEqual([]);
+    await pass(1_000);
+    expect(greetings()).toEqual([{ type: "session.instructions.append", event_id: "id-1", delegation_id: null, content: expect.stringContaining(`<say>${HI}</say>`) }]);
+    peer.connect();
+    await pass(30_000);
+    expect(greetings()).toHaveLength(1);
+  });
+
+  it("is not said to an owner who speaks already", async () => {
+    const { connect } = setup({ greeting: HI });
+    await connect();
+    peer.microphone = 0.2;
+    await pass(2_000);
+    peer.microphone = 0;
+    await pass(1_000);
+    heard("What is on today?");
+    await pass(30_000);
+    expect(greetings()).toEqual([]);
+  });
+
+  it("is said after a noise that left no words", async () => {
+    const { connect } = setup({ greeting: HI });
+    await connect();
+    peer.microphone = 0.2;
+    await pass(1_000);
+    peer.microphone = 0;
+    await pass(1_000);
+    expect(greetings()).toEqual([]);
+    await pass(4_000);
+    expect(greetings()).toHaveLength(1);
+  });
+
+  it("is not said when the call did not start, or is over before it", async () => {
+    startAnswer = () => Response.json({ code: "try_later" }, { status: 429 });
+    await expect(setup({ greeting: HI }).start()).rejects.toMatchObject({ code: "try_later" });
+    await pass(5_000);
+    startAnswer = () => Response.json({ id: "lc_1", sdp: "v=0 answer" }, { status: 201 });
+    const { connect, engine } = setup({ greeting: HI });
+    await connect();
+    void engine.stop("paused");
+    await pass(5_000);
+    expect(greetings()).toEqual([]);
+  });
+
+  it("comes before what the assistant finished during a pause, and is not quoted in a short request", async () => {
+    const { connect, engine } = setup({ greeting: HI });
+    await connect();
+    engine.tell!("The report is ready.");
+    await pass(900);
+    peer.level = 0.3;
+    spoken(HI);
+    await pass(1_500);
+    expect(sentOnLine.map(({ type }) => type)).toEqual(["session.instructions.append"]);
+    peer.level = 0;
+    await pass(1_000);
+    expect(sentOnLine.map(({ type }) => type)).toEqual(["session.instructions.append", "session.commentary.append"]);
+    heard("What time is it?", 5_000);
+    delegation("item_1");
+    await pass(5_000);
+    expect(turns.map(({ text }) => text)).toEqual(["What time is it?"]);
   });
 });
 

@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { gatewayFromSocket, useCall, type CallHost, type UseCallOptions } from "@/hooks/useCall";
-import { CALL_GOODBYE_MS, CALL_MAX_MS, CALL_PAUSE_MAX_MS } from "@/lib/call/call-state";
+import { CALL_CONNECT_TIMEOUT_MS, CALL_GOODBYE_MS, CALL_MAX_MS, CALL_PAUSE_MAX_MS } from "@/lib/call/call-state";
 import type { CallEngineId, CallTurn, CallTurnAnswer } from "@/lib/call/engine";
 import { createOpenclawLiveEngine } from "@/lib/call/engine-openclaw-live";
 import { createClawboxAiLiveEngine } from "@/lib/call/engine-clawbox-ai-live";
@@ -159,7 +159,7 @@ function call(id: CallEngineId, overrides: Partial<UseCallOptions> = {}) {
       playing = what === "saying" ? new Promise(() => {}) : Promise.resolve();
     },
     phase: () => now().state.phase,
-    press: async () => { act(() => now().start()); await pass(0); },
+    press: async (about?: string) => { act(() => now().start(about)); await pass(0); },
     pause: () => act(() => now().pause()),
     /** The assistant's own way, `call_pause`. */
     pauseByTool: () => { let taken = false; act(() => { taken = pauseAsked(); }); return taken; },
@@ -239,6 +239,71 @@ beforeEach(() => {
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+/** TASK-4243. Where the assistant speaks first: once for each line that comes up, in the words for it. */
+describe.each(["simple", "clawbox-ai-live"] as const)("the first line of a %s call", (id) => {
+  let count = 0;
+  const greeting = (resumed: boolean, name = "nobody") => `${resumed ? "Back" : "New"} ${++count}, ${name}.`;
+  const rigUp = () => { count = 0; const rig = call(id, { greeting }); rig.boxSays(Promise.resolve({ voice: "cove", callerName: "Ivan" })); return rig; };
+  const greetings = (rig: ReturnType<typeof call>) => (id === "simple"
+    ? rig.spoken
+    : rig.peers.flatMap((peer) => peer.sent.flatMap((event) => (event.type === "session.instructions.append" ? [/<say>(.*)<\/say>/.exec(String(event.content))![1]] : []))));
+
+  it("is said once in a new call and once after each pause, never at the pause itself", async () => {
+    const rig = rigUp();
+    await rig.press();
+    await pass(2_000);
+    expect(greetings(rig)).toEqual(["New 1, Ivan."]);
+    expect(rig.now().sayHello).toBe(false);
+    await rig.say("My train leaves at nine.");
+    await rig.handOver();
+    await rig.answer("Noted: nine.");
+    await pass(2_000);
+    for (const said of ["Back 2, Ivan.", "Back 3, Ivan."]) {
+      const before = greetings(rig).length;
+      rig.pause();
+      await pass(10_000);
+      expect(greetings(rig)).toHaveLength(before);
+      await rig.goOn();
+      // The browser says it twice.
+      if (id !== "simple") act(() => rig.peers.at(-1)!.connect());
+      await pass(10_000);
+      expect(greetings(rig).slice(before).filter((line) => line !== "Noted: nine.")).toEqual([said]);
+    }
+    expect(rig.inChat()).toEqual(["My train leaves at nine."]);
+  });
+
+  it("is not said while the call connects, nor in one that did not start", async () => {
+    const rig = rigUp();
+    rig.boxSays(new Promise(() => {}));
+    await rig.press();
+    await pass(10_000);
+    expect(rig.phase()).toBe("connecting");
+    await pass(CALL_CONNECT_TIMEOUT_MS);
+    expect(rig.phase()).not.toBe("listening");
+    expect(greetings(rig)).toEqual([]);
+  });
+
+  it("is not said in a call the assistant rang for: that opens with its reason", async () => {
+    const rig = rigUp();
+    await rig.press("The backup has failed twice.");
+    await pass(5_000);
+    expect(greetings(rig)).toEqual(id === "simple" ? ["The backup has failed twice."] : []);
+    expect(count).toBe(0);
+    rig.pause();
+    await rig.goOn();
+    await pass(5_000);
+    expect(greetings(rig).at(-1)).toBe("Back 1, Ivan.");
+  });
+});
+
+it("leaves the first word of an openclaw-live call to the owner (TASK-4243)", async () => {
+  const rig = call("openclaw-live", { greeting: () => "Hi." });
+  await rig.press();
+  await pass(5_000);
+  expect(rig.now().sayHello).toBe(true);
+  expect(rig.peers[0].sent).toEqual([]);
+});
 
 describe.each(ENGINES)("a pause of a %s call", (id) => {
   const placed = async (overrides?: Partial<UseCallOptions>) => { const rig = call(id, overrides); await rig.press(); expect(rig.phase()).toBe("listening"); return rig; };

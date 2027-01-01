@@ -62,6 +62,12 @@ export interface CallStartOptions {
    * `clawbox-ai-live` tells the voice, which mostly opens with it by itself.
    */
   opening?: string;
+  /**
+   * The assistant's first line in any other call, in the owner's language. Said
+   * once, as soon as sound works both ways, and not at all when the owner is
+   * quicker. `openclaw-live` leaves it: there the owner speaks first.
+   */
+  greeting?: string;
   /** The box has put `opening` into this very conversation already. */
   openingInChat?: boolean;
   /**

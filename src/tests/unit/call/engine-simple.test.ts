@@ -34,6 +34,7 @@ function rig({ gateway = false }: { gateway?: boolean } = {}) {
   const heard: string[] = [];
   let status = 200;
   let mute = false;
+  let held = Promise.resolve();
   const requests: { url: string; body: unknown }[] = [];
   const doFetch = vi.fn(async (url: string, init?: RequestInit) => {
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : init?.body;
@@ -41,6 +42,7 @@ function rig({ gateway = false }: { gateway?: boolean } = {}) {
     if (url.endsWith("/chat/transcribe")) return new Response(JSON.stringify({ text: heard.shift() ?? "" }), { status });
     // Not a Response: from Node 24 on, reading a Blob out of one takes a real turn of the event loop, which fake timers never give.
     if (url.endsWith("/tts/speak") && mute) return new Promise((_, reject) => { init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))); });
+    if (url.endsWith("/tts/speak")) await held;
     if (url.endsWith("/tts/speak")) return { ok: status === 200, status, blob: async () => new Blob([(body as { text: string }).text]) };
     return new Response("{}");
   });
@@ -66,12 +68,13 @@ function rig({ gateway = false }: { gateway?: boolean } = {}) {
   };
   return {
     engine, events, turns, recordings, played, requests, settledTurns, socket, mic, hear, flush,
-    start: (opening?: string) => engine.start({ opening, sessionKey: KEY, mic: mic as unknown as MediaStream, output: {} as HTMLAudioElement, signal: new AbortController().signal, on: (event) => events.push(event) }),
+    start: (opening?: string, greeting?: string) => engine.start({ opening, greeting, sessionKey: KEY, mic: mic as unknown as MediaStream, output: {} as HTMLAudioElement, signal: new AbortController().signal, on: (event) => events.push(event) }),
     /** The owner says something, whole: 1 s of voice and the pause after it. */
     say: async (text: string) => { heard.push(text); await hear(QUIET, 1_200); await hear(LOUD, 1_000); await hear(QUIET, 800); },
     answerWith: (next: typeof reply) => { reply = next; },
     failWith: (next: number) => { status = next; },
     hangSpeech: () => { mute = true; },
+    holdSpeech: (until: Promise<void>) => { held = until; },
     watching: () => onLevel !== null,
     states: () => events.flatMap((event) => (event.t === "state" ? [event.s] : [])),
     said: () => events.flatMap((event) => (event.t === "transcript" ? [`${event.role}: ${event.text}`] : [])),
@@ -354,6 +357,84 @@ describe("a call the assistant rang for", () => {
     await call.flush();
     expect(call.states().at(-1)).toBe("listening");
     expect(call.events.some((event) => event.t === "error")).toBe(false);
+  });
+});
+
+describe("the first line (TASK-4243)", () => {
+  const HI = "Hi, Ivan! I'm listening.";
+  const greeted = async () => { const call = rig(); await call.start(undefined, HI); await call.flush(); return call; };
+
+  it("is said once as the call is up, is no turn of the chat, and then the owner is heard", async () => {
+    const call = await greeted();
+    expect(call.events).toContainEqual({ t: "greeting", spoken: true });
+    expect(call.said()).toEqual([`assistant: ${HI}`]);
+    expect(call.states()).toEqual(["listening", "speaking"]);
+    call.played[0].end();
+    await call.flush();
+    expect(call.states()).toEqual(["listening", "speaking", "listening"]);
+    await call.say("What is on today?");
+    expect(call.turns.map(({ text }) => text)).toEqual(["What is on today?"]);
+    expect(call.spoken().map(({ text }) => text)).toEqual([HI, "Fine."]);
+  });
+
+  /** The voice takes its time: what happens meanwhile decides. */
+  async function slow() {
+    const call = rig();
+    let ready!: () => void;
+    call.holdSpeech(new Promise<void>((resolve) => { ready = resolve; }));
+    await call.start(undefined, HI);
+    return { ...call, ready: async () => { ready(); await call.flush(); } };
+  }
+
+  it("is not said to an owner who was quicker: that is answered", async () => {
+    const call = await slow();
+    await call.say("What is on today?");
+    await call.ready();
+    expect(call.turns.map(({ text }) => text)).toEqual(["What is on today?"]);
+    expect(call.said()).toEqual(["user: What is on today?", "assistant: Fine."]);
+    call.played[0].end();
+    await call.flush();
+    expect(call.played).toHaveLength(1);
+  });
+
+  it("waits while the owner begins to speak, and is said after all when it was only a noise", async () => {
+    const call = await slow();
+    await call.hear(QUIET, 1_200);
+    await call.hear(LOUD, 400);
+    await call.ready();
+    expect(call.played).toHaveLength(0);
+    await call.hear(QUIET, 800); // written down as nothing
+    expect(call.turns).toEqual([]);
+    expect(call.said()).toEqual([`assistant: ${HI}`]);
+  });
+
+  it("comes before what the assistant finished during a pause", async () => {
+    const call = await slow();
+    call.engine.tell!("The report is ready.");
+    await call.ready();
+    expect(call.said()).toEqual([`assistant: ${HI}`]);
+    call.played[0].end();
+    await call.flush();
+    expect(call.spoken().map(({ text }) => text)).toEqual([HI, "The report is ready."]);
+  });
+
+  it("leaves the first word to the owner when the voice cannot say it", async () => {
+    const call = rig();
+    call.failWith(503);
+    await call.start(undefined, HI);
+    await call.flush();
+    expect(call.events.at(-1)).toEqual({ t: "greeting", spoken: false });
+    expect(call.said()).toEqual([]);
+  });
+
+  it("is not said into a pause, nor once the call is over", async () => {
+    for (const reason of ["paused", "hangup"] as const) {
+      const call = await slow();
+      await call.engine.stop(reason);
+      await call.ready();
+      expect(call.played, reason).toHaveLength(0);
+      expect(call.said(), reason).toEqual([]);
+    }
   });
 });
 

@@ -11,6 +11,7 @@ import { useCall, type CallHost } from "@/hooks/useCall";
 import { askCallReadiness, useCallReadiness } from "@/hooks/useCallReadiness";
 import { ringNotOpened, useIncomingCall } from "@/hooks/useIncomingCall";
 import { callLinesFromHistory, type CallLine, type EndedCall } from "@/lib/call/ended-call";
+import { callGreeting } from "@/lib/call/greeting";
 import { CALL_LIVE_AGAIN_EVERY_MS, CALL_LIVE_AGAIN_MS, isCallLive, resumePausedCall } from "@/lib/call/call-state";
 import { DEFAULT_CALL_VOICE, type CallEngineId } from "@/lib/call/engine";
 import { holdCallLine } from "@/lib/call/hold-line";
@@ -243,7 +244,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
       // Still asking its gateway: an engine chosen by name is the one to try.
       const engine = now?.engine ?? (known.preference === "auto" ? undefined : known.preference);
       return {
-        engine, voice: known.voice, silenceMinutes: known.silenceMinutes, clears: now?.clears, missing: now ? now.liveMissing : known.liveMissing && "no_answer",
+        engine, voice: known.voice, silenceMinutes: known.silenceMinutes, callerName: known.callerName, clears: now?.clears, missing: now ? now.liveMissing : known.liveMissing && "no_answer",
         ...(engine === "clawbox-ai-live" && now?.clawboxAi ? { left: now.clawboxAi.nextCallSeconds } : {}),
         ...(known.preference === "auto" ? { automatic: { simple: known.available.simple } } : {}),
       };
@@ -281,6 +282,7 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     reason: ready && readiness ? readiness.reason : "network",
     reasonDetail: readiness?.clawboxAi?.resetsAt,
     voice: readiness?.voice ?? DEFAULT_CALL_VOICE,
+    greeting: (resumed, callerName) => callGreeting(tr, resumed, callerName),
     goodbye: tr("call.goodbye", "Goodbye!"),
     pausedWord: tr("call.status.paused", "Paused"),
     requestFailed: tr("call.requestFailed", "The assistant could not take this request."),
