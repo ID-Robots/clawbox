@@ -124,6 +124,18 @@ describe("the phone's dock", () => {
     expect(screen.queryByTestId("phone-dock-menu")).toBeNull();
   });
 
+  it("drops an open icon menu when the dock goes away, so it does not come back with it", () => {
+    vi.useFakeTimers();
+    const { rerender } = render(shelf());
+    fireEvent.pointerDown(screen.getByTestId("phone-dock-app-settings"), { pointerId: 1, button: 0, clientX: 150, clientY: 820 });
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(screen.getByTestId("phone-dock-menu")).toBeInTheDocument();
+    rerender(shelf({ phoneDock: undefined }));
+    rerender(shelf());
+    expect(screen.getByTestId("phone-dock")).toBeInTheDocument();
+    expect(screen.queryByTestId("phone-dock-menu")).toBeNull();
+  });
+
   it("collapses to the handle under an app, and without a dock (landscape) the bar is the one it was", () => {
     const { rerender } = render(shelf({ phoneAppOpen: true }));
     expect(screen.queryByTestId("phone-dock")).toBeNull();

@@ -728,6 +728,9 @@ export default function ChromeShelf({
 
   // The dock on the home screen; under an app or Recents the bar is the strip.
   const dock = isMobile && !phoneAppOpen ? phoneDock : undefined;
+  // Its icon menu goes with it (a turn to landscape, an app opening): kept, it
+  // would come back with the dock, without the menu's keyboard handling.
+  if (!dock && dockMenu) setDockMenu(null);
 
   return (
     <>
