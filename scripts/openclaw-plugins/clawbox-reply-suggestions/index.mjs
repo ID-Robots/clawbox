@@ -103,7 +103,7 @@ let prepared = null;
 
 /** Fails when the signal ends: at the deadline, or when the caller hung up. */
 const ended = (signal) => new Promise((_, fail) => {
-  const stop = () => fail(new Error("ended while preparing the model"));
+  const stop = () => fail(new Error("ended before the model was asked"));
   if (signal.aborted) stop();
   else signal.addEventListener("abort", stop, { once: true });
 });
@@ -157,6 +157,11 @@ const plugin = {
     api.on("model_call_ended", (event, ctx) => {
       const before = runs.get(event.runId);
       if (!before) return;
+      // Switched off during the answer: nothing is read for it, and it has no mark any more.
+      if (!switchedOn()) {
+        runs.delete(event.runId);
+        return;
+      }
       const now = (async () => {
         const { agentId, sessionKey } = ctx;
         // The account is read at once: it may change while the session is looked up.
@@ -185,9 +190,9 @@ const plugin = {
         const cfg = api.runtime.config.current();
         const { provider, model } = resolveDefaultModelForAgent({ cfg, agentId });
         if (provider !== String(params?.provider).trim().toLowerCase()) throw refusal("PROVIDER_NOT_APPROVED");
-        const run = await runs.get(text(params?.runId));
+        const run = await Promise.race([runs.get(text(params?.runId)), ended(signal)]);
         const mark = run?.ended && params?.answeredBy === provider ? run.mark : null;
-        if (!mark || (await accountMark({ cfg, agentId })) !== mark) throw notProven();
+        if (!mark || (await Promise.race([accountMark({ cfg, agentId }), ended(signal)])) !== mark) throw notProven();
         if (signal.aborted) throw new Error("ended during the checks");
         const result = await complete({
           cfg,

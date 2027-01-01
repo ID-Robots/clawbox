@@ -196,11 +196,29 @@ describe("clawbox-reply-suggestions", () => {
     expect((await ask(params))[0]).toBe(true);
   });
 
+  it("reads no account for an answer once the switch is off, and keeps no mark of it", async () => {
+    const ask = load();
+    const runId = newRun();
+    await ask.dispatch(runId);
+    setSwitch(0);
+    sdk.readStore.mockClear();
+    ask.modelCall(runId);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(sdk.readStore).not.toHaveBeenCalled();
+    setSwitch(1);
+    ask.modelCall(runId);
+    expect(await ask({ ...params, runId })).toEqual(refused("ACCOUNT_NOT_PROVEN"));
+    expect(completion).not.toHaveBeenCalled();
+  });
+
   it("calls no model when the checks used up the time, or the caller hung up during them", async () => {
     const ask = load();
     const runId = await ask.turn();
-    sdk.readStore.mockImplementationOnce(() => new Promise((resolve) => setTimeout(resolve, 1_300)));
+    let through = false;
+    sdk.readStore.mockImplementationOnce(() => new Promise((resolve) => setTimeout(() => { through = true; resolve(undefined); }, 1_900)));
     expect((await ask({ ...params, runId, timeoutMs: 1_000 }))[0]).toBe(false);
+    // Refused at the deadline, not when the check is through.
+    expect(through).toBe(false);
     const caller = new AbortController();
     sdk.readStore.mockImplementationOnce(async () => caller.abort());
     expect((await ask({ ...params, runId }, { connectionSignal: caller.signal }))[0]).toBe(false);
