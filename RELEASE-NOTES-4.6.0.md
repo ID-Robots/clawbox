@@ -1,6 +1,6 @@
 # ClawBox 4.6.0
 
-Previous release: v4.5.1, 16 December 2026. 2435 commits.
+Previous release: v4.5.1, 16 December 2026. 2436 commits.
 
 4.6.0 gives ClawBox a new look, dark or light, and Settings in a new order
 with a search. You can call your assistant from the chat and talk, install a
@@ -89,7 +89,8 @@ card.
 - Press **Pause** in a call, or say "pause", and carry on with **Continue**.
   Nothing is said or heard meanwhile, and work you asked for goes on. A call
   pauses by itself after 5 minutes without a word from you; **Settings → Voice →
-  Calls** changes that. A pause of 30 minutes ends the call.
+  Calls** changes that. A pause of 30 minutes ends the call. With **Wake phrase**
+  on, the browser still listens for the phrase, which also continues the call.
 - **Louder** in a call raises the assistant's voice, for when it is too quiet
   with the volume all the way up. One tap turns it on or off, and the browser
   remembers it for the next calls.
