@@ -6096,7 +6096,7 @@ export async function getVersionInfo(): Promise<VersionInfo> {
   // Offered only when the pin is NEWER than the core on the box: one that is
   // ahead of it (updated by hand) was offered the older pin as an update. What
   // cannot be put in order (no plain version in the banner) is compared as text.
-  const installedCore = openclawCurrent?.match(/\d+(?:\.\d+)+(?:-\d+)?/)?.[0];
+  const installedCore = openclawCurrent?.match(/\d{4}\.\d{1,2}\.\d{1,2}(?:-\d{1,2})?/)?.[0];
   const pinOrder = compareHarnessVersions(openclawTarget, installedCore);
   const openclawBehindPin = !!(openclawTarget && openclawCurrent)
     && (pinOrder === null ? !openclawCurrent.includes(openclawTarget) : pinOrder > 0);
