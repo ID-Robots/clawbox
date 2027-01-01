@@ -58,7 +58,10 @@ export function useLouder({ state: { phase }, output }: Pick<CallControls, "stat
         const speaker = outputs.find(isSpeaker);
         // Anything else in the list may be headphones, and which one is in use is not told.
         setSpeakerId(speaker && outputs.some(isEarpiece) && outputs.every((d) => isSpeaker(d) || isEarpiece(d)) ? speaker.deviceId : null);
-      }).catch(() => { /* no list: more volume, then */ });
+      }).catch(() => {
+        // No list: what is plugged in now is not known, so more volume instead.
+        if (mine === asked) setSpeakerId(null);
+      });
     };
     look();
     // Headphones put in during the call.

@@ -272,6 +272,29 @@ describe("where the browser lets a page choose the output", () => {
     expect(open()).toHaveLength(1);
   });
 
+  it("leaves the loudspeaker when the outputs cannot be read again, unless a newer look found it", async () => {
+    const setSinkId = outputs("Headset earpiece", "Speakerphone");
+    const list = navigator.mediaDevices.enumerateDevices;
+    const devices = Object.assign(new EventTarget(), { enumerateDevices: list });
+    Object.defineProperty(navigator, "mediaDevices", { value: devices, configurable: true });
+    const changed = () => act(async () => { devices.dispatchEvent(new Event("devicechange")); });
+    show();
+    await act(async () => {});
+    press();
+    await waitFor(() => expect(setSinkId).toHaveBeenLastCalledWith("Speakerphone"));
+    let refuse: (why: Error) => void = () => {};
+    devices.enumerateDevices = () => new Promise((_, reject) => { refuse = reject; });
+    await changed();
+    devices.enumerateDevices = list;
+    await changed();
+    await act(async () => { refuse(new Error("too late")); });
+    expect(setSinkId).toHaveBeenLastCalledWith("Speakerphone");
+    devices.enumerateDevices = async () => { throw new Error("no list"); };
+    await changed();
+    await waitFor(() => expect(setSinkId).toHaveBeenLastCalledWith(""));
+    expect(open()).toHaveLength(1);
+  });
+
   it.each([["the desktop", CallCard], ["a phone", CallScreen]])("does not start the next call on the loudspeaker on %s when headphones were put in between the calls", async (_where, View) => {
     localStorage.setItem("clawbox-call-louder", "1");
     const first = outputs("Headset earpiece", "Speakerphone");
