@@ -91,7 +91,7 @@ function ListView({ narrow, sort, onSort, ...p }: ListingProps & ListProps) {
   const header = (by: Column, label: string, end?: boolean) => {
     const active = sort.by === by;
     return (
-      <span role="columnheader" className={`fl-${by}`} aria-sort={active ? (sort.down ? "descending" : "ascending") : undefined}>
+      <span role="columnheader" aria-sort={active ? (sort.down ? "descending" : "ascending") : undefined}>
         {/* What is chosen stays chosen: a press here is not one on the empty area. */}
         <button type="button" data-end={end || undefined} onClick={(e) => { e.stopPropagation(); onSort(by); }}>
           <span className="fl-one">{label}</span>
@@ -101,7 +101,7 @@ function ListView({ narrow, sort, onSort, ...p }: ListingProps & ListProps) {
     );
   };
   return (
-    <div className="fl-list" data-testid="files-list" data-narrow={narrow || undefined} data-by={sort.by} onClick={p.onBackgroundClick}>
+    <div className="fl-list" data-testid="files-list" data-narrow={narrow || undefined} onClick={p.onBackgroundClick}>
       <div className="fl-list-head" role="table" aria-label={t("files.inFolder")}>
         <div className="fl-columns" role="row">
           {header("name", t("files.name"))}
@@ -123,7 +123,7 @@ function ListView({ narrow, sort, onSort, ...p }: ListingProps & ListProps) {
             </span>
             {!narrow && <span className="fl-one fl-type">{typeLabel(t, entry)}</span>}
             <span className="fl-end">{entry.type === "directory" ? "" : formatSize(entry.size)}</span>
-            {!narrow && <span className="fl-end fl-changed">{formatDate(entry.modified, locale)}</span>}
+            {!narrow && <span className="fl-end">{formatDate(entry.modified, locale)}</span>}
           </div>
         ))}
       </div>

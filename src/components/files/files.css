@@ -174,11 +174,10 @@
   .fl-folders li > button { min-height: 46px; }
   .fl-crumbs span > button { min-height: 40px; }
 }
-/* Room for the date or the type, not for both: the date, unless the list is sorted by the type. */
+/* No room for the type's words: the name takes their place, and its header stays to press. */
 @container k-main (max-width: 500px) {
-  .fl-list:not([data-by="type"]) .fl-type, .fl-list[data-by="type"] .fl-changed { display: none; }
-  .fl-list:not([data-narrow]) .fl-columns { grid-template-columns: minmax(0, 1fr) 80px 160px; }
-  .fl-list:not([data-narrow])[data-by="type"] .fl-columns { grid-template-columns: minmax(0, 1fr) 68px 80px; }
+  .fl-list:not([data-narrow]) .fl-columns { grid-template-columns: minmax(0, 1fr) 52px 80px 160px; gap: 8px; }
+  .fl-row .fl-type { display: none; } .fl-list:not([data-narrow]) .fl-row-name { grid-column: span 2; }
 }
 @container k-main (max-width: 420px) {
   .fl-head { padding-inline: 6px; } .fl-tools { padding-inline: 10px; gap: 6px; } .fl-grid { gap: 2px; padding: 10px 8px; }
