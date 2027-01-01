@@ -122,6 +122,16 @@ describe("the wallpaper on the sign-in screen", () => {
     await waitFor(() => expect(puts).toEqual([{ id: "custom-0", picture: null }, { id: "custom-0", picture: "copy of new" }]));
   });
 
+  it("goes back to an uploaded picture after another wallpaper: it is sent again, the box let go of it", async () => {
+    box = { ...box, wallpaper: true };
+    const { rerender } = render(<LoginWallpaperCheck {...props} picked wallpaperId="custom-0" pictures={["a"]} />);
+    await waitFor(() => expect(puts).toEqual([{ id: "custom-0", picture: "copy of a" }]));
+    rerender(<LoginWallpaperCheck {...props} picked wallpaperId="hermes" pictures={["a"]} />);
+    rerender(<LoginWallpaperCheck {...props} picked wallpaperId="custom-0" pictures={["a"]} />);
+    await waitFor(() => expect(puts.at(-1)).toEqual({ id: "custom-0", picture: "copy of a" }));
+    await waitFor(() => expect(puts.length).toBeGreaterThan(1));
+  });
+
   it("an uploaded picture that is removed is told to the box, also while the desktop has another wallpaper", async () => {
     box = { ...box, wallpaper: true, chosen: "custom-1", picture: "custom-1" };
     const { rerender } = render(<LoginWallpaperCheck {...props} pictures={["a", "b", "c"]} />);

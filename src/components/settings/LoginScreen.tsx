@@ -86,6 +86,8 @@ export function LoginWallpaperCheck({ who, wallpaperId, pictures, picked, remove
     void save({ removed: removed.index });
   }, [saved, removed, on, shownIndex, pictures.length, save]);
   useEffect(() => {
+    // Another kind of wallpaper was picked: the box lets go of the copy, so the same picture is sent again when it is picked again.
+    if (on && picked && index === null) sent.current = null;
     if (!on || !picture || (copied === wallpaperId && !picked)) return;
     if (sent.current?.id === wallpaperId && sent.current.picture === picture) return;
     const one = { id: wallpaperId, picture };
@@ -97,7 +99,7 @@ export function LoginWallpaperCheck({ who, wallpaperId, pictures, picked, remove
       // Another one was picked meanwhile, or the box was unticked.
       if (sent.current === one) await save({ id: one.id, picture: copy ?? "" });
     });
-  }, [on, copied, wallpaperId, picture, picked, save]);
+  }, [on, copied, wallpaperId, index, picture, picked, save]);
   // Unticked counts as sent, so a picture that was about to go stays here; ticked again, it goes.
   const mark = (next: boolean) => { sent.current = next || !picture ? null : { id: wallpaperId, picture }; };
   if (!saved) return null;
