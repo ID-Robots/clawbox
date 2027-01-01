@@ -1,0 +1,91 @@
+/*
+ * ClawBox, two looks: one set of names, dark (the default) and light. The guide is ../two-looks.md.
+ *
+ * <html data-theme="dark|light"> chooses; theme.js sets it. Use the names and write no colour of your own.
+ * The values are ClawBox's own (src/components/desk/*.css, src/components/kit/kit.css, src/app/globals.css):
+ * change them there first, then here.
+ */
+
+/* ClawBox serves the font to every app. Outside ClawBox put the file beside your app and change the url; without it the system's font stands in. */
+@font-face { font-family: "Inter Desk"; src: url("/fonts/app-styles/inter/Inter-opsz-wght.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+
+:root {
+  color-scheme: dark;
+
+  /* ── Surfaces: near-black, each step a little lighter ── */
+  --ground: #0d1117;      /* the page */
+  --side: #0a0e12;        /* a side list, a title bar */
+  --raised: #181c20;      /* a card */
+  --raised-2: #1e2227;    /* on a card: a button. Over the page: a menu, a dialog */
+  --well: #070a0e;        /* sunken: a field, a track, code */
+  --chosen: #303438;      /* white 8% on --raised-2: the chosen row or tab; a button under the pointer */
+  --over: rgba(255, 255, 255, 0.06);    /* a row under the pointer */
+
+  /* ── Lines, 1 px ── */
+  --line: rgba(255, 255, 255, 0.06);    /* round a card, between rows */
+  --line-2: rgba(255, 255, 255, 0.12);  /* round a button or a menu; a chart's grid */
+  --line-field: #6b7280;                /* round what is typed in or ticked */
+
+  /* ── Words ── */
+  --text: #f9fafb;
+  --text-2: #cbd3de;      /* second in rank */
+  --text-muted: #a3aebd;  /* help, labels, times; the faintest there is */
+
+  /* ── Orange ── */
+  --accent: #c2410c;          /* under white words of any size: the main action */
+  --accent-over: #b93c07;     /* the same under the pointer */
+  --accent-large: #ea580c;    /* under white words of 24 px, or 19 px bold, and never smaller */
+  --on-accent: #ffffff;
+  --accent-mark: #f97316;     /* without words on it: what is on, progress, a thin line, an icon */
+  --accent-text: #ffa25e;     /* orange words: a link, a quiet button */
+
+  /* ── State: words, icons and dots; the wash is the fill behind them ── */
+  --success: #34e0cb; --success-wash: rgba(0, 229, 204, 0.09);
+  --warning: #fbc34d; --warning-wash: rgba(251, 191, 36, 0.1);
+  --danger: #fca5a5;  --danger-wash: rgba(239, 68, 68, 0.13);
+  --info: #5eb8e6;    --info-wash: rgba(255, 255, 255, 0.07);
+  --danger-fill: #b92828; --on-danger: #ffffff;   /* the button that deletes */
+
+  --focus: #fb923c;       /* outline: 2px solid var(--focus); outline-offset: 2px */
+
+  /* ── Charts, in this order; 6 is "the rest". Never colour alone. (5 is the pink ClawBox wears as fuchsia-300) ── */
+  --chart-1: #f97316; --chart-2: #34e0cb; --chart-3: #fbc34d; --chart-4: #5eb8e6; --chart-5: #f4a8ff; --chart-6: #a3aebd;
+
+  /* ── Shadows: only under what floats ── */
+  --shadow-pop: 0 16px 40px -8px rgba(0, 0, 0, 0.55);       /* a menu, a dialog */
+  --shadow-window: 0 24px 56px -12px rgba(0, 0, 0, 0.6);    /* a window of the app's own */
+
+  /* ── The same in both looks ── */
+  --radius-small: 9px; --radius: 10px; --radius-note: 14px; --radius-card: 16px; --radius-dialog: 20px; --radius-pill: 999px;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px; --space-7: 48px;
+  --font: "Inter Desk", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "DejaVu Sans Mono", monospace;
+  --size-page: 27px; --size-lead: 18px; --size-text: 14px; --size-label: 13px; --size-small: 12.5px;
+  --control: 36px;        /* the height of a button or a field */
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --ground: #f5f6f8; --side: #eceff3; --raised: #ffffff; --raised-2: #ffffff; --well: #f5f6f8; --chosen: #e4e9f0; --over: rgba(31, 41, 55, 0.055);
+  --line: rgba(31, 41, 55, 0.12); --line-2: rgba(31, 41, 55, 0.2); --line-field: #7c8798;
+  --text: #111827; --text-2: #374151; --text-muted: #56606f;
+
+  --accent-mark: #ea580c; --accent-text: #b93c07;
+  --success: #0b6f66; --success-wash: rgba(13, 148, 136, 0.11);
+  --warning: #855000; --warning-wash: rgba(217, 119, 6, 0.13);
+  --danger: #b31b1b;  --danger-wash: rgba(220, 38, 38, 0.09);
+  --info: #0f6f9f;    --info-wash: rgba(31, 41, 55, 0.055);
+  --focus: #d9520a;
+  --chart-1: #ea580c; --chart-2: #0d9488; --chart-3: #855000; --chart-4: #0f6f9f; --chart-5: #86198f; --chart-6: #56606f;
+
+  --shadow-pop: 0 16px 40px -10px rgba(17, 24, 39, 0.3);
+  --shadow-window: 0 24px 56px -14px rgba(17, 24, 39, 0.42);
+}
+
+/* A finger needs 44 px. */
+@media (pointer: coarse), (max-width: 600px) { :root { --control: 44px; } }
+
+/* The page's ground is there from the first paint, and its words once the desktop has said which look it is (theme.js). */
+:root { background: var(--ground); color: var(--text); }
+:root[data-theme-wait] body { opacity: 0; }

@@ -1,11 +1,22 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { APP_REOPEN_ACK, APP_REOPEN_MESSAGE, APP_REOPEN_REPEAT_MS, appReopenHref, appWindowIdOf, navigateAppFrame } from "@/lib/app-window";
+import { newLook, type Theme } from "@/lib/look";
+import { useTheme } from "@/lib/theme";
 import { browserImportPending, importBrowserStorage } from "@/lib/webapp-legacy-browser-import";
 import { isProxiedAppUrl, WEBAPP_IFRAME_SANDBOX } from "@/lib/webapp-sandbox";
 
-const FRAME_STYLE = { width: "100%", height: "100%", border: "none", background: "#fff" } as const;
+const FRAME_STYLE = { width: "100%", height: "100%", border: "none" } as const;
+/**
+ * What the frame shows until its app paints. `colorScheme` has to go with the
+ * dark ground: with it a browser still paints a page that names no scheme of
+ * its own on opaque white, so an app without a dark look stays as it is.
+ */
+const FRAME_GROUND: Record<Theme, CSSProperties> = {
+  dark: { background: "var(--dark-ground)", colorScheme: "dark" },
+  light: { background: "#fff" },
+};
 
 /**
  * A webapp's frame, as the desktop and the standalone /app/[id] page both draw
@@ -73,11 +84,27 @@ export default function WebappFrame({ appId, src, title }: { appId?: string; src
     return () => window.removeEventListener("message", onMessage);
   }, [windowAppId]);
 
+  // The look, for an app that asks for it and again at every change
+  // (docs/design/two-looks.md). To this frame only, and nothing but the look:
+  // the target is "*" because an opaque origin cannot be named.
+  const [theme] = useTheme();
+  const look = newLook ? theme : "dark";
+  useEffect(() => {
+    const tell = () => frameRef.current?.contentWindow?.postMessage({ clawboxTheme: look }, "*");
+    const onMessage = (event: MessageEvent) => {
+      if (!event.source || event.source !== frameRef.current?.contentWindow) return;
+      if ((event.data as Record<string, unknown> | null)?.clawboxTheme === "ask") tell();
+    };
+    tell();
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [look]);
+
   return (
     <iframe
       ref={frameRef}
       src={ready ? src : undefined}
-      style={FRAME_STYLE}
+      style={{ ...FRAME_STYLE, ...FRAME_GROUND[look] }}
       sandbox={proxied ? undefined : WEBAPP_IFRAME_SANDBOX}
       data-webapp-id={appId}
       title={title}
