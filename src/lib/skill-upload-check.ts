@@ -78,11 +78,11 @@ const URL_PASSWORD_RE = /\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s/?#@:]{0,120}:([^\s/?#
 
 const PASSWORD_NAMES = "password|passwd|passphrase|passcode|passwort|kennwort|contraseña|mot de passe|wachtwoord|lösenord|парола(?:та)?|пароль|パスワード|密码|口令";
 const PIN_WORDS = "(?:pin|пин)(?:[ -]?(?:code|код(?:ът|а)?))?";
-const PASSWORD_WORDS = `${PASSWORD_NAMES}|pass|pwd|${PIN_WORDS}`;
+const PASSWORD_WORDS = `${PASSWORD_NAMES}|pass|pwd|pw|${PIN_WORDS}`;
 const KEY_NAMES = "(?:api|access|secret|private|auth|licen[cs]e|client|app|bot|service|account)[ _-]?(?:key|token|secret)";
 const KEY_WORDS = `${KEY_NAMES}|credentials?|secret|token|key|токен|ключ(?:ът|а)?|schlüssel|clé|clave|chiave|sleutel|nyckel|トークン|キー|密钥|令牌`;
 /** Short words that also end ordinary ones ("monkey", "compass"): written small, they count only standing on their own. */
-const SHORT_WORD = /^(?:pass|pwd|pin|пин|key|token|secret)$/;
+const SHORT_WORD = /^(?:pass|pwd|p[wW]|pin|пин|key|token|secret)$/;
 /** A bare "key" is as often a column or a setting as a secret. */
 const WEAK_WORD = /^(?:key|ключ(?:ът|а)?|schlüssel|clé|clave|chiave|sleutel|nyckel|キー)$/i;
 /** `name: value`, `name = "value"`, `| name | value |`, `name is value`, in the languages the box speaks. What stands before the word is looked up from the match: a prefix in the pattern would be tried at every letter. */
@@ -111,7 +111,7 @@ const VALUE_AND_NAME_RE = new RegExp(String.raw`${VALUE_IN_IT}(?<![^\s"',;}](?=[
 const ENTRY_OR_NAME_RE = new RegExp(`(${NEXT_ENTRY})|${NAME_FIELD}`, "giu");
 
 /** The words that make a name a secret's, wherever they stand in it. Group 1: a password's; "pass" is one after a user or a service only ("backward pass"), and 1Password is a product. */
-const SECRET_NAME_RE = new RegExp(String.raw`((?:(?<!1)(?:${PASSWORD_NAMES})|(?<!\p{L})(?:db|database|user|admin|root|sudo|ssh|s?ftp|smtp|imap|mail|mysql|pg|postgres|redis|mongo|vpn|nas|wifi|login|account|app|auth|http|proxy|my) (?:pass|pwd))s?(?!\p{L}))|(?:${KEY_NAMES}|(?<!\p{L})(?:secret|(?:api|access) (?:ключ(?:ът|а)?|токен|schlüssel|sleutel|nyckel|キー|密钥|令牌)|(?:clé|clave|chiave|ключ(?:ът|а)?) (?:de |за |di )?api))s?(?!\p{L})`, "giu");
+const SECRET_NAME_RE = new RegExp(String.raw`((?:(?<!1)(?:${PASSWORD_NAMES})|(?<!\p{L})(?:db|database|user|admin|root|sudo|ssh|s?ftp|smtp|imap|mail|mysql|pg|postgres|redis|mongo|vpn|nas|wifi|login|account|app|auth|http|proxy|my) (?:pass|pwd|pw))s?(?!\p{L}))|(?:${KEY_NAMES}|(?<!\p{L})(?:secret|(?:api|access) (?:ключ(?:ът|а)?|токен|schlüssel|sleutel|nyckel|キー|密钥|令牌)|(?:clé|clave|chiave|ключ(?:ът|а)?) (?:de |за |di )?api))s?(?!\p{L})`, "giu");
 /** One of these at the end, and the value is about the secret and not the secret: `API_KEY_FILE`, `password_min_length`. */
 const ABOUT_IT = new Set("id ids url urls uri link file files filename path paths dir directory folder name names type types kind length len size count limit limits ttl expiry expires expiration expired age date time at header headers field fields env var vars variable variables param parameter prefix suffix hint policy policies rule rules requirement requirements format pattern regex algorithm algo encoding method mode store storage provider manager source location page endpoint route label title description help placeholder example status state required enabled valid validation reset rotation strength min max index scope scopes version ref reference input form prompt usage error errors column table".split(" "));
 const FOR_WORDS = /\s*\(|(?:^|\s)(?:for|of|on|to|за|на|от|für|von|vom|pour|de|du|para|del|per|di|voor|van|för|till)(?=\s|$)/iu;
@@ -139,14 +139,16 @@ const echoedTo = (program: string) => ({ value: new RegExp(String.raw`(?<![\w-])
 /** Passwords on a command line; `pair` is what stands between the user and the password where one word holds both. */
 const COMMANDS: readonly { value: RegExp; program?: RegExp; name?: RegExp; pair?: string }[] = [
   { value: new RegExp(String.raw`(?<![\w-])sshpass(?:\s+-(?:P\s*)?[^\sp]\S*){0,4}\s+-v?p\s*${WORD}`, "g") },
-  flagOf("mysql(?:dump|admin|import|check|show)?|mariadb(?:-dump|-admin)?", "p"),
+  flagOf("mysql(?:dump|admin|import|check|show)?|mariadb(?:-dump|-admin)?|7z[az]?", "p"),
+  flagOf("mosquitto_(?:pub|sub|rr)|(?:un)?zip|sqlcmd|ipmitool", String.raw`\w{0,8}P\s*`),
+  flagOf("ldap(?:search|add|modify|delete|passwd|whoami|compare|modrdn)", String.raw`\w{0,8}w\s*`),
   flagOf(String.raw`(?:docker|podman)\s+login|mongo(?:sh|dump|restore|export|import)?`, String.raw`p\s*`),
   flagOf("redis-cli", String.raw`a\s*`),
   { ...flagOf("curl", String.raw`(?:\w{0,8}[uU]\s*|-(?:proxy-)?user[\s=]+)`, String.raw`(?:\\[\s\S]|\\$|"[^"\n]*"|'[^'\n]*'|[^|;&"'\\])`), pair: ":" },
   { ...flagOf("smbclient|smbget|rpcclient", String.raw`(?:U\s*|-user[\s=]+)`), pair: "%" },
   echoedTo(String.raw`sudo(?![\w-])[^|;&]{0,80}?\s(?:-\w*S|--stdin)`),
   { ...echoedTo(String.raw`(?:[\w./-]+\s+){0,4}chpasswd`), pair: ":" },
-  echoedTo(String.raw`[^|;&]{0,200}?\s--password-stdin`),
+  echoedTo(String.raw`(?:[^|;&]{0,200}?\s--password-stdin|(?:[\w./-]+\s+){0,4}passwd\s[^|;&]{0,80}?--stdin)`),
   { value: new RegExp(String.raw`\s--password-stdin\s*<<<\s*${WORD}`, "g") },
   // In a script: `auth=("admin", "…")`, `HTTPBasicAuth("admin", "…")`, `server.login("bot", "…")`.
   { value: /(?:(?<![\w-])auth\s{0,9}=\s{0,9}|(?:Basic|Digest)Auth|\.login)\(\s{0,9}(?:[bru]?"[^"\n]{0,200}"|[bru]?'[^'\n]{0,200}'|[^\s"'(),]{1,100})\s{0,9},\s{0,9}(?:password\s{0,9}=\s{0,9})?[bru]?("[^"\n]{1,200}"|'[^'\n]{1,200}')/g },
