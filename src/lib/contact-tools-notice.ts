@@ -17,7 +17,7 @@ import { processStore } from "@/lib/process-store";
 const NOTICE_KEY = "contact_tools_notice";
 type NoticeChannel = "telegram" | "discord" | "whatsapp";
 
-const waiting = processStore("contact-tools-notice", () => ({ channel: null as NoticeChannel | null }));
+const waiting = processStore("contact-tools-notice", () => ({ channel: null as NoticeChannel | null, showing: false }));
 
 /** `channel`: where the first contact without commands and files is, null when there is none. Decides once per box. */
 export async function planContactToolsNotice(channel: string | null): Promise<void> {
@@ -35,10 +35,11 @@ export async function planContactToolsNotice(channel: string | null): Promise<vo
 export async function desktopAsksForNotices(req: Request): Promise<void> {
   if (!waiting.channel || !(await personSession(req))?.isOwner) return;
   const { channel } = waiting;
-  if (!channel) return;
+  // One at a time: the check every minute may ask for it again while it is being shown.
+  if (!channel || waiting.showing) return;
   waiting.channel = null;
+  waiting.showing = true;
   try {
-    // The check every minute may have asked for it again while another desktop was being shown it.
     if (await configGet(NOTICE_KEY) === "done") return;
     const { loadLocaleTable } = await import("@/lib/translation-chunks");
     const lang = await configGet(`${PREFERENCE_KEY_PREFIX}ui_language`);
@@ -48,5 +49,7 @@ export async function desktopAsksForNotices(req: Request): Promise<void> {
   } catch (err) {
     waiting.channel = channel;
     console.error("[contact-tools] the notice could not be shown:", err instanceof Error ? err.message : err);
+  } finally {
+    waiting.showing = false;
   }
 }

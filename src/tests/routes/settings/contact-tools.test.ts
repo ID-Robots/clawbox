@@ -124,6 +124,22 @@ describe("the notice after an update", () => {
     expect((await notices()).desktop).toHaveLength(1);
   });
 
+  it("is shown once when the check asks for it again while two desktops are being told", async () => {
+    forget();
+    const { desktop: before } = await notices();
+    await sweep();
+    const { processStore } = await import("@/lib/process-store");
+    const waiting = processStore("contact-tools-notice", () => ({ channel: null as string | null }));
+    // As if that check ran right after each time the notice was taken.
+    Object.defineProperty(waiting, "channel", { configurable: true, get: () => "telegram", set: () => {} });
+    try {
+      await Promise.all([notices(), notices()]);
+      expect((await notices()).desktop).toHaveLength(before.length + 1);
+    } finally {
+      Object.defineProperty(waiting, "channel", { configurable: true, writable: true, enumerable: true, value: null });
+    }
+  });
+
   it("is never shown on a box that had nobody to limit, whoever is approved later", async () => {
     forget();
     const { desktop: before } = await notices();

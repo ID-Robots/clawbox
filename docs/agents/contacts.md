@@ -30,7 +30,7 @@ Settings → Telegram, Discord or WhatsApp → **Commands and files**, under the
 By hand, which ClawBox then leaves alone and shows as "Set by hand in the settings file":
 
 - OpenClaw: a `tools.toolsBySender` entry of another shape than ClawBox's two (`{"allow": [the table]}` and `{}`), under `channel:<app>:<id>`, `id:<id>`, `e164:<number>` (never somebody on Telegram or Discord, whose ids are digits too) or `"*"`. Never write `"*"` from ClawBox: it also matches a turn with no sender, the box's own work among them. An automation has no sender, so one made by a contact with such an entry gets the table, not the entry. An entry under `username:` or `name:` cannot be matched to an id here, so that person gets ClawBox's entry as well, and the core takes the id's first.
-- Hermes: `data/hermes-contacts.json`, `{"owner": {"channel", "id"}, "allowed": [{"channel", "id"}]}`. Also the only way for an app ClawBox does not connect (Signal, e-mail through Hermes), and for somebody approved only in a profile of Hermes: Settings lists the people of the home ClawBox runs. A slip in the JSON holds everybody and is not written over, until the owner uses a switch in Settings. An id may be a bare number: it is read digit by digit, never as a JavaScript number.
+- Hermes: `data/hermes-contacts.json`, `{"owner": {"channel": "<app>", "id": "<id>"}, "allowed": [{"channel": "<app>", "id": "<id>"}]}`. Also the only way for an app ClawBox does not connect (Signal, e-mail through Hermes), and for somebody approved only in a profile of Hermes: Settings lists the people of the home ClawBox runs. A slip in the JSON holds everybody and is not written over, until the owner uses a switch in Settings. An id may be a bare number: it is read digit by digit, never as a JavaScript number.
 
 ## Where it is enforced
 
@@ -67,7 +67,6 @@ By hand, which ClawBox then leaves alone and shows as "Set by hand in the settin
 Not covered:
 
 - **OpenClaw**: a reminder a contact had put into the shared MAIN conversation before the update (TASK-4149) is text in that conversation by now and runs as the box's own. Look through the automations once.
-- **OpenClaw**: somebody let in only by ONE Telegram group's or topic's own `allowFrom` (set by hand; ClawBox writes none) is held by the plugin, but Settings does not list them. They are allowed by an entry under `tools.toolsBySender`, or by approving them.
 - **Hermes**: a messaging gateway that does not restart, or is still finishing a turn, keeps the old guard, and contacts the tools. The log says so, the notice waits, and it is tried again every 30 minutes; the limit counts within a minute of the old process's end. One started by hand is a background process of ClawBox's web server after its restart, and ends when that is restarted; `hermes gateway install` makes it a service.
 - **Hermes**: a guard somebody takes off `plugins.enabled`, or puts on `plugins.disabled`, limits nobody. ClawBox leaves that choice, writes it to the log and sends no notice; `hermes plugins enable clawbox_staff_guard` puts the limit back within a minute.
 - **Both**: `/update`, the code under an e-mail draft and a Coding Agent decision's buttons are answered by ClawBox for everybody on the approved Telegram list, as before. None of them gives a shell or a file.
