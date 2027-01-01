@@ -436,6 +436,10 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
     await ends(510_000, "call-1-12");
     for (let n = 0; n < 5; n += 1) await begins(511_000, `more-${n}`, `agent:main:more-${n}`);
     expect(await begins(512_000, "talk-9", "agent:main:ann"), "behind one just over, with all the others going").toBe("500000");
+    // One never heard to end is forgotten once OpenClaw's own limit for a run is past, so that they do not pile up.
+    const days = 49 * 3_600_000;
+    for (let n = 0; n < 600; n += 1) await begins(days, `later-${n}`, `agent:main:later-${n}`);
+    expect(await begins(days, "talk-11", "agent:main:going-249"), "behind one of two days ago").toBe(String(days));
     clock.mockRestore();
     expect(await looks("talk-never-heard-of")).toEqual({ params: { conversation: mark(`run=talk-never-heard-of ${asker.sessionKey}`) } });
     for (const requester of [{ channel: "telegram", senderId: "6", senderIsOwner: true }, { channel: "webchat", senderId: "x" }]) {
