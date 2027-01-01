@@ -551,7 +551,7 @@ const table: Record<string, string> = {
   "call.wake.deleteSure": "Eliminarle tutte?",
   "call.wake.failed": "L’ascolto non è potuto partire. ClawBox riprova tra un minuto.",
   "call.wake.listening": "In attesa di «{phrase}»",
-  "call.wake.micBusy": "Non è stato possibile aprire il microfono. Forse lo sta usando un altro programma. ClawBox riprova tra un minuto.",
+  "call.wake.micBusy": "Non è stato possibile aprire il microfono. Forse lo sta usando un altro programma.",
   "call.wake.missed": "Non mi ha sentito: registra ancora una volta",
   "call.wake.mistake": "L’ultimo avvio è stato un errore",
   "call.wake.noMic": "Nessun microfono trovato. Una ClawBox non ne ha uno proprio: collega un microfono USB.",

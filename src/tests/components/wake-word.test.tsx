@@ -587,7 +587,7 @@ describe("the wake phrase", () => {
     act(() => switchWakeWord(true));
     await waitFor(() => expect(workers).toHaveLength(1));
     await act(() => vi.advanceTimersByTimeAsync(11_000));
-    expect(screen.getByTestId("wake-word-sign").textContent).toContain("Another program may be using it. ClawBox tries again in a minute.");
+    expect(screen.getByTestId("wake-word-sign").textContent).toContain("The microphone could not be opened. Another program may be using it.");
     openFails = null;
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     await listening();

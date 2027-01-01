@@ -18,7 +18,7 @@ const TROUBLE: Partial<Record<WakeListening, readonly [key: string, english: str
   insecure: CALL_ERROR_TEXTS.insecure,
   denied: CALL_ERROR_TEXTS.mic_denied,
   no_mic: ["call.wake.noMic", "No microphone was found. A ClawBox has none of its own: connect a USB microphone."],
-  mic_busy: ["call.wake.micBusy", "The microphone could not be opened. Another program may be using it. ClawBox tries again in a minute."],
+  mic_busy: ["call.wake.micBusy", "The microphone could not be opened. Another program may be using it."],
   silent: ["call.wake.silent", "No sound comes from the microphone. Check that it is switched on and not muted."],
   failed: ["call.wake.failed", "Listening could not start. ClawBox tries again in a minute."],
 };

@@ -551,7 +551,7 @@ const table: Record<string, string> = {
   "call.wake.deleteSure": "すべて削除しますか？",
   "call.wake.failed": "聞き取りを開始できませんでした。1 分後にもう一度試します。",
   "call.wake.listening": "「{phrase}」を待っています",
-  "call.wake.micBusy": "マイクを開けませんでした。ほかのプログラムが使っている可能性があります。1 分後にもう一度試します。",
+  "call.wake.micBusy": "マイクを開けませんでした。ほかのプログラムが使っている可能性があります。",
   "call.wake.missed": "反応しなかった: もう一度録音",
   "call.wake.mistake": "前回の開始は間違いだった",
   "call.wake.noMic": "マイクが見つかりません。ClawBox にはマイクが内蔵されていません。USB マイクを接続してください。",
