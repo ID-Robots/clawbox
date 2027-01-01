@@ -63,8 +63,8 @@ export async function GET(req: Request) {
   const key = url.searchParams.get("key");
   if (key) {
     if (!isValidKey(key)) return NextResponse.json({ error: "Invalid key" }, { status: 400 });
-    // An open desktop, not a tool with the box's bearer: a notice that waits for one goes in now.
-    if (key === PENDING_ACTIONS_KEY && !req.headers.has("authorization")) await desktopAsksForNotices();
+    // A notice that waits for the owner's desktop to be open goes in now.
+    if (key === PENDING_ACTIONS_KEY) await desktopAsksForNotices(req);
     return NextResponse.json({ key, value: kvGet(key) });
   }
   const prefix = url.searchParams.get("prefix") ?? undefined;

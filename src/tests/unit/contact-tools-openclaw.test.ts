@@ -83,7 +83,7 @@ let run = 0;
 function may(tool: string, requester: Asker | undefined, sessionKey: string, params: Record<string, unknown> = {}): boolean {
   const now = config();
   const entries = now.tools?.toolsBySender ?? {};
-  const entry = requester && (entries[`channel:${requester.channel}:${requester.senderId}`] ?? entries[`e164:${requester.senderE164}`] ?? entries["*"]);
+  const entry = requester && (entries[`channel:${requester.channel}:${requester.senderId}`] ?? entries[`id:${requester.senderId}`] ?? entries[`e164:${requester.senderE164}`] ?? entries["*"]);
   if (entry?.allow && !entry.allow.includes(tool)) return false;
   return onContactToolCall({ toolName: tool, params }, { requester, sessionKey, runId: `run-${run++}` }, () => now) === undefined;
 }
@@ -253,11 +253,79 @@ describe.each(["through the running gateway", "through the CLI"])("the owner's y
     if (how === "through the running gateway") expect(state.spawned).toEqual([]);
   });
 
+  it("keeps apart two people with the same digits in two apps", async () => {
+    const digits = "1234567890";
+    write("openclaw.json", { commands: { ownerAllowFrom: ["telegram:1001"] }, channels: { telegram: {}, discord: { allowFrom: ["7777"] }, whatsapp: { allowFrom: [`+${digits}`] } } });
+    approved("1001", digits, "7777");
+    const both = () => [
+      has({ channel: "whatsapp", senderId: `+${digits}`, senderE164: `+${digits}` }, `agent:main:whatsapp:direct:+${digits}`), has(...telegram(digits)),
+    ].map((tools) => tools.length);
+    const all = OF_THE_BOX.length;
+    // Allowed on WhatsApp is no entry for the other one, before and after ClawBox writes one.
+    write("openclaw.json", { ...config(), tools: { toolsBySender: { [`e164:+${digits}`]: {} } } });
+    expect(both()).toEqual([all, 0]);
+    await lib.limitOpenclawContacts();
+    expect(Object.keys(config().tools!.toolsBySender!)).toContain(`channel:telegram:${digits}`);
+    expect(both()).toEqual([all, 0]);
+    await lib.setOpenclawContactTools("telegram", digits, true);
+    expect(both()).toEqual([all, all]);
+    await lib.setOpenclawContactTools("telegram", digits, false);
+    expect(both()).toEqual([all, 0]);
+    await lib.setOpenclawContactTools("whatsapp", digits, false);
+    expect(both()).toEqual([0, 0]);
+
+    // `id:` by hand names a person in every app: one of them changes, the other keeps what they had.
+    const discord = [{ channel: "discord", senderId: "7777" }, "agent:main:discord:direct:7777"] as const;
+    write("openclaw.json", { ...config(), tools: { toolsBySender: { "id:7777": {} } } });
+    expect([has(...telegram("7777")), has(...discord)]).toEqual([OF_THE_BOX, OF_THE_BOX]);
+    await lib.setOpenclawContactTools("telegram", "7777", false);
+    expect([has(...telegram("7777")), has(...discord)]).toEqual([[], OF_THE_BOX]);
+  });
+
   it("changes nothing for the owner or a stranger", async () => {
     const before = config();
     expect(await lib.setOpenclawContactTools("telegram", "1001", false)).toBe(false);
     expect(await lib.setOpenclawContactTools("telegram", "9999", true)).toBe(false);
     expect(config()).toEqual(before);
+  });
+});
+
+describe("who becomes the owner of an OpenClaw box with none on record", () => {
+  const approve = async () => {
+    approved();
+    asks("1002", "AAAA2222");
+    await lib.approveTelegramPairing("AAAA2222");
+  };
+
+  it.each<[string, Record<string, unknown>]>([
+    ["named in Telegram's own list", { telegram: { allowFrom: ["tg:1001"] } }],
+    ["named on another account", { telegram: {}, discord: { accounts: { second: { allowFrom: ["111111111111111111"] } } } }],
+    ["named in a group's list", { telegram: { groupAllowFrom: ["1001"] } }],
+    ["named on Discord", { telegram: {}, discord: { allowFrom: ["111111111111111111"] } }],
+    ["named in a Discord server", { telegram: {}, discord: { guilds: { "9": { users: ["111111111111111111"] } } } }],
+    ["anybody in a Discord server", { telegram: {}, discord: { guilds: { "9": { requireMention: false } } } }],
+    ["anybody on WhatsApp", { telegram: {}, whatsapp: { dmPolicy: "open", allowFrom: ["*"] } }],
+  ])("is not the first one approved while somebody else may be: %s", async (_, channels) => {
+    write("openclaw.json", { channels });
+    await approve();
+    expect(state.spawned.find((argv) => argv[0] === "pairing")).not.toContain("--owner");
+    expect(config().commands?.ownerAllowFrom).toBeUndefined();
+    expect(has(...telegram("1002"))).toEqual([]);
+  });
+
+  it.each([["linked", JSON.stringify({ me: { id: "359888000001:7@s.whatsapp.net" } })], ["in a file that cannot be read", "{"]])("nor while WhatsApp has a phone: %s", async (_, creds) => {
+    write("credentials/whatsapp/default/creds.json", {});
+    fs.writeFileSync(path.join(state.home, "credentials/whatsapp/default/creds.json"), creds);
+    await approve();
+    expect(has(...telegram("1002"))).toEqual([]);
+  });
+
+  it("is the first one approved when the lists name nobody but them", async () => {
+    write("openclaw.json", { channels: { telegram: { allowFrom: ["tg:1002"] }, discord: {}, whatsapp: {} } });
+    write("credentials/whatsapp/default/creds.json", {});
+    await approve();
+    expect(config().commands?.ownerAllowFrom).toEqual(["telegram:1002"]);
+    expect(has(...telegram("1002"))).toEqual(OF_THE_BOX);
   });
 });
 

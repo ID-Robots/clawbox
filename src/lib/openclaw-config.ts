@@ -4150,6 +4150,31 @@ async function limitContactTools(
 const writeContactTools = (toolsBySender: Record<string, unknown>) =>
   runOpenclawConfigSetBatch([["tools.toolsBySender", JSON.stringify(toolsBySender), "--json"]]);
 
+/**
+ * Is `newcomer` the only one who can be the owner of a box with none on record?
+ * Not while anybody else is let in, by approval, by name or in a crowd (`"*"`, an
+ * open channel, a Discord server), nor while a phone is linked to WhatsApp, or
+ * that cannot be told. Throws when the approved senders cannot be read.
+ */
+async function nobodyElseMayBeOwner(config: OpenClawConfig, newcomer: { channel: string; entry: string }): Promise<boolean> {
+  const others = (await readContacts(config)).filter((c) => c.channel !== newcomer.channel || c.id !== bareContactId(newcomer.entry));
+  const servers = channelBlocks(config).some(([, block]) => isPlainObject(block.guilds) && Object.keys(block.guilds).length > 0);
+  if (others.length > 0 || servers || await needsContactConversations(config, newcomer)) return false;
+  const notThere = (err: NodeJS.ErrnoException) => {
+    if (err.code !== "ENOENT" && err.code !== "ENOTDIR") throw err;
+  };
+  const root = path.join(CREDENTIALS_DIR, "whatsapp");
+  try {
+    for (const account of await fs.readdir(root).catch(notThere) ?? []) {
+      const creds = await fs.readFile(path.join(root, account, "creds.json"), "utf-8").catch(notThere);
+      if (creds && (JSON.parse(creds) as { me?: unknown } | null)?.me) return false;
+    }
+  } catch {
+    return false;
+  }
+  return true;
+}
+
 /** Every contact and what they may use (Settings, and the notice after an update). */
 export async function readOpenclawContactTools(): Promise<Array<{ channel: string; id: string; tools: ContactTools }>> {
   return (await readContactsWithTools(await readConfigStrict()))
@@ -4168,16 +4193,22 @@ export async function limitOpenclawContacts(): Promise<void> {
 export async function setOpenclawContactTools(channel: string, id: string, allowed: boolean): Promise<boolean> {
   return withContactLock(async () => {
     const config = await readConfigStrict();
-    const contact = (await readContactsWithTools(config)).find((c) => c.channel === channel && c.id === bareContactId(id));
+    const contacts = await readContactsWithTools(config);
+    const contact = contacts.find((c) => c.channel === channel && c.id === bareContactId(id));
     if (!contact || contact.owner || contactToolsOf(contact.entry) === "custom") return false;
     const key = contactToolsKey(channel, id);
     // `id:123` by hand names this contact too: the entry in use is the one that changes hands.
     const others = Object.entries(config.tools?.toolsBySender ?? {})
       .filter(([other]) => contactToolsEntry({ [other]: true }, channel, id) === undefined || other.trim() === "*");
-    await writeContactTools({
+    const next: Record<string, unknown> = {
       ...Object.fromEntries(others),
       [key]: allowed ? { ...CONTACT_TOOLS_ON } : { allow: [...CONTACT_TOOLS_OFF.allow] },
-    });
+    };
+    // And `id:123` names whoever has that id in another app as well: they keep what they had.
+    for (const one of contacts) {
+      if (one !== contact && one.entry !== undefined && contactToolsEntry(next, one.channel, one.id) !== one.entry) next[contactToolsKey(one.channel, one.id)] = one.entry;
+    }
+    await writeContactTools(next);
     return true;
   });
 }
@@ -4330,12 +4361,10 @@ export async function approveTelegramPairing(code: string): Promise<void> {
       if (setScope) settings.push(["session.dmScope", CONTACT_DM_SCOPE]);
       if (missing.visibility) settings.push(["tools.sessions.visibility", USER_SESSION_TOOLS_VISIBILITY]);
       // OpenClaw makes the first one approved the owner when it has none on
-      // record. Somebody approved before this one may be that owner, unrecorded:
+      // record. Somebody let in before this one may be that owner, unrecorded:
       // then it is not this one.
       const newcomer = { channel: TELEGRAM_CHANNEL_ID, entry: requester || normalized };
-      const others = (await readApprovedSenders())
-        .filter((one) => one.channel !== newcomer.channel || bareContactId(one.entry) !== bareContactId(newcomer.entry));
-      const first = !config.commands?.ownerAllowFrom?.length && others.length === 0;
+      const first = !config.commands?.ownerAllowFrom?.length && await nobodyElseMayBeOwner(config, newcomer);
       if (!first) owner = [];
       const limited = first ? null : await limitContactTools(config, newcomer);
       if (limited) settings.push(["tools.toolsBySender", JSON.stringify(limited), "--json"]);

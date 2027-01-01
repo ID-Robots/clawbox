@@ -9,6 +9,7 @@
 
 import { get as configGet, set as configSet } from "@/lib/config-store";
 import { notifyOwner } from "@/lib/email-notify";
+import { personSession } from "@/lib/owner-session";
 import { isPreferenceLanguage, PREFERENCE_KEY_PREFIX } from "@/lib/preference-schema";
 import { processStore } from "@/lib/process-store";
 
@@ -30,8 +31,9 @@ export async function planContactToolsNotice(channel: string | null): Promise<vo
   waiting.channel = channel === "discord" || channel === "whatsapp" ? channel : "telegram";
 }
 
-/** A desktop is open and asks for its notices. */
-export async function desktopAsksForNotices(): Promise<void> {
+/** A desktop is open and asks for its notices. Only the owner's own uses this one up: not another person's, nor a tool with the box's bearer. */
+export async function desktopAsksForNotices(req: Request): Promise<void> {
+  if (!waiting.channel || !(await personSession(req))?.isOwner) return;
   const { channel } = waiting;
   if (!channel) return;
   waiting.channel = null;

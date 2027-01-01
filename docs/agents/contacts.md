@@ -18,8 +18,8 @@ The owner, the desktop chat, the CLI and the box's own schedules keep everything
 
 ## Who the owner is
 
-- **OpenClaw**: `commands.ownerAllowFrom`, the core's own record. The core writes it for the first contact approved (`pairing approve --owner`); ClawBox passes `--owner` only when nobody is on record and nobody else is approved.
-- **Hermes** keeps no such record. ClawBox writes one, `data/hermes-contacts.json`: the contact approved first (`approved_at` in Hermes' pairing stores for Telegram, Discord and WhatsApp). It is written once and then kept, so taking the owner's approval back makes nobody else the owner. It names nobody when that is in doubt: two approved at the same moment, somebody let in with no time (`TELEGRAM_`, `DISCORD_` or `WHATSAPP_ALLOWED_USERS`), or a linked WhatsApp, whose owner may be another person than the first approved.
+- **OpenClaw**: `commands.ownerAllowFrom`, the core's own record. The core writes it for the first contact approved (`pairing approve --owner`); ClawBox passes `--owner` only when nobody is on record and nobody else may be the owner: no other approved sender, nobody on an `allowFrom` or group list, no Discord server, no channel open to all, no phone linked to WhatsApp.
+- **Hermes** keeps no such record. ClawBox writes one, `data/hermes-contacts.json`: the contact approved first (`approved_at` in the pairing stores of every app and profile). It is written once and then kept, so taking the owner's approval back makes nobody else the owner. It names nobody while that is in doubt: two approved at the same moment, anybody let in with no time (an `…_ALLOWED_USERS` list, also for e-mail, a role, a channel, `config.yaml`), or a phone linked to WhatsApp, whose owner may be another person than the first approved. A list that is there and cannot be read names nobody either; the check every minute tries again.
 - **WhatsApp**, both: the phone the box is linked to, in its chat with itself.
 - **Nobody on record** (an old approval, a Discord bot, a doubt on Hermes): everybody in the chat apps is a contact, the owner too, until they allow themselves. That is done on the desktop, which no rule here ever judges.
 
@@ -29,8 +29,8 @@ Settings → Telegram, Discord or WhatsApp → **Commands and files**, under the
 
 By hand, which ClawBox then leaves alone and shows as "Set by hand in the settings file":
 
-- OpenClaw: a `tools.toolsBySender` entry of another shape than ClawBox's two (`{"allow": [the table]}` and `{}`), under `channel:<app>:<id>`, `id:<id>`, `e164:<number>` or `"*"`. Never write `"*"` from ClawBox: it also matches a turn with no sender, the box's own work among them. An entry under `username:` or `name:` cannot be matched to an id here, so that person gets ClawBox's entry as well, and the core takes the id's first.
-- Hermes: `data/hermes-contacts.json`, `{"owner": {"channel", "id"}, "allowed": [{"channel", "id"}]}`. Also the only way for an app ClawBox does not connect (Signal, e-mail through Hermes).
+- OpenClaw: a `tools.toolsBySender` entry of another shape than ClawBox's two (`{"allow": [the table]}` and `{}`), under `channel:<app>:<id>`, `id:<id>`, `e164:<number>` (never somebody on Telegram or Discord, whose ids are digits too) or `"*"`. Never write `"*"` from ClawBox: it also matches a turn with no sender, the box's own work among them. An entry under `username:` or `name:` cannot be matched to an id here, so that person gets ClawBox's entry as well, and the core takes the id's first.
+- Hermes: `data/hermes-contacts.json`, `{"owner": {"channel", "id"}, "allowed": [{"channel", "id"}]}`. Also the only way for an app ClawBox does not connect (Signal, e-mail through Hermes). A slip in the JSON holds everybody and is not written over, until the owner uses a switch in Settings.
 
 ## Where it is enforced
 
@@ -44,7 +44,7 @@ By hand, which ClawBox then leaves alone and shows as "Set by hand in the settin
 
 - OpenClaw: an entry for every contact without one; entries that are there, whatever they say, are not touched. Until then the plugin, which the gateway loads at its own start, holds them.
 - Hermes: the owner is recorded; the messaging gateway is restarted once when the installed plugin is not the one it was last restarted for, because an update that leaves the Hermes version alone restarts only the web server. Until that restart a contact still has the tools.
-- One notice on the desktop, in the box's language, that leads to the chat app's page. It waits until a desktop is open and is not repeated. A box with nobody to limit at its first check never gets it.
+- One notice on the desktop, in the box's language, that leads to the chat app's page. It waits until the OWNER's desktop is open (another person's does not use it up) and is not repeated. A box with nobody to limit at its first check never gets it.
 
 ## The ways around that were checked
 

@@ -88,10 +88,10 @@ describe("the notice after an update", () => {
   const notices = async () => {
     const { GET } = await import("@/app/setup-api/kv/route");
     const ask = (headers: Record<string, string> = {}) => GET(new Request("http://localhost/setup-api/kv?key=ui:pending-actions", { headers }));
-    // A tool of the assistant reads the same ring: no desktop is open for that.
-    const tool = JSON.parse((await (await ask(as.assistant)).json()).value ?? "[]");
-    const desktop = JSON.parse((await (await ask()).json()).value ?? "[]");
-    return { tool, desktop };
+    const ring = async (who: keyof typeof as) => JSON.parse((await (await ask(as[who])).json()).value ?? "[]");
+    // A tool of the assistant, another person's desktop and a page with no session read the same ring: none of them is the owner.
+    const others = [await ring("assistant"), await ring("other"), await ring("nobody")];
+    return { others, desktop: await ring("owner") };
   };
   const sweep = async () => (await import("@/lib/contact-tools")).sweepContactTools();
   const forget = () => {
@@ -99,13 +99,13 @@ describe("the notice after an update", () => {
     fs.writeFileSync(path.join(session.root, "data", "config.json"), JSON.stringify(rest));
   };
 
-  it("waits for a desktop, says once where to allow it, and is not repeated", async () => {
+  it("waits for the owner's desktop, says once where to allow it, and is not repeated", async () => {
     forget();
     await sweep();
     expect(openclaw.limitOpenclawContacts).toHaveBeenCalledTimes(1);
     expect(config().contact_tools_notice).toBe("due");
-    const { tool, desktop } = await notices();
-    expect(tool).toEqual([]);
+    const { others, desktop } = await notices();
+    expect(others).toEqual([[], [], []]);
     expect(desktop).toMatchObject([{ type: "notify", message: expect.stringMatching(/contacts in chat apps can no longer/), action: { open: "settings", section: "telegram" } }]);
     expect(config().contact_tools_notice).toBe("done");
     await sweep();

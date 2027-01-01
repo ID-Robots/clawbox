@@ -138,13 +138,15 @@ function isOwner(person, config, openclawHome) {
 /** The `toolsBySender` entry the core would use for this person; undefined when there is none. */
 function senderEntry(person, config, agentId) {
   const id = bareId(person.id);
+  // Telegram and Discord number their people themselves: the same digits in a phone number are somebody else.
+  const phone = person.channel === "whatsapp" || /^\+\d|@s\.whatsapp\.net$/.test(person.id);
   for (const entries of [config?.agents?.entries?.[agentId]?.tools?.toolsBySender, config?.tools?.toolsBySender]) {
     if (!entries || typeof entries !== "object") continue;
     const found = (kind, ...names) => id && Object.entries(entries).find(([key]) => {
       const value = text(key);
       return value.startsWith(kind) && names.includes(bareId(value.slice(kind.length)));
     })?.[1];
-    const entry = found(`channel:${person.channel}:`, id) ?? found("id:", id) ?? found("e164:", id) ?? entries["*"];
+    const entry = found(`channel:${person.channel}:`, id) ?? found("id:", id) ?? (phone ? found("e164:", id) : undefined) ?? entries["*"];
     if (entry) return entry;
   }
   return undefined;
@@ -157,7 +159,8 @@ function mayReadFiles(entry) {
 }
 
 /**
- * How a turn is held: null for not at all, `{ person, listed }` otherwise; `listed` when the core has an entry to hold it by.
+ * How a turn is held: null for not at all, `{ person, listed }` otherwise; `listed` when somebody wrote this person
+ * an entry of another shape than ClawBox's table, which the core then holds them by.
  * @param {{ requester?: any, sessionKey?: any, channelId?: any, agentId?: any }} turn
  * @param {any} config
  * @param {string | null | undefined} openclawHome
@@ -170,7 +173,8 @@ export function heldTurn({ requester, sessionKey, channelId, agentId }, config, 
   const entry = senderEntry(person, config, agent);
   if (entry && mayReadFiles(entry)) return null;
   // The core looks the entry up by the sender, so a turn with none is held here in full.
-  return { person, listed: Boolean(entry && requester?.senderId) };
+  const ours = JSON.stringify(entry) === JSON.stringify({ allow: contactToolsTable().allow });
+  return { person, listed: Boolean(entry && !ours && requester?.senderId) };
 }
 
 /** Why a held turn may not make this call; null when it may. */

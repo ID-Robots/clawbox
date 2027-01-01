@@ -29,13 +29,14 @@ export function contactToolsKey(channel: string, entry: unknown): string {
 
 /**
  * The entry OpenClaw uses for this contact, in its own order: channel and id, id,
- * phone number, `"*"`. Undefined when there is none.
+ * phone number, `"*"`. Undefined when there is none. Telegram and Discord number
+ * their people themselves: the same digits in a phone number are somebody else.
  */
 export function contactToolsEntry(entries: unknown, channel: string, contact: unknown): unknown {
   if (!entries || typeof entries !== "object" || Array.isArray(entries)) return undefined;
   const id = bareContactId(contact);
   const byKey = Object.entries(entries as Record<string, unknown>);
-  for (const kind of [`channel:${channel}:`, "id:", "e164:"]) {
+  for (const kind of [`channel:${channel}:`, "id:", ...(channel === "telegram" || channel === "discord" ? [] : ["e164:"])]) {
     const found = byKey.find(([key]) => {
       const name = key.trim().toLowerCase();
       return name.startsWith(kind) && bareContactId(name.slice(kind.length)) === id;

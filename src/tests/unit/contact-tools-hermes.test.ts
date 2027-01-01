@@ -277,6 +277,12 @@ afterEach(() => {
     ["on Discord's list", () => write(path.join(hermes, ".env"), "DISCORD_ALLOWED_USERS=440000000000000001\n")],
     ["on WhatsApp's list", () => write(path.join(hermes, ".env"), "WHATSAPP_ALLOWED_USERS=359888000001\n")],
     ["on Telegram's list", () => write(path.join(hermes, ".env"), "TELEGRAM_ALLOWED_USERS=1002, 1001\n")],
+    ["on Discord's list by name", () => write(path.join(hermes, ".env"), "DISCORD_ALLOWED_USERS=ivan\n")],
+    ["on the list for every app", () => write(path.join(hermes, ".env"), "GATEWAY_ALLOWED_USERS=1001\n")],
+    ["anybody in a Discord channel", () => write(path.join(hermes, ".env"), "DISCORD_ALLOWED_CHANNELS=9\n")],
+    ["anybody on WhatsApp", () => write(path.join(hermes, ".env"), "WHATSAPP_ALLOW_ALL_USERS=true\n")],
+    ["let in by config.yaml", () => write(path.join(hermes, "config.yaml"), "telegram:\n  allow_from: [1001]\n")],
+    ["approved with no time in another app", () => write(path.join(hermes, "pairing", "slack-approved.json"), { U1: {} })],
     ["the phone WhatsApp is linked to", () => write(path.join(hermes, "platforms", "whatsapp", "session", "creds.json"), { me: { id: "359888000001:7@s.whatsapp.net" } })],
   ])("does not take a friend for the owner when somebody else may be: %s", async (_, letIn) => {
     approve("telegram", { "1002": 100 });
@@ -285,10 +291,62 @@ afterEach(() => {
     expect(fs.existsSync(record())).toBe(false);
     expect(has(from("1002"))).toEqual([]);
     // The list naming only who was approved leaves no doubt.
-    fs.rmSync(path.join(hermes, "platforms", "whatsapp"), { recursive: true, force: true });
-    write(path.join(hermes, ".env"), "TELEGRAM_ALLOWED_USERS=1002\n");
+    for (const gone of ["platforms/whatsapp", "pairing", "config.yaml"]) fs.rmSync(path.join(hermes, gone), { recursive: true, force: true });
+    write(path.join(hermes, ".env"), "TELEGRAM_ALLOWED_USERS=1002\nGATEWAY_ALLOWED_USERS=1002\nWHATSAPP_ALLOW_ALL_USERS=false\n");
+    write(path.join(hermes, "config.yaml"), "telegram:\n  allow_from: []\n");
     await contacts.recordHermesOwner();
     expect(has(from("1002"))).toEqual(OF_THE_BOX);
+  });
+
+  it("counts an approval in a profile of Hermes, and the earlier of two for one person", async () => {
+    approve("telegram", { "1002": 100, "1001": 200 });
+    write(path.join(hermes, "profiles", "work", "pairing", "telegram-approved.json"), { "1001": { approved_at: 50 } });
+    await contacts.recordHermesOwner();
+    expect(JSON.parse(fs.readFileSync(record(), "utf-8")).owner).toEqual({ channel: "telegram", id: "1001" });
+  });
+
+  it.each([
+    ["an earlier approval", "platforms/pairing/discord-approved.json", JSON.stringify({ "44": { approved_at: 50 } }), "discord:44"],
+    ["a list in .env", ".env", "TELEGRAM_ALLOWED_USERS=1002\n", "telegram:1002"],
+    ["WhatsApp's link", "platforms/whatsapp/session/creds.json", "{}", "telegram:1002"],
+  ])("names nobody while %s cannot be read, and the right one at the next check", async (_, name, text, owner) => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    approve("telegram", { "1002": 100 });
+    write(record(), { allowed: [{ channel: "telegram", id: "1003" }] });
+    const before = fs.readFileSync(record(), "utf-8");
+    // There, and no file to read: a directory answers every read with an error.
+    fs.mkdirSync(path.join(hermes, name), { recursive: true });
+    await contacts.recordHermesOwner();
+    await contacts.recordHermesOwner();
+    expect(errors).toHaveBeenCalledTimes(1);
+    errors.mockRestore();
+    expect(fs.readFileSync(record(), "utf-8")).toBe(before);
+    expect(has(from("1002"))).toEqual([]);
+
+    fs.rmdirSync(path.join(hermes, name));
+    write(path.join(hermes, name), text);
+    await contacts.recordHermesOwner();
+    const [channel, id] = owner.split(":");
+    expect(JSON.parse(fs.readFileSync(record(), "utf-8"))).toEqual({ owner: { channel, id }, allowed: [{ channel: "telegram", id: "1003" }] });
+    expect(has(from(id, channel))).toEqual(OF_THE_BOX);
+    expect(has(from("1002"))).toEqual(owner === "telegram:1002" ? OF_THE_BOX : []);
+  });
+
+  it.each([
+    ["an id written as a number", JSON.stringify({ owner: { channel: "telegram", id: 1003 }, allowed: [] }), true],
+    ["a slip in the JSON", '{"owner": {"channel": "telegram", "id": "1003"}, "allowed": [],}', false],
+    ["an owner with no app", JSON.stringify({ owner: { id: "1003" }, allowed: [] }), false],
+  ])("writes nothing over a record with %s", async (_, text, known) => {
+    const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+    approve("telegram", { "1001": 100, "1003": 300 });
+    write(record(), text);
+    await contacts.recordHermesOwner();
+    await contacts.reloadHermesContactGuard(0);
+    warnings.mockRestore();
+    const after = JSON.parse(fs.readFileSync(record(), "utf-8").replace(",}", "}")) as { owner: { id: unknown } };
+    expect(String(after.owner.id)).toBe("1003");
+    expect(has(from("1003"))).toEqual(known ? OF_THE_BOX : []);
+    expect(has(from("1001"))).toEqual([]);
   });
 
   it("leaves what the owner wrote into the record by hand", async () => {

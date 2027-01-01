@@ -828,8 +828,10 @@ describe("approveTelegramPairing gives each approved contact a conversation of t
     approvalError = Object.assign(new Error("spawn EAGAIN"), { code: "EAGAIN" });
     await expect(approve()).rejects.toThrow("spawn EAGAIN");
     expect(commands()).toEqual(["config set", "pairing approve", "config unset"]);
-    // The visibility is never set back.
-    expect(await readConfig()).toEqual({ ...config, tools: { sessions: { visibility: "tree" } } });
+    // The visibility is never set back, nor what the two of them may use: somebody on Discord's list may be the owner.
+    const ids = ["channel:telegram:" + SECOND, "channel:discord:111111111111111111"];
+    const toolsBySender = Object.fromEntries(ids.map((id) => [id, { allow: expect.not.arrayContaining(["exec"]) }]));
+    expect(await readConfig()).toEqual({ ...config, tools: { sessions: { visibility: "tree" }, toolsBySender } });
   });
 
   it.each<[string, AllowRow[], string]>([

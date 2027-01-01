@@ -129,19 +129,18 @@ export async function readHermesPairingRequests(now = Date.now()): Promise<Herme
   return out;
 }
 
-/** Who the owner approved on one chat app, and when, read from the pairing store. */
-export async function readHermesPairingApprovals(platform: string): Promise<Array<HermesApprovedUser & { approvedAt?: number }>> {
+/** Who the owner approved on one chat app, read from the pairing store. */
+export async function readHermesPairingApprovals(platform: string): Promise<HermesApprovedUser[]> {
   const approved = await readPairingFile(`${platform}-approved.json`);
   return Object.entries(approved).map(([id, raw]) => ({
     id,
     name: isRecord(raw) ? optionalString(raw.user_name) : undefined,
-    approvedAt: isRecord(raw) && typeof raw.approved_at === "number" ? raw.approved_at : undefined,
   }));
 }
 
 /** Approved Telegram senders, read from the pairing store. */
 export async function readHermesApprovedUsers(): Promise<HermesApprovedUser[]> {
-  return (await readHermesPairingApprovals(PLATFORM)).map(({ id, name }) => ({ id, name }));
+  return readHermesPairingApprovals(PLATFORM);
 }
 
 // ── `hermes pairing list` (authoritative; also prunes expired entries) ───────

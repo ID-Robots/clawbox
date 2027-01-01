@@ -18,7 +18,7 @@ import type { ContactTools } from "@/lib/contact-tools-policy";
 import { restartHermesGatewayIfRunning } from "@/lib/clawbox-mcp-registration";
 import { DATA_DIR } from "@/lib/config-store";
 import { DISCORD_ENV_ALLOWED_USERS, parseDiscordAllowedUsers } from "@/lib/hermes-discord";
-import { hermesHome, readHermesEnv } from "@/lib/hermes-env";
+import { hermesHome, parseHermesEnv, readHermesEnv } from "@/lib/hermes-env";
 import { readHermesPairingApprovals } from "@/lib/hermes-telegram";
 import { pairedIdentityAllowlistEntries, parseAllowedUsers, readPairedWhatsappIdentity, WHATSAPP_ENV_ALLOWED_USERS } from "@/lib/hermes-whatsapp";
 import { createSerialLock } from "@/lib/serial-lock";
@@ -33,6 +33,10 @@ const GUARD_FILES = [
   "clawbox_email_directives/__init__.py",
 ];
 const GUARD_RETRY_MS = 30 * 60_000;
+/** The settings that let people in, as scripts/hermes-plugins/clawbox_staff_guard/staff_guard.py knows them. */
+const LISTS_PEOPLE = /^([A-Z0-9_]+?)_(?:GROUP_)?ALLOWED_USERS$/;
+const LETS_A_CROWD_IN = /^(?:[A-Z0-9_]+_ALLOW_ALL_USERS|DISCORD_ALLOWED_(?:ROLES|CHANNELS)|[A-Z0-9_]+_GROUP_ALLOWED_CHATS)$/;
+const CONFIG_LETS_IN = /^[^#\n]*?\b(?:(?:\w+_)?(?:allow_?from|allowed_(?:users|roles|channels|chats)|allow_all_users)["']?[ \t]*:(?![ \t]*(?:\[[ \t]*\]|""|''|null|~|false)[ \t]*(?:#.*)?$)|(?:dm|group)_policy["']?[ \t]*:[ \t]*["']?open\b)/im;
 
 interface Person {
   channel: string;
@@ -45,11 +49,14 @@ interface ContactRecord {
   allowed: Person[];
   /** The {@link GUARD_FILES} the messaging gateway was last restarted for. */
   guard?: string;
+  /** The file says something that cannot be read as the above: only the owner's own yes or no writes over it. */
+  damaged?: boolean;
 }
 
 const recordFile = () => path.join(DATA_DIR, "hermes-contacts.json");
 const withRecord = createSerialLock();
 let guardRetryAt = 0;
+let ownerError = "";
 
 const isPerson = (value: unknown): value is Person =>
   typeof value === "object" && value !== null
@@ -61,7 +68,7 @@ const same = (a: Person, b: Person) => a.channel === b.channel && a.id === b.id;
 const contactId = (channel: string, id: string) =>
   channel === "whatsapp" ? id.trim().replace("+", "").split(":")[0].split("@")[0] : id.trim();
 
-/** A file that is not there, or is damaged, names nobody. One that cannot be READ throws, so nothing is written over it. */
+/** A file that is not there, or is damaged, names nobody. An id written by hand may be a number, as the plugin takes it. One that cannot be READ throws, so nothing is written over it. */
 async function readRecord(): Promise<ContactRecord> {
   let text: string;
   try {
@@ -71,19 +78,20 @@ async function readRecord(): Promise<ContactRecord> {
     throw err;
   }
   try {
-    const { owner, allowed, guard } = JSON.parse(text) as Record<string, unknown>;
+    const { owner, allowed, guard } = JSON.parse(text, (key, value) => key === "id" && typeof value === "number" ? String(value) : value) as Record<string, unknown>;
     return {
       ...(isPerson(owner) ? { owner } : {}),
       allowed: Array.isArray(allowed) ? allowed.filter(isPerson) : [],
       ...(typeof guard === "string" ? { guard } : {}),
+      ...(owner && !isPerson(owner) ? { damaged: true } : {}),
     };
   } catch {
-    console.warn("[hermes-contacts] data/hermes-contacts.json is damaged; every contact is without commands and files until it is written again");
-    return { allowed: [] };
+    console.warn("[hermes-contacts] data/hermes-contacts.json is damaged; every contact is without commands and files until it is put right, or the owner allows somebody in Settings");
+    return { allowed: [], damaged: true };
   }
 }
 
-async function writeRecord(record: ContactRecord): Promise<void> {
+async function writeRecord({ damaged: _, ...record }: ContactRecord): Promise<void> {
   const tmp = untraced(`${recordFile()}.${process.pid}.tmp`);
   await fs.mkdir(DATA_DIR, { recursive: true });
   await fs.writeFile(tmp, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600, flush: true });
@@ -92,18 +100,17 @@ async function writeRecord(record: ContactRecord): Promise<void> {
 
 interface Contact extends Person {
   name?: string;
-  approvedAt?: number;
 }
 
 /** Everybody Hermes lets write to the assistant: approved by pairing, or on an app's own list. */
 async function readContacts(): Promise<Contact[]> {
   const contacts = new Map<string, Contact>();
-  const add = (channel: string, rawId: string, more: Omit<Contact, keyof Person> = {}) => {
+  const add = (channel: string, rawId: string, name?: string) => {
     const id = contactId(channel, rawId);
-    if (id && !contacts.has(`${channel}:${id}`)) contacts.set(`${channel}:${id}`, { channel, id, ...more });
+    if (id && !contacts.has(`${channel}:${id}`)) contacts.set(`${channel}:${id}`, { channel, id, name });
   };
   for (const channel of CHANNELS) {
-    for (const { id, name, approvedAt } of await readHermesPairingApprovals(channel)) add(channel, id, { name, approvedAt });
+    for (const { id, name } of await readHermesPairingApprovals(channel)) add(channel, id, name);
   }
   const env = await readHermesEnv();
   (env.TELEGRAM_ALLOWED_USERS ?? "").split(",").filter((id) => /^\s*\d+\s*$/.test(id)).forEach((id) => add("telegram", id));
@@ -112,25 +119,80 @@ async function readContacts(): Promise<Contact[]> {
   return [...contacts.values()];
 }
 
+/** The file's text, undefined when it is not there. Throws when it is there and cannot be read. */
+async function readIfThere(file: string): Promise<string | undefined> {
+  return fs.readFile(file, "utf-8").catch(notThere);
+}
+
+const listIfThere = async (dir: string) => (await fs.readdir(dir).catch(notThere)) ?? [];
+
+function notThere(err: NodeJS.ErrnoException): undefined {
+  if (err.code !== "ENOENT" && err.code !== "ENOTDIR") throw err;
+}
+
 /**
- * The one approved first: the rule OpenClaw has for its owner. Two at the same
- * moment say nothing, nor does anybody let in with no time on record (an app's
- * own list): they may be the owner, and the first approved somebody else.
+ * The one approved first, over Hermes' main home and every profile's: the rule
+ * OpenClaw has for its owner. Undefined while that is in doubt, and the doubt is
+ * anybody let in with no time on record, who may be the owner when the first
+ * approved is somebody else: on an app's own list, in a crowd an app lets in, or
+ * the phone WhatsApp is linked to. They are the ways in that staff_guard.py's
+ * only_one_contact counts. Throws when one of them is there and cannot be read.
  */
-function firstApproved(contacts: Contact[]): Person | undefined {
-  const [first, second] = [...contacts].sort((a, b) => (a.approvedAt ?? 0) - (b.approvedAt ?? 0));
-  if (!first?.approvedAt || first.approvedAt === second?.approvedAt) return undefined;
+async function firstApproved(): Promise<Person | undefined> {
+  const main = hermesHome();
+  const homes = [main, ...(await listIfThere(path.join(main, "profiles"))).map((name) => path.join(main, "profiles", name))];
+  const approved = new Map<string, Person & { at: number }>();
+  for (const dir of homes.flatMap((home) => [path.join(home, "platforms", "pairing"), path.join(home, "pairing")])) {
+    for (const file of (await listIfThere(dir)).filter((name) => name.endsWith("-approved.json"))) {
+      const people: unknown = JSON.parse(await readIfThere(path.join(dir, file)) ?? "{}");
+      if (typeof people !== "object" || people === null || Array.isArray(people)) throw new Error(`${file} is not a list of approved senders`);
+      const channel = file.slice(0, -"-approved.json".length);
+      for (const [rawId, raw] of Object.entries(people)) {
+        const id = contactId(channel, rawId);
+        const time = (raw as { approved_at?: unknown } | null)?.approved_at;
+        const times = [approved.get(`${channel}:${id}`)?.at, time].filter((at): at is number => typeof at === "number" && at > 0);
+        approved.set(`${channel}:${id}`, { channel, id, at: times.length ? Math.min(...times) : 0 });
+      }
+    }
+  }
+  const people = [...approved.values()].sort((a, b) => a.at - b.at);
+  const [first, second] = people;
+  if (!first?.at || first.at === second?.at) return undefined;
+
+  for (const home of homes) {
+    const env = home === main ? await readHermesEnv() : parseHermesEnv(await readIfThere(path.join(home, ".env")) ?? "");
+    for (const [key, value] of Object.entries(env)) {
+      if (LETS_A_CROWD_IN.test(key) && !/^\s*(?:false|0|no|off)?\s*$/i.test(value)) return undefined;
+      const app = LISTS_PEOPLE.exec(key)?.[1].toLowerCase();
+      if (!app) continue;
+      for (const entry of value.split(",").filter((one) => one.trim())) {
+        if (!people.some((one) => (app === "gateway" || one.channel === app) && one.id === contactId(one.channel, entry))) return undefined;
+      }
+    }
+    if (CONFIG_LETS_IN.test(await readIfThere(path.join(home, "config.yaml")) ?? "")) return undefined;
+    for (const session of [path.join(home, "platforms", "whatsapp", "session"), path.join(home, "whatsapp", "session")]) {
+      const creds = JSON.parse(await readIfThere(path.join(session, "creds.json")) ?? "{}") as { me?: unknown } | null;
+      if (creds?.me) return undefined;
+    }
+  }
   return { channel: first.channel, id: first.id };
 }
 
-/** Records who the owner is when the box has somebody approved and nobody on record yet. */
+/** Records who the owner is when the box has somebody approved and nobody on record yet. A list that cannot be read names nobody: the next check tries again. */
 export async function recordHermesOwner(): Promise<void> {
   await withRecord(async () => {
     const record = await readRecord();
-    // A linked WhatsApp is the owner's already; whether the first approved is that person too, nobody can say.
-    if (record.owner || await readPairedWhatsappIdentity()) return;
-    const owner = firstApproved(await readContacts());
-    if (owner) await writeRecord({ ...record, owner });
+    if (record.owner || record.damaged) return;
+    try {
+      const owner = await firstApproved();
+      if (owner) await writeRecord({ ...record, owner });
+      ownerError = "";
+    } catch (err) {
+      // Said once per fault, not at every check.
+      const message = err instanceof Error ? err.message : String(err);
+      if (message !== ownerError) console.error("[hermes-contacts] the owner is not recorded yet, and has no commands and files in a chat app until then:", message);
+      ownerError = message;
+    }
   });
 }
 
@@ -172,7 +234,8 @@ export async function reloadHermesContactGuard(now = Date.now()): Promise<void> 
     return; // Not installed (yet): scripts/register-mcp.sh says so in the log.
   }
   const guard = hash.digest("hex");
-  if ((await readRecord()).guard === guard || now < guardRetryAt) return;
+  const record = await readRecord();
+  if (record.guard === guard || record.damaged || now < guardRetryAt) return;
   // null: no gateway is running, and the next one loads what is installed.
   if (await restartHermesGatewayIfRunning() === false) {
     guardRetryAt = now + GUARD_RETRY_MS;
