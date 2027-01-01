@@ -549,7 +549,10 @@ describe("Settings → Channels on a cold open", () => {
 
     openHub();
     const list = await screen.findByTestId("settings-channels-list");
-    fireEvent.click(within(list).getByTestId("settings-channel-whatsapp"));
+    const whatsapp = within(list).getByTestId("settings-channel-whatsapp");
+    // The list's own read first: a click ahead of it leaves the pane's read as the only one before Retry.
+    await waitFor(() => expect(whatsapp).toHaveAttribute("data-state", "unreachable"));
+    fireEvent.click(whatsapp);
     const pane = await screen.findByTestId("settings-section-whatsapp");
     const retry = await within(pane).findByTestId("whatsapp-status-retry");
 
