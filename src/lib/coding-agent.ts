@@ -10705,7 +10705,7 @@ function noteRunLeftover(run: CodingRun, clock: string): void {
     // The owner's Kill, or a resume, may have moved on meanwhile.
     const movedOn = () => run.pgid !== pgid || run.unit !== unit || isLive(run.status);
     if (movedOn()) return null;
-    const group = groupAlive(pgid);
+    let group = groupAlive(pgid);
     const active = unit ? await unitActive(unit).catch(() => null) : false;
     if (movedOn()) return null;
     let left = group || active === true;
@@ -10713,6 +10713,13 @@ function noteRunLeftover(run: CodingRun, clock: string): void {
       const own = await askRunLeftovers(clock, { unit: active === true ? unit : null, pgid: group ? pgid : null });
       if (movedOn()) return null;
       if (own !== null) left = own.length > 0;
+      else {
+        // Nothing seen: the last of it may have gone between the two questions
+        // (a launcher's watcher outlives the harness by a moment). Asked again.
+        group = groupAlive(pgid);
+        left = group || (active === true && (await unitActive(unit as string).catch(() => null)) !== false);
+        if (movedOn()) return null;
+      }
     }
     run.leftover = left;
     if (left) {
