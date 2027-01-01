@@ -37,6 +37,7 @@ export const filesWords = words({
   "files.kind.sound": ["Sound", "Звук"],
   "files.kind.archive": ["Archive", "Архив"],
   "files.kind.code": ["Code", "Код"],
+  "files.type": ["Type", "Тип"],
   "files.where": ["Where", "Къде"],
   "files.thisFolder": ["This folder", "Тази папка"],
   "files.inside": ["Files and folders", "Файлове и папки"],

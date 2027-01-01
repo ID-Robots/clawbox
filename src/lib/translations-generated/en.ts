@@ -3725,6 +3725,7 @@ const table: Record<string, string> = {
   "files.switchToList": "Switch to list",
   "files.thisFolder": "This folder",
   "files.top": "All places",
+  "files.type": "Type",
   "files.unsavedAbout": "What you changed in {name} is not saved yet.",
   "files.unsavedChanges": "Discard unsaved changes?",
   "files.upload": "Upload",

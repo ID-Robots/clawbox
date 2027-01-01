@@ -10,6 +10,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import userEvent from "@testing-library/user-event";
 import { translations } from "@/lib/translations";
 import FilesApp from "@/components/FilesApp";
 
@@ -36,7 +37,7 @@ let nextWrite: { ok: boolean; status: number; body: Record<string, unknown> };
 /** What a `search=` GET is answered with, when a test runs one. */
 let searchAnswer: Record<string, unknown>;
 
-function stubFetch(listing: typeof HOME = HOME) {
+function stubFetch(listing: Array<Omit<(typeof HOME)[number], "size"> & { size: number | null }> = HOME) {
   writes = [];
   nextWrite = { ok: true, status: 200, body: { ok: true } };
   searchAnswer = { files: [], search: "", truncated: false, stoppedBy: null };
@@ -183,24 +184,127 @@ describe("FilesApp — the toolbar in a window", () => {
     expect(inFlow.className).not.toContain("z-[");
   });
 
-  it("drops the Modified column in a narrow window so the name is readable", async () => {
+  it("drops the Type and Changed columns in a narrow window so the name is readable", async () => {
     stubWindowWidth(390);
     render(<FilesApp />);
     await screen.findByTestId("files-app");
     fireEvent.click(screen.getByTitle(t("files.switchToList")));
     const list = await screen.findByTestId("files-list");
-    expect(within(list).queryByText(t("files.modified"))).toBeNull();
-    expect(within(list).getByText(t("files.name")).parentElement!.style.gridTemplateColumns).toBe("1fr 80px");
+    expect(within(list).getAllByRole("columnheader").map((h) => h.querySelector("button")!.firstChild!.textContent)).toEqual(["Name", "Size"]);
   });
 
-  it("keeps all three columns in a wide window", async () => {
+  it("keeps all four columns in a wide window", async () => {
     stubWindowWidth(1200);
     render(<FilesApp />);
     await screen.findByTestId("files-app");
     fireEvent.click(screen.getByTitle(t("files.switchToList")));
     const list = await screen.findByTestId("files-list");
-    expect(within(list).getByText(t("files.modified"))).toBeInTheDocument();
-    expect(within(list).getByText(t("files.name")).parentElement!.style.gridTemplateColumns).toBe("1fr 80px 160px");
+    expect(within(list).getAllByRole("columnheader").map((h) => h.querySelector("button")!.firstChild!.textContent)).toEqual(["Name", "Type", "Size", "Changed"]);
+  });
+});
+
+describe("FilesApp — sorting the list by its columns (TASK-4240)", () => {
+  const MB = 1024 * 1024;
+  const file = (name: string, size: number, modified: string) => ({ name, type: "file", size, modified });
+  const dir = (name: string, modified: string) => ({ name, type: "directory", size: null, modified });
+  const DOWNLOADS = [
+    file("11.png", 900 * 1024, "2026-09-01T08:15:00.000Z"),
+    file("notes.txt", 2 * MB, "2026-09-01T17:40:00.000Z"),
+    file("2.png", 0, "2026-09-02T01:00:00.000Z"),
+    file("README", 900 * 1024, "2026-08-31T23:00:00.000Z"),
+    file("bill.pdf", 30, "2025-12-31T10:00:00.000Z"),
+    dir("Work 10", "2026-09-03T10:00:00.000Z"),
+    dir("Work 9", "2026-01-03T10:00:00.000Z"),
+  ];
+  beforeEach(() => {
+    stubFetch(DOWNLOADS);
+    window.localStorage.setItem("clawbox.files.viewMode", "list");
+    stubWindowWidth(1200);
+  });
+
+  const names = () => screen.getAllByTestId("files-entry").map((el) => el.getAttribute("data-name"));
+  const column = (name: string) => screen.getByRole("columnheader", { name });
+  const press = (name: string) => fireEvent.click(within(column(name)).getByRole("button"));
+  const open = async () => { render(<FilesApp />); await screen.findByTestId("files-list"); };
+
+  it("Name: numbers by their value, and folders first both ways", async () => {
+    await open();
+    expect(names()).toEqual(["Work 9", "Work 10", "2.png", "11.png", "bill.pdf", "notes.txt", "README"]);
+    press("Changed");
+    press("Name");
+    expect(names()).toEqual(["Work 9", "Work 10", "2.png", "11.png", "bill.pdf", "notes.txt", "README"]);
+    press("Name");
+    expect(names()).toEqual(["Work 10", "Work 9", "README", "notes.txt", "bill.pdf", "11.png", "2.png"]);
+  });
+
+  it("Size: by bytes, largest first, and equals by name", async () => {
+    await open();
+    press("Size");
+    expect(names()).toEqual(["Work 9", "Work 10", "notes.txt", "11.png", "README", "bill.pdf", "2.png"]);
+    press("Size");
+    expect(names()).toEqual(["Work 9", "Work 10", "2.png", "bill.pdf", "11.png", "README", "notes.txt"]);
+  });
+
+  it("Changed: by the time itself, newest first, also within one day", async () => {
+    await open();
+    press("Changed");
+    expect(names()).toEqual(["Work 10", "Work 9", "2.png", "notes.txt", "11.png", "README", "bill.pdf"]);
+    press("Changed");
+    expect(names()).toEqual(["Work 9", "Work 10", "bill.pdf", "README", "11.png", "notes.txt", "2.png"]);
+  });
+
+  it("Type: says the ending in capitals, Folder or File, and sorts by that", async () => {
+    stubFetch([...DOWNLOADS, file(".profile", 1, "2026-09-01T10:00:00.000Z")]);
+    window.localStorage.setItem("clawbox.files.showHidden", "1");
+    await open();
+    const types = () => screen.getAllByTestId("files-entry").map((el) => `${el.getAttribute("data-name")}: ${el.querySelector(".fl-type")!.textContent}`);
+    press("Type");
+    expect(types()).toEqual(["Work 9: Folder", "Work 10: Folder", ".profile: File", "README: File", "bill.pdf: PDF", "2.png: PNG", "11.png: PNG", "notes.txt: TXT"]);
+    press("Type");
+    expect(types()).toEqual(["Work 9: Folder", "Work 10: Folder", "notes.txt: TXT", "2.png: PNG", "11.png: PNG", "bill.pdf: PDF", ".profile: File", "README: File"]);
+  });
+
+  it("only the active header says its direction, and the keyboard presses it", async () => {
+    const user = userEvent.setup();
+    await open();
+    const said = () => screen.getAllByRole("columnheader").map((h) => [h.getAttribute("aria-sort"), h.querySelector(".k-i")?.textContent ?? null]);
+    const none = [null, null];
+    expect(said()).toEqual([["ascending", "arrow_upward"], none, none, none]);
+    within(column("Size")).getByRole("button").focus();
+    await user.keyboard("{Enter}");
+    expect(said()).toEqual([none, none, ["descending", "arrow_downward"], none]);
+    await user.keyboard(" ");
+    expect(said()).toEqual([none, none, ["ascending", "arrow_upward"], none]);
+    await user.tab();
+    await user.keyboard("{Enter}");
+    expect(said()).toEqual([none, none, none, ["descending", "arrow_downward"]]);
+  });
+
+  it("goes by name while a narrow window hides the column it was sorted by", async () => {
+    let resize: (width: number) => void = () => {};
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(cb: ResizeObserverCallback) { resize = (width) => cb([{ contentRect: { width } } as ResizeObserverEntry], this as unknown as ResizeObserver); }
+      observe() {}
+      disconnect() {}
+    });
+    await open();
+    press("Changed");
+    const newest = names();
+    act(() => resize(390));
+    expect(column("Name")).toHaveAttribute("aria-sort", "ascending");
+    expect(names()).toEqual(["Work 9", "Work 10", "2.png", "11.png", "bill.pdf", "notes.txt", "README"]);
+    act(() => resize(1200));
+    expect(column("Changed")).toHaveAttribute("aria-sort", "descending");
+    expect(names()).toEqual(newest);
+  });
+
+  it("keeps what is chosen, and Shift-click runs through the order on screen", async () => {
+    await open();
+    fireEvent.click(screen.getByText("notes.txt"));
+    press("Size");
+    fireEvent.click(screen.getByText("README"), { shiftKey: true });
+    const chosen = screen.getAllByTestId("files-entry").filter((el) => el.getAttribute("aria-selected") === "true").map((el) => el.getAttribute("data-name"));
+    expect(chosen).toEqual(["notes.txt", "11.png", "README"]);
   });
 });
 

@@ -585,6 +585,7 @@ export const ja: Record<string, string> = {
   "files.kind.sound": "音声",
   "files.kind.archive": "アーカイブ",
   "files.kind.code": "コード",
+  "files.type": "種類",
   "files.where": "場所",
   "files.thisFolder": "このフォルダー",
   "files.inside": "ファイルとフォルダー",
