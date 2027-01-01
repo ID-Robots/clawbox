@@ -429,11 +429,29 @@ interface SetupWizardProps {
   onComplete?: () => void;
 }
 
+const PICKED_LANGUAGE_KEY = "clawbox-setup-language";
+
+function pickedLanguage(): Locale | null {
+  try { return sessionStorage.getItem(PICKED_LANGUAGE_KEY) as Locale | null; } catch { return null; }
+}
+
+function rememberLanguage(locale: Locale | null) {
+  try {
+    if (locale) sessionStorage.setItem(PICKED_LANGUAGE_KEY, locale);
+    else sessionStorage.removeItem(PICKED_LANGUAGE_KEY);
+  } catch { /* storage blocked: the pick holds for this load only */ }
+}
+
 function SetupWizardInner({ onComplete }: SetupWizardProps = {}) {
   const { t, locale, setLocale } = useT();
   const tr = useTr();
-  /** A language picked here. Before the password exists the box refuses to save it (proxy.ts, the bootstrap allow-list). */
-  const pickedLanguage = useRef(false);
+  // A language picked in an earlier load of this page: the update step reloads
+  // it, and the box refuses to save a language before the password exists
+  // (proxy.ts, the bootstrap allow-list).
+  useEffect(() => {
+    const picked = pickedLanguage();
+    if (picked) setLocale(picked);
+  }, [setLocale]);
   // Hold a live reference to t so the completion effect can translate without
   // re-running (and re-POSTing) on every locale change.
   const tRef = useRef(t);
@@ -845,7 +863,7 @@ function SetupWizardInner({ onComplete }: SetupWizardProps = {}) {
                 <LanguageMenu
                   onClose={() => setShowLang(false)}
                   locale={locale}
-                  setLocale={(next) => { pickedLanguage.current = true; setLocale(next); }}
+                  setLocale={(next) => { rememberLanguage(next); setLocale(next); }}
                 />
               )}
             </div>
@@ -904,10 +922,12 @@ function SetupWizardInner({ onComplete }: SetupWizardProps = {}) {
             )}
             {currentStep === 3 && !choosingAssistant && (
               <CredentialsStep
-                onNext={() => {
+                onNext={() => goToStep(4)}
+                onPasswordSaved={() => {
                   // Signed in from here on: now the box takes it.
-                  if (pickedLanguage.current) setLocale(locale);
-                  goToStep(4);
+                  const picked = pickedLanguage();
+                  if (picked) setLocale(picked);
+                  rememberLanguage(null);
                 }}
                 hermes={isHermesEdition}
               />

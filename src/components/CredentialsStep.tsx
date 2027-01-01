@@ -8,6 +8,8 @@ import { useT } from "@/lib/i18n";
 
 interface CredentialsStepProps {
   onNext: () => void;
+  /** The box took the password. A rename leaves this page without `onNext`. */
+  onPasswordSaved?: () => void;
   /** Hermes edition: the save/AP-handoff overlay takes the agent's palette. */
   hermes?: boolean;
 }
@@ -153,7 +155,7 @@ function FieldLabel({ htmlFor, children }: { htmlFor: string; children: ReactNod
   );
 }
 
-export default function CredentialsStep({ onNext, hermes = false }: CredentialsStepProps) {
+export default function CredentialsStep({ onNext, onPasswordSaved, hermes = false }: CredentialsStepProps) {
   const { t } = useT();
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -437,6 +439,7 @@ export default function CredentialsStep({ onNext, hermes = false }: CredentialsS
           return;
         }
         savedPasswordRef.current = submission.password;
+        onPasswordSaved?.();
       }
 
       // Save hotspot settings

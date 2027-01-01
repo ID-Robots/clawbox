@@ -42,7 +42,12 @@ vi.mock("@/components/UpdateStep", () => ({
 }));
 
 vi.mock("@/components/CredentialsStep", () => ({
-  default: ({ onNext }: { onNext: () => void }) => <button onClick={onNext}>credentials-next</button>,
+  default: ({ onNext, onPasswordSaved }: { onNext: () => void; onPasswordSaved?: () => void }) => (
+    <>
+      <button onClick={onNext}>credentials-next</button>
+      <button onClick={onPasswordSaved}>password-saved</button>
+    </>
+  ),
 }));
 
 vi.mock("@/components/AIModelsStep", () => ({
@@ -196,23 +201,30 @@ describe("SetupWizard", () => {
     expect(screen.getByTestId("progress-step")).toHaveTextContent("3");
   });
 
-  // The box refuses the language before a password exists, and it was never sent again.
-  it("sends a language picked before the password once more when the password is set, and only then", async () => {
+  // The box refuses the language before a password exists, the update step
+  // reloads the page in between, and the pick was never sent again.
+  it("keeps a language picked before the password across a reload, and saves it with the password", async () => {
     setLocale.mockClear();
     vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ setup_complete: false, wifi_configured: true, update_completed: true })));
 
-    const { unmount } = render(<SetupWizard />);
+    const first = render(<SetupWizard />);
     await screen.findByText("credentials-next");
     fireEvent.click(screen.getByText("language").closest("button")!);
-    fireEvent.click(screen.getByText("English"));
-    expect(setLocale).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByText("credentials-next"));
-    expect(setLocale.mock.calls).toEqual([["en"], ["en"]]);
-    unmount();
+    fireEvent.click(screen.getByText("Български"));
+    first.unmount();
 
     setLocale.mockClear();
+    const reloaded = render(<SetupWizard />);
+    await screen.findByText("password-saved");
+    expect(setLocale.mock.calls).toEqual([["bg"]]);
+    fireEvent.click(screen.getByText("password-saved"));
+    expect(setLocale.mock.calls).toEqual([["bg"], ["bg"]]);
+    reloaded.unmount();
+
+    // Saved: a later visit says nothing about the language.
+    setLocale.mockClear();
     render(<SetupWizard />);
-    fireEvent.click(await screen.findByText("credentials-next"));
+    fireEvent.click(await screen.findByText("password-saved"));
     expect(setLocale).not.toHaveBeenCalled();
   });
 
