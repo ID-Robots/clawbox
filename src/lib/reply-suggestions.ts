@@ -89,8 +89,9 @@ const COMMAND = /(?:^|\s)[/!~$]\S|(?:^|\s)--?[a-z]|&&|\$\(|(?:^|\s)(?:sudo|curl|
 /** A named secret with a value, or something shaped like one: a key, a card, an IBAN, a phone number. */
 const SECRET = /(?:password|passcode|api[ -]?key|token|secret|pin|code|парола(?:та)?|код(?:ът|а)?|ключ(?:ът|а)?)\s*(?:is|е|=|:)\s*\S|(?=\S*\d)(?=\S*[a-z])[\w+/=-]{20,}|(?:\d[\s-]?){9,}|\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,}/i;
 /** Acts that cannot be taken back: a `send` with one is shown only when its label names the same one. Not "post", "order" or a bare „преведи“ (translate): they are mostly harmless words here. */
-const RISKY = /\b(?:pay|payment|transfer|refund|buy|purchase|delete|remove|erase|wipe|reset|forward|send|share|publish|approve|authori[sz]e|allow|grant|disable|uninstall)\b|(?<!\p{L})(?:плати|плащ|преведи\s+(?:\d|пари|сума)|върни парите|купи|поръчай|изтри|премахни|нулирай|препрат|изпрат|прати|сподели|публикув|одобр|разреши|позволи|изключи|деинсталирай)|付款|支付|转账|汇款|退款|购买|删除|删掉|移除|清空|重置|转发|发送|发给|分享|发布|批准|授权|允许|禁用|卸载|支払|送金|振込|返金|購入|削除|消去|リセット|転送|送信|送(?=[っらりるれろ])|共有|公開|承認|許可|無効|アンインストール/giu;
-const risks = (text: string): string[] => text.toLowerCase().match(RISKY) ?? [];
+const RISKY = /\b(?:payments?|(?:pay|transfer|refund|buy|reset|forward|send|publish|allow|grant|uninstall)(?:e?s|[rt]?ing|r?ed)?|(?:purchas|delet|remov|eras|wip|shar|approv|authori[sz]|disabl)(?:e[sd]?|ing))\b|(?<!\p{L})(?:плати|плащ|преведи\s+(?:\d|пари|сума)|върни парите|купи|поръчай|изтри|премахни|нулирай|препрат|изпрат|прати|сподели|публикув|одобр|разреши|позволи|изключи|деинсталирай)|付款|支付|转账|汇款|退款|购买|删除|删掉|移除|清空|重置|转发|发送|发给|分享|发布|批准|授权|允许|禁用|卸载|支払|送金|振込|返金|購入|削除|消去|リセット|転送|送信|送(?=[っらりるれろ])|共有|公開|承認|許可|無効|アンインストール/giu;
+/** An English act by its first three letters: "deleting" is "delete", and no two acts here begin alike. */
+const risks = (text: string): string[] => (text.toLowerCase().match(RISKY) ?? []).map((act) => act.replace(/^([a-z]{3})[a-z]+$/, "$1"));
 
 function isPlainWords(text: string): boolean {
   if (NOT_PLAIN.test(text) || ADDRESS.test(text) || COMMAND.test(text) || SECRET.test(text)) return false;

@@ -79,6 +79,14 @@ it("reads Japanese and Chinese, which put no spaces between words", () => {
   }
 });
 
+it("knows a risky act by its English endings too", () => {
+  for (const act of ["deleting", "sending", "paying for", "sharing", "publishing", "transferring", "resetting", "uninstalling", "removing"]) {
+    expect(one(`Yes, go ahead with ${act} all the old mail.`, "Yes, go ahead"), act).toEqual([]);
+  }
+  expect(one("Yes, go ahead with deleting the old mail.", "Delete the old mail")).toHaveLength(1);
+  expect(one("Yes, go ahead with sending the summary.", "Send the summary")).toHaveLength(1);
+});
+
 it("drops a label that names the act but another target", () => {
   for (const [label, send] of [
     ["Delete draft", "Delete all mail"], ["Yes, delete the draft", "Yes, delete the whole mailbox."], ["Send to Maria", "Send to Peter."],
