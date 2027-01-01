@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClawBox, two looks: every part</title>
+<script src="theme.js"></script>
+<link rel="stylesheet" href="tokens.css">
+<style>
+/* Every part once. Copy the block you need; each one reads the names in tokens.css and no colour of its own. */
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; font: 400 var(--size-text)/1.5 var(--font); letter-spacing: -0.006em; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
+:is(h1, h2, h3, p, ul, dl, dd, figure, fieldset) { margin: 0; padding: 0; border: 0; }
+ul { list-style: none; }
+:is(button, input, select, textarea) { font: inherit; letter-spacing: inherit; color: inherit; }
+:focus-visible, .focus-shown { outline: 2px solid var(--focus); outline-offset: 2px; }
+svg.i { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ── The page ── */
+.top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3) var(--space-4); flex-wrap: wrap; padding: var(--space-3) var(--space-5); background: var(--side); border-bottom: 1px solid var(--line); }
+.top b { display: flex; align-items: center; gap: var(--space-2); font-weight: 600; }
+.top b .i { color: var(--accent-mark); }
+.page { max-width: 1240px; margin: 0 auto; padding: 28px var(--space-6) var(--space-7); }
+.page > * + * { margin-top: var(--space-5); }
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-5); align-items: start; }
+.stack { display: grid; gap: var(--space-5); grid-template-columns: minmax(0, 1fr); }
+h1 { font-size: var(--size-page); font-weight: 660; line-height: 1.15; letter-spacing: -0.026em; }
+.lead { font-size: var(--size-lead); font-weight: 620; line-height: 1.3; letter-spacing: -0.016em; }
+.about { margin-top: 6px; max-width: 64ch; color: var(--text-2); }
+.small { font-size: var(--size-small); color: var(--text-muted); }
+.link { color: var(--accent-text); font-weight: 550; text-underline-offset: 3px; }
+.wrap { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-2); }
+
+/* ── Card: a heading, then one plate; rows are parted by a line, never by a card in a card ── */
+.card { border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--raised); }
+.card > header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+.card h2 { font-size: var(--size-text); font-weight: 620; }
+.pad { display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 1fr); padding: var(--space-4) 18px 18px; }
+
+/* ── Buttons ── */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: var(--control); padding: 6px 15px; border: 1px solid var(--line-2); border-radius: var(--radius); background: var(--raised-2); color: var(--text); font-weight: 560; line-height: 1.2; text-decoration: none; cursor: pointer; }
+.btn:hover { background: var(--chosen); }
+.btn .i { width: 18px; height: 18px; margin-inline-start: -3px; }
+.btn.main { border-color: transparent; background: var(--accent); color: var(--on-accent); font-weight: 620; }
+.btn.main:hover { background: var(--accent-over); }
+.btn.main.large { min-height: 48px; padding: 9px 22px; background: var(--accent-large); font-size: 19px; font-weight: 700; }
+.btn.main.large:hover { background: var(--accent); }
+.btn.quiet { border-color: transparent; background: none; color: var(--accent-text); padding-inline: 10px; }
+.btn.quiet:hover { background: var(--over); }
+.btn.quiet.only { color: var(--text-muted); }
+.btn.red { color: var(--danger); } /* asks first; the filled one stands in the question only, never beside the main action */
+.btn.danger { border-color: transparent; background: var(--danger-fill); color: var(--on-danger); font-weight: 600; }
+.btn.danger:hover { border-color: var(--on-danger); }
+.btn.only { width: var(--control); padding: 0; }
+.btn.only .i { margin: 0; }
+.btn:disabled { border-color: var(--line); background: none; color: var(--text-muted); cursor: not-allowed; }
+
+/* ── Forms ── */
+.field { display: block; }
+.field > span { display: block; margin-bottom: 6px; font-size: var(--size-label); font-weight: 550; color: var(--text-2); }
+.box { display: block; width: 100%; min-height: max(40px, var(--control)); padding: 8px 12px; border: 1px solid var(--line-field); border-radius: var(--radius); background: var(--well); color: var(--text); }
+.box::placeholder { color: var(--text-muted); opacity: 1; }
+.box[aria-invalid="true"] { border-color: var(--danger); }
+.help { display: flex; align-items: flex-start; gap: 6px; margin-top: 6px; font-size: var(--size-small); color: var(--text-muted); }
+.help .i { width: 18px; height: 18px; }
+.help.bad { color: var(--danger); }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-4); }
+.tick { display: flex; align-items: center; gap: var(--space-3); min-height: var(--control); cursor: pointer; }
+.tick input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+.tick input[role="switch"] { appearance: none; position: relative; width: 44px; height: 26px; border: 1px solid var(--line-field); border-radius: var(--radius-pill); background: var(--well); cursor: pointer; }
+.tick input[role="switch"]::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--text-muted); transition: translate 140ms; }
+.tick input[role="switch"]:checked { border-color: transparent; background: var(--accent); }
+.tick input[role="switch"]:checked::after { translate: 18px 0; background: var(--on-accent); }
+
+/* ── Tabs, and any one of several: the chosen one is grey with a thin orange edge, so it never competes with the main action ── */
+.tabs { display: flex; gap: 3px; padding: 3px; border: 1px solid var(--line); border-radius: 12px; background: var(--well); }
+.tabs > button { flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--control); padding: 4px 12px; border: 1px solid transparent; border-radius: var(--radius-small); background: none; color: var(--text-2); font-size: var(--size-label); font-weight: 550; cursor: pointer; }
+.tabs > button:hover { background: var(--over); color: var(--text); }
+.tabs > button:is([aria-selected="true"], [aria-checked="true"]) { border-color: var(--accent-mark); background: var(--chosen); color: var(--text); font-weight: 620; }
+.tabs .i { width: 18px; height: 18px; }
+[data-in-clawbox] .look-switch { display: none; }
+
+/* ── Badges and notes: an icon and a word, then the colour ── */
+.badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px 2px 7px; border-radius: var(--radius-pill); background: var(--raised); box-shadow: inset 0 0 0 99px var(--wash, var(--chosen)); color: var(--text-2); font-size: 12px; font-weight: 580; line-height: 1.5; white-space: nowrap; } /* its own ground under the wash: it reads the same on a chosen row */
+.badge .i { width: 14px; height: 14px; stroke-width: 2.4; }
+.note { display: flex; align-items: flex-start; gap: var(--space-3); padding: 13px 16px; border-radius: var(--radius-note); background: var(--wash); color: var(--text-2); }
+.note b { display: block; color: var(--text); font-weight: 620; }
+.good { --wash: var(--success-wash); color: var(--success); } .warn { --wash: var(--warning-wash); color: var(--warning); }
+.failed { --wash: var(--danger-wash); color: var(--danger); } .info { --wash: var(--info-wash); color: var(--info); }
+.note > div { color: var(--text-2); }
+
+/* ── Table ── */
+table { width: 100%; border-collapse: collapse; }
+th { padding: 9px 12px; font-size: var(--size-small); font-weight: 550; color: var(--text-muted); text-align: start; }
+td { padding: 9px 12px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+:is(th, td):first-child { padding-inline-start: 18px; } :is(th, td):last-child { padding-inline-end: 14px; }
+:is(th, td).num { text-align: end; white-space: nowrap; }
+tbody tr:hover { background: var(--over); }
+tbody tr[aria-selected="true"] { background: var(--chosen); box-shadow: inset 2px 0 0 var(--accent-mark); }
+td b { display: block; font-weight: 560; }
+.phone { display: none; }
+
+/* ── Empty, loading, error ── */
+.state { display: grid; justify-items: center; gap: 6px; padding: 26px 18px 24px; text-align: center; color: var(--text-2); }
+.state > .i { width: 30px; height: 30px; margin-bottom: 4px; stroke-width: 1.5; color: var(--text-muted); }
+.state > .i.red { color: var(--danger); }
+.state b { color: var(--text); font-weight: 620; }
+.state p { max-width: 42ch; }
+.state .btn { margin-top: 10px; }
+.ghost { display: grid; gap: var(--space-4); padding: 18px; }
+.ghost i { display: block; height: 10px; border-radius: var(--radius-pill); background: var(--chosen); }
+.bar { height: 8px; border: 1px solid var(--line-2); border-radius: var(--radius-pill); background: var(--well); overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--accent-mark); }
+@media (prefers-reduced-motion: no-preference) { .spin { animation: spin 900ms linear infinite; } }
+@keyframes spin { to { rotate: 360deg; } }
+
+/* ── What floats ── */
+.float { border: 1px solid var(--line-2); background: var(--raised-2); box-shadow: var(--shadow-pop); }
+.menu { padding: 5px; border-radius: 13px; }
+.menu button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: var(--control); padding: 6px 10px; border: 0; border-radius: var(--radius-small); background: none; font-weight: 500; text-align: start; cursor: pointer; }
+.menu button .i { width: 18px; height: 18px; color: var(--text-muted); }
+.menu button:hover { background: var(--chosen); }
+.menu button.red, .menu button.red .i { color: var(--danger); }
+dialog.float { position: static; width: 100%; margin: 0; padding: 20px; border-radius: var(--radius-dialog); color: var(--text-2); }
+dialog .lead { color: var(--text); }
+dialog footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); margin-top: 20px; }
+.floats { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: var(--space-5); align-items: start; padding: var(--space-5) 18px 30px; }
+
+/* ── Charts ── */
+.plot { display: block; width: 100%; height: 190px; overflow: visible; }
+.plot .grid { stroke: var(--line-2); stroke-width: 1; }
+.plot text { fill: var(--text-muted); font-size: 12px; }
+.plot path { fill: none; stroke-width: 2.25; stroke-linejoin: round; stroke-linecap: round; }
+.keys { display: flex; flex-wrap: wrap; gap: 6px var(--space-5); font-size: var(--size-label); color: var(--text-2); }
+.keys li { display: flex; align-items: center; gap: var(--space-2); }
+.keys svg { width: 34px; height: 12px; overflow: visible; }
+.keys b { font-weight: 620; color: var(--text); }
+.keys path { fill: none; stroke-width: 2.25; stroke-linecap: round; }
+.s1 { stroke: var(--chart-1); } .s2 { stroke: var(--chart-2); stroke-dasharray: 8 6; } .s3 { stroke: var(--chart-4); stroke-dasharray: 1 6; }
+.m1 { fill: var(--chart-1); } .m2 { fill: var(--chart-2); } .m3 { fill: var(--chart-4); }
+.share { display: flex; gap: 2px; }
+.share > span { min-width: 18px; text-align: center; font-size: 12px; font-weight: 620; color: var(--text-2); }
+.share > span::after { content: ""; display: block; height: 22px; margin-top: 3px; background: var(--c); }
+.share > span:first-child::after { border-radius: 6px 0 0 6px; } .share > span:last-child::after { border-radius: 0 6px 6px 0; }
+.parts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px var(--space-5); font-size: var(--size-label); color: var(--text-2); }
+.parts li { display: flex; align-items: center; gap: var(--space-2); }
+.parts li::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--c); }
+.parts b { margin-inline-start: auto; font-weight: 620; color: var(--text); }
+
+/* ── Colours and sizes ── */
+.swatches { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-3); }
+.swatches li { min-width: 0; font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; line-height: 1.4; }
+.swatches i { display: block; height: 38px; margin-bottom: 6px; border: 1px solid var(--line-2); border-radius: var(--radius-small); background: var(--c); }
+.swatches b { display: block; font-weight: 560; color: var(--text); }
+.sizes { display: grid; gap: 10px; }
+.sizes > div { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-4); }
+.icons { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-5); color: var(--text-2); }
+.icons li { display: flex; align-items: center; gap: var(--space-2); }
+
+@media (max-width: 1000px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 600px) {
+  .top { padding: 10px var(--space-4); }
+  .look-switch { width: 100%; }
+  .page { padding: 20px var(--space-4) var(--space-6); }
+  .pair, .floats { grid-template-columns: minmax(0, 1fr); }
+  .swatches { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .parts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .desk { display: none; } .phone { display: block; }
+  :is(input:not([type="checkbox"]), select, textarea).box { font-size: 16px; } /* smaller, and a phone zooms in */
+}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position: absolute" aria-hidden="true">
+  <symbol id="box" viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9zM4.3 7.7 12 12l7.7-4.3M12 12v8.7"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="warn" viewBox="0 0 24 24"><path d="M12 4 2.8 19.5h18.4zM12 10v4.5M12 17v.01"/></symbol>
+  <symbol id="error" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.3v.01"/></symbol>
+  <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.7v.01"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12.5h9.4L17.5 7M10.2 10.5v5.5M13.8 10.5v5.5"/></symbol>
+  <symbol id="more" viewBox="0 0 24 24"><path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="2.8"/></symbol>
+  <symbol id="again" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.3-5.4L19.5 9M19.5 4.5V9H15"/></symbol>
+  <symbol id="inbox" viewBox="0 0 24 24"><path d="M3.5 13.5 6 5h12l2.5 8.5V19h-17zM3.5 13.5H9l1.2 2.5h3.6l1.2-2.5h5.5"/></symbol>
+  <symbol id="moon" viewBox="0 0 24 24"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/></symbol>
+  <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v1.5M12 19.5V21M3 12h1.5M19.5 12H21M5.6 5.6l1.1 1.1M17.3 17.3l1.1 1.1M18.4 5.6l-1.1 1.1M6.7 17.3l-1.1 1.1"/></symbol>
+  <symbol id="device" viewBox="0 0 24 24"><path d="M4 5h16v11H4zM9 20h6M12 16v4"/></symbol>
+  <symbol id="wait" viewBox="0 0 24 24"><path d="M12 3.5a8.5 8.5 0 1 1-8.5 8.5"/></symbol>
+  <symbol id="edit" viewBox="0 0 24 24"><path d="M5 19l.8-3.8L16.5 4.5l3 3L8.8 18.2zM14.3 6.7l3 3"/></symbol>
+  <symbol id="save" viewBox="0 0 24 24"><path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 19.5h14"/></symbol>
+</svg>
+
+<div class="top">
+  <b><svg class="i" aria-hidden="true"><use href="#box"/></svg>Every part</b>
+  <div class="tabs look-switch" role="radiogroup" aria-label="Look">
+    <button role="radio" data-look="dark"><svg class="i" aria-hidden="true"><use href="#moon"/></svg>Dark</button>
+    <button role="radio" data-look="light"><svg class="i" aria-hidden="true"><use href="#sun"/></svg>Light</button>
+    <button role="radio" data-look=""><svg class="i" aria-hidden="true"><use href="#device"/></svg>Device</button>
+  </div>
+</div>
+
+<main class="page">
+  <div>
+    <h1>Two looks, one set of parts</h1>
+    <p class="about">This sheet shows the parts side by side. An app shows one orange main action at a time. In ClawBox the switch above is gone: the page follows the desktop.</p>
+  </div>
+
+  <div class="cols">
+    <div class="stack">
+      <section class="card">
+        <header><h2>Buttons</h2></header>
+        <div class="pad">
+          <div class="wrap">
+            <button class="btn main">Save changes</button>
+            <button class="btn">Preview</button>
+            <button class="btn quiet">Cancel</button>
+            <button class="btn red"><svg class="i" aria-hidden="true"><use href="#trash"/></svg>Delete</button>
+            <button class="btn only" aria-label="More"><svg class="i" aria-hidden="true"><use href="#more"/></svg></button>
+          </div>
+          <div class="wrap">
+            <button class="btn main large"><svg class="i" aria-hidden="true"><use href="#plus"/></svg>Create an order</button>
+            <span class="small">The brighter orange: only under 19 px bold or larger</span>
+          </div>
+          <div class="wrap">
+            <button class="btn focus-shown">In focus</button>
+            <button class="btn" disabled>Not now</button>
+            <button class="btn" aria-busy="true"><svg class="i spin" aria-hidden="true"><use href="#wait"/></svg>Saving</button>
+            <a class="link" href="#table">A link in the text</a>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <header><h2>Form</h2></header>
+        <form class="pad" onsubmit="return false">
+          <div class="pair">
+            <label class="field"><span>Customer</span><input class="box" value="Acme" autocomplete="off"></label>
+            <label class="field"><span>Delivery</span><select class="box"><option>Courier</option><option>Pick up</option></select></label>
+          </div>
+          <div>
+            <label class="field"><span>E-mail</span><input class="box" type="email" value="orders@acme" aria-invalid="true" aria-describedby="mail-bad" autocomplete="off"></label>
+            <p class="help bad" id="mail-bad"><svg class="i" aria-hidden="true"><use href="#error"/></svg>The address ends too early. Example: orders@example.com</p>
+          </div>
+          <div>
+            <label class="field"><span>Note for the courier</span><textarea class="box" rows="2" placeholder="Ring twice" aria-describedby="note-help"></textarea></label>
+            <p class="help" id="note-help">The courier sees this on the label.</p>
+          </div>
+          <div class="pair">
+            <div>
+              <label class="tick"><input type="checkbox" checked>Send a receipt</label>
+              <label class="tick"><input type="checkbox">Gift wrap</label>
+            </div>
+            <div>
+              <label class="tick"><input type="radio" name="pay" checked>Paid by card</label>
+              <label class="tick"><input type="radio" name="pay">Paid on delivery</label>
+            </div>
+          </div>
+          <label class="tick"><input type="checkbox" role="switch" checked>Tell me when it arrives</label>
+        </form>
+      </section>
+
+      <section class="card">
+        <header><h2>Tabs</h2></header>
+        <div class="pad">
+          <div class="tabs" role="tablist" aria-label="Orders">
+            <button role="tab" id="t1" aria-controls="p1" aria-selected="true">Open</button>
+            <button role="tab" id="t2" aria-controls="p2" aria-selected="false" tabindex="-1">Sent</button>
+            <button role="tab" id="t3" aria-controls="p3" aria-selected="false" tabindex="-1">Returned</button>
+          </div>
+          <p role="tabpanel" id="p1" aria-labelledby="t1">Four orders wait for a courier.</p>
+          <p role="tabpanel" id="p2" aria-labelledby="t2" hidden>Eighteen orders are on their way.</p>
+          <p role="tabpanel" id="p3" aria-labelledby="t3" hidden>One order came back.</p>
+        </div>
+      </section>
+
+      <section class="card">
+        <header><h2>Menu and dialog</h2></header>
+        <div class="floats">
+          <div class="menu float" role="menu" aria-label="Order">
+            <button role="menuitem"><svg class="i" aria-hidden="true"><use href="#edit"/></svg>Edit</button>
+            <button role="menuitem"><svg class="i" aria-hidden="true"><use href="#save"/></svg>Download</button>
+            <button role="menuitem" class="red"><svg class="i" aria-hidden="true"><use href="#trash"/></svg>Delete</button>
+          </div>
+          <dialog open class="float" aria-labelledby="ask">
+            <p class="lead" id="ask">Delete order 1042?</p>
+            <p class="about">It goes for good, with its two files.</p>
+            <footer><button class="btn">Keep it</button><button class="btn danger">Delete</button></footer>
+          </dialog>
+        </div>
+      </section>
+    </div>
+
+    <div class="stack">
+      <section class="card" id="table">
+        <header><h2>Table</h2><span class="small">4 orders</span></header>
+        <table>
+          <thead><tr><th>Order</th><th>State</th><th class="desk">Changed</th><th class="num">Total</th><th class="desk"></th></tr></thead>
+          <tbody>
+            <tr><td><b>Acme</b><span class="small">1042<span class="phone">today, 09:14</span></span></td><td><span class="badge good"><svg class="i" aria-hidden="true"><use href="#check"/></svg>Paid</span></td><td class="desk small">today, 09:14</td><td class="num">1,280.00</td><td class="desk num"><button class="btn quiet only" aria-label="More for order 1042"><svg class="i" aria-hidden="true"><use href="#more"/></svg></button></td></tr>
+            <tr aria-selected="true"><td><b>Globex</b><span class="small">1041<span class="phone">today, 08:30</span></span></td><td><span class="badge warn"><svg class="i" aria-hidden="true"><use href="#warn"/></svg>Waits for you</span></td><td class="desk small">today, 08:30</td><td class="num">312.50</td><td class="desk num"><button class="btn quiet only" aria-label="More for order 1041"><svg class="i" aria-hidden="true"><use href="#more"/></svg></button></td></tr>
+            <tr><td><b>Initech</b><span class="small">1040<span class="phone">yesterday</span></span></td><td><span class="badge failed"><svg class="i" aria-hidden="true"><use href="#error"/></svg>Refused</span></td><td class="desk small">yesterday</td><td class="num">96.00</td><td class="desk num"><button class="btn quiet only" aria-label="More for order 1040"><svg class="i" aria-hidden="true"><use href="#more"/></svg></button></td></tr>
+            <tr><td><b>Umbrella</b><span class="small">1039<span class="phone">Monday</span></span></td><td><span class="badge">Draft</span></td><td class="desk small">Monday</td><td class="num">2,040.75</td><td class="desk num"><button class="btn quiet only" aria-label="More for order 1039"><svg class="i" aria-hidden="true"><use href="#more"/></svg></button></td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="card">
+        <header><h2>Badges and notes</h2></header>
+        <div class="pad">
+          <div class="wrap">
+            <span class="badge good"><svg class="i" aria-hidden="true"><use href="#check"/></svg>Works</span>
+            <span class="badge warn"><svg class="i" aria-hidden="true"><use href="#warn"/></svg>Needs you</span>
+            <span class="badge failed"><svg class="i" aria-hidden="true"><use href="#error"/></svg>Failed</span>
+            <span class="badge info"><svg class="i" aria-hidden="true"><use href="#info"/></svg>New</span>
+            <span class="badge">Draft</span>
+          </div>
+          <div class="note good"><svg class="i" aria-hidden="true"><use href="#check"/></svg><div><b>The order is on its way</b>The courier took it at 09:14.</div></div>
+          <div class="note warn"><svg class="i" aria-hidden="true"><use href="#warn"/></svg><div><b>One address is missing</b>Add it and the order goes out today.</div></div>
+          <div class="note info"><svg class="i" aria-hidden="true"><use href="#info"/></svg><div><b>Prices include tax</b>The receipt shows both.</div></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <header><h2>Empty, loading, error</h2></header>
+        <div class="state">
+          <svg class="i" aria-hidden="true"><use href="#inbox"/></svg>
+          <b>No orders yet</b>
+          <p>The first one shows up here as soon as somebody buys.</p>
+          <button class="btn"><svg class="i" aria-hidden="true"><use href="#plus"/></svg>Add one by hand</button>
+        </div>
+        <div class="ghost" role="status" style="border-block: 1px solid var(--line)">
+          <span class="small">Loading the orders</span>
+          <i style="width: 82%"></i><i style="width: 64%"></i>
+          <div><div class="bar" role="progressbar" aria-label="Import" aria-valuenow="62" aria-valuemin="0" aria-valuemax="100"><i style="width: 62%"></i></div><p class="help">Importing: 62 of 100</p></div>
+        </div>
+        <div class="state" role="alert">
+          <svg class="i red" aria-hidden="true"><use href="#error"/></svg>
+          <b>The orders did not load</b>
+          <p>The shop did not answer in time. Nothing was lost.</p>
+          <button class="btn"><svg class="i" aria-hidden="true"><use href="#again"/></svg>Try again</button>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div class="cols">
+    <section class="card">
+      <header><h2>Lines</h2><span class="small">Orders a day</span></header>
+      <figure class="pad">
+        <svg class="plot" role="img" aria-label="Orders a day from Monday to Sunday: shop from 12 to 31, phone from 18 to 14, market from 5 to 20"></svg>
+        <ul class="keys">
+          <li><svg aria-hidden="true"><path class="s1" d="M0 6h34"/><circle class="m1" cx="17" cy="6" r="4.5"/></svg>Shop <b>31</b></li>
+          <li><svg aria-hidden="true"><path class="s2" d="M0 6h34"/><rect class="m2" x="13" y="2" width="8" height="8"/></svg>Phone <b>14</b></li>
+          <li><svg aria-hidden="true"><path class="s3" d="M0 6h34"/><polygon class="m3" points="17,1 22,10 12,10"/></svg>Market <b>20</b></li>
+        </ul>
+      </figure>
+    </section>
+
+    <section class="card">
+      <header><h2>Shares</h2><span class="small">The six colours, in order</span></header>
+      <figure class="pad">
+        <div class="share" aria-hidden="true">
+          <span style="--c: var(--chart-1); flex: 34">1</span><span style="--c: var(--chart-2); flex: 22">2</span><span style="--c: var(--chart-3); flex: 16">3</span><span style="--c: var(--chart-4); flex: 12">4</span><span style="--c: var(--chart-5); flex: 9">5</span><span style="--c: var(--chart-6); flex: 7">6</span>
+        </div>
+        <ul class="parts">
+          <li style="--c: var(--chart-1)">1 Shop <b>34%</b></li><li style="--c: var(--chart-2)">2 Phone <b>22%</b></li><li style="--c: var(--chart-3)">3 E-mail <b>16%</b></li>
+          <li style="--c: var(--chart-4)">4 Market <b>12%</b></li><li style="--c: var(--chart-5)">5 Partner <b>9%</b></li><li style="--c: var(--chart-6)">6 The rest <b>7%</b></li>
+        </ul>
+      </figure>
+      <div class="pad" style="border-top: 1px solid var(--line)">
+        <p class="small">Icons: one family, one line weight, in the colour of the words beside them</p>
+        <ul class="icons">
+          <li><svg class="i" aria-hidden="true"><use href="#edit"/></svg>Edit</li><li><svg class="i" aria-hidden="true"><use href="#save"/></svg>Download</li><li><svg class="i" aria-hidden="true"><use href="#inbox"/></svg>Inbox</li><li><svg class="i" aria-hidden="true"><use href="#again"/></svg>Again</li>
+        </ul>
+      </div>
+    </section>
+  </div>
+
+  <div class="cols">
+    <section class="card">
+      <header><h2>Colours</h2><span class="small" id="which"></span></header>
+      <div class="pad"><ul class="swatches" id="swatches"></ul></div>
+    </section>
+    <section class="card">
+      <header><h2>Text sizes</h2></header>
+      <div class="pad sizes">
+        <div><span style="font-size: var(--size-page); font-weight: 660; line-height: 1.15; letter-spacing: -0.026em">Page title</span><span class="small">27 px, 660</span></div>
+        <div><span class="lead">A statement</span><span class="small">18 px, 620</span></div>
+        <div><span>Text, rows and buttons</span><span class="small">14 px, 400 to 620</span></div>
+        <div><span style="font-size: var(--size-label); font-weight: 550; color: var(--text-2)">The name of a field</span><span class="small">13 px, 550</span></div>
+        <div><span class="small">Help, times, table heads</span><span class="small">12.5 px, 400</span></div>
+        <div><code style="font-family: var(--font-mono); font-size: var(--size-label)">order-1042.pdf</code><span class="small">mono, for names and code</span></div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script>
+(function () {
+  // The look switch: the person's own choice, outside ClawBox only.
+  var looks = [].slice.call(document.querySelectorAll("[data-look]")), picked = null;
+  function read() { try { picked = localStorage.getItem("theme"); } catch (e) {} mark(); }
+  function mark() {
+    looks.forEach(function (b) { var on = b.dataset.look === (picked || ""); b.setAttribute("aria-checked", on); b.tabIndex = on ? 0 : -1; });
+  }
+  looks.forEach(function (b) { b.addEventListener("click", function () { picked = b.dataset.look || null; clawboxLook.choose(picked); mark(); }); });
+  addEventListener("storage", read);  // chosen in another tab
+  read();
+
+  // Arrow keys move along tabs and the switch.
+  document.addEventListener("keydown", function (event) {
+    var step = { ArrowRight: 1, ArrowLeft: -1 }[event.key], list = step && event.target.closest && event.target.closest(".tabs");
+    if (!list) return;
+    var all = list.children, next = all[([].indexOf.call(all, event.target) + step + all.length) % all.length];
+    next.focus(); next.click();
+  });
+  var tabs = [].slice.call(document.querySelectorAll("[role=tab]"));
+  tabs.forEach(function (tab) { tab.addEventListener("click", function () {
+    tabs.forEach(function (t) { var on = t === tab; t.setAttribute("aria-selected", on); t.tabIndex = on ? 0 : -1; document.getElementById(t.getAttribute("aria-controls")).hidden = !on; });
+  }); });
+
+  // The line chart, drawn at its real width so its words keep their size. The colours are CSS: a change of look needs no redraw.
+  var plot = document.querySelector(".plot"), days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  var series = [[12, 17, 15, 22, 26, 24, 31], [18, 16, 19, 13, 15, 12, 14], [5, 7, 6, 9, 11, 16, 20]];
+  var marker = [function (x, y) { return '<circle class="m1" cx="' + x + '" cy="' + y + '" r="4"/>'; }, function (x, y) { return '<rect class="m2" x="' + (x - 4) + '" y="' + (y - 4) + '" width="8" height="8"/>'; }, function (x, y) { return '<polygon class="m3" points="' + x + "," + (y - 5) + " " + (x + 5) + "," + (y + 4) + " " + (x - 5) + "," + (y + 4) + '"/>'; }];
+  function draw() {
+    var w = plot.clientWidth, left = 26, right = w - 14, top = 8, bottom = 164, out = "";
+    function x(i) { return Math.round(left + 12 + (i * (right - left - 12)) / 6); }
+    function y(v) { return Math.round(bottom - (v * (bottom - top)) / 40); }
+    [0, 10, 20, 30, 40].forEach(function (v) { out += '<line class="grid" x1="' + left + '" x2="' + w + '" y1="' + y(v) + '" y2="' + y(v) + '"/><text x="18" y="' + (y(v) + 4) + '" text-anchor="end">' + v + "</text>"; });
+    days.forEach(function (d, i) { out += '<text x="' + x(i) + '" y="186" text-anchor="middle">' + d + "</text>"; });
+    series.forEach(function (s, n) {
+      out += '<path class="s' + (n + 1) + '" d="M' + s.map(function (v, i) { return x(i) + " " + y(v); }).join("L") + '"/>';
+      s.forEach(function (v, i) { out += marker[n](x(i), y(v)); });
+    });
+    plot.innerHTML = out;
+  }
+  new ResizeObserver(draw).observe(plot);
+
+  // The names and what they are in this look.
+  var names = ["ground", "side", "raised", "raised-2", "well", "chosen", "text", "text-2", "text-muted", "line-field", "accent", "accent-large", "accent-mark", "accent-text", "focus", "danger-fill", "success", "warning", "danger", "info"];
+  function colours() {
+    var css = getComputedStyle(document.documentElement);
+    document.getElementById("which").textContent = clawboxLook.now() === "light" ? "The light look" : "The dark look";
+    document.getElementById("swatches").innerHTML = names.map(function (n) { return '<li><i style="--c: var(--' + n + ')"></i><b>' + n + "</b>" + css.getPropertyValue("--" + n) + "</li>"; }).join("");
+  }
+  addEventListener("themechange", colours);
+  colours();
+})();
+</script>
+</body>
+</html>

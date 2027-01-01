@@ -7,9 +7,11 @@
  * could save its empty first screen over the data on its way in.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { act, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import WebappFrame from "@/components/WebappFrame";
 import { BROWSER_IMPORT_MARK_PREFIX } from "@/lib/webapp-legacy-browser-import";
+import { THEME_STORAGE_KEY } from "@/lib/look";
+import { writeTheme } from "@/lib/theme";
 import { WEBAPP_IFRAME_SANDBOX } from "@/lib/webapp-sandbox";
 import { APP_REOPEN_ACK, APP_REOPEN_MESSAGE, APP_REOPEN_REPEAT_MS } from "@/lib/app-window";
 
@@ -201,6 +203,68 @@ describe("WebappFrame", () => {
       view.unmount();
       ask(guest, `${origin()}/apps/notes/x`);
       expect(navigateAppFrame).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("the look reaches the app (docs/design/two-looks.md)", () => {
+    const ONE_FILE = "/setup-api/webapps?app=notes";
+    const PROXIED = `${window.location.origin}/apps/notes/`;
+
+    function open(src: string) {
+      stubBox({ migrated: true, plan: null });
+      render(<WebappFrame appId="notes" src={src} title="App" />);
+      const frame = screen.getByTitle("App") as HTMLIFrameElement;
+      return { frame, guest: frame.contentWindow!, told: vi.spyOn(frame.contentWindow!, "postMessage").mockImplementation(() => {}) };
+    }
+    const say = (source: Window | null, data: unknown) => window.dispatchEvent(new MessageEvent("message", { data, source }));
+    const pickInAnotherTab = (theme: string) => act(() => {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+      window.dispatchEvent(new StorageEvent("storage", { key: THEME_STORAGE_KEY, newValue: theme }));
+    });
+
+    it.each([["a one-file app", ONE_FILE], ["a proxied server app", PROXIED]])("tells %s when it asks, and again at a change here or in another tab", (_, src) => {
+      const { frame, guest, told } = open(src);
+      say(guest, { clawboxTheme: "ask" });
+      act(() => writeTheme("light"));
+      say(guest, { clawboxTheme: "ask" });
+      pickInAnotherTab("dark");
+      // The whole of every message, and where it went.
+      expect(told.mock.calls).toEqual(["dark", "light", "light", "dark"].map((clawboxTheme) => [{ clawboxTheme }, "*"]));
+      // The same window all along: the app was not loaded again.
+      expect(screen.getByTitle("App")).toBe(frame);
+      expect(frame.contentWindow).toBe(guest);
+    });
+
+    it("answers no other window, and nothing but the question", () => {
+      const { guest, told } = open(ONE_FILE);
+      const stranger = document.createElement("iframe");
+      document.body.appendChild(stranger);
+      const strangerTold = vi.spyOn(stranger.contentWindow!, "postMessage");
+      const ownTold = vi.spyOn(window, "postMessage");
+      for (const source of [stranger.contentWindow, window, null]) say(source, { clawboxTheme: "ask" });
+      for (const data of [null, "ask", { clawboxTheme: "dark" }, { clawboxTheme: { ask: true } }, { theme: "ask" }]) say(guest, data);
+      expect(told).not.toHaveBeenCalled();
+      expect(strangerTold).not.toHaveBeenCalled();
+      expect(ownTold).not.toHaveBeenCalled();
+      ownTold.mockRestore();
+      stranger.remove();
+    });
+
+    it("leaves the sandbox as it was, in both looks", () => {
+      const { frame } = open(ONE_FILE);
+      for (const theme of ["light", "dark"] as const) {
+        act(() => writeTheme(theme));
+        expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-forms allow-popups allow-modals allow-downloads");
+      }
+    });
+
+    it("is near-black before a dark app paints, and only together with the scheme that keeps any other app's page white", () => {
+      const { frame } = open(ONE_FILE);
+      expect(frame.style.background).toBe("var(--dark-ground)");
+      expect(frame.style.colorScheme).toBe("dark");
+      act(() => writeTheme("light"));
+      expect(frame.style.background).toBe("rgb(255, 255, 255)");
+      expect(frame.style.colorScheme).toBe("");
     });
   });
 });
