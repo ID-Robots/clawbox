@@ -15,8 +15,9 @@
 // the assistant — stamped `verified: { by: owner, via: assistant }`, it wins
 // like one the owner made in the app. An answer of the assistant's OWN
 // (review_answer, no `confirm`) is taken by the route only for an item the
-// night put to it, with a reason and a source, never against a person's
-// verification, and is stamped the assistant's. Undo itself stays
+// night put to it — a dismissal for any open one, up to 50 a call —, with a
+// reason and a source, never against a person's verification or answer, and is
+// stamped the assistant's. Undo itself stays
 // the owner's — the assistant may undo only a commit it made — and so do init,
 // the document drop, and the reindex / rejudge / migration passes, which have
 // no tool here.
@@ -53,6 +54,8 @@ import { zBool, zConfirm, zEnumOf, zInt, zOptText, zText } from "../lib/schema";
 export const REVIEW_KINDS = ["contradiction", "verified-touch", "lint", "opus"] as const;
 export const RAISED_REVIEW_KINDS = ["contradiction", "verified-touch", "lint"] as const;
 export const REVIEW_STATUSES = ["open", "later", "resolved"] as const;
+/** Items one dismiss call may name (`MAX_DISMISSALS` in src/lib/prime-radiant/review.ts). */
+export const MAX_DISMISSALS = 50;
 
 /** Every tool this module registers, for mcp/check-tools.ts and the tests. */
 export const PRIME_RADIANT_TOOLS = [
@@ -202,8 +205,8 @@ const NEXT: Record<string, { code: ToolErrorCode; next: string }> = {
   dirty: { code: "CONFLICT", next: "Try again in a moment, once." },
   already_resolved: { code: "CONFLICT", next: "List the queue again with prime_radiant_review_list." },
   no_claim: { code: "CONFLICT", next: "That item is about no single claim: dismiss it once it has been dealt with." },
-  not_sent: { code: "CONFLICT", next: "Leave it: only a person answers it. When the user tells you how to settle it, use prime_radiant_review_resolve." },
-  person_verified: { code: "CONFLICT", next: "Leave it: a person's verification stands until a person changes it." },
+  not_sent: { code: "CONFLICT", next: "Leave it to a person, unless the sources show there is no conflict: dismiss it then. When the user tells you how to settle it, use prime_radiant_review_resolve." },
+  person_verified: { code: "CONFLICT", next: "Leave it: what a person verified, put off, answered or opened again is theirs to settle." },
   reworded: { code: "CONFLICT", next: "Do not pick again. With the user: tell them what the pages say now (prime_radiant_page), verify the fact they confirm with prime_radiant_claim_verify, then dismiss the item with prime_radiant_review_resolve. On your own: answer cannot." },
   verify_failed: { code: "CONFLICT", next: "Tell the user why, and ask which page the answer belongs on." },
   nothing_to_retry: { code: "CONFLICT", next: "Nothing is left to retry; prime_radiant_ingest_status shows the job." },
@@ -778,7 +781,7 @@ function registerReadTools(reg: Registrar): void {
 
   reg.tool(
     "prime_radiant_review_list",
-    `List the wiki's review queue — contradictions and questions for the owner — each with its id, claim, pages and numbered candidate answers. Settle one with prime_radiant_review_resolve; one the night put to you, with prime_radiant_review_answer. ${INFORMATION}`,
+    `List the wiki's review queue — contradictions and questions for the owner — each with its id, claim, pages and numbered candidate answers. Settle one with prime_radiant_review_resolve; one the night put to you, or one that is no conflict, with prime_radiant_review_answer. ${INFORMATION}`,
     {
       ids: z.array(z.string().regex(REVIEW_ID_RE, "rev- and 12 hex characters")).min(1).max(50).optional().describe("Only these items, by id."),
       status: zEnumOf([...REVIEW_STATUSES, "all"], "Which items: open (default), later, resolved or all.").default("open"),
@@ -1159,18 +1162,25 @@ function registerReviewTools(reg: Registrar): void {
 
   reg.tool(
     "prime_radiant_review_answer",
-    "Answer a review item the box's night put to YOU, on your own reading of the sources and with no user's word: pick a numbered candidate, write the right fact, dismiss it when nothing has to change, or answer cannot when the sources do not decide it — a person is asked then. Stamped as yours, never as a person's. Only for items put to you.",
+    "Answer a review item on your own reading, stamped as yours, never a person's. Items put to you (put_to_you): pick, own_answer, or cannot — a person is asked then. dismiss takes any open item, only when you read its sources and they show there is no conflict (two orders, dates or subjects); never to hide a real conflict or shorten the queue. In doubt leave it open. reopen undoes your own dismissal.",
     {
-      id: z.string().regex(REVIEW_ID_RE, "rev- and 12 hex characters").describe("The item id you were given."),
-      action: zEnumOf(["pick", "own_answer", "dismiss", "cannot"], "pick a candidate, your own answer, dismiss, or cannot."),
+      id: z.string().regex(REVIEW_ID_RE, "rev- and 12 hex characters").describe("The item id from prime_radiant_review_list."),
+      action: zEnumOf(["pick", "own_answer", "dismiss", "cannot", "reopen"], "pick a candidate, your own answer, dismiss, cannot, or reopen."),
       candidate: z.number().int().min(1).max(8).optional().describe("For pick: the candidate's number from prime_radiant_review_list."),
       text: zOptText(240, "For own_answer: the right fact, one line."),
       page: zOptPagePath("For own_answer: the page it goes on, when not the item's first page."),
       reason: zText(500, "Why, in a sentence."),
-      source: zOptText(300, "What proves it: the page or document, and the line in it. Needed for every answer but cannot."),
+      source: zOptText(300, "What proves it: the page or document, and the line in it. Needed for every answer but cannot and reopen."),
+      more: z
+        .array(z.object({ id: z.string().regex(REVIEW_ID_RE, "rev- and 12 hex characters"), reason: zText(500, "Why this one is no conflict."), source: zText(300, "What proves it for this one.") }))
+        .min(1)
+        .max(MAX_DISMISSALS - 1)
+        .optional()
+        .describe("For dismiss: up to 49 more items for this call, each with its own reason and source. You get a result for each."),
     },
-    WRITE,
-    async (a: { id: string; action: string; candidate?: number; text?: string; page?: string; reason: string; source?: string }) => {
+    { ...WRITE, maxChars: LIST_MAX_CHARS },
+    async (a: { id: string; action: string; candidate?: number; text?: string; page?: string; reason: string; source?: string; more?: Array<{ id: string; reason: string; source: string }> }) => {
+      if (a.more?.length && a.action !== "dismiss") throw new ToolError("BAD_ARGUMENT", "Only dismiss takes several items.", "Call again without more, one item a call.");
       let body: Record<string, unknown> = { action: a.action };
       if (a.action === "pick") {
         if (a.candidate === undefined) throw new ToolError("BAD_ARGUMENT", "pick needs the candidate's number.", "Call again with candidate set to the number prime_radiant_review_list showed.");
@@ -1179,12 +1189,22 @@ function registerReviewTools(reg: Registrar): void {
         if (!a.text) throw new ToolError("BAD_ARGUMENT", "own_answer needs the fact.", "Call again with text set to the fact, one line.");
         body = { action: "new", text: a.text, ...(a.page ? { page: a.page } : {}) };
       }
-      if (a.action !== "cannot" && !a.source) throw new ToolError("BAD_ARGUMENT", "An answer of your own needs its source.", "Call again with source set to what proves it, or answer cannot.");
+      if (a.action !== "cannot" && a.action !== "reopen" && !a.source) throw new ToolError("BAD_ARGUMENT", "An answer of your own needs its source.", "Call again with source set to what proves it, or answer cannot.");
+      if (a.more?.length) {
+        const items = [{ id: a.id, reason: a.reason, source: a.source }, ...a.more.map(({ id, reason, source }) => ({ id, reason, source }))];
+        const { results } = await pr<{ results: Array<{ id: string; ok: boolean; error?: string }> }>("POST", "/review/dismiss", { body: { items } });
+        return json({
+          dismissed: results.filter((x) => x.ok).length,
+          refused: results.filter((x) => !x.ok).length,
+          results: results.map((x) => (x.ok ? { id: x.id, dismissed: true } : { id: x.id, dismissed: false, why: x.error })),
+        });
+      }
       const r = await pr<{ item?: { claimId?: string | null }; commit?: string | null }>("POST", `/review/${a.id}/resolve`, {
         body: { ...body, reason: a.reason, ...(a.source ? { source: a.source } : {}) },
       });
       if (a.action === "cannot") return text(`Noted. ${a.id} stays open, and a person is asked.`);
       if (a.action === "dismiss") return text(`Review item ${a.id} is now resolved, on your word.`);
+      if (a.action === "reopen") return text(`Review item ${a.id} is open again, as it was before you dismissed it.`);
       return text(committed(r.commit, `Settled ${a.id}: under ${r.item?.claimId ?? "its claim"}, stamped as your own answer, not a person's.`, true));
     },
   );

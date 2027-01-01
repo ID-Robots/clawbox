@@ -28,6 +28,9 @@ interface ReviewList {
 
 const STATUSES: ReviewStatus[] = ["open", "later", "resolved"];
 
+/** Questions read at once. */
+const AT_ONCE = 100;
+
 /** One fact a verified answer may be at most this long (the server's own cap). */
 const MAX_ANSWER = 240;
 
@@ -50,8 +53,10 @@ export default function PrimeRadiantReview({ revision, onChanged, onOpenPage, on
   const { t, locale } = useT();
   const stableT = useStableT();
   const [status, setStatus] = useState<ReviewStatus>("open");
+  /** How many times {@link AT_ONCE} questions are on screen; a re-read after an answer keeps them. */
+  const [parts, setParts] = useState(1);
   /** The last answer, and for which filter: its counts stand while the next one is read. */
-  const [answer, setAnswer] = useState<{ status: ReviewStatus; list: ReviewList } | null>(null);
+  const [answer, setAnswer] = useState<{ status: ReviewStatus; parts: number; list: ReviewList } | null>(null);
   const list = answer?.status === status ? answer.list : null;
   const counts = answer?.list.counts;
   const [held, setHeld] = useState(0);
@@ -65,13 +70,15 @@ export default function PrimeRadiantReview({ revision, onChanged, onOpenPage, on
   /** One read of the queue and of the held nights, applied together. */
   const load = useCallback((signal?: AbortSignal) => {
     const id = ++latest.current;
-    const queue = prJson<ReviewList>(`${API}/review?status=${status}&limit=100`, { signal });
+    const queue = Promise.all(Array.from({ length: parts }, (_, i) => prJson<ReviewList>(`${API}/review?status=${status}&limit=${AT_ONCE}${i > 0 ? `&offset=${i * AT_ONCE}` : ""}`, { signal })))
+      // One that moved between two reads is in both.
+      .then((read): ReviewList => ({ ...read[0], items: [...new Map(read.flatMap((r) => r.items).map((item) => [item.id, item])).values()] }));
     // The banner is a pointer; without the nightly list there is nothing to point at.
     const nightly = prJson<{ runs: RunRecord[] }>(`${API}/nightly`, { signal }).catch(() => null);
     return Promise.all([queue, nightly])
       .then(([queued, night]) => {
         if (id !== latest.current) return;
-        setAnswer({ status, list: queued });
+        setAnswer({ status, parts, list: queued });
         setError(null);
         if (night) setHeld((night.runs ?? []).filter((r) => r.status === "held" && r.branch).length);
       })
@@ -79,7 +86,7 @@ export default function PrimeRadiantReview({ revision, onChanged, onOpenPage, on
         if ((err as Error)?.name === "AbortError" || id !== latest.current) return;
         setError(errorText(err, stableT));
       });
-  }, [status, stableT]);
+  }, [status, parts, stableT]);
 
   // A resolve calls `onChanged`, which bumps `revision`: this re-reads,
   // abortably, rather than a second unaborted read racing a filter change.
@@ -101,7 +108,7 @@ export default function PrimeRadiantReview({ revision, onChanged, onOpenPage, on
       <Segments label={t("primeRadiant.review.filter")} value={status} onPick={(next) => {
           // The filter that is on already reads again: nothing else would after its error was cleared.
           if (next === status) return void load();
-          setSaid(null); setError(null); setStatus(next);
+          setSaid(null); setError(null); setParts(1); setStatus(next);
         }}
         options={STATUSES.map((s) => ({ id: s, label: `${t(`primeRadiant.review.status.${s}`)}${counts ? ` ${formatCount(counts[s] ?? 0, locale)}` : ""}`, testId: `prime-radiant-review-status-${s}` }))} />
       {error && <Note tone="bad">{error}</Note>}
@@ -111,7 +118,13 @@ export default function PrimeRadiantReview({ revision, onChanged, onOpenPage, on
         <State icon={status === "open" ? "task_alt" : "inbox"} title={t("primeRadiant.review.empty")} testId="prime-radiant-review-empty">{status === "open" ? t("primeRadiant.review.emptyOpen") : undefined}</State>
       )}
       {list?.items.map((item) => <ReviewCard key={item.id} item={item} onSettled={(what) => { setSaid(what); onChanged(); }} onOpenPage={onOpenPage} />)}
-      {list && list.total > shown && <p className="k-small">{t("primeRadiant.browse.shown", { shown: formatCount(shown, locale), total: formatCount(list.total, locale) })}</p>}
+      {list && list.total > shown && (
+        <div className="k-split">
+          <span className="k-small">{t("primeRadiant.browse.shown", { shown: formatCount(shown, locale), total: formatCount(list.total, locale) })}</span>
+          {/* After a read that failed the button asks for the same ones again. */}
+          <Button busy={!error && answer?.parts !== parts} onClick={() => (answer?.parts === parts ? setParts(parts + 1) : void load())} testId="prime-radiant-review-more">{t("primeRadiant.browse.more")}</Button>
+        </div>
+      )}
       <PrimeRadiantLint revision={revision} onOpenPage={onOpenPage} />
     </div>
   );
@@ -136,6 +149,9 @@ function ReviewCard({ item, onSettled, onOpenPage }: {
   const canVerify = open && !!item.claimId;
   // Closed by the night as no contradiction (auto-settle.ts): nothing was written, so it opens again here and not in History.
   const bothHold = !open && item.resolution?.settled === "both-hold";
+  // Settled on the assistant's own answer. Its dismissal wrote nothing either, so it opens again here too; not one about a fact that is gone.
+  const assistants = !open && item.resolution?.by === "assistant" ? item.resolution : null;
+  const canReopen = bothHold || (assistants?.action === "dismiss" && !assistants.retired?.length && !assistants.removed?.length);
   // What the page says now (the server's join); an older server's item: the text it was raised about.
   const claimText = item.claimId
     ? (item.claimText ?? item.candidates.find((c) => c.claimId === item.claimId)?.text ?? null)
@@ -198,16 +214,25 @@ function ReviewCard({ item, onSettled, onOpenPage }: {
         </form>
       )}
 
-      {(open || error || bothHold) && (
+      {(open || error || bothHold || assistants) && (
         <div className="k-pad">
           {error && <Note tone="bad">{error}</Note>}
-          {bothHold && (
-            <>
-              <p className="k-small pr-note">{t("primeRadiant.review.bothHold")}</p>
-              <div className="k-btns">
-                <Button kind="quiet" icon="undo" busy={busy === "reopen"} onClick={() => void resolve({ action: "reopen" }, "reopen")} disabled={busy !== null} testId="prime-radiant-review-reopen">{t("primeRadiant.review.reopen")}</Button>
-              </div>
-            </>
+          {bothHold && <p className="k-small pr-note">{t("primeRadiant.review.bothHold")}</p>}
+          {assistants && (
+            <div className="k-small pr-note" data-testid="prime-radiant-review-by-assistant">
+              <p>{t("primeRadiant.review.byAssistant")}</p>
+              {(assistants.note || assistants.source) && (
+                <ul className="pr-from">
+                  {assistants.note && <li>{assistants.note}</li>}
+                  {assistants.source && <li>{evidenceLine(t, { kind: "source", note: assistants.source }, ["kind", "note"])}</li>}
+                </ul>
+              )}
+            </div>
+          )}
+          {canReopen && (
+            <div className="k-btns">
+              <Button kind="quiet" icon="undo" busy={busy === "reopen"} onClick={() => void resolve({ action: "reopen" }, "reopen")} disabled={busy !== null} testId="prime-radiant-review-reopen">{t("primeRadiant.review.reopen")}</Button>
+            </div>
           )}
           {open && (
             <div className="k-btns">

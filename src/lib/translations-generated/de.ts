@@ -4762,6 +4762,7 @@ const table: Record<string, string> = {
   "primeRadiant.review.addNew": "Richtige Antwort schreiben",
   "primeRadiant.review.answerLabel": "Der richtige Fakt, in einer Zeile",
   "primeRadiant.review.bothHold": "Kein Widerspruch: Beides kann stimmen. Die Box hat diese Frage selbst geschlossen und keine Seite geändert.",
+  "primeRadiant.review.byAssistant": "Von Ihrem Assistenten geschlossen, nach eigener Prüfung der Quellen.",
   "primeRadiant.review.candidates": "Mögliche Antworten",
   "primeRadiant.review.dismiss": "Verwerfen",
   "primeRadiant.review.disputed": "Strittiger Fakt",

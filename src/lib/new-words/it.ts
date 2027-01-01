@@ -701,6 +701,7 @@ export const it: Record<string, string> = {
   "primeRadiant.review.done.dismiss": "Scartata. Non è cambiato nulla.",
   "primeRadiant.review.done.reopen": "Riaperta. Da ora in poi decidi tu.",
   "primeRadiant.review.bothHold": "Nessuna contraddizione: entrambe le cose possono essere vere. Il box ha chiuso da solo questa domanda e non ha cambiato nessuna pagina.",
+  "primeRadiant.review.byAssistant": "Chiusa dal tuo assistente, in base alla sua lettura delle fonti.",
   "primeRadiant.review.reopen": "Riaprila",
   "primeRadiant.error.reworded": "Una di queste risposte è diversa sulla sua pagina: è cambiata dopo che è nata la domanda, oppure qui non è mostrata per intero. Leggi le pagine e scrivi tu la risposta giusta.",
   "primeRadiant.lint.about": "Il box rilegge le proprie pagine e dice cosa manca o cosa è troppo lungo.",

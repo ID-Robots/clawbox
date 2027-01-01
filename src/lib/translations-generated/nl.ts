@@ -4762,6 +4762,7 @@ const table: Record<string, string> = {
   "primeRadiant.review.addNew": "Het juiste antwoord schrijven",
   "primeRadiant.review.answerLabel": "Het juiste feit, in één regel",
   "primeRadiant.review.bothHold": "Geen tegenspraak: beide kunnen waar zijn. De box heeft deze vraag zelf gesloten en geen pagina veranderd.",
+  "primeRadiant.review.byAssistant": "Gesloten door je assistent, op basis van zijn eigen lezing van de bronnen.",
   "primeRadiant.review.candidates": "Mogelijke antwoorden",
   "primeRadiant.review.dismiss": "Negeren",
   "primeRadiant.review.disputed": "Betwist feit",

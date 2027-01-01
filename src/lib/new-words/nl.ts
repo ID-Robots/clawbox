@@ -701,6 +701,7 @@ export const nl: Record<string, string> = {
   "primeRadiant.review.done.dismiss": "Afgewezen. Er is niets veranderd.",
   "primeRadiant.review.done.reopen": "Weer open. Vanaf nu beslis je er zelf over.",
   "primeRadiant.review.bothHold": "Geen tegenspraak: beide kunnen waar zijn. De box heeft deze vraag zelf gesloten en geen pagina veranderd.",
+  "primeRadiant.review.byAssistant": "Gesloten door je assistent, op basis van zijn eigen lezing van de bronnen.",
   "primeRadiant.review.reopen": "Weer openen",
   "primeRadiant.error.reworded": "Een van deze antwoorden is anders op zijn pagina: het is gewijzigd nadat de vraag opkwam, of het is hier niet helemaal te zien. Lees de pagina's en schrijf zelf het juiste antwoord.",
   "primeRadiant.lint.about": "De box leest zijn eigen pagina's opnieuw en zegt wat ontbreekt of te lang is.",

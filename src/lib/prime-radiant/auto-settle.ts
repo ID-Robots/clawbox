@@ -54,7 +54,7 @@
  * with the sides swapped: both answers must be `both_hold`, and a call with no
  * answer is not made again that night. It makes no commit, so
  * the owner opens such an item again in Review (review-store.ts
- * `reopenBothHold`), and it is never settled here again either.
+ * `reopenDismissed`), and it is never settled here again either.
  *
  * Page texts are data: they are redacted, sent as JSON values, and the answer
  * is read as one word of a closed list.

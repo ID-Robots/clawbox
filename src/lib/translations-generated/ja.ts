@@ -4762,6 +4762,7 @@ const table: Record<string, string> = {
   "primeRadiant.review.addNew": "正しい回答を書く",
   "primeRadiant.review.answerLabel": "正しい事実（1 行で）",
   "primeRadiant.review.bothHold": "矛盾ではありません。どちらも正しい可能性があります。ボックスがこの質問を自動で閉じ、ページは変更していません。",
+  "primeRadiant.review.byAssistant": "アシスタントが自分で情報源を読んで閉じました。",
   "primeRadiant.review.candidates": "考えられる回答",
   "primeRadiant.review.dismiss": "却下",
   "primeRadiant.review.disputed": "争点の事実",

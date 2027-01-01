@@ -13,12 +13,13 @@ vi.mock("../../../mcp/lib/api", () => ({ api: (...a: unknown[]) => api(...a) }))
 
 import { ApiError } from "../../../mcp/lib/errors";
 import { contractViolations, paramDescriptionViolations } from "../../../mcp/lib/register";
-import { PRIME_RADIANT_TOOLS, RAISED_REVIEW_KINDS, REVIEW_KINDS, REVIEW_STATUSES, registerPrimeRadiantTools } from "../../../mcp/tools/prime-radiant";
+import { MAX_DISMISSALS, PRIME_RADIANT_TOOLS, RAISED_REVIEW_KINDS, REVIEW_KINDS, REVIEW_STATUSES, registerPrimeRadiantTools } from "../../../mcp/tools/prime-radiant";
 import {
   RAISED_REVIEW_KINDS as LIB_RAISED_REVIEW_KINDS,
   REVIEW_KINDS as LIB_REVIEW_KINDS,
   REVIEW_STATUSES as LIB_REVIEW_STATUSES,
 } from "@/lib/prime-radiant/review-store";
+import { MAX_DISMISSALS as LIB_MAX_DISMISSALS } from "@/lib/prime-radiant/review";
 import { captureRegistrar, type CaptureHarness } from "../helpers/mcp-registrar";
 
 const BASE = "/setup-api/prime-radiant";
@@ -540,6 +541,7 @@ describe("the family", () => {
     expect([...REVIEW_KINDS]).toEqual([...LIB_REVIEW_KINDS]);
     expect([...RAISED_REVIEW_KINDS]).toEqual([...LIB_RAISED_REVIEW_KINDS]);
     expect([...REVIEW_STATUSES].sort()).toEqual([...LIB_REVIEW_STATUSES].sort());
+    expect(MAX_DISMISSALS).toBe(LIB_MAX_DISMISSALS);
   });
 
   it("offers no Opus second opinion: no setting, no reset, no account, and no new opus item — only old ones listed", () => {
@@ -1023,6 +1025,41 @@ describe("arguments the handler checks itself", () => {
     api.mockResolvedValue({ item: { id: REV, status: "resolved", claimId: CLAIM }, commit: SHA, retired: [] });
     await harness().call("prime_radiant_review_answer", { ...own, action: "own_answer", text: "11 EUR.", source: "x", confirm: true });
     expect(call()[1].body).toEqual({ action: "new", text: "11 EUR.", reason: own.reason, source: "x" });
+  });
+
+  it("dismisses several in one call, each with its own reason and source, and says what came of each", async () => {
+    const OTHER = "rev-0123456789ac";
+    const first = { id: REV, action: "dismiss", reason: "Two orders.", source: "order 1" };
+    const more = [{ id: OTHER, reason: "Two days.", source: "order 2" }];
+    api.mockResolvedValue({ results: [{ id: REV, ok: true }, { id: OTHER, ok: false, code: "person_verified", error: "A person verified a side of this item: only a person can answer it." }] });
+    const out = await harness().call("prime_radiant_review_answer", { ...first, more, confirm: true });
+    if (out.isError) throw new Error(out.error.message);
+    expect(call()).toEqual([`${BASE}/review/dismiss`, expect.objectContaining({ method: "POST", body: { items: [{ id: REV, reason: "Two orders.", source: "order 1" }, more[0]] } })]);
+    expect(JSON.parse(out.text)).toEqual({
+      dismissed: 1,
+      refused: 1,
+      results: [{ id: REV, dismissed: true }, { id: OTHER, dismissed: false, why: "A person verified a side of this item: only a person can answer it." }],
+    });
+    api.mockClear();
+    const other = await harness().call("prime_radiant_review_answer", { ...first, action: "pick", candidate: 1, more });
+    expect(other.isError && other.error.code).toBe("BAD_ARGUMENT");
+    expect(api).not.toHaveBeenCalled();
+    const shape = z.object(harness().get("prime_radiant_review_answer").shape);
+    const many = (count: number) => shape.safeParse({ ...first, more: Array.from({ length: count }, () => more[0]) }).success;
+    expect([many(MAX_DISMISSALS - 1), many(MAX_DISMISSALS), shape.safeParse({ ...first, more: [{ id: OTHER, reason: "x" }] }).success]).toEqual([true, false, false]);
+  });
+
+  it("opens its own dismissal again with a reason and no source, and never sends a confirm", async () => {
+    api.mockResolvedValue({ item: { id: REV, status: "open" }, commit: null, retired: [] });
+    const out = await harness().call("prime_radiant_review_answer", { id: REV, action: "reopen", reason: "I misread it.", confirm: true });
+    expect(out.isError ? out.error.message : out.text).toMatch(/is open again/);
+    expect(call()).toEqual([`${BASE}/review/${REV}/resolve`, expect.objectContaining({ body: { action: "reopen", reason: "I misread it." } })]);
+  });
+
+  it("says when a dismissal of its own is right", () => {
+    const { description } = harness().get("prime_radiant_review_answer");
+    expect(description).toMatch(/sources.*show there is no conflict/);
+    expect(description).toMatch(/never to hide a real conflict/);
   });
 
   it("lists the items it is given by id, with what it answered before", async () => {
