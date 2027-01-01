@@ -24,10 +24,14 @@ vi.mock("@/lib/call/engine-simple", () => ({
   }),
 }));
 
-interface FakeWakeMic { chunks: { onmessage: ((event: { data: Float32Array }) => void) | null }; waiting: boolean; resume: () => Promise<void>; stop: () => void; live: boolean; lost: () => void; /** The sound starts: every `resume` so far is answered. */ start: () => void }
+interface FakeWakeMic { chunks: { onmessage: ((event: { data: Float32Array }) => void) | null }; waiting: boolean; resume: () => Promise<void>; stop: () => void; live: boolean; lost: () => void; /** The sound starts: every `resume` so far is answered. */ start: () => void; /** Its first sound has come. */ sound: Promise<void> }
 let wakeMics: FakeWakeMic[];
 let openFails: Error | null;
 let waiting: boolean;
+/** The microphone opens, and brings no sound until its `start`. */
+let muted: boolean;
+/** For so long after a call the system still keeps its microphone from everybody else. */
+let freedLateMs: number;
 /** So many uploads arrive; the next one does not. */
 let uploads: number;
 /** What happens while the microphone is still opening. */
@@ -35,14 +39,18 @@ let opening: ((mic: FakeWakeMic) => Promise<void>) | null;
 vi.mock("@/lib/call/wake-mic", () => ({
   openWakeMic: async (lost: () => void, signal: AbortSignal) => {
     if (openFails) throw openFails;
+    if (callMics.some((mic) => Date.now() < mic.tracks[0].stoppedAt + freedLateMs)) { refused += 1; throw new DOMException("Could not start audio source", "NotReadableError"); }
     // As the browser does it: `resume` stays without an answer until the sound starts, and in a press it starts at once. A finger has pressed when it is lifted.
     let asked: (() => void)[] = [];
     let pressed = !waiting;
     window.addEventListener("pointerdown", (event) => { if (event.pointerType !== "touch") pressed = true; }, { capture: true });
     window.addEventListener("pointerup", () => { pressed = true; }, { capture: true });
-    const start = () => { for (const done of asked) done(); asked = []; };
+    let comes = () => {};
+    const sound = new Promise<void>((done) => { comes = done; });
+    if (!waiting && !muted) comes();
+    const start = () => { for (const done of asked) done(); asked = []; comes(); };
     const resume = () => new Promise<void>((done) => { asked.push(done); if (pressed) start(); });
-    const mic: FakeWakeMic = { chunks: { onmessage: null }, waiting, resume, live: true, stop: () => { mic.live = false; }, lost, start };
+    const mic: FakeWakeMic = { chunks: { onmessage: null }, waiting, resume, live: true, stop: () => { mic.live = false; }, lost, start, sound };
     wakeMics.push(mic);
     signal.addEventListener("abort", mic.stop, { once: true });
     await opening?.(mic);
@@ -60,6 +68,7 @@ class FakeWorker {
   postMessage(request: WakeWorkerRequest) {
     this.asked.push(request);
     if (request.t === "load") queueMicrotask(() => this.say({ t: "loaded" }));
+    if (request.t === "listen") void wakeMics.at(-1)!.sound.then(() => act(() => this.say({ t: "hearing" })));
     if (request.t === "train") queueMicrotask(() => this.say({ t: "trained", check: trained }));
   }
   terminate() { this.gone = true; }
@@ -122,7 +131,11 @@ let statusRead: ((signal?: AbortSignal | null) => Promise<void>) | null;
 /** What the chat hands to the popup around it. */
 let chatCall: ReturnType<typeof useChatCall>;
 let trained: typeof CHECK | null;
-let callMics: FakeMic[];
+let callMics: (FakeMic & { tracks: { stoppedAt: number }[] })[];
+/** How often the wake phrase was told that the microphone is taken. */
+let refused: number;
+/** The assistant's `call_end`, as the box hands it to the page that holds the call. */
+let assistantEnds: () => void;
 const asked: { method: string; path: string }[] = [];
 const wakeRequests = () => asked.filter((one) => one.path.includes("wake-word"));
 
@@ -133,6 +146,9 @@ beforeEach(() => {
   callMics = [];
   openFails = null;
   waiting = false;
+  muted = false;
+  freedLateMs = 0;
+  refused = 0;
   uploads = Infinity;
   opening = null;
   readiness = {};
@@ -144,7 +160,12 @@ beforeEach(() => {
   setWakePage({ on: false, listening: "off", heard: null, training: false, said: null });
   Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
   Object.defineProperty(navigator, "mediaDevices", {
-    value: Object.assign(new EventTarget(), { getUserMedia: async () => { const mic = new FakeMic(); callMics.push(mic); return mic; } }), configurable: true,
+    value: Object.assign(new EventTarget(), { getUserMedia: async () => {
+      const mic = new FakeMic();
+      const track = Object.assign(mic.tracks[0], { stoppedAt: -Infinity, stop() { track.readyState = "ended"; track.stoppedAt = Date.now(); } });
+      callMics.push(Object.assign(mic, { tracks: [track] }));
+      return mic;
+    } }), configurable: true,
   });
   Object.defineProperty(navigator, "locks", { value: new FakeLocks(), configurable: true });
   vi.stubGlobal("MediaRecorder", class {});
@@ -154,6 +175,7 @@ beforeEach(() => {
     const method = init?.method ?? "GET";
     asked.push({ method, path: url });
     if (url.includes("/call/readiness")) return Response.json({ ...READY, ...readiness });
+    if (url.includes("/call/live") && method === "GET") { await new Promise<void>((done) => { assistantEnds = done; }); return Response.json({ end: true }); }
     if (url.includes("?sample=")) return new Response(new Uint8Array(8));
     if (method === "GET") await statusRead?.(init?.signal);
     const kind = /kind=(phrase|other)/.exec(url)?.[1] as "phrase" | "other" | undefined;
@@ -555,7 +577,9 @@ describe("the wake phrase", () => {
     openFails = new DOMException("busy", "NotReadableError");
     render(<Desktop />);
     act(() => switchWakeWord(true));
-    await waitFor(() => expect(screen.getByTestId("wake-word-sign").textContent).toContain("tries again in a minute"));
+    await waitFor(() => expect(workers).toHaveLength(1));
+    await act(() => vi.advanceTimersByTimeAsync(11_000));
+    expect(screen.getByTestId("wake-word-sign").textContent).toContain("tries again in a minute");
     openFails = null;
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     await listening();
@@ -587,6 +611,159 @@ describe("the wake phrase", () => {
     expect(screen.queryByTestId("wake-word-sign")).toBeNull();
     open();
     expect((await screen.findByTestId("wake-word-sign")).textContent).toContain("Listening for");
+  });
+});
+
+describe("listening again after a call", () => {
+  const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const live = () => wakeMics.filter((mic) => mic.live).length;
+  const sign = () => screen.queryByTestId("wake-word-sign");
+  const ENDS: [string, () => void][] = [
+    ["the assistant's call_end", () => assistantEnds()],
+    ["the End button", () => { fireEvent.click(screen.getByTestId("call-end")); }],
+  ];
+  /** A call the phrase has started, from then on by the clock of the test. */
+  async function calling() {
+    render(<Desktop />);
+    act(() => switchWakeWord(true));
+    const worker = await listening();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    worker.hear();
+    await pass(10);
+    expect(screen.getByTestId("call-card").getAttribute("data-phase")).toBe("listening");
+  }
+  async function callOver(end: () => void) {
+    end();
+    await pass(10);
+    expect(screen.getByTestId("call-card").getAttribute("data-phase")).toBe("ended");
+    expect(callMics.at(-1)!.tracks[0].readyState).toBe("ended");
+  }
+
+  it.each(ENDS)("%s: after the rest the same detector listens, once, and the phrase calls again", async (_, end) => {
+    await calling();
+    await pass(5_000);
+    await callOver(end);
+    await pass(WAKE_COOLDOWN_MS - 5_100);
+    expect(wakeMics).toHaveLength(1);
+    expect(sign()).toBeNull();
+    await pass(200);
+    expect(sign()!.textContent).toContain("Listening for “Hey Mycroft”");
+    await pass(120_000);
+    expect(wakeMics.map((mic) => mic.live)).toEqual([false, true]);
+    expect(workers.map((worker) => worker.gone)).toEqual([true, false]);
+    expect(workers[1].asked).toEqual(workers[0].asked.map((request) => ({ ...request, ...(request.t === "listen" ? { chunks: wakeMics[1].chunks } : {}) })));
+    workers[1].hear();
+    await pass(10);
+    expect(engineStarts).toHaveBeenCalledTimes(2);
+    expect(live()).toBe(0);
+  });
+
+  it.each(ENDS)("%s, with the microphone given back late: it listens as soon as it is free, without a click", async (_, end) => {
+    freedLateMs = 4_000;
+    await calling();
+    // The rest is over long before the call is: nothing stands between its microphone and the detector's.
+    await pass(60_000);
+    await callOver(end);
+    for (let ms = 0; ms < 3_900; ms += 300) {
+      await pass(300);
+      expect(live()).toBe(0);
+      expect(sign()).toBeNull();
+    }
+    expect(refused).toBeGreaterThan(1);
+    await pass(600);
+    expect(sign()!.dataset.state).toBe("listening");
+    await pass(120_000);
+    expect(wakeMics.map((mic) => mic.live)).toEqual([false, true]);
+  });
+
+  it.each(ENDS)("%s, with the microphone kept for good: it says why, and Try again listens once it is free", async (_, end) => {
+    freedLateMs = 30_000;
+    await calling();
+    await pass(60_000);
+    await callOver(end);
+    await pass(11_000);
+    expect(sign()!.textContent).toContain("Listening could not start");
+    await pass(19_500);
+    fireEvent.click(screen.getByTestId("wake-word-retry"));
+    await pass(10);
+    expect(sign()!.dataset.state).toBe("listening");
+    expect(screen.queryByTestId("wake-word-retry")).toBeNull();
+    await pass(120_000);
+    expect(wakeMics.map((mic) => mic.live)).toEqual([false, true]);
+  });
+
+  it.each(ENDS)("%s: a phrase switched off during the call stays off", async (_, end) => {
+    await calling();
+    act(() => switchWakeWord(false));
+    await callOver(end);
+    await pass(WAKE_COOLDOWN_MS + 120_000);
+    expect(wakeMics).toHaveLength(1);
+    expect(workers).toHaveLength(1);
+    expect(sign()).toBeNull();
+  });
+
+  it.each(ENDS)("%s: the tab that had the call listens, not the one that stood in line behind it", async (_, end) => {
+    await calling();
+    const other = new AbortController();
+    const heardThere = vi.fn();
+    void listenForPhrase(other.signal, heardThere);
+    await pass(60_000);
+    await callOver(end);
+    await pass(2_000);
+    expect(live()).toBe(1);
+    for (const worker of workers) worker.hear();
+    await pass(10);
+    expect(heardThere).not.toHaveBeenCalled();
+    expect(engineStarts).toHaveBeenCalledTimes(2);
+    other.abort();
+  });
+
+  it("leaves another tab alone that listens for a paused call of its own", async () => {
+    await calling();
+    const over = callInAnotherTab();
+    let robbed = false;
+    let stops = () => {};
+    void navigator.locks.request(WAKE_LOCK, { steal: true }, () => new Promise<void>((done) => { stops = done; })).catch(() => { robbed = true; });
+    await pass(60_000);
+    await callOver(ENDS[1][1]);
+    await pass(60_000);
+    expect(robbed).toBe(false);
+    expect(live()).toBe(0);
+    over();
+    stops();
+    await pass(100);
+    expect(live()).toBe(1);
+  });
+});
+
+describe("the sign of the wake phrase", () => {
+  it("says that it listens only once sound reaches the detector, and why not while none does", async () => {
+    muted = true;
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<Desktop />);
+    act(() => switchWakeWord(true));
+    await listening();
+    await act(() => vi.advanceTimersByTimeAsync(4_000));
+    expect(screen.queryByTestId("wake-word-sign")).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(screen.getByTestId("wake-word-sign").textContent).toContain("No sound comes from the microphone");
+    expect(screen.getByTestId("wake-word-retry").textContent).toBe("Try again");
+    // Switched on after all: no press is needed.
+    await act(async () => wakeMics[0].start());
+    expect(screen.getByTestId("wake-word-sign").textContent).toContain("Listening for");
+    expect(screen.queryByTestId("wake-word-retry")).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(wakeMics).toHaveLength(1);
+    expect(screen.getByTestId("wake-word-sign").dataset.state).toBe("listening");
+  });
+
+  it("offers no second try where the page is not secure", async () => {
+    Object.defineProperty(window, "isSecureContext", { value: false, configurable: true });
+    Object.defineProperty(navigator, "mediaDevices", { value: undefined, configurable: true });
+    render(<WakeWord />);
+    act(() => switchWakeWord(true));
+    expect((await screen.findByTestId("wake-word-sign")).textContent).toContain("secure page");
+    expect(screen.queryByTestId("wake-word-retry")).toBeNull();
   });
 });
 

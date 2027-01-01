@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { readCaptureAvailability } from "@/lib/chat-voice-input";
 import { CALL_REQUEST_MS } from "@/lib/ui-events";
-import { CALL_LOCK, isCallPaused, WAKE_LOCK } from "./call-state";
+import { CALL_LOCK, isCallPaused, takeCallWasHere, WAKE_LOCK } from "./call-state";
 import { openWakeMic, type WakeMic } from "./wake-mic";
 import type { WakeStatus } from "./wake-store";
 import type { WakeWorkerAnswer, WakeWorkerRequest } from "./wake-worker";
@@ -13,10 +13,11 @@ import type { WakeWorkerAnswer, WakeWorkerRequest } from "./wake-worker";
  */
 
 /**
- * `off`: this page holds no microphone. `press`: the browser wants a press on
- * the page first. The rest is why it cannot listen.
+ * `off`: this page holds no microphone. `listening`: its sound reaches the
+ * detector. `press`: the browser wants a press on the page first. The rest is
+ * why it cannot listen; `silent`: the microphone is open and brings no sound.
  */
-export type WakeListening = "off" | "starting" | "listening" | "press" | "insecure" | "denied" | "no_mic" | "failed";
+export type WakeListening = "off" | "starting" | "listening" | "press" | "insecure" | "denied" | "no_mic" | "silent" | "failed";
 
 export interface WakePage {
   /** The owner's choice, kept in THIS browser: another one of theirs, or the box's own screen, has its own. */
@@ -86,6 +87,28 @@ export function micTrouble(err: unknown): Extract<WakeListening, "denied" | "no_
 /** The models and what runs them, some 15 MB the first time, over a slow connection too. */
 const LOAD_MS = 3 * 60_000;
 
+/** The call that has just ended may hold the microphone for a moment longer, where the system gives it to one at a time: it is asked for again until then. */
+const MIC_FREE_MS = 10_000;
+const MIC_AGAIN_MS = 500;
+/** An open microphone without a sound by then is muted, or none at all. */
+const SOUND_MS = 5_000;
+
+/** Held by another program is no refusal: it is free again later. */
+const wakeTrouble = (err: unknown) => (err instanceof DOMException && err.name === "NotReadableError" ? "failed" : micTrouble(err));
+
+async function openFreeMic(lost: () => void, signal: AbortSignal): Promise<WakeMic> {
+  const until = Date.now() + MIC_FREE_MS;
+  for (;;) {
+    try {
+      return await openWakeMic(lost, signal);
+    } catch (err) {
+      if (wakeTrouble(err) !== "failed" || Date.now() >= until) throw err;
+      await new Promise((done) => setTimeout(done, MIC_AGAIN_MS));
+      signal.throwIfAborted();
+    }
+  }
+}
+
 /** What lets sound through: with a finger it is the lifting that counts. */
 export const PRESSES = ["pointerdown", "pointerup", "keydown"] as const;
 
@@ -100,6 +123,8 @@ async function listenOnce(signal: AbortSignal, heard: (sound: WakeHeard) => void
   const worker = startWakeWorker();
   const send = (request: WakeWorkerRequest, transfer: Transferable[] = []) => worker.postMessage(request, transfer);
   let mic: WakeMic | null = null;
+  let hearing = false;
+  let silent: ReturnType<typeof setTimeout> | undefined;
   const shut = new AbortController();
   await new Promise<void>((done) => {
     let over = false;
@@ -107,6 +132,7 @@ async function listenOnce(signal: AbortSignal, heard: (sound: WakeHeard) => void
       if (over) return;
       over = true;
       clearTimeout(late);
+      clearTimeout(silent);
       // Before there is a `mic` too: it may be on already while it is opening.
       shut.abort();
       mic?.stop();
@@ -115,7 +141,9 @@ async function listenOnce(signal: AbortSignal, heard: (sound: WakeHeard) => void
       setWakePage({ listening });
       done();
     };
-    const onPress = () => { void mic?.resume().then(() => { if (!over) setWakePage({ listening: "listening" }); }, () => {}); };
+    // It stays open: the sound may come yet.
+    const awaitSound = () => { if (!over && !hearing) silent ??= setTimeout(() => setWakePage({ listening: "silent" }), SOUND_MS); };
+    const onPress = () => { void mic?.resume().then(awaitSound, () => {}); };
     // Files that never arrive must not keep the lock: it is tried again like any other failure.
     const late = setTimeout(() => end("failed"), LOAD_MS);
     signal.addEventListener("abort", () => end("off"), { once: true });
@@ -123,46 +151,57 @@ async function listenOnce(signal: AbortSignal, heard: (sound: WakeHeard) => void
     worker.onmessage = async ({ data }: MessageEvent<WakeWorkerAnswer>) => {
       if (over) return;
       if (data.t === "failed") end("failed");
+      if (data.t === "hearing") {
+        hearing = true;
+        clearTimeout(silent);
+        setWakePage({ listening: "listening" });
+      }
       if (data.t === "heard") { end("off"); heard({ pcm: data.pcm, voice: status.voice }); }
       if (data.t !== "loaded") return;
       clearTimeout(late);
       try {
-        const opened = await openWakeMic(() => end("no_mic"), shut.signal);
+        const opened = await openFreeMic(() => end("no_mic"), shut.signal);
         if (over) { opened.stop(); return; }
         mic = opened;
         send({ t: "listen", chunks: opened.chunks, check: status.check }, [opened.chunks]);
-        setWakePage({ listening: opened.waiting ? "press" : "listening" });
-        if (!opened.waiting) return;
+        if (!opened.waiting) { awaitSound(); return; }
+        setWakePage({ listening: "press" });
         for (const press of PRESSES) window.addEventListener(press, onPress);
         // On a slow device the sound may start late, without a press.
         onPress();
       } catch (err) {
-        // Held by another program: free again later, so it is tried again.
-        end(err instanceof DOMException && err.name === "NotReadableError" ? "failed" : micTrouble(err));
+        end(wakeTrouble(err));
       }
     };
     send({ t: "load", version: status.version });
   });
 }
 
+/** Resolves once no tab has a call. */
+const callsOver = (signal: AbortSignal) => navigator.locks.request(CALL_LOCK, { signal }, () => {});
+
 /**
  * Listen until the phrase is said (`heard`) or `signal` ends it. Of all the
  * tabs of a browser one listens; the others wait for it to stop, and all of
  * them for the calls of every tab to be over. Not for this page's own call
  * while it is paused: the phrase goes on with it, so this tab listens first.
+ * It does so after its own call as well: a tab behind it has stood in line
+ * since the call began, and would answer with a call nobody sees.
  */
 export async function listenForPhrase(signal: AbortSignal, heard: (sound: WakeHeard) => void): Promise<void> {
   if (readCaptureAvailability() === "insecure") { setWakePage({ listening: "insecure" }); return; }
-  let first = isCallPaused();
+  const callWasHere = takeCallWasHere();
+  let ownPause = isCallPaused();
+  let first = ownPause || (callWasHere && document.visibilityState === "visible");
   while (!signal.aborted) {
-    const ownPause = first;
-    first = false;
     const mine = new AbortController();
     const stop = () => mine.abort();
     signal.addEventListener("abort", stop, { once: true });
     try {
-      await navigator.locks.request(WAKE_LOCK, ownPause ? { steal: true } : { signal }, async () => {
-        if (!ownPause) await navigator.locks.request(CALL_LOCK, { signal: mine.signal }, () => {});
+      // Before it takes the lock away: another tab may need it for a call of its own that is paused.
+      if (first && !ownPause) await callsOver(signal);
+      await navigator.locks.request(WAKE_LOCK, first ? { steal: true } : { signal }, async () => {
+        if (!ownPause) await callsOver(mine.signal);
         let said = false;
         await listenOnce(mine.signal, (sound) => { said = true; heard(sound); });
         // The other tabs rest as well, until the call takes the lock away.
@@ -178,6 +217,7 @@ export async function listenForPhrase(signal: AbortSignal, heard: (sound: WakeHe
     } finally {
       mine.abort();
       signal.removeEventListener("abort", stop);
+      ownPause = first = false;
     }
   }
 }
