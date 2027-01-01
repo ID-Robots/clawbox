@@ -201,8 +201,9 @@ export function contactDenyMessage(reason) {
   return (
     `Blocked by ClawBox: ${reason}. The person writing is a contact of this ClawBox, not its owner: the assistant ` +
     "answers them, searches the web and makes pictures, and runs no commands, opens no files and starts no helpers " +
-    "or automations for them. Do not retry or look for another way; tell them plainly that only the owner can do " +
-    "this, or allow it for them in ClawBox's Settings, where the contacts are."
+    "or automations for them. Do not retry now or look for another way; tell them plainly that only the owner can do " +
+    "this, or allow it for them in ClawBox's Settings, where the contacts are. If a later message asks again, call " +
+    "the tool again: the owner may have allowed it since."
   );
 }
 

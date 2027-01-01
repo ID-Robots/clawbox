@@ -225,7 +225,7 @@ describe("what a contact's turn may use on OpenClaw", () => {
 
   it("is held, never the desktop, when the config cannot be read", () => {
     const broken = () => { throw new Error("no config"); };
-    expect(onContactToolCall({ toolName: "exec" }, { requester: { channel: "telegram", senderId: "1003" } }, broken)).toMatchObject({ block: true });
+    expect(onContactToolCall({ toolName: "exec" }, { requester: { channel: "telegram", senderId: "1003" } }, broken)).toMatchObject({ block: true, blockReason: expect.stringContaining("If a later message asks again, call the tool again") });
     expect(onContactToolCall({ toolName: "exec" }, { requester: { channel: "webchat" }, sessionKey: "agent:main:main" }, broken)).toBeUndefined();
   });
 

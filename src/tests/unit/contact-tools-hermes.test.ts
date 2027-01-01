@@ -155,7 +155,7 @@ afterEach(() => {
   });
 
   it("refuses the ways around: the dispatcher, a file as a picture's source, a place to write to", () => {
-    const refused = { action: "block", message: expect.stringContaining("is a contact of this ClawBox") };
+    const refused = { action: "block", message: expect.stringMatching(/is a contact of this ClawBox.*If a later message asks again, call the tool again/) };
     const said = plugin({ session: from("1002"), ask: [
       { tool: "tool_call", args: { name: "terminal", arguments: { command: "ls" } } },
       { tool: "tool_call", args: { calls: [{ name: "web_search", arguments: {} }, { name: "read_file", arguments: {} }] } },
