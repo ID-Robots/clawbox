@@ -18,7 +18,7 @@
  * `touch-action: none` on the gesture zones, so the browser neither scrolls
  * nor zooms under a swipe and a mouse drags the same way a finger does.
  */
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useT } from "@/lib/i18n";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
 import {
@@ -183,14 +183,21 @@ interface PhoneNavHandleProps {
   onHome?: () => void;
   onRecents?: () => void;
   onBack?: () => void;
+  /**
+   * The thin row under the phone's dock (TASK-4193): the handle exactly in the
+   * middle, Recents at the left with `start` beside it, `end` at the right.
+   * The whole row is the gesture's zone.
+   */
+  row?: { start: ReactNode; end: ReactNode };
 }
 
 /**
  * The phone bar's gesture handle and the buttons that stand in for its
  * gestures. In the home bar it sits between the launcher and the tray, where
- * the open-apps row was; with an app open it is the whole bar.
+ * the open-apps row was, and under the dock (`row`) in the middle of its own
+ * row; with an app open it is the whole bar.
  */
-export function PhoneNavHandle({ compact = false, recentsOpen = false, onHome, onRecents, onBack }: PhoneNavHandleProps) {
+export function PhoneNavHandle({ compact = false, recentsOpen = false, onHome, onRecents, onBack, row }: PhoneNavHandleProps) {
   const { t } = useT();
   const swipeRef = useRef<HandleSwipe | null>(null);
   const pointerRef = useRef<number | null>(null);
@@ -295,6 +302,46 @@ export function PhoneNavHandle({ compact = false, recentsOpen = false, onHome, o
   );
   const iconButton = "flex items-center justify-center rounded-full hover:bg-white/10 active:bg-white/15 transition-colors cursor-pointer text-white/70";
 
+  const homeButton = (
+    <button
+      type="button"
+      onClick={() => { if (!dragClick()) onHome?.(); }}
+      // It gives way on a narrow bar (a 280px cover screen): the pill
+      // shortens instead of reaching over the launcher.
+      className={row
+        ? "flex h-11 w-28 items-center justify-center cursor-pointer px-3"
+        : `flex min-w-0 flex-1 items-center justify-center cursor-pointer ${compact ? "h-5 max-w-36 px-4" : "h-10 max-w-28 px-3"}`}
+      title={t("shelf.home")}
+      aria-label={t("shelf.home")}
+      data-testid="shelf-home-handle"
+    >
+      {pill}
+    </button>
+  );
+  const recentsButton = (
+    <button
+      type="button"
+      onClick={() => { if (!dragClick()) onRecents?.(); }}
+      className={`${iconButton} shrink-0 ${compact ? "h-5 w-11" : "h-10 w-10"}`}
+      title={t("shelf.recents")}
+      aria-label={t("shelf.recents")}
+      aria-expanded={recentsOpen}
+      data-testid="shelf-recents-button"
+    >
+      {/* Android's recents square, drawn here so it needs no glyph. */}
+      <svg width={compact ? 13 : 18} height={compact ? 13 : 18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
+        <rect x="4" y="4" width="16" height="16" rx="3" />
+      </svg>
+    </button>
+  );
+  // The bar's own buttons in the row know nothing of the gesture: the click
+  // that ends a drag begun on one is swallowed before it reaches them.
+  const swallowDragClick = (e: ReactMouseEvent) => {
+    if (!dragClick()) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
   return (
     <div
       ref={zoneRef}
@@ -302,7 +349,13 @@ export function PhoneNavHandle({ compact = false, recentsOpen = false, onHome, o
       // What Tab may reach beside the Recents overview (PhoneRecents).
       data-phone-nav=""
       data-compact={compact || undefined}
-      className={compact
+      className={row
+        // The two sides are equal whatever they hold, which is what keeps the
+        // handle in the middle; every button in the row is at least 44px. On a
+        // 280px cover screen the handle gives way to them, on a 320px phone to
+        // the repair's spinner, and with both to its own 44px.
+        ? "grid w-full grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center px-1 select-none [&_button]:h-11 [&_button]:min-w-11 @max-[18.5rem]:[&>button]:w-18 @max-[21rem]:has-[[role=status]]:[&>button]:w-16 @max-[18.5rem]:has-[[role=status]]:[&>button]:w-11"
+        : compact
         ? "flex w-full min-w-0 items-center justify-between select-none"
         : "flex-1 min-w-0 flex items-center justify-center gap-2 self-stretch select-none"}
       style={{ touchAction: "none", ...(compact ? { height: PHONE_HANDLE_PX } : {}) }}
@@ -311,46 +364,35 @@ export function PhoneNavHandle({ compact = false, recentsOpen = false, onHome, o
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerCancel}
     >
-      {compact && (
-        <button
-          type="button"
-          onClick={() => { if (!dragClick()) onBack?.(); }}
-          className={`${iconButton} h-5 w-11 shrink-0`}
-          title={t("shelf.back")}
-          aria-label={t("shelf.back")}
-          data-testid="shelf-back-button"
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M15 18l-6-6 6-6" />
-          </svg>
-        </button>
+      {row ? (
+        <>
+          <div className="flex min-w-0 items-center">
+            {recentsButton}
+            <div className="contents" onClickCapture={swallowDragClick}>{row.start}</div>
+          </div>
+          {homeButton}
+          <div className="flex min-w-0 items-center justify-end" onClickCapture={swallowDragClick}>{row.end}</div>
+        </>
+      ) : (
+        <>
+          {compact && (
+            <button
+              type="button"
+              onClick={() => { if (!dragClick()) onBack?.(); }}
+              className={`${iconButton} h-5 w-11 shrink-0`}
+              title={t("shelf.back")}
+              aria-label={t("shelf.back")}
+              data-testid="shelf-back-button"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M15 18l-6-6 6-6" />
+              </svg>
+            </button>
+          )}
+          {homeButton}
+          {recentsButton}
+        </>
       )}
-      <button
-        type="button"
-        onClick={() => { if (!dragClick()) onHome?.(); }}
-        // It gives way on a narrow bar (a 280px cover screen): the pill
-        // shortens instead of reaching over the launcher.
-        className={`flex min-w-0 flex-1 items-center justify-center cursor-pointer ${compact ? "h-5 max-w-36 px-4" : "h-10 max-w-28 px-3"}`}
-        title={t("shelf.home")}
-        aria-label={t("shelf.home")}
-        data-testid="shelf-home-handle"
-      >
-        {pill}
-      </button>
-      <button
-        type="button"
-        onClick={() => { if (!dragClick()) onRecents?.(); }}
-        className={`${iconButton} shrink-0 ${compact ? "h-5 w-11" : "h-10 w-10"}`}
-        title={t("shelf.recents")}
-        aria-label={t("shelf.recents")}
-        aria-expanded={recentsOpen}
-        data-testid="shelf-recents-button"
-      >
-        {/* Android's recents square, drawn here so it needs no glyph. */}
-        <svg width={compact ? 13 : 18} height={compact ? 13 : 18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
-          <rect x="4" y="4" width="16" height="16" rx="3" />
-        </svg>
-      </button>
     </div>
   );
 }

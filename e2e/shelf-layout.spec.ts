@@ -82,6 +82,8 @@ interface Measure {
   trayButtons: Array<Box & { id: string; covered: string }>;
   /** App buttons wholly inside the row, and whether a click at their centre reaches them. */
   apps: Array<Box & { id: string; covered: string }>;
+  /** The phone dock's icons (TASK-4193), and whether a tap at their centre reaches them. */
+  dock: Array<Box & { id: string; covered: string }>;
   /** The phone bar's handle and recents button, and whether a tap at their centre reaches them. */
   navButtons: Array<Box & { id: string; covered: string }>;
   appCount: number;
@@ -136,7 +138,10 @@ function measure(page: Page): Promise<Measure> {
     const navButtons = row?.getAttribute("data-testid") === "shelf-phone-nav"
       ? Array.from(row.querySelectorAll("button")).filter(shown).map((el) => ({ ...box(el), id: el.getAttribute("data-testid") ?? "?", covered: covered(el) }))
       : [];
+    const dock = Array.from(bar?.querySelectorAll('[data-testid^="phone-dock-app-"]') ?? [])
+      .map((el) => ({ ...box(el), id: el.getAttribute("data-testid") ?? "?", covered: covered(el) }));
     return {
+      dock,
       navButtons,
       firstApp: firstApp ? box(firstApp) : null,
       rowScrollLeft: row ? row.scrollLeft : 0,
@@ -189,6 +194,17 @@ async function openDesktop(page: Page, scenario: Scenario) {
   await page.addStyleTag({ content: "[data-mascot] { visibility: hidden !important; pointer-events: none !important; }" });
 }
 
+/** The bar's picture at this size, when SHELF_SHOTS_DIR asks for them. */
+async function shoot(page: Page, name: string, width: number, height: number) {
+  const dir = process.env.SHELF_SHOTS_DIR;
+  if (!dir) return;
+  const tall = Math.min(width < 768 && height >= width ? 140 : 96, height);
+  await page.screenshot({ path: `${dir}/shelf-${name}-${width}x${height}.png`, clip: { x: 0, y: height - tall, width, height: tall } });
+  if ((width === 880 && height === 1000) || (width === 1280 && height === 800)) {
+    await page.screenshot({ path: `${dir}/full-${name}-${width}x${height}.png` });
+  }
+}
+
 for (const [name, scenario] of Object.entries(SCENARIOS)) {
   test(`the shelf never overlaps itself at any size, with ${name} apps`, async ({ page }) => {
     test.setTimeout(180_000);
@@ -206,10 +222,34 @@ for (const [name, scenario] of Object.entries(SCENARIOS)) {
       // The 768 switch: below it the phone bar, from it the desktop one.
       expect(m.flavour, `${at}: which bar`).toBe(width < 768 ? "phone" : "desktop");
       expect(m.bar, `${at}: the bar is drawn`).not.toBeNull();
-      // Upright the phone bar has no launcher: the home screen is every app on
-      // pages (TASK-3386). Its left edge stands where the launcher ended.
+      // Upright the phone bar has no launcher — the home screen is every app on
+      // pages (TASK-3386) — and is the dock (TASK-4193): four icons over a thin
+      // row, Recents at the left, the handle in the middle, power at the right.
       const upright = width < 768 && height >= width;
-      expect(m.row && m.tray && (upright ? m.launcher === null : m.launcher), `${at}: launcher (none upright), app row (the phone's handle) and tray are all there`).toBeTruthy();
+      expect(m.dock.length, `${at}: a dock of four upright, none otherwise`).toBe(upright ? 4 : 0);
+      if (upright) {
+        expect(m.launcher, `${at}: no launcher upright`).toBeNull();
+        const ids = m.navButtons.map((b) => b.id);
+        expect(ids[0], `${at}: Recents is first`).toBe("shelf-recents-button");
+        expect(ids.at(-1), `${at}: power is last`).toBe("shelf-power-button");
+        const handle = m.navButtons[ids.indexOf("shelf-home-handle")];
+        expect(Math.abs((handle.l + handle.r) / 2 - width / 2), `${at}: the handle is in the middle`).toBeLessThanOrEqual(0.5);
+        const all = [...m.dock, ...m.navButtons];
+        for (const [i, b] of all.entries()) {
+          expect(b.covered, `${at}: what answers a tap on ${b.id} instead of it`).toBe("");
+          expect(Math.min(b.r - b.l, b.b - b.t), `${at}: ${b.id} is a finger wide`).toBeGreaterThanOrEqual(43.5);
+          expect(b.l, `${at}: ${b.id} inside the dock's left edge`).toBeGreaterThanOrEqual(m.bar!.l - 0.5);
+          expect(b.r, `${at}: ${b.id} inside the dock's right edge`).toBeLessThanOrEqual(m.bar!.r + 0.5);
+          for (const other of all.slice(i + 1)) expect(overlaps(b, other), `${at}: ${b.id} over ${other.id}`).toBe(false);
+        }
+        if (ids.includes("shelf-screenshot-button")) expect(ids, `${at}: the clock outlasts the screenshot button`).toContain("shelf-tray-button");
+        if (ids.includes("shelf-tray-button")) expect(ids, `${at}: the shield outlasts the clock`).toContain("shelf-clawkeep-shield-button");
+        expect(m.appCount, `${at}: no open-app buttons on the phone bar`).toBe(0);
+        expect(m.pageOverflow, `${at}: no sideways page scroll`).toBeLessThanOrEqual(0);
+        await shoot(page, name, width, height);
+        continue;
+      }
+      expect(m.row && m.tray && m.launcher, `${at}: launcher, app row (the phone's handle) and tray are all there`).toBeTruthy();
 
       // The tray takes part in layout: nothing is drawn on top of the apps by
       // lifting the tray out of the row.
@@ -217,7 +257,7 @@ for (const [name, scenario] of Object.entries(SCENARIOS)) {
       if (width >= 768) expect(m.rowOverflowX, `${at}: the app row scrolls instead of overflowing`).toBe("auto");
 
       const { row, tray } = m as { row: Box; tray: Box };
-      const launcher: Box = m.launcher ?? { ...m.bar!, r: m.bar!.l };
+      const launcher = m.launcher as Box;
       // Bounded on both sides: the launcher, then the apps, then the tray.
       expect(launcher.r, `${at}: the apps start after the launcher`).toBeLessThanOrEqual(row.l + 0.5);
       const firstTray = m.trayButtons[0];
@@ -242,7 +282,7 @@ for (const [name, scenario] of Object.entries(SCENARIOS)) {
           expect(overlaps(m.trayButtons[i], m.trayButtons[j]), `${at}: ${m.trayButtons[i].id} over ${m.trayButtons[j].id}`).toBe(false);
         }
       }
-      expect(m.launcherCovered, `${at}: what answers a click on the launcher instead of it`).toBe(upright ? "no launcher" : "");
+      expect(m.launcherCovered, `${at}: what answers a click on the launcher instead of it`).toBe("");
       for (const b of [...m.trayButtons, ...m.apps]) {
         expect(b.covered, `${at}: what answers a click on ${b.id} instead of it`).toBe("");
       }
@@ -289,16 +329,7 @@ for (const [name, scenario] of Object.entries(SCENARIOS)) {
         expect(Math.abs(group - (bar.l + bar.r) / 2), `${at}: launcher and apps are centred on the bar`).toBeLessThanOrEqual(2);
       }
 
-      const dir = process.env.SHELF_SHOTS_DIR;
-      if (dir) {
-        await page.screenshot({
-          path: `${dir}/shelf-${name}-${width}x${height}.png`,
-          clip: { x: 0, y: Math.max(0, height - 96), width, height: Math.min(96, height) },
-        });
-        if ((width === 880 && height === 1000) || (width === 1280 && height === 800)) {
-          await page.screenshot({ path: `${dir}/full-${name}-${width}x${height}.png` });
-        }
-      }
+      await shoot(page, name, width, height);
     }
   });
 }

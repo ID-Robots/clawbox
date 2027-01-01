@@ -200,3 +200,25 @@ describe("the theme", () => {
     expect(await read("all=1")).toEqual({ ui_theme: "light" });
   });
 });
+
+describe("the phone's dock (TASK-4193)", () => {
+  const DOCK = ["clawbox", "", "files", "terminal"];
+
+  it.each([false, true])("is each person's own, on a home box and an organisation box alike (organisation: %s)", async (org_mode) => {
+    writeStore({ org_mode, "pref:ui_phone_dock": ["clawbox", "settings", "files", "store"], "pref:pinned_apps": { files: true } });
+    if (!org_mode) expect(await read("keys=ui_phone_dock")).toEqual({});
+    expect((await write({ ui_phone_dock: DOCK })).status).toBe(200);
+    expect(await read("keys=ui_phone_dock")).toEqual({ ui_phone_dock: DOCK });
+    expect((await read("all=1")).ui_phone_dock).toEqual(DOCK);
+    // The owner's dock, and the shelf's pins, are as they were.
+    as(OWNER);
+    expect(await read("all=1")).toEqual({ ui_phone_dock: ["clawbox", "settings", "files", "store"], pinned_apps: { files: true } });
+  });
+
+  it("is kept beside the same person's theme", async () => {
+    writeStore({});
+    await write({ ui_theme: "light" });
+    await write({ ui_phone_dock: DOCK });
+    expect(await read("keys=ui_theme,ui_phone_dock")).toEqual({ ui_theme: "light", ui_phone_dock: DOCK });
+  });
+});

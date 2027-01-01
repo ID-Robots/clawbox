@@ -13,7 +13,7 @@ html[data-desk="classic"]:root {
   --now-row: rgba(255, 255, 255, 0.1); --now-row-edge: none; --now-row-ink: #ffffff; --now-row-mark: #fb923c; --now-danger: #b92828;
   --now-key: rgba(255, 255, 255, 0.08); --now-key-lit: rgba(255, 255, 255, 0.14); --now-key-edge: none;
   --now-well: var(--dark-well); --now-well-edge: var(--dark-line-2); --now-well-in: 0 0 #0000;
-  --now-shelf: rgba(10, 14, 18, 0.8); --now-shelf-edge: var(--dark-line-2);
+  --now-shelf: rgba(10, 14, 18, 0.8); --now-shelf-edge: var(--dark-line-2); --now-dock: rgba(10, 14, 18, 0.6);
   --now-mark: #f97316; --now-mark-glow: none;
   --now-frame: var(--dark-line-2); --now-bar: var(--dark-bar); --now-float: 0 24px 56px -12px rgba(0, 0, 0, 0.6); --now-behind: 0 10px 28px -10px rgba(0, 0, 0, 0.5);
 
@@ -30,6 +30,8 @@ html[data-desk="classic"]:root {
   /* ── Windows, the chat, the rest ── */
   /* A flat tint, never a blur, and nearly solid on a phone, where the icons scroll under it: see SHELF_FILL in ChromeShelf.tsx. */
   [data-desk-part="shelf"][data-phone] { --now-shelf: rgba(10, 14, 18, 0.93); }
+  /* The dock of a phone held upright: no icon ever lies under it, so it is see-through (PHONE_DOCK_FILL there). */
+  [data-desk-part="shelf"][data-phone][data-dock] { background: var(--now-dock) !important; border-color: var(--now-shelf-edge) !important; }
   [data-testid="shelf-tooltip"] { box-shadow: 0 8px 20px -8px rgba(0, 0, 0, 0.5); }
   [data-desk-part="window"], .chat-surface[data-chat-window] { box-shadow: 0 0 0 1px var(--now-frame), var(--now-behind) !important; }
   :is([data-desk-part="window"][data-active="true"], .chat-surface[data-chat-window]) { box-shadow: 0 0 0 1px var(--now-frame), var(--now-float) !important; }
@@ -44,7 +46,7 @@ html[data-desk="classic"][data-desk-theme="light"]:root {
   --now-row: #e9edf3; --now-row-ink: #111827; --now-row-mark: #b93c07;
   --now-key: rgba(31, 41, 55, 0.06); --now-key-lit: rgba(31, 41, 55, 0.12);
   --now-well: #f5f6f8; --now-well-edge: rgba(31, 41, 55, 0.24);
-  --now-shelf: rgba(245, 246, 248, 0.8); --now-shelf-edge: rgba(31, 41, 55, 0.18);
+  --now-shelf: rgba(245, 246, 248, 0.8); --now-shelf-edge: rgba(31, 41, 55, 0.18); --now-dock: rgba(245, 246, 248, 0.72);
   --now-frame: rgba(31, 41, 55, 0.2); --now-bar: #ffffff; --now-float: 0 24px 56px -14px rgba(17, 24, 39, 0.42); --now-behind: 0 10px 28px -12px rgba(17, 24, 39, 0.3);
   [data-desk-part="shelf"][data-phone] { --now-shelf: rgba(245, 246, 248, 0.93); }
   :is([data-desk-part="window"][data-active="true"], .chat-surface[data-chat-window]) { box-shadow: 0 0 0 1px var(--now-frame), var(--now-float) !important; }

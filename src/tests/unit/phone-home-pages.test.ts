@@ -23,6 +23,7 @@ import {
   snapPhonePage,
   swipeSpeed,
 } from "@/lib/phone-home-pages";
+import { PHONE_DOCK_GAP_PX, PHONE_DOCK_PX } from "@/lib/phone-dock";
 import * as homePages from "@/lib/phone-home-pages";
 
 /**
@@ -69,6 +70,14 @@ describe("phonePageRows", () => {
     expect(phonePageRows(915, 24, 110)).toBe(7);
     expect(phonePageRows(667, 24, 110)).toBe(5);
     expect(PHONE_BAR_PX + PHONE_PAGE_DOTS_PX).toBe(84);
+  });
+
+  it("gives up rows to a taller bar: the dock of a phone held upright (TASK-4193)", () => {
+    // 844 - 24 top - 124 dock and its gap - 28 dots = 668: six rows of 110 still.
+    const dock = PHONE_DOCK_PX + PHONE_DOCK_GAP_PX;
+    expect(phonePageRows(844, 24, 110, dock)).toBe(6);
+    expect(phonePageRows(915, 24, 110, dock)).toBe(6);
+    expect(phonePageRows(800, 24, 110, dock)).toBe(5);
   });
 
   it("gives up rows to a kiosk bar's reserve and never answers fewer than one", () => {

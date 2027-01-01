@@ -110,11 +110,11 @@ test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
   // 390 px wide: 4 columns across the page; 844 px tall: 6 rows on a page,
-  // between the 24 px top and the dots (28 px) over the bar (56 px).
+  // between the 24 px top and the dots (28 px) over the dock (116 px, 8 px clear under it).
   const COLS = 4;
   const ROWS = 6;
   const CELL_W = 390 / COLS;
-  const PAGE_CELL_H = (844 - 24 - 28 - 56) / ROWS;
+  const PAGE_CELL_H = (844 - 24 - 28 - 124) / ROWS;
   const PAGES = { cols: COLS, rows: ROWS };
 
   test("a long-pressed icon goes to any cell, alone, stays there across a reload, and swaps with an icon it is dropped on", async ({ page }, testInfo) => {

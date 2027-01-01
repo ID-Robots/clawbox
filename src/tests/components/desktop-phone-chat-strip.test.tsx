@@ -101,7 +101,7 @@ const bar = () => document.querySelector<HTMLElement>("[data-mascot-ground]")!;
 /** The phone's desktop as it was saved — Settings on screen — and the chat opened over it. */
 async function openChat() {
   render(<ChromeDesktop />);
-  await screen.findByTestId(saved ? "mobile-app-window" : "shelf-chat-button");
+  await screen.findByTestId(saved ? "mobile-app-window" : "shelf-phone-nav");
   act(() => { window.dispatchEvent(new Event(OPEN_CHAT_EVENT)); });
   return screen.findByTestId("chat-popup");
 }
@@ -147,8 +147,9 @@ describe("the phone's strip under the main chat", () => {
     fireEvent.click(screen.getByTestId("shelf-home-handle"));
     await waitFor(() => expect(screen.queryByTestId("chat-popup")).toBeNull());
     expect(screen.queryByTestId("mobile-app-window")).toBeNull();
-    expect(bar().style.height).toBe("calc(56px + env(safe-area-inset-bottom))");
-    fireEvent.click(screen.getByTestId("shelf-chat-button"));
+    // Upright the home screen's bar is the dock, whose Chat is the way back in (TASK-4193).
+    expect(bar().style.height).toBe("116px");
+    fireEvent.click(screen.getByTestId("phone-dock-app-clawbox"));
     expect(await screen.findByRole("textbox")).toHaveValue("not sent yet");
   });
 
