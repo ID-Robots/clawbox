@@ -160,18 +160,21 @@ async function newestOpenClawAnswer(sessionKey: string | null): Promise<Finished
   // "stop" is an answer that ended by itself; an error, a stop press and a cut-off are not.
   if (last?.role !== "assistant" || last.stopReason !== "stop") return null;
   // The run that wrote it: the one name the live answer's last frame has as well.
-  const meta = last.__openclaw as { runId?: unknown } | undefined;
+  const runOf = (row: Record<string, unknown>) => (row.__openclaw as { runId?: unknown } | undefined)?.runId;
+  const run = runOf(last);
   // The call runs on the default agent's account. An answer from another one
   // (the chat's own model, a fallback, a model on the box) gets none. And only
   // the last exchange goes out, as on Hermes: an earlier one can be from another
-  // account of the same name, an own DeepSeek key before ClawBox AI.
+  // account of the same name, an own DeepSeek key before ClawBox AI. Whether this
+  // one is, no row says: the gateway method knows, and refuses (askModel).
   const account = accountOf((await openclawModelRef(await openclawDefaultAgentId())).split("/")[0]);
   const asked = rows.findLastIndex((row) => row.role === "user");
   return {
-    id: typeof meta?.runId === "string" ? meta.runId : "",
+    id: typeof run === "string" ? run : "",
     provider: accountOf(last.provider) === account ? String(last.provider) : "",
     // "toolUse" is the assistant's word on the way to an answer, not an answer.
-    turns: rows.slice(Math.max(asked, 0)).flatMap((row) => ((row.role === "user" || row.role === "assistant") && row.stopReason !== "toolUse"
+    // One of another run since the question may be another account's.
+    turns: rows.slice(Math.max(asked, 0)).flatMap((row) => ((row.role === "user" || (row.role === "assistant" && runOf(row) === run)) && row.stopReason !== "toolUse"
       ? [{ role: row.role, text: extractText(row) }]
       : [])),
   };
@@ -200,7 +203,7 @@ async function newestHermesAnswer(key: string, principal: ChatPrincipal): Promis
 }
 
 /** One model call, or null: a cap is reached, or the harness did not answer. */
-async function askModel(harness: Harness, input: string, signal: AbortSignal): Promise<string | null> {
+async function askModel(harness: Harness, written: FinishedAnswer, input: string, signal: AbortSignal): Promise<string | null> {
   const provider = await capAllows(harness);
   if (!provider || signal.aborted) return null;
   if (harness === "hermes") {
@@ -216,7 +219,8 @@ async function askModel(harness: Harness, input: string, signal: AbortSignal): P
     "clawbox.replySuggestions",
     // The gateway finds the model by itself: it refuses when that is on another provider than the cap was asked about.
     // The agent is named: with a role installed there are several, and the gateway picks none of them by itself.
-    { instructions: SUGGESTION_INSTRUCTIONS, input, provider, agentId: await openclawDefaultAgentId(), timeoutMs: SUGGESTION_TIMEOUT_MS },
+    // The run is named too: it refuses an answer not proven to be from the very account it would ask.
+    { instructions: SUGGESTION_INSTRUCTIONS, input, provider, runId: written.id, answeredBy: written.provider, agentId: await openclawDefaultAgentId(), timeoutMs: SUGGESTION_TIMEOUT_MS },
     { timeoutMs: SUGGESTION_TIMEOUT_MS + 1_000, signal },
   );
   return typeof answer.text === "string" ? answer.text : null;
@@ -282,7 +286,7 @@ export async function replySuggestionsFor(
         answerId: answer.id,
         waiting: 0,
         cancel,
-        result: askModel(harness, input, cancel.signal).then((text) => (text ? parseReplySuggestions(text) : []), () => []),
+        result: askModel(harness, answer, input, cancel.signal).then((text) => (text ? parseReplySuggestions(text) : []), () => []),
       };
       asks.delete(chat);
       asks.set(chat, ask);

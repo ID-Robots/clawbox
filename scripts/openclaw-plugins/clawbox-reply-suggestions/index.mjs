@@ -6,21 +6,31 @@
 // one-shot `agent` run (`modelRun`) drops a system prompt, so the instructions
 // would share a message with the untrusted conversation, and it runs on after
 // its caller hung up (both measured on 2026.12.6). `api.runtime.llm.complete`
-// in the isolated mode is the seam for one call with a system prompt, no tools
-// and no session, on whatever account the default agent uses — ClawBox AI, an
-// own key or a sign-in.
+// picks its credential by itself after it was called, and tries the owner's
+// fallback models, other accounts, when the first one is at its limit
+// (2026.12.22). So the call is made through the SDK's prepared completion, the
+// one `llm.complete` makes itself for a model the core runs: a system prompt, no
+// tools, no session, and the credential in hand before anything is sent.
 //
-// EXCEPT ON DEEPSEEK, the provider ClawBox AI is filed under. Its thinking is on
-// unless the request says `thinking: disabled`, and that sentence is written by
-// the provider plugin's stream wrapper, which the core runs for a chat and not
-// for `llm.complete` (2026.12.6). There the level "off" goes out as
-// `reasoning_effort: "off"`, which the service refuses (422), and no level at
-// all means full thinking. So for that provider the same call is made through
-// the SDK's prepared completion, which lets the caller finish the request.
+// WHOSE CONVERSATION. An answer goes only to the account that wrote it, and a
+// provider's name does not say which that is: ClawBox AI and an own DeepSeek key
+// are both "deepseek". No hook and no transcript row of the core names the
+// account of a run, so this plugin notes a mark of it for each run:
+//
+//   reply_dispatch    awaited before the core picks the run's credential, with
+//                     the very config the run gets
+//   model_call_ended  after each model call the core made itself
+//
+// Every mark of a run has to be the same one, and the same again when the call
+// is ready to go. A provider with more than one account set up has no mark: the
+// core may pick either. Nor has a run of a sign-in's own program (Claude Code,
+// Codex): it reads its login by itself. No mark, no call.
 //
 // It takes the two texts and answers the model's. What may be asked, on which
 // provider, and what of the answer may be shown is the box's to decide: a call
 // whose model turns out to be on another provider than the box named is refused.
+
+import { createHmac, randomBytes } from "node:crypto";
 
 const PLUGIN_ID = "clawbox-reply-suggestions";
 const MAX_CHARS = 24_000;
@@ -28,7 +38,46 @@ const MAX_TOKENS = 1_000;
 
 const text = (value) => (typeof value === "string" && value.length <= MAX_CHARS ? value.trim() : "");
 
-/** The prepared model of the config and agent it was made from: preparing holds resources until the gateway stops, so it is done once. */
+/** The newest runs only: suggestions are asked for the newest answer of a chat. */
+const MAX_RUNS = 200;
+/** The owner's message waits for the first mark of its run, so never long. */
+const MARK_TIMEOUT_MS = 2_000;
+
+let agentSdk;
+const loadAgentSdk = () => (agentSdk ??= import("openclaw/plugin-sdk/agent-runtime"));
+
+/** Of this process alone: without it a mark says nothing about the key behind it. */
+const markKey = randomBytes(32);
+/** Run id -> a promise of its account's mark, and whether the core's own model call ended well last. */
+const runs = new Map();
+
+/** The account the agent's model runs on now, as a mark that holds nothing of it; null when that is not exactly one. */
+async function accountMark({ cfg, agentId, pinned }) {
+  const read = async () => {
+    const sdk = await loadAgentSdk();
+    const { provider } = sdk.resolveDefaultModelForAgent({ cfg, agentId });
+    const agentDir = sdk.resolveAgentDir(cfg, agentId);
+    const store = await sdk.ensureAuthProfileStoreAsync(agentDir, { config: cfg, allowKeychainPrompt: false });
+    const keyOf = async (from) => (await sdk.resolveApiKeyForProvider({ provider, cfg, agentDir, store, ...from })).apiKey;
+    const profiles = sdk.listProfilesForProvider(store, provider);
+    // A chat pinned to a person's own account, which the agent's list does not have.
+    if (pinned && !profiles.includes(pinned)) return null;
+    const keys = await Promise.all(profiles.map((profileId) => keyOf({ profileId, lockedProfile: true })));
+    // The key of the config or the environment, which the core falls back to.
+    keys.push(await keyOf({ allowAuthProfileFallback: false }).catch((err) => {
+      if (err?.code === "missing-provider-auth" && keys.length) return keys[0];
+      throw err;
+    }));
+    if (!keys[0] || new Set(keys).size !== 1) return null;
+    const entry = Object.entries(cfg.models?.providers ?? {}).filter(([id]) => id.trim().toLowerCase() === provider);
+    return createHmac("sha256", markKey).update(JSON.stringify([agentId, provider, entry, keys[0]])).digest("hex");
+  };
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(resolve, MARK_TIMEOUT_MS, null); });
+  return Promise.race([read().catch(() => null), late]).finally(() => clearTimeout(timer));
+}
+
+/** The prepared model of the config, agent and account it was made from: preparing holds resources until the gateway stops, so it is done once. */
 let prepared = null;
 
 /** Fails when the signal ends: at the deadline, or when the caller hung up. */
@@ -38,21 +87,23 @@ const ended = (signal) => new Promise((_, fail) => {
   else signal.addEventListener("abort", stop, { once: true });
 });
 
-async function completeOnDeepSeek({ cfg, agentId, instructions, input, signal }) {
+async function complete({ cfg, agentId, mark, isSameAccount, instructions, input, signal, options }) {
   const sdk = await import("openclaw/plugin-sdk/simple-completion-runtime");
-  if (prepared?.cfg !== cfg || prepared.agentId !== agentId) prepared = { cfg, agentId, model: sdk.prepareSimpleCompletionModelForAgent({ cfg, agentId }) };
+  if (prepared?.cfg !== cfg || prepared.agentId !== agentId || prepared.mark !== mark) prepared = { cfg, agentId, mark, model: sdk.prepareSimpleCompletionModelForAgent({ cfg, agentId }) };
   const mine = prepared;
   let ready = false;
   try {
     const { model, auth, error } = await Promise.race([mine.model, ended(signal)]);
-    ready = true;
     if (error) throw new Error(error);
+    // From here on the credential is fixed: what changes later changes nothing here.
+    if (!(await isSameAccount())) throw notProven();
+    ready = true;
     const answer = await sdk.completeWithPreparedSimpleCompletionModel({
       model,
       auth,
       cfg,
       context: { systemPrompt: instructions, messages: [{ role: "user", content: input, timestamp: Date.now() }] },
-      options: { maxTokens: MAX_TOKENS, signal, onPayload: (body) => { body.thinking = { type: "disabled" }; } },
+      options: { maxTokens: MAX_TOKENS, signal, ...options },
     });
     if (answer.stopReason !== "stop" && answer.stopReason !== "length") throw new Error(answer.errorMessage);
     const said = answer.content.filter((part) => part.type === "text").map((part) => part.text).join("");
@@ -64,11 +115,34 @@ async function completeOnDeepSeek({ cfg, agentId, instructions, input, signal })
   }
 }
 
+const refusal = (code) => Object.assign(new Error(), { code });
+const notProven = () => refusal("ACCOUNT_NOT_PROVEN");
+
 const plugin = {
   id: PLUGIN_ID,
   name: "ClawBox reply suggestions",
   description: "One tool-free model call outside any conversation, for the suggested replies in the ClawBox chat.",
   register(api) {
+    api.on("reply_dispatch", async (event, ctx) => {
+      const agentId = /^agent:([^:]+):/.exec(event.sessionKey ?? "")?.[1];
+      if (!event.runId || !agentId) return;
+      const first = accountMark({ cfg: ctx.cfg, agentId }).then((mark) => ({ mark, ended: false }));
+      // A message sent again under its id is the same run.
+      const before = runs.get(event.runId);
+      runs.set(event.runId, before ? Promise.all([before, first]).then(([was, is]) => (was.mark === is.mark ? is : { mark: null })) : first);
+      if (runs.size > MAX_RUNS) runs.delete(runs.keys().next().value);
+      await first;
+    }, { eligibleDispatchKinds: ["agent"] });
+    api.on("model_call_ended", (event, ctx) => {
+      const before = runs.get(event.runId);
+      if (!before) return;
+      const now = (async () => {
+        const { agentId, sessionKey } = ctx;
+        const session = await api.runtime.agent.session.getSessionEntryAsync({ agentId, sessionKey });
+        return accountMark({ cfg: api.runtime.config.current(), agentId, pinned: session?.authProfileOverride });
+      })().catch(() => null);
+      runs.set(event.runId, Promise.all([before, now]).then(([was, mark]) => (was.mark === mark ? { mark, ended: event.outcome === "completed" } : { mark: null })));
+    });
     api.registerGatewayMethod("clawbox.replySuggestions", async ({ params, respond, client }) => {
       const instructions = text(params?.instructions);
       const input = text(params?.input);
@@ -78,30 +152,33 @@ const plugin = {
         respond(false, undefined, { code: "INVALID_REQUEST", message: "instructions, input and agentId are required" });
         return;
       }
-      const ask = (reasoning) => api.runtime.llm.complete({
-        systemPrompt: instructions,
-        messages: [{ role: "user", content: input }],
-        purpose: PLUGIN_ID,
-        agentId,
-        maxTokens: MAX_TOKENS,
-        ...reasoning,
-        // The box hangs up when the owner sends first: that stops the model too.
-        ...(client?.connectionSignal ? { signal: client.connectionSignal } : {}),
-        execution: { mode: "isolated-agent-runtime", timeoutMs },
-      });
       try {
-        const { resolveDefaultModelForAgent } = await import("openclaw/plugin-sdk/agent-runtime");
+        const { resolveDefaultModelForAgent } = await loadAgentSdk();
         const cfg = api.runtime.config.current();
-        const { provider } = resolveDefaultModelForAgent({ cfg, agentId });
-        if (provider !== String(params?.provider).trim().toLowerCase()) throw Object.assign(new Error(), { code: "PROVIDER_NOT_APPROVED" });
+        const { provider, model } = resolveDefaultModelForAgent({ cfg, agentId });
+        if (provider !== String(params?.provider).trim().toLowerCase()) throw refusal("PROVIDER_NOT_APPROVED");
+        const run = await runs.get(text(params?.runId));
+        const mark = run?.ended && params?.answeredBy === provider ? run.mark : null;
+        const isSameAccount = async () => (await accountMark({ cfg: api.runtime.config.current(), agentId })) === mark;
+        if (!mark || (await accountMark({ cfg, agentId })) !== mark) throw notProven();
         const deadline = AbortSignal.timeout(timeoutMs);
-        const result = provider === "deepseek"
-          ? await completeOnDeepSeek({ cfg, agentId, instructions, input, signal: client?.connectionSignal ? AbortSignal.any([client.connectionSignal, deadline]) : deadline })
-          // A model that cannot switch its thinking off refuses the level before any call is made.
-          : await ask({ reasoning: "off" }).catch((err) => {
-            if (err?.code === "LLM_ISOLATED_INPUT_REJECTED") return ask({});
-            throw err;
-          });
+        const result = await complete({
+          cfg,
+          agentId,
+          mark,
+          isSameAccount,
+          instructions,
+          input,
+          // The box hangs up when the owner sends first: that stops the model too.
+          signal: client?.connectionSignal ? AbortSignal.any([client.connectionSignal, deadline]) : deadline,
+          // Thinking off. On DeepSeek only this sentence does it, and the core's own
+          // wrapper writes it for a chat alone: there the level "off" goes out as
+          // `reasoning_effort: "off"`, which the service refuses (422), and no level
+          // means full thinking (2026.12.6). Another model is told the level, if it has one.
+          options: provider === "deepseek"
+            ? { onPayload: (body) => { body.thinking = { type: "disabled" }; } }
+            : api.runtime.agent.resolveThinkingPolicy({ provider, model }).levels.some(({ id }) => id === "off") ? { reasoning: "off" } : {},
+        });
         respond(true, { text: result.text, provider: result.provider, model: result.model, usage: result.usage });
       } catch (err) {
         respond(false, undefined, { code: "UNAVAILABLE", message: String(err?.code ?? "LLM_COMPLETION_FAILED") });
