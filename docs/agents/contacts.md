@@ -25,7 +25,7 @@ The owner, the desktop chat, the CLI and the box's own schedules keep everything
 
 ## How the owner allows more
 
-Settings → Telegram, Discord or WhatsApp → **Commands and files**, under the people that app lets in: one switch per person, off. It is there once somebody other than the owner is. The change counts from the next tool call, with no restart. `GET`/`POST /setup-api/settings/contact-tools` is the owner's session only, never the assistant's MCP bearer, and every change is in the audit log (`contact_tools`).
+Settings → Telegram, Discord or WhatsApp → **Commands and files**, under the people that app lets in: one switch per person, off. It is there once somebody other than the owner is. The change needs no restart: taking it back counts from the next tool call, allowing it from the contact's next message (on OpenClaw an answer already under way stays limited). `GET`/`POST /setup-api/settings/contact-tools` is the owner's session only, never the assistant's MCP bearer, and every change is in the audit log (`contact_tools`).
 
 By hand, which ClawBox then leaves alone and shows as "Set by hand in the settings file":
 
