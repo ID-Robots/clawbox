@@ -3746,6 +3746,16 @@ export function transcriptPath(run: Pick<CodingRun, "sessionId" | "directory" | 
   return fs.existsSync(other) ? other : own;
 }
 
+/**
+ * The file the live view follows (scripts/coding-run-preview): the run's
+ * transcript, or, for a Codex run while it works, the stream log its events
+ * are in. That one goes with the settle, so a settled run has none.
+ */
+export function liveViewPath(run: Pick<CodingRun, "id" | "status" | "sessionId" | "directory" | "provider">): string | null {
+  if (run.status === "running" && run.sessionId && runsOnCodex(codingProviderFrom(run.provider))) return streamLogPath(run.id);
+  return transcriptPath(run);
+}
+
 /** The owner's effort level. Anything unrecognised reads as the default. */
 export async function getEffort(): Promise<CodingEffort> {
   return effortFrom(await configGet(CODING_AGENT_EFFORT_CONFIG_KEY));
