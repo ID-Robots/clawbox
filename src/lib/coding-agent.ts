@@ -627,6 +627,7 @@ import {
   ensureRunInbox,
   inboxPending,
   inboxReceipts,
+  KEEP_ALIVE_REFUSALS,
   postToInbox,
   reclaimInbox,
   removeRunInbox,
@@ -10233,6 +10234,7 @@ export function buildRunEnv(opts: { effort?: CodingEffort; artifactsDir?: string
     // No update checks, no telemetry: the appliance may be offline, and a run
     // that stalls on a version check is a run that looks hung.
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: String(KEEP_ALIVE_REFUSALS),
   };
   // The device's own overrides for the wrapper, when the owner set them.
   for (const key of ["CLAWBOX_AI_PROXY_URL", "CLAUDE_DS_MODEL", "CLAUDE_DS_SMALL_MODEL", "CLAUDE_DS_EFFORT", "CLAUDE_DS_CONFIG_DIR"]) {
@@ -10476,7 +10478,7 @@ export function killRunGroup(pgid: number | null): boolean {
  * stopped, failed, timed out — escalates to the kill. Team roles also end
  * their owned group on success: no per-worker preview may outlive integration.
  */
-function cleanupRunResources(run: CodingRun, state: LiveRun | null): void {
+function cleanupRunResources(run: CodingRun, state: LiveRun | null, afterPause = false): void {
   if (state) {
     // Nothing more can be written to a harness that has gone: a message that
     // arrives after this waits for the next attempt or the owner's Resume.
@@ -10505,8 +10507,10 @@ function cleanupRunResources(run: CodingRun, state: LiveRun | null): void {
   // back an entry the owner has since un-ticked. Nothing written after this
   // point can contain a value: the child is gone, and `secretNames` on the
   // record is names only.
+  // After the keep-alive notes: they quote command lines, which can hold one.
+  // A pause has said it already, while the run's secrets were still there to mask by.
+  if (!afterPause) noteKeepAlive(run);
   dropRunSecrets(run.id);
-  noteKeepAlive(run);
   // A completed acceptance checker keeps nothing running: what it started (a
   // preview server) ends with it, as a team's verification run's does, before
   // its throwaway folder goes. A paused checker keeps its resources for Resume.
@@ -10703,7 +10707,7 @@ function noteRunLeftover(run: CodingRun, clock: string): void {
     // The owner's Kill, or a resume, may have moved on meanwhile.
     const movedOn = () => run.pgid !== pgid || run.unit !== unit || isLive(run.status);
     if (movedOn()) return null;
-    const group = groupAlive(pgid);
+    let group = groupAlive(pgid);
     const active = unit ? await unitActive(unit).catch(() => null) : false;
     if (movedOn()) return null;
     let left = group || active === true;
@@ -10711,6 +10715,13 @@ function noteRunLeftover(run: CodingRun, clock: string): void {
       const own = await askRunLeftovers(clock, { unit: active === true ? unit : null, pgid: group ? pgid : null });
       if (movedOn()) return null;
       if (own !== null) left = own.length > 0;
+      else {
+        // Nothing seen: the last of it may have gone between the two questions
+        // (a launcher's watcher outlives the harness by a moment). Asked again.
+        group = groupAlive(pgid);
+        left = group || (active !== false && (await unitActive(unit as string).catch(() => null)) !== false);
+        if (movedOn()) return null;
+      }
     }
     run.leftover = left;
     if (left) {
@@ -10780,13 +10791,17 @@ function prunedPaths(pruned: PrunedArtifact[]): string {
 /**
  * What the keep-alive Stop hook did for this run (scripts/coding-run-hook.mjs
  * writes `<evidence>/.run-jobs/stop-blocks.json`), said on the run's timeline:
- * how often it kept the run working, and — when it ran out of refusals —
- * that the run ENDED with its own work still live, so whoever reads the
- * status never takes a half-done run for a finished one. Read once, at the
- * settle; a missing or unreadable file says nothing.
+ * how often it kept the run working, and that the run ENDED with its own work
+ * still live, so whoever reads the status never takes a half-done run for a
+ * finished one: the hook ran out of refusals, or the harness ended the turn
+ * over its last one (a cap of its own, a hook out of time). A job the run was
+ * told about and then killed itself is said too. Read once, at the settle; a
+ * missing or unreadable file says nothing.
  */
 function noteKeepAlive(run: CodingRun): void {
-  let blocks: { count?: unknown; capped?: unknown; last?: { jobs?: unknown; procs?: unknown } | null } | null = null;
+  const stops = ownStops.get(run.id) ?? { steps: [], refused: [] };
+  ownStops.delete(run.id);
+  let blocks: { count?: unknown; first?: unknown; capped?: unknown; released?: unknown; last?: { jobs?: unknown; procs?: unknown } | null; named?: unknown } | null = null;
   try {
     blocks = JSON.parse(fs.readFileSync(path.join(artifactsDir(run.id), ".run-jobs", "stop-blocks.json"), "utf8"));
   } catch {
@@ -10795,13 +10810,55 @@ function noteKeepAlive(run: CodingRun): void {
   if (!blocks || typeof blocks !== "object") return;
   const count = Number(blocks.count) || 0;
   if (count > 0) pushProgress(run, RUNNER_STEP.keptAlive(count));
-  if (blocks.capped === true) {
-    const items = [
-      ...(Array.isArray(blocks.last?.jobs) ? blocks.last.jobs : []),
-      ...(Array.isArray(blocks.last?.procs) ? blocks.last.procs : []),
-    ].filter((x): x is string => typeof x === "string");
-    pushProgress(run, RUNNER_STEP.endedWithLiveWork(items.slice(0, 3).join("; ") || "unnamed work"));
+  const strings = (list: unknown): string[] => (Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : []);
+  const items = [...strings(blocks.last?.jobs), ...strings(blocks.last?.procs)];
+  if (blocks.capped === true || (run.status === "completed" && typeof blocks.released !== "number" && items.length > 0)) {
+    pushProgress(run, RUNNER_STEP.endedWithLiveWork(items.slice(0, 3).map(workLabel).join("; ") || "unnamed work"));
+    return;
   }
+  const killed = killedByRun(run, stops, strings(blocks.named), Number(blocks.first) || 0);
+  if (killed.length > 0) pushProgress(run, RUNNER_STEP.stoppedOwnWork(killed.slice(0, 3).map(workLabel).join("; ")));
+}
+
+/** Work as the run's page names it: of a process only its program. Its arguments can hold a secret, which is not always there to mask by (a pause, a restart) or is cut in half. */
+function workLabel(work: string): string {
+  return work.replace(/^(pid \d+: )(?!\(no command line\)$)(\S+).*$/, (_, pid: string, program: string) => pid + path.basename(program));
+}
+
+/** The steps that may have ended a job, whole: the feed clips a long command and drops its middle steps. In memory only; after a restart of the web server the feed is what is left. `refused`: those the run was not allowed to do. Shared by both copies of this module (process-store.ts). */
+type OwnStops = { steps: { at: number; line: string }[]; refused: string[] };
+const ownStops = processStore("coding-agent:own-stops", () => new Map<string, OwnStops>());
+const MAY_STOP_RE = /^(?:\$ .*\b(?:kill|pkill|killall) |TaskStop$|KillShell$)/;
+
+/** Which of `work` ("pid N: argv", "name (pid N)") the run ended itself after `since`, by its commands (`stops`, and its timeline): a kill that names the pid, a pkill that names the command line, or the harness's own stop for a shell it keeps. */
+function killedByRun(run: CodingRun, stops: OwnStops, work: string[], since: number): string[] {
+  const refused = new Set(stops.refused.flatMap((line) => [line, clipStep(line)]));
+  const steps = [...stops.steps.filter((s) => s.at >= since).map((s) => s.line), ...run.progress.filter((_, i) => (run.progressAt[i] ?? 0) >= since)].filter((line) => !refused.has(line));
+  const kills = steps.filter((l) => l.startsWith("$ ")).flatMap((l) => withoutQuotedText(l).match(/\b(?:kill|pkill|killall)(?! +(?:-\S+ +)*-(?:[sn] *|-signal[ =])?(?:0|(?:SIG)?CONT)\b) [^;|&]*/g) ?? []);
+  const shellStopped = steps.some((l) => l === "TaskStop" || l === "KillShell");
+  return work.filter((item) => {
+    const pid = /\bpid (\d+)/.exec(item)?.[1];
+    return (shellStopped && item.includes("/shell-snapshots/"))
+      || kills.some((cmd) => {
+        if (pid && new RegExp(`\\b${pid}\\b`).test(cmd.replace(/^kill +-(?:[sn] +\S+|-signal[ =]\S+|[^\s-]\S*)/, ""))) return true;
+        const pattern = /^(?:pkill|killall) (?:-\S+ )*(?:"([^"]+)"|'([^']+)'|(\S+))/.exec(cmd)?.slice(1).find(Boolean)?.replace(/[[\]]/g, "");
+        return !!pattern && item.includes(pattern);
+      });
+  });
+}
+
+/** A command without the text it only quotes (an echo, a commit message): what a kill is aimed at stays, and so does a script for `sh -c`. */
+function withoutQuotedText(command: string): string {
+  return command.replace(/(\b(?:p?kill|killall) [^;|&"']*|-\w*c )?(?:"[^"]*"|'[^']*')/g, (text, kept?: string) => (kept ? text : '""'));
+}
+
+/** A step as `ownStops` and the feed keep it: masked, on one line. */
+function cleanStep(run: CodingRun, line: string): string {
+  return redactForRun(run.id, line).replace(/\s+/g, " ").trim();
+}
+
+function clipStep(line: string): string {
+  return line.length > MAX_PROGRESS_LINE_CHARS ? `${line.slice(0, MAX_PROGRESS_LINE_CHARS - 1)}…` : line;
 }
 
 function pushProgress(run: CodingRun, line: string): void {
@@ -10810,9 +10867,13 @@ function pushProgress(run: CodingRun, line: string): void {
   // name or an agent sentence is exactly where an echoed token turns up. A cap
   // applied first could also cut a value in half and leave the front of it in
   // the line unmatched. No-op on every run that holds no secrets.
-  const cleaned = redactForRun(run.id, line).replace(/\s+/g, " ").trim();
+  const cleaned = cleanStep(run, line);
   if (!cleaned) return;
-  run.progress.push(cleaned.length > MAX_PROGRESS_LINE_CHARS ? `${cleaned.slice(0, MAX_PROGRESS_LINE_CHARS - 1)}…` : cleaned);
+  if (MAY_STOP_RE.test(cleaned)) {
+    const own = ownStops.get(run.id) ?? { steps: [], refused: [] };
+    ownStops.set(run.id, { ...own, steps: [...own.steps, { at: Date.now(), line: cleaned }].slice(-50) });
+  }
+  run.progress.push(clipStep(cleaned));
   // When it happened, kept in step with the line: the timeline shows it on hover.
   run.progressAt.push(Date.now());
   trimProgress(run);
@@ -11834,6 +11895,9 @@ function handleEvent(run: CodingRun, state: LiveRun, event: StreamEvent): void {
       let looked = 0;
       event.permission_denials.forEach((entry, i) => {
         const e = (entry && typeof entry === "object" ? entry : {}) as { tool_name?: unknown; tool_input?: unknown };
+        const command = (e.tool_input as { command?: unknown } | null | undefined)?.command;
+        // A kill that was refused ended nothing (killedByRun).
+        if (typeof command === "string") ownStops.get(run.id)?.refused.push(cleanStep(run, `$ ${command}`));
         const counterpart = worktreeHintFor(run.directory, e.tool_name, e.tool_input);
         if (!counterpart) {
           if (readOnlyDenial(wholeDenial(entry))) looked += 1;
@@ -20981,7 +21045,7 @@ export function stopRun(id: string): CodingRun {
     // A pause left the group alone (a paused run may be resumed into the same
     // folder, and anything it started is still wanted); closing the book on it
     // is where that stops being true.
-    cleanupRunResources(run, null);
+    cleanupRunResources(run, null, true);
     // The pause kept its one-run copies for the resume that is not coming now.
     endRunSecrets(run);
     // The pull request the pause kept "opening" (see maybeOpenPullRequest)

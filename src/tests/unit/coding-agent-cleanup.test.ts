@@ -24,6 +24,7 @@ import os from "os";
 import path from "path";
 import { saveEnv } from "@/tests/helpers/env";
 import { readFirstTurn } from "@/tests/helpers/fake-harness";
+import { ENDED_WITH_LIVE_WORK } from "@/lib/coding-agent-progress";
 
 // Starts a real process (bash / python3 / node / git): vitest's 5 s test and
 // 10 s hook defaults are not enough on a loaded CI runner. See
@@ -414,6 +415,158 @@ describe("what a run left running, by its command clock", () => {
     // ...kept for the owner's Kill, which still ends it.
     expect(lib.killRunLeftovers(run.id).leftover).toBe(false);
     await vi.waitFor(() => expect(groupAlive(after?.pgid as number)).toBe(false), { timeout: 8_000 });
+  });
+
+  /**
+   * A job still running when the assistant ends its turn (TASK-4194). The
+   * stand-in does what Claude Code does with the run's Stop hook: runs it
+   * within the timeout from the settings, hands each refusal to the model
+   * (`onRefusal`, $refused is which one, $job the job's pid) and ends the turn
+   * over the hook once there are more refusals in a row than
+   * CLAUDE_CODE_STOP_HOOK_BLOCK_CAP, 8 when it is not set.
+   */
+  describe("with a job of its own when the assistant ends its turn", () => {
+    const assistant = (job: string, onRefusal = ":", hold?: string) => [
+      FIRST_COMMAND,
+      "sleep 0.05",
+      `sh -c ${JSON.stringify(job)} >/dev/null 2>&1 & job=$!; echo $job > ${JSON.stringify(pidFile)}`,
+      `stop=$(${JSON.stringify(process.execPath)} -e 'const a=process.argv;const h=JSON.parse(a[a.indexOf("--settings")+1]).hooks.Stop[0].hooks[0];process.stdout.write("timeout "+h.timeout+" "+h.command)' -- "$@")`,
+      ...(hold ? [`stop=$(printf '%s' "$stop" | sed 's/--hold=[0-9]*/--hold=${hold}/')`] : []),
+      "sleep 0.3",
+      "refused=0",
+      // Not in a $(…): that is a fork of this stand-in, which the hook would take for the harness.
+      `while sh -c "$stop" <<<'{"hook_event_name":"Stop"}' >${JSON.stringify(path.join(base, "refusal"))}; [ -s ${JSON.stringify(path.join(base, "refusal"))} ]; do`,
+      "  refused=$((refused + 1))",
+      '  [ "$refused" -gt "${CLAUDE_CODE_STOP_HOOK_BLOCK_CAP:-8}" ] && break',
+      `  ${onRefusal}`,
+      "done",
+      `echo '${RESULT}'`,
+      "exit 0",
+    ].join("\n");
+    const runWith = async (body: string, config: Record<string, unknown> = {}) => {
+      installWrapper(body);
+      writeConfig({ clawai_token: "claw_test_token", coding_agent_enabled: true, ...config });
+      const dir = makeProject("site");
+      const run = await lib.startRun({ task: "Start the job", projectId: "site", source: "agent" });
+      const settled = await finished(run.id);
+      expect(settled.status).toBe("completed");
+      return { dir, settled, page: settled.progress.join("\n") };
+    };
+
+    it("stays running until the job is done, though the assistant only ever says it has started", async () => {
+      const { dir, page } = await runWith(assistant("sleep 6; echo done > late.txt"));
+      expect(fs.readFileSync(path.join(dir, "late.txt"), "utf8")).toBe("done\n");
+      expect(page).toMatch(/The stop guard kept the run working 2 times/);
+      expect(page).not.toMatch(/cut off/);
+    });
+
+    it("says a job was cut off when the harness ends the turn over the guard", async () => {
+      const { dir, settled, page } = await runWith(assistant("sleep 60; echo done > late.txt", "break"));
+      expect(fs.existsSync(path.join(dir, "late.txt"))).toBe(false);
+      expect(page).toMatch(/The stop guard kept the run working once/);
+      const note = settled.progress.find((l) => l.startsWith(ENDED_WITH_LIVE_WORK));
+      expect(note).toMatch(/a job was cut off and work may be missing: pid \d+: sh$/m);
+      // The notice to whoever started the run says it too: the line is there before it is sent.
+      await vi.waitFor(() => expect(announce).toHaveBeenCalledTimes(1), { timeout: 10_000 });
+      expect((announce.mock.calls[0][0] as { progress: string[] }).progress).toContain(note);
+      lib.killRunLeftovers(settled.id);
+    });
+
+    it("says a job was cut off when the assistant kills it instead of waiting", async () => {
+      const kill = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "kill PID" } }] } });
+      const { page } = await runWith(assistant("sleep 60; echo done > late.txt", `echo '${kill}' | sed "s/PID/$job/"; kill $(cat /proc/$job/task/$job/children) $job; sleep 0.5`));
+      expect(page).toMatch(/Told a job it had started to stop\. If that job was not done yet, it was cut off and work may be missing: pid \d+: sh$/m);
+      expect(page).not.toContain(ENDED_WITH_LIVE_WORK);
+    });
+
+    it("still says so when the kill is long and its step is no longer on the page, and names the job without its arguments, which can hold a secret", async () => {
+      const TOKEN = "tok-9f8e7d6c5b4a39281706";
+      const secrets = await import("@/lib/project-secrets");
+      secrets._resetSecretKeyCacheForTests();
+      await secrets.setSecret({ name: "DEPLOY_TOKEN", value: TOKEN, scope: "@box", inject: true });
+      const step = (command: string) => JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command } }] } });
+      const steps = (n: number) => `for i in $(seq ${n}); do echo '${step("true")}'; done`;
+      const { page } = await runWith(assistant(
+        `sleep 60; : ${TOKEN}`,
+        `${steps(25)}; echo '${step(`: ${"x".repeat(200)}; kill PID`)}' | sed "s/PID/$job/"; ${steps(45)}; kill $(cat /proc/$job/task/$job/children) $job; sleep 0.5`,
+      ), { coding_agent_inject_secrets: true });
+      expect(page).toContain("DEPLOY_TOKEN");
+      expect(page).not.toMatch(/; kill \d+/);
+      expect(page).toMatch(/Told a job it had started to stop\.[^\n]*pid \d+: sh$/m);
+      expect(page).not.toContain(TOKEN);
+    });
+
+    it("says it once when the run is paused and then stopped", async () => {
+      const kill = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "kill PID" } }] } });
+      installWrapper(assistant("sleep 60; echo done > late.txt", `echo '${kill}' | sed "s/PID/$job/"; kill $(cat /proc/$job/task/$job/children) $job; sleep 60`));
+      writeConfig({ clawai_token: "claw_test_token", coding_agent_enabled: true });
+      makeProject("site");
+      const run = await lib.startRun({ task: "Start the job", projectId: "site", source: "agent" });
+      await vi.waitFor(() => expect(lib.getRun(run.id)?.progress.join("\n")).toMatch(/\$ kill \d+/), { timeout: 10_000 });
+      lib.pauseRun(run.id);
+      const told = () => lib.getRun(run.id)?.progress.filter((l) => l.startsWith("Told a job it had started to stop")).length;
+      await vi.waitFor(() => expect([lib.getRun(run.id)?.status, told()]).toEqual(["paused", 1]), { timeout: 15_000 });
+      expect(lib.stopRun(run.id).status).toBe("stopped");
+      expect(told()).toBe(1);
+    });
+
+    it("names only the program of a process whose name starts with a bracket", async () => {
+      const { settled, page } = await runWith(assistant(`bash -c 'exec -a "(worker)" sleep 60 &'`, "break"));
+      expect(page).toMatch(/work may be missing: pid \d+: \(worker\)$/m);
+      lib.killRunLeftovers(settled.id);
+    });
+
+    it("says nothing of the kind when the job was done before the assistant stopped it", async () => {
+      const kill = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "kill PID" } }] } });
+      // The guard held the second stop until the job was over; only then does the assistant clean up.
+      const { dir, page } = await runWith(assistant("sleep 3; echo done > late.txt", `[ "$refused" = 1 ] || echo '${kill}' | sed "s/PID/$job/"`));
+      expect(fs.readFileSync(path.join(dir, "late.txt"), "utf8")).toBe("done\n");
+      expect(page).toMatch(/\$ kill \d+/);
+      expect(page).not.toMatch(/cut off/);
+    });
+
+    it("says nothing of the kind when the kill was refused", async () => {
+      const command = "pkill -f late.txt";
+      const kill = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command } }] } });
+      const result = JSON.stringify({ ...JSON.parse(RESULT), permission_denials: [{ tool_name: "Bash", tool_use_id: "t1", tool_input: { command } }] });
+      const { dir, page } = await runWith(assistant("sleep 2; echo done > late.txt", `echo '${kill}'; wait $job`).replace(RESULT, () => result));
+      expect(fs.readFileSync(path.join(dir, "late.txt"), "utf8")).toBe("done\n");
+      expect(page).toContain(`$ ${command}`);
+      expect(page).not.toMatch(/cut off/);
+    });
+
+    it.each([
+      "while kill -0 PID; do sleep 1; done",
+      "while kill -s 0 PID; do sleep 1; done",
+      "kill -CONT PID",
+      "while pkill -0 -f late.txt; do sleep 1; done",
+      "while pkill -f --signal 0 late.txt; do sleep 1; done",
+      'echo "to end it: kill PID"',
+      "kill -PID 1",
+    ])("says nothing of the kind when the assistant waits for it, and its command ends nothing: %s", async (command) => {
+      const look = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command } }] } });
+      const { dir, page } = await runWith(assistant("sleep 2; echo done > late.txt", `echo '${look}' | sed "s/PID/$job/"; wait $job`));
+      expect(fs.readFileSync(path.join(dir, "late.txt"), "utf8")).toBe("done\n");
+      expect(page).toMatch(/The stop guard kept the run working once/);
+      expect(page).not.toMatch(/cut off/);
+    });
+
+    it("still ends over a job that never does, out of refusals, and says so", async () => {
+      const { settled, page } = await runWith(assistant("sleep 60; :", ":", "0.05"));
+      expect(page).toMatch(/The stop guard kept the run working 20 times/);
+      expect(page).toMatch(new RegExp(`${ENDED_WITH_LIVE_WORK}, so a job was cut off and work may be missing: pid \\d+: sh$`, "m"));
+      lib.killRunLeftovers(settled.id);
+    });
+
+    it("ends at once over a server it left listening, which is no job", async () => {
+      fs.writeFileSync(path.join(base, "serve.cjs"), 'require("http").createServer().listen(0, "127.0.0.1", () => require("fs").writeFileSync(__dirname + "/ready", ""))');
+      const ready = `for i in $(seq 200); do [ -e ${JSON.stringify(path.join(base, "ready"))} ] && break; sleep 0.05; done`;
+      const { settled, page } = await runWith(assistant(`${process.execPath} ${path.join(base, "serve.cjs")}; :`).replace("sleep 0.3", ready));
+      expect(page).not.toMatch(/stop guard|cut off/);
+      expect(fs.existsSync(path.join(root, "data", "coding-agent-artifacts", settled.id, ".run-jobs", "stop-blocks.json"))).toBe(false);
+      await vi.waitFor(() => expect(lib.getRun(settled.id)?.progress.join(" ")).toMatch(/still running/i), { timeout: 10_000 });
+      expect(lib.killRunLeftovers(settled.id).leftover).toBe(false);
+    });
   });
 });
 
