@@ -2351,6 +2351,13 @@ export interface CodingRun {
    */
   credentialMarks?: string;
   /**
+   * Its task with every value it, or a run that went on from it, was handed
+   * masked (keepRunCredentials): what a new session is told was asked
+   * (leftSessionNotes). Null when that is the task as it stands. Absent on a
+   * record of an earlier version: its task may hold one nobody can tell.
+   */
+  taskMasked?: string | null;
+  /**
    * This spawn's log was passed over unread after a restart (passOverStream):
    * a later server that can read it on starts past what was skipped, where
    * its closing result may have been, and says so (finishRun) rather than
@@ -6046,6 +6053,8 @@ function normalizeRun(raw: CodingRun): CodingRun {
     // Null is kept: a copy that failed is not a run of an earlier version, which has none.
     ...((raw as { credentialsCopy?: unknown }).credentialsCopy === null || typeof (raw as { credentialsCopy?: unknown }).credentialsCopy === "string" ? { credentialsCopy: (raw as { credentialsCopy: string | null }).credentialsCopy } : {}),
     ...(typeof (raw as { credentialMarks?: unknown }).credentialMarks === "string" ? { credentialMarks: (raw as { credentialMarks: string }).credentialMarks } : {}),
+    // Null is kept: it was looked at, and holds none.
+    ...((raw as { taskMasked?: unknown }).taskMasked === null || typeof (raw as { taskMasked?: unknown }).taskMasked === "string" ? { taskMasked: (raw as { taskMasked: string | null }).taskMasked } : {}),
     ...((raw as { outputUnread?: unknown }).outputUnread === true ? { outputUnread: true } : {}),
     effort: isEffort(raw.effort) ? raw.effort : DEFAULT_EFFORT,
     // A record written before this field existed, or one left by a restart,
@@ -10097,12 +10106,12 @@ const markOf = (value: string): string => createHash("sha256").update(value).dig
 /** What each Anthropic account holds now, and when that ends by itself (a sign-in's token, which the box renews). Never throws. */
 async function accountSecretsNow(): Promise<KeptSecret[]> {
   const now: KeptSecret[] = [];
-  try {
-    for (const { id, expiresAt } of await readAccounts()) {
+  for (const { id, expiresAt } of await readAccounts().catch(() => [])) {
+    try {
       const { secret } = await readHeldCredential(id, 0);
       if (secret) now.push({ name: "ANTHROPIC_ACCOUNT", value: secret, until: expiresAt });
-    }
-  } catch { /* what could not be read is not known */ }
+    } catch { /* this one is not known; the others are */ }
+  }
   return now;
 }
 
@@ -10154,6 +10163,12 @@ async function keepRunCredentials(run: CodingRun, more: readonly KeptSecret[]): 
     if ((s.value.length >= MIN_REDACT_CHARS || s.own === "run") && !byValue.has(key)) byValue.set(key, { ...s, ...(lent.has(s.value) ? { own: "run" as const } : {}) });
   }
   runCredentialScrub.set(runId, [...byValue.values()]);
+  // While they are known: a value typed into a task, its own or that of a run it goes on from, is not to be handed on.
+  for (const r of chainOf(run)) {
+    if (r.taskMasked === undefined) continue;
+    const masked = redactSecrets(r.taskMasked ?? r.task, [...byValue.values()]);
+    r.taskMasked = masked === r.task ? null : masked;
+  }
   // Named on the record only once it is there: until then, and when it fails, the one on disk is not this run's any more.
   run.credentialsCopy = null;
   delete run.credentialMarks;
@@ -19903,16 +19918,30 @@ function effortOnProvider(provider: CodingProvider, effort: CodingEffort): Codin
   return runsOnLocalEngine(provider) && effort === ULTRACODE_EFFORT ? "xhigh" : effort;
 }
 
-/** What a run is told when the session of the run it goes on from had to be left behind (heldByEarlierRun): that one's words, as its record has them. */
-function leftSessionNotes(previous: CodingRun): string {
+/** A run and the ones it goes on from, as far back as the list has them; the first one last. */
+function chainOf(run: CodingRun): CodingRun[] {
   const runs = loadRuns();
-  let first = previous;
-  for (let hops = 0; first.resumedFrom && hops < 20; hops++) first = runs.find((r) => r.id === first.resumedFrom) ?? { ...first, resumedFrom: undefined };
+  const chain = [run];
+  for (let at = runs.find((r) => r.id === run.resumedFrom); at && chain.length <= 20; at = runs.find((r) => r.id === at?.resumedFrom)) chain.push(at);
+  return chain;
+}
+
+/**
+ * What a run is told when the session of the run it goes on from had to be
+ * left behind (heldByEarlierRun): that one's words, as its record has them,
+ * without a value it was handed — nothing in the new run would hide it.
+ * `known`: the earlier values the box still has.
+ */
+function leftSessionNotes(previous: CodingRun, known: readonly KeptSecret[]): string {
+  const first = chainOf(previous).at(-1)!;
+  // A key pasted there that was never one of the box's is known by its shape only. A mask reads like one too, and stays: it names the secret.
+  const clean = (text: string) => redactSecrets(text, known).split(/(<secret:[\w.]+>)/).map((part, i) => (i % 2 ? part : redactCredentialShapes(part))).join("");
   return [
     `You start in a new session: the one of ${previous.id}, which this work goes on from, could not be carried on. You remember nothing of it, but its work is in this folder: read that first.`,
-    // A key pasted into that task is not handed on: nothing here could hide it.
-    `What was asked there:\n${redactCredentialShapes(first.task)}`,
-    ...(previous.summary ? [`How ${previous.id} ended:\n${redactCredentialShapes(previous.summary)}`] : []),
+    first.taskMasked === undefined
+      ? `What was asked there is left out: ${first.id} was started by an earlier version of ClawBox, and its task may hold a secret value the box can no longer tell.`
+      : `What was asked there:\n${clean(first.taskMasked ?? first.task)}`,
+    ...(previous.summary ? [`How ${previous.id} ended:\n${clean(previous.summary)}`] : []),
   ].join("\n\n");
 }
 
@@ -20050,7 +20079,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
       if (earlier && earlier.missing.length > 0) {
         console.error(`[coding-agent] the session of ${previous.id} is not continued: what hides ${earlier.missing.join(", ")} is gone; starting fresh`);
         resumeSessionId = null;
-        task = normalizeTask(`${task}\n\n${leftSessionNotes(previous)}`, true);
+        task = normalizeTask(`${task}\n\n${leftSessionNotes(previous, earlier.values)}`, true);
       }
       inherited = { provider: previous.provider, model: previous.requestedModel };
     } else {
@@ -20680,6 +20709,7 @@ function newRunRecord(fields: {
   return {
     id,
     task: fields.task,
+    taskMasked: null,
     directory: fields.directory,
     projectId: fields.projectId,
     ...(fields.folderProject ? { folderProject: fields.folderProject } : {}),

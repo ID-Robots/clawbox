@@ -2163,20 +2163,21 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
     const cases = Object.keys(KINDS).flatMap((what) => HOW.map((how) => [what, how] as const));
     const STARTS_FRESH = (id: string) => `Starting fresh: a secret ${id} used has changed or is gone, so its session was left behind`;
 
-    /** Turn `n` in the old session quotes `values`; in a new one the harness knows none of them, as a real one. */
+    /** Turn `n` in the old session quotes `values`; in a new one the harness knows none of them, as a real one, but the old one if its first turn tells it. */
     function knows(n: number, ...values: string[]): void {
       fs.writeFileSync(path.join(base, `old-session-${n}.jsonl`), stream([init("sess-builder"), said(`the environment held ${values.join(" and ")}`), result(`Done with ${values.join(", then ")}.`)]));
-      fs.writeFileSync(path.join(base, `builder-${n}.sh`), `case "$*" in *"--resume sess-builder"*) echo old > "$B/session-${n}"; cat "$B/old-session-${n}.jsonl"; exit 0 ;; esac\necho new > "$B/session-${n}"\n`);
+      fs.writeFileSync(path.join(base, `builder-${n}.sh`), `case "$*" in *"--resume sess-builder"*) echo old > "$B/session-${n}"; cat "$B/old-session-${n}.jsonl"; exit 0 ;; esac\necho new > "$B/session-${n}"\ncase "$STDIN" in *${OLD}*) cat "$B/told-${n}.jsonl"; exit 0 ;; esac\n`);
+      fs.writeFileSync(path.join(base, `told-${n}.jsonl`), stream([init("sess-new"), said(`I was told ${OLD}`), result(`Used ${OLD}.`)]));
       fs.writeFileSync(path.join(base, `builder-${n}.jsonl`), stream([init("sess-new"), result("Read the folder and went on.")]));
     }
     const sessionOf = (n: number) => fs.readFileSync(path.join(base, `session-${n}`), "utf-8").trim();
     /** A run that held `what`, over as `how`: it said nothing of it. */
-    async function over(what: string | null, how: How): Promise<string> {
+    async function over(what: string | null, how: How, task = "build the invoice page"): Promise<string> {
       await (what ? KINDS[what].arm() : undefined);
       const config = path.join(root, "data", "config.json");
       fs.writeFileSync(config, JSON.stringify({ ...JSON.parse(fs.readFileSync(config, "utf-8")), coding_agent_inject_secrets: true, coding_agent_acceptance_checks: false }));
       if (!fs.existsSync(secretsFile())) fs.writeFileSync(secretsFile(), "[]");
-      const { id } = await lib.startRun({ task: "build the invoice page", projectId: "site", source: "owner", provider: what ? KINDS[what].provider : "clawbox-ai", ...(how === "gave_up" ? { deliverable: { kind: "paths", paths: ["app.js"] } } : {}) });
+      const { id } = await lib.startRun({ task, projectId: "site", source: "owner", provider: what ? KINDS[what].provider : "clawbox-ai", ...(how === "gave_up" ? { deliverable: { kind: "paths", paths: ["app.js"] } } : {}) });
       await leftOnDisk(id, (r) => r.status === how);
       await settled(id);
       return id;
@@ -2205,6 +2206,16 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
     async function expectNowhere(id: string, ...values: string[]): Promise<void> {
       const text = `${await kept(id)}\n${fs.readFileSync(runsFile(), "utf-8")}`;
       for (const value of values) expect(text).not.toContain(value);
+    }
+    /** All the box has on disk. */
+    async function everyFile(): Promise<string> {
+      const { openText } = await import("@/lib/project-secrets");
+      const data = path.join(root, "data");
+      const texts = (fs.readdirSync(data, { recursive: true }) as string[]).map((n) => path.join(data, n)).filter((f) => fs.statSync(f).isFile()).map((f) => fs.readFileSync(f, "latin1"));
+      // And what is sealed in them, opened: the copies, and the marks on the records.
+      for (const n of copies()) texts.push((await openText(n.replace(".credentials", ""), fs.readFileSync(path.join(streamDir(), n), "utf-8")))!);
+      for (const r of onDisk()) texts.push((await openText(`${r.id}.marks`, String(r.credentialMarks)))!);
+      return texts.join("\n");
     }
     function expectOldSessionMasked({ next, turn }: { next: Run; turn: number }, masked: string): void {
       expect(sessionOf(turn)).toBe("old");
@@ -2332,6 +2343,97 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
       expect(JSON.stringify(went.next)).not.toContain(pasted);
     });
 
+    const TYPED = `build it with ${OLD} as its key`;
+    /** `went` started fresh, told `asked`, and the value typed into the first task is nowhere in it. */
+    async function expectToldMasked(went: { next: Run; turn: number }, id: string, asked: string): Promise<void> {
+      const text = await kept(went.next.id);
+      for (const value of [OLD, NEW]) expect(text).not.toContain(value);
+      expectFresh(went, id);
+      expect(went.next.task).toContain(asked);
+    }
+
+    it.each([["the project's secret", "completed"], [ONE_RUN_KIND, "completed"], [ONE_RUN_KIND, "gave_up"]] as const)("does not hand on a value typed into the first task that the run held too: %s, %s", async (what, how) => {
+      const id = await over(what, how, TYPED);
+      await KINDS[what].replace();
+      await restartOver(id);
+      const went = await goOn(id, [OLD, NEW]);
+      await expectToldMasked(went, id, `What was asked there:\nbuild it with ${KINDS[what].masked} as its key`);
+      expect(lib.getRun(id)!.task).toBe(TYPED);
+      // On disk it is where the owner typed it, and nowhere else.
+      const files = (await everyFile()).split(`"task":${JSON.stringify(TYPED)}`).join("");
+      if (what === ONE_RUN_KIND) for (const value of [OLD, hash(OLD)]) expect(files).not.toContain(value);
+    });
+
+    it.each(["the project's secret", ONE_RUN_KIND])("does not hand it on two runs later, where only the first run held the value: %s", async (what) => {
+      const first = await over(what, "completed", TYPED);
+      await KINDS[what].replace();
+      const { next: second } = await goOn(first, [OLD, NEW]);
+      await restartOver(second.id);
+      const went = await goOn(second.id, [OLD, NEW]);
+      await expectToldMasked(went, second.id, `What was asked there:\nbuild it with ${KINDS[what].masked} as its key`);
+    });
+
+    it("does not hand on a value typed into the first task that only the run after it held", async () => {
+      const first = await over(null, "completed", TYPED);
+      await token(OLD, "DEPLOY_TOKEN");
+      const { next: second } = await goOn(first, [OLD, OLD]);
+      await token(NEW, "DEPLOY_TOKEN");
+      await restartOver(second.id);
+      const went = await goOn(second.id, [OLD, NEW]);
+      await expectToldMasked(went, second.id, "What was asked there:\nbuild it with <secret:DEPLOY_TOKEN> as its key");
+    });
+
+    it("leaves the first task out, and says so, when its record is of an earlier version", async () => {
+      const id = await over("the project's secret", "completed", TYPED);
+      await KINDS["the project's secret"].replace();
+      await restartOver(id, { taskMasked: undefined, credentialMarks: undefined });
+      const went = await goOn(id, [OLD, NEW]);
+      await expectToldMasked(went, id, `What was asked there is left out: ${id} was started by an earlier version of ClawBox`);
+      expect(went.next.task).not.toContain("build it with");
+      expect(went.next.task).toContain(`How ${id} ended:\nDone.`);
+    });
+
+    it("hides the values it still knows in what the last run said, when another one is gone", async () => {
+      await token(BETWEEN, "DEPLOY_TOKEN");
+      const id = await over(ONE_RUN_KIND, "gave_up");
+      await restartOver(id, { summary: `Used ${BETWEEN}.` });
+      const went = await goOn(id, [OLD, BETWEEN]);
+      expectFresh(went, id);
+      expect(went.next.task).toContain(`How ${id} ended:\nUsed <secret:DEPLOY_TOKEN>.`);
+      await expectNowhere(went.next.id, OLD);
+      expect(await kept(went.next.id)).not.toContain(BETWEEN);
+    });
+
+    it("goes on in the old session after a restart when the first account cannot be read and the one the work was on can", async () => {
+      const pool = await import("@/lib/anthropic-accounts");
+      const unread = await pool.addApiKeyAccount({ label: "First", key: BETWEEN });
+      const second = await pool.addApiKeyAccount({ label: "Second", key: OLD });
+      const third = await pool.addApiKeyAccount({ label: "Third", key: NEW });
+      const inAnHour = Date.now() + 60 * 60_000;
+      await pool.markLimited(unread.id, inAnHour, "session");
+      const first = await over(null, "completed");
+      const { next: onSecond } = await goOn(first, ["nothing", "nothing"], { provider: "anthropic" });
+      expect(onSecond.anthropicAccount).toBe(second.id);
+      await pool.markLimited(second.id, inAnHour, "session");
+      const { next: onThird } = await goOn(onSecond.id, [OLD, NEW]);
+      expect(onThird.anthropicAccount).toBe(third.id);
+      vi.doMock("@/lib/anthropic-accounts", async () => {
+        const real = await vi.importActual<typeof import("@/lib/anthropic-accounts")>("@/lib/anthropic-accounts");
+        return { ...real, readHeldCredential: async (id: string, since: number) => {
+          if (id === unread.id) throw new Error("the secret store could not be read");
+          return real.readHeldCredential(id, since);
+        } };
+      });
+      try {
+        await restartOver(onThird.id);
+        const went = await goOn(onThird.id, [OLD, NEW]);
+        await expectNowhere(went.next.id, OLD, NEW);
+        expectOldSessionMasked(went, "<secret:ANTHROPIC_ACCOUNT>");
+      } finally {
+        vi.doUnmock("@/lib/anthropic-accounts");
+      }
+    });
+
     it("does not read on what a run that continues another prints when the web server restarts under it", async () => {
       const first = await over("the project's secret", "completed");
       await KINDS["the project's secret"].replace();
@@ -2347,15 +2449,6 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
 
     it.each(HOW)("leaves a one-run secret in no file once the run is over, nor once another continued it: %s", async (how) => {
       const id = await over(ONE_RUN_KIND, how);
-      const { openText } = await import("@/lib/project-secrets");
-      const everyFile = async () => {
-        const data = path.join(root, "data");
-        const texts = (fs.readdirSync(data, { recursive: true }) as string[]).map((n) => path.join(data, n)).filter((f) => fs.statSync(f).isFile()).map((f) => fs.readFileSync(f, "latin1"));
-        // And what is sealed in them, opened: the copies, and the marks on the records.
-        for (const n of copies()) texts.push((await openText(n.replace(".credentials", ""), fs.readFileSync(path.join(streamDir(), n), "utf-8")))!);
-        for (const r of onDisk()) texts.push((await openText(`${r.id}.marks`, String(r.credentialMarks)))!);
-        return texts.join("\n");
-      };
       await vi.waitFor(() => expect(fs.readFileSync(secretsFile(), "utf-8")).not.toContain("ONE_RUN_TOKEN"), { timeout: 10_000, interval: 20 });
       expect(copies()).toHaveLength(how === "gave_up" ? 1 : 0);
       for (const value of [OLD, hash(OLD)]) expect(await everyFile()).not.toContain(value);

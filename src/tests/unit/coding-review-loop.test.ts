@@ -1479,7 +1479,7 @@ describe("a round whose run can no longer be resumed", () => {
   it("says the round took a fresh run when a secret its session knew is gone, though that session was there to resume (TASK-4156)", async () => {
     const file = path.join(root, "data", "coding-agent-runs.json");
     const [record] = JSON.parse(fs.readFileSync(file, "utf-8"));
-    fs.writeFileSync(file, JSON.stringify([{ ...record, status: "completed", error: null, secretNames: ["DEPLOY_TOKEN"], secretScopes: { DEPLOY_TOKEN: "@box" } }]));
+    fs.writeFileSync(file, JSON.stringify([{ ...record, taskMasked: null, status: "completed", error: null, secretNames: ["DEPLOY_TOKEN"], secretScopes: { DEPLOY_TOKEN: "@box" } }]));
     vi.resetModules();
     lib = await import("@/lib/coding-agent");
     lib.resumePullRequestWatches();
