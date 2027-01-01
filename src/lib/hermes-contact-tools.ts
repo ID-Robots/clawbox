@@ -284,6 +284,8 @@ export async function reloadHermesContactGuard(now = Date.now()): Promise<boolea
   const hash = createHash("sha256");
   try {
     for (const file of GUARD_FILES) hash.update(await fs.readFile(path.join(hermesHome(), "plugins", file)));
+    // An older ClawBox in between put its own guard in place, and the gateway may have started with that one.
+    hash.update(String((await fs.stat(path.join(hermesHome(), "plugins", GUARD_FILES[0]))).mtimeMs));
   } catch {
     return false; // Not installed (yet): scripts/register-mcp.sh says so in the log.
   }

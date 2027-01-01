@@ -43,7 +43,7 @@ By hand, which ClawBox then leaves alone and shows as "Set by hand in the settin
 `src/lib/contact-tools.ts` runs a minute after the web server starts and every minute after:
 
 - OpenClaw: an entry for every contact without one; entries that are there, whatever they say, are not touched. Until then the plugin, which the gateway loads at its own start, holds them.
-- Hermes: the owner is recorded; the messaging gateway is restarted once when the installed plugin is not the one it was last restarted for, because an update that leaves the Hermes version alone restarts only the web server. One with no service, started by hand (`hermes gateway run`) or by `hermes chat`, is restarted too, by `hermes gateway restart --detach --yes`, and then runs in the background. Until that restart a contact still has the tools, and the notice waits for it.
+- Hermes: the owner is recorded; the messaging gateway is restarted once when the installed plugin is not the one it was last restarted for, or an older ClawBox was on the box in between, because an update that leaves the Hermes version alone restarts only the web server. One with no service, started by hand (`hermes gateway run`) or by `hermes chat`, is restarted too, by `hermes gateway restart --detach --yes`, and then runs in the background. Until that restart a contact still has the tools, and the notice waits for it.
 - One notice on the desktop, in the box's language, that leads to the chat app's page. It waits until the OWNER's desktop is open (another person's does not use it up) and is not repeated. A box with nobody to limit at its first check never gets it.
 
 ## The ways around that were checked

@@ -157,6 +157,21 @@ d("register-mcp.sh — the staff guard", () => {
     expect(enabled).toEqual(["clawai", "clawbox_email_directives", LEAN, STAFF, "clawbox_spend_cap"]);
     expect(r.stdout).toContain(`enabled the ${STAFF} plugin`);
   });
+
+  it("keeps the time of a guard that did not change, and not of one an older ClawBox wrote over (TASK-4226)", () => {
+    const init = path.join(pluginsDir, STAFF, "__init__.py");
+    const old = new Date("2026-12-01T00:00:00Z");
+    expect(run().status).toBe(0);
+    const ours = fs.readFileSync(init, "utf-8");
+    fs.utimesSync(init, old, old);
+    expect(run().status).toBe(0);
+    expect(fs.statSync(init).mtimeMs).toBe(old.getTime());
+    fs.writeFileSync(init, "# an older one\n");
+    fs.utimesSync(init, old, old);
+    expect(run().status).toBe(0);
+    expect(fs.readFileSync(init, "utf-8")).toBe(ours);
+    expect(fs.statSync(init).mtimeMs).toBeGreaterThan(old.getTime());
+  });
 });
 
 // The spend-cap gate (scripts/hermes-plugins/clawbox_spend_cap, TASK-3706):

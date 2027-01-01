@@ -443,6 +443,17 @@ afterEach(() => {
     expect(gateway.restartHermesGatewayIfRunning).toHaveBeenCalledTimes(3);
   });
 
+  it("restarts it again for the same guard when an older ClawBox was on the box in between", async () => {
+    const init = path.join(hermes, "plugins", "clawbox_staff_guard", "__init__.py");
+    expect(await contacts.reloadHermesContactGuard(0)).toBe(true);
+    expect(await contacts.reloadHermesContactGuard(0)).toBe(true);
+    expect(gateway.restartHermesGatewayIfRunning).toHaveBeenCalledTimes(1);
+    // The older one put its own guard there and the gateway loaded that; then this one came back.
+    fs.utimesSync(init, new Date(), new Date(Date.now() + 60_000));
+    expect(await contacts.reloadHermesContactGuard(0)).toBe(true);
+    expect(gateway.restartHermesGatewayIfRunning).toHaveBeenCalledTimes(2);
+  });
+
   it("does not call a guard active that Hermes does not load, and restarts the gateway once it is enabled again", async () => {
     const said = vi.spyOn(console, "error").mockImplementation(() => {});
     expect(await contacts.reloadHermesContactGuard(0)).toBe(true);
