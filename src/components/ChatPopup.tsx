@@ -7226,7 +7226,8 @@ function ChatPopup({ isOpen, controlRef, covered = false, onClose, chatUser = nu
   useEffect(() => {
     if (pinned) return
     const handler = (e: Event) => {
-      if (!(e as CustomEvent<OpenChatDetail>).detail?.listen || !caps.canTranscribe) return
+      // During a call nothing could record, so words kept for Retry stay on screen.
+      if (!(e as CustomEvent<OpenChatDetail>).detail?.listen || !caps.canTranscribe || isCallLineTaken()) return
       if (voice.state === 'recording') sendRecording()
       else if (voice.state === 'idle' || voice.state === 'error') {
         // Words kept for Retry are given up by the next recording, not by the press.
