@@ -18,7 +18,7 @@ The owner, the desktop chat, the CLI and the box's own schedules keep everything
 
 ## Who the owner is
 
-- **OpenClaw**: `commands.ownerAllowFrom`, the core's own record. The core writes it for the first contact approved (`pairing approve --owner`); ClawBox passes `--owner` only when nobody is on record and nobody else may be the owner: no other approved sender, nobody on an `allowFrom` or group list, no Discord server, no channel open to all, no phone linked to WhatsApp.
+- **OpenClaw**: `commands.ownerAllowFrom`, the core's own record. The core writes it for the first contact approved (`pairing approve --owner`); ClawBox passes `--owner` only when nobody is on record and nobody else may be the owner: no other approved sender, nobody else on an `allowFrom` or `groupAllowFrom` list (a group's, a topic's and a second account's too, `"*"` and access groups included), no open `dmPolicy` or `groupPolicy` at any level, no Discord server, no app ClawBox does not connect, no phone linked to WhatsApp. A Telegram group that is only named does not count: the core lets nobody in by that.
 - **Hermes** keeps no such record. ClawBox writes one, `data/hermes-contacts.json`: the contact approved first (`approved_at` in the pairing stores of every app and profile). It is written once and then kept, so taking the owner's approval back makes nobody else the owner. It names nobody while that is in doubt: two approved at the same moment, anybody let in with no time (an `…_ALLOWED_USERS` list, also for e-mail, a role, a channel, `config.yaml`), or a phone linked to WhatsApp, whose owner may be another person than the first approved. A list that is there and cannot be read names nobody either; the check every minute tries again.
 - **WhatsApp**, both: the phone the box is linked to, in its chat with itself.
 - **Nobody on record** (an old approval, a Discord bot, a doubt on Hermes): everybody in the chat apps is a contact, the owner too, until they allow themselves. That is done on the desktop, which no rule here ever judges.
@@ -30,7 +30,7 @@ Settings → Telegram, Discord or WhatsApp → **Commands and files**, under the
 By hand, which ClawBox then leaves alone and shows as "Set by hand in the settings file":
 
 - OpenClaw: a `tools.toolsBySender` entry of another shape than ClawBox's two (`{"allow": [the table]}` and `{}`), under `channel:<app>:<id>`, `id:<id>`, `e164:<number>` (never somebody on Telegram or Discord, whose ids are digits too) or `"*"`. Never write `"*"` from ClawBox: it also matches a turn with no sender, the box's own work among them. An entry under `username:` or `name:` cannot be matched to an id here, so that person gets ClawBox's entry as well, and the core takes the id's first.
-- Hermes: `data/hermes-contacts.json`, `{"owner": {"channel", "id"}, "allowed": [{"channel", "id"}]}`. Also the only way for an app ClawBox does not connect (Signal, e-mail through Hermes). A slip in the JSON holds everybody and is not written over, until the owner uses a switch in Settings.
+- Hermes: `data/hermes-contacts.json`, `{"owner": {"channel", "id"}, "allowed": [{"channel", "id"}]}`. Also the only way for an app ClawBox does not connect (Signal, e-mail through Hermes). A slip in the JSON holds everybody and is not written over, until the owner uses a switch in Settings. An id may be a bare number: it is read digit by digit, never as a JavaScript number.
 
 ## Where it is enforced
 

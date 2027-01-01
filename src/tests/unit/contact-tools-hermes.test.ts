@@ -223,6 +223,50 @@ afterEach(() => {
     expect(has(from("1001"))).toEqual(OF_THE_BOX);
   });
 
+  // A Discord id is longer than a number holds in JavaScript: one digit off is somebody else.
+  const [MINE, THEIRS] = ["440000000000000001", "440000000000000000"];
+  const counts = () => [from("1002"), from(MINE, "discord"), from(THEIRS, "discord")].map((turn) => has(turn).length);
+  const all = OF_THE_BOX.length;
+
+  it.each(["", " "])("keeps an owner and a grant by hand whose ids are numbers, through a check and a switch", async (space) => {
+    approve("telegram", { "1002": 200 });
+    approve("discord", { [MINE]: 100, [THEIRS]: 300 });
+    const unread = { note: "by hand" };
+    write(record(), `{"owner": {"channel": "discord", "id":${space}${MINE}${space}}, "allowed": []}`);
+    const before = fs.readFileSync(record(), "utf-8");
+    await contacts.recordHermesOwner();
+    await contacts.reloadHermesContactGuard(0);
+    expect(fs.readFileSync(record(), "utf-8")).toBe(before);
+    expect(counts()).toEqual([0, all, 0]);
+    await contacts.setHermesContactTools("telegram", "1002", true);
+    expect(counts()).toEqual([all, all, 0]);
+
+    write(record(), `{"allowed": [{"channel": "discord", "id":${space}${MINE}${space}}, ${JSON.stringify(unread)}], "note": 1}`);
+    await contacts.recordHermesOwner();
+    expect(JSON.parse(fs.readFileSync(record(), "utf-8"))).toEqual({ owner: { channel: "discord", id: MINE }, allowed: [{ channel: "discord", id: MINE }, unread], note: 1 });
+    approve("discord", { [MINE]: 150, [THEIRS]: 300 });
+    write(record(), `{"owner": {"channel": "telegram", "id": "1001"}, "allowed": [{"id": ${MINE}, "channel": "discord"}, ${JSON.stringify(unread)}]}`);
+    await contacts.setHermesContactTools("telegram", "1002", true);
+    expect(counts()).toEqual([all, all, 0]);
+    await contacts.setHermesContactTools("telegram", "1002", false);
+    expect(counts()).toEqual([0, all, 0]);
+    expect(JSON.parse(fs.readFileSync(record(), "utf-8")).allowed).toEqual([{ id: MINE, channel: "discord" }, unread]);
+    await contacts.setHermesContactTools("discord", MINE, false);
+    expect(counts()).toEqual([0, 0, 0]);
+  });
+
+  it("takes back what was allowed by hand, however the person is written", async () => {
+    write(path.join(hermes, ".env"), "WHATSAPP_ALLOWED_USERS=359888000002\n");
+    write(path.join(hermes, "platforms", "whatsapp", "session", "lid-mapping-77001_reverse.json"), JSON.stringify("359888000002"));
+    for (const id of ["+359888000002", "359888000002@s.whatsapp.net", "77001@lid"]) {
+      write(record(), { allowed: [{ channel: "whatsapp", id }] });
+      const turn = () => has(from("359888000002@s.whatsapp.net", "whatsapp")).length;
+      expect([id, turn(), (await contacts.readHermesContactTools())[0].tools]).toEqual([id, all, "on"]);
+      await contacts.setHermesContactTools("whatsapp", "359888000002", false);
+      expect([id, turn(), (await contacts.readHermesContactTools())[0].tools]).toEqual([id, 0, "off"]);
+    }
+  });
+
   it("changes nothing for the owner or a stranger", async () => {
     approve("telegram", { "1001": 100, "1002": 200 });
     expect(await contacts.setHermesContactTools("telegram", "1001", false)).toBe(false);

@@ -16,7 +16,7 @@ import { promises as fs } from "fs";
 import path, { untraced } from "@/lib/runtime-path";
 import type { ContactTools } from "@/lib/contact-tools-policy";
 import { restartHermesGatewayIfRunning } from "@/lib/clawbox-mcp-registration";
-import { DATA_DIR } from "@/lib/config-store";
+import { DATA_DIR, get as configGet, set as configSet } from "@/lib/config-store";
 import { DISCORD_ENV_ALLOWED_USERS, parseDiscordAllowedUsers } from "@/lib/hermes-discord";
 import { hermesHome, parseHermesEnv, readHermesEnv } from "@/lib/hermes-env";
 import { readHermesPairingApprovals } from "@/lib/hermes-telegram";
@@ -33,6 +33,8 @@ const GUARD_FILES = [
   "clawbox_email_directives/__init__.py",
 ];
 const GUARD_RETRY_MS = 30 * 60_000;
+/** The {@link GUARD_FILES} the messaging gateway was last restarted for. */
+const GUARD_KEY = "hermes_contact_guard";
 /** The settings that let people in, as scripts/hermes-plugins/clawbox_staff_guard/staff_guard.py knows them. */
 const LISTS_PEOPLE = /^([A-Z0-9_]+?)_(?:GROUP_)?ALLOWED_USERS$/;
 const LETS_A_CROWD_IN = /^(?:[A-Z0-9_]+_ALLOW_ALL_USERS|DISCORD_ALLOWED_(?:ROLES|CHANNELS)|[A-Z0-9_]+_GROUP_ALLOWED_CHATS)$/;
@@ -45,10 +47,9 @@ interface Person {
 
 interface ContactRecord {
   /** Set once and then kept, so that taking the owner's approval back makes nobody else the owner. */
-  owner?: Person;
-  allowed: Person[];
-  /** The {@link GUARD_FILES} the messaging gateway was last restarted for. */
-  guard?: string;
+  owner?: unknown;
+  /** People, and what somebody else may have written by hand: it stays as it is. */
+  allowed: unknown[];
   /** The file says something that cannot be read as the above: only the owner's own yes or no writes over it. */
   damaged?: boolean;
 }
@@ -62,13 +63,32 @@ const isPerson = (value: unknown): value is Person =>
   typeof value === "object" && value !== null
   && typeof (value as Person).channel === "string" && typeof (value as Person).id === "string" && (value as Person).id !== "";
 
-const same = (a: Person, b: Person) => a.channel === b.channel && a.id === b.id;
-
 /** The plugin's `_whatsapp_id`: a number, or a LID, without "+", device or domain. */
 const contactId = (channel: string, id: string) =>
   channel === "whatsapp" ? id.trim().replace("+", "").split(":")[0].split("@")[0] : id.trim();
 
-/** A file that is not there, or is damaged, names nobody. An id written by hand may be a number, as the plugin takes it. One that cannot be READ throws, so nothing is written over it. */
+/** Does an entry of the record name this person, on WhatsApp by number or by LID? The plugin's rule (contact_tools.py, is_held). */
+async function readSamePerson(): Promise<(entry: unknown, person: Person) => boolean> {
+  const numbers = new Map<string, string>();
+  for (const session of (await hermesHomes()).flatMap(whatsappSessions)) {
+    for (const file of await fs.readdir(session).catch(() => [])) {
+      const lid = /^lid-mapping-(\d+)_reverse\.json$/.exec(file)?.[1];
+      if (!lid) continue;
+      // A pair that cannot be read leaves two people, each with a switch.
+      const number: unknown = await fs.readFile(path.join(session, file), "utf-8").then(JSON.parse).catch(() => null);
+      if (typeof number === "string" && number) numbers.set(lid, contactId("whatsapp", number));
+    }
+  }
+  const known = (channel: string, id: string) => (channel === "whatsapp" && numbers.get(contactId(channel, id))) || contactId(channel, id);
+  return (entry, { channel, id }) => isPerson(entry) && entry.channel === channel && known(channel, entry.id) === known(channel, id);
+}
+
+/**
+ * A file that is not there, or is damaged, names nobody. One that cannot be READ
+ * throws, so nothing is written over it. An id written by hand may be a number,
+ * as the plugin takes it: it is quoted before it is parsed, for a Discord id is
+ * longer than a number holds in JavaScript and would come out as somebody else's.
+ */
 async function readRecord(): Promise<ContactRecord> {
   let text: string;
   try {
@@ -78,13 +98,9 @@ async function readRecord(): Promise<ContactRecord> {
     throw err;
   }
   try {
-    const { owner, allowed, guard } = JSON.parse(text, (key, value) => key === "id" && typeof value === "number" ? String(value) : value) as Record<string, unknown>;
-    return {
-      ...(isPerson(owner) ? { owner } : {}),
-      allowed: Array.isArray(allowed) ? allowed.filter(isPerson) : [],
-      ...(typeof guard === "string" ? { guard } : {}),
-      ...(owner && !isPerson(owner) ? { damaged: true } : {}),
-    };
+    const record = JSON.parse(text.replace(/("id"\s*:\s*)(\d+)(?=\s*[,}])/g, '$1"$2"')) as Record<string, unknown>;
+    const { owner, allowed = [] } = record;
+    return { ...record, allowed: Array.isArray(allowed) ? allowed : [], damaged: !Array.isArray(allowed) || (owner != null && !isPerson(owner)) };
   } catch {
     console.warn("[hermes-contacts] data/hermes-contacts.json is damaged; every contact is without commands and files until it is put right, or the owner allows somebody in Settings");
     return { allowed: [], damaged: true };
@@ -130,6 +146,14 @@ function notThere(err: NodeJS.ErrnoException): undefined {
   if (err.code !== "ENOENT" && err.code !== "ENOTDIR") throw err;
 }
 
+/** Hermes' main home and every profile's. */
+async function hermesHomes(): Promise<string[]> {
+  const main = hermesHome();
+  return [main, ...(await listIfThere(path.join(main, "profiles"))).map((name) => path.join(main, "profiles", name))];
+}
+
+const whatsappSessions = (home: string) => [path.join(home, "platforms", "whatsapp", "session"), path.join(home, "whatsapp", "session")];
+
 /**
  * The one approved first, over Hermes' main home and every profile's: the rule
  * OpenClaw has for its owner. Undefined while that is in doubt, and the doubt is
@@ -139,8 +163,7 @@ function notThere(err: NodeJS.ErrnoException): undefined {
  * only_one_contact counts. Throws when one of them is there and cannot be read.
  */
 async function firstApproved(): Promise<Person | undefined> {
-  const main = hermesHome();
-  const homes = [main, ...(await listIfThere(path.join(main, "profiles"))).map((name) => path.join(main, "profiles", name))];
+  const homes = await hermesHomes();
   const approved = new Map<string, Person & { at: number }>();
   for (const dir of homes.flatMap((home) => [path.join(home, "platforms", "pairing"), path.join(home, "pairing")])) {
     for (const file of (await listIfThere(dir)).filter((name) => name.endsWith("-approved.json"))) {
@@ -160,7 +183,7 @@ async function firstApproved(): Promise<Person | undefined> {
   if (!first?.at || first.at === second?.at) return undefined;
 
   for (const home of homes) {
-    const env = home === main ? await readHermesEnv() : parseHermesEnv(await readIfThere(path.join(home, ".env")) ?? "");
+    const env = home === hermesHome() ? await readHermesEnv() : parseHermesEnv(await readIfThere(path.join(home, ".env")) ?? "");
     for (const [key, value] of Object.entries(env)) {
       if (LETS_A_CROWD_IN.test(key) && !/^\s*(?:false|0|no|off)?\s*$/i.test(value)) return undefined;
       const app = LISTS_PEOPLE.exec(key)?.[1].toLowerCase();
@@ -170,7 +193,7 @@ async function firstApproved(): Promise<Person | undefined> {
       }
     }
     if (CONFIG_LETS_IN.test(await readIfThere(path.join(home, "config.yaml")) ?? "")) return undefined;
-    for (const session of [path.join(home, "platforms", "whatsapp", "session"), path.join(home, "whatsapp", "session")]) {
+    for (const session of whatsappSessions(home)) {
       const creds = JSON.parse(await readIfThere(path.join(session, "creds.json")) ?? "{}") as { me?: unknown } | null;
       if (creds?.me) return undefined;
     }
@@ -199,11 +222,11 @@ export async function recordHermesOwner(): Promise<void> {
 /** Every contact and what they may use (Settings, and the notice after an update). */
 export async function readHermesContactTools(): Promise<Array<Person & { name?: string; tools: ContactTools }>> {
   await recordHermesOwner();
-  const [record, contacts, linked] = await Promise.all([readRecord(), readContacts(), readPairedWhatsappIdentity()]);
+  const [record, contacts, linked, same] = await Promise.all([readRecord(), readContacts(), readPairedWhatsappIdentity(), readSamePerson()]);
   // Only the linked phone itself writes as its own number: that is the owner.
   const owners = linked ? pairedIdentityAllowlistEntries(linked).map((id) => contactId("whatsapp", id)) : [];
   return contacts.map(({ channel, id, name }) => {
-    const owner = (record.owner && same(record.owner, { channel, id })) || (channel === "whatsapp" && owners.includes(id));
+    const owner = same(record.owner, { channel, id }) || (channel === "whatsapp" && owners.includes(id));
     return { channel, id, ...(name ? { name } : {}), tools: owner ? "owner" : record.allowed.some((one) => same(one, { channel, id })) ? "on" : "off" };
   });
 }
@@ -211,8 +234,9 @@ export async function readHermesContactTools(): Promise<Array<Person & { name?: 
 /** The owner allows one contact commands and files, or takes that back. False when there is no such contact. */
 export async function setHermesContactTools(channel: string, rawId: string, allowed: boolean): Promise<boolean> {
   const person = { channel, id: contactId(channel, rawId) };
-  const contact = (await readHermesContactTools()).find((c) => same(c, person));
+  const contact = (await readHermesContactTools()).find((c) => c.channel === channel && c.id === person.id);
   if (!contact || contact.tools === "owner") return false;
+  const same = await readSamePerson();
   await withRecord(async () => {
     const record = await readRecord();
     const others = record.allowed.filter((one) => !same(one, person));
@@ -234,13 +258,12 @@ export async function reloadHermesContactGuard(now = Date.now()): Promise<void> 
     return; // Not installed (yet): scripts/register-mcp.sh says so in the log.
   }
   const guard = hash.digest("hex");
-  const record = await readRecord();
-  if (record.guard === guard || record.damaged || now < guardRetryAt) return;
+  if (now < guardRetryAt || await configGet(GUARD_KEY) === guard) return;
   // null: no gateway is running, and the next one loads what is installed.
   if (await restartHermesGatewayIfRunning() === false) {
     guardRetryAt = now + GUARD_RETRY_MS;
     console.error("[hermes-contacts] the messaging gateway could not be restarted: until it is, contacts keep commands and files");
     return;
   }
-  await withRecord(async () => writeRecord({ ...await readRecord(), guard }));
+  await configSet(GUARD_KEY, guard);
 }

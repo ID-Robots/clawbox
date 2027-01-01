@@ -15,10 +15,10 @@ export const CONTACT_TOOLS_ON = Object.freeze({});
 
 /**
  * One person's id, however it is written: `telegram:123`, `discord:user:123` and
- * `123` are one, as are `+359…` and `359…`.
+ * `123` are one, as are `+359…`, `359…` and `359…@s.whatsapp.net`.
  */
 export function bareContactId(entry: unknown): string {
-  return String(entry ?? "").trim().toLowerCase().replace(/^(?:[a-z]+:)+/, "").replace(/^[+@]/, "");
+  return String(entry ?? "").trim().toLowerCase().replace(/^(?:[a-z]+:)+/, "").replace(/^[+@]/, "").replace(/(?::\d+)?@s\.whatsapp\.net$/, "");
 }
 
 /** The key ClawBox writes for a contact. WhatsApp names a sender by an id of its own as well as by number, so the number is the key there. */

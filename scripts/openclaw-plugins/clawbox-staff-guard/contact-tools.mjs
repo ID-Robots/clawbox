@@ -58,7 +58,7 @@ function conversationOf(sessionKey) {
   if (at < 0) return null;
   const channel = at > 2 ? parts[2] : "";
   if (!/^(?:direct|dm)$/.test(parts[at])) return { channel, id: "" };
-  return { channel, id: parts.slice(at + 1).join(":").replace(/:(?:thread|topic|heartbeat)(?::.*)?$/, "") };
+  return { channel, id: parts.slice(at + 1).join(":").split(/:(?:thread|topic|heartbeat)(?=:|$)/)[0] };
 }
 
 /** Whose turn this is: a person in a chat app, `id` empty when it cannot be said who; null for the desktop and the box's own work. */

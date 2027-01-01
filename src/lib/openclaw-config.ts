@@ -4150,16 +4150,38 @@ async function limitContactTools(
 const writeContactTools = (toolsBySender: Record<string, unknown>) =>
   runOpenclawConfigSetBatch([["tools.toolsBySender", JSON.stringify(toolsBySender), "--json"]]);
 
+/** The apps ClawBox connects, whose groups and servers are closed unless a setting below opens them, and the two keys of `channels` that are no app. Another app may be open by default. */
+const CHANNELS_WITH_LISTS = new Set(["telegram", "discord", "whatsapp", "defaults", "modelByChannel"]);
+
+/**
+ * Does a channel's block, or anything below it (an account, a group, its topics,
+ * a private chat), let in somebody else: by an open policy, or a list with an
+ * entry that is not `mine` (`"*"` and an access group are not)? Any Discord
+ * server does. A group that is only named lets nobody in: OpenClaw asks for a list.
+ */
+function letsInOthers(block: unknown, mine: (entry: unknown) => boolean): boolean {
+  if (!isPlainObject(block)) return false;
+  return Object.entries(block).some(([key, value]) => {
+    if (/policy$/i.test(key)) return value === "open";
+    if (/^(?:allowFrom|groupAllowFrom|users|roles)$/.test(key)) return Array.isArray(value) && value.some((entry) => !mine(entry));
+    return (key === "guilds" && isPlainObject(value) && Object.keys(value).length > 0) || letsInOthers(value, mine);
+  });
+}
+
 /**
  * Is `newcomer` the only one who can be the owner of a box with none on record?
- * Not while anybody else is let in, by approval, by name or in a crowd (`"*"`, an
- * open channel, a Discord server), nor while a phone is linked to WhatsApp, or
- * that cannot be told. Throws when the approved senders cannot be read.
+ * Not while anybody else is let in, by approval or by {@link letsInOthers}, nor
+ * while a phone is linked to WhatsApp, or that cannot be told. Throws when the
+ * approved senders cannot be read.
  */
 async function nobodyElseMayBeOwner(config: OpenClawConfig, newcomer: { channel: string; entry: string }): Promise<boolean> {
-  const others = (await readContacts(config)).filter((c) => c.channel !== newcomer.channel || c.id !== bareContactId(newcomer.entry));
-  const servers = channelBlocks(config).some(([, block]) => isPlainObject(block.guilds) && Object.keys(block.guilds).length > 0);
-  if (others.length > 0 || servers || await needsContactConversations(config, newcomer)) return false;
+  const mine = (channel: string) => (entry: unknown) => channel === newcomer.channel
+    && !/^accessgroup:/i.test(String(entry).trim()) && bareContactId(entry) === bareContactId(newcomer.entry);
+  if ((await readApprovedSenders()).some(({ channel, entry }) => !mine(channel)(entry))) return false;
+  for (const [channel, block] of Object.entries(config.channels ?? {})) {
+    if (letsInOthers(block, mine(channel))) return false;
+    if (!CHANNELS_WITH_LISTS.has(channel) && isPlainObject(block) && block.enabled !== false) return false;
+  }
   const notThere = (err: NodeJS.ErrnoException) => {
     if (err.code !== "ENOENT" && err.code !== "ENOTDIR") throw err;
   };

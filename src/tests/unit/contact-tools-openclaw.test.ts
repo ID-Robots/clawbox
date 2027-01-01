@@ -214,6 +214,15 @@ describe("what a contact's turn may use on OpenClaw", () => {
     expect(held("owners")).toBe(true);
   });
 
+  it("reads a conversation's name up to its topic, also a very long one", () => {
+    const held = (key: string) => heldTurn({ requester: { channel: "telegram" }, sessionKey: key }, { channels: { telegram: {} } }, state.home)?.person.id;
+    for (const end of ["", ":topic", ":topic:7", ":thread:7:topic:8", ":heartbeat"]) expect(held(`agent:main:telegram:direct:1002${end}`)).toBe("1002");
+    expect(held("agent:main:telegram:direct:1002:topics")).toBe("1002:topics");
+    const before = performance.now();
+    held(`agent:main:telegram:direct:${":thread:".repeat(40_000)}\nx`);
+    expect(performance.now() - before).toBeLessThan(1_000);
+  });
+
   it("is held, never the desktop, when the config cannot be read", () => {
     const broken = () => { throw new Error("no config"); };
     expect(onContactToolCall({ toolName: "exec" }, { requester: { channel: "telegram", senderId: "1003" } }, broken)).toMatchObject({ block: true });
@@ -305,6 +314,17 @@ describe("who becomes the owner of an OpenClaw box with none on record", () => {
     ["named in a Discord server", { telegram: {}, discord: { guilds: { "9": { users: ["111111111111111111"] } } } }],
     ["anybody in a Discord server", { telegram: {}, discord: { guilds: { "9": { requireMention: false } } } }],
     ["anybody on WhatsApp", { telegram: {}, whatsapp: { dmPolicy: "open", allowFrom: ["*"] } }],
+    ["anybody in an open group", { telegram: { groupPolicy: "open", groupAllowFrom: ["*"], groups: { "-1001": {} } } }],
+    ["anybody in any group, by the default for all apps", { defaults: { groupPolicy: "open" }, telegram: {} }],
+    ["anybody in a group, by the group's list", { telegram: { groupAllowFrom: ["*"] } }],
+    ["an access group of the same name", { telegram: { groupAllowFrom: ["accessGroup:1002"] } }],
+    ["anybody in a second bot's groups", { telegram: { accounts: { default: {}, second: { groupPolicy: "open" } } } }],
+    ["anybody in one group", { telegram: { groups: { "-1001": { groupPolicy: "open" } } } }],
+    ["named in one group", { telegram: { groups: { "-1001": { allowFrom: ["1002", 1001] } } } }],
+    ["anybody in a topic", { telegram: { groups: { "-1001": { topics: { "7": { groupPolicy: "open" } } } } } }],
+    ["named in a topic", { telegram: { groups: { "-1001": { topics: { "7": { allowFrom: ["1001"] } } } } } }],
+    ["named for a private chat", { telegram: { direct: { "1001": { allowFrom: ["1001"] } } } }],
+    ["somebody in an app ClawBox does not connect", { telegram: {}, slack: { enabled: true } }],
   ])("is not the first one approved while somebody else may be: %s", async (_, channels) => {
     write("openclaw.json", { channels });
     await approve();
@@ -321,7 +341,9 @@ describe("who becomes the owner of an OpenClaw box with none on record", () => {
   });
 
   it("is the first one approved when the lists name nobody but them", async () => {
-    write("openclaw.json", { channels: { telegram: { allowFrom: ["tg:1002"] }, discord: {}, whatsapp: {} } });
+    // A group that is only named lets nobody in.
+    const groups = { "-1001": { requireMention: true, allowFrom: [1002], topics: { "7": {} } }, "-1002": {} };
+    write("openclaw.json", { channels: { defaults: { groupPolicy: "allowlist" }, telegram: { allowFrom: ["tg:1002"], groupPolicy: "allowlist", groups }, discord: {}, whatsapp: {}, slack: { enabled: false } } });
     write("credentials/whatsapp/default/creds.json", {});
     await approve();
     expect(config().commands?.ownerAllowFrom).toEqual(["telegram:1002"]);
