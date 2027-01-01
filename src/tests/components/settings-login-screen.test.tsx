@@ -1,10 +1,14 @@
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { cleanup, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import { LoginWallpaperCheck, SessionTime } from "@/components/settings/LoginScreen";
+import Appearance from "@/components/settings/pages/Appearance";
+import { wallpaperIdAfterDelete } from "@/lib/custom-wallpapers";
 import type { LoginScreenSettings } from "@/lib/login-screen";
 
 /** The owner's two settings of the sign-in screen (TASK-4249). */
-vi.mock("@/lib/i18n", () => ({ useT: () => ({ t: (key: string) => key, locale: "en" }) }));
+vi.mock("@/lib/i18n", async (actual) => ({ ...(await actual<typeof import("@/lib/i18n")>()), useT: () => ({ t: (key: string) => key, locale: "en" }) }));
+vi.mock("@/components/PetPicker", () => ({ default: () => null }));
 vi.mock("@/lib/wallpaper-image", () => ({
   wallpaperCopy: async (src: string) => { if (src === "big") await new Promise((resolve) => setTimeout(resolve, 60)); return `copy of ${src}`; },
 }));
@@ -12,12 +16,15 @@ vi.mock("@/lib/wallpaper-image", () => ({
 const OWNER = { username: "clawbox", isOwner: true } as never;
 const BOB = { username: "bob", isOwner: false } as never;
 let box: LoginScreenSettings;
+/** The picture on the desktop, which ticking takes over. */
+let desktop: string | null;
 let broken: boolean;
 const puts: Record<string, unknown>[] = [];
 const ask = vi.fn();
 
 beforeEach(() => {
-  box = { seconds: 43200, wallpaper: false, picture: null, missing: false };
+  box = { seconds: 43200, wallpaper: false, chosen: null, picture: null, missing: false };
+  desktop = null;
   broken = false;
   puts.length = 0;
   ask.mockReset().mockImplementation(async (_: string, init?: RequestInit) => {
@@ -25,7 +32,7 @@ beforeEach(() => {
       const body = JSON.parse(String(init.body));
       puts.push(body);
       if (broken) return { ok: false, json: async () => ({}) };
-      if ("wallpaper" in body) box = { ...box, wallpaper: body.wallpaper, picture: null, missing: body.wallpaper };
+      if ("wallpaper" in body) box = { ...box, wallpaper: body.wallpaper, chosen: body.wallpaper ? desktop : null, picture: null, missing: body.wallpaper };
       if ("id" in body) box = { ...box, picture: body.id, missing: false };
       if ("seconds" in body) box = { ...box, seconds: body.seconds };
     }
@@ -48,6 +55,20 @@ describe("the time a sign-in lasts", () => {
     await pick("login.20min");
     await waitFor(async () => expect(await time()).toHaveTextContent("login.20min"));
     expect(puts).toEqual([{ seconds: 1200 }]);
+  });
+
+  it("two picked quickly: the last one is saved and shown, however long the first takes", async () => {
+    const quick = ask.getMockImplementation()!;
+    ask.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(init?.body).includes("1200")) await new Promise((resolve) => setTimeout(resolve, 60));
+      return quick(url, init);
+    });
+    render(<SessionTime who={OWNER} />);
+    await pick("login.20min");
+    await pick("login.24h");
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(box.seconds).toBe(86400);
+    expect(await time()).toHaveTextContent("login.24h");
   });
 
   it("keeps showing what is saved when a pick is not, and can be tried again", async () => {
@@ -78,6 +99,7 @@ describe("the wallpaper on the sign-in screen", () => {
   });
 
   it("ticked with an uploaded picture, the box gets a copy, once; ticked again, again", async () => {
+    desktop = "custom-1";
     render(<LoginWallpaperCheck {...props} wallpaperId="custom-1" pictures={["a", "b"]} />);
     fireEvent.click(await check());
     await waitFor(() => expect(puts).toEqual([{ wallpaper: true }, { id: "custom-1", picture: "copy of b" }]));
@@ -108,7 +130,7 @@ describe("the wallpaper on the sign-in screen", () => {
   });
 
   it("unticked while the picture is still being copied, nothing is sent after it", async () => {
-    box = { ...box, wallpaper: true };
+    box = { ...box, wallpaper: true, chosen: "custom-0" };
     render(<LoginWallpaperCheck {...props} wallpaperId="custom-0" pictures={["big"]} />);
     fireEvent.click(await check());
     await new Promise((resolve) => setTimeout(resolve, 120));
@@ -116,8 +138,16 @@ describe("the wallpaper on the sign-in screen", () => {
   });
 
   it("another browser with a picture of its own in that place sends nothing by being opened", async () => {
-    box = { ...box, wallpaper: true, picture: "custom-0" };
+    box = { ...box, wallpaper: true, chosen: "custom-0", picture: "custom-0" };
     render(<LoginWallpaperCheck {...props} wallpaperId="custom-0" pictures={["the phone's"]} />);
+    await check();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(puts).toEqual([]);
+  });
+
+  it("an uploaded picture somebody else put on the desktop is not sent, and takes no place of the owner's", async () => {
+    box = { ...box, wallpaper: true, chosen: "custom-1", picture: "custom-1" };
+    render(<LoginWallpaperCheck {...props} wallpaperId="custom-0" pictures={["a", "b"]} />);
     await check();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(puts).toEqual([]);
@@ -130,11 +160,54 @@ describe("the wallpaper on the sign-in screen", () => {
   });
 
   it("a copy the box refuses is said and not sent over and over", async () => {
-    box = { ...box, wallpaper: true };
+    box = { ...box, wallpaper: true, chosen: "custom-0" };
     broken = true;
     render(<LoginWallpaperCheck {...props} wallpaperId="custom-0" pictures={["a"]} />);
     await screen.findByTestId("login-screen-unsaved");
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(puts).toHaveLength(1);
+  });
+});
+
+describe("what counts as picked, in Look and language", () => {
+  /** The page over a browser's own pictures, as the desktop runs it. `file`: what the chooser answers, null when it is closed. */
+  function Page({ mine, file, chosen }: { mine: string[]; file: string | null; chosen: string }) {
+    const [pictures, setPictures] = useState(mine);
+    const [id, setId] = useState(chosen);
+    const ui = {
+      wallpapers: [{ id: "hermes", name: "Hermes", image: "/hermes.jpeg" }], customWallpapers: pictures, wallpaperId: id, onWallpaperChange: setId,
+      onWallpaperUpload: () => { if (file) { setPictures([...pictures, file]); setId(`custom-${pictures.length}`); } },
+      onCustomWallpaperDelete: (index: number) => { setPictures(pictures.filter((_, i) => i !== index)); setId(wallpaperIdAfterDelete(id, index, pictures, "hermes")); },
+      wpFit: "fill", onWpFitChange: vi.fn(), wpOpacity: 50, onWpOpacityChange: vi.fn(), wpBgColor: "#000000", onWpBgColorChange: vi.fn(), mascotHidden: false, onMascotToggle: vi.fn(),
+    };
+    return <Appearance {...({ titleId: "t", ui, state: { t: (key: string, more?: { n: number }) => (more ? `${key} ${more.n}` : key) }, sessionUser: OWNER } as unknown as React.ComponentProps<typeof Appearance>)} />;
+  }
+  const after = async (button: string, mine: string[], file: string | null = null, chosen = "custom-0") => {
+    render(<Page mine={mine} file={file} chosen={chosen} />);
+    await check();
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    return puts;
+  };
+  // The copy on the box was made in another browser, whose first picture is a different one.
+  beforeEach(() => { box = { ...box, wallpaper: true, chosen: "custom-0", picture: "custom-0" }; });
+
+  it("a file chooser that was closed again sends nothing", async () => {
+    expect(await after("settings.upload", ["the phone's"])).toEqual([]);
+  });
+
+  it("removing a picture that is not the chosen one sends nothing", async () => {
+    expect(await after("settings.removeCustomWallpaper 2", ["the phone's", "b"])).toEqual([]);
+  });
+
+  it("an upload, a click on a picture and the chosen one's new number after a removal are sent", async () => {
+    expect(await after("settings.upload", ["a"], "new")).toEqual([{ id: "custom-1", picture: "copy of new" }]);
+    cleanup();
+    puts.length = 0;
+    expect(await after("settings.customWallpaper 1", ["a"])).toEqual([{ id: "custom-0", picture: "copy of a" }]);
+    cleanup();
+    puts.length = 0;
+    box = { ...box, chosen: "custom-1", picture: "custom-1" };
+    expect(await after("settings.removeCustomWallpaper 1", ["a", "b"], null, "custom-1")).toEqual([{ id: "custom-0", picture: "copy of b" }]);
   });
 });

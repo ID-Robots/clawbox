@@ -12,6 +12,9 @@ export const DEFAULT_SESSION_SECONDS: SessionSeconds = 43200;
 /** Where the time is kept in the box's config. Not a `pref:` name, so the preferences route never writes it. */
 export const SESSION_SECONDS_KEY = "login_session_seconds";
 
+/** Where the owner's choice of wallpaper is kept while the checkbox is on (login-wallpaper.ts). No `pref:` name either. */
+export const LOGIN_WALLPAPER_KEY = "login_wallpaper";
+
 export const isSessionSeconds = (value: unknown): value is SessionSeconds => SESSION_SECONDS.some((one) => one === value);
 
 /** The saved time; 12 hours when nothing is saved or what is saved is none of the four. */
@@ -24,6 +27,8 @@ export interface LoginScreenSettings {
   seconds: SessionSeconds;
   /** The wallpaper is shown on the sign-in screen too. */
   wallpaper: boolean;
+  /** The picture the owner has chosen for it, which may be another one than the desktop's: everybody here may change that. */
+  chosen: string | null;
   /** Which uploaded picture (`custom-<n>`) the box has a copy of. */
   picture: string | null;
   /** The checkbox is on, but the box has nothing it could show. */

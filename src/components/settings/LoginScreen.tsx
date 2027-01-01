@@ -30,7 +30,9 @@ function useLoginScreen(who: SettledSessionUser) {
       .catch(() => {});
     return () => { here = false; };
   }, [owner]);
-  const save = useCallback(async (change: object) => {
+  // One after the other: the last choice is the one the box keeps, and its answer the one shown.
+  const last = useRef<Promise<void>>(Promise.resolve());
+  const save = useCallback((change: object) => (last.current = last.current.then(async () => {
     setSaving(true);
     setUnsaved(null);
     try {
@@ -41,7 +43,7 @@ function useLoginScreen(who: SettledSessionUser) {
       setUnsaved(change);
     }
     setSaving(false);
-  }, []);
+  })), []);
   return { saved, unsaved, saving, save };
 }
 
@@ -56,15 +58,17 @@ function NotSaved({ unsaved, save }: Pick<ReturnType<typeof useLoginScreen>, "un
  * browser only, so while the box is ticked the chosen one is sent to the
  * ClawBox: when it is ticked, when one is picked here (`picked`), and when the
  * ClawBox has no copy of it. Never just because this page is open in another
- * browser, whose first picture is a different one.
+ * browser, whose first picture is a different one, nor because somebody else
+ * put an uploaded picture on the desktop.
  */
 export function LoginWallpaperCheck({ who, wallpaperId, pictures, picked }: { who: SettledSessionUser; wallpaperId: string; pictures: readonly string[]; picked: boolean }) {
   const { t } = useT();
   const { saved, unsaved, saving, save } = useLoginScreen(who);
   const on = saved?.wallpaper === true;
   const copied = saved?.picture ?? null;
+  const owners = picked || (saved?.chosen ?? null) === wallpaperId;
   const index = customWallpaperIndex(wallpaperId);
-  const picture = index === null ? undefined : pictures[index];
+  const picture = index === null || !owners ? undefined : pictures[index];
   // Once for each picture: one the box refused waits for "Try again".
   const sent = useRef<{ id: string; picture: string } | null>(null);
   // One after the other, so the last one picked is the one the box keeps.
