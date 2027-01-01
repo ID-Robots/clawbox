@@ -7384,6 +7384,8 @@ async function showAtRef(ref: string, file: string): Promise<string | null> {
 async function readPinsAtBranch(branch: string, wantHermes: boolean): Promise<HarnessPins> {
   const envPin = process.env.OPENCLAW_PIN_VERSION?.trim() || null;
   const pins: HarnessPins = { branch, openclaw: envPin, hermes: null, keepsNewerOpenclaw: false };
+  // Only a core newer than the override makes the release's install.sh matter.
+  if (envPin && !wantHermes && !(await openclawNewerThan(envPin))) return pins;
   if (!isSafeBranch(branch)) return { ...pins, branch: null };
   const remote = await reachOrigin(PROJECT_DIR, ["fetch", "--quiet", "origin", branch], {
     timeout: 20_000,
@@ -7410,6 +7412,7 @@ async function readPinsAtBranch(branch: string, wantHermes: boolean): Promise<Ha
 async function readUpdateTargetPins(wantHermes: boolean): Promise<HarnessPins> {
   const envPin = process.env.OPENCLAW_PIN_VERSION?.trim() || null;
   const unknown: HarnessPins = { branch: null, openclaw: envPin, hermes: null, keepsNewerOpenclaw: false };
+  if (envPin && !wantHermes && !(await openclawNewerThan(envPin))) return unknown;
   let upstream: string;
   try {
     ({ upstream } = await resolveUpdateBranch(PROJECT_DIR));

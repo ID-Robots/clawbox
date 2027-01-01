@@ -8795,8 +8795,9 @@ describe("OpenClaw update scope: offered exactly where the full update installs 
       "rev-parse origin/beta": { stdout: `${"2".repeat(40)}\n`, stderr: "" },
     });
     setupExecFileMock({
-      ":config/openclaw-target.txt": { stdout: `${waiting}\n`, stderr: "" },
+      // First: without an installed OpenClaw the command is a bare `openclaw`, which the other key contains.
       "openclaw --version": { stdout: "OpenClaw 2026.11.1 (aaaaaaa)", stderr: "" },
+      ":config/openclaw-target.txt": { stdout: `${waiting}\n`, stderr: "" },
     });
     expect((await boxFor("openclaw")).info.openclawKept).toEqual(kept);
   });
