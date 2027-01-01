@@ -426,7 +426,51 @@ async function swipe(page: Page, from: [number, number], to: [number, number]) {
   await cdp.detach();
 }
 
-for (const size of [{ width: 360, height: 740 }, { width: 390, height: 844 }, { width: 430, height: 932 }, { width: 844, height: 390 }]) {
+// Held upright the first screen has both the progress and the picture, and a tap opens the picture (TASK-4220).
+for (const size of [{ width: 360, height: 640 }, { width: 390, height: 844 }, { width: 430, height: 932 }]) {
+  test.describe(`the update screen's showcase on a ${size.width}x${size.height} phone`, () => {
+    test.use({ viewport: size, isMobile: true, hasTouch: true });
+
+    test("the progress, the whole picture and its title are on the first screen, and nothing scrolls sideways", async ({ page }) => {
+      const showcase = await openUpdateWindow(page);
+      await expect(showcase).toHaveAttribute("data-layout", "narrow");
+      expect(await page.evaluate(() => document.scrollingElement!.scrollWidth - document.scrollingElement!.clientWidth)).toBeLessThanOrEqual(1);
+      const now = (await page.getByTestId("update-run-now").boundingBox())!;
+      const meter = (await page.getByRole("progressbar", { name: "Updates" }).boundingBox())!;
+      const stage = (await showcase.getByTestId("whats-new-showcase-stage").boundingBox())!;
+      const title = (await showcase.getByRole("heading", { name: SHOWCASE_TITLES[0] }).boundingBox())!;
+      expect(now.y).toBeGreaterThanOrEqual(0);
+      expect(meter.y + meter.height).toBeLessThanOrEqual(now.y + now.height);
+      await expect(page.getByTestId("update-run-power")).toBeInViewport({ ratio: 1 });
+      expect(stage.y).toBeGreaterThanOrEqual(now.y + now.height);
+      expect(stage.width / stage.height).toBeCloseTo(1.6, 1);
+      expect(title.y).toBeGreaterThanOrEqual(stage.y + stage.height);
+      expect(title.y + title.height).toBeLessThanOrEqual(size.height);
+      const chips = showcase.getByTestId("whats-new-showcase-chips");
+      expect(await chips.evaluate((el) => getComputedStyle(el).flexWrap)).toBe("nowrap");
+      expect(await chips.evaluate((el) => el.getBoundingClientRect().right)).toBeLessThanOrEqual(size.width);
+    });
+
+    test("a swipe turns it and a tap opens it full screen", async ({ page }) => {
+      const showcase = await openUpdateWindow(page);
+      const box = (await showcase.getByTestId("whats-new-showcase-stage").boundingBox())!;
+      const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+      await swipe(page, [x + box.width * 0.3, y], [x - box.width * 0.3, y + 6]);
+      await expect(showcase).toHaveAttribute("data-index", "1");
+      await swipe(page, [x - box.width * 0.3, y], [x + box.width * 0.3, y]);
+      await expect(showcase).toHaveAttribute("data-index", "0");
+      await page.touchscreen.tap(x, y);
+      const viewer = page.getByTestId("whats-new-lightbox");
+      await expect(viewer).toBeVisible();
+      await expect(showcase).toHaveAttribute("data-held", "false");
+      await page.keyboard.press("Escape");
+      await expect(viewer).toHaveCount(0);
+      await expect(showcase).toHaveAttribute("data-index", "0");
+    });
+  });
+}
+
+for (const size of [{ width: 844, height: 390 }]) {
   test.describe(`the update screen's showcase on a ${size.width}x${size.height} phone`, () => {
     test.use({ viewport: size, isMobile: true, hasTouch: true });
 
@@ -448,10 +492,9 @@ for (const size of [{ width: 360, height: 740 }, { width: 390, height: 844 }, { 
         .filter((el) => [...el.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent!.trim().length > 1))
         .map((el) => parseFloat(getComputedStyle(el).fontSize))));
       expect(smallest).toBeGreaterThanOrEqual(9.99);
-      // A taller stage on a phone held upright (square), the screenshot's 16:10 held sideways,
-      // and the cropped picture covers it all, wherever its camera is.
+      // The stage is the screenshot's 16:10, and the cropped picture covers it all, wherever its camera is.
       const box = (await stage.boundingBox())!;
-      expect(box.width / box.height).toBeCloseTo(size.width < 600 ? 1 : 1.6, 1);
+      expect(box.width / box.height).toBeCloseTo(1.6, 1);
       const picture = (await stage.locator(".wns-cam").boundingBox())!;
       expect(picture.x).toBeLessThanOrEqual(box.x + 1);
       expect(picture.y).toBeLessThanOrEqual(box.y + 1);
