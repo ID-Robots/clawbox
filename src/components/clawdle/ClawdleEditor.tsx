@@ -520,7 +520,7 @@ export default function ClawdleEditor({ canvasId, trailing, onMissing, presentin
     const g = grip.current;
     if (!g?.pointers.includes(e.pointerId)) return;
     const { middle, span } = measureGrip(g.pointers);
-    moveTo(moveView(g.view, page, box, g.middle, middle, g.span > 0 ? g.view.zoom * (span / g.span) : g.view.zoom));
+    moveTo(moveView(g.view, page, box, g.middle, middle, g.span > 0 ? g.view.zoom * (span / g.span) : undefined));
   };
 
   const onHoldEnd = (e: React.PointerEvent<HTMLDivElement>) => {

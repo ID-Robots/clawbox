@@ -666,6 +666,20 @@ describe("zooming and moving around the page (TASK-4224)", () => {
     expect(level()).toBe("100%");
   });
 
+  it("keeps the page point under the cursor at the window's edge too, and brings that view back", async () => {
+    const { ground } = await openView();
+    // All but the page's last 64 px pushed off to the left.
+    pan(ground, [1580, 516], [44, 516]);
+    expect(paper()).toMatchObject({ left: -1520, width: 1600 });
+    for (let i = 0; i < 6; i++) fireEvent.wheel(ground, { clientX: 16, clientY: 516, deltaY: 120 });
+    const now = paper();
+    expect(now.width).toBeLessThan(400);
+    expect(now.left + now.width * (1536 / 1600)).toBeCloseTo(16, 3);
+    cleanup();
+    await openView();
+    expect(paper()).toEqual(now);
+  });
+
   it("makes a pinch of a second finger, and nothing of the stroke the first one began", async () => {
     const { canvas } = await openView({ ...doc0, rev: 1, objects: [box("b1")] });
     fireEvent.click(screen.getByTestId("clawdle-more"));

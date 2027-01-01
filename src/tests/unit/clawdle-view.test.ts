@@ -18,6 +18,12 @@ const middle = { x: seen.width / 2, y: seen.height / 2 };
 /** Where a page point is on screen, and the page point at a place on screen. */
 const onScreen = (v: View, p: { x: number; y: number }) => ({ x: middle.x + (p.x - v.x) * v.zoom, y: middle.y + (p.y - v.y) * v.zoom });
 const under = (v: View, s: { x: number; y: number }) => ({ x: v.x + (s.x - middle.x) / v.zoom, y: v.y + (s.y - middle.y) / v.zoom });
+const between = (value: number, side: number) => Math.min(side, Math.max(0, value));
+/** How much of the page is on screen, across and down. */
+const shown = (v: View, size: { width: number; height: number }, area = seen) => ({
+  x: Math.min(area.width, area.width / 2 + (size.width - v.x) * v.zoom) - Math.max(0, area.width / 2 - v.x * v.zoom),
+  y: Math.min(area.height, area.height / 2 + (size.height - v.y) * v.zoom) - Math.max(0, area.height / 2 - v.y * v.zoom),
+});
 const near = (a: { x: number; y: number }, b: { x: number; y: number }, digits = 6) => {
   expect(a.x).toBeCloseTo(b.x, digits);
   expect(a.y).toBeCloseTo(b.y, digits);
@@ -35,6 +41,48 @@ describe("zooming", () => {
         near(under(view, at), point);
       }
     }
+  });
+
+  it("keeps it there when the page was pushed to the edge, though less of it stays on screen than a pan would leave", () => {
+    const wide = { width: 1632, height: 1032, dpr: 1 };
+    const at = { x: 16, y: 516 };
+    const lies = (v: View) => wide.width / 2 + (1536 - v.x) * v.zoom;
+    // Pushed left until the page's last 64 px are on the 80 px at the left.
+    let view = moveView(fitView(page, wide), page, wide, { x: 1580, y: 516 }, { x: 44, y: 516 });
+    expect(lies(view)).toBeCloseTo(16, 6);
+    for (let i = 0; i < 12; i++) {
+      // As the window shows it, which is where the next turn starts from.
+      view = clampView(moveView(view, page, wide, at, at, wheelZoom(view.zoom, { deltaY: 120, deltaMode: 0, ctrlKey: false })), page, wide);
+      expect(lies(view)).toBeCloseTo(16, 6);
+    }
+    expect(view.zoom).toBe(MIN_ZOOM);
+  });
+
+  it("keeps it there after any pans and zooms, wherever on the page the cursor is", () => {
+    // A fixed row of numbers between 0 and 1: the same walk every time.
+    let seed = 4224;
+    const next = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    let held = 0;
+    for (const size of [page, { width: 300, height: 2000 }, huge]) {
+      let view = fitView(size, seen);
+      for (let i = 0; i < 4000; i++) {
+        // Often on the very edge of the visible area, or of the page.
+        const place = (side: number, from: number, to: number) => [0, side, between(from, side), between(to, side), next() * side][Math.floor(next() * 5)];
+        const from = onScreen(view, { x: 0, y: 0 });
+        const to = onScreen(view, { x: size.width, y: size.height });
+        const at = { x: place(seen.width, from.x, to.x), y: place(seen.height, from.y, to.y) };
+        if (next() < 0.3) {
+          view = clampView(moveView(view, size, seen, at, { x: next() * seen.width, y: next() * seen.height }), size, seen);
+          continue;
+        }
+        const point = under(view, at);
+        view = clampView(moveView(view, size, seen, at, at, MIN_ZOOM * 100 ** next()), size, seen);
+        if (point.x < 0 || point.x > size.width || point.y < 0 || point.y > size.height) continue;
+        held++;
+        near(onScreen(view, point), at);
+      }
+    }
+    expect(held).toBeGreaterThan(3000);
   });
 
   it("holds a pinch's page point between the fingers while they wander", () => {
@@ -112,6 +160,22 @@ describe("the fitted view", () => {
     const further = wheelZoom(fitted.zoom, { deltaY: -120, deltaMode: 0, ctrlKey: false });
     expect(moveView(fitted, huge, phone, at, at, further).zoom).toBe(MIN_ZOOM);
   });
+
+  it("opens a huge page with the first outward pinch, and never goes further out than fitted", () => {
+    const phone = { width: 360, height: 600, dpr: 1 };
+    const fitted = fitView(huge, phone);
+    expect(fitted.zoom).toBeCloseTo(0.04, 3);
+    const at = { x: 120, y: 260 };
+    const pinch = (by: number) => moveView(fitted, huge, phone, at, at, fitted.zoom * by);
+    expect([1.5, 2, 2.2, 2.4].map((by) => pinch(by).zoom)).toEqual([MIN_ZOOM, MIN_ZOOM, MIN_ZOOM, MIN_ZOOM]);
+    expect(pinch(3).zoom).toBeCloseTo(0.1201, 4);
+    for (const by of [1, 0.9, 0.5, 0.01]) expect(pinch(by).zoom).toBe(fitted.zoom);
+    // Two fingers that only move the page are never quite the same distance apart.
+    expect(pinch(1.01).zoom).toBe(fitted.zoom);
+    // From there on the limits are the usual ones.
+    expect(moveView(pinch(1.5), huge, phone, at, at, 0.05).zoom).toBe(MIN_ZOOM);
+    expect(pinch(1e6).zoom).toBe(MAX_ZOOM);
+  });
 });
 
 describe("moving", () => {
@@ -138,6 +202,22 @@ describe("moving", () => {
         expect(Math.min(to.y, seen.height) - Math.max(from.y, 0)).toBeGreaterThanOrEqual(KEEP_ON_SCREEN - 1e-6);
       }
     }
+  });
+
+  it("comes back on screen from a zoom that left little of it there", () => {
+    const at = { x: 4, y: 300 };
+    // The page's last 50 px at the left edge, then zoomed out on them.
+    const edge = moveView({ zoom: 4, x: 800, y: 500 }, page, seen, onScreen({ zoom: 4, x: 800, y: 500 }, { x: 1600, y: 500 }), { x: 50, y: 300 });
+    const little = moveView(edge, page, seen, at, at, MIN_ZOOM);
+    expect(shown(little, page).x).toBeCloseTo(4 + 46 / 40, 6);
+    expect(clampView(little, page, seen)).toEqual(little);
+    // A pan goes on from where it is, and no further out.
+    expect(shown(moveView(little, page, seen, at, { x: 2, y: 300 }), page).x).toBeCloseTo(shown(little, page).x, 6);
+    expect(shown(moveView(little, page, seen, at, { x: 104, y: 300 }), page).x).toBeCloseTo(shown(little, page).x + 100, 6);
+    // Zoomed beside it, or in a window of another size, as much of it is there as ever.
+    expect(shown(moveView(little, page, seen, { x: 700, y: 300 }, undefined, 0.2), page).x).toBeCloseTo(KEEP_ON_SCREEN, 6);
+    const narrow = { ...seen, width: 700 };
+    expect(shown(clampView(little, page, narrow), page, narrow).x).toBeCloseTo(KEEP_ON_SCREEN, 6);
   });
 
   it("is made valid again on a page or in a window that became another size", () => {
@@ -181,6 +261,8 @@ describe("the views this browser keeps", () => {
     expect(readView("a")).toEqual(view);
     expect(readView("constructor")).toEqual({ zoom: 1, x: 1, y: 2 });
     expect(readView("b")).toBeNull();
+    keepView("a", { ...view, made: "sizes" });
+    expect(readView("a")).toEqual({ ...view, made: "sizes" });
     keepView("a", null);
     expect(readView("a")).toBeNull();
     expect(readView("constructor")).not.toBeNull();
@@ -198,7 +280,7 @@ describe("the views this browser keeps", () => {
   });
 
   it("is a fitted page where the storage is broken, and where there is none", () => {
-    for (const bad of ["{", "null", "7", '{"a":[1,2,3]}', '[["a",null,1,2]]', '[["a",0,1,2]]', '[["a",-4,1,2]]', '[["a","4",1,2]]', '[["a",4,1]]', '[["a",1e999,1,2]]', "[null]"]) {
+    for (const bad of ["{", "null", "7", '{"a":[1,2,3]}', '[["a",null,1,2]]', '[["a",0,1,2]]', '[["a",-4,1,2]]', '[["a","4",1,2]]', '[["a",4,1]]', '[["a",1e999,1,2]]', '[["a",4,1,2,7]]', "[null]"]) {
       stored.set(CLAWDLE_VIEWS_KEY, bad);
       expect(readView("a"), bad).toBeNull();
     }
