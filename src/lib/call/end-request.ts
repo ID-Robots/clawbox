@@ -195,7 +195,7 @@ export function withoutPauseWord(answer: string): string {
 const PAUSE_RE = /(?<!\p{L})(?:paus|pauz|пауз|on hold|hold the (?:line|call)|en (?:espera|attente)|in (?:attesa|de wacht)|vänteläge|unterbrech)|一時停止|一時中断|ポーズ|保留|暂停|暫停/u;
 
 /** "Now you can stop looking at what I share": sharing, and an end of it, in one sentence of any of the languages. */
-const SHARE_RE = /(?<!\p{L})(?:shar(?:e|ing)|screen ?shar|споделя|teilen|(?:bildschirm)?freigabe|compart|partag|condivi|delen|deel|dela|(?:skärm)?delning|schermdel)|共有|シェア|共享|分享/u;
+const SHARE_RE = /(?<!\p{L})(?:(?:screen ?)?(?:share[sd]?(?!\p{L})|sharing)|споделя|teilen|(?:bildschirm)?freigabe|compart(?!i?ment)|partag|condivi|(?:delen|deel|dela(?:r|t|de)?)(?!\p{L})|(?:skärm)?delning|schermdel)|共有|シェア|共享|分享/u;
 const STOP_RE = /(?<!\p{L})(?:stop|end|quit|turn off|switch off|any ?more|no longer|спр(?:и|е|а)|прек|изключ|край|повече|beend|aufhör|hör|nicht mehr|dej|det[eé]n|termin|arrêt|cess|coup|plus|smett|interromp|ferm|basta|più|beëind|niet meer|slut|avslut|inte (?:längre|mer))|停止|終了|やめ|止め|结束|結束|关|關|停|不要|别|別/u;
 
 const NOT_RE = /(?<!\p{L})(?:don't|do not|not|never|не|недей|недейте|nicht|kein|keine|no|nunca|ne|pas|non|niet|geen|inte)(?!\p{L})|不|別|别|ない/u;
