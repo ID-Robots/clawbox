@@ -140,6 +140,8 @@ const echoedTo = (program: string) => ({ value: new RegExp(String.raw`(?<![\w-])
 const SUBSTITUTED = String.raw`\$\((?:[^()\n]|\([^()\n]{0,80}\)){0,200}\)|\$\{[^{}\n]{0,200}\}|\x60[^\x60\n]{0,200}\x60`;
 /** One argument that is no password: the user, a file. Whole, as the shell joins it: `Home" Net"`, `Home\ Net`, `$(cat name)`. */
 const SKIP = String.raw`(?:"(?:[^"\\\n]|\\.){0,200}"|'[^'\n]{0,200}'|\\.|${SUBSTITUTED}|(?!${SUBSTITUTED})[^\s"'\\|;&<>]){1,200}\s+`;
+/** How MySQL and MariaDB set a password: `IDENTIFIED BY '…'`, `IDENTIFIED WITH plugin BY '…'`, `IDENTIFIED VIA plugin USING PASSWORD('…')`. */
+const IDENTIFIED_BY = String.raw`\s+(?:(?:WITH|VIA)\s+\S{1,80}\s+)?(?:BY|USING)\s+(?:PASSWORD\s*\(?\s*)?(?=\\?["'])${WORD}`;
 /** Passwords on a command line; `pair` is what stands between the user and the password where one word holds both. */
 const COMMANDS: readonly { value: RegExp; program?: RegExp; name?: RegExp; pair?: string }[] = [
   { value: new RegExp(String.raw`(?<![\w-])sshpass(?:\s+-(?:P\s*)?[^\sp]\S*){0,4}\s+-v?p\s*${WORD}`, "g") },
@@ -179,6 +181,10 @@ const COMMANDS: readonly { value: RegExp; program?: RegExp; name?: RegExp; pair?
   { ...echoedTo(String.raw`(?:[\w./-]+\s+){0,4}chpasswd`), pair: ":" },
   echoedTo(String.raw`(?:[^|;&]{0,200}?\s--password-stdin|(?:[\w./-]+\s+){0,4}(?:(?:smb)?passwd(?![\w-])|kinit(?![\w-])|cryptsetup(?![\w-])|su\s[^|;&]{0,80}?-c|gpg2?\s[^|;&]{0,200}?--passphrase-fd|openssl\s[^|;&]{0,200}?-pass(?:in|out)?\s+stdin))`),
   { value: new RegExp(String.raw`(?:\s--password-stdin|(?<![\w-])(?:sudo\s[^|;&<]{0,80}?-\w*S|(?:smb)?passwd|kinit|cryptsetup\s)[^|;&<]{0,200})\s*<<<\s*${WORD}`, "g") },
+  // In small letters "identified by" is also a sentence: there the statement, a quoted user or nothing has to stand before it.
+  { value: new RegExp(String.raw`(?<![\w-])IDENTIFIED${IDENTIFIED_BY}`, "g") },
+  { value: new RegExp(String.raw`(?<![\w-])identified(?<=(?:(?:^|["'\x60])\s{0,40}|(?<![\w-])(?:(?:create|alter)\s{1,9}user|grant)\s[^;\n]{0,300})identified)${IDENTIFIED_BY}`, "gi") },
+  { value: new RegExp(String.raw`(?<![\w-])set\s+password\s+for\s[^=;\n]{1,200}=\s*(?:(?:old_)?password\s*\(\s*)?(?=\\?["'])${WORD}`, "gi") },
   // In a script: `auth=("admin", "…")`, `HTTPBasicAuth("admin", "…")`, `server.login("bot", "…")`.
   { value: /(?:(?<![\w-])auth\s{0,9}=\s{0,9}|(?:Basic|Digest)Auth|\.login|\.username_pw_set)\(\s{0,9}(?:[bru]?"[^"\n]{0,200}"|[bru]?'[^'\n]{0,200}'|[^\s"'(),]{1,100})\s{0,9},\s{0,9}(?:password\s{0,9}=\s{0,9})?[bru]?("[^"\n]{1,200}"|'[^'\n]{1,200}')/g },
 ];
