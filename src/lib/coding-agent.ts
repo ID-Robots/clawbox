@@ -3244,6 +3244,12 @@ export interface StartRunInput {
    * applies the same test so the record cannot claim otherwise.
    */
   freshSession?: boolean;
+  /**
+   * Internal: the task in the words for a run that remembers nothing, used in
+   * place of `task` when startRun itself has to leave the session behind
+   * (heldByEarlierRun). Decided there alone: a secret may change until then.
+   */
+  freshTask?: string;
   /** Internal: set only by a coding team, for its planner and its workers. */
   team?: RunTeam | null;
   /**
@@ -14437,12 +14443,8 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot, autoMergeRea
     status: seed.status,
     resumable: seed.resumable,
   });
-  // Asked before the feedback is written, as startRun asks it: with anything missing the session is there, and left behind all the same.
-  const took = fixPath.mode === "resumed" && (await heldByEarlierRun(seed)).missing.length > 0
-    ? { mode: "fresh" as const, detail: `A secret run ${seed.id} used has changed or is gone, so a fresh run took the round on the same branch.` }
-    : fixPath;
 
-  const task = buildReviewFeedback({
+  const feedback = {
     prNumber: review.prNumber,
     url: review.url,
     branch: run.pr?.branch ?? null,
@@ -14456,15 +14458,16 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot, autoMergeRea
     // A run starting cold is TOLD it is starting cold, and told to read the
     // diff first. The findings are the same either way; what changes is that
     // one of the two readers has never seen this branch.
-    fresh: took.mode === "fresh",
+    fresh: fixPath.mode === "fresh",
     reviewBots: snapshot.reviewBots,
     givenBy: live.review.anotherRoundBy === ASSISTANT ? null : live.review.anotherRoundBy,
     guidance: live.helpRounds?.findLast((r) => r.outcome === "working")?.guidance,
-  });
+  };
 
   try {
     const fix = await startRun({
-      task,
+      task: buildReviewFeedback(feedback),
+      freshTask: buildReviewFeedback({ ...feedback, fresh: true }),
       // Named on BOTH paths: it is what carries the chain — the folder and its
       // worktree, so the branch the pull request is open from; the project; the
       // provider and the model. On the fresh path the session is the only part
@@ -14475,6 +14478,10 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot, autoMergeRea
       reviewLoopOf: live.id,
       reviewRound: round,
     });
+    // The session was there, and startRun left it behind all the same.
+    const took = fix.progress.includes(RUNNER_STEP.startingFreshSecrets(seed.id))
+      ? { mode: "fresh" as const, detail: `A secret run ${seed.id} used has changed or is gone, so a fresh run took the round on the same branch.` }
+      : fixPath;
     // Written only after the spawn succeeded, so a refused start leaves the
     // loop polling with its round unspent.
     const after = loadRuns().find((r) => r.id === runId);
@@ -20103,7 +20110,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
       if (earlier && earlier.missing.length > 0) {
         console.error(`[coding-agent] the session of ${previous.id} is not continued: what hides ${earlier.missing.join(", ")} is gone; starting fresh`);
         resumeSessionId = null;
-        task = normalizeTask(`${task}\n\n${leftSessionNotes(previous, earlier)}`, true);
+        task = normalizeTask(`${input.freshTask ?? task}\n\n${leftSessionNotes(previous, earlier)}`, true);
       }
       inherited = { provider: previous.provider, model: previous.requestedModel };
     } else {
