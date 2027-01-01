@@ -150,7 +150,7 @@ export function formatCallTimer(ms: number): string {
 let lineHolder: symbol | null = null;
 /** What goes on with the call that has the line, while that call is paused. */
 let goOn: (() => void) | null = null;
-/** The last call of this page has ended, and the page has not listened for the wake phrase since. */
+/** The last call of this page has ended, and the page has not heard a sound for the wake phrase since. */
 let callWasHere = false;
 const lineWatchers = new Set<() => void>();
 const holdLine = (holder: symbol | null) => { lineHolder = holder; for (const watcher of [...lineWatchers]) watcher(); };
@@ -165,12 +165,9 @@ export function resumePausedCall(): boolean {
   next?.();
   return next !== null;
 }
-/** Whether a call of this page's has ended since this was last asked. */
-export function takeCallWasHere(): boolean {
-  const was = callWasHere;
-  callWasHere = false;
-  return was;
-}
+/** Whether a call of this page's has ended since `forgetCall`. */
+export const hadCall = (): boolean => callWasHere;
+export function forgetCall(): void { callWasHere = false; }
 export function watchCallLine(watcher: () => void): () => void {
   lineWatchers.add(watcher);
   return () => { lineWatchers.delete(watcher); };

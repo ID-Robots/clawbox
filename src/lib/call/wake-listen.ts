@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { readCaptureAvailability } from "@/lib/chat-voice-input";
 import { CALL_REQUEST_MS } from "@/lib/ui-events";
-import { CALL_LOCK, isCallPaused, takeCallWasHere, WAKE_LOCK } from "./call-state";
+import { CALL_LOCK, forgetCall, hadCall, isCallPaused, WAKE_LOCK } from "./call-state";
 import { openWakeMic, type WakeMic } from "./wake-mic";
 import type { WakeStatus } from "./wake-store";
 import type { WakeWorkerAnswer, WakeWorkerRequest } from "./wake-worker";
@@ -95,9 +95,8 @@ const MIC_AGAIN_MS = 500;
 const SOUND_MS = 5_000;
 
 /** Held by another program is no refusal: it is free again later. */
-function wakeTrouble(err: unknown): Extract<WakeListening, "denied" | "no_mic" | "mic_busy"> {
-  const trouble = err instanceof DOMException && err.name === "NotReadableError" ? "failed" : micTrouble(err);
-  return trouble === "failed" ? "mic_busy" : trouble;
+function wakeTrouble(err: unknown): Extract<WakeListening, "denied" | "no_mic" | "mic_busy" | "failed"> {
+  return err instanceof DOMException && err.name === "NotReadableError" ? "mic_busy" : micTrouble(err);
 }
 
 async function openFreeMic(lost: () => void, signal: AbortSignal): Promise<WakeMic> {
@@ -157,6 +156,7 @@ async function listenOnce(signal: AbortSignal, heard: (sound: WakeHeard) => void
       if (data.t === "failed") end("failed");
       if (data.t === "hearing") {
         hearing = true;
+        forgetCall();
         clearTimeout(silent);
         setWakePage({ listening: "listening" });
       }
@@ -203,16 +203,17 @@ const callsOver = (signal: AbortSignal) => navigator.locks.request(CALL_LOCK, { 
  */
 export async function listenForPhrase(signal: AbortSignal, heard: (sound: WakeHeard) => void, rest = { until: 0 }): Promise<void> {
   if (readCaptureAvailability() === "insecure") { setWakePage({ listening: "insecure" }); return; }
-  const callWasHere = takeCallWasHere();
+  // Until it hears: an attempt that failed does not lose the turn to the tab behind it.
+  const comesFirst = () => hadCall() && document.visibilityState === "visible";
   let ownPause = isCallPaused();
-  let first = ownPause || (callWasHere && document.visibilityState === "visible");
+  let first = ownPause || comesFirst();
   while (!signal.aborted) {
     const mine = new AbortController();
     const stop = () => mine.abort();
     signal.addEventListener("abort", stop, { once: true });
     try {
       // Before it takes the lock away: another tab may need it for a call of its own that is paused.
-      if (first && !ownPause) await callsOver(signal);
+      if (first && !ownPause) { await callsOver(signal); first = comesFirst(); }
       await navigator.locks.request(WAKE_LOCK, first ? { steal: true } : { signal }, async () => {
         if (!ownPause) await callsOver(mine.signal);
         for (let said = true; said;) {

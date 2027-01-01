@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CallSettings from "@/components/CallSettings";
 import { useChatCall } from "@/components/ChatCall";
 import WakeWord from "@/components/WakeWord";
-import { CALL_LOCK, claimCallLine, isCallLineTaken, WAKE_LOCK } from "@/lib/call/call-state";
+import { CALL_LOCK, claimCallLine, forgetCall, isCallLineTaken, WAKE_LOCK } from "@/lib/call/call-state";
 import { CALL_REQUEST_MS } from "@/lib/ui-events";
 import type { CallEngine } from "@/lib/call/engine";
 import type { CallReadiness } from "@/lib/call/pick";
@@ -593,6 +593,13 @@ describe("the wake phrase", () => {
     await listening();
   });
 
+  it("names no other program when something else than the microphone fails", async () => {
+    openFails = new Error("worklet");
+    render(<Desktop />);
+    act(() => switchWakeWord(true));
+    await waitFor(() => expect(screen.getByTestId("wake-word-sign").dataset.state).toBe("failed"));
+  });
+
   it("that press may be on the sign itself: it starts the listening, and only the next one stops it", async () => {
     waiting = true;
     render(<Desktop />);
@@ -747,6 +754,7 @@ describe("listening again after a call", () => {
   it("switched off during the rest, holds up no other tab", async () => {
     await calling();
     await callOver(ENDS[1][1]);
+    forgetCall(); // The other tab had none.
     const other = new AbortController();
     void listenForPhrase(other.signal, () => {});
     await pass(10);
@@ -755,6 +763,43 @@ describe("listening again after a call", () => {
     await pass(10);
     expect(live()).toBe(1);
     other.abort();
+  });
+
+  /** Another tab, in line for the listening again each time it loses it. */
+  function tabBehind() {
+    const tab = { robbed: 0 };
+    const stand = () => { void navigator.locks.request(WAKE_LOCK, {}, () => new Promise<void>(() => {})).catch(() => { tab.robbed += 1; stand(); }); };
+    stand();
+    return tab;
+  }
+
+  it.each(ENDS)("%s, with the microphone kept for good and a tab behind: Try again still comes before that tab", async (_, end) => {
+    freedLateMs = 30_000;
+    await calling();
+    const behind = tabBehind();
+    await pass(60_000);
+    await callOver(end);
+    await pass(11_000);
+    expect(sign()!.dataset.state).toBe("mic_busy");
+    expect(behind.robbed).toBe(1);
+    await pass(19_500);
+    fireEvent.click(screen.getByTestId("wake-word-retry"));
+    await pass(10);
+    expect(sign()!.dataset.state).toBe("listening");
+    expect(behind.robbed).toBe(2);
+  });
+
+  it("put out of sight while a call goes on in another tab, leaves the listening to the tab in front", async () => {
+    await calling();
+    const over = callInAnotherTab();
+    const inFront = tabBehind();
+    await pass(60_000);
+    await callOver(ENDS[1][1]);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    over();
+    await pass(1_000);
+    expect(inFront.robbed).toBe(0);
+    expect(live()).toBe(0);
   });
 
   it("leaves another tab alone that listens for a paused call of its own", async () => {
