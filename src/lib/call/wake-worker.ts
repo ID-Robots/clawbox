@@ -18,6 +18,8 @@ export type WakeWorkerRequest =
   | { t: "train"; phrase: ArrayBuffer[]; other: ArrayBuffer[] };
 export type WakeWorkerAnswer =
   | { t: "loaded" }
+  /** Sound arrives. Said once. */
+  | { t: "hearing" }
   | { t: "heard"; pcm: ArrayBuffer }
   | { t: "trained"; check: WakeCheck | null }
   | { t: "failed" };
@@ -53,9 +55,15 @@ function listen(models: WakeModels, { chunks, check }: Extract<WakeWorkerRequest
   const waiting: Float32Array[] = [];
   const recent: Float32Array[] = [];
   let busy = false;
+  let hearing = false;
   let heard = false;
   let skipped = false;
   chunks.onmessage = async (event: MessageEvent<Float32Array>) => {
+    // A microphone that is still waking up, or is muted, brings nothing but zeros.
+    if (!hearing && event.data.some((x) => x !== 0)) {
+      hearing = true;
+      worker.postMessage({ t: "hearing" });
+    }
     waiting.push(event.data);
     if (waiting.length > BACKLOG_CHUNKS) {
       waiting.shift();

@@ -436,9 +436,9 @@ export function CallHint({ call, style }: { call: Pick<CallControls, "state" | "
   if (phase === "paused") {
     const minutes = { minutes: CALL_PAUSE_MAX_MS / 60_000 };
     const ends = tr("call.pausedEnds", "After a pause of {minutes} minutes the call ends.", minutes);
-    // The wake phrase has a microphone of its own, which may be on already while it is starting.
-    const said = listening === "starting" ? ends
-      : listening === "listening" || listening === "press" ? `${tr("call.wake.listening", "Listening for “{phrase}”", { phrase })} · ${ends}`
+    // The wake phrase has a microphone of its own, which may be on already before it brings any sound.
+    const said = listening === "starting" || listening === "press" || listening === "silent" ? ends
+      : listening === "listening" ? `${tr("call.wake.listening", "Listening for “{phrase}”", { phrase })} · ${ends}`
       : tr("call.pausedHint", "Your microphone is off. After a pause of {minutes} minutes the call ends.", minutes);
     return <p data-testid="call-paused-hint" style={{ margin: 0, lineHeight: 1.45, ...style }}>{said}</p>;
   }

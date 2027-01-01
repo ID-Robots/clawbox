@@ -150,6 +150,8 @@ export function formatCallTimer(ms: number): string {
 let lineHolder: symbol | null = null;
 /** What goes on with the call that has the line, while that call is paused. */
 let goOn: (() => void) | null = null;
+/** The last call of this page has ended, and the page has not heard a sound for the wake phrase since. */
+let callWasHere = false;
 const lineWatchers = new Set<() => void>();
 const holdLine = (holder: symbol | null) => { lineHolder = holder; for (const watcher of [...lineWatchers]) watcher(); };
 
@@ -163,6 +165,9 @@ export function resumePausedCall(): boolean {
   next?.();
   return next !== null;
 }
+/** Whether a call of this page's has ended since `forgetCall`. */
+export const hadCall = (): boolean => callWasHere;
+export function forgetCall(): void { callWasHere = false; }
 export function watchCallLine(watcher: () => void): () => void {
   lineWatchers.add(watcher);
   return () => { lineWatchers.delete(watcher); };
@@ -200,7 +205,7 @@ export function claimCallLine(): { release: () => void; pause: (next: (() => voi
   const listenAgain = silenceWakeWord();
   holdLine(me);
   return {
-    release: () => { if (lineHolder === me) { goOn = null; holdLine(null); listenAgain(); } },
+    release: () => { if (lineHolder === me) { goOn = null; callWasHere = true; holdLine(null); listenAgain(); } },
     pause: (next) => {
       if (lineHolder !== me) return;
       goOn = next;
