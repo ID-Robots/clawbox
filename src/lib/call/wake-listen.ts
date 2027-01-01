@@ -177,18 +177,27 @@ async function listenOnce(signal: AbortSignal, heard: (sound: WakeHeard) => void
   });
 }
 
+/** Resolves when the rest is over, or given up. */
+const rested = (until: number, signal: AbortSignal) => new Promise<void>((done) => {
+  const left = Math.min(until - Date.now(), WAKE_COOLDOWN_MS); // whatever becomes of the computer's clock
+  if (left <= 0 || signal.aborted) { done(); return; }
+  const timer = setTimeout(done, left);
+  signal.addEventListener("abort", () => { clearTimeout(timer); done(); }, { once: true });
+});
+
 /** Resolves once no tab has a call. */
 const callsOver = (signal: AbortSignal) => navigator.locks.request(CALL_LOCK, { signal }, () => {});
 
 /**
- * Listen until the phrase is said (`heard`) or `signal` ends it. Of all the
- * tabs of a browser one listens; the others wait for it to stop, and all of
- * them for the calls of every tab to be over. Not for this page's own call
- * while it is paused: the phrase goes on with it, so this tab listens first.
- * It does so after its own call as well: a tab behind it has stood in line
- * since the call began, and would answer with a call nobody sees.
+ * Listen for the phrase (`heard`) until `signal` ends it, or it cannot. After
+ * the phrase it rests (`rest`, kept by the page: the call may be over sooner).
+ * Of all the tabs of a browser one listens; the others wait for it to stop,
+ * and all of them for the calls of every tab to be over. Not for this page's
+ * own call while it is paused: the phrase goes on with it, so this tab listens
+ * first. It does so after its own call as well: a tab behind it has stood in
+ * line since the call began, and would answer with a call nobody sees.
  */
-export async function listenForPhrase(signal: AbortSignal, heard: (sound: WakeHeard) => void): Promise<void> {
+export async function listenForPhrase(signal: AbortSignal, heard: (sound: WakeHeard) => void, rest = { until: 0 }): Promise<void> {
   if (readCaptureAvailability() === "insecure") { setWakePage({ listening: "insecure" }); return; }
   const callWasHere = takeCallWasHere();
   let ownPause = isCallPaused();
@@ -202,10 +211,12 @@ export async function listenForPhrase(signal: AbortSignal, heard: (sound: WakeHe
       if (first && !ownPause) await callsOver(signal);
       await navigator.locks.request(WAKE_LOCK, first ? { steal: true } : { signal }, async () => {
         if (!ownPause) await callsOver(mine.signal);
-        let said = false;
-        await listenOnce(mine.signal, (sound) => { said = true; heard(sound); });
-        // The other tabs rest as well, until the call takes the lock away.
-        if (said) await new Promise((done) => setTimeout(done, WAKE_COOLDOWN_MS));
+        for (let said = true; said;) {
+          // With the lock: the other tabs rest as well, until the call takes it away.
+          await rested(rest.until, mine.signal);
+          said = false;
+          if (!mine.signal.aborted) await listenOnce(mine.signal, (sound) => { said = true; rest.until = Date.now() + WAKE_COOLDOWN_MS; heard(sound); });
+        }
       });
       return;
     } catch (err) {

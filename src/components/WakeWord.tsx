@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useReducer, useRef, useSyncExternalStore } from "react";
 import { CALL_ERROR_TEXTS } from "@/components/CallParts";
 import { isCallLineTaken, isCallPaused, watchCallLine } from "@/lib/call/call-state";
-import { listenForPhrase, setWakePage, switchWakeWord, useWakePage, WAKE_COOLDOWN_MS, type WakeListening } from "@/lib/call/wake-listen";
+import { listenForPhrase, setWakePage, switchWakeWord, useWakePage, type WakeListening } from "@/lib/call/wake-listen";
 import { useTr } from "@/lib/i18n-floor";
 import { CALL_REQUEST_EVENT } from "@/lib/ui-events";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
@@ -51,32 +51,25 @@ export default function WakeWord() {
   const { on, listening, phrase } = useWakePage();
   const trouble = useWakeTrouble();
   const taken = useSyncExternalStore(watchCallLine, isCallHearing, () => false);
-  const [resting, setResting] = useState(false);
+  const rest = useRef({ until: 0 });
   const [attempt, retry] = useReducer((n: number) => n + 1, 0);
   /** The press on the sign is the one the browser waited for: it starts the listening and does not switch it off. */
   const starts = useRef(false);
   const onPress = () => { starts.current = listening === "press"; };
 
-  const listen = on && !taken && !resting;
+  const listen = on && !taken;
   useEffect(() => {
     if (!listen) return;
     const over = new AbortController();
     void listenForPhrase(over.signal, (heard) => {
       setWakePage({ heard });
-      setResting(true);
       window.dispatchEvent(new Event(CALL_REQUEST_EVENT));
-    });
+    }, rest.current);
     return () => {
       over.abort();
       setWakePage({ listening: "off" });
     };
   }, [listen, attempt]);
-
-  useEffect(() => {
-    if (!resting) return;
-    const timer = setTimeout(() => setResting(false), WAKE_COOLDOWN_MS);
-    return () => clearTimeout(timer);
-  }, [resting]);
 
   useEffect(() => {
     if (listening === "failed" || listening === "silent") {

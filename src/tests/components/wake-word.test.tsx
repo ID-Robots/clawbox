@@ -310,8 +310,10 @@ describe("the wake phrase", () => {
     view.rerender(<Desktop />);
     await inCall();
     expect(wakeMics).toHaveLength(1);
+    // Nor in what is left of the rest when that call is over soon.
     fireEvent.click(screen.getByTestId("call-end"));
-    await waitFor(() => expect(wakeMics).toHaveLength(2));
+    await act(() => new Promise((done) => setTimeout(done, 50)));
+    expect(wakeMics).toHaveLength(1);
     other.abort();
     expect(heardThere).not.toHaveBeenCalled();
   });
@@ -715,6 +717,37 @@ describe("listening again after a call", () => {
     await pass(10);
     expect(heardThere).not.toHaveBeenCalled();
     expect(engineStarts).toHaveBeenCalledTimes(2);
+    other.abort();
+  });
+
+  it.each(ENDS)("%s before the rest is over: no other tab listens for the rest of it", async (_, end) => {
+    await calling();
+    const other = new AbortController();
+    void listenForPhrase(other.signal, () => {});
+    await pass(5_000);
+    await callOver(end);
+    await pass(5_000);
+    expect(live()).toBe(0);
+    await pass(WAKE_COOLDOWN_MS - 10_000);
+    expect(live()).toBe(1);
+    expect(sign()!.dataset.state).toBe("listening");
+    // Switched off, it is the other tab's turn at once.
+    act(() => switchWakeWord(false));
+    await pass(10);
+    expect(live()).toBe(1);
+    other.abort();
+  });
+
+  it("switched off during the rest, holds up no other tab", async () => {
+    await calling();
+    await callOver(ENDS[1][1]);
+    const other = new AbortController();
+    void listenForPhrase(other.signal, () => {});
+    await pass(10);
+    expect(live()).toBe(0);
+    act(() => switchWakeWord(false));
+    await pass(10);
+    expect(live()).toBe(1);
     other.abort();
   });
 
