@@ -2585,6 +2585,184 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
       expect(sessionOf(turn)).toBe(session);
       if (what) await expectNowhere(next.id, OLD);
     });
+
+    const CLEARED = "no longer on the list";
+    const WHEN = [["on the same server", false], ["after a web server restart", true]] as const;
+    /** A run that gave up holding BETWEEN, and a completed one that went on in its session and held `what` too. */
+    async function goneOnWith(what: string): Promise<{ first: string; second: string }> {
+      await token(BETWEEN, "DEPLOY_TOKEN");
+      const first = await over(null, "gave_up");
+      await KINDS[what].arm();
+      const { next: second } = await goOn(first, ["nothing", "nothing"], { provider: KINDS[what].provider });
+      expect(second).toMatchObject({ status: "completed", sessionId: "sess-builder" });
+      return { first, second: second.id };
+    }
+    /** The run itself, resumed in place and played to its end: its turn quotes `values` when it is given the old session. */
+    async function resumed(id: string, ...values: string[]): Promise<{ next: Run; turn: number }> {
+      const turn = turns("builder") + 1;
+      knows(turn, ...values);
+      await lib.resumeRun(id);
+      return { next: await settled(id), turn };
+    }
+    /** Its Resume is refused in one plain sentence, nothing is started, and its record is as it was. */
+    async function expectNotResumed(id: string, ...values: string[]): Promise<void> {
+      const before = { turns: turns("builder"), run: lib.getRun(id), disk: onDisk().find((r) => r.id === id) };
+      knows(before.turns + 1, ...values);
+      const refused = await lib.resumeRun(id).then(() => null, (err: unknown) => err as Error);
+      // Taken, it is played to its end: what it printed must be masked all the same.
+      if (refused === null) await settled(id);
+      await expectNowhere(id, ...values);
+      expect(refused?.message).toBe("Not resumed: another run has gone on in this run's session since, and that session may know a secret value the box can no longer hide. Start a new run instead.");
+      expect({ turns: turns("builder"), run: lib.getRun(id), disk: onDisk().find((r) => r.id === id) }).toEqual(before);
+    }
+    /** An unrelated run in a session of its own. */
+    async function unrelated(): Promise<string> {
+      fs.writeFileSync(path.join(base, `builder-${turns("builder") + 1}.jsonl`), stream([init("sess-other"), result("Something else.")]));
+      const { id } = await lib.startRun({ task: "something else", projectId: "site", source: "owner" });
+      expect(await settled(id)).toMatchObject({ status: "completed", sessionId: "sess-other" });
+      return id;
+    }
+
+    it.each(Object.keys(KINDS).flatMap((what) => WHEN.map(([when, restarted]) => [what, when, restarted] as const)))("starts fresh where the run that went on in the session and held %s was cleared, %s", async (what, _when, restarted) => {
+      const { first, second } = await goneOnWith(what);
+      expect(lib.clearFinishedRuns()).toBe(1);
+      expect(lib.getRun(second)).toBeNull();
+      // What is kept for it names no value, and not the one-run secret either.
+      for (const text of [OLD, hash(OLD), "ONE_RUN_TOKEN"]) expect(fs.readFileSync(runsFile(), "utf-8")).not.toContain(text);
+      await KINDS[what].replace();
+      if (restarted) await restartOver(first);
+      await expectNotResumed(first, OLD, BETWEEN);
+      const went = await goOn(first, [OLD, BETWEEN]);
+      await expectNowhere(went.next.id, OLD, BETWEEN);
+      expectFresh(went, first);
+      expect(went.next.task).toContain(`How ${first} ended is left out`);
+    });
+
+    it.each(["standard", "everything"].flatMap((mode) => WHEN.map(([when, restarted]) => [mode, when, restarted] as const)))("starts fresh where the run that went on in the session made room for newer ones, history kept: %s, %s", async (mode, _when, restarted) => {
+      const { first, second } = await goneOnWith("the project's secret");
+      const config = path.join(root, "data", "config.json");
+      fs.writeFileSync(config, JSON.stringify({ ...JSON.parse(fs.readFileSync(config, "utf-8")), coding_agent_history_retention: mode }));
+      await restartOver(first, {}, (runs) => [
+        ...Array.from({ length: 31 }, (_, n) => ({ ...runs.find((r) => r.id === second)!, id: `run-filler${String(n).padStart(2, "0")}`, sessionId: `sess-${n}`, resumedFrom: null })),
+        ...runs,
+      ]);
+      await unrelated();
+      expect(lib.listRuns(100).map((r) => r.id)).not.toContain(second);
+      await token(NEW, "DEPLOY_TOKEN");
+      if (restarted) await restartOver(lib.listRuns(1)[0].id);
+      await expectNotResumedFromAnywhere(first);
+      const went = await goOn(first, [OLD, NEW]);
+      await expectNowhere(went.next.id, OLD, NEW);
+      expectFresh(went, first);
+    });
+    /** As expectNotResumed, of a run that may lie in the older history: what a Resume takes back from there is its record as it lay. */
+    async function expectNotResumedFromAnywhere(id: string): Promise<void> {
+      await lib.resumeRun(id).catch(() => undefined);
+      await expectNotResumed(id, OLD, NEW);
+    }
+
+    it.each(WHEN)("goes on in the session where the cleared run held nothing, %s", async (_when, restarted) => {
+      const first = await over(null, "gave_up");
+      await goOn(first, ["nothing", "nothing"]);
+      expect(lib.clearFinishedRuns()).toBe(1);
+      if (restarted) await restartOver(first);
+      expect(sessionOf((await resumed(first, "nothing", "nothing")).turn)).toBe("old");
+      expectOldSessionMasked(await goOn(first, ["nothing", "nothing"]), "nothing");
+    });
+
+    it("goes on in the session where a run that stays was given all the cleared one held", async () => {
+      const first = await over("the project's secret", "completed");
+      await token(NEW, "DEPLOY_TOKEN");
+      const { next: second } = await goOn(first, [OLD, NEW], { deliverable: { kind: "paths", paths: ["app.js"] } });
+      expect(second.status).toBe("gave_up");
+      expect(lib.clearFinishedRuns()).toBe(1);
+      await restartOver(second.id);
+      const again = await resumed(second.id, OLD, NEW);
+      expect(sessionOf(again.turn)).toBe("old");
+      const went = await goOn(second.id, [OLD, NEW]);
+      await expectNowhere(went.next.id, OLD, NEW);
+      expectOldSessionMasked(went, "<secret:DEPLOY_TOKEN>");
+    });
+
+    it.each([["the project's secret", [BETWEEN, OLD, NEW]], ["an account's key", [BETWEEN, OLD]], ["an MCP server's value", [BETWEEN, OLD]], [ONE_RUN_KIND, [BETWEEN, OLD, NEW]]] as const)("a run that gave up is resumed in its session with what another that went on there held hidden too: %s", async (what, values) => {
+      const { first, second } = await goneOnWith(what);
+      await KINDS[what].replace();
+      const { next, turn } = await resumed(first, ...values);
+      await expectNowhere(first, ...values);
+      expect(sessionOf(turn)).toBe("old");
+      const masked = values.map((v) => (v === BETWEEN ? "<secret:DEPLOY_TOKEN>" : KINDS[what].masked));
+      expect(next).toMatchObject({ status: "gave_up", summary: `Done with ${masked.join(", then ")}.` });
+      // It was given all the other one held: that one cleared, its own copy has it after a restart, but for a one-run secret.
+      expect(lib.clearFinishedRuns()).toBe(1);
+      expect(lib.getRun(second)).toBeNull();
+      await restartOver(first);
+      const went = await goOn(first, [...values]);
+      await expectNowhere(went.next.id, ...values);
+      expect(sessionOf(went.turn)).toBe(what === ONE_RUN_KIND ? "new" : "old");
+    });
+
+    it.each(Object.keys(KINDS))("after a restart, a run that gave up is not resumed once another went on in its session and its value is gone: %s", async (what) => {
+      const { first } = await goneOnWith(what);
+      await KINDS[what].replace();
+      await restartOver(first);
+      await expectNotResumed(first, OLD, BETWEEN);
+      const went = await goOn(first, [OLD, BETWEEN]);
+      await expectNowhere(went.next.id, OLD, BETWEEN);
+      expectFresh(went, first);
+    });
+
+    it("after a restart, a run that gave up is resumed where nothing it or the other one held was replaced", async () => {
+      const first = await over("the project's secret", "gave_up");
+      await goOn(first, [OLD, OLD]);
+      await restartOver(first);
+      const { next, turn } = await resumed(first, OLD, OLD);
+      await expectNowhere(first, OLD);
+      expect(sessionOf(turn)).toBe("old");
+      expect(next.summary).toBe("Done with <secret:DEPLOY_TOKEN>, then <secret:DEPLOY_TOKEN>.");
+    });
+
+    it.each(WHEN.flatMap(([when, restarted]) => [[when, "", restarted, false], [when, `, an unrelated run ${CLEARED}`, restarted, true]] as const))("a run that gave up and nobody continued is resumed in its own session, %s%s", async (_when, _cleared, restarted, clears) => {
+      const first = await over("the project's secret", "gave_up");
+      if (clears) {
+        await unrelated();
+        expect(lib.clearFinishedRuns()).toBe(1);
+      }
+      await token(NEW, "DEPLOY_TOKEN");
+      if (restarted) await restartOver(first);
+      fs.writeFileSync(path.join(lib.getRun(first)!.directory, "app.js"), "1\n");
+      const went = await resumed(first, OLD, NEW);
+      await expectNowhere(first, OLD, NEW);
+      expectOldSessionMasked(went, "<secret:DEPLOY_TOKEN>");
+      expect(went.next.task).toBe("build the invoice page");
+    });
+
+    it.each([["go on, and open a pull request", true], ["go on. Do not open a pull request.", false]] as const)("asks the new request alone whether a pull request is refused, not the first task it is told of: %s", async (task, opens) => {
+      const first = await over("the project's secret", "completed", "build the invoice page. Do not open a pull request.");
+      await token(NEW, "DEPLOY_TOKEN");
+      const config = path.join(root, "data", "config.json");
+      fs.writeFileSync(config, JSON.stringify({ ...JSON.parse(fs.readFileSync(config, "utf-8")), coding_agent_auto_pr: true }));
+      await restartOver(first);
+      const { next, turn } = await goOn(first, [OLD, NEW], { task });
+      expect(sessionOf(turn)).toBe("new");
+      expect(next.task).toContain("What was asked there:\nbuild the invoice page. Do not open a pull request.");
+      expect(next.progress.includes(`Working on clawbox/${next.id}, for a pull request into beta`)).toBe(opens);
+      // The record says which words are its own, for what is asked of it later.
+      await restartOver(next.id);
+      expect(lib.getRun(next.id)!.task.slice(0, lib.getRun(next.id)!.taskOwnLength)).toBe(task);
+    });
+
+    it.each([["a very long chain", null], ["a chain that closes on itself", "run-link0001"]] as const)("tells the run that starts fresh the first task of %s", async (_what, before) => {
+      const id = await over("the project's secret", "completed", "the last task");
+      await token(NEW, "DEPLOY_TOKEN");
+      const link = (n: number) => `run-link${String(n).padStart(4, "0")}`;
+      await restartOver(id, { resumedFrom: link(1) }, (runs) => [
+        ...runs,
+        ...Array.from({ length: 25 }, (_, i) => ({ ...runs.find((r) => r.id === id)!, id: link(i + 1), task: `task ${25 - i} of the chain`, sessionId: `sess-${i}`, resumedFrom: i < 24 ? link(i + 2) : before })),
+      ]);
+      const went = await goOn(id, [OLD, NEW]);
+      expectFresh(went, id);
+      expect(went.next.task).toContain("What was asked there:\ntask 1 of the chain");
+    });
   });
 });
 

@@ -2358,6 +2358,20 @@ export interface CodingRun {
    */
   taskMasked?: string | null;
   /**
+   * How many characters of `task` are the request's own words, where the box
+   * added what a new session is told (leftSessionNotes): an instruction is read
+   * out of those only (ownWords). Absent when all of it is.
+   */
+  taskOwnLength?: number;
+  /** It was handed nothing to hide, nor was the session it went on in (keepRunCredentials): one that leaves the list takes nothing with it (noteSessionLeft). */
+  heldNothing?: true;
+  /**
+   * A run that held values of this session left the list, and no run that
+   * stays was given them (noteSessionLeft): the session knows more than the
+   * list can tell, so it is not continued (heldByEarlierRun).
+   */
+  sessionKnowsMore?: true;
+  /**
    * This spawn's log was passed over unread after a restart (passOverStream):
    * a later server that can read it on starts past what was skipped, where
    * its closing result may have been, and says so (finishRun) rather than
@@ -6061,6 +6075,9 @@ function normalizeRun(raw: CodingRun): CodingRun {
     ...(typeof (raw as { credentialMarks?: unknown }).credentialMarks === "string" ? { credentialMarks: (raw as { credentialMarks: string }).credentialMarks } : {}),
     // Null is kept: it was looked at, and holds none.
     ...((raw as { taskMasked?: unknown }).taskMasked === null || typeof (raw as { taskMasked?: unknown }).taskMasked === "string" ? { taskMasked: (raw as { taskMasked: string | null }).taskMasked } : {}),
+    ...(Number.isFinite((raw as { taskOwnLength?: unknown }).taskOwnLength) ? { taskOwnLength: (raw as { taskOwnLength: number }).taskOwnLength } : {}),
+    ...((raw as { heldNothing?: unknown }).heldNothing === true ? { heldNothing: true } : {}),
+    ...((raw as { sessionKnowsMore?: unknown }).sessionKnowsMore === true ? { sessionKnowsMore: true } : {}),
     ...((raw as { outputUnread?: unknown }).outputUnread === true ? { outputUnread: true } : {}),
     effort: isEffort(raw.effort) ? raw.effort : DEFAULT_EFFORT,
     // A record written before this field existed, or one left by a restart,
@@ -8008,7 +8025,7 @@ export function clearFinishedRuns(): number {
   const older = hasOlderRuns() ? olderRunIndex().filter((e) => !olderRunResumable(e)) : [];
   const removed = dropped.length + older.length;
   if (removed === 0) return 0;
-  for (const r of dropped) dropRun(r);
+  for (const r of dropped) dropRun(r, keep);
   for (const e of older) dropOlderRun(e);
   // Mutate the array the module hands out rather than replacing the binding,
   // so every existing reader sees the same list.
@@ -9779,7 +9796,7 @@ async function keepSecretsAfterRestart(run: CodingRun, handed: Pick<ResolvedRunS
  * facts are set together: an environment armed without the redaction table
  * would hand a run a token and then print it.
  *
- * `continued`: what the session this new run continues may know (heldByEarlierRun).
+ * `continued`: what the session this run goes on in may know from the others (heldByEarlierRun).
  */
 async function prepareRunSecrets(run: CodingRun, continued: readonly KeptSecret[] = []): Promise<ResolvedRunSecrets> {
   // A one-run copy whose run ended while this server was not there to see it
@@ -9853,7 +9870,9 @@ async function prepareRunSecrets(run: CodingRun, continued: readonly KeptSecret[
   // cannot read that value back, and fails closed (restoreSecretsAfterRestart).
   const masked = [...(acceptanceScrub.get(run.id) ?? []), ...ownKept(run.id)];
   const earlier = masked.length > 0 ? run.secretScopes ?? {} : {};
-  const unsure = Object.keys(earlier).filter((n) => earlier[n] !== resolved.scopes[n] || masked.some((s) => s.name === n && s.value !== resolved.env[n]));
+  // The same for a name only another run of its session had (resumeRunOnce), which its record does not have yet.
+  const others = continued.filter((s) => s.own && !(s.name in earlier)).map((s) => s.name);
+  const unsure = [...Object.keys(earlier), ...others].filter((n) => (n in earlier && earlier[n] !== resolved.scopes[n]) || masked.some((s) => s.name === n && s.value !== resolved.env[n]));
   // Those first: the record's cap on load (normalizeRun) drops a name this
   // turn has (read back then as on a record without scopes) before one of them.
   run.secretScopes = Object.fromEntries([...unsure.map((n) => [n, ""]), ...Object.entries(resolved.scopes).filter(([n]) => !unsure.includes(n))]);
@@ -10133,6 +10152,15 @@ async function accountSecretsNow(): Promise<KeptSecret[]> {
   return now;
 }
 
+/** Started by this version, which gives a run all its session knows whenever it is handed its own (startRun, resumeRunOnce), and able to say what that was. */
+const tellsAll = (r: CodingRun): boolean => r.taskMasked !== undefined && (r.credentialMarks !== undefined || runCredentialScrub.has(r.id));
+/** When a run was last handed what it holds. */
+const handedAt = (r: CodingRun): number => r.secretsResolvedAt ?? r.startedAt;
+/** `later` was given what `run`, of the same session, held, and can say so. */
+const toldAllOf = (later: CodingRun, run: CodingRun): boolean => tellsAll(later) && handedAt(later) > handedAt(run);
+/** `run` was handed its own since `other`, of the same session, was told what that knew. One of an earlier version was told at its start at most. */
+const handedSince = (run: CodingRun, other: CodingRun): boolean => handedAt(run) >= (tellsAll(other) ? handedAt(other) : other.progressAt[0] ?? other.startedAt);
+
 /**
  * What the session of `previous` may know, for a NEW run about to continue it
  * (startRun) to hide beside its own: a secret replaced since is not one the
@@ -10144,19 +10172,27 @@ async function accountSecretsNow(): Promise<KeptSecret[]> {
  * a one-run secret always — that session cannot be continued. `vouched`: the
  * summary of `previous` can be handed on. Not one an earlier version masked
  * without the runs before it, nor where a value only another run held is gone:
- * it may quote that. Never throws.
+ * it may quote that. Missing too: what a run that left the list held
+ * (sessionKnowsMore). `resumed`: for `previous` itself, resumed in place
+ * (resumeRunOnce): what it held is prepareRunSecrets' to put back, and where
+ * no other run went on in its session since, nothing else is asked.
+ * Never throws.
  */
-async function heldByEarlierRun(previous: CodingRun): Promise<{ values: KeptSecret[]; missing: string[]; vouched: boolean }> {
+async function heldByEarlierRun(previous: CodingRun, resumed = false): Promise<{ values: KeptSecret[]; missing: string[]; vouched: boolean }> {
   const runs = loadRuns();
-  const session = runs.filter((r) => r.sessionId === previous.sessionId);
-  // Started by this version, which gave it all its session knew then, and able to say what that was.
-  const tellsAll = (r: CodingRun) => r.taskMasked !== undefined && (r.credentialMarks !== undefined || runCredentialScrub.has(r.id));
+  const all = runs.filter((r) => r.sessionId === previous.sessionId);
+  const session = resumed && !all.some((r) => r.id !== previous.id && handedSince(r, previous)) ? [previous] : all;
   const values: KeptSecret[] = [];
   const missing: string[] = [];
   let vouched = tellsAll(previous) || !previous.resumedFrom;
   for (const run of session) {
-    // Not asked where a run that tells all started after its last turn: that one was given what this one held.
-    if (session.some((later) => later.id !== run.id && tellsAll(later) && later.progressAt[0] > (run.secretsResolvedAt ?? run.startedAt))) continue;
+    // Not asked where one that tells all was handed its own after this one's last turn: that one was given what this one held.
+    if (session.some((later) => toldAllOf(later, run))) continue;
+    if (run.sessionKnowsMore) {
+      missing.push("(what a run no longer on the list held)");
+      vouched = false;
+    }
+    if (resumed && run.id === previous.id) continue;
     const held = await heldSecretsKept(run);
     const kept = runCredentialScrub.get(run.id);
     const credentials: Awaited<ReturnType<typeof credentialsAfterRestart>> = kept ? { values: [...kept], missing: [] } : await credentialsAfterRestart(run, undefined);
@@ -10192,6 +10228,8 @@ async function keepRunCredentials(run: CodingRun, more: readonly KeptSecret[]): 
     if ((s.value.length >= MIN_REDACT_CHARS || s.own === "run") && !byValue.has(key)) byValue.set(key, { ...s, ...(lent.has(s.value) ? { own: "run" as const } : {}) });
   }
   runCredentialScrub.set(runId, [...byValue.values()]);
+  if (byValue.size === 0) run.heldNothing = true;
+  else delete run.heldNothing;
   // While they are known: a value typed into a task, its own or that of a run it goes on from, is not to be handed on.
   for (const r of chainOf(run)) {
     if (r.taskMasked === undefined) continue;
@@ -13174,7 +13212,7 @@ export function withRelatedPullRequests(body: string, related: readonly { name: 
 async function openFolderPullRequests(origin: CodingRun, finished: CodingRun, ended: "stop" | "pause" | null): Promise<void> {
   const multi = origin.multiFolder;
   if (!multi || ended !== null || origin.status !== "completed" || finished.status === "paused") return;
-  if (origin.readOnly || origin.team || goalRefusesPullRequest(origin.task) || !(await getAutoPr())) return;
+  if (origin.readOnly || origin.team || goalRefusesPullRequest(ownWords(origin)) || !(await getAutoPr())) return;
   const taskMode = await getPrBodyIncludesTask();
   const title = pullRequestTitle(origin.task, { hostNames: boxHostNames() });
   const where = (f: RunFolder) => (fs.existsSync(f.path) ? f.path : f.project);
@@ -18873,7 +18911,7 @@ function spawnRun(
   // The visual decision, made ONCE — at this record's first spawn — and kept
   // for every respawn, so the run's tools and its prompt prefix never move
   // under it (CodingRun.visual).
-  if (run.visual === null) run.visual = decideRunVisual(run.task, run.directory);
+  if (run.visual === null) run.visual = decideRunVisual(ownWords(run), run.directory);
   // The project's MCP servers (prepareRunMcp), written for THIS spawn into a
   // 0600 file the harness reads at start; the settle deletes it. A run whose
   // project ticked nothing has no plan, writes nothing and keeps today's argv.
@@ -19950,11 +19988,15 @@ function effortOnProvider(provider: CodingProvider, effort: CodingEffort): Codin
 
 /** A run and the ones it goes on from, as far back as the list has them; the first one last. */
 function chainOf(run: CodingRun): CodingRun[] {
-  const runs = loadRuns();
-  const chain = [run];
-  for (let at = runs.find((r) => r.id === run.resumedFrom); at && chain.length <= 20; at = runs.find((r) => r.id === at?.resumedFrom)) chain.push(at);
-  return chain;
+  const listed = new Map(loadRuns().map((r) => [r.id, r]));
+  const before = (r: CodingRun) => listed.get(r.resumedFrom ?? "");
+  const visited = new Map([[run.id, run]]);
+  for (let at = before(run); at && !visited.has(at.id); at = before(at)) visited.set(at.id, at);
+  return [...visited.values()];
 }
+
+/** A run's task without what the box added of the session it left behind (leftSessionNotes): those are the words of earlier requests. */
+const ownWords = (run: CodingRun): string => run.task.slice(0, run.taskOwnLength);
 
 /**
  * What a run is told when the session of the run it goes on from had to be
@@ -19978,6 +20020,8 @@ function leftSessionNotes(previous: CodingRun, earlier: Awaited<ReturnType<typeo
 
 export async function startRun(input: StartRunInput): Promise<CodingRun> {
   let task = normalizeTask(input.task, isBoxWrittenTask(input));
+  /** How much of it is the request's own words, once notes are added (CodingRun.taskOwnLength). */
+  let taskOwnLength: number | null = null;
   /** A Fix CI continuation's place in its chain — see StartRunInput.fixCi. */
   let ciFixOf: { runId: string; attempt: number } | null = null;
   // Read before anything is held — the slot, the folder — so a malformed
@@ -20110,7 +20154,9 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
       if (earlier && earlier.missing.length > 0) {
         console.error(`[coding-agent] the session of ${previous.id} is not continued: what hides ${earlier.missing.join(", ")} is gone; starting fresh`);
         resumeSessionId = null;
-        task = normalizeTask(`${input.freshTask ?? task}\n\n${leftSessionNotes(previous, earlier)}`, true);
+        task = normalizeTask(input.freshTask ?? task, true);
+        taskOwnLength = task.length;
+        task = normalizeTask(`${task}\n\n${leftSessionNotes(previous, earlier)}`, true);
       }
       inherited = { provider: previous.provider, model: previous.requestedModel };
     } else {
@@ -20236,6 +20282,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     const origin = startOrigin(input, previous);
     if (origin) run.originSessionKey = origin;
     if (previous) run.resumedFrom = previous.id;
+    if (taskOwnLength !== null) run.taskOwnLength = taskOwnLength;
     Object.assign(run, continuedWorkName(input, previous));
     const keptPrBase = givenPrBase ?? previous?.prBase;
     if (keptPrBase) run.prBase = keptPrBase;
@@ -20292,7 +20339,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     // says nothing (goalRefusesPullRequest, shared with the team's goal).
     // A multi-folder run has no ONE branch: its pull requests, one per
     // repository that changed, are opened at settle (`openFolderPullRequests`).
-    if (!run.reviewOf && !run.reviewLoopOf && !run.acceptanceOf && !run.readOnly && !run.team && !run.multiFolder && !goalRefusesPullRequest(run.task) && (await getAutoPr())) {
+    if (!run.reviewOf && !run.reviewLoopOf && !run.acceptanceOf && !run.readOnly && !run.team && !run.multiFolder && !goalRefusesPullRequest(ownWords(run)) && (await getAutoPr())) {
       if (run.worktree) {
         // The worktree IS the branch: `git worktree add -b clawbox/<runId>` has
         // already forked it, off the project's own branch, and the run is
@@ -20896,8 +20943,11 @@ function retainRuns(list: CodingRun[], policy: HistoryPolicy): void {
     if (idx < 0) break;
     const [leaving] = list.splice(idx, 1);
     kept -= 1;
-    if (moves && writeOlderRun(leaving as unknown as HistoryRecord, false)) {
+    // One that is resumed out of there cannot ask what stays here now and may be gone by then.
+    const unasked = moves && leaving.status === "gave_up" && !!leaving.sessionId && list.some((r) => r.sessionId === leaving.sessionId && !heldNothing(r) && handedSince(r, leaving));
+    if (moves && writeOlderRun({ ...leaving, ...(unasked ? { sessionKnowsMore: true } : {}) } as unknown as HistoryRecord, false)) {
       moved = true;
+      noteSessionLeft(leaving, list);
       // Only one that gave up is continued from there (recallOlderRun).
       if (leaving.status !== "gave_up") runCredentialScrub.delete(leaving.id);
       continue;
@@ -20908,7 +20958,7 @@ function retainRuns(list: CodingRun[], policy: HistoryPolicy): void {
       stays.add(leaving.id);
       continue;
     }
-    dropRun(leaving);
+    dropRun(leaving, list);
   }
   if (moved) {
     olderRunIndex();
@@ -20926,11 +20976,34 @@ function olderRunResumable(entry: OlderRunEntry): boolean {
   return entry.status === "gave_up" && folderPresent(entry.directory);
 }
 
+/** Whether a run held nothing its session could quote, as its record says it. One of an earlier version has only what credentialsAfterRestart reads there too. */
+function heldNothing(run: CodingRun): boolean {
+  if (heldNamesOf(run).length > 0 || run.sessionKnowsMore) return false;
+  if (run.taskMasked !== undefined) return run.heldNothing === true;
+  return !run.anthropicAccount && !runsOnCodex(run.provider) && !run.machine
+    && !run.progress.some((l) => l.startsWith(RUNNER_STEP.mcpServers([])))
+    && (!run.resumedFrom || loadRuns().some((r) => r.id === run.resumedFrom));
+}
+
+/**
+ * A run leaves the live list with what it held, and the session it shared goes
+ * on: the runs of that session that stay say so on their records, unless one
+ * of them was given it all. Not one that began after it: that one was told.
+ */
+function noteSessionLeft(leaving: CodingRun, staying: readonly CodingRun[]): void {
+  if (!leaving.sessionId || heldNothing(leaving)) return;
+  const session = staying.filter((r) => r.id !== leaving.id && r.sessionId === leaving.sessionId);
+  if (session.some((r) => toldAllOf(r, leaving))) return;
+  for (const r of session) if (handedSince(leaving, r)) r.sessionKnowsMore = true;
+}
+
 /**
  * A run leaving the list for good: deleted with its evidence folder, its
- * inputs and any stream log the box still holds for it.
+ * inputs and any stream log the box still holds for it. `staying`: the runs
+ * the list keeps.
  */
-function dropRun(run: CodingRun): void {
+function dropRun(run: CodingRun, staying: readonly CodingRun[] = loadRuns()): void {
+  noteSessionLeft(run, staying);
   removeArtifacts(run.id);
   removeRunInputs(run.id);
   removeStreamLogs(run.id);
@@ -21487,6 +21560,13 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     // A review pass or checker of a run held to its checks resumes inside that
     // run's chain: the run's hold on the folder is not against it (as at its start).
     releaseDirectory = assertDirectoryFree(run.directory, chainOriginOf(run) ?? run.id, run.team ?? null, run.readOnly === true);
+    // Another run may have gone on in its session since, and been handed what
+    // this one was not: hidden as well (startRun asks the same), or not resumed.
+    const others = run.sessionId ? await heldByEarlierRun(run, true) : null;
+    if (others && others.missing.length > 0) {
+      console.error(`[coding-agent] ${run.id} is not resumed: what hides ${others.missing.join(", ")} is gone`);
+      throw new CodingAgentError("invalid", "Not resumed: another run has gone on in this run's session since, and that session may know a secret value the box can no longer hide. Start a new run instead.");
+    }
     // The one place a run's permission rules are RE-READ rather than kept.
     //
     // Everything else about a run is frozen on its record precisely so the tools
@@ -21522,7 +21602,7 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     // would name an account that did not resume it (TASK-2501 PR-E,
     // CodeRabbit's finding on #1511).
     const accountBefore = run.anthropicAccount;
-    const prepared = await prepareRunSecrets(run);
+    const prepared = await prepareRunSecrets(run, others?.values);
     // The record can END inside that preparation: the owner may press Stop on the
     // paused run, and `stopRun` closes the book on it — status stopped, its pull
     // request settled, its one-run copies given back. This attempt is then a
