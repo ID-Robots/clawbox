@@ -652,6 +652,45 @@ describe("install-x64.sh pinned-target read", () => {
   });
 });
 
+describe.skipIf(!hasPython3)("install-x64.sh: a core newer than the pin is kept (TASK-4205)", () => {
+  /** The target the step goes on with, from its pin read to the line that exports it. */
+  function targetOver(installed: string | null): string {
+    const root = mkdtempSync(path.join(tmpdir(), "clawbox-x64-kept-"));
+    try {
+      mkdirSync(path.join(root, "config"));
+      writeFileSync(path.join(root, "config", "openclaw-target.txt"), "2026.10.3\n");
+      const pkg = path.join(root, "npm", "lib", "node_modules", "openclaw");
+      mkdirSync(pkg, { recursive: true });
+      if (installed) writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ version: installed }));
+      const helper = SOURCE.indexOf("openclaw_newer_core_kept() {");
+      const start = SOURCE.indexOf('  local PIN_FILE="$PROJECT_DIR/config/openclaw-target.txt"');
+      const end = SOURCE.indexOf("  export OPENCLAW_TARGET\n", start);
+      if (helper < 0 || start < 0 || end < 0) throw new Error("step_openclaw_install's target not found");
+      return execFileSync("bash", ["-c", [
+        "set -euo pipefail",
+        'as_user_runtime() { "$@"; }',
+        SOURCE.slice(helper, SOURCE.indexOf("\n}\n", helper) + 3),
+        "step() {",
+        SOURCE.slice(start, end),
+        "}",
+        "step >&2",
+        'printf "%s" "$OPENCLAW_TARGET"',
+      ].join("\n")], {
+        encoding: "utf-8",
+        stdio: ["ignore", "pipe", "ignore"],
+        env: { ...process.env, PROJECT_DIR: root, NPM_PREFIX: path.join(root, "npm"), OPENCLAW_VERSION: "2026.8.1", OPENCLAW_PIN_VERSION: "" },
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  it("goes on with the newer core, and with the pin over an equal, older, unreadable or prerelease one", () => {
+    expect(targetOver("2026.10.6")).toBe("2026.10.6");
+    for (const core of ["2026.10.3", "2026.9.4", "2026.10.6-beta.1", null]) expect(targetOver(core), String(core)).toBe("2026.10.3");
+  });
+});
+
 describe.skipIf(!hasPython3)("install-x64.sh OpenClaw 2 token seeding", () => {
   let dir: string;
   let configPath: string;

@@ -2641,6 +2641,8 @@ export const it: Record<string, string> = {
   "updateNotice.alreadyUpdating": "Su questo box è già in corso un aggiornamento.",
   "updateNotice.waitingOnAnother": "Il box sta già aspettando che tu confermi qualcos'altro, oppure hai appena rifiutato. Riprova tra un minuto.",
   "updateNotice.busy": "Ci sono agenti al lavoro in questo momento ({count} attivi) e l'aggiornamento li interromperebbe a metà. Tocca di nuovo «Aggiorna» quando hanno finito, oppure usa «Aggiorna comunque» in Impostazioni → Aggiornamenti.",
+  "updateNotice.openclawKeptTitle": "Il tuo OpenClaw più recente resta",
+  "updateNotice.openclawKept": "Questo box esegue OpenClaw {installed}, più recente di {tested}, la versione provata da ClawBox. Gli aggiornamenti lo mantengono e installano tutto il resto. Alcune cose potrebbero non funzionare.",
 
   // === External engine (TASK-2376) ===
   "localModels.external.title": "Motore esterno",

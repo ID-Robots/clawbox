@@ -2616,6 +2616,8 @@ export const bg: Record<string, string> = {
   "updateNotice.alreadyUpdating": "На тази кутия вече тече актуализация.",
   "updateNotice.waitingOnAnother": "Кутията вече чака да потвърдите нещо друго или току-що отказахте. Опитайте отново след минута.",
   "updateNotice.busy": "В момента работят агенти ({count} активни) и актуализацията би ги спряла по средата на задачата. Натиснете „Актуализирай“ отново, когато приключат, или използвайте „Актуализирай въпреки това“ в Настройки → Обновяване.",
+  "updateNotice.openclawKeptTitle": "По-новият ви OpenClaw остава",
+  "updateNotice.openclawKept": "Тази кутия работи с OpenClaw {installed}, по-нов от {tested} — версията, която ClawBox е изпробвал. Актуализациите го запазват и инсталират всичко останало. Някои неща може да не работят.",
 
   // === External engine (TASK-2376) ===
   "localModels.external.title": "Външен двигател",

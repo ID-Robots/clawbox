@@ -282,7 +282,9 @@ preserve_local_edits() {
 # dist-tag or prerelease is no proof), or a Hermes pin that is an ancestor of
 # the commit checked out now — each only while that harness has a database on
 # disk for an older version to fail on, and only for the harnesses <edition>
-# runs. Whatever cannot be read stands down. The owner's
+# runs. Whatever cannot be read stands down. An OpenClaw newer than the pin is
+# no reason to refuse a target whose own install.sh keeps it
+# (openclaw_newer_core_kept): only an older release would replace it. The owner's
 # override is the authorisation the updater writes once it has backed the data
 # up (data/harness-downgrade.json), honoured for exactly the versions it names
 # and only within its twelve hours; it is read as data, never sourced. git in
@@ -296,6 +298,9 @@ harness_downgrade_guard() {
   [ "$(id -u)" = "0" ] && hermes_git=(runuser -u clawbox -- git -C "$hermes_dir")
   if [ "$edition" = "openclaw" ] || [ "$edition" = "dual" ]; then
     target_oc="$("${run_git[@]}" show "$upstream:config/openclaw-target.txt" 2>/dev/null | head -1 | awk '{print $1}' || true)"
+    if [ -n "$("${run_git[@]}" show "$upstream:install.sh" 2>/dev/null | sed -n '/^openclaw_newer_core_kept() {/p' || true)" ]; then
+      target_oc=""
+    fi
   fi
   if { [ "$edition" = "hermes" ] || [ "$edition" = "dual" ]; } && [ -d "$hermes_dir/.git" ]; then
     t_commit="$("${run_git[@]}" show "$upstream:install.sh" 2>/dev/null \
@@ -8828,6 +8833,24 @@ CAUSEPY
     || true
 }
 
+# The OpenClaw on this box when it is provably NEWER than $1, the version a
+# step is about to install: printed, and the caller keeps it. Read from the
+# core's package.json, as harness_downgrade_guard does. No core, a version that
+# cannot be read, a dist-tag or a prerelease is no proof, and answers no.
+# harness_downgrade_guard and src/lib/updater.ts look for this function, by this
+# name, in the install.sh of the release an update goes to: one without it
+# still installs its older core. The owner's override is not read here: the
+# updater offers it only for such a release.
+openclaw_newer_core_kept() {
+  local target="$1" installed release='^[0-9]+(\.[0-9]+)*(-[0-9]+)?$'
+  installed="$(as_clawbox python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("version") or "")' \
+    "$NPM_PREFIX/lib/node_modules/openclaw/package.json" 2>/dev/null || true)"
+  [[ "$installed" =~ $release && "$target" =~ $release ]] || return 1
+  [ "$installed" != "$target" ] || return 1
+  [ "$(printf '%s\n' "$target" "$installed" | sort -V | tail -n 1)" = "$installed" ] || return 1
+  printf '%s\n' "$installed"
+}
+
 # The updater's half of the fast path. It runs the update's `openclaw_install`
 # with the gateway quiesced, and a quiesced gateway can never pass check 4 —
 # so it asks this step first, with the gateway left running: the fast path if
@@ -8913,6 +8936,14 @@ step_openclaw_install() {
   # commit, on the fast path too: see keep_checkout_with_installed_core. Asked
   # again after this run's own promote, below.
   keep_checkout_with_installed_core
+
+  # A core newer than the pin stays: it is this step's target from here on, so
+  # npm installs nothing and the plugins below are matched to it, not to the pin.
+  local _oc_kept=""
+  if _oc_kept="$(openclaw_newer_core_kept "$TARGET")"; then
+    echo "  OpenClaw $_oc_kept on this box is newer than $TARGET, the version ClawBox tested: it is kept, and some things may not work"
+    TARGET="$_oc_kept"
+  fi
 
   if [ -x "$OPENCLAW_BIN" ]; then
     local INSTALLED INSTALLED_VER
@@ -9068,7 +9099,9 @@ step_openclaw_install() {
   # without this step boots into a gateway that never comes up. A failed or
   # incomplete migration is fatal: later steps cannot make it complete by
   # racing another writer. Non-interactive so an update never parks on a prompt.
-  if openclaw_version_is_v2 "$TARGET"; then
+  # Not for a kept core: nothing was installed, so there is nothing to migrate,
+  # and this step leaves its databases alone.
+  if [ -z "$_oc_kept" ] && openclaw_version_is_v2 "$TARGET"; then
     # ── The directories the core insists are private (before doctor) ────────
     # OpenClaw 2026.12.x refuses to use its state when a directory above the
     # private temp root is writable by group or others and has no sticky bit.

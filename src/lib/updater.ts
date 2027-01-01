@@ -3,7 +3,7 @@ import { promisify } from "util";
 import { readFile, realpath, rm, writeFile } from "fs/promises";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "fs";
 import path from "./runtime-path";
-import { openclawSkippedLine, openclawUpdateSkip, type OpenclawUpdateSkip } from "./openclaw-update-skip";
+import { installedOpenclawVersion, openclawSkippedLine, openclawUpdateSkip, type OpenclawUpdateSkip } from "./openclaw-update-skip";
 import { get, getKnown, set, setMany } from "./config-store";
 import {
   CONFIG_PATH,
@@ -172,6 +172,7 @@ import {
   HARNESS_DOWNGRADE_BACKUP_FAILED_CODE,
   HARNESS_DOWNGRADE_CODE,
   harnessDowngradeMessage,
+  installerKeepsNewerOpenclaw,
   parseHermesPin,
   type DowngradeMoment,
   type HarnessDowngradeDetail,
@@ -4205,6 +4206,7 @@ async function reinstallManagedPluginPayload(
   } catch {
     // The compiled fallback is the same pin used by the installer.
   }
+  target = await openclawNewerThan(target) ?? target;
   // Pinned first, then unpinned — the shape `deepseekPluginSpecs` already uses
   // in this repo, and for its reason: npm republishes a release under a build
   // suffix (2026.7.1 -> 2026.7.1-2), and a plugin published only under the base
@@ -5702,6 +5704,22 @@ async function desktopCoreReplacementPending(): Promise<boolean> {
 }
 
 /**
+ * The OpenClaw on this box when it is provably newer than `pin`, else null: an
+ * update keeps that core (install.sh's openclaw_newer_core_kept). Read from its
+ * package.json; an x64 PC has the core elsewhere, so there it is asked itself.
+ */
+async function openclawNewerThan(pin: string | null): Promise<string | null> {
+  const installed = await installedOpenclaw();
+  return (compareHarnessVersions(pin, installed) ?? 0) < 0 ? installed : null;
+}
+
+async function installedOpenclaw(): Promise<string | null> {
+  const installed = await readPkgVersion(OPENCLAW_PKG);
+  if (installed || !onX64Host()) return installed;
+  return installedOpenclawVersion(await readOpenclawBanner());
+}
+
+/**
  * May the full update skip `openclaw_install` on this x64 PC? Only when the
  * installed core's `--version` equals the pin exactly (openclawUpdateSkip),
  * and, on the desktop integration, when no earlier core replacement is left
@@ -5738,6 +5756,12 @@ interface ComponentVersionInfo {
 interface VersionInfo {
   clawbox: ComponentVersionInfo & { current: string };
   openclaw: ComponentVersionInfo;
+  /**
+   * Only on a box whose OpenClaw is provably newer than the pin — of the update
+   * waiting for it, else of the build it runs: what is installed, and that pin,
+   * the version ClawBox tested. Updates keep the newer core.
+   */
+  openclawKept?: { installed: string; tested: string };
   /**
    * The Hermes agent, reported ONLY on the SKUs that ship it (`hermes` and
    * `dual`). Absent — not null — on `openclaw`, so the field's presence is
@@ -6100,6 +6124,15 @@ export async function getVersionInfo(): Promise<VersionInfo> {
   const pinOrder = compareHarnessVersions(openclawTarget, installedCore);
   const openclawBehindPin = !!(openclawTarget && openclawCurrent)
     && (pinOrder === null ? !openclawCurrent.includes(openclawTarget) : pinOrder > 0);
+  // The waiting update's own pin: one that has caught up replaces the core, so
+  // there is nothing to warn about.
+  const waitingPin = pinnedBranchTarget && openclawCurrent
+    ? (await showAtRef(`origin/${pinnedBranchTarget.branch}`, "config/openclaw-target.txt"))?.trim().split(/\s+/)[0]
+    : null;
+  const testedCore = waitingPin || openclawTarget;
+  // A whole banner, or the bare version of the package.json fallback.
+  const coreNow = installedOpenclawVersion(openclawCurrent) ?? openclawCurrent;
+  const keepsCore = (compareHarnessVersions(testedCore, coreNow) ?? 0) < 0;
 
   cachedVersionInfo = {
     clawbox: {
@@ -6119,6 +6152,7 @@ export async function getVersionInfo(): Promise<VersionInfo> {
       target: openclawCurrent && !openclawBehindPin ? null : openclawTarget,
       updateAvailable: openclawBehindPin,
     },
+    ...(keepsCore && coreNow && testedCore ? { openclawKept: { installed: coreNow, tested: testedCore } } : {}),
     // Hermes IS pinned by ClawBox — `HERMES_PIN_COMMIT` in install.sh, which
     // `step_hermes_install` re-checks and repairs on every update, exactly as
     // `config/openclaw-target.txt` does for OpenClaw. What it has no target for
@@ -7316,6 +7350,8 @@ interface HarnessPins {
   openclaw: string | null;
   /** Asked for only on a box that runs Hermes. */
   hermes: { commit: string; version: string | null } | null;
+  /** Whether the release's install.sh keeps an OpenClaw newer than its pin. */
+  keepsNewerOpenclaw: boolean;
 }
 
 /** `<ref>:<file>` from the checkout's object store, or null when it is not there. */
@@ -7346,8 +7382,7 @@ async function showAtRef(ref: string, file: string): Promise<string | null> {
  */
 async function readPinsAtBranch(branch: string, wantHermes: boolean): Promise<HarnessPins> {
   const envPin = process.env.OPENCLAW_PIN_VERSION?.trim() || null;
-  const pins: HarnessPins = { branch, openclaw: envPin, hermes: null };
-  if (envPin && !wantHermes) return pins;
+  const pins: HarnessPins = { branch, openclaw: envPin, hermes: null, keepsNewerOpenclaw: false };
   if (!isSafeBranch(branch)) return { ...pins, branch: null };
   const remote = await reachOrigin(PROJECT_DIR, ["fetch", "--quiet", "origin", branch], {
     timeout: 20_000,
@@ -7355,13 +7390,13 @@ async function readPinsAtBranch(branch: string, wantHermes: boolean): Promise<Ha
   });
   if (!remote.reachable) return pins;
   const upstream = `origin/${branch}`;
-  if (!envPin) {
-    pins.openclaw = (await showAtRef(upstream, "config/openclaw-target.txt"))?.trim().split(/\s+/)[0] || null;
-  }
-  if (wantHermes) {
-    const installer = await showAtRef(upstream, "install.sh");
-    pins.hermes = installer ? parseHermesPin(installer) : null;
-  }
+  const [pin, installer] = await Promise.all([
+    envPin ? null : showAtRef(upstream, "config/openclaw-target.txt"),
+    showAtRef(upstream, "install.sh"),
+  ]);
+  if (!envPin) pins.openclaw = pin?.trim().split(/\s+/)[0] || null;
+  pins.keepsNewerOpenclaw = installerKeepsNewerOpenclaw(installer);
+  if (wantHermes) pins.hermes = installer ? parseHermesPin(installer) : null;
   return pins;
 }
 
@@ -7373,8 +7408,7 @@ async function readPinsAtBranch(branch: string, wantHermes: boolean): Promise<Ha
  */
 async function readUpdateTargetPins(wantHermes: boolean): Promise<HarnessPins> {
   const envPin = process.env.OPENCLAW_PIN_VERSION?.trim() || null;
-  const unknown: HarnessPins = { branch: null, openclaw: envPin, hermes: null };
-  if (envPin && !wantHermes) return unknown;
+  const unknown: HarnessPins = { branch: null, openclaw: envPin, hermes: null, keepsNewerOpenclaw: false };
   let upstream: string;
   try {
     ({ upstream } = await resolveUpdateBranch(PROJECT_DIR));
@@ -7388,12 +7422,13 @@ async function readUpdateTargetPins(wantHermes: boolean): Promise<HarnessPins> {
 
 /** The pins in the checkout on disk — the target once the sync is behind the run. */
 async function readCheckoutPins(wantHermes: boolean): Promise<HarnessPins> {
-  let hermes: HarnessPins["hermes"] = null;
-  if (wantHermes) {
-    const installer = await readFile(path.join(PROJECT_DIR, "install.sh"), "utf-8").catch(() => null);
-    hermes = installer ? parseHermesPin(installer) : null;
-  }
-  return { branch: null, openclaw: await readPinnedOpenclawVersion(), hermes };
+  const installer = await readFile(path.join(PROJECT_DIR, "install.sh"), "utf-8").catch(() => null);
+  return {
+    branch: null,
+    openclaw: await readPinnedOpenclawVersion(),
+    hermes: wantHermes && installer ? parseHermesPin(installer) : null,
+    keepsNewerOpenclaw: installerKeepsNewerOpenclaw(installer),
+  };
 }
 
 /** `git` in the Hermes checkout the box runs, as its owner (this server's user). */
@@ -7503,12 +7538,13 @@ async function harnessDowngradeFor(
         const state = dbPath ? readStateSchemaVersion() : null;
         openclaw = {
           target: pins.openclaw,
-          installed: await readPkgVersion(OPENCLAW_PKG),
+          installed: await installedOpenclaw(),
           onDisk: {
             state: dbPath && state !== null ? { label: dbPath, version: state } : null,
             agent: newestAgentSchema(),
           },
           supported,
+          keepsNewer: pins.keepsNewerOpenclaw,
         };
       }
     }
@@ -7959,11 +7995,10 @@ async function runUpdate(steps: UpdateStepDef[], startFrom: number, options: Run
     // read; one whose authorisation already names this pin goes ahead.
     if (step.id === "openclaw_install") {
       const installing = await readPinnedOpenclawVersion();
-      corePin = installing;
       const refusal = installing === schemaCheckedPin
         ? null
         : await harnessDowngradeRefusal(
-          { branch: null, openclaw: installing, hermes: null },
+          await readCheckoutPins(false),
           { openclaw: true, hermes: false },
           "before-install",
         );
@@ -7988,6 +8023,19 @@ async function runUpdate(steps: UpdateStepDef[], startFrom: number, options: Run
         void logUpdateStepEnd(step, "failed", stop.message);
         failed = true;
         break;
+      }
+      // A NEWER CORE STAYS, unless the owner took the override above. On the
+      // appliance the step itself keeps it and matches its plugins to it. An
+      // x64 PC's root helper may be older than that rule, which no update
+      // replaces, so there the step is not started at all, resumed or not.
+      const kept = await openclawNewerThan(installing);
+      corePin = kept ?? installing;
+      if (kept && (x64Install || desktopIntegration) && !(await downgradeAuthorizedFor(installing))) {
+        const line = `OpenClaw ${kept} is newer than ${installing}, the version ClawBox tested; kept`;
+        console.log(`[Updater] ${line}`);
+        runtime.state.steps[i].status = "completed";
+        void logUpdateStepEnd(step, "skipped", line);
+        continue;
       }
     }
 
@@ -8217,6 +8265,12 @@ async function runUpdate(steps: UpdateStepDef[], startFrom: number, options: Run
       [UPDATE_INTERRUPTED_KEY]: undefined,
       [UPDATE_INTERRUPTED_DETAIL_KEY]: undefined,
     });
+  }
+  if (!failed && steps.some((s) => s.id === "openclaw_install")) {
+    const tested = await readPinnedOpenclawVersion();
+    const kept = await openclawNewerThan(tested);
+    // Loaded only here: that module imports this one.
+    if (kept) await (await import("./update-notice")).notifyOpenclawKept(kept, tested);
   }
   // A terminal phase stops UI polling. Publish only after every final write
   // succeeds; launchUpdate reports a persistence failure through its catch.

@@ -7391,6 +7391,8 @@ const table: Record<string, string> = {
   "updateNotice.openButton": "Apri ClawBox",
   "updateNotice.openLink": "Apri ClawBox: {url}",
   "updateNotice.openSettings": "Per installarla, apri Impostazioni → Aggiornamenti sul desktop di ClawBox.",
+  "updateNotice.openclawKept": "Questo box esegue OpenClaw {installed}, più recente di {tested}, la versione provata da ClawBox. Gli aggiornamenti lo mantengono e installano tutto il resto. Alcune cose potrebbero non funzionare.",
+  "updateNotice.openclawKeptTitle": "Il tuo OpenClaw più recente resta",
   "updateNotice.ownerOnly": "Solo il proprietario di questo ClawBox può farlo.",
   "updateNotice.privateOnly": "Invia /update nella tua chat privata con questo bot, non in un gruppo.",
   "updateNotice.saveFailed": "Impossibile salvare l'impostazione. Riprova.",

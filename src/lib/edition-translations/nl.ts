@@ -2630,6 +2630,8 @@ export const nl: Record<string, string> = {
   "updateNotice.alreadyUpdating": "Er loopt al een update op deze box.",
   "updateNotice.waitingOnAnother": "De box wacht al op een andere bevestiging van je, of je hebt net geweigerd. Probeer het over een minuut opnieuw.",
   "updateNotice.busy": "Er zijn nu agents aan het werk ({count} actief) en de update zou ze midden in hun taak stoppen. Tik opnieuw op ‘Bijwerken’ als ze klaar zijn, of gebruik ‘Toch updaten’ in Instellingen → Updates.",
+  "updateNotice.openclawKeptTitle": "Je nieuwere OpenClaw blijft",
+  "updateNotice.openclawKept": "Deze box draait OpenClaw {installed}, nieuwer dan {tested}, de versie die ClawBox heeft getest. Updates laten die staan en installeren al het andere. Sommige dingen werken misschien niet.",
 
   // === External engine (TASK-2376) ===
   "localModels.external.title": "Externe engine",

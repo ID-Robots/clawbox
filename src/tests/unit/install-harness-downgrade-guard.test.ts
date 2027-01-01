@@ -49,11 +49,11 @@ function git(cwd: string, ...args: string[]): string {
 }
 
 /** origin/main carries `openclawPin` and a Hermes pin of `hermesPin`. */
-function release(openclawPin: string, hermesPin: string): void {
+function release(openclawPin: string, hermesPin: string, keepsNewer = false): void {
   const upstream = path.join(dir, "upstream");
   writeFileSync(path.join(upstream, "config", "openclaw-target.txt"), `${openclawPin}\n`);
   writeFileSync(path.join(upstream, "install.sh"),
-    `#!/bin/bash\n# Current pin: upstream tag v0.21.1 == "Hermes Agent v0.21.1".\nHERMES_PIN_COMMIT="\${HERMES_PIN_COMMIT:-${hermesPin}}"\necho "the target's install.sh ran"\n`);
+    `#!/bin/bash\n# Current pin: upstream tag v0.21.1 == "Hermes Agent v0.21.1".\nHERMES_PIN_COMMIT="\${HERMES_PIN_COMMIT:-${hermesPin}}"\n${keepsNewer ? `${shellFunction("openclaw_newer_core_kept")}\n` : ""}echo "the target's install.sh ran"\n`);
   git(upstream, "add", "-A");
   git(upstream, "commit", "-qm", `pins ${openclawPin}`);
   git(checkout, "fetch", "-q", "origin");
@@ -193,6 +193,26 @@ describe.skipIf(!hasTools)("harness_downgrade_guard: the same or a newer target,
   });
 });
 
+describe.skipIf(!hasTools)("harness_downgrade_guard: a target that keeps the newer OpenClaw (TASK-4205)", () => {
+  it("lets the update go on, on either edition that runs OpenClaw", () => {
+    release("2026.10.3", hermesCommits[1], true);
+    installed("2026.10.6");
+    for (const edition of ["openclaw", "dual"] as const) {
+      const r = guard(edition);
+      expect(r.status, r.stderr).toBe(0);
+    }
+  });
+
+  it("still refuses the older Hermes beside it", () => {
+    release("2026.10.3", hermesCommits[0], true);
+    installed("2026.10.6");
+    const r = guard("dual");
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("pins the older commit");
+    expect(r.stderr).not.toContain("OpenClaw 2026.10.6 is installed");
+  });
+});
+
 describe("the pin format the guard reads", () => {
   it("is the one install.sh ships, exactly once", () => {
     // The guard's sed takes the Hermes commit only from this shape; the fixture
@@ -283,6 +303,15 @@ describe.skipIf(!hasTools)("the bootstrap block asks it before ITS reset, the fi
     expect(r.after).toBe(r.before);
     expect(r.out).not.toContain("Re-executing");
     expect(r.out).not.toContain("after-bootstrap");
+  });
+
+  it("lets a newer OpenClaw through to a target that keeps it", () => {
+    release("2026.10.3", hermesCommits[1], true);
+    installed("2026.10.6");
+    const r = bootstrap("main");
+    expect(r.status, r.out).toBe(0);
+    expect(r.after).not.toBe(r.before);
+    expect(r.out).toContain("after-bootstrap bootstrapped=1");
   });
 
   it("lets the same harness through: resets and re-execs as before", () => {

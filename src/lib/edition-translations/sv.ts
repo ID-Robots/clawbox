@@ -2626,6 +2626,8 @@ export const sv: Record<string, string> = {
   "updateNotice.alreadyUpdating": "En uppdatering pågår redan på den här boxen.",
   "updateNotice.waitingOnAnother": "Boxen väntar redan på att du bekräftar något annat, eller så har du just tackat nej. Försök igen om en minut.",
   "updateNotice.busy": "Agenter arbetar just nu ({count} aktiva) och uppdateringen skulle stoppa dem mitt i uppgiften. Tryck på ”Uppdatera” igen när de är klara, eller använd ”Uppdatera ändå” under Inställningar → Uppdateringar.",
+  "updateNotice.openclawKeptTitle": "Din nyare OpenClaw behålls",
+  "updateNotice.openclawKept": "Den här boxen kör OpenClaw {installed}, nyare än {tested}, versionen som ClawBox har testat. Uppdateringar behåller den och installerar allt annat. En del saker fungerar kanske inte.",
 
   // === External engine (TASK-2376) ===
   "localModels.external.title": "Extern AI-motor",

@@ -95,6 +95,14 @@ With no pin recorded (file absent or empty) the box follows the branch it is che
 
 A [ClawBox Workstation](/hardware/clawbox-workstation) (built from DGX Sparks) has a channel of its own: the **`workstation`** branch. It follows that branch whatever `.update-branch` says, and the Beta toggle and branch override do not apply to it. A version reaches `workstation` only after it has been tested on a Workstation. Nothing moves the branch automatically. Until a first version is released there, the update check says so and the Workstation stays on the version it has. It never follows `beta` or `main` instead. A Jetson ClawBox is not affected. Setting `CLAWBOX_UPDATE_CHANNEL=branch` in the checkout's `.env` (and restarting the web server) puts a Workstation back on the branch rules above, for testing.
 
+## An OpenClaw newer than the one ClawBox tested
+
+Every ClawBox release pins the OpenClaw version it was tested with (`config/openclaw-target.txt`). If the OpenClaw on the box is newer than that pin, for example because you updated it yourself, the update still runs. It **keeps your newer OpenClaw**, leaves its data alone and installs everything else. The plugins ClawBox manages are matched to the OpenClaw that stays, not to the pin.
+
+**System Update** says so for as long as it is the case, and the desktop says it once when an update finishes: this box runs OpenClaw X, newer than Y, which ClawBox tested, and some things may not work. It is a warning, not a failed update. Once a release pins the same or a newer version, updates install that one as usual.
+
+This is for OpenClaw only, and only when both versions are plain release numbers. An update to an older ClawBox release that does not know this rule is still refused, as the next section describes.
+
 ## Going back to an older release
 
 OpenClaw and Hermes Agent move their data forward and never back. Once a box has run a newer version, an older one cannot open what it wrote. For example, OpenClaw 2026.10.6 moves the agent databases to schema 25, and 2026.10.3 reads up to schema 24. So a switch that would install an **older** harness than the one installed now is refused, and nothing on the box changes. This covers switching from `beta` to a `main` that still pins the older release, or any rollback. The check runs:

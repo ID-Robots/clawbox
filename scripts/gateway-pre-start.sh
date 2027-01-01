@@ -180,6 +180,15 @@ except Exception:
 print(v if isinstance(v, str) else "")
 PY
 )"
+# A core newer than the pin is one an update keeps (install.sh's
+# openclaw_newer_core_kept), so its plugins follow the core, not the pin: moved
+# back to the pin they would be older than the core that loads them. Plain
+# releases only, compared whole.
+if [[ "$CLAWBOX_OPENCLAW_EFFECTIVE" =~ ^[0-9]+(\.[0-9]+)*(-[0-9]+)?$ && "$OPENCLAW_TARGET" =~ ^[0-9]+(\.[0-9]+)*(-[0-9]+)?$ ]] \
+  && [ "$(printf '%s\n' "$OPENCLAW_TARGET" "$CLAWBOX_OPENCLAW_EFFECTIVE" | sort -V | tail -n 1)" = "$CLAWBOX_OPENCLAW_EFFECTIVE" ]; then
+  OPENCLAW_TARGET="$CLAWBOX_OPENCLAW_EFFECTIVE"
+fi
+
 # The manifest read accepted any non-empty string while the fallback below
 # applied this regex, so the stricter of the two was the one almost never
 # reached: a core whose version is not 20YY.M.P -- a dev or nightly build, a

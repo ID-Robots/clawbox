@@ -450,6 +450,24 @@ function resolveRegistryOnlyPlugin(): string {
   ).trim();
 }
 
+describe("gateway-pre-start.sh: the version the Codex plugin is held at (TASK-4205)", () => {
+  it.each([
+    ["a newer core", "2026.9.2", "2026.9.2"],
+    ["the pinned core", "2026.8.1", "2026.8.1"],
+    ["an older core", "2026.7.1", "2026.8.1"],
+    ["a prerelease", "2026.9.2-beta.1", "2026.8.1"],
+    ["a core it cannot read", "", "2026.8.1"],
+  ])("follows %s", (_what, core, held) => {
+    const start = SCRIPT_SOURCE.indexOf('if [[ "$CLAWBOX_OPENCLAW_EFFECTIVE" =~');
+    const block = SCRIPT_SOURCE.slice(start, SCRIPT_SOURCE.indexOf("\nfi\n", start) + 4);
+    const out = execFileSync("bash", ["-euo", "pipefail", "-c", `${block}printf '%s' "$OPENCLAW_TARGET"`], {
+      encoding: "utf-8",
+      env: { ...process.env, CLAWBOX_OPENCLAW_EFFECTIVE: core, OPENCLAW_TARGET: "2026.8.1" },
+    });
+    expect(out).toBe(held);
+  });
+});
+
 describe.skipIf(!hasPython3)("gateway-pre-start.sh agentRuntime policy", () => {
   it("accepts declared capabilities when repairing the Codex plugin", () => {
     expect(SCRIPT_SOURCE).toContain('if [ "$CLAWBOX_OPENCLAW_V2" = "1" ]; then');

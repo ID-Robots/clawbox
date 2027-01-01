@@ -24,6 +24,11 @@
  * Everything unknown stands down: a refusal over an unknown strands exactly the
  * box an update repairs.
  *
+ * OPENCLAW IS KEPT, NOT REFUSED (the owner's decision, TASK-4205): an installed
+ * core provably newer than the pin stays, and the rest of the update installs.
+ * Only for a target whose own installer keeps it (`installerKeepsNewerOpenclaw`):
+ * an older release would still put its older core in place, so it is refused.
+ *
  * THE OVERRIDE (`allowHarnessDowngrade`) is explicit and documented: it backs the
  * data up first (ClawKeep when the box is paired, else the harness's own backup
  * command) and lets the installer set aside the databases the older core cannot
@@ -87,6 +92,8 @@ export interface OpenclawDowngradeInput {
   onDisk: { state: SchemaOnDisk | null; agent: SchemaOnDisk | null };
   /** What `target` declares; null for a pin the table does not know. */
   supported: { state: number | null; agent: number | null };
+  /** Whether the target's installer keeps a newer core (`installerKeepsNewerOpenclaw`). */
+  keepsNewer: boolean;
 }
 
 export interface HermesDowngradeInput {
@@ -162,9 +169,17 @@ export function parseHermesPin(installSh: string): { commit: string; version: st
   return { commit: commit.toLowerCase(), version };
 }
 
+/** Whether an install.sh keeps an OpenClaw newer than its pin: it carries `openclaw_newer_core_kept`. */
+export function installerKeepsNewerOpenclaw(installSh: string | null | undefined): boolean {
+  return /^openclaw_newer_core_kept\(\) \{/m.test(installSh ?? "");
+}
+
 function openclawDowngrade(input: OpenclawDowngradeInput): HarnessDowngrade | null {
   const target = input.target?.trim();
   if (!target) return null;
+  const order = compareHarnessVersions(target, input.installed);
+  // The newer core stays, so nothing older ever meets its databases.
+  if (order !== null && order < 0 && input.keepsNewer) return null;
   for (const database of ["state", "agent"] as const) {
     const onDisk = input.onDisk[database];
     const supported = input.supported[database];
@@ -181,7 +196,6 @@ function openclawDowngrade(input: OpenclawDowngradeInput): HarnessDowngrade | nu
   // database on disk (a fresh box, a state dir moved aside) an older core has
   // nothing it could fail to open.
   if (!input.onDisk.state && !input.onDisk.agent) return null;
-  const order = compareHarnessVersions(target, input.installed);
   if (order !== null && order < 0) return { harness: "openclaw", installed: input.installed, target };
   return null;
 }

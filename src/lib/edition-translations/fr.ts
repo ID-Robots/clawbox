@@ -2630,6 +2630,8 @@ export const fr: Record<string, string> = {
   "updateNotice.alreadyUpdating": "Une mise à jour est déjà en cours sur cette box.",
   "updateNotice.waitingOnAnother": "La box attend déjà que vous confirmiez autre chose, ou vous venez de refuser. Réessayez dans une minute.",
   "updateNotice.busy": "Des agents travaillent en ce moment ({count} actifs) et la mise à jour les arrêterait en pleine tâche. Touchez à nouveau « Mettre à jour » quand ils auront fini, ou utilisez « Mettre à jour quand même » dans Paramètres → Mises à jour.",
+  "updateNotice.openclawKeptTitle": "Votre OpenClaw plus récent est conservé",
+  "updateNotice.openclawKept": "Cette box utilise OpenClaw {installed}, plus récent que {tested}, la version testée par ClawBox. Les mises à jour le conservent et installent tout le reste. Certaines choses peuvent ne pas fonctionner.",
 
   // === External engine (TASK-2376) ===
   "localModels.external.title": "Moteur externe",
