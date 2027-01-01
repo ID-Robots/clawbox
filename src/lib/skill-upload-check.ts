@@ -136,8 +136,10 @@ const unquoted = (word: string) => word.replace(/(["'])[,;:)\]}.]+$/, "$1").repl
 /** A flag that carries a password, after its own program only: "-p" is a port to one, a folder or a process to the next. */
 const flagOf = (program: string, flag: string, between = "[^|;&]") => ({ value: new RegExp(String.raw`\s-${flag}${WORD}`, "g"), program: new RegExp(String.raw`(?<![\w-])(?:${program})(?![\w-])${between}*$`), name: new RegExp(String.raw`(?<![\w-])(?:${program})(?![\w-])`) });
 const echoedTo = (program: string) => ({ value: new RegExp(String.raw`(?<![\w-])(?:echo|printf)\s+(?:-\w+\s+|["']%s(?:\\n)?["']\s+){0,2}${WORD}\s*\|\s*${program}(?![\w-])`, "g") });
-/** One argument that is no password: the user, a file. */
-const SKIP = String.raw`(?:"[^"\n]{0,200}"|'[^'\n]{0,200}'|[^\s"'|;&<>]{1,200})\s+`;
+/** What the shell puts a value in for. */
+const SUBSTITUTED = String.raw`\$\((?:[^()\n]|\([^()\n]{0,80}\)){0,200}\)|\$\{[^{}\n]{0,200}\}|\x60[^\x60\n]{0,200}\x60`;
+/** One argument that is no password: the user, a file. Whole, as the shell joins it: `Home" Net"`, `Home\ Net`, `$(cat name)`. */
+const SKIP = String.raw`(?:"(?:[^"\\\n]|\\.){0,200}"|'[^'\n]{0,200}'|\\.|${SUBSTITUTED}|(?!${SUBSTITUTED})[^\s"'\\|;&<>]){1,200}\s+`;
 /** Passwords on a command line; `pair` is what stands between the user and the password where one word holds both. */
 const COMMANDS: readonly { value: RegExp; program?: RegExp; name?: RegExp; pair?: string }[] = [
   { value: new RegExp(String.raw`(?<![\w-])sshpass(?:\s+-(?:P\s*)?[^\sp]\S*){0,4}\s+-v?p\s*${WORD}`, "g") },
@@ -147,6 +149,7 @@ const COMMANDS: readonly { value: RegExp; program?: RegExp; name?: RegExp; pair?
   flagOf("ldap(?:search|add|modify|delete|passwd|whoami|compare|modrdn)", String.raw`\w{0,8}w\s*`),
   flagOf(String.raw`(?:docker|podman|nerdctl|buildah|skopeo|oc|az|crane\s+auth|helm\s+registry)\s+login|mongo(?:sh|dump|restore|export|import)?|cqlsh|cypher-shell|rabbitmqadmin|rdesktop|ncftp(?:get|put|ls)?|user(?:add|mod)`, String.raw`p\s*`),
   flagOf("redis-cli", String.raw`a\s*`),
+  flagOf("ssh-keygen", String.raw`q?[NP]\s*`),
   { ...flagOf("curl", String.raw`(?:\w{0,8}[uU]\s*|-(?:proxy-)?user[\s=]+)`, String.raw`(?:\\[\s\S]|\\$|"[^"\n]*"|'[^'\n]*'|[^|;&"'\\])`), pair: ":" },
   { ...flagOf("https?(?!:)|xhs?", String.raw`(?:a\s*|-auth[\s=]+)`), pair: ":" },
   { ...flagOf("ab", String.raw`[AP]\s*`), pair: ":" },
@@ -166,7 +169,9 @@ const COMMANDS: readonly { value: RegExp; program?: RegExp; name?: RegExp; pair?
   { value: new RegExp(String.raw`(?:wifi-sec|wireless-security)\.psk\s+${WORD}`, "g") },
   { value: new RegExp(String.raw`(?<![\w-])rabbitmqctl\s+(?:add_user|change_password|authenticate_user)\s+${SKIP}${WORD}`, "g") },
   { value: new RegExp(String.raw`(?<![\w-])mc\s+(?:alias\s+set|config\s+host\s+add)\s+${SKIP}${SKIP}${SKIP}${WORD}`, "g") },
-  { value: new RegExp(String.raw`(?<![\w-])qpdf\s[^|;&]{0,200}?--encrypt\s+(?:(?:""|'')\s+)?${WORD}`, "g") },
+  // The user's password, then the owner's: each on its own.
+  { value: new RegExp(String.raw`(?<![\w-])qpdf\s[^|;&]{0,200}?--encrypt\s+${WORD}`, "g") },
+  { value: new RegExp(String.raw`(?<![\w-])qpdf\s[^|;&]{0,200}?--encrypt\s+(?!-)${SKIP}${WORD}`, "g") },
   { value: new RegExp(String.raw`(?<![\w-])net\s+use\s+(?:[\w*]:?\s+)?\\\\\S{1,200}\s+(?:/user:\S{1,80}\s+)?(?!/)${WORD}`, "gi") },
   { value: new RegExp(String.raw`(?<![\w-])sqlplus\s+(?:-\w+\s+){0,3}(?!/)${WORD}`, "g"), pair: "/" },
   { ...flagOf(String.raw`smbclient|smbget|rpcclient|winexe|net\s+(?:rpc|ads)`, String.raw`(?:U\s*|-user[\s=]+)`), pair: "%" },
@@ -175,7 +180,7 @@ const COMMANDS: readonly { value: RegExp; program?: RegExp; name?: RegExp; pair?
   echoedTo(String.raw`(?:[^|;&]{0,200}?\s--password-stdin|(?:[\w./-]+\s+){0,4}(?:(?:smb)?passwd(?![\w-])|kinit(?![\w-])|cryptsetup(?![\w-])|su\s[^|;&]{0,80}?-c|gpg2?\s[^|;&]{0,200}?--passphrase-fd|openssl\s[^|;&]{0,200}?-pass(?:in|out)?\s+stdin))`),
   { value: new RegExp(String.raw`(?:\s--password-stdin|(?<![\w-])(?:sudo\s[^|;&<]{0,80}?-\w*S|(?:smb)?passwd|kinit|cryptsetup\s)[^|;&<]{0,200})\s*<<<\s*${WORD}`, "g") },
   // In a script: `auth=("admin", "…")`, `HTTPBasicAuth("admin", "…")`, `server.login("bot", "…")`.
-  { value: /(?:(?<![\w-])auth\s{0,9}=\s{0,9}|(?:Basic|Digest)Auth|\.login)\(\s{0,9}(?:[bru]?"[^"\n]{0,200}"|[bru]?'[^'\n]{0,200}'|[^\s"'(),]{1,100})\s{0,9},\s{0,9}(?:password\s{0,9}=\s{0,9})?[bru]?("[^"\n]{1,200}"|'[^'\n]{1,200}')/g },
+  { value: /(?:(?<![\w-])auth\s{0,9}=\s{0,9}|(?:Basic|Digest)Auth|\.login|\.username_pw_set)\(\s{0,9}(?:[bru]?"[^"\n]{0,200}"|[bru]?'[^'\n]{0,200}'|[^\s"'(),]{1,100})\s{0,9},\s{0,9}(?:password\s{0,9}=\s{0,9})?[bru]?("[^"\n]{1,200}"|'[^'\n]{1,200}')/g },
 ];
 /** The ways people write it down: "Login: admin / …", "with password …", "PIN 4512". */
 const SAID_RES: readonly RegExp[] = [
