@@ -7568,6 +7568,8 @@ const table: Record<string, string> = {
   "whatsNew.checkedBody": "Na een grotere codeerrun loopt een aparte controleur na wat u hebt gevraagd en stuurt terug wat niet klopt. De codeeragent opent met wat er nu loopt, een project is één gesprek met een overzicht, en als een run vastloopt helpt eerst de assistent en vraagt hij u pas als laatste.",
   "whatsNew.checkedSummary": "Een aparte controleur loopt na wat u hebt gevraagd, en de assistent helpt een vastgelopen run als eerste.",
   "whatsNew.checkedTitle": "Codeerruns die hun eigen werk controleren",
+  "whatsNew.clipPause": "Video pauzeren",
+  "whatsNew.clipPlay": "Video afspelen",
   "whatsNew.clipSound": "Met geluid afspelen",
   "whatsNew.clipSoundTaken": "Geen geluid tijdens een gesprek of terwijl de assistent spreekt",
   "whatsNew.closeFullscreen": "Volledig scherm sluiten",

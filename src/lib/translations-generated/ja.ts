@@ -7568,6 +7568,8 @@ const table: Record<string, string> = {
   "whatsNew.checkedBody": "大きめのコーディング実行のあと、別のチェック役が頼まれた内容を確かめ、できていないものを差し戻します。コーディングエージェントは今動いているものから開き、プロジェクトは概要つきの 1 つの会話になりました。実行が行き詰まると、まずアシスタントが助け、あなたに聞くのは最後です。",
   "whatsNew.checkedSummary": "別のチェック役が頼まれた内容を確かめ、行き詰まった実行はまずアシスタントが助けます。",
   "whatsNew.checkedTitle": "自分の仕事を確かめるコーディング実行",
+  "whatsNew.clipPause": "動画を一時停止",
+  "whatsNew.clipPlay": "動画を再生",
   "whatsNew.clipSound": "音声付きで再生",
   "whatsNew.clipSoundTaken": "通話中やアシスタントが話している間は音を出しません",
   "whatsNew.closeFullscreen": "全画面表示を閉じる",

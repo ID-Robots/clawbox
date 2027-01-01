@@ -7568,6 +7568,8 @@ const table: Record<string, string> = {
   "whatsNew.checkedBody": "Après une exécution de code importante, un vérificateur à part reprend ce que vous avez demandé et renvoie ce qui ne va pas. L'agent de code s'ouvre sur ce qui tourne, un projet est une seule conversation avec un aperçu, et quand une exécution est bloquée, l'assistant aide d'abord et vous demande en dernier.",
   "whatsNew.checkedSummary": "Un vérificateur à part reprend ce que vous avez demandé, et l'assistant aide d'abord une exécution bloquée.",
   "whatsNew.checkedTitle": "Des exécutions de code qui vérifient leur travail",
+  "whatsNew.clipPause": "Mettre la vidéo en pause",
+  "whatsNew.clipPlay": "Lire la vidéo",
   "whatsNew.clipSound": "Lire avec le son",
   "whatsNew.clipSoundTaken": "Pas de son pendant un appel ou quand l'assistant parle",
   "whatsNew.closeFullscreen": "Fermer le plein écran",

@@ -7568,6 +7568,8 @@ const table: Record<string, string> = {
   "whatsNew.checkedBody": "Efter en större kodkörning går en separat granskare igenom vad du bad om och skickar tillbaka det som inte stämmer. Kodagenten öppnas med det som körs nu, ett projekt är ett enda samtal med en översikt, och när en körning fastnar hjälper assistenten först och frågar dig sist.",
   "whatsNew.checkedSummary": "En separat granskare går igenom vad du bad om, och assistenten hjälper först när en körning fastnar.",
   "whatsNew.checkedTitle": "Kodkörningar som kontrollerar sitt arbete",
+  "whatsNew.clipPause": "Pausa videon",
+  "whatsNew.clipPlay": "Spela videon",
   "whatsNew.clipSound": "Spela med ljud",
   "whatsNew.clipSoundTaken": "Inget ljud under ett samtal eller medan assistenten talar",
   "whatsNew.closeFullscreen": "Stäng helskärm",

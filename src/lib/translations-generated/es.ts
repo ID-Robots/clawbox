@@ -7568,6 +7568,8 @@ const table: Record<string, string> = {
   "whatsNew.checkedBody": "Tras una ejecución de código grande, un revisor aparte repasa lo que pediste y devuelve lo que falla. El agente de código se abre con lo que está en marcha, un proyecto es una sola conversación con un resumen, y cuando una ejecución se atasca, el asistente ayuda primero y te pregunta a ti al final.",
   "whatsNew.checkedSummary": "Un revisor aparte repasa lo que pediste, y el asistente ayuda primero cuando una ejecución se atasca.",
   "whatsNew.checkedTitle": "Ejecuciones de código que revisan su trabajo",
+  "whatsNew.clipPause": "Pausar el vídeo",
+  "whatsNew.clipPlay": "Reproducir el vídeo",
   "whatsNew.clipSound": "Reproducir con sonido",
   "whatsNew.clipSoundTaken": "Sin sonido durante una llamada o mientras habla el asistente",
   "whatsNew.closeFullscreen": "Cerrar pantalla completa",

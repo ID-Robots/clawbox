@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import type { ReleaseMedia } from "@/lib/release-highlights";
 import { whatsNewEn } from "@/lib/edition-translations/en-whats-new";
 import { useClipSound, type ClipSound } from "@/lib/use-clip-sound";
-import { CLIP_TIMEOUT_MS, ClipSoundButton, ClipVideo, REDUCED_MOTION, useMediaQuery } from "@/components/WhatsNewClip";
+import { CLIP_TIMEOUT_MS, ClipPauseButton, ClipSoundButton, ClipVideo, REDUCED_MOTION, useMediaQuery } from "@/components/WhatsNewClip";
 
 /** The panel's `tr`: the catalogue's text, else the English floor — never the raw key. */
 export type Floor = (key: string, english: string, params?: Record<string, string>) => string;
@@ -811,7 +811,7 @@ function videoOf(item: ShowcaseItem, failed: ReadonlySet<string>): { src: string
   return video && !failed.has(video.src) ? video : null;
 }
 
-function Stage({ item, view, feature, active, next, video, sound, loop, tr, reduced, onFailed, onRefused, onShown, onStarted, onEnded }: {
+function Stage({ item, view, feature, active, next, video, sound, paused, onPaused, loop, tr, reduced, onFailed, onRefused, onShown, onStarted, onEnded }: {
   item: ShowcaseItem;
   view: StageView;
   feature: Feature;
@@ -820,6 +820,9 @@ function Stage({ item, view, feature, active, next, video, sound, loop, tr, redu
   next: boolean;
   video: ReturnType<typeof videoOf>;
   sound: ClipSound;
+  /** The owner paused the clips: they wait, on every feature, until play is pressed. */
+  paused: boolean;
+  onPaused: (paused: boolean) => void;
   loop: boolean;
   tr: Floor;
   reduced: boolean;
@@ -898,6 +901,7 @@ function Stage({ item, view, feature, active, next, video, sound, loop, tr, redu
             captions={video.captions}
             active={active}
             playing={playing}
+            paused={paused && !reduced}
             sound={sound.sound}
             loop={loop}
             onFailed={() => onFailed(video.src)}
@@ -909,6 +913,15 @@ function Stage({ item, view, feature, active, next, video, sound, loop, tr, redu
           />
         )}
       </div>
+      {active && video && !reduced && (
+        <ClipPauseButton
+          clip={sound}
+          paused={paused}
+          onPaused={onPaused}
+          pauseLabel={tr("whatsNew.clipPause", whatsNewEn["whatsNew.clipPause"])}
+          playLabel={tr("whatsNew.clipPlay", whatsNewEn["whatsNew.clipPlay"])}
+        />
+      )}
       {active && video && (
         <ClipSoundButton
           clip={sound}
@@ -958,6 +971,7 @@ export default function UpdateWhatsNewShowcase({
   const [focused, setFocused] = useState(false);
   /** Held by a tap, until the next one. */
   const [held, setHeld] = useState(false);
+  const [clipPaused, setClipPaused] = useState(false);
   /** Clips, posters and screenshots that failed: never asked for again. */
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
   /** The clip on show (`kind:src`) once it showed its first frame — this visit only: moving to another slide clears it. */
@@ -977,6 +991,8 @@ export default function UpdateWhatsNewShowcase({
   const touchedAt = useRef(Number.NEGATIVE_INFINITY);
   const current = Math.max(0, Math.min(index, count - 1));
   const sound = useClipSound(current, waits);
+  // Less motion asked for meanwhile: a paused clip gives way to its still, it is not played on.
+  if (clipPaused && waits) { setClipPaused(false); sound.set(false); }
   const paused = held || focused || (hovered && !sound.sound);
   const item = items[current] as ShowcaseItem | undefined;
   const feature = featureOf(item?.key ?? "");
@@ -998,14 +1014,14 @@ export default function UpdateWhatsNewShowcase({
   const clipKey = activeView?.kind === "clip" || activeView?.kind === "frame" ? `${activeView.kind}:${activeView.media.src}` : null;
   const loading = !playing && clipKey !== null && shownClip !== clipKey;
 
-  // The speaker button had the focus and this feature has none to take it over: the panel does, and holds nothing by it.
+  // The clip's button had the focus and this feature has none to take it over: the panel does, and holds nothing by it.
   const panel = useRef<HTMLDivElement>(null);
   const handing = useRef(false);
   const speaker = video !== null;
   const { refocusRef } = sound;
   useLayoutEffect(() => {
     if (speaker || !refocusRef.current || document.activeElement !== document.body) return;
-    refocusRef.current = false;
+    refocusRef.current = null;
     handing.current = true;
     panel.current?.focus({ preventScroll: true });
     handing.current = false;
@@ -1018,10 +1034,10 @@ export default function UpdateWhatsNewShowcase({
   }, [current, count]);
 
   useEffect(() => {
-    if (count < 2 || paused || loading || (playing && !ended)) return;
+    if (count < 2 || paused || loading || (playing && (!ended || clipPaused))) return;
     const timer = setTimeout(turn, playing ? 0 : SHOWCASE_ADVANCE_MS);
     return () => clearTimeout(timer);
-  }, [count, paused, loading, playing, ended, turn]);
+  }, [count, paused, loading, playing, ended, clipPaused, turn]);
 
   // The narrow chip row scrolls sideways: keep the chip that is on in sight.
   // The row only, never the page around it.
@@ -1114,8 +1130,8 @@ export default function UpdateWhatsNewShowcase({
         data-held={held ? "true" : "false"}
         onMouseEnter={onMouseEnter}
         onMouseLeave={() => setHovered(false)}
-        // Not by the speaker button: it is pressed to hear the show go on.
-        onFocus={(event) => setFocused(!handing.current && !event.target.hasAttribute("data-clip-sound"))}
+        // Not by the clip's own buttons: they are pressed for the show to go on.
+        onFocus={(event) => setFocused(!handing.current && !event.target.matches("[data-clip-sound], [data-clip-pause]"))}
         onBlur={onBlur}
         onKeyDown={onKeyDown}
         onTouchStart={narrow ? onTouchStart : undefined}
@@ -1186,13 +1202,15 @@ export default function UpdateWhatsNewShowcase({
                   next={at === (current + 1) % count}
                   video={videoOf(entry, failed)}
                   sound={sound}
+                  paused={clipPaused}
+                  onPaused={setClipPaused}
                   loop={at === current && !sound.sound && (paused || count < 2)}
                   tr={tr}
                   reduced={waits}
                   onRefused={() => setRefused(true)}
                   onFailed={markFailed}
                   onShown={markShown}
-                  onStarted={() => setEndedWith(null)}
+                  onStarted={() => { setEndedWith(null); setClipPaused(false); }}
                   onEnded={() => { if (waits) sound.set(false); else setEndedWith(sound.sound); }}
                 />
               );
