@@ -40,10 +40,11 @@ function setup({ gateway = false, opening, greeting }: { gateway?: boolean; open
     onTurnSettled: settled,
     newId: () => `id-${++ids}`,
   });
+  const mic = new FakeMic();
   const start = () => engine.start({
-    sessionKey: KEY, mic: new FakeMic() as unknown as MediaStream, output: document.createElement("audio"), signal: controller.signal, opening, greeting, on: (event) => events.push(event),
+    sessionKey: KEY, mic: mic as unknown as MediaStream, output: document.createElement("audio"), signal: controller.signal, opening, greeting, on: (event) => events.push(event),
   });
-  return { engine, start, controller, settled, connect: async () => { const starting = start(); await pass(0); await starting; } };
+  return { engine, start, controller, settled, track: mic.tracks[0], connect: async () => { const starting = start(); await pass(0); await starting; } };
 }
 
 beforeEach(() => {
@@ -172,6 +173,51 @@ describe("the first line (TASK-4243)", () => {
     void engine.stop("paused");
     await pass(5_000);
     expect(greetings()).toEqual([]);
+  });
+
+  it("does not reach the provider through the microphone, which is the owner's again right after it", async () => {
+    const { connect, track } = setup({ greeting: HI });
+    await connect();
+    await pass(2_000);
+    expect(track.enabled).toBe(true); // given to the voice, and not heard yet
+    peer.level = 0.3;
+    await pass(200);
+    expect(track.enabled).toBe(false);
+    peer.level = 0;
+    await pass(600);
+    expect(track.enabled).toBe(true);
+    peer.level = 0.3; // any later answer
+    await pass(1_000);
+    expect(track.enabled).toBe(true);
+  });
+
+  it("leaves a muted microphone off, and keeps it from nobody who has begun to speak, nor for long", async () => {
+    const muted = setup({ greeting: HI });
+    await muted.connect();
+    await pass(1_000);
+    peer.level = 0.3;
+    await pass(200);
+    muted.track.enabled = false; // as the page does it
+    muted.engine.setMuted(true);
+    peer.level = 0;
+    await pass(1_000);
+    expect(muted.track.enabled).toBe(false);
+
+    const talking = setup({ greeting: HI });
+    await talking.connect();
+    await pass(1_000);
+    heard("What is on today?");
+    peer.level = 0.3;
+    await pass(200);
+    expect(talking.track.enabled).toBe(true);
+
+    peer.level = 0;
+    const endless = setup({ greeting: HI });
+    await endless.connect();
+    await pass(1_000);
+    peer.level = 0.3;
+    await pass(6_000);
+    expect(endless.track.enabled).toBe(true);
   });
 
   it("comes before what the assistant finished during a pause, and is not quoted in a short request", async () => {

@@ -76,6 +76,8 @@ const firstLine = (line: string) => `You speak first in this call. Say this to t
 const GREET_AFTER_MS = 700;
 /** The voice begins 1.2 to 1.5 s after it was given something to say. */
 const GREET_BEGINS_MS = 4_000;
+/** No first line is longer. */
+const GREET_SOUNDS_MS = 5_000;
 const REST_IN_CHAT = " (The rest of the answer is in the chat.)";
 
 export interface ClawboxAiLiveOptions extends Pick<SimpleCallOptions, "sendTurn" | "gateway" | "onTurnSettled" | "newId"> {
@@ -201,6 +203,7 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
 
   let live = false;
   let speaking = false;
+  let muted = false;
   let loudness = 0;
   const microphone = createHearing();
   let shown: "listening" | "speaking" | "working" | null = null;
@@ -309,9 +312,17 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
       await sleep(LIVE_LEVEL_POLL_MS);
       if (stopped || deaf || runs.some((run) => hasWords(run.text, false))) return;
     }
+    const wait = async (done: () => boolean, ms: number) => {
+      for (const since = Date.now(); !stopped && !done() && Date.now() - since < ms;) await sleep(LIVE_LEVEL_POLL_MS);
+    };
     append("commentary", null, firstLine(line));
-    for (const sent = Date.now(); !stopped && !speaking && Date.now() - sent < GREET_BEGINS_MS;) await sleep(LIVE_LEVEL_POLL_MS);
-    await voiceFinished(() => speaking, () => stopped);
+    await wait(() => speaking, GREET_BEGINS_MS);
+    // The first sound of a call: the browser has not learnt yet to take it out of the microphone, and the voice
+    // answered to its own "Hi". As long as it sounds the provider is sent silence, unless the owner is in between.
+    const open = runs.some((run) => run.role === "user") ? [] : call?.mic.getAudioTracks().filter((track) => track.enabled) ?? [];
+    for (const track of open) track.enabled = false;
+    await wait(() => !speaking, GREET_SOUNDS_MS);
+    if (!muted) for (const track of open) track.enabled = true;
     // It asks nothing: a short first request goes to the chat without it (`takeRequest`).
     for (const run of runs) if (run.role === "assistant") run.sent = run.text.length;
   };
@@ -557,7 +568,8 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
       emit({ t: "greeting", spoken: Boolean(call.greeting) });
       if (call.greeting) greeted = greet(call.greeting);
     },
-    setMuted() { /* the shell switches the track off, and that is all the provider needs */ },
+    // The shell switches the track off, and that is all the provider needs.
+    setMuted(on) { muted = on; },
     interrupt() { /* the provider hears the owner talk over it */ },
     outputLevel: () => (speaking ? loudness : 0),
     awaited: () => asking,
