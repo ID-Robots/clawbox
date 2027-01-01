@@ -139,7 +139,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** The view comes after the status line, later still on a loaded machine; until then the canvas takes no key or click. */
+const viewUp = () => waitFor(() => expect(contexts).not.toHaveLength(0));
+
 async function mount(onOpenPage = vi.fn(), onIngest = vi.fn()) {
+  contexts = []; // a map mounted before this one does not count
   const view = render(
     <I18nProvider>
       <PrimeRadiantMap revision={0} onOpenPage={onOpenPage} onIngest={onIngest} />
@@ -148,6 +152,7 @@ async function mount(onOpenPage = vi.fn(), onIngest = vi.fn()) {
   // The first mount in a file pays for I18nProvider's catalogue import, which a
   // loaded runner can take longer than the default 5 s to finish.
   await waitFor(() => expect(screen.getByTestId("prime-radiant-map-status")).toHaveTextContent("Pages: 6"), { timeout: 15_000 });
+  await viewUp();
   return { ...view, onOpenPage, onIngest };
 }
 
@@ -648,6 +653,7 @@ describe("PrimeRadiantMap", () => {
     const status = () => screen.getByTestId("prime-radiant-map-status");
     // √(50 · 200) = 100 of the busiest, and the verified page 150 however few links it has.
     await waitFor(() => expect(status()).toHaveTextContent("Pages: 101 of 200 · Links: 99 of 199"), { timeout: 15_000 });
+    await viewUp();
     const slider = screen.getByRole("slider", { name: "How many pages to show" });
     expect(slider).toHaveValue("50");
     expect(slider).toHaveAttribute("aria-valuetext", "101 of 200 pages");
@@ -691,6 +697,9 @@ describe("PrimeRadiantMap", () => {
     );
     await waitFor(() => expect(screen.getByTestId("prime-radiant-map-status")).toHaveTextContent("Pages: 101 of 200"), { timeout: 15_000 });
     first.unmount();
+    // Only the second map counts from here.
+    contexts = [];
+    setStates.mockClear();
     graph = { ...CHAIN, revision: "4".repeat(40) };
     verifiedFails = true;
     render(
@@ -700,6 +709,7 @@ describe("PrimeRadiantMap", () => {
     );
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([u]) => String(u).includes("verified=true"))).toHaveLength(2));
     await waitFor(() => expect(screen.getByTestId("prime-radiant-map-status")).toHaveTextContent("Pages: 101 of 200"));
+    await viewUp();
     expect(lastStates(setStates)[150]).not.toBe(STATE_HIDDEN);
   });
 
@@ -822,6 +832,7 @@ describe("PrimeRadiantMap", () => {
       </I18nProvider>,
     );
     await waitFor(() => expect(screen.getByTestId("prime-radiant-map-status")).toHaveTextContent("Pages: 6"), { timeout: 15_000 });
+    await viewUp();
     const canvas = screen.getByTestId("prime-radiant-map-canvas");
     fireEvent.keyDown(canvas, { key: "Escape" });
     await waitFor(() => expect(screen.queryByTestId("prime-radiant-map-selected")).toBeNull());
