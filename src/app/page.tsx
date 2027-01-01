@@ -4371,8 +4371,8 @@ function ChromeDesktopInner() {
       const left = wallpaperIdAfterDelete(wallpaperId, idx, before, persistableFallbackWallpaperId);
       if (left === wallpaperId) return;
       setWallpaperId(left);
-      // No pick (the sign-in screen), but in the place of one still waiting to be saved.
-      savePreferences({ wp_id: left, picked: false }, "wp_id");
+      // A new number and no pick, for the sign-in screen.
+      savePreferences({ wp_id: left, picked: false });
     },
   }), [renderedWallpaperId, wpFit, wpBgColor, wpOpacity, paintedWpOpacity, mascotHidden, wallpapers, customWallpapers, storeCustomWallpapers, wallpaperId, persistableFallbackWallpaperId, liveWallpaper, savePreferences]);
 

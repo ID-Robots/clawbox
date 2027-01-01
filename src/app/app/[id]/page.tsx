@@ -114,7 +114,7 @@ function usePreferenceSaver(loadedRef: { current: boolean }) {
   // `picked`: the owner's own choice and nothing beside it, so there is no default in it to wait for.
   return useCallback((body: Record<string, unknown>, picked = false) => {
     if (!picked && !loadedRef.current) return;
-    const slot = Object.keys(body).filter((key) => key !== "picked").join(",");
+    const slot = Object.keys(body).join(",");
     const pending = timers.current.get(slot);
     if (pending) clearTimeout(pending);
     timers.current.set(slot, setTimeout(() => {
@@ -321,7 +321,7 @@ function useAppearance(enabled: boolean, wallpaperHarness: string | null) {
         const left = wallpaperIdAfterDelete(wallpaperId, idx, before, persistableFallbackWallpaperId);
         if (left === wallpaperId) return;
         setWallpaperId(left);
-        // No pick (the sign-in screen), but in the place of one still waiting to be saved.
+        // A new number and no pick, for the sign-in screen.
         save({ wp_id: left, picked: false }, true);
       },
     },

@@ -17,13 +17,14 @@ export const dynamic = "force-dynamic";
  *   PUT { seconds }      → how long a new sign-in lasts
  *   PUT { wallpaper: true, look } → the wallpaper is shown there: the one the owner sees on the page (SeenWallpaper)
  *   PUT { wallpaper: false } → it is not
- *   PUT { id, picture, browser } → the box's copy of an uploaded picture, and the browser it is numbered in; picture null: another one is coming
- *   PUT { removed, browser }     → the uploaded picture with that number was removed there
+ *   PUT { id, picture, print } → the box's copy of an uploaded picture, and what its browser calls it; picture null: another one is coming
+ *   PUT { removed }      → the uploaded picture its browser calls that was removed
  */
 
 /** A picture as Settings sends it: at most 2560 pixels long, as text. */
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
 
+const isPrint = (one: unknown): one is string => typeof one === "string" && /^[0-9a-z]{1,64}$/.test(one);
 const refuse = (error: string, code: string, status: number) => NextResponse.json({ error, code }, { status });
 const answer = async () => NextResponse.json(await loginScreenSettings(), { headers: { "Cache-Control": "no-store" } });
 
@@ -38,9 +39,7 @@ export async function PUT(request: Request) {
 
   const read = await readJsonObject(request, MAX_BODY_BYTES);
   if (!read.ok) return refuse("That could not be read.", "bad_request", read.reason === "too_long" ? 413 : 400);
-  const { seconds, wallpaper, look, id, picture, removed, browser: from } = read.body;
-  // None when it is no id: then no number is trusted (removeLoginPicture).
-  const browser = typeof from === "string" && /^[0-9a-z]{1,64}$/i.test(from) ? from : undefined;
+  const { seconds, wallpaper, look, id, picture, removed, print } = read.body;
   try {
     if (isSessionSeconds(seconds)) await set(SESSION_SECONDS_KEY, seconds);
     else if (typeof wallpaper === "boolean") {
@@ -48,9 +47,9 @@ export async function PUT(request: Request) {
       if (wallpaper && !seen) return refuse("The tick does not say which wallpaper was seen.", "bad_request", 400);
       await showLoginWallpaper(seen);
     }
-    else if (typeof removed === "number" && Number.isSafeInteger(removed) && removed >= 0) await removeLoginPicture(removed, browser);
+    else if (isPrint(removed)) await removeLoginPicture(removed);
     else if (typeof id === "string" && picture === null) await dropLoginPicture(id);
-    else if (typeof id !== "string" || typeof picture !== "string" || !(await keepLoginPicture(id, picture, browser))) return refuse("That is not a setting of the sign-in screen.", "bad_request", 400);
+    else if (typeof id !== "string" || typeof picture !== "string" || !(await keepLoginPicture(id, picture, isPrint(print) ? print : undefined))) return refuse("That is not a setting of the sign-in screen.", "bad_request", 400);
     return await answer();
   } catch (err) {
     console.error("[login-screen] not saved:", err instanceof Error ? err.message : err);

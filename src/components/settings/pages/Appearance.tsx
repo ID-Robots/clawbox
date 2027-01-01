@@ -28,14 +28,14 @@ export default function Appearance({ titleId, ui, state, block, sessionUser }: P
     ...ui.wallpapers.map((one) => ({ id: one.id, name: one.name, image: one.image, own: -1 })),
     ...ui.customWallpapers.map((image, i) => ({ id: customWallpaperId(i), name: t("settings.customWallpaper", { n: i + 1 }), image, own: i })),
   ];
-  const [removed, setRemoved] = useState<{ index: number } | null>(null);
+  const [removed, setRemoved] = useState<{ picture: string } | null>(null);
   const now = { id: ui.wallpaperId, image: pictures.find((one) => one.id === ui.wallpaperId)?.image };
   const changed = asked !== null && (asked.id !== now.id || asked.image !== now.image);
   const remove = (index: number) => {
-    // Removing one chooses none: only a picture chosen here before stays so, under its new number.
-    setPicked((picked || changed) && ui.wallpaperId !== customWallpaperId(index));
+    // Removing one chooses none, also of what was chosen here before: somebody may have chosen another since, in another browser.
+    setPicked(false);
     setAsked(null);
-    setRemoved({ index });
+    setRemoved({ picture: ui.customWallpapers[index] });
     ui.onCustomWallpaperDelete(index);
   };
   return (

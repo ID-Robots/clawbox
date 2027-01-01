@@ -239,8 +239,8 @@ describe("/app/settings — Appearance", () => {
     fireEvent.click(screen.getByTestId("delete-custom-0"));
     expect(screen.getByTestId("ui-custom").textContent).toBe("1");
     expect(screen.getByTestId("ui-wallpaper").textContent).toBe("custom-0");
-    // A new number and no pick, in the place of the pick before it: the sign-in screen does not follow it (TASK-4249).
-    await waitFor(() => expect(posts).toEqual([{ wp_id: "custom-0", picked: false }]), SAVED_SOON);
+    // A new number and no pick: the sign-in screen does not follow it, only the pick before it (TASK-4249).
+    await waitFor(() => expect(posts).toEqual([{ wp_id: "custom-1" }, { wp_id: "custom-0", picked: false }]), SAVED_SOON);
   });
 
   it("falls back to a built-in wallpaper when the deleted upload is the one on screen", async () => {

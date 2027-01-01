@@ -2,7 +2,7 @@ import { randomBytes } from "crypto";
 import fsp from "fs/promises";
 import { builtinWallpapers, paintedWallpaperOpacity, renderedWallpaperId } from "@/lib/builtin-wallpapers";
 import { CONFIG_ROOT, DATA_DIR, get, getAll, set, setMany } from "@/lib/config-store";
-import { customWallpaperId, customWallpaperIndex } from "@/lib/custom-wallpapers";
+import { customWallpaperIndex } from "@/lib/custom-wallpapers";
 import { getActiveHarnessSource } from "@/lib/harness";
 import { LIVE_WALLPAPERS, liveWallpaperUrl } from "@/lib/live-wallpapers";
 import { LOGIN_WALLPAPER_KEY, SESSION_SECONDS_KEY, sessionSecondsFrom, type LoginScreenSettings, type LoginWallpaper } from "@/lib/login-screen";
@@ -35,8 +35,8 @@ const LOOK_KEYS = ["wp_id", "wp_live", "wp_fit", "wp_opacity", "wp_bg_color"] as
 type Look = Partial<Record<(typeof LOOK_KEYS)[number], unknown>>;
 /** The `custom-<n>` the copy was made of: it is shown only while that one is the chosen one. */
 const PICTURE_KEY = "login_wallpaper_picture";
-/** The browser it came from, whose number that is. For the owner's removals, and in no answer. */
-const BROWSER_KEY = "login_wallpaper_browser";
+/** What its browser calls the picture the copy was made of (`printOf`, settings/LoginScreen.tsx): its number there says nothing in another one. In no answer. */
+const PRINT_KEY = "login_wallpaper_print";
 const PICTURE_FILE = path.join(DATA_DIR, "login-wallpaper.webp");
 /** The longer side of the copy. */
 const PICTURE_SIDE = 2560;
@@ -156,7 +156,7 @@ export function followOwnersWallpaper(written: Record<string, unknown>): Promise
 }
 
 async function dropCopy(): Promise<void> {
-  await setMany({ [PICTURE_KEY]: undefined, [BROWSER_KEY]: undefined });
+  await setMany({ [PICTURE_KEY]: undefined, [PRINT_KEY]: undefined });
   await fsp.rm(PICTURE_FILE, { force: true });
 }
 
@@ -168,35 +168,24 @@ export function dropLoginPicture(id: string): Promise<void> {
 }
 
 /**
- * The owner removed uploaded picture `index` in `browser`: a copy of it goes, the choice of it is forgotten, and the ones
- * after it move down one, as in the browser's list. The desktop may be showing
- * another wallpaper meanwhile, so its own renumbering does not do this. In
- * another browser than the copy is from that number is another picture, and
- * nothing changes; when either does not say which it is, the copy goes
- * whatever the number.
+ * The owner removed an uploaded picture, in any browser. When it is the one the
+ * copy was made of, the copy goes and the choice of it is forgotten; any other
+ * changes nothing, whatever number either has by now. A copy that does not say
+ * what it was made of goes too.
  */
-export function removeLoginPicture(index: number, browser: string | undefined): Promise<void> {
+export function removeLoginPicture(print: string): Promise<void> {
   return withLock(async () => {
     const owners = lookOf(await get(LOGIN_WALLPAPER_KEY));
-    if (!owners) return;
     const copied = await get(PICTURE_KEY);
-    const from = await get(BROWSER_KEY);
-    if (copied && from && browser && from !== browser) return;
-    const known = !copied || (browser !== undefined && from === browser);
+    if (!owners || !copied || ((await get(PRINT_KEY)) ?? print) !== print) return;
+    await dropCopy();
     // None, rather than a number the next picture in the list has now.
-    const moved = (id: unknown) => {
-      const at = typeof id === "string" ? customWallpaperIndex(id) : null;
-      if (at === null || (known && at < index)) return id;
-      return known && at > index ? customWallpaperId(at - 1) : null;
-    };
-    const left = moved(copied);
-    if (left === null) await dropCopy();
-    await setMany({ [LOGIN_WALLPAPER_KEY]: { ...owners, wp_id: moved(owners.wp_id) }, ...(left === null ? {} : { [PICTURE_KEY]: left }) });
+    if (owners.wp_id === copied) await set(LOGIN_WALLPAPER_KEY, { ...owners, wp_id: null });
   });
 }
 
 /** Keeps the box's copy of an uploaded picture. False: the checkbox is off, or it is no picture. */
-export function keepLoginPicture(id: string, picture: string, browser: string | undefined): Promise<boolean> {
+export function keepLoginPicture(id: string, picture: string, print: string | undefined): Promise<boolean> {
   return withLock(async () => {
     const data = /^data:image\/(?:webp|png|jpeg);base64,([A-Za-z0-9+/=]+)$/.exec(picture)?.[1];
     if (customWallpaperIndex(id) === null || !lookOf(await get(LOGIN_WALLPAPER_KEY))) return false;
@@ -215,7 +204,7 @@ export function keepLoginPicture(id: string, picture: string, browser: string | 
     } finally {
       await fsp.rm(tmp, { force: true });
     }
-    await setMany({ [PICTURE_KEY]: id, [BROWSER_KEY]: browser });
+    await setMany({ [PICTURE_KEY]: id, [PRINT_KEY]: print });
     return true;
   });
 }
