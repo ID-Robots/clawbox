@@ -61,7 +61,7 @@ function NotSaved({ unsaved, save }: Pick<ReturnType<typeof useLoginScreen>, "un
  * browser, whose first picture is a different one, nor because somebody else
  * put an uploaded picture on the desktop.
  */
-export function LoginWallpaperCheck({ who, wallpaperId, pictures, picked }: { who: SettledSessionUser; wallpaperId: string; pictures: readonly string[]; picked: boolean }) {
+export function LoginWallpaperCheck({ who, wallpaperId, pictures, picked, removed }: { who: SettledSessionUser; wallpaperId: string; pictures: readonly string[]; picked: boolean; removed?: { index: number } | null }) {
   const { t } = useT();
   const { saved, unsaved, saving, save } = useLoginScreen(who);
   const on = saved?.wallpaper === true;
@@ -73,12 +73,26 @@ export function LoginWallpaperCheck({ who, wallpaperId, pictures, picked }: { wh
   const sent = useRef<{ id: string; picture: string } | null>(null);
   // One after the other, so the last one picked is the one the box keeps.
   const sending = useRef<Promise<void>>(Promise.resolve());
+  // One of this browser's pictures was removed, at or before the one the sign-in screen shows: whichever the desktop has now.
+  const shown = copied ?? saved?.chosen ?? null;
+  const shownIndex = shown === null ? null : customWallpaperIndex(shown);
+  const told = useRef(removed);
+  useEffect(() => {
+    if (!saved || !removed || told.current === removed) return;
+    told.current = removed;
+    // The list is one shorter already; a number past its end is another browser's.
+    if (!on || shownIndex === null || removed.index > shownIndex || shownIndex > pictures.length) return;
+    sent.current = null;
+    void save({ removed: removed.index });
+  }, [saved, removed, on, shownIndex, pictures.length, save]);
   useEffect(() => {
     if (!on || !picture || (copied === wallpaperId && !picked)) return;
     if (sent.current?.id === wallpaperId && sent.current.picture === picture) return;
     const one = { id: wallpaperId, picture };
     sent.current = one;
     sending.current = sending.current.then(async () => {
+      // Another picture takes the same number: the one before it is not shown until this one is there.
+      if (sent.current === one && copied === one.id) await save({ id: one.id, picture: null });
       const copy = sent.current === one ? await wallpaperCopy(picture).catch(() => null) : null;
       // Another one was picked meanwhile, or the box was unticked.
       if (sent.current === one) await save({ id: one.id, picture: copy ?? "" });

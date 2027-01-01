@@ -222,6 +222,20 @@ describe("whose wallpaper it is", () => {
     expect([wallpaper.kind, wallpaper.opacity, body.toString()]).toEqual(["picture", 80, HERMES]);
   });
 
+  it("the owner's pick counts when the desktop has that one already, and the photo before it is gone", async () => {
+    for (const pick of [{ wp_id: "hermes" }, { wp_live: "live:aurora", picked: true }]) {
+      await save({ wp_live: "", picked: true }, owner());
+      await save({ wp_id: "custom-0" }, owner());
+      expect((await put({ id: "custom-0", picture: await photo("#123") })).status).toBe(200);
+      expect((await seen()).type).toBe("image/webp");
+      const { picked, ...same } = { picked: false, ...pick };
+      await save(same, bob());
+      expect((await seen()).type).toBe("image/webp");
+      await save(picked ? pick : same, owner());
+      expect((await seen()).body.toString()).toBe(picked ? AURORA : HERMES);
+    }
+  });
+
   it("follows the owner's own change, and only while the checkbox is on", async () => {
     await save({ wp_live: "live:aurora" }, owner());
     expect((await seen()).body.toString()).toBe(AURORA);
@@ -260,6 +274,54 @@ describe("the copy of an uploaded picture", () => {
     }
     expect((await put({ id: "../x", picture: await photo("#123", "png") })).status).toBe(400);
     expect(fs.existsSync(copy())).toBe(false);
+  });
+
+  describe("the photo before is no longer readable", () => {
+    const look = () => config().login_wallpaper as { wp_id?: string };
+    beforeEach(async () => {
+      store({ "pref:wp_id": "custom-1" });
+      await put({ wallpaper: true });
+      await put({ id: "custom-1", picture: await photo("#3366cc") });
+      expect((await seen()).status).toBe(200);
+    });
+    const gone = async () => {
+      expect(await seen()).toMatchObject({ wallpaper: null, status: 404 });
+      expect(fs.existsSync(copy())).toBe(false);
+    };
+
+    it("while the copy of a new upload in its place is being made, and when that fails", async () => {
+      expect((await put({ id: "custom-1", picture: null })).status).toBe(200);
+      await gone();
+      expect((await put({ id: "custom-1", picture: await photo("#123") })).status).toBe(200);
+      expect((await put({ id: "custom-1", picture: "" })).status).toBe(400);
+      await gone();
+    });
+
+    it("when another wallpaper was picked between, and a new upload gets its number", async () => {
+      const preferences = await import("@/app/setup-api/preferences/route");
+      for (const wp_id of ["hermes", "custom-1"]) await preferences.POST(new Request("http://localhost/setup-api/preferences", { method: "POST", headers: { cookie: session.cookie }, body: JSON.stringify({ wp_id }) }));
+      await gone();
+    });
+
+    it("when it is removed, whatever the desktop has by then; another one removed leaves it", async () => {
+      store({ "pref:wp_id": "hermes" });
+      const before = await seen();
+      // After it in the list: nothing. Before it: the same photo, one number down.
+      expect((await put({ removed: 2 })).status).toBe(200);
+      expect(await seen()).toEqual(before);
+      expect((await (await put({ removed: 0 })).json()).picture).toBe("custom-0");
+      expect(look().wp_id).toBe("custom-0");
+      expect(await seen()).toEqual(before);
+      await put({ removed: 0 });
+      await gone();
+    });
+
+    it("but another person cannot take it off", async () => {
+      const before = await seen();
+      for (const change of [{ removed: 1 }, { id: "custom-1", picture: null }]) expect((await put(change, { cookie: bobCookie() })).status).toBe(403);
+      for (const removed of [-1, 0.5, "1", null]) expect((await put({ removed })).status).toBe(400);
+      expect(await seen()).toEqual(before);
+    });
   });
 
   it("a copy that could not be kept leaves no other picture under its name", async () => {

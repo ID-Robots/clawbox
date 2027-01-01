@@ -153,7 +153,7 @@ describe("/app/settings — Appearance", () => {
 
     // The owner's own move is what writes it.
     fireEvent.click(screen.getByTestId("pick-opacity"));
-    await waitFor(() => expect(posts.at(-1)).toMatchObject({ wp_fit: "center", wp_opacity: 80 }), SAVED_SOON);
+    await waitFor(() => expect(posts.at(-1)).toEqual({ wp_opacity: 80 }), SAVED_SOON);
   });
 
   it("saves a wallpaper, a fit and an opacity to the preferences the desktop reads", async () => {
@@ -163,14 +163,16 @@ describe("/app/settings — Appearance", () => {
 
     fireEvent.click(screen.getByTestId("pick-clawbox"));
     expect(screen.getByTestId("ui-wallpaper").textContent).toBe("clawbox");
-    await waitFor(() => expect(posts.at(-1)).toMatchObject({ wp_id: "clawbox" }), SAVED_SOON);
+    await waitFor(() => expect(posts).toEqual([{ wp_id: "clawbox" }]), SAVED_SOON);
 
+    // Each on its own, without what was not picked: that may be somebody else's.
     fireEvent.click(screen.getByTestId("pick-center"));
     fireEvent.click(screen.getByTestId("pick-opacity"));
-    await waitFor(
-      () => expect(posts.at(-1)).toMatchObject({ wp_id: "clawbox", wp_fit: "center", wp_opacity: 80 }),
-      SAVED_SOON,
-    );
+    await waitFor(() => expect(posts.slice(1)).toEqual([{ wp_fit: "center" }, { wp_opacity: 80 }]), SAVED_SOON);
+
+    // Also the one that is on already: the sign-in screen may have another (login-wallpaper.ts).
+    fireEvent.click(screen.getByTestId("pick-clawbox"));
+    await waitFor(() => expect(posts.slice(3)).toEqual([{ wp_id: "clawbox" }]), SAVED_SOON);
   });
 
   it("saves the mascot switch on its own key", async () => {

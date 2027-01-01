@@ -2,7 +2,7 @@ import { randomBytes } from "crypto";
 import fsp from "fs/promises";
 import { builtinWallpapers, paintedWallpaperOpacity, renderedWallpaperId } from "@/lib/builtin-wallpapers";
 import { CONFIG_ROOT, DATA_DIR, get, getAll, set, setMany } from "@/lib/config-store";
-import { customWallpaperIndex } from "@/lib/custom-wallpapers";
+import { customWallpaperId, customWallpaperIndex } from "@/lib/custom-wallpapers";
 import { getActiveHarnessSource } from "@/lib/harness";
 import { LIVE_WALLPAPERS, liveWallpaperUrl } from "@/lib/live-wallpapers";
 import { LOGIN_WALLPAPER_KEY, SESSION_SECONDS_KEY, sessionSecondsFrom, type LoginScreenSettings, type LoginWallpaper } from "@/lib/login-screen";
@@ -127,17 +127,49 @@ export function showLoginWallpaper(on: boolean): Promise<void> {
 
 /**
  * The owner changed the desktop's wallpaper: the sign-in screen follows while
- * the checkbox is on. `before` and `written` are the store's `pref:` names.
- *
- * Only what differs from before counts. A desktop that is opened writes back
- * the wallpaper it found, and that may be the one somebody else picked.
+ * the checkbox is on. `written`, what was chosen, is by the store's `pref:`
+ * names (the preferences route tells it from what is only written back). The copy of an
+ * uploaded picture goes when another one is chosen, so that it is not shown
+ * again when a later upload gets its number.
  */
-export function followOwnersWallpaper(before: Record<string, unknown>, written: Record<string, unknown>): Promise<void> {
-  const changed = LOOK_KEYS.filter((key) => `pref:${key}` in written && String(written[`pref:${key}`]) !== String(before[`pref:${key}`]));
-  if (changed.length === 0) return Promise.resolve();
+export function followOwnersWallpaper(written: Record<string, unknown>): Promise<void> {
   return withLock(async () => {
     const owners = lookOf(await get(LOGIN_WALLPAPER_KEY));
-    if (owners) await set(LOGIN_WALLPAPER_KEY, { ...owners, ...Object.fromEntries(changed.map((key) => [key, written[`pref:${key}`]])) });
+    if (!owners) return;
+    const look: Look = { ...owners, ...Object.fromEntries(LOOK_KEYS.flatMap((key) => (`pref:${key}` in written ? [[key, written[`pref:${key}`]]] : []))) };
+    await set(LOGIN_WALLPAPER_KEY, look);
+    if ("pref:wp_id" in written && look.wp_id !== (await get(PICTURE_KEY))) await dropCopy();
+  });
+}
+
+async function dropCopy(): Promise<void> {
+  await set(PICTURE_KEY, undefined);
+  await fsp.rm(PICTURE_FILE, { force: true });
+}
+
+/** The owner is about to send another picture under this number, so the one the box has is no longer the chosen one. */
+export function dropLoginPicture(id: string): Promise<void> {
+  return withLock(async () => {
+    if ((await get(PICTURE_KEY)) === id) await dropCopy();
+  });
+}
+
+/**
+ * The owner removed uploaded picture `index`: a copy of it goes, and the ones
+ * after it move down one, as in the browser's list. The desktop may be showing
+ * another wallpaper meanwhile, so its own renumbering does not do this.
+ */
+export function removeLoginPicture(index: number): Promise<void> {
+  return withLock(async () => {
+    const owners = lookOf(await get(LOGIN_WALLPAPER_KEY));
+    if (!owners) return;
+    const copied = await get(PICTURE_KEY);
+    const moved = (id: unknown) => {
+      const at = typeof id === "string" ? customWallpaperIndex(id) : null;
+      return at !== null && at > index ? customWallpaperId(at - 1) : id;
+    };
+    if (copied === customWallpaperId(index)) await dropCopy();
+    await setMany({ [LOGIN_WALLPAPER_KEY]: { ...owners, wp_id: moved(owners.wp_id) }, ...(copied === customWallpaperId(index) ? {} : { [PICTURE_KEY]: moved(copied) }) });
   });
 }
 
@@ -145,7 +177,10 @@ export function followOwnersWallpaper(before: Record<string, unknown>, written: 
 export function keepLoginPicture(id: string, picture: string): Promise<boolean> {
   return withLock(async () => {
     const data = /^data:image\/(?:webp|png|jpeg);base64,([A-Za-z0-9+/=]+)$/.exec(picture)?.[1];
-    if (!data || customWallpaperIndex(id) === null || !lookOf(await get(LOGIN_WALLPAPER_KEY))) return false;
+    if (customWallpaperIndex(id) === null || !lookOf(await get(LOGIN_WALLPAPER_KEY))) return false;
+    // Whatever becomes of the new one, the one before it is no longer chosen.
+    await dropCopy();
+    if (!data) return false;
     const { default: sharp } = await import("sharp");
     // Decoded and drawn anew: a picture whatever was sent, and without what a camera writes into one (place, time).
     const copy = await sharp(Buffer.from(data, "base64"), { limitInputPixels: 50_000_000 })
@@ -154,8 +189,6 @@ export function keepLoginPicture(id: string, picture: string): Promise<boolean> 
     const tmp = `${PICTURE_FILE}.${randomBytes(6).toString("hex")}.tmp`;
     try {
       await fsp.writeFile(tmp, copy, { mode: 0o600 });
-      // The copy on the box is never another picture than the one it is said to be, also when a save fails halfway.
-      await set(PICTURE_KEY, undefined);
       await fsp.rename(tmp, PICTURE_FILE);
     } finally {
       await fsp.rm(tmp, { force: true });

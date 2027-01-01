@@ -449,7 +449,11 @@ export async function POST(req: Request) {
       // The sign-in screen shows the owner's wallpaper (TASK-4249), so it follows the owner's own change and nobody else's.
       // Who it is, is asked only while it is shown there.
       if (names.some((key) => key.startsWith(`${PREFERENCE_KEY_PREFIX}wp_`)) && (await config.get(LOGIN_WALLPAPER_KEY)) && (await sessionIdentity(req))?.isOwner) {
-        await (await import("@/lib/login-wallpaper")).followOwnersWallpaper(stored, entries);
+        // A desktop loaded before 4.6.1 writes back what it found, perhaps somebody else's pick: the whole look in one body, and
+        // the live one. Of those only what differs was chosen. A setting on its own, or a live one sent as `picked`, always was.
+        const wroteBack = body.picked !== true && (names.length > 1 || `${PREFERENCE_KEY_PREFIX}wp_live` in entries);
+        const chosen = wroteBack ? Object.fromEntries(Object.entries(entries).filter(([key, value]) => String(value) !== String(stored[key]))) : entries;
+        await (await import("@/lib/login-wallpaper")).followOwnersWallpaper(chosen);
       }
     }
     if (pickerUsername !== null) {

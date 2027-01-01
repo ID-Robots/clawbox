@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { readJsonObject } from "@/lib/bounded-json";
 import { set } from "@/lib/config-store";
 import { isSessionSeconds, SESSION_SECONDS_KEY } from "@/lib/login-screen";
-import { keepLoginPicture, loginScreenSettings, showLoginWallpaper } from "@/lib/login-wallpaper";
+import { dropLoginPicture, keepLoginPicture, loginScreenSettings, removeLoginPicture, showLoginWallpaper } from "@/lib/login-wallpaper";
 import { requireSession } from "@/lib/route-auth";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
@@ -16,7 +16,8 @@ export const dynamic = "force-dynamic";
  *   GET                  → LoginScreenSettings (src/lib/login-screen.ts)
  *   PUT { seconds }      → how long a new sign-in lasts
  *   PUT { wallpaper }    → whether the wallpaper is shown there
- *   PUT { id, picture }  → the box's copy of an uploaded picture
+ *   PUT { id, picture }  → the box's copy of an uploaded picture; null: another one is coming
+ *   PUT { removed }      → the uploaded picture with that number was removed
  */
 
 /** A picture as Settings sends it: at most 2560 pixels long, as text. */
@@ -36,10 +37,12 @@ export async function PUT(request: Request) {
 
   const read = await readJsonObject(request, MAX_BODY_BYTES);
   if (!read.ok) return refuse("That could not be read.", "bad_request", read.reason === "too_long" ? 413 : 400);
-  const { seconds, wallpaper, id, picture } = read.body;
+  const { seconds, wallpaper, id, picture, removed } = read.body;
   try {
     if (isSessionSeconds(seconds)) await set(SESSION_SECONDS_KEY, seconds);
     else if (typeof wallpaper === "boolean") await showLoginWallpaper(wallpaper);
+    else if (typeof removed === "number" && Number.isSafeInteger(removed) && removed >= 0) await removeLoginPicture(removed);
+    else if (typeof id === "string" && picture === null) await dropLoginPicture(id);
     else if (typeof id !== "string" || typeof picture !== "string" || !(await keepLoginPicture(id, picture))) return refuse("That is not a setting of the sign-in screen.", "bad_request", 400);
     return await answer();
   } catch (err) {

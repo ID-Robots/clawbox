@@ -27,6 +27,7 @@ export default function Appearance({ titleId, ui, state, block, sessionUser }: P
     ...ui.wallpapers.map((one) => ({ id: one.id, name: one.name, image: one.image, own: -1 })),
     ...ui.customWallpapers.map((image, i) => ({ id: customWallpaperId(i), name: t("settings.customWallpaper", { n: i + 1 }), image, own: i })),
   ];
+  const [removed, setRemoved] = useState<{ index: number } | null>(null);
   const now = { id: ui.wallpaperId, image: pictures.find((one) => one.id === ui.wallpaperId)?.image };
   const ask = () => setAsked((first) => first ?? now);
   const changed = asked !== null && (asked.id !== now.id || asked.image !== now.image);
@@ -61,14 +62,14 @@ export default function Appearance({ titleId, ui, state, block, sessionUser }: P
                     {chosen && <Icon name="check" />}
                   </button>
                   <span className="k-small">{one.name}</span>
-                  {one.own >= 0 && <button type="button" className="set-picture-off" aria-label={t("settings.removeCustomWallpaper", { n: one.own + 1 })} onClick={() => { ask(); ui.onCustomWallpaperDelete(one.own); }}><Icon name="close" /></button>}
+                  {one.own >= 0 && <button type="button" className="set-picture-off" aria-label={t("settings.removeCustomWallpaper", { n: one.own + 1 })} onClick={() => { ask(); setRemoved({ index: one.own }); ui.onCustomWallpaperDelete(one.own); }}><Icon name="close" /></button>}
                 </div>
               );
             })}
             <div><button type="button" className="set-picture-add" onClick={() => { ask(); ui.onWallpaperUpload(); }}><Icon name="add_photo_alternate" /><span className="k-sr">{t("settings.upload")}</span></button><span className="k-small" aria-hidden="true">{t("settings.upload")}</span></div>
           </div>
         </div>
-        <LoginWallpaperCheck who={sessionUser} wallpaperId={ui.wallpaperId} pictures={ui.customWallpapers} picked={picked || changed} />
+        <LoginWallpaperCheck who={sessionUser} wallpaperId={ui.wallpaperId} pictures={ui.customWallpapers} picked={picked || changed} removed={removed} />
         <Row label={t("set.look.fit")} stack><Segments label={t("settings.fitMode")} value={ui.wpFit} onPick={ui.onWpFitChange} options={FITS.map((id) => ({ id, label: sentence(t(`settings.${id}`)) }))} /></Row>
         <Row label={t("set.look.strength")} help={t("set.look.strengthHelp")} stack><Slider min={0} max={100} value={ui.wpOpacity} aria-label={t("settings.opacity")} onChange={(e) => ui.onWpOpacityChange(parseInt(e.target.value, 10))} /><span className="k-row-value" style={{ flex: "none", width: 44 }}>{ui.wpOpacity}%</span></Row>
         <Row label={t("set.look.colour")}><span className="k-mono">{ui.wpBgColor}</span><input type="color" className="set-colour" value={ui.wpBgColor} aria-label={t("settings.bgColor")} onChange={(e) => ui.onWpBgColorChange(e.target.value)} /></Row>

@@ -202,6 +202,20 @@ describe("live wallpaper on the desktop", () => {
     expect(screen.getByText(/graphics chip busy all the time/i)).toBeTruthy();
   });
 
+  it("writes back nothing it only read, and a pick also when it is the one on already", async () => {
+    prefs = { ...prefs, wp_live: "live:snowfall", wp_id: "deep-space", wp_fit: "center", wp_opacity: 70 };
+    await mountDesktop();
+    await openAppearanceSettings();
+    const look = () => saved.filter((body) => Object.keys(body).some((key) => key.startsWith("wp_")));
+    // Well past the 500 ms a write waits.
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(look()).toEqual([]);
+    fireEvent.click(await screen.findByRole("button", { name: "Snowfall" }, PAINTS_SOON));
+    await waitFor(() => expect(look()).toEqual([{ wp_live: "live:snowfall", picked: true }]), PAINTS_SOON);
+    fireEvent.click(screen.getByRole("button", { name: "Deep Space" }));
+    await waitFor(() => expect(look().slice(1)).toEqual([{ wp_id: "deep-space" }]), PAINTS_SOON);
+  });
+
   it("picking one saves it as its own write and draws it; Off saves \"\" and removes it", async () => {
     await mountDesktop();
     await openAppearanceSettings();
