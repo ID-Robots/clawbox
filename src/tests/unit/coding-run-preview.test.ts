@@ -1656,4 +1656,33 @@ describe("coding-run-preview, an OpenAI run in Codex's form", () => {
     const { out } = await watch([at], { CLAWBOX_ROOT: box }, CEILING_MS, { until: (o) => o.includes("Run completed") });
     expect(out).toContain("  Run completed • Worked for 3m 12s\n");
   });
+
+  it("says how the run ended when its record has already moved to the older runs", async () => {
+    const box = workdir();
+    const at = codexBox(box, steps, diffs);
+    let moved = false;
+    const { out } = await watch([at], { CLAWBOX_ROOT: box }, CEILING_MS, {
+      heartbeatS: 1,
+      onOutput: (o) => {
+        if (moved || !working(o)) return;
+        moved = true;
+        const runs = path.join(box, "data", "coding-agent-runs.json");
+        const [run] = JSON.parse(fs.readFileSync(runs, "utf8"));
+        const older = path.join(box, "data", "coding-agent-history");
+        fs.mkdirSync(older);
+        fs.writeFileSync(path.join(older, `${CODEX_RUN}.json`), JSON.stringify({ ...run, status: "completed", completedAt: run.startedAt + 192_000 }));
+        runsFile(box, { id: "run-k3x9q2ab", status: "running" });
+      },
+      until: (o) => o.includes("Run completed"),
+    });
+    expect(out).toContain("  Run completed • Worked for 3m 12s\n");
+  });
+
+  it("keeps back a task's summary too while the run's secrets cannot be read", async () => {
+    const box = workdir();
+    const at = codexBox(box, steps, diffs, { task: "<task-notification><summary>plain words of it</summary></task-notification>", secretNames: ["DEPLOY_WORDS"], credentialsCopy: "c1" });
+    const { out } = await plain(at, box);
+    expect(out).toContain("• 1 line, not shown\n");
+    expect(out).not.toContain("plain words of it");
+  });
 });

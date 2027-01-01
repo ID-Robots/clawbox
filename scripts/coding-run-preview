@@ -1095,7 +1095,7 @@ def older_here():
                 OLDER[name] = run
         except OSError:
             bad = True
-    here = [r for r in OLDER.values() if r and r.get("sessionId") == SESSION]
+    here = [r for r in OLDER.values() if r and SESSION in (r.get("sessionId"), r["id"])]  # a Codex run's file has its id
     return sorted(here, key=lambda r: number(r.get("startedAt")) or 0, reverse=True), bad
 
 
@@ -1514,7 +1514,7 @@ def plan_rows(todos, width, short=False, told=True):
 
 def codex_draw(kind, data, width):
     if SECRETS.missing and isinstance(data, str) or kind == "note":
-        said = squash(data, EXCERPT) if kind == "note" else f"{many(len(data.strip().splitlines()), 'line')}, not shown"
+        said = f"{many(len(data.strip().splitlines()), 'line')}, not shown" if SECRETS.missing else squash(data, EXCERPT)
         return hang(("dim", "› " if kind == "prompt" else "• "), ("", "  "), rows_of([("dim", said)], width - 2))
     if kind == "prompt":
         rows, cut = clip(clean(data).strip(), width - 2, PROMPT_ROWS, "prompt")
