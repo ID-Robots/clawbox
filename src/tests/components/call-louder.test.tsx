@@ -74,14 +74,15 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-function show(View: typeof CallCard = CallCard, phase: CallControls["state"]["phase"] = "listening") {
+function view(View: typeof CallCard = CallCard, phase: CallControls["state"]["phase"] = "listening") {
   const call: CallControls = {
     state: { ...IDLE_CALL, phase }, engine: "simple", fullDuplex: false, sayHello: false, pausesSoon: false, about: null, secondsLeft: null, failure: null, words: createLiveWords(),
     dismissFailure() {}, start() {}, hangUp() {}, hangUpIn() {}, toggleMute() {}, pause() {}, resume() {}, setMinimised() {}, interrupt() {}, outputLevel: () => 0, output: () => output,
     sharing: false, shareScreen() {}, stopSharing() {},
   };
-  return render(<View call={call} name="Nova" />);
+  return <View call={call} name="Nova" />;
 }
+const show = (...of: Parameters<typeof view>) => render(view(...of));
 const button = () => screen.getByTestId("call-speaker");
 const press = () => { fireEvent.click(button()); };
 
@@ -268,6 +269,22 @@ describe("where the browser lets a page choose the output", () => {
     devices.enumerateDevices = async () => [...before, { kind: "audiooutput", deviceId: "h", label: "Wired headphones" } as MediaDeviceInfo];
     await act(async () => { devices.dispatchEvent(new Event("devicechange")); });
     await waitFor(() => expect(setSinkId).toHaveBeenLastCalledWith(""));
+    expect(open()).toHaveLength(1);
+  });
+
+  it.each([["the desktop", CallCard], ["a phone", CallScreen]])("does not start the next call on the loudspeaker on %s when headphones were put in between the calls", async (_where, View) => {
+    localStorage.setItem("clawbox-call-louder", "1");
+    const first = outputs("Headset earpiece", "Speakerphone");
+    const { rerender } = show(View);
+    await waitFor(() => expect(first).toHaveBeenLastCalledWith("Speakerphone"));
+    rerender(view(View, "idle"));
+    await waitFor(() => expect(first).toHaveBeenLastCalledWith(""));
+    const next = outputs("Headset earpiece", "Speakerphone", "Wired headphones");
+    rerender(view(View, "connecting"));
+    await act(async () => {});
+    rerender(view(View));
+    await act(async () => {});
+    expect(next).not.toHaveBeenCalledWith("Speakerphone");
     expect(open()).toHaveLength(1);
   });
 });

@@ -63,7 +63,12 @@ export function useLouder({ state: { phase }, output }: Pick<CallControls, "stat
     look();
     // Headphones put in during the call.
     devices?.addEventListener?.("devicechange", look);
-    return () => { asked++; devices?.removeEventListener?.("devicechange", look); };
+    return () => {
+      asked++;
+      devices?.removeEventListener?.("devicechange", look);
+      // Headphones may be put in before the next call: it looks for itself.
+      setSpeakerId(null);
+    };
   }, [connected]);
 
   /** One change of the output after another: pressed quickly, an earlier one must not land last. */
