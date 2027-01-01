@@ -19,7 +19,7 @@ import { restartHermesGatewayIfRunning } from "@/lib/clawbox-mcp-registration";
 import { DATA_DIR, get as configGet, set as configSet } from "@/lib/config-store";
 import { DISCORD_ENV_ALLOWED_USERS, parseDiscordAllowedUsers } from "@/lib/hermes-discord";
 import { hermesHome, parseHermesEnv, readHermesEnv } from "@/lib/hermes-env";
-import { readHermesPairingApprovals } from "@/lib/hermes-telegram";
+import { readHermesGatewayStatus, readHermesPairingApprovals } from "@/lib/hermes-telegram";
 import { pairedIdentityAllowlistEntries, parseAllowedUsers, readPairedWhatsappIdentity, WHATSAPP_ENV_ALLOWED_USERS } from "@/lib/hermes-whatsapp";
 import { createSerialLock } from "@/lib/serial-lock";
 
@@ -35,6 +35,8 @@ const GUARD_FILES = [
 const GUARD_RETRY_MS = 30 * 60_000;
 /** The {@link GUARD_FILES} the messaging gateway was last restarted for. */
 const GUARD_KEY = "hermes_contact_guard";
+/** `{ guard, pids }`: the gateway started by hand that was running when this guard came, and so has an older one. */
+const BY_HAND_KEY = "hermes_contact_guard_by_hand";
 /** The settings that let people in, as scripts/hermes-plugins/clawbox_staff_guard/staff_guard.py knows them. */
 const LISTS_PEOPLE = /^([A-Z0-9_]+?)_(?:GROUP_)?ALLOWED_USERS$/;
 const LETS_A_CROWD_IN = /^(?:[A-Z0-9_]+_ALLOW_ALL_USERS|DISCORD_ALLOWED_(?:ROLES|CHANNELS)|[A-Z0-9_]+_GROUP_ALLOWED_CHATS)$/;
@@ -245,25 +247,53 @@ export async function setHermesContactTools(channel: string, rawId: string, allo
   return true;
 }
 
+/** Is one of these processes still there? One of another user's is. */
+const anyRuns = (pids: number[]) => pids.some((pid) => {
+  try {
+    return process.kill(pid, 0);
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+});
+
 /**
- * Restarts the messaging gateway once when the guard it runs is not the one
- * installed: an update that leaves the Hermes version alone restarts only the
+ * Has the messaging gateway loaded the guard that is installed? It is restarted
+ * once when not: an update that leaves the Hermes version alone restarts only the
  * web server, and Hermes loads a plugin when it starts.
+ *
+ * A gateway somebody started by hand is theirs to end (see ensureHermesGateway):
+ * it is left alone and keeps the guard it has. Its process is remembered, so that
+ * the next check knows when it is gone; whatever runs then has loaded this guard.
  */
-export async function reloadHermesContactGuard(now = Date.now()): Promise<void> {
+export async function reloadHermesContactGuard(now = Date.now()): Promise<boolean> {
   const hash = createHash("sha256");
   try {
     for (const file of GUARD_FILES) hash.update(await fs.readFile(path.join(hermesHome(), "plugins", file)));
   } catch {
-    return; // Not installed (yet): scripts/register-mcp.sh says so in the log.
+    return false; // Not installed (yet): scripts/register-mcp.sh says so in the log.
   }
   const guard = hash.digest("hex");
-  if (now < guardRetryAt || await configGet(GUARD_KEY) === guard) return;
-  // null: no gateway is running, and the next one loads what is installed.
-  if (await restartHermesGatewayIfRunning() === false) {
-    guardRetryAt = now + GUARD_RETRY_MS;
-    console.error("[hermes-contacts] the messaging gateway could not be restarted: until it is, contacts keep commands and files");
-    return;
+  if (await configGet(GUARD_KEY) === guard) return true;
+  const byHand = await configGet(BY_HAND_KEY) as { guard?: string; pids?: number[] } | undefined;
+  const older = byHand?.guard === guard && byHand.pids?.length ? byHand.pids : null;
+  if (!older || anyRuns(older)) {
+    if (now < guardRetryAt) return false;
+    const { value, answered, text = "" } = await readHermesGatewayStatus();
+    // Also beside a service that is stopped, and one of another Hermes version: to the parsed answer neither runs.
+    if (answered && !(value.installed && value.running) && /Gateway (?:process )?is running/i.test(text)) {
+      const pids = (/(?:\(PID|PID\(s\)): ([\d, ]+)/.exec(text)?.[1].match(/\d+/g) ?? []).map(Number);
+      await configSet(BY_HAND_KEY, { guard, pids });
+      guardRetryAt = now + GUARD_RETRY_MS;
+      console.error("[hermes-contacts] the messaging gateway was started by hand and still has the guard from before the update: contacts keep commands and files until it is restarted. End it where it was started (or `hermes gateway stop`) and start it again");
+      return false;
+    }
+    // null: no gateway is running, and the next one loads what is installed.
+    if (await restartHermesGatewayIfRunning() === false) {
+      guardRetryAt = now + GUARD_RETRY_MS;
+      console.error("[hermes-contacts] the messaging gateway could not be restarted: until it is, contacts keep commands and files");
+      return false;
+    }
   }
   await configSet(GUARD_KEY, guard);
+  return true;
 }

@@ -43,7 +43,7 @@ By hand, which ClawBox then leaves alone and shows as "Set by hand in the settin
 `src/lib/contact-tools.ts` runs a minute after the web server starts and every minute after:
 
 - OpenClaw: an entry for every contact without one; entries that are there, whatever they say, are not touched. Until then the plugin, which the gateway loads at its own start, holds them.
-- Hermes: the owner is recorded; the messaging gateway is restarted once when the installed plugin is not the one it was last restarted for, because an update that leaves the Hermes version alone restarts only the web server. Until that restart a contact still has the tools.
+- Hermes: the owner is recorded; the messaging gateway is restarted once when the installed plugin is not the one it was last restarted for, because an update that leaves the Hermes version alone restarts only the web server. Until that restart a contact still has the tools, and the notice waits for it.
 - One notice on the desktop, in the box's language, that leads to the chat app's page. It waits until the OWNER's desktop is open (another person's does not use it up) and is not repeated. A box with nobody to limit at its first check never gets it.
 
 ## The ways around that were checked
@@ -67,6 +67,7 @@ By hand, which ClawBox then leaves alone and shows as "Set by hand in the settin
 Not covered:
 
 - **OpenClaw**: a reminder a contact had put into the shared MAIN conversation before the update (TASK-4149) is text in that conversation by now and runs as the box's own. Look through the automations once.
+- **Hermes**: a messaging gateway somebody started by hand (`hermes gateway run`, or the one `hermes chat` starts where there is no service) is theirs to end, so it keeps the old guard, and contacts the tools, until it is restarted. The log says so, the notice waits, and both follow within a minute of its end. An update that reboots the box ends it anyway, but most updates do not reboot.
 - **Both**: `/update`, the code under an e-mail draft and a Coding Agent decision's buttons are answered by ClawBox for everybody on the approved Telegram list, as before. None of them gives a shell or a file.
 - **Both**: a box whose first and only approved contact is not its owner has them on record as the owner. Settings has no switch for the owner; the records above are where it is changed.
 - An allowed contact is trusted with everything the owner's assistant can do on the box. There is no "files but no commands".

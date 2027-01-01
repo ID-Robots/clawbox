@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,6 +14,11 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 const gateway = vi.hoisted(() => ({ restartHermesGatewayIfRunning: vi.fn<() => Promise<boolean | null>>() }));
 vi.mock("@/lib/clawbox-mcp-registration", () => gateway);
+const SERVICE = "✓ User gateway service is running\n";
+const cli = vi.hoisted(() => ({ runHermesCli: vi.fn<(args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>>() }));
+vi.mock("@/lib/hermes-cli", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/hermes-cli")>()), ...cli }));
+vi.mock("@/lib/harness", () => ({ getActiveHarness: async () => "hermes" }));
+vi.mock("@/lib/owner-telegram", () => ({ readApprovedTelegramNames: async () => ({}) }));
 
 const REPO = path.resolve(__dirname, "../../..");
 const hasPython3 = spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0;
@@ -120,6 +125,7 @@ beforeEach(async () => {
   process.env.CLAWBOX_ROOT = root;
   process.env.HERMES_HOME = hermes;
   gateway.restartHermesGatewayIfRunning.mockReset().mockResolvedValue(true);
+  cli.runHermesCli.mockReset().mockResolvedValue({ code: 0, stdout: SERVICE, stderr: "" });
   vi.resetModules();
   contacts = await import("@/lib/hermes-contact-tools");
 });
@@ -415,5 +421,72 @@ afterEach(() => {
     fs.appendFileSync(path.join(hermes, "plugins", "clawbox_staff_guard", "contact_tools.py"), "\n# the next release\n");
     await contacts.reloadHermesContactGuard(33 * 60_000);
     expect(gateway.restartHermesGatewayIfRunning).toHaveBeenCalledTimes(3);
+  });
+
+  describe("whose messaging gateway somebody started by hand", () => {
+    const children: ChildProcess[] = [];
+    /** A process that stands in for the gateway. */
+    const start = () => {
+      const child = spawn("sleep", ["60"], { stdio: "ignore" });
+      children.push(child);
+      return child;
+    };
+    const end = async (child: ChildProcess) => {
+      const gone = new Promise((done) => child.once("exit", done));
+      child.kill("SIGKILL");
+      await gone;
+    };
+    const status = (stdout: string) => cli.runHermesCli.mockResolvedValue({ code: 0, stdout, stderr: "" });
+    const sweep = async () => (await import("@/lib/contact-tools")).sweepContactTools();
+    const config = () => JSON.parse(fs.readFileSync(path.join(root, "data", "config.json"), "utf-8")) as Record<string, unknown>;
+    let errors: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(async () => {
+      // The rule for a gateway is the real one, on what Hermes prints.
+      const real = await vi.importActual<typeof import("@/lib/clawbox-mcp-registration")>("@/lib/clawbox-mcp-registration");
+      gateway.restartHermesGatewayIfRunning.mockImplementation(real.restartHermesGatewayIfRunning);
+      errors = vi.spyOn(console, "error").mockImplementation(() => {});
+      approve("telegram", { "1001": 100, "1002": 200 });
+      write(record(), '{ "owner": {"channel": "telegram", "id": "1001"}, "allowed": [] }');
+      write(path.join(root, "data", "config.json"), {});
+    });
+    afterEach(() => {
+      errors.mockRestore();
+      children.splice(0).forEach((child) => child.kill("SIGKILL"));
+    });
+
+    it.each<[string, (pid: number) => string]>([
+      ["with no service", (pid) => `✓ Gateway is running (PID: ${pid})\n  (Running manually, not as a system service)\n`],
+      ["beside a service that is stopped", (pid) => `  Main PID: 1 (code=exited, status=0/SUCCESS)\n✗ User gateway service is stopped\n\n⚠ Gateway process is running for this profile, but the service is not active\n  PID(s): ${pid}\n`],
+      ["by another Hermes version", (pid) => `✗ Gateway is running (PID: ${pid}) but cannot serve this Hermes (older)\n`],
+    ])("leaves it alone and says nothing until it is gone or another one runs: %s", async (_, says) => {
+      for (const next of ["gone", "restarted"]) {
+        write(path.join(root, "data", "config.json"), {});
+        const before = fs.readFileSync(record(), "utf-8");
+        const old = start();
+        status(says(old.pid!));
+        errors.mockClear();
+        await sweep();
+        await sweep();
+        // And the web server started again meanwhile.
+        vi.resetModules();
+        await sweep();
+        expect(cli.runHermesCli.mock.calls.map(([args]) => args.join(" ")).filter((args) => args !== "gateway status")).toEqual([]);
+        expect(old.exitCode ?? old.signalCode).toBeNull();
+        expect(config().contact_tools_notice).toBeUndefined();
+        expect(config().hermes_contact_guard).toBeUndefined();
+        expect(errors.mock.calls.flat().join("\n")).toMatch(/started by hand .* until it is restarted/);
+        expect(fs.readFileSync(record(), "utf-8")).toBe(before);
+
+        await end(old);
+        status(next === "gone" ? "✗ Gateway is not running\n" : says(start().pid!));
+        await sweep();
+        expect(config()).toMatchObject({ contact_tools_notice: "due", hermes_contact_guard: expect.stringMatching(/^[0-9a-f]{64}$/) });
+        const asked = cli.runHermesCli.mock.calls.length;
+        await sweep();
+        expect(cli.runHermesCli.mock.calls).toHaveLength(asked);
+        expect(fs.readFileSync(record(), "utf-8")).toBe(before);
+      }
+    });
   });
 });

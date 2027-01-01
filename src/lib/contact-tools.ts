@@ -47,7 +47,8 @@ export async function setContactTools(channel: string, id: string, allowed: bool
 export async function sweepContactTools(): Promise<void> {
   if (await getActiveHarness() === "hermes") {
     await recordHermesOwner();
-    await reloadHermesContactGuard();
+    // Until the gateway has the guard, nobody is limited and the notice would be untrue.
+    if (!await reloadHermesContactGuard()) return;
   } else {
     await limitOpenclawContacts();
   }

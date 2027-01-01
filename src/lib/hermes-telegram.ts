@@ -667,17 +667,18 @@ export function parseHermesGatewayStatus(stdout: string): HermesGatewayStatus {
  * fabricates (`installed:false`, `running:false`) pick a wrong branch: one runs
  * a privileged install on a box that already has a gateway, the other reports
  * receiving as stopped on a box that is still polling. Callers that only
- * DISPLAY the status take the memoised `hermesGatewayStatus()` below.
+ * DISPLAY the status take the memoised `hermesGatewayStatus()` below. `text` is
+ * what Hermes said, for a caller that needs more than the parsed answer.
  */
 export async function readHermesGatewayStatus(
   signal?: AbortSignal,
-): Promise<{ value: HermesGatewayStatus; answered: boolean }> {
+): Promise<{ value: HermesGatewayStatus; answered: boolean; text?: string }> {
   try {
     const res = await runHermesCli(["gateway", "status"], {
       timeoutMs: GATEWAY_TIMEOUT_MS,
       signal,
     });
-    return { value: parseHermesGatewayStatus(res.stdout), answered: true };
+    return { value: parseHermesGatewayStatus(res.stdout), answered: true, text: res.stdout };
   } catch (err) {
     // A CANCELLED probe is not an answer of "no gateway here". Swallowing it
     // hands `ensureHermesGateway` an `installed: false` for a box whose gateway
