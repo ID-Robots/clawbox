@@ -1,9 +1,9 @@
 /** The gateway method behind the chat's suggested replies (TASK-3847), as the core would load it. */
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { testEnv } from "@/tests/helpers/env";
 
 // Starts a real process (bash / python3): see test-timeout-hygiene.test.ts.
@@ -22,7 +22,7 @@ const service = vi.fn((body: Body) => {
 });
 type Auth = { apiKey: string };
 type Call = { cfg: unknown; context: unknown; auth: Auth; options: { maxTokens: number; signal: AbortSignal; reasoning?: string; onPayload?: (body: Body) => void } };
-const sdk = vi.hoisted(() => ({ provider: "openai", prepare: vi.fn(), afterPrepare: vi.fn(), fail: null as Error | null, signal: undefined as AbortSignal | undefined }));
+const sdk = vi.hoisted(() => ({ provider: "openai", prepare: vi.fn(), afterPrepare: vi.fn(), readStore: vi.fn(), fail: null as Error | null, signal: undefined as AbortSignal | undefined }));
 /** The accounts of the box: the key in the config, and those in the core's store of sign-ins and keys. */
 const accounts = vi.hoisted(() => ({ config: "" as string | undefined, store: {} as Record<string, string> }));
 /** How the core holds a key that is kept by reference, when asked to, and always in a prepared call. */
@@ -31,7 +31,7 @@ vi.mock("openclaw/plugin-sdk/agent-runtime", () => ({
   resolveDefaultAgentId: () => { throw Object.assign(new Error("several agents"), { code: "AGENT_SELECTION_REQUIRED" }); },
   resolveDefaultModelForAgent: () => ({ provider: sdk.provider, model: "m" }),
   resolveAgentDir: (_cfg: unknown, agentId: string) => `/agents/${agentId}`,
-  ensureAuthProfileStoreAsync: async () => ({ ...accounts.store }),
+  ensureAuthProfileStoreAsync: async () => { await sdk.readStore(); return { ...accounts.store }; },
   listProfilesForProvider: (store: Record<string, string>) => Object.keys(store),
   resolveApiKeyForProvider: async ({ store, profileId, secretSentinels }: { store: Record<string, string>; profileId?: string; secretSentinels?: boolean }) => {
     const apiKey = profileId ? store[profileId] : accounts.config;
@@ -68,8 +68,16 @@ let lookup: Promise<void> | undefined;
 /** The plugin knows a run by its id for as long as it lives: no two tests share one. */
 let run = 0;
 const newRun = () => `run-${++run}`;
+/** The box's own store, which has the owner's switch. */
+const root = mkdtempSync(path.join(tmpdir(), "clawbox-suggestions-root-"));
+mkdirSync(path.join(root, "data"));
+const store = (content: string) => writeFileSync(path.join(root, "data", "config.json"), content);
+const setSwitch = (value: unknown) => store(JSON.stringify({ "pref:ui_chat_suggestions": value }));
+afterAll(() => { vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true }); });
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubEnv("CLAWBOX_ROOT", root);
+  setSwitch(1);
   cfg = {};
   levels = [{ id: "off" }, { id: "low" }];
   pinned = undefined;
@@ -173,6 +181,32 @@ describe("clawbox-reply-suggestions", () => {
     expect((await ask(params))[0]).toBe(true);
     expect((await ask(params))[0]).toBe(true);
     expect(sdk.prepare).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([["off", 0], ["never set", undefined]])("reads no account for a message while the owner's switch is %s", async (_what, value) => {
+    setSwitch(value);
+    const ask = load();
+    const runId = await ask.turn();
+    store("not json");
+    await ask.turn();
+    expect(sdk.readStore).not.toHaveBeenCalled();
+    setSwitch("on");
+    // Written while it was off: whose it is was not noted.
+    expect(await ask({ ...params, runId })).toEqual(refused("ACCOUNT_NOT_PROVEN"));
+    expect((await ask(params))[0]).toBe(true);
+  });
+
+  it("calls no model when the checks used up the time, or the caller hung up during them", async () => {
+    const ask = load();
+    const runId = await ask.turn();
+    sdk.readStore.mockImplementationOnce(() => new Promise((resolve) => setTimeout(resolve, 1_300)));
+    expect((await ask({ ...params, runId, timeoutMs: 1_000 }))[0]).toBe(false);
+    const caller = new AbortController();
+    sdk.readStore.mockImplementationOnce(async () => caller.abort());
+    expect((await ask({ ...params, runId }, { connectionSignal: caller.signal }))[0]).toBe(false);
+    expect(sdk.prepare).not.toHaveBeenCalled();
+    expect(completion).not.toHaveBeenCalled();
+    expect((await ask({ ...params, runId }))[0]).toBe(true);
   });
 
   it("prepares each agent's own model", async () => {

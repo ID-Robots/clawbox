@@ -26,12 +26,15 @@
 // set up has no mark: the core may pick either. Nor has a run of a sign-in's own
 // program (Claude Code, Codex): it reads its login by itself. No mark, no call.
 // NOT SEEN: an account changed and changed back between two marks of one answer.
+// With the owner's switch off no run is marked, so a message waits for nothing.
 //
 // It takes the two texts and answers the model's. What may be asked, on which
 // provider, and what of the answer may be shown is the box's to decide: a call
 // whose model turns out to be on another provider than the box named is refused.
 
 import { createHmac, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 const PLUGIN_ID = "clawbox-reply-suggestions";
 const MAX_CHARS = 24_000;
@@ -43,6 +46,16 @@ const text = (value) => (typeof value === "string" && value.length <= MAX_CHARS 
 const MAX_RUNS = 200;
 /** The owner's message waits for the first mark of its run, so never long. */
 const MARK_TIMEOUT_MS = 2_000;
+
+/** The owner's switch, read as src/lib/reply-suggestions-server.ts reads it. */
+function switchedOn() {
+  try {
+    const store = JSON.parse(readFileSync(join(process.env.CLAWBOX_ROOT || "/home/clawbox/clawbox", "data", "config.json"), "utf8"));
+    return ["1", "true", "on"].includes(String(store["pref:ui_chat_suggestions"] ?? "").toLowerCase());
+  } catch {
+    return false;
+  }
+}
 
 let agentSdk;
 const loadAgentSdk = () => (agentSdk ??= import("openclaw/plugin-sdk/agent-runtime"));
@@ -133,7 +146,7 @@ const plugin = {
   register(api) {
     api.on("reply_dispatch", async (event, ctx) => {
       const agentId = /^agent:([^:]+):/.exec(event.sessionKey ?? "")?.[1];
-      if (!event.runId || !agentId) return;
+      if (!event.runId || !agentId || !switchedOn()) return;
       const first = accountMark({ cfg: ctx.cfg, agentId }).then((mark) => ({ mark, ended: false }));
       // A message sent again under its id is the same run.
       const before = runs.get(event.runId);
@@ -164,6 +177,10 @@ const plugin = {
         return;
       }
       try {
+        // Before the checks: the box waits no longer than this for all of it.
+        const deadline = AbortSignal.timeout(timeoutMs);
+        // The box hangs up when the owner sends first: that stops the model too.
+        const signal = client?.connectionSignal ? AbortSignal.any([client.connectionSignal, deadline]) : deadline;
         const { resolveDefaultModelForAgent } = await loadAgentSdk();
         const cfg = api.runtime.config.current();
         const { provider, model } = resolveDefaultModelForAgent({ cfg, agentId });
@@ -171,7 +188,7 @@ const plugin = {
         const run = await runs.get(text(params?.runId));
         const mark = run?.ended && params?.answeredBy === provider ? run.mark : null;
         if (!mark || (await accountMark({ cfg, agentId })) !== mark) throw notProven();
-        const deadline = AbortSignal.timeout(timeoutMs);
+        if (signal.aborted) throw new Error("ended during the checks");
         const result = await complete({
           cfg,
           agentId,
@@ -179,8 +196,7 @@ const plugin = {
           mark,
           instructions,
           input,
-          // The box hangs up when the owner sends first: that stops the model too.
-          signal: client?.connectionSignal ? AbortSignal.any([client.connectionSignal, deadline]) : deadline,
+          signal,
           // Thinking off. On DeepSeek only this sentence does it, and the core's own
           // wrapper writes it for a chat alone: there the level "off" goes out as
           // `reasoning_effort: "off"`, which the service refuses (422), and no level
