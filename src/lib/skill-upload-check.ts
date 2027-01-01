@@ -188,6 +188,18 @@ const COMMANDS: readonly { value: RegExp; program?: RegExp; name?: RegExp; pair?
   // In a script: `auth=("admin", "…")`, `HTTPBasicAuth("admin", "…")`, `server.login("bot", "…")`.
   { value: /(?:(?<![\w-])auth\s{0,9}=\s{0,9}|(?:Basic|Digest)Auth|\.login|\.username_pw_set)\(\s{0,9}(?:[bru]?"[^"\n]{0,200}"|[bru]?'[^'\n]{0,200}'|[^\s"'(),]{1,100})\s{0,9},\s{0,9}(?:password\s{0,9}=\s{0,9})?[bru]?("[^"\n]{1,200}"|'[^'\n]{1,200}')/g },
 ];
+/**
+ * The same statements over several lines: SQL needs no "\" where one is cut, so
+ * the rules above, which read a line, see half of it. What stands before
+ * `identified` may be on an earlier line too, and between `FOR` and the `=` only
+ * the account: a comment "set password for the NAS" says nothing about the next line.
+ */
+const SQL_RES: readonly RegExp[] = [
+  new RegExp(String.raw`(?<![\w-])IDENTIFIED${IDENTIFIED_BY}`, "g"),
+  new RegExp(String.raw`(?<![\w-])identified(?<=(?:(?:^|["'\x60])\s{0,40}|(?<![\w-])(?:(?:create|alter)\s{1,9}user\s[^;]{0,300}|grant\s[^;]{1,200}\son\s[^;]{1,100}\sto\s{1,40}\S{1,80}\s{1,40}))identified)${IDENTIFIED_BY}`, "gim"),
+  new RegExp(String.raw`(?<![\w-])set\s+password\s+for(?:[^\S\n][^=;\n]{1,200}(?:\n\s{0,80})?|\s{1,80}(?:["'\x60]|[\w$.-]{1,64}@)[^=;\n]{1,200}(?:\n\s{0,80})?)=\s*(?:(?:old_)?password\s*\(\s*)?(?=\\?["'])${WORD}`, "gi"),
+];
+const SQL_LINE_RE = /(?<![\w-])(?:identified|set\s+password)(?![\w-])/i;
 /** The ways people write it down: "Login: admin / …", "with password …", "PIN 4512". */
 const SAID_RES: readonly RegExp[] = [
   new RegExp(String.raw`(?<![\p{L}\p{N}])(?:log[ -]?in|sign[ -]?in|user(?:name)?|account|credentials?|вход|потребител|акаунт|anmeldung|benutzer(?:name)?|konto|connexion|identifiants?|utilisateur|compte|acceso|usuario|cuenta|accesso|utente|inloggen|gebruiker|inloggning|användare|ログイン|ユーザー|登录|用户|账号)(?:\s*[:=：]\s*|\s+)[^\s/|,:]{1,80}\s*[/|,:]\s*(?!/)${ARG}`, "giu"),
@@ -649,6 +661,16 @@ export function checkSkillText(text: string, here: KnownHere): SkillFinding[] {
       if (hosts) for (const m of piece.matchAll(hosts)) add("address", line, m[0]);
       if (people) for (const m of piece.matchAll(people)) add("name", line, m[0]);
       for (const name of namesIn(piece)) add("name", line, name);
+    }
+    const tail = full.slice(-PIECE_OVERLAP);
+    if (SQL_LINE_RE.test(tail)) {
+      const before = lines.slice(Math.max(0, i - 6), i).map((one) => `${one.slice(-PIECE_OVERLAP)}\n`).join("");
+      const statement = [before + tail, ...lines.slice(i + 1, i + 7).map((one) => one.slice(0, PIECE_OVERLAP))].join("\n");
+      for (const re of SQL_RES) for (const m of statement.matchAll(re)) {
+        if (m.index < before.length || m.index >= before.length + tail.length) continue;
+        const verdict = judge(unquoted(m[1]), { password: true, weak: false, quoted: true, prose: false });
+        if (verdict) add(verdict, line + m[0].split("\n").length - 1, null);
+      }
     }
     if (named) {
       for (const m of [flat, ...lines.slice(i + 1, i + 4)].join("\n").matchAll(NAME_AND_VALUE_RE)) {

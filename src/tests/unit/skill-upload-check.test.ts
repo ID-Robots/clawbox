@@ -249,6 +249,33 @@ describe("a password that stands under no name", () => {
     expect(kinds(text)).toEqual(new Set());
   });
 
+  // SQL needs no "\" where a statement goes on, and it can be cut at any word.
+  it.each([
+    ["CREATE USER 'bot'@'%' IDENTIFIED BY\n  'Robots2026!';", 2],
+    ["CREATE USER 'bot'@'%' IDENTIFIED\r\n  BY 'Robots2026!';", 2],
+    ["CREATE USER 'bot'@'%' IDENTIFIED BY\n\n  'Robots2026!';", 3],
+    ["ALTER USER 'bot'@'%'\n  IDENTIFIED WITH mysql_native_password\n  BY\n  'Robots2026!';", 4],
+    ["create user bot\n  identified by\n  'Robots2026!';", 3],
+    ["alter user bot\n  require ssl identified by 'Robots2026!';", 2],
+    ["grant all on db.*\n  to bot identified by 'Robots2026!';", 2],
+    ["SET PASSWORD FOR 'bot'@'%' =\n  'Robots2026!';", 2],
+    ["SET PASSWORD FOR 'bot'@'%'\n  = PASSWORD('Robots2026!');", 2],
+    ["SET PASSWORD FOR\n  'bot'@'%' = 'Robots2026!';", 2],
+    ["SET PASSWORD FOR bot@localhost = PASSWORD(\n  'Robots2026!'\n);", 2],
+  ])("in a statement over several lines: %j", (text, line) => {
+    expect(checkSkillText(text, known).filter((one) => one.kind === "secret")).toEqual([{ kind: "secret", line, text: null }]);
+  });
+
+  it.each([
+    "CREATE USER 'bot'@'%' IDENTIFIED BY\n  '$PASS2';",
+    "SET PASSWORD FOR 'bot'@'%' =\n  '<password>';",
+    "CREATE USER bot IDENTIFIED BY\n  RANDOM PASSWORD;\nSELECT 'Robots2026x';",
+    "We grant access to all.\nEach file is identified by 'Robots2026!' here.",
+    "# Set password for\nHOST_2026 = \"office-2026x\"",
+  ])("nothing in what goes on with something else: %j", (text) => {
+    expect(checkSkillText(text, known).filter((one) => one.kind === "secret" || one.kind === "maybe")).toEqual([]);
+  });
+
   it("after a Windows share", () => {
     expect(kinds("net use z: \\\\srv\\x Robots2026! /user:admin")).toEqual(new Set(["secret", "path"]));
     expect(kinds("net use z: \\\\srv\\x2026 /user:bob2026")).toEqual(new Set(["path"]));
