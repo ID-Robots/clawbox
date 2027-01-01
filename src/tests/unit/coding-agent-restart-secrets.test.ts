@@ -2657,9 +2657,41 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
     });
     /** As expectNotResumed, of a run that may lie in the older history: what a Resume takes back from there is its record as it lay. */
     async function expectNotResumedFromAnywhere(id: string): Promise<void> {
-      await lib.resumeRun(id).catch(() => undefined);
+      const before = { run: lib.getRun(id), turns: turns("builder") };
+      knows(before.turns + 1, OLD, NEW);
+      await expect(lib.resumeRun(id)).rejects.toThrow("Not resumed: another run has gone on in this run's session since");
+      expect(turns("builder")).toBe(before.turns);
+      if (before.run) expect(lib.getRun(id)).toEqual(before.run);
       await expectNotResumed(id, OLD, NEW);
     }
+
+    it.each(["resumed in place", "continued by a new run"])("a run that gave up is not %s with what its session knew before another run went on there meanwhile", async (how) => {
+      await token(BETWEEN, "DEPLOY_TOKEN");
+      const first = await over(null, "gave_up");
+      const go = () => (how === "resumed in place" ? lib.resumeRun(first) : lib.startRun({ task: "go on", projectId: "site", source: "owner", resumeRunId: first }));
+      let between: Run | null = null;
+      let before: unknown;
+      mcpPlan.hold = async () => {
+        await token(OLD, "DEPLOY_TOKEN");
+        between = (await goOn(first, ["nothing", "nothing"])).next;
+        await token(NEW, "DEPLOY_TOKEN");
+        before = { turns: turns("builder"), runs: lib.listRuns(100).length };
+        knows(turns("builder") + 1, OLD);
+      };
+      const refused = await go().then(async (r) => { await settled(r.id); return null; }, (err: unknown) => err as Error);
+      expect(between).toMatchObject({ status: "completed", sessionId: "sess-builder" });
+      expect(fs.readFileSync(runsFile(), "utf-8")).not.toContain(OLD);
+      expect(refused?.message).toBe("Another run has just gone on in the same session. Try again.");
+      expect({ turns: turns("builder"), runs: lib.listRuns(100).length }).toEqual(before);
+      expect(lib.getRun(first)!.status).toBe("gave_up");
+      // Asked again, it goes on there with what that run held hidden too.
+      const turn = turns("builder") + 1;
+      const { id } = await go();
+      await settled(id);
+      await expectNowhere(id, OLD);
+      expect(sessionOf(turn)).toBe("old");
+      expect(lib.getRun(id)!.summary).toContain("<secret:DEPLOY_TOKEN>");
+    });
 
     it.each(WHEN)("goes on in the session where the cleared run held nothing, %s", async (_when, restarted) => {
       const first = await over(null, "gave_up");

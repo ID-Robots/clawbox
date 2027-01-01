@@ -10206,6 +10206,20 @@ async function heldByEarlierRun(previous: CodingRun, resumed = false): Promise<{
   return { values, missing: [...new Set(missing)], vouched };
 }
 
+/** The runs of a session, each with when it was last handed what it holds. */
+const sessionHandings = (sessionId: string | null, exceptRunId?: string): string[] =>
+  sessionId === null ? [] : loadRuns().filter((r) => r.sessionId === sessionId && r.id !== exceptRunId).map((r) => `${r.id} ${handedAt(r)}`);
+
+/**
+ * Asked in the step that starts a run in a session, as refuseHeldFolder is:
+ * another may have gone on there, and ended, since heldByEarlierRun was asked
+ * (`before`: sessionHandings then), and what it held is not hidden.
+ */
+function refuseSessionGoneOn(before: readonly string[], sessionId: string | null, exceptRunId?: string): void {
+  if (sessionHandings(sessionId, exceptRunId).every((h) => before.includes(h))) return;
+  throw new CodingAgentError("busy", "Another run has just gone on in the same session. Try again.");
+}
+
 /** The same values for the next server, SEALED under the secret store's key (sealText) — beside the stream logs, which no run may read. */
 const RUN_CREDENTIALS_RE = /^(run-[A-Za-z0-9_-]+)\.credentials$/;
 const runCredentialsPath = (runId: string): string => path.join(STREAM_DIR, `${runId}.credentials`);
@@ -20057,6 +20071,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
   let inheritedMulti: RunMultiFolder | undefined;
   /** What the session it continues may know (heldByEarlierRun): with any of it missing, that session is not continued. */
   let earlier: Awaited<ReturnType<typeof heldByEarlierRun>> | null = null;
+  let sessionBefore: string[] = [];
 
   const resumeRunId = typeof input.resumeRunId === "string" ? input.resumeRunId.trim() : "";
   // A continuation of a run whose settle is still going — the commit after a
@@ -20150,6 +20165,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
         : previous.resumable || previous.status === "completed" ? previous.sessionId : null;
       // It may quote a value it was handed and this run is not. Where the box
       // cannot hide every one, the work goes on without that session.
+      sessionBefore = sessionHandings(resumeSessionId);
       if (resumeSessionId) earlier = await heldByEarlierRun(previous);
       if (earlier && earlier.missing.length > 0) {
         console.error(`[coding-agent] the session of ${previous.id} is not continued: what hides ${earlier.missing.join(", ")} is gone; starting fresh`);
@@ -20457,6 +20473,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     const history = await getHistoryPolicy().catch(abandon);
     try {
       refuseHeldFolder(run.directory, chainOriginOf(input), input.team ?? null, input.readOnly === true);
+      refuseSessionGoneOn(sessionBefore, resumeSessionId);
     } catch (err) {
       abandon(err);
     }
@@ -21543,6 +21560,7 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     // Another run may have gone on in its session since, and been handed what
     // this one was not: hidden as well (startRun asks the same), or not resumed.
     // Asked before its copy is put back: a refused one's record stays as it was.
+    const sessionBefore = sessionHandings(run.sessionId, run.id);
     const others = run.sessionId ? await heldByEarlierRun(run, true) : null;
     if (others && others.missing.length > 0) {
       console.error(`[coding-agent] ${run.id} is not resumed: what hides ${others.missing.join(", ")} is gone`);
@@ -21635,6 +21653,7 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     try {
       assertCodingAgentUnlockedSync(run.provider);
       refuseHeldFolder(run.directory, chainOriginOf(run) ?? run.id, run.team ?? null, run.readOnly === true);
+      refuseSessionGoneOn(sessionBefore, run.sessionId, run.id);
     } catch (err) {
       // Nothing has been flipped, so the only thing to give back is what the
       // preparation just handed this run: the tables in memory, the one-run
