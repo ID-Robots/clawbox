@@ -203,6 +203,7 @@ d(".deployed-sha — the orphan that faked drift", () => {
         "CLAWBOX_USER=clawbox",
         account.shell,
         `chown() { [ -n "\${AS_SERVICE_USER:-}" ] || printf 'chown %s\\n' "$*" >> ${JSON.stringify(path.join(aux, "stubs"))}; }`,
+        "use_tree_owner_for_git() { :; }",
         'resolve_update_branch() { UPDATE_TARGET_LOCAL=beta; UPDATE_TARGET_UPSTREAM=origin/beta; UPDATE_TARGET_UNRESOLVED=0; }',
         "refuse_unresolved_update_target() { exit 1; }",
         `sync_repo_to_update_target() { echo "synced $*"; }`,

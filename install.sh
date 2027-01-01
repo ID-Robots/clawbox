@@ -210,6 +210,58 @@ git_with_retry() {
   return "$rc"
 }
 
+# updater: take the update source from the pinned repo URL
+REPO_URL="https://github.com/ID-Robots/clawbox.git"
+
+# read_update_source <branch>: its commit, then the `ls-tree -r` lines of the
+# recorded paths. 2: the repository has no such branch.
+read_update_source() {
+  local branch="$1" work out rc=0
+  local GIT_RUNNER=()
+  work="$(mktemp -d)" || return 1
+  if out="$(git init -q "$work" 2>&1 && git -C "$work" remote add origin "$REPO_URL" 2>&1 \
+    && git_with_retry -C "$work" fetch -q --depth=1 --filter=blob:none origin "refs/heads/$branch" 2>&1)"; then
+    git -C "$work" rev-parse --verify 'FETCH_HEAD^{commit}' \
+      && git -C "$work" -c core.quotePath=false ls-tree -r FETCH_HEAD -- install.sh scripts config || rc=1
+  else
+    rc=1
+    printf '%s\n' "$out" >&2
+    case "$out" in *"couldn't find remote ref"*) rc=2 ;; esac
+  fi
+  rm -rf "$work"
+  return "$rc"
+}
+
+# point_checkout_at_source <checkout> <commit> <origin/branch>, as its owner.
+point_checkout_at_source() {
+  local run_git=(${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -c safe.directory="$1" -C "$1")
+  "${run_git[@]}" rev-parse --verify --quiet "$2^{commit}" >/dev/null 2>&1 \
+    || git_with_retry -c safe.directory="$1" -C "$1" fetch --quiet "$REPO_URL" "$2" || return 1
+  "${run_git[@]}" update-ref "refs/remotes/$3" "$2"
+}
+
+# check_update_source <checkout> <ls-tree lines>: the checkout holds those files.
+# Leaves their hashes for clawbox-root-manifest.sh --write to record, until the
+# caller has recorded them and removes them.
+check_update_source() {
+  local pinned=/etc/clawbox/root-exec.manifest.pinned files work rc=1
+  # What the record covers: regular files, outside its PRUNE_DIRS.
+  files="$(printf '%s\n' "$2" | grep '^100' | grep -vE '/(__pycache__|node_modules|\.venv|venv)/')" || return 1
+  work="$(mktemp -d)" || return 1
+  if git init -q "$work/files" \
+    && printf '%s\n' "$files" | cut -f2 | LC_ALL=C sort > "$work/names" \
+    && (cd "$1" && xargs -d '\n' cp -L --parents -t "$work/files" -- < "$work/names") \
+    && (cd "$work/files" && git hash-object --no-filters --stdin-paths < ../names | paste - ../names) > "$work/found" \
+    && printf '%s\n' "$files" | cut -d' ' -f3- | LC_ALL=C sort -k2 | cmp -s - "$work/found" \
+    && mkdir -p "${pinned%/*}" \
+    && (cd "$work/files" && xargs -d '\n' sha256sum < ../names) > "$pinned.new" \
+    && chmod 0644 "$pinned.new" && mv -f "$pinned.new" "$pinned"; then
+    rc=0
+  fi
+  rm -rf "$work" "$pinned.new"
+  return "$rc"
+}
+
 # ── Local edits survive an update ────────────────────────────────────────────
 #
 # `preserve_local_edits <dir holding scripts/> <checkout>` — save the checkout's
@@ -430,11 +482,13 @@ if [ -z "${CLAWBOX_INSTALL_BOOTSTRAPPED:-}" ] \
   # same way until TASK-447 round 2. is_safe_git_ref() isn't defined this early,
   # so validate inline before the value reaches a git ref.
   _br="${CLAWBOX_BRANCH:-}"
+  # git runs as whoever owns this checkout — see use_tree_owner_for_git.
+  use_tree_owner_for_git "$_b"
   if [ -z "$_br" ] && [ -f "$_b/.update-branch" ]; then
     _br="$(head -n 1 "$_b/.update-branch" | tr -d '[:space:]')"
   fi
   if [ -z "$_br" ]; then
-    _br="$(git -C "$_b" -c safe.directory="$_b" symbolic-ref --short HEAD 2>/dev/null || true)"
+    _br="$(${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -C "$_b" -c safe.directory="$_b" symbolic-ref --short HEAD 2>/dev/null || true)"
   fi
   # Detached HEAD (symbolic-ref failed): recover from the deployed build's own
   # stamp, then from the local branches that contain HEAD. recover_detached_branch
@@ -450,7 +504,7 @@ if [ -z "${CLAWBOX_INSTALL_BOOTSTRAPPED:-}" ] \
     done
   fi
   if [ -z "$_br" ]; then
-    _br="$(git -C "$_b" -c safe.directory="$_b" for-each-ref --format='%(refname:short)' \
+    _br="$(${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -C "$_b" -c safe.directory="$_b" for-each-ref --format='%(refname:short)' \
              --contains HEAD refs/heads 2>/dev/null | grep -v '^main$' | head -n 1 || true)"
   fi
   # Unsafe (defends against a malicious .update-branch — the value is
@@ -461,21 +515,23 @@ if [ -z "${CLAWBOX_INSTALL_BOOTSTRAPPED:-}" ] \
     # than reset --hard onto the fleet release channel; the step that follows
     # resolves the target properly, and refuses just as loudly if it cannot.
     echo "[bootstrap] WARN: cannot tell which branch this checkout belongs to; running the on-disk copy."
+  # updater: take the update source from the pinned repo URL. Tolerated when it
+  # does not answer, and never silent: git's own words are above the WARN.
+  elif ! _source="$(read_update_source "$_br")"; then
+    echo "[bootstrap] WARN: could not refresh from $REPO_URL (${_br}); continuing with on-disk copy."
   else
     echo "[bootstrap] Refreshing install.sh from origin/${_br} before running..."
-    # git runs as whoever owns this checkout — see use_tree_owner_for_git.
-    use_tree_owner_for_git "$_b"
+    _tsha="${_source%%$'\n'*}"
     # Fetch #1 of the three an update needs, and the one that decides which
     # install.sh the rest of the run uses — so it retries like the others.
-    # Still tolerated: the reset below uses whatever refs are on disk. But no
-    # longer SILENT, and no longer 2>/dev/null — the WARN quotes what git said
-    # rather than guessing, because "refreshing install.sh" printed above is
-    # otherwise a claim the run did not keep (TASK-655).
+    # Still tolerated, but no longer SILENT, and no longer 2>/dev/null — the
+    # WARN quotes what git said rather than guessing (TASK-655).
     if ! _fetchout="$(git_with_retry -C "$_b" -c safe.directory="$_b" fetch origin --quiet 2>&1)"; then
-      echo "[bootstrap] WARN: could not refresh from origin; running the refs already on disk."
+      echo "[bootstrap] WARN: could not refresh from origin."
       printf '%s\n' "$_fetchout" | tail -n 3
     fi
     unset _fetchout
+    point_checkout_at_source "$_b" "$_tsha" "origin/${_br}" || _tsha=""
     # Nothing older than the harness that wrote this box's data: asked of the
     # fetched target BEFORE the reset below, which is the first thing to move
     # the tree, and before anything else this run would do (packages, network,
@@ -501,7 +557,6 @@ if [ -z "${CLAWBOX_INSTALL_BOOTSTRAPPED:-}" ] \
     # The commit the reset below takes, resolved once: a trial box never moves
     # onto code without trial support (TASK-3179), and the install.sh re-exec'd
     # after it may not ask. Same check and sentence as sync_repo_to_update_target.
-    _tsha="$(${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -C "$_b" -c safe.directory="$_b" rev-parse --verify "origin/${_br}^{commit}" 2>/dev/null || true)"
     if [ -f /etc/clawbox/trial.env ] && { [ -z "$_tsha" ] \
       || ! ${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -C "$_b" -c safe.directory="$_b" cat-file -e "$_tsha:scripts/trial/pool-agent.mjs" 2>/dev/null; }; then
       echo "Error: this version is not available for trial ClawBoxes yet; the trial keeps running as it is" >&2
@@ -515,6 +570,10 @@ if [ -z "${CLAWBOX_INSTALL_BOOTSTRAPPED:-}" ] \
     preserve_local_edits "$_self" "$_b" || _keep_tree=1
     if [ "$_keep_tree" = "0" ] && [ -n "$_tsha" ] \
       && ${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -C "$_b" -c safe.directory="$_b" reset --hard "$_tsha" --quiet 2>/dev/null; then
+      if ! check_update_source "$_b" "${_source#*$'\n'}"; then
+        echo "Error: install.sh, scripts/ or config/ differ from origin/${_br} right after the sync, so the update stopped. Run the update again." >&2
+        exit 1
+      fi
       chown -R clawbox:clawbox "$_b" 2>/dev/null || true
       # Re-record what root is allowed to run, BEFORE re-exec'ing into it. The
       # reset just replaced install.sh, scripts/ and config/ wholesale, so the
@@ -594,6 +653,12 @@ if [ -z "${CLAWBOX_INSTALL_BOOTSTRAPPED:-}" ] \
         fi
         mv -f "$_mf.new" "$_mf" || { echo "[bootstrap] WARN: could not replace $_mf" >&2; return 1; }
       }
+      # A helper from before this release does not read the hashes.
+      _mf_write() {
+        local record=/etc/clawbox/root-exec.manifest
+        "$_mf" --write || return 1
+        [ ! -f "$record.pinned" ] || { cp -p "$record.pinned" "$record.new" && mv -f "$record.new" "$record"; }
+      }
       if [ "$_b" = "/home/clawbox/clawbox" ] && [ -x "$_mf" ]; then
         # Best-effort throughout: this is the bootstrap of the boot path and it
         # must never abort. A helper that cannot answer is replaced first, and
@@ -610,7 +675,7 @@ if [ -z "${CLAWBOX_INSTALL_BOOTSTRAPPED:-}" ] \
           CLAWBOX_ROOT_MANIFEST_STALE=1
         # --write AND --verify, never --write alone: the write's own status says
         # the helper believes it recorded something, not that the record matches.
-        elif ! { "$_mf" --write && "$_mf" --verify >/dev/null; }; then
+        elif ! { _mf_write && "$_mf" --verify >/dev/null; }; then
           # Repair before reporting, WHERE root may: the most likely reason the
           # INSTALLED helper failed is that it is the one from before this reset,
           # so replace it from the tree we just checked out and try once more.
@@ -621,7 +686,7 @@ if [ -z "${CLAWBOX_INSTALL_BOOTSTRAPPED:-}" ] \
           # environmental and a fresh copy would fail identically.
           echo "[bootstrap] WARN: could not re-record the root-exec manifest" >&2
           _mf_restage || true
-          if ! { _mf_alive && "$_mf" --write && "$_mf" --verify >/dev/null; }; then
+          if ! { _mf_alive && _mf_write && "$_mf" --verify >/dev/null; }; then
             # Carried into the re-exec rather than acted on here: the process
             # that can record it against the run's verdict is the one about to
             # start. It re-checks before believing this.
@@ -629,6 +694,7 @@ if [ -z "${CLAWBOX_INSTALL_BOOTSTRAPPED:-}" ] \
           fi
         fi
       fi
+      rm -f /etc/clawbox/root-exec.manifest.pinned
       # Re-exec the copy ROOT HOLDS, not the one the reset just wrote into the
       # tree. When this process came out of the mirror, the reset above has made
       # that mirror a release stale by construction — so restage it first, from
@@ -639,7 +705,7 @@ if [ -z "${CLAWBOX_INSTALL_BOOTSTRAPPED:-}" ] \
           echo "[bootstrap] WARN: could not restage $_self from the new checkout; re-executing the copy already there" >&2
         fi
       fi
-      echo "[bootstrap] Re-executing as $(git -C "$_b" -c safe.directory="$_b" rev-parse --short HEAD)..."
+      echo "[bootstrap] Re-executing as $(${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -C "$_b" -c safe.directory="$_b" rev-parse --short HEAD)..."
       exec env CLAWBOX_INSTALL_BOOTSTRAPPED=1 \
         CLAWBOX_ROOT_MANIFEST_STALE="${CLAWBOX_ROOT_MANIFEST_STALE:-0}" \
         bash "$_self/install.sh" "$@"
@@ -660,7 +726,6 @@ GIT_RUNNER=()
 
 # ── Constants ────────────────────────────────────────────────────────────────
 
-REPO_URL="https://github.com/ID-Robots/clawbox.git"
 REPO_BRANCH="${CLAWBOX_BRANCH:-main}"
 PROJECT_DIR="/home/clawbox/clawbox"
 CLAWBOX_USER="clawbox"
@@ -5556,13 +5621,13 @@ recover_detached_branch() {
     fi
   done
 
-  others=$(git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" \
+  others=$(${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" \
     for-each-ref --format='%(refname:short)' --contains HEAD refs/heads 2>/dev/null || true)
   while IFS= read -r branch; do
     [ -n "$branch" ] && candidates+=("$branch")
   done <<< "$others"
 
-  named=$(git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" \
+  named=$(${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" \
     name-rev --name-only --refs='refs/remotes/origin/*' HEAD 2>/dev/null || true)
   if [ -n "$named" ] && [ "$named" != "undefined" ]; then
     named="${named#remotes/}"
@@ -5583,7 +5648,7 @@ recover_detached_branch() {
         [ "$branch" != "main" ] || continue
       fi
       is_safe_git_ref "$branch" || continue
-      git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" \
+      ${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" \
         rev-parse --verify --quiet "refs/remotes/origin/$branch" >/dev/null 2>&1 || continue
       printf '%s\n' "$branch"
       return 0
@@ -5622,15 +5687,15 @@ resolve_update_branch() {
   [ -d "$PROJECT_DIR/.git" ] || return 0
 
   local current upstream recovered
-  current=$(git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" symbolic-ref --short HEAD 2>/dev/null || true)
+  current=$(${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" symbolic-ref --short HEAD 2>/dev/null || true)
 
   if [ -n "$current" ]; then
     if [ "$current" != "main" ] && is_safe_git_ref "$current"; then
-      upstream=$(git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse --abbrev-ref "${current}@{u}" 2>/dev/null || true)
+      upstream=$(${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse --abbrev-ref "${current}@{u}" 2>/dev/null || true)
       if [ -n "$upstream" ] && is_safe_git_ref "$upstream"; then
         UPDATE_TARGET_LOCAL="$current"
         UPDATE_TARGET_UPSTREAM="$upstream"
-      elif git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" \
+      elif ${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" \
              rev-parse --verify --quiet "refs/remotes/origin/$current" >/dev/null 2>&1; then
         # The upstream LINK does not survive a re-clone even though the branch
         # does; origin carrying the branch is the same evidence by another route.
@@ -5689,12 +5754,12 @@ refuse_unresolved_update_target() {
 adoptable_checkout_branch() {
   [ -d "$PROJECT_DIR/.git" ] || return 0
   local current
-  current=$(git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" symbolic-ref --short HEAD 2>/dev/null || true)
+  current=$(${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" symbolic-ref --short HEAD 2>/dev/null || true)
   [ -n "$current" ] || current="$(recover_detached_branch)"
   [ -n "$current" ] || return 0
   [ "$current" != "main" ] || return 0
   is_safe_git_ref "$current" || return 0
-  git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" \
+  ${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" \
     rev-parse --verify --quiet "refs/remotes/origin/$current" >/dev/null 2>&1 || return 0
   printf '%s\n' "$current"
 }
@@ -5828,12 +5893,22 @@ sync_repo_to_update_target() {
   local run_git=(${GIT_RUNNER[@]+"${GIT_RUNNER[@]}"} \
     git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR")
 
-  git_with_retry -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" fetch origin
+  # updater: take the update source from the pinned repo URL
+  local branch="$target_branch" source target_sha rc=0
+  case "$upstream_branch" in origin/*) branch="${upstream_branch#origin/}" ;; esac
+  upstream_branch="origin/$branch"
+  source="$(read_update_source "$branch")" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    [ "$rc" -ne 2 ] || echo "Error: the ClawBox repository ($REPO_URL) has no branch '$branch', so this ClawBox was not updated. Choose another update branch in System Update -> Advanced options and run the update again." >&2
+    GIT_RUNNER=()
+    exit 1
+  fi
   # The target is resolved ONCE, to a commit: the trial-support check and the
   # checkout/reset below all take this sha, so a ref moved in between (a version
   # check's fetch) cannot make the reset install a commit that was never checked.
-  local target_sha
-  if ! target_sha=$("${run_git[@]}" rev-parse --verify "${upstream_branch}^{commit}" 2>/dev/null); then
+  target_sha="${source%%$'\n'*}"
+  git_with_retry -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" fetch origin || true
+  if ! point_checkout_at_source "$PROJECT_DIR" "$target_sha" "$upstream_branch"; then
     echo "Error: the update target '$upstream_branch' is not on this ClawBox after the fetch" >&2
     GIT_RUNNER=()
     exit 1
@@ -5905,12 +5980,13 @@ sync_repo_to_update_target() {
   # (the record does not cover additions either, and root only ever runs files
   # install.sh names, all of which are tracked), and treating it as such would
   # refuse to anchor on any box with a stray file.
-  if [ -n "$("${run_git[@]}" status --porcelain -uno -- install.sh scripts config 2>/dev/null)" ]; then
-    echo "  Warning: install.sh, scripts/ or config/ differ from '$upstream_branch' right after the sync — not re-recording what root may run" >&2
+  if [ -n "$("${run_git[@]}" status --porcelain -uno -- install.sh scripts config 2>/dev/null)" ] \
+    || ! check_update_source "$PROJECT_DIR" "${source#*$'\n'}"; then
+    echo "Error: install.sh, scripts/ or config/ differ from '$upstream_branch' right after the sync, so the update stopped. Run the update again." >&2
     record_provision_failure root_exec_manifest
     GIT_RUNNER=()
     chown -R "$CLAWBOX_USER:$CLAWBOX_USER" "$PROJECT_DIR"
-    return 0
+    exit 1
   fi
   ROOT_EXEC_TREE_RESYNCED=1
   # The tree root is allowed to execute just changed. Re-record it here, in the
@@ -5997,6 +6073,7 @@ step_bootstrap_updater() {
   # steps run. The current root service finishes under the old script, but the
   # next root step will launch a fresh shell against the updated install.sh.
   step_fix_git_perms
+  use_tree_owner_for_git "$PROJECT_DIR"
   resolve_update_branch
   [ "${UPDATE_TARGET_UNRESOLVED:-0}" -eq 1 ] && refuse_unresolved_update_target
   echo "  Refreshing updater files on branch '$UPDATE_TARGET_LOCAL'..."
@@ -6014,6 +6091,7 @@ step_bootstrap_updater() {
 
 step_git_pull() {
   local fresh_clone=0
+  local GIT_RUNNER=()
   if [ ! -d "$PROJECT_DIR/.git" ]; then
     echo "  Cloning from $REPO_URL (branch: $REPO_BRANCH)..."
     git_with_retry clone --branch "$REPO_BRANCH" "$REPO_URL" "$PROJECT_DIR"
@@ -6028,6 +6106,7 @@ step_git_pull() {
   # resolve_update_branch's rule 1 on this very run, so the branch the device
   # keeps is the branch this run installs. Early enough, too, that a later
   # failed step still leaves a correctly pinned device.
+  use_tree_owner_for_git "$PROJECT_DIR"
   persist_update_branch_pin
 
   [ "$fresh_clone" -eq 0 ] || return 0
@@ -11940,7 +12019,14 @@ drop_previous_root_exec_record() {
 write_root_exec_manifest() {
   root_exec_manifest_helper_alive "$ROOT_EXEC_MANIFEST_HELPER" || return 1
   if root_exec_may_anchor; then
+    # updater: take the update source from the pinned repo URL
+    local record=/etc/clawbox/root-exec.manifest
+    [ "$ROOT_EXEC_TREE_RESYNCED" = "1" ] || rm -f "$record.pinned"
     "$ROOT_EXEC_MANIFEST_HELPER" --write || return 1
+    # A helper from before this release does not read the hashes.
+    [ ! -f "$record.pinned" ] || { cp -p "$record.pinned" "$record.new" && mv -f "$record.new" "$record"; } || return 1
+    rm -f "$record.pinned"
+    ROOT_EXEC_TREE_RESYNCED=0
   elif ! "$ROOT_EXEC_MANIFEST_HELPER" --verify >/dev/null 2>&1; then
     # Not one of the two anchoring moments, so the record is brought FORWARD
     # rather than rewritten — and that is only defensible while it still
