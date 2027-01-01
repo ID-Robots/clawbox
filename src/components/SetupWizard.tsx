@@ -432,6 +432,8 @@ interface SetupWizardProps {
 function SetupWizardInner({ onComplete }: SetupWizardProps = {}) {
   const { t, locale, setLocale } = useT();
   const tr = useTr();
+  /** A language picked here. Before the password exists the box refuses to save it (proxy.ts, the bootstrap allow-list). */
+  const pickedLanguage = useRef(false);
   // Hold a live reference to t so the completion effect can translate without
   // re-running (and re-POSTing) on every locale change.
   const tRef = useRef(t);
@@ -843,7 +845,7 @@ function SetupWizardInner({ onComplete }: SetupWizardProps = {}) {
                 <LanguageMenu
                   onClose={() => setShowLang(false)}
                   locale={locale}
-                  setLocale={setLocale}
+                  setLocale={(next) => { pickedLanguage.current = true; setLocale(next); }}
                 />
               )}
             </div>
@@ -901,7 +903,14 @@ function SetupWizardInner({ onComplete }: SetupWizardProps = {}) {
               <UpdateStep onNext={() => void leaveUpdateStep()} />
             )}
             {currentStep === 3 && !choosingAssistant && (
-              <CredentialsStep onNext={() => goToStep(4)} hermes={isHermesEdition} />
+              <CredentialsStep
+                onNext={() => {
+                  // Signed in from here on: now the box takes it.
+                  if (pickedLanguage.current) setLocale(locale);
+                  goToStep(4);
+                }}
+                hermes={isHermesEdition}
+              />
             )}
             {currentStep === 4 && !choosingAssistant && (
               // "Hide cloud AI providers" (TASK-2497): the box's own AI instead.

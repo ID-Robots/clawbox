@@ -215,6 +215,8 @@ html[data-desk-theme="light"] .k {
 /* ── Status, notes, progress ── */
 .k-status { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; color: var(--k-ink-2); font-size: 13px; font-weight: 520; text-align: start; overflow-wrap: break-word; }
 .k-status > span { min-width: 0; }
+/* Beside a long text it keeps its words: it would give way to one letter a line. */
+.k-sec-head > .k-status { flex: none; max-width: 50%; }
 .k-status::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--k-dot, var(--k-ink-3)); box-shadow: 0 0 var(--k-dot-halo) var(--k-dot-glow, transparent), var(--k-dot-shine); translate: 0 -0.5px; }
 .k-status[data-tone="good"] { color: var(--k-good); --k-dot: var(--k-good-deep); --k-dot-glow: var(--k-good-deep); }
 .k-status[data-tone="warn"] { color: var(--k-warn); --k-dot: var(--k-warn-deep); --k-dot-glow: var(--k-warn-deep); }
