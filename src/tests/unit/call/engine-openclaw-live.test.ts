@@ -391,6 +391,20 @@ describe("the first line (TASK-4243)", () => {
     expect(call.sent).toHaveLength(1);
   });
 
+  it("leaves the microphone on where the readings are too slow to say who began first", async () => {
+    const call = await placed({ slow: 2_000 });
+    await pass(2_700); // the last reading is under way, and has not heard them
+    call.peer.microphone = 0.2;
+    await pass(100);
+    expect(call.greetings()).toHaveLength(1);
+    await pass(1_100);
+    call.peer.level = 0.3;
+    for (let ms = 0; ms < 5_000; ms += 50) {
+      await pass(50);
+      expect(call.track.enabled).toBe(true);
+    }
+  });
+
   it("leaves a muted microphone off", async () => {
     const call = await placed();
     await pass(1_000);
@@ -416,8 +430,17 @@ describe("the first line (TASK-4243)", () => {
     expect(call.sent.slice(1).map((event) => [event.channel, event.content[0].text])).toEqual([["speakable", expect.stringContaining("The report is ready.")]]);
   });
 
-  it("is the owner's when nobody can tell whether they speak", async () => {
-    const call = await placed({ slow: 820 });
+  it.each([30, 120, 820, 3_000])("is said once to an owner who is silent when every reading takes %i ms", async (slow) => {
+    const call = await placed({ slow });
+    await pass(9_000);
+    expect(call.greetings()).toHaveLength(1);
+    await pass(30_000);
+    expect(call.sent).toHaveLength(1);
+    expect(call.track.enabled).toBe(true);
+  });
+
+  it("is the owner's when the browser never says whether they speak", async () => {
+    const call = await placed({ slow: 1e9 });
     await pass(30_000);
     expect(call.sent).toEqual([]);
     expect(call.events.filter((event) => event.t === "greeting").at(-1)).toEqual({ t: "greeting", spoken: false });

@@ -46,9 +46,9 @@ export const LIVE_SPEAKING_HOLD_MS = 400;
 export const LIVE_GOODBYE_LEAD_MS = 1_200;
 /** The owner may be speaking already as the line opens: so long it takes to hear that. */
 const GREET_AFTER_MS = 700;
-/** A reading that took longer says nothing about now. */
-const GREET_FRESH_MS = 100;
-/** Somebody makes a noise all the time, or the browser says nothing about it: the owner has the first word. */
+/** Readings slower than this can show the owner and the voice at once: who was first is not known, and the microphone stays on. */
+const GREET_SLOW_MS = 1_000;
+/** Somebody makes a noise all the time, or the browser never says: the owner has the first word. */
 const GREET_GIVES_UP_MS = 10_000;
 /** Only now and then is a noise this long no voice. */
 const GREET_OWNER_MS = 300;
@@ -134,10 +134,13 @@ export async function sayFirst(line: string, { mic, measure, heard, speaking, sa
   const from = Date.now();
   const left = () => GREET_GIVES_UP_MS - (Date.now() - from);
   const over = () => ending() || said("anybody");
-  // Measured once more at the very end: the last reading is as old as the browser is slow, and the owner may have begun since.
+  let took = 0;
+  // Measured once more at the very end, however long it takes: the last reading is as old as the browser is slow, and the owner may have begun since.
   const quiet = async () => {
     const asked = Date.now();
-    return !heard() && await Promise.race([measure(), sleep(left()).then(() => false)]) && !heard() && Date.now() - asked <= GREET_FRESH_MS;
+    const silent = !heard() && await Promise.race([measure(), sleep(left()).then(() => false)]) && !heard();
+    took = Date.now() - asked;
+    return silent;
   };
   do {
     await sleep(LIVE_LEVEL_POLL_MS);
@@ -159,7 +162,7 @@ export async function sayFirst(line: string, { mic, measure, heard, speaking, sa
   if (owner && !speaking()) ownerFirst?.();
   // The first sound of a call: the browser has not learnt yet to take it out of the microphone, and the voice
   // answered to its own "Hi". As long as it sounds the provider is sent silence, unless the owner is in between.
-  const open = owner || said("owner") ? [] : mic.getAudioTracks().filter((track) => track.enabled);
+  const open = owner || said("owner") || took > GREET_SLOW_MS ? [] : mic.getAudioTracks().filter((track) => track.enabled);
   for (const track of open) track.enabled = false;
   await wait(() => !speaking(), GREET_SOUNDS_MS);
   if (!muted()) for (const track of open) track.enabled = true;

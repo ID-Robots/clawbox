@@ -175,17 +175,20 @@ describe("the first line (TASK-4243)", () => {
     expect(greetings()).toEqual([]);
   });
 
-  it("is said all the same when the browser is slow at first and nobody speaks", async () => {
-    const { connect } = setup({ greeting: HI });
-    slowStats(820, 820, 30);
+  it.each([[[820, 820, 30]], [[120]], [[300]], [[820]], [[3_000]]])("is said once all the same when the readings take %j ms and nobody speaks", async (ms) => {
+    const { connect, track } = setup({ greeting: HI });
+    slowStats(...ms);
     await connect();
-    await pass(5_000);
+    await pass(9_000);
     expect(greetings()).toHaveLength(1);
+    await pass(30_000);
+    expect(greetings()).toHaveLength(1);
+    expect(track.enabled).toBe(true);
   });
 
-  it.each([820, 1e9])("leaves the first word to the owner when nobody can tell in time whether they speak (%d ms)", async (ms) => {
+  it("leaves the first word to the owner when the browser never says whether they speak", async () => {
     const { connect, engine } = setup({ greeting: HI });
-    slowStats(ms);
+    slowStats(1e9);
     await connect();
     engine.tell!("The report is ready.");
     await pass(30_000);

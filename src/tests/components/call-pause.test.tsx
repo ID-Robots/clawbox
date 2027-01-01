@@ -273,6 +273,26 @@ describe.each(ENGINES)("the first line of a %s call", (id) => {
     expect(rig.inChat()).toEqual(["My train leaves at nine."]);
   });
 
+  it.runIf(id !== "simple")("is said in both in a browser that needs a while for every reading of the level", async () => {
+    const now = FakePeer.prototype.getStats;
+    const slow = vi.spyOn(FakePeer.prototype, "getStats").mockImplementation(async function (this: FakePeer) {
+      const taken = await now.call(this);
+      await new Promise((resolve) => { setTimeout(resolve, 120); });
+      return taken;
+    });
+    const rig = rigUp();
+    await rig.press();
+    await pass(10_000);
+    expect(greetings(rig)).toEqual(["New 1, Ivan."]);
+    rig.pause();
+    await pass(1_000);
+    await rig.goOn();
+    act(() => rig.peers.at(-1)!.connect());
+    await pass(10_000);
+    expect(greetings(rig)).toEqual(["New 1, Ivan.", "Back 2, Ivan."]);
+    slow.mockRestore();
+  });
+
   it("is not said while the call connects, nor in one that did not start", async () => {
     const rig = rigUp();
     rig.boxSays(new Promise(() => {}));
