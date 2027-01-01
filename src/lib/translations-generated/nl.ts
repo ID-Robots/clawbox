@@ -7631,7 +7631,7 @@ const table: Record<string, string> = {
   "whatsNew.agentChartSummary": "Zie de runs van de codeeragent live aan het werk in een diagram, en stuur een run een bericht terwijl die bezig is.",
   "whatsNew.agentChartTitle": "De codeeragent als live diagram",
   "whatsNew.back": "Terug",
-  "whatsNew.callBody": "Druk in de chat op de belknop naast de microfoon en praat. De assistent antwoordt hardop en kan tijdens het gesprek op de box werken, op OpenClaw en op Hermes. Twee schakelaars, eerst allebei uit, laten de assistent u bellen en laten u een gesprek beginnen door Hey Mycroft te zeggen.",
+  "whatsNew.callBody": "Druk in de chat op de belknop naast de microfoon en praat. De assistent antwoordt hardop en kan tijdens het gesprek op de box werken, op OpenClaw en op Hermes. Eén schakelaar, eerst uit, laat de assistent u bellen.",
   "whatsNew.callSummary": "Druk in de chat op de belknop en praat. De assistent antwoordt hardop en kan tijdens het gesprek werken.",
   "whatsNew.callTitle": "Bel uw assistent",
   "whatsNew.checkedBody": "Na een grotere codeerrun loopt een aparte controleur na wat u hebt gevraagd en stuurt terug wat niet klopt. De codeeragent opent met wat er nu loopt, een project is één gesprek met een overzicht, en als een run vastloopt helpt eerst de assistent en vraagt hij u pas als laatste.",

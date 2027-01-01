@@ -1954,7 +1954,7 @@ export const zh: Record<string, string> = {
   "whatsNew.lookBody": "每台 ClawBox 都有了新外观：默认的 Anthropomorphic 接近纯黑，Open Air 则是浅色。在设置 → 外观和语言中选择，桌面、应用和聊天会立即切换。设置按您想做的事情排列，并且可以搜索；“健康状况”会用通俗的话说明设备的状态。",
   "whatsNew.lookSummary": "桌面、应用和聊天可选近乎纯黑的 Anthropomorphic 或浅色的 Open Air，设置也可以搜索了。",
   "whatsNew.callTitle": "给您的助手打电话",
-  "whatsNew.callBody": "在聊天中按麦克风旁边的通话按钮，然后直接说话。助手会用语音回答，通话中也能在设备上工作，OpenClaw 和 Hermes 都支持。另有两个开关，初始均为关闭：一个允许助手给您打电话，另一个让您说 Hey Mycroft 就能开始通话。",
+  "whatsNew.callBody": "在聊天中按麦克风旁边的通话按钮，然后直接说话。助手会用语音回答，通话中也能在设备上工作，OpenClaw 和 Hermes 都支持。另有一个开关，初始为关闭，打开后助手可以给您打电话。",
   "whatsNew.callSummary": "在聊天中按通话按钮，然后直接说话。助手会用语音回答，通话中也能工作。",
   "whatsNew.wordsTitle": "边听边看它说的话",
   "whatsNew.wordsBody": "在实时通话中，助手说的话会随着它说出而显示在聊天里，正在说的部分会突出显示。您可以边听边读，也可以回头查看某个名字或时间。通话结束后，“通话已结束”卡片会保留文字记录。实时通话需要已用 ChatGPT 登录的 OpenClaw，或提供实时通话的 ClawBox AI 账户。",

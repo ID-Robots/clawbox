@@ -1,6 +1,6 @@
 # ClawBox 4.6.0
 
-Previous release: v4.5.1, 16 December 2026. 2436 commits.
+Previous release: v4.5.1, 16 December 2026. 2438 commits.
 
 4.6.0 gives ClawBox a new look, dark or light, and Settings in a new order
 with a search. You can call your assistant from the chat and talk, install a
@@ -21,8 +21,8 @@ card.
   ![A new look, dark or light](https://docs.clawbox.com/whats-new/4.6.0/look.mp4) ![](https://docs.clawbox.com/whats-new/4.6.0/look.webp)
 - **Call your assistant.** Press the call button beside the microphone in the
   chat and talk. The assistant answers out loud and can work on the box during
-  the call, on OpenClaw and on Hermes. Two switches, both off at first, let the
-  assistant call you and let you start a call by saying Hey Mycroft.
+  the call, on OpenClaw and on Hermes. One switch, off at first, lets the
+  assistant call you.
   ![Call your assistant](https://docs.clawbox.com/whats-new/4.6.0/call.mp4) ![](https://docs.clawbox.com/whats-new/4.6.0/call.webp)
 - **Read along while it talks.** In a live call, what the assistant says appears
   in the chat while it says it, with the part it is at highlighted. So you can
@@ -89,8 +89,7 @@ card.
 - Press **Pause** in a call, or say "pause", and carry on with **Continue**.
   Nothing is said or heard meanwhile, and work you asked for goes on. A call
   pauses by itself after 5 minutes without a word from you; **Settings → Voice →
-  Calls** changes that. A pause of 30 minutes ends the call. With **Wake phrase**
-  on, the browser still listens for the phrase, which also continues the call.
+  Calls** changes that. A pause of 30 minutes ends the call.
 - **Louder** in a call raises the assistant's voice, for when it is too quiet
   with the volume all the way up. One tap turns it on or off, and the browser
   remembers it for the next calls.
@@ -99,11 +98,9 @@ card.
   look is one picture for the model your box uses for pictures, and the box does
   not keep it. The button needs the box's Remote Access address or the box's own
   screen, and most phone browsers cannot share a screen.
-- **Let the assistant call you** and **Wake phrase** are in **Settings → Voice →
-  Calls**. You choose what the assistant may call about, how often, and the
-  quiet hours. A ring reaches the ClawBox pages you have open, not a locked
-  phone. The wake phrase is heard in the browser, and nothing is sent anywhere
-  before the call starts.
+- **Let the assistant call you** is in **Settings → Voice → Calls**. You choose
+  what the assistant may call about, how often, and the quiet hours. A ring
+  reaches the ClawBox pages you have open, not a locked phone.
 
 ### Agent roles
 

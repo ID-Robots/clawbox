@@ -7631,7 +7631,7 @@ const table: Record<string, string> = {
   "whatsNew.agentChartSummary": "在实时图表上查看编程助手的运行情况，并在运行进行时给它发消息。",
   "whatsNew.agentChartTitle": "编程助手的实时图表",
   "whatsNew.back": "上一步",
-  "whatsNew.callBody": "在聊天中按麦克风旁边的通话按钮，然后直接说话。助手会用语音回答，通话中也能在设备上工作，OpenClaw 和 Hermes 都支持。另有两个开关，初始均为关闭：一个允许助手给您打电话，另一个让您说 Hey Mycroft 就能开始通话。",
+  "whatsNew.callBody": "在聊天中按麦克风旁边的通话按钮，然后直接说话。助手会用语音回答，通话中也能在设备上工作，OpenClaw 和 Hermes 都支持。另有一个开关，初始为关闭，打开后助手可以给您打电话。",
   "whatsNew.callSummary": "在聊天中按通话按钮，然后直接说话。助手会用语音回答，通话中也能工作。",
   "whatsNew.callTitle": "给您的助手打电话",
   "whatsNew.checkedBody": "较大的编程运行结束后，会有一个独立的检查者逐项核对您的要求，并把不合格的退回。编程助手打开时显示正在运行的内容，一个项目就是一个带概览的对话；运行卡住时，助手会先帮忙，最后才来问您。",
