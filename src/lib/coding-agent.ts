@@ -10718,7 +10718,7 @@ function noteRunLeftover(run: CodingRun, clock: string): void {
         // Nothing seen: the last of it may have gone between the two questions
         // (a launcher's watcher outlives the harness by a moment). Asked again.
         group = groupAlive(pgid);
-        left = group || (active === true && (await unitActive(unit as string).catch(() => null)) !== false);
+        left = group || (active !== false && (await unitActive(unit as string).catch(() => null)) !== false);
         if (movedOn()) return null;
       }
     }
