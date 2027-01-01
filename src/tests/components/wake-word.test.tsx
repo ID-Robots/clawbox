@@ -9,6 +9,7 @@ import { CALL_REQUEST_MS } from "@/lib/ui-events";
 import type { CallEngine } from "@/lib/call/engine";
 import type { CallReadiness } from "@/lib/call/pick";
 import { WAKE_CHUNK } from "@/lib/call/wake-detector";
+import { WAKE_PHRASES, type WakePhrase } from "@/lib/call/wake-phrases";
 import { listenForPhrase, setWakePage, switchWakeWord, WAKE_COOLDOWN_MS } from "@/lib/call/wake-listen";
 import type { WakeStatus } from "@/lib/call/wake-store";
 import type { WakeWorkerAnswer, WakeWorkerRequest } from "@/lib/call/wake-worker";
@@ -59,6 +60,15 @@ vi.mock("@/lib/call/wake-mic", () => ({
   },
 }));
 
+/** Phrases whose files are not on the box, and phrases whose files do not load. */
+const missing = new Set<WakePhrase>();
+const damaged = new Set<WakePhrase>();
+/** What the box holds for the phrases that are not the chosen one. */
+const others = new Map<WakePhrase, Partial<WakeStatus>>();
+const held = (phrase: WakePhrase): WakeStatus => ({
+  ...(phrase === status.phrase ? status : { voice: `v-${phrase}`, samples: [], check: null, ...others.get(phrase) }), phrase, version: missing.has(phrase) ? null : "1",
+});
+
 let workers: FakeWorker[];
 class FakeWorker {
   onmessage: ((event: { data: WakeWorkerAnswer }) => void) | null = null;
@@ -68,7 +78,7 @@ class FakeWorker {
   constructor() { workers.push(this); }
   postMessage(request: WakeWorkerRequest) {
     this.asked.push(request);
-    if (request.t === "load") queueMicrotask(() => this.say({ t: "loaded" }));
+    if (request.t === "load") queueMicrotask(() => this.say({ t: damaged.has(request.phrase) ? "no_model" : "loaded" }));
     if (request.t === "listen") void wakeMics.at(-1)!.sound.then(() => act(() => this.say({ t: "hearing" })));
     if (request.t === "train") queueMicrotask(() => this.say({ t: "trained", check: trained }));
   }
@@ -129,6 +139,8 @@ const CHECK = { weights: [1], bias: 0, threshold: 0.7 };
 let flag: boolean;
 let readiness: Partial<CallReadiness>;
 let status: WakeStatus;
+/** The box does not save the choice of a phrase. */
+let patchFails: boolean;
 /** What the box takes its time for, before it says which phrase it has. */
 let statusRead: ((signal?: AbortSignal | null) => Promise<void>) | null;
 /** What the chat hands to the popup around it. */
@@ -160,6 +172,8 @@ beforeEach(() => {
   trained = CHECK;
   status = { phrase: "Hey Mycroft", version: "1", voice: "v1", samples: [], check: null };
   statusRead = null;
+  patchFails = false;
+  for (const one of [missing, damaged, others]) one.clear();
   asked.length = 0;
   window.localStorage.clear();
   setWakePage({ on: false, listening: "off", heard: null, training: false, said: null });
@@ -182,14 +196,21 @@ beforeEach(() => {
     if (url === "/setup-api/users/me") return Response.json({ username: "clawbox", isOwner: true, ...(flag && { wakeWord: true }) });
     if (url.includes("/call/readiness")) return Response.json({ ...READY, ...readiness });
     if (url.includes("/call/live") && method === "GET") { await new Promise<void>((done) => { assistantEnds = done; }); return Response.json({ end: true }); }
-    if (url.includes("?sample=")) return new Response(new Uint8Array(8));
+    if (url.includes("&sample=")) return new Response(new Uint8Array(8));
     if (method === "GET") await statusRead?.(init?.signal);
+    const named = new URL(url, "https://box.example").searchParams.get("phrase") as WakePhrase | null;
+    if (method === "PATCH") {
+      if (patchFails) return new Response(null, { status: 500 });
+      const chosen = held(named!);
+      others.set(status.phrase, status);
+      status = chosen;
+    }
     const kind = /kind=(phrase|other)/.exec(url)?.[1] as "phrase" | "other" | undefined;
     if (method === "POST" && (uploads -= 1) < 0) return new Response(null, { status: 500 });
     if (method === "POST" && kind) status = { ...status, samples: [...status.samples, { id: `${kind}-${status.samples.length + 1}`, kind }] };
     if (method === "PUT") status = { ...status, check: JSON.parse(String(init?.body)) };
     if (method === "DELETE") status = { ...status, samples: [], check: null };
-    return Response.json(status);
+    return Response.json(held(named ?? status.phrase));
   });
   vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
@@ -707,6 +728,35 @@ describe("listening again after a call", () => {
     expect(wakeMics.map((mic) => mic.live)).toEqual([false, true]);
   });
 
+  it.each(ENDS)("%s, with the phrase's files gone: it says why, and listens again once they are back", async (_, end) => {
+    await calling();
+    await pass(60_000);
+    missing.add("Hey Mycroft");
+    await callOver(end);
+    await pass(10);
+    expect(sign()!.dataset.state).toBe("no_model");
+    expect(sign()!.textContent).toContain("missing on this ClawBox");
+    // Not back yet: it goes on saying so, and opens no microphone for it.
+    fireEvent.click(screen.getByTestId("wake-word-retry"));
+    await pass(10);
+    expect(sign()!.dataset.state).toBe("no_model");
+    missing.clear();
+    // There, but damaged.
+    damaged.add("Hey Mycroft");
+    fireEvent.click(screen.getByTestId("wake-word-retry"));
+    await pass(10);
+    expect(sign()!.dataset.state).toBe("no_model");
+    expect(wakeMics).toHaveLength(1);
+    damaged.clear();
+    // By itself, without a press.
+    await pass(60_000);
+    expect(sign()!.textContent).toContain("Listening for “Hey Mycroft”");
+    expect(screen.queryByTestId("wake-word-retry")).toBeNull();
+    workers.at(-1)!.hear();
+    await pass(10);
+    expect(engineStarts).toHaveBeenCalledTimes(2);
+  });
+
   it.each(ENDS)("%s: a phrase switched off during the call stays off", async (_, end) => {
     await calling();
     act(() => switchWakeWord(false));
@@ -863,12 +913,25 @@ describe("Settings → Voice → Calls → the wake phrase", () => {
     expect(screen.queryByTestId("wake-word-switch")).toBeNull();
   });
 
-  it("is not there on a box without the models", async () => {
-    status = { phrase: null, version: "", voice: "v1", samples: [], check: null };
+  it("stays there where the files are missing, says so, and asks again", async () => {
+    missing.add("Hey Mycroft");
     render(<CallSettings />);
-    await waitFor(() => expect(wakeRequests()).toHaveLength(1));
-    await act(async () => {});
-    expect(screen.queryByTestId("wake-word-switch")).toBeNull();
+    expect((await screen.findByTestId("wake-word-trouble")).textContent).toContain("missing on this ClawBox");
+    expect(screen.getByTestId("wake-word-switch").getAttribute("aria-checked")).toBe("false");
+    missing.clear();
+    fireEvent.click(screen.getByTestId("wake-word-again"));
+    await waitFor(() => expect(screen.queryByTestId("wake-word-trouble")).toBeNull());
+    expect(workers).toHaveLength(0);
+  });
+
+  it("says so when the box does not answer, and asks again", async () => {
+    statusRead = async () => { throw new TypeError("network"); };
+    render(<CallSettings />);
+    expect((await screen.findByTestId("wake-word-trouble")).textContent).toContain("could not be read");
+    statusRead = null;
+    fireEvent.click(screen.getByTestId("wake-word-again"));
+    await screen.findByTestId("wake-word-switch");
+    expect(screen.queryByTestId("wake-word-trouble")).toBeNull();
   });
 
   it("is off, and cannot be switched on where the page is not secure", async () => {
@@ -917,7 +980,7 @@ describe("Settings → Voice → Calls → the wake phrase", () => {
     await waitFor(() => expect(wakeMics[0]?.chunks.onmessage).toBeTruthy());
     act(() => { for (let i = 0; i < 410; i += 1) wakeMics[0].chunks.onmessage?.({ data: new Float32Array(WAKE_CHUNK) }); });
     expect((await screen.findByTestId("wake-word-said")).textContent).toContain("could not be saved");
-    expect(screen.getByTestId("wake-word-samples").textContent).toContain("3 recordings of the phrase");
+    expect(screen.getByTestId("wake-word-samples").textContent).toContain("3 recordings of “Hey Mycroft”");
     expect(screen.getByTestId("wake-word-delete")).toBeTruthy();
   });
 
@@ -1011,19 +1074,19 @@ describe("Settings → Voice → Calls → the wake phrase", () => {
   it("asks for what the box has now, not for what it had when the panel opened", async () => {
     render(<CallSettings />);
     const button = await screen.findByTestId("wake-word-record");
-    status = { ...status, phrase: "Hey Nova", voice: "v2", samples: Array.from({ length: 7 }, (_, i) => ({ id: `phrase-${i}`, kind: "phrase" as const })) };
+    status = { ...status, phrase: "Hey Jarvis", voice: "v2", samples: Array.from({ length: 7 }, (_, i) => ({ id: `phrase-${i}`, kind: "phrase" as const })) };
     fireEvent.click(button);
     await waitFor(() => expect(wakeMics[0]?.chunks.onmessage).toBeTruthy());
     act(() => { for (let i = 0; i < 26; i += 1) wakeMics[0].chunks.onmessage!({ data: new Float32Array(WAKE_CHUNK) }); });
-    expect(screen.getByTestId("wake-word-doing").textContent).toBe("Say “Hey Nova” now (1 of 3)");
+    expect(screen.getByTestId("wake-word-doing").textContent).toBe("Say “Hey Jarvis” now (1 of 3)");
   });
 
   it("opens no microphone when the models have gone from the box since", async () => {
     render(<CallSettings />);
     const button = await screen.findByTestId("wake-word-record");
-    status = { ...status, phrase: null };
+    missing.add("Hey Mycroft");
     fireEvent.click(button);
-    await waitFor(() => expect(screen.queryByTestId("wake-word-switch")).toBeNull());
+    expect((await screen.findByTestId("wake-word-trouble")).textContent).toContain("missing on this ClawBox");
     await waitFor(() => expect(isCallLineTaken()).toBe(false));
     expect(wakeMics).toHaveLength(0);
   });
@@ -1188,5 +1251,116 @@ describe("Settings → Voice → Calls → the wake phrase", () => {
     render(<CallSettings />);
     fireEvent.click(await screen.findByTestId("wake-word-mistake"));
     expect((await screen.findByTestId("wake-word-said")).textContent).toContain("Too few recordings");
+  });
+});
+
+describe("the choice of the phrase", () => {
+  const selects = () => ["wake-word-phrase", "wake-word-voice-phrase"].map((id) => screen.getByTestId<HTMLSelectElement>(id));
+  const shown = () => selects().map((select) => select.value);
+  const pick = (phrase: WakePhrase, where = 0) => fireEvent.change(selects()[where], { target: { value: phrase } });
+  const settled = (phrase: WakePhrase) => waitFor(() => { expect(shown()).toEqual([phrase, phrase]); expect(selects()[0].disabled).toBe(false); });
+
+  it.each([["Wake phrase", 0], ["Your voice", 1]])("under %s is the same one in both places, and does not switch the listening on", async (_, where) => {
+    render(<><WakeWord /><CallSettings /></>);
+    await screen.findByTestId("wake-word-phrase");
+    expect(selects().map((select) => [...select.options].map((one) => one.value))).toEqual([[...WAKE_PHRASES], [...WAKE_PHRASES]]);
+    pick("Hey Jarvis", where);
+    expect(shown()).toEqual(["Hey Jarvis", "Hey Jarvis"]);
+    await settled("Hey Jarvis");
+    expect(status.phrase).toBe("Hey Jarvis");
+    expect(screen.getByTestId("wake-word-record").textContent).toContain("Record “Hey Jarvis”");
+    expect(screen.getByTestId("wake-word-switch").getAttribute("aria-checked")).toBe("false");
+    expect(wakeMics).toHaveLength(0);
+    expect(workers.every((worker) => worker.gone)).toBe(true);
+  });
+
+  it("while it listens, goes on with the new phrase alone, without a reload", async () => {
+    render(<><WakeWord /><CallSettings /></>);
+    act(() => switchWakeWord(true));
+    const before = await listening();
+    await screen.findByTestId("wake-word-phrase");
+    pick("Hey Jarvis");
+    await listening(2);
+    expect(wakeMics[0].live).toBe(false);
+    expect(before.gone).toBe(true);
+    expect(workers.at(-1)!.asked[0]).toEqual({ t: "load", phrase: "Hey Jarvis", version: "1" });
+    await waitFor(() => expect(screen.getByTestId("wake-word-sign").textContent).toContain("Listening for “Hey Jarvis”"));
+  });
+
+  it.each<[string, () => void]>([
+    ["is not on the box", () => missing.add("Hey Jarvis")],
+    ["does not load", () => damaged.add("Hey Jarvis")],
+    ["is not saved", () => { patchFails = true; }],
+  ])("one that %s is refused with a message, and the last one goes on", async (_, breaks) => {
+    breaks();
+    render(<><WakeWord /><CallSettings /></>);
+    act(() => switchWakeWord(true));
+    const before = await listening();
+    await screen.findByTestId("wake-word-phrase");
+    pick("Hey Jarvis");
+    expect((await screen.findByTestId("wake-word-switch-failed")).textContent).toContain("“Hey Jarvis” could not be loaded. The wake phrase is still “Hey Mycroft”.");
+    await settled("Hey Mycroft");
+    expect(status.phrase).toBe("Hey Mycroft");
+    expect(before.gone).toBe(false);
+    expect(wakeMics.map((mic) => mic.live)).toEqual([true]);
+    expect(screen.getByTestId("wake-word-sign").textContent).toContain("Listening for “Hey Mycroft”");
+  });
+
+  it("is taken where only the answer to it was lost", async () => {
+    const fetched = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const answer = await fetched(url, init);
+      if (init?.method === "PATCH") throw new TypeError("network");
+      return answer;
+    });
+    render(<CallSettings />);
+    await screen.findByTestId("wake-word-phrase");
+    pick("Hey Rhasspy");
+    await settled("Hey Rhasspy");
+    expect(screen.queryByTestId("wake-word-switch-failed")).toBeNull();
+  });
+
+  it("brings each phrase its own recordings and training back", async () => {
+    status = { ...status, samples: [{ id: "phrase-1", kind: "phrase" }, { id: "other-2", kind: "other" }], check: CHECK };
+    setWakePage({ heard: { pcm: new ArrayBuffer(8), voice: "v1" } });
+    render(<CallSettings />);
+    expect((await screen.findByTestId("wake-word-samples")).textContent).toContain("Trained: 1 recordings of “Hey Mycroft”");
+    expect(screen.getByTestId("wake-word-mistake")).toBeTruthy();
+    pick("Hey Jarvis");
+    await settled("Hey Jarvis");
+    expect(screen.queryByTestId("wake-word-samples")).toBeNull();
+    // What was heard last was the other phrase.
+    expect(screen.queryByTestId("wake-word-mistake")).toBeNull();
+    pick("Hey Mycroft", 1);
+    await settled("Hey Mycroft");
+    expect(screen.getByTestId("wake-word-samples").textContent).toContain("Trained: 1 recordings of “Hey Mycroft”");
+  });
+
+  it("made in another tab is this tab's, too: what it shows and what it listens for", async () => {
+    render(<><WakeWord /><CallSettings /></>);
+    act(() => switchWakeWord(true));
+    await listening();
+    await screen.findByTestId("wake-word-phrase");
+    status = held("Hey Rhasspy");
+    act(() => { window.dispatchEvent(new StorageEvent("storage", { key: "clawbox-wake-phrase", newValue: "Hey Rhasspy 1" })); });
+    await listening(2);
+    await settled("Hey Rhasspy");
+    expect(wakeMics).toHaveLength(2);
+    expect(wakeMics[0].live).toBe(false);
+    await waitFor(() => expect(screen.getByTestId("wake-word-sign").textContent).toContain("“Hey Rhasspy”"));
+  });
+
+  it("made in another browser is found out by the one that listens", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<WakeWord />);
+    act(() => switchWakeWord(true));
+    await listening();
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    expect(wakeMics).toHaveLength(1);
+    status = held("Hey Jarvis");
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    await listening(2);
+    expect(wakeMics[0].live).toBe(false);
+    expect(workers.at(-1)!.asked[0]).toMatchObject({ phrase: "Hey Jarvis" });
   });
 });
