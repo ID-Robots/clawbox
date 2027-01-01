@@ -310,8 +310,9 @@ export async function reloadHermesContactGuard(now = Date.now()): Promise<boolea
         console.error("[hermes-contacts] the messaging gateway was started by hand, still has the guard from before the update and did not restart: contacts keep commands and files until it does. End it where it was started (or `hermes gateway stop`) and start it again");
         return false;
       }
-    } else if (await restartHermesGatewayIfRunning() === false) {
-      // null: no gateway is running, and the next one loads what is installed.
+    } else if ((await restartHermesGatewayIfRunning() ?? answered) === false) {
+      // null: no gateway is running, and the next one loads what is installed. Only when the question above was
+      // answered: one started by hand counts as not running there.
       guardRetryAt = now + GUARD_RETRY_MS;
       console.error("[hermes-contacts] the messaging gateway could not be restarted: until it is, contacts keep commands and files");
       return false;

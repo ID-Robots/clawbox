@@ -547,6 +547,20 @@ afterEach(() => {
       expect(asked()).toEqual([RESTART]);
     });
 
+    it.each(SHAPES)("does not take it for none when Hermes gave no answer the first time: %s", async (_, says) => {
+      const old = start();
+      answers(says(old.pid!), async () => {
+        await end(old);
+        return 0;
+      });
+      cli.runHermesCli.mockRejectedValueOnce(new Error("timed out"));
+      expect(await contacts.reloadHermesContactGuard(0)).toBe(false);
+      expect(asked()).toEqual([]);
+      expect(config().hermes_contact_guard).toBeUndefined();
+      expect(await contacts.reloadHermesContactGuard(31 * 60_000)).toBe(true);
+      expect(asked()).toEqual([RESTART]);
+    });
+
     it.each(SHAPES)("says nothing when it does not restart, until it is gone or another one runs: %s", async (_, says) => {
       // Hermes refuses, or answers while the old one still finishes a turn.
       for (const [next, code] of [["gone", 1], ["restarted", 0]] as const) {
