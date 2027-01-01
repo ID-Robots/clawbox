@@ -389,8 +389,21 @@ describe("the pause button on the What's new card", () => {
   it("offers to pause again when a media key plays the clip on", () => {
     mountCard();
     fireEvent.click(pauseButton());
-    fireEvent.play(slideVideo()!);
+    const video = slideVideo()!;
+    Object.defineProperty(video, "paused", { value: false });
+    fireEvent.play(video);
     expect(pauseButton()).toBeInTheDocument();
+  });
+
+  it.each([["the card", mountCard, slideVideo], ["the update screen", mountShow, stageVideo]])("is not undone on %s by the news of a start that came before it", (_, mount, video) => {
+    mount();
+    fireEvent.click(pauseButton());
+    play.mockClear();
+    // The browser tells of a start a moment later: by now the clip stands.
+    Object.defineProperty(video()!, "paused", { value: true });
+    fireEvent.play(video()!);
+    expect(playButton()).toBeInTheDocument();
+    expect(play).not.toHaveBeenCalled();
   });
 
   it("does not cover the captions: they keep to the left of the clip's buttons", () => {

@@ -156,7 +156,8 @@ export function ClipVideo({ src, poster, captions, active, playing, paused = fal
       tabIndex={-1}
       onLoadedData={() => { setShown(true); onShown?.(); }}
       onError={onFailed}
-      onPlay={onStarted}
+      // Told late, after a pause pressed in the meantime, the clip stands: that pause holds.
+      onPlay={(event) => { if (!event.currentTarget.paused) onStarted?.(); }}
       onEnded={onEnded}
       onPause={(event) => { if (playing && !paused && sound && !event.currentTarget.ended) onSoundRefused?.(); }}
       data-ready={shown ? "" : undefined}
