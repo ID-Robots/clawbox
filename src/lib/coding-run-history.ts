@@ -407,6 +407,24 @@ export function amendOlderRun(runId: string, fields: Record<string, unknown>): b
   }
 }
 
+/** Beside the older runs' folder, not in it: written when that folder could not be. */
+const unmarkedOlderPath = (): string => path.join(DATA_DIR, "coding-agent-history-unmarked.json");
+
+/** The older runs whose sessionKnowsMore could not be written into their record (noteOlderSessionsLeft in coding-agent.ts). */
+export function unmarkedOlderRuns(): string[] {
+  const raw = readJson(unmarkedOlderPath());
+  return Array.isArray(raw) ? raw.filter((id): id is string => typeof id === "string") : [];
+}
+
+/** Keep these with them, for after a restart too. */
+export function keepUnmarkedOlderRuns(ids: readonly string[]): void {
+  try {
+    writeJsonAtomic(unmarkedOlderPath(), [...new Set([...unmarkedOlderRuns(), ...ids])]);
+  } catch (err) {
+    console.error("[coding-agent] could not keep which older runs are unmarked:", err instanceof Error ? err.message : err);
+  }
+}
+
 /** The parsed record of an older run, or undefined. Normalising it is coding-agent.ts's job. */
 export function readOlderRunRecord(runId: string): unknown {
   const file = olderRecordPath(runId);

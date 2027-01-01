@@ -124,6 +124,8 @@ import {
   releaseHarnessTranscripts,
   removeOlderRun,
   amendOlderRun,
+  keepUnmarkedOlderRuns,
+  unmarkedOlderRuns,
   writeOlderRun,
   type TranscriptPinResult,
 } from "@/lib/coding-run-history";
@@ -7831,7 +7833,7 @@ function recallOlderRun(id: string): void {
   if (list.some((r) => r.id === id)) return;
   const run = readOlderRun(id);
   if (run?.status !== "gave_up") return;
-  if (unmarkedOlder.has(id)) run.sessionKnowsMore = true;
+  if (unmarkedOlder.has(id) || unmarkedOlderRuns().includes(id)) run.sessionKnowsMore = true;
   list.unshift(run);
   try {
     writeAll(list);
@@ -10215,7 +10217,7 @@ async function heldByEarlierRun(previous: CodingRun, resumed = false): Promise<{
 
 /** What sessionHandings says of a run that has left the list with what it held (noteSessionLeft), by session: a start being prepared then must still see it. */
 const leftHandings: Map<string, Set<string>> = store.leftHandings ?? (store.leftHandings = new Map<string, Set<string>>());
-/** The older runs whose sessionKnowsMore could not be written (noteOlderSessionsLeft): recallOlderRun says it of them instead. */
+/** The older runs whose sessionKnowsMore could not be written (noteOlderSessionsLeft): recallOlderRun says it of them instead. Kept on disk too (keepUnmarkedOlderRuns). */
 const unmarkedOlder: Set<string> = store.unmarkedOlder ?? (store.unmarkedOlder = new Set<string>());
 const handingOf = (r: CodingRun): string => `${r.id} ${handedAt(r)}`;
 
@@ -21041,12 +21043,22 @@ function noteSessionLeft(leaving: CodingRun, staying: readonly CodingRun[]): voi
 function noteOlderSessionsLeft(leaving: readonly CodingRun[]): void {
   const held = leaving.filter((r) => r.sessionId && !heldNothing(r));
   if (held.length === 0 || !hasOlderRuns()) return;
+  const unmarked: string[] = [];
   for (const entry of olderRunIndex()) {
-    const older = entry.status === "gave_up" ? readOlderRun(entry.id) : null;
-    if (!older || older.sessionKnowsMore) continue;
+    if (entry.status !== "gave_up") continue;
+    const older = readOlderRun(entry.id);
+    // One that cannot be read now may be later, and its session is not known: it counts as one of these.
+    if (!older) {
+      unmarked.push(entry.id);
+      continue;
+    }
+    if (older.sessionKnowsMore) continue;
     if (!held.some((r) => r.id !== older.id && r.sessionId === older.sessionId && handedSince(r, older))) continue;
-    if (!amendOlderRun(older.id, { sessionKnowsMore: true })) unmarkedOlder.add(older.id);
+    if (!amendOlderRun(older.id, { sessionKnowsMore: true })) unmarked.push(older.id);
   }
+  if (unmarked.length === 0) return;
+  for (const id of unmarked) unmarkedOlder.add(id);
+  keepUnmarkedOlderRuns(unmarked);
 }
 
 /**

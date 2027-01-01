@@ -2704,7 +2704,7 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
       expect(lib.getRun(id)!.summary).toContain("<secret:DEPLOY_TOKEN>");
     });
 
-    it.each([...WHEN.map(([when, restarted]) => [when, restarted, false] as const), ["its record could not be written", false, true] as const])("starts fresh where a run in the older history has its session go on later with a secret, and that run is cleared, %s", async (_when, restarted, unwritable) => {
+    it.each([...WHEN.map(([when, restarted]) => [when, restarted, null] as const), ...(["written", "read"] as const).flatMap((fault) => WHEN.map(([when, restarted]) => [`its record could not be ${fault}, ${when}`, restarted, fault] as const))])("starts fresh where a run in the older history has its session go on later with a secret, and that run is cleared, %s", async (_when, restarted, fault) => {
       const first = await over(null, "gave_up");
       const { next: second } = await goOn(first, ["nothing", "nothing"]);
       const config = path.join(root, "data", "config.json");
@@ -2720,19 +2720,21 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
       expect(JSON.parse(fs.readFileSync(older, "utf-8")).sessionKnowsMore).toBeUndefined();
       await token(OLD, "DEPLOY_TOKEN");
       await goOn(second.id, [OLD, OLD]);
-      if (unwritable) fs.chmodSync(path.dirname(older), 0o555);
+      if (fault === "written") fs.chmodSync(path.dirname(older), 0o555);
+      if (fault === "read") fs.chmodSync(older, 0o000);
       try {
         lib.clearFinishedRuns();
       } finally {
         fs.chmodSync(path.dirname(older), 0o755);
+        fs.chmodSync(older, 0o600);
       }
       const marked = JSON.parse(fs.readFileSync(older, "utf-8"));
       expect(marked).toMatchObject({ id: first, status: "gave_up" });
-      expect(marked.sessionKnowsMore).toBe(unwritable ? undefined : true);
+      expect(marked.sessionKnowsMore).toBe(fault ? undefined : true);
       await token(NEW, "DEPLOY_TOKEN");
       const other = await unrelated();
       if (restarted) await restartOver(other);
-      await expectNotResumedFromAnywhere(first, unwritable);
+      await expectNotResumedFromAnywhere(first, !!fault);
       const went = await goOn(first, [OLD, NEW]);
       await expectNowhere(went.next.id, OLD, NEW);
       expectFresh(went, first);
