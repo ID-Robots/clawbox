@@ -179,10 +179,26 @@ describe("the update screen on a phone held upright", () => {
     expect(more).toHaveAttribute("aria-expanded", "false");
     const text = document.getElementById(more.getAttribute("aria-controls")!)!;
     expect(text).toHaveClass("line-clamp-2");
+    // A tap gives the button the focus, in Chrome on Android too.
+    act(() => more.focus());
     fireEvent.click(more);
     expect(text).not.toHaveClass("line-clamp-2");
     expect(show()).toHaveAttribute("data-paused", "true");
     fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+    expect(show()).toHaveAttribute("data-paused", "false");
+  });
+
+  it("folds the text again when the feature changes, so the show is not left waiting", async () => {
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(120);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(40);
+    await mount(running(2));
+    const more = screen.getByRole("button", { name: "Show more" });
+    act(() => more.focus());
+    fireEvent.click(more);
+    expect(show()).toHaveAttribute("data-paused", "true");
+    fireEvent.click(screen.getAllByTestId("whats-new-showcase-chip")[1]);
+    expect(show()).toHaveAttribute("data-index", "1");
+    expect(screen.queryByRole("button", { name: "Show less" })).toBeNull();
     expect(show()).toHaveAttribute("data-paused", "false");
   });
 

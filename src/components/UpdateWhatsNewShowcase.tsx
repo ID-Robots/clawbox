@@ -855,6 +855,7 @@ function FoldedBody({ text, lang, width, open, onOpen, tr }: { text: string; lan
           aria-expanded={open}
           aria-controls={id}
           className="-ml-2 cursor-pointer rounded-[var(--r-1)] px-2 py-2 font-medium text-orange-400 hover:text-orange-300 focus-visible:outline-2 focus-visible:outline-orange-300"
+          data-body-more=""
           data-testid="whats-new-showcase-more"
         >
           {open ? tr("chat.showLess", "Show less") : tr("chat.showMore", "Show more")}
@@ -1051,7 +1052,6 @@ export default function UpdateWhatsNewShowcase({
   const narrow = phone || compactViewport || (width !== null && width < SHOWCASE_NARROW_PX);
   /** A phone's text, folded to two lines until it is asked for; open, the show waits for its reader. */
   const [unfolded, setUnfolded] = useState(false);
-  const reading = phone && unfolded;
   const [viewer, setViewer] = useState(false);
   const [told, setTold] = useState(attention);
   if (told !== attention) {
@@ -1067,7 +1067,6 @@ export default function UpdateWhatsNewShowcase({
   const sound = useClipSound(current, waits);
   // Less motion asked for meanwhile: a paused clip gives way to its still, it is not played on.
   if (clipPaused && waits) { setClipPaused(false); sound.set(false); }
-  const paused = viewer || reading || held || focused || (hovered && !sound.sound);
   const item = items[current] as ShowcaseItem | undefined;
   const feature = featureOf(item?.key ?? "");
   const views = items.map((entry) => stageView(entry, failed, waits));
@@ -1080,6 +1079,9 @@ export default function UpdateWhatsNewShowcase({
   const playing = video !== null && (!waits || sound.sound);
   /** The feature on show is told as points in its stage: its body is said there, and only read out here. */
   const pointed = activeView?.kind === "points" && !playing;
+  // Only while the text is there, with the button that folds it again.
+  const reading = phone && unfolded && !pointed && !!item?.body;
+  const paused = viewer || reading || held || focused || (hovered && !sound.sound);
   /** Whether it had its sound on as it ended; null while it plays: a press on the speaker plays it again. */
   const [endedWith, setEndedWith] = useState<boolean | null>(null);
   const ended = endedWith === sound.sound;
@@ -1136,6 +1138,7 @@ export default function UpdateWhatsNewShowcase({
     if (target !== current) {
       setShownClip(null);
       setEndedWith(null);
+      setUnfolded(false);
     }
     if (focusChip) tabs.current[target]?.focus();
   };
@@ -1228,8 +1231,8 @@ export default function UpdateWhatsNewShowcase({
         data-phone={phone ? "" : undefined}
         onMouseEnter={onMouseEnter}
         onMouseLeave={() => setHovered(false)}
-        // Not by the clip's own buttons: they are pressed for the show to go on.
-        onFocus={(event) => setFocused(!handing.current && !event.target.matches("[data-clip-sound], [data-clip-pause], [data-clip-expand]"))}
+        // Not by the clip's own buttons, nor by "Show more": the show goes on after them.
+        onFocus={(event) => setFocused(!handing.current && !event.target.matches("[data-clip-sound], [data-clip-pause], [data-clip-expand], [data-body-more]"))}
         onBlur={onBlur}
         onKeyDown={onKeyDown}
         onTouchStart={narrow ? onTouchStart : undefined}
