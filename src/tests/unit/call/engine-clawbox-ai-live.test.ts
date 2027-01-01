@@ -151,6 +151,78 @@ describe("the first line (TASK-4243)", () => {
     expect(greetings()).toEqual([]);
   });
 
+  /** A browser that needs a while for each reading: what it says is as old as that. */
+  const slowStats = (...ms: number[]) => {
+    const now = peer.getStats.bind(peer);
+    peer.getStats = async () => { const taken = await now(); await new Promise((r) => { setTimeout(r, ms.length > 1 ? ms.shift() : ms[0]); }); return taken; };
+  };
+
+  it.each([[[30], 600], [[30], 665], [[30], 699], [[820, 30], 0], [[820], 300], [[200], 650], [[90], 690]])("is not said when the readings take %j ms and the owner begins at %i ms", async (ms, begins) => {
+    const { connect, track, engine } = setup({ greeting: HI });
+    slowStats(...ms);
+    await connect();
+    await pass(begins);
+    peer.microphone = 0.2;
+    await pass(3_000);
+    expect(greetings()).toEqual([]);
+    peer.level = 0.3; // the voice begins all the same, as it may
+    await pass(200);
+    expect(engine.hearing!()).toBe(true);
+    expect(track.enabled).toBe(true);
+    peer.microphone = 0;
+    heard("What is on today?");
+    await pass(30_000);
+    expect(greetings()).toEqual([]);
+  });
+
+  it("is said all the same when the browser is slow at first and nobody speaks", async () => {
+    const { connect } = setup({ greeting: HI });
+    slowStats(820, 820, 30);
+    await connect();
+    await pass(5_000);
+    expect(greetings()).toHaveLength(1);
+  });
+
+  it.each([820, 1e9])("leaves the first word to the owner when nobody can tell in time whether they speak (%d ms)", async (ms) => {
+    const { connect, engine } = setup({ greeting: HI });
+    slowStats(ms);
+    await connect();
+    engine.tell!("The report is ready.");
+    await pass(30_000);
+    expect(greetings()).toEqual([]);
+    expect(last("greeting")).toEqual({ t: "greeting", spoken: false });
+    expect(sentOnLine.map(({ content }) => content)).toEqual([expect.stringContaining("The report is ready.")]);
+  });
+
+  it("is taken back from an owner who begins before the voice does, and who stays heard", async () => {
+    const { connect, track } = setup({ greeting: HI });
+    await connect();
+    await pass(1_000);
+    expect(greetings()).toHaveLength(1);
+    peer.microphone = 0.2;
+    await pass(600);
+    expect(sentOnLine.slice(1)).toEqual([{ type: "session.thinking.append", event_id: "id-2", delegation_id: null, content: expect.stringContaining("Leave the first line out") }]);
+    peer.level = 0.3;
+    await pass(1_000);
+    expect(track.enabled).toBe(true);
+    await pass(30_000);
+    expect(sentOnLine).toHaveLength(2);
+  });
+
+  it("is not taken back for a cough", async () => {
+    const { connect, track } = setup({ greeting: HI });
+    await connect();
+    await pass(1_000);
+    peer.microphone = 0.2;
+    await pass(100);
+    peer.microphone = 0;
+    await pass(900);
+    peer.level = 0.3;
+    await pass(200);
+    expect(sentOnLine).toHaveLength(1);
+    expect(track.enabled).toBe(false);
+  });
+
   it("is said after a noise that left no words", async () => {
     const { connect } = setup({ greeting: HI });
     await connect();

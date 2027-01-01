@@ -74,6 +74,14 @@ const RECAP = "This call goes on after a pause. Do not greet the user by yoursel
 const firstLine = (line: string) => `You speak first in this call. Say this to the user now, word for word and nothing else: ${JSON.stringify(line)}`;
 /** The owner may be speaking already as the line opens: so long it takes to hear that. */
 const GREET_AFTER_MS = 700;
+/** A reading that took longer says nothing about now. */
+const GREET_FRESH_MS = 100;
+/** Somebody makes a noise all the time, or the browser says nothing about it: the owner has the first word. */
+const GREET_GIVES_UP_MS = 10_000;
+/** Only now and then is a noise this long no voice. */
+const GREET_OWNER_MS = 300;
+/** Quietly: the line has gone out, and the voice has not begun with it. */
+const OWNER_FIRST = "The user has begun to speak before you did. Leave the first line out, listen, and answer what they say.";
 /** The voice begins 1.2 to 1.5 s after it was given something to say. */
 const GREET_BEGINS_MS = 4_000;
 /** No first line is longer. */
@@ -204,6 +212,8 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
   let live = false;
   let speaking = false;
   let muted = false;
+  /** Both levels as they are now; false when the browser cannot say. */
+  let measure: () => Promise<boolean> = async () => false;
   let loudness = 0;
   const microphone = createHearing();
   let shown: "listening" | "speaking" | "working" | null = null;
@@ -308,18 +318,35 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
   /** The first line, once. Whoever has said something by then was quicker, and a noise is waited for until it is clear that nobody did. */
   const greet = async (line: string) => {
     const from = Date.now();
-    while (Date.now() - from < GREET_AFTER_MS || microphone.hears(Date.now())) {
+    const left = () => GREET_GIVES_UP_MS - (Date.now() - from);
+    const over = () => stopped || deaf || runs.some((run) => hasWords(run.text, false));
+    const heard = () => microphone.hears(Date.now());
+    // Measured once more at the very end: the last reading is as old as the browser is slow, and the owner may have begun since.
+    const quiet = async () => {
+      const asked = Date.now();
+      return !heard() && await Promise.race([measure(), sleep(left()).then(() => false)]) && !heard() && Date.now() - asked <= GREET_FRESH_MS;
+    };
+    do {
       await sleep(LIVE_LEVEL_POLL_MS);
-      if (stopped || deaf || runs.some((run) => hasWords(run.text, false))) return;
-    }
+      if (over()) return;
+      if (left() <= 0) { emit({ t: "greeting", spoken: false }); return; }
+    } while (Date.now() - from < GREET_AFTER_MS || !await quiet());
+    if (over()) return;
+    append("commentary", null, firstLine(line));
     const wait = async (done: () => boolean, ms: number) => {
       for (const since = Date.now(); !stopped && !done() && Date.now() - since < ms;) await sleep(LIVE_LEVEL_POLL_MS);
     };
-    append("commentary", null, firstLine(line));
-    await wait(() => speaking, GREET_BEGINS_MS);
+    const said = () => runs.some((run) => run.role === "user" && hasWords(run.text, false));
+    /** Since when the owner is heard, 0 for nobody. The level is not looked at once the voice sounds: the microphone hears that as well. */
+    let owner = 0;
+    await wait(() => {
+      if (!speaking) owner = heard() || said() ? owner || Date.now() : 0;
+      return speaking || (owner > 0 && Date.now() - owner >= GREET_OWNER_MS);
+    }, GREET_BEGINS_MS);
+    if (owner && !speaking) append("thinking", null, OWNER_FIRST);
     // The first sound of a call: the browser has not learnt yet to take it out of the microphone, and the voice
     // answered to its own "Hi". As long as it sounds the provider is sent silence, unless the owner is in between.
-    const open = runs.some((run) => run.role === "user" && hasWords(run.text, false)) ? [] : call?.mic.getAudioTracks().filter((track) => track.enabled) ?? [];
+    const open = owner || said() ? [] : call?.mic.getAudioTracks().filter((track) => track.enabled) ?? [];
     for (const track of open) track.enabled = false;
     await wait(() => !speaking, GREET_SOUNDS_MS);
     if (!muted) for (const track of open) track.enabled = true;
@@ -396,27 +423,29 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
   const watchLevel = (pc: RTCPeerConnection) => {
     let quietSince: number | null = null;
     let reading = false;
+    measure = () => pc.getStats().then((stats) => {
+      if (peer !== pc) return false;
+      let level = 0;
+      const now = Date.now();
+      stats.forEach((entry: { type?: string; kind?: string; audioLevel?: number }) => {
+        if (entry.type === "inbound-rtp" && entry.kind === "audio") level = Math.max(level, entry.audioLevel ?? 0);
+        if (entry.type === "media-source" && entry.kind === "audio") microphone.push(entry.audioLevel ?? 0, now);
+      });
+      loudness = level;
+      if (level > LIVE_SPEAKING_LEVEL) {
+        quietSince = null;
+        speaking = true;
+      } else if (speaking) {
+        quietSince ??= now;
+        if (now - quietSince >= LIVE_SPEAKING_HOLD_MS) { speaking = false; quietSince = null; }
+      }
+      show();
+      return true;
+    }).catch(() => false /* a peer that is closing has no stats */);
     levelTimer = setInterval(() => {
       if (reading) return;
       reading = true;
-      void pc.getStats().then((stats) => {
-        if (peer !== pc) return;
-        let level = 0;
-        const now = Date.now();
-        stats.forEach((entry: { type?: string; kind?: string; audioLevel?: number }) => {
-          if (entry.type === "inbound-rtp" && entry.kind === "audio") level = Math.max(level, entry.audioLevel ?? 0);
-          if (entry.type === "media-source" && entry.kind === "audio") microphone.push(entry.audioLevel ?? 0, now);
-        });
-        loudness = level;
-        if (level > LIVE_SPEAKING_LEVEL) {
-          quietSince = null;
-          speaking = true;
-        } else if (speaking) {
-          quietSince ??= now;
-          if (now - quietSince >= LIVE_SPEAKING_HOLD_MS) { speaking = false; quietSince = null; }
-        }
-        show();
-      }).catch(() => { /* a peer that is closing has no stats */ }).finally(() => { reading = false; });
+      void measure().finally(() => { reading = false; });
     }, LIVE_LEVEL_POLL_MS);
   };
 
