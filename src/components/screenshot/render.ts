@@ -10,6 +10,7 @@ import {
   type TextMeasurer,
   CALLOUT_PADDING,
   TEXT_LINE_HEIGHT,
+  annotationBounds,
   boxAnchor,
   calloutBox,
   contrastColor,
@@ -17,7 +18,7 @@ import {
   highlighterWidthFor,
   textLines,
 } from "@/lib/screenshot/annotations";
-import { type Rect, type Size, clampRect, normalizeRect, rectCenter } from "@/lib/screenshot/geometry";
+import { type Rect, type Size, clampRect, expandRect, normalizeRect, rectCenter, rectsIntersect } from "@/lib/screenshot/geometry";
 
 export type Bitmap = HTMLCanvasElement;
 
@@ -195,37 +196,32 @@ function drawCallout(ctx: CanvasRenderingContext2D, a: CalloutAnnotation, measur
   drawTextBlock(ctx, a.text, box.x + CALLOUT_PADDING, box.y + CALLOUT_PADDING, a.fontSize, contrastColor(a.color), false);
 }
 
-/** Destructive by construction: the detail is thrown away when the area is shrunk, not merely covered. */
-function drawEffect(ctx: CanvasRenderingContext2D, a: EffectAnnotation, base: Bitmap) {
+/** The whole pixels of the page an effect covers. */
+function effectArea(a: EffectAnnotation, page: Size): Rect {
   const area = normalizeRect(a.rect);
-  const r = clampRect(
+  return clampRect(
     {
       x: Math.floor(area.x),
       y: Math.floor(area.y),
       width: Math.ceil(area.width),
       height: Math.ceil(area.height),
     },
-    base,
+    page,
   );
-  if (r.width < 1 || r.height < 1) return;
+}
+
+/** What an effect shows in its area `r`, out of that part of what lies beneath it: `r` of `base`, or a copy of it (`of`). */
+function effectPicture(a: EffectAnnotation, base: Bitmap, r: Rect, of: Rect = r): Bitmap {
   const strength = effectStrengthFor(a.strokeWidth);
-  if (a.type === "pixelate") {
-    const cols = Math.max(1, Math.ceil(r.width / strength));
-    const rows = Math.max(1, Math.ceil(r.height / strength));
-    const small = shrink(base, r, cols, rows);
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(small, 0, 0, cols, rows, r.x, r.y, r.width, r.height);
-    ctx.imageSmoothingEnabled = true;
-    return;
-  }
   const cols = Math.max(1, Math.ceil(r.width / strength));
   const rows = Math.max(1, Math.ceil(r.height / strength));
-  let current = shrink(base, r, cols, rows);
+  let current = shrink(base, of, cols, rows);
+  if (a.type === "pixelate") return current;
   // Grown back in doublings: each pass smooths the last, which reads as a blur
   // rather than as the soft squares one big stretch would leave.
-  while (current.width < r.width || current.height < r.height) {
-    const w = Math.min(r.width, current.width * 2);
-    const h = Math.min(r.height, current.height * 2);
+  while (current.width < of.width || current.height < of.height) {
+    const w = Math.min(of.width, current.width * 2);
+    const h = Math.min(of.height, current.height * 2);
     const next = createBitmap(w, h);
     const nctx = context(next);
     nctx.imageSmoothingEnabled = true;
@@ -233,7 +229,19 @@ function drawEffect(ctx: CanvasRenderingContext2D, a: EffectAnnotation, base: Bi
     nctx.drawImage(current, 0, 0, current.width, current.height, 0, 0, w, h);
     current = next;
   }
-  ctx.drawImage(current, 0, 0, current.width, current.height, r.x, r.y, r.width, r.height);
+  return current;
+}
+
+function putEffect(ctx: CanvasRenderingContext2D, a: EffectAnnotation, picture: Bitmap, r: Rect) {
+  ctx.imageSmoothingEnabled = a.type !== "pixelate";
+  ctx.drawImage(picture, 0, 0, picture.width, picture.height, r.x, r.y, r.width, r.height);
+  ctx.imageSmoothingEnabled = true;
+}
+
+/** Destructive by construction: the detail is thrown away when the area is shrunk, not merely covered. */
+function drawEffect(ctx: CanvasRenderingContext2D, a: EffectAnnotation, base: Bitmap) {
+  const r = effectArea(a, base);
+  if (r.width >= 1 && r.height >= 1) putEffect(ctx, a, effectPicture(a, base, r), r);
 }
 
 /** `area` of `base` averaged down to cols × rows, by halving so every source pixel counts. */
@@ -338,35 +346,95 @@ export interface PageContent {
   objects: readonly (Annotation | PageImageObject)[];
 }
 
+/** The part of a page on screen: `scale` bitmap pixels a page pixel, the page's corner at `x`,`y` of a bitmap `width` × `height`. */
+export interface PageView extends Rect {
+  scale: number;
+}
+
+const inkBoxes = new WeakMap<object, Rect>();
+
+/** Where an object can leave ink, with room for halos, tails and glyphs that reach past their box. An object never changes, so once is enough. */
+function inkBox(o: PageContent["objects"][number], measure: TextMeasurer): Rect {
+  const known = inkBoxes.get(o);
+  if (known) return known;
+  const box = o.type === "image" ? normalizeRect(o.rect) : annotationBounds(o, measure);
+  const ink = expandRect(box, 8 + Math.max(box.width, box.height) / 10);
+  inkBoxes.set(o, ink);
+  return ink;
+}
+
+/** The most pixels painted of what lies beneath one effect; a larger area is painted smaller, which its blur hides. */
+const MAX_BENEATH_PIXELS = 1_000_000;
+const effectPictures = new WeakMap<EffectAnnotation, { page: PageContent; imageFor: unknown; picture: Bitmap }>();
+
+/**
+ * The effect `page.objects[index]` for a view, which holds only what is on
+ * screen and not at the page's own size: what lies beneath is painted for it,
+ * as the page would be. Kept until that changes, so moving the view costs nothing.
+ */
+function viewEffectPicture(a: EffectAnnotation, r: Rect, page: PageContent, index: number, imageFor: (asset: string) => CanvasImageSource | null): Bitmap {
+  const beneath: PageContent = { width: page.width, height: page.height, objects: page.objects.slice(0, index) };
+  const known = effectPictures.get(a);
+  if (
+    known && known.imageFor === imageFor && known.page.width === page.width && known.page.height === page.height &&
+    known.page.objects.length === index && known.page.objects.every((o, i) => o === beneath.objects[i])
+  ) return known.picture;
+  const scale = Math.min(1, Math.sqrt(MAX_BENEATH_PIXELS / (r.width * r.height)));
+  const base = createBitmap(r.width * scale, r.height * scale);
+  renderPage(base, beneath, imageFor, undefined, { scale, x: -r.x * scale, y: -r.y * scale, width: base.width, height: base.height });
+  const picture = effectPicture(a, base, r, { x: 0, y: 0, width: base.width, height: base.height });
+  effectPictures.set(a, { page: beneath, imageFor, picture });
+  return picture;
+}
+
 /**
  * Paints a Clawdle canvas: a white page, then every object in its order — a
  * picture stretched into its rect (a light placeholder while its bytes are not
  * loaded yet), a blur or pixelate over whatever lies beneath it so far.
  * `alphaOf` fades an object (the window's draw-in of the agent's work).
+ * With `view` the bitmap is that part of the page, zoomed, and nothing round
+ * the page; the context is left in page pixels for what the caller adds.
  */
 export function renderPage(
   target: HTMLCanvasElement,
   page: PageContent,
   imageFor: (asset: string) => CanvasImageSource | null,
   alphaOf?: (id: string) => number,
+  view?: PageView,
 ): void {
-  if (target.width !== page.width) target.width = page.width;
-  if (target.height !== page.height) target.height = page.height;
+  const size: Size = view ?? page;
+  if (target.width !== size.width) target.width = size.width;
+  if (target.height !== size.height) target.height = size.height;
   const ctx = target.getContext("2d");
   if (!ctx) return;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = "source-over";
+  if (view) {
+    ctx.clearRect(0, 0, view.width, view.height);
+    ctx.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, page.width, page.height);
+    ctx.clip();
+    // A large picture shrunk to the window would be jagged otherwise.
+    ctx.imageSmoothingQuality = "medium";
+  }
   ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, target.width, target.height);
+  ctx.fillRect(0, 0, page.width, page.height);
   const measure = canvasMeasurer(ctx);
-  for (const o of page.objects) {
+  const seen = view && { x: -view.x / view.scale, y: -view.y / view.scale, width: view.width / view.scale, height: view.height / view.scale };
+  for (const [index, o] of page.objects.entries()) {
     const alpha = alphaOf ? Math.max(0, Math.min(1, alphaOf(o.id))) : 1;
     if (alpha <= 0) continue;
+    if (seen && !rectsIntersect(inkBox(o, measure), seen)) continue;
     if (o.type !== "image") {
       ctx.save();
       ctx.globalAlpha = alpha;
-      drawAnnotation(ctx, o, target, measure);
+      if (view && (o.type === "blur" || o.type === "pixelate")) {
+        const r = effectArea(o, page);
+        if (r.width >= 1 && r.height >= 1) putEffect(ctx, o, viewEffectPicture(o, r, page, index, imageFor), r);
+      } else drawAnnotation(ctx, o, target, measure);
       ctx.restore();
       continue;
     }
@@ -385,6 +453,7 @@ export function renderPage(
     }
     ctx.restore();
   }
+  if (view) ctx.restore();
 }
 
 export function cropBitmap(source: CanvasImageSource & Size, rect: Rect): Bitmap {

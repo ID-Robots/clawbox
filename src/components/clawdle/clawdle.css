@@ -47,10 +47,17 @@
 .cd .cd-stamp[aria-pressed="true"] { background: var(--k-chosen); box-shadow: var(--k-chosen-edge); }
 
 /* The paper on its table. */
-.cd-ground { position: relative; flex: 1; min-height: 0; display: flex; overflow: auto; background: var(--k-well); }
-.cd-page { flex: none; margin: auto; padding: 16px; }
+.cd-ground { position: relative; flex: 1; min-height: 0; display: flex; overflow: hidden; overflow: clip; background: var(--k-well); touch-action: none; }
 .cd-paper { position: relative; background: #fff; box-shadow: var(--k-pop-shadow); }
 .cd-paper > canvas { display: block; width: 100%; height: 100%; }
+/* In the editor only the outline: the canvas on it is the visible area, and paints the page's white itself. */
+.cd-ground > .cd-paper { position: absolute; background: none; }
+.cd-ground > .cd-paper > canvas { position: absolute; }
+.cd-zoom { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 5px 10px; border-top: 1px solid var(--k-line); }
+.cd-zoom > output { min-width: 5ch; text-align: center; color: var(--k-ink-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+.cd-zoom .k-btn { color: var(--k-ink-2); }
+.cd-zoom .k-btn:hover { color: var(--k-ink); }
+.cd-slim { display: none; }
 .cd-crop { position: absolute; border: 1px solid #fff; box-shadow: 0 0 0 100000px rgb(0 0 0 / 0.55); pointer-events: none; }
 .cd-typing { position: absolute; overflow: hidden; resize: none; border: 1px dashed #64748b; border-radius: 6px; outline: none; white-space: pre; }
 .cd-typing::placeholder { color: inherit; opacity: 0.6; }
@@ -93,6 +100,7 @@
   /* The tools can stand in two rows here: a name over the second one lets the pointer through to it. */
   .cd-word { pointer-events: none; }
 }
+@container cd (max-width: 480px) { .cd-wide { display: none; } .cd-slim { display: inline; } .cd-zoom .k-btn .k-i { margin: 0; } .cd-zoom .k-btn:last-child { box-shadow: inset 0 0 0 1px var(--k-edge); } }
 /* Two full rows of tools on a phone, no lonely one in a third. */
 @container cd (max-width: 420px) { .cd-line { display: none; } }
 @container cd (max-width: 340px) { .cd-tool { width: 34px; } }

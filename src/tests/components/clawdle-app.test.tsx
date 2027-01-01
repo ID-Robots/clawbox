@@ -8,7 +8,7 @@
  * with a way to the full window. And the agent's drawing grows in.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { renderHook } from "@testing-library/react";
+import { cleanup, renderHook } from "@testing-library/react";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import { stubLocation } from "@/tests/helpers/session-switch";
 import ClawdleApp from "@/components/ClawdleApp";
@@ -64,6 +64,12 @@ function fakeContext(): CanvasRenderingContext2D {
   }) as unknown as CanvasRenderingContext2D;
 }
 
+/** The visible area: the default page and its 16 px of air fit in it at 100%. */
+let area = { width: 1632, height: 1032 };
+/** Places the canvas so that, at 100%, a point of the page is that point of the screen. */
+const pageAtOrigin = (canvas: HTMLElement) =>
+  vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({ left: -16, top: -16, width: 1632, height: 1032, right: 1616, bottom: 1016, x: -16, y: -16, toJSON: () => ({}) });
+
 let fetchMock: ReturnType<typeof vi.fn>;
 let posted: Array<{ url: string; body: Record<string, unknown> }> = [];
 let opened: OpenAppDetail[] = [];
@@ -78,6 +84,10 @@ beforeEach(() => {
   paints = [];
   posted = [];
   opened = [];
+  area = { width: 1632, height: 1032 };
+  window.localStorage.clear();
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(() => area.width);
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(() => area.height);
   vi.stubGlobal("EventSource", FakeEventSource);
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => fakeContext() as never);
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -179,7 +189,7 @@ describe("ClawdleApp", () => {
 
   it("posts a drawn rectangle as one add op", async () => {
     const { canvas } = await openWindow();
-    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 1600, height: 1000, right: 1600, bottom: 1000, x: 0, y: 0, toJSON: () => ({}) });
+    pageAtOrigin(canvas);
     fireEvent.click(screen.getByTestId("clawdle-tool-rect"));
     fireEvent.pointerDown(canvas, { clientX: 100, clientY: 120, button: 0, pointerId: 1 });
     fireEvent.pointerMove(canvas, { clientX: 300, clientY: 270, pointerId: 1 });
@@ -482,13 +492,387 @@ describe("present mode", () => {
   });
 });
 
-describe("the editor, with someone else drawing too", () => {
-  const pageRect = (canvas: HTMLElement) =>
-    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 1600, height: 1000, right: 1600, bottom: 1000, x: 0, y: 0, toJSON: () => ({}) });
+describe("zooming and moving around the page (TASK-4224)", () => {
+  /** The canvas at the screen's corner: a point of the screen is that point of the visible area. */
+  async function openView(doc: ClawdleDoc = doc0) {
+    const opened = await openWindow(doc);
+    vi.spyOn(opened.canvas, "getBoundingClientRect").mockImplementation(() => ({ left: 0, top: 0, width: area.width, height: area.height, right: area.width, bottom: area.height, x: 0, y: 0, toJSON: () => ({}) }));
+    return { ...opened, canvas: opened.canvas as HTMLCanvasElement, ground: screen.getByTestId("clawdle-viewport") };
+  }
+  const level = () => screen.getByTestId("clawdle-zoom-level").textContent;
+  /** Where the page is in the visible area. */
+  const paper = () => {
+    const { left, top, width, height } = screen.getByTestId("clawdle-canvas").parentElement!.style;
+    return { left: parseFloat(left), top: parseFloat(top), width: parseFloat(width), height: parseFloat(height) };
+  };
+  const plus = (times: number) => { for (let i = 0; i < times; i++) fireEvent.click(screen.getByTestId("clawdle-zoom-in")); };
+  const pan = (ground: HTMLElement, from: [number, number], to: [number, number], init: object = { button: 1 }) => {
+    fireEvent.pointerDown(ground, { clientX: from[0], clientY: from[1], pointerId: 9, pointerType: "mouse", ...init });
+    fireEvent.pointerMove(ground, { clientX: to[0], clientY: to[1], pointerId: 9, pointerType: "mouse" });
+    fireEvent.pointerUp(ground, { clientX: to[0], clientY: to[1], pointerId: 9, pointerType: "mouse" });
+  };
+  /** 400%, moved by a drag: the page's corner then lies at -2184, -1584. */
+  async function at400(doc?: ClawdleDoc) {
+    const opened = await openView(doc);
+    plus(4);
+    expect(level()).toBe("400%");
+    pan(opened.ground, [800, 500], [1000, 400]);
+    expect(paper()).toEqual({ left: -2184, top: -1584, width: 6400, height: 4000 });
+    return opened;
+  }
+  const finger = (pointerId: number, clientX: number, clientY: number, isPrimary = pointerId === 1) => ({ pointerId, pointerType: "touch", isPrimary, clientX, clientY, button: 0 });
+  const wait = (ms: number) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+  const writes = () => fetchMock.mock.calls.filter(([, init]) => ((init as RequestInit | undefined)?.method ?? "GET") !== "GET");
 
+  it("puts a stroke at 400% on the page where the pen was", async () => {
+    const { canvas } = await at400();
+    fireEvent.click(screen.getByTestId("clawdle-tool-pen"));
+    fireEvent.pointerDown(canvas, { clientX: 816, clientY: 516, button: 0, pointerId: 1, pointerType: "mouse" });
+    fireEvent.pointerMove(canvas, { clientX: 818, clientY: 516, pointerId: 1 });
+    fireEvent.pointerMove(canvas, { clientX: 856, clientY: 556, pointerId: 1 });
+    fireEvent.pointerMove(canvas, { clientX: 896, clientY: 516, pointerId: 1 });
+    fireEvent.pointerUp(canvas, { clientX: 896, clientY: 516, pointerId: 1 });
+    await waitFor(() => expect(posted).toHaveLength(1));
+    // Half a page pixel apart is two on screen: kept, where the page at 100% would have thinned it out.
+    expect(posted[0].body.ops).toEqual([{
+      op: "add",
+      object: { id: expect.any(String), type: "pen", color: "#111827", strokeWidth: 4, points: [{ x: 750, y: 525 }, { x: 750.5, y: 525 }, { x: 760, y: 535 }, { x: 770, y: 525 }] },
+    }]);
+  });
+
+  it("picks and moves at 400% what is under the pointer, with the same slack on screen", async () => {
+    const mark: ClawdleObject = { ...box("b1"), rect: { x: 700, y: 500, width: 100, height: 50 } } as ClawdleObject;
+    const { canvas } = await at400({ ...doc0, rev: 1, objects: [mark] });
+    fireEvent.click(screen.getByTestId("clawdle-tool-select"));
+    const editor = screen.getByTestId("clawdle-editor");
+    // The box's left line is 616 px in and 8 px either way; 6 px more is slack.
+    fireEvent.pointerDown(canvas, { clientX: 600, clientY: 496, button: 0, pointerId: 1, pointerType: "mouse" });
+    fireEvent.pointerUp(canvas, { clientX: 600, clientY: 496, pointerId: 1 });
+    fireEvent.keyDown(editor, { key: "Delete" });
+    expect(posted).toEqual([]);
+    fireEvent.pointerDown(canvas, { clientX: 603, clientY: 496, button: 0, pointerId: 1, pointerType: "mouse" });
+    fireEvent.pointerMove(canvas, { clientX: 643, clientY: 516, pointerId: 1 });
+    fireEvent.pointerUp(canvas, { clientX: 643, clientY: 516, pointerId: 1 });
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0].body.ops).toEqual([{ op: "update", id: "b1", patch: { rect: { x: 710, y: 505, width: 100, height: 50 } } }]);
+    // Its frame is 4 px off the box on screen: 1 on the page. (The stub server never moved the box, so it is back where it was.)
+    await waitFor(() => expect(paints).toContain("strokeRect(697,497,106,56)"));
+  });
+
+  it("opens the text box on the words it edits, and a new one where it was pressed", async () => {
+    const words: ClawdleObject = { id: "t1", type: "text", color: "#111827", strokeWidth: 4, at: { x: 700, y: 500 }, text: "Draft", fontSize: 24 };
+    const { canvas } = await at400({ ...doc0, rev: 1, objects: [words] });
+    fireEvent.click(screen.getByTestId("clawdle-tool-select"));
+    fireEvent.doubleClick(canvas, { clientX: 640, clientY: 440 });
+    const input = await screen.findByTestId("clawdle-text-input");
+    expect(input).toHaveStyle({ left: "2800px", top: "2000px", fontSize: "96px" });
+    fireEvent.keyDown(input, { key: "Escape" });
+    fireEvent.click(screen.getByTestId("clawdle-tool-text"));
+    fireEvent.pointerDown(canvas, { clientX: 816, clientY: 516, button: 0, pointerId: 1, pointerType: "mouse" });
+    fireEvent.change(await screen.findByTestId("clawdle-text-input"), { target: { value: "Here" } });
+    fireEvent.blur(screen.getByTestId("clawdle-text-input"));
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0].body.ops).toMatchObject([{ op: "add", object: { type: "text", at: { x: 750, y: 525 }, text: "Here" } }]);
+  });
+
+  it("moves the page by Space + drag and by the middle button, whatever the tool, and sends nothing", async () => {
+    const { canvas, ground } = await openView({ ...doc0, rev: 1, objects: [box("b1")] });
+    const editor = screen.getByTestId("clawdle-editor");
+    for (const tool of ["pen", "select", "text", "eraser"]) {
+      fireEvent.click(screen.getByTestId(`clawdle-tool-${tool}`));
+      const before = paper();
+      // From the box's own line, where each of these tools would do something.
+      pan(canvas, [26, 100], [66, 130]);
+      expect(paper()).toMatchObject({ left: before.left + 40, top: before.top + 30 });
+      expect(fireEvent.keyDown(editor, { key: " " })).toBe(false);
+      expect(ground).toHaveStyle({ cursor: "grab" });
+      fireEvent.pointerDown(canvas, { clientX: 66, clientY: 130, button: 0, pointerId: 1, pointerType: "mouse" });
+      expect(canvas).toHaveStyle({ cursor: "grabbing" });
+      fireEvent.pointerMove(canvas, { clientX: 26, clientY: 100, pointerId: 1, pointerType: "mouse" });
+      fireEvent.pointerUp(canvas, { clientX: 26, clientY: 100, pointerId: 1, pointerType: "mouse" });
+      fireEvent.keyUp(editor, { key: " " });
+      expect(paper()).toMatchObject({ left: before.left, top: before.top });
+      expect(canvas.style.cursor).not.toMatch(/grab/);
+      expect(screen.queryByTestId("clawdle-text-input")).toBeNull();
+      // Nothing was selected: there is nothing for Delete to take.
+      fireEvent.keyDown(editor, { key: "Delete" });
+    }
+    await wait(20);
+    expect(writes()).toEqual([]);
+    expect(canvas).toHaveAttribute("data-objects", "1");
+  });
+
+  it("types a space in a text box, and presses a button reached from the keyboard", async () => {
+    const { canvas, ground } = await openView();
+    fireEvent.click(screen.getByTestId("clawdle-tool-text"));
+    fireEvent.pointerDown(canvas, { clientX: 500, clientY: 400, button: 0, pointerId: 1, pointerType: "mouse" });
+    const input = await screen.findByTestId("clawdle-text-input");
+    expect(fireEvent.keyDown(input, { key: " " })).toBe(true);
+    expect(fireEvent.keyDown(screen.getByTestId("clawdle-switcher"), { key: " " })).toBe(true);
+    expect(ground.style.cursor).toBe("");
+    const undo = screen.getByTestId("clawdle-tool-undo");
+    // The pointer is over the page: Space is the hand, though Undo was pressed last.
+    fireEvent.pointerMove(ground, { clientX: 500, clientY: 400, pointerId: 1, pointerType: "mouse" });
+    expect(fireEvent.keyDown(undo, { key: " " })).toBe(false);
+    fireEvent.keyUp(undo, { key: " " });
+    fireEvent.keyDown(undo, { key: "Tab" });
+    expect(fireEvent.keyDown(undo, { key: " " })).toBe(true);
+  });
+
+  it("presses the crop's own buttons with Space, though they float over the page", async () => {
+    const picture: ClawdleObject = { id: "p1", type: "image", asset: `${"a".repeat(32)}.png`, rect: { x: 0, y: 0, width: 400, height: 300 } };
+    const { ground } = await openView({ ...doc0, rev: 1, objects: [picture] });
+    fireEvent.click(screen.getByTestId("clawdle-tool-crop"));
+    const cancel = within(screen.getByTestId("clawdle-crop-panel")).getAllByRole("button").at(-1)!;
+    fireEvent.pointerMove(ground, { clientX: 500, clientY: 400, pointerId: 1, pointerType: "mouse" });
+    expect(fireEvent.keyDown(cancel, { key: " " })).toBe(true);
+    expect(ground.style.cursor).toBe("");
+  });
+
+  it("ends a pan whose pointer is lost, or whose window is left", async () => {
+    const { ground } = await openView();
+    for (const end of [() => fireEvent.lostPointerCapture(ground, { pointerId: 9 }), () => fireEvent.blur(window)]) {
+      fireEvent.pointerDown(ground, { clientX: 500, clientY: 400, button: 1, pointerId: 9, pointerType: "mouse" });
+      fireEvent.pointerMove(ground, { clientX: 520, clientY: 400, pointerId: 9, pointerType: "mouse" });
+      end();
+      const there = paper();
+      fireEvent.pointerMove(ground, { clientX: 900, clientY: 700, pointerId: 9, pointerType: "mouse" });
+      expect(paper()).toEqual(there);
+      expect(ground.style.cursor).toBe("");
+    }
+  });
+
+  it("zooms with the wheel at the cursor, and keeps it from the browser", async () => {
+    const { ground } = await openView();
+    const was = paper();
+    const point = { x: 400 - was.left, y: 300 - was.top };
+    for (const init of [{ deltaY: -240 }, { deltaY: -60, ctrlKey: true }, { deltaY: -240 }]) {
+      expect(fireEvent.wheel(ground, { clientX: 400, clientY: 300, ...init })).toBe(false);
+    }
+    const zoom = paper().width / 1600;
+    expect(zoom).toBeGreaterThan(2);
+    expect(Math.abs(paper().left + point.x * zoom - 400)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(paper().top + point.y * zoom - 300)).toBeLessThanOrEqual(0.5);
+    // At the end of the zoom it is still the browser's no more.
+    plus(20);
+    expect(level()).toBe("1000%");
+    expect(screen.getByTestId("clawdle-zoom-in")).toHaveAttribute("aria-disabled", "true");
+    expect(fireEvent.wheel(ground, { clientX: 400, clientY: 300, deltaY: -240 })).toBe(false);
+    expect(level()).toBe("1000%");
+    for (let i = 0; i < 20; i++) fireEvent.click(screen.getByTestId("clawdle-zoom-out"));
+    expect(level()).toBe("10%");
+    expect(screen.getByTestId("clawdle-zoom-out")).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(screen.getByTestId("clawdle-zoom-reset"));
+    expect(level()).toBe("100%");
+  });
+
+  it("makes a pinch of a second finger, and nothing of the stroke the first one began", async () => {
+    const { canvas } = await openView({ ...doc0, rev: 1, objects: [box("b1")] });
+    fireEvent.click(screen.getByTestId("clawdle-more"));
+    fireEvent.click(screen.getByTestId("clawdle-tool-step"));
+    for (const tool of ["step", "pen", "rect", "eraser", "text"]) {
+      if (tool !== "step") fireEvent.click(screen.getByTestId(`clawdle-tool-${tool}`));
+      fireEvent.click(screen.getByTestId("clawdle-zoom-fit"));
+      fireEvent.pointerDown(canvas, finger(1, 300, 120));
+      fireEvent.pointerMove(canvas, finger(1, 320, 130));
+      fireEvent.pointerDown(canvas, finger(2, 520, 130));
+      // Opened to twice as far, and carried 50 px down.
+      fireEvent.pointerMove(canvas, finger(1, 220, 180));
+      fireEvent.pointerMove(canvas, finger(2, 620, 180));
+      expect(level(), tool).toBe("200%");
+      // What lay between them, 404,114 on the page, still does.
+      expect(paper()).toMatchObject({ left: 420 - 404 * 2, top: 180 - 114 * 2 });
+      fireEvent.pointerUp(canvas, finger(2, 620, 180));
+      // The finger that stays draws nothing.
+      fireEvent.pointerMove(canvas, finger(1, 400, 300));
+      fireEvent.pointerUp(canvas, finger(1, 400, 300));
+      expect(screen.queryByTestId("clawdle-text-input"), tool).toBeNull();
+    }
+    await wait(20);
+    expect(writes()).toEqual([]);
+
+    // One finger draws as before.
+    fireEvent.click(screen.getByTestId("clawdle-zoom-fit"));
+    fireEvent.click(screen.getByTestId("clawdle-tool-rect"));
+    fireEvent.pointerDown(canvas, finger(1, 116, 116));
+    fireEvent.pointerMove(canvas, finger(1, 216, 166));
+    fireEvent.pointerUp(canvas, finger(1, 216, 166));
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0].body.ops).toMatchObject([{ op: "add", object: { type: "rect", rect: { x: 100, y: 100, width: 100, height: 50 } } }]);
+  });
+
+  it("stamps as a finger lifts, and leaves the selection and the crop a pinch found", async () => {
+    const picture: ClawdleObject = { id: "p1", type: "image", asset: `${"a".repeat(32)}.png`, rect: { x: 0, y: 0, width: 400, height: 300 } };
+    const { canvas } = await openView({ ...doc0, rev: 1, objects: [picture] });
+    const pinch = () => {
+      fireEvent.pointerDown(canvas, finger(1, 900, 700));
+      fireEvent.pointerDown(canvas, finger(2, 1000, 700));
+      fireEvent.pointerUp(canvas, finger(1, 900, 700));
+      fireEvent.pointerUp(canvas, finger(2, 1000, 700));
+    };
+    fireEvent.click(screen.getByTestId("clawdle-tool-crop"));
+    fireEvent.pointerDown(canvas, { clientX: 116, clientY: 116, button: 0, pointerId: 5, pointerType: "mouse" });
+    fireEvent.pointerMove(canvas, { clientX: 316, clientY: 216, pointerId: 5 });
+    fireEvent.pointerUp(canvas, { clientX: 316, clientY: 216, pointerId: 5 });
+    pinch();
+    expect(screen.getByTestId("clawdle-crop-panel")).toHaveTextContent("200 × 100");
+
+    fireEvent.click(screen.getByTestId("clawdle-tool-select"));
+    fireEvent.pointerDown(canvas, { clientX: 116, clientY: 116, button: 0, pointerId: 5, pointerType: "mouse" });
+    fireEvent.pointerUp(canvas, { clientX: 116, clientY: 116, pointerId: 5 });
+    pinch();
+    fireEvent.keyDown(screen.getByTestId("clawdle-editor"), { key: "Delete" });
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0].body.ops).toEqual([{ op: "remove", id: "p1" }]);
+
+    fireEvent.click(screen.getByTestId("clawdle-more"));
+    fireEvent.click(screen.getByTestId("clawdle-tool-step"));
+    fireEvent.pointerDown(canvas, finger(1, 516, 416));
+    await wait(0);
+    expect(posted).toHaveLength(1);
+    fireEvent.pointerUp(canvas, finger(1, 516, 416));
+    await waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[1].body.ops).toMatchObject([{ op: "add", object: { type: "step", at: { x: 500, y: 400 } } }]);
+  });
+
+  it("opens fitted and follows the window, until it is zoomed or moved; Fit to Screen follows it again", async () => {
+    const resized: Array<() => void> = [];
+    vi.stubGlobal("ResizeObserver", class { constructor(private readonly said: () => void) {} observe() { resized.push(() => this.said()); } unobserve() {} disconnect() {} });
+    const resize = (width: number, height: number) => act(() => { area = { width, height }; resized.forEach((say) => say()); });
+    const { ground } = await openView();
+    expect(level()).toBe("100%");
+    resize(832, 1032);
+    expect(level()).toBe("50%");
+    expect(paper()).toEqual({ left: 16, top: 266, width: 800, height: 500 });
+    // A click of the wheel that moved nothing is no pan.
+    fireEvent.pointerDown(ground, { clientX: 400, clientY: 400, button: 1, pointerId: 9, pointerType: "mouse" });
+    fireEvent.pointerUp(ground, { clientX: 400, clientY: 400, pointerId: 9, pointerType: "mouse" });
+    resize(1632, 1032);
+    expect(level()).toBe("100%");
+
+    plus(1);
+    resize(832, 1032);
+    expect(level()).toBe("150%");
+    // The middle of the page is still in the middle of the window.
+    expect(paper()).toMatchObject({ left: 416 - 1200, top: 516 - 750 });
+
+    fireEvent.click(screen.getByTestId("clawdle-zoom-fit"));
+    expect(level()).toBe("50%");
+    resize(1632, 1032);
+    expect(level()).toBe("100%");
+    // And that is what is remembered.
+    cleanup();
+    await openView();
+    resize(832, 1032);
+    expect(level()).toBe("50%");
+  });
+
+  it("brings each canvas back at its own zoom and place, also after the window was closed", async () => {
+    const open = async (id: string) => {
+      const { ground } = await openView({ ...doc0, id });
+      return ground;
+    };
+    plusAndPan(await open("c1"), 2, [60, -40]);
+    const one = paper();
+    expect(level()).toBe("200%");
+    cleanup();
+    const ground = await open("c2");
+    expect(level()).toBe("100%");
+    plusAndPan(ground, 1, [-30, 10]);
+    const two = paper();
+    cleanup();
+    await open("c1");
+    expect(level()).toBe("200%");
+    expect(paper()).toEqual(one);
+    cleanup();
+    await open("c2");
+    expect(level()).toBe("150%");
+    expect(paper()).toEqual(two);
+    expect(writes()).toEqual([]);
+
+    function plusAndPan(on: HTMLElement, times: number, [x, y]: [number, number]) {
+      plus(times);
+      pan(on, [800, 500], [800 + x, 500 + y]);
+    }
+  });
+
+  it("writes the view down once it rests, not at every step, and does without storage", async () => {
+    const set = vi.spyOn(Storage.prototype, "setItem");
+    const { ground } = await openView();
+    for (let i = 0; i < 5; i++) fireEvent.wheel(ground, { clientX: 400, clientY: 300, deltaY: -40 });
+    expect(set).not.toHaveBeenCalled();
+    await waitFor(() => expect(set).toHaveBeenCalledTimes(1));
+    cleanup();
+    expect(set).toHaveBeenCalledTimes(1);
+
+    set.mockImplementation(() => { throw new Error("full"); });
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
+    await openView();
+    expect(level()).toBe("100%");
+    plus(1);
+    cleanup();
+  });
+
+  it("paints into a canvas of the visible area's device pixels, once a frame, and only what is in view", async () => {
+    vi.stubGlobal("devicePixelRatio", 2);
+    const far: ClawdleObject = { ...box("far"), rect: { x: 1500, y: 900, width: 50, height: 50 } } as ClawdleObject;
+    const mid: ClawdleObject = { ...box("mid"), rect: { x: 790, y: 490, width: 20, height: 20 } } as ClawdleObject;
+    const { canvas, ground } = await openView({ ...doc0, rev: 1, objects: [far, mid] });
+    await waitFor(() => expect(paints).toContain("strokeRect(1500,900,50,50)"));
+    expect([canvas.width, canvas.height]).toEqual([3264, 2064]);
+    plus(20);
+    expect(level()).toBe("1000%");
+    await wait(40);
+    expect([canvas.width, canvas.height]).toEqual([3264, 2064]);
+    paints = [];
+    for (let i = 0; i < 6; i++) fireEvent.wheel(ground, { clientX: 816, clientY: 516, deltaY: 5 });
+    await waitFor(() => expect(paints).toContain("strokeRect(790,490,20,20)"));
+    expect(paints.filter((p) => p === "fillRect(0,0,1600,1000)")).toHaveLength(1);
+    expect(paints).not.toContain("strokeRect(1500,900,50,50)");
+  });
+
+  it("stays on the page when someone else crops or undoes it", async () => {
+    const { ground } = await openView({ ...doc0, rev: 1, objects: [box("b1")] });
+    plus(4);
+    pan(ground, [800, 500], [700, 450]);
+    const was = paper();
+    // A crop: what is left of the page does not move on screen.
+    act(() => last().emit("op", frame(2, { op: "crop", rect: { x: 700, y: 400, width: 300, height: 200 } })));
+    expect(paper()).toEqual({ left: was.left + 2800, top: was.top + 1600, width: 1200, height: 800 });
+    expect(level()).toBe("400%");
+    // A crop to a part that was not on screen: the page comes back to the middle of it.
+    act(() => last().emit("op", frame(3, { op: "crop", rect: { x: 0, y: 0, width: 20, height: 20 } })));
+    const now = paper();
+    expect(now.left).toBeLessThanOrEqual(816);
+    expect(now.left + now.width).toBeGreaterThanOrEqual(816);
+    expect(now.top).toBeLessThanOrEqual(516);
+    expect(now.top + now.height).toBeGreaterThanOrEqual(516);
+  });
+
+  it("keeps the page where it is on screen through a crop, and when the crop is refused", async () => {
+    const picture: ClawdleObject = { id: "p1", type: "image", asset: `${"a".repeat(32)}.png`, rect: { x: 0, y: 0, width: 400, height: 300 } };
+    const { canvas } = await at400({ ...doc0, rev: 1, objects: [picture] });
+    const answer = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => unknown;
+    let refuse = () => {};
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => (String(url).endsWith("/ops")
+      ? new Promise((resolve) => { refuse = () => resolve(json({ error: "no", code: "refused" }, 409)); })
+      : answer(url, init)));
+    const was = paper();
+    fireEvent.click(screen.getByTestId("clawdle-tool-crop"));
+    fireEvent.pointerDown(canvas, { clientX: 616, clientY: 416, button: 0, pointerId: 1, pointerType: "mouse" });
+    fireEvent.pointerMove(canvas, { clientX: 1016, clientY: 816, pointerId: 1 });
+    fireEvent.pointerUp(canvas, { clientX: 1016, clientY: 816, pointerId: 1 });
+    fireEvent.click(screen.getByTestId("clawdle-crop-apply"));
+    await waitFor(() => expect(paper()).toEqual({ left: 616, top: 416, width: 400, height: 400 }));
+    await act(async () => refuse());
+    await waitFor(() => expect(paper()).toEqual(was));
+  });
+});
+
+describe("the editor, with someone else drawing too", () => {
   it("moves an object by its geometry alone, so a colour changed meanwhile stays", async () => {
     const { canvas } = await openWindow({ ...doc0, rev: 1, objects: [box("b1")] });
-    pageRect(canvas);
+    pageAtOrigin(canvas);
     fireEvent.click(screen.getByTestId("clawdle-tool-select"));
     fireEvent.pointerDown(canvas, { clientX: 12, clientY: 100, button: 0, pointerId: 1 });
     fireEvent.pointerMove(canvas, { clientX: 52, clientY: 130, pointerId: 1 });
@@ -500,7 +884,7 @@ describe("the editor, with someone else drawing too", () => {
   it("writes nothing back for a text whose box closed untouched, though the agent changed it meanwhile", async () => {
     const draft: ClawdleObject = { id: "t1", type: "text", color: "#111827", strokeWidth: 4, at: { x: 100, y: 100 }, text: "Draft", fontSize: 24 };
     const { canvas } = await openWindow({ ...doc0, rev: 1, objects: [draft] });
-    pageRect(canvas);
+    pageAtOrigin(canvas);
     fireEvent.click(screen.getByTestId("clawdle-tool-select"));
     fireEvent.pointerDown(canvas, { clientX: 110, clientY: 110, button: 0, pointerId: 1 });
     fireEvent.pointerUp(canvas, { clientX: 110, clientY: 110, pointerId: 1 });
@@ -516,7 +900,7 @@ describe("the editor, with someone else drawing too", () => {
 
   it("keeps a stroke to the pointer that started it", async () => {
     const { canvas } = await openWindow();
-    pageRect(canvas);
+    pageAtOrigin(canvas);
     fireEvent.click(screen.getByTestId("clawdle-tool-pen"));
     fireEvent.pointerDown(canvas, { clientX: 100, clientY: 100, button: 0, pointerId: 1 });
     fireEvent.pointerMove(canvas, { clientX: 120, clientY: 130, pointerId: 1 });
@@ -536,7 +920,7 @@ describe("the editor, with someone else drawing too", () => {
   it("picks what is painted: an object still waiting to draw in is not the one selected", async () => {
     vi.spyOn(performance, "now").mockReturnValue(10_000);
     const { canvas } = await openWindow({ ...doc0, rev: 1, objects: [box("b1")] });
-    pageRect(canvas);
+    pageAtOrigin(canvas);
     // The agent draws two; the second lies exactly over b1 and waits its turn to draw in.
     const elsewhere: ClawdleObject = { id: "a1", type: "rect", color: "#ef4444", strokeWidth: 4, rect: { x: 1000, y: 600, width: 50, height: 50 } };
     act(() => last().emit("op", frame(2, { op: "add", object: elsewhere })));
