@@ -6125,8 +6125,9 @@ export async function getVersionInfo(): Promise<VersionInfo> {
   const openclawBehindPin = !!(openclawTarget && openclawCurrent)
     && (pinOrder === null ? !openclawCurrent.includes(openclawTarget) : pinOrder > 0);
   // The waiting update's own pin: one that has caught up replaces the core, so
-  // there is nothing to warn about.
-  const waitingPin = pinnedBranchTarget && openclawCurrent
+  // there is nothing to warn about. OPENCLAW_PIN_VERSION goes before it, as in
+  // readPinsAtBranch and install.sh; openclawTarget is that pin already.
+  const waitingPin = pinnedBranchTarget && openclawCurrent && !process.env.OPENCLAW_PIN_VERSION?.trim()
     ? (await showAtRef(`origin/${pinnedBranchTarget.branch}`, "config/openclaw-target.txt"))?.trim().split(/\s+/)[0]
     : null;
   const testedCore = waitingPin || openclawTarget;
@@ -8028,6 +8029,10 @@ async function runUpdate(steps: UpdateStepDef[], startFrom: number, options: Run
       // appliance the step itself keeps it and matches its plugins to it. An
       // x64 PC's root helper may be older than that rule, which no update
       // replaces, so there the step is not started at all, resumed or not.
+      // Not for desktopCoreReplacementPending() either: settling an unfinished
+      // replacement migrates this core's data again, and a refusal puts the older
+      // core and its old data back. Its marker and recovery point stay, and the
+      // first update whose pin reaches this core settles them.
       const kept = await openclawNewerThan(installing);
       corePin = kept ?? installing;
       if (kept && (x64Install || desktopIntegration) && !(await downgradeAuthorizedFor(installing))) {

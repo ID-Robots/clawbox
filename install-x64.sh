@@ -760,11 +760,12 @@ step_openclaw_install() {
   ensure_openclaw_node_engine
   if [ -x "$OPENCLAW_BIN" ]; then
     local INSTALLED INSTALLED_VER
-    # `openclaw --version` prints "OpenClaw X.Y.Z (hash)"; extract field 2 so
-    # we can compare exactly against the bare npm version. Literal "=" on the
-    # full string would always miss because of the prefix/hash.
+    # `openclaw --version` prints "OpenClaw X.Y.Z (hash)"; extract field 2 of
+    # that line, whatever is printed beside it, so we can compare exactly against
+    # the bare npm version. Literal "=" on the full string would always miss
+    # because of the prefix/hash.
     INSTALLED=$("$OPENCLAW_BIN" --version 2>/dev/null || echo "none")
-    INSTALLED_VER=$(echo "$INSTALLED" | awk '{print $2}')
+    INSTALLED_VER=$(echo "$INSTALLED" | awk '!v && $1 == "OpenClaw" && $2 ~ /^[0-9]/ {v = $2} END {print v}')
     echo "  Installed: $INSTALLED, Target: $TARGET"
     if [ "$INSTALLED_VER" = "$TARGET" ]; then
       echo "  OpenClaw core is already up to date"

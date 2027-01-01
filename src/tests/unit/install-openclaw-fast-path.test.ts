@@ -1308,6 +1308,18 @@ describe.skipIf(!hasPython3)("step_openclaw_install: a core newer than the pin i
     expect(r.stdout).toContain(KEPT);
   });
 
+  it("does not install it again when its version answer has more lines than the version", () => {
+    const box = makeBox({ core: NEWER });
+    const launcher = path.join(box.dir, "npm-global/bin/openclaw");
+    const text = readFileSync(launcher, "utf8");
+    writeFileSync(launcher, text.replace(/^echo .*$/m, "echo 'Config note: read only'\n$&\necho 'Update available: 2026.11.1'"));
+    const r = run(box);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain(KEPT);
+    expect(r.stdout).toContain("Update available: 2026.11.1");
+    expect(r.events).not.toContain("NPM");
+  });
+
   it("keeps it over an older OPENCLAW_PIN_VERSION too", () => {
     const box = makeBox({ core: NEWER });
     const r = run(box, "step_openclaw_install", { OPENCLAW_PIN_VERSION: OLDER });

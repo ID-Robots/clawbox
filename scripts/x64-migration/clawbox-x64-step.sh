@@ -175,12 +175,16 @@ installed_openclaw_version() {
 
 # Is core $1 kept over $2, the pin? It is when provably newer, as install.sh's
 # openclaw_newer_core_kept keeps it (plain releases only), unless the owner chose
-# "Back up and update anyway" to exactly this pin (data/harness-downgrade.json).
+# "Back up and update anyway" to exactly this pin within the last 12 hours
+# (data/harness-downgrade.json, read as install.sh's harness_downgrade_guard does).
 openclaw_core_kept_over() {
   local release='^[0-9]+(\.[0-9]+)*(-[0-9]+)?$'
   [[ "$1" =~ $release && "$2" =~ $release ]] && [ "$1" != "$2" ] \
     && [ "$(printf '%s\n' "$2" "$1" | sort -V | tail -n 1)" = "$1" ] \
-    && ! grep -qF "\"openclaw\": \"$2\"" "$PROJECT_DIR/data/harness-downgrade.json" 2>/dev/null
+    && ! as_owner /usr/bin/python3 -I -c 'import json, sys, time
+auth = json.load(open(sys.argv[1]))
+fresh = auth.get("version") == 1 and 0 <= time.time() - float(auth.get("authorizedAtEpoch")) <= 12 * 3600
+sys.exit(0 if fresh and auth.get("openclaw") == sys.argv[2] else 1)' "$PROJECT_DIR/data/harness-downgrade.json" "$2" 2>/dev/null
 }
 
 # A replacement cut short between its two renames leaves the live tree gone and

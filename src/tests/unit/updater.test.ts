@@ -8736,6 +8736,7 @@ describe("OpenClaw update scope: offered exactly where the full update installs 
 
   afterEach(() => {
     delete process.env.CLAWBOX_EDITION;
+    vi.unstubAllEnvs();
   });
 
   /** The step list a full update would run, and what the desktop is told, on one box. */
@@ -8774,9 +8775,14 @@ describe("OpenClaw update scope: offered exactly where the full update installs 
   });
 
   it.each([
-    ["has caught up with the core", "2026.11.1", undefined],
-    ["is still behind it", "2026.10.20", { installed: "2026.11.1", tested: "2026.10.20" }],
-  ])("judges the core by the pin of the update that waits, when that one %s", async (_what, waiting, kept) => {
+    ["has caught up with the core", "2026.11.1", "", undefined],
+    ["is still behind it", "2026.10.20", "", { installed: "2026.11.1", tested: "2026.10.20" }],
+    // OPENCLAW_PIN_VERSION is what the update would install, whatever the branch pins.
+    ["is behind it, but the pin override is the core", "2026.10.20", "2026.11.1", undefined],
+    ["is behind it, but the pin override is ahead", "2026.10.20", "2026.12.1", undefined],
+    ["is ahead of it, but the pin override is behind", "2026.12.1", "2026.10.20", { installed: "2026.11.1", tested: "2026.10.20" }],
+  ])("judges the core by the pin of the update that waits, when that one %s", async (_what, waiting, envPin, kept) => {
+    vi.stubEnv("OPENCLAW_PIN_VERSION", envPin);
     const base = mockReadFile.getMockImplementation()!;
     mockReadFile.mockImplementation(async (file, ...rest) => (String(file).endsWith("/.update-branch") ? "beta\n" : base(file, ...rest)) as never);
     setupExecMock({
