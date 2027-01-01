@@ -400,12 +400,13 @@ dialog footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 
 (function () {
   // The look switch: the person's own choice, outside ClawBox only.
   var looks = [].slice.call(document.querySelectorAll("[data-look]")), picked = null;
-  try { picked = localStorage.getItem("theme"); } catch (e) {}
+  function read() { try { picked = localStorage.getItem("theme"); } catch (e) {} mark(); }
   function mark() {
     looks.forEach(function (b) { var on = b.dataset.look === (picked || ""); b.setAttribute("aria-checked", on); b.tabIndex = on ? 0 : -1; });
   }
   looks.forEach(function (b) { b.addEventListener("click", function () { picked = b.dataset.look || null; clawboxLook.choose(picked); mark(); }); });
-  mark();
+  addEventListener("storage", read);  // chosen in another tab
+  read();
 
   // Arrow keys move along tabs and the switch.
   document.addEventListener("keydown", function (event) {
