@@ -247,7 +247,7 @@ describe.each(["simple", "clawbox-ai-live"] as const)("the first line of a %s ca
   const rigUp = () => { count = 0; const rig = call(id, { greeting }); rig.boxSays(Promise.resolve({ voice: "cove", callerName: "Ivan" })); return rig; };
   const greetings = (rig: ReturnType<typeof call>) => (id === "simple"
     ? rig.spoken
-    : rig.peers.flatMap((peer) => peer.sent.flatMap((event) => (event.type === "session.instructions.append" ? [/<say>(.*)<\/say>/.exec(String(event.content))![1]] : []))));
+    : rig.peers.flatMap((peer) => peer.sent.flatMap((event) => /^You speak first.*: "(.*)"$/.exec(String(event.content))?.slice(1) ?? [])));
 
   it("is said once in a new call and once after each pause, never at the pause itself", async () => {
     const rig = rigUp();

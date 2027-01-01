@@ -359,7 +359,11 @@ export function createSimpleCallEngine(options: SimpleCallOptions): CallEngine {
     } catch { /* not heard, but on the screen */ }
     if (exchange !== mine) return;
     exchange = null;
-    if (!mine.signal.aborted) listen();
+    if (mine.signal.aborted) return;
+    // The first sound of a call: the browser has not learnt yet to take it out of the microphone, and a scrap of it is not the owner.
+    vad.reset();
+    dropRecording();
+    listen();
   };
 
   const fetchSpeech = async (text: string, signal: AbortSignal): Promise<Blob | null> => {

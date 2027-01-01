@@ -408,6 +408,19 @@ describe("the first line (TASK-4243)", () => {
     expect(call.said()).toEqual([`assistant: ${HI}`]);
   });
 
+  it("is not taken for the owner when the end of it leaks into the microphone; an owner who goes on is heard", async () => {
+    for (const [after, written] of [[180, 0], [1_000, 1]]) {
+      const call = await greeted();
+      await call.hear(QUIET, 1_200);
+      await call.hear(LOUD, 200);
+      call.played[0].end();
+      await call.flush();
+      await call.hear(LOUD, after);
+      await call.hear(QUIET, 800);
+      expect(call.requests.filter(({ url }) => url.endsWith("/chat/transcribe")), `${after} ms`).toHaveLength(written);
+    }
+  });
+
   it("comes before what the assistant finished during a pause", async () => {
     const call = await slow();
     call.engine.tell!("The report is ready.");

@@ -124,7 +124,7 @@ describe("the line", () => {
 
 describe("the first line (TASK-4243)", () => {
   const HI = "Hi, Ivan! I'm listening.";
-  const greetings = () => sentOnLine.filter((event) => event.type === "session.instructions.append");
+  const greetings = () => sentOnLine.filter((event) => String(event.content).includes(JSON.stringify(HI)));
 
   it("is given to the voice once, as it is to be said, however often the line says that it is open", async () => {
     const { connect } = setup({ greeting: HI });
@@ -132,7 +132,7 @@ describe("the first line (TASK-4243)", () => {
     expect(last("greeting")).toEqual({ t: "greeting", spoken: true });
     expect(greetings()).toEqual([]);
     await pass(1_000);
-    expect(greetings()).toEqual([{ type: "session.instructions.append", event_id: "id-1", delegation_id: null, content: expect.stringContaining(`<say>${HI}</say>`) }]);
+    expect(greetings()).toEqual([{ type: "session.commentary.append", event_id: "id-1", delegation_id: null, content: expect.stringMatching(/^You speak first/) }]);
     peer.connect();
     await pass(30_000);
     expect(greetings()).toHaveLength(1);
@@ -178,14 +178,14 @@ describe("the first line (TASK-4243)", () => {
     const { connect, engine } = setup({ greeting: HI });
     await connect();
     engine.tell!("The report is ready.");
-    await pass(900);
+    await pass(2_500); // as long as the voice takes to begin
     peer.level = 0.3;
     spoken(HI);
     await pass(1_500);
-    expect(sentOnLine.map(({ type }) => type)).toEqual(["session.instructions.append"]);
+    expect(sentOnLine.map(({ content }) => content)).toEqual([expect.stringContaining(HI)]);
     peer.level = 0;
     await pass(1_000);
-    expect(sentOnLine.map(({ type }) => type)).toEqual(["session.instructions.append", "session.commentary.append"]);
+    expect(sentOnLine.map(({ content }) => content)).toEqual([expect.stringContaining(HI), expect.stringContaining("The report is ready.")]);
     heard("What time is it?", 5_000);
     delegation("item_1");
     await pass(5_000);

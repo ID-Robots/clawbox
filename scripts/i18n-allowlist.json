@@ -12,6 +12,7 @@
     { "key": "app.chat", "locales": ["de", "es", "it", "nl"], "reason": "\"Chat\" is the everyday loanword in these languages." },
     { "key": "app.memoryShard", "locales": ["bg"], "reason": "Memory Shard is the name of a ClawBox app." },
     { "key": "browser.isOpen", "locales": ["nl"], "reason": "\"Open\" is the Dutch word too." },
+    { "key": "call.greet.name", "locales": ["bg", "de", "es", "fr", "it", "nl", "sv"], "reason": "A comma and the name: these languages write it the same way." },
     { "key": "call.pause", "locales": ["de", "fr"], "reason": "\"Pause\" is the German and French word." },
     { "key": "call.settings.silenceMinutes", "locales": ["fr"], "reason": "\"Minutes\" is the French word too." },
     { "key": "ck.details", "locales": ["de", "nl"], "reason": "\"Details\" is the German and Dutch word too." },

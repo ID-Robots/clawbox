@@ -70,10 +70,12 @@ const FAILED = `${REQUEST_FAILED} Tell the user that it did not work and that th
 const rangNote = (about: string) => `You rang the user a moment ago and they have just answered. You rang to tell them: ${JSON.stringify(about)}. Asked why you called, say that.`;
 /** The service's session after a pause is a new one, and remembers nothing. */
 const RECAP = "This call goes on after a pause. Do not greet the user by yourself: you are told the first line. Said in it before the pause:";
-/** OpenAI's own wording for a line that is to be said as it is. */
-const sayExactly = (line: string) => `Read the following exactly, without an introduction or explanation: <say>${line}</say>`;
+/** As something to say aloud: the wording OpenAI has for this, an instruction, is refused on the page's side of the line (`event_not_allowed`). */
+const firstLine = (line: string) => `You speak first in this call. Say this to the user now, word for word and nothing else: ${JSON.stringify(line)}`;
 /** The owner may be speaking already as the line opens: so long it takes to hear that. */
 const GREET_AFTER_MS = 700;
+/** The voice begins 1.2 to 1.5 s after it was given something to say. */
+const GREET_BEGINS_MS = 4_000;
 const REST_IN_CHAT = " (The rest of the answer is in the chat.)";
 
 export interface ClawboxAiLiveOptions extends Pick<SimpleCallOptions, "sendTurn" | "gateway" | "onTurnSettled" | "newId"> {
@@ -294,7 +296,7 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
     return takeRequest();
   };
 
-  const append = (type: "commentary" | "thinking" | "instructions", delegationId: string | null, content: string) => {
+  const append = (type: "commentary" | "thinking", delegationId: string | null, content: string) => {
     if (stopped) return;
     try {
       channel?.send(JSON.stringify({ type: `session.${type}.append`, event_id: options.newId(), delegation_id: delegationId, content }));
@@ -307,7 +309,8 @@ export function createClawboxAiLiveEngine(options: ClawboxAiLiveOptions): CallEn
       await sleep(LIVE_LEVEL_POLL_MS);
       if (stopped || deaf || runs.some((run) => hasWords(run.text, false))) return;
     }
-    append("instructions", null, sayExactly(line));
+    append("commentary", null, firstLine(line));
+    for (const sent = Date.now(); !stopped && !speaking && Date.now() - sent < GREET_BEGINS_MS;) await sleep(LIVE_LEVEL_POLL_MS);
     await voiceFinished(() => speaking, () => stopped);
     // It asks nothing: a short first request goes to the chat without it (`takeRequest`).
     for (const run of runs) if (run.role === "assistant") run.sent = run.text.length;
