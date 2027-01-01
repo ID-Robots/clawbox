@@ -21,7 +21,7 @@ export default function Appearance({ titleId, ui, state, block, sessionUser }: P
   const [theme, setTheme, themeUnsaved] = useTheme();
   // A picture was chosen on this very page, so the sign-in screen gets this browser's.
   const [picked, setPicked] = useState(false);
-  // What was chosen when Upload or a remove button was pressed: a closed file chooser, or another picture removed, is no choice.
+  // What was chosen when Upload was pressed: a closed file chooser is no choice.
   const [asked, setAsked] = useState<{ id: string; image?: string } | null>(null);
   const pictures = [
     ...ui.wallpapers.map((one) => ({ id: one.id, name: one.name, image: one.image, own: -1 })),
@@ -29,8 +29,14 @@ export default function Appearance({ titleId, ui, state, block, sessionUser }: P
   ];
   const [removed, setRemoved] = useState<{ index: number } | null>(null);
   const now = { id: ui.wallpaperId, image: pictures.find((one) => one.id === ui.wallpaperId)?.image };
-  const ask = () => setAsked((first) => first ?? now);
   const changed = asked !== null && (asked.id !== now.id || asked.image !== now.image);
+  const remove = (index: number) => {
+    // Removing one chooses none: only a picture chosen here before stays so, under its new number.
+    setPicked((picked || changed) && ui.wallpaperId !== customWallpaperId(index));
+    setAsked(null);
+    setRemoved({ index });
+    ui.onCustomWallpaperDelete(index);
+  };
   return (
     <>
       <PageHeader id={titleId} title={t("set.look")} about={t("set.look.about")} />
@@ -62,11 +68,11 @@ export default function Appearance({ titleId, ui, state, block, sessionUser }: P
                     {chosen && <Icon name="check" />}
                   </button>
                   <span className="k-small">{one.name}</span>
-                  {one.own >= 0 && <button type="button" className="set-picture-off" aria-label={t("settings.removeCustomWallpaper", { n: one.own + 1 })} onClick={() => { ask(); setRemoved({ index: one.own }); ui.onCustomWallpaperDelete(one.own); }}><Icon name="close" /></button>}
+                  {one.own >= 0 && <button type="button" className="set-picture-off" aria-label={t("settings.removeCustomWallpaper", { n: one.own + 1 })} onClick={() => remove(one.own)}><Icon name="close" /></button>}
                 </div>
               );
             })}
-            <div><button type="button" className="set-picture-add" onClick={() => { ask(); ui.onWallpaperUpload(); }}><Icon name="add_photo_alternate" /><span className="k-sr">{t("settings.upload")}</span></button><span className="k-small" aria-hidden="true">{t("settings.upload")}</span></div>
+            <div><button type="button" className="set-picture-add" onClick={() => { setAsked((first) => first ?? now); ui.onWallpaperUpload(); }}><Icon name="add_photo_alternate" /><span className="k-sr">{t("settings.upload")}</span></button><span className="k-small" aria-hidden="true">{t("settings.upload")}</span></div>
           </div>
         </div>
         <LoginWallpaperCheck who={sessionUser} wallpaperId={ui.wallpaperId} pictures={ui.customWallpapers} picked={picked || changed} removed={removed} />

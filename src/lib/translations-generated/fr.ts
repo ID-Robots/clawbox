@@ -5484,7 +5484,7 @@ const table: Record<string, string> = {
   "set.localAi.about": "Ces éléments tournent dans la box elle-même, même sans Internet. Ce qu'ils entendent et lisent reste ici.",
   "set.localAi.more": "Plus de paramètres",
   "set.localAi.parts": "Ce que la box fait elle-même",
-  "set.login.elsewhere": "L'image se trouve seulement dans le navigateur où vous l'avez importée. Ouvrez cette page là-bas et l'écran de connexion la recevra.",
+  "set.login.elsewhere": "L'image se trouve seulement dans le navigateur où vous l'avez importée. Choisissez-la à nouveau là-bas et l'écran de connexion la recevra.",
   "set.login.timeHelp": "Compte à partir de la prochaine connexion, pour tout le monde sur cette box. Les personnes déjà connectées gardent leur durée.",
   "set.login.title": "Connexion",
   "set.login.wallpaper": "Afficher le fond d'écran aussi sur l'écran de connexion",

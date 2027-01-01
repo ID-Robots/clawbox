@@ -5484,7 +5484,7 @@ const table: Record<string, string> = {
   "set.localAi.about": "Deze onderdelen draaien in de box zelf, ook zonder internet. Wat ze horen en lezen blijft hier.",
   "set.localAi.more": "Meer instellingen",
   "set.localAi.parts": "Wat de box zelf doet",
-  "set.login.elsewhere": "De afbeelding staat alleen in de browser waarin je haar hebt geüpload. Open deze pagina daar, dan krijgt het inlogscherm haar.",
+  "set.login.elsewhere": "De afbeelding staat alleen in de browser waarin je haar hebt geüpload. Kies haar daar opnieuw, dan krijgt het inlogscherm haar.",
   "set.login.timeHelp": "Geldt vanaf de volgende keer inloggen, voor iedereen op deze box. Wie nu is ingelogd, houdt de eigen tijd.",
   "set.login.title": "Inloggen",
   "set.login.wallpaper": "Achtergrond ook op het inlogscherm tonen",

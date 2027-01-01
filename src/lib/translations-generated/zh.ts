@@ -5484,7 +5484,7 @@ const table: Record<string, string> = {
   "set.localAi.about": "这些部分在设备本身运行，没有网络也能用。它们听到和读到的内容都留在这里。",
   "set.localAi.more": "更多设置",
   "set.localAi.parts": "设备自己完成的事",
-  "set.login.elsewhere": "这张图片只保存在您上传它的浏览器里。在那个浏览器中打开此页面，登录界面就会显示它。",
+  "set.login.elsewhere": "这张图片只保存在您上传它的浏览器里。在那个浏览器中重新选择它，登录界面就会显示它。",
   "set.login.timeHelp": "从下一次登录开始，对这台设备上的所有人生效。现在已登录的人保持原来的时间。",
   "set.login.title": "登录",
   "set.login.wallpaper": "在登录界面上也显示壁纸",

@@ -178,7 +178,7 @@ export const it: Record<string, string> = {
   "set.look.colour": "Colore dietro",
   "set.login.wallpaper": "Mostra lo sfondo anche nella schermata di accesso",
   "set.login.wallpaperHelp": "Chiunque possa aprire l'indirizzo di questo ClawBox vedrà allora il tuo sfondo, anche senza accedere.",
-  "set.login.elsewhere": "L'immagine è solo nel browser in cui l'hai caricata. Apri lì questa pagina e la schermata di accesso la riceverà.",
+  "set.login.elsewhere": "L'immagine è solo nel browser in cui l'hai caricata. Sceglila di nuovo lì e la schermata di accesso la riceverà.",
   "set.look.companion": "Compagnia sul desktop",
   "set.look.mascot": "Mostra il granchio",
   "set.look.mascotHelp": "Passeggia in basso e ha le sue opinioni.",

@@ -5484,7 +5484,7 @@ const table: Record<string, string> = {
   "set.localAi.about": "Diese Teile laufen in der Box selbst, auch ohne Internet. Was sie hören und lesen, bleibt hier.",
   "set.localAi.more": "Weitere Einstellungen",
   "set.localAi.parts": "Was die Box selbst erledigt",
-  "set.login.elsewhere": "Das Bild liegt nur in dem Browser, in dem Sie es hochgeladen haben. Öffnen Sie diese Seite dort, dann bekommt es der Anmeldebildschirm.",
+  "set.login.elsewhere": "Das Bild liegt nur in dem Browser, in dem Sie es hochgeladen haben. Wählen Sie es dort noch einmal, dann bekommt es der Anmeldebildschirm.",
   "set.login.timeHelp": "Gilt ab der nächsten Anmeldung, für alle auf dieser Box. Wer jetzt angemeldet ist, behält seine Zeit.",
   "set.login.title": "Anmeldung",
   "set.login.wallpaper": "Hintergrundbild auch auf dem Anmeldebildschirm zeigen",

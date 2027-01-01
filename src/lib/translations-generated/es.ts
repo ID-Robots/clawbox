@@ -5484,7 +5484,7 @@ const table: Record<string, string> = {
   "set.localAi.about": "Estas partes funcionan en la propia caja, también sin Internet. Lo que oyen y leen se queda aquí.",
   "set.localAi.more": "Más ajustes",
   "set.localAi.parts": "Lo que la caja hace por sí sola",
-  "set.login.elsewhere": "La imagen está solo en el navegador donde la subió. Abra allí esta página y la pantalla de inicio de sesión la recibirá.",
+  "set.login.elsewhere": "La imagen está solo en el navegador donde la subió. Elíjala allí de nuevo y la pantalla de inicio de sesión la recibirá.",
   "set.login.timeHelp": "Cuenta desde el próximo inicio de sesión, para todos en esta caja. Quien ya tiene la sesión abierta conserva su tiempo.",
   "set.login.title": "Inicio de sesión",
   "set.login.wallpaper": "Mostrar el fondo también en la pantalla de inicio de sesión",

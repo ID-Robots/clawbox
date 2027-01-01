@@ -56,17 +56,17 @@ function NotSaved({ unsaved, save }: Pick<ReturnType<typeof useLoginScreen>, "un
 /**
  * The checkbox beside the wallpaper choice. An uploaded picture is in this
  * browser only, so while the box is ticked the chosen one is sent to the
- * ClawBox: when it is ticked, when one is picked here (`picked`), and when the
- * ClawBox has no copy of it. Never just because this page is open in another
- * browser, whose first picture is a different one, nor because somebody else
- * put an uploaded picture on the desktop.
+ * ClawBox: when it is ticked here, and when one is picked here (`picked`).
+ * Never just because this page is open: a number says nothing about whose
+ * picture it is, in another browser or after somebody else changed the desktop.
  */
 export function LoginWallpaperCheck({ who, wallpaperId, pictures, picked, removed }: { who: SettledSessionUser; wallpaperId: string; pictures: readonly string[]; picked: boolean; removed?: { index: number } | null }) {
   const { t } = useT();
   const { saved, unsaved, saving, save } = useLoginScreen(who);
   const on = saved?.wallpaper === true;
   const copied = saved?.picture ?? null;
-  const owners = picked || (saved?.chosen ?? null) === wallpaperId;
+  const [ticked, setTicked] = useState(false);
+  const owners = picked || (ticked && (saved?.chosen ?? null) === wallpaperId);
   const index = customWallpaperIndex(wallpaperId);
   const picture = index === null || !owners ? undefined : pictures[index];
   // Once for each picture: one the box refused waits for "Try again".
@@ -105,8 +105,8 @@ export function LoginWallpaperCheck({ who, wallpaperId, pictures, picked, remove
   if (!saved) return null;
   return (
     <div id="set-login-wallpaper">
-      <Check on={on} disabled={saving} testId="login-wallpaper-check" label={t("set.login.wallpaper")} help={t("set.login.wallpaperHelp")} onChange={(next) => { mark(next); void save({ wallpaper: next }); }} />
-      {on && saved.missing && !picture && !picked && <Pad><Note tone="warn" testId="login-wallpaper-elsewhere">{t("set.login.elsewhere")}</Note></Pad>}
+      <Check on={on} disabled={saving} testId="login-wallpaper-check" label={t("set.login.wallpaper")} help={t("set.login.wallpaperHelp")} onChange={(next) => { mark(next); setTicked(next); void save({ wallpaper: next }); }} />
+      {on && saved.missing && customWallpaperIndex(saved.chosen ?? "") !== null && !picture && !picked && <Pad><Note tone="warn" testId="login-wallpaper-elsewhere">{t("set.login.elsewhere")}</Note></Pad>}
       <NotSaved unsaved={unsaved} save={save} />
     </div>
   );

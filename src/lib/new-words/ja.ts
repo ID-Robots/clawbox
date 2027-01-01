@@ -178,7 +178,7 @@ export const ja: Record<string, string> = {
   "set.look.colour": "後ろの色",
   "set.login.wallpaper": "壁紙をサインイン画面にも表示する",
   "set.login.wallpaperHelp": "この ClawBox のアドレスを開ける人は誰でも、サインイン前でも壁紙を見られるようになります。",
-  "set.login.elsewhere": "この画像は、アップロードしたブラウザーにしかありません。そのブラウザーでこのページを開くと、サインイン画面にも表示されます。",
+  "set.login.elsewhere": "この画像は、アップロードしたブラウザーにしかありません。そのブラウザーでもう一度選ぶと、サインイン画面にも表示されます。",
   "set.look.companion": "デスクトップの相棒",
   "set.look.mascot": "カニを表示する",
   "set.look.mascotHelp": "画面の下を歩き回り、ひと言言ったりします。",

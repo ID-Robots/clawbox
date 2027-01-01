@@ -5484,7 +5484,7 @@ const table: Record<string, string> = {
   "set.localAi.about": "これらはボックス本体で動き、インターネットがなくても使えます。聞いたことや読んだことは外に出ません。",
   "set.localAi.more": "その他の設定",
   "set.localAi.parts": "ボックスが自分で行うこと",
-  "set.login.elsewhere": "この画像は、アップロードしたブラウザーにしかありません。そのブラウザーでこのページを開くと、サインイン画面にも表示されます。",
+  "set.login.elsewhere": "この画像は、アップロードしたブラウザーにしかありません。そのブラウザーでもう一度選ぶと、サインイン画面にも表示されます。",
   "set.login.timeHelp": "次のサインインから、このボックスの全員に適用されます。今サインインしている人の時間は変わりません。",
   "set.login.title": "サインイン",
   "set.login.wallpaper": "壁紙をサインイン画面にも表示する",

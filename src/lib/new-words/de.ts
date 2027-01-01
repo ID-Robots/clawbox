@@ -178,7 +178,7 @@ export const de: Record<string, string> = {
   "set.look.colour": "Farbe dahinter",
   "set.login.wallpaper": "Hintergrundbild auch auf dem Anmeldebildschirm zeigen",
   "set.login.wallpaperHelp": "Dann sieht jeder, der die Adresse dieser ClawBox öffnen kann, Ihr Hintergrundbild, auch ohne Anmeldung.",
-  "set.login.elsewhere": "Das Bild liegt nur in dem Browser, in dem Sie es hochgeladen haben. Öffnen Sie diese Seite dort, dann bekommt es der Anmeldebildschirm.",
+  "set.login.elsewhere": "Das Bild liegt nur in dem Browser, in dem Sie es hochgeladen haben. Wählen Sie es dort noch einmal, dann bekommt es der Anmeldebildschirm.",
   "set.look.companion": "Gesellschaft auf dem Desktop",
   "set.look.mascot": "Krabbe zeigen",
   "set.look.mascotHelp": "Sie läuft am unteren Rand entlang und hat Meinungen.",

@@ -178,7 +178,7 @@ export const fr: Record<string, string> = {
   "set.look.colour": "Couleur derrière",
   "set.login.wallpaper": "Afficher le fond d'écran aussi sur l'écran de connexion",
   "set.login.wallpaperHelp": "Toute personne qui peut ouvrir l'adresse de cette ClawBox voit alors votre fond d'écran, même sans se connecter.",
-  "set.login.elsewhere": "L'image se trouve seulement dans le navigateur où vous l'avez importée. Ouvrez cette page là-bas et l'écran de connexion la recevra.",
+  "set.login.elsewhere": "L'image se trouve seulement dans le navigateur où vous l'avez importée. Choisissez-la à nouveau là-bas et l'écran de connexion la recevra.",
   "set.look.companion": "De la compagnie sur le bureau",
   "set.look.mascot": "Afficher le crabe",
   "set.look.mascotHelp": "Il se promène en bas et il a des opinions.",

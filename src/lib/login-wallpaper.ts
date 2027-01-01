@@ -79,6 +79,8 @@ async function chosen(): Promise<Chosen | null> {
     // Deleted: the picture under it, as on the desktop.
     if (drawing !== null) return { ...look, kind: "live", page: ownLiveWallpaperPage(drawing) };
   }
+  // The one that was chosen was removed: nothing, until the owner picks another.
+  if (owners.wp_id === null) return null;
   if (upload) return store[PICTURE_KEY] === id ? { ...look, kind: "picture", file: PICTURE_FILE } : null;
   const image = builtinWallpapers(harness).find((one) => one.id === id)?.image;
   return image ? { ...look, kind: "picture", file: path.join(CONFIG_ROOT, "public", path.basename(image)) } : { ...look, kind: "stars" };
@@ -155,7 +157,7 @@ export function dropLoginPicture(id: string): Promise<void> {
 }
 
 /**
- * The owner removed uploaded picture `index`: a copy of it goes, and the ones
+ * The owner removed uploaded picture `index`: a copy of it goes, the choice of it is forgotten, and the ones
  * after it move down one, as in the browser's list. The desktop may be showing
  * another wallpaper meanwhile, so its own renumbering does not do this.
  */
@@ -164,7 +166,9 @@ export function removeLoginPicture(index: number): Promise<void> {
     const owners = lookOf(await get(LOGIN_WALLPAPER_KEY));
     if (!owners) return;
     const copied = await get(PICTURE_KEY);
+    // None, rather than a number the next picture in the list has now.
     const moved = (id: unknown) => {
+      if (id === customWallpaperId(index)) return null;
       const at = typeof id === "string" ? customWallpaperIndex(id) : null;
       return at !== null && at > index ? customWallpaperId(at - 1) : id;
     };

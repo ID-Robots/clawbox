@@ -5484,7 +5484,7 @@ const table: Record<string, string> = {
   "set.localAi.about": "Queste parti girano nel box stesso, anche senza Internet. Quello che sentono e leggono resta qui.",
   "set.localAi.more": "Altre impostazioni",
   "set.localAi.parts": "Cosa fa il box da solo",
-  "set.login.elsewhere": "L'immagine è solo nel browser in cui l'hai caricata. Apri lì questa pagina e la schermata di accesso la riceverà.",
+  "set.login.elsewhere": "L'immagine è solo nel browser in cui l'hai caricata. Sceglila di nuovo lì e la schermata di accesso la riceverà.",
   "set.login.timeHelp": "Vale dal prossimo accesso, per tutti su questo box. Chi è già connesso mantiene il suo tempo.",
   "set.login.title": "Accesso",
   "set.login.wallpaper": "Mostra lo sfondo anche nella schermata di accesso",

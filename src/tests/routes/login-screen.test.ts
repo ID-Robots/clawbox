@@ -312,7 +312,12 @@ describe("the copy of an uploaded picture", () => {
       expect((await (await put({ removed: 0 })).json()).picture).toBe("custom-0");
       expect(look().wp_id).toBe("custom-0");
       expect(await seen()).toEqual(before);
-      await put({ removed: 0 });
+      // And the number is not kept for the next picture that has it, though another person may put it on the desktop.
+      expect(await (await put({ removed: 0 })).json()).toMatchObject({ chosen: null, picture: null, missing: true });
+      await gone();
+      const preferences = await import("@/app/setup-api/preferences/route");
+      await preferences.POST(new Request("http://localhost/setup-api/preferences", { method: "POST", headers: { cookie: bobCookie() }, body: JSON.stringify({ wp_id: "custom-0" }) }));
+      expect(await (await settings.GET(new Request("http://localhost/setup-api/login-screen", { headers: { cookie: session.cookie } }))).json()).toMatchObject({ chosen: null });
       await gone();
     });
 

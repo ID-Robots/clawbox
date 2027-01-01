@@ -178,7 +178,7 @@ export const nl: Record<string, string> = {
   "set.look.colour": "Kleur erachter",
   "set.login.wallpaper": "Achtergrond ook op het inlogscherm tonen",
   "set.login.wallpaperHelp": "Iedereen die het adres van deze ClawBox kan openen, ziet dan je achtergrond, ook zonder in te loggen.",
-  "set.login.elsewhere": "De afbeelding staat alleen in de browser waarin je haar hebt geüpload. Open deze pagina daar, dan krijgt het inlogscherm haar.",
+  "set.login.elsewhere": "De afbeelding staat alleen in de browser waarin je haar hebt geüpload. Kies haar daar opnieuw, dan krijgt het inlogscherm haar.",
   "set.look.companion": "Gezelschap op het bureaublad",
   "set.look.mascot": "De krab tonen",
   "set.look.mascotHelp": "Hij loopt onderin rond en heeft zo zijn meningen.",

@@ -5484,7 +5484,7 @@ const table: Record<string, string> = {
   "set.localAi.about": "These parts run in the box itself, also without internet. What they hear and read stays here.",
   "set.localAi.more": "More settings",
   "set.localAi.parts": "What the box does by itself",
-  "set.login.elsewhere": "The picture is only in the browser where you uploaded it. Open this page there, and the sign-in screen gets it.",
+  "set.login.elsewhere": "The picture is only in the browser where you uploaded it. Choose it there again, and the sign-in screen gets it.",
   "set.login.timeHelp": "Counts from the next sign-in, for everybody on this box. Who is signed in now keeps their time.",
   "set.login.title": "Sign-in",
   "set.login.wallpaper": "Show the wallpaper on the sign-in screen too",

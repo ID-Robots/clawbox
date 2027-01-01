@@ -178,7 +178,7 @@ export const zh: Record<string, string> = {
   "set.look.colour": "背后的颜色",
   "set.login.wallpaper": "在登录界面上也显示壁纸",
   "set.login.wallpaperHelp": "这样，任何能打开这台 ClawBox 地址的人，即使没有登录，也会看到您的壁纸。",
-  "set.login.elsewhere": "这张图片只保存在您上传它的浏览器里。在那个浏览器中打开此页面，登录界面就会显示它。",
+  "set.login.elsewhere": "这张图片只保存在您上传它的浏览器里。在那个浏览器中重新选择它，登录界面就会显示它。",
   "set.look.companion": "桌面伙伴",
   "set.look.mascot": "显示螃蟹",
   "set.look.mascotHelp": "它在屏幕底部走来走去，还有自己的想法。",

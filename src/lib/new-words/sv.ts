@@ -178,7 +178,7 @@ export const sv: Record<string, string> = {
   "set.look.colour": "Färg bakom den",
   "set.login.wallpaper": "Visa bakgrunden även på inloggningsskärmen",
   "set.login.wallpaperHelp": "Då ser alla som kan öppna den här ClawBoxens adress din bakgrund, även utan att logga in.",
-  "set.login.elsewhere": "Bilden finns bara i webbläsaren där du laddade upp den. Öppna den här sidan där, så får inloggningsskärmen den.",
+  "set.login.elsewhere": "Bilden finns bara i webbläsaren där du laddade upp den. Välj den där igen, så får inloggningsskärmen den.",
   "set.look.companion": "Sällskap på skrivbordet",
   "set.look.mascot": "Visa krabban",
   "set.look.mascotHelp": "Den promenerar längs nederkanten och har åsikter.",
