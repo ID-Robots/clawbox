@@ -1942,7 +1942,7 @@ export const sv: Record<string, string> = {
   "whatsNew.lookBody": "ClawBox har ett nytt utseende på varje box: Anthropomorphic är nästan svart och standard, Open Air är ljust. Välj under Inställningar → Utseende och språk, så följer skrivbordet, apparna och chatten med direkt. Inställningarna är ordnade efter vad du vill göra och har en sökning, och Hälsa säger med enkla ord hur boxen mår.",
   "whatsNew.lookSummary": "Nästan svart Anthropomorphic eller ljust Open Air för skrivbordet, apparna och chatten. Inställningarna har en sökning.",
   "whatsNew.callTitle": "Ring din assistent",
-  "whatsNew.callBody": "Tryck på ringknappen bredvid mikrofonen i chatten och prata. Assistenten svarar högt och kan arbeta på boxen under samtalet, på OpenClaw och på Hermes. Två reglage, båda av från början, låter assistenten ringa dig och låter dig starta ett samtal genom att säga Hey Mycroft.",
+  "whatsNew.callBody": "Tryck på ringknappen bredvid mikrofonen i chatten och prata. Assistenten svarar högt och kan arbeta på boxen under samtalet, på OpenClaw och på Hermes. Ett reglage, av från början, låter assistenten ringa dig.",
   "whatsNew.callSummary": "Tryck på ringknappen i chatten och prata. Assistenten svarar högt och kan arbeta under samtalet.",
   "whatsNew.wordsTitle": "Läs medan den pratar",
   "whatsNew.wordsBody": "I ett livesamtal visas det assistenten säger i chatten medan den säger det, med stället den är vid markerat. Då kan du läsa med eller titta tillbaka på ett namn eller en tid. Efteråt sparar kortet ”Samtalet är avslutat” utskriften. Livesamtal kräver OpenClaw med en ChatGPT-inloggning, eller ett ClawBox AI-konto som erbjuder dem.",

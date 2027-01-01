@@ -1946,7 +1946,7 @@ export const nl: Record<string, string> = {
   "whatsNew.lookBody": "ClawBox heeft op elke box een nieuw uiterlijk: Anthropomorphic is bijna zwart en de standaard, Open Air is licht. Kies bij Instellingen → Uiterlijk en taal, en het bureaublad, de apps en de chat volgen meteen. Instellingen is geordend op wat u wilt doen en heeft een zoekfunctie, en Gezondheid zegt in gewone woorden hoe het met de box gaat.",
   "whatsNew.lookSummary": "Bijna zwart Anthropomorphic of licht Open Air, voor bureaublad, apps en chat. Instellingen heeft een zoekfunctie.",
   "whatsNew.callTitle": "Bel uw assistent",
-  "whatsNew.callBody": "Druk in de chat op de belknop naast de microfoon en praat. De assistent antwoordt hardop en kan tijdens het gesprek op de box werken, op OpenClaw en op Hermes. Twee schakelaars, eerst allebei uit, laten de assistent u bellen en laten u een gesprek beginnen door Hey Mycroft te zeggen.",
+  "whatsNew.callBody": "Druk in de chat op de belknop naast de microfoon en praat. De assistent antwoordt hardop en kan tijdens het gesprek op de box werken, op OpenClaw en op Hermes. Eén schakelaar, eerst uit, laat de assistent u bellen.",
   "whatsNew.callSummary": "Druk in de chat op de belknop en praat. De assistent antwoordt hardop en kan tijdens het gesprek werken.",
   "whatsNew.wordsTitle": "Lees mee terwijl hij praat",
   "whatsNew.wordsBody": "In een live gesprek verschijnt wat de assistent zegt in de chat terwijl hij het zegt, met het stuk waar hij is gemarkeerd. Zo kunt u meelezen of een naam of tijd terugzoeken. Daarna bewaart de kaart ‘Gesprek beëindigd’ het transcript. Live gesprekken hebben OpenClaw met een aanmelding bij ChatGPT nodig, of een ClawBox AI-account dat ze aanbiedt.",

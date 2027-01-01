@@ -7632,7 +7632,7 @@ const table: Record<string, string> = {
   "whatsNew.agentChartSummary": "Mira las ejecuciones del agente de código trabajando en un gráfico en vivo y escríbeles mientras trabajan.",
   "whatsNew.agentChartTitle": "El agente de código, en un gráfico en vivo",
   "whatsNew.back": "Atrás",
-  "whatsNew.callBody": "Pulsa el botón de llamada junto al micrófono en el chat y habla. El asistente responde en voz alta y puede trabajar en el equipo durante la llamada, en OpenClaw y en Hermes. Dos interruptores, apagados al principio, permiten que el asistente te llame y que tú empieces una llamada diciendo Hey Mycroft.",
+  "whatsNew.callBody": "Pulsa el botón de llamada junto al micrófono en el chat y habla. El asistente responde en voz alta y puede trabajar en el equipo durante la llamada, en OpenClaw y en Hermes. Un interruptor, apagado al principio, permite que el asistente te llame.",
   "whatsNew.callSummary": "Pulsa el botón de llamada en el chat y habla. El asistente responde en voz alta y puede trabajar mientras tanto.",
   "whatsNew.callTitle": "Llama a tu asistente",
   "whatsNew.checkedBody": "Tras una ejecución de código grande, un revisor aparte repasa lo que pediste y devuelve lo que falla. El agente de código se abre con lo que está en marcha, un proyecto es una sola conversación con un resumen, y cuando una ejecución se atasca, el asistente ayuda primero y te pregunta a ti al final.",

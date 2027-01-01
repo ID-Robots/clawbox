@@ -7632,7 +7632,7 @@ const table: Record<string, string> = {
   "whatsNew.agentChartSummary": "Se kodagentens körningar arbeta i ett livediagram, och skriv till en körning medan den arbetar.",
   "whatsNew.agentChartTitle": "Kodagenten i ett livediagram",
   "whatsNew.back": "Tillbaka",
-  "whatsNew.callBody": "Tryck på ringknappen bredvid mikrofonen i chatten och prata. Assistenten svarar högt och kan arbeta på boxen under samtalet, på OpenClaw och på Hermes. Två reglage, båda av från början, låter assistenten ringa dig och låter dig starta ett samtal genom att säga Hey Mycroft.",
+  "whatsNew.callBody": "Tryck på ringknappen bredvid mikrofonen i chatten och prata. Assistenten svarar högt och kan arbeta på boxen under samtalet, på OpenClaw och på Hermes. Ett reglage, av från början, låter assistenten ringa dig.",
   "whatsNew.callSummary": "Tryck på ringknappen i chatten och prata. Assistenten svarar högt och kan arbeta under samtalet.",
   "whatsNew.callTitle": "Ring din assistent",
   "whatsNew.checkedBody": "Efter en större kodkörning går en separat granskare igenom vad du bad om och skickar tillbaka det som inte stämmer. Kodagenten öppnas med det som körs nu, ett projekt är ett enda samtal med en översikt, och när en körning fastnar hjälper assistenten först och frågar dig sist.",

@@ -3,6 +3,7 @@ import { boundedBody } from "@/lib/bounded-body";
 import {
   addWakeSample, deleteWakeVoice, readWakeModel, readWakeSample, readWakeStatus, WAKE_MODEL_FILES, WAKE_SAMPLE_MAX_BYTES, writeWakeCheck,
 } from "@/lib/call/wake-store";
+import { wakeWordEnabled } from "@/lib/call/wake-word-switch";
 import { hasOwnerSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
@@ -16,8 +17,9 @@ function refuse(error: string, code: string, status: number) {
   return NextResponse.json({ error, code }, { status, headers: NO_STORE });
 }
 
-/** The owner's alone, though every user may call: from this ClawBox's own page. */
+/** The owner's alone, though every user may call: from this ClawBox's own page. With the flag off there is nothing here. */
 async function closedTo(request: Request) {
+  if (!wakeWordEnabled()) return refuse("Not found", "not_found", 404);
   if (!(await hasOwnerSession(request))) return refuse("Only the owner can use the wake phrase.", "owner_only", 403);
   if (!isSameOriginRequest(request)) return refuse("Calls only work from this ClawBox's own pages.", "cross_origin", 403);
   return null;

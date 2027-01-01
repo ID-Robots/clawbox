@@ -17,6 +17,7 @@ vi.mock("@/lib/config-store", async () => {
 
 import { DELETE, GET, POST, PUT } from "@/app/setup-api/call/wake-word/route";
 import { WAKE_FEATURES } from "@/lib/call/wake-detector";
+import { WAKE_WORD_ENABLED_ENV, wakeWordEnabled } from "@/lib/call/wake-word-switch";
 import { wakePhraseOf, WAKE_SAMPLE_MAX_BYTES, WAKE_SAMPLES_MAX } from "@/lib/call/wake-store";
 
 const root = () => join(box.data, "wake-word");
@@ -36,8 +37,26 @@ function install() {
   writeFileSync(join(root(), "word", "hey_mycroft_v0.1.onnx"), "word");
 }
 
-beforeEach(() => { owner.mockReset().mockResolvedValue(true); install(); });
-afterEach(() => rmSync(root(), { recursive: true, force: true }));
+beforeEach(() => { vi.stubEnv(WAKE_WORD_ENABLED_ENV, "1"); owner.mockReset().mockResolvedValue(true); install(); });
+afterEach(() => { vi.unstubAllEnvs(); rmSync(root(), { recursive: true, force: true }); });
+
+describe("the flag", () => {
+  it("is on for exactly 1", () => {
+    for (const value of [undefined, "", "0", "true", "yes", "on", "2"]) expect(wakeWordEnabled({ [WAKE_WORD_ENABLED_ENV]: value }), value).toBe(false);
+    expect(wakeWordEnabled({ [WAKE_WORD_ENABLED_ENV]: "1" })).toBe(true);
+  });
+
+  it("off: 404 for every method, and the recordings stay", async () => {
+    expect((await record("phrase")).status).toBe(200);
+    const kept = readdirSync(voice());
+    expect(kept).toHaveLength(1);
+    vi.stubEnv(WAKE_WORD_ENABLED_ENV, "");
+    for (const [method, handler] of [["GET", GET], ["POST", POST], ["PUT", PUT], ["DELETE", DELETE]] as const) {
+      expect((await call(handler, method, "?kind=phrase&model=word", method === "POST" || method === "PUT" ? "x" : undefined)).status, method).toBe(404);
+    }
+    expect(readdirSync(voice())).toEqual(kept);
+  });
+});
 
 describe("who may", () => {
   it.each([["GET", GET], ["POST", POST], ["PUT", PUT], ["DELETE", DELETE]] as const)("%s is the owner's, from this ClawBox's own page", async (method, handler) => {
