@@ -3595,7 +3595,7 @@ function ChromeDesktopInner() {
     : null;
   if (folderOpen && !openFolder) setFolderOpen(null);
   const backDepth = (launcherOpen ? 1 : 0) + (trayOpen ? 1 : 0) + (isMobile && chatOpen ? 1 : 0)
-    + (phoneRecentsOpen ? 1 : 0) + visibleWindowCount + inAppBackDepth + (openFolder ? 1 : 0);
+    + (phoneRecentsOpen ? 1 : 0) + visibleWindowCount + inAppBackDepth + (openFolder ? (ctxMenu ? 2 : 1) : 0);
   const historyDepthRef = useRef(0);
   const ignoredPopsRef = useRef(0);
   useEffect(() => {
@@ -3638,7 +3638,8 @@ function ChromeDesktopInner() {
       if (isMobile && chatOpen) { if (!runMobileBack(CHAT_MOBILE_BACK)) setChatOpen(false); return; }
       // A screen inside the top app with a level above it: go up one level.
       if (runMobileBack()) return;
-      if (openFolder) { setFolderOpen(null); setCtxMenu(null); return; }
+      // The icon menu over the folder closes first.
+      if (openFolder) { if (ctxMenu) setCtxMenu(null); else setFolderOpen(null); return; }
 
       // Close topmost non-minimized window
       const visible = openWindows.filter(w => !w.minimized);
@@ -3651,7 +3652,7 @@ function ChromeDesktopInner() {
 
     window.addEventListener("popstate", handleBack);
     return () => window.removeEventListener("popstate", handleBack);
-  }, [launcherOpen, trayOpen, openWindows, closeWindow, isMobile, chatOpen, phoneRecentsOpen, openFolder]);
+  }, [launcherOpen, trayOpen, openWindows, closeWindow, isMobile, chatOpen, phoneRecentsOpen, openFolder, ctxMenu]);
 
   // ─── Poll for MCP-triggered UI actions (open app, notify, etc.) ───
   const openAppRef = useRef(openApp);

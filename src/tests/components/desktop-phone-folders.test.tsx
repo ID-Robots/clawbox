@@ -190,6 +190,19 @@ describe("the open folder", () => {
     await waitFor(() => expect(screen.queryByTestId("phone-folder")).not.toBeInTheDocument());
   });
 
+  it("keeps the folder on the Back that closes an icon's menu over it", async () => {
+    store(FOLDER);
+    await home();
+    await open();
+    await menuOf("notes");
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    act(() => { window.history.back(); });
+    await waitFor(() => expect(screen.queryByTestId("desktop-context-menu")).not.toBeInTheDocument());
+    expect(screen.getByTestId("phone-folder")).toBeInTheDocument();
+    act(() => { window.history.back(); });
+    await waitFor(() => expect(screen.queryByTestId("phone-folder")).not.toBeInTheDocument());
+  });
+
   it("stays open over a window whose app is gone, and Back closes it alone", async () => {
     const window_ = { zIndex: 100, minimized: false, x: 40, y: 60, width: 400, height: 300 };
     desktop = snapshotDesktop([{ ...window_, id: "installed-gone-1", appId: "installed-gone" }], { savedAt: 1 });
