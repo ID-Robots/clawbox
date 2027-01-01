@@ -86,6 +86,15 @@ card.
   no calls.
 - Say "close the call" to hang up. Afterwards a **Call ended** card in the chat
   has the length and the transcript.
+- Press **Pause** in a call, or say "pause", and carry on with **Continue**.
+  Nothing is said or heard meanwhile, and work you asked for goes on. A call
+  pauses by itself after 5 minutes without a word from you; **Settings → Voice →
+  Calls** changes that. A pause of 30 minutes ends the call.
+- **Share screen** in a call lets the assistant look at a screen, a window or a
+  tab when you ask about it. **Stop** is there for as long as you share. Each
+  look is one picture for the model your box uses for pictures, and the box does
+  not keep it. The button needs the box's Remote Access address or the box's own
+  screen, and most phone browsers cannot share a screen.
 - **Let the assistant call you** and **Wake phrase** are in **Settings → Voice →
   Calls**. You choose what the assistant may call about, how often, and the
   quiet hours. A ring reaches the ClawBox pages you have open, not a locked
@@ -135,13 +144,19 @@ card.
   it explains.
 - **Apps in a style.** Every app it builds comes out in one of 20 ClawBox app
   styles. Name one, or let it choose.
-- **Connect Microsoft and Slack.** In **Settings → Connections** you sign in, and
-  the assistant can read your Outlook mail and OneDrive files, read your calendar
-  and add events, and search, read and post in Slack as you. It cannot send mail.
-  The sign-ins stay on the box. Many companies do not allow the way of signing in
-  that the Microsoft card uses, and then it does not connect. On Hermes, a contact
-  you approved in a chat app can reach these accounts too, so approve only people
-  you trust.
+- **Your own skills.** **My skills**, in the **Store** on OpenClaw and in
+  **Skills** on Hermes, shows the owner the skills made on the box and can upload
+  one to the ClawBox Store. You see every file first. A password, key or token
+  the check recognises stops the upload, and what looks private needs your yes.
+  The check cannot recognise everything, so read the files before you upload.
+- **Connect Microsoft and Slack.** In **Settings → Connections** you sign in,
+  and the assistant can read your Outlook mail and OneDrive files, read your
+  calendar and add events, and search, read and post in Slack as you. It cannot
+  send mail. The sign-ins stay on the box. For a company Microsoft account,
+  connect while the box is open at its local address: at the Remote Access
+  address the card gives a code to type, which many companies block. On Hermes,
+  a contact you approved in a chat app can reach these accounts too, so approve
+  only people you trust.
 
 ## Improvements
 
@@ -171,6 +186,10 @@ card.
 - A suggestion in an empty chat is sent with one press, and each new chat offers
   others.
 - On a phone, Back, Home and the open-apps button work in the chat.
+- On a phone held upright, the home screen has a dock with Chat, Settings, Files
+  and Store (Hermes Skills on Hermes). Hold an app's icon and choose **Add to
+  dock** to put another one in, or hold one in the dock and choose **Remove from
+  dock**. It holds four apps, and each user has their own.
 
 ### Coding Agent
 
@@ -183,6 +202,11 @@ card.
   what was checked, what changed, and screenshots where there is a page.
 - A message your assistant sends to a run stands under the assistant's name, with
   its model and effort when they are known. Before, it looked like yours.
+- The terminal view of a working Claude run looks like Claude Code: each step with
+  a short result, file changes in colour and the to-do list. It is there to
+  watch, not to type in.
+- A **Pull requests** tab lists the open pull requests of your projects on
+  GitHub, and one press opens one there. It needs the GitHub sign-in on the box.
 - When every slot is busy, new runs and teams wait in line, without a limit.
 - On OpenClaw, runs on OpenAI can use the ChatGPT sign-in from Settings → AI.
 - Each run that opens a web page has its own clean browser, without your
@@ -198,6 +222,8 @@ card.
 
 - The nightly pass settles more by itself, asks the assistant next and people
   last. One page with a problem no longer holds back the night's other changes.
+- The assistant can close a false alarm under its own name, and you can open it
+  again.
 
 ### Desktop and apps
 
@@ -235,6 +261,7 @@ card.
 
 - After an update that failed, password changes and other system steps work
   again without a successful update first.
+- An OpenClaw older than the one on the box is no longer offered as an update.
 - An owner's own Discord allowlist is kept when the box restarts.
 - Installing ClawBox on a new PC works again: the installer no longer stops while
   it builds the local AI.
@@ -296,6 +323,8 @@ card.
 ## Not available yet
 
 - Connecting Google in **Settings → Connections** is not offered in 4.6.0.
+- A skill somebody uploaded from **My skills** cannot be installed on another
+  ClawBox from the Store yet.
 
 ## Breaking changes
 
