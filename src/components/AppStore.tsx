@@ -5,9 +5,11 @@ import AgentRolesSection from "@/components/AgentRolesSection";
 import { AppFrame } from "@/components/kit";
 import { useT } from "@/lib/i18n";
 import { CLAWBOX_APPS_CATEGORY } from "@/lib/store-categories";
+import { useSessionUser } from "@/lib/use-session-user";
 import Browse from "./store/Browse";
 import Detail from "./store/Detail";
-import { AGENT_ROLES_PAGE, type StoreApp } from "./store/model";
+import { AGENT_ROLES_PAGE, MY_SKILLS_PAGE, type StoreApp } from "./store/model";
+import MySkills from "./store/MySkills";
 import { useInstall } from "./store/use-install";
 import { useStore } from "./store/use-store";
 
@@ -26,6 +28,7 @@ const PICTURES: Record<string, string> = {
 /** What can be added to the box: found by what it does, and once it is here, where it is switched off, told things and removed. */
 export default function AppStore({ installedAppIds, onInstall, onUninstall }: AppStoreProps) {
   const { t } = useT();
+  const isOwner = useSessionUser()?.isOwner === true;
   const [open, setOpen] = useState<StoreApp | null>(null);
   const cameFrom = useRef<string | null>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -36,7 +39,7 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
     <AppFrame
       label={t("app.store")} testId="app-store" page={store.category} onPage={(page) => { leave(); store.setCategory(page); }}
       groups={[
-        { id: "main", items: [{ id: "All", label: t("st.browse"), icon: "storefront" }, { id: "Installed", label: t("store.installed"), icon: "check_circle", note: installedAppIds.length ? String(installedAppIds.length) : null }, { id: AGENT_ROLES_PAGE, label: t("agentRoles.tab"), icon: "groups" }] },
+        { id: "main", items: [{ id: "All", label: t("st.browse"), icon: "storefront" }, { id: "Installed", label: t("store.installed"), icon: "check_circle", note: installedAppIds.length ? String(installedAppIds.length) : null }, { id: AGENT_ROLES_PAGE, label: t("agentRoles.tab"), icon: "groups" }, ...(isOwner ? [{ id: MY_SKILLS_PAGE, label: t("st.own.title"), icon: "lightbulb" }] : [])] },
         ...(store.categories.length ? [{ id: "kinds", label: t("st.kinds"), items: store.categories.map((c) => ({ id: c.id, label: c.name, icon: PICTURES[c.id.toLowerCase()] ?? "category" })) }] : []),
       ]}
       back={open ? { label: t("store.back"), onBack: leave } : null}
@@ -44,6 +47,7 @@ export default function AppStore({ installedAppIds, onInstall, onUninstall }: Ap
       {open
         ? <Detail app={open} installed={installedAppIds.includes(open.id)} install={install} onUninstall={onUninstall} category={store.categoryLabel(open.category)} />
         : store.category === AGENT_ROLES_PAGE ? <AgentRolesSection />
+        : store.category === MY_SKILLS_PAGE ? <MySkills />
         : <Browse store={store} install={install} installedAppIds={installedAppIds} onUninstall={onUninstall} cameFromRef={cameFrom} sentinelRef={sentinelRef} onOpen={(app) => { cameFrom.current = app.id; setOpen(app); }} />}
     </AppFrame>
   );

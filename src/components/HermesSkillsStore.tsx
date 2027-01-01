@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import AgentRolesSection from '@/components/AgentRolesSection';
 import { AppFrame } from '@/components/kit';
 import { useT } from '@/lib/i18n';
+import { useSessionUser } from '@/lib/use-session-user';
 import { type HermesSkill, isRemovableOrigin } from '@/lib/hermes-skills';
 import { useCopy } from './hermes-skills/copy';
 import { Browse, Installed } from './hermes-skills/Lists';
@@ -15,9 +16,10 @@ import { type AnySkill, useSkillChanges } from './hermes-skills/useSkillChanges'
 import { useSkillCatalog } from './hermes-skills/useSkillCatalog';
 import { useSkillDetail } from './hermes-skills/useSkillDetail';
 import { useBrowseGroups, useInstalledFilter } from './hermes-skills/useSkillFilters';
+import MySkills from './store/MySkills';
 
-/** 'roles': the Agent roles (TASK-3711). The Hermes edition has no App Store window, so its roles live here. */
-type Page = 'installed' | 'browse' | 'roles';
+/** 'roles': the Agent roles (TASK-3711); 'mine': the skills made on this box, the owner's only (TASK-4110). The Hermes edition has no App Store window, so both live here. */
+type Page = 'installed' | 'browse' | 'roles' | 'mine';
 
 /**
  * Hermes-flavoured skills store: the Hermes edition's equivalent of the App
@@ -33,6 +35,7 @@ type Page = 'installed' | 'browse' | 'roles';
 export default function HermesSkillsStore({ testId = 'hermes-skills-store' }: { testId?: string }) {
   const COPY = useCopy();
   const { t } = useT();
+  const isOwner = useSessionUser()?.isOwner === true;
   const [page, setPage] = useState<Page>('installed');
   const [selected, setSelected] = useState<AnySkill | null>(null);
   // A SECOND polite region, kept apart from the one of the changes: an install
@@ -128,6 +131,7 @@ export default function HermesSkillsStore({ testId = 'hermes-skills-store' }: { 
         { id: 'installed', label: COPY.tabInstalled, icon: 'check_circle', note: installed.counts.total ? String(installed.counts.total) : null },
         { id: 'browse', label: COPY.tabBrowse, icon: 'storefront' },
         { id: 'roles', label: t('agentRoles.tab'), icon: 'groups' },
+        ...(isOwner ? [{ id: 'mine' as const, label: t('st.own.title'), icon: 'lightbulb' }] : []),
       ] }]}
       back={selected ? { id: selected.id, label: 'origin' in selected ? COPY.tabInstalled : COPY.tabBrowse, onBack: leave } : null}
     >
@@ -139,6 +143,8 @@ export default function HermesSkillsStore({ testId = 'hermes-skills-store' }: { 
         />
       ) : page === 'roles' ? (
         <AgentRolesSection />
+      ) : page === 'mine' ? (
+        <MySkills />
       ) : browsing ? (
         <Browse catalog={catalog} groups={browseGroups} changes={changes} onOpen={openSkill} filters={filters} setFilters={setFilters} />
       ) : (

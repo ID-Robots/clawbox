@@ -139,7 +139,7 @@ export function entropy(value: string): number {
   return bits;
 }
 
-function looksLikeGeneratedSecret(value: string): boolean {
+export function looksLikeGeneratedSecret(value: string): boolean {
   if (value.length < 16) return false;
   if (!/[A-Za-z]/.test(value) || !/\d/.test(value)) return false;
   return entropy(value) >= 3.5;
@@ -147,9 +147,9 @@ function looksLikeGeneratedSecret(value: string): boolean {
 
 // ── patterns ──────────────────────────────────────────────────────────────
 
-const PRIVATE_KEY_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/g;
+export const PRIVATE_KEY_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/g;
 
-const API_KEY_RE = new RegExp(
+export const API_KEY_RE = new RegExp(
   "(?<![A-Za-z0-9_-])(?:" +
     [
       "sk-(?:ant-|proj-|live-)?[A-Za-z0-9_-]{16,}",
@@ -284,9 +284,9 @@ function redactIbans(text: string, onHit: () => void): string {
 const CARD_RE =
   /(?<![\p{L}\p{N}.,-])(?<!\p{N}[ -])(?:\d{13,19}|\d{4}([ -])\d{4}\1\d{4}\1\d{4}(?:\1\d{3})?|\d{4}([ -])\d{6}\2\d{5})(?![\p{L}\p{N}])(?![ -]\p{N})/gu;
 
-const EMAIL_RE = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}(?![A-Za-z0-9-])/g;
+export const EMAIL_RE = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}(?![A-Za-z0-9-])/g;
 
-const PHONE_RES: RegExp[] = [
+export const PHONE_RES: RegExp[] = [
   // International: +44 20 7946 0958, +1 (555) 010-0199, +359 88 123 4567
   /(?<![\w+])\+\d{1,3}(?:[ .-]?\(?\d{1,4}\)?){2,5}(?![\w])/g,
   // North-American: (555) 010-0199, 555-010-0199, 555.010.0199

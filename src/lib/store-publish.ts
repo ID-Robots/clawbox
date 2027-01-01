@@ -479,7 +479,7 @@ async function readJson(res: Response): Promise<unknown> {
 }
 
 /** The box's portal token, or null when it has none (or none that is a portal token). */
-async function portalToken(): Promise<string | null> {
+export async function portalToken(): Promise<string | null> {
   // An upload to the Store, not AI content: the local-only AI lock does not stop it.
   const token = await resolveClawaiEntitlementToken().catch(() => null);
   return token && isClawboxAiToken(token) ? token : null;
@@ -497,7 +497,8 @@ export interface PublishMetadata {
   slug: string;
   name: string;
   description: string;
-  kind: ClawboxAppKind;
+  /** "skill": a folder with a SKILL.md, no clawbox.json (my-skills.ts). */
+  kind: ClawboxAppKind | "skill";
   version: string;
   iconUrl: string;
 }
@@ -564,8 +565,11 @@ async function postPublish(base: string, token: string, body: BodyInit, contentT
   return mapPublishResponse(res.status, await readJson(res), base);
 }
 
+/** What is sent of a package: its bytes. */
+type PackageBytes = Pick<PackedProject, "buffer" | "size">;
+
 /** The big-package path: a client token for one blob path, the upload itself, then the publish by URL. */
-async function publishViaBlob(base: string, token: string, metadata: PublishMetadata, pack: PackedProject): Promise<PublishOutcome> {
+async function publishViaBlob(base: string, token: string, metadata: PublishMetadata, pack: PackageBytes): Promise<PublishOutcome> {
   const pathname = packagePathname(metadata.slug, metadata.version);
   let res: Response;
   try {
@@ -599,7 +603,7 @@ async function publishViaBlob(base: string, token: string, metadata: PublishMeta
 }
 
 /** Publish an already-packed project with metadata already checked. Exposed for the tests. */
-export async function sendPackage(metadata: PublishMetadata, pack: PackedProject, token: string, base: string = storePortalBase()): Promise<PublishOutcome> {
+export async function sendPackage(metadata: PublishMetadata, pack: PackageBytes, token: string, base: string = storePortalBase()): Promise<PublishOutcome> {
   if (pack.size > PUBLISH_DIRECT_MAX_BYTES) return publishViaBlob(base, token, metadata, pack);
   const form = new FormData();
   form.append("metadata", JSON.stringify(metadata));
@@ -652,6 +656,8 @@ export interface PublishStatus {
   canPublish: boolean | null;
   /** The owner's own apps in the Store, as the portal lists them. */
   apps: Record<string, unknown>[];
+  /** This Store takes a plain skill: its answer lists "skill" among its `kinds`. */
+  takesSkills?: true;
   /** Why publishing is not possible, when it is not. */
   code?: PublishCode;
   message?: string;
@@ -689,6 +695,7 @@ export async function storePublishStatus(): Promise<PublishStatus> {
       linked: true,
       canPublish,
       apps,
+      ...(Array.isArray(record?.kinds) && record.kinds.includes("skill") ? { takesSkills: true as const } : {}),
       ...(canPublish ? {} : { code: "coming_soon" as const, message: str(record?.message) ?? DEFAULT_MESSAGES.coming_soon }),
       upgradeUrl: portalUrl(record?.upgradeUrl ?? PORTAL_APPS_PATH, base),
       portalUrl: base,
