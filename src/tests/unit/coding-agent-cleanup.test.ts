@@ -465,7 +465,7 @@ describe("what a run left running, by its command clock", () => {
       expect(fs.existsSync(path.join(dir, "late.txt"))).toBe(false);
       expect(page).toMatch(/The stop guard kept the run working once/);
       const note = settled.progress.find((l) => l.startsWith(ENDED_WITH_LIVE_WORK));
-      expect(note).toMatch(/a job was cut off and work may be missing: pid \d+: sh -c sleep 60/);
+      expect(note).toMatch(/a job was cut off and work may be missing: pid \d+: sh$/m);
       // The notice to whoever started the run says it too: the line is there before it is sent.
       await vi.waitFor(() => expect(announce).toHaveBeenCalledTimes(1), { timeout: 10_000 });
       expect((announce.mock.calls[0][0] as { progress: string[] }).progress).toContain(note);
@@ -475,11 +475,11 @@ describe("what a run left running, by its command clock", () => {
     it("says a job was cut off when the assistant kills it instead of waiting", async () => {
       const kill = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "kill PID" } }] } });
       const { page } = await runWith(assistant("sleep 60; echo done > late.txt", `echo '${kill}' | sed "s/PID/$job/"; kill $(cat /proc/$job/task/$job/children) $job; sleep 0.5`));
-      expect(page).toMatch(/Told a job it had started to stop\. If that job was not done yet, it was cut off and work may be missing: pid \d+: sh -c sleep 60/);
+      expect(page).toMatch(/Told a job it had started to stop\. If that job was not done yet, it was cut off and work may be missing: pid \d+: sh$/m);
       expect(page).not.toContain(ENDED_WITH_LIVE_WORK);
     });
 
-    it("still says so when the kill is long and its step is no longer on the page, and masks a secret in the job's command", async () => {
+    it("still says so when the kill is long and its step is no longer on the page, and names the job without its arguments, which can hold a secret", async () => {
       const TOKEN = "tok-9f8e7d6c5b4a39281706";
       const secrets = await import("@/lib/project-secrets");
       secrets._resetSecretKeyCacheForTests();
@@ -492,7 +492,7 @@ describe("what a run left running, by its command clock", () => {
       ), { coding_agent_inject_secrets: true });
       expect(page).toContain("DEPLOY_TOKEN");
       expect(page).not.toMatch(/; kill \d+/);
-      expect(page).toMatch(/Told a job it had started to stop\.[^\n]*pid \d+: sh -c sleep 60; : /);
+      expect(page).toMatch(/Told a job it had started to stop\.[^\n]*pid \d+: sh$/m);
       expect(page).not.toContain(TOKEN);
     });
 
@@ -526,7 +526,7 @@ describe("what a run left running, by its command clock", () => {
     it("still ends over a job that never does, out of refusals, and says so", async () => {
       const { settled, page } = await runWith(assistant("sleep 60; :", ":", "0.05"));
       expect(page).toMatch(/The stop guard kept the run working 20 times/);
-      expect(page).toMatch(new RegExp(`${ENDED_WITH_LIVE_WORK}, so a job was cut off and work may be missing: pid \\d+: sh -c sleep 60`));
+      expect(page).toMatch(new RegExp(`${ENDED_WITH_LIVE_WORK}, so a job was cut off and work may be missing: pid \\d+: sh$`, "m"));
       lib.killRunLeftovers(settled.id);
     });
 

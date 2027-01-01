@@ -10812,11 +10812,16 @@ function noteKeepAlive(run: CodingRun): void {
   const strings = (list: unknown): string[] => (Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : []);
   const items = [...strings(blocks.last?.jobs), ...strings(blocks.last?.procs)];
   if (blocks.capped === true || (run.status === "completed" && typeof blocks.released !== "number" && items.length > 0)) {
-    pushProgress(run, RUNNER_STEP.endedWithLiveWork(items.slice(0, 3).join("; ") || "unnamed work"));
+    pushProgress(run, RUNNER_STEP.endedWithLiveWork(items.slice(0, 3).map(workLabel).join("; ") || "unnamed work"));
     return;
   }
   const killed = killedByRun(run, stops, strings(blocks.named), Number(blocks.first) || 0);
-  if (killed.length > 0) pushProgress(run, RUNNER_STEP.stoppedOwnWork(killed.slice(0, 3).join("; ")));
+  if (killed.length > 0) pushProgress(run, RUNNER_STEP.stoppedOwnWork(killed.slice(0, 3).map(workLabel).join("; ")));
+}
+
+/** Work as the run's page names it: of a process only its program. Its arguments can hold a secret, which is not always there to mask by (a pause, a restart) or is cut in half. */
+function workLabel(work: string): string {
+  return work.replace(/^(pid \d+: )([^\s(]\S*).*$/, (_, pid: string, program: string) => pid + path.basename(program));
 }
 
 /** The steps that may have ended a job, whole: the feed clips a long command and drops its middle steps. In memory only; after a restart of the web server the feed is what is left. `refused`: those the run was not allowed to do. Shared by both copies of this module (process-store.ts). */

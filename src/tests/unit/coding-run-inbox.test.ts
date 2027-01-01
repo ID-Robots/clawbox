@@ -371,6 +371,12 @@ setTimeout(() => {
     const limit = await took(["--hold=1"]);
     expect(limit.reason).toMatch(/still running: in-app update[\s\S]*already waited for it[\s\S]*Do not end your turn yet/);
     expect(limit.ms).toBeGreaterThan(1_000);
+    // One of two ends inside the wait: said, though the other still runs.
+    fs.writeFileSync(path.join(jobs, "report.json"), JSON.stringify({ name: "report" }));
+    await took(["--hold=20"]);
+    setTimeout(() => fs.rmSync(path.join(jobs, "report.json")), 500);
+    const one = await took(["--hold=4"]);
+    expect(one.reason).toMatch(/still running: in-app update\.[\s\S]*While this stop waited, this ended[^\n]*: report\./);
     // A run spawned before the wait existed has a hook with ten seconds to live: it is answered at once.
     expect((await took([])).ms).toBeLessThan(5_000);
     // A message does not wait for the job.

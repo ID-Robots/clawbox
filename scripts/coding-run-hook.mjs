@@ -421,8 +421,7 @@ function listens(pid, inodes) {
 /** A short, single-line description of a process for the model. */
 function describe(pid) {
   const argv = procArgv(pid).join(" ").replace(/\s+/g, " ").trim();
-  // Cut between words: half a secret is one the box can no longer mask.
-  return `pid ${pid}: ${argv.length > 140 ? argv.slice(0, 137).replace(/\S*$/, "") + "..." : argv || "(no command line)"}`;
+  return `pid ${pid}: ${argv.length > 140 ? argv.slice(0, 137) + "..." : argv || "(no command line)"}`;
 }
 
 /**
@@ -670,7 +669,10 @@ function keepalive(stateDir, inboxDir, input, clockFile, holdMs) {
   if (waited && !jobs.length && !procs.length) {
     parts.push(`While this stop waited, the work you started ended (or is a server that listens now): ${[...seen].join("; ")}. Read its result and finish with it before you end your turn.`);
     return parts.join("\n\n");
-  } else if (waited && !messages.length) {
+  }
+  const over = [...seen].filter((work) => !jobs.includes(work) && !procs.includes(work));
+  if (over.length) parts.push(`While this stop waited, this ended (or is a server that listens now): ${over.join("; ")}. Read its result too.`);
+  if (waited && !messages.length) {
     parts.push("This stop already waited for it. If it is not work but a program left behind, end it.");
   }
   parts.push(

@@ -51,7 +51,7 @@ import { isOwnerChatTabKey, type ChatActiveRecord } from "@/lib/chat-tabs";
 import { DESKTOP_TRANSCRIPT_KEY } from "@/lib/harness/transcript-key";
 import { notifyOwnerTelegram } from "@/lib/owner-telegram";
 import type { CodingRun } from "@/lib/coding-agent";
-import { ENDED_WITH_LIVE_WORK } from "@/lib/coding-agent-progress";
+import { ENDED_WITH_LIVE_WORK, STOPPED_OWN_WORK } from "@/lib/coding-agent-progress";
 import { describeDeliverable } from "@/lib/coding-deliverable";
 import { failedChecks } from "@/lib/coding-acceptance";
 import { capStopAsksAssistant } from "@/lib/coding-fix-rounds";
@@ -247,7 +247,7 @@ async function tickRunStep(run: CodingRun): Promise<void> {
   // What `unfinishedWarnings` tells the assistant not to report as done is not ticked either.
   const done = run.status === "completed"
     && !(run.deliverable && run.deliverableCheck && !run.deliverableCheck.ok)
-    && !(run.progress ?? []).some((line) => line.startsWith(ENDED_WITH_LIVE_WORK));
+    && !(run.progress ?? []).some((line) => line.startsWith(ENDED_WITH_LIVE_WORK) || line.startsWith(STOPPED_OWN_WORK));
   try {
     const { tickDelegatedStepOnCard } = await import("@/lib/coding-run-progress-card");
     await tickDelegatedStepOnCard({ ids: [run.id, ...(run.resumedFrom ? [run.resumedFrom] : [])], originSessionKey: run.originSessionKey, startedAt: run.startedAt, completed: done });
@@ -643,6 +643,9 @@ function unfinishedWarnings(run: CodingRun): string[] {
   }
   if ((run.progress ?? []).some((line) => line.startsWith(ENDED_WITH_LIVE_WORK))) {
     out.push("It ended with work it had started still running: the work is NOT finished, so finish or restart only that part.");
+  }
+  if ((run.progress ?? []).some((line) => line.startsWith(STOPPED_OWN_WORK))) {
+    out.push("It stopped a job it had started, which may not have been done yet: check that nothing is missing before you report the work as done.");
   }
   return out;
 }

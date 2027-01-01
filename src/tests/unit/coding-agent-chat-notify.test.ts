@@ -749,6 +749,9 @@ describe("what the notice says", () => {
     expect(message).toMatch(/still running: the work is NOT finished/);
     expect(message).not.toContain("sk-live-DO-NOT-LEAK");
     expect(message.startsWith(display)).toBe(true);
+    const stopped = buildChatNotice(run({ progress: [RUNNER_STEP.stoppedOwnWork("board matrix")] }), "openclaw").message;
+    expect(stopped).toMatch(/stopped a job it had started[^\n]*check that nothing is missing/);
+    expect(stopped).not.toContain("board matrix");
     expect(buildChatNotice(run({ progress: [RUNNER_STEP.keptAlive(2)] }), "openclaw").message).not.toMatch(/NOT finished/);
   });
 
