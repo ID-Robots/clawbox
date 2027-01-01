@@ -648,6 +648,7 @@ const say = (line) => process.stdout.write("RESULT " + line + "\n");
     page.on("request", (r) => { if (r.url().includes("/api/echo")) asked += 1; });
     for (let i = 0; i < 20 && asked === 0; i++) { await click("api-btn"); await page.waitForTimeout(3000); }
     try {
+      if (asked === 0) throw new Error("no request");
       await fl.locator("#api-out").filter({ hasText: "api 200 true" }).waitFor({ timeout: 60000 });
       say("ok - window: the app fetches its own /api");
     } catch {
@@ -684,6 +685,7 @@ const say = (line) => process.stdout.write("RESULT " + line + "\n");
 })().catch((e) => say("not ok - window: the browser check failed: " + String((e && e.message) || e).split("\n")[0].slice(0, 200)));
 EOF
 OWNER_COOKIE="$COOKIE" NODE_PATH="$REPO/node_modules" timeout "$(left)" node "$DIR/.click.cjs" "$SITE" "$APP" "Nano Window" "$EXE" 2>&1 | grep "^RESULT " | sed "s/^RESULT //" | while IFS= read -r line; do printf "RESULT %s\n" "$line"; done
+[ "${PIPESTATUS[0]}" != 124 ] || say "not ok - window: the browser ran out of time, the checks after the last line above did not run"
 '
 
 # report OUT LABEL — the RESULT lines a flow printed, as TAP; its tail when it printed none.
