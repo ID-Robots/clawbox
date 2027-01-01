@@ -113,7 +113,7 @@ function hasInterSessionProvenance(value: unknown): boolean {
  * there every half hour before the first hello. A failure with a cause stays.
  */
 const HEARTBEAT_NOISE_RE =
-  /^\s*Automation "heartbeat-[^"\n]+" (?:did not start: Error: No model is configured\b|failed(?: \d+ times in a row)?\s*\n\s*(?:Cause: unknown|Check automation history))/;
+  /^\s*Automation "heartbeat-[^"\n]+" (?:did not start: Error: No model is configured\b|failed(?: \d+ times in a row)?\s+(?:Cause: unknown|Check automation history))/;
 
 /**
  * True when a chat message is an inter-session routing envelope and must be
