@@ -1158,7 +1158,11 @@ export default function UpdateWhatsNewShowcase({
   if (viewer && picture < 0) setViewer(false);
   const viewing = viewer && picture >= 0;
   useEffect(() => {
-    if (wasOpen.current && !viewing) (expand.current ?? panel.current)?.focus({ preventScroll: true });
+    if (wasOpen.current && !viewing) {
+      handing.current = true;
+      (expand.current ?? panel.current)?.focus({ preventScroll: true });
+      handing.current = false;
+    }
     wasOpen.current = viewing;
   }, [viewing]);
 

@@ -279,6 +279,15 @@ describe("the clip full screen on a phone", () => {
     expect(screen.queryByTestId("update-run-now")).toBeNull();
   });
 
+  it("goes on when the viewer is closed after the phone was turned", async () => {
+    await mount(running(2));
+    touch(stage(), 150);
+    turnTo(844, 390);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(viewer()).toBeNull();
+    expect(show()).toHaveAttribute("data-paused", "false");
+  });
+
   it("shows the picture when the clip fails full screen, and closes when that is gone too", async () => {
     await mount(running(2));
     touch(stage(), 150);
