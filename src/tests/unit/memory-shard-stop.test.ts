@@ -147,7 +147,10 @@ describe("stopping an index pass", () => {
     expect(run.error).not.toMatch(/incremental pass carries on/);
 
     // The lock went with it: a stop that left it behind would refuse the next pass.
-    expect(await fs.stat(path.join(tmpDir, "memory-index.lock")).then(() => true, () => false)).toBe(false);
+    // It is freed just after the settled record is written, so wait for it.
+    await vi.waitFor(async () => {
+      expect(await fs.stat(path.join(tmpDir, "memory-index.lock")).then(() => true, () => false)).toBe(false);
+    }, { timeout: 5_000 });
     expect((await stopMemoryIndex()).stopped).toBe(false);
   });
 });
