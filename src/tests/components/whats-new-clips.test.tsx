@@ -464,6 +464,26 @@ describe("the pause button on the update screen", () => {
     expect(document.activeElement).toBe(pauseButton());
   });
 
+  it("stays on a clip paused after it ended while the show was held, until play is pressed", () => {
+    const show = mountShow();
+    const video = loads(stageVideo());
+    const tab = within(show).getAllByRole("tab")[0];
+    fireEvent.click(speaker());
+    act(() => tab.focus());
+    expect(show).toHaveAttribute("data-paused", "true");
+    fireEvent.ended(video);
+    fireEvent.click(pauseButton());
+    act(() => tab.blur());
+    expect(show).toHaveAttribute("data-paused", "false");
+    advance(CLIP_TIMEOUT_MS * 3);
+    expect(show).toHaveAttribute("data-index", "0");
+
+    fireEvent.click(playButton());
+    fireEvent.ended(video);
+    advance(0);
+    expect(show).toHaveAttribute("data-index", "1");
+  });
+
   it("holds the next clips too, and is not there without a clip or once it failed", () => {
     const show = mountShow();
     fireEvent.click(pauseButton());

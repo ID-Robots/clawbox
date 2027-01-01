@@ -1034,10 +1034,10 @@ export default function UpdateWhatsNewShowcase({
   }, [current, count]);
 
   useEffect(() => {
-    if (count < 2 || paused || loading || (playing && !ended)) return;
+    if (count < 2 || paused || loading || (playing && (!ended || clipPaused))) return;
     const timer = setTimeout(turn, playing ? 0 : SHOWCASE_ADVANCE_MS);
     return () => clearTimeout(timer);
-  }, [count, paused, loading, playing, ended, turn]);
+  }, [count, paused, loading, playing, ended, clipPaused, turn]);
 
   // The narrow chip row scrolls sideways: keep the chip that is on in sight.
   // The row only, never the page around it.
