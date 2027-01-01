@@ -2656,12 +2656,12 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
       expectFresh(went, first);
     });
     /** As expectNotResumed, of a run that may lie in the older history: what a Resume takes back from there is its record as it lay. */
-    async function expectNotResumedFromAnywhere(id: string): Promise<void> {
+    async function expectNotResumedFromAnywhere(id: string, markedNow = false): Promise<void> {
       const before = { run: lib.getRun(id), turns: turns("builder") };
       knows(before.turns + 1, OLD, NEW);
       await expect(lib.resumeRun(id)).rejects.toThrow("Not resumed: another run has gone on in this run's session since");
       expect(turns("builder")).toBe(before.turns);
-      if (before.run) expect(lib.getRun(id)).toEqual(before.run);
+      if (before.run) expect(lib.getRun(id)).toEqual({ ...before.run, ...(markedNow ? { sessionKnowsMore: true } : {}) });
       await expectNotResumed(id, OLD, NEW);
     }
 
@@ -2704,7 +2704,7 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
       expect(lib.getRun(id)!.summary).toContain("<secret:DEPLOY_TOKEN>");
     });
 
-    it.each(WHEN)("starts fresh where a run in the older history has its session go on later with a secret, and that run is cleared, %s", async (_when, restarted) => {
+    it.each([...WHEN.map(([when, restarted]) => [when, restarted, false] as const), ["its record could not be written", false, true] as const])("starts fresh where a run in the older history has its session go on later with a secret, and that run is cleared, %s", async (_when, restarted, unwritable) => {
       const first = await over(null, "gave_up");
       const { next: second } = await goOn(first, ["nothing", "nothing"]);
       const config = path.join(root, "data", "config.json");
@@ -2720,15 +2720,41 @@ describe("the credentials a run holds beside the owner's secrets, after a web se
       expect(JSON.parse(fs.readFileSync(older, "utf-8")).sessionKnowsMore).toBeUndefined();
       await token(OLD, "DEPLOY_TOKEN");
       await goOn(second.id, [OLD, OLD]);
-      lib.clearFinishedRuns();
-      expect(JSON.parse(fs.readFileSync(older, "utf-8"))).toMatchObject({ id: first, status: "gave_up", sessionKnowsMore: true });
+      if (unwritable) fs.chmodSync(path.dirname(older), 0o555);
+      try {
+        lib.clearFinishedRuns();
+      } finally {
+        fs.chmodSync(path.dirname(older), 0o755);
+      }
+      const marked = JSON.parse(fs.readFileSync(older, "utf-8"));
+      expect(marked).toMatchObject({ id: first, status: "gave_up" });
+      expect(marked.sessionKnowsMore).toBe(unwritable ? undefined : true);
       await token(NEW, "DEPLOY_TOKEN");
       const other = await unrelated();
       if (restarted) await restartOver(other);
-      await expectNotResumedFromAnywhere(first);
+      await expectNotResumedFromAnywhere(first, unwritable);
       const went = await goOn(first, [OLD, NEW]);
       await expectNowhere(went.next.id, OLD, NEW);
       expectFresh(went, first);
+    });
+
+    it.each(["resumed in place", "continued by a new run"])("a run that gave up is %s with what a run already listed held hidden, though that one is cleared meanwhile", async (how) => {
+      const first = await over(null, "gave_up");
+      await token(OLD, "DEPLOY_TOKEN");
+      const { next: listed } = await goOn(first, [OLD, OLD]);
+      await token(NEW, "DEPLOY_TOKEN");
+      mcpPlan.hold = async () => {
+        expect(lib.clearFinishedRuns()).toBe(1);
+        expect(lib.getRun(listed.id)).toBeNull();
+      };
+      const turn = turns("builder") + 1;
+      knows(turn, OLD, NEW);
+      const { id } = await (how === "resumed in place" ? lib.resumeRun(first) : lib.startRun({ task: "go on", projectId: "site", source: "owner", resumeRunId: first }));
+      await settled(id);
+      expect(mcpPlan.hold).toBeNull();
+      await expectNowhere(id, OLD, NEW);
+      expect(sessionOf(turn)).toBe("old");
+      expect(lib.getRun(id)!.summary).toContain("<secret:DEPLOY_TOKEN>");
     });
 
     it.each(WHEN)("goes on in the session where the cleared run held nothing, %s", async (_when, restarted) => {

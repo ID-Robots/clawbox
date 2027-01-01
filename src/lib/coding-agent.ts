@@ -6866,6 +6866,8 @@ interface RunStore {
   runCredentialScrub?: Map<string, readonly KeptSecret[]>;
   /** The runs that left the list, by session — see leftHandings. Optional: a store from an older module. */
   leftHandings?: Map<string, Set<string>>;
+  /** Older runs whose record could not be told that — see unmarkedOlder. Optional: a store from an older module. */
+  unmarkedOlder?: Set<string>;
   /** Runs whose record says settled while their commit is still being made — see waitForRun. */
   unannounced: Set<string>;
   /** Runs whose proof pack is being written, and how many writes — see heldOn. Optional: a store from an older module. */
@@ -7829,6 +7831,7 @@ function recallOlderRun(id: string): void {
   if (list.some((r) => r.id === id)) return;
   const run = readOlderRun(id);
   if (run?.status !== "gave_up") return;
+  if (unmarkedOlder.has(id)) run.sessionKnowsMore = true;
   list.unshift(run);
   try {
     writeAll(list);
@@ -8030,6 +8033,7 @@ export function clearFinishedRuns(): number {
   if (removed === 0) return 0;
   for (const r of dropped) dropRun(r, keep);
   for (const e of older) dropOlderRun(e);
+  noteOlderSessionsLeft(dropped);
   // Mutate the array the module hands out rather than replacing the binding,
   // so every existing reader sees the same list.
   list.length = 0;
@@ -10211,6 +10215,8 @@ async function heldByEarlierRun(previous: CodingRun, resumed = false): Promise<{
 
 /** What sessionHandings says of a run that has left the list with what it held (noteSessionLeft), by session: a start being prepared then must still see it. */
 const leftHandings: Map<string, Set<string>> = store.leftHandings ?? (store.leftHandings = new Map<string, Set<string>>());
+/** The older runs whose sessionKnowsMore could not be written (noteOlderSessionsLeft): recallOlderRun says it of them instead. */
+const unmarkedOlder: Set<string> = store.unmarkedOlder ?? (store.unmarkedOlder = new Set<string>());
 const handingOf = (r: CodingRun): string => `${r.id} ${handedAt(r)}`;
 
 /** The runs of a session, those that left the list too, each with when it was last handed what it holds. */
@@ -20962,6 +20968,7 @@ function retainRuns(list: CodingRun[], policy: HistoryPolicy): void {
   // the list (TASK-4006).
   let kept = list.filter((run) => run.status !== "queued" && !stays.has(run.id)).length;
   let moved = false;
+  const left: CodingRun[] = [];
   while (kept > MAX_RUNS_KEPT) {
     const idx = findLastFinished(list, stays, moves);
     if (idx < 0) break;
@@ -20971,6 +20978,7 @@ function retainRuns(list: CodingRun[], policy: HistoryPolicy): void {
     const unasked = moves && leaving.status === "gave_up" && !!leaving.sessionId && list.some((r) => r.sessionId === leaving.sessionId && !heldNothing(r) && handedSince(r, leaving));
     if (moves && writeOlderRun({ ...leaving, ...(unasked ? { sessionKnowsMore: true } : {}) } as unknown as HistoryRecord, false)) {
       moved = true;
+      left.push(leaving);
       noteSessionLeft(leaving, list);
       // Only one that gave up is continued from there (recallOlderRun).
       if (leaving.status !== "gave_up") runCredentialScrub.delete(leaving.id);
@@ -20982,8 +20990,10 @@ function retainRuns(list: CodingRun[], policy: HistoryPolicy): void {
       stays.add(leaving.id);
       continue;
     }
+    left.push(leaving);
     dropRun(leaving, list);
   }
+  noteOlderSessionsLeft(left);
   if (moved) {
     olderRunIndex();
     invalidateUsage();
@@ -21013,8 +21023,6 @@ function heldNothing(run: CodingRun): boolean {
  * A run leaves the live list with what it held, and the session it shared goes
  * on: the runs of that session that stay say so on their records, unless one
  * of them was given it all. Not one that began after it: that one was told.
- * One that gave up and lies in the older history can be continued from there
- * (recallOlderRun): its record says so too.
  */
 function noteSessionLeft(leaving: CodingRun, staying: readonly CodingRun[]): void {
   if (!leaving.sessionId || heldNothing(leaving)) return;
@@ -21022,9 +21030,22 @@ function noteSessionLeft(leaving: CodingRun, staying: readonly CodingRun[]): voi
   const session = staying.filter((r) => r.id !== leaving.id && r.sessionId === leaving.sessionId);
   if (session.some((r) => toldAllOf(r, leaving))) return;
   for (const r of session) if (handedSince(leaving, r)) r.sessionKnowsMore = true;
-  for (const entry of hasOlderRuns() ? olderRunIndex() : []) {
-    const older = entry.status === "gave_up" && entry.id !== leaving.id ? readOlderRun(entry.id) : null;
-    if (older?.sessionId === leaving.sessionId && !older.sessionKnowsMore && handedSince(leaving, older)) amendOlderRun(older.id, { sessionKnowsMore: true });
+}
+
+/**
+ * The same for the runs that gave up and lie in the older history: one can be
+ * continued from there (recallOlderRun). Once for all that leave together
+ * (`leaving`), as it reads their files. One that leaves the older history was
+ * told of when it went there.
+ */
+function noteOlderSessionsLeft(leaving: readonly CodingRun[]): void {
+  const held = leaving.filter((r) => r.sessionId && !heldNothing(r));
+  if (held.length === 0 || !hasOlderRuns()) return;
+  for (const entry of olderRunIndex()) {
+    const older = entry.status === "gave_up" ? readOlderRun(entry.id) : null;
+    if (!older || older.sessionKnowsMore) continue;
+    if (!held.some((r) => r.id !== older.id && r.sessionId === older.sessionId && handedSince(r, older))) continue;
+    if (!amendOlderRun(older.id, { sessionKnowsMore: true })) unmarkedOlder.add(older.id);
   }
 }
 
@@ -22803,6 +22824,7 @@ function endEveryLiveRun(): ChildProcess[] {
   acceptanceScrub.clear();
   runCredentialScrub.clear();
   leftHandings.clear();
+  unmarkedOlder.clear();
   proofScrub.clear();
   proofAfterRestart.clear();
   proofPackWriting.clear();
