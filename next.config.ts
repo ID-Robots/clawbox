@@ -389,6 +389,14 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        // The wallpaper on the sign-in screen, which anybody may ask for
+        // (TASK-4249). A live one is a page with a script: the same policy.
+        source: "/login-api/wallpaper/file{/}?",
+        headers: [
+          { key: "Content-Security-Policy", value: `${OWN_LIVE_WALLPAPER_CSP}; frame-ancestors ${frameAncestors}` },
+        ],
+      },
+      {
         // The wake phrase's worker (src/lib/call/wake-worker.ts) runs its
         // models as WebAssembly, which Chrome counts as eval: script-src needs
         // 'wasm-unsafe-eval', and that admits WebAssembly only, no string of

@@ -93,7 +93,7 @@ test("picking a 12-hour session in one tab moves every other open tab to it", as
   // The initiating tab lands on the new session's desktop …
   await expect(signIn).toHaveURL(/\/$/);
   await expect(signIn.getByTestId("desktop-root")).toBeVisible();
-  expect(signIns).toEqual([expect.objectContaining({ duration: 43200 })]);
+  expect(signIns).toEqual([{ password: "correct horse battery" }]);
 
   // … and every other tab followed without a manual reload.
   await expect.poll(() => stillOnPreviousSession(page)).toBe(false);

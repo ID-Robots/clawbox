@@ -1,0 +1,108 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Button, Check, Note, Pad, Picker, Row, Section } from "@/components/kit";
+import { customWallpaperIndex } from "@/lib/custom-wallpapers";
+import { useT } from "@/lib/i18n";
+import { SESSION_SECONDS, type LoginScreenSettings } from "@/lib/login-screen";
+import { wallpaperCopy } from "@/lib/wallpaper-image";
+import type { SettledSessionUser } from "./page-props";
+
+/**
+ * What the owner decides about the sign-in screen (TASK-4249): the wallpaper on
+ * it, in Look and language, and how long a new sign-in lasts, in Health. Nobody
+ * else is shown either, and the box refuses everybody else
+ * (/setup-api/login-screen).
+ */
+function useLoginScreen(who: SettledSessionUser) {
+  const owner = who !== undefined && who?.isOwner !== false;
+  // Null until the box has answered, and for good when it refuses.
+  const [saved, setSaved] = useState<LoginScreenSettings | null>(null);
+  // What the box did not take, for "Try again".
+  const [unsaved, setUnsaved] = useState<object | null>(null);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (!owner) return;
+    let here = true;
+    fetch("/setup-api/login-screen", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((said: LoginScreenSettings | null) => { if (here && typeof said?.seconds === "number") setSaved(said); })
+      .catch(() => {});
+    return () => { here = false; };
+  }, [owner]);
+  const save = useCallback(async (change: object) => {
+    setSaving(true);
+    setUnsaved(null);
+    try {
+      const res = await fetch("/setup-api/login-screen", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change) });
+      if (!res.ok) throw new Error();
+      setSaved(await res.json());
+    } catch {
+      setUnsaved(change);
+    }
+    setSaving(false);
+  }, []);
+  return { saved, unsaved, saving, save };
+}
+
+function NotSaved({ unsaved, save }: Pick<ReturnType<typeof useLoginScreen>, "unsaved" | "save">) {
+  const { t } = useT();
+  if (!unsaved) return null;
+  return <Pad><Note tone="bad" title={t("browser.settings.saveFailed")} testId="login-screen-unsaved" action={<Button small icon="refresh" onClick={() => void save(unsaved)}>{t("set.tryAgain")}</Button>} /></Pad>;
+}
+
+/**
+ * The checkbox beside the wallpaper choice. An uploaded picture is in this
+ * browser only, so while the box is ticked the chosen one is sent to the
+ * ClawBox: when it is ticked, when one is picked here (`picked`), and when the
+ * ClawBox has no copy of it. Never just because this page is open in another
+ * browser, whose first picture is a different one.
+ */
+export function LoginWallpaperCheck({ who, wallpaperId, pictures, picked }: { who: SettledSessionUser; wallpaperId: string; pictures: readonly string[]; picked: boolean }) {
+  const { t } = useT();
+  const { saved, unsaved, saving, save } = useLoginScreen(who);
+  const on = saved?.wallpaper === true;
+  const copied = saved?.picture ?? null;
+  const index = customWallpaperIndex(wallpaperId);
+  const picture = index === null ? undefined : pictures[index];
+  // Once for each picture: one the box refused waits for "Try again".
+  const sent = useRef<{ id: string; picture: string } | null>(null);
+  // One after the other, so the last one picked is the one the box keeps.
+  const sending = useRef<Promise<void>>(Promise.resolve());
+  useEffect(() => {
+    if (!on || !picture || (copied === wallpaperId && !picked)) return;
+    if (sent.current?.id === wallpaperId && sent.current.picture === picture) return;
+    const one = { id: wallpaperId, picture };
+    sent.current = one;
+    sending.current = sending.current.then(async () => {
+      const copy = sent.current === one ? await wallpaperCopy(picture).catch(() => null) : null;
+      // Another one was picked meanwhile, or the box was unticked.
+      if (sent.current === one) await save({ id: one.id, picture: copy ?? "" });
+    });
+  }, [on, copied, wallpaperId, picture, picked, save]);
+  if (!saved) return null;
+  return (
+    <div id="set-login-wallpaper">
+      <Check on={on} disabled={saving} testId="login-wallpaper-check" label={t("set.login.wallpaper")} help={t("set.login.wallpaperHelp")} onChange={(next) => { sent.current = null; void save({ wallpaper: next }); }} />
+      {on && saved.missing && !picture && !picked && <Pad><Note tone="warn" testId="login-wallpaper-elsewhere">{t("set.login.elsewhere")}</Note></Pad>}
+      <NotSaved unsaved={unsaved} save={save} />
+    </div>
+  );
+}
+
+const WORDS: Record<(typeof SESSION_SECONDS)[number], string> = { 1200: "login.20min", 21600: "login.6h", 43200: "login.12h", 86400: "login.24h" };
+
+/** How long a new sign-in lasts: the choice that stood under the sign-in form. */
+export function SessionTime({ who }: { who: SettledSessionUser }) {
+  const { t } = useT();
+  const { saved, unsaved, save } = useLoginScreen(who);
+  if (!saved) return null;
+  return (
+    <Section id="set-session-time" title={t("set.login.title")}>
+      <Row label={t("login.duration")} labelId="session-time-label" help={t("set.login.timeHelp")} icon="schedule" stack>
+        <Picker id="session-time" labelId="session-time-label" value={String(saved.seconds)} onPick={(id) => void save({ seconds: Number(id) })} options={SESSION_SECONDS.map((one) => ({ id: String(one), label: t(WORDS[one]) }))} />
+      </Row>
+      <NotSaved unsaved={unsaved} save={save} />
+    </Section>
+  );
+}

@@ -129,14 +129,14 @@ echo beta > /home/clawbox/clawbox/.update-branch   # opt into beta (delete file 
 read -rsp 'PW: ' PW; echo; printf '%s\0' "$PW" | /usr/sbin/unix_chkpwd clawbox nonull; echo "exit=$?"; unset PW
 
 # Login API check (bypasses browser)
-curl -sS -X POST http://localhost/login-api -H 'Content-Type: application/json' -d '{"password":"…","duration":1200}'
+curl -sS -X POST http://localhost/login-api -H 'Content-Type: application/json' -d '{"password":"…"}'
 ```
 
 ## Key API endpoints (`/setup-api/*`, session-cookie or MCP-bearer auth)
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /login-api` `{password,duration}` | Login → `clawbox_session` cookie (durations 1200/21600/43200/86400 s) |
+| `POST /login-api` `{password}` | Login → `clawbox_session` cookie, for the time set in Settings → Health (12 h unless changed) |
 | `GET /setup-api/system/info` · `system/stats` | Device info / live metrics |
 | `POST /setup-api/system/credentials` | Change password |
 | `POST /setup-api/system/power` | Restart/shutdown |

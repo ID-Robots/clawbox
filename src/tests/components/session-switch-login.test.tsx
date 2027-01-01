@@ -67,17 +67,15 @@ async function signIn(password = "correct horse") {
   fireEvent.click(screen.getByRole("button", { name: "login.logIn" }));
 }
 
-describe("/login — the tab that picks the 12-hour session", () => {
-  it("sends the 12-hour duration, tells the other tabs, and replaces itself with the page it came for", async () => {
+describe("/login — the tab that signs in", () => {
+  it("sends the password and no time, tells the other tabs, and replaces itself with the page it came for", async () => {
     location = stubLocation("/login?redirect=%2Fapp%2Fterminal");
     render(<LoginPage />);
-    // 12 hours is the preselected duration.
-    expect(await screen.findByRole("radio", { name: "login.12h" })).toHaveAttribute("aria-checked", "true");
     await signIn();
 
     await waitFor(() => expect(location!.replace).toHaveBeenCalledWith("/app/terminal"));
     const post = vi.mocked(fetch).mock.calls.find(([u, i]) => u === "/login-api" && i?.method === "POST");
-    expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({ duration: 43200 });
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({ password: "correct horse" });
 
     const announced = readSessionSwitch();
     expect(announced?.kind).toBe("login");

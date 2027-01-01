@@ -201,15 +201,28 @@ describe("/login-api", () => {
     expect(mockPadResponseTime).toHaveBeenCalled();
   });
 
-  it("rejects invalid duration", async () => {
-    const req = new Request("http://localhost/login-api", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "cf-connecting-ip": "1.2.3.7" },
-      body: JSON.stringify({ password: "test", duration: 999 }),
+  // TASK-4249: the time is the owner's setting, read on the box.
+  describe("how long a new sign-in lasts", () => {
+    async function signIn(saved: unknown, body: object = {}) {
+      mockVerifyPassword.mockResolvedValue(true);
+      mockGet.mockImplementation((async (key: string) => (key === "login_session_seconds" ? saved : true)) as never);
+      const res = await POST(new Request("http://localhost/login-api", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: "correct", ...body }) }));
+      expect(res.status).toBe(200);
+      expect(Number(/Max-Age=(\d+)/i.exec(res.headers.get("set-cookie") ?? "")?.[1])).toBe(mockCreateSessionCookie.mock.calls.at(-1)![0]);
+      return mockCreateSessionCookie.mock.calls.at(-1)![0];
+    }
+
+    it.each([1200, 21600, 43200, 86400])("is the saved time: %i", async (seconds) => {
+      expect(await signIn(seconds)).toBe(seconds);
     });
-    const res = await POST(req);
-    expect(res.status).toBe(400);
-    expect(mockRecordFailure).not.toHaveBeenCalled();
+
+    it.each([undefined, null, 0, 999, 604800, "86400", true])("is 12 hours when %s is saved", async (saved) => {
+      expect(await signIn(saved)).toBe(43200);
+    });
+
+    it.each([86400, 1200, 999, 31536000, "x"])("is never what the browser sends: %s", async (duration) => {
+      expect(await signIn(21600, { duration })).toBe(21600);
+    });
   });
 
   it("handles invalid JSON", async () => {

@@ -58,12 +58,12 @@ describe("/login second step", () => {
     expect(container.querySelector("#login-code")).toBeNull();
     await submitPassword(container);
     const code = await drawn(container, "#login-code");
-    expect(posts[0]).toEqual({ password: "right", duration: 43200 });
+    expect(posts[0]).toEqual({ password: "right" });
 
     fireEvent.change(code, { target: { value: "123456" } });
     fireEvent.submit(code.closest("form")!);
     await waitFor(() => expect(posts).toHaveLength(2));
-    expect(posts[1]).toEqual({ password: "right", duration: 43200, code: "123456" });
+    expect(posts[1]).toEqual({ password: "right", code: "123456" });
     expect(await screen.findByText("login.incorrectCode")).toBeTruthy();
 
     // A new password starts over at step one.
