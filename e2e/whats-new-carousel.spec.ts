@@ -293,7 +293,8 @@ test.describe("the update screen's What's new showcase", () => {
     await page.mouse.move(5, 5);
     await page.getByTestId("update-run").click({ position: { x: 5, y: 5 } });
     await expect(showcase).toHaveAttribute("data-paused", "false");
-    await expect(showcase).toHaveAttribute("data-index", "0", { timeout: 9_000 });
+    // The last feature's clip plays to its end (9 s) before the show turns.
+    await expect(showcase).toHaveAttribute("data-index", "0", { timeout: 15_000 });
     await expectStageImage(page, FULL_IMAGES[0]);
   });
 

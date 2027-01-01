@@ -125,6 +125,8 @@ export const WHATS_NEW_HIGHLIGHTS: readonly WhatsNewHighlight[] = [
     summary: "whatsNew.checkedSummary",
     image: "/whats-new/4.6/coding-agent.webp",
     fullImage: "/whats-new/4.6/coding-agent-full.webp",
+    video: "/whats-new/4.6/coding-agent.mp4",
+    captions: "/whats-new/4.6/coding-agent.vtt",
   },
 ];
 
