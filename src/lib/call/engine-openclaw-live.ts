@@ -17,6 +17,7 @@ import { userChatLimitSentence } from "@/lib/chat-error-text";
 import { isSentinel } from "@/lib/chat-sentinels";
 import { readLiveReply } from "@/lib/chat-transcript-reconcile";
 import { speechTextFor } from "@/lib/speech-text";
+import { hasWords } from "./silence";
 import { createHearing } from "./vad";
 
 /**
@@ -29,11 +30,11 @@ import { createHearing } from "./vad";
  * loop here, on purpose — a second one would fight the first.
  *
  * The PAGE holds the control channel (`oai-events`) and files every finished
- * sentence with `talk.client.transcript`. Not `gateway-control-v1`, although
- * only that lets the assistant speak first: there OpenClaw 2026.12.6 closes
- * the whole call when it steers a task whose agent is still starting ("The
- * active Talk consult backend is no longer current"), 3 of 5 real calls that
- * asked for work on the box. So the owner speaks first, and the screen says so.
+ * sentence with `talk.client.transcript`. Not `gateway-control-v1`: there
+ * OpenClaw 2026.12.6 closes the whole call when it steers a task whose agent is
+ * still starting ("The active Talk consult backend is no longer current"), 3 of
+ * 5 real calls that asked for work on the box. The assistant's first line goes
+ * to the voice from here too, as what was finished during a pause does.
  */
 
 /** The assistant is speaking while its sound is above this; read every 50 ms. */
@@ -43,6 +44,18 @@ export const LIVE_LEVEL_POLL_MS = 50;
 export const LIVE_SPEAKING_HOLD_MS = 400;
 /** Asked to end the call, the voice answers by itself; it has this long to begin. */
 export const LIVE_GOODBYE_LEAD_MS = 1_200;
+/** The owner may be speaking already as the line opens: so long it takes to hear that. */
+const GREET_AFTER_MS = 700;
+/** Readings slower than this can show the owner and the voice at once: who was first is not known, and the microphone stays on. */
+const GREET_SLOW_MS = 1_000;
+/** Somebody makes a noise all the time, or the browser never says: the owner has the first word. */
+const GREET_GIVES_UP_MS = 10_000;
+/** Only now and then is a noise this long no voice. */
+const GREET_OWNER_MS = 300;
+/** The voice begins 1.2 to 1.6 s after it was given something to say. */
+const GREET_BEGINS_MS = 4_000;
+/** No first line is longer. */
+const GREET_SOUNDS_MS = 5_000;
 /** A provider error does not end a session; one this close to the end explains it. */
 const ERROR_EXPLAINS_MS = 5_000;
 /** How long the goodbye waits for transcript lines still on their way. */
@@ -90,6 +103,69 @@ export function voiceFinished(speaking: () => boolean, stopped: () => boolean): 
       resolve();
     }, LIVE_LEVEL_POLL_MS);
   });
+}
+
+/** What the first line of a live call needs to know of it. */
+export interface LiveLine {
+  mic: MediaStream;
+  /** Reads both levels as they are now; false when the browser cannot say. */
+  measure: () => Promise<boolean>;
+  /** Somebody is heard by the microphone. */
+  heard: () => boolean;
+  /** The voice sounds. */
+  speaking: () => boolean;
+  /** Words have arrived: the owner's, or anybody's. */
+  said: (by: "owner" | "anybody") => boolean;
+  /** The call is over or paused, or the owner has asked for that. */
+  ending: () => boolean;
+  muted: () => boolean;
+  /** To be said aloud. */
+  say: (told: string) => void;
+  /** The owner begins when the line has gone out and the voice has not begun. */
+  ownerFirst?: () => void;
+  /** Nobody can tell whether the owner speaks. */
+  giveUp: () => void;
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
+
+/** The first line of a live call, once. Whoever has said something by then was quicker, and a noise is waited for until it is clear that nobody did. */
+export async function sayFirst(line: string, { mic, measure, heard, speaking, said, ending, muted, say, ownerFirst, giveUp }: LiveLine): Promise<void> {
+  const from = Date.now();
+  const left = () => GREET_GIVES_UP_MS - (Date.now() - from);
+  const over = () => ending() || said("anybody");
+  let took = 0;
+  // Measured once more at the very end, however long it takes: the last reading is as old as the browser is slow, and the owner may have begun since.
+  const quiet = async () => {
+    const asked = Date.now();
+    const silent = !heard() && await Promise.race([measure(), sleep(left()).then(() => false)]) && !heard();
+    took = Date.now() - asked;
+    return silent;
+  };
+  do {
+    await sleep(LIVE_LEVEL_POLL_MS);
+    if (over()) return;
+    if (left() <= 0) { giveUp(); return; }
+  } while (Date.now() - from < GREET_AFTER_MS || !await quiet());
+  if (over()) return;
+  // As something to say aloud: OpenAI's own wording for this, an instruction, is refused on the page's side of the line (`event_not_allowed`).
+  say(`You speak first in this call. Say this to the user now, word for word and nothing else: ${JSON.stringify(line)}`);
+  const wait = async (done: () => boolean, ms: number) => {
+    for (const since = Date.now(); !ending() && !done() && Date.now() - since < ms;) await sleep(LIVE_LEVEL_POLL_MS);
+  };
+  /** Since when the owner is heard, 0 for nobody. The level is not looked at once the voice sounds: the microphone hears that as well. */
+  let owner = 0;
+  await wait(() => {
+    if (!speaking()) owner = heard() || said("owner") ? owner || Date.now() : 0;
+    return speaking() || (owner > 0 && Date.now() - owner >= GREET_OWNER_MS);
+  }, GREET_BEGINS_MS);
+  if (owner && !speaking()) ownerFirst?.();
+  // The first sound of a call: the browser has not learnt yet to take it out of the microphone, and the voice
+  // answered to its own "Hi". As long as it sounds the provider is sent silence, unless the owner is in between.
+  const open = owner || said("owner") || took > GREET_SLOW_MS ? [] : mic.getAudioTracks().filter((track) => track.enabled);
+  for (const track of open) track.enabled = false;
+  await wait(() => !speaking(), GREET_SOUNDS_MS);
+  if (!muted()) for (const track of open) track.enabled = true;
 }
 
 /** Our own words for a line that was lost or not there yet, and a 5xx of this box. */
@@ -152,6 +228,13 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
   let live = false;
   let working = false;
   let speaking = false;
+  let muted = false;
+  /** Who has said something so far. */
+  const said = { owner: false, anybody: false };
+  /** The first line is said, or there is none. */
+  let greeted: Promise<void> = Promise.resolve();
+  /** Both levels as they are now; false when the browser cannot say. */
+  let measure: () => Promise<boolean> = async () => false;
   let loudness = 0;
   const microphone = createHearing();
   /** The voice has handed something over whose run has not begun yet. */
@@ -215,17 +298,27 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
   const onChannelMessage = (raw: unknown) => {
     let event: Record<string, unknown>;
     try { event = record(JSON.parse(String(raw))); } catch { return; }
+    const heard = (by: unknown, text: unknown) => {
+      if (typeof text !== "string" || !hasWords(text, false)) return;
+      said.anybody = true;
+      if (by === "user") said.owner = true;
+    };
     switch (event.type) {
+      case "input_transcript.added":
+        heard("user", record(event.item).text);
+        return;
       // As it speaks, a word or two at a time. `turn.done` has the whole of it, and after an interruption only what was said.
       case "output_transcript.added": {
         const { text } = record(event.item);
         const startMs = event.start_ms;
+        heard("assistant", text);
         if (typeof text === "string" && text) emit({ t: "transcript", role: "assistant", text, final: false, ...(typeof startMs === "number" ? { startMs } : {}) });
         return;
       }
       case "turn.done": {
         const turn = record(event.turn);
         const text = words(turn.transcript);
+        heard(turn.role, text);
         if ((turn.role !== "user" && turn.role !== "assistant") || ((!text || deaf) && turn.role === "user")) return;
         const at = Date.now();
         emit({ t: "transcript", role: turn.role, text, final: true, at });
@@ -307,27 +400,29 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
   const watchLevel = (pc: RTCPeerConnection) => {
     let quietSince: number | null = null;
     let reading = false;
+    measure = () => pc.getStats().then((stats) => {
+      if (peer !== pc) return false;
+      let level = 0;
+      const now = Date.now();
+      stats.forEach((entry: { type?: string; kind?: string; audioLevel?: number }) => {
+        if (entry.type === "inbound-rtp" && entry.kind === "audio") level = Math.max(level, entry.audioLevel ?? 0);
+        if (entry.type === "media-source" && entry.kind === "audio") microphone.push(entry.audioLevel ?? 0, now);
+      });
+      loudness = level;
+      if (level > LIVE_SPEAKING_LEVEL) {
+        quietSince = null;
+        speaking = true;
+      } else if (speaking) {
+        quietSince ??= now;
+        if (now - quietSince >= LIVE_SPEAKING_HOLD_MS) { speaking = false; quietSince = null; }
+      }
+      show();
+      return true;
+    }).catch(() => false /* a peer that is closing has no stats */);
     levelTimer = setInterval(() => {
       if (reading) return;
       reading = true;
-      void pc.getStats().then((stats) => {
-        if (peer !== pc) return;
-        let level = 0;
-        const now = Date.now();
-        stats.forEach((entry: { type?: string; kind?: string; audioLevel?: number }) => {
-          if (entry.type === "inbound-rtp" && entry.kind === "audio") level = Math.max(level, entry.audioLevel ?? 0);
-          if (entry.type === "media-source" && entry.kind === "audio") microphone.push(entry.audioLevel ?? 0, now);
-        });
-        loudness = level;
-        if (level > LIVE_SPEAKING_LEVEL) {
-          quietSince = null;
-          speaking = true;
-        } else if (speaking) {
-          quietSince ??= now;
-          if (now - quietSince >= LIVE_SPEAKING_HOLD_MS) { speaking = false; quietSince = null; }
-        }
-        show();
-      }).catch(() => { /* a peer that is closing has no stats */ }).finally(() => { reading = false; });
+      void measure().finally(() => { reading = false; });
     }, LIVE_LEVEL_POLL_MS);
   };
 
@@ -435,7 +530,7 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     await pc.setRemoteDescription({ type: "answer", sdp: await answer.text() });
     await opened;
     assertRunning();
-    // The voice cannot open with it, but the agent behind it reads this conversation, which may not be the one that rang.
+    // The voice does not open with it, but the agent behind it reads this conversation, which may not be the one that rang.
     if (call.opening && !call.openingInChat) file("assistant", call.opening, Date.now(), () => { /* the owner reads it on the screen: no reason to end the call */ });
     watchLevel(pc);
   };
@@ -450,9 +545,22 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
       await open();
       live = true;
       show();
-      emit({ t: "greeting", spoken: false });
+      emit({ t: "greeting", spoken: Boolean(call.greeting) });
+      if (!call.greeting) return;
+      greeted = sayFirst(call.greeting, {
+        mic: call.mic,
+        measure: () => measure(),
+        heard: () => microphone.hears(Date.now()),
+        speaking: () => speaking,
+        said: (by) => said[by],
+        ending: () => stopped || deaf,
+        muted: () => muted,
+        say: (told) => append("speakable", told),
+        giveUp: () => emit({ t: "greeting", spoken: false }),
+      });
     },
-    setMuted() { /* the shell switches the track off, and that is all the provider needs */ },
+    // The shell switches the track off, and that is all the provider needs.
+    setMuted(on) { muted = on; },
     interrupt() { /* the provider hears the owner talk over it */ },
     outputLevel: () => (speaking ? loudness : 0),
     // `working` is also a schedule's run, or a typed question's, in the same conversation.
@@ -460,7 +568,7 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     hearing: () => microphone.hears(Date.now()),
     goodbye: () => { deaf = true; return voiceFinished(() => speaking, () => stopped); },
     // It is in the conversation as well, which the gateway gives the new session to begin with.
-    tell: (answer) => append("speakable", toldAfterPause(speechTextFor(answer, TOLD_CHARS))),
+    tell: (answer) => void greeted.then(() => append("speakable", toldAfterPause(speechTextFor(answer, TOLD_CHARS)))),
     screenShared: (on) => append("commentary", screenNote(on)),
     stop(reason) {
       if (stopping) return stopping;

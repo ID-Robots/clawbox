@@ -25,7 +25,7 @@ const heard = (delta: string, start_ms = 0) => peer.event({ type: "session.input
 const spoken = (delta: string, start_ms = 0) => peer.event({ type: "session.output_transcript.delta", delta, start_ms, end_ms: start_ms + 200 });
 const delegation = (id: string, target = "client") => peer.event({ type: "session.delegation.created", event_id: `ev-${id}`, offset_ms: 0, delegation: { id, type: "delegation", target } });
 
-function setup({ gateway = false, opening }: { gateway?: boolean; opening?: string } = {}) {
+function setup({ gateway = false, opening, greeting }: { gateway?: boolean; opening?: string; greeting?: string } = {}) {
   let ids = 0;
   const controller = new AbortController();
   const settled = vi.fn();
@@ -40,10 +40,11 @@ function setup({ gateway = false, opening }: { gateway?: boolean; opening?: stri
     onTurnSettled: settled,
     newId: () => `id-${++ids}`,
   });
+  const mic = new FakeMic();
   const start = () => engine.start({
-    sessionKey: KEY, mic: new FakeMic() as unknown as MediaStream, output: document.createElement("audio"), signal: controller.signal, opening, on: (event) => events.push(event),
+    sessionKey: KEY, mic: mic as unknown as MediaStream, output: document.createElement("audio"), signal: controller.signal, opening, greeting, on: (event) => events.push(event),
   });
-  return { engine, start, controller, settled, connect: async () => { const starting = start(); await pass(0); await starting; } };
+  return { engine, start, controller, settled, track: mic.tracks[0], connect: async () => { const starting = start(); await pass(0); await starting; } };
 }
 
 beforeEach(() => {
@@ -119,6 +120,198 @@ describe("the line", () => {
     await expect(setup().start()).rejects.toMatchObject({ code: "network" });
     await pass(120_000);
     expect(to("start")).toHaveLength(1);
+  });
+});
+
+describe("the first line (TASK-4243)", () => {
+  const HI = "Hi, Ivan! I'm listening.";
+  const greetings = () => sentOnLine.filter((event) => String(event.content).includes(JSON.stringify(HI)));
+
+  it("is given to the voice once, as it is to be said, however often the line says that it is open", async () => {
+    const { connect } = setup({ greeting: HI });
+    await connect();
+    expect(last("greeting")).toEqual({ t: "greeting", spoken: true });
+    expect(greetings()).toEqual([]);
+    await pass(1_000);
+    expect(greetings()).toEqual([{ type: "session.commentary.append", event_id: "id-1", delegation_id: null, content: expect.stringMatching(/^You speak first/) }]);
+    peer.connect();
+    await pass(30_000);
+    expect(greetings()).toHaveLength(1);
+  });
+
+  it("is not said to an owner who speaks already", async () => {
+    const { connect } = setup({ greeting: HI });
+    await connect();
+    peer.microphone = 0.2;
+    await pass(2_000);
+    peer.microphone = 0;
+    await pass(1_000);
+    heard("What is on today?");
+    await pass(30_000);
+    expect(greetings()).toEqual([]);
+  });
+
+  /** A browser that needs a while for each reading: what it says is as old as that. */
+  const slowStats = (...ms: number[]) => {
+    const now = peer.getStats.bind(peer);
+    peer.getStats = async () => { const taken = await now(); await new Promise((r) => { setTimeout(r, ms.length > 1 ? ms.shift() : ms[0]); }); return taken; };
+  };
+
+  it.each([[[30], 600], [[30], 665], [[30], 699], [[820, 30], 0], [[820], 300], [[200], 650], [[90], 690]])("is not said when the readings take %j ms and the owner begins at %i ms", async (ms, begins) => {
+    const { connect, track, engine } = setup({ greeting: HI });
+    slowStats(...ms);
+    await connect();
+    await pass(begins);
+    peer.microphone = 0.2;
+    await pass(3_000);
+    expect(greetings()).toEqual([]);
+    peer.level = 0.3; // the voice begins all the same, as it may
+    await pass(200);
+    expect(engine.hearing!()).toBe(true);
+    expect(track.enabled).toBe(true);
+    peer.microphone = 0;
+    heard("What is on today?");
+    await pass(30_000);
+    expect(greetings()).toEqual([]);
+  });
+
+  it.each([[[820, 820, 30]], [[120]], [[300]], [[820]], [[3_000]]])("is said once all the same when the readings take %j ms and nobody speaks", async (ms) => {
+    const { connect, track } = setup({ greeting: HI });
+    slowStats(...ms);
+    await connect();
+    await pass(9_000);
+    expect(greetings()).toHaveLength(1);
+    await pass(30_000);
+    expect(greetings()).toHaveLength(1);
+    expect(track.enabled).toBe(true);
+  });
+
+  it("leaves the first word to the owner when the browser never says whether they speak", async () => {
+    const { connect, engine } = setup({ greeting: HI });
+    slowStats(1e9);
+    await connect();
+    engine.tell!("The report is ready.");
+    await pass(30_000);
+    expect(greetings()).toEqual([]);
+    expect(last("greeting")).toEqual({ t: "greeting", spoken: false });
+    expect(sentOnLine.map(({ content }) => content)).toEqual([expect.stringContaining("The report is ready.")]);
+  });
+
+  it("is taken back from an owner who begins before the voice does, and who stays heard", async () => {
+    const { connect, track } = setup({ greeting: HI });
+    await connect();
+    await pass(1_000);
+    expect(greetings()).toHaveLength(1);
+    peer.microphone = 0.2;
+    await pass(600);
+    expect(sentOnLine.slice(1)).toEqual([{ type: "session.thinking.append", event_id: "id-2", delegation_id: null, content: expect.stringContaining("Leave the first line out") }]);
+    peer.level = 0.3;
+    await pass(1_000);
+    expect(track.enabled).toBe(true);
+    await pass(30_000);
+    expect(sentOnLine).toHaveLength(2);
+  });
+
+  it("is not taken back for a cough", async () => {
+    const { connect, track } = setup({ greeting: HI });
+    await connect();
+    await pass(1_000);
+    peer.microphone = 0.2;
+    await pass(100);
+    peer.microphone = 0;
+    await pass(900);
+    peer.level = 0.3;
+    await pass(200);
+    expect(sentOnLine).toHaveLength(1);
+    expect(track.enabled).toBe(false);
+  });
+
+  it("is said after a noise that left no words", async () => {
+    const { connect } = setup({ greeting: HI });
+    await connect();
+    peer.microphone = 0.2;
+    await pass(1_000);
+    peer.microphone = 0;
+    await pass(1_000);
+    expect(greetings()).toEqual([]);
+    await pass(4_000);
+    expect(greetings()).toHaveLength(1);
+  });
+
+  it("is not said when the call did not start, or is over before it", async () => {
+    startAnswer = () => Response.json({ code: "try_later" }, { status: 429 });
+    await expect(setup({ greeting: HI }).start()).rejects.toMatchObject({ code: "try_later" });
+    await pass(5_000);
+    startAnswer = () => Response.json({ id: "lc_1", sdp: "v=0 answer" }, { status: 201 });
+    const { connect, engine } = setup({ greeting: HI });
+    await connect();
+    void engine.stop("paused");
+    await pass(5_000);
+    expect(greetings()).toEqual([]);
+  });
+
+  it("does not reach the provider through the microphone, which is the owner's again right after it", async () => {
+    const { connect, track } = setup({ greeting: HI });
+    await connect();
+    heard(" "); // as the provider begins: nobody has said anything
+    await pass(2_000);
+    expect(track.enabled).toBe(true); // given to the voice, and not heard yet
+    peer.level = 0.3;
+    await pass(200);
+    expect(track.enabled).toBe(false);
+    peer.level = 0;
+    await pass(600);
+    expect(track.enabled).toBe(true);
+    peer.level = 0.3; // any later answer
+    await pass(1_000);
+    expect(track.enabled).toBe(true);
+  });
+
+  it("leaves a muted microphone off, and keeps it from nobody who has begun to speak, nor for long", async () => {
+    const muted = setup({ greeting: HI });
+    await muted.connect();
+    await pass(1_000);
+    peer.level = 0.3;
+    await pass(200);
+    muted.track.enabled = false; // as the page does it
+    muted.engine.setMuted(true);
+    peer.level = 0;
+    await pass(1_000);
+    expect(muted.track.enabled).toBe(false);
+
+    const talking = setup({ greeting: HI });
+    await talking.connect();
+    await pass(1_000);
+    heard("What is on today?");
+    peer.level = 0.3;
+    await pass(200);
+    expect(talking.track.enabled).toBe(true);
+
+    peer.level = 0;
+    const endless = setup({ greeting: HI });
+    await endless.connect();
+    await pass(1_000);
+    peer.level = 0.3;
+    await pass(6_000);
+    expect(endless.track.enabled).toBe(true);
+  });
+
+  it("comes before what the assistant finished during a pause, and is not quoted in a short request", async () => {
+    const { connect, engine } = setup({ greeting: HI });
+    await connect();
+    engine.tell!("The report is ready.");
+    await pass(2_500); // as long as the voice takes to begin
+    peer.level = 0.3;
+    spoken(HI);
+    await pass(1_500);
+    expect(sentOnLine.map(({ content }) => content)).toEqual([expect.stringContaining(HI)]);
+    peer.level = 0;
+    await pass(1_000);
+    expect(sentOnLine.map(({ content }) => content)).toEqual([expect.stringContaining(HI), expect.stringContaining("The report is ready.")]);
+    heard("What time is it?", 5_000);
+    delegation("item_1");
+    await pass(5_000);
+    expect(turns.map(({ text }) => text)).toEqual(["What time is it?"]);
   });
 });
 
