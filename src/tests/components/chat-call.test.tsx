@@ -669,9 +669,11 @@ describe("a pause (TASK-4112)", () => {
     expect(screen.getByTestId("call-status").textContent).toBe("Paused");
     expect(screen.getByTestId("call-crab").dataset.pose).toBe("paused");
     expect(screen.getByTestId("call-paused-hint").textContent).toBe("Your microphone is off. After a pause of 30 minutes the call ends.");
-    // The wake phrase listens with a microphone of its own.
-    act(() => setWakePage({ listening: "starting", phrase: "Hey Claw" }));
-    expect(screen.getByTestId("call-paused-hint").textContent).toBe("After a pause of 30 minutes the call ends.");
+    // The wake phrase listens with a microphone of its own, once that brings sound.
+    for (const listening of ["starting", "press", "silent"] as const) {
+      act(() => setWakePage({ listening, phrase: "Hey Claw" }));
+      expect(screen.getByTestId("call-paused-hint").textContent).toBe("After a pause of 30 minutes the call ends.");
+    }
     act(() => setWakePage({ listening: "listening" }));
     expect(screen.getByTestId("call-paused-hint").textContent).toBe("Listening for “Hey Claw” · After a pause of 30 minutes the call ends.");
     act(() => setWakePage({ listening: "off", phrase: "" }));

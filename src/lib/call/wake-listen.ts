@@ -15,9 +15,10 @@ import type { WakeWorkerAnswer, WakeWorkerRequest } from "./wake-worker";
 /**
  * `off`: this page holds no microphone. `listening`: its sound reaches the
  * detector. `press`: the browser wants a press on the page first. The rest is
- * why it cannot listen; `silent`: the microphone is open and brings no sound.
+ * why it cannot listen; `mic_busy`: the microphone could not be opened;
+ * `silent`: it is open and brings no sound.
  */
-export type WakeListening = "off" | "starting" | "listening" | "press" | "insecure" | "denied" | "no_mic" | "silent" | "failed";
+export type WakeListening = "off" | "starting" | "listening" | "press" | "insecure" | "denied" | "no_mic" | "mic_busy" | "silent" | "failed";
 
 export interface WakePage {
   /** The owner's choice, kept in THIS browser: another one of theirs, or the box's own screen, has its own. */
@@ -94,7 +95,10 @@ const MIC_AGAIN_MS = 500;
 const SOUND_MS = 5_000;
 
 /** Held by another program is no refusal: it is free again later. */
-const wakeTrouble = (err: unknown) => (err instanceof DOMException && err.name === "NotReadableError" ? "failed" : micTrouble(err));
+function wakeTrouble(err: unknown): Extract<WakeListening, "denied" | "no_mic" | "mic_busy"> {
+  const trouble = err instanceof DOMException && err.name === "NotReadableError" ? "failed" : micTrouble(err);
+  return trouble === "failed" ? "mic_busy" : trouble;
+}
 
 async function openFreeMic(lost: () => void, signal: AbortSignal): Promise<WakeMic> {
   const until = Date.now() + MIC_FREE_MS;
@@ -102,7 +106,7 @@ async function openFreeMic(lost: () => void, signal: AbortSignal): Promise<WakeM
     try {
       return await openWakeMic(lost, signal);
     } catch (err) {
-      if (wakeTrouble(err) !== "failed" || Date.now() >= until) throw err;
+      if (wakeTrouble(err) !== "mic_busy" || Date.now() >= until) throw err;
       await new Promise((done) => setTimeout(done, MIC_AGAIN_MS));
       signal.throwIfAborted();
     }
