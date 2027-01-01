@@ -268,7 +268,7 @@ function UpdatingScreen() {
         style={on ? { left: on.x, top: on.y, width: on.width, height: on.height } : undefined}
         data-testid="updating-main-screen"
       >
-        <main className="look-plain us-page min-h-full w-full flex items-start justify-center p-6 pt-8 bg-[var(--bg-deep,#111827)]">
+        <main className="look-plain us-page min-h-full w-full flex items-start justify-center p-6 pt-8 max-[600px]:portrait:p-4 bg-[var(--bg-deep,#111827)]">
           <div className="us-frame w-full max-w-[1200px]">
             <UpdateRunView
               fill

@@ -14,7 +14,8 @@ import {
 } from "@/components/UpdateStep";
 import UpdateRawLog from "@/components/UpdateRawLog";
 import UpdateWhatsNewPanel from "@/components/UpdateWhatsNewPanel";
-import { SHOWCASE_NARROW_PX } from "@/components/UpdateWhatsNewShowcase";
+import { SHOWCASE_NARROW_PX, UPDATE_PHONE_PORTRAIT } from "@/components/UpdateWhatsNewShowcase";
+import { useMediaQuery } from "@/components/WhatsNewClip";
 import type { RemoteReachability, UpdatePhase, UpdateState } from "@/lib/updater";
 import {
   INTERRUPTED_MESSAGE_PREFIX, RESTART_STEP_ID, TRIAL_TARGET_UNSUPPORTED_CODE,
@@ -1033,6 +1034,11 @@ function runVersion(version: string | null): string | null {
  * way: a refused downgrade's explanation and override were once out of sight
  * below ten pending steps on a laptop-sized window.
  *
+ * A live or finished run on a phone held upright (UPDATE_PHONE_PORTRAIT) is
+ * told on its first screen: one block with what is happening, how far it is
+ * and "don't power off", then anything that needs the owner, then What's new.
+ * The versions, the steps, their log and what the restart does come after it.
+ *
  * While the box does not answer (`offline`) the progress last seen stays, but
  * the view claims nothing new about it: the count says the device is not
  * answering, and the line the running step last logged is not shown, because
@@ -1112,6 +1118,7 @@ export function UpdateRunView({
   const panel = updateWhatsNewPanel(whatsNew.answer);
 
   const failed = status === "failed";
+  const phone = useMediaQuery(UPDATE_PHONE_PORTRAIT) && !failed;
   // The screen's verdict wins over a stale poll: a run this screen calls
   // failed has no step still "in progress".
   const phase: UpdatePhase | undefined = failed ? "failed" : state?.phase;
@@ -1215,6 +1222,16 @@ export function UpdateRunView({
   const listedSteps = waiting ? steps.map((s) => (s.detail ? { ...s, detail: undefined } : s)) : steps;
   const logLabel = tr("update.fullLog", "Full update log");
 
+  const doing = (
+    <span className="inline-flex min-w-0 items-center gap-2 font-medium text-[var(--text-primary)]">
+      {(!state || waiting) && !failed && (
+        <span className="us-spin h-3.5 w-3.5 shrink-0 rounded-full border-2 border-[var(--coral-bright)] border-t-transparent motion-safe:animate-spin" aria-hidden="true" />
+      )}
+      <span className="sm:truncate">{countHeadline}</span>
+    </span>
+  );
+  const meter = <UpdateStepMeter steps={steps} phase={phase} label={tr("set.update", "Updates")} />;
+
   const stepsPanel = (
     <section
       className="us-steps rounded-[var(--r-2)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6"
@@ -1222,14 +1239,9 @@ export function UpdateRunView({
       data-offline={waiting ? "true" : undefined}
     >
       <div className="us-steps-head flex items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
-        <span className="inline-flex min-w-0 items-center gap-2 font-medium text-[var(--text-primary)]">
-          {(!state || waiting) && !failed && (
-            <span className="us-spin h-3.5 w-3.5 shrink-0 rounded-full border-2 border-[var(--coral-bright)] border-t-transparent motion-safe:animate-spin" aria-hidden="true" />
-          )}
-          <span className="sm:truncate">{countHeadline}</span>
-        </span>
+        {!phone && doing}
         {steps.length > 0 && (
-          <span className="inline-flex shrink-0 items-center gap-2">
+          <span className={`inline-flex items-center gap-2 ${phone ? "flex-1 justify-between" : "shrink-0"}`}>
             <UpdateStepCount steps={steps} />
             {/* Sized in em on the header's text, and pulled into its line
                 height, so the header is no taller for it at any scale. */}
@@ -1250,9 +1262,7 @@ export function UpdateRunView({
       </div>
       {steps.length > 0 && (
         <>
-          <div className="us-meter mt-4">
-            <UpdateStepMeter steps={steps} phase={phase} label={tr("set.update", "Updates")} />
-          </div>
+          {!phone && <div className="us-meter mt-4">{meter}</div>}
           <div className="us-list mt-[18px]">
             <UpdateStepList steps={listedSteps} phase={phase} />
           </div>
@@ -1452,9 +1462,10 @@ export function UpdateRunView({
     );
   }
 
+  const powerOff = tr("update.heroUpdatingSub", "Don't power off until this finishes.");
   const bar: RunNotice | null = notice
     ?? (status === "updating"
-      ? { icon: "power_settings_new", title: tr("update.heroUpdatingSub", "Don't power off until this finishes."), note: tr("update.reconnectNote", "Your ClawBox will briefly go offline while restarting. This page reconnects automatically.") }
+      ? { icon: "power_settings_new", title: powerOff, note: tr("update.reconnectNote", "Your ClawBox will briefly go offline while restarting. This page reconnects automatically.") }
       : restarts
         ? { icon: "restart_alt", title: tr("update.reloadOnRestart", "The page will reload once ClawBox is back up."), note: null }
         : null);
@@ -1468,8 +1479,82 @@ export function UpdateRunView({
       {agentVersions}
     </>
   );
-  const showcase = whatsNew.settled && <UpdateWhatsNewPanel panel={panel} variant="grid" headingLevel={SubHeading} />;
+  // What the owner has to see now: a new one closes What's new where it covers the screen.
+  const attention = [status === "completed" ? status : "", warn ? bar?.icon : "", ...warnings.map((w) => w.code)].filter(Boolean).join(" ");
+  const showcase = whatsNew.settled && <UpdateWhatsNewPanel panel={panel} variant="grid" headingLevel={SubHeading} attention={attention} />;
   const screenCss = updateScreenCss(screen);
+
+  const noticeBody = bar && (
+    <>
+      {/* 21 px beside the bar's 12 px text, and in step with it where /updating scales the bar. */}
+      <span className={`material-symbols-rounded shrink-0 ${warn ? "text-amber-300" : "text-orange-400"}`} aria-hidden="true" style={{ fontSize: "1.75em" }}>{bar.icon}</span>
+      <div className="min-w-0">
+        <p className={`m-0 font-medium ${warn ? "text-amber-100" : "text-gray-300"}`}>{bar.title}</p>
+        {bar.note && <p className="us-bar-note m-0 mt-1 text-[11px]">{bar.note}</p>}
+      </div>
+      {bar.action && (
+        <button
+          type="button"
+          onClick={bar.action.onClick}
+          disabled={bar.action.pending}
+          data-testid="update-run-notice-action"
+          className="ml-auto shrink-0 rounded-full border border-amber-500/40 bg-amber-500/15 px-4 py-2 text-xs font-semibold text-amber-100 hover:bg-amber-500/25 disabled:opacity-50 cursor-pointer"
+        >
+          {bar.action.label}
+        </button>
+      )}
+    </>
+  );
+
+  // The steps the meter shows full, in percent. Only a finished run is at 100:
+  // a step the screen does not list can still be running.
+  const percent = steps.length === 0 ? null
+    : status === "completed" ? 100
+      : Math.min(99, Math.floor((100 * steps.filter((s) => s.status === "completed").length) / steps.length));
+
+  /*
+   * `show` has the same key here as in the layouts below, so What's new, and
+   * the full-screen viewer on it, stay as they are when the phone is turned.
+   */
+  const phoneGrid = phone && (
+    <div className="grid grid-cols-1 gap-4" data-testid="update-run-grid">
+      <section key="now" className="min-w-0 rounded-[var(--r-2)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4" data-testid="update-run-now">
+        <div className="flex items-baseline justify-between gap-3">
+          <Heading className="m-0 min-w-0 break-words font-display text-[20px] font-bold leading-tight tracking-[-0.01em] text-[var(--text-primary)]">{headline}</Heading>
+          {percent !== null && <span className="shrink-0 text-[20px] font-bold leading-tight tabular-nums text-orange-400" data-testid="update-run-percent">{percent}%</span>}
+        </div>
+        <div className="mt-1.5 break-words text-[13px] text-[var(--text-secondary)]">{status === "completed" ? lede : doing}</div>
+        {steps.length > 0 && <div className="mt-3">{meter}</div>}
+        {status === "updating" && (
+          <p className="m-0 mt-3 flex items-center gap-2 text-xs text-[var(--text-secondary)]" data-testid="update-run-power">
+            <span className="material-symbols-rounded shrink-0 text-orange-400" aria-hidden="true" style={{ fontSize: 16 }}>power_settings_new</span>
+            <span className="min-w-0 break-words">{powerOff}</span>
+          </p>
+        )}
+        {/* There from the start, so what comes up in it is read out. */}
+        <div aria-live="polite" data-testid="update-run-notice" data-tone={warn ? "warn" : undefined}>
+          {(warn || status === "completed") && noticeBody && (
+            <div className={`mt-3 flex items-center gap-3 text-xs text-[var(--text-secondary)]${warn ? " flex-wrap rounded-[10px] border border-amber-500/40 p-3 [&>div]:flex-1 [&>div]:basis-40" : ""}`}>{noticeBody}</div>
+          )}
+        </div>
+        {status === "completed" && <div className="mt-3">{dismissButton}{dismissRefusal}</div>}
+      </section>
+      {warningList && <div key="warnings" className="min-w-0">{warningList}</div>}
+      <div key="show" className="min-w-0">{showcase}</div>
+      <div key="rest" className="min-w-0 space-y-4">
+        <div>
+          <p className="m-0 text-[11px] font-semibold uppercase tracking-[0.12em] text-orange-400">{tr("set.update", "Updates")}</p>
+          {status === "updating" && <p className="m-0 mt-1.5 text-[13px] leading-relaxed text-[var(--text-secondary)]">{lede}</p>}
+          {versionRow && <div className="mt-2">{versionRow}</div>}
+        </div>
+        {steps.length > 0 && stepsPanel}
+        {agentVersions}
+        {bar?.note && !warn && (
+          <p className="m-0 text-xs leading-relaxed text-[var(--text-secondary)]" aria-live="polite" data-testid="update-run-note">{bar.note}</p>
+        )}
+      </div>
+    </div>
+  );
 
   return (
     <>
@@ -1477,7 +1562,7 @@ export function UpdateRunView({
       {fill && screenCss.full && <style data-update-full="">{screenCss.full}</style>}
       {fill && screenCss.compact && <style data-update-compact="">{screenCss.compact}</style>}
       <div className={`${fill ? "us-run " : ""}@container w-full`} data-testid="update-run" data-status={status} data-fill={fill ? "true" : undefined}>
-        {fill ? (
+        {phoneGrid || (fill ? (
           // The same view placed for a whole screen: the header and version row
           // across the top, then the steps beside the showcase. Below
           // UPDATE_SCREEN_MEDIA the row is not a box of its own (`contents`) and
@@ -1490,7 +1575,7 @@ export function UpdateRunView({
               {versionRow && <div className="mt-[18px] min-w-0 @3xl:[@media(min-height:501px)]:col-start-1 @3xl:[@media(min-height:501px)]:row-start-2">{versionRow}</div>}
             </div>
             <div className="us-side mt-[18px] min-w-0 space-y-[18px] @3xl:[@media(min-height:501px)]:col-start-1 @3xl:[@media(min-height:501px)]:row-start-3">{side}</div>
-            <div className="us-show mt-8 min-w-0 @3xl:[@media(min-height:501px)]:col-start-2 @3xl:[@media(min-height:501px)]:row-span-3 @3xl:[@media(min-height:501px)]:row-start-1 @3xl:[@media(min-height:501px)]:mt-0">{showcase}</div>
+            <div key="show" className="us-show mt-8 min-w-0 @3xl:[@media(min-height:501px)]:col-start-2 @3xl:[@media(min-height:501px)]:row-span-3 @3xl:[@media(min-height:501px)]:row-start-1 @3xl:[@media(min-height:501px)]:mt-0">{showcase}</div>
           </div>
         ) : (
           // Side by side in a window; a phone held sideways (under 501 px tall)
@@ -1501,37 +1586,21 @@ export function UpdateRunView({
               {versionRow}
               {side}
             </div>
-            <div className="min-w-0">{showcase}</div>
+            <div key="show" className="min-w-0">{showcase}</div>
           </div>
-        )}
+        ))}
         {/* While the run is live it is held to the bottom of the window as the
             steps scroll under it: "don't power off" is the one line that must
             stay in sight. A finished run's restart note sits in the flow, over
             nothing. */}
-        {bar && (
+        {bar && !phone && (
           <div
             className={`us-bar ${status === "updating" ? "sticky bottom-4 z-10 shadow-[0_-8px_24px_rgba(0,0,0,0.25)]" : ""} mt-7 flex items-center gap-3 rounded-[10px] border ${warn ? "border-amber-500/40" : "border-[var(--border-subtle)]"} bg-[var(--bg-surface)] px-5 py-4 text-xs text-[var(--text-secondary)]`}
             data-testid="update-run-notice"
             data-tone={warn ? "warn" : undefined}
             aria-live="polite"
           >
-            {/* 21 px beside the bar's 12 px text, and in step with it where /updating scales the bar. */}
-            <span className={`material-symbols-rounded shrink-0 ${warn ? "text-amber-300" : "text-orange-400"}`} aria-hidden="true" style={{ fontSize: "1.75em" }}>{bar.icon}</span>
-            <div className="min-w-0">
-              <p className={`m-0 font-medium ${warn ? "text-amber-100" : "text-gray-300"}`}>{bar.title}</p>
-              {bar.note && <p className="us-bar-note m-0 mt-1 text-[11px]">{bar.note}</p>}
-            </div>
-            {bar.action && (
-              <button
-                type="button"
-                onClick={bar.action.onClick}
-                disabled={bar.action.pending}
-                data-testid="update-run-notice-action"
-                className="ml-auto shrink-0 rounded-full border border-amber-500/40 bg-amber-500/15 px-4 py-2 text-xs font-semibold text-amber-100 hover:bg-amber-500/25 disabled:opacity-50 cursor-pointer"
-              >
-                {bar.action.label}
-              </button>
-            )}
+            {noticeBody}
           </div>
         )}
       </div>

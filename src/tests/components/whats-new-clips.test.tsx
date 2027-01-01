@@ -380,7 +380,7 @@ describe("the pause button on the What's new card", () => {
     play.mockClear();
     fireEvent.click(screen.getByTestId("whats-new-expand"));
     expect(screen.getByTestId<HTMLVideoElement>("whats-new-lightbox-video").controls).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "whatsNew.closeFullscreen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close full screen" }));
     expect(play).not.toHaveBeenCalled();
     fireEvent.click(playButton());
     expect(video.currentTime).toBe(4);
