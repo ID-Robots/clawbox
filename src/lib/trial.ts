@@ -312,7 +312,8 @@ export async function isTrialClaimAwaitingAccount(): Promise<boolean> {
   if (!pending.known || typeof pending.value !== "string") return false;
   const { record } = await readTrialRecordKnown();
   if (record?.claimId !== pending.value || typeof record.claimedAt !== "string") return false;
-  return Date.now() - Date.parse(record.claimedAt) < TRIAL_CLAWAI_PENDING_MAX_MS;
+  const age = Date.now() - Date.parse(record.claimedAt);
+  return age >= 0 && age < TRIAL_CLAWAI_PENDING_MAX_MS;
 }
 
 /**
