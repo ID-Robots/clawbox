@@ -375,8 +375,15 @@ setTimeout(() => {
     // One of two ends inside the wait: said, though the other still runs.
     fs.writeFileSync(path.join(jobs, "report.json"), JSON.stringify({ name: "report" }));
     await took(["--hold=20"]);
-    setTimeout(() => fs.rmSync(path.join(jobs, "report.json")), 500);
-    const one = await took(["--hold=4"]);
+    const refusals = () => (JSON.parse(fs.readFileSync(path.join(jobs, "stop-blocks.json"), "utf8")) as { count: number }).count;
+    const before = refusals();
+    let answered = false;
+    const waiting = took(["--hold=4"]).then((out) => { answered = true; return out; });
+    // Its refusal is written once it has looked, right before it waits.
+    await vi.waitFor(() => expect(refusals()).toBe(before + 1), { timeout: 10_000, interval: 50 });
+    expect(answered).toBe(false);
+    fs.rmSync(path.join(jobs, "report.json"));
+    const one = await waiting;
     expect(one.reason).toMatch(/still running: in-app update\.[\s\S]*While this stop waited, this ended[^\n]*: report\./);
     // A run spawned before the wait existed has a hook with ten seconds to live: it is answered at once.
     expect((await took([])).ms).toBeLessThan(5_000);

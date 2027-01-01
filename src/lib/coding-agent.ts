@@ -10478,7 +10478,7 @@ export function killRunGroup(pgid: number | null): boolean {
  * stopped, failed, timed out — escalates to the kill. Team roles also end
  * their owned group on success: no per-worker preview may outlive integration.
  */
-function cleanupRunResources(run: CodingRun, state: LiveRun | null): void {
+function cleanupRunResources(run: CodingRun, state: LiveRun | null, afterPause = false): void {
   if (state) {
     // Nothing more can be written to a harness that has gone: a message that
     // arrives after this waits for the next attempt or the owner's Resume.
@@ -10508,7 +10508,8 @@ function cleanupRunResources(run: CodingRun, state: LiveRun | null): void {
   // point can contain a value: the child is gone, and `secretNames` on the
   // record is names only.
   // After the keep-alive notes: they quote command lines, which can hold one.
-  noteKeepAlive(run);
+  // A pause has said it already, while the run's secrets were still there to mask by.
+  if (!afterPause) noteKeepAlive(run);
   dropRunSecrets(run.id);
   // A completed acceptance checker keeps nothing running: what it started (a
   // preview server) ends with it, as a team's verification run's does, before
@@ -10821,7 +10822,7 @@ function noteKeepAlive(run: CodingRun): void {
 
 /** Work as the run's page names it: of a process only its program. Its arguments can hold a secret, which is not always there to mask by (a pause, a restart) or is cut in half. */
 function workLabel(work: string): string {
-  return work.replace(/^(pid \d+: )([^\s(]\S*).*$/, (_, pid: string, program: string) => pid + path.basename(program));
+  return work.replace(/^(pid \d+: )(?!\(no command line\)$)(\S+).*$/, (_, pid: string, program: string) => pid + path.basename(program));
 }
 
 /** The steps that may have ended a job, whole: the feed clips a long command and drops its middle steps. In memory only; after a restart of the web server the feed is what is left. `refused`: those the run was not allowed to do. Shared by both copies of this module (process-store.ts). */
@@ -10833,7 +10834,7 @@ const MAY_STOP_RE = /^(?:\$ .*\b(?:kill|pkill|killall) |TaskStop$|KillShell$)/;
 function killedByRun(run: CodingRun, stops: OwnStops, work: string[], since: number): string[] {
   const refused = new Set(stops.refused.flatMap((line) => [line, clipStep(line)]));
   const steps = [...stops.steps.filter((s) => s.at >= since).map((s) => s.line), ...run.progress.filter((_, i) => (run.progressAt[i] ?? 0) >= since)].filter((line) => !refused.has(line));
-  const kills = steps.filter((l) => l.startsWith("$ ")).flatMap((l) => withoutQuotedText(l).match(/\b(?:kill(?! +-(?:[sn] *|-signal[ =])?(?:0|(?:SIG)?CONT)\b)|pkill|killall) [^;|&]*/g) ?? []);
+  const kills = steps.filter((l) => l.startsWith("$ ")).flatMap((l) => withoutQuotedText(l).match(/\b(?:kill|pkill|killall)(?! +(?:-\S+ +)*-(?:[sn] *|-signal[ =])?(?:0|(?:SIG)?CONT)\b) [^;|&]*/g) ?? []);
   const shellStopped = steps.some((l) => l === "TaskStop" || l === "KillShell");
   return work.filter((item) => {
     const pid = /\bpid (\d+)/.exec(item)?.[1];
@@ -21044,7 +21045,7 @@ export function stopRun(id: string): CodingRun {
     // A pause left the group alone (a paused run may be resumed into the same
     // folder, and anything it started is still wanted); closing the book on it
     // is where that stops being true.
-    cleanupRunResources(run, null);
+    cleanupRunResources(run, null, true);
     // The pause kept its one-run copies for the resume that is not coming now.
     endRunSecrets(run);
     // The pull request the pause kept "opening" (see maybeOpenPullRequest)

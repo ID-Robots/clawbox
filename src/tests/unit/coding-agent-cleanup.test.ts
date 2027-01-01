@@ -496,6 +496,26 @@ describe("what a run left running, by its command clock", () => {
       expect(page).not.toContain(TOKEN);
     });
 
+    it("says it once when the run is paused and then stopped", async () => {
+      const kill = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "kill PID" } }] } });
+      installWrapper(assistant("sleep 60; echo done > late.txt", `echo '${kill}' | sed "s/PID/$job/"; kill $(cat /proc/$job/task/$job/children) $job; sleep 60`));
+      writeConfig({ clawai_token: "claw_test_token", coding_agent_enabled: true });
+      makeProject("site");
+      const run = await lib.startRun({ task: "Start the job", projectId: "site", source: "agent" });
+      await vi.waitFor(() => expect(lib.getRun(run.id)?.progress.join("\n")).toMatch(/\$ kill \d+/), { timeout: 10_000 });
+      lib.pauseRun(run.id);
+      const told = () => lib.getRun(run.id)?.progress.filter((l) => l.startsWith("Told a job it had started to stop")).length;
+      await vi.waitFor(() => expect([lib.getRun(run.id)?.status, told()]).toEqual(["paused", 1]), { timeout: 15_000 });
+      expect(lib.stopRun(run.id).status).toBe("stopped");
+      expect(told()).toBe(1);
+    });
+
+    it("names only the program of a process whose name starts with a bracket", async () => {
+      const { settled, page } = await runWith(assistant(`bash -c 'exec -a "(worker)" sleep 60 &'`, "break"));
+      expect(page).toMatch(/work may be missing: pid \d+: \(worker\)$/m);
+      lib.killRunLeftovers(settled.id);
+    });
+
     it("says nothing of the kind when the job was done before the assistant stopped it", async () => {
       const kill = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "kill PID" } }] } });
       // The guard held the second stop until the job was over; only then does the assistant clean up.
@@ -519,6 +539,8 @@ describe("what a run left running, by its command clock", () => {
       "while kill -0 PID; do sleep 1; done",
       "while kill -s 0 PID; do sleep 1; done",
       "kill -CONT PID",
+      "while pkill -0 -f late.txt; do sleep 1; done",
+      "while pkill -f --signal 0 late.txt; do sleep 1; done",
       'echo "to end it: kill PID"',
       "kill -PID 1",
     ])("says nothing of the kind when the assistant waits for it, and its command ends nothing: %s", async (command) => {
