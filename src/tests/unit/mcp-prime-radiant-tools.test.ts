@@ -1049,6 +1049,16 @@ describe("arguments the handler checks itself", () => {
     expect([many(MAX_DISMISSALS - 1), many(MAX_DISMISSALS), shape.safeParse({ ...first, more: [{ id: OTHER, reason: "x" }] }).success]).toEqual([true, false, false]);
   });
 
+  it("says what came of each of the most it takes, none cut off", async () => {
+    const ids = Array.from({ length: MAX_DISMISSALS }, (_, i) => `rev-${String(i).padStart(12, "0")}`);
+    const error = "A person put this item off, answered it or opened it again: only a person can answer it.";
+    api.mockResolvedValue({ results: ids.map((id) => ({ id, ok: false, code: "person_verified", error })) });
+    const why = { reason: "Two orders.", source: "the two invoices" };
+    const out = await harness().call("prime_radiant_review_answer", { id: ids[0], action: "dismiss", ...why, more: ids.slice(1).map((id) => ({ id, ...why })) });
+    if (out.isError) throw new Error(out.error.message);
+    expect(JSON.parse(out.text).results).toEqual(ids.map((id) => ({ id, dismissed: false, why: error })));
+  });
+
   it("opens its own dismissal again with a reason and no source, and never sends a confirm", async () => {
     api.mockResolvedValue({ item: { id: REV, status: "open" }, commit: null, retired: [] });
     const out = await harness().call("prime_radiant_review_answer", { id: REV, action: "reopen", reason: "I misread it.", confirm: true });

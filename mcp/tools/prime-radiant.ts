@@ -1178,7 +1178,8 @@ function registerReviewTools(reg: Registrar): void {
         .optional()
         .describe("For dismiss: up to 49 more items for this call, each with its own reason and source. You get a result for each."),
     },
-    { ...WRITE, maxChars: LIST_MAX_CHARS },
+    // Room for 50 refusals, each with its reason.
+    { ...WRITE, maxChars: 12_000 },
     async (a: { id: string; action: string; candidate?: number; text?: string; page?: string; reason: string; source?: string; more?: Array<{ id: string; reason: string; source: string }> }) => {
       if (a.more?.length && a.action !== "dismiss") throw new ToolError("BAD_ARGUMENT", "Only dismiss takes several items.", "Call again without more, one item a call.");
       let body: Record<string, unknown> = { action: a.action };

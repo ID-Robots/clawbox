@@ -401,6 +401,45 @@ describe("a dismissal of the assistant's is opened again", () => {
     expect((await answer(id, { action: "dismiss" })).body.item).toMatchObject({ status: "resolved", resolution: { by: "owner" } });
   });
 
+  it("by the owner, a moment after the assistant took it back itself: a person's all the same", async () => {
+    await seed();
+    const id = raise();
+    await answer(id, { action: "dismiss", ...WHY });
+    await answer(id, { action: "reopen", reason: "I misread it." });
+    owner.person = true;
+    expect((await answer(id, { action: "reopen" })).status).toBe(200);
+    const open = itemOf(id);
+    expect(open).toMatchObject({ status: "open", assistant: null, resolution: { action: "later", by: "owner" }, evidence: [{ kind: "settle-undone" }, ...(open?.evidence.slice(1) ?? [])] });
+    // A second tab: nothing more to do.
+    expect((await answer(id, { action: "reopen" })).status).toBe(200);
+    expect(itemOf(id)).toEqual(open);
+    owner.person = false;
+    expect((await dismissAll([{ id, ...WHY }])).body.results).toMatchObject([{ id, ok: false, code: "person_verified" }]);
+  });
+
+  it("without the reason and source it never had", async () => {
+    const id = about("G-1");
+    settleReviewItem(vaultDir(), id, "resolved", { action: "dismiss", by: "assistant" }, SENT_AT);
+    owner.person = true;
+    expect((await answer(id, { action: "reopen" })).status).toBe(200);
+    expect(itemOf(id)?.resolution?.note).toMatch(/the assistant's own answer was taken back$/);
+  });
+
+  it("but not once its fact was retired after the dismissal", async () => {
+    await seed();
+    const id = raise(false);
+    await answer(id, { action: "dismiss", ...WHY });
+    const { item: other } = addReviewItem(vaultDir(), { kind: "contradiction", claimId: B.id, pages: ["concepts/catalogue.md"], candidates: [{ text: B.text, page: "concepts/catalogue.md", claimId: B.id, evidence: [] }, { text: A.text, page: "concepts/pricing.md", claimId: A.id, evidence: [] }] });
+    owner.person = true;
+    expect((await answer(other.id, { action: "pick", candidate: 0 })).body).toMatchObject({ retired: [A.id] });
+    const was = itemOf(id);
+    for (const person of [true, false]) {
+      owner.person = person;
+      expect(await answer(id, { action: "reopen", ...WHY })).toMatchObject({ status: 409, body: { error: expect.stringMatching(/is gone/) } });
+      expect(itemOf(id)).toEqual(was);
+    }
+  });
+
   it("but not a person's dismissal, nor one about a fact that is gone", async () => {
     await seed();
     const [mine, told, gone] = [about("F-1"), about("F-2"), raise(false)];

@@ -614,18 +614,20 @@ export function reopenSettled(vault: string, commit: string, page: string | null
 /**
  * A person opens again one item the night closed as {@link BOTH_HOLD}, or one
  * the assistant dismissed, as {@link reopenSettled} does for those with a
- * commit to undo: it is that person's from now on. Answers whether it opened.
+ * commit to undo: it is that person's from now on. So is one the assistant
+ * took back a moment before that person did. Answers whether it is now.
  */
 export function reopenDismissed(vault: string, id: string, resolution: Pick<ReviewResolution, "by" | "via">, at: string = new Date().toISOString()): boolean {
   return withStateDb(vault, (db) => {
-    const row = db.prepare(`SELECT ${COLUMNS} FROM review_items WHERE id = ? AND status = 'resolved'`).get(id) as Row | undefined;
+    const row = db.prepare(`SELECT ${COLUMNS} FROM review_items WHERE id = ?`).get(id) as Row | undefined;
     const item = row ? fromRow(row) : null;
-    const assistants = !!item && assistantDismissed(item);
+    const assistants = !!item && (assistantDismissed(item) || (item.status === "open" && item.assistant?.answer === "reopened"));
     if (!item || (!assistants && (!systemSettled(item) || item.resolution?.settled !== BOTH_HOLD))) return false;
-    const whose = assistants ? `the assistant's own answer was taken back (${item.resolution?.note}; source: ${item.resolution?.source})` : "the system's own answer was taken back";
+    const why = [item.resolution?.note ?? item.assistant?.reason, item.resolution?.source && `source: ${item.resolution.source}`].filter(Boolean).join("; ");
+    const whose = assistants ? `the assistant's own answer was taken back${why && ` (${why})`}` : "the system's own answer was taken back";
     const evidence = [{ kind: SETTLE_UNDONE }, ...item.evidence].slice(0, MAX_EVIDENCE_ITEMS);
     const r = db
-      .prepare("UPDATE review_items SET status = 'open', resolved_at = NULL, resolution = ?, evidence = ?, came_back = NULL WHERE id = ? AND status = 'resolved'")
+      .prepare("UPDATE review_items SET status = 'open', resolved_at = NULL, resolution = ?, evidence = ?, came_back = NULL WHERE id = ?")
       .run(JSON.stringify({ action: "later", ...resolution, note: `opened again ${at.slice(0, 10)}: ${whose}` } satisfies ReviewResolution), JSON.stringify(evidence), id);
     return Number(r.changes) > 0;
   });

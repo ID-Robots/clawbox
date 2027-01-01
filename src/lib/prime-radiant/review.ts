@@ -70,7 +70,7 @@ import {
   type ReviewResolution,
 } from "./review-store";
 import type { ClaimEvidence } from "./schema";
-import { readClaimPages } from "./state-db";
+import { readClaimPages, readRetiredLedger } from "./state-db";
 import { readPage, readVaultSnapshot, type VaultPage, type VaultSnapshot } from "./vault";
 import { cleanVerifiedText, MAX_VERIFIED_TEXT, verifyClaim, VerifyError } from "./verify";
 
@@ -244,13 +244,21 @@ export async function resolveReviewItem(
     const own = options.person === false;
     const at = (options.now ?? new Date()).toISOString();
     if (action.action === "reopen") {
+      // Its fact was retired since: nothing could be picked for it any more.
+      const gone = () => {
+        if (item.status === "resolved" && item.claimId && readRetiredLedger(vault).includes(item.claimId)) throw new ReviewError("invalid", "The fact this question is about is gone: it was replaced or removed since.", 409);
+      };
       if (own) {
         if (!assistantDismissed(item)) throw new ReviewError("invalid", "You open again only a question you dismissed yourself. Any other is a person's to open.", 403);
         if (!action.reason) throw new ReviewError("invalid", "Say why: opening your own dismissal again needs a reason.", 400);
+        gone();
         takeBackDismissal(vault, id, action.reason, at);
-      } else if (item.status !== "open" && !reopenDismissed(vault, id, { by: options.by, ...(options.via ? { via: options.via } : {}) }, at)) {
-        // (Open already: a second tab, and nothing to do.)
-        throw new ReviewError("invalid", "Only a question the night closed as no contradiction, or one the assistant dismissed, can be opened again.", 409);
+      } else {
+        gone();
+        // (Open already and a person's: a second tab, and nothing to do.)
+        if (!reopenDismissed(vault, id, { by: options.by, ...(options.via ? { via: options.via } : {}) }, at) && item.status !== "open") {
+          throw new ReviewError("invalid", "Only a question the night closed as no contradiction, or one the assistant dismissed, can be opened again.", 409);
+        }
       }
       return { item: getReviewItem(vault, id) ?? item, commit: null, retired: [] };
     }
