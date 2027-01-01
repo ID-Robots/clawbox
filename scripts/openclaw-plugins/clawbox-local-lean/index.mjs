@@ -84,7 +84,7 @@ function noteBegan(runId, sessionKey) {
   const live = String(runId).startsWith("talk-");
   const queues = [sessionKey, live && "talk-"].filter(Boolean);
   const now = Date.now();
-  const before = queues.map((queue) => lastRuns.get(queue)).filter((run) => run && (run.ended === undefined || now - run.ended < WAITED_MS));
+  const before = queues.map((queue) => lastRuns.get(queue)).filter((run) => run && (run.ended === undefined ? now - run.at < RUN_MAX_MS : now - run.ended < WAITED_MS));
   // `before` has the run itself when a fallback begins it anew.
   const run = { runId, at: now, began: Math.min(now, ...before.map((one) => one.began)), ended: undefined };
   for (const queue of queues) { lastRuns.delete(queue); lastRuns.set(queue, run); }

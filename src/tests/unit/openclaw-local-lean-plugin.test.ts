@@ -438,6 +438,7 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
     expect(await begins(512_000, "talk-9", "agent:main:ann"), "behind one just over, with all the others going").toBe("500000");
     // One never heard to end is forgotten once OpenClaw's own limit for a run is past, so that they do not pile up.
     const days = 49 * 3_600_000;
+    expect(await begins(days, "talk-10", "agent:main:going-248"), "behind one of two days ago, with no cleanup").toBe(String(days));
     for (let n = 0; n < 600; n += 1) await begins(days, `later-${n}`, `agent:main:later-${n}`);
     expect(await begins(days, "talk-11", "agent:main:going-249"), "behind one of two days ago").toBe(String(days));
     clock.mockRestore();
